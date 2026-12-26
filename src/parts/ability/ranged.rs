@@ -1,5 +1,6 @@
 //! RangedAttack (cs 841170) and its projectiles: from where and to where they fly, and what waits for them.
-use crate::engine::ability::{AbilityClass, BasicAttack};
+use super::hit::BasicAttack;
+use crate::engine::ability::AbilityClass;
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{
@@ -7,10 +8,8 @@ use crate::engine::{
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, Aim, DamageType, Effects, FinishReason, MountKind, ProjectileData,
-    RANGED, States,
+    AbilityEvent, AbilityRef, Aim, Effects, FinishReason, MountKind, ProjectileData, RANGED, States,
 };
-use crate::parts::node::hit::Damage;
 use crate::stage::GridPosition;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
@@ -118,7 +117,7 @@ impl Shooting {
         mount
     }
     /// 302D0CC.
-    fn create(
+    pub fn create(
         &self,
         b: &mut BattleController,
         a: &AbilityRef,
@@ -224,14 +223,8 @@ impl<K: RangedKind> AbilityClass for Ranged<K> {
     fn apply_way(&self, _: &BattleController, _: &AbilityRef) -> u8 {
         RANGED
     }
-    fn new_damage_node(
-        &self,
-        b: &mut BattleController,
-        a: &AbilityRef,
-        kind: DamageType,
-        scale: Fp,
-    ) -> Damage {
-        b.damage_action(a, kind, scale, self.own.cached)
+    fn cached_damage(&self, _: &BattleController, _: &AbilityRef) -> Option<bool> {
+        self.own.cached
     }
     fn event_actions(
         &self,

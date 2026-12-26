@@ -111,10 +111,10 @@ pub(in crate::parts) fn element_damage(
 ) -> Result<Box<dyn ActionNode>> {
     let rule = Data("require an ElementType");
     let element = one_of(node, "_elementType", &ELEMENT_NAMES, rule);
-    let breaks = match element.map(|own| hurt(own, site.board)) {
-        Ok(Some(element)) => site.t.read_break(element, site.user),
-        _ => Ok(()),
-    };
+    // 3235980 reads a mutable board. Prepare every possible break before battle.
+    for kind in ELEMENTS {
+        site.t.read_break(kind, site.user)?;
+    }
     let (source, target) = (target(node, "_sourceType"), target(node, "_targetType"));
     let (value, scale) = (
         optional_key(node, "_damageValueKey"),
@@ -125,7 +125,6 @@ pub(in crate::parts) fn element_damage(
         node.bool("_isEnvDamage"),
         node.bool("_calculateDamage"),
     );
-    breaks?;
     Ok(Box::new(ApplyFixedElementDamage {
         element: element?,
         source: source?,

@@ -296,7 +296,39 @@ impl PrefabData {
         let log = digest.log;
         let (text, value) = checked(log, &file, digest)?;
         let seen = Seen::default();
-        let h = || hierarchy(&file, &value, schema, &seen);
+        let h = || -> Result<_> {
+            let h = hierarchy(&file, &value, schema, &seen)?;
+            // The talent/skill catalogue checks component headers before any squad exists.
+            // Combat uses a separate Seen, so these reads cannot mask a missing runtime read.
+            if matches!(
+                kind,
+                RecordKind::Prefab(AssetKind::Character | AssetKind::Skill) | RecordKind::Module
+            ) {
+                for c in h.components.values() {
+                    let d = &c.data;
+                    if c.name.ends_with(".BlockedToggleChecker") {
+                        d.flag("_useBlockAsMin")?;
+                    }
+                    if !modes::is_ability(c) {
+                        continue;
+                    }
+                    if c.name.ends_with(".GlobalAuraAbility") {
+                        d.bits("_interval")?;
+                    }
+                    if d.declares("_interruptableSubAbilityIndice") {
+                        for index in d.get("_interruptableSubAbilityIndice")?.elements()? {
+                            index.field.int()?;
+                        }
+                    }
+                    d.get("_metadata")?.get("namedAsAlias")?.field.string()?;
+                    d.flag("_attachPassiveBuffsOnDummy")?;
+                    if d.declares("_cooldownKey") {
+                        d.get("_cooldownKey")?.field.string()?;
+                    }
+                }
+            }
+            Ok(h)
+        };
         let fail = |failure| log.report(failure);
         match kind {
             RecordKind::Enemy => {
@@ -452,12 +484,6 @@ impl PrefabData {
 
     pub(super) fn skill(&self, key: &str) -> Option<&SkillPrefab> {
         self.skills.get(key)
-    }
-
-    /// Those of its common abilities that a node of a buff casts, with the ones that they cast. Also only
-    /// for one that [`Self::combat`] accepts.
-    pub(super) fn actives(&self, character: &str) -> &[ActivePrefab] {
-        &self.fighters[character].actives
     }
 
     /// What the prefab says of the talents of an operator, in the order of `Graph::talents`.

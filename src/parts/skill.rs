@@ -28,7 +28,7 @@ pub(super) fn cast(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Cast))
 }
 impl SkillClass for Cast {
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
     }
     fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
@@ -203,7 +203,7 @@ pub(super) fn passive(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Passive))
 }
 impl SkillClass for Passive {
-    fn available(&self, _: &Battle, _: Id) -> bool {
+    fn available(&self, _: &mut Battle, _: Id) -> bool {
         false
     }
     fn do_cast(&self, _: &mut Battle, _: Id, _: bool) -> bool {
@@ -216,7 +216,7 @@ pub(super) fn auto_passive(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(AutoPassive))
 }
 impl SkillClass for AutoPassive {
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         !b.used_up(id) && b.ready(&b.main_skill(id)) && b.enough(id) && b.skill_owner_ready(id)
     }
     fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
@@ -246,7 +246,7 @@ pub(super) fn multi_appear(d: &mut dyn Fields) -> Result<Class> {
     }))
 }
 impl SkillClass for Appear {
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         let s = &b.skill(id).state;
         !s.appeared || self.multiple && s.pending_appear
     }
@@ -302,7 +302,7 @@ impl Attach {
 }
 impl SkillClass for Attach {
     fn init(&self, _: &mut Battle, _: Id) {}
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         !b.skill(id).state.attached && !b.used_up(id) && b.basic_available(id)
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
@@ -355,7 +355,7 @@ pub(super) fn toggle(d: &mut dyn Fields) -> Result<Class> {
 }
 impl SkillClass for Toggle {
     fn init(&self, _: &mut Battle, _: Id) {}
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         !b.used_up(id) && b.basic_available(id)
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
@@ -367,7 +367,7 @@ impl SkillClass for Toggle {
         if !self.handled {
             let mode = if !on {
                 b.unit(id).default_mode
-            } else if b.looks_down(&a) {
+            } else if b.skill_faces_down(id) {
                 self.down.unwrap_or(self.mode)
             } else {
                 self.mode
@@ -408,7 +408,7 @@ pub(super) fn suspend(d: &mut dyn Fields) -> Result<Class> {
     }))
 }
 impl SkillClass for Suspend {
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
     }
     fn discardable(&self, b: &Battle, id: Id) -> bool {
@@ -515,7 +515,7 @@ impl SkillClass for Ammo {
         }
         Some((Fp::from(max - used) / Fp::from(max.max(1))).clamp(Fp::from(0), Fp::from(1)))
     }
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
     }
     fn discardable(&self, b: &Battle, id: Id) -> bool {
@@ -618,7 +618,7 @@ impl SkillClass for Cost {
             b.attach_ability(&a, id, false);
         }
     }
-    fn available(&self, b: &Battle, id: Id) -> bool {
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
             && b.game()
                 .is_some_and(|g| g.cost() >= b.skill(id).board.int("cost").unwrap_or(0).max(0))

@@ -783,7 +783,7 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         ),
         (
             format!("{nodes}/0/_applyWayFilter"),
-            json!("MELEE"),
+            json!("NO_WAY"),
             format!("{events}[0]._applyWayFilter"),
         ),
         (
@@ -892,14 +892,14 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_CALCULATE_DAMAGE",
             0,
             "_checkApplyWay",
-            json!(true),
+            json!("bad"),
         ),
         (
             "airforce_enhance",
             "ON_CALCULATE_DAMAGE",
             1,
             "_filterApplyWay",
-            json!(true),
+            json!("bad"),
         ),
         (
             "airforce_enhance",
@@ -1273,6 +1273,13 @@ fn the_break_of_an_element_brings_the_buffs_of_the_tables() {
     for file in [BUFFS, BREAKS, TEMPLATES] {
         std::fs::copy(format!("data/{file}"), root.0.join(file)).unwrap();
     }
+    // A runtime element lookup can address every row. This fixture implements the water row only.
+    let rows = read(&format!("data/{BREAKS}"));
+    std::fs::write(
+        root.0.join(BREAKS),
+        json!({"WATER":rows["WATER"]}).to_string(),
+    )
+    .unwrap();
     // Of the shipped templates the nodes that have a part: for an operator they do as the others would.
     let file = root.0.join(TEMPLATES);
     let mut table = read(file.to_str().unwrap());

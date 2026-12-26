@@ -1,5 +1,6 @@
 //! Heal and RangedHeal (303D69C, 303F1A8).
-use crate::engine::ability::{AbilityClass, Animated, HitList, merge_scale};
+use super::hit::{HitList, merge_scale};
+use crate::engine::ability::{AbilityClass, Animated};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, Scaling};
 use crate::engine::{BattleController, Fp, InstanceId};

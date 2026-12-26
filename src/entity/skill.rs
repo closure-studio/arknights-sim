@@ -21,7 +21,7 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     }
     fn born(&self, _: &mut BattleController, _: InstanceId) {}
     fn locate(&self, _: &mut BattleController, _: InstanceId) {}
-    fn available(&self, b: &BattleController, id: InstanceId) -> bool {
+    fn available(&self, b: &mut BattleController, id: InstanceId) -> bool {
         b.basic_available(id)
     }
     fn use_skill(&self, b: &mut BattleController, id: InstanceId) -> bool {

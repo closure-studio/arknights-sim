@@ -10,7 +10,7 @@ use crate::entity::{
     Assignment, BehaviourData, Combat, ComponentKey, Family, Recovery, Skill, SkillState,
     TalentSpec,
 };
-use crate::parts::node::{Castable, Own, Subject, User};
+use crate::parts::node::{Subject, User};
 use crate::read::{Result, Rule::Data, every};
 use std::sync::Arc;
 
@@ -60,19 +60,6 @@ impl Talents {
             let key = s.prefab_key.as_deref()?;
             Some((s, key, prefabs.skill(key)?.part.as_ref().ok()?))
         });
-        let all = prefabs
-            .actives(&m.character)
-            .iter()
-            .chain(active.iter().flat_map(|(_, p)| &p.active));
-        templates.own = Own {
-            abilities: Ok(all
-                .flat_map(|a| &a.aliases)
-                .map(|(name, buffs)| Castable {
-                    name: Some(name.clone()),
-                    buffs: *buffs,
-                })
-                .collect()),
-        };
         let mut combat = prefabs.combat(
             log,
             &m.character,

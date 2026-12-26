@@ -36,7 +36,6 @@ pub(super) fn requests(f: &Faults<'_>, c: &Component<'_>) -> Checked<Vec<Request
 }
 
 pub(in crate::stage) struct ActivePrefab {
-    pub aliases: Vec<(String, bool)>,
     pub animations: Vec<String>,
     requests: Vec<Request>,
 }
@@ -47,7 +46,6 @@ impl ActivePrefab {
     }
 
     pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Self> {
-        let mut aliases = Vec::new();
         let mut animations = Vec::new();
         let mut found = Vec::new();
         for part in subtree(h, c.owner) {
@@ -55,18 +53,6 @@ impl ActivePrefab {
             if !modes::is_ability(part) {
                 continue;
             }
-            let meta = part
-                .data
-                .get("_metadata")
-                .map_err(|_| f.reject("_metadata", Data("require ability metadata")))?;
-            let alias = meta
-                .value("namedAsAlias")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty());
-            aliases.push((
-                alias.unwrap_or(h.nodes[part.owner].name).to_owned(),
-                short(part.name) == "ActiveBuffAbility",
-            ));
             if let Some(key) = part
                 .data
                 .value("_animKey")
@@ -77,7 +63,6 @@ impl ActivePrefab {
             }
         }
         Ok(Self {
-            aliases,
             animations,
             requests: found,
         })

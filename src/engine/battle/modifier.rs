@@ -39,6 +39,23 @@ impl BattleController {
         value
     }
 
+    /// 2BF8DEC / 2BF8C44: only the source notifications differ.
+    pub(crate) fn damage_by_atk(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        mut info: AttackInfo,
+        hears: bool,
+    ) -> Modifier {
+        let value = self.calculate_damage(source, target, &mut info, hears);
+        Modifier::damage(
+            value,
+            &info,
+            source.map(|id| crate::engine::ObjectPtr::new(self, id)),
+            crate::engine::ObjectPtr::new(self, target),
+        )
+    }
+
     /// The buffs of `owner` hear of `event` of an attack on `target`, which can change `info`.
     pub(crate) fn raise_attack(
         &mut self,

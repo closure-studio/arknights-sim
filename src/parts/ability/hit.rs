@@ -1,5 +1,5 @@
 //! The list is immutable. Its nodes share only their own two mutable values with in-flight shots.
-use super::{AbilityClass, Animated};
+use crate::engine::ability::{AbilityClass, Animated};
 use crate::engine::action::{ActionList, ActionNode};
 use crate::engine::projectile::Scaling;
 use crate::engine::{BattleController, Fp, InstanceId, Modifier};
@@ -202,17 +202,11 @@ impl BattleController {
             }
         }
     }
-    pub(crate) fn damage_action(
-        &mut self,
-        a: &AbilityRef,
-        kind: DamageType,
-        scale: Fp,
-        cached: Option<bool>,
-    ) -> Damage {
+    fn new_damage_node(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp) -> Damage {
         Damage {
             kind,
             state: self.make_hit(scale),
-            cached,
+            cached: self.cached_damage(a),
             way: self.apply_way(a),
             attack: self.attack_type(a),
             dynamic: self.dynamic_type(a),
@@ -268,7 +262,9 @@ impl BattleController {
         let Some(list) = &self.ability(a).own.get::<BasicState>().0 else {
             return;
         };
-        self.replace_damage(a, kind, list.original, false);
+        if list.main.kind != kind {
+            self.replace_damage(a, kind, list.original, false);
+        }
     }
     pub(crate) fn scale_attack(&mut self, a: &AbilityRef, x: Fp, overwrite: bool) {
         if let Some(list) = &self.ability(a).own.get::<BasicState>().0 {

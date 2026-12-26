@@ -8,7 +8,6 @@ use crate::entity::{
     AbilityRef, Animation, FinishReason, Marker, Playback, SPLASH, SpeedTiming, States,
     TargetSource, TargetTiming,
 };
-use crate::parts::behaviour::animation::NoPre;
 use crate::trace::Event;
 use std::sync::Arc;
 
@@ -94,6 +93,8 @@ pub(crate) struct Animated {
     pub keys: [Arc<str>; 3],
     pub ends: [Arc<str>; 3],
     pub face: Face,
+    pub force_face: bool,
+    pub first_down: bool,
     pub only_last: bool,
     pub slow: bool,
     pub ignore_palsy: bool,
@@ -127,16 +128,8 @@ impl Animated {
         let mut scale = 1.;
         let mut speed = 1.;
         let id = b.ability_owner(a);
-        let no_pre = b.no_pre(a);
-        let cap = no_pre.map_or(self.cap, |behaviour| behaviour.cap);
-        let key = no_pre.map_or(&self.keys[0], |v| {
-            if b.ability(a).cast.first {
-                &v.first
-            } else {
-                &v.next
-            }
-        });
-        if let Some((mut length, rate)) = b.clip_time(id, key) {
+        let cap = self.cap;
+        if let Some((mut length, rate)) = b.clip_time(id, &self.keys[0]) {
             speed = rate;
             let slow = b.slowed(a).then(|| anim_slow_down(b, id));
             if let (Clock::Animation, Some(factor)) = (&self.clock, slow) {
@@ -144,17 +137,11 @@ impl Animated {
                 speed *= factor;
             }
             let ratio = out.duration.as_float() / length;
-            scale = if no_pre.is_some() {
-                ratio
-            } else {
-                ratio.max(0.1)
-            };
+            scale = ratio.max(0.1);
             if cap >= 0. {
                 scale = scale.min(slow.map_or(cap, |factor| (cap / factor).min(2.5)));
             }
-            if no_pre.is_none() {
-                out.duration = Fp::from_float(length * scale);
-            }
+            out.duration = Fp::from_float(length * scale);
         }
         out.pre = if self.base.event {
             out.duration
@@ -162,13 +149,22 @@ impl Animated {
             out.duration.min(Fp::from_float(self.delay * scale))
         };
         out.scale = scale;
-        out.speed = (1. / scale) * speed;
+        out.speed = speed;
         out
     }
     fn key(&self, b: &BattleController, a: &AbilityRef, keys: &[Arc<str>; 3]) -> Option<Arc<str>> {
-        let index = if !keys[1].is_empty() && b.looks_down(a) {
+        let unit = b.unit(b.ability_owner(a));
+        let facing = crate::entity::parse_direction(unit.face_to, 0.);
+        let direction = if matches!(self.face, Face::Target) {
+            facing
+        } else {
+            unit.direction
+        };
+        let down =
+            direction == 2 || self.first_down && matches!(self.face, Face::First) && facing == 2;
+        let index = if !keys[1].is_empty() && down {
             1
-        } else if !keys[2].is_empty() && b.looks_up(a) {
+        } else if !keys[2].is_empty() && direction == 0 {
             2
         } else {
             0
@@ -251,12 +247,12 @@ impl AbilityClass for Animated {
         a: &AbilityRef,
         when: SpeedTiming,
     ) -> Option<f32> {
-        if when != SpeedTiming::Force && b.no_pre(a).is_none() {
+        if when != SpeedTiming::Force {
             return None;
         }
         let times = self.times(b, a);
         *b.ability_mut(a).own.get_mut() = times;
-        Some(times.speed)
+        Some((1. / times.scale) * times.speed)
     }
     fn attack_time_changed(&self, b: &mut BattleController, a: &AbilityRef, time: Fp) {
         if matches!(self.clock, Clock::Attack) {
@@ -277,26 +273,16 @@ impl AbilityClass for Animated {
         }
     }
     fn anim_key(&self, b: &BattleController, a: &AbilityRef) -> Option<Arc<str>> {
-        if let Some(own) = b.no_pre(a) {
-            return Some(if b.ability(a).cast.first {
-                own.first.clone()
-            } else {
-                own.next.clone()
-            });
-        }
         self.key(b, a, &self.keys)
     }
     fn face(&self, b: &mut BattleController, a: &AbilityRef) {
         let id = b.ability_owner(a);
         match self.face {
             Face::Target => {
-                if let Some(target) = b.input_target(a) {
-                    b.face_target(id, target);
-                } else {
-                    let (x, y) = b.ability(a).cast.point;
-                    let (u, v) = b.ability_position(id);
-                    b.face_to(id, (x - u, y - v), false, false);
-                }
+                let point = b
+                    .input_target(a)
+                    .map_or(b.ability(a).cast.point, |id| b.ability_position(id));
+                b.face_point(id, point, self.force_face);
             }
             Face::First => {
                 if let Some(first) = b
@@ -307,14 +293,12 @@ impl AbilityClass for Animated {
                     .and_then(|p| p.lock(b))
                     .filter(|&id| b.alive(id))
                 {
-                    b.face_target(id, first);
+                    b.face_point(id, b.ability_position(first), self.force_face);
                 }
             }
-            Face::Default if !b.is_enemy(id) => {
-                b.face_to(id, b.character(id).deployment(), false, false)
-            }
-            Face::Front => b.face_to(id, (0., -1.), false, false),
-            Face::Default | Face::Keep => {}
+            Face::Default => b.face_direction(id, self.force_face),
+            Face::Front => b.face_front(id, self.force_face),
+            Face::Keep => {}
         }
     }
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
@@ -324,7 +308,8 @@ impl AbilityClass for Animated {
         }
         b.face(a);
         if let Some(key) = b.anim_key(a) {
-            b.play_ability_clip(a, &key, b.ability(a).speed);
+            let times = b.ability(a).own.get::<Times>();
+            b.play_ability_clip(a, &key, times.speed / times.scale);
         }
     }
     fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
@@ -336,11 +321,7 @@ impl AbilityClass for Animated {
         if self.only_last && b.is_enemy(id) && owner.last_attack.as_ref() != Some(a) {
             return;
         }
-        let end = b
-            .no_pre(a)
-            .map(|v| v.end.clone())
-            .or_else(|| self.key(b, a, &self.ends));
-        if end.as_ref().is_none_or(|key| key.is_empty()) || !owner.can_use_ability() {
+        if self.ends[0].is_empty() || !owner.can_use_ability() {
             return;
         }
         if matches!(self.clock, Clock::Attack)
@@ -350,7 +331,7 @@ impl AbilityClass for Animated {
         {
             return;
         }
-        if let Some(key) = end {
+        if let Some(key) = self.key(b, a, &self.ends) {
             b.play_ability_clip(a, &key, 1.);
             if let Some(play) = &mut b.unit_mut(id).playback {
                 play.by = None;
@@ -360,10 +341,6 @@ impl AbilityClass for Animated {
 }
 
 impl BattleController {
-    fn no_pre(&self, a: &AbilityRef) -> Option<&NoPre> {
-        self.behaviour_index::<NoPre>(a)
-            .map(|i| self.behaviour(a, i))
-    }
     pub(crate) fn anim_scale(&self, a: &AbilityRef) -> f32 {
         self.ability(a).own.get::<Times>().scale
     }
@@ -450,9 +427,6 @@ impl BattleController {
             .as_ref()
             .or(clip.faces[0].as_ref())?;
         Some((face.duration / clip.speed, clip.speed))
-    }
-    pub(crate) fn ability_looks(&self, a: &AbilityRef, direction: u8) -> bool {
-        crate::entity::parse_direction(self.unit(self.ability_owner(a)).face_to, 0.) == direction
     }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);

@@ -7,7 +7,6 @@ use crate::read::Rule::Skills;
 
 pub(in crate::stage) struct TalentPrefab {
     pub dummy: bool,
-    pub active: Option<ActivePrefab>,
     pub trigger: Option<search::TriggerPrefab>,
     pub grants: Vec<Vec<Request>>,
     pub class: Arc<dyn crate::entity::TalentClass>,
@@ -85,11 +84,6 @@ impl TalentPrefab {
         let own = f.below(&format!("{}.", short(component.name)));
         let class = read(&mut Raw(&own, d))?;
         let dummy = Raw(&own, d).truth("_attachInDummy")?;
-        let active = talent
-            .ability
-            .as_ref()
-            .map(|a| ActivePrefab::read(f, h, &h.components[&h.ids[&a.path_id]]))
-            .transpose()?;
         let mut requests = Vec::new();
         for part in subtree(h, component.owner) {
             requests.extend(common::requests(f, part)?);
@@ -121,7 +115,6 @@ impl TalentPrefab {
         d.close(&own);
         Ok(Self {
             dummy,
-            active,
             class,
             requests,
             trigger,

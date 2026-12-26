@@ -1,13 +1,13 @@
 //! Nodes that change a hit or a heal, or make one.
 use super::flow::options;
-use super::{Site, key, one_of, optional_key, require, target, wants, written_key};
+use super::{Site, key, one_of, optional_key, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
     OptionsData, TargetOptions, TargetType,
 };
-use crate::entity::{BUFF_ATTACK, DamageType, Flag};
+use crate::entity::{ADDITION, BUFF_ATTACK, DamageType, Flag, MELEE, NORMAL, RANGED, SPLASH};
 use crate::read::Rule::{Abilities, Data, Projectiles};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
@@ -31,9 +31,32 @@ fn within(mask: u32, damage: Option<DamageType>) -> bool {
     mask & DamageType::mask(damage) != 0
 }
 
+pub(super) fn way(node: &mut Object<'_>, name: &str) -> Result<u8> {
+    one_of(
+        node,
+        name,
+        &[
+            ("NONE", 0),
+            ("MELEE", MELEE),
+            ("RANGED", RANGED),
+            ("ALL", MELEE | RANGED),
+        ],
+        Data("require a SourceApplyWay"),
+    )
+}
+fn way_mask(node: &mut Object<'_>) -> Result<u8> {
+    if node.bool("_filterApplyWay")? {
+        way(node, "_applyWayFilter")
+    } else {
+        node.ignore(Unused::Native, &["_applyWayFilter"]);
+        Ok(u8::MAX)
+    }
+}
+
 /// Evade 31D8BF4: a share of the damage of these types misses.
 #[derive(Debug)]
 struct Evade {
+    ways: u8,
     mask: u32,
 }
 
@@ -42,9 +65,10 @@ pub(in crate::parts) fn evade(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
-    // A hit does not know its applyWay before T8.
-    require(node, Abilities, wants! { "_applyWayFilter": "\"ALL\"" });
-    Ok(Box::new(Evade { mask: mask? }))
+    Ok(Box::new(Evade {
+        ways: way(node, "_applyWayFilter")?,
+        mask: mask?,
+    }))
 }
 
 impl ActionNode for Evade {
@@ -61,7 +85,11 @@ impl ActionNode for Evade {
     ) -> bool {
         let hit = &mut snapshot.modifier;
         // It draws nothing for one that is cancelled (31D8CDC), no damage or of another type (31D8CFC).
-        if hit.is_cancelled() || !hit.is_damage() || !within(self.mask, hit.damage) {
+        if hit.is_cancelled()
+            || !hit.is_damage()
+            || !within(self.mask, hit.damage)
+            || hit.apply_way & !self.ways != 0
+        {
             return false;
         }
         let share = battle.fp(board, "prob", 0.);
@@ -82,6 +110,7 @@ impl ActionNode for Evade {
 /// AtkScaleUp 32285D8.
 #[derive(Debug)]
 struct AtkScaleUp {
+    way: Option<(u8, bool)>,
     /// Without one it does nothing (3228680).
     key: Option<String>,
     absent: f32,
@@ -95,10 +124,13 @@ pub(in crate::parts) fn atk_scale_up(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    require(node, Abilities, wants! { "_filterApplyWay": "false" });
     require(node, Projectiles, wants! { "_filterProjectileKey": "\"\"" });
-    // Only under `_filterApplyWay`.
-    node.ignore(Unused::Native, &["_applyWay", "_filterNoneApplyWay"]);
+    let way = if node.bool("_filterApplyWay")? {
+        Some((way(node, "_applyWay")?, node.bool("_filterNoneApplyWay")?))
+    } else {
+        node.ignore(Unused::Native, &["_applyWay", "_filterNoneApplyWay"]);
+        None
+    };
     let (key, absent) = (
         optional_key(node, "_atkScaleKey"),
         node.float("_defaultValue"),
@@ -108,6 +140,7 @@ pub(in crate::parts) fn atk_scale_up(
         node.bool("_overwriteAtkScale"),
     );
     Ok(Box::new(AtkScaleUp {
+        way,
         key: key?,
         absent: absent?,
         cancels: cancels?,
@@ -130,6 +163,19 @@ impl ActionNode for AtkScaleUp {
         let Some(key) = &self.key else {
             return false;
         };
+        if let Some((required, none)) = self.way {
+            let Some(target) = snapshot.target else {
+                return false;
+            };
+            let actual = battle.all_apply_way(target);
+            if if none {
+                actual != 0
+            } else {
+                required & !actual != 0
+            } {
+                return false;
+            }
+        }
         let info = &mut snapshot.atk_info;
         if self.cancels && info.atk_scale == Fp::from(0) {
             return false;
@@ -148,6 +194,8 @@ impl ActionNode for AtkScaleUp {
 /// DamageScale 322C0B4.
 #[derive(Debug)]
 struct DamageScale {
+    ways: u8,
+    modifier: Option<String>,
     /// `_damageMask`, if it filters.
     mask: Option<u32>,
     one_minus: bool,
@@ -167,22 +215,23 @@ pub(in crate::parts) fn damage_scale(
         true => Some(mask?),
         false => None,
     };
-    // Both filters come with the applyWay (T8): one without a list of keys throws there (322C294).
-    let wants = wants! {
-        "_filterApplyWay": "false",
-        "_filterModifierKey": "false",
+    let ways = way_mask(node)?;
+    let modifier = if node.bool("_filterModifierKey")? {
+        Some(node.get("_modifierKey")?.string()?.to_owned())
+    } else {
+        node.ignore(Unused::Native, &["_modifierKey"]);
+        None
     };
-    require(node, Abilities, wants);
-    // Each only under its flag above.
-    node.ignore(Unused::Native, &["_applyWayFilter", "_modifierKey"]);
     let stacks = node.bool("_isStackable");
     let valid = node.bool("_isValidStackCnt");
     let one_minus = node.bool("_isOneMinus");
     let (key, cached) = (
         optional_key(node, "_customKey"),
-        written_key(node, "_cachedDeltaValueToBBKey"),
+        optional_key(node, "_cachedDeltaValueToBBKey"),
     );
     Ok(Box::new(DamageScale {
+        ways,
+        modifier,
         mask,
         one_minus: one_minus?,
         valid: if stacks? { Some(valid?) } else { None },
@@ -206,7 +255,11 @@ impl ActionNode for DamageScale {
         let hit = &mut snapshot.modifier;
         // 322C1DC-1FC: one that is cancelled goes on if it is no damage.
         let gone = hit.is_cancelled() && hit.is_damage();
-        if gone || self.mask.is_some_and(|mask| !within(mask, hit.damage)) {
+        if gone
+            || self.mask.is_some_and(|mask| !within(mask, hit.damage))
+            || hit.apply_way & !self.ways != 0
+            || self.modifier.as_ref().is_some_and(|key| !hit.has_key(key))
+        {
             return false;
         }
         let stack = |valid: bool| {
@@ -244,6 +297,7 @@ const ONE_MINUS: &str = "damage_resistance";
 /// BlockDamage 322A580: takes a hit away, or what a shield has left of it.
 #[derive(Debug)]
 struct BlockDamage {
+    ways: u8,
     /// `_damageMask`, if it filters.
     mask: Option<u32>,
     /// The entry that says how much it can take: `dynamic` with `_useDynamicVar`, or `value` with
@@ -264,9 +318,7 @@ pub(in crate::parts) fn block_damage(
 ) -> Result<Box<dyn ActionNode>> {
     let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
     let filters = node.bool("_filterDamageType");
-    require(node, Abilities, wants! { "_filterApplyWay": "false" });
-    // Only under the flag above.
-    node.ignore(Unused::Native, &["_applyWayFilter"]);
+    let ways = way_mask(node)?;
     // An effect and where it starts.
     let shown = &["_specifyBlockEffect", "_useSource", "_sourceType"];
     node.ignore(Unused::Battle, shown);
@@ -277,6 +329,7 @@ pub(in crate::parts) fn block_damage(
     let numbered = node.bool("_showDamageNumber");
     let (mask, dynamic, fixed) = (mask?, dynamic?, fixed?);
     Ok(Box::new(BlockDamage {
+        ways,
         mask: filters?.then_some(mask),
         most: match () {
             () if dynamic => Some(DYNAMIC),
@@ -308,6 +361,7 @@ impl ActionNode for BlockDamage {
         if hit.is_cancelled()
             || !hit.is_damage()
             || self.mask.is_some_and(other)
+            || hit.apply_way & !self.ways != 0
             || hit.ignores(self.reason)
         {
             return false;
@@ -509,7 +563,7 @@ impl ActionNode for CheckModifierContainsKey {
 
 /// Gives a modifier the key of its node, then that of the board (BattleUtil.AddCustomKeyFromBlackboard
 /// 2BF900C).
-fn add_keys(
+pub(super) fn add_keys(
     modifier: &mut Modifier,
     own: Option<&str>,
     battle: &BattleController,
@@ -653,6 +707,9 @@ impl ActionNode for ModifySp {
 /// AOEDamage 322E594: a hit of the source on everyone whose tile is in the range around the operator (322EE34).
 #[derive(Debug)]
 struct AoeDamage {
+    attack: u8,
+    way: u8,
+    damage_key: Option<String>,
     options: Arc<OptionsData>,
     /// `_rangeId`.
     range: Option<String>,
@@ -675,26 +732,36 @@ pub(in crate::parts) fn aoe_damage(
         "_sourceType": "\"BUFF_SOURCE\"",
         "_targetType": "\"BUFF_OWNER\"",
         "_damageType": "\"MAGICAL\"",
-        "_sourceApplyWay": "\"MELEE\"",
         "_excludeTarget": "false",
         "_useRadius": "false",
         "_useAbilitySelector": "false",
         "_buffs": "[]",
-        "_attackType": "\"NORMAL\"",
-        "_useDamageFromBB": "false",
         "_isNoSourceDamage": "false",
         "_checkTargetAlive": "false",
         "_maxTargetCountKey": "\"\"",
         "_filterType": "\"ALL\"",
     };
     require(node, Abilities, wants);
-    // Each only under its flag above.
-    let unused = &[
-        "_abilityName",
-        "_damageKey",
-        "_radius",
-        "_useDynamicTreeForRadius",
-    ];
+    let attack = one_of(
+        node,
+        "_attackType",
+        &[
+            ("NONE", 0),
+            ("NORMAL", NORMAL),
+            ("SPLASH", SPLASH),
+            ("BUFF", BUFF_ATTACK),
+            ("ADDITION", ADDITION),
+        ],
+        Data("require a SourceAttackType"),
+    )?;
+    let way = way(node, "_sourceApplyWay")?;
+    let damage_key = if node.bool("_useDamageFromBB")? {
+        Some(node.get("_damageKey")?.string()?.to_owned())
+    } else {
+        node.ignore(Unused::Native, &["_damageKey"]);
+        None
+    };
+    let unused = &["_abilityName", "_radius", "_useDynamicTreeForRadius"];
     node.ignore(Unused::Native, unused);
     let effects = &[
         "_createEffect",
@@ -707,6 +774,9 @@ pub(in crate::parts) fn aoe_damage(
     let key = key(node, "_damageScale");
     let custom = optional_key(node, "_modifierKey");
     Ok(Box::new(AoeDamage {
+        attack,
+        way,
+        damage_key,
         options: options?,
         range: range?,
         key: key?.to_owned(),
@@ -738,19 +808,20 @@ impl ActionNode for AoeDamage {
         let (at, direction) = (battle.root_tile(around), battle.unit(around).direction);
         let options = TargetOptions::bind(Arc::clone(&self.options), battle, source);
         for target in battle.find_on_tiles(&range, at, direction, &options) {
-            let atk = battle.unit(source).atk();
-            let mut info = crate::engine::context::AttackInfo::new(atk, DamageType::Arts, scale);
-            let value = battle.calculate_damage(Some(source), target, &mut info, true);
-            let mut bare =
-                crate::engine::context::AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
-            battle.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
-            let mut hit = Modifier::damage(
-                value,
-                &info,
-                Some(ObjectPtr::new(battle, source)),
-                ObjectPtr::new(battle, target),
+            let atk = self.damage_key.as_ref().map_or_else(
+                || battle.unit(source).atk(),
+                |key| battle.fp(board, key, 0.),
             );
-            hit.attack_type = BUFF_ATTACK;
+            let info = crate::engine::context::AttackInfo::new(atk, DamageType::Arts, scale);
+            let mut hit =
+                battle.damage_by_atk(Some(source), target, info, self.damage_key.is_none());
+            if self.damage_key.is_none() {
+                let mut bare =
+                    crate::engine::context::AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
+                battle.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
+            }
+            hit.attack_type = self.attack;
+            hit.apply_way = self.way;
             // 322F34C, then 322F360.
             add_keys(&mut hit, self.custom.as_deref(), battle, board);
             battle.apply_modifier(target, &mut hit, false);

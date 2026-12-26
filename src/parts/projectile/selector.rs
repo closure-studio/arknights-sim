@@ -2,9 +2,7 @@
 //! targets itself. A bounce is in `bounce`.
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, ProjectilePart};
-use crate::engine::{
-    BattleController, Fp, InstanceId, RangeData, RangeOptions, SelectorClass, SelectorRef,
-};
+use crate::engine::{BattleController, Fp, InstanceId, RangeOptions, Search, SelectorRef};
 use crate::entity::{Aim, MountKind, PartRef, ProjectileData, ProjectileEvent, States};
 use crate::math::Vec2;
 use crate::parts::projectile::hit::size;
@@ -12,8 +10,6 @@ use crate::stage::GridPosition;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
-
-pub(crate) type Search = (Arc<dyn SelectorClass>, Option<RangeData>);
 
 /// The fields of SelectorHitBehaviour. What only shows is not here.
 #[derive(Clone, Debug)]
@@ -96,7 +92,7 @@ impl Selects {
     }
     /// _FindTargets_DISPOSE 2EBCC3C.
     fn find(b: &mut BattleController, me: PartRef, at: Vec2) -> Vec<InstanceId> {
-        let found = b.find_targets_at(&Self::selector(b, me), at);
+        let found = b.find_targets_at(&Self::selector(b, me), at, None);
         let found = found.unwrap_or_default();
         b.shot_selects(me.projectile, found.len());
         found

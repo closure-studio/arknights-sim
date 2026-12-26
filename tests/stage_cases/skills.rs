@@ -822,32 +822,21 @@ fn a_projectile_can_handle_buffs_in_every_way() {
 }
 
 #[test]
-fn a_skill_whose_mode_no_run_executes_is_refused() {
+fn a_board_mode_does_not_select_a_component_while_loading() {
     let m = member(SPOT, 0, 0, 1);
     let (_root, prefabs) = skill_with(
         ACTIVE,
         "_buffs.0.blackboard",
         json!([["mode", "40000000", ""]]),
     );
-    let error = load(&MIRROR, &prefabs, &m).err().unwrap();
-    assert!(
-        error.contains("ON_BUFF_START[0]._modeIndex mode 2: require a mode of the operator"),
-        "{error}"
-    );
+    assert!(load(&MIRROR, &prefabs, &m).is_ok());
     // Bubble's second mode uses unsupported hook settings.
     let mut r = record("skill", "skcom_def_up");
     let ability = component(&mut r, ACTIVE);
     *nested(ability, "_buffs.0.templateKey") = json!("switch_mode");
     *nested(ability, "_buffs.0.blackboard") = json!([["mode", "3f800000", ""]]);
     let (_root, prefabs) = edited(&[SLIME, SABER], "skill", "skcom_def_up", &r);
-    let error = load(&MIRROR, &prefabs, &member(BUBBLE, 0, 0, 1))
-        .err()
-        .unwrap();
-    let mode = format!("{BUBBLE}._modes[1]._animatorHooker: require null");
-    assert!(
-        error.contains("ON_BUFF_START[0]._modeIndex mode 1:") && error.contains(&mode),
-        "{error}"
-    );
+    assert!(load(&MIRROR, &prefabs, &member(BUBBLE, 0, 0, 1)).is_ok());
 }
 
 #[test]

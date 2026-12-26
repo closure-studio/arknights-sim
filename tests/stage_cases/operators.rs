@@ -1067,7 +1067,7 @@ fn a_component_is_refused_by_each_field_that_no_run_executes() {
                 let name = "_checkFaceToFirstCastTargetDownAttack";
                 *field(component(r, SHOOT), name) = json!(1);
             },
-            Some("_attack._checkFaceToFirstCastTargetDownAttack"),
+            None,
         ),
         // The range does not turn with the operator then.
         (

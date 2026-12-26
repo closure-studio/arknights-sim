@@ -198,6 +198,10 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
         "SecondaryFilterAdvancedSelector",
         selector::secondary_filter,
     ),
+    ("FilterAttackRangeCoverTileSelector", tile::coverage),
+    ("GroupSelector", selector::group),
+    ("InputTargetOnlySelector", selector::input_only),
+    ("LatestDeployedAllyAttackRangeSelector", selector::latest),
     ("SelfSelector", selector::itself),
     ("TileSelector", tile::tiles),
 ];
@@ -215,7 +219,11 @@ pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("FilterGroupTagTargetValidator", validator::group_tag),
+    ("FilterTargetUnitModeValidator", validator::mode),
+    ("MultiTargetValidator", validator::multi),
+    ("OblvnsAttackRangeValidator", validator::overlap),
     ("TargetValidator", validator::target),
+    ("WithCooldownTargetValidator", validator::cooldown),
 ];
 
 /// By the number of the TileSelector.FilterType.

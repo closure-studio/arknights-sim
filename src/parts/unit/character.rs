@@ -180,7 +180,7 @@ impl UnitClass for CharacterClass {
                 battle.release_all(id);
                 // 2B72174.
                 if !self.fixed_dead {
-                    battle.face_front(id);
+                    battle.face_front(id, true);
                 }
                 let uid = battle.instance_uid(id);
                 battle.record(Event::Die { uid });

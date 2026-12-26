@@ -16,7 +16,7 @@ use crate::entity::{
 };
 use crate::parts::NODES;
 use crate::parts::buff::BuffTable;
-use crate::parts::node::{Castable, Own, Site, Subject, Templates, User};
+use crate::parts::node::{Site, Subject, Templates, User};
 use crate::read::{Failure, Log, Object, Result};
 use crate::stage::Run;
 use crate::trace::Event;
@@ -613,13 +613,6 @@ fn attempt(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String, Vec<Fai
     let nodes = [NODES, &[("Echo", echo)]].concat();
     let (buffs, breaks) = (BuffTable::new(&data), BTreeMap::new());
     let mut templates = Templates::new(&nodes, &raw, (&buffs, &breaks), (&data, &DATA.1));
-    let castable = |index| Castable {
-        name: ability_name(index),
-        buffs: true,
-    };
-    templates.own = Own {
-        abilities: Ok((0..64).map(castable).collect()),
-    };
     let to = Subject { own: true };
     let user = User {
         log: &log,
@@ -878,6 +871,33 @@ fn on_hit(
     let draws = rows.filter(|row| matches!(row.event, Event::Draw { .. }));
     let draws = draws.count();
     (b, snapshot, draws)
+}
+
+#[test]
+fn hit_filters_require_the_way_and_the_custom_key() {
+    let scale = damage_scale(0.5)
+        .but("_filterApplyWay", true.into())
+        .but("_applyWayFilter", "MELEE".into())
+        .but("_filterModifierKey", true.into())
+        .but("_modifierKey", "normal_attack".into());
+    for (way, key, expected) in [
+        (1, false, 100),
+        (2, true, 100),
+        (3, true, 100),
+        (1, true, 50),
+    ] {
+        let (_, s, _) = on_hit(std::slice::from_ref(&scale), BUFF, |hit| {
+            hit.apply_way = way;
+            if key {
+                hit.add_key("normal_attack");
+            }
+        });
+        assert_eq!(s.modifier.value(), Fp::from(expected));
+    }
+    let skip = evade("PHYSICAL", 1.).but("_applyWayFilter", "RANGED".into());
+    let (_, s, draws) = on_hit(&[skip], BUFF, |hit| hit.apply_way = 1);
+    assert!(!s.modifier.is_cancelled());
+    assert_eq!(draws, 0);
 }
 
 /// 32E3520: the condition runs whatever its source and its own condition say, here IfNot first in its list and

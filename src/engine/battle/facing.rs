@@ -6,12 +6,11 @@ use crate::engine::{BuffEvent, InstanceId};
 use crate::math::{Vec2, within};
 
 impl BattleController {
-    pub(super) fn face_target(&mut self, owner: InstanceId, target: InstanceId) {
+    pub(super) fn face_point(&mut self, owner: InstanceId, (a, b): Vec2, forced: bool) {
         let [x, y, _] = self.root_position(owner);
-        let [a, b, _] = self.root_position(target);
         // Facing changes at cast, not launch, and never within 0.2 (Entity.FaceToTarget 27B67C4).
         if !within((x, y), (a, b), 0.2) {
-            self.face_to(owner, (a - x, b - y), false, false);
+            self.face_to(owner, (a - x, b - y), forced, false);
         }
     }
 
@@ -39,6 +38,7 @@ impl BattleController {
         }
         self.raise(BuffEvent::BeforeDirectionChange, id, Layer::default());
         self.unit_mut(id).direction = direction;
+        self.unit_mut(id).attack_tiles = [None, None];
         self.raise(BuffEvent::DirectionChanged, id, Layer::default());
     }
 
@@ -46,12 +46,16 @@ impl BattleController {
     /// (26A62F4-FC).
     pub(crate) fn show_front(&mut self, id: InstanceId) {
         if self.unit(id).pose().back {
-            self.face_front(id);
+            self.face_front(id, true);
         }
     }
     /// The forced Entity.FaceToFront 27B64AC, which leans to the side it faces (26A4C0C).
-    pub(crate) fn face_front(&mut self, id: InstanceId) {
+    pub(crate) fn face_front(&mut self, id: InstanceId, forced: bool) {
         let side = if self.unit(id).left { -0.5 } else { 0.5 };
-        self.face_to(id, (side, -1.), true, false);
+        self.face_to(id, (side, -1.), forced, false);
+    }
+    pub(crate) fn face_direction(&mut self, id: InstanceId, forced: bool) {
+        let to = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(self.unit(id).direction)];
+        self.face_to(id, to, forced, false);
     }
 }

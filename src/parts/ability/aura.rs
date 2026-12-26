@@ -120,8 +120,7 @@ impl Aura {
         }
         let ptr = ObjectPtr::new(b, target);
         let v = &self.grants.check;
-        let options = TargetOptions::bind(v.options.clone(), b, owner);
-        if !options.verify_any_side(b, target) || !v.class.validates(b, target) {
+        if !b.validator_takes(v, a, target, true) {
             return false;
         }
         if contains(b, a, ptr) {
@@ -154,6 +153,7 @@ impl AbilityClass for Aura {
         data: &Assignment,
     ) {
         Passive.set_data(b, a, owner, data);
+        b.set_validator(a, &self.grants.check);
         let range = b.ability(a).collider.clone().expect("an aura has a range");
         b.reset_range(&range, &data.range, &b.targeting(a).board);
     }
@@ -230,7 +230,7 @@ impl AbilityClass for Aura {
             let target = ptr.lock(b);
             let valid = target.is_some_and(|id| self.enter(b, a, id));
             if self.real_check && !valid {
-                take(b, a, ptr, true);
+                take(b, a, ptr, self.leave);
             }
             if target.is_none() || valid && !self.real_check {
                 b.ability_mut(a)
@@ -269,10 +269,10 @@ struct Watching {
     timer: Option<PeriodicTimer>,
 }
 impl GlobalAura {
-    fn valid(&self, b: &BattleController, a: &AbilityRef, id: InstanceId) -> bool {
+    fn valid(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) -> bool {
         b.alive(id)
             && (!self.exclude_reborn || !b.is_reborning(id))
-            && b.validator_takes(&self.grants.check, b.ability_owner(a), id)
+            && b.validator_takes(&self.grants.check, a, id, false)
     }
     fn deal(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) {
         if !contains(b, a, ObjectPtr::new(b, id)) && self.valid(b, a, id) {
@@ -296,17 +296,13 @@ impl GlobalAura {
         let p = ObjectPtr::new(b, id);
         match event {
             BattleEvent::RallypointDead => {
-                take(b, a, p, true);
+                take(b, a, p, false);
                 return;
             }
+            _ if self.only_initial && b.ability(a).owner != p => return,
             BattleEvent::RallypointlikeSwitch if self.durable => return,
             BattleEvent::RallypointlikeSwitch => take(b, a, p, true),
             BattleEvent::UnitReborn if self.remove_first => take(b, a, p, true),
-            BattleEvent::UnitBorn | BattleEvent::RallypointReborn
-                if self.only_initial && b.ability(a).owner != p =>
-            {
-                return;
-            }
             _ => {}
         }
         self.deal(b, a, id);
@@ -319,6 +315,18 @@ impl AbilityClass for GlobalAura {
     fn init_state(&self, state: &mut States) {
         state.add(Recipients::default());
         state.add(Watching::default());
+    }
+    // 307D57C: ready at assignment; reattaching preserves the remainder.
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        Passive.set_data(b, a, owner, data);
+        b.set_validator(a, &self.grants.check);
+        b.ability_mut(a).own.get_mut::<Watching>().timer = self.interval.map(PeriodicTimer::new);
     }
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
         Passive.attach(b, a, owner, dummy);
@@ -364,11 +372,6 @@ impl AbilityClass for GlobalAura {
                 .subscriptions
                 .push((UnitEvent::AppearOrDisappear, cb));
         }
-        b.ability_mut(a).own.get_mut::<Watching>().timer = self.interval.map(|period| {
-            let mut timer = PeriodicTimer::new(period);
-            timer.restart();
-            timer
-        });
     }
     fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
         Passive.tick_ability(b, a, dt);
@@ -382,8 +385,7 @@ impl AbilityClass for GlobalAura {
         }
     }
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
-        let state = std::mem::take(b.ability_mut(a).own.get_mut::<Watching>());
-        for (event, cb) in state.events {
+        for (event, cb) in std::mem::take(&mut b.ability_mut(a).own.get_mut::<Watching>().events) {
             b.events.forget(event, &cb);
         }
         self.grants.clear(b, a, self.include_reborn, self.by_key);

@@ -3,8 +3,8 @@
 use super::hit::Around;
 use crate::engine::projectile::{ProjectilePart, Scaling, Touch};
 use crate::engine::{
-    BattleController, Fp, InstanceId, ObjectPtr, OptionsData, RangeRef, Shape, TargetOptions,
-    Validator,
+    BattleController, Checks, Fp, InstanceId, ObjectPtr, OptionsData, RangeRef, Shape,
+    TargetOptions, Validator,
 };
 use crate::entity::{Aim, PartRef, States};
 use std::sync::Arc;
@@ -30,6 +30,7 @@ struct Waiting {
     ticks: u32,
     /// m_invalidTarget: they are within and not taken.
     refused: Vec<ObjectPtr>,
+    checks: Checks,
 }
 impl AuraHit {
     fn options(b: &BattleController, me: PartRef) -> &TargetOptions {
@@ -43,10 +44,15 @@ impl AuraHit {
     /// _DoTargetCheckAndEnter 2E980E4: false for one that it does not take now.
     fn enter(&self, b: &mut BattleController, me: PartRef, target: InstanceId) -> bool {
         let id = me.projectile;
-        let check = self.check.as_ref();
         let takes = b.alive(target)
             && Self::options(b, me).verify_any_side(b, target)
-            && check.is_none_or(|check| b.shot_validates(id, check, target));
+            && self.check.as_ref().is_none_or(|check| {
+                // 2E99F7C: it asks for no side.
+                let mut checks = std::mem::take(&mut b.shot_part_mut::<Waiting>(me).checks);
+                let takes = b.shot_validates(id, (check, &mut checks), target, true);
+                b.shot_part_mut::<Waiting>(me).checks = checks;
+                takes
+            });
         if !takes {
             return false;
         }
@@ -70,7 +76,13 @@ impl ProjectilePart for AuraHit {
         let options = b.shot_options(me.projectile, self.options.clone());
         let range = b.shot_part::<Waiting>(me).range.clone();
         let range = self.around.reset(b, me, range, false);
+        let mut checks = Checks::new();
+        if let Some(check) = &self.check {
+            let board = b.board(Some(&b.shot(me.projectile).payload.board));
+            check.set_data(board, &mut checks);
+        }
         *b.shot_part_mut(me) = Waiting {
+            checks,
             range,
             options: Some(options),
             ..Waiting::default()
@@ -80,7 +92,10 @@ impl ProjectilePart for AuraHit {
         }
     }
     /// 2E98E04 and _UpdateInvalidTarget 30725BC, which walks backwards.
-    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        let mut checks = std::mem::take(&mut b.shot_part_mut::<Waiting>(me).checks);
+        b.tick_checks(&mut checks, dt);
+        b.shot_part_mut::<Waiting>(me).checks = checks;
         if !b.shot_part::<Waiting>(me).watches {
             if !b.shot(me.projectile).reached {
                 return;

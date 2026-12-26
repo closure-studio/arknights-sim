@@ -82,7 +82,14 @@ impl BattleController {
                 b.skill_cast_end(id, a, reason);
             }
         }));
+        let fields = self.skill(id).fields.clone();
+        if let Some(v) = &fields.begin_validator {
+            self.set_validator(&a, v);
+        }
         self.skill_event(id, SkillEvent::Assign);
+        if let Some(v) = &fields.validator {
+            self.set_validator(&a, v);
+        }
         self.skill_event(id, SkillEvent::Postprocess);
         if let Some(t) = self.skill_trigger(id) {
             self.reset_trigger(&t, &self.targeting(&a));
@@ -241,21 +248,27 @@ impl BattleController {
                 || u.has(Flag::SkillActivableInAbnormal)
                 || u.can_use_ability() && !u.has(Flag::Levitate))
     }
-    pub(crate) fn basic_available(&self, id: InstanceId) -> bool {
-        let s = self.skill(id);
-        s.kind != SkillType::Passive
-            && self.enough(id)
-            && self.skill_owner_ready(id)
-            && s.fields
-                .validator
-                .as_ref()
-                .is_none_or(|v| self.validator_takes(v, id, id))
+    pub(crate) fn skill_faces_down(&self, id: InstanceId) -> bool {
+        crate::entity::parse_direction(self.unit(id).face_to, 0.) == 2
     }
-    pub(crate) fn cast_available(&self, id: InstanceId) -> bool {
+    pub(crate) fn basic_available(&mut self, id: InstanceId) -> bool {
+        if self.skill(id).kind == SkillType::Passive
+            || !self.enough(id)
+            || !self.skill_owner_ready(id)
+        {
+            return false;
+        }
+        let fields = self.skill(id).fields.clone();
+        fields
+            .validator
+            .as_ref()
+            .is_none_or(|v| self.validator_takes(v, &self.main_skill(id), id, false))
+    }
+    pub(crate) fn cast_available(&mut self, id: InstanceId) -> bool {
         !self.used_up(id) && self.ready(&self.main_skill(id)) && self.basic_available(id)
     }
-    pub(crate) fn skill_available(&self, id: InstanceId) -> bool {
-        self.has_skill(id) && self.skill(id).class.available(self, id)
+    pub(crate) fn skill_available(&mut self, id: InstanceId) -> bool {
+        self.has_skill(id) && self.skill(id).class.clone().available(self, id)
     }
     pub(crate) fn progress_action(
         &mut self,
@@ -393,10 +406,11 @@ impl BattleController {
             return s.class.clone().retrigger(self, id);
         }
         if !(s.kind == SkillType::Manual && self.skill_available(id)
-            || s.class.discardable(self, id))
+            || self.skill(id).class.discardable(self, id))
         {
             return false;
         }
+        let s = self.skill(id);
         if !remote
             && s.state.chanting
             && !s
@@ -444,16 +458,16 @@ impl BattleController {
             .fields
             .begin_down
             .as_ref()
-            .filter(|_| self.looks_down(&a))
+            .filter(|_| self.skill_faces_down(id))
             .or(s.fields.begin.as_ref())
             .cloned();
-        let valid = s
-            .fields
+        let fields = s.fields.clone();
+        let valid = fields
             .begin_validator
             .as_ref()
-            .is_none_or(|v| self.validator_takes(v, id, id));
-        let stop = s.fields.force_front;
-        let check = s.fields.precheck;
+            .is_none_or(|v| self.validator_takes(v, &a, id, false));
+        let stop = fields.force_front;
+        let check = fields.precheck;
         if valid
             && (key.is_some() || chant.is_some())
             && self.skill_available(id)
@@ -463,7 +477,7 @@ impl BattleController {
                     .is_none_or(|t| self.search_trigger(&t, false)))
         {
             if stop {
-                self.face_front(id);
+                self.face_front(id, true);
             }
             self.skill_event(id, SkillEvent::BeforeAnimation);
             if self.skill(id).fields.early_voice {

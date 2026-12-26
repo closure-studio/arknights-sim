@@ -678,10 +678,22 @@ fn a_node_writes_to_the_board_of_a_buff() {
     ] {
         assert_eq!(written(node.clone()), expected, "{node:?}");
     }
-    // What loading has read by these entries would not be all that a node can mean.
-    for key in ["Mode", "ability_name"] {
-        let refusal = refused(node().but("_blackboardKey", key.into()));
-        assert_eq!(refusal.0, "_blackboardKey");
+    for key in ["Mode", "ability_name", "element_type"] {
+        let (mut b, id, _) = neighbours();
+        let uid = b.put(id, Some(id), alone("own"));
+        let mut snapshot = Snapshot {
+            buff: Some(BuffId { target: id, uid }),
+            source: Some(id),
+            target: Some(id),
+            ..b.snapshot()
+        };
+        assert!(run_as(
+            &mut b,
+            &[node().but("_blackboardKey", key.into())],
+            BUFF,
+            &mut snapshot
+        ));
+        assert_eq!(b.board(b.unit(id).buffs.board(uid)).number(key), Some(7.));
     }
 }
 

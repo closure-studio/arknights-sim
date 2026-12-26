@@ -522,6 +522,31 @@ fn read_mode(
                 .map(|t| t.set_up(src.searches))
         })
         .transpose()?;
+    let mut display = |s: &super::Slot<'_, '_>| {
+        let invalid = || f.reject("_rangeToShow", Data("require a selector of this mode"));
+        let Some(k) = s.target(&h.ids).map_err(|_| invalid())? else {
+            return Ok(None);
+        };
+        let component = h.components.get(&k).ok_or_else(invalid)?;
+        let selector = search::selector(f, h, Some(component.id), src.character, false)?;
+        Ok(Some(selector.set_up(src.searches)))
+    };
+    let primary = own
+        .get("_rangeToShow")
+        .map_err(|_| f.reject("_rangeToShow", Data("require a range selector or null")))?;
+    let primary = display(&primary)?;
+    let mut extra_display = Vec::new();
+    let invalid = || f.reject("_extraRangesToShow", Data("require range selectors"));
+    for slot in own
+        .get("_extraRangesToShow")
+        .map_err(|_| invalid())?
+        .elements()
+        .map_err(|_| invalid())?
+    {
+        if let Some(id) = display(&slot)? {
+            extra_display.push(id);
+        }
+    }
     let follows = own.on(f, Abilities, "_updateAttackRangeExtendByAttributeDirty")?;
     if let Some(t) = trigger.filter(|_| follows) {
         src.searches.follows.push(t);
@@ -549,6 +574,8 @@ fn read_mode(
     own.close(f);
     Ok(ModeSpec {
         path_id: mode.path_id,
+        display: primary,
+        extra_display,
         refusal: None,
         combat: combat?,
         attack: attack?,
@@ -861,6 +888,8 @@ impl PrefabData {
                 } else {
                     Log::load(read).unwrap_or_else(|e| ModeSpec {
                         path_id: def.path_id,
+                        display: None,
+                        extra_display: Vec::new(),
                         refusal: Some(Refusal(Arc::new(e))),
                         combat: None,
                         attack: None,
@@ -909,6 +938,7 @@ impl PrefabData {
                 strike: None,
                 default_mode: 0,
                 assigned: Vec::new(),
+                common_radius: -1.,
                 trait_board: None,
                 clips,
                 body,
