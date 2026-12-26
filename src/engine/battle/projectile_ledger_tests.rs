@@ -24,9 +24,12 @@ use crate::parts::ability::heal::{Heal, RangedHeal};
 use crate::parts::ability::passive::Passive;
 use crate::parts::ability::ranged::Lost;
 use crate::parts::projectile::action::Adds;
+use crate::parts::projectile::aura::AuraHit;
 use crate::parts::projectile::class::{self, LifeType};
 use crate::parts::projectile::hit::Hit;
-use crate::parts::projectile::movement::{AttachTo, Call, Flight, Motion, Moving, Paracurve};
+use crate::parts::projectile::movement::{
+    Advanced, AttachTo, Call, Flight, Motion, MoveType, Moving, Paracurve,
+};
 use crate::parts::projectile::selector::{Plain, Selected, Selects};
 use crate::stage::prefab::shipped::Shipped;
 use std::sync::Arc;
@@ -768,4 +771,222 @@ fn what_a_shot_is_given_outlives_a_new_list_of_its_ability() {
     let hp = b.unit(one).hp;
     b.hit_with(id, one, false);
     assert_eq!(hp - b.unit(one).hp, Fp::from(200));
+}
+
+/// From one place to another, with the ability `a`.
+fn between(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    data: &Arc<ProjectileData>,
+    [start, target]: [[f32; 3]; 2],
+) -> InstanceId {
+    b.launch(Launch {
+        data,
+        from: Origin::Ability(a.clone()),
+        start: Aim::Fixed(start),
+        target: Aim::Fixed(target),
+    })
+}
+/// 2ED077C: the way that is left over the time that is left, of which the step itself has already gone. Over three
+/// tiles in a second that is 3/29 a step, whatever its speed is.
+#[test]
+fn a_shot_that_flies_by_its_lifetime_is_there_just_before_it_ends() {
+    let way = Advanced {
+        way: MoveType::TraceInLifetime,
+        ..advanced(50.)
+    };
+    let class = class::Simple {
+        forces_on_reach: true,
+        ..piercing(1.)
+    };
+    let shot = Arc::new(made("test", class, vec![part(flight(), way)]));
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = between(&mut b, &a, &shot, [[2., 2., 0.], [5., 2., 0.]]);
+    for ticks in 1..=28 {
+        run_for(&mut b, 1);
+        let x = b.shot(id).position[0];
+        assert!(
+            (x - 2. - 3. * ticks as f32 / 29.).abs() < 0.002,
+            "{ticks} {x}"
+        );
+    }
+    assert!(!motion(&b, id).reached);
+    assert_eq!(gone_after(&mut b, id, 1), 1);
+    // The way is counted anew for a target that walks away.
+    let id = fire(&mut b, &a, &shot, one);
+    let uid = b.instance_uid(id);
+    run_for(&mut b, 14);
+    b.enemy_mut(one).slide_to((8., 2.));
+    assert_eq!(gone_after(&mut b, id, 30), 15);
+    assert_eq!(impacts(&b, uid)[0].0, b.instance_uid(one));
+}
+
+/// `_hitTargetNoDamage` 2E98390: the hit has a scale of zero, and is one all the same.
+#[test]
+fn a_harmless_aura_hits_without_a_damage() {
+    for (harmless, damage) in [(false, 200), (true, 0)] {
+        let within = AuraHit {
+            options: enemies(),
+            check: None,
+            around: hit(0.2).around,
+            on_reach: false,
+            harmless,
+            ticks: 10,
+        };
+        let shot = Arc::new(made("test", piercing(60.), vec![Arc::new(within)]));
+        let (mut b, a, [one, ..]) = field(shot.clone());
+        let own = owner(&b);
+        b.overwrite_raw(own, Attribute::Atk, Fp::from(100), true);
+        let id = fire(&mut b, &a, &shot, one);
+        let uid = b.instance_uid(id);
+        b.shot_mut(id).position = b.root_position(one);
+        let hp = b.unit(one).hp;
+        run_for(&mut b, 2);
+        assert_eq!(impacts(&b, uid), [(b.instance_uid(one), 0, 1)]);
+        assert_eq!(hp - b.unit(one).hp, Fp::from(damage), "{harmless}");
+    }
+}
+
+fn curve() -> Paracurve {
+    Paracurve {
+        speed: 3.,
+        raise: 1.,
+        threshold: 0.,
+        delay: None,
+        once: false,
+        comes_back: false,
+        back_scale: 0.,
+        inverse: false,
+        random_inverse: false,
+        random_raise: None,
+    }
+}
+const WAY: [[f32; 3]; 2] = [[2., 2., 0.], [5., 2., 0.]];
+/// 2EEDAC4: a second for three tiles and one of height make a gravity of 8 and a start of 4 upwards. An inverse curve
+/// begins with 4 downwards. Chance decides first about that and then about the height.
+#[test]
+fn a_curve_can_be_flat_inverse_or_by_chance() {
+    let up = -4. * FIXED_DELTA_TIME_FP.as_float();
+    let first = |b: &BattleController, a: &AbilityRef, kind: Paracurve| {
+        let mut b = b.clone();
+        let shot = Arc::new(made("test", piercing(9.), vec![part(flight(), kind)]));
+        let id = between(&mut b, a, &shot, WAY);
+        let draw = b.random_imp().value();
+        run_for(&mut b, 1);
+        (b.shot(id).position[2], draw)
+    };
+    let (b, a, _) = field(arrow("none", 1., 1.));
+    let none = b.clone().random_imp().value();
+    let flat = |threshold| Paracurve {
+        threshold,
+        ..curve()
+    };
+    let inverse = Paracurve {
+        inverse: true,
+        ..curve()
+    };
+    for (kind, height) in [
+        (curve(), up),
+        (flat(2.9), up),
+        (flat(3.), 0.),
+        (inverse, -up),
+    ] {
+        let (z, draw) = first(&b, &a, kind.clone());
+        assert!((z - height).abs() < 0.0001, "{kind:?} {z}");
+        assert_eq!(draw, none);
+    }
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        let (mut b, mut draws) = (b.clone(), b.clone());
+        for _ in 0..seen.len() {
+            b.random_imp().value();
+            draws.random_imp().value();
+        }
+        let turned = draws.dice(0.5, "test");
+        let raise = draws.random_imp().range_float(0.5, 1.5);
+        let kind = Paracurve {
+            random_inverse: true,
+            random_raise: Some((0.5, 1.5)),
+            ..curve()
+        };
+        let (z, draw) = first(&b, &a, kind);
+        let height = if turned { -raise * up } else { raise * up };
+        assert!((z - height).abs() < 0.0001, "{turned} {raise} {z}");
+        assert_eq!(draw, draws.random_imp().value());
+        seen.push(turned);
+    }
+    assert!(seen.contains(&true) && seen.contains(&false));
+}
+/// 2EEF5CC and 2EEF830: it stays for its delay. After that alone it flies back to its source, at another speed.
+#[test]
+fn a_curve_stays_where_it_lands_or_comes_back() {
+    let scene = |kind, board: Option<f32>| {
+        let shot = Arc::new(made("test", piercing(9.), vec![part(flight(), kind)]));
+        let (mut b, a, _) = field(shot.clone());
+        if let Some(delay) = board {
+            b.assign_ability_board(&a, "projectile_delay_time", BlackboardValue::Number(delay));
+        }
+        let id = between(&mut b, &a, &shot, WAY);
+        (b, id)
+    };
+    let delayed = Paracurve {
+        delay: Some(0.5),
+        ..curve()
+    };
+    // 0.1 a step: after 29 it is a tenth away.
+    let landed = |b: &mut BattleController, id| {
+        run_for(b, 28);
+        assert!(!motion(b, id).reached);
+    };
+    let (mut b, id) = scene(curve(), None);
+    landed(&mut b, id);
+    let steps = gone_after(&mut b, id, 2);
+    for (board, wait) in [(None, 14), (Some(0.2), 5), (Some(0.), 0)] {
+        let (mut b, id) = scene(delayed.clone(), board);
+        landed(&mut b, id);
+        assert_eq!(gone_after(&mut b, id, 40), steps + wait, "{board:?}");
+    }
+    let back = |delay| Paracurve {
+        delay,
+        comes_back: true,
+        back_scale: 0.5,
+        ..curve()
+    };
+    let (mut b, id) = scene(back(None), None);
+    landed(&mut b, id);
+    assert_eq!(
+        gone_after(&mut b, id, 2),
+        steps,
+        "without a delay it just ends"
+    );
+    let shot = Arc::new(made(
+        "test",
+        piercing(9.),
+        vec![part(flight(), back(Some(0.2)))],
+    ));
+    let (mut b, a, _) = field(shot.clone());
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([5., 2., 0.]));
+    let [x, y, _] = b.mount_point(owner(&b), MountKind::HIT);
+    let own = ObjectPtr::new(&b, id);
+    let mut way = Vec::new();
+    while own.lock(&b).is_some() && way.len() < 200 {
+        let [x, y, _] = b.shot(id).position;
+        way.push((x, y));
+        run_for(&mut b, 1);
+    }
+    let long = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| (ax - bx).hypot(ay - by);
+    let steps: Vec<_> = way.windows(2).map(|at| long(at[0], at[1])).collect();
+    assert!((steps[10] - 0.1).abs() < 0.0003, "{steps:?}");
+    // It rests at both ends for its delay, and flies half as fast in between.
+    let rests: Vec<_> = steps.split(|&step| step > 0.0001).collect();
+    let rests: Vec<_> = rests
+        .iter()
+        .map(|own| own.len())
+        .filter(|&own| own > 0)
+        .collect();
+    assert_eq!(rests.len(), 2, "{steps:?}");
+    assert!(rests.iter().all(|rest| (4..=6).contains(rest)), "{rests:?}");
+    let slow = steps[steps.len() - rests[1] - 3];
+    assert!((slow - 0.05).abs() < 0.0003, "{steps:?}");
+    assert!(long(*way.last().unwrap(), (x, y)) <= 0.1);
 }
