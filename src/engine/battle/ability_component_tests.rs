@@ -2,6 +2,7 @@
 use super::ability_tests::{SPOT, load};
 use super::buff_tests::{buff, keys, run_for};
 use super::event_tests::{costs, heard};
+use super::projectile_tests::{OVER, arrow, fire, shooter};
 use super::side_tests::{advance_until, start};
 use crate::engine::ability::{
     AbilityClass, Animated, AttackHook, BasicAttack, BehaviourClass, Channel, Clock, EasyToStart,
@@ -15,7 +16,7 @@ use crate::engine::{
 use crate::entity::{
     AbilityEvent, AbilityRef, AbilitySpec, Animation, Assignment, Attribute, BuffData,
     ComponentKey, Contacts, DamageType, Family, FinishReason, Metadata, Mode, NORMAL, PartState,
-    Replaced, Shot, Spared, SpeedTiming, TargetSource, TargetTiming, Timeline,
+    Replaced, Spared, SpeedTiming, TargetSource, TargetTiming, Timeline, Toucher,
 };
 use crate::parts::ability::{attack, aura, buff as ability_buff, group, passive};
 use crate::parts::behaviour::counter::{Count, EventCounter};
@@ -120,7 +121,7 @@ impl crate::entity::ModeSpec {
     }
 }
 
-fn owner() -> (BattleController, InstanceId) {
+pub(super) fn owner() -> (BattleController, InstanceId) {
     let mut b = start(load("main_00-01", &[(SPOT, 160, (2, 2), 3)]));
     advance_until(&mut b, |b| {
         b.operators()
@@ -161,7 +162,7 @@ pub(super) fn spec(class: impl AbilityClass + 'static) -> AbilitySpec {
         children: Vec::new(),
     }
 }
-fn install(b: &mut BattleController, id: InstanceId, spec: AbilitySpec) -> AbilityRef {
+pub(super) fn install(b: &mut BattleController, id: InstanceId, spec: AbilitySpec) -> AbilityRef {
     let a = b.make_abilities(id, &[spec]).pop().unwrap();
     b.give_ability(&a, id, &assignment());
     b.attach_ability(&a, id, false);
@@ -350,7 +351,7 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
                 speed: 1.,
                 looping: false,
                 faces: [Some(t.clone()), Some(t)],
-                muzzle: None,
+                mounts: Default::default(),
             }),
         );
     }
@@ -404,7 +405,7 @@ fn active_buffs_outlive_the_cast_and_are_removed_before_the_timer_is_cleared() {
     assert!(!keys(&b, id).contains(&"long"));
 }
 
-fn basic() -> BasicAttack {
+pub(super) fn basic() -> BasicAttack {
     BasicAttack {
         base: animated(),
         kind: DamageType::Physical,
@@ -422,20 +423,10 @@ fn basic() -> BasicAttack {
 fn shared_cache_follows_the_last_handout_but_not_node_replacement() {
     // D05: object/projectile.rs::launch kept the first value per shot instead.
     let (mut b, id) = owner();
-    let shot = Shot {
-        key: "projectile_arrow".into(),
-        speed: 1.,
-        lifetime: Fp::from(5),
-        arc: None,
-    };
     let a = install(
         &mut b,
         id,
-        spec(attack::RangedAttack {
-            base: basic(),
-            shot,
-            cached: Some(true),
-        }),
+        spec(shooter(basic(), arrow("projectile_arrow", 1., 5.))),
     );
     let old = b.damage_node(&a).unwrap();
     assert_eq!(b.hit_state(&old).attack(None), None);
@@ -453,7 +444,8 @@ fn shared_cache_follows_the_last_handout_but_not_node_replacement() {
     b.scale_attack(&a, Fp::from(3), false);
     b.scale_attack(&a, Fp::from(4), false);
     assert_eq!(b.hit_state(&old).scale, Fp::from(8));
-    assert!(b.scale_shot(&a, Fp::from(1), true));
+    // It tells the scale of the prefab, which a caller for one hit gives back.
+    assert_eq!(b.scale_shot(&a, Fp::from(1), OVER), Some(Fp::from(2)));
     let new = b.damage_node(&a).unwrap();
     assert_ne!(old, new);
     assert_eq!(b.hit_state(&new).attack(None), None);
@@ -467,31 +459,25 @@ fn shared_cache_follows_the_last_handout_but_not_node_replacement() {
 fn two_flying_shots_keep_the_last_cache_on_the_retired_node() {
     // D05: 268BC30 hands out one action list, 30181C8 replaces it for future handouts.
     let (mut b, id) = owner();
-    let shot = Shot {
-        key: "test".into(),
-        speed: 10.,
-        lifetime: Fp::from(1),
-        arc: None,
-    };
+    let shot = arrow("test", 10., 1.);
     let a = install(
         &mut b,
         id,
-        spec(attack::RangedAttack {
-            base: BasicAttack {
+        spec(shooter(
+            BasicAttack {
                 kind: DamageType::Pure,
                 ..basic()
             },
-            shot: shot.clone(),
-            cached: Some(true),
-        }),
+            shot.clone(),
+        )),
     );
     let hp = b.unit(id).hp;
     for atk in [3, 5] {
         b.overwrite_raw(id, Attribute::Atk, Fp::from(atk), true);
-        b.launch_ability(&a, id, &shot);
+        fire(&mut b, &a, &shot, id);
     }
     assert_eq!(b.unit(id).hp, hp);
-    assert!(b.scale_shot(&a, Fp::from(7), true));
+    assert_eq!(b.scale_shot(&a, Fp::from(7), OVER), Some(Fp::from(2)));
     b.overwrite_raw(id, Attribute::Atk, Fp::from(11), true);
     run_for(&mut b, 5);
     assert_eq!(hp - b.unit(id).hp, Fp::from(2 * 5 * 2));
@@ -573,7 +559,7 @@ fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
             faces: [Some(timeline.clone()), Some(timeline)],
             looping: false,
             speed: 1.,
-            muzzle: None,
+            mounts: Default::default(),
         }),
     );
     let mut s = spec(attack::MultiAttack {
@@ -810,7 +796,7 @@ fn multiple_colliders_only_notify_on_zero_crossings() {
     let (b, id) = owner();
     let a = b.channel(id, Channel::Attack).unwrap();
     let range = b.unit(id).ranges.first().unwrap().clone();
-    let mut watch = Contacts::new(a, range);
+    let mut watch = Contacts::new(Toucher::Aura(a, range));
     let ptr = ObjectPtr::new(&b, id);
     let events: Vec<_> = [0, 1, 2, 1, 0, 0]
         .into_iter()
@@ -1177,12 +1163,12 @@ fn a_heal_and_its_element_node_use_independent_scales() {
         force_cached: false,
     };
     let a = install(&mut b, id, spec(heal));
-    let original = b.heal_node(&a).unwrap();
+    let original = Heal::main_node(&b, &a).unwrap();
     assert_eq!(b.hit_state(&original).scale, Fp::from(1));
     assert!(b.damage_node(&a).is_none());
     assert_eq!(b.purpose(&a) & 3, 2);
-    assert!(b.scale_shot(&a, Fp::from(3), false));
-    let next = b.heal_node(&a).unwrap();
+    assert_eq!(b.scale_shot(&a, Fp::from(3), OVER), Some(Fp::from(1)));
+    let next = Heal::main_node(&b, &a).unwrap();
     assert_ne!(original, next);
     assert_eq!(b.hit_state(&next).scale, Fp::from(3));
     assert_eq!(b.hit_state(&original).scale, Fp::from(1));

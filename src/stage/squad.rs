@@ -8,7 +8,7 @@ use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage};
 use crate::engine::{Attribute, Blackboard, Fp, Panel, RangeOptions, RangeTable, UnitClass};
 use crate::entity::{
     ATTRIBUTES, Assignment, AttributeRow, BuffData, BuffTemplate, Casting, Combat, ComponentKey,
-    Family, Masks, Replacement, Skill,
+    Family, Masks, ProjectileData, Replacement, Skill,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
@@ -140,6 +140,8 @@ pub struct Run {
     /// The entries of buff_table.json that the breaks of the elements bring, by key: those of every element that
     /// a node of the battle can hurt.
     pub(crate) breaks: BTreeMap<String, Arc<BuffData>>,
+    /// The projectiles that a node can launch, by key.
+    pub(crate) shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Empty without a squad, when no one looks for a target.
     pub(crate) ranges: RangeTable,
     pub(crate) operations: Vec<Request>,
@@ -424,6 +426,7 @@ type Squad = (
     Vec<Result<Operator>>,
     BTreeMap<String, BuffTemplate>,
     BTreeMap<String, Arc<BuffData>>,
+    BTreeMap<String, Arc<ProjectileData>>,
     RangeTable,
 );
 
@@ -450,9 +453,12 @@ fn squad(
     let known = rows
         .iter()
         .filter_map(|(m, row)| Some((m, row.as_ref().ok()?)));
-    let requests =
-        known.flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
-    let raw = collect::templates(log, data, requests);
+    let requests = known
+        .clone()
+        .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
+    let launchers =
+        known.flat_map(|(m, row)| prefabs.launchers(&m.character, &row.parameters, &row.prefabs));
+    let raw = collect::templates(log, data, requests, prefabs, launchers);
     let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
     let favor = log.json(&favor_file);
@@ -466,15 +472,25 @@ fn squad(
         log,
         file,
         prefabs,
-        templates: Templates::new(NODES, &raw, (&data.buffs, &data.breaks), &data.root),
+        templates: Templates::new(
+            NODES,
+            &raw,
+            (&data.buffs, &data.breaks),
+            (&data.root, prefabs),
+        ),
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
     let operators = rows.into_iter();
     let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
-    let Templates { read, breaks, .. } = loader.templates;
-    Ok((operators, read, breaks, ranges))
+    let Templates {
+        read,
+        breaks,
+        shots,
+        ..
+    } = loader.templates;
+    Ok((operators, read, breaks, shots, ranges))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -645,7 +661,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, templates, breaks, ranges) = squad?;
+        let (squad, templates, breaks, shots, ranges) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -664,6 +680,7 @@ impl Run {
             squad: squad.into_iter().collect::<Result<_>>()?,
             templates,
             breaks,
+            shots,
             ranges,
             operations,
         })

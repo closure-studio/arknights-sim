@@ -117,27 +117,42 @@ fn a_projectile_whose_time_is_over_after_its_target_died_hits_nobody() {
 }
 
 #[test]
-fn a_projectile_that_ends_in_another_way_is_refused_by_its_field() {
+fn a_projectile_is_refused_only_by_a_field_that_nobody_executes() {
     let bits = |v: f32| json!(format!("{:08x}", v.to_bits()));
-    let cases: [(&str, &str, Value); 9] = [
-        (PROJECTILE, "_lifeTimeType", json!(2)),
-        (PROJECTILE, "_getLifeTimeFromBB", json!(1)),
-        (PROJECTILE, "_lifeTime", bits(-1.)),
-        (PROJECTILE, "_lifeTime", bits(f32::NAN)),
-        (PROJECTILE, "_lifeTime", bits(2147483648.)),
-        (PROJECTILE, "_stopWhenSourceInvalid", json!(1)),
-        (PROJECTILE, "_alwaysHitTraceTargetInTheEnd", json!(0)),
-        (PROJECTILE, "_alwaysReachInTheEnd", json!(1)),
-        (MOVEMENT, "_forceReachedWhenTimeup", json!(0)),
+    let cases: [(&str, &str, Value, bool); 14] = [
+        (PROJECTILE, "_lifeTimeType", json!(2), true),
+        (PROJECTILE, "_lifeTimeType", json!(3), false),
+        (PROJECTILE, "_getLifeTimeFromBB", json!(1), true),
+        (PROJECTILE, "_lifeTime", bits(f32::NAN), false),
+        (PROJECTILE, "_hitNumType", json!(3), false),
+        (PROJECTILE, "_stopWhenSourceInvalid", json!(1), true),
+        (PROJECTILE, "_alwaysHitTraceTargetInTheEnd", json!(0), true),
+        (PROJECTILE, "_alwaysReachInTheEnd", json!(1), true),
+        // How often an effect draws from the stream that this delay is from is not known.
+        (PROJECTILE, "_randomDelayToBorn", bits(1.), false),
+        (MOVEMENT, "_forceReachedWhenTimeup", json!(0), true),
+        (MOVEMENT, "_awayFromSourceAsDirection", json!(1), true),
+        (MOVEMENT, "_flyToPredefinedLocation", json!(1), false),
+        (MOVEMENT, "_freezeRotationZ", json!(1), true),
+        (MOVEMENT, "_comeBack", json!(1), true),
     ];
-    for (class, name, value) in cases {
+    for (class, name, value, loads) in cases {
         let mut arrow = record("projectile", ARROW);
         *field(component(&mut arrow, class), name) = value;
         let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &arrow);
         let squad = input(&[(RANG, 160, (4, 3), 1)]);
-        let error = Run::load(&MIRROR, ID, &prefabs, &squad).err().unwrap();
-        let expected = format!("{RANG}._modes[0]._attack.{name}: require");
-        assert!(error.to_string().contains(&expected), "{expected}\n{error}");
+        let error = Run::load(&MIRROR, ID, &prefabs, &squad).err();
+        if loads {
+            assert!(error.is_none(), "{name} {error:?}");
+            continue;
+        }
+        let error = error.unwrap_or_else(|| panic!("{name} loads")).to_string();
+        let short = class.rsplit('.').next().unwrap();
+        let path = format!("{RANG}._modes[0]._attack._projectileKey {ARROW} {short}");
+        assert!(
+            error.contains(&path) && error.contains(name),
+            "{path} {name}\n{error}"
+        );
     }
 }
 

@@ -40,6 +40,21 @@ fn sort<T: Clone>(
     }
 }
 
+/// List.Sort with a Comparison, which is the introsort of .NET (cs 205717): it sorts three by swaps, which can
+/// turn equal ones round, and up to 16 by insertion.
+/// shortcut: more than 16 stay in the order of insertion too, until a list with equal ones gets that long.
+pub(crate) fn list_sort<T>(items: &mut [T], mut compare: impl FnMut(&T, &T) -> Ordering) {
+    if items.len() != 3 {
+        items.sort_by(compare);
+        return;
+    }
+    for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+        if compare(&items[i], &items[j]).is_gt() {
+            items.swap(i, j);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -133,7 +133,7 @@ impl BattleController {
                 data: Arc::clone(&run.breaks[key]),
                 board: Arc::clone(&board),
             };
-            let buff = self.new_buff(id, None, &given);
+            let buff = self.new_buff(id, None, &given, None);
             self.unit_mut(id).ep.buffs.extend(buff);
         }
         // _StartEPRecovery 27C76D8.

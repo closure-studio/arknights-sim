@@ -61,6 +61,7 @@ mod lifecycle_tests;
 mod modifier;
 #[cfg(test)]
 mod modifier_tests;
+mod mount;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]
@@ -68,6 +69,13 @@ mod options_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod player;
+pub(crate) mod projectile;
+#[cfg(test)]
+mod projectile_rule_tests;
+#[cfg(test)]
+mod projectile_tests;
+#[cfg(test)]
+mod projectile_user_tests;
 mod push;
 #[cfg(test)]
 mod push_tests;
@@ -198,6 +206,8 @@ pub struct BattleController {
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
+    /// The last behaviourUniqueId.
+    part_counter: u32,
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
@@ -255,6 +265,7 @@ impl BattleController {
             fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
+            part_counter: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
             events: EventPool::default(),

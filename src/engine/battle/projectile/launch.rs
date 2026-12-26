@@ -1,0 +1,279 @@
+//! From the pool to its birth.
+use super::BattleController;
+use crate::engine::context::Layer;
+use crate::engine::{BoardRef, BuffEvent, CoroutineId, Fp, InstanceId, ObjectPtr};
+use crate::entity::{
+    AbilityPtr, AbilityRef, Aim, Part, Payload, Projectile, ProjectileData, ProjectileEvent, Spare,
+    States,
+};
+use crate::math::{EPS, round4};
+use crate::trace::Event;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+/// Who launches it.
+pub(crate) enum Origin {
+    /// 29E3B34: the owner of the ability, which gives whether it misses.
+    Ability(AbilityRef),
+    /// 29E4B34: whoever is given. Whether it misses is as the last flight from the pool had it.
+    Unit(InstanceId, AbilityRef),
+    /// 29E52AC: the source of another projectile, from where that one is. It takes its lists.
+    Projectile(InstanceId),
+}
+pub(crate) struct Launch<'a> {
+    pub data: &'a Arc<ProjectileData>,
+    pub from: Origin,
+    pub start: Aim,
+    pub target: Aim,
+}
+
+impl BattleController {
+    pub(crate) fn launch(&mut self, shot: Launch<'_>) -> InstanceId {
+        let Launch {
+            data,
+            from,
+            start,
+            target,
+        } = shot;
+        let spare = self.take_spare(&data.key);
+        let (source, ability, managed) = match &from {
+            Origin::Ability(a) => (self.ability(a).owner, Some(AbilityPtr::new(self, a)), true),
+            Origin::Unit(id, a) => (
+                ObjectPtr::new(self, *id),
+                Some(AbilityPtr::new(self, a)),
+                false,
+            ),
+            Origin::Projectile(id) => {
+                let parent = self.shot(*id);
+                (parent.source, parent.ability.clone(), false)
+            }
+        };
+        let missed = match &from {
+            Origin::Unit(..) => spare.as_ref().is_some_and(|spare| spare.missed),
+            Origin::Ability(a) => self.ability(a).missed,
+            Origin::Projectile(_) => {
+                let ability = ability.as_ref().and_then(|own| own.lock(self));
+                ability.is_some_and(|a| self.ability(a).missed)
+            }
+        };
+        let start = match &from {
+            Origin::Projectile(id) => Aim::Fixed(self.shot(*id).position),
+            Origin::Ability(_) | Origin::Unit(..) => start,
+        };
+        let payload = self.payload_of(&from, data.base.controller.own_board);
+        let owner = source.lock(self);
+        let sides = self.sides(source);
+        let (player, side) = sides.expect("a unit has launched it, or the one that it comes from");
+        let position = self.aim_point(&start).unwrap_or_default().map(round4);
+        let (parts, own) = match spare {
+            Some(spare) => (spare.parts, spare.own),
+            None => {
+                let mut own = States::default();
+                data.class.init_state(&mut own);
+                let parts = data.parts.iter().map(|class| {
+                    let mut own = States::default();
+                    class.init_state(&mut own);
+                    Part {
+                        class: class.clone(),
+                        uid: 0,
+                        own,
+                    }
+                });
+                (parts.collect(), own)
+            }
+        };
+        let id = self.allocate(player, None);
+        let uid = self.instance_uid(id);
+        self.record(Event::Allocate { uid });
+        let zero = Fp::from(0);
+        self.place_projectile(
+            id,
+            Projectile {
+                data: data.clone(),
+                own,
+                side,
+                player,
+                source,
+                source_at: owner.map_or((0., 0.), |id| {
+                    let [x, y, _] = self.root_position(id);
+                    (x, y)
+                }),
+                ability,
+                missed,
+                trace: None,
+                trace_at: None,
+                payload,
+                time: zero,
+                life: zero,
+                limit: 0,
+                keep: zero,
+                stopped: false,
+                eliminated: false,
+                reached: false,
+                forced: false,
+                count: 0,
+                hits: Vec::new(),
+                position,
+                facing: (1., 0.),
+                parts,
+                ready: false,
+                movement: None,
+                scales: Vec::new(),
+                adjustable: false,
+                eliminatable: false,
+            },
+        );
+        if self.trace().is_some() {
+            let source = source.instance_uid(self);
+            let key = data.key.to_string();
+            self.record(Event::Launch { uid, source, key });
+        }
+        self.set_up_shot(id, &start, &target);
+        if managed && data.base.managed {
+            if let Some(owner) = owner {
+                let own = ObjectPtr::new(self, id);
+                self.unit_mut(owner).managed.push(own);
+            }
+        }
+        id
+    }
+
+    /// _InitInline 29E4678.
+    fn set_up_shot(&mut self, id: InstanceId, start: &Aim, target: &Aim) {
+        let class = self.shot(id).data.class.clone();
+        class.init(self, id);
+        let life = class.life(self, id);
+        self.shot_mut(id).life = life;
+        let limit = class.limit(self, id);
+        self.shot_mut(id).limit = limit;
+        let keep = class.keep(self, id);
+        self.shot_mut(id).keep = keep;
+        self.trace_target(id, target);
+        self.each_part(id, |battle, class, me| {
+            let uid = battle.next_part_uid();
+            battle.shot_mut(id).parts[me.index].uid = uid;
+            class.init(battle, me, start, target);
+        });
+        let shot = self.shot_mut(id);
+        shot.ready = true;
+        // _InitOuterAdjustableSettings 29E5F7C.
+        let base = &shot.data.base;
+        shot.adjustable = base.adjustable.unwrap_or(base.shown);
+        shot.eliminatable = base.eliminatable.unwrap_or(shot.adjustable);
+        let (key, most) = (base.delay_key.clone(), base.delay);
+        let board = shot.payload.board.clone();
+        let most = match key {
+            Some(key) => self.board(Some(&board)).number(&key).unwrap_or(most),
+            None => most,
+        };
+        let delay = if most.abs() <= EPS {
+            0.
+        } else {
+            self.random_trivial().range_float(0., most)
+        };
+        if delay <= EPS {
+            self.shot_born(id);
+            return;
+        }
+        // AsyncUtil.InvokeFixedDelayGlobal: recycling does not cancel it. Native asks nothing when it comes, and
+        // so it would give birth to whatever the pool has made of the object since; here one that was interrupted
+        // before its birth is not born.
+        let own = ObjectPtr::new(self, id);
+        self.invoke_async_fixed_seconds(
+            None,
+            move |battle| {
+                if let Some(id) = own.lock(battle) {
+                    battle.shot_born(id);
+                }
+            },
+            delay,
+        );
+    }
+    /// AsyncUtil.InvokeAsyncFixedSeconds on a projectile, which takes the wait with it.
+    pub(crate) fn shot_after(
+        &mut self,
+        id: InstanceId,
+        seconds: f32,
+        call: impl FnOnce(&mut Self, InstanceId)
+        + Clone
+        + Send
+        + Sync
+        + UnwindSafe
+        + RefUnwindSafe
+        + 'static,
+    ) -> CoroutineId {
+        let own = ObjectPtr::new(self, id);
+        self.invoke_async_fixed_seconds(
+            None,
+            move |battle| {
+                if let Some(id) = own.lock(battle) {
+                    call(battle, id);
+                }
+            },
+            seconds,
+        )
+    }
+
+    /// OnProjectileBorn 29EB028.
+    fn shot_born(&mut self, id: InstanceId) {
+        self.born(id, |battle, id| {
+            battle.run_shot_actions(id, ProjectileEvent::Born, None);
+            if let Some(source) = battle.shot_source(id) {
+                let given = Layer {
+                    projectile: Some(ObjectPtr::new(battle, id)),
+                    ..Layer::default()
+                };
+                battle.raise(BuffEvent::ProjectileBorn, source, given);
+            }
+            battle.each_part(id, |battle, class, me| class.born(battle, me));
+        });
+    }
+
+    /// ActionController.Init 29E44B4, or InitFromProjectile 29E586C, which takes the lists as they are now.
+    fn payload_of(&mut self, from: &Origin, own_board: bool) -> Payload {
+        let mut payload = match from {
+            Origin::Ability(a) | Origin::Unit(_, a) => Payload {
+                board: self.ability(a).board.clone(),
+                buffs: self.active_buffs(a).to_vec(),
+                attachments: self.attachments(a),
+                actions: ProjectileEvent::ALL
+                    .map(|event| self.shot_actions(a, event as u8).unwrap_or_default()),
+                given: Vec::new(),
+                closing: Vec::new(),
+                times: 0,
+            },
+            Origin::Projectile(id) => Payload {
+                given: Vec::new(),
+                closing: Vec::new(),
+                times: 0,
+                ..self.shot(*id).payload.clone()
+            },
+        };
+        if own_board {
+            payload.board = self.copy_board(&payload.board);
+        }
+        payload
+    }
+    pub(crate) fn copy_board(&mut self, board: &BoardRef) -> BoardRef {
+        let copy = self.board(Some(board)).clone();
+        self.boards.insert(copy)
+    }
+
+    /// OnRecycle 29E3AB8. The object keeps what it was until the frame is over.
+    pub(super) fn recycle_shot(&mut self, id: InstanceId) {
+        let uid = self.instance_uid(id);
+        self.record(Event::ProjRecycle { uid });
+        self.unwatch_shot(id);
+        let shot = self.shot(id);
+        let (key, spare) = (
+            shot.data.key.clone(),
+            Spare {
+                parts: shot.parts.clone(),
+                own: shot.own.clone(),
+                missed: shot.missed,
+            },
+        );
+        self.leave_spare(key, spare);
+        self.recycle_projectile(id);
+    }
+}

@@ -47,6 +47,12 @@ impl BattleController {
     }
 
     pub(crate) fn drop_casts(&mut self, id: InstanceId) {
+        // _ClearAbilityProjectilesIfNeeded 2B65D2C.
+        if self.unit(id).combat.clears_shots {
+            for a in self.unit(id).attached.clone() {
+                self.clear_shots(&a);
+            }
+        }
         for a in self.unit(id).attached.clone() {
             self.detach_ability(&a);
         }

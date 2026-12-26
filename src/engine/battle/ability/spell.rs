@@ -3,7 +3,8 @@ use crate::engine::action::{ActionList, FROM_ABILITY};
 use crate::engine::context::Layer;
 use crate::engine::{BattleController, BoardRef, BuffEvent, BuffId, Flag, InstanceId, ObjectPtr};
 use crate::entity::{
-    AbilityEvent, AbilityRef, Attachment, BuffData, Effects, Family, FinishReason, TargetSource,
+    AbilityEvent, AbilityPtr, AbilityRef, Attachment, BuffData, Effects, Family, FinishReason,
+    TargetSource,
 };
 use crate::math::Vec2;
 use crate::stage::{GridPosition, SpSource};
@@ -225,6 +226,7 @@ impl BattleController {
                         target,
                         b.ability(a).owner.lock(b),
                         &board,
+                        Some(&AbilityPtr::new(b, a)),
                     );
                     if b.buffs_apply(a) {
                         for data in effects.buffs.iter() {
@@ -267,8 +269,9 @@ impl BattleController {
         target: InstanceId,
         data: &Arc<BuffData>,
     ) -> Option<BuffId> {
-        let own = self.ability(a);
-        self.new_buff_from_boards(target, own.owner.lock(self), data, &own.board.clone(), None)
+        let (own, by) = (self.ability(a), AbilityPtr::new(self, a));
+        let (owner, board) = (own.owner.lock(self), own.board.clone());
+        self.new_buff_from_boards(target, owner, data, &board, None, Some(&by))
     }
     /// 268CAD8: negative skips the draw, one still draws. The attachment supplies the second board.
     pub(crate) fn apply_attachments(
@@ -277,6 +280,7 @@ impl BattleController {
         target: InstanceId,
         owner: Option<InstanceId>,
         board: &BoardRef,
+        ability: Option<&AbilityPtr>,
     ) {
         if !attachments.is_empty() && owner.is_none_or(|id| !self.alive_or_reborn(id)) {
             return;
@@ -297,7 +301,7 @@ impl BattleController {
                 continue;
             }
             for data in extra.buffs.iter() {
-                self.new_buff_from_boards(target, owner, data, board, Some(&extra.board));
+                self.new_buff_from_boards(target, owner, data, board, Some(&extra.board), ability);
             }
         }
     }

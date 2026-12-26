@@ -8,6 +8,7 @@ use super::side_tests::{advance_until, start, template};
 use crate::engine::{
     BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId, Listener, UnitEvent,
 };
+use crate::entity::MountKind;
 use crate::math::Vec2;
 use crate::parts::unit::UNITS;
 use crate::read::{Field, Log};
@@ -20,7 +21,7 @@ const RIGHT: Vec2 = (1., 0.);
 const UP: Vec2 = (0., 1.);
 
 /// 95-p56d battle 2, where Meteor (84) turns from right to left at F1312, with her back shown.
-fn turning(frame: u32) -> (BattleController, InstanceId) {
+pub(super) fn turning(frame: u32) -> (BattleController, InstanceId) {
     let mut b = captured_battle(include_str!(
         "../../../tests/references/95-p56d.2.main_04-02.trace"
     ));
@@ -49,7 +50,7 @@ fn sides(b: &BattleController, id: InstanceId) -> String {
 fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     let c = b.character(id);
     let (body, pose) = (c.unit.body.unwrap(), c.unit.pose());
-    let hit = body.hit[usize::from(pose.back)];
+    let hit = body.mounts[usize::from(MountKind::HIT.0)].unwrap()[usize::from(pose.back)];
     body.graphic.point(hit, pose)
 }
 

@@ -2,8 +2,8 @@
 use super::options::selector_options;
 use super::sort::hp_ratio;
 use crate::engine::{
-    BattleController, Blackboard, By, Fp, Given, InstanceId, OptionsData, SelectorClass,
-    SelectorRef, Sort,
+    BattleController, Blackboard, By, Fp, Given, InstanceId, ObjectPtr, OptionsData, Selector,
+    SelectorClass, SelectorRef, Sort,
 };
 use crate::entity::FLAGS;
 use crate::math::Vec2;
@@ -121,8 +121,13 @@ impl Advanced {
     ) {
         let selector = battle.selector(own);
         let (most, owner) = (selector.given.most, selector.owner.lock(battle));
+        // shortcut: a projectile whose source has left takes those it finds by their UID, and not by the kind
+        // of its selector; a sort by the last state of the source needs that state kept.
         let Some(owner) = owner else {
-            found.clear();
+            found.truncate(match selector.left {
+                Some(_) => most,
+                None => 0,
+            });
             return;
         };
         if self.excludes_owner && self.options.side == ALLY {
@@ -143,6 +148,41 @@ impl Advanced {
         } else {
             battle.rank(found, self.sort, owner, most);
         }
+    }
+}
+
+/// AdvancedProjectileSelector (cs 163520), which finds no units.
+#[derive(Debug)]
+struct OfProjectiles {
+    side: u8,
+}
+pub(in crate::parts) fn of_projectiles(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let side = f.whole("_targetSide")? as u8;
+    Ok(Arc::new(OfProjectiles { side }))
+}
+impl SelectorClass for OfProjectiles {
+    fn read_board(&self, _: &Blackboard) -> Given {
+        Given {
+            most: MOST as usize,
+            options: None,
+            ratios: (None, None),
+        }
+    }
+    /// 2B17208, by whoever is there now: the side of its owner stays the same (2B170C4).
+    fn find_projectiles(&self, battle: &BattleController, own: &Selector) -> Vec<ObjectPtr> {
+        let (Some(owner), Some(range)) = (own.owner.lock(battle), &own.range) else {
+            return Vec::new();
+        };
+        let sides = battle.unit(owner).side.convert(self.side);
+        let mut found = battle.shots();
+        found.retain(|ptr| {
+            ptr.lock(battle).is_some_and(|id| {
+                let shot = battle.shot(id);
+                let [x, y, _] = shot.position;
+                shot.side.bit() & !sides == 0 && battle.range_holds(range, (x, y))
+            })
+        });
+        found
     }
 }
 

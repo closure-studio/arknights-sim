@@ -87,7 +87,6 @@ const KIND_NAMES: &str = "bake, character, enemy, module, projectile, skill, ski
 pub struct PrefabData {
     schema: BTreeMap<String, Type>,
     module_records: BTreeMap<String, String>,
-    shots: BTreeMap<String, combat::Flight>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
     modules: BTreeMap<String, Judged<ModulePart>>,
@@ -213,6 +212,7 @@ mod animation;
 mod combat;
 mod common;
 mod modes;
+mod projectile;
 mod search;
 mod skill;
 mod talent;
@@ -221,6 +221,7 @@ use combat::FighterData;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
+pub(crate) use projectile::Launcher;
 pub(in crate::stage) use search::TriggerPrefab;
 pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
@@ -239,7 +240,6 @@ impl PrefabData {
             tiles: BTreeMap::new(),
             assets: BTreeMap::new(),
             skills: BTreeMap::new(),
-            shots: BTreeMap::new(),
             units: BTreeMap::new(),
             fighters: BTreeMap::new(),
             modules: BTreeMap::new(),
@@ -390,9 +390,6 @@ impl PrefabData {
             let skill = SkillPrefab::read(file, h)?;
             self.skills.insert(key.into(), skill);
         }
-        if asset == AssetKind::Projectile {
-            self.shots.insert(key.into(), combat::flight(h));
-        }
         if asset == AssetKind::Skin {
             if let Some(key) = key.strip_suffix("_defaultskin") {
                 self.fighter(key).graphic(h, true);
@@ -483,6 +480,24 @@ impl PrefabData {
             Some(Err(broken)) => Err(log.broken(file, &format!("{path} {key} "), broken)),
             None => Err(log.refuse(file, path, Data("require this module prefab"))),
         }
+    }
+
+    /// The records of whatever a member can launch a projectile from.
+    pub(super) fn launchers<'a>(
+        &'a self,
+        character: &'a str,
+        parameters: &'a MemberParameters,
+        parts: &'a PartPrefabs,
+    ) -> impl Iterator<Item = &'a str> {
+        let skill = parameters.skill.as_ref();
+        let skill = skill.and_then(|skill| skill.prefab_key.as_deref());
+        let skill = skill.and_then(|key| self.asset_record(AssetKind::Skill, key));
+        let parts = parts.talent.iter().chain(&parts.trait_ability);
+        let parts = parts.filter_map(|part| self.module_records.get(&part.key));
+        let own = self.asset_record(AssetKind::Character, character);
+        own.into_iter()
+            .chain(skill)
+            .chain(parts.map(String::as_str))
     }
 
     /// The talent that this part of the module of a member adds.

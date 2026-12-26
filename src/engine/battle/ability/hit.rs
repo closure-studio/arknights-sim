@@ -1,6 +1,7 @@
 //! The list is immutable. Its nodes share only their own two mutable values with in-flight shots.
 use super::{AbilityClass, Animated};
 use crate::engine::action::{ActionList, ActionNode};
+use crate::engine::projectile::Scaling;
 use crate::engine::{BattleController, Fp, InstanceId, Modifier};
 use crate::entity::{
     AbilityRef, Assignment, Attribute, BUFF_ATTACK, DamageType, Element, FinishReason, HitRef,
@@ -8,6 +9,7 @@ use crate::entity::{
 };
 use crate::parts::node::flow::AlwaysNext;
 use crate::parts::node::hit::{Damage, ElementHit};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HitState {
@@ -67,6 +69,11 @@ impl<T: ActionNode + Clone + 'static> HitList<T> {
             main,
             self.element.clone(),
         );
+    }
+    /// m_damageNode, the very object in the list.
+    fn main_node(&self) -> Arc<dyn ActionNode> {
+        self.actions
+            .shared(if self.extra.is_some() { 2 } else { 0 })
     }
     pub fn scale(&self, x: Fp, overwrite: bool) -> Fp {
         if overwrite {
@@ -163,14 +170,19 @@ impl AbilityClass for BasicAttack {
         b.ability_mut(a).missed = false;
         self.base.cast_end(b, a, reason);
     }
-    fn scale_shot(&self, b: &mut BattleController, a: &AbilityRef, x: Fp, overwrite: bool) -> bool {
-        let Some(list) = &b.ability(a).own.get::<BasicState>().0 else {
-            return false;
-        };
-        let kind = list.main.kind;
-        let scale = list.scale(x, overwrite);
+    /// ApplyAtkScale 30181C8.
+    fn scale_shot(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        x: Fp,
+        how: Scaling,
+    ) -> Option<Fp> {
+        let list = b.ability(a).own.get::<BasicState>().0.as_ref()?;
+        let (before, kind) = (list.original, list.main.kind);
+        let scale = list.scale(x, how.overwrite);
         b.replace_damage(a, kind, scale, self.deliver);
-        true
+        Some(before)
     }
 }
 impl BattleController {
@@ -217,6 +229,24 @@ impl BattleController {
                 .clone(),
         )
     }
+    /// CreateAndReplaceDamageNode 3018578: the list of a projectile with a hit of its own scale in the place of
+    /// that of the ability.
+    pub(crate) fn split_shot(
+        &mut self,
+        a: &AbilityRef,
+        list: &ActionList,
+        scale: Fp,
+    ) -> ActionList {
+        let Some(own) = &self.ability(a).own.get::<BasicState>().0 else {
+            return list.clone();
+        };
+        let (kind, old) = (own.main.kind, own.main_node());
+        let node = self.new_damage_node(a, kind, scale);
+        if let Some(owner) = self.ability(a).owner.lock(self) {
+            node.prepare_shot(self, owner);
+        }
+        list.with(&old, Arc::new(node))
+    }
     fn replace_damage(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp, deliver: bool) {
         let node = self.new_damage_node(a, kind, scale);
         if let Some(old) = self.damage_node(a).filter(|_| deliver) {
@@ -232,7 +262,7 @@ impl BattleController {
     }
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "T9 projectile damage replacement")
+        expect(dead_code, reason = "P6 replaces the damage of a unit")
     )]
     pub(crate) fn change_damage_kind(&mut self, a: &AbilityRef, kind: DamageType) {
         let Some(list) = &self.ability(a).own.get::<BasicState>().0 else {
@@ -254,7 +284,7 @@ impl BattleController {
         }
         let snapshot = self.snapshot();
         if let Some(shot) = snapshot.projectile {
-            return self.shot_missed(shot);
+            return self.shot(shot).missed;
         }
         snapshot.ability.is_some_and(|a| self.ability(&a).missed)
     }

@@ -347,7 +347,7 @@ fn a_buff_and_then_the_others_hear_late_that_it_acts() {
     let events = [(BuffLateEnable, 1), (OtherBuffLateEnable, 10)];
     let first = b.put(rangers, None, pays("first", &events));
     let next = passive("next", BuffLateEnable, vec![cost(2)]);
-    let listener: Listener = Arc::new(move |b, _| _ = b.new_buff(rangers, None, &next));
+    let listener: Listener = Arc::new(move |b, _| _ = b.new_buff(rangers, None, &next, None));
     let mut brings = triggering(Trigger {
         count: 1,
         ..EACH_THIRD()

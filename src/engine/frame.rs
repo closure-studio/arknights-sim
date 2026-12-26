@@ -149,7 +149,7 @@ impl BattleController {
             FrameStep::Cost if self.plays() => self.update_cost(dt),
             FrameStep::Decks if self.plays() => self.update_deck(dt),
             FrameStep::Objects => self.dispatch_objects(|battle, id| {
-                battle.tick_payload(id, dt);
+                battle.tick_content(id, dt);
                 callback(battle, TickEvent::Tick(id));
             }),
             FrameStep::Operations if self.game().is_some() => self.replay_operations(),

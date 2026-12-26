@@ -1,0 +1,1109 @@
+//! BasicMovement (cs 267334) and those of its classes that fly by themselves. Its virtual methods only call each
+//! other, so they are here and not in the engine.
+use crate::engine::projectile::ProjectilePart;
+use crate::engine::{
+    Arg, BattleController, CoroutineId, Fp, InstanceId, Listener, ObjectPtr, UnitEvent,
+};
+use crate::entity::{Aim, MountKind, PartRef, States, rotate};
+use crate::math::EPS;
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+type Vec3 = [f32; 3];
+
+/// How it takes its first direction, _InitDirectionByStart 29DC240: the first that is set counts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Heading {
+    Source(Option<Spread>),
+    AwayFromSource,
+    /// From the source to the target; `true` turns it to the side of the source.
+    ToTarget(Spread, bool),
+    TargetFace,
+    StartToTarget,
+    StartFace,
+}
+/// By which angle: any one up to that of the board, or this part of the way from one end to the other.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Spread {
+    Random,
+    Ratio { ratio: f32, angle: f32 },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reset {
+    /// `_resetToTracetargetMapPosV3`.
+    Target,
+    /// Only its x and y.
+    Plane,
+}
+/// The fields of BasicMovement.
+#[derive(Clone, Debug)]
+pub(crate) struct Flight {
+    pub heading: Heading,
+    pub flat: bool,
+    pub turns: bool,
+    /// `_forceReachedWhenTimeup`.
+    pub reaches_at_end: bool,
+    /// `_forceResetToTargetPosWhenReached`, `_resetToTargetPosWhenReached`.
+    pub reset_always: bool,
+    pub reset_without_target: bool,
+    pub reset: Reset,
+    /// `_handleWithIBuildableTarget`.
+    pub keeps_place: bool,
+    /// `_fixOnProjectileReached`.
+    pub checks_when_reached: bool,
+    pub only_in_time: f32,
+}
+
+/// BasicMovement in a battle.
+#[derive(Clone, Default)]
+pub(crate) struct Motion {
+    pub origin: Vec3,
+    pub direction: Vec3,
+    pub target: Vec3,
+    pub reached: bool,
+    /// m_targetMountPoint and m_startMountPoint, which are not set for a fixed place.
+    mount: Option<Aim>,
+    start: Option<Aim>,
+    /// m_cachedTargetMapPos.
+    place: Option<Vec3>,
+}
+
+/// What a call of a virtual method knows: the class at its top, and the common fields.
+#[derive(Clone, Copy)]
+pub(crate) struct Call<'a> {
+    top: &'a dyn Moving,
+    flight: &'a Flight,
+    me: PartRef,
+}
+
+pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'static {
+    fn state(&self, _: &mut States) {}
+    /// v15 movementAdjustable.
+    fn adjustable(&self) -> bool {
+        true
+    }
+    /// What Init does before the common part of it.
+    fn reset(&self, _: &mut BattleController, _: Call<'_>) {}
+    /// v18 OnInit.
+    fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
+        c.set_up(b, start, target);
+    }
+    /// v21 OnInitPose.
+    fn pose(&self, b: &mut BattleController, c: Call<'_>) {
+        self.tick(b, c, Fp::from(0));
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, _: Fp) {
+        c.turn(b);
+    }
+    /// v20 DoCheckReached. ParacurveMovement has one of its own beside it, so this one does nothing there.
+    fn check(&self, _: &mut BattleController, _: Call<'_>) {}
+    /// v23 DoCheckReachedInternal.
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        c.arrives(b)
+    }
+    /// v22 DealReached.
+    fn arrive(&self, b: &mut BattleController, c: Call<'_>) {
+        c.arrive(b);
+    }
+    fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
+        c.stopped(b);
+    }
+    /// Whether it is a BouncedAdvancedMovement.
+    fn bounces(&self) -> bool {
+        false
+    }
+}
+
+/// A movement as a part.
+#[derive(Debug)]
+pub(crate) struct Movement<K> {
+    pub flight: Flight,
+    pub kind: K,
+}
+impl<K: Moving> Movement<K> {
+    fn call(&self, me: PartRef) -> Call<'_> {
+        Call {
+            top: &self.kind,
+            flight: &self.flight,
+            me,
+        }
+    }
+}
+impl<K: Moving> ProjectilePart for Movement<K> {
+    fn init_state(&self, own: &mut States) {
+        own.add(Motion::default());
+        self.kind.state(own);
+    }
+    fn adjustable(&self) -> Option<bool> {
+        Some(self.kind.adjustable())
+    }
+    /// 29DBA54. The scales of the last flight went with its stop.
+    fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        let c = self.call(me);
+        self.kind.reset(b, c);
+        self.kind.set_up(b, c, start, target);
+        self.kind.pose(b, c);
+        b.shot_mut(me.projectile).movement = Some(me.index);
+    }
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        self.kind.tick(b, self.call(me), dt);
+    }
+    /// ChangeTraceTarget 2ED9840 or, without a target, EndBounce 2ED99D4.
+    fn retarget(&self, b: &mut BattleController, me: PartRef, target: Option<InstanceId>) {
+        if !self.kind.bounces() {
+            return;
+        }
+        let Some(target) = target else {
+            b.shot_part_mut::<Motion>(me).reached = true;
+            b.shot_mut(me.projectile).reached = true;
+            return;
+        };
+        let own = b.shot_part_mut::<Bounce>(me);
+        (own.first, own.waits) = (true, true);
+        let mount = b.aim_at(target, MountKind::HIT);
+        b.trace_target(me.projectile, &mount);
+        let uid = b.next_part_uid();
+        let shot = b.shot_mut(me.projectile);
+        shot.parts[me.index].uid = uid;
+        let here = Aim::Fixed(shot.position);
+        self.init(b, me, &here, &mount);
+        let delay = b.shot_part::<Bounce>(me).delay;
+        if delay > EPS {
+            b.shot_part_mut::<Moved>(me).wait = delay;
+        }
+    }
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        self.kind.stopped(b, self.call(me));
+    }
+    /// 29DD724.
+    fn reached(&self, b: &mut BattleController, me: PartRef) {
+        if self.flight.checks_when_reached && !b.shot_part::<Motion>(me).reached {
+            b.shot_part_mut::<Motion>(me).reached = true;
+            self.kind.check(b, self.call(me));
+        }
+    }
+}
+
+fn difference(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn length([x, y, z]: Vec3) -> f32 {
+    (z * z + (x * x + y * y)).sqrt()
+}
+/// Vector3.normalized with its length.
+fn normalized(v: Vec3) -> (Vec3, f32) {
+    let long = length(v);
+    if long <= EPS {
+        ([0.; 3], long)
+    } else {
+        (v.map(|v| v / long), long)
+    }
+}
+/// CheckDistance 0.1 in the plane.
+fn near_flat(a: Vec3, b: Vec3) -> bool {
+    let (x, y) = (a[0] - b[0], a[1] - b[1]);
+    x * x + y * y <= 0.1 * 0.1
+}
+fn near(a: Vec3, b: Vec3) -> bool {
+    let [x, y, z] = difference(a, b);
+    z * z + (x * x + y * y) <= 0.1 * 0.1
+}
+/// SmoothLerpDirection 29DE0B4: a direction within a right angle of the old one is taken at once.
+fn smooth(old: Vec3, new: Vec3, by: Fp, always: bool) -> Vec3 {
+    let dot = old[2] * new[2] + (old[0] * new[0] + old[1] * new[1]);
+    if dot >= -EPS && !always {
+        return new;
+    }
+    let by = by.as_float().clamp(0., 1.);
+    [0, 1, 2].map(|i| old[i] + (new[i] - old[i]) * by)
+}
+/// LitePhysicsUtil.Rotate 2AACB98 about (0, 0, -1).
+fn turned(v: Vec3, angle: Fp) -> Vec3 {
+    let half = angle.as_float().to_radians() * 0.5;
+    rotate([0., 0., -half.sin(), half.cos()], v)
+}
+
+impl Call<'_> {
+    fn own<'b>(&self, b: &'b BattleController) -> &'b Motion {
+        b.shot_part(self.me)
+    }
+    fn own_mut<'b>(&self, b: &'b mut BattleController) -> &'b mut Motion {
+        b.shot_part_mut(self.me)
+    }
+    fn position(&self, b: &BattleController) -> Vec3 {
+        b.shot(self.me.projectile).position
+    }
+    fn place(&self, b: &mut BattleController, at: Vec3) {
+        b.shot_mut(self.me.projectile).position = at.map(crate::math::round4);
+    }
+    fn number(&self, b: &BattleController, key: &str, absent: f32) -> f32 {
+        let board = &b.shot(self.me.projectile).payload.board;
+        b.board(Some(board)).number(key).unwrap_or(absent)
+    }
+    fn stop(&self, b: &mut BattleController) {
+        b.stop_shot(self.me.projectile);
+    }
+    fn target(&self, b: &BattleController) -> Option<InstanceId> {
+        b.shot_target(self.me.projectile)
+    }
+
+    /// OnInit 29DBBA4.
+    fn set_up(&self, b: &mut BattleController, start: &Aim, target: &Aim) {
+        let origin = b.aim_point(start).unwrap_or_default();
+        self.own_mut(b).origin = origin;
+        self.own_mut(b).start = matches!(start, Aim::Mount(..)).then_some(*start);
+        let direction = self.heading(b, start, target);
+        let at = b.aim_point(target);
+        let place = match (target, self.flight.keeps_place) {
+            (Aim::Unit(ptr) | Aim::Mount(ptr, _), true) => {
+                let operator = ptr.lock(b).is_some_and(|id| !b.is_enemy(id));
+                at.filter(|_| operator)
+            }
+            _ => None,
+        };
+        let own = self.own_mut(b);
+        (own.direction, own.reached, own.place) = (direction, false, place);
+        if let Some(at) = at {
+            own.target = at;
+            if self.flight.flat {
+                let ([x, y, _], _) = normalized(difference(at, origin));
+                own.direction = [x, y, 0.];
+            }
+        }
+        let moves = matches!(target, Aim::Mount(..) | Aim::Unit(_) | Aim::Shot(_));
+        own.mount = moves.then_some(*target);
+    }
+
+    fn heading(&self, b: &mut BattleController, start: &Aim, target: &Aim) -> Vec3 {
+        let id = self.me.projectile;
+        let source = b.shot_source(id);
+        let from = source.map_or([0.; 3], |id| b.root_position(id));
+        let to = b.aim_point(target).unwrap_or_default();
+        let face = |b: &BattleController, aim: &Aim| match aim {
+            Aim::Unit(ptr) | Aim::Mount(ptr, _) => ptr.lock(b).map_or([0.; 3], |id| {
+                let (x, y) = b.unit(id).face_to;
+                [x, y, 0.]
+            }),
+            Aim::None | Aim::Tile(_) | Aim::Shot(_) | Aim::Fixed(_) => [0.; 3],
+        };
+        match self.flight.heading {
+            Heading::Source(spread) => {
+                let (x, y) = source.map_or((0., 0.), |id| {
+                    [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][usize::from(b.unit(id).direction)]
+                });
+                match spread {
+                    None => [x, y, 0.],
+                    Some(spread) => turned([x, y, 0.], self.angle(b, spread)),
+                }
+            }
+            Heading::AwayFromSource => difference(self.own(b).origin, from),
+            Heading::ToTarget(spread, by_face) => {
+                let mut angle = self.angle(b, spread);
+                let (direction, _) = normalized(difference(to, from));
+                let source = source.filter(|_| by_face).map(|id| b.unit(id));
+                if source.is_some_and(|unit| {
+                    // UP looking left, or DOWN looking right (29DCA54-5C).
+                    unit.direction == 0 && unit.left || unit.direction == 2 && !unit.left
+                }) {
+                    angle = Fp::from(0) - angle;
+                }
+                turned(direction, angle)
+            }
+            Heading::TargetFace => face(b, target),
+            Heading::StartToTarget => {
+                let start = b.aim_point(start).unwrap_or_default();
+                normalized(difference(to, start)).0
+            }
+            Heading::StartFace => face(b, start),
+        }
+    }
+    fn angle(&self, b: &mut BattleController, spread: Spread) -> Fp {
+        match spread {
+            Spread::Random => {
+                let most = Fp::from_float(self.number(b, "angle", 0.));
+                b.random_imp().range_fp(Fp::from(0) - most, most)
+            }
+            Spread::Ratio { ratio, angle } => {
+                let most = Fp::from_float(self.number(b, "angle", angle));
+                most * Fp::from(2) * Fp::from_float(ratio) - most
+            }
+        }
+    }
+
+    /// GetTraceTargetMapPosition 29DDD5C: where its target is as long as it is there.
+    fn trace_point(&self, b: &BattleController) -> Vec3 {
+        let own = self.own(b);
+        let now = own.mount.as_ref().and_then(|aim| b.aim_point(aim));
+        now.unwrap_or(own.target)
+    }
+
+    /// DoUpdateRotation 29DD5B8, whose result only a collider reads.
+    fn turn(&self, b: &mut BattleController) {
+        let [x, y, z] = self.own(b).direction;
+        if self.flight.turns && length([x, y, z]) > EPS {
+            b.shot_mut(self.me.projectile).facing = (x, y);
+        }
+    }
+
+    /// CheckReached 29DDAFC.
+    fn reaches(&self, b: &mut BattleController) -> bool {
+        if self.own(b).reached {
+            return true;
+        }
+        b.shot(self.me.projectile).ready && self.top.arrives(b, *self)
+    }
+    fn arrives(&self, b: &mut BattleController) -> bool {
+        let limit = self.flight.only_in_time;
+        let arrived = if limit > 0. {
+            b.shot(self.me.projectile).time >= Fp::from_float(limit)
+        } else {
+            near(self.own(b).target, self.position(b))
+        };
+        if arrived {
+            self.top.arrive(b, *self);
+        }
+        arrived
+    }
+    /// DealReached 29DD904, once in a flight.
+    fn arrive(&self, b: &mut BattleController) {
+        if std::mem::replace(&mut self.own_mut(b).reached, true) {
+            return;
+        }
+        let at = if self.flight.reset_always {
+            Some(self.trace_point(b))
+        } else if let Some(target) = self.target(b) {
+            let [x, y, z] = b.root_position(target);
+            Some(match self.flight.reset {
+                Reset::Target => [x, y, z],
+                Reset::Plane => [x, y, self.position(b)[2]],
+            })
+        } else if self.flight.reset_without_target {
+            Some(self.trace_point(b))
+        } else {
+            self.own(b).place
+        };
+        if let Some(at) = at {
+            self.place(b, at);
+        }
+        b.reach(self.me.projectile);
+    }
+    /// 29DD628.
+    fn stopped(&self, b: &mut BattleController) {
+        if self.flight.reaches_at_end && !b.shot(self.me.projectile).eliminated {
+            self.top.arrive(b, *self);
+        }
+        b.shot_mut(self.me.projectile).scales.clear();
+    }
+}
+
+/// `_moveType` of AdvancedMovement. Those from FUNC_WAVE on compute their way from a curve and are missing parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveType {
+    None,
+    Trace,
+    TraceInLifetime,
+    Line,
+    Direction,
+    Distance,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Advanced {
+    pub way: MoveType,
+    pub speed: f32,
+    pub speed_key: Option<Arc<str>>,
+    pub distance: f32,
+    pub comes_back: bool,
+    pub back_scale: f32,
+    pub delay_to_start: f32,
+    pub delay_after: f32,
+    pub untrace: bool,
+    pub once: bool,
+    pub sharp: bool,
+    pub inertia: bool,
+    pub turn_speed: f32,
+    pub dynamic: Option<(f32, f32)>,
+    pub force_mount: bool,
+    pub turns_early: bool,
+    /// `_fixProjectileHasReached`.
+    pub stops_when_reached: bool,
+}
+#[derive(Clone, Default)]
+struct Moved {
+    speed: f32,
+    /// m_delayToStart and m_delayAfterReached.
+    wait: f32,
+    after: Fp,
+    turn: Fp,
+    aims: bool,
+    back: bool,
+    waited: bool,
+    ending: Option<CoroutineId>,
+}
+impl Advanced {
+    fn own(b: &mut BattleController, me: PartRef) -> &mut Moved {
+        b.shot_part_mut(me)
+    }
+    /// CheckStartTick 2ED0D14.
+    fn starts(&self, b: &mut BattleController, c: Call<'_>, dt: f32) -> bool {
+        let shot = b.shot(c.me.projectile);
+        if c.own(b).reached || shot.reached && self.stops_when_reached {
+            return false;
+        }
+        let own = Self::own(b, c.me);
+        if own.wait > EPS {
+            own.wait -= dt;
+            return false;
+        }
+        true
+    }
+    /// _UpdateDynamicSpeed 2ED0E94.
+    fn hurry(&self, b: &mut BattleController, me: PartRef, dt: f32) {
+        let Some((by, last)) = self.dynamic else {
+            return;
+        };
+        let speed = b.shot_part::<Moved>(me).speed;
+        if (last - speed) * by <= EPS || (last - speed).abs() <= EPS {
+            return;
+        }
+        let next = by * dt + speed;
+        let over = if by > EPS {
+            next >= last - EPS
+        } else {
+            next <= last + EPS
+        };
+        Self::own(b, me).speed = if over { last } else { next };
+    }
+
+    /// The next position of OnTick 2ED036C.
+    fn next(&self, b: &mut BattleController, c: Call<'_>, dt: f32) -> Vec3 {
+        let position = c.position(b);
+        let (direction, ratio) = {
+            let shot = b.shot(c.me.projectile);
+            let life = shot.life.as_float();
+            (c.own(b).direction, shot.time.as_float() / life)
+        };
+        match self.way {
+            MoveType::None => position,
+            MoveType::Line | MoveType::Distance => {
+                let ratio = if ratio >= 0. { ratio.min(1.) } else { 0. };
+                let own = c.own(b);
+                [0, 1, 2].map(|i| own.origin[i] + (own.target[i] - own.origin[i]) * ratio)
+            }
+            MoveType::Direction => {
+                self.hurry(b, c.me, dt);
+                let speed = b.shot_part::<Moved>(c.me).speed;
+                [0, 1, 2].map(|i| position[i] + dt * direction[i] * speed)
+            }
+            MoveType::Trace | MoveType::TraceInLifetime => {
+                let target = c.trace_point(b);
+                c.own_mut(b).target = target;
+                let (mut to, long) = normalized(difference(target, position));
+                if self.way == MoveType::TraceInLifetime {
+                    c.own_mut(b).direction = to;
+                    let shot = b.shot(c.me.projectile);
+                    let by = long / (shot.life - shot.time).as_float();
+                    return [0, 1, 2].map(|i| position[i] + by * (dt * to[i]));
+                }
+                if self.inertia {
+                    let turn = b.shot_part::<Moved>(c.me).turn * Fp::from_float(dt);
+                    to = smooth(direction, to, turn, true);
+                }
+                c.own_mut(b).direction = to;
+                self.hurry(b, c.me, dt);
+                let time = b.shot(c.me.projectile).time;
+                let limit = Fp::from_float(c.flight.only_in_time);
+                if c.flight.only_in_time > 0. && time < limit {
+                    Self::own(b, c.me).speed = long / (limit - time).as_float();
+                }
+                let speed = b.shot_part::<Moved>(c.me).speed;
+                if long <= dt * speed {
+                    target
+                } else {
+                    [0, 1, 2].map(|i| position[i] + speed * (dt * to[i]))
+                }
+            }
+        }
+    }
+
+    /// _ScheduleDeferredStop 2ED14C8, after which it goes back once.
+    fn end_later(&self, b: &mut BattleController, c: Call<'_>) {
+        let own = Self::own(b, c.me);
+        let (after, before) = (own.after, own.ending.take());
+        if let Some(before) = before {
+            b.stop_battle_coroutine(before);
+        }
+        let (me, kind, flight) = (c.me, self.clone(), c.flight.clone());
+        let ending = b.shot_after(me.projectile, after.as_float(), move |b, _| {
+            let top = &kind;
+            kind.ends(
+                b,
+                Call {
+                    top,
+                    flight: &flight,
+                    me,
+                },
+            );
+        });
+        Self::own(b, me).ending = Some(ending);
+    }
+    fn ends(&self, b: &mut BattleController, c: Call<'_>) {
+        if self.comes_back && !b.shot_part::<Moved>(c.me).back {
+            self.go_back(b, c);
+        } else {
+            c.stop(b);
+        }
+    }
+    /// Comeback 2ED2110.
+    fn go_back(&self, b: &mut BattleController, c: Call<'_>) {
+        let own = c.own(b);
+        let home = own.start.as_ref().and_then(|start| b.aim_point(start));
+        let known = home.is_some();
+        let home = home.unwrap_or(own.origin);
+        Self::own(b, c.me).back = true;
+        let source = b.shot_source(c.me.projectile);
+        match source {
+            Some(source) => {
+                let mount = b.aim_at(source, MountKind::HIT);
+                c.own_mut(b).mount = Some(mount);
+            }
+            None => c.stop(b),
+        }
+        let here = c.position(b);
+        let scale = c.number(b, "speed_scale", self.back_scale);
+        Self::own(b, c.me).speed *= scale;
+        let target = match c.own(b).mount {
+            Some(mount) if known || self.force_mount => mount,
+            _ => Aim::Fixed(home),
+        };
+        c.top.set_up(b, c, &Aim::Fixed(here), &target);
+        c.top.tick(b, c, Fp::from(0));
+        let life = b.shot(c.me.projectile).life;
+        b.ensure_life(c.me.projectile, life, true);
+    }
+}
+impl Moving for Advanced {
+    fn state(&self, own: &mut States) {
+        own.add(Moved::default());
+    }
+    /// 2ECFE88.
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        let key = self.speed_key.as_deref();
+        let speed = key.map_or(self.speed, |key| c.number(b, key, self.speed));
+        *Self::own(b, c.me) = Moved {
+            speed,
+            wait: self.delay_to_start,
+            ..Moved::default()
+        };
+    }
+    /// 2ED17A8.
+    fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
+        c.set_up(b, start, target);
+        let after = Fp::from_float(c.number(b, "projectile_delay_time", self.delay_after));
+        let turn = Fp::from_float(c.number(b, "projectile_turn_speed", self.turn_speed));
+        let own = Self::own(b, c.me);
+        own.after = if own.back { Fp::from(0) } else { after };
+        own.turn = turn;
+        own.aims = !matches!(self.way, MoveType::None | MoveType::Direction);
+        match self.way {
+            MoveType::Trace | MoveType::TraceInLifetime => {
+                let target = c.trace_point(b);
+                let own = c.own_mut(b);
+                own.target = target;
+                if !matches!(c.flight.heading, Heading::ToTarget(..)) {
+                    own.direction = normalized(difference(target, own.origin)).0;
+                }
+            }
+            MoveType::Distance => {
+                let own = c.own_mut(b);
+                own.target = [0, 1, 2].map(|i| own.origin[i] + own.direction[i] * self.distance);
+            }
+            MoveType::None | MoveType::Line | MoveType::Direction => {}
+        }
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        let step = dt.as_float();
+        if !self.starts(b, c, step) {
+            if self.turns_early {
+                c.turn(b);
+            }
+            return;
+        }
+        let before = c.own(b).direction;
+        let next = self.next(b, c, step);
+        c.place(b, next);
+        if !self.sharp {
+            let own = c.own_mut(b);
+            own.direction = smooth(before, own.direction, dt, false);
+        }
+        c.turn(b);
+        c.top.check(b, c);
+    }
+    /// 2ED12F0.
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        if !c.reaches(b) {
+            return;
+        }
+        let after = b.shot_part::<Moved>(c.me).after;
+        if !after.above(Fp::from(0)) {
+            c.stop(b);
+            return;
+        }
+        b.ensure_life(c.me.projectile, after, self.untrace);
+        if !self.once || !std::mem::replace(&mut Self::own(b, c.me).waited, true) {
+            self.end_later(b, c);
+        }
+    }
+    /// 2ED1ECC.
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        let arrived = b.shot_part::<Moved>(c.me).aims && near(c.own(b).target, c.position(b));
+        if arrived {
+            c.top.arrive(b, c);
+        }
+        arrived
+    }
+}
+
+/// ParacurveMovement (cs 762474).
+#[derive(Clone, Debug)]
+pub(crate) struct Paracurve {
+    pub speed: f32,
+    pub raise: f32,
+    /// `_noRaiseHeightThreshold`: up to this distance it stays flat.
+    pub threshold: f32,
+    pub delay: Option<f32>,
+    pub once: bool,
+    pub comes_back: bool,
+    pub back_scale: f32,
+    pub inverse: bool,
+    pub random_inverse: bool,
+    pub random_raise: Option<(f32, f32)>,
+}
+#[derive(Clone, Default)]
+struct Curve {
+    speed: f32,
+    gravity: f32,
+    velocity: f32,
+    top: bool,
+    inverse: bool,
+    after: f32,
+    waited: bool,
+    back: bool,
+}
+impl Paracurve {
+    fn own(b: &mut BattleController, me: PartRef) -> &mut Curve {
+        b.shot_part_mut(me)
+    }
+    /// _CalculateNextPosition 2EEEF04. The descent is timed anew in every step, so that it ends at the target.
+    fn next(&self, b: &mut BattleController, c: Call<'_>, dt: f32, resets: bool) -> Vec3 {
+        let end = c.trace_point(b);
+        c.own_mut(b).target = end;
+        let [px, py, pz] = c.position(b);
+        let own = b.shot_part_mut::<Curve>(c.me);
+        let far = |x: f32, y: f32| {
+            let (dx, dy) = (end[0] - x, end[1] - y);
+            (dx * dx + dy * dy).sqrt()
+        };
+        let long = far(px, py);
+        let step = |end: f32, at: f32| {
+            if long <= dt * own.speed {
+                end
+            } else if long > EPS {
+                at + ((end - at) / long * dt) * own.speed
+            } else {
+                at
+            }
+        };
+        let (x, y) = (step(end[0], px), step(end[1], py));
+        own.top |= if own.inverse {
+            own.velocity >= 0.
+        } else {
+            own.velocity <= 0.
+        };
+        let dz = own.velocity * dt;
+        let z = if own.top && (end[2] - pz).abs() <= dz.abs() {
+            end[2]
+        } else {
+            pz - dz
+        };
+        if own.top {
+            let t = (far(x, y) / own.speed).max(0.01);
+            own.gravity = 2. * (end[2] - z + t * own.velocity) / (t * t);
+        }
+        let before = c.own(b).direction;
+        let way = [x - px, y - py, z - pz];
+        // MapUtil.IsAlmostZero 0.01.
+        let mut to = if length(way) <= 0.01 {
+            [0.; 3]
+        } else {
+            normalized(way).0
+        };
+        if !resets {
+            to = smooth(before, to, Fp::from_float(dt), false);
+        }
+        c.own_mut(b).direction = to;
+        [x, y, z]
+    }
+    /// The step of a curve to `target` before anybody rounds it.
+    #[cfg(test)]
+    pub fn step_to(b: &mut BattleController, me: PartRef, target: Vec3, flight: &Flight) -> Vec3 {
+        let own = b.shot_part_mut::<Motion>(me);
+        (own.mount, own.target) = (None, target);
+        // It reads nothing of the prefab.
+        let kind = Self {
+            speed: 0.,
+            raise: 0.,
+            threshold: 0.,
+            delay: None,
+            once: false,
+            comes_back: false,
+            back_scale: 0.,
+            inverse: false,
+            random_inverse: false,
+            random_raise: None,
+        };
+        let c = Call {
+            top: &kind,
+            flight,
+            me,
+        };
+        kind.next(b, c, b.delta_play_time(), false)
+    }
+    /// 2EEF5CC, in a slot of its own.
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        if !c.reaches(b) {
+            return;
+        }
+        let after = b.shot_part::<Curve>(c.me).after;
+        if after <= EPS {
+            c.stop(b);
+            return;
+        }
+        b.ensure_life(c.me.projectile, Fp::from_float(after), true);
+        if self.once && std::mem::replace(&mut Self::own(b, c.me).waited, true) {
+            return;
+        }
+        let (me, kind, flight) = (c.me, self.clone(), c.flight.clone());
+        b.shot_after(me.projectile, after, move |b, _| {
+            let (top, flight): (&dyn Moving, _) = (&kind, &flight);
+            let c = Call { top, flight, me };
+            if kind.comes_back && !b.shot_part::<Curve>(me).back {
+                kind.go_back(b, c);
+            } else {
+                c.stop(b);
+            }
+        });
+    }
+    /// Comeback 2EEF830.
+    fn go_back(&self, b: &mut BattleController, c: Call<'_>) {
+        let own = c.own(b);
+        let home = own.start.as_ref().and_then(|start| b.aim_point(start));
+        let known = home.is_some();
+        let home = home.unwrap_or(own.origin);
+        Self::own(b, c.me).back = true;
+        match b.shot_source(c.me.projectile) {
+            Some(source) => {
+                let mount = b.aim_at(source, MountKind::HIT);
+                c.own_mut(b).mount = Some(mount);
+            }
+            None => c.stop(b),
+        }
+        let here = c.position(b);
+        let scale = c.number(b, "speed_scale", self.back_scale);
+        Self::own(b, c.me).speed *= scale;
+        let target = match c.own(b).mount {
+            Some(mount) if known => mount,
+            _ => Aim::Fixed(home),
+        };
+        c.top.set_up(b, c, &Aim::Fixed(here), &target);
+        c.top.tick(b, c, Fp::from(0));
+        let life = b.shot(c.me.projectile).life;
+        b.ensure_life(c.me.projectile, life, true);
+    }
+}
+impl Moving for Paracurve {
+    fn state(&self, own: &mut States) {
+        own.add(Curve::default());
+    }
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        let own = Self::own(b, c.me);
+        (own.back, own.speed) = (false, self.speed);
+    }
+    /// 2EEDAC4, with the places as they are before they are rounded.
+    fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
+        c.set_up(b, start, target);
+        let inverse = match self.random_inverse {
+            true => b.dice(0.5, "ParacurveMovement"),
+            false => self.inverse,
+        };
+        let own = c.own(b);
+        let ([ox, oy, oz], [tx, ty, tz]) = (own.origin, own.target);
+        let (dx, dy) = (tx - ox, ty - oy);
+        let distance = (dx * dx + dy * dy).sqrt();
+        c.own_mut(b).direction = normalized([dx, dy, tz - oz]).0;
+        let raise = match self.random_raise {
+            Some((least, most)) => b.random_imp().range_float(least, most),
+            None => self.raise,
+        };
+        let raise = if distance > self.threshold + EPS {
+            raise
+        } else {
+            0.
+        };
+        let after = self
+            .delay
+            .map_or(0., |delay| c.number(b, "projectile_delay_time", delay));
+        let own = Self::own(b, c.me);
+        let t = distance / own.speed;
+        // The height of a place is its z, turned round.
+        let gravity = if t < 0.05 {
+            0.
+        } else {
+            let drop = (raise - oz + tz).max(0.);
+            2. * (raise + drop + 2. * (raise * drop).sqrt()) / (t * t)
+        };
+        let velocity = (2. * raise * gravity).sqrt();
+        (own.gravity, own.velocity) = if inverse {
+            (-gravity, velocity - t * gravity)
+        } else {
+            (gravity, velocity)
+        };
+        (own.inverse, own.top) = (inverse, false);
+        (own.after, own.waited) = (after, false);
+    }
+    /// 2EEEE84: it only looks where it will fly.
+    fn pose(&self, b: &mut BattleController, c: Call<'_>) {
+        self.next(b, c, 0.033, true);
+        c.turn(b);
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        if c.own(b).reached {
+            return;
+        }
+        let step = dt.as_float();
+        let next = self.next(b, c, step, false);
+        c.place(b, next);
+        let own = Self::own(b, c.me);
+        own.velocity -= step * own.gravity;
+        c.turn(b);
+        self.check(b, c);
+    }
+    /// 2EEFCD8: only in the plane.
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        let arrived = near_flat(c.own(b).target, c.position(b));
+        if arrived {
+            c.top.arrive(b, c);
+        }
+        arrived
+    }
+}
+
+/// AttachToTarget (cs 218441).
+#[derive(Clone, Debug)]
+pub(crate) struct AttachTo {
+    pub keeps: bool,
+    pub mount: Option<MountKind>,
+    pub flat_mount: bool,
+    pub checks: bool,
+    pub delay: Option<(f32, f32)>,
+    pub once: bool,
+    pub delay_to_start: f32,
+    pub at_once: bool,
+    pub ends_with_target: bool,
+    pub ends_when_gone: bool,
+    pub follows: bool,
+    pub looks_from_source: bool,
+}
+#[derive(Clone, Default)]
+struct Attached {
+    mount: Option<Aim>,
+    after: Fp,
+    wait: f32,
+    waited: bool,
+    heard: Option<(ObjectPtr, Listener)>,
+}
+impl AttachTo {
+    fn own(b: &mut BattleController, me: PartRef) -> &mut Attached {
+        b.shot_part_mut(me)
+    }
+    fn mount_place(&self, b: &BattleController, me: PartRef) -> Option<Vec3> {
+        let mount = b.shot_part::<Attached>(me).mount.as_ref()?;
+        let [x, y, z] = b.aim_point(mount)?;
+        Some([x, y, if self.flat_mount { 0. } else { z }])
+    }
+    /// _KeepUpdateRotation 2ED80A0.
+    fn look(&self, b: &mut BattleController, c: Call<'_>) {
+        let source = b
+            .shot_source(c.me.projectile)
+            .filter(|_| self.looks_from_source);
+        if let Some(source) = source {
+            let from = b.root_position(source);
+            c.own_mut(b).direction = normalized(difference(c.position(b), from)).0;
+        }
+    }
+}
+impl Moving for AttachTo {
+    fn state(&self, own: &mut States) {
+        own.add(Attached::default());
+    }
+    /// 2ED7974 of cs 218500.
+    fn adjustable(&self) -> bool {
+        false
+    }
+    /// 2ED8244.
+    fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
+        c.set_up(b, start, target);
+        let traced = c.target(b);
+        let mount = self.mount.zip(traced);
+        let mount = mount.map(|(kind, target)| b.aim_at(target, kind));
+        let after = self.delay.map_or(Fp::from(0), |(delay, more)| {
+            let delay = Fp::from_float(c.number(b, "projectile_delay_time", delay));
+            delay + Fp::from_float(more)
+        });
+        *Self::own(b, c.me) = Attached {
+            mount,
+            after,
+            wait: self.delay_to_start,
+            ..Attached::default()
+        };
+        if let Some(at) = self.mount_place(b, c.me).or_else(|| b.aim_point(target)) {
+            c.place(b, at);
+        }
+        self.look(b, c);
+        if let Some(target) = traced.filter(|_| self.ends_when_gone) {
+            let own = ObjectPtr::new(b, c.me.projectile);
+            // _OnBeforeAppearOrDisappear 2ED86DC.
+            let listener: Listener = Arc::new(move |b, (_, arg)| {
+                let id = own.lock(b).filter(|&id| b.borned(id));
+                if let (Some(id), Arg::On(false)) = (id, arg) {
+                    b.stop_shot(id);
+                }
+            });
+            let events = &mut b.unit_mut(target).events;
+            events.listen(UnitEvent::BeforeAppearOrDisappear, false, &listener);
+            let target = ObjectPtr::new(b, target);
+            Self::own(b, c.me).heard = Some((target, listener));
+        }
+    }
+    /// 2ED79D8.
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        let reached = c.own(b).reached;
+        let own = Self::own(b, c.me);
+        if own.wait > EPS {
+            if !reached {
+                own.wait -= dt.as_float();
+            }
+            return;
+        }
+        c.turn(b);
+        if self.keeps {
+            let traced = c.target(b).map(|target| b.root_position(target));
+            if let Some(at) = self.mount_place(b, c.me).or(traced) {
+                c.place(b, at);
+            }
+            self.look(b, c);
+        }
+        let id = c.me.projectile;
+        if self.checks && c.reaches(b) {
+            let after = b.shot_part::<Attached>(c.me).after;
+            if after.above(Fp::from(0)) {
+                b.ensure_life(id, after, false);
+                let waited = std::mem::replace(&mut Self::own(b, c.me).waited, true);
+                if !(self.once && waited) {
+                    b.shot_after(id, after.as_float(), |b, id| b.stop_shot(id));
+                }
+            }
+        }
+        let target = c.target(b);
+        if self.ends_with_target && !target.is_some_and(|target| b.alive(target)) {
+            c.stop(b);
+        }
+        let gone = |b: &BattleController, id: InstanceId| b.unit(id).disappeared;
+        let known = b.borned(id) && b.instance_uid(id) != 0;
+        if self.ends_when_gone && known && target.is_some_and(|target| gone(b, target)) {
+            c.stop(b);
+        }
+        if let Some(target) = target.filter(|&id| self.follows && b.alive(id) && !gone(b, id)) {
+            let [x, y, _] = b.root_position(target);
+            c.place(b, [x, y, 0.]);
+        }
+    }
+    /// 2ED87E8.
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        if self.at_once {
+            c.top.arrive(b, c);
+            return true;
+        }
+        c.arrives(b)
+    }
+    fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
+        c.stopped(b);
+        if let Some((target, listener)) = Self::own(b, c.me).heard.take() {
+            if let Some(target) = target.lock(b) {
+                let events = &mut b.unit_mut(target).events;
+                events.forget(UnitEvent::BeforeAppearOrDisappear, &listener);
+            }
+        }
+    }
+}
+
+/// BouncedAdvancedMovement (cs 287161) of a projectile that is no graphic of another one.
+#[derive(Clone, Debug)]
+pub(crate) struct Bounced {
+    pub base: Advanced,
+    pub later_speed: f32,
+    pub delay: f32,
+}
+#[derive(Clone, Default)]
+struct Bounce {
+    /// m_firstReachFlag, m_checkReachInNextTick.
+    first: bool,
+    waits: bool,
+    delay: f32,
+}
+impl Moving for Bounced {
+    fn state(&self, own: &mut States) {
+        self.base.state(own);
+        own.add(Bounce::default());
+    }
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.reset(b, c);
+    }
+    /// 2ED9CC4.
+    fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
+        if b.shot_part::<Bounce>(c.me).first {
+            b.shot_part_mut::<Moved>(c.me).speed = self.later_speed;
+        }
+        self.base.set_up(b, c, start, target);
+        let delay = c.number(b, "delay", self.delay);
+        b.shot_part_mut::<Bounce>(c.me).delay = delay;
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        self.base.tick(b, c, dt);
+        b.shot_part_mut::<Bounce>(c.me).waits = false;
+    }
+    /// 2ED9BF0: it asks whether it is there, and does not stop.
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        if !b.shot_part::<Bounce>(c.me).waits {
+            c.reaches(b);
+        }
+    }
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        self.base.arrives(b, c)
+    }
+    /// 2ED96D8: every bounce is an arrival, of which the parts hear each time.
+    fn arrive(&self, b: &mut BattleController, c: Call<'_>) {
+        if c.target(b).is_some() || c.flight.reset_without_target {
+            let at = c.trace_point(b);
+            c.place(b, at);
+        }
+        b.deal_reached(c.me.projectile);
+    }
+    fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
+        b.shot_part_mut::<Bounce>(c.me).first = false;
+        c.stopped(b);
+    }
+    fn bounces(&self) -> bool {
+        true
+    }
+}

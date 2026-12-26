@@ -3,7 +3,8 @@ use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{BattleSide, Character, DamageType, Marker, ModeSpec};
-use crate::parts::ability::attack::{MeleeAttack, RangedAttack};
+use crate::parts::ability::attack::MeleeAttack;
+use crate::parts::ability::ranged::{Plain, Ranged};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 pub(super) const SLIME: &str = "enemy_1007_slime";
@@ -87,8 +88,8 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
                 .unwrap_or_else(|| panic!("{key} is unarmed"));
             assert!(attached.next().is_none(), "{key}");
             let class = &b.ability(ability).class;
-            let shot = if let Some(shooter) = class.concrete().downcast_ref::<RangedAttack>() {
-                Some(shooter.shot.key.clone())
+            let shot = if let Some(shooter) = class.concrete().downcast_ref::<Ranged<Plain>>() {
+                Some(shooter.own.shot.key.clone())
             } else {
                 assert!(
                     class.concrete().is::<MeleeAttack>(),
@@ -653,12 +654,13 @@ fn shooting(base: Option<bool>) -> (BattleController, InstanceId) {
         spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
     let class = &mut run.squad[0].combat.abilities[0].class;
-    let mut shooter = class
-        .concrete()
-        .downcast_ref::<RangedAttack>()
-        .unwrap()
-        .clone();
-    shooter.cached = base;
+    let shooter = class.concrete().downcast_ref::<Ranged<Plain>>().unwrap();
+    let mut shooter = Ranged {
+        base: shooter.base.clone(),
+        own: shooter.own.clone(),
+        kind: Plain,
+    };
+    shooter.own.cached = base;
     *class = Arc::new(shooter);
     let mut b = start(run);
     advance_until(&mut b, |b| {

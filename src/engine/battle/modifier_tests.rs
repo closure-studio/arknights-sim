@@ -1100,7 +1100,7 @@ fn a_hit_gives_its_buffs_before_it_takes_anything() {
     };
     // A half of 500 is left, and a quarter of the new maximum goes.
     let done = rows(&mut b, |b| {
-        b.new_buff(target, Some(source), &half);
+        b.new_buff(target, Some(source), &half, None);
         let hp = b.unit(target).max_hp();
         let mut hit = b.test_damage(
             Some(source),

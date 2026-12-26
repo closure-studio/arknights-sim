@@ -23,6 +23,7 @@ use super::node::modifier::{
 use super::node::player::{
     add_temp_life_point, modify_character_limit, modify_cost, modify_life_point, modify_max_cost,
 };
+use super::node::projectile::{emit, finish_managed, from_managed, from_projectile};
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
 use super::node::unit::{
     clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
@@ -55,6 +56,9 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("ConsumeTrySetHpZeroModifier", consume),
     ("CreateBuff", create_buff),
     ("DamageScale", damage_scale),
+    ("EmitProjectile", emit),
+    ("EmitProjectileFromManagedProjectiles", from_managed),
+    ("EmitProjectileFromProjectile", from_projectile),
     ("Evade", evade),
     ("FilterByBuffStackCount", filter_by_stack),
     ("FinishAllBuffsWithCertainAbnormalFlag", finish_flagged),
@@ -64,6 +68,7 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
     ("FinishDerivedBuff", finish_derived_buff),
     ("FinishDerivedBuffById", finish_derived_by_id),
+    ("FinishManagedProjectiles", finish_managed),
     ("FinishOneBuffById", finish_one),
     ("HealViaMaxHpRatio", heal),
     ("IfElse", if_else),
@@ -113,6 +118,7 @@ pub(crate) const RANGES: &[(&str, RangeReader)] = &[
 
 /// `Torappu.Battle.<class>` of the selectors.
 pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
+    ("AdvancedProjectileSelector", selector::of_projectiles),
     ("AdvancedSelector", selector::advanced),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     (

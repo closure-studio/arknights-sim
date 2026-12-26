@@ -63,14 +63,23 @@ impl TargetOptions {
     /// Init 2B2513C. No level has layers, so m_mapLayer stays DEFAULT, which asks for none (2B2558C).
     pub fn bind(data: Arc<OptionsData>, battle: &BattleController, source: InstanceId) -> Self {
         let from = battle.unit(source).side;
+        Self::bind_from(data, battle, from, ObjectPtr::new(battle, source))
+    }
+    /// That for a projectile, which has a side of its own and whose source can be gone.
+    pub fn bind_from(
+        data: Arc<OptionsData>,
+        battle: &BattleController,
+        from: BattleSide,
+        source: ObjectPtr,
+    ) -> Self {
         Self {
             sides: match data.any_side {
                 true => BattleSide::ALL,
                 false => from.convert(data.side),
             },
             from,
-            source: ObjectPtr::new(battle, source),
-            walks: battle.on_ground(source),
+            source,
+            walks: source.lock(battle).is_some_and(|id| battle.on_ground(id)),
             data,
         }
     }
