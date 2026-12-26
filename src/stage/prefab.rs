@@ -251,6 +251,7 @@ macro_rules! raw_fields {
 
 mod ability;
 mod animation;
+mod animator;
 #[cfg(test)]
 mod card_tests;
 mod combat;
@@ -668,6 +669,25 @@ impl PrefabData {
         let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));
         let buffs = buffs.chain(parts.flat_map(ModulePart::buffs));
         buffs.chain(skill.into_iter().flat_map(SkillPrefab::buffs))
+    }
+
+    /// The enemies that the talents of `character` with these `parameters` bring into a level.
+    pub(super) fn extra_enemies<'a>(
+        &'a self,
+        character: &str,
+        parameters: &'a MemberParameters,
+    ) -> impl Iterator<Item = &'a str> {
+        let known = self.units.get(character);
+        let known = known.and_then(|unit| unit.as_ref().ok()).into_iter();
+        let known = known
+            .flat_map(|graph| &graph.talents)
+            .zip(self.talents(character));
+        known.flat_map(|(own, talent)| {
+            let talent = talent.as_ref().ok().zip(parameters.keyed(&own.key));
+            talent.map_or(Vec::new(), |(talent, row)| {
+                talent.class.extra_enemies(&row.board.blackboard)
+            })
+        })
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {

@@ -1,15 +1,18 @@
 //! Nodes that change a hit or a heal, or make one.
+use super::buff::new_buff;
 use super::flow::options;
-use super::{Site, key, one_of, optional_key, require, target, wants};
+use super::{Site, one_of, optional_key, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::context::{ActionTargetType, AttackInfo, Snapshot};
 use crate::engine::{
-    BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
-    OptionsData, TargetOptions, TargetType,
+    BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, InstanceId, Modifier,
+    ObjectPtr, OptionsData, Sort, TargetOptions, TargetType,
 };
-use crate::entity::{ADDITION, BUFF_ATTACK, DamageType, Flag, MELEE, NORMAL, RANGED, SPLASH};
+use crate::entity::{
+    ADDITION, AbilityBuff, BUFF_ATTACK, BuffData, DamageType, Flag, MELEE, NORMAL, RANGED, SPLASH,
+};
 use crate::read::Rule::{Abilities, Data, Projectiles};
-use crate::read::{Object, Result, Unused};
+use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
 
 /// DamageTypeMask (cs 426162).
@@ -704,17 +707,38 @@ impl ActionNode for ModifySp {
     }
 }
 
-/// AOEDamage 322E594: a hit of the source on everyone whose tile is in the range around the operator (322EE34).
+/// Whom [`AoeDamage`] looks for around its target (322E9F8).
+#[derive(Debug)]
+enum Area {
+    /// The board's `range_radius` or this one, by where they stand, through the dynamic trees if so.
+    Radius(f32, bool),
+    /// On the tiles of the board's `range_id` or this one, which turns with the target (322EDBC).
+    Range(Option<String>),
+}
+
+/// AOEDamage 322E594: a hit and buffs for everyone in an area.
 #[derive(Debug)]
 struct AoeDamage {
+    /// `_useAbilitySourceSide`: the sides are seen from the source of the snapshot.
+    ability_side: bool,
+    source: ActionTargetType,
+    target: ActionTargetType,
+    damage: DamageType,
     attack: u8,
     way: u8,
     damage_key: Option<String>,
+    /// `_isNoSourceDamage`.
+    nameless: bool,
     options: Arc<OptionsData>,
-    /// `_rangeId`.
-    range: Option<String>,
+    area: Area,
+    /// `_excludeTarget` and `_checkTargetAlive`.
+    others: bool,
+    alive: bool,
+    /// `_maxTargetCountKey` with `_filterType`.
+    most: Option<(String, &'static Sort)>,
+    buffs: Vec<Arc<BuffData>>,
     /// `_damageScale`.
-    key: String,
+    key: Option<String>,
     /// `_modifierKey`.
     custom: Option<String>,
 }
@@ -723,25 +747,8 @@ pub(in crate::parts) fn aoe_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // The range turns with the operator that is being read (322EDBC).
-    if !site.to.own {
-        node.reject("$type", Abilities("require a buff on the operator itself"));
-    }
-    let wants = wants! {
-        "_useAbilitySourceSide": "true",
-        "_sourceType": "\"BUFF_SOURCE\"",
-        "_targetType": "\"BUFF_OWNER\"",
-        "_damageType": "\"MAGICAL\"",
-        "_excludeTarget": "false",
-        "_useRadius": "false",
-        "_useAbilitySelector": "false",
-        "_buffs": "[]",
-        "_isNoSourceDamage": "false",
-        "_checkTargetAlive": "false",
-        "_maxTargetCountKey": "\"\"",
-        "_filterType": "\"ALL\"",
-    };
-    require(node, Abilities, wants);
+    // Its ability is asked for a selector by name (322EC70).
+    require(node, Abilities, wants! { "_useAbilitySelector": "false" });
     let attack = one_of(
         node,
         "_attackType",
@@ -754,6 +761,13 @@ pub(in crate::parts) fn aoe_damage(
         ],
         Data("require a SourceAttackType"),
     )?;
+    let kinds = &[
+        ("PHYSICAL", DamageType::Physical),
+        ("MAGICAL", DamageType::Arts),
+        ("PURE", DamageType::Pure),
+    ];
+    let rule = Data("require PHYSICAL, MAGICAL or PURE");
+    let damage = one_of(node, "_damageType", kinds, rule);
     let way = way(node, "_sourceApplyWay")?;
     let damage_key = if node.bool("_useDamageFromBB")? {
         Some(node.get("_damageKey")?.string()?.to_owned())
@@ -761,8 +775,36 @@ pub(in crate::parts) fn aoe_damage(
         node.ignore(Unused::Native, &["_damageKey"]);
         None
     };
-    let unused = &["_abilityName", "_radius", "_useDynamicTreeForRadius"];
-    node.ignore(Unused::Native, unused);
+    let area = if node.bool("_useRadius")? {
+        node.ignore(Unused::Native, &["_rangeId"]);
+        let radius = node.get("_radius")?.float()?;
+        Area::Radius(radius, node.bool("_useDynamicTreeForRadius")?)
+    } else {
+        node.ignore(Unused::Native, &["_radius", "_useDynamicTreeForRadius"]);
+        Area::Range(optional_key(node, "_rangeId")?)
+    };
+    let most = optional_key(node, "_maxTargetCountKey")?;
+    let most = if let Some(key) = most {
+        let known = &[("ALL", 0), ("HATRED_DES", 4), ("RANDOM", 14)];
+        let rule = Abilities("require another FilterType");
+        let sort = one_of(node, "_filterType", known, rule)?;
+        Some((key, crate::parts::sorts(sort).expect("it is in the table")))
+    } else {
+        node.ignore(Unused::Native, &["_filterType"]);
+        None
+    };
+    let buffs = node.get("_buffs")?;
+    let buffs = if buffs.value.is_null() {
+        Vec::new()
+    } else {
+        let found = ActionTargetType::ModifierTarget;
+        every(
+            buffs
+                .indexed()?
+                .map(|own| new_buff(node, own.object()?, found, site)),
+        )?
+    };
+    node.ignore(Unused::Native, &["_abilityName"]);
     let effects = &[
         "_createEffect",
         "_hitEffectKey",
@@ -770,18 +812,80 @@ pub(in crate::parts) fn aoe_damage(
     ];
     node.ignore(Unused::Battle, effects);
     let options = options(node);
-    let range = optional_key(node, "_rangeId");
-    let key = key(node, "_damageScale");
+    let key = optional_key(node, "_damageScale");
     let custom = optional_key(node, "_modifierKey");
     Ok(Box::new(AoeDamage {
+        ability_side: node.bool("_useAbilitySourceSide")?,
+        source: target(node, "_sourceType")?,
+        target: target(node, "_targetType")?,
+        damage: damage?,
         attack,
         way,
         damage_key,
+        nameless: node.bool("_isNoSourceDamage")?,
         options: options?,
-        range: range?,
-        key: key?.to_owned(),
+        area,
+        others: node.bool("_excludeTarget")?,
+        alive: node.bool("_checkTargetAlive")?,
+        most,
+        buffs,
+        key: key?,
         custom: custom?,
     }))
+}
+
+impl AoeDamage {
+    fn find(
+        &self,
+        battle: &BattleController,
+        board: Option<&BoardRef>,
+        around: InstanceId,
+        options: &TargetOptions,
+    ) -> Vec<InstanceId> {
+        match &self.area {
+            &Area::Radius(radius, tree) => {
+                let radius = battle.board(board).number("range_radius").unwrap_or(radius);
+                battle.find_in_circle(battle.root_position(around), radius, tree, options)
+            }
+            Area::Range(own) => {
+                let own = own.as_deref().unwrap_or_default();
+                let range = battle.board(board).text("range_id").unwrap_or(own);
+                let (at, direction) = (battle.root_tile(around), battle.unit(around).direction);
+                battle.find_on_tiles(range, at, direction, options)
+            }
+        }
+    }
+
+    /// _GetModifier 322F464.
+    fn hit(
+        &self,
+        battle: &mut BattleController,
+        board: Option<&BoardRef>,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        scale: Fp,
+    ) -> Modifier {
+        let given = self
+            .damage_key
+            .as_ref()
+            .map(|key| battle.fp(board, key, 0.));
+        let atk = given.unwrap_or_else(|| {
+            let source = source.expect("a hit by the attack has a source");
+            battle.unit(source).atk()
+        });
+        let info = |scale| AttackInfo::new(atk, self.damage, scale);
+        let source = source.filter(|_| !self.nameless);
+        let hears = given.is_none() && !self.nameless;
+        let mut hit = battle.damage_by_atk(source, target, info(scale), hears);
+        if hears {
+            // 2BF87F8: once more without the scale.
+            let mut bare = info(Fp::from(1));
+            battle.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
+        }
+        hit.attack_type = self.attack;
+        hit.apply_way = self.way;
+        hit
+    }
 }
 
 impl ActionNode for AoeDamage {
@@ -796,32 +900,41 @@ impl ActionNode for AoeDamage {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let source = battle.action_target(snapshot, ActionTargetType::BuffSource);
-        let around = battle.action_target(snapshot, ActionTargetType::BuffOwner);
-        let Some((source, around)) = source.zip(around) else {
+        let source = battle.action_target(snapshot, self.source);
+        let sees = if self.ability_side {
+            snapshot.source
+        } else {
+            source
+        };
+        let Some(sees) = sees else {
             return false;
         };
-        let scale = battle.fp(board, &self.key, 1.);
-        // 322ED98.
-        let range = battle.board(board).text("range_id").map(str::to_owned);
-        let range = range.or_else(|| self.range.clone()).unwrap_or_default();
-        let (at, direction) = (battle.root_tile(around), battle.unit(around).direction);
-        let options = TargetOptions::bind(Arc::clone(&self.options), battle, source);
-        for target in battle.find_on_tiles(&range, at, direction, &options) {
-            let atk = self.damage_key.as_ref().map_or_else(
-                || battle.unit(source).atk(),
-                |key| battle.fp(board, key, 0.),
-            );
-            let info = crate::engine::context::AttackInfo::new(atk, DamageType::Arts, scale);
-            let mut hit =
-                battle.damage_by_atk(Some(source), target, info, self.damage_key.is_none());
-            if self.damage_key.is_none() {
-                let mut bare =
-                    crate::engine::context::AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
-                battle.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
+        // Without one it is done (322E868).
+        let Some(around) = battle.action_target(snapshot, self.target) else {
+            return true;
+        };
+        let options = TargetOptions::bind(Arc::clone(&self.options), battle, sees);
+        let mut found = self.find(battle, board, around, &options);
+        let scale = self.key.as_ref();
+        let scale = scale.map_or(Fp::from(1), |key| battle.fp(board, key, 1.));
+        if let Some((key, sort)) = &self.most {
+            let most = battle.board(board).int(key).unwrap_or(i32::MAX).max(0);
+            let by = battle.reference(source.unwrap_or(sees));
+            battle.rank(&mut found, sort, &by, most as usize);
+        }
+        let ability = snapshot.buff.and_then(|buff| battle.buff_ability(buff));
+        for target in found {
+            if self.others && target == around || self.alive && !battle.alive(target) {
+                continue;
             }
-            hit.attack_type = self.attack;
-            hit.apply_way = self.way;
+            for data in &self.buffs {
+                let given = AbilityBuff {
+                    data: Arc::clone(data),
+                    board: battle.board(board).clone().into(),
+                };
+                battle.new_buff(target, source, &given, ability.as_ref());
+            }
+            let mut hit = self.hit(battle, board, source, target, scale);
             // 322F34C, then 322F360.
             add_keys(&mut hit, self.custom.as_deref(), battle, board);
             battle.apply_modifier(target, &mut hit, false);

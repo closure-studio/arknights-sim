@@ -568,17 +568,6 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let keys: Vec<_> = keys.map(|(_, key)| key.clone()).collect();
     let mut left = entries;
     for key in &keys {
-        if key == "projectile_chr_aglna2_s3_aura" {
-            // Its slow is a T12 movement stat. Keep the unmodified failure before isolating the aura.
-            let why = own.projectile(key).unwrap_err();
-            assert!(why.failures().iter().any(|e|matches!(e,Failure::Refused{path,rule:Rule::Enemies(_),..} if path.ends_with("attributeModifiers[0].attributeType"))),"{why}");
-            own.set(
-                SHOT,
-                key,
-                ("RespawnProjectileAuraBehaviour", "_buffs"),
-                json!([]),
-            );
-        }
         let later = LATER.iter().find(|(own, _)| own == key);
         if let Some((_, names)) = later {
             let why = own.projectile(key).unwrap_err();

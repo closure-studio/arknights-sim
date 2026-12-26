@@ -505,13 +505,13 @@ fn unique_id(counter: &mut u32, inst: i32, side: PlayerSide, token: bool, assist
             0x8000_0000
         }
 }
-/// Reads the slots, collects the closure of all halves and of the `enemies`, and only then links their combat graphs.
+/// Reads the slots, adds the `enemies` that they bring, collects the closure of all halves and enemies, and only then links their combat graphs.
 pub(super) fn fighters(
     log: &Log,
     data: &GameData,
     prefabs: &PrefabData,
     input: DeckInput<'_>,
-    enemies: &[EnemyEntry],
+    enemies: &mut Vec<EnemyEntry>,
     file: &Path,
 ) -> Result<Fighters> {
     let slots = input.slots();
@@ -601,6 +601,15 @@ pub(super) fn fighters(
     let known = rows
         .iter()
         .filter_map(|(m, row, ..)| Some((m, row.as_ref().ok()?)));
+    // Scheduler._LoadEnemies 2A2D8C4-2A2D910: after those of the level, unless the key is taken.
+    let extra = known
+        .clone()
+        .flat_map(|(m, row)| prefabs.extra_enemies(&m.character, &row.parameters));
+    for id in extra {
+        if enemies.iter().all(|own| *own.level_key != *id) {
+            enemies.push(data.database_enemy(log, prefabs, id, 0)?);
+        }
+    }
     let requests = known
         .clone()
         .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
@@ -746,7 +755,7 @@ impl Run {
         input: &Input,
     ) -> Result<Self> {
         let (file, value, level_id) = data.read_level(log, id)?;
-        let stage = Stage::parse(log, data, id, prefabs, &file, &value);
+        let mut stage = Stage::parse(log, data, id, prefabs, &file, &value);
         let options = |name| option(log, &file, &value["options"], name);
         let initial = options("initialCost").int();
         let cap = options("maxCost");
@@ -778,9 +787,11 @@ impl Run {
             members: slots,
             ..Default::default()
         };
-        let level = stage.as_ref().map_err(|&e| e);
-        let foes = level.map_or(&[][..], |stage| &stage.enemies.0);
+        let mut nobody = Vec::new();
+        let foes = stage.as_mut();
+        let foes = foes.map_or(&mut nobody, |stage| &mut stage.enemies.0);
         let fighters = fighters(log, data, prefabs, deck, foes, &file);
+        let level = stage.as_ref().map_err(|&e| e);
         let mut timed = Ok(());
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));

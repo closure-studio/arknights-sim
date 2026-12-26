@@ -277,7 +277,11 @@ fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
         let pose = b.unit(id).pose();
         turned += u32::from(pose.turn.is_some());
         let still = Pose { turn: None, ..pose };
-        let points = [pose, still].map(|pose| body.graphic.point(body.mounts[1].unwrap()[0], pose));
+        let points = [pose, still].map(|pose| {
+            body.graphic
+                .unwrap()
+                .point(body.mounts[1].unwrap()[0], pose)
+        });
         assert_eq!(points[0], points[1]);
     }
     assert_eq!(turned, 6);

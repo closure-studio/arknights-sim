@@ -33,18 +33,26 @@ pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(Plain))
 }
 
-/// 2B53F34 compares the data link to the owner's card; a same-host check compares both links.
+/// TokenOrHostTargetValidator 2B53F34: whether the owner is the host of the target.
 #[derive(Debug)]
-struct Related(bool);
+enum Related {
+    /// Two operators by the card that the data link; a same-host check compares both links.
+    Cards {
+        same: bool,
+    },
+    /// An enemy or an operator by the UID of its host (2BF8554, 2BF8454), which for an operator is an enemy.
+    Enemy,
+    OfEnemy,
+}
 pub(in crate::parts) fn related(f: &mut dyn Fields) -> Result<Validator> {
+    let (target, owner) = (f.truth("_isTargetEnemy")?, f.truth("_isOwnerEnemy")?);
     let same = f.truth("_checkIsSameHost")?;
-    if f.truth("_isOwnerEnemy")? || f.truth("_isTargetEnemy")? {
-        return Err(f.reject(
-            "_isOwnerEnemy",
-            crate::read::Rule::Enemies("require enemy host linkage (T12)"),
-        ));
-    }
-    options(f, Arc::new(Related(same)))
+    let class = match (target, owner) {
+        (true, _) => Related::Enemy,
+        (false, true) => Related::OfEnemy,
+        (false, false) => Related::Cards { same },
+    };
+    options(f, Arc::new(class))
 }
 impl ValidatorClass for Related {
     fn check(
@@ -54,16 +62,27 @@ impl ValidatorClass for Related {
         owner: Option<InstanceId>,
         id: InstanceId,
     ) -> bool {
-        let Some(owner) = owner.filter(|&o| b.is_character(o)) else {
+        let Some(owner) = owner else {
             return false;
         };
-        b.is_character(id)
-            && b.character_data(id).linked
-                == if self.0 {
-                    b.character_data(owner).linked
-                } else {
-                    b.character(owner).card_uid
-                }
+        match self {
+            Self::Enemy => b.is_enemy(id) && b.enemy(id).host_uid == b.instance_uid(owner),
+            Self::OfEnemy => {
+                b.is_character(id)
+                    && b.is_enemy(owner)
+                    && b.character_data(id).linked == b.instance_uid(owner)
+            }
+            Self::Cards { same } => {
+                b.is_character(id)
+                    && b.is_character(owner)
+                    && b.character_data(id).linked
+                        == if *same {
+                            b.character_data(owner).linked
+                        } else {
+                            b.character(owner).card_uid
+                        }
+            }
+        }
     }
 }
 #[derive(Debug)]

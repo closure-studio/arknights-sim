@@ -6,7 +6,8 @@ use super::*;
 use crate::engine::{Blackboard, Fp, RangeOptions};
 use crate::entity::card::{Deployment, Overlap, TileCondition, TokenData};
 use crate::entity::{
-    Assignment, Body, Combat, ComponentKey, Family, Graphic, ModeSpec, MountKind, Refusal, Searches,
+    Assignment, Body, Clips, Combat, ComponentKey, Family, Graphic, ModeSpec, MountKind, Refusal,
+    Searches,
 };
 use crate::parts::node::{Templates, User};
 use crate::read::Fields;
@@ -216,6 +217,12 @@ struct Facing {
     half_turn: Fp,
 }
 fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
+    if h.components.values().any(animator::is_still) {
+        return Ok(Facing {
+            left: false,
+            half_turn: Fp::default(),
+        });
+    }
     let mut components = h.components.values();
     let animator = components.find(|c| ANIMATORS.contains(&c.name));
     if let Some(animator) = animator.filter(|c| c.name == ANIMATORS[0]) {
@@ -534,6 +541,18 @@ impl FighterData {
                 Ok(())
             });
         });
+        match Faults::read(|f| animator::still(f, h)) {
+            Ok(None) => {}
+            Ok(Some(points)) => {
+                self.animations.faces = Some(&[]);
+                self.animations.fixed = points.map(|point| point.map(|point| [point; 2]));
+                return;
+            }
+            Err(broken) => {
+                self.invalid.extend(broken);
+                return;
+            }
+        }
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
         let node = h.nodes.iter().find(|n| n.name == name);
         self.graphic = node.map(|n| Graphic {
@@ -831,10 +850,11 @@ impl PrefabData {
         Faults::read(check).map_err(|broken| self.broken(log, key, path, &broken))
     }
 
-    /// The node the unit draws under, how it can be hit, and whether it starts facing left.
-    fn stand(&self, log: &Log, key: &str) -> Checked<(&Graphic, Body, bool)> {
+    /// What it plays, how it can be hit, and whether it starts facing left.
+    fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, bool)> {
         let f = &self.fighters[key];
-        let graphic = f.graphic.as_ref().ok_or_else(|| {
+        let there = f.graphic.is_some() || f.animations.still();
+        let graphic = there.then_some(f.graphic).ok_or_else(|| {
             let rule = Abilities("require this node, or FaceSwitcher in the skin");
             self.reject(log, key, "Graphic", rule)
         });
@@ -849,12 +869,13 @@ impl PrefabData {
         let facing = facing.map_err(|broken| self.broken(log, key, "", broken))?;
         let body = Body {
             radius: f.radius,
-            graphic: *graphic,
+            graphic,
             half_turn: facing.half_turn,
             mounts,
         };
         hit?;
-        Ok((graphic, body, facing.left))
+        let clips = graphic.map_or_else(Clips::default, |graphic| f.animations.runtime(graphic));
+        Ok((clips, body, facing.left))
     }
 
     fn check_clips(
@@ -954,9 +975,9 @@ impl PrefabData {
             let mut searches = Searches::default();
             let mut parts = Components::default();
             let clips = if resources {
-                let (graphic, ..) = self.stand(log, key)?;
+                let (clips, ..) = self.stand(log, key)?;
                 self.check_clips(log, key, h, &graph.modes[..=mode])?;
-                Some(self.fighters[key].animations.runtime(*graphic))
+                Some(clips)
             } else {
                 None
             };
@@ -1034,8 +1055,7 @@ impl PrefabData {
             self.check_operator(log, key)?;
         }
         self.check_unit(log, key)?;
-        let (graphic, body, left) = self.stand(log, key)?;
-        let clips = self.fighters[key].animations.runtime(*graphic);
+        let (clips, body, left) = self.stand(log, key)?;
         let text = if character {
             self.asset_record(AssetKind::Character, key)
         } else {

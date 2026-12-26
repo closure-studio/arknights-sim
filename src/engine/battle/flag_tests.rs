@@ -543,7 +543,7 @@ fn a_resistance_to_a_flag_shortens_the_buffs_with_it() {
 }
 
 /// 2740A64 and 2744B34: what slows a unit down also slows down what it could resist, but for the slowing
-/// itself. No buff changes the attribute before T12.
+/// itself.
 #[test]
 fn a_slow_unit_is_stunned_for_longer() {
     let (mut b, _, rangers) = neighbours();

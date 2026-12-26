@@ -69,7 +69,9 @@ pub(crate) enum BlockCondition {
 const SHOWN: &[&str] = &[
     "CharacterAudioHooker",
     "EffectWhenPlayAnimation",
+    "EmptyAnimator",
     "FaceSwitcher",
+    "MeshAnimator",
     "ReadyEnemySkillEffect",
     "ShadowController",
     "SimpleUnitAnimatorHooker",
@@ -216,10 +218,18 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
 /// Where the animator is, below nodes that do not turn or scale it. The graphic that the mount points hang on
 /// is this same object, with FaceSwitcher and Spine below.
 fn foot(f: &Faults<'_>, h: &Hierarchy<'_>, unit: &Component<'_>) -> Checked<(f32, f32)> {
-    let shape = || f.reject("_animator", Enemies("require a SingleSpineAnimator"));
+    let shape = || f.reject("_animator", Enemies("no reader of this animator"));
     let animator = unit.data.get("_animator").and_then(|a| a.target(&h.ids));
     let animator = animator.ok().flatten().and_then(|a| h.components.get(&a));
     let animator = animator.ok_or_else(shape)?;
+    if animator::is_still(animator) {
+        let [x, y, _] = h.nodes[animator.owner].position.map(f32::from_bits);
+        let below = h.nodes[animator.owner].parent == Some(0);
+        let rule = Enemies("require it right below the root");
+        return below
+            .then_some((x, y))
+            .ok_or_else(|| f.reject("_animator", rule));
+    }
     let Kind::SingleSpineAnimator { skeleton } = animator.kind else {
         return Err(shape());
     };

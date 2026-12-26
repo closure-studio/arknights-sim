@@ -350,8 +350,8 @@ fn shipped_component_readers() {
     assert!(names.is_empty(), "missing fixtures: {names:?}");
 }
 
-// The sole exported component is enemy-to-enemy. The original must identify its T12 dependency;
-// toggle the two side fields in memory to load the character version through the same reader.
+// The sole exported component is enemy-to-enemy. The two side fields are toggled in memory to load the version
+// for operators through the same reader.
 #[test]
 fn link_validator_distinguishes_enemy_and_operator_links() {
     let p = PrefabData::open(Path::new("prefab_data")).unwrap();
@@ -378,16 +378,11 @@ fn link_validator_distinguishes_enemy_and_operator_links() {
             Faults::read(|f| read_validator(f, &h, v, Some(User { log, file, path }), &mut vec![]))
                 .map_err(|why| log.broken(file, path, &why))
         });
-        if enemy {
-            assert!(
-                loaded
-                    .err()
-                    .unwrap()
-                    .to_string()
-                    .contains("enemy host linkage (T12)")
-            );
+        let expected = if enemy {
+            "Enemy"
         } else {
-            assert_eq!(format!("{:?}", loaded.unwrap().class), "Related(false)");
-        }
+            "Cards { same: false }"
+        };
+        assert_eq!(format!("{:?}", loaded.unwrap().class), expected);
     }
 }

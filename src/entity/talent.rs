@@ -11,6 +11,10 @@ pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn deck_modifier(&self) -> Option<&dyn super::card::DeckModifier> {
         None
     }
+    /// The enemies of the database that it brings into the level (extraLoadEnemies).
+    fn extra_enemies<'a>(&self, _: &'a Blackboard) -> Vec<&'a str> {
+        Vec::new()
+    }
     fn probability(&self, _: &Blackboard) -> f32 {
         1.
     }

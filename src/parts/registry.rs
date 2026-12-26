@@ -97,6 +97,7 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
         card::hold::available,
     ),
     ("DeckMiscTalent", card::misc),
+    ("DeckTakeExtraEnemyTalent", card::extra_enemies),
     ("SkillInfluencedTalent", talent::influenced),
     ("TraitTalent", talent::modify_trait),
     ("ConstrainedTalent", talent::ordinary),

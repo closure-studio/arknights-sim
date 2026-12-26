@@ -252,6 +252,11 @@ impl Routes {
 }
 
 impl Stage {
+    /// Map.CheckReachable (29697C8) with `avoidObstacleLike`, whose map leads to `from`.
+    pub(crate) fn reachable(&self, mode: MotionMode, from: GridPosition, to: GridPosition) -> bool {
+        Route::build(&self.map, RouteData::new(mode, to, from), [0])
+            .reachable(&self.map, true, true)
+    }
     /// Map.TryGetInitialLOrR (2969F14): the side of `column` on which the routes start, unless they
     /// start on both or all in it.
     pub(crate) fn starts_beside(&self, column: i32) -> Option<Ordering> {

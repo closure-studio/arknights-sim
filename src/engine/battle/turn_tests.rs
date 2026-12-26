@@ -51,7 +51,7 @@ fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     let c = b.character(id);
     let (body, pose) = (c.unit.body.unwrap(), c.unit.pose());
     let hit = body.mounts[usize::from(MountKind::HIT.0)].unwrap()[usize::from(pose.back)];
-    body.graphic.point(hit, pose)
+    body.graphic.unwrap().point(hit, pose)
 }
 
 /// No capture has one; read in 26A87A4, 26A8E30, 26A8FC0 and 26A92AC.

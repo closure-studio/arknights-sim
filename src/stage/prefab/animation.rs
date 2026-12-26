@@ -15,7 +15,7 @@ pub(super) struct Animations {
     /// or, for an illegal pair, after which it does not play the next (26BB964-26BB9B8). `None` is
     /// any.
     mixes: Vec<[Option<String>; 2]>,
-    /// The faces whose events the bake record must hold; `None` without a record.
+    /// The faces whose events the bake record must hold; `None` without a record. Those of `animator` have none.
     pub(super) faces: Option<&'static [&'static str]>,
     /// By MountPointType: the point that no animation moves, of the front and then of the back.
     pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
@@ -85,6 +85,10 @@ impl Animations {
         let rule = "require none between two animations that a unit which attacks plays in a run";
         f.check(!mixed, "_mixSettings", Abilities(rule));
     }
+    /// Whether no clip of it has an event, nor can one be heard (`animator`).
+    pub(super) fn still(&self) -> bool {
+        self.faces.is_some_and(<[_]>::is_empty)
+    }
     pub(super) fn has(&self, key: &str) -> bool {
         self.rows.contains_key(key)
     }
@@ -104,7 +108,7 @@ impl Animations {
     /// (26B89E0), and an event would reach the listener of a cast that was cut.
     pub(super) fn check_end(&self, f: &Faults<'_>, field: &'static str, key: &str) {
         let rule = "require empty or one _animations row whose clip has no events";
-        let able = key.is_empty() || self.eventless(key);
+        let able = key.is_empty() || self.still() || self.eventless(key);
         f.check(able, field, Abilities(rule));
     }
     /// What a new state plays instead of the attack clip must have no event, which would reach the
@@ -121,6 +125,9 @@ impl Animations {
         operator: bool,
         plays: impl Fn(&'static str) -> &'a str,
     ) {
+        if self.still() {
+            return;
+        }
         let optional: &[_] = if operator {
             &["Stun"]
         } else {

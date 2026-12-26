@@ -52,7 +52,8 @@ impl BattleController {
                 graphic, mounts, ..
             } = unit.body.as_ref()?;
             let points = (*mounts.get(usize::from(kind.0))?)?;
-            Some(graphic.point(points[usize::from(pose.back)], pose))
+            let point = points[usize::from(pose.back)];
+            Some(graphic.map_or(point, |graphic| graphic.point(point, pose)))
         };
         self.mount(id, playing.or_else(still).unwrap_or([0.; 3]))
     }

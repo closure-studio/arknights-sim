@@ -87,6 +87,18 @@ impl GameData {
         })
     }
 
+    /// The enemy as the database has it.
+    pub(in crate::stage) fn database_enemy(
+        &self,
+        log: &Log,
+        prefabs: &PrefabData,
+        id: &str,
+        level: i32,
+    ) -> Result<EnemyEntry> {
+        let layers = self.enemy_layers(log, id, level)?;
+        self.entry(log, prefabs, id, &layers)
+    }
+
     /// Whether the enemy of the database can fight in a level that has it as it is.
     pub fn load_enemy(
         &self,
@@ -95,14 +107,13 @@ impl GameData {
         level: i32,
     ) -> std::result::Result<(), LoadError> {
         Log::load(|log| {
-            let layers = self.enemy_layers(log, id, level)?;
-            let entry = self.entry(log, prefabs, id, &layers)?;
+            let entry = self.database_enemy(log, prefabs, id, level)?;
             let fighters = fighters(
                 log,
                 self,
                 prefabs,
                 Default::default(),
-                &[entry],
+                &mut vec![entry],
                 &self.enemy_file,
             )?;
             fighters

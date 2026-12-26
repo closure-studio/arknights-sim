@@ -136,14 +136,6 @@ const MODE: &str = "mode";
 const ABILITY: &str = "ability_name";
 const ELEMENT: &str = "element_type";
 
-/// A string that is not empty.
-fn key<'a>(object: &mut Object<'a>, name: &str) -> Result<&'a str> {
-    let field = object.get(name)?;
-    let key = field.string()?;
-    field.require(!key.is_empty(), Data("require a key"))?;
-    Ok(key)
-}
-
 /// The entry of a board that has the key of the buffs that a node means.
 const BUFF_KEY: &str = "buff_key";
 

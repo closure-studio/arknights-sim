@@ -6,6 +6,7 @@ use crate::math::{EPS, Vec2, round_int};
 use crate::read::Rule::Scope;
 use crate::read::{Fields, Result};
 use crate::stage::GridPosition;
+use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 /// What is on the object of a range and below it, around that object, its own ones first
@@ -338,6 +339,8 @@ fn offsets(f: &mut dyn Fields) -> Result<Vec<GridPosition>> {
 struct Demetr {
     offsets: Grid,
     options: Option<super::tile::Options>,
+    /// Whether somebody could walk to its centre from there (_TileFitReachability 2AA1EFC).
+    reachable: bool,
     empty: bool,
     row: String,
     col: String,
@@ -352,15 +355,10 @@ pub(in crate::parts) fn demetr(f: &mut dyn Fields, _: Colliders) -> Result<Arc<d
     } else {
         f.ignore(crate::read::Unused::Native, &["_options"]);
     }
-    if f.truth("_checkReachability")? {
-        return Err(f.reject(
-            "_checkReachability",
-            Scope("require Map.CheckReachable (T12, 2AA1FD0)"),
-        ));
-    }
     Ok(Arc::new(Demetr {
         offsets: Grid(offsets(f)?),
         options,
+        reachable: f.truth("_checkReachability")?,
         empty: f.truth("_checkTileEmptyExceptOwnerAndToken")?,
         row: f.word("_locatedRowBBKey")?.unwrap_or_default(),
         col: f.word("_locatedColBBKey")?.unwrap_or_default(),
@@ -387,6 +385,7 @@ impl RangeClass for Demetr {
         let mut tiles = self.offsets.find_tiles(b, r, center.center());
         tiles.retain(|&g| {
             self.options.as_ref().is_none_or(|o| o.accepts(b, g))
+                && (!self.reachable || b.stage().reachable(MotionMode::Walk, g, center))
                 && (!self.empty || b.bottom(g).is_none_or(|x| x == id || Some(x) == token))
         });
         tiles

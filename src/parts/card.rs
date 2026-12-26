@@ -263,6 +263,19 @@ pub(super) fn misc(d: &mut dyn Fields) -> Result<Class> {
     );
     targeted(d, kind)
 }
+/// DeckTakeExtraEnemyTalent 2A7ACF8, whose modifier does nothing but that.
+#[derive(Debug)]
+struct ExtraEnemies;
+pub(super) fn extra_enemies(_: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(ExtraEnemies))
+}
+impl TalentClass for ExtraEnemies {
+    /// GetEnemyDbRefListFromTalentData 2BF9DC8.
+    fn extra_enemies<'a>(&self, board: &'a Blackboard) -> Vec<&'a str> {
+        let keys = board.text("take_extra_enemy_key").unwrap_or_default();
+        keys.split('|').filter(|_| !keys.is_empty()).collect()
+    }
+}
 impl TalentClass for Talent {
     fn deck_modifier(&self) -> Option<&dyn crate::entity::card::DeckModifier> {
         Some(self)

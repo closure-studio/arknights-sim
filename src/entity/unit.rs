@@ -29,7 +29,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 pub(crate) struct Body {
     pub radius: f32,
-    pub graphic: Graphic,
+    /// `None` for an animator that never turns: its mount points are where they are from the holder.
+    pub graphic: Option<Graphic>,
     /// Half of `_switchTime`, the time a turn takes.
     pub half_turn: Fp,
     /// By MountPointType: the baked mount points that no animation moves, that of the front and then that of
@@ -523,6 +524,10 @@ impl Unit {
         forced: bool,
         tweens: &mut UnitTweens,
     ) {
+        // The sign of its face stays 1 (26F1290, 26A7650).
+        if self.body.is_some_and(|body| body.graphic.is_none()) {
+            return;
+        }
         let old = (self.left, self.back);
         (self.left, self.back) = (left, back);
         if forced || self.unturned {
@@ -748,12 +753,12 @@ mod tests {
         let combat = Combat {
             body: Body {
                 radius: 0.1,
-                graphic: Graphic {
+                graphic: Some(Graphic {
                     holder_tilt: None,
                     offset: [0.; 3],
                     scale: 1.,
                     roll: 0.,
-                },
+                }),
                 half_turn: Fp::from(1),
                 mounts: [None; Body::MOUNTS],
             },

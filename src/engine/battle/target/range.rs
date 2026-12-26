@@ -4,7 +4,7 @@ use super::{SelectorRef, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
 use crate::entity::Attribute;
-use crate::math::{Vec2, within};
+use crate::math::{EPS, Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -633,6 +633,30 @@ impl BattleController {
                 holds(self.root_tile(id)) || more.into_iter().flatten().any(|&tile| holds(tile));
             on && options.verify(self, id)
         };
+        let units = options.sides().flat_map(|side| self.tables().of_side(side));
+        units.copied().filter(within).collect()
+    }
+
+    /// Who stands within `radius` of `at`, by side and then in the order of their tables (2AABE30), or in the
+    /// order of the dynamic `tree` (2AA5510). It asks for no more than [`Self::find_on_tiles`].
+    pub(crate) fn find_in_circle(
+        &self,
+        [x, y, _]: [f32; 3],
+        radius: f32,
+        tree: bool,
+        options: &TargetOptions,
+    ) -> Vec<InstanceId> {
+        let radius = radius.max(0.);
+        let within = |&id: &InstanceId| {
+            let [a, b, _] = self.root_position(id);
+            let square = (a - x) * (a - x) + (b - y) * (b - y);
+            square.sqrt() - radius <= EPS && options.verify(self, id)
+        };
+        if tree {
+            let mut found = self.query_circle((x, y), radius, false);
+            found.retain(within);
+            return found;
+        }
         let units = options.sides().flat_map(|side| self.tables().of_side(side));
         units.copied().filter(within).collect()
     }
