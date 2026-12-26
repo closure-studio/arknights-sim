@@ -770,6 +770,11 @@ fn a_palsied_enemy_that_comes_down_first_walks() {
     for _ in 0..3 {
         b.put(id, None, stacking("palsy[stack]"));
     }
+    // One too many is found as it changes sides.
+    let mut other = b.clone();
+    other.put(id, None, stacking("palsy[stack]"));
+    other.switch_side(id, BattleSide::Enemy);
+    assert_eq!(log.take(), "PalsyOverflow");
     let limit = b.add_buff(id, None, buff("limit", &[])).unwrap().unwrap();
     b.limit_palsy(id, limit, true);
     assert_eq!(log.take(), "PalsyOverflow");

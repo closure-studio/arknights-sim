@@ -143,6 +143,8 @@ impl BattleController {
         self.emit(UnitEvent::SideSwitch, id, Arg::Nothing);
         self.emit(BattleEvent::UnitSwitchSide, id, Arg::Nothing);
         self.register_unit(id);
+        // 2BCF8F0.
+        self.overflow_palsy(id, 0);
     }
 
     /// DestroyEntity 2D8DF58 and BObject.DestroyMe 273C110.
