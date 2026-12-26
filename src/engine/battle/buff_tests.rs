@@ -1654,7 +1654,7 @@ fn the_end_of_the_game_finishes_ended_buffs() {
     slow_down(&mut b, id);
     run_for(&mut b, 20);
     speed_up(&mut b, id);
-    b.finish_game(GameResult::Lose);
+    b.finish_game(GameResult::Lose, false, None);
     assert_eq!(b.unit(id).hp, Fp::from(11));
 }
 

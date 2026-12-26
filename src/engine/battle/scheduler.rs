@@ -94,7 +94,7 @@ pub(super) fn do_schedule() -> Routine {
             }))
         }
         State::Finish => {
-            battle.finish_game(GameResult::Win);
+            battle.finish_game(GameResult::Win, false, None);
             Step::Done
         }
     })

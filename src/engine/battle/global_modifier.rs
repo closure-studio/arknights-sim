@@ -7,11 +7,6 @@ use std::sync::Arc;
 /// The modifiers of what belongs to no unit: the cost and its maximum, the places for operators and the life
 /// points. `source` is the unit that is their source, and hears of them.
 impl BattleController {
-    /// get_isPlaying: the frame in which the battle ends goes on without any of them.
-    fn is_playing(&self) -> bool {
-        !self.loading() && self.game().is_some_and(|game| game.result.is_none())
-    }
-
     /// ModifyCost 26D45A8. A change of zero still comes to the source, and leaves its row.
     pub(crate) fn modify_cost(&mut self, source: Option<InstanceId>, change: i32) {
         self.modify_cost_with(source, change, 0);
@@ -68,21 +63,29 @@ impl BattleController {
     }
 
     /// ModifyLifePoint 26D536C.
-    pub(crate) fn modify_life_point(&mut self, source: Option<InstanceId>, by: i32) -> bool {
-        self.life_on(Side::Default, source, by)
-    }
-    pub(crate) fn life_on(&mut self, side: Side, source: Option<InstanceId>, by: i32) -> bool {
-        let mut modifier = self.global_modifier(TargetType::LifePoint, source, by, 0);
-        let applied = self.is_playing() && self.apply_global_modifier(side, &mut modifier);
-        if applied {
-            // Whether or not the battle has ended of it. It tells what was to change (26D5534).
-            self.emit(
-                BattleEvent::LifePointChanged,
-                source,
-                Arg::Modifier(modifier),
-            );
+    pub(crate) fn modify_life_point(
+        &mut self,
+        source: Option<InstanceId>,
+        by: i32,
+        side: Side,
+        reach_exit: bool,
+    ) -> bool {
+        if !self.is_playing() {
+            return false;
         }
-        applied
+        let flags = if reach_exit { Modifier::REACH_EXIT } else { 0 };
+        let mut modifier = self.global_modifier(TargetType::LifePoint, source, by, flags);
+        if !self.apply_global_modifier(side, &mut modifier) {
+            return false;
+        }
+        self.mode.clone().on_modify_life_point(self, &mut modifier);
+        // 26D5534: what was requested, even if settlement ran during the write.
+        self.emit(
+            BattleEvent::LifePointChanged,
+            source,
+            Arg::LifeDelta(modifier.final_delta()),
+        );
+        true
     }
 
     /// AddTempLifePoint 26D5658, of which no one hears as a change of the life points.
@@ -90,7 +93,10 @@ impl BattleController {
         let flag = Modifier::ALLOW_ADD_TEMP_LIFE_POINT;
         by >= 1
             && self.modify_global(
-                self.source_side(source),
+                source.map_or_else(
+                    || self.game().unwrap().players.current,
+                    |id| self.unit(id).player_side,
+                ),
                 TargetType::LifePoint,
                 source,
                 by,
@@ -119,12 +125,16 @@ impl BattleController {
         change: i32,
         flags: u32,
     ) -> bool {
+        if !self.is_playing() {
+            return false;
+        }
         let mut modifier = self.global_modifier(target, source, change, flags);
-        self.is_playing() && self.apply_global_modifier(side, &mut modifier)
+        self.apply_global_modifier(side, &mut modifier)
     }
 
     /// _ApplyGlobalModifier 26CEF0C and _DoApplyGlobalModifier 26ED144. Returns whether nothing has cancelled it.
     fn apply_global_modifier(&mut self, side: Side, modifier: &mut Modifier) -> bool {
+        modifier.player_side = side;
         let mode = Arc::clone(&self.mode);
         mode.on_applying_global_modifier(self, modifier);
         if !self.is_playing() {
@@ -138,6 +148,7 @@ impl BattleController {
             return false;
         }
         let change = modifier.final_delta().round().as_int();
+        let side = modifier.player_side;
         let player = self.game().unwrap().player(side);
         let (before, after) = match modifier.target_type() {
             TargetType::Cost => (
@@ -165,6 +176,11 @@ impl BattleController {
             }
         };
         modifier.real_delta = Fp::from(after.wrapping_sub(before));
+        if modifier.target_type() == TargetType::LifePoint && modifier.real_delta < Fp::from(0) {
+            let index = usize::from(modifier.has(Modifier::REACH_EXIT));
+            let loss = &mut self.running_game().players.losses.entry(side).or_default()[index];
+            *loss = loss.wrapping_sub(modifier.real_delta.as_int());
+        }
         match modifier.source(self) {
             Some(source) => self.applied_modifier(source, modifier),
             None => {
@@ -215,24 +231,37 @@ impl BattleController {
     /// first. Returns the others that are left.
     fn change_life_point(&mut self, side: Side, mut change: i32, temporary: bool) -> i32 {
         if self.is_playing() {
-            let player = self.running_game().player_mut(side);
+            let player = self.running_game().player(side);
+            let (normal, temp) = (player.life_point, player.temp_life_point);
             if temporary && change > 0 {
-                player.temp_life_point = player.temp_life_point.wrapping_add(change);
+                self.set_temp_life_point(side, temp.wrapping_add(change));
                 change = 0;
-            }
-            if change < 0 && player.temp_life_point > 0 {
-                let left = player.temp_life_point + change;
-                player.temp_life_point = left.max(0);
+            } else if change < 0 && temp > 0 {
+                let left = temp + change;
+                self.set_temp_life_point(side, left.max(0));
                 change = left.min(0);
             }
-            // SetLifePoint 26CDB7C.
-            player.life_point = player.life_point.wrapping_add(change);
-            if player.life_point <= 0 {
-                player.life_point = 0;
-                let mode = Arc::clone(&self.mode);
-                mode.on_player_life_to_zero(self);
-            }
+            let value = normal.wrapping_add(change);
+            self.set_life_point(side, value, false);
         }
         self.running_game().player(side).life_point
+    }
+
+    /// SetLifePoint 26CDB7C. This is a write, not a crossing of zero.
+    pub(crate) fn set_life_point(&mut self, side: Side, value: i32, force: bool) {
+        if self.is_playing() || force {
+            let game = self.running_game();
+            let actual = game.players.resolve(side);
+            game.player_mut(actual).life_point = value.max(0);
+            if value <= 0 {
+                self.mode.clone().on_player_life_to_zero(self, actual);
+            }
+        }
+    }
+
+    pub(crate) fn set_temp_life_point(&mut self, side: Side, value: i32) {
+        if self.is_playing() {
+            self.running_game().player_mut(side).temp_life_point = value;
+        }
     }
 }

@@ -2,7 +2,11 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use crate::stage::GridPosition;
 
-use super::{BattleController, GameResult, InstanceId, LegacyRandom, Modifier, Routine, Step};
+use super::battle::finish::{Execute, ModuleEvent, Tail};
+use super::{
+    BattleController, GameResult, InstanceId, LegacyRandom, Modifier, PlayerSide, Reason, Routine,
+    Step,
+};
 
 /// IGameMode (cs 598881). What a method does by itself is what DefaultGameMode (cs 543573) does. The
 /// battle and its clones share one mode, so its state belongs in the battle.
@@ -183,9 +187,79 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         true
     }
 
+    /// Driver callbacks installed at initialization; the manual driver calls OnTick directly.
+    fn bind_driver(
+        &self,
+        _: &mut BattleController,
+        _: fn(&mut BattleController, bool, bool),
+        _: fn(&mut BattleController),
+        _: fn(&BattleController, PlayerSide) -> super::battle::finish::Evaluation,
+    ) {
+    }
+    fn install_modules(&self, _: &mut BattleController, _: fn(&mut BattleController, Tail)) {}
+    fn common_ready(&self, _: &mut BattleController) {}
+    fn start_game(&self, b: &mut BattleController, start: fn(&mut BattleController)) {
+        start(b);
+    }
+    /// FixedUpdate passes the step to the mode. ManualFrameTick calls the step directly.
+    fn tick(&self, b: &mut BattleController, tick: fn(&mut BattleController)) {
+        if !self.allow_manual_tick(b) {
+            tick(b);
+        }
+    }
+    fn allow_manual_tick(&self, _: &BattleController) -> bool {
+        true
+    }
+    fn tile_event(&self, _: &mut BattleController, _: GridPosition, _: ModuleEvent) {}
+    fn game_over_animation(&self, _: &mut BattleController, _: InstanceId) {}
+    fn log_character(&self, _: &mut BattleController, _: InstanceId) {}
+    fn release_bgm(&self, _: &mut BattleController) {}
+    fn complete_rank(&self, b: &BattleController) -> super::battle::finish::Rank {
+        b.default_rank()
+    }
+    fn always_win(&self, _: &BattleController) -> bool {
+        false
+    }
+    fn hook_finish_audio(&self, _: &mut BattleController) -> bool {
+        false
+    }
+    fn finish_audio(&self, _: &mut BattleController, _: GameResult) {}
+    fn on_game_over(&self, _: &mut BattleController, _: &mut GameResult) {}
+    fn finish_game(
+        &self,
+        b: &mut BattleController,
+        execute: Execute,
+        result: GameResult,
+        silent: bool,
+    ) {
+        execute(b, result, silent);
+    }
+    fn on_any_enemy_die(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_enemy_finished(&self, _: &mut BattleController, _: InstanceId, _: Reason) {}
+    fn on_enemy_reach_exit(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        _: Option<GridPosition>,
+    ) {
+        b.modify_life_point(
+            Some(id),
+            -b.enemy(id).data.life_reduction,
+            PlayerSide::Default,
+            true,
+        );
+    }
+    fn hook_exit_audio(&self, _: &mut BattleController, _: InstanceId) -> bool {
+        false
+    }
+    fn exit_audio(&self, _: &mut BattleController, _: InstanceId) {}
+    fn on_modify_life_point(&self, _: &mut BattleController, _: &mut Modifier) {}
+    fn remote_cooperation(&self) -> bool {
+        false
+    }
     /// OnPlayerLifeToZero (0x2D92FF8), at once when no life point is left.
-    fn on_player_life_to_zero(&self, battle: &mut BattleController) {
-        battle.finish_game(GameResult::Lose);
+    fn on_player_life_to_zero(&self, battle: &mut BattleController, _: PlayerSide) {
+        battle.finish_game(GameResult::Lose, false, None);
     }
 
     /// FinalSchedule (0x2A3A184), after the last wave.
@@ -193,10 +267,9 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         Routine::new(|_| Step::Done)
     }
 
-    /// DestroyEntity (0x2D8DF58): whether a unit that has left stays an object for as long as its own delay
-    /// says, by whether its end is a `death` or it has reached its `exit`. Any other one is recycled at once.
-    fn recycles_later(&self, death: bool, exit: bool) -> bool {
-        death || exit
+    /// DestroyEntity 2D8DF58. Overrides may consume the request or change the unit before sampling its delay.
+    fn destroy_entity(&self, b: &mut BattleController, id: InstanceId, reason: Reason) {
+        b.destroy_entity(id, reason);
     }
 
     /// GameNotFinishCondition (0x2A35EC8): what else keeps the battle from being won once no enemy

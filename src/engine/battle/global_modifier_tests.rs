@@ -24,10 +24,10 @@ impl GameMode for Mode {
         self.log.say("mode".into());
         (self.edit)("mode", battle, modifier, self.ids);
     }
-    fn on_player_life_to_zero(&self, battle: &mut BattleController) {
+    fn on_player_life_to_zero(&self, battle: &mut BattleController, side: PlayerSide) {
         self.log.say("zero".into());
         if self.ends {
-            DefaultGameMode.on_player_life_to_zero(battle);
+            DefaultGameMode.on_player_life_to_zero(battle, side);
         }
     }
 }
@@ -69,10 +69,10 @@ fn told(edit: Edit, ends: bool) -> (BattleController, [InstanceId; 2], Log) {
         .listen(BattleEvent::AppliedModifier, false, &applied);
     let changed = log.clone();
     let changed: Listener = Arc::new(move |_, (_, given)| {
-        let Arg::Modifier(own) = given else {
-            panic!("a modifier");
+        let Arg::LifeDelta(delta) = given else {
+            panic!("a life delta");
         };
-        changed.say(format!("life{}", own.final_delta().as_int()));
+        changed.say(format!("life{}", delta.as_int()));
     });
     b.events
         .listen(BattleEvent::LifePointChanged, false, &changed);
@@ -194,7 +194,7 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
             1,
             |at, b, _, _| {
                 if at == "mode" {
-                    b.finish_game(GameResult::Lose);
+                    b.finish_game(GameResult::Lose, false, None);
                 }
             },
             "mode",
@@ -208,7 +208,7 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
             1,
             |at, b, _, _| {
                 if at == "A8" {
-                    b.finish_game(GameResult::Lose);
+                    b.finish_game(GameResult::Lose, false, None);
                 }
             },
             all,
@@ -445,7 +445,7 @@ fn too_many_life_points_are_lost() {
     let (mut b, ..) = told(|_, _, _, _| {}, true);
     b.running_game().player_mut(PlayerSide::Default).life_point = 1;
     for left in [(1 << 30) + 1, 0] {
-        assert!(b.modify_life_point(None, 1 << 30));
+        assert!(b.modify_life_point(None, 1 << 30, PlayerSide::Default, false));
         assert_eq!(b.game().unwrap().life_point(), left);
     }
     assert_eq!(b.game().unwrap().result(), Some(GameResult::Lose));
@@ -458,13 +458,16 @@ fn the_mode_decides_what_the_last_life_point_means() {
     for ends in [true, false] {
         let (mut b, [id, _], log) = told(|_, _, _, _| {}, ends);
         let life = b.game().unwrap().life_point();
-        assert!(b.modify_life_point(Some(id), -life - 5));
+        assert!(b.modify_life_point(Some(id), -life - 5, PlayerSide::Default, false));
         let all = format!("mode A8 eA8 zero A7 eA7 g7 life{}", -life - 5);
         assert_eq!(log.take(), all);
         let game = b.game().unwrap();
         assert_eq!(game.life_point(), 0);
         assert_eq!(game.result(), ends.then_some(GameResult::Lose));
-        assert_eq!(b.modify_life_point(Some(id), -1), !ends);
+        assert_eq!(
+            b.modify_life_point(Some(id), -1, PlayerSide::Default, false),
+            !ends
+        );
         let again = "mode A8 eA8 zero A7 eA7 g7 life-1";
         assert_eq!(log.take(), if ends { "" } else { again });
     }

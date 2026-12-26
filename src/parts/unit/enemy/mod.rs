@@ -129,8 +129,11 @@ impl UnitClass for EnemyClass {
 
     /// 2B88870.
     fn finish_me(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
+        if !battle.unfinished(id) {
+            return;
+        }
         // The capture has one end.
-        if reason.is_death() && battle.unfinished(id) {
+        if reason.is_death() {
             let (x, y) = battle.enemy(id).map_position();
             let counts = battle.running_game().counts();
             battle.record(Event::Death {
@@ -143,22 +146,27 @@ impl UnitClass for EnemyClass {
             battle.request_state(id, EnemyState::Dead as i32);
         }
         battle.common_finish_me(id, reason);
+        battle.mode.clone().on_enemy_finished(battle, id, reason);
     }
 
     /// 2B8CE8C. A state that has let it neither die nor reach the exit has not released it.
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.leave(id, reason);
+        let mode = battle.mode.clone();
+        mode.on_any_enemy_die(battle, id);
+        let tile = battle.enemy(id).registered;
         battle.leave_tile(id);
         battle.release_block(id);
-        if reason != Reason::ReachExit {
+        if reason != Reason::ReachExit || battle.enemy(id).unharmful {
             return;
         }
-        let enemy = battle.enemy(id);
-        let (x, y) = enemy.map_position();
-        // OnEnemyReachExit 2D930A4.
-        battle.modify_life_point(Some(id), -enemy.data.life_reduction);
+        let (x, y) = battle.enemy(id).map_position();
+        mode.on_enemy_reach_exit(battle, id, tile);
         // 26E7B90.
         battle.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
+        if !mode.hook_exit_audio(battle, id) {
+            mode.exit_audio(battle, id);
+        }
         let uid = battle.instance_uid(id);
         let g = battle.running_game();
         let event = Event::Finish {

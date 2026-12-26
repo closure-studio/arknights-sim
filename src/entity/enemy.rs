@@ -154,6 +154,7 @@ pub struct Enemy {
     /// What forces move, with the material that its collider has now.
     pub(crate) body: BodySpec,
     /// m_hostUid: whom it belongs to, if it is not 0.
+    pub(crate) unharmful: bool,
     pub(crate) host_uid: u32,
     /// m_disableSwitchFaceByMove: it looks no other way as it goes.
     pub(crate) keeps_facing: bool,
@@ -249,6 +250,7 @@ impl Enemy {
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
             body: prefab.body,
+            unharmful: false,
             host_uid: 0,
             keeps_facing: false,
             hanging: false,

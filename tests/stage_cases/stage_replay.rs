@@ -158,11 +158,20 @@ fn a_battle_without_a_result_by_the_last_reference_frame_is_unfinished() {
 }
 
 #[test]
-#[should_panic(expected = "on_tick called after the game finished at frame 2620")]
-fn cannot_tick_after_the_winning_frame() {
+fn manual_tick_continues_after_the_winning_frame() {
     let mut battle = recorded(stage("main_00-01"), 26);
     finish(&mut battle, 2620);
+    after_end(&mut battle);
+}
+
+// 26D90E8: manual permission does not depend on the result.
+fn after_end(battle: &mut BattleController) {
+    let (frame, result) = (battle.fixed_frame_cnt(), battle.game().unwrap().result());
+    let waves = battle.game().unwrap().counts().spawned_waves_cnt;
     battle.on_tick(|_, _| {});
+    assert_eq!(battle.fixed_frame_cnt(), frame + 1);
+    assert_eq!(battle.game().unwrap().result(), result);
+    assert_eq!(battle.game().unwrap().counts().spawned_waves_cnt, waves);
 }
 
 #[test]
@@ -256,7 +265,6 @@ F 92
 7 spawn 102 enemy_1007_slime 2 41000000 40000000 2,2,2,0,0";
 
 #[test]
-#[should_panic(expected = "on_tick called after the game finished at frame 733")]
 fn s1_wave_release_precedes_final_recycle_and_win() {
     // The wave count changes one resume after release.
     let mut battle = scenario(2, &[slime(2, 0, 2, false)], None);
@@ -329,7 +337,7 @@ F 733
         );
     }
     outcome("S1", &battle, Win, 18, 733);
-    battle.on_tick(|_, _| {});
+    after_end(&mut battle);
 }
 
 #[test]
@@ -478,7 +486,6 @@ F 908
 }
 
 #[test]
-#[should_panic(expected = "on_tick called after the game finished at frame 672")]
 fn s5_lethal_leak_finishes_before_both_ticks() {
     // UID 102 is 580 ticks old, like main_00-01 uid 29 at F736.
     let mut battle = scenario(2, &[slime(2, 0, 2, false)], Some(1));
@@ -497,7 +504,7 @@ F 672
         ),
     );
     outcome("S5", &battle, Lose, 0, 672);
-    battle.on_tick(|_, _| {});
+    after_end(&mut battle);
 }
 
 #[test]

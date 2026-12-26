@@ -296,7 +296,7 @@ fn the_last_unit_takes_the_place_of_one_that_is_recycled() {
     assert!(b.tables().of_side(BattleSide::Ally).is_empty());
     let expected = all.iter().map(|&id| b.instance_uid(id).to_string());
     let expected = expected.collect::<Vec<_>>().join(" ");
-    b.finish_game(GameResult::Lose);
+    b.finish_game(GameResult::Lose, false, None);
     assert_eq!(log.take(), expected);
 }
 

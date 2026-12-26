@@ -99,6 +99,7 @@ impl Object<'_> {
 pub struct GameData {
     pub(super) root: PathBuf,
     stages: Dict,
+    quiet_finish: BTreeSet<String>,
     four_star: BTreeSet<String>,
     custom: BTreeSet<String>,
     conditions: BTreeSet<String>,
@@ -126,6 +127,7 @@ fn keys(field: Field<'_>) -> Result<BTreeSet<String>> {
 /// What the stage table says beside its rows.
 struct StageTable {
     stages: Dict,
+    quiet_finish: BTreeSet<String>,
     four_star: BTreeSet<String>,
     custom: BTreeSet<String>,
     conditions: BTreeSet<String>,
@@ -139,6 +141,17 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
     let four_star = table.get("spNormalStageIdFor4StarList");
     let four_star =
         four_star.and_then(|f| every(f.items()?.map(|f| f.string().map(str::to_owned))));
+    let mut quiet_finish = BTreeSet::new();
+    if let Some(entries) = table.optional("specialBattleFinishStageData") {
+        for (id, field) in entries.members()? {
+            let mut item = field.object()?;
+            if item.bool("skipAccomplishPerform")? {
+                quiet_finish.insert(id.to_owned());
+            }
+            item.ignore(Unused::Native, &["stageId"]);
+            item.close();
+        }
+    }
     let custom = table.get("actCustomStageDatas").and_then(keys);
     let conditions = table.get("stageStartConds").and_then(keys);
     table.verify(
@@ -162,7 +175,6 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
             "stageFogInfo",
             "diffGroupTable",
             "storyStageShowGroup",
-            "specialBattleFinishStageData",
             "recordRewardData",
             "apProtectZoneInfo",
             "antiSpoilerDict",
@@ -185,6 +197,7 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
         unreachable!()
     };
     Ok(StageTable {
+        quiet_finish,
         stages,
         four_star: four_star?.into_iter().collect(),
         custom: custom?,
@@ -385,6 +398,7 @@ impl GameData {
         Ok(Self {
             root: root.into(),
             stages: table.stages,
+            quiet_finish: table.quiet_finish,
             four_star: table.four_star,
             custom: table.custom,
             conditions: table.conditions,
@@ -550,6 +564,9 @@ impl GameData {
 #[derive(Clone)]
 pub struct Stage {
     stage_id: String,
+    pub(crate) campaign: bool,
+    pub(crate) quiet_finish: bool,
+    pub(crate) bgm: Option<Arc<str>>,
     pub(crate) max_life_point: i32,
     pub(crate) random_seed: i32,
     pub(crate) map: TileMap,
@@ -622,6 +639,9 @@ impl Stage {
         value: &Value,
     ) -> Result<Self> {
         let mut level = Field::root(log, file, value).object()?;
+        let bgm = level
+            .get("bgmEvent")
+            .and_then(|f| f.nullable_string().map(|s| s.map(Arc::from)));
         let options = level.get("options").and_then(options);
         let random_seed = level.get("randomSeed").and_then(|seed| {
             let value = seed.int()?;
@@ -686,6 +706,9 @@ impl Stage {
         }
         Ok(Self {
             stage_id: stage_id.into(),
+            campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
+            quiet_finish: data.quiet_finish.contains(stage_id),
+            bgm: bgm?,
             max_life_point: options.life,
             move_multiplier: options.multiplier,
             steering: options.steering,
@@ -818,7 +841,7 @@ fn level_rules(level: &mut Object<'_>) {
         lists.close();
     }
     // The stage row identifies the level.
-    level.ignore(Unused::Battle, &["levelId", "bgmEvent", "environmentSe"]);
+    level.ignore(Unused::Battle, &["levelId", "environmentSe"]);
 }
 
 fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) -> Result<Tile> {

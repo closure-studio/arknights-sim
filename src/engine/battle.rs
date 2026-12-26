@@ -56,6 +56,7 @@ mod enemy_tests;
 #[cfg(test)]
 mod event_tests;
 mod facing;
+pub(crate) mod finish;
 #[cfg(test)]
 mod flag_tests;
 #[cfg(test)]
@@ -203,6 +204,7 @@ pub struct Game {
     /// ReplayController.Options.retryFailedLogs.
     retry_failed_logs: bool,
     result: Option<GameResult>,
+    settlement: finish::Settlement,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
     /// Whose solid colliders touch, by their UIDs.
@@ -238,7 +240,7 @@ impl Game {
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
-    mode: Arc<dyn GameMode>,
+    pub(crate) mode: Arc<dyn GameMode>,
     remote: Remote,
     game: Option<Game>,
     records: Option<Vec<Record>>,
@@ -428,21 +430,22 @@ impl BattleController {
             stage: stage.clone(),
             run,
             result: None,
+            settlement: Default::default(),
             scheduler: scheduler::Scheduler::default(),
             scheduler_host,
             pool_host: self.create_coroutine_host(true),
         });
         self.init_attack_ranges();
         self.build_decks();
+        self.init_scheduler();
+        self.init_modules();
         self.empty_slots();
         self.running_game().loading = false;
     }
 
     fn begin_play(&mut self) {
         self.predefined(None, true);
-        let scheduler_host = self.running_game().scheduler_host;
-        self.init_scheduler();
-        self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
+        self.ready_and_start();
     }
 
     pub fn game(&self) -> Option<&Game> {
@@ -466,24 +469,15 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
-    pub(in crate::engine) fn finish_game(&mut self, result: GameResult) {
-        let game = self.running_game();
-        assert!(game.result.is_none(), "game already finished");
-        let host = game.scheduler_host;
-        self.stop_all_battle_coroutines(host);
-        let game = self.running_game();
-        game.result = Some(result);
-        let event = Event::FinishGame {
-            result,
-            life: game.life_point(),
-            counts: game.counts(),
-        };
-        self.record(event);
+    pub(crate) fn game_over_units(&mut self) {
         // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
         // The count is that before the first (26D3684).
         for index in 0..self.tables().all().len() {
-            let id = self.tables().all()[index];
+            let Some(&id) = self.tables().all().get(index) else {
+                continue;
+            };
             if self.alive(id) {
+                self.mode.clone().game_over_animation(self, id);
                 self.raise(BuffEvent::GameOver, id, Layer::default());
             }
         }

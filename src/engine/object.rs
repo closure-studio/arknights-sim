@@ -16,9 +16,10 @@ pub struct InstanceId(usize);
 
 /// BObject.playerSide used by ObjectManager.OnFixedUpdate (RVA 0x29D62B0).
 #[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlayerSide {
     Invalid = -1,
+    #[default]
     Default = 0,
     SideA = 1,
     SideB = 2,
