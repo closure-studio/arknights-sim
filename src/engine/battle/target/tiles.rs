@@ -41,8 +41,7 @@ impl Debug for TileFilter {
 
 /// Who limits from where a unit can be hit (IHitRangeProvider). It is registered on that unit by its name.
 pub(crate) trait HitRangeProvider: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
-    /// IsInHitRange for one who hits `id` from the tile `from`.
-    /// IsInHitRange: whether `source`, if anybody, can hit it from there.
+    /// IsInHitRange: whether `source`, if anybody, can hit `id` from the tile `from`.
     fn reaches(
         &self,
         battle: &BattleController,
@@ -50,7 +49,7 @@ pub(crate) trait HitRangeProvider: Debug + Send + Sync + UnwindSafe + RefUnwindS
         source: Option<InstanceId>,
         from: GridPosition,
     ) -> bool;
-    /// IsTargetIn: whether it can choose the tile `at` itself. Those of units allow all.
+    /// IsTargetIn: whether it can choose the tile `at` itself. Those of units allow all (2BD3DA0, 2BB8AB4).
     fn chooses(&self, _: &BattleController, _: InstanceId, _at: GridPosition) -> bool {
         true
     }

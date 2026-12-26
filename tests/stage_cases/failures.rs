@@ -156,8 +156,13 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
     let mut cut = FIXTURE.clone();
     let row = "/stages/main_00-01/isStoryOnly";
     set(&mut cut, STAGES, row, json!(true));
-    let skills = "/enemies/0/value/0/enemyData/skills";
-    set(&mut cut, DB, skills, json!([]));
+    let uncounted = "/enemies/0/value/0/enemyData/notCountInTotal";
+    set(
+        &mut cut,
+        DB,
+        uncounted,
+        json!({"m_defined": true, "m_value": true}),
+    );
     set(&mut cut, TEMPLATES, &format!("{START}/0/_future"), json!(0));
     let source = "/kill_to_add_cost/eventToActions/ON_TARGET_KILLED/0/_sourceType";
     set(&mut cut, TEMPLATES, source, json!("NOBODY"));
@@ -165,7 +170,7 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
     let expected = [
         "stages[main_00-01].isStoryOnly: require false".to_owned(),
-        format!("{SLIME}.value[0].enemyData.skills: require null"),
+        format!("{SLIME}.notCountInTotal: require false or undefined"),
         format!("{MODULE} {heal}._future: expected known field"),
         format!(
             "squad[2].{PLUME}.trait.candidates[0] template kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0]._sourceType: "
@@ -215,7 +220,7 @@ fn a_field_of_a_component_that_nobody_reads_is_reported() {
         (MissingPart, text)
     };
     let mode = |owner| place(owner, "._modes[0]");
-    let all = [mode(SLIME), mode(SABER), mode(MATOIMARU)];
+    let all = [mode(MATOIMARU), mode(SLIME), mode(SABER)];
     assert_eq!(load("Torappu.Battle.UnitMode"), all);
     let all = [SLIME, SABER].map(|enemy| place(enemy, ""));
     assert_eq!(load("Torappu.Battle.Enemy"), all);
@@ -251,8 +256,13 @@ fn an_enemy_that_cannot_be_read_hides_nothing_but_itself() {
     *field(mode0(&mut r), "_combat") = json!([0, 7]);
     let (_export, prefabs) = edited(&[SLIME, SABER], "enemy", SLIME, &r);
     let mut cut = FIXTURE.clone();
-    let skills = "/enemies/1/value/0/enemyData/skills";
-    set(&mut cut, DB, skills, json!([]));
+    let uncounted = "/enemies/1/value/0/enemyData/notCountInTotal";
+    set(
+        &mut cut,
+        DB,
+        uncounted,
+        json!({"m_defined": true, "m_value": true}),
+    );
     let told = told(&cut, &prefabs, &with_module(1));
     let [(BadData, slime), (MissingPart, saber)] = &told[..] else {
         panic!("{told:#?}");
@@ -260,7 +270,7 @@ fn an_enemy_that_cannot_be_read_hides_nothing_but_itself() {
     assert!(slime.contains("_combat: reference [0,7] names no object"));
     assert_eq!(
         *saber,
-        format!("{SABER}.value[0].enemyData.skills: require null")
+        format!("{SABER}.notCountInTotal: require false or undefined")
     );
 }
 

@@ -60,23 +60,12 @@ fn enemy(key: &str) -> Assembly<'static> {
 fn enemy_of<'a>(prefabs: &'a PrefabData, key: &str) -> Assembly<'a> {
     let unit = UnitRef::Enemy { key, level: 0 };
     let unit = MIRROR.assemble(prefabs, unit).unwrap();
-    let Parameters::Enemy(p) = &unit.parameters else {
-        panic!("{key} is an enemy");
-    };
-    // Besides animation resources, only the components of its skills stay open.
-    let skills = p.skills.iter().map(|s| &s.prefab_key);
-    let names: Vec<_> = skills
-        .map(|k| format!("{}.skills[{k}]: require", p.prefab_key))
-        .collect();
+    // Only animation resources stay open.
     let gaps = unit.unresolved.iter().map(|e| e.to_string());
     let errors: Vec<_> = gaps
         .filter(|e| !e.contains("skeletonDataAsset [") && !e.contains("BakeMuzzleData"))
         .collect();
-    assert_eq!(names.len(), errors.len(), "{errors:?}");
-    assert!(
-        names.iter().zip(&errors).all(|(n, e)| e.contains(n)),
-        "{errors:?}"
-    );
+    assert!(errors.is_empty(), "{errors:?}");
     unit
 }
 
@@ -364,7 +353,8 @@ fn the_skill_prefab_decides_whether_the_duration_joins_the_attack_entries() {
 }
 
 #[test]
-fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
+fn abilities_outside_the_slots_are_listed() {
+    const BAKE: &str = "BakeMuzzleData: require this bake record";
     // A general ability in its mode, which receives the mode's board.
     let unit = enemy("enemy_1515_bsnake");
     let mode = unit.modes.iter().find(|m| !m.general.is_empty()).unwrap();
@@ -378,20 +368,17 @@ fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
     let first = &unit.abilities[0];
     assert_eq!(first.field, "_commonAbilities[0]");
     assert!(first.ability.path_id != 0);
-    let expected = "components Torappu.Battle.Abilities.AuraAbilityRealCheck: rule 18";
+    // Only its resources are missing.
     for mode in &unit.modes {
         let error = mode.unsupported.as_ref().unwrap().to_string();
-        assert!(error.contains(expected), "{error}");
+        assert!(error.contains(BAKE), "{error}");
     }
 
-    // A null entry is no ability: this enemy stays admitted, and only lacks its resources.
+    // A null entry is no ability.
     let unit = enemy("enemy_1032_katar");
     assert!(unit.modes[0].general.is_empty() && unit.abilities.is_empty());
     let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
-    assert!(
-        error.contains("BakeMuzzleData: require this bake record"),
-        "{error}"
-    );
+    assert!(error.contains(BAKE), "{error}");
 }
 
 #[test]
@@ -515,16 +502,6 @@ fn an_enemy_talent_entry_without_a_receiver_is_unresolved() {
     for key in ["enemy_1515_bsnake", "enemy_8018_etouch_1"] {
         assert_eq!(gaps(key, 0), [""; 0]);
     }
-}
-
-#[test]
-fn enemy_skills_name_their_unresolved_components() {
-    let unit = enemy("enemy_1223_dmech");
-    let error = unit.unresolved[0].to_string();
-    assert!(
-        error.contains("skills[charge_gunctrl]: require its EnemySkill"),
-        "{error}"
-    );
 }
 
 #[test]

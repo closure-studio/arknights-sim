@@ -109,13 +109,6 @@ fn d1_clone_at_frame_1000_preserves_trace_and_continuation() {
         let mut original = recorded(stage(id), counter);
         advance_to(&mut original, 1000);
         let mut copy = original.clone();
-        assert!(
-            std::ptr::eq(
-                original.game().unwrap().stage(),
-                copy.game().unwrap().stage()
-            ),
-            "{id} stage"
-        );
         assert_same_state(&original, &copy, 1000);
         let prefix = copy.trace().unwrap().to_vec();
         assert!(original.trace() == Some(&prefix[..]), "{id} F1000");

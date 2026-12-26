@@ -404,6 +404,14 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
         ("_isNoSourceDamage", json!(true)),
         ("_filterType", json!("RANDOM")),
     ] {
+        let edit = |node: &mut Value| node[path] = value.clone();
+        assert_eq!(loaded(scale.clone(), &edit), None, "{path}");
+    }
+    for (path, value) in [
+        ("_damageType", json!("NOTHING")),
+        ("_sourceType", json!("NOBODY")),
+        ("_useAbilitySelector", json!(true)),
+    ] {
         refused(&scale, path, value, path);
     }
     let text = |key: &str| {

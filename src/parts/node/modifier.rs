@@ -915,6 +915,10 @@ impl ActionNode for AoeDamage {
         };
         let options = TargetOptions::bind(Arc::clone(&self.options), battle, sees);
         let mut found = self.find(battle, board, around, &options);
+        // 322F5CC and 2BF8654 read the attack of the source, which throws without one.
+        if source.is_none() && self.damage_key.is_none() && !found.is_empty() {
+            return false;
+        }
         let scale = self.key.as_ref();
         let scale = scale.map_or(Fp::from(1), |key| battle.fp(board, key, 1.));
         if let Some((key, sort)) = &self.most {

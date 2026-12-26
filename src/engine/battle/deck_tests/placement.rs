@@ -155,11 +155,11 @@ fn prop_and_v3_damage_is_one_hit_not_the_requested_loss() {
     }
 }
 
-// 299A078, 2998888, 2787858: a route rejection happens after the operation has succeeded. Every way from (3, 0) to
-// (3, 8) goes through the tile, whose cost alone changes.
+// 299A078, 2998888, 2787858: a route rejection happens after the operation has succeeded. Every way from (2, 8) to
+// (3, 0) goes through the tile, whose cost alone changes.
 #[test]
 fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
-    const PASS: GridPosition = GridPosition { row: 3, col: 6 };
+    const PASS: GridPosition = GridPosition { row: 2, col: 2 };
     for allowed in [false, true] {
         let mut run = device(
             "Trap",
@@ -224,7 +224,7 @@ fn rally_death_is_only_the_switch_to_category_two() {
 fn giant_registers_the_actual_footprint_and_releases_each_cell() {
     let mut run = device(
         "GiantTrap",
-        json!({"_rewriteTileOptionsOnAllLocateTiles":false}),
+        json!({"_rewriteTileOptionsOnAllLocateTiles":false,"_minBlockDistToTarget":1.}),
     );
     run.squad[1].deployment.extra_range = Some("x-4".into());
     let mut b = start(run);

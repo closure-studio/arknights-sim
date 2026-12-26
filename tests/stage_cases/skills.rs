@@ -323,7 +323,7 @@ fn skill_fields_use_component_readers_and_validate_references() {
         (ACTIVE, own("attributes.abnormalFlags"), json!([20])),
         // Two flags are no null reference.
         (ACTIVE, own("attributes.abnormalFlags"), json!([20, 0])),
-        (ACTIVE, format!("{first}.attributeType"), json!(6)),
+        (ACTIVE, format!("{first}.attributeType"), json!(999)),
     ] {
         let (_root, prefabs) = skill_with(class, &path, value);
         let class = class.rsplit('.').next().unwrap();

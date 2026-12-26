@@ -251,8 +251,6 @@ fn an_operator_field_that_a_run_does_not_execute_is_refused_by_name() {
     };
     for (path, value) in [
         ("_motionMode", json!(1)),
-        ("_blockMode", json!(1)),
-        ("_ignoreBlockMode", json!(1)),
         ("_occupiedRemainingCharacterCnt", json!(2)),
         ("_buildCondition.buildableType", json!(4)),
         (
@@ -271,6 +269,8 @@ fn an_operator_field_that_a_run_does_not_execute_is_refused_by_name() {
     // 2BEEE90: these conditions are checked when the request runs, not when it loads.
     for (path, value) in [
         ("_useSpecificDeadAnim", json!(1)),
+        ("_blockMode", json!(1)),
+        ("_ignoreBlockMode", json!(1)),
         ("_buildCondition.buildableType", json!(0)),
         ("_buildCondition.isTryingOverlapCharacater", json!(1)),
         ("_buildCondition.needSpecifyDirection", json!(0)),

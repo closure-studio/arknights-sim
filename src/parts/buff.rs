@@ -412,10 +412,9 @@ fn changes(d: &mut dyn Fields) -> Result<Vec<Change>> {
     d.each("attributeModifiers", &mut |d| {
         let field = "attributeType";
         let own = d.member(field, &names, Data("require an attribute"));
-        let own = own.and_then(|own| {
+        let own = own.map(|own| {
             let row = ATTRIBUTES.iter().find(|row| number(row) == own);
-            let row = row.expect("the names are those of the table");
-            Ok(row.attribute)
+            row.expect("the names are those of the table").attribute
         });
         let rule = Data("require one of the four");
         let operation = d.member("formulaItem", &operations, rule);

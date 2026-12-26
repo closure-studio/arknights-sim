@@ -1307,7 +1307,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 格子登记表里的敌人，在出生、初始化、每帧更新和离开出生状态时按当前格改登记（`0x2B7ECF0`），离场的 `OnFinish` 里取下（`0x2B8D084`）；归零后、离场前仍在格子上。`LiteCircleRange`（`0x2AAAA44`）按单位表的次序比“中心加碰撞体偏移到单位中心”和“圆半径加身体半径”，没有上限；它找格子按列走，只比格子中心，不带偏移（`0x2AAA788`）。
 
-动态树由公共的物理服务维护，随 T12 建：敌人、干员各一棵。单位登记时按世界位置放入 1×1 的框，每边放宽 0.1；每次写位置都更新，新框还在放宽后的旧框里就不动，否则删掉重插（`0x273C478`、`0x8412CB4`）；注销时删除。插入的代价比较和旋转照 Box2D 的动态树，新叶子当 child2，兄弟当 child1（`0x8414440`、`0x8414FB0`）。查询先敌人树后干员树，每个节点先访问 child2。
+动态树由公共的物理服务维护（`src/engine/tree.rs`）：敌人、干员各一棵。单位登记时按世界位置放入 1×1 的框，每边放宽 0.1；每次写位置都更新，新框还在放宽后的旧框里就不动，否则删掉重插（`0x273C478`、`0x8412CB4`）；注销时删除。更新时的位移参数总是零向量（`0x273C468`），Box2D 按位移放大的那一步不起作用。插入的代价比较和旋转照 Box2D 的动态树，新叶子当 child2，兄弟当 child1（`0x8414440`、`0x8414FB0`）。查询先敌人树后干员树，每个节点先访问 child2。
 
 物理查询是公共服务（`Box2dPhysicsUtil::FindTargets_DISPOSE` `0x2A99E38`），范围、弹道的命中部件和一些节点共用：
 
@@ -2547,10 +2547,10 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 20 | 建单位时就写好 HP | 初始化的最后一步才写；此前装上天赋和牌组 Buff 时，HP 还没有写 | `entity/unit.rs` `new` | T6（已改） |
 | 21 | 部署计数在处理操作时清零 | 在每帧开头清零；否则对象更新里重算仇恨会读到上一帧的值 | `engine/battle/player.rs` `replay_operations` | T2 |
 | 22 | 补间按对象次序推进 | 按启动的先后推进，一个对象可以有几个 | `engine/object.rs` `tick_tweens` | T2 |
-| 23 | 建立阻挡：先进名单，再通知；不复查。剩余为 0 时还会选中体积为 0 的敌人 | 剩余不足 1 就停。逐个：复查容量 → 算站位 → 敌人重新检查 → 敌人的事件 → 仍存活才进名单 → 阻挡者的事件 | `engine/battle/block.rs` `search`、`select` | T12 |
-| 24 | 被踢出阻挡与敌人自己脱离走同一条路，都先停位移补间 | 踢出：先出名单，成功才注销敌人，补间照走。自己脱离：先从阻挡者那里移除，再停补间 | `engine/battle/block.rs` `release`、`release_excess` | T12 |
-| 25 | 放开全部阻挡：从头到尾，先清名单，逐个通知阻挡者，空名单不通知 | 从尾到头通知敌人 → 清名单 → 只通知阻挡者一次，空名单也通知。干员死亡时放两次，第二次名单已空，照样通知（录像 birth：#201557–67 先 44 后 32，再放在 #201685–89） | `engine/battle/block.rs` `release_all` | T12 |
-| 26 | 移动速度在出生时定死 | 每一步读当前属性，乘关卡倍率 | `entity/move_controller.rs` `start` | T12 |
+| 23 | 建立阻挡：先进名单，再通知；不复查。剩余为 0 时还会选中体积为 0 的敌人 | 剩余不足 1 就停。逐个：复查容量 → 算站位 → 敌人重新检查 → 敌人的事件 → 仍存活才进名单 → 阻挡者的事件 | `engine/battle/block.rs` `common_search_blockee`、`add_blockee` | T12（已改） |
+| 24 | 被踢出阻挡与敌人自己脱离走同一条路，都先停位移补间 | 踢出：先出名单，成功才注销敌人，补间照走。自己脱离：先从阻挡者那里移除，再停补间 | `engine/battle/block.rs` `remove_blockee`、`release_from_blocker`、`limit_blockees` | T12（已改） |
+| 25 | 放开全部阻挡：从头到尾，先清名单，逐个通知阻挡者，空名单不通知 | 从尾到头通知敌人 → 清名单 → 只通知阻挡者一次，空名单也通知。干员死亡时放两次，第二次名单已空，照样通知（录像 birth：#201557–67 先 44 后 32，再放在 #201685–89） | `engine/battle/block.rs` `clear_blockees` | T12（已改） |
+| 26 | 移动速度在出生时定死 | 每一步读当前属性，乘关卡倍率 | `engine/battle/movement.rs` `move_delta` | T12（已改） |
 | 27 | 干员 HP 为 0 时跳过整个更新 | 状态机和 Buff 照常更新，之后才判断存活 | `engine/battle/attack.rs` `tick_character` | T6（已改） |
 | 28 | 结束对局：先停协程、写结果，再逐个通知单位 | 游戏模式 → 地块 → 存活单位 → 各模块（此时才停调度协程）→ 状态与事件 | `engine/battle.rs` `finish_game` | T13 |
 | 29 | 有结果后再推进一帧就报错 | 可以继续推进，停不停由驱动决定 | `engine/frame.rs` `on_tick` | T13 |
@@ -2587,7 +2587,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 60 | 部署扣费后，卡片一律改成使用中 | 单位仍 `aliveOrDying` 才改卡片状态 | `engine/battle/player.rs` `deploy` | T6（已改） |
 | 61 | 再部署费用固定每次加五成，最多两次 | 角色卡先换原价，再按次数、步长、上限和偏移算倍率；两次乘法各自向下取整（`0x278CB78`） | `parts/card.rs::operator_price`、`battle/deck.rs::card_cost` | T11（已改） |
 | 62 | 牌组按输入的次序 | 默认模式按是否预置、是否助战、费用、职业、键排序；只排手牌，不改卡号或队员次序（`0x2D91A88`） | `engine/battle/deck.rs::sort_hand` | T11（已改） |
-| 63 | 近身没有目标就立即回移动 | 到了脱离时刻才回 | `entity/enemy.rs` `tick_state`；`engine/battle/attack.rs` `act` | T12 |
+| 63 | 近身没有目标就立即回移动 | 到了脱离时刻才回 | `parts/unit/enemy/state.rs`；`engine/battle/enemy_skill.rs` | T12（已改） |
 | 64 | `managedByScheduler` 缺字段时当作真 | 缺字段是假 | `stage/level.rs` `action`；`engine/battle/scheduler.rs` `spawn` | T13 |
 | 65 | `AOEDamage` 按身体重叠算，身体伸进范围就命中 | 按目标**所在格**查，中心在格外就不命中；不查存活，按单位表的次序（`0x322EE34` 调 `0x2AAB6E4`） | `parts/node/modifier.rs` `AoeDamage` | T7（已改） |
 
@@ -2628,7 +2628,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/battle/buff.rs` | 588 | 新建、结束、遍历的次序保留，包括新建前、更新后的收尾和显式刷新；光环和天赋的函数移到能力里，随后删除 |
 | `engine/battle/lifecycle.rs` | 163 | 替换为一条离场流程（T6 已改）；干员和敌人各自的部分在 `parts/unit/` |
 | `engine/battle/player.rs` | 342 | 玩家表和共享记录留在 `player`；卡及预览归 `deck`，两层检查、建造、占格和扣款归 `deploy`，实时与回放归 `operation`。不再用坐标查队员或用队员下标表示实例 |
-| `engine/battle/push.rs` | 41 | 算力的部分移成节点，施力、保护期、请求失衡是公共服务；力表读 `gamedata_const`（T12） |
+| `engine/battle/push.rs` | 41 | 算力的部分移成节点，施力、保护期、请求失衡是公共服务；力表读 `gamedata_const`（T12 已改）：节点在 `parts/node/unit.rs`，施力、失衡、拉力在 `engine/battle/displace.rs` |
 | `engine/battle/scheduler.rs` | 343 | 协程流程和 `legacy_qsort` 保留（后者移到公共模块）；动作枚举替换；队列移到调度器的状态里 |
 | `engine/battle/select.rs` | 201 | `compare` 和格子、圆的几何计算保留，移到 `engine/battle/target/`；其余替换（T7 已改） |
 | `engine/battle/skill.rs` | 241 | 扣技力和登记的次序保留；其余按[“技能”](#24-技能)一章重写 |
@@ -2641,21 +2641,21 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/object/projectile.rs` | 444 | T9 已删。弧线的算法在 `parts/projectile/movement.rs`，挂点在 `engine/battle/mount.rs`，流程在 `engine/battle/projectile/` |
 | `entity/ability.rs` | 600 | 播放速度、冷却换算的公式保留；触发器按组件保存期限、先记下次时刻再搜的做法保留，移到 `engine/battle/target/trigger.rs`（T7 已改）；其余类型全部替换 |
 | `entity/buff.rs` | 561 | 属性槽位、分组次序、遍历的算法保留；`Buff` 拆成定义和状态 |
-| `entity/contact.rs` | 751 | 求解保留；写死的半径、端点、质心改读碰撞体数据（T12） |
-| `entity/cursor.rs`、`entity/move_controller.rs` | 460 | 算法保留；检查点、合力改成接口；速度现读 |
+| `entity/contact.rs` | 751 | 求解保留；写死的半径、端点、质心改读碰撞体数据（T12 已改），接触通知在 `engine/battle/collision.rs` |
+| `entity/cursor.rs`、`entity/move_controller.rs` | 460 | 算法保留；检查点、合力改成接口；速度现读（T12 已改）：`parts/checkpoint.rs`、`parts/controller`、`entity/steering.rs` |
 | `entity/enemy.rs` | 448 | 滑动、转脸、推动的数值保留；状态机合并到单位（T6 已改） |
 | `entity/muzzle.rs` | 229 | 保留 |
 | `entity/node.rs` | 152 | 替换；`runs_after`、`depth` 的规则进入动作列表和事件表 |
 | `entity/skill.rs` | 111 | 回技力的规则保留，移到单位上；`Casting` 删除 |
 | `entity/unit.rs` | 846 | 属性公式、朝向、仇恨保留；状态机合并；能力槽替换 |
-| `stage/admission.rs` | 363 | 先把根节点、挂点、碰撞体、阵营、体积的读取和校验移走，换好基线和 `support_census` 用的读取入口，再删除（T12） |
+| `stage/admission.rs` | 363 | T12 已删。读取在 `stage/prefab/{enemy,tile,animator}.rs`，没有样本名单 |
 | `stage/assembly.rs` | 425 | 合并次序保留；限制删除 |
 | `stage/blackboard.rs` | 152 | 保留，移到 `engine`；`get`、`assign`、`scaled` 改正 |
 | `stage/grant.rs` | 165 | 分组键的算法移到 Buff 分组，其余删除；它只为绕开同键规则（T4） |
 | `stage/level.rs` | 1,151 | 读取保留；`level_rules`、`options`、`story`、`admit` 里的限制删除 |
 | `stage/map.rs`、`stage/route.rs` | 305 | 算法保留；加地块对象；地块变化时重算路线 |
 | `stage/parameters.rs` | 1,240 | 读表和合并保留；取值限制删除 |
-| `stage/prefab.rs` | 999 | 层级和引用解析保留；`check_operator` 里查资源缺失的部分保留，其余删除；`admit_enemy` 等基线和 `support_census` 换了入口再删（T12） |
+| `stage/prefab.rs` | 999 | 层级和引用解析保留；`check_operator` 里查资源缺失的部分保留，其余删除；`admit_enemy` 只问敌人本体能不能读，供基线和普查用，完整的判断是 `GameData::load_enemy`（T12 已改） |
 | `stage/prefab/animation.rs` | 370 | 读片段和事件时刻保留，资源一致性的检查保留；七种限制删除 |
 | `stage/prefab/modes.rs` | 423 | 引用解析保留；类名判断改查登记表 |
 | `stage/prefab/combat.rs`、`common.rs`、`search.rs`、`skill.rs`、`talent.rs` | 3,516 | 替换。读字段的代码移到各零件自己的构造函数，其余删除。`search.rs` 只留按引用找到触发器、选择器、范围和碰撞体的部分（T7 已改） |
@@ -2686,7 +2686,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 | 类 | 条数 | 处理 |
 |---|---:|---|
-| A 坏数据、缺资源、坏输入 | 147 | 保留。少数把合法数据当成坏数据的，随任务改：两次操作时刻相同（T2）、立即型 Buff（T4）、敌人等级不为 0（T12） |
+| A 坏数据、缺资源、坏输入 | 147 | 保留。少数把合法数据当成坏数据的，随任务改：两次操作时刻相同（T2）、立即型 Buff（T4）、敌人等级不为 0（T12 已改） |
 | B 类名单 | 47 | 换成登记表。唯一的理由是“这个类没有登记” |
 | C 限定字段的取值 | 55 | 改为读取字段；某个取值还没实现时，由零件自己报“缺零件” |
 | D 顶替一条没实现的规则 | 157 | 规则实现时一起删，见下表 |
@@ -2697,11 +2697,11 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 各类都跟着**读这项数据的代码**走，不能按类一次删光：先删拒绝、后写规则，数据就会被静默忽略。
 
-- **B**：T1 建登记表；每张名单，在它的调用处改查登记表的那个任务里删（T3 节点、T7 触发器和选择器、T8 能力、T9 弹道（已改）、T10 技能和天赋、T12 检查点、T13 动作）。
+- **B**：T1 建登记表；每张名单，在它的调用处改查登记表的那个任务里删（T3 节点、T7 触发器和选择器、T8 能力、T9 弹道（已改）、T10 技能和天赋、T12 检查点（已改）、T13 动作）。
 - **C**：随各自的零件改，T15 时检查。
-- **E**：弹道名 6 条（T9，已改）、干员分支 1 条（T10）、Buff 模板名和 Buff 名 2 条（T4）、敌人样本与地块名单 4 条（T12）、关卡类型、难度和关卡名单 5 条（T14）。
+- **E**：弹道名 6 条（T9，已改）、干员分支 1 条（T10）、Buff 模板名和 Buff 名 2 条（T4）、敌人样本与地块名单 4 条（T12，已删）、关卡类型、难度和关卡名单 5 条（T14）。
 - **F**：限定“哪个事件里能用”的 3 条在 T3 删；其余 11 条各挡着一个还没有人读的键或组合，随 T4、T7、T8、T10 删。
-- **G**：要先分清是引用写错、还没有收集到，还是真的没有人读，只有最后一种才忽略。黑板 2 条（T3），干员天赋和模组 3 条（T10），没有操作的卡 1 条（T11 已删：仍参与两次预览和牌组修饰），敌人天赋 1 条（T12），限时字段 1 条（T14）。
+- **G**：要先分清是引用写错、还没有收集到，还是真的没有人读，只有最后一种才忽略。黑板 2 条（T3），干员天赋和模组 3 条（T10），没有操作的卡 1 条（T11 已删：仍参与两次预览和牌组修饰），敌人天赋 1 条（T12，已改），限时字段 1 条（T14）。
 
 D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，各任务只删自己接上的那部分：
 
@@ -2710,7 +2710,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 同键 Buff 的分组与叠层在运行时处理 | 9 | `grant.rs`、`prefab/skill.rs`、`talent.rs` | [“Buff”](#11-buff) | T4 |
 | Buff 的事件优先级、来源、嵌套创建 | 5 | `talent.rs` | [“Buff”](#11-buff)[“事件”](#10-事件) | T4 |
 | Buff 可以有任意标志、免疫、任意属性修正，时长类型不限 | 22 | `parameters.rs`、`prefab/combat.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“Buff”](#11-buff)[“属性”](#属性) | T5（已改）。还没有读取者的属性和标志仍拒绝，`ATTRIBUTES`、`FLAGS` 逐个写明等哪个任务；天赋上的反制 T6（已改）；光环、公共能力上的修正，以及命中附带、治疗附带和模式天赋改攻击时间的 T8（已改）；时长和周期 T4；潜能和模组的 T10 |
-| 节点读自己的字段，数值不限 | 6 | `prefab/common.rs`、`talent.rs` | [“节点的约定”](#节点的约定) | T3；子能力上的动作 T8（已改），力表 T12 |
+| 节点读自己的字段，数值不限 | 6 | `prefab/common.rs`、`talent.rs` | [“节点的约定”](#节点的约定) | T3；子能力上的动作 T8（已改），力表 T12（已改） |
 | 按名字找能力、节点打断技能是公共服务 | 3 | `prefab/talent.rs`、`talent.rs` | [“能力”](#22-能力)[“技能”](#24-技能) | T8（按已装能力查找）；进入技能状态的 T10 |
 | 能力、Buff、天赋、模组部件的个数不限 | 14 | `assembly.rs`、`parameters.rs`、`prefab/combat.rs`、`prefab/common.rs`、`prefab/skill.rs`、`prefab/talent.rs`、`talent.rs` | [“能力”](#22-能力)[“天赋与特性”](#25-天赋与特性) | T10；公共能力和光环 T8（已改） |
 | 天赋与光环挂在哪一层、用哪个对象由组件决定 | 3 | `prefab/talent.rs` | [“天赋与特性”](#25-天赋与特性) | T10 |
@@ -2722,10 +2722,10 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 能力用自己的选择器再搜索；范围的形状、缩放、半径读组件 | 9 | `prefab/combat.rs`、`prefab/search.rs` | [“索敌”](#21-索敌)[“用哪一个范围”](#用哪一个范围) | T7（已改）；另设选择器 T8（已改），受击挂点 T9（已改） |
 | 能力等自己发出的弹道失效：`_waitForProjectileInvalid`、`_fireAttackFinishWhenProjectileInvalid`、`_notClearProjectileWhenCastEnd` | 3 | `parts/ability/read.rs` | [“弹道”](#27-弹道) | T9（已改） |
 | 单位的字段照读；可部署条件在部署时求值 | 2 | `prefab/combat.rs` 读条件，`battle/deploy.rs` 查运行中的格子，不因操作落点不合法拒绝整局 | [“干员与卡片”](#15-干员与卡片) | T11（已改） |
-| 敌人数据分层叠加，关卡内的键与预制体键分开 | 6 | `level.rs` | [“敌人”](#17-敌人) | T12；不计总数 T13 |
-| 移动速度、步长、移动方式、关卡倍率在运行时读取 | 3 | `level.rs` | [“移动”](#18-移动) | T12 |
-| 寻路走不通、单向与斜走、检查点种类、出生与到达偏移 | 11 | `level.rs` | [“移动”](#18-移动) | T12；等波次、等片段的检查点 T13 |
-| 出生延迟、出生状态、出口和死亡动画、检查点和高度的开关照读 | 8 | `admission.rs` | [“敌人”](#17-敌人)[“移动”](#18-移动) | T12；出生延迟 T13 |
+| 敌人数据分层叠加，关卡内的键与预制体键分开 | 6 | `level.rs` | [“敌人”](#17-敌人) | T12（已改）；不计总数 T13 |
+| 移动速度、步长、移动方式、关卡倍率在运行时读取 | 3 | `level.rs` | [“移动”](#18-移动) | T12（已改） |
+| 寻路走不通、单向与斜走、检查点种类、出生与到达偏移 | 11 | `level.rs` | [“移动”](#18-移动) | T12（已改）；等波次、等片段的检查点 T13 |
+| 出生延迟、出生状态、出口和死亡动画、检查点和高度的开关照读 | 8 | `admission.rs` | [“敌人”](#17-敌人)[“移动”](#18-移动) | T12（已改）；出生延迟的规则已有，非零的等 T13 |
 | 出怪的前后延迟、限时等待、空波次、负时刻、预览 | 6 | `level.rs` | [“出怪”](#30-出怪) | T13 |
 | 符文、预置单位、地图随机种子 | 4 | `level.rs` | [“从加载到第 1 帧”](#5-从加载到第-1-帧)[“符文与难度”](#6-符文与难度) | T14 |
 | 剧情与教程的触发条件在运行时判断 | 11 | `level.rs` | [“对话、剧情、演出、模式事件、关卡脚本”](#34-对话剧情演出模式事件关卡脚本) | T14 |
@@ -2751,7 +2751,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | T9 弹道（已接入） | 弹道类和行为两个接口，运动是行为的一种；可重入的命中和停止；命中走动作列表；远程能力的弹道名单、等待和打断；弹道当目标 | T8 | `Shot` 剩下的发射配置；按弹道名放行的拒绝；`ArcMotion` 与飞行流程的绑定 |
 | T10 技能、天赋、特性、模组 | 干员技能的共同流程；天赋是组件加能力；黑板互相写入；模组按层级插入；复活的状态、参数、计时和两个入口 | T8 | `Casting`、`Replacement`、`ActiveTalent`；分支名单 |
 | T11 干员、卡片、召唤物 | 牌组、卡片、修饰；可部署条件；从卡生成、直接建、预置、再部署；宿主关联；两个单点查询和全体干员的攻击范围表 | T10 | 按坐标找占用；写死的再部署倍率；只有一个玩家、一副牌的写法 |
-| T12 敌人、移动、阻挡 | 敌人数据分层；攻击、近身、指定施放三个入口；敌人技能；游标、检查点、移动的替换与打断；阻挡 | T8、T11 | `admission.rs`：样本名单、移动常数签名、胶囊表。先移走读取和校验，并给基线和 `support_census` 换上同口径的读取入口（它们在调用 `admit_enemy`；读得到预制体不等于能装配出战斗），再删 |
+| T12 敌人、移动、阻挡（已接入） | 敌人数据分层；攻击、近身、指定施放三个入口；敌人技能；游标、检查点、移动的替换与打断；阻挡 | T8、T11 | `admission.rs`：样本名单、移动常数签名、规则号；`entity/move_controller.rs`；标志和属性“还没有读取者”的拒绝；`GameMode` 的两个路线入口 |
 | T13 出怪、生命点、结束 | 动作执行器；两个名单、五个计数；分支和随机组；生命点；结束的请求和执行 | T11、T12 | 动作白名单（没有执行器的动作仍报缺零件）；分支、额外路线、关卡自带敌人“须为空”的拒绝；调度协程自己判胜 |
 | T14 全局 Buff、环境、符文、脚本 | 第 7–9、14、16、17 步的内容；加载时改数据的次序；对话等五套系统；复活剩下的步骤 | T13 | 关卡里其余“须为空”的拒绝；关卡类型和难度的名单 |
 | T15 清尾 | 逐条确认 65 条行为差异已改，D、E、F、G 四类拒绝清零；核对基线 | 全部 | 不应再有旧代码；发现了就退回所属的任务 |
@@ -2766,8 +2766,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 弹道的发射配置 `Shot` 和飞行流程 | T8 把里面的内容和攻击力副本换成节点的句柄，并复制“未命中”标志；近战和弹道的命中同时改走节点 | T9 | 副本用的就是 T8 要删的 `Content`，只能一起换；速度、寿命、抛物线和飞行流程在 T9 重写（已改）。多段射击按段换弹道、换挂点、最后一段另换（`0x30314A0`、`0x3030FE4`）、以后各段打第一段目标所在的位置（`_castToFirstRoundTargetLocationsAtProjectileBirth`，`0x3030B3C`、`0x30301AC`），都在 `parts/ability/attack.rs` 的 `Several` |
 | 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围 | T8（已改） | `spell.rs` 从输入目标开始，按能力的选择器重新取得名单 |
 | 技能的 `Casting` | T10 已删；`SkillClass`、`SkillBehaviour` 使用 T8 的能力、计时和校验 | T10 | 替换按登记人撤销，出手前后都带通道；动态能力读 `range_radius`，按实例或别名移除，逆序卸下 |
-| 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 已接：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
-| 等波次、等片段的检查点，不计总数的敌人，出生延迟 | T12 先会读 | T13 | 波次和片段的起点、两张名单、出怪队列减去出生延迟，都在 T13 才有，之前继续拒绝 |
+| 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 已接：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12 已改）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
+| 等波次、等片段的检查点（3、4），赶场的检查点（9），不计总数的敌人，出生延迟 | T12 已会读；`CHECKPOINTS` 没有这三种，出生延迟的倒数和换格已有（`0x2B7CA2C`） | T13 | 波次和片段的起点、两张名单、出怪队列减去出生延迟，都在 T13 才有，之前继续拒绝 |
 | 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6（已改） | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
 | `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8（已改） | 攻击时间变化通知已装上的能力，已经开始的施放保留当时的时长 |
 | Buff 记住的所属能力、来源弹道 | T9 给 Buff 存了所属能力（`EmitProjectile` 从它取，`CreateBuff` 传给派生的 Buff）；来源弹道还没有存 | 所属能力 T9（已改）；来源弹道 P6 | 读它的只有 `CreateBuff._inherateSourceProjectileFromParentBuff`（为真的拒绝）、`AssignBBFromProjectile`、`CheckDistanceToProjectileCenter`、特效钩子和一个自走棋的辅助函数，随第一个加上（`0x273D284`） |
@@ -2794,9 +2794,9 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 花费用的技能给费用变化带的标志 0x20000、0x40000（`0x2A72778`、`0x2A65A90`） | T5 的 `modify_cost` 没有这些开关，见[“费用、部署位、生命点”](#费用部署位生命点) | T10 | 随这两种技能加参数。不带标志，`catap2_equip_002[skill_atk]` 就不叠层 |
 | 部署费用的事后增减 `Deck.ApplyDeployCostPostDelta`（`0x2788A3C`）和它的标志 0x200000（`0x2788B50`） | `deploy::post_delta` 分开余额保护、特殊下限与请求量 | T11（已改） | 空成功走牌组部署（`0x2787CDC`）；节点按角色标记一次（`0x31D4D30`），不在普通成功时重复扣款 |
 | 干员带哪一种召唤物：候选天赋的 `tokenKey`，后面的盖过前面的（`0x2BD9B60`）；技能槽的 `overrideTokenKey` 不空就盖过天赋（`0x2BD9B94`）。召唤物按同一名干员的配置再转换一次（`0x2BDA6C8`），属性另加模组的 `tokenAttributeBlackboard` 里按召唤物 ID 取的一块（`0x3B35DD8`–`FC`） | `parameters::convert` 和 `squad` 生成两份数据；`collect` 在装配前收集两边用的黑板 | T11（已改） | 精简回放槽缺少生成配套卡所需的原号时明确拒绝，不从最终卡号倒推 |
-| 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 已读进地图，选格子的 `checkTileTypes` 在用 | T7（已改）；T11、T12 接着用 | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
+| 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 已读进地图，选格子的 `checkTileTypes` 在用 | T7、T11、T12（已改） | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
 | 单点判断 `CheckTargetIn`、`CheckTargetInOriginRange` | `GroupTrigger` 读 `_useRealCheckTargetIn`，区分真实单点判断与就绪判断 | T11（已改） | 没有查询点时各用自己的位置（`0x2B45BA0`） |
-| 敌我两棵动态树（`TPhysicManager` `0x2C43A6C`） | 没有建；`LiteCircleRange._useTTree`、`AOEDamage._useDynamicTreeForRadius` 为真的拒绝 | T12 | 建立、更新和查询次序见第 20 章。用它取目标的只有 `char_4182_oblvns` 的弹道和 3 个自走棋模板；阻挡搜索走不走树由远程配置 `enableDynamicTree` 定，开工前从录像那次启动的配置里读 |
+| 敌我两棵动态树（`TPhysicManager` `0x2C43A6C`） | `src/engine/tree.rs`；`LiteCircleRange._useTTree` 和 `AOEDamage._useDynamicTreeForRadius` 查它 | T12（已改） | 建立、更新和查询次序见第 20 章。随包的 99 个 `AOEDamage` 里 57 个（54 个模板）用半径，都不走树；两种查法结果相同，见 `an_area_by_its_radius_finds_the_same_with_and_without_the_tree`。`Remote` 收两个远程开关：`enableDynamicTree` 为假，`enableDelayUpdateTileForEnemy` 为真 |
 | 强制搜索 `Search(force)` | 参数由调用者给；普通攻击、技能和能力组已接上 | T8（已改） | 能力组挑子能力时传真（`0x30AB9C4`；不带目标的只在 `_alwaysUseTrigger` 时，`0x30AB8D4`）。`char_1041_angel2`、`char_157_dagda`、`char_4213_skybx`、`char_4226_veen` 的子能力和攻击模式共用一个触发器，不强制就永远搜不到 |
 | 敌人离场时从格子登记表取下（`Enemy.OnFinish` `0x2B8D084`、`0x2B8D134`） | 离场流程第 7 步，`leave_tile` | T7（已改） | T6 时还没有登记表。移动后改登记的入口 `update_current_tile` 由 T12 的移动接着调 |
 | 出手方式 `applyWay` 在选择器里的用处：第二过滤的 1、5，迷彩的 `_attackType` | 从当前能力读取 | T8（已改） | 出手方式由能力给出（能力槽 23，`0x26893D8`） |
@@ -2807,10 +2807,10 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 同上 | 同上 | T9 | 按位置找弹道（`AdvancedProjectileSelector`，已改）；在飞的弹道归谁（能力的弹道名单已有，`BoomberangAttackTrigger` 是 P6 的零件）；多边形的碰撞体（`Thorn2PolygonRange`）仍按类名拒绝，P6 |
 | 同上 | 同上 | T10 | 运行中换范围编号 `UpdateRangeByOptions`（`AphrisRange`、`DemetrGridPositionRange`、`DminonS3Range`）；按部署取技能和天赋的状态（`AdvancedCharacterValidator`、`FilterSkillDurationTypeTargetValidator`、`SpTrigger`） |
 | 关联查询 | `parts/target/{selector,validator,trigger,range}`，类名及读者见 `parts/registry.rs` | T11（已改） | 宿主和召唤物的互查（`TokenOrHostSelector`、`TokenOrHostTargetValidator` 等 10 个）；牌组和卡片的查询（`CardWithProperCountTrigger`、`GainCardTrigger`、`DeckCardAddBuffTrigger`、`Kalts2S3TransportCharacterSelector`、`OriginCostTargetValidator`）；装置占的格子（`AphrisRange`） |
-| 同上 | 同上 | T12 | 移动方向、游标和下一个检查点（`CrossTileRangeWithDist`、`EntityOnRouteTrigger`、`RouteNextCheckPointTileSelector`）；走不走得到、寻路距离（`AdvancedSelectorWithEnemyOptions`、`DemetrGridPositionRange`）；能不能被挡、阻挡体积够不够（`AdvancedSelectorWithEnemyOptions`）；敌人的宿主（`EnemyHostSelector`、`EnemyTokenSelector`） |
+| 同上 | 查询已有，这些类随 P6 登记：`Cursor` 和 `cursor_index`、`Stage::reachable`（`0x2AA1EFC`）、`blockable`、`has_block_room`、`followers::Host` | T12（已改） | 移动方向、游标和下一个检查点（`CrossTileRangeWithDist`、`EntityOnRouteTrigger`、`RouteNextCheckPointTileSelector`）；走不走得到、寻路距离（`AdvancedSelectorWithEnemyOptions`、`DemetrGridPositionRange`）；能不能被挡、阻挡体积够不够（`AdvancedSelectorWithEnemyOptions`）；敌人的宿主（`EnemyHostSelector`、`EnemyTokenSelector`） |
 | 同上 | 同上 | T13、T14 | 分支能不能往下走（`LevelBranchTrigger`，T13）；沙盒、军团、自走棋、狂热的查询，随模式接口（`AdvancedSelectorInSandbox`、`Legion…Trigger`、`AutoChessAdvancedSelector`、`FeverValidator`，T14） |
-| 敌人表的 `viewRadius` | 没有读，标成 `Unused::T12` | T12 | 能力 `TraceTargetAbility` 的索敌半径：黑板的 `view_radius`，没有则取它和 `_minTargetSeletorRange` 中大的（`0x3105284`） |
-| 麻痹的层数上限 `miscConfig.palsyLimitedStackCnt`（`0x2BCF7E4`） | 没有读，标成 `Unused::T12` | T12 | 有人限制层数时，`PalsyController` 用它代替默认上限（`0x2BD3198`） |
+| 敌人表的 `viewRadius` | 进入单位参数，`parts/ability/trace.rs` 读 | T12（已改） | 能力 `TraceTargetAbility` 的索敌半径：黑板的 `view_radius`，没有则取它和 `_minTargetSeletorRange` 中大的（`0x3105284`） |
+| 麻痹的层数上限 `miscConfig.palsyLimitedStackCnt`（`0x2BCF7E4`） | 已读，`engine/battle/control.rs` 用 | T12（已改） | 有人限制层数时，`PalsyController` 用它代替默认上限（`0x2BD3198`） |
 | 伪随机的基础概率 `miscConfig.prdBaseProbs`（`0x3285E08`） | 没有读，标成 `Unused::P6` | P6 | 只有节点 `DicePRD` 读 |
 | 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
 | 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | `damage_by_atk` 共用计算和构造，开关只控制来源通知 | T8（已改） | `AOEDamage` 读黑板的攻击力时不通知来源，保留目标通知和攻击类别（`0x322F5B8`） |
@@ -2820,19 +2820,19 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 自然回费的锁、禁止加费和周期修正，费用为负时的步长倍率（初值 0.5，`BattleCostManager` 的构造函数 `0x273242C`），费用下限（开局取自牌组，`InitCostForSide` `0x27345F8`） | `player::update_cost` 与 `set_side_cost` 分开 | T11（已改） | 锁暂停计时；禁加作用于写入口。负费只缩放步长，不改周期；同键极值从首项开始（`0x2785D90`） |
 | `applyWay` 及修正键 | `Evade`、`BlockDamage`、`DamageScale` 看本次命中；`AtkScaleUp`、`IfTarget` 查目标单位的 `allApplyWay`（`0x322872C`、`0x32E48D0`） | T8（已改） | 干员取模式两槽的并集，敌人取数据。`modifier_custom_key` 随命中传入；要求键而没有键表时不通过（`0x322C294`） |
 | 事件 39 在死亡时也要发 | T5 已随失衡状态的移除一起，在离开失衡的唯一入口发 | T6（已改） | 离场流程的其余次序在 T6 核对，核对后去掉 `buff_event.rs` 里的标记 |
-| 换掉公共步骤的其他单位类 | T6 建了接口和登记表，登记了 `Character`、`Enemy`、`PropLikeEnemy` | 召唤物和装置 T11 已登记：`Token`、`RallyPoint`、`MapDependentTrap`、`PropLikeStaticBlockToken`、`Trap`、`SandboxResTrap`、`BossHudTrap`、`PropLikeTrap`、`SandboxV3ResTrap`、`GiantTrap`；敌人 T12：`EnemyGiantBoss`、`FootballEnemy`、`EnemyRistar`、`TakeDamageMoveBackEnemy`、`BounceEnemy`；只在某个活动里用的 P6 | 每个类是 `parts/unit/` 里的一个实现加 `UNITS` 的一行，不改 `engine` 和 `entity`。没有登记的按类名拒绝 |
-| 单位类的步骤：撤退（`RallyPoint` `0x2BB95D4`）、换类别（`RallyPoint` `0x2BB9218`）、换阵营（`Trap` `0x2BC30D4`）、身体方向变化（`Trap` `0x2BC3170`）、换模式（`Token` `0x2BAD6DC`、`GiantTrap` `0x2BACED0`、`EnemyRistar` `0x2BA4638`、`Enemy` `0x2B882B0`）、击退（`EnemyRistar` `0x2BA4918`、`FootballEnemy` `0x2BA6478`）、归零（`Character` `0x2B69C24`、`Enemy` `0x2B88480`） | `class.rs` 分开 `withdraw`、`switch_category`、`direction_changed`、`mode_changed`、`locate_on_tile` 和出生后的 `locate_unit`；阵营登记在 `lifecycle::switch_side` | 干员、装置 T11；敌人换模式和击退 T12；归零 T10 | `GiantTrap` 按实际方向逐格登记，离场逐格摘下。完整寻路和静态阻挡仍由 T12 接入 |
+| 换掉公共步骤的其他单位类 | T6 建了接口和登记表，登记了 `Character`、`Enemy`、`PropLikeEnemy` | 召唤物和装置 T11 已登记：`Token`、`RallyPoint`、`MapDependentTrap`、`PropLikeStaticBlockToken`、`Trap`、`SandboxResTrap`、`BossHudTrap`、`PropLikeTrap`、`SandboxV3ResTrap`、`GiantTrap`；敌人 T12 已登记：`EnemyGiantBoss`、`FootballEnemy`、`EnemyRistar`、`TakeDamageMoveBackEnemy`、`BounceEnemy`、`FollowerEnemy`、`BObjectFollowerEnemy`、`TraceTargetEnemy`、`EnemyLikeNeutral`；只在某个活动里用的 P6 | 每个类是 `parts/unit/` 里的一个实现加 `UNITS` 的一行，不改 `engine` 和 `entity`。没有登记的按类名拒绝 |
+| 单位类的步骤：撤退（`RallyPoint` `0x2BB95D4`）、换类别（`RallyPoint` `0x2BB9218`）、换阵营（`Trap` `0x2BC30D4`）、身体方向变化（`Trap` `0x2BC3170`）、换模式（`Token` `0x2BAD6DC`、`GiantTrap` `0x2BACED0`、`EnemyRistar` `0x2BA4638`、`Enemy` `0x2B882B0`）、击退（`EnemyRistar` `0x2BA4918`、`FootballEnemy` `0x2BA6478`）、归零（`Character` `0x2B69C24`、`Enemy` `0x2B88480`） | `class.rs` 分开 `withdraw`、`switch_category`、`direction_changed`、`mode_changed`、`locate_on_tile` 和出生后的 `locate_unit`；阵营登记在 `lifecycle::switch_side` | 干员、装置 T11；敌人换模式和击退 T12（已改）；归零 T10 | `GiantTrap` 按实际方向逐格登记，离场逐格摘下。改写地块后重算路线，走不通就还原（`0x299A054`）；静态阻挡见 `parts/unit/device.rs` 的 `Cage` |
 | 干员改变方向的全局事件 `ON_CHARACTER_DIR_CHANGE`（`0x2B6FA2C`） | T6 没有发 | 随第一个让干员转向的零件 | 现在干员的方向只在部署时写一次，也没有人听 |
 | 卡片的死亡次数 `SharedData.deathCnt`（`0x2B64B34`） | T6 没有建，目前没有人读 | 随第一个读它的零件 | 只在死亡原因 2、3、5、8 时加一，在“已离场就停”的检查之前，重复请求也会再加 |
 | 能力在开始施放时订阅晕眩和冻结事件（`0x2692A80`、`0x2692AA0`） | T6 已由状态发出，在给出或收回自己的标志之前；敌人的晕眩不发（`0x2B954E4`） | T8（已改） | 标准施放的订阅与结束清理在 `ability/cast.rs` |
-| 状态：瘫痪、闪现、浮空、坠落；换阵营时瘫痪溢出的处理 | T6 的状态机按编号放行，没有这几个状态。`lets_out` 里已有晕眩、冻结、死亡、出口四行，去向见[“敌人”](#17-敌人)一章 | T12 | 能进入它们的标志和节点都在 T12。每行一个准去的、一个不准去的请求，再试标志没了的。坠落：被挡的敌人掉下去，次序是 71 → 状态 10 → 复位物理 → 放开阻挡（`0x2B98AA4`、`0x2B98ABC`）→ 原因 3 → 事件 4，在事件 4 里问“有没有被挡”，答没有 |
-| 失衡退出时“撞上高台”（事件 38） | T6 在退出处照发 | T12 | 听它的 Buff 要等 T12，那时补测试 |
+| 状态：瘫痪、闪现、浮空、坠落；换阵营时瘫痪溢出的处理 | 敌人有 1–16 全部状态，在 `parts/unit/enemy/state.rs`；进入它们的入口在 `engine/battle/{control,displace}.rs`，去向见[“敌人”](#17-敌人)一章 | T12（已改） | 坠落：被挡的敌人掉下去，次序是 71 → 状态 10 → 复位物理 → 放开阻挡（`0x2B98AA4`、`0x2B98ABC`）→ 原因 3 → 事件 4，在事件 4 里问“有没有被挡”，答没有 |
+| 失衡退出时“撞上高台”（事件 38） | 推动碰上高台和失衡退出都发 | T12（已改） | `an_enemy_that_slides_hears_of_the_tiles_beside_it_by_two_bounds` |
 | `InstantKill._withdrawIfRallyPoint`，集结点的撤退和换类别 | `parts/unit/device.rs` 的 `Rally` 分开两种类别 | T11（已改） | 只在切入类别 2 时报告假死；换类别时名单为空，持久和普通的 Buff 都留下；名单里没有它们的，都清掉（`0x2BB92C8`） |
 | 干员类进入 DEAD 时把回收延迟改成死亡片段的长度（`0x2B722F0`） | `deployment` 读 `_useSpecificDeadAnim`，`parts/unit/character.rs` 在入态时取片段 | T11（已改） | 用它的 41 个都是召唤物和装置。片段 2 秒等 60 次，没有片段的仍是 30 次 |
-| 敌人进入出口状态时把回收延迟改成出口片段长度 × 1.8（`0x2B93EBC`） | 单位上的延迟已可改写；`_useSpecificReachExitAnim` 继续拒绝 | T12 | 只有 9 个敌人用。片段 1 秒等 54 次，没有片段的仍是 30 次 |
+| 敌人进入出口状态时把回收延迟改成出口片段长度 × 1.8（`0x2B93EBC`） | `PrefabData::end_time`，`_useSpecificReachExitAnim` 照读 | T12（已改） | 只有 9 个敌人用。片段 1 秒等 54 次，没有片段的仍是 30 次 |
 | 干员离场时打断自己在飞的弹道 `_clearProjectileWhenDead`（`0x2B65D2C`、`0x2B65E4C`） | T9 已读：`drop_casts` 在卸能力之前逐个调 `clear_shots` | T9（已改） | 打断由远程攻击实现（`0x3035480` → `0x29E6308`），在卸能力之前。`char_4004_pudd` 放出弹道后撤退：弹道当场停，不命中；没开的干员，弹道照样命中 |
-| `EnemyGiantBoss` 延迟登场（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`） | 按类名拒绝；`alive`、出生、更新、离场都已是单位类的步骤 | T12 | 等待期间五种存活判断的答案是 11101（依次为 `isAlive`、`alive`、`aliveOrDying`、`aliveOrReborn`、`unfinished`） |
-| `BObjectFollowerEnemy` 离场时打断宿主弹道（`0x2B58F88`） | 按类名拒绝 | T12 | 打断的入口 T9 已有（`stop_shot`）；例 `enemy_10102_crblt` |
+| `EnemyGiantBoss` 延迟登场（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`） | `parts/unit/giant_boss.rs` | T12（已改） | 等待期间五种存活判断的答案是 11101（依次为 `isAlive`、`alive`、`aliveOrDying`、`aliveOrReborn`、`unfinished`） |
+| `BObjectFollowerEnemy` 离场时打断宿主弹道（`0x2B58F88`） | `parts/unit/followers.rs` | T12（已改） | 例 `enemy_10102_crblt` |
 | 能力组件自己的状态，和它存下的主人 uid（`0x29E4D4C`、`0x2688590`） | `AbilityRef`、`AbilityPtr` 分别表示组件和带主人校验的引用 | T8（已改） | 弹道的能力是对组件的裸引用：单位离场、组件还没有换数据时，它仍然有效，`instanceUid` 是存下的那个，主人已锁不到。不能用“主人还在不在”或每次给数据的编号代替 |
 | 对象复用：裸引用在对象换了 uid 之后指到新单位；战局状态为 NONE 时取出的对象不登记（`0x26D9EA0`） | 干员可复用池槽；`ObjectPtr` 仍核对分配号。预览耗号但不登记，回放在开始处对齐记录锚点 | 裸引用 T9，预览 T11，加载次序 T14 | 存裸引用的零件用 `reference(id)`、`selector_owner`，不存 `InstanceId` |
 | `SwitchSide._alwaysShowEnemyHp`、`_markEnemyKilled` | 为真的拒绝 | T13 | 标记击杀和无害改的是出怪的计数 |
@@ -2847,7 +2847,9 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 皮肤换弹道 `projectileReplaceEntries` 和一次发两发的逻辑弹、图形弹（`0x26DF3B8`、槽 26、`ONLY_GRAPHIC`、`_followLogicProjectile`） | 读取皮肤的替换对，`projectile/launch.rs` 先取逻辑弹，再取图形弹 | T11（已改） | 两发各有 uid；图形弹不重复执行命中动作，缺引用按缺件报出 |
 | 朝格子发的能力 `ProjectileToTileAbility`、`EmitProjectile._useAbilityTileSelector`（4 个敌人模板） | `parts/ability/tile.rs` 逐格执行；`parts/node/projectile.rs` 查能力的格子选择器 | T11（已改） | 根格优先；找到选择器时须恰有一个格子（`0x327C6BC`） |
 | `RespawnProjectileAuraBehaviour`、`SourceRangeSnapshotBehaviour` | `parts/projectile` 各自登记 | T11（已改） | 前者按卡号跟随重部署，后者保存来源当时的有序范围（`0x2EB9B78`、`0x2EC4C7C`），不共用活动名单 |
-| 弹道带动单位：`PullHitTargetBehaviour`、`NetCatcherProjectile`、事件 52、53 | 按类名拒绝 | T12 | 要移动的替换与打断 |
+| 弹道带动单位：`PullHitTargetBehaviour`、`NetCatcherProjectile`、事件 52、53 | `parts/projectile/pull.rs` | T12（已改） | 两个类的预制体都没有导出，`schema.json` 里也没有，用例由代码构造 |
+| 追踪目标的能力 `TraceTargetAbility` | `parts/ability/trace.rs`；随包 41 个，都配了 P6 的选择器 | T12（已改） | 选择器登记之后才有能加载的敌人，那时补一个随包的用例 |
+| 敌人碰撞体的材质 `m_Material` | 文件里有就读，引用没有导出的按名拒绝 | 导出器 | 只有 `enemy_1236_bouncy_3` 引用了材质。设备上读到的是摩擦 0、弹性 1.0，导出后应得这两个数；没有引用的用 Unity 默认值 |
 | `SummonEnemyBehaviour` | 按类名拒绝 | T13 | 要出怪的入口（推断） |
 | 弹道的出生延迟 `_randomDelayToBorn` | 规则和单元测试已有；带延迟的弹道按特效的名字拒绝 | 特效导出之后 | 特效和延迟共用 `randomTrivial`，特效预制体没有导出，不知道它抽几次。随包有 8 种：`heyak_s3`、`logos_t`、`oxi_s_3_heatwave`、`texas2_s3` 和它的剑雨、`sword_rain`、`enemy_bsnake`、`enemy_mcnist_multi` |
 | 弹道朝相机转（`0x2BFEA1C`，两个冻结位都没有） | 碰撞体在身体 y 轴上的圆照常装配，其余按 `_freezeRotationXY` 拒绝 | P6 | 数据里没有相机的朝向 |
@@ -2897,7 +2899,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 |---|---|---|
 | `stage/squad.rs::DeckInput`、`parameters.rs` | 组牌时收集宿主及召唤物的两份配置、模组黑板和弹道依赖；预置摆放不等于给一张角色卡 | `player_uid_flags_and_preset_indices`、`master_copy_is_exact_then_overrides_run_in_input_order` |
 | `battle/deck.rs`、`parts/card` | 来源换原价、三趟重算、持有修饰、跨部署共享板。卡片类和四种修饰由代码构造，非序列化组件 | `deck_tests` 的价格、计时、库存、持有和重赋用例 |
-| `battle/deploy.rs`、`battle/device.rs` | 卡、直建及预置共用落格；每局单独存格覆盖。T12 接全路线、移动和静态阻挡；T13 接脚本调用；T14 接难度、符文、绑定组、模式库存、全局重挂及批量更新。没有所需服务时不准整局加载 | `deck_tests::placement` 的附格、路网否决、绑定、集结和库存用例用构造的战局，不是关卡实录 |
+| `battle/deploy.rs`、`battle/device.rs` | 卡、直建及预置共用落格；每局单独存格覆盖。T12 已接路线重算和静态阻挡；T13 接脚本调用；T14 接难度、符文、绑定组、模式库存、全局重挂及批量更新。没有所需服务时不准整局加载 | `deck_tests::placement` 的附格、路网否决、绑定、集结和库存用例用构造的战局，不是关卡实录 |
 | `parts/registry.rs`、`parts/unit`、`parts/tile.rs` | 组件、单位和内联条件分别按各自的类表读取。格子过滤 7 先取仇恨前缀，不足即查最近空格（含空前缀），再仅对未占的后缀做 `Next(i,n)` 交换；宽度 1 不耗随机数（`0x2B32104`、`0x2B34DAC`、`0x68E20FC`） | `prefab/shipped.rs`、`prefab/card_tests.rs`、`prefab/ability/tests.rs`、`filter_seven_refills_only_the_unclaimed_suffix` |
 
 `tests/prefab_records.txt` 只决定测试导出。组件读成功不等于整套依赖可运行：例如 `svash2_s_3[deck_build]` 的 `AssignValueToBB`、`FilterByBlackboardValue` 仍按类名报缺件。未导出项在 `NO_CARD_RECORD` 和 `BUILD_GATES` 标明来源；不拿测试记录补正式 `prefab_data`。
@@ -2921,7 +2923,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | J26–28；R17 | `stage/prefab/skill.rs`、`battle/skill.rs::update_sp_data`；`initial_capacity_and_all_four_sources`、`cost_node_ceil_no_clamp_and_duration_type_not_inferred`、`replacement_validates_the_trigger_separately_from_skill_type`。本索引不增运行时分支。 |
 | R12；R13 | `parts/node/{skill,unit}.rs`，命名查找和技能中断走宿主；`interrupt_fields_are_read_and_unimplemented_group_nodes_refused` 的运行反例是 `interrupt_resets_an_idle_cooldown_only_when_ignoring_the_effect_gate`、`interrupt_can_leave_the_skill_state_without_an_active_effect`、`a_skill_can_be_interrupted_and_lose_its_sp`。 |
 | R16；K058 | `stage/prefab/modes.rs`、`assembly.rs`；负索引下攻击板全供给（`0x2A87044`），范围只看明列的模式，不据负数切模式（`0x2BC7994`）；`a_mode_and_a_subtalent_resolve_ranges_by_usage_before_projecting_the_board`、`slots_resolve_by_reference_in_mode_order`。 |
-| W10；K062 | `parts/registry.rs`、`stage/prefab/{skill,talent}.rs` 分别登记和装配，实例按阶段处理；`shipped_skill_components_and_nodes`、`automatic_attach_waits_until_the_tick_after_expiry`。敌人技能由 T12 接入。 |
+| W10；K062 | `parts/registry.rs`、`stage/prefab/{skill,talent}.rs` 分别登记和装配，实例按阶段处理；`shipped_skill_components_and_nodes`、`automatic_attach_waits_until_the_tick_after_expiry`。敌人技能见 `parts/enemy/skill.rs`。 |
 | K025；K031 | `battle/{modifier,skill}.rs`，技力来源与收费分开；`sp_follow_the_captured_launches_and_hits`、`levels_accept_combined_recovery_charges_and_duration_types`、`initial_capacity_and_all_four_sources`。 |
 | K030；K070 | `battle/{modifier,reborn}.rs`，归零不是离场；`skip_reborn_is_not_force_or_no_source`、`zero_is_not_a_departure_and_completion_is_strict`。 |
 | K045 | `ModeRanges::get` 用途 1/2/4；`0x2BCC558` 在新动态绑定时读 `0x2A594B4` 写的索引；单独特性只收非空 TRAIT 增量（`0x2B6D788`）；`range_switch_affects_new_dynamic_bindings_not_live_ones`、`a_talent_without_its_own_range_uses_the_parent_range`、`a_separate_trait_gets_no_range_from_the_default_mode`。 |
@@ -2937,7 +2939,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 **差异反例**：S0 的 `stage/blackboard.rs:63` 会把 `duration` 3 缩成 6（D14）；`stage/assembly.rs:234/244/339` 前插部件（D15），`:180/360` 混用工作板与攻击的原始板（D16）。原 `battle/skill.rs:150` 只在入口判断一次，等待时掉到门槛下仍会施放；现在同一战局克隆后只让一边掉 1 点，该边不施放、不扣费（D59）。D13 的容差比较沿用 T5，不改自然回复的精确上限。
 
-**交接**：T11 传入卡片的 `masterInfos`、预置覆盖和召唤物关系，重给天赋和动态能力数据，保留共享次数、黑板和 `SkillProgressHooker` 的原地重部署数据对（`0x2A5FF40`）。T12 接敌人技能和阻挡，沿用已有行程采样与复活清零；T13 给等波进度；T14 接全局重挂及玩法标签。未登记的 `BuffTriggerEventCounter` 不是 `AbilityEventCounter`，不能拿后者代替它。构造复活天赋的敌人测试不等于放开完整敌人关卡。
+**交接**：T11 传入卡片的 `masterInfos`、预置覆盖和召唤物关系，重给天赋和动态能力数据，保留共享次数、黑板和 `SkillProgressHooker` 的原地重部署数据对（`0x2A5FF40`）。T12 已接敌人技能和阻挡，沿用已有行程采样与复活清零；T13 给等波进度；T14 接全局重挂及玩法标签。未登记的 `BuffTriggerEventCounter` 不是 `AbilityEventCounter`，不能拿后者代替它。构造复活天赋的敌人测试不等于放开完整敌人关卡。
 
 ### 每次合并
 

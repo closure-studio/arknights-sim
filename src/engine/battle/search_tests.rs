@@ -1401,16 +1401,12 @@ fn a_selector_of_tiles_asks_the_map() {
         ..tiles(json!({}), json!({}))
     };
     assert_eq!(found(&b, given).0, all[..3]);
-    // 2B3BC58 asks whether its own unit can be hit from there.
+    // 2B3BC58, 2BD3DA0: from where its own unit can be hit does not limit which tiles it chooses.
     b.register_hit_range(operator, "x-4".into());
-    assert_eq!(found(&b, tiles(json!({}), json!({}))).0.len(), 9);
-    assert_eq!(
-        found(&b, tiles(json!({}), json!({ "_ignoreHitRange": true }))).0,
-        all
-    );
+    assert_eq!(found(&b, tiles(json!({}), json!({}))).0, all);
 
     // TileTrigger 2B4B09C, every 5 frames, with its own unit as the target (2B4AEA8).
-    for (least, enough) in [(9, true), (10, false)] {
+    for (least, enough) in [(all.len(), true), (all.len() + 1, false)] {
         let mut b = b.clone();
         let trigger = triggers(&mut b, operator, |searches| {
             tiles(json!({}), json!({})).trigger(

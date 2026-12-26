@@ -802,15 +802,23 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
 }
 
 #[test]
-fn the_templates_are_read_only_for_an_active_talent() {
-    let (root, data) = arena(SLIME, |_| {});
-    std::fs::remove_file(root.0.join(TEMPLATES)).unwrap();
+fn a_template_is_needed_only_by_an_active_talent() {
+    let (root, _) = arena(SLIME, |_| {});
+    let file = root.0.join(TEMPLATES);
+    let mut table = read(file.to_str().unwrap());
+    table
+        .as_object_mut()
+        .unwrap()
+        .remove("evade_magic")
+        .unwrap();
+    std::fs::write(&file, table.to_string()).unwrap();
+    let data = GameData::open(&root.0).unwrap();
     let mut input = bait(DURIN);
     input.squad[0].level = 29;
     Run::load(&data, ID, &PREFABS, &input).unwrap();
     input.squad[0].level = 30;
     let error = Run::load(&data, ID, &PREFABS, &input).err().unwrap();
-    assert!(error.to_string().contains(TEMPLATES), "{error}");
+    assert!(error.to_string().contains("evade_magic"), "{error}");
 }
 
 #[test]

@@ -44,8 +44,9 @@ impl TileClass for Hole {
     }
 }
 
+type New = fn() -> Arc<dyn TileClass>;
 /// One line for each class. A tile of any other cannot be loaded.
-pub(crate) const TILES: &[(&str, fn() -> Arc<dyn TileClass>)] = &[
+pub(crate) const TILES: &[(&str, New)] = &[
     ("Torappu.Battle.Tile", || Arc::new(Plain)),
     ("Torappu.Battle.HoleTile", || Arc::new(Hole)),
 ];

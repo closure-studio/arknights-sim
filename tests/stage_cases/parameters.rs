@@ -436,14 +436,15 @@ fn enemy_layers_append_changed_keys_and_merge_skill_boards() {
     assert_eq!(cleared.blackboard, Blackboard::default());
 
     let skills = json!([skill("S", 0, Value::Null), skill("s", 0, Value::Null)]);
-    let error = enemy(json!([layer(0, Value::Null, skills)])).unwrap_err();
-    let path = "enemyData.skills[1].prefabKey";
-    assert!(error.contains(path) && error.contains("require"), "{error}");
+    // They are apart here and go to one component, whose later one counts.
+    let p = enemy(json!([layer(0, Value::Null, skills)])).unwrap();
+    let keys: Vec<_> = p.skills.iter().map(|s| &*s.prefab_key).collect();
+    assert_eq!(keys, ["S", "s"]);
 }
 
 #[test]
 fn enemy_levels_apply_up_to_an_existing_level() {
-    for (level, cooldown, max) in [(0, 30., 2.), (1, 21., 3.)] {
+    for (level, cooldown, max) in [(-1, 30., 2.), (0, 30., 2.), (1, 21., 3.)] {
         let key = "enemy_1505_frstar";
         let p = enemy_parameters(&MIRROR, UnitRef::Enemy { key, level }).unwrap();
         let shield = p
@@ -455,18 +456,14 @@ fn enemy_levels_apply_up_to_an_existing_level() {
         let count = shield.board.as_ref().unwrap().blackboard.number("max_cnt");
         assert_eq!(count, Some(max));
     }
-    for (key, level) in [
-        ("enemy_1505_frstar", 9),
-        ("enemy_1505_frstar", -1),
-        ("other", 0),
-    ] {
+    for (key, level) in [("enemy_1505_frstar", 9), ("other", 0)] {
         let error = enemy_parameters(&MIRROR, UnitRef::Enemy { key, level }).unwrap_err();
         assert!(error.contains(DB) && error.contains("require"), "{error}");
     }
 }
 
 #[test]
-fn stage_overrides_are_their_own_layer_and_stay_inadmissible() {
+fn stage_overrides_are_their_own_layer() {
     let mut cut = CUT.clone();
     let row = cut[DB]["enemies"]
         .as_array_mut()
@@ -482,7 +479,7 @@ fn stage_overrides_are_their_own_layer_and_stay_inadmissible() {
     slime["overwrittenData"] = data;
     let layers = |cut: &Value| {
         let root = Root::write(cut);
-        assert!(root.load(&PREFABS).is_err());
+        root.load(&PREFABS).unwrap();
         let unit = UnitRef::StageEnemy {
             stage_id: ID,
             key: SLIME,

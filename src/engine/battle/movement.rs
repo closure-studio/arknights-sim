@@ -248,7 +248,8 @@ impl BattleController {
         // TryGetConveyorVelocityForEntity 2996660.
         let tile = self.root_tile(id);
         let mut velocity = (0., 0.);
-        for belt in self.belts(tile).to_vec() {
+        let belts = self.belts(tile).to_vec();
+        for belt in belts {
             belt.carry(self, id, tile, &mut velocity);
         }
         if is_zero(velocity) {

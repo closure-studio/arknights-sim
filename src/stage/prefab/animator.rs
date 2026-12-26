@@ -139,10 +139,7 @@ fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points>
     let moves = rows.map_err(|_| f.reject("_animations", Data("require an array")))?;
     let turns = truth("_enableRotate")?;
     let known = |at: &[f32; 3]| !moves && !(turns && (at[0] != 0. || at[1] != 0.));
-    let at = |node: Option<usize>| {
-        node.and_then(|node| placed(h, c.owner, node))
-            .filter(|at| known(at))
-    };
+    let at = |node: Option<usize>| node.and_then(|node| placed(h, c.owner, node)).filter(known);
     let of = |field| Ok(at(named(f, h, c, field)?.or(foot)));
     let mut points = [
         at(foot),

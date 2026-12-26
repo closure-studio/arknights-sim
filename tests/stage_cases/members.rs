@@ -181,7 +181,7 @@ fn a_rank_is_refused_by_the_path_of_what_the_tables_do_not_contain() {
     let ranks = format!("{CHARS}: {CROISSANT}.potentialRanks[2]");
     let list = format!("{ranks}.buff.attributes.attributeModifiers[0]");
     for (field, value) in [
-        ("attributeType", json!(6)),
+        ("attributeType", json!(999)),
         ("attributeType", json!(-1)),
         ("formulaItem", json!(4)),
         ("loadFromBlackboard", json!(true)),
@@ -285,7 +285,10 @@ fn a_module_part_that_no_run_supports_is_refused_by_its_path() {
     let mut cut = FIXTURE.clone();
     let board = &mut cut[MODULE_LEVELS][BOOTS]["phases"][0]["attributeBlackboard"];
     board[1]["key"] = json!("move_speed");
-    let path = format!("{level}.attributeBlackboard[move_speed]");
+    load(&cut, &croissant(0, Some((BOOTS, 1))), &[(1, 0)]).unwrap();
+    let board = &mut cut[MODULE_LEVELS][BOOTS]["phases"][0]["attributeBlackboard"];
+    board[1]["key"] = json!("no_such_attribute");
+    let path = format!("{level}.attributeBlackboard[no_such_attribute]");
     rejected(&cut, &croissant(0, Some((BOOTS, 1))), &path);
 }
 
