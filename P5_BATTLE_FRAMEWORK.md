@@ -33,7 +33,7 @@
 | 执行语义缺失 | 逐条写出原版的次序、条件和数据归属；112 个事件、一帧十九步、12 种离场原因一次建全 |
 | 错误抽象 | 每章的“框架要求”，以及“抽象怎样换” |
 | 硬编码 | 零件按类名登记，数据照读；“加载拒绝”里按名字和样本放行的全部删除 |
-| 特殊情况被误认为通用规则 | “与原版不同的行为”64 条，“特殊规则从哪里进入” |
+| 特殊情况被误认为通用规则 | “与原版不同的行为”65 条，“特殊规则从哪里进入” |
 | 旧实现没有迁移或淘汰 | “每个源文件”逐个写明去留；新代码接手的同一次提交里删掉旧代码 |
 
 ### 各部分怎样连起来
@@ -1284,7 +1284,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - **装配时设一次**（`Range::Reset`），由使用它的选择器、光环或弹道行为调用：收下黑板 → 定范围编号（标了 `_useBlackboardRangeId` 的才读黑板 `range_id`）→ 建形状 → 前伸清零 → 强制设一次初始前伸。
 - 之后前伸属性变化时收到通知再改。标了不可前伸的、值完全没变的，不重算。
 - **四个查询**：取单位、取格子、判断某个目标在不在里面、同一判断但不算外加的碰撞体。它们**不等价**：取单位看碰撞体是否重叠，单点判断看目标中心，所以敌人在两格之间时答案可以不同。
-- 查询点由调用者给。物理范围先把自己移到查询点，查完移回。
+- 取单位、取格子的查询点由调用者给；物理范围先把自己移到查询点，查完移回。两种单点判断没有查询点：物理范围用自己现在的位置（`0x2AB07B4`），指定格用宿主所在格（`0x2AA30B8`），十字用范围物体所在格（`0x2A9E57C`）。
 - 取单位的结果可以是 `null`，不等于空列表；选择器两种都要能收。次序由范围决定，选择器不假设它有序。
 
 ### 候选来源有五类，不能合成一个
@@ -1293,9 +1293,13 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 |---|---|---|
 | 物理查询 | 格子范围、圆 | Unity 重叠查询，阵营由层掩码过滤。见下 |
 | 全图 | `GlobalRange` | 全部单位表，按下标正序，依次查有效、存活、目标条件、附加校验；最多 128 个，不排序 |
-| 格子登记表 | 指定格、十字 | 按格子次序；每格先按登记次序取敌人，再取一名干员。这里不查存活。同一单位可以从几格取到，是否去重由各类自己决定；不排序 |
+| 格子登记表 | 指定格、十字 | 按格子次序；每格先按登记次序取敌人，再取一名干员，登记表本身只查引用有效。指定格不查存活、不去重、没有上限（`0x2AA25B4`）；十字先竖后横，逐个查有效、存活、没收过，再问目标条件（有豁免 Buff 的跳过），满 128 个就停（`0x2A9EF38`）。都不排序 |
 | 动态树、自算圆 | `LiteCircleRange` | 自己的距离公式；是否加目标半径、是否带容差各不相同 |
 | 空 | `EmptyRange` | 返回 `null` |
+
+格子登记表里的敌人，在出生、初始化、每帧更新和离开出生状态时按当前格改登记（`0x2B7ECF0`），离场的 `OnFinish` 里取下（`0x2B8D084`）；归零后、离场前仍在格子上。`LiteCircleRange`（`0x2AAAA44`）按单位表的次序比“中心加碰撞体偏移到单位中心”和“圆半径加身体半径”，没有上限；它找格子按列走，只比格子中心，不带偏移（`0x2AAA788`）。
+
+动态树由公共的物理服务维护，随 T12 建：敌人、干员各一棵。单位登记时按世界位置放入 1×1 的框，每边放宽 0.1；每次写位置都更新，新框还在放宽后的旧框里就不动，否则删掉重插（`0x273C478`、`0x8412CB4`）；注销时删除。插入的代价比较和旋转照 Box2D 的动态树，新叶子当 child2，兄弟当 child1（`0x8414440`、`0x8414FB0`）。查询先敌人树后干员树，每个节点先访问 child2。
 
 物理查询是公共服务（`Box2dPhysicsUtil::FindTargets_DISPOSE` `0x2A99E38`），范围、弹道的命中部件和一些节点共用：
 
@@ -1306,7 +1310,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 截断发生在排序之前，所以排在前面的碰撞体先占名额。同一个碰撞体内截掉谁，取决于 Unity 的返回次序，待上设备核实。
 
-另有一套公共查询**不经过范围对象，也不经过 Unity**，供节点直接调用（`LitePhysicsUtil` `0x2AAB6E4`、`0x2AABE30`）：按我方、敌方、中立三张表的存储次序，用单位所在格或中心距离（容差 1e-5）判断，不查有效和存活，不排序，不截断；要不要活的由调用它的节点自己查。按格查时先比所在格；没中而对方是巨型首领，才逐个比它登记的子格（`0x2AABCE0`）。
+另有一套公共查询**不经过范围对象，也不经过 Unity**，供节点直接调用（`LitePhysicsUtil` `0x2AAB6E4`、`0x2AABE30`）：按我方、敌方、中立三张表的存储次序，用单位所在格或中心距离（容差 1e-5）判断，不查有效和存活，不排序，不截断；要不要活的由调用它的节点自己查。按格查时先比所在格；没中而对方是巨型首领，才逐个比它登记的子格（`0x2AABCE0`）。另有一个同样条件的圆查询走动态树（`DynamicTreePhysicsUtil` `0x2AA5510`），次序是树的次序。
 
 ### 用哪一个范围
 
@@ -1320,7 +1324,11 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 | 天赋的能力 | 技能指定的天赋范围（天赋标了接受才看）→ 天赋自己的（空串也算没有）→ 有所属模式时用它按“天赋”用途求出的，否则默认范围 |
 
 - 技能和天赋的编号，最后都会被装配时带来的数据修改量替换（如果它有编号）。
-- **模式的半径**另算：基础值问单位，敌人取自敌人数据，默认 −1 表示用碰撞体自己的半径；攻击黑板有 `range_scale` 就乘上去（基础值为负时直接当半径），有 `ability_range_radius` 就整个替换。结果同时交给该模式的近身、攻击和每个通用能力。技能和天赋从自己的黑板取半径，不走这里。
+- **半径**另算，先取“单位半径”：敌人是数据的 `rangeRadius`（没有定义就是 −1，定义成 0 就是 0，`0x442F9E4`），其他单位是 −1。
+  - 模式：攻击黑板有 `range_scale` 就乘上去（单位半径为负时直接当半径），再有 `ability_range_radius` 就整个替换。结果同时交给该模式的近身、攻击和每个一般能力。模式动态能力看自己登记的黑板 `range_radius`，没有就用只乘过 `range_scale` 的那个值（`0x2BCAB64`–`78`）。
+  - 天赋和敌人技能：自己黑板的 `range_radius`，没有就用**单位半径**，不受 `range_scale`、`ability_range_radius` 影响（`0x2A7819C`、`0x27AB9D8`）。
+  - 干员技能：自己黑板的 `ability_range_radius`，没有就是 −1（`0x2A518FC`）。
+  - 作用到圆上（`0x2A9BA08`）：负数用碰撞体自己的半径；否则标了 `_scaleble` 的圆是“碰撞体半径 × 值”，没标的就是这个值。圆的前伸直接加在半径上，不取整。
 - 模组通过换掉天赋来改范围，没有“最后再加几格”这一步。
 
 运行中能改范围的入口有五个：前伸属性、朝向、模式、节点换编号、外加碰撞体（借用别人的范围）。
@@ -1359,8 +1367,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 接口（原版的虚方法）：
 
-- **触发器**：读当前目标、是否可触发（默认：当前目标不空，不搜索）、`SetData(黑板)`、`Reset(宿主, 能力)`、`Search(强制)`、`CheckTargetIn(位置)`、范围前伸改变。`Search` 的返回值和当前目标是两回事：有的触发器回答“可以”而没有目标；找格子的触发器，当前目标是宿主自己。
-- **选择器**：`SetData(黑板)`、`Reset(宿主, 能力, 附加校验)`、按位置找单位、按位置找格子、`CheckTargetIn(位置)`、`ValidateTarget(单位)`、后处理（单位、格子各一个）、范围前伸改变。
+- **触发器**：读当前目标、取选择器、是否可触发（默认：当前目标不空，不搜索）、`SetData(黑板)`、`Reset(宿主, 能力)`、`Search(强制)`、`CheckTargetIn(位置)`、范围前伸改变。`Search` 的返回值和当前目标是两回事：有的触发器回答“可以”而没有目标；找格子的触发器，当前目标是宿主自己。
+- **选择器**：`SetData(黑板)`、`Reset(宿主, 能力, 附加校验)`、按位置找单位、按位置找格子、`CheckTargetIn(位置)`、`ValidateTarget(单位)`、判断给定的名单（`VerifyTarget`：先后处理，再问剩下的第一个；追踪能力用，`0x2B18CFC`）、按位置找**弹道**（只有 `AdvancedProjectileSelector` 实现，消弹能力用）、`ValidateTile(格子)`、后处理（单位、格子各一个）、范围前伸改变。
 - **目标条件部件**：`SetData(宿主, 黑板, 忽略阵营)`、`Validate(单位)`、`OnTick`。
 
 选择器**按引用共用**：触发器、能力，还有借用能力选择器的动作节点，用的是同一个实例。每次 `Reset` 整份覆盖前一次的绑定，所以重置的次序照原版，不能让各持有者各存一份。节点借用时先把已有目标加进排除名单，搜完就清。
@@ -1380,7 +1388,9 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 读当前目标时只检查引用是否失效（uid），不重新检查条件，也不看存活。
 
-触发器重置时，把两条附加校验交给选择器：对选择者**隐藏**的不选；敌方的**迷彩**单位不选，这里不理会“能选迷彩”。能力附着时也会重置自己的选择器，附加校验交的是空。所以两者共用一个选择器时，这两条生不生效，要看谁**最后**重置。
+触发器重置时，把两条附加校验交给选择器：对选择者**隐藏**的不选（定义见下）；敌方的**迷彩**单位不选，这里不理会“能选迷彩”。能力附着时也会重置自己的选择器，附加校验交的是空。所以两者共用一个选择器时，这两条生不生效，要看谁**最后**重置。
+
+隐藏的定义分两边。看敌对目标：有 HIDDEN 或 INVINCIBLE，但**正在近身的不算**（敌人被挡住或自己挡着人；干员挡着敌人；`0x2BC4350`）。看同阵营目标：有 HIDDEN，或有 INVINCIBLE 且没在沉睡，近身也照样算（`0x27B5858`）。`RangedSelectorTrigger` 的选择器设了忽略不可选中时，隐藏和迷彩都不查（`0x2B494D0`）。
 
 ### 搜索间隔
 
@@ -1388,7 +1398,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - 单位是**帧**。`SelectorTrigger` 默认 3，数据 `_overrideSearchTargetTick` ≥ 0 时用它，0 就是每次都能搜；`TileTrigger` 固定 5。
 - Manual 下用帧号判断：`当前帧 ≥ 下次` 就能搜，搜的时候 `下次 = 当前帧 + 间隔`。没人来问时不累积次数。
 - 重置后立即可搜。重置发生在：装配模式、装配技能、能力组交数据、敌人复活。**切换模式和攻击结束都不重置。**
-- “强制”是调用者每次给的参数，不由触发器推断。普通攻击、“技能能不能开”的检查、自动技能每帧找机会，都不强制；自动技能在出手前替换攻击时强制；手动开技能只有标了 `_useTriggerInManualMode` 才搜，搜就强制；敌人选技能的第二轮强制。
+- “强制”是调用者每次给的参数，不由触发器推断。普通攻击、“技能能不能开”的检查、自动技能每帧找机会，都不强制；自动技能在出手前替换攻击时强制；手动开技能只有标了 `_useTriggerInManualMode` 才搜，搜就强制；敌人选技能的第二轮强制。能力组挑子能力时也强制：带目标的施放问每个子能力自己的触发器，不带目标的只在标了 `_alwaysUseTrigger` 时问（`0x30AB940`、`0x30AB84C`）。组里子能力的触发器可能就是攻击模式的那一个。
 
 ### 范围型选择器的一次查询
 
@@ -1396,8 +1406,10 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 这是最常用的一类；不用范围的（例如“自己”“阻挡关系”）直接实现“按位置找单位”，不经过范围，也没有后处理。
 
+`BlockedOrAdvancedSelector`（近战干员普攻多数用它，`0x2AC5EC0`）是两段：先按阻挡的先后次序取阻挡名单，只问前置校验，再加一条“不是无敌”（`0x2ABDE5C`；选择器忽略不可选中时不查，只忽略一部分时改问“仍不能被选中”），不问目标条件、不排序；没取满上限，再做一次完整的范围查询，去掉已取的，接在后面补满。标了 `_limitedMaxTargetNumToBlockedCnt` 的，上限先与 max(1, 当前可阻挡数) 取小（`0x2BF911C`；标了 `_allowZeroBlockCntLimit` 时不垫 1）。
+
 1. 中心是传入的位置，不一定是宿主。
-2. 目标条件在**重置**时按宿主和能力算好存下，每次查询用它的拷贝。数量上限和可由黑板改的几项在**收到黑板时**算好存下。**搜索时不读黑板**；黑板以后变了，由改的一方叫选择器重读。
+2. 目标条件在**重置**时按宿主和能力算好存下，每次查询用它的拷贝。数量上限和可由黑板改的几项在**收到黑板时**算好存下。**搜索时不读黑板**；黑板以后变了，由改的一方叫选择器重读。少数子类例外，搜索时直接读能力的黑板（`AdvancedSelectorWithInstanceUid`、`SfsuiSkillSelector`、`WangTileSelector`），所以搜索时要能取到能力。
 3. 范围对每个候选先问目标条件，再问前置校验，两样都过才收进列表，收满上限就停。前置校验是交给范围的回调，不是查完再筛。
 4. 后处理：排除、排序、取数、打乱，全在这一步，由各选择器自己写，没有默认实现。
 
@@ -1478,7 +1490,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - 选择器是有状态的组件，触发器、能力、节点按引用共用一个实例。
 - `TargetOptions` 只有一份实现，选择器、目标条件部件、命中部件和节点共用；数据各有各的一份，配置（相对阵营）和绑定结果分开存。
 - 存活、不可选中、隐藏、迷彩分开判断，各在原来的位置。
-- 数量上限和可由黑板改的项在收到黑板时算好，搜索时不读黑板。
+- 数量上限和可由黑板改的项在收到黑板时算好，搜索时不读黑板（上面三个子类除外）。
 - 排序和取数是一份公共服务，每个存活的候选只问一次。
 - 校验和搜索都可以有副作用，所以不为“预判”多调用一次。
 - 删除 `Order`、`Preference`、`Limit`、`Rules`、`Reach` 这组开关：它们把几种选择器的行为压在一个结构里，每加一种就要改结构。
@@ -2500,9 +2512,9 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 29 | 有结果后再推进一帧就报错 | 可以继续推进，停不停由驱动决定 | `engine/frame.rs` `on_tick` | T13 |
 | 30 | 出生的敌人一律进两份名单，离场一律计入完成数，最终名单固定在回收时移出 | 进名单、计数都有条件：是否受管、是否不计总数、出生后是否存活、离场原因；最终名单何时移出由开关决定。被公共能力在出生时杀死的敌人两份名单都不进（`0x2A3CAE4`） | `engine/battle/scheduler.rs` `spawn`、`on_unit_destroyed`、`on_enemy_recycled` | T13 |
 | 31 | 队伍里没有干员时，敌人不装战斗部件 | 敌人照自己的组件装配，与玩家带不带干员无关 | `stage/squad.rs` `Run::load` | T8 |
-| 32 | 攻击前的强制搜索总是改下次搜索的时刻，开技能的强制搜索从不改 | 没到时间的强制搜索不改，到了时间的才改 | `engine/battle/skill.rs` `use_skill`（`before_attack` 已在 T2 改好） | T7 |
-| 33 | 每次搜索都按宿主当前阵营判断目标阵营 | 装配时换算成掩码存下；换阵营后不自动更新，等选择器下次重置 | `engine/battle/select.rs` `select`；`entity/ability.rs` `admits` | T7 |
-| 34 | 选同阵营目标就当作治疗，排除免治疗的单位 | 看能力的用途，与选哪个阵营无关 | `engine/battle/select.rs` `select` | T7 |
+| 32 | 攻击前的强制搜索总是改下次搜索的时刻，开技能的强制搜索从不改 | 没到时间的强制搜索不改，到了时间的才改；开技能只在标了 `_useTriggerInManualMode` 时才搜（`0x2A62A7C`） | `engine/battle/skill.rs` `cast_skill`（`before_attack` 已在 T2 改好） | T7（已改） |
+| 33 | 每次搜索都按宿主当前阵营判断目标阵营 | 重置时换算成掩码存下；换阵营后不自动更新，等选择器下次重置 | `engine/battle/target/` `TargetOptions::bind` | T7（已改） |
+| 34 | 选同阵营目标就当作治疗，排除免治疗的单位 | 看能力的用途，与选哪个阵营无关 | `engine/battle/target/options.rs` | T7（已改） |
 | 35 | 敌人一律算已落位，干员一律算地面单位 | 读目标当前的落位状态和可变的移动方式 | `entity/unit.rs` `is_target_free`；`engine/battle/select.rs` `on_ground` | T7（已改） |
 | 36 | 光环在物理模拟之后统一扫描一遍 | 接触时当场回调，发生在模拟过程中 | `engine/battle/buff.rs` `enter_auras` | T2 开接触入口，T8 接光环 |
 | 37 | 施放协程挂在全局 | 挂在能力自己身上；每次恢复前查它是否激活，停用就终止，不算正常结束 | `engine/battle/attack.rs` `start_cast` | T8 |
@@ -2519,8 +2531,8 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | 48 | 离场入口不查是否已离场，靠各调用处先查 | 入口自己查，第一个原因生效 | `engine/battle/lifecycle.rs` `finish_by` | T6（已改） |
 | 49 | 先写新状态，再做旧状态的退出动作 | 旧状态退出 → 写新状态 → 新状态进入 → 通知；请求可以被拒绝或排队 | `engine/battle/attack.rs` `tick_character`、`tick_enemy` | T6（已改） |
 | 50 | 敌人每次新建，对象池只记每个模板的个数 | 从池里取回旧对象，换 uid，只重置规定的字段 | `engine/object.rs` `allocate` 和两条 `shortcut:`；`engine/battle.rs` `take_recycled` | T6（已改）；对象仍不复用，池里留下重置和初始化都不写的字段，见[“任务”](#37-任务)一章的接线表 |
-| 51 | 同阵营的无敌目标一律选不中 | 目标条件只对不同阵营查“不可选中”；同阵营的由附加校验决定 | `engine/battle/select.rs` `select` | T7 |
-| 52 | 先按条件筛完再查范围，没有 128 个的上限；整表排序后截断 | 物理查询收满 128 个就停；排序时逐个插入，超过上限就去掉队尾 | `engine/battle/select.rs` `select` | T7 |
+| 51 | 同阵营的无敌目标，除沉睡外都选不中 | 目标条件只对不同阵营查“不可选中”；同阵营的由附加校验决定 | `engine/battle/target/options.rs` | T7（已改） |
+| 52 | 先按条件筛完再查范围，没有 128 个的上限；整表排序后截断 | 物理查询收满 128 个就停；排序时逐个插入，超过上限就去掉队尾 | `engine/battle/target/range.rs`、`sort.rs` | T7（已改） |
 | 53 | 施放的首帧只跳过冷却 | 跳过这个能力的整个更新，行为也不调 | `entity/ability.rs` `tick`；`engine/battle/attack.rs` `tick_entity` | T8 |
 | 54 | 攻击回技力，看能力是不是公共能力 | 看能力是不是伤害或治疗能力 | `engine/battle/attack.rs` `spell` | T8 |
 | 55 | 出手前的通知之后，仍用原来的能力和目标 | 重新取当前攻击和目标，再施放 | `engine/battle/attack.rs` `cast` | T8 |
@@ -2550,8 +2562,8 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `Attack`、`Hit`、`Shot`、`Casting`：几种固定组合 | 错误抽象 | 能力 = 类 + 原字段 + 任意个行为，流程只有一份 | `Attack`、`Hit` T8，`Shot` T9，`Casting` T10 |
 | `after`、`NoPre`、`escape`：单个行为写成能力的字段 | 特例当通用 | `after`、`NoPre` 是能力行为列表里的行为；`escape` 是能力自己提供的脱离时间（`escapeTime`），由攻击状态的结束回调读取，不是行为 | T8 |
 | `Mode { combat, attack }`、`strike`、`commons`、`replacement` | 错误抽象 | 一张按装上次序追加的能力表；模式另存攻击、近身两个可空引用 | T8 |
-| `Selector`、`Rules`、`Order`、`Preference`、`Limit`、`Reach` | 错误抽象 | 触发器、选择器、目标条件、排序、范围各一个接口 | T7 |
-| 触发器写死的 3 帧（`SEARCH_TARGET_TICK`） | 硬编码 | 触发器的默认值，数据可以覆盖 | T7 |
+| `Selector`、`Rules`、`Order`、`Preference`、`Limit`、`Reach`、`TargetSide` | 错误抽象 | 触发器、选择器、目标条件、排序、范围各一个接口 | T7（已改） |
+| 触发器写死的 3 帧（`SEARCH_TARGET_TICK`） | 硬编码 | 触发器的默认值，数据可以覆盖 | T7（已改） |
 | `Projectile` 里的 `ArcMotion` 和内容副本 | 特例当通用 | 弹道 = 类 + 按组件次序的行为列表，运动也是行为；节点只存引用 | 内容副本 T8，`ArcMotion` T9 |
 | `Attribute`（10 种）、`Flag`（9 种）、`stun_immune` | 硬编码 | 38 种属性、46 个标志、46 个免疫、46 个反制 | T5（已改） |
 | `ActiveTalent`（被动 Buff 加一个光环） | 错误抽象 | 天赋 = 组件 + 它绑定的能力，敌人和干员共用 | T10 |
@@ -2574,7 +2586,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/battle/player.rs` | 342 | 保留费用计时、回放的半步修正、部署和扣费的次序；占位、价格、卡片状态见第 60–62 条；`Card` 按[“卡片”](#卡片)一章扩展 |
 | `engine/battle/push.rs` | 41 | 算力的部分移成节点，施力、保护期、请求失衡是公共服务；力表读 `gamedata_const`（T12） |
 | `engine/battle/scheduler.rs` | 343 | 协程流程和 `legacy_qsort` 保留（后者移到公共模块）；动作枚举替换；队列移到调度器的状态里 |
-| `engine/battle/select.rs` | 201 | `compare` 和格子、圆的几何计算保留；其余替换 |
+| `engine/battle/select.rs` | 201 | `compare` 和格子、圆的几何计算保留，移到 `engine/battle/target/`；其余替换（T7 已改） |
 | `engine/battle/skill.rs` | 241 | 扣技力和登记的次序保留；其余按[“技能”](#24-技能)一章重写 |
 | `engine/coroutine.rs` | 365 | 保留；补“条件累计等待” |
 | `engine/event.rs` | 14 | 保留当场回调；补固定事件队列 |
@@ -2583,7 +2595,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/frame.rs` | 101 | 保留阶段标记；内部按十九步填满，要改的见下 |
 | `engine/object.rs` | 433 | 对象表、`ObjectPtr`、两次取名单保留；补间移成公共表；加单位表 |
 | `engine/object/projectile.rs` | 444 | 直线与弧线的数值算法保留为运动部件，挂点、受击点、朝向的计算也保留；其余替换 |
-| `entity/ability.rs` | 600 | 播放速度、冷却换算的公式保留；触发器按组件保存期限、先记下次时刻再搜的做法保留；其余类型全部替换 |
+| `entity/ability.rs` | 600 | 播放速度、冷却换算的公式保留；触发器按组件保存期限、先记下次时刻再搜的做法保留，移到 `engine/battle/target/trigger.rs`（T7 已改）；其余类型全部替换 |
 | `entity/buff.rs` | 561 | 属性槽位、分组次序、遍历的算法保留；`Buff` 拆成定义和状态 |
 | `entity/contact.rs` | 751 | 求解保留；写死的半径、端点、质心改读碰撞体数据（T12） |
 | `entity/cursor.rs`、`entity/move_controller.rs` | 460 | 算法保留；检查点、合力改成接口；速度现读 |
@@ -2602,7 +2614,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `stage/prefab.rs` | 999 | 层级和引用解析保留；`check_operator` 里查资源缺失的部分保留，其余删除；`admit_enemy` 等基线和 `support_census` 换了入口再删（T12） |
 | `stage/prefab/animation.rs` | 370 | 读片段和事件时刻保留，资源一致性的检查保留；七种限制删除 |
 | `stage/prefab/modes.rs` | 423 | 引用解析保留；类名判断改查登记表 |
-| `stage/prefab/combat.rs`、`common.rs`、`search.rs`、`skill.rs`、`talent.rs` | 3,516 | 替换。读字段的代码移到各零件自己的构造函数，其余删除 |
+| `stage/prefab/combat.rs`、`common.rs`、`search.rs`、`skill.rs`、`talent.rs` | 3,516 | 替换。读字段的代码移到各零件自己的构造函数，其余删除。`search.rs` 只留按引用找到触发器、选择器、范围和碰撞体的部分（T7 已改） |
 | `stage/read.rs` | 237 | 保留，移到 `parts` 也能用的公共层（T1） |
 | `stage/skill.rs` | 354 | 替换；只留读技力数据的部分 |
 | `stage/squad.rs` | 651 | 输入解析和校验保留；`attack_scale`（T8）、`casting`（T10）、`operator`（T11）删除 |
@@ -2663,7 +2675,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 黑板整块下传，天赋与技能互相写入，天赋缩放 | 3 | `assembly.rs` | [“黑板”](#9-黑板)[“天赋与特性”](#25-天赋与特性) | T10 |
 | 命中率每次施放抽一次 | 1 | `parameters.rs` | [“算伤害”](#算伤害) | T8 |
 | 动画键在施放时解析，片段带事件表 | 11 | `prefab/animation.rs`、`prefab/combat.rs` | [“能力”](#22-能力) | T8 |
-| 能力用自己的选择器再搜索；范围的形状、缩放、半径读组件 | 9 | `prefab/combat.rs`、`prefab/search.rs` | [“索敌”](#21-索敌)[“用哪一个范围”](#用哪一个范围) | T7；另设选择器 T8，受击挂点 T9 |
+| 能力用自己的选择器再搜索；范围的形状、缩放、半径读组件 | 9 | `prefab/combat.rs`、`prefab/search.rs` | [“索敌”](#21-索敌)[“用哪一个范围”](#用哪一个范围) | T7（已改）；另设选择器 T8，受击挂点 T9 |
 | 单位的字段照读；可部署条件在部署时求值 | 2 | `prefab.rs`、`squad.rs` | [“干员与卡片”](#15-干员与卡片) | T11 |
 | 敌人数据分层叠加，关卡内的键与预制体键分开 | 6 | `level.rs` | [“敌人”](#17-敌人) | T12；不计总数 T13 |
 | 移动速度、步长、移动方式、关卡倍率在运行时读取 | 3 | `level.rs` | [“移动”](#18-移动) | T12 |
@@ -2697,7 +2709,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | T12 敌人、移动、阻挡 | 敌人数据分层；攻击、近身、指定施放三个入口；敌人技能；游标、检查点、移动的替换与打断；阻挡 | T8、T11 | `admission.rs`：样本名单、移动常数签名、胶囊表。先移走读取和校验，并给基线和 `support_census` 换上同口径的读取入口（它们在调用 `admit_enemy`；读得到预制体不等于能装配出战斗），再删 |
 | T13 出怪、生命点、结束 | 动作执行器；两个名单、五个计数；分支和随机组；生命点；结束的请求和执行 | T11、T12 | 动作白名单（没有执行器的动作仍报缺零件）；分支、额外路线、关卡自带敌人“须为空”的拒绝；调度协程自己判胜 |
 | T14 全局 Buff、环境、符文、脚本 | 第 7–9、14、16、17 步的内容；加载时改数据的次序；对话等五套系统；复活剩下的步骤 | T13 | 关卡里其余“须为空”的拒绝；关卡类型和难度的名单 |
-| T15 清尾 | 逐条确认 64 条行为差异已改，D、E、F、G 四类拒绝清零；核对基线 | 全部 | 不应再有旧代码；发现了就退回所属的任务 |
+| T15 清尾 | 逐条确认 65 条行为差异已改，D、E、F、G 四类拒绝清零；核对基线 | 全部 | 不应再有旧代码；发现了就退回所属的任务 |
 
 **跨任务的接线。** 下面几样不能在一个任务里换完。中间只有一份在用的实现，后面的任务接手时再删，不算“两套并存”。
 
@@ -2716,7 +2728,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 治疗附带的有限时长 Buff，黑板里没有时长键 | 继续拒绝 | T8 | 原版先读治疗能力自己的黑板（`0x268CBD8`–`FC`、`0x273F790`–`7BC`），T8 才把那一块传进来 |
 | 建立 Buff 时的第二块额外黑板 | T4 只接一块，目前没有传两块的 | T8 | 随第一个传两块的调用者加上，次序和去前缀时共用输出变量的规则见第 11 章“初始化” |
 | Buff 的 `isDamageMissable` | 继续拒绝 | T8 | 命中率由能力每次施放抽一次，抽的规则在 T8 |
-| 往黑板写 `mode`、`ability_name` 的节点 | 继续拒绝 | T8 | 加载时还靠这两项检查节点指的是哪个模式和能力 |
+| 往黑板写 `mode`、`ability_name`、`element_type` 的节点 | 继续拒绝 | T8 | 加载时还靠前两项检查节点指的是哪个模式和能力，靠第三项决定先读哪一种元素的爆发 Buff |
 | 节点的宿主选项 `_finishHostBuff`、`_useSourceHost`、`_checkTargetHost`、`_checkSourceHost` | 继续拒绝 | T11 | 现在的单位都没有宿主；召唤物和宿主关联在 T11 |
 | 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | T4 没有建 | T10 | 只有技能类 `CastSkillWithSuspendable` 调用（`0x2A69190`，经 `0x27B8528`），20 名干员有它。收尾函数只对引擎开放，P6 只加零件，做不了 |
 | 事件 110（`0x2BC63C4`） | T3 的表里有，没有人发 | T10 | 发送者只有节点 `TriggerNightmareWake`（`0x31C0A6C`），发事件的函数只对引擎开放。单位上的“待醒”记号（`0x2BC63AC`）只有血条读（`0x2B6F7F8`、`0x2B7A08C`、`0x347682C`、`0x3476E24`），不建 |
@@ -2736,7 +2748,19 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 花费用的技能给费用变化带的标志 0x20000、0x40000（`0x2A72778`、`0x2A65A90`） | T5 的 `modify_cost` 没有这些开关，见[“费用、部署位、生命点”](#费用部署位生命点) | T10 | 随这两种技能加参数。不带标志，`catap2_equip_002[skill_atk]` 就不叠层 |
 | 部署费用的事后增减 `Deck.ApplyDeployCostPostDelta`（`0x2788A3C`）和它的标志 0x200000（`0x2788B50`） | 同上 | T11 | 调用者是牌组部署（`0x2787CDC`）和节点 `ApplyDeployCostPostDelta`（`0x31D4D30`） |
 | 干员带哪一种召唤物：候选天赋的 `tokenKey`，后面的盖过前面的（`0x2BD9B60`）；技能槽的 `overrideTokenKey` 不空就盖过天赋（`0x2BD9B94`）。召唤物按同一名干员的配置再转换一次（`0x2BDA6C8`），属性另加模组的 `tokenAttributeBlackboard` 里按召唤物 ID 取的一块（`0x3B35DD8`–`FC`） | 三个字段都没有读，`parameters.rs` 标成 `Unused::T11` | T11 | 现在没有召唤物 |
-| 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 没有读，标成 `Unused::T7` | T7 读进地图，T11、T12 接着用 | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
+| 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 已读进地图，选格子的 `checkTileTypes` 在用 | T7（已改）；T11、T12 接着用 | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
+| 单点判断 `CheckTargetIn`、`CheckTargetInOriginRange` | T7 没有建；`_useRealCheckTargetIn` 标成 `Unused::T11` | T11 | 到 T11 之前没有调用者。规则见[“攻击范围”](#约定)：没有查询点，各用自己的位置 |
+| 敌我两棵动态树（`TPhysicManager` `0x2C43A6C`） | 没有建；`LiteCircleRange._useTTree`、`AOEDamage._useDynamicTreeForRadius` 为真的拒绝 | T12 | 建立、更新和查询次序见第 20 章。用它取目标的只有 `char_4182_oblvns` 的弹道和 3 个自走棋模板；阻挡搜索走不走树由远程配置 `enableDynamicTree` 定，开工前从录像那次启动的配置里读 |
+| 强制搜索 `Search(force)` | 参数由调用者给；普通攻击、自动技能、开技能已接上 | T8 | 能力组挑子能力时传真（`0x30AB9C4`；不带目标的只在 `_alwaysUseTrigger` 时，`0x30AB8D4`）。`char_1041_angel2`、`char_157_dagda`、`char_4213_skybx`、`char_4226_veen` 的子能力和攻击模式共用一个触发器，不强制就永远搜不到 |
+| 敌人离场时从格子登记表取下（`Enemy.OnFinish` `0x2B8D084`、`0x2B8D134`） | 离场流程第 7 步，`leave_tile` | T7（已改） | T6 时还没有登记表。移动后改登记的入口 `update_current_tile` 由 T12 的移动接着调 |
+| 出手方式 `applyWay` 在选择器里的用处：第二过滤的 1、5，迷彩的 `_attackType` | 只放行“干员搜敌人”的攻击，其余拒绝 | T8 | 出手方式由能力给出（能力槽 23，`0x26893D8`） |
+| 没有当前目标的触发器（`AlwaysTrigger`）用在攻击上 | 已登记；攻击用它的拒绝 | T8 | 不带目标的施放在 T8 |
+| 留给 P6 的触发器、选择器、校验器、范围要用、现在引擎里还没有的步骤 | 这些类都按类名拒绝 | T8 | 能力给选择器输入目标（`InputTargetOnlySelector`）；选择器带子选择器或借别的范围（`GroupSelector`、`ParallelGroupSelector`、`ChainedSelector`、`TokenOrAdvancedSelector`、`ComposedRange`）；`VerifyTarget`（追踪能力）；校验器自己的状态、黑板、`OnTick`，和不先查自己那份条件（`WithCooldownTargetValidator`、`MultiTargetValidator`、`AttributeTargetValidator`）；部件在全局和单位事件表里登记（`AphrisRange`、`DminonS3Range`、`FilterAttackRangeCoverTileSelector`、`MostCharacterSurroundTileSelector`）；当前和原始攻击范围的格子，带标脏（`InTokenAttackRangeValidator`、`OblvnsAttackRangeValidator`） |
+| 同上 | 同上 | T9 | 按位置找弹道（`AdvancedProjectileSelector`）；在飞的弹道归谁（`BoomberangAttackTrigger`）；受击碰撞体和多边形（`Thorn2PolygonRange`） |
+| 同上 | 同上 | T10 | 运行中换范围编号 `UpdateRangeByOptions`（`AphrisRange`、`DemetrGridPositionRange`、`DminonS3Range`）；按部署取技能和天赋的状态（`AdvancedCharacterValidator`、`FilterSkillDurationTypeTargetValidator`、`SpTrigger`） |
+| 同上 | 同上 | T11 | 宿主和召唤物的互查（`TokenOrHostSelector`、`TokenOrHostTargetValidator` 等 10 个）；牌组和卡片的查询（`CardWithProperCountTrigger`、`GainCardTrigger`、`DeckCardAddBuffTrigger`、`Kalts2S3TransportCharacterSelector`、`OriginCostTargetValidator`）；装置占的格子（`AphrisRange`） |
+| 同上 | 同上 | T12 | 移动方向、游标和下一个检查点（`CrossTileRangeWithDist`、`EntityOnRouteTrigger`、`RouteNextCheckPointTileSelector`）；走不走得到、寻路距离（`AdvancedSelectorWithEnemyOptions`、`DemetrGridPositionRange`）；能不能被挡、阻挡体积够不够（`AdvancedSelectorWithEnemyOptions`）；敌人的宿主（`EnemyHostSelector`、`EnemyTokenSelector`） |
+| 同上 | 同上 | T13、T14 | 分支能不能往下走（`LevelBranchTrigger`，T13）；沙盒、军团、自走棋、狂热的查询，随模式接口（`AdvancedSelectorInSandbox`、`Legion…Trigger`、`AutoChessAdvancedSelector`、`FeverValidator`，T14） |
 | 敌人表的 `viewRadius` | 没有读，标成 `Unused::T12` | T12 | 能力 `TraceTargetAbility` 的索敌半径：黑板的 `view_radius`，没有则取它和 `_minTargetSeletorRange` 中大的（`0x3105284`） |
 | 麻痹的层数上限 `miscConfig.palsyLimitedStackCnt`（`0x2BCF7E4`） | 没有读，标成 `Unused::T12` | T12 | 有人限制层数时，`PalsyController` 用它代替默认上限（`0x2BD3198`） |
 | 伪随机的基础概率 `miscConfig.prdBaseProbs`（`0x3285E08`） | 没有读，标成 `Unused::P6` | P6 | 只有节点 `DicePRD` 读 |
@@ -2784,7 +2808,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | T 27 的归零尝试，来源是受害者自己，没有目标 | `0x27BD584`、`0x29D26FC` | T5（已改） |
 | modifier 的来源和目标按 uid 核对，对象换了就取到空 | `0x29CF638`、`0x29CF6EC` | T5（已改） |
 | `IfTarget._checkTargetFree` 用公共的 `isTargetFree`：未落位也算，另有 TARGET_FREE、INVISIBLE、TOWER_TARGET_FREE，不只是无敌 | `0x32E4850`、`0x27B5184`–`52E0` | T7（已改） |
-| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。选择器的拒绝过宽；`AOEDamage` 的已改，`range_id` 也已支持 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（`AOEDamage` 的拒绝 T5 已改） |
+| 选择器的 `_limitTargetNum` 为 0 时不读 `max_target`；`AOEDamage` 只读 `range_id` 和 `modifier_custom_key` 两个字符串项。选择器的拒绝过宽，已改；`AOEDamage` 的 `range_id` 也已支持 | `0x2AB6D2C`–`DE4`、`0x322ED98`、`0x322F360` | T7（已改；`AOEDamage` 的拒绝 T5 已改） |
 | `ActiveBuffAbility` 出手只发能力自己的 ON_SPELL_ON，不发 T 18 | `0x303C144`–`3E4` | T8 |
 | 近战命中附带的 Buff 读黑板的 `buff_prob`，每个目标各抽一次；为 0 时伤害照常 | `0x3019D18`、`0x301A6E4`–`808`、`0x2691C60`–`CEC` | T8 |
 | 弹道命中先附 Buff，此时弹道和能力只作为 Buff 数据传入；之后执行动作才压入弹道、能力等五个字段 | `0x29EC340`、`0x29EF124`、`0x29EF4E4`–`5C8` | T8、T9 |
@@ -2830,7 +2854,7 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 | 执行语义完整 | 112 个事件都有触发点，或注明只属于哪个玩法；十九步每一步都有实现，或注明为空；本文每条编号规则至少有一个测试 |
 | 没有错误抽象 | 每个接口写一个测试用的零件，走一遍登记、装配、触发、改状态、重入；只新增代码和一行登记，不改 `engine`、`entity`。服务不能事后补：T4 到 T15 里，一个服务随第一个用它的节点一起加进引擎。P6 只剩零件，只读的查询和零件写在一起，用现有的读函数拼，不为它扩充 `buff_service.rs` |
 | 没有硬编码 | `engine`、`entity` 里（注释和测试除外）搜不到零件类名、模板名、单位名、关卡名、弹道名；写死的数值逐个注明来自原版的哪个常量 |
-| 没有把特例当规则 | 64 条行为差异全部改完，每条至少有一个测试；有几个条件的，每个条件都要测到 |
+| 没有把特例当规则 | 65 条行为差异全部改完，每条至少有一个测试；有几个条件的，每个条件都要测到 |
 | 旧实现已处理 | “现有代码的去留”各表写明删除的都已删除，查不到旧调用；D、E、F、G 四类拒绝为 0；B 类只剩“没有登记”；C 类只剩零件自己报的“这个取值还没实现” |
 
 ### 必须有的测试
@@ -2841,6 +2865,7 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 - **复活**：不增加完成数和击杀数，最后的死亡只算一次；补间和复活各写一次生命，带名单清理后列表可以是空的；复活中的敌人继续占用波次名单，释放节点执行后下一波能开始；坠落不触发复活。
 - **Buff**：同一次更新里先触发后到期；五种分组各一例；父 Buff 结束时派生的一起结束；结束后本帧仍能拿到旧引用。
 - **事件**：嵌套事件看不到途中新加的 Buff；重入达到上限时只跳过这个 Buff；停用的 Buff 仍收到离场事件；没有监听者时收尾照做。
+- **索敌**：物理查询收满 128；先取阻挡名单再搜范围；步长名单里的 22 和 75；天赋、敌人技能没有自己的半径键；近身中的隐藏目标。
 - **能力**：结束回调里重新施放，不被外层清掉；加 Buff 的能力停止生效后冷却为 0，别的能力不因此清零；以“目标死亡”结束的，生效过一次就不清冷却。
 - **弹道**：出生延迟为 0 时在发射那次调用里出生；来源离场后命中；同一个节点先后发射两次，先飞出的读到后写的攻击力；能力中途换掉节点，先飞出的仍用旧节点。
 - **出怪**：同一时刻的多个动作按原版排序的先后；每个有效动作至少占一帧；标了阻塞的动作完成前不结束片段。
@@ -2904,7 +2929,7 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 |---|---|---|
 | 未覆盖的特效在哪些条件下、按何次序插入 `randomTrivial` 抽取 | N2 B0 的 `EmitterRandomGroup` 确实抽数（#24803–24807）；另起的 B1 前两轮弹道恰占第 1–6 抽（#986373–996633），六个延迟逐值相符。未录到同局穿插，不能推广到其他内容 | 沿实际调用核对旋转轴、发射器选择及子特效、额外格子和纯图形弹道的抽取。要还原后续延迟，须在原处推进同一条流；缺少会影响战斗的抽取逻辑，加载时按具体部件报“缺零件”，不按组合拒绝（`0x338C158`、`0x338C738`、`0x307A284`、`0x2ED57A8`） |
 | 发射节点登记的 BORN 动作赶不上当场出生的弹道，由次序推断 | 出生延迟为 0 的弹道 | 找一例实测 |
-| 物理查询满 128 个时，同一碰撞体内截掉谁；Unity 变换同步的时刻；碰撞边界；原始重叠次序。动态树的次序已定：先敌人树后角色树，每个节点先访问 child2（`TDynamicTree.QueryEntity`） | 敌人很密集时的目标名单 | 设备采集 |
+| 物理查询满 128 个时，同一碰撞体内截掉谁；Unity 变换同步的时刻；碰撞边界；原始重叠次序。动态树的次序可以静态定出，见第 20 章 | 敌人很密集时的目标名单。代码现在留下 uid 最小的 128 个，这是自定的取法，没有录像 | 设备采集：127、128、129、160 个重叠时各返回哪些 |
 | 敌人技能的触发器和能力，谁最后重置选择器，逐个技能不同，只查过两种。18 个可加载关卡的 23 种敌人都没有敌人技能，不受影响 | 换阵营后的目标条件 | 其他关卡：先按组件身份判断两者是否共用一个选择器，再按附着、初始化、切模式、复活的实际次序取最后一次 |
 | 单位合体、阶段转换时，计数和状态怎样继承 | 用到它们的单位；共同流程不受影响 | 做到相应零件时查 |
 | 普通客户端里协程、回血补间与 `OnTick` 的先后 | 只影响与普通客户端录像的对比，不影响以 Manual 为基准的结果 | 设备采集 |
@@ -3117,17 +3142,25 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 
 `SelectorTrigger`＊ 423/1059/158、`NeverTrigger`＊ 48/628/184、`AlwaysTrigger` 29/265/5、`GroupTrigger` 20/56/1、`TileTrigger` 8/30/1、`SelectorTriggerWithCertainCondition` 3/14/0、`RangedSelectorTrigger` 4/11/1、`LevelBranchTrigger` 0/12/0、`BuffTrigger` 1/10/0、`SelectorOrAlwaysTrigger`＊ 9/1/0、`GainCardTrigger` 0/4/0、`LegionDangerLevelUpgradeTrigger` 0/4/0、`BoomberangAttackTrigger` 3/0/0、`HunterBulletTrigger` 3/0/0、`HpRatioTrigger` 0/2/0、`CardWithProperCountTrigger` 0/1/0、`DeckCardAddBuffTrigger` 0/1/0、`EntityOnRouteTrigger` 0/1/0、`FuzeSkill2Trigger` 1/0/0、`LegionFindLibraryCardTrigger` 0/1/0、`SpTrigger` 1/0/0、`TileTriggerWithCertainCondition` 0/1/0
 
+T7 已登记：`SelectorTrigger`、`SelectorOrAlwaysTrigger`、`NeverTrigger`、`AlwaysTrigger`、`GroupTrigger`、`TileTrigger`。
+
 **选择器**（90 种）：
 
 `AdvancedSelector`＊ 317/895/243、`AdvancedSelectorWithTagAndBuffKey` 30/331/23、`SelfSelector`＊ 52/222/14、`BlockedOrAdvancedSelector`＊ 201/38/23、`TileSelector` 44/138/14、`SelfSelectorInCertainCondition` 11/97/1、`SecondaryFilterAdvancedSelector`＊ 32/58/1、`ParallelGroupSelector` 12/44/1、`AdvancedSelectorInSandbox` 0/38/17、`GroupSelector` 8/35/1、`ArkDexAdvancedSelector` 0/39/0、`BlockedSelector` 8/30/0、`EnemyBlockerOrAdvancedSelector` 0/33/0、`AdvancedSelectorWithID` 0/29/2、`AdvancedSelectorWithValidatorFilter` 5/24/2、`AdvancedSelectorWithEnemyOptions` 5/21/1、`EmptyRangeSelector` 10/7/9、`AdvancedSelectorWithAbnormalFlag` 10/5/0、`AdvancedSelectorWithBuffStackcount` 3/12/0、`RootTileSelector` 1/11/3、`ChainedSelector` 6/6/1、`TargetRootTileSelector` 2/11/0、`AdvancedSelectorWithinHpRatio` 12/0/0、`RandomSelector` 7/3/1、`AdvancedSelectorWithTagAndBuffWithinHpRatio` 2/6/1、`AdvancedSelectorWithTileHeightType` 1/7/1、`AdvancedSelectorWithTrapSheltr` 0/8/0、`NearestRangeSelector` 6/2/0、`AdvancedSelectorWithExCludeWhenSucceeded` 2/5/0、`AdvancedSelectorWithTagAndBuffKeyIgnoredHitRange` 0/5/1、`TokenOrHostSelector` 6/0/0、`AdvancedProjectileSelector` 1/4/0、`AllyBlockedAdvancedSelector` 5/0/0、`AutoChessAdvancedSelector` 0/5/0、`EnemyTokenSelector` 0/2/3、`AdvancedSelectorTokenOrHost` 4/0/0、`AdvancedSelectorWithHostOrTokenRange` 3/0/1、`AdvancedSelectorWithTagAndBuffKeyAndSecondarySort` 0/4/0、`CertainSideSelector` 0/4/0、`ChainedSelectorWithFilter` 4/0/0、`InputTargetOnlySelector` 1/3/0、`MostCharacterSurroundTileSelector` 0/4/0、`AdvancedSelectorWithNoVisionBehind` 0/3/0、`BlockedOrAdvancedSelectorWithRestPostSort` 3/0/0、`BlockedRandomSelector` 3/0/0、`BuffKeyInGlobalRangeOrAdvancedSelector` 0/3/0、`EmpgrdTalentSelector` 0/3/0、`EnemyHostSelector` 0/3/0、`NecromancerQueueTileSelector` 3/0/0、`SmdeerTileSelector` 0/3/0、`AdvancedSelectorWithBuildableType` 0/2/0、`AdvancedSelectorWithElementBreak` 2/0/0、`AdvancedSelectorWithTagFilteredWithCreatedTime` 0/0/2、`AdvancedSelectorWithinHpRatioInBb` 2/0/0、`ArkDexAdvancedSelectorWithEnemyOptions` 0/2/0、`BlemshSleepingFirstSelector` 1/0/1、`BlockedTargetAdvancedSelector` 2/0/0、`MostUnitSurroundTileSelector` 1/1/0、`NextTargetsInSameMagicCircuitSelector` 0/2/0、`SecondaryFilterExAdvancedSelector` 0/2/0、`SfsuiSkillSelector` 0/2/0、`TargetOffsetTileSelector` 0/2/0、`TokenOrAdvancedSelector` 2/0/0、`AdvancedSelectorBaseOnOwnerTile` 0/0/1、`AdvancedSelectorClemnt` 1/0/0、`AdvancedSelectorNightm` 1/0/0、`AdvancedSelectorSortWithCausedDamage` 0/1/0、`AdvancedSelectorUseOwnerPos` 1/0/0、`AdvancedSelectorWithAllAllyBlocked` 1/0/0、`AdvancedSelectorWithInstanceUid` 0/0/1、`AdvancedSelectorWithMassRange` 0/0/1、`AdvancedSelectorWithNoObstacleToTarget` 0/1/0、`AdvancedSelectorWithRandomTarget` 1/0/0、`BlockedAndAdvancedSelector` 1/0/0、`BlockedAndAdvancedSelectorWithRestPostSort` 1/0/0、`BlockedOrRandomSelector` 1/0/0、`BobbTileSelector` 1/0/0、`ChainedSelectorWithSelectorGroup` 0/1/0、`ChainedSelectorWithTargetFreeUnit` 0/1/0、`EnemyOnlyBlockedSelector` 0/1/0、`FilterAttackRangeCoverTileSelector` 0/1/0、`Kalts2S3TransportCharacterSelector` 1/0/0、`Kalts2Selector` 1/0/0、`LatestDeployedAllyAttackRangeSelector` 1/0/0、`NecromancerUpgradeTokenSelector` 1/0/0、`RouteNextCheckPointTileSelector` 0/1/0、`SecondaryFilterGroupSelector` 1/0/0、`SequenceGroupSelector` 1/0/0、`UdflowAdvancedSelector` 1/0/0、`WangTileSelector` 1/0/0
+
+T7 已登记：`AdvancedSelector`、`BlockedOrAdvancedSelector`、`SecondaryFilterAdvancedSelector`、`AdvancedSelectorWithinHpRatio`、`AdvancedSelectorWithinHpRatioInBb`、`SelfSelector`、`TileSelector`。单位的排序种类登记了 0、2、3、4、6、8、11、14、27，格子的过滤种类登记了 0，其余按编号拒绝。
 
 **目标校验器**（33 种）：
 
 `TargetValidator`＊ 180/217/76、`FilterBuffTargetValidator` 25/181/19、`SingleIdTargetValidator` 2/37/5/1、`TokenOrHostTargetValidator` 29/1/10、`AdvancedEnemyValidator` 12/17/0、`FilterTagTargetValidator` 2/17/6/2、`MultiTargetValidator` 8/14/1、`AdvancedCharacterValidator` 12/8/1、`FilterGroupTagTargetValidator`＊ 20/0/0、`TargetRootTileValidator` 1/11/1、`AttributeTargetValidator` 0/12/0、`WithCooldownTargetValidator` 0/4/0、`TargetBlockModeValidator` 1/2/0、`FilterAbnormalComboTargetValidator` 0/2/0、`FilterSkillDurationTypeTargetValidator` 2/0/0、`IsEnemyBlockerValidator` 0/2/0、`SelfConditionalValidator` 2/0/0、`ArkDexAdvancedEnemyValidator` 0/1/0、`BlockedByTargetWithBuffValidator` 1/0/0、`CharacterSharedBlackboardValueValidator` 1/0/0、`EnemyMassLevelTargetValidator` 1/0/0、`FeverValidator` 1/0/0、`FilterIsInEpBreakRecoveryValidator` 1/0/0、`FilterTargetIsBornInStartTileValidator` 1/0/0、`FilterTargetUnitModeValidator` 1/0/0、`InTokenAttackRangeValidator` 1/0/0、`IsCharacterBlockingValidator` 1/0/0、`MultiIdTargetValidator` 0/1/0、`OblvnsAttackRangeValidator` 1/0/0、`OriginCostTargetValidator` 1/0/0、`SelfValidator` 0/0/1、`CheckAroundValidator` 0/0/0/1、`GroupValidator` 0/0/0/1
 
+T7 已登记：`TargetValidator`、`FilterGroupTagTargetValidator`。
+
 **范围**（23 种）：
 
 `CircleRange`＊ 70/1181/29/3、`AutoLoadBoxRange`＊ 440/37/296、`GlobalRange` 30/426/19、`ConstBoxRange` 85/105/58、`PhysicsRange` 32/121/9、`EntityLocateRange` 0/26/0、`EmptyRange` 7/17/1、`GridPositionRange` 3/17/0、`CrossTileRange` 0/11/0、`InfiniteLineRange` 3/1/1、`CrossTileRangeWithDist` 0/4/0、`HollowInfiniteLineRange` 0/3/0、`LiteCircleRange` 1/2/0、`Act38sideCustomBoxRange` 0/0/1、`AphrisRange` 1/0/0、`ArcCircleRange` 0/1/0、`AutoLoadBoxRangeWithExtraRange` 0/0/1、`ComposedRange` 1/0/0、`ContinuousRangeWithConditions` 1/0/0、`DemetrGridPositionRange` 1/0/0、`DminonS3Range` 1/0/0、`FoamSpreadRange` 1/0/0、`Thorn2PolygonRange` 1/0/0
+
+T7 已登记：`AutoLoadBoxRange`、`ConstBoxRange`、`CircleRange`、`PhysicsRange`、`GlobalRange`、`GridPositionRange`、`LiteCircleRange`、`EmptyRange`。
 
 **弹道**（8 种）：
 
