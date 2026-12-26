@@ -65,7 +65,9 @@ impl BattleController {
     }
     /// Manual Play synchronously writes the previous start ratio before either mask is installed.
     pub(crate) fn enter_reborn(&mut self, id: InstanceId) {
+        let wave = self.game().unwrap().counts().spawned_waves_cnt as i32;
         let u = &mut self.unit_mut(id).rebirth;
+        u.entered_wave = wave;
         let data = u.request.clone().expect("reborn request before state");
         u.current = Some(data.clone());
         u.remaining = data.duration;
@@ -105,7 +107,17 @@ impl BattleController {
         }
     }
     pub(crate) fn tick_reborn(&mut self, id: InstanceId, dt: Fp) {
+        // 2B9C7D0: only the state countdown waits; the HP tween has its own clock.
+        let wave = self.game().unwrap().counts().spawned_waves_cnt as i32;
         let state = &mut self.unit_mut(id).rebirth;
+        if state
+            .current
+            .as_ref()
+            .and_then(|d| d.after_waves)
+            .is_some_and(|n| wave <= state.entered_wave.wrapping_add(n))
+        {
+            return;
+        }
         if state.remaining >= dt {
             state.remaining = state.remaining - dt;
             return;

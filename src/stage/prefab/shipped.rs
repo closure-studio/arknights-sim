@@ -655,12 +655,29 @@ fn the_two_that_pull_are_read_with_the_fields_of_a_link() {
     assert!(text.contains(&part), "{text}");
 }
 
+#[test]
+fn faust_branch_trigger() {
+    let mut read = false;
+    Shipped::scan(
+        Path::new("prefab_data"),
+        Some("enemy/enemy_1508_faust"),
+        &[],
+        |_, _, h| {
+            Faults::read(|f| super::search::any_trigger(f, h, 1557583414780387690)).unwrap();
+            read = true;
+        },
+    );
+    assert!(read);
+}
+
 /// Every component on the root is in the list, in its order, and every entry of the two tables is among them.
 #[test]
 fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
-    let known = |name: &&str| *name != NEW && !PULLS.contains(name);
+    // No enemy projectile in this small export. The shipped crgun component is read separately.
+    let known =
+        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
@@ -964,6 +981,23 @@ fn shipped_card_and_deployment_nodes() {
         ("ForceRechargeToken", "aphris_sk3[token-withdraw]"),
         ("ResetTokenRespawnTime", "aphris_sk3[token-withdraw]"),
         ("ReturnDeployCost", "return_deploy_cost"),
+        ("AddGameFinishBlockerByKey", "trap_bldore_block_game"),
+        ("RemoveGameFinishBlockerByKey", "trap_bldore_block_game"),
+        ("FinishGame", "enemy_lrtsia[wingame]"),
+        ("WinGame", "enemy_lancfd_act3fun_win[on_finish]"),
+        ("MoveNextLevelBranch", "agbmes_t[branch]"),
+        ("PickRandomBranchPhase", "cledub_s4[summon_enemy]"),
+        ("SkipCurrentBranchWave", "enemy_shadvr_hide_ui"),
+        ("ModifyRuntimeRouteUseBranchRoute", "acfnc[insert-cp]"),
+        ("SummonEnemiesFollowBranchRoute", "enemy_dycyue_summon_body"),
+        ("SurvivalSummonEnemiesFollowBranchRoute", "xb2fke[spawn]"),
+        ("SummonEnemiesOnTargetTile", "enemy_dycant_s[summon]"),
+        ("FinishCurrentWave", "enemy_amiy[trigger_blink_1]"),
+        ("TrackEnemyInLaterWave", "enemy_amiy[trigger_blink_1]"),
+        ("ReleaseEnemyFromCurrentWave", "enemy_mhrors_sleep_listener"),
+        ("MarkEnemyKilledAndUnharmful", "enemy_nspace[reborn]"),
+        ("SwitchSide", "enemy_trspsb_eating"),
+        ("ModifyLifePoint", "extra_life_point_on_exit"),
     ];
     let own = Shipped::open();
     let file = own.buff_templates();

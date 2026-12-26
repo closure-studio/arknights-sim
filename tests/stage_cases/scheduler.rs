@@ -63,7 +63,7 @@ fn s1_enemies_are_born_and_counted_on_the_dispatch_frame() {
 #[test]
 fn e3_map_draws_both_axes_even_for_zero_jitter() {
     // xrev3 §3.6: route 2 consumes the first pair even with zero range.
-    let mut battle = recorded(stage(ID), 26);
+    let mut battle = recorded(stage(ID), 24); // StartGame 26, after two temporary enemies.
     advance_to(&mut battle, MAIN_WINDOW);
     let positions: Vec<_> = records(&battle)
         .filter_map(|r| match r.event {
@@ -93,7 +93,7 @@ fn e3_map_draws_both_axes_even_for_zero_jitter() {
 #[test]
 fn e4_foot_offsets_distinguish_pooled_and_fresh_holders() {
     // Demon 39 uses the rounded load temporary; 41 still needs a fresh holder.
-    let mut battle = recorded(stage("main_04-02"), 29);
+    let mut battle = recorded(stage("main_04-02"), 24); // StartGame 29, after five.
     advance_to(&mut battle, 1753);
     let feet: Vec<_> = records(&battle)
         .filter_map(|r| match r.event {
@@ -121,8 +121,8 @@ fn e4_foot_offsets_distinguish_pooled_and_fresh_holders() {
 fn d2_counter_changes_only_the_header_counter_and_uids() {
     // 73 − 26 = 47, including preview allocations.
     let stage = stage(ID);
-    let mut base = recorded(stage.clone(), 26);
-    let mut shifted = recorded(stage, 73);
+    let mut base = recorded(stage.clone(), 24);
+    let mut shifted = recorded(stage, 71);
     advance_to(&mut base, MAIN_WINDOW);
     advance_to(&mut shifted, MAIN_WINDOW);
     let mut expected = base.trace().unwrap().to_vec();

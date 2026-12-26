@@ -44,8 +44,10 @@ impl Operations {
 }
 impl BattleController {
     fn live_input(&self) -> bool {
-        self.game()
-            .is_some_and(|g| g.result.is_none() && matches!(g.operations, Operations::Live { .. }))
+        self.is_playing()
+            && self
+                .game()
+                .is_some_and(|g| matches!(g.operations, Operations::Live { .. }))
     }
     fn enqueue(&mut self, entry: Input) -> bool {
         let Operations::Live { queue, .. } = &mut self.running_game().operations else {

@@ -274,6 +274,17 @@ pub(in crate::stage) use combat::Beside;
 use combat::FighterData;
 pub(in crate::stage) use common::ActivePrefab;
 pub(crate) use enemy::{BlockCondition, EnemyPrefab};
+
+impl EnemyPrefab {
+    /// get_delayToBorn 2B7CA2C, sampled separately by the scheduler and by BORN.
+    pub(crate) fn birth_delay(&self, on_start: bool) -> f32 {
+        if self.only_on_start && on_start {
+            0.
+        } else {
+            self.delay
+        }
+    }
+}
 pub(in crate::stage) use enemy_skill::EnemySkillPrefab;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use modes::{EnemySkillPart, Graph};

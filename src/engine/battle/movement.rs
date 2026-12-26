@@ -484,6 +484,22 @@ impl BattleController {
         stage.routes.generate(&stage.map, data)
     }
 
+    pub(crate) fn runtime_route(&mut self, serial: u32, data: RouteData) -> RouteRef {
+        let stage = &mut self.running_game().stage;
+        let old = stage.routes.runtime.get(&serial).cloned();
+        let route = stage.routes.rebuild(&stage.map, data, old);
+        stage.routes.runtime.insert(serial, route.clone());
+        route
+    }
+    pub(crate) fn runtime_extra_route(&mut self, start: GridPosition, data: RouteData) -> RouteRef {
+        let stage = &mut self.running_game().stage;
+        let key = (start.row, start.col);
+        let old = stage.routes.runtime_extra.get(&key).cloned();
+        let route = stage.routes.rebuild(&stage.map, data, old);
+        stage.routes.runtime_extra.insert(key, route.clone());
+        route
+    }
+
     /// set_changeableMotionMode 27AFD14 and OnMotionModeChanged 2B81F80.
     pub(crate) fn set_motion(&mut self, id: InstanceId, mode: MotionMode) {
         if std::mem::replace(&mut self.enemy_mut(id).motion, mode) != mode {

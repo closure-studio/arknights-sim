@@ -21,7 +21,8 @@ fn two() -> Run {
 #[test]
 fn real_previews_then_price_order_without_renumbering() {
     let b = start(two());
-    assert_eq!(b.global_counter(), 4);
+    // 2A2DCA0 allocates both temporary enemy bodies after the two deck passes.
+    assert_eq!(b.global_counter(), 4 + 2);
     assert_eq!(b.operators().count(), 0);
     assert_eq!(
         b.hand(LOCAL)

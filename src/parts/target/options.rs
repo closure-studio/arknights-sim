@@ -12,7 +12,7 @@ pub(super) const SIDES: &[(&str, i32)] = &[
     ("NEUTRAL", 4),
     ("ALL", 7),
 ];
-pub(super) const MOTIONS: &[(&str, i32)] =
+pub(in crate::parts) const MOTIONS: &[(&str, i32)] =
     &[("NONE", 0), ("WALK_ONLY", 1), ("FLY_ONLY", 2), ("ALL", 3)];
 pub(super) const CATEGORIES: &[(&str, i32)] = &[
     ("NONE", 0),

@@ -45,6 +45,8 @@ macro_rules! steps {
             fn actions(&self) -> Option<&'static str> {
                 None
             }
+            fn follows_object(&self) -> bool { false }
+            fn fixed_direction(&self) -> bool { false }
             /// Whether it is a FootballEnemy.
             fn is_football(&self) -> bool {
                 false
@@ -122,10 +124,7 @@ steps! {
         /// velocity of an enemy (slot 223).
         velocity() -> Vec2 = |battle: &BattleController, id| battle.enemy(id).steering.velocity;
         /// _sideTypeIndex of an enemy (slot 222): on which side it comes.
-        side_type() -> BattleSide = |battle: &BattleController, id| {
-            let run = &battle.game().expect("units exist only in a game").run;
-            run.enemies[battle.enemy(id).template].side
-        };
+        side_type() -> BattleSide = |battle: &BattleController, id| battle.enemy(id).spec.side;
         /// cursor of an enemy (slot 225), along its route.
         main_cursor() -> At = |_: &BattleController, id| At { id, slot: Slot::Main };
         /// moveCursor of an enemy (slot 226).

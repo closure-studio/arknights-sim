@@ -7,6 +7,8 @@ use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
+#[cfg(test)]
+use super::DefaultGameMode;
 use super::context::{Call, Context, Layer};
 use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
@@ -14,8 +16,8 @@ use super::heap::Heap;
 use super::object::ObjectManager;
 use super::random::{Dice, PrdCounter, PrdKey};
 use super::{
-    BattleEvent, BuffEvent, CoroutineHost, DefaultGameMode, EventPool, Fp, GameMode, InstanceId,
-    LegacyRandom, Phase, PlayerSide, Tweens,
+    BattleEvent, BuffEvent, CoroutineHost, EventPool, Fp, GameMode, InstanceId, LegacyRandom,
+    Phase, PlayerSide, Tweens,
 };
 
 pub(crate) mod ability;
@@ -56,6 +58,7 @@ mod enemy_tests;
 #[cfg(test)]
 mod event_tests;
 mod facing;
+pub(crate) mod finish;
 #[cfg(test)]
 mod flag_tests;
 #[cfg(test)]
@@ -105,7 +108,7 @@ mod reborn;
 mod reborn_tests;
 #[cfg(test)]
 mod recovery_tests;
-mod scheduler;
+pub(crate) mod scheduler;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
@@ -203,6 +206,7 @@ pub struct Game {
     /// ReplayController.Options.retryFailedLogs.
     retry_failed_logs: bool,
     result: Option<GameResult>,
+    settlement: finish::Settlement,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
     /// By their tile.
@@ -210,8 +214,7 @@ pub struct Game {
     /// By the key of its prefab, the pooled objects of enemies. The last one to come is the first to go
     /// (49FD008, 49FC54C).
     pooled: BTreeMap<Arc<str>, Vec<Kept>>,
-    scheduler: scheduler::Scheduler,
-    scheduler_host: CoroutineHost,
+    driver: scheduler::Driver,
     // Recycle waits outlive the scheduler host stopped by finish_game.
     pool_host: CoroutineHost,
 }
@@ -236,7 +239,7 @@ impl Game {
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
 #[derive(Clone)]
 pub struct BattleController {
-    mode: Arc<dyn GameMode>,
+    pub(crate) mode: Arc<dyn GameMode>,
     remote: Remote,
     game: Option<Game>,
     records: Option<Vec<Record>>,
@@ -286,7 +289,11 @@ impl BattleController {
 
     /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
-        Self::with_game_mode(Arc::new(DefaultGameMode), random_seed, global_counter)
+        Self::with_game_mode(
+            crate::parts::schedule::game_mode(0).expect("default game mode"),
+            random_seed,
+            global_counter,
+        )
     }
 
     /// Creates the battle as `mode` has it.
@@ -397,7 +404,6 @@ impl BattleController {
     fn assemble(&mut self, run: Arc<Run>, replay: bool, retry_failed_logs: bool) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
-        let scheduler_host = self.create_coroutine_host(true);
         let stage = &run.stage;
         let mut map_random = LegacyRandom::new(stage.random_seed);
         self.mode
@@ -406,13 +412,7 @@ impl BattleController {
             map_random,
             on_tiles: OnTiles::default(),
             belts: BTreeMap::new(),
-            // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
-            pooled: stage
-                .enemies
-                .0
-                .iter()
-                .map(|own| (Arc::clone(&own.prefab_key), vec![Kept::default()]))
-                .collect(),
+            pooled: BTreeMap::new(),
             players: player::Players::new(&run),
             attack_ranges: Vec::new(),
             operations: operation::Operations::new(replay),
@@ -425,21 +425,21 @@ impl BattleController {
             stage: stage.clone(),
             run,
             result: None,
-            scheduler: scheduler::Scheduler::default(),
-            scheduler_host,
+            settlement: Default::default(),
+            driver: scheduler::Driver::default(),
             pool_host: self.create_coroutine_host(true),
         });
         self.init_attack_ranges();
         self.build_decks();
+        self.init_schedulers();
+        self.init_modules();
         self.empty_slots();
         self.running_game().loading = false;
     }
 
     fn begin_play(&mut self) {
         self.predefined(None, true);
-        let scheduler_host = self.running_game().scheduler_host;
-        self.init_scheduler();
-        self.start_battle_coroutine(Some(scheduler_host), scheduler::do_schedule());
+        self.ready_and_start();
     }
 
     pub fn game(&self) -> Option<&Game> {
@@ -463,24 +463,15 @@ impl BattleController {
             .expect("game routines run only after start_game")
     }
 
-    pub(in crate::engine) fn finish_game(&mut self, result: GameResult) {
-        let game = self.running_game();
-        assert!(game.result.is_none(), "game already finished");
-        let host = game.scheduler_host;
-        self.stop_all_battle_coroutines(host);
-        let game = self.running_game();
-        game.result = Some(result);
-        let event = Event::FinishGame {
-            result,
-            life: game.life_point(),
-            counts: game.counts(),
-        };
-        self.record(event);
+    pub(crate) fn game_over_units(&mut self) {
         // Unit.OnGameOver 2BCA348 of each that is alive, from _DoFinishGame 26D36F4.
         // The count is that before the first (26D3684).
         for index in 0..self.tables().all().len() {
-            let id = self.tables().all()[index];
+            let Some(&id) = self.tables().all().get(index) else {
+                continue;
+            };
             if self.alive(id) {
+                self.mode.clone().game_over_animation(self, id);
                 self.raise(BuffEvent::GameOver, id, Layer::default());
             }
         }

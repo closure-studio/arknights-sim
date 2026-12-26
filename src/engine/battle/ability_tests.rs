@@ -52,7 +52,7 @@ pub(super) fn input(squad: &[(&str, u32, (i32, i32), u8)]) -> Input {
 /// Enemy initialization (2B86B0C, 2B8CB60) uses its own components, even with no cards.
 #[test]
 fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
-    use crate::stage::level::{Action, ActionKind, Fragment};
+    use crate::stage::schedule::{Action, Fragment, Wave};
 
     let bindings = |mut run: Run| {
         // Spawn one of each before the stage can end or the first card is deployed.
@@ -62,20 +62,17 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
             .0
             .iter()
             .map(|own| Action {
-                pre_delay: 0.,
-                kind: ActionKind::Spawn {
-                    key: own.level_key.to_string(),
-                    route_index: 0,
-                    count: 1,
-                    interval: 0.,
-                    auto_preview_route: false,
-                },
+                key: Some(own.level_key.clone()),
+                ..Action::default()
             })
             .collect();
-        run.stage.waves = vec![vec![Fragment {
-            pre_delay: 0.,
-            actions,
-        }]];
+        run.stage.waves = vec![Wave {
+            fragments: vec![Fragment {
+                pre_delay: 0.,
+                actions,
+            }],
+            ..Wave::default()
+        }];
         let mut b = BattleController::with_global_counter(78182649, 136);
         b.start_game(Arc::new(run));
         advance_until(&mut b, |b| b.enemies().count() == 6);

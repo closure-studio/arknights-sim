@@ -16,7 +16,7 @@ fn beside(skill: i32, tile: (i32, i32)) -> (BattleController, InstanceId, Instan
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let mut battle = start(run);
     advance_until(&mut battle, |b| b.operators().count() == 2);
     let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
@@ -86,7 +86,7 @@ fn heals_follow_the_captured_ones() {
     // 55-a battle 3, UID 123 on the same tile: the ten casts F914, 990, ..., 1598, with the attack
     // time, ATK and HP that its skill gives it there.
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let (atk, max) = (1_992_864_808_960, 7_872_675_053_568);
     let panel = &mut run.squad[0].panel;
     panel.set(Attribute::MaxHp, Fp::from_raw(max));
@@ -376,7 +376,7 @@ fn tuye_casts() -> (BattleController, InstanceId, InstanceId, u32) {
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().count() == 2);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();

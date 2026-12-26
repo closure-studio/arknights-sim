@@ -8,7 +8,7 @@ use crate::engine::{Attribute, InstanceId};
 pub(super) fn hurt(attributes: &[(Attribute, Fp)], hp: i32) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     for &(attribute, value) in attributes {
         run.squad[0].panel.set(attribute, value);
     }

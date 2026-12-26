@@ -36,6 +36,24 @@ pub(super) fn grant(b: &mut BattleController, id: InstanceId, manual: bool) {
         .push(crate::entity::TalentInstance::new(spec));
     b.mount_talent(id, i, true);
 }
+/// The state waits for a strictly later main wave; the tween remains on the battle clock (2B9C7D0).
+#[test]
+fn a_rebirth_waits_past_its_requested_wave() {
+    let (mut b, id) = charged();
+    grant(&mut b, id, false);
+    b.suicide(id, false, false);
+    let u = &mut b.unit_mut(id).rebirth;
+    u.current.as_mut().unwrap().after_waves = Some(1);
+    let before = u.remaining;
+    let wave = u.entered_wave;
+    b.scheduler_mut(scheduler::MAIN).completed_waves = wave + 1;
+    b.tick_reborn(id, Fp::from_raw(1));
+    assert_eq!(b.unit(id).rebirth.remaining, before);
+    b.scheduler_mut(scheduler::MAIN).completed_waves += 1;
+    b.tick_reborn(id, Fp::from_raw(1));
+    assert_eq!(b.unit(id).rebirth.remaining, before - Fp::from_raw(1));
+}
+
 #[test]
 fn zero_is_not_a_departure_and_completion_is_strict() {
     let (mut b, id) = charged();

@@ -46,6 +46,26 @@ pub(crate) struct RouteData {
 }
 
 impl RouteData {
+    pub(crate) fn move_and_wait(&mut self, time: f32) {
+        let point = CheckpointData {
+            kind: CheckpointData::MOVE,
+            time: 0.,
+            position: self.end,
+            reach_offset: (0., 0.),
+            random_offset: false,
+            reach_distance: 0.,
+        };
+        self.checkpoints.push(point);
+        if time > 0. {
+            self.checkpoints.push(CheckpointData {
+                kind: 1,
+                time,
+                position: GridPosition { row: 0, col: 0 },
+                ..point
+            });
+        }
+    }
+
     /// One that the battle makes: its constructor (44350B0) allows diagonals and asks for nothing else.
     pub(crate) fn new(mode: MotionMode, start: GridPosition, end: GridPosition) -> Self {
         Self {
@@ -187,19 +207,40 @@ impl Routes {
         self.all.insert(Route::build(map, data, [0]))
     }
 
-    /// GenerateRuntimeTraceRoute (296E128) without points of its own.
+    /// 296DCF8, 296E34C: a second generation mutates the route, not the cursors' saved data.
+    pub(crate) fn rebuild(
+        &mut self,
+        map: &TileMap,
+        data: RouteData,
+        old: Option<RouteRef>,
+    ) -> RouteRef {
+        if let Some(route) = old {
+            let current = self.all.get_mut(&route);
+            *current = Route::build(map, data, current.maps.keys().copied());
+            route
+        } else {
+            self.generate(map, data)
+        }
+    }
+
+    /// GenerateRuntimeTraceRoute (296E128). The first request alone decides whether to wait.
     pub(crate) fn generate_trace(
         &mut self,
         map: &TileMap,
         to: GridPosition,
         mode: MotionMode,
+        wait: bool,
     ) -> RouteRef {
         let key = (mode, to.row, to.col);
         if let Some(route) = self.trace.get(&key) {
             return route.clone();
         }
         let zero = GridPosition { row: 0, col: 0 };
-        let route = self.generate(map, RouteData::new(mode, zero, to));
+        let mut data = RouteData::new(mode, zero, to);
+        if wait {
+            data.move_and_wait(f32::MAX);
+        }
+        let route = self.generate(map, data);
         self.trace.insert(key, route.clone());
         route
     }
@@ -641,9 +682,15 @@ mod tests {
         assert!(!routes.get(&walk).reachable(&map, false, false));
         assert!(routes.get(&own).reachable(&map, false, false));
         // One that traces somebody is made once for each cell.
-        let trace = routes.generate_trace(&map, at(0, 2), MotionMode::Walk);
-        assert!(trace == routes.generate_trace(&map, at(0, 2), MotionMode::Walk));
-        assert!(trace != routes.generate_trace(&map, at(0, 2), MotionMode::Fly));
+        let trace = routes.generate_trace(&map, at(0, 2), MotionMode::Walk, false);
+        assert!(trace == routes.generate_trace(&map, at(0, 2), MotionMode::Walk, true));
+        assert!(routes.get(&trace).data.checkpoints.is_empty());
+        let fly = routes.generate_trace(&map, at(0, 2), MotionMode::Fly, true);
+        assert!(trace != fly);
+        assert_eq!(
+            routes.get(&fly).data.checkpoints[1].time.to_bits(),
+            0x7f7fffff
+        );
     }
     /// 297189C: an edge stops both ways across it, for its own modes, and the shortcuts past it (2980598).
     #[test]

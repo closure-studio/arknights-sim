@@ -33,16 +33,26 @@ impl BattleController {
         self.enemy(at.id).cursors[at.slot as usize].is_some()
     }
     pub(crate) fn cursor(&self, at: At) -> &Cursor {
+        if !self.is_enemy(at.id) {
+            return &self.route_preview(at.id).cursor;
+        }
         let own = &self.enemy(at.id).cursors[at.slot as usize];
         own.as_ref().expect("a cursor that has been made")
     }
     pub(crate) fn cursor_mut(&mut self, at: At) -> &mut Cursor {
+        if !self.is_enemy(at.id) {
+            return &mut self.preview_mut(at.id).cursor;
+        }
         let own = &mut self.enemy_mut(at.id).cursors[at.slot as usize];
         own.as_mut().expect("a cursor that has been made")
     }
     /// GetLocatorPosition 297C77C.
     pub(crate) fn locator(&self, at: At) -> Vec2 {
-        let (x, y) = self.enemy(at.id).map_position();
+        let (x, y) = if self.is_enemy(at.id) {
+            self.enemy(at.id).map_position()
+        } else {
+            self.route_preview(at.id).position
+        };
         let (u, v) = self.cursor(at).offset;
         (x + u, y + v)
     }
@@ -53,6 +63,8 @@ impl BattleController {
             index,
             locator: self.locator(at),
             now: self.fixed_play_time(),
+            player_time: self.user_fixed_play_time().0,
+            boss_wave: self.mode.boss_waves(self).map(|p| p.0),
         }
     }
 
@@ -67,11 +79,12 @@ impl BattleController {
         options: CursorOptions,
     ) {
         let enemy = self.enemy(at.id);
-        let (position, profile) = (enemy.map_position(), enemy.profile);
+        let (position, profile, snapshot) = (enemy.map_position(), enemy.profile, enemy.snapshot);
         let game = self.running_game();
         let stage = &mut game.stage;
         stage.routes.profile(&stage.map, &route, profile);
-        let cursor = Cursor::new(stage, class, route, offset, options, position, profile);
+        let mut cursor = Cursor::new(stage, class, route, offset, options, position, profile);
+        cursor.snapshot = snapshot;
         let new = At {
             slot: Slot::New,
             ..at
@@ -407,9 +420,14 @@ impl BattleController {
         (cursor.marked, cursor.reached_offset) = (false, offset);
     }
     /// Scheduler.GenerateRuntimeTraceRoute.
-    pub(crate) fn trace_route(&mut self, to: GridPosition, mode: MotionMode) -> RouteRef {
+    pub(crate) fn trace_route(
+        &mut self,
+        to: GridPosition,
+        mode: MotionMode,
+        wait: bool,
+    ) -> RouteRef {
         let stage = &mut self.running_game().stage;
-        stage.routes.generate_trace(&stage.map, to, mode)
+        stage.routes.generate_trace(&stage.map, to, mode, wait)
     }
     /// CheckReachable 2983090: whether the route leads on from `from`.
     pub(crate) fn route_leads(&self, route: &RouteRef, from: GridPosition) -> bool {

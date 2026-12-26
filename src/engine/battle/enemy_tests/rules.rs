@@ -2,6 +2,10 @@
 use super::super::ability::Channel;
 use super::*;
 use crate::engine::event_pool::{AnimBundle, Arg};
+use crate::engine::scheduler::{
+    MAIN,
+    summon::{Npc, RouteSpawn},
+};
 use crate::engine::{Buff, Listener};
 use crate::entity::{EnemySkillBehaviour, FinishReason, Frame, Solid};
 use crate::parts::ability::trace::TraceTarget;
@@ -664,13 +668,34 @@ impl UnitClass for Early {
     }
 }
 
-/// 2B7E9B4 with the slots 222, 232 and 237.
+/// 2B7E9B4 with the slots 222, 232 and 237, the same for one that the level spawns, one that somebody summons and one
+/// that is in no list of the level.
 #[test]
 fn a_class_replaces_how_its_enemy_is_made_and_born() {
     let log = Log::default();
-    let (b, id) = hound_as(|run, own| run.enemies[own].class = Arc::new(Early(log.clone())));
+    let (mut b, id) = hound_as(|run, own| run.enemies[own].class = Arc::new(Early(log.clone())));
     assert_eq!(log.take(), "init unit born bear");
     assert_eq!(b.unit(id).side, BattleSide::Ally);
+    let route = b.cursor(main_of(id)).route.clone();
+    let summoned = b.spawn_with_route(MAIN, HOUND, route, &RouteSpawn::default());
+    assert_eq!(log.take(), "init unit born bear");
+    let item = b.scheduler(MAIN).enemy(HOUND).unwrap().clone();
+    let guest = Npc {
+        alias: Some("guest"),
+        start: at(3, 0),
+        end: at(3, 8),
+        mode: MotionMode::Walk,
+        harmless: false,
+        always_killed: false,
+        random_offset: false,
+    };
+    let found = |_: &str, _| Some((item.entry, (*item.spec).clone()));
+    let guest = b.spawn_npc(MAIN, HOUND, guest, found);
+    assert_eq!(log.take(), "init unit born bear");
+    for id in [summoned.unwrap(), guest.unwrap()] {
+        assert_eq!(b.unit(id).side, BattleSide::Ally);
+        assert!(b.root_tile(id).is_some());
+    }
 }
 
 /// 2AFF4F4, 2B004DC, 2B0069C.

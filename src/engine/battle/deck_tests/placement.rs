@@ -274,7 +274,8 @@ fn the_first_inactive_player_stops_only_the_second_preview() {
     let mut b = BattleController::with_game_mode(Arc::new(End), 0, 0);
     b.mark_player_active(SideA, false);
     b.start_game(Arc::new(run));
-    assert_eq!(b.global_counter(), 2);
+    // 2A2DCA0 still allocates both enemy templates after the first deck pass.
+    assert_eq!(b.global_counter(), 2 + 2);
     assert_eq!(b.game().unwrap().players.deploy_delta, 7);
     assert_eq!(
         b.card(b.find_card(SideB, 2).unwrap()).state,

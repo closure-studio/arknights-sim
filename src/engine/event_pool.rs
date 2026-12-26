@@ -67,6 +67,17 @@ pub(crate) enum UnitEvent {
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BattleEvent {
+    WaveWillStart,
+    WaveWillFinish,
+    BeforeAction,
+    EnemyInfo,
+    PreviewCreated,
+    GameReady,
+    GameStart,
+    Playing,
+    GameOver,
+    StateChanged,
+    GiveUp,
     DeckCreated,
     UnitPostBorn,
     UnitBorn,
@@ -97,6 +108,13 @@ pub(crate) enum BattleEvent {
 /// What an event brings beside its unit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Arg {
+    Delay(f32),
+    Action(super::scheduler::ActionRef),
+    EnemyInfo(super::scheduler::Sid, usize),
+    State(super::battle::finish::BattleState),
+    GameResult(Option<super::GameResult>),
+    Bgm(Option<Arc<str>>),
+    LifeDelta(super::Fp),
     Ability(crate::entity::AbilityRef),
     Ammo(i32),
     Nothing,

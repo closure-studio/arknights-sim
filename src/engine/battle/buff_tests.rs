@@ -189,7 +189,7 @@ fn modified_attributes_keep_to_their_native_limits() {
 fn healing(base: Fp) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     run.squad[0].panel.set(Attribute::BaseAttackTime, base);
     let mut b = start(run);
     b.on_tick(|_, _| {});
@@ -792,7 +792,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
         &[(SPOT, 1, (2, 2), 1), ("char_381_bubble", 4, (2, 3), 1)],
     );
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().count() == 2);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
@@ -1654,7 +1654,7 @@ fn the_end_of_the_game_finishes_ended_buffs() {
     slow_down(&mut b, id);
     run_for(&mut b, 20);
     speed_up(&mut b, id);
-    b.finish_game(GameResult::Lose);
+    b.finish_game(GameResult::Lose, false, None);
     assert_eq!(b.unit(id).hp, Fp::from(11));
 }
 

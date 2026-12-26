@@ -57,7 +57,7 @@ pub(super) fn alone_on(
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     edit(&mut run);
     let mut b = start(run);
     run_to(&mut b, 1);
@@ -613,7 +613,7 @@ fn an_ally_on_the_diagonal_is_healed_only_while_the_skill_lasts() {
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
-    run.stage.waves[0][0].pre_delay = 1000.;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
     let mut b = start(run);
     run_to(&mut b, 31);
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();

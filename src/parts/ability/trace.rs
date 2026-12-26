@@ -126,7 +126,7 @@ impl TraceTarget {
         let at = cursor(b, a);
         let mode = b.enemy(at.id).motion();
         if own(b, a).tile != Some(tile) || b.cursor(at).data.mode != mode {
-            let route = b.trace_route(tile, mode);
+            let route = b.trace_route(tile, mode, false);
             // CheckReachable 2983090 of the tile itself.
             if !self.forced && !b.route_leads(&route, tile) {
                 return false;

@@ -4,8 +4,8 @@ use super::search_tests::{Finder, selector, triggers};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, OptionsData};
 use crate::entity::{BattleSide, Character};
-use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::map::MotionMode;
+use crate::stage::schedule::{Action, Fragment, Wave};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use serde_json::json;
 use std::path::Path;
@@ -63,18 +63,19 @@ pub(super) fn load(
     run.initial = run.cap;
     let spawn = |key: &str, pre_delay, count| Action {
         pre_delay,
-        kind: ActionKind::Spawn {
-            key: key.into(),
-            route_index: 2,
-            count,
-            interval: 60.,
-            auto_preview_route: false,
-        },
+        key: Some(key.into()),
+        route_index: 2,
+        count,
+        interval: 60.,
+        ..Action::default()
     };
-    run.stage.waves = vec![vec![Fragment {
-        pre_delay: 0.,
-        actions: vec![spawn(DECOY, 0., 2), spawn(ENEMY, 0.05, 1)],
-    }]];
+    run.stage.waves = vec![Wave {
+        fragments: vec![Fragment {
+            pre_delay: 0.,
+            actions: vec![spawn(DECOY, 0., 2), spawn(ENEMY, 0.05, 1)],
+        }],
+        ..Wave::default()
+    }];
     for spec in &mut run.enemies {
         spec.panel.set(Attribute::MoveSpeed, Fp::from(2));
     }
@@ -264,7 +265,7 @@ fn an_enemy_without_a_combat_ability_is_shot_but_leaves_the_block_to_others() {
 fn whatever_cannot_be_blocked_uses_no_capacity_even_for_one_search() {
     // The decoy is the nearer one when the enemy comes within reach of the one block slot.
     let mut alone = mixed(BattleSide::Enemy);
-    alone.stage.waves[0][0].actions.remove(0);
+    alone.stage.waves[0].fragments[0].actions.remove(0);
     let mut alone = start(alone);
     advance_until(&mut alone, |b| !blocked(b).is_empty());
     for (run, flies) in [

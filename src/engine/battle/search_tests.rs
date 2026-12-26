@@ -15,7 +15,7 @@ use crate::math::Vec2;
 use crate::parts::target::range::Colliders;
 use crate::parts::{RANGES, SELECTORS, TRIGGERS, VALIDATORS, find};
 use crate::read::{Field, Fields, Log, Result};
-use crate::stage::level::{ActionKind, Fragment};
+use crate::stage::schedule::Fragment;
 use crate::stage::{GridPosition, Tile};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -364,15 +364,11 @@ fn a_query_asks_again_only_for_whom_it_has_not_taken() {
 #[test]
 fn a_query_ends_at_128() {
     let mut run = mixed(BattleSide::Enemy);
-    let Fragment { actions, .. } = &mut run.stage.waves[0][0];
+    let Fragment { actions, .. } = &mut run.stage.waves[0].fragments[0];
     actions.truncate(1);
-    let ActionKind::Spawn {
-        count, interval, ..
-    } = &mut actions[0].kind
-    else {
-        panic!("it spawns the decoys");
-    };
-    (*count, *interval) = (130, 0.);
+    assert_eq!(actions[0].action_type, 0, "it spawns the decoys");
+    actions[0].count = 130;
+    actions[0].interval = 0.;
     let mut b = start(run);
     advance_until(&mut b, |b| b.enemies().count() == 130);
     let operator = b.operators().next().unwrap().0;

@@ -9,29 +9,38 @@ use crate::engine::{
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Attribute, Flag};
 use crate::math::{Vec2, is_zero};
+use crate::stage::GridPosition;
 use crate::trace::Event;
 
 #[derive(Debug)]
 pub(crate) struct EnemyClass;
 
-impl EnemyClass {
-    /// OnEnemyReachedExit 26E7B90.
-    fn leave_life_point(battle: &mut BattleController, id: InstanceId) {
-        let enemy = battle.enemy(id);
-        let (x, y) = enemy.map_position();
-        // OnEnemyReachExit 2D930A4.
-        battle.modify_life_point(Some(id), -enemy.data.life_reduction);
-        // 26E7B90.
-        battle.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
-        let uid = battle.instance_uid(id);
-        let g = battle.running_game();
-        let event = Event::Finish {
-            uid,
+impl BattleController {
+    /// InitFaceTo 2B87800, also repeated after moving a summoned enemy.
+    pub(crate) fn init_enemy_face(&mut self, id: InstanceId) {
+        if self.enemy(id).prefab.born_facing {
+            let to = self.next_direction(self.move_cursor(id));
+            self.face_to(id, to, true, false);
+        }
+    }
+
+    /// OnEnemyReachedExit 26E7B90 from `tile`.
+    fn enemy_reached_exit(&mut self, id: InstanceId, tile: Option<GridPosition>) {
+        let mode = self.mode.clone();
+        let (x, y) = self.enemy(id).map_position();
+        mode.on_enemy_reach_exit(self, id, tile);
+        self.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
+        if !mode.hook_exit_audio(self, id) {
+            mode.exit_audio(self, id);
+        }
+        let g = self.running_game();
+        let (counts, life) = (g.counts(), g.life_point());
+        self.record(Event::Finish {
+            uid: self.instance_uid(id),
             position: (x.to_bits(), y.to_bits()),
-            counts: g.counts(),
-            life: g.life_point(),
-        };
-        battle.record(event);
+            counts,
+            life,
+        });
     }
 }
 
@@ -91,11 +100,7 @@ impl UnitClass for EnemyClass {
         battle.locate_unit(id);
         let anchor = battle.map().anchor();
         battle.enemy_mut(id).begin_moving(anchor);
-        // InitFaceTo 2B87800.
-        if battle.enemy(id).prefab.born_facing {
-            let to = battle.next_direction(battle.move_cursor(id));
-            battle.face_to(id, to, true, false);
-        }
+        battle.init_enemy_face(id);
         // 2B87610: the first one of all that it has.
         let mut attached = battle.unit(id).attached.iter();
         let tracer = attached.find(|a| battle.trace_cursor(a).is_some()).cloned();
@@ -152,8 +157,11 @@ impl UnitClass for EnemyClass {
 
     /// 2B88870.
     fn finish_me(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
+        if !battle.unfinished(id) {
+            return;
+        }
         // The capture has one end.
-        if reason.is_death() && battle.unfinished(id) {
+        if reason.is_death() {
             let (x, y) = battle.enemy(id).map_position();
             let counts = battle.running_game().counts();
             battle.record(Event::Death {
@@ -166,15 +174,18 @@ impl UnitClass for EnemyClass {
             battle.request_state(id, EnemyState::Dead as i32);
         }
         battle.common_finish_me(id, reason);
+        battle.mode.clone().on_enemy_finished(battle, id, reason);
     }
 
     /// 2B8CE8C. A state that has let it neither die nor reach the exit has not released it.
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.leave(id, reason);
+        battle.mode.clone().on_any_enemy_die(battle, id);
+        let tile = battle.root_tile(id);
         battle.leave_tiles(id);
         battle.release_block(id);
-        if reason == Reason::ReachExit {
-            Self::leave_life_point(battle, id);
+        if reason == Reason::ReachExit && !battle.enemy(id).unharmful {
+            battle.enemy_reached_exit(id, tile);
         }
         battle.detach_enemy_skills(id);
         battle.enemy_mut(id).registered = None;

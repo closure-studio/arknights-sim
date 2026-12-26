@@ -169,8 +169,7 @@ impl GiantBoss {
     fn appear(&self, battle: &mut BattleController, id: InstanceId) {
         battle.unregister_unit(id);
         self.bear(battle, id);
-        let template = battle.enemy(id).template;
-        if let Some(data) = battle.running_game().run.enemies[template].sp {
+        if let Some(data) = battle.enemy(id).spec.sp {
             battle.unit_mut(id).start_sp(&data);
         }
     }

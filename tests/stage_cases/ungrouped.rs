@@ -4,7 +4,7 @@ use crate::common::{DB, ID, LEVEL, Root, SABER, SKILLS, SLIME, replay};
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
 use crate::slots::{arena, input};
-use crate::stun::{ENEMY, OPERATOR, find};
+use crate::stun::find;
 use crate::unit_modes::{edited, exported, field, mode0, read, record};
 use arknights_sim::engine::{BattleController, Buff, Flag, Fp};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
@@ -60,6 +60,9 @@ const SECOND: i64 = 1 << 32;
 /// What is left of the cooldown of an attack as its next cast starts: the whole period.
 const PERIOD: i64 = 10307921920;
 const ENEMIES: [&str; 3] = [SLIME, SABER, GOPRO];
+// 2A2DCA0: unlike the one-reference arena, lane creates three temporary bodies after deck previews.
+const OPERATOR: u32 = 2 + ENEMIES.len() as u32 + 1;
+const ENEMY: u32 = OPERATOR + 1;
 
 /// [`lane`] with a skill of Toddifons that costs 1 SP and starts with it.
 fn field_of(edit: impl Fn(&mut [Value], &mut Value)) -> (Root, GameData) {
@@ -642,7 +645,7 @@ fn an_aimed_strike_reaches_every_enemy_at_its_event() {
         let mut b = cement((&data, &prefabs), level, [600]).unwrap();
         replay::advance_to(&mut b, 660);
         let rows = strike(&b, 598, 649);
-        let hits = [(618, "hit 4"), (618, "hit 5"), (618, "hit 6")];
+        let hits = [(618, "hit 7"), (618, "hit 8"), (618, "hit 9")];
         let around = [&[(600, "end 1"), (600, "2>4"), (600, "skill 1")], &hits[..]].concat();
         let around = [&around[..], &[(648, "4>1"), (648, "end 0"), (649, "1>2")]].concat();
         assert_eq!(rows, told(&around));
@@ -683,7 +686,7 @@ fn an_aimed_strike_that_loses_its_target_gives_the_sp_back() {
     ];
     assert_eq!(strike(&b, 210, 228), told(&lost));
     // Both members take a uid in each of the two preview passes (279B320/B92C).
-    assert_eq!(paid(&b, 5), [210, 300]);
+    assert_eq!(paid(&b, 5 + ENEMIES.len() as u32), [210, 300]);
 }
 
 #[test]

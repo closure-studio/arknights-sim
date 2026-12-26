@@ -68,9 +68,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             // get_delayToBorn 2B7CA2C.
             let at = battle.grid(id);
             let starts = battle.on_map(at) && battle.tile(at).starts;
-            let prefab = &battle.enemy(id).prefab;
-            let none = prefab.only_on_start && starts || prefab.delay <= EPS;
-            let delay = if none { 0. } else { prefab.delay };
+            let delay = battle.enemy(id).prefab.birth_delay(starts);
+            let delay = if delay <= EPS { 0. } else { delay };
             battle.enemy_mut(id).born_remaining = Fp::from_float(delay);
         }
         // 2B919B4.

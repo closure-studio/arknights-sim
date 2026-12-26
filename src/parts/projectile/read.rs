@@ -579,6 +579,110 @@ pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
         buffs,
     }))
 }
+#[derive(Debug)]
+struct Summon {
+    key: String,
+    mode: crate::stage::map::MotionMode,
+    wait: f32,
+    offset: f32,
+    avoid: bool,
+    harmless: bool,
+    killed: bool,
+}
+pub(in crate::parts) fn summon(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    summon_fields(r)
+}
+fn summon_fields(r: &mut (impl Fields + ?Sized)) -> Result<Arc<dyn ProjectilePart>> {
+    use crate::stage::map::MotionMode;
+    let mode = match r.number("_motionMode", &[("WALK", 0), ("FLY", 1)])? {
+        0 => MotionMode::Walk,
+        1 => MotionMode::Fly,
+        _ => return Err(r.reject("_motionMode", Data("require WALK or FLY"))),
+    };
+    Ok(Arc::new(Summon {
+        key: r.word("_enemyKey")?.unwrap_or_default(),
+        mode,
+        wait: r.real("_waitTime")?,
+        offset: r.real("_spawnOffset")?,
+        avoid: r.truth("_avoidHighland")?,
+        harmless: r.truth("_unharmful")?,
+        killed: r.truth("_alwaysCountAsKilled")?,
+    }))
+}
+// [uc]projectiles/projectile_enemy_crgun, component 1958503805336508115 (absent from both small exports).
+#[test]
+fn crgun_summon_component() {
+    let row = serde_json::json!({"_enemyKey":"enemy_10102_crblt", "_motionMode":1, "_unharmful":false, "_alwaysCountAsKilled":false, "_waitTime":0.0, "_spawnOffset":0.0, "_avoidHighland":false});
+    let part = crate::read::Log::load(|log| {
+        let mut o =
+            crate::read::Field::root(log, std::path::Path::new("projectile_enemy_crgun"), &row)
+                .object()?;
+        let part = summon_fields(&mut o)?;
+        o.close();
+        Ok(part)
+    })
+    .unwrap();
+    let debug = format!("{part:?}");
+    assert!(debug.contains("enemy_10102_crblt") && debug.contains("Fly"));
+}
+
+impl ProjectilePart for Summon {
+    /// OnProjectileBorn 2EC8020. The host of the summon and the object it follows are different.
+    fn born(&self, b: &mut crate::engine::BattleController, me: crate::entity::PartRef) {
+        use crate::engine::{
+            ObjectPtr,
+            scheduler::{
+                MAIN,
+                summon::{RouteSpawn, RuntimeSpawn},
+            },
+        };
+        let shot = me.projectile;
+        let board = b.board(Some(&b.shot(shot).payload.board));
+        let key = board.text("enemy_key").unwrap_or(&self.key).to_owned();
+        if key.is_empty() {
+            return;
+        }
+        let Some(host) = b.shot_source(shot) else {
+            eprintln!("SummonEnemyBehaviour: no source");
+            return;
+        };
+        let end = b.shot_target(shot).map(|id| b.grid(id)).or_else(|| {
+            b.shot(shot)
+                .trace_at
+                .map(|(x, y)| crate::stage::GridPosition::from_vector_position(x, y))
+        });
+        let Some(end) = end else {
+            eprintln!("SummonEnemyBehaviour: no destination");
+            return;
+        };
+        let p = RuntimeSpawn {
+            host: Some(host),
+            start: b.grid(host),
+            end,
+            mode: self.mode,
+            wait: self.wait,
+            offset: board.number("offset_bound").unwrap_or(self.offset),
+            avoid_highland: self.avoid,
+            custom: None,
+            grant: None,
+            spawn: RouteSpawn {
+                harmless: self.harmless,
+                always_killed: self.killed,
+                summon: true,
+                ..Default::default()
+            },
+        };
+        if let Some(id) = b.spawn_runtime(MAIN, &key, p) {
+            if !b.unit(id).class.follows_object() {
+                eprintln!("{key} is not a BObjectFollowerEnemy");
+                return;
+            }
+            let host = crate::parts::unit::followers::Host(ObjectPtr::new(b, shot));
+            b.unit_mut(id).own.add(host);
+        }
+    }
+}
+
 pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let own = [
         ("_checkVerifyTargetOnTick", 0),

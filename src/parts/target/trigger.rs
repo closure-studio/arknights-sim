@@ -137,6 +137,34 @@ impl TriggerClass for SelectsOrAlways {
 }
 
 #[derive(Debug)]
+struct Branch {
+    key: String,
+    loops: bool,
+}
+pub(in crate::parts) fn branch(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Branch {
+        key: f.word("_branchId")?.unwrap_or_default(),
+        loops: f.truth("_isLoop")?,
+    }))
+}
+/// 2B48F9C. Neither question advances the cursor or selects a target.
+impl TriggerClass for Branch {
+    fn contains(&self, b: &BattleController, t: &Trigger, _: crate::math::Vec2) -> bool {
+        b.game().is_some()
+            && t.branch.as_deref().is_some_and(|key| {
+                b.scheduler(crate::engine::scheduler::MAIN)
+                    .branch_ready(key, self.loops)
+            })
+    }
+    fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
+        b.trigger_mut(t).branch = Some(ability.board.text("branch_id").unwrap_or(&self.key).into());
+    }
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
+        self.contains(b, b.trigger(t), (0., 0.))
+    }
+}
+
+#[derive(Debug)]
 enum Cards {
     Count(String, i32, i32),
     Gain(String, bool),

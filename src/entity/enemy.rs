@@ -133,8 +133,8 @@ impl Default for Blink {
 pub struct Enemy {
     pub(crate) unit: super::Unit,
     prefab_key: Arc<str>,
-    /// Its place in the enemies of the run.
-    pub(crate) template: usize,
+    /// What it was made from, which a mode can have changed.
+    pub(crate) spec: Arc<crate::stage::squad::EnemySpec>,
     pub(crate) data: Arc<EnemyData>,
     pub(crate) prefab: Arc<EnemyPrefab>,
     position: Vec2,
@@ -157,6 +157,10 @@ pub struct Enemy {
     pub(crate) high: f32,
     /// What forces move, with the material that its collider has now.
     pub(crate) body: BodySpec,
+    pub(crate) options: crate::engine::scheduler::Options,
+    pub(crate) snapshot: crate::engine::scheduler::Snapshot,
+    pub(crate) show_hp: bool,
+    pub(crate) unharmful: bool,
     /// m_hostUid: whom it belongs to, if it is not 0.
     pub(crate) host_uid: u32,
     /// m_disableSwitchFaceByMove: it looks no other way as it goes.
@@ -223,13 +227,11 @@ pub struct Enemy {
 impl Enemy {
     /// The object with its data (_AssignData 2B86780). It is nowhere before [`Self::set_out`].
     pub(crate) fn new(
-        stage: &Stage,
-        spec: &crate::stage::squad::EnemySpec,
-        template: usize,
+        spec: &Arc<crate::stage::squad::EnemySpec>,
+        entry: &crate::stage::enemy::EnemyEntry,
         pooled: bool,
         unit: super::Unit,
     ) -> Self {
-        let entry = &stage.enemies.0[template];
         let (data, prefab) = (Arc::clone(&entry.data), Arc::clone(&entry.prefab));
         let holder = if pooled {
             store(prefab.holder)
@@ -240,7 +242,7 @@ impl Enemy {
         let mut enemy = Self {
             unit,
             prefab_key: Arc::clone(&entry.prefab_key),
-            template,
+            spec: Arc::clone(spec),
             position,
             last_sample: position,
             sample: PeriodicTicker::waiting(5), // 2B8F288, 2B875F8
@@ -255,6 +257,10 @@ impl Enemy {
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
             body: prefab.body,
+            options: Default::default(),
+            snapshot: Default::default(),
+            show_hp: false,
+            unharmful: false,
             host_uid: 0,
             keeps_facing: false,
             hanging: false,

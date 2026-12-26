@@ -62,7 +62,7 @@ pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, 
         json!([{ "useDb": true, "id": key, "level": 0, "overwrittenData": null }]);
     let action = json!({
         "actionType": 0, "key": key, "routeIndex": 0, "preDelay": i32::from(key == NCBOW),
-        "count": 1, "interval": 1, "autoPreviewRoute": false
+        "count": 1, "interval": 1, "autoPreviewRoute": false,"managedByScheduler":true
     });
     level["waves"] = json!([{
         "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
@@ -367,7 +367,7 @@ fn walking_yokai(seconds: f32) -> (Root, GameData) {
 fn first_cast(data: &GameData, prefabs: &PrefabData, input: &Input) -> (BattleController, u32) {
     let run = Run::load(data, ID, prefabs, input).unwrap_or_else(|e| panic!("{e}"));
     let mut b = replay::recorded(Arc::new(run), 0);
-    let enemy = 2 * input.squad.len() as u32 + 2;
+    let enemy = 2 * input.squad.len() as u32 + 3;
     while timed(&b, enemy, 0).is_empty() {
         assert!(b.fixed_frame_cnt() < 300, "it is never blocked");
         b.on_tick(|_, _| {});
@@ -490,9 +490,9 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
 #[test]
 fn a_cast_keeps_its_target_when_another_operator_takes_the_block_over() {
     // 279B320/B92C: two cards, four previews before the first deployment.
-    const OPERATOR: u32 = 5;
-    const ENEMY: u32 = 6;
-    const TAKER: u32 = 7;
+    const OPERATOR: u32 = 6;
+    const ENEMY: u32 = 7;
+    const TAKER: u32 = 8;
     let n = 69;
     let (_root, data) = walking_yokai(2.3);
     // The enemy that (1,2) holds touches (1,1) as well.
@@ -763,8 +763,8 @@ fn a_shooter_walking_left_launches_from_its_left() {
     battle.record_trace();
     battle.start_game(Arc::new(run));
     replay::advance_to(&mut battle, 2170);
-    // After both previews (279B320/B92C) uid 28 at x 7.0815 walks left; right would launch at 7.4105.
-    assert_eq!(launched_from(battle.trace().unwrap(), 28), 6.7523);
+    // Two previews and four enemy templates (2A2DCA0): uid 32 at x 7.0815 walks left.
+    assert_eq!(launched_from(battle.trace().unwrap(), 32), 6.7523);
 }
 
 fn operator(records: &[Record]) -> u32 {

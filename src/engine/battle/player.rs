@@ -19,6 +19,8 @@ pub(crate) struct SharedData {
 pub(super) struct Players {
     pub current: Side,
     pub by_side: BTreeMap<Side, Player>,
+    /// Unlike life access, accumulation does not remap DEFAULT (26EDA4C).
+    pub losses: BTreeMap<Side, [i32; 2]>,
     pub shared: Vec<SharedData>,
     pub cost_ceil: i32,
     pub no_increase: bool,
@@ -69,6 +71,7 @@ impl Players {
         Self {
             current,
             by_side,
+            losses: BTreeMap::new(),
             shared: vec![SharedData::default(); run.squad.len()],
             cost_ceil: run.cost_ceil,
             no_increase: false,

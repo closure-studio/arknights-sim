@@ -86,8 +86,8 @@ fn a_mark_goes_where_the_captured_one_did() {
         ],
     };
     let run = Run::load(&crate::common::MIRROR, "main_01-01", &PREFABS, &input).unwrap();
-    // The capture starts at counter 12, after both previews of these two cards (279B320/B92C).
-    let mut b = replay::recorded(Arc::new(run), 8);
+    // The capture starts at counter 12 after four deck previews and six enemy templates (2A2DCA0).
+    let mut b = replay::recorded(Arc::new(run), 2);
     assert_eq!(b.global_counter(), 12);
     replay::advance_to(&mut b, 3781);
     let marks = buffs_of(&b).into_iter();
@@ -125,9 +125,9 @@ fn a_mark_goes_to_the_tag_and_outlasts_its_operator() {
         let over = if leaves { 400 } else { 751 };
         let mut expected = told(&[
             (150, OPERATOR, "+toddi_s_1[switch]"),
-            (150, 7, "+toddi_s_1[mark]"),
+            (150, 10, "+toddi_s_1[mark]"),
             (over, OPERATOR, "-toddi_s_1[switch]"),
-            (751, 7, "-toddi_s_1[mark]"),
+            (751, 10, "-toddi_s_1[mark]"),
         ]);
         expected.sort_by_key(|row| row.0);
         assert_eq!(buffs_of(&b), expected);
@@ -178,14 +178,14 @@ fn a_block_from_the_first_update_on_lets_the_sp_come_until_she_leaves() {
     let mut b = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut b, 420);
     let blocks = story(&b, |event| {
-        matches!(event, Event::Block { uid: 6, .. }).then_some(())
+        matches!(event, Event::Block { uid: 9, .. }).then_some(())
     });
     assert_eq!(blocks, [(201, ())]);
     let expected = told(&[
-        (200, 6, "+sp_recovery_stopped"),
-        (202, 6, "+sp_recovery"),
-        (300, 6, "-sp_recovery_stopped"),
-        (300, 6, "-sp_recovery"),
+        (200, 9, "+sp_recovery_stopped"),
+        (202, 9, "+sp_recovery"),
+        (300, 9, "-sp_recovery_stopped"),
+        (300, 9, "-sp_recovery"),
     ]);
     assert_eq!(buffs_of(&b), expected);
 }

@@ -75,6 +75,7 @@ pub struct Modifier {
     value: Fp,
     origin_atk: Fp,
     /// What it has changed, or what an attempt to leave no HP is to change once it is cancelled (32799F0).
+    pub(crate) player_side: super::PlayerSide,
     pub(crate) real_delta: Fp,
     /// sharedFlagMask.
     pub(crate) flags: u32,
@@ -94,6 +95,7 @@ impl Modifier {
     pub(crate) const DAMAGE_IS_UNDEADABLE_THIS_TIME: u32 = 1 << 3;
     pub(crate) const SKIP_MODIFIER_EVENT: u32 = 1 << 7;
     pub(crate) const DAMAGE_CAN_HURT_SLEEPING_ENTITY: u32 = 1 << 8;
+    pub(crate) const REACH_EXIT: u32 = 1 << 9;
     pub(crate) const HEAL_CAN_GENERAL_SHIELD: u32 = 1 << 10;
     pub(crate) const ALLOW_ADD_TEMP_LIFE_POINT: u32 = 1 << 12;
     pub(crate) const IS_ENVIRONMENT_ELEMENT_DAMAGE: u32 = 1 << 14;

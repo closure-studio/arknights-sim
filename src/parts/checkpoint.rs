@@ -49,6 +49,8 @@ pub(crate) struct Here<'a> {
     pub(crate) locator: Vec2,
     /// BattleController.fixedPlayTime.
     pub(crate) now: Fp,
+    pub(crate) player_time: Fp,
+    pub(crate) boss_wave: Option<i32>,
 }
 
 impl Here<'_> {
@@ -105,6 +107,9 @@ const CHECKPOINTS: &[(i32, &dyn CheckpointClass)] = &[
     (0, &Move),
     (1, &WaitForSeconds),
     (2, &WaitForPlayTime),
+    (3, &WaitForSchedule { fragment: true }),
+    (4, &WaitForSchedule { fragment: false }),
+    (9, &WaitBossWave),
     (5, &Disappear),
     (CheckpointData::APPEAR_AT_POS, &AppearAtPos),
     (7, &Alert),
@@ -294,6 +299,53 @@ struct WaitForPlayTime;
 impl CheckpointClass for WaitForPlayTime {
     fn reached(&self, here: &Here<'_>) -> bool {
         here.now >= seconds(&here.point().data)
+    }
+}
+
+/// Wait for fragment/wave time (2979234/2979104), not the live scheduler's current epoch.
+#[derive(Debug)]
+struct WaitForSchedule {
+    fragment: bool,
+}
+impl CheckpointClass for WaitForSchedule {
+    fn reached(&self, here: &Here<'_>) -> bool {
+        let snapshot = here.cursor.snapshot;
+        let start = if self.fragment {
+            snapshot.fragment_start
+        } else {
+            snapshot.wave_start
+        };
+        here.player_time >= start + seconds(&here.point().data)
+    }
+}
+/// WaitBossrushWaveCheckPoint.OnBegin 29795D4, get_isReached 297952C.
+#[derive(Debug)]
+struct WaitBossWave;
+impl CheckpointClass for WaitBossWave {
+    fn begin(&self, b: &mut BattleController, at: At, index: usize) {
+        let mode = b.mode.clone();
+        if !b.is_enemy(at.id) || mode.boss_waves(b).is_none() {
+            return;
+        }
+        b.mark_enemy_killed(crate::engine::scheduler::MAIN, at.id, false);
+        let (current, waves) = mode.boss_waves(b).unwrap();
+        let n = b.cursor(at).points[index].data.time as i32;
+        let j = current.wrapping_add(n).wrapping_sub(1);
+        let (base, target) = if j < current || j as usize >= waves.len() {
+            eprintln!("Invalid BossRush wave {j}");
+            (
+                waves.len() as i32 - n,
+                *waves.last().expect("BossRush has waves"),
+            )
+        } else {
+            (current, waves[j as usize])
+        };
+        b.cursor_mut(at).points[index].loops = base;
+        mode.track_boss_recycle(b, at.id, target);
+    }
+    fn reached(&self, here: &Here<'_>) -> bool {
+        here.boss_wave
+            .is_some_and(|current| current - here.point().loops >= here.point().data.time as i32)
     }
 }
 

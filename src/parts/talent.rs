@@ -244,19 +244,18 @@ fn grant(d: &mut dyn Fields, manual: bool) -> Result<Class> {
     if !d.truth("_useAbilityToHandle")? {
         base.handle = None;
     }
-    if d.truth("_rebornAfterWave")? {
-        return Err(d.reject("_rebornAfterWave", Skills("require wave progress (T13)")));
-    }
-    d.ignore(Unused::Native, &["_rebornAfterWaveCnt"]);
+    base.after_waves = d
+        .truth("_rebornAfterWave")?
+        .then_some(d.whole("_rebornAfterWaveCnt")?);
     d.ignore(Unused::Battle, &["_effects", "_clearEffectsAfterReborn"]);
     let mut extra = Vec::new();
     d.each("_extraRebornDataPresets", &mut |v| {
-        if v.truth("rebornAfterWave")? {
-            return Err(v.reject("rebornAfterWave", Skills("require wave progress (T13)")));
-        }
-        v.ignore(Unused::Native, &["rebornAfterWaveCnt"]);
+        let after_waves = v
+            .truth("rebornAfterWave")?
+            .then_some(v.whole("rebornAfterWaveCnt")?);
         v.ignore(Unused::Battle, &["effects", "clearEffectsAfterReborn"]);
         let row = RebornData {
+            after_waves,
             mode: v.whole("modeIndex")?,
             keep_alive: v.truth("keepAlive")?,
             recharge: Fp::from_float(v.real("hpRechargeRatio")?),

@@ -12,8 +12,8 @@ use arknights_sim::trace::{Event, Record};
 use serde_json::json;
 use std::sync::Arc;
 
-// The main_00-01 and main_00-02 references both start at counter 26.
-const MAIN_COUNTER: u32 = 26;
+// Two template allocations before StartGame (counter 26), five for main_04-02 (29).
+const MAIN_COUNTER: u32 = 24;
 const D1_STAGE: &str = "main_00-02";
 const D1_END: u32 = 3958;
 
@@ -105,7 +105,10 @@ fn assert_same_state(a: &BattleController, b: &BattleController, frame: u32) {
 #[test]
 fn d1_clone_at_frame_1000_preserves_trace_and_continuation() {
     // Check the prefix and the full finish frame.
-    for (id, counter, end) in [(D1_STAGE, MAIN_COUNTER, D1_END), ("main_04-02", 29, 1804)] {
+    for (id, counter, end) in [
+        (D1_STAGE, MAIN_COUNTER, D1_END),
+        ("main_04-02", MAIN_COUNTER, 1804),
+    ] {
         let mut original = recorded(stage(id), counter);
         advance_to(&mut original, 1000);
         let mut copy = original.clone();
@@ -200,9 +203,9 @@ fn public_recycle_rejects_an_enemy_slot() {
 
 #[test]
 fn an_enemy_without_combat_walks_through_a_blocker_and_is_shot() {
-    // 279B320/B92C: two cards, four previews.
-    const OPERATOR: u32 = 5;
-    const RANGER: u32 = 6;
+    // 279B320/B92C and 2A2DCA0: four previews and one enemy template.
+    const OPERATOR: u32 = 6;
+    const RANGER: u32 = 7;
     // The real ones, such as enemy_1008_ghost, have no exported animations.
     let mut r = record("enemy", NCBOW);
     for slot in ["_combat", "_attack", "_attackTrigger"] {
