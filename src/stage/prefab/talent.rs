@@ -93,7 +93,7 @@ impl TalentPrefab {
                 .get("_trigger")
                 .and_then(|v| v.trigger(h))
                 .map_err(|_| own.reject("_trigger", Data("require local talent trigger")))?;
-            t.map(|t| search::any_trigger(&own, h, t.path_id, true))
+            t.map(|t| search::any_trigger(&own, h, t.path_id))
                 .transpose()?
         } else {
             None

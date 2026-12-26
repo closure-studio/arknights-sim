@@ -35,74 +35,6 @@ fn extra_scripts(p: &mut PrefabData) {
         let ty = format!("Torappu.Battle.Abilities.{name}");
         assert!(p.schema.insert(ty, Type { mono: true, tree }).is_none());
     }
-    // Those of projectiles, in the layouts of char_4133_logos, skchr_logos_3, skchr_yu_3 and hbound_equip_1.
-    let head = |class: &str| {
-        let mut tree = p.schema[class].tree.clone();
-        let fields = tree[3].as_array_mut().unwrap();
-        let own = fields.iter().position(|field| field[1] == "_buffs");
-        fields.truncate(own.unwrap_or(fields.len()));
-        tree
-    };
-    let like = |class: &str, field: &str, name: &str| {
-        let fields = p.schema[class].tree[3].as_array().unwrap();
-        let mut own = fields.iter().find(|own| own[1] == field).unwrap().clone();
-        own[1] = json!(name);
-        own
-    };
-    let plain = |kind: &str, name: &str| json!([kind, name, 0, []]);
-    let real_check = "Torappu.Battle.Abilities.AuraAbilityRealCheck";
-    let after = "Torappu.Battle.Abilities.BuffAfterAffecting";
-    let text = |name| like("Torappu.Battle.EmptyAbility", "_overrideSignalId", name);
-    let words = "Torappu.Battle.Abilities.MultiRangedAttack";
-    let mut added = Vec::new();
-    for (name, like, own) in [
-        (
-            "Abilities.EliminateProjectileAbility",
-            "Torappu.Battle.Abilities.EmptyAnimatedAbility",
-            vec![],
-        ),
-        (
-            "Abilities.ProjectileAuraAbility",
-            real_check,
-            vec![
-                like(real_check, "_effects", "_effects"),
-                like(real_check, "_targetValidator", "_projectileValidator"),
-            ],
-        ),
-        (
-            "Abilities.ProjectileMoveScaleBehaviour",
-            after,
-            vec![plain("float", "_moveScale")],
-        ),
-        (
-            "Abilities.ProjectileProbElimateBehaviour",
-            after,
-            vec![
-                plain("UInt8", "_eliminateOnEnter"),
-                text("_effectOnEliminatePos"),
-                text("_audioSignalWhenEliminate"),
-            ],
-        ),
-        (
-            "ProjectileValidator",
-            after,
-            vec![
-                plain("int", "_targetSide"),
-                plain("UInt8", "_verifyProjectileType"),
-                plain("int", "_projectileType"),
-                plain("UInt8", "_graphicExclude"),
-                like(words, "_additionalProjectiles", "_projectileKeys"),
-                plain("UInt8", "_onlySourceIsMe"),
-            ],
-        ),
-    ] {
-        let mut tree = head(like);
-        tree[3].as_array_mut().unwrap().extend(own);
-        added.push((format!("Torappu.Battle.{name}"), tree));
-    }
-    for (ty, tree) in added {
-        assert!(p.schema.insert(ty, Type { mono: true, tree }).is_none());
-    }
 }
 
 #[test]
@@ -118,6 +50,8 @@ fn shipped_component_readers() {
         .map(|x| x.0)
         .chain(BEHAVIOURS.iter().map(|x| x.0))
         .chain(CHECKERS.iter().map(|x| x.0))
+        // `shipped.rs` loads those of projectiles.
+        .filter(|name| !name.contains("Proj"))
         .collect();
     for (name, key, id) in [
         ("Heal", "char_120_hibisc", -8250146253422869826),
@@ -231,26 +165,6 @@ fn shipped_component_readers() {
             "enemy_10196_ubba",
             8672848280956713094,
         ),
-        (
-            "EliminateProjectileAbility",
-            "enemy_10025_vtmstr",
-            -3714856342256237814,
-        ),
-        (
-            "ProjectileAuraAbility",
-            "enemy_10196_ubba",
-            8672848280956713094,
-        ),
-        (
-            "ProjectileMoveScaleBehaviour",
-            "char_4016_kazema",
-            -5354781700799494042,
-        ),
-        (
-            "ProjectileProbElimateBehaviour",
-            "char_4016_kazema",
-            -5354781700799494042,
-        ),
     ] {
         assert!(names.remove(name), "{name}");
         let character = key.starts_with("char_");
@@ -294,29 +208,6 @@ fn shipped_component_readers() {
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
             }
-            "EliminateProjectileAbility" => {
-                record[68][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-            }
-            "ProjectileAuraAbility" => {
-                record[73][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                let own = record[73][2].as_array_mut().unwrap();
-                own.truncate(11);
-                own.extend([json!([]), json!([0, 8314211628653361286_i64])]);
-                record[76][1] = json!("Torappu.Battle.ProjectileValidator");
-                let own = record[76][2].as_array_mut().unwrap();
-                own.truncate(4);
-                own.extend([1, 1, 1, 1].map(|value| json!(value)));
-                own.extend([json!([]), json!(0)]);
-            }
-            "ProjectileMoveScaleBehaviour" | "ProjectileProbElimateBehaviour" => {
-                record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                let own = record[78][2].as_array_mut().unwrap();
-                own.truncate(4);
-                own.extend(match name {
-                    "ProjectileMoveScaleBehaviour" => vec![json!("3f800000")],
-                    _ => vec![json!(1), json!("yu_skill3_annex_01"), json!("yu_elimated")],
-                });
-            }
             _ => {}
         }
         let seen = Seen::default();
@@ -333,7 +224,6 @@ fn shipped_component_readers() {
             );
             let mut src = Sources {
                 hierarchy: &h,
-                character,
                 searches: &mut Searches::default(),
                 prefabs: &p,
                 board: &Blackboard::default(),

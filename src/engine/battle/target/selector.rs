@@ -2,6 +2,7 @@
 //! can have.
 use super::super::BattleController;
 use super::range::{Ask, RangeData, RangeOptions, RangeRef};
+use super::sort::Reference;
 use super::trigger::TriggerClass;
 use super::{OptionsData, TargetOptions};
 use crate::engine::heap::Handle;
@@ -48,9 +49,9 @@ pub(crate) struct Selector {
     pub class: Arc<dyn SelectorClass>,
     pub ability: Option<crate::entity::AbilityRef>,
     pub owner: ObjectPtr,
-    /// For one of a projectile, the side and the tile that its owner had at the launch. They count once it is
-    /// gone, which native does not notice.
-    pub left: Option<(BattleSide, GridPosition)>,
+    /// For one of a projectile, which object its owner is. Native keeps that itself and never asks whether it is
+    /// still the same unit (2B186E8, 2B147F4). 0 for one of a unit, which goes with it.
+    pub object: u32,
     pub range: Option<RangeRef>,
     pub given: Given,
     /// m_targetOptions, for the side that its unit had at the last reset.
@@ -68,8 +69,9 @@ pub(crate) struct Selector {
 /// The class of a selector. `crate::parts::target::selector` has them.
 pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// SetData (slot 22) with the board of its ability.
-    fn bound(&self, _: &mut BattleController, _: &SelectorRef) {}
     fn read_board(&self, board: &Blackboard) -> Given;
+    /// The end of its Reset, once it has its options and its range.
+    fn bound(&self, _: &mut BattleController, _: &SelectorRef) {}
     /// Whether it finds tiles instead of units.
     fn finds_tiles(&self) -> bool {
         false
@@ -118,8 +120,9 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
     fn validates(&self, battle: &mut BattleController, own: &SelectorRef, id: InstanceId) -> bool {
         battle.common_validates(own, id)
     }
-    /// OnPostFilter (slot 40): whom it leaves out, the order and the number.
+    /// Whom its ability has cast on.
     fn cast_on(&self, _: &mut BattleController, _: &SelectorRef, _: InstanceId) {}
+    /// OnPostFilter (slot 40): whom it leaves out, the order and the number.
     fn post_filter(&self, _: &mut BattleController, _: &SelectorRef, _: &mut Vec<InstanceId>) {}
     /// ValidateTile (slot 17) and OnPostFilter of tiles (slot 41).
     fn validates_tile(&self, _: &BattleController, _: &Selector, _: GridPosition) -> bool {
@@ -159,7 +162,7 @@ impl BattleController {
         self.selectors.insert(Selector {
             class: data.class,
             owner,
-            left: None,
+            object: 0,
             range,
             ability: None,
             given,
@@ -199,10 +202,8 @@ impl BattleController {
                 },
             },
         };
-        let (x, y) = shot.source_at;
-        let left = Some((shot.side, GridPosition::from_vector_position(x, y)));
         let owner = shot.source;
-        self.hand_selector(&selector, owner, left);
+        self.hand_selector(&selector, owner);
         if owner.lock(self).is_some() {
             self.reset_selector(&selector, &ability, None);
         }
@@ -221,17 +222,32 @@ impl BattleController {
         };
         self.make_selector(data, range, children, ObjectPtr::NULL)
     }
-    fn hand_selector(
-        &mut self,
-        selector: &SelectorRef,
-        owner: ObjectPtr,
-        left: Option<(BattleSide, GridPosition)>,
-    ) {
+    fn hand_selector(&mut self, selector: &SelectorRef, owner: ObjectPtr) {
+        let object = owner.lock(self).map_or(0, |id| self.unit(id).object);
         let own = self.selector_mut(selector);
-        (own.owner, own.left, own.options) = (owner, left, None);
+        (own.owner, own.object, own.options) = (owner, object, None);
         for child in own.children.clone() {
-            self.hand_selector(&child, owner, left);
+            self.hand_selector(&child, owner);
         }
+    }
+
+    pub(crate) fn reference(&self, id: InstanceId) -> Reference {
+        Reference {
+            id: Some(id),
+            side: self.unit(id).side,
+            at: self.ability_position(id),
+        }
+    }
+    /// The owner of a selector, 2B147F4.
+    pub(crate) fn selector_owner(&self, own: &Selector) -> Option<Reference> {
+        let known = |object: &u32| *object != 0;
+        let live = own.owner.lock(self);
+        let live = live.or_else(|| self.unit_of(Some(own.object).filter(known)?));
+        live.map(|id| self.reference(id)).or_else(|| {
+            let object = Some(own.object).filter(known)?;
+            let (side, at) = self.game()?.last_state(object)?;
+            Some(Reference { id: None, side, at })
+        })
     }
 
     /// SetData 2AB6C78 alone.
@@ -370,20 +386,18 @@ impl BattleController {
     /// TargetSelector.ValidateTarget 2B25ECC, canSelectCamouflageTarget 306A6C4.
     pub(crate) fn common_validates(&mut self, selector: &SelectorRef, id: InstanceId) -> bool {
         let own = self.selectors.get(selector);
-        let owner = own.owner.lock(self);
-        let at = owner.map(|owner| (self.unit(owner).side, self.root_tile(owner)));
-        let Some((side, tile)) = at.or(own.left) else {
+        let Some(owner) = self.selector_owner(own) else {
             return false;
         };
+        let tile = GridPosition::from_vector_position(owner.at.0, owner.at.1);
         let near = own.class.ignores_hit_range() || self.in_hit_range(id, tile);
         let sees = own
             .ability
             .as_ref()
             .is_some_and(|a| self.sees_camouflage(a));
         let camouflaged =
-            !sees && !own.class.takes_camouflaged() && self.is_camouflaged_to(side, id);
-        let extra = own.extra.clone();
-        let extra = extra.zip(owner);
+            !sees && !own.class.takes_camouflaged() && self.is_camouflaged_to(owner.side, id);
+        let extra = own.extra.as_ref().zip(owner.id);
         near && !camouflaged
             && extra.is_none_or(|(extra, owner)| {
                 extra.validates(self, owner, id)

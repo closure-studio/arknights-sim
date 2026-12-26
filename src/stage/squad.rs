@@ -369,7 +369,9 @@ fn squad(
         .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
     let launchers =
         known.flat_map(|(m, row)| prefabs.launchers(&m.character, &row.parameters, &row.prefabs));
-    let raw = collect::templates(log, data, requests, prefabs, launchers);
+    let own = rows.iter().filter_map(|(_, row)| row.as_ref().ok());
+    let boards = own.flat_map(|row| row.parameters.boards());
+    let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
     let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
     let favor = log.json(&favor_file);

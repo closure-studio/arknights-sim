@@ -1,0 +1,856 @@
+//! Reads the abilities, their behaviours and the checkers of a toggle. What only the prefab knows they ask an
+//! [`AbilityRow`] for.
+use super::hit::BasicAttack;
+use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
+use super::{action, attack, aura, buff, group, heal, passive, projectile_aura, toggle};
+use crate::engine::ability::{
+    AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
+};
+use crate::engine::action::ActionList;
+use crate::engine::{Fp, Validator};
+use crate::entity::{
+    AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, TargetSource, TargetTiming,
+    TriggerId,
+};
+use crate::parts::behaviour::{animation, buff as hook, counter, scale};
+use crate::parts::checker::{Blocked, Checker};
+use crate::read::Rule::{self, Abilities, Data};
+use crate::read::{Fields, Reader, Result, Topic, Unused, every};
+use std::sync::Arc;
+
+type Class = Arc<dyn AbilityClass>;
+type Behaviour = Arc<dyn BehaviourClass>;
+
+/// A component of a unit with what lies around it in the prefab.
+pub(crate) trait AbilityRow: Fields {
+    /// Notes the `rule` that the field `name` breaks and reads on.
+    fn check(&self, holds: bool, name: &'static str, rule: Rule);
+    /// Fields that a run executes with one number only.
+    fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
+    fn seconds(&self, name: &'static str) -> Result<Fp>;
+    /// Whether the skeleton has this clip, if it is known.
+    fn has_clip(&self, key: &str) -> bool;
+    fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
+    /// Its `_actions`.
+    fn actions(&mut self) -> Result<ActionList>;
+    fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
+    /// The projectile `key`, which the field `name` has.
+    fn projectile(&mut self, name: &'static str, key: &str) -> Result<Arc<ProjectileData>>;
+    fn trigger(&mut self, name: &'static str) -> Result<Option<TriggerId>>;
+    fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
+    /// Reads all fields of the component that `name` refers to.
+    fn refers(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
+    /// Gives it the buffs that it has while it is attached.
+    fn passive(&mut self, buffs: BuffList);
+    /// Gives it the range on its object.
+    fn range(&mut self) -> Result<()>;
+    /// Reads the abilities in the list `name` as its children, of which there must be some.
+    fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
+    fn children(&self) -> usize;
+    /// Which of them `name` refers to.
+    fn child(&self, name: &'static str) -> Result<Option<usize>>;
+    /// `_abilityLoopSettings`, if they are `used`.
+    fn loops(&self, used: bool) -> Result<Vec<(i32, Validator)>>;
+}
+pub(crate) type Row<'r> = dyn AbilityRow + 'r;
+pub(crate) type AbilityReader = fn(&mut Row<'_>) -> Result<Class>;
+
+/// The skill preview uses the same registration as the ability graph.
+#[derive(Clone, Copy)]
+pub(crate) enum Entry {
+    Plain(AbilityReader),
+    Buff(AbilityReader),
+    Scaled(AbilityReader, &'static str),
+}
+pub(crate) type BehaviourReader = fn(&mut Row<'_>) -> Result<Behaviour>;
+pub(crate) type CheckerReader = fn(&mut Row<'_>) -> Result<Arc<dyn Checker>>;
+
+fn mount(f: &(impl Fields + ?Sized), field: &'static str, number: i32) -> Result<MountKind> {
+    let kind = u8::try_from(number).ok().filter(|kind| *kind < 30);
+    let rule = Data("require a MountPointType");
+    kind.map(MountKind).ok_or_else(|| f.reject(field, rule))
+}
+
+impl Row<'_> {
+    fn text(&mut self, key: &'static str) -> Result<String> {
+        Ok(self.word(key)?.unwrap_or_default())
+    }
+    fn event(&mut self, key: &'static str) -> Result<AbilityEvent> {
+        AbilityEvent::ALL
+            .get(self.whole(key)? as usize)
+            .copied()
+            .ok_or_else(|| self.reject(key, Data("require an AbilityStandard event from 0 to 8")))
+    }
+    fn easy(&mut self) -> Result<EasyToStart> {
+        let reset = match self.whole("_resetCdStrategy")? {
+            0 => ResetAt::Never,
+            1 => ResetAt::Half,
+            2 => ResetAt::Frame,
+            3 => ResetAt::Epsilon,
+            _ => {
+                return Err(self.reject(
+                    "_resetCdStrategy",
+                    Data("require a reset strategy from 0 to 3"),
+                ));
+            }
+        };
+        Ok(EasyToStart {
+            event: self.truth("_waitForAttackEvent")?,
+            break_on_death: self.truth("_interuptIfTargetDead")?,
+            reset,
+        })
+    }
+    fn animated(&mut self) -> Result<Animated> {
+        let base = self.easy()?;
+        let source = match self.whole("_selectTargetSource")? {
+            0 => TargetSource::None,
+            1 => TargetSource::Owner,
+            2 => TargetSource::Input,
+            3 => TargetSource::Point,
+            4 => TargetSource::Grid,
+            _ => {
+                return Err(
+                    self.reject("_selectTargetSource", Data("require a source from 0 to 4"))
+                );
+            }
+        };
+        let timing = match self.whole("_selectTargetTiming")? {
+            0 => TargetTiming::Start,
+            1 => TargetTiming::Each,
+            2 => TargetTiming::Lost,
+            3 => TargetTiming::First,
+            _ => {
+                return Err(
+                    self.reject("_selectTargetTiming", Data("require a timing from 0 to 3"))
+                );
+            }
+        };
+        let key = self.text("_cooldownKey")?;
+        let clock = match self.whole("_timeMode")? {
+            0 => Clock::Attack,
+            1 => Clock::Animation,
+            2 => Clock::Specified,
+            3 => Clock::Board(key.into()),
+            _ => {
+                return Err(self.reject("_timeMode", Data("require a clock from 0 to 3")));
+            }
+        };
+        let face = match (
+            self.truth("_faceToTarget")?,
+            self.truth("_faceToDefault")?,
+            self.truth("_faceToFront")?,
+            self.truth("_faceToFirstCastTarget")?,
+        ) {
+            (true, ..) => Face::Target,
+            (_, true, ..) => Face::Default,
+            (_, _, true, _) => Face::Front,
+            (_, _, _, true) => Face::First,
+            _ => Face::Keep,
+        };
+        let keys: [Arc<str>; 3] = [
+            self.text("_animKey")?.into(),
+            self.text("_downAnimKey")?.into(),
+            self.text("_upAnimKey")?.into(),
+        ];
+        if base.event || matches!(clock, Clock::Animation) {
+            for (key, field) in keys.iter().zip(["_animKey", "_downAnimKey", "_upAnimKey"]) {
+                self.check(
+                    key.is_empty() || self.has_clip(key),
+                    field,
+                    Abilities("require a clip of the unit's own skeleton for timing"),
+                );
+            }
+        }
+        Ok(Animated {
+            force_face: self.truth("_forceFaceToDirection")?,
+            first_down: self.truth("_checkFaceToFirstCastTargetDownAttack")?,
+            base,
+            source,
+            timing,
+            clock,
+            face,
+            keys,
+            ends: [
+                self.text("_endAnimKey")?.into(),
+                self.text("_downEndAnimKey")?.into(),
+                self.text("_upEndAnimKey")?.into(),
+            ],
+            period: self.real("_cooldown")?,
+            delay: self.real("_preDelay")?,
+            escape: self.seconds("_escapeTime")?,
+            cap: self.real("_maxAnimScale")?,
+            include: self.truth("_alwaysIncludeTarget")?,
+            empty: self.truth("_allowNoTarget")?,
+            only_last: self.truth("_onlyPlayEndAnimWhenIsLastAbility")?,
+            slow: self.truth("_affectedBySlowDown")?,
+            ignore_palsy: self.truth("_ignorePalsyInterrupt")?,
+            buffs: self.buffs("_activeBuffs")?,
+        })
+    }
+    fn damage(&mut self, key: &'static str) -> Result<Option<DamageType>> {
+        match self.whole(key)? {
+            0 => Ok(None),
+            1 => Ok(Some(DamageType::Physical)),
+            2 => Ok(Some(DamageType::Arts)),
+            3 => Ok(Some(DamageType::Pure)),
+            _ => Err(self.reject(
+                key,
+                Abilities("require none, physical, magical or pure damage"),
+            )),
+        }
+    }
+    fn attack_type(&mut self) -> Result<u8> {
+        match self.whole("_attackType")? {
+            n @ (0 | 1 | 2 | 4) => Ok(n as u8),
+            8 => Ok(crate::entity::ADDITION),
+            _ => Err(self.reject("_attackType", Data("require a SourceAttackType"))),
+        }
+    }
+    fn basic(&mut self) -> Result<BasicAttack> {
+        let element = match self.whole("_elementDamageType")? {
+            0 => None,
+            n => Some(
+                ELEMENTS
+                    .iter()
+                    .copied()
+                    .find(|&e| e as i32 == n)
+                    .ok_or_else(|| {
+                        self.reject("_elementDamageType", Data("require an ElementType"))
+                    })?,
+            ),
+        };
+        let kind = self
+            .damage("_damageType")?
+            .ok_or_else(|| self.reject("_damageType", Abilities("require a main damage type")))?;
+        Ok(BasicAttack {
+            base: self.animated()?,
+            kind,
+            extra: self.damage("_extraDamageType")?,
+            scale: Fp::from_float(self.real("_atkScale")?),
+            key: self.text("_atkScaleKey")?,
+            attack: self.attack_type()?,
+            dynamic: self.truth("_useDynamicAttackType")?,
+            deliver: self.truth("_deliveryParaWhenReplaceActionNode")?,
+            element,
+            ratio: self.real("_epDamageRatio")?,
+        })
+    }
+    fn heal(&mut self, ranged: bool) -> Result<heal::Heal> {
+        Ok(heal::Heal {
+            base: self.animated()?,
+            hp_ratio: self.truth("_isHpRatio")?,
+            continuous: self.truth("_isCont")?,
+            ignore_free: self.truth("_ignoreHealFree")?,
+            no_node: self.truth("_hasNoActionNode")?,
+            ep: self.truth("_applyEPHeal")?,
+            scale_ep: self.truth("_applyHealScaleToEPHealScale")?,
+            force_cached: ranged && self.truth("_useCachedAtkOnly")?,
+        })
+    }
+    /// What only a MultiRangedAttack says of its projectiles.
+    fn several(&mut self) -> Result<attack::Several> {
+        let (many, one) = (
+            self.truth("_useMultiAdditionalProjectiles")?,
+            self.text("_additionalProjectile")?,
+        );
+        let (field, names) = match self.words("_additionalProjectiles")? {
+            names if many && !names.is_empty() => ("_additionalProjectiles", names),
+            _ if one.is_empty() => ("_additionalProjectile", Vec::new()),
+            _ => ("_additionalProjectile", vec![one]),
+        };
+        let mut later = Vec::new();
+        for name in &names {
+            later.push(self.projectile(field, name)?);
+        }
+        let field = "_hookTheLastProjectile";
+        let last = self.text(field)?;
+        let last = (!last.is_empty()).then(|| self.projectile(field, &last));
+        let used = self.truth("_enableMountPointGroup")?;
+        let points = self.mounts("_mountPointGroup")?;
+        Ok(attack::Several {
+            later,
+            last: last.transpose()?,
+            mounts: if used { points } else { Vec::new() },
+            first_places: self.truth("_castToFirstRoundTargetLocationsAtProjectileBirth")?,
+        })
+    }
+    fn mounts(&mut self, field: &'static str) -> Result<Vec<MountKind>> {
+        let points = self.numbers(field)?.into_iter();
+        every(points.map(|point| mount(self, field, point)))
+    }
+    fn mount(&mut self) -> Result<MountKind> {
+        let field = "_mountPointType";
+        let number = self.whole(field)?;
+        mount(self, field, number)
+    }
+    fn mount_group(&mut self) -> Result<Option<MountGroup>> {
+        let used = self.truth("_useMountGroup")?;
+        let mut group = None;
+        self.below("_mountGroup", &mut |f| {
+            let random = f.whole("loopType")? == 0;
+            let points = f.numbers("mountPoints")?.into_iter();
+            let points = every(points.map(|point| mount(f, "mountPoints", point)))?;
+            group = Some(MountGroup { random, points });
+            Ok(())
+        })?;
+        Ok(group.filter(|_| used))
+    }
+    fn shot(&mut self) -> Result<Arc<ProjectileData>> {
+        let key = self.text("_projectileKey")?;
+        self.projectile("_projectileKey", &key)
+    }
+    fn index(&self, field: &'static str, n: i32) -> Result<usize> {
+        let index = usize::try_from(n).ok().filter(|&i| i < self.children());
+        let rule = Data("require an index of a child ability");
+        index.ok_or_else(|| self.reject(field, rule))
+    }
+    fn group_period(&mut self) -> Result<usize> {
+        self.flags(Abilities, &[("_category", 4)]);
+        let index = self.whole("_coolDownAbilityIndex")?;
+        self.index("_coolDownAbilityIndex", index)
+    }
+}
+pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(attack::MeleeAttack {
+        base: r.basic()?,
+        input_first: r.truth("_alwaysPutIncludeTargetFirst")?,
+    }))
+}
+pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
+    shooting(r, Ok(ranged::Plain))
+}
+fn several(r: &mut Row<'_>) -> Result<Class> {
+    let kind = r.several();
+    shooting(r, kind)
+}
+fn shooting<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Class> {
+    // Only the preloading asks for them (303185C).
+    r.ignore(Unused::Battle, &["_extraProjectileKeys"]);
+    let to = match r.whole("_projectileDestination")? {
+        0 => Destination::Target,
+        1 => Destination::Input,
+        2 => Destination::TargetPlace,
+        3 => Destination::TargetTile,
+        4 => Destination::OverTile,
+        _ => {
+            let rule = Data("require a ProjectileDestinationType");
+            return Err(r.reject("_projectileDestination", rule));
+        }
+    };
+    let (point, tile) = (
+        r.truth("_emitToInputPosWhenTargetIsInvalid")?,
+        r.truth("_emitToInputRootTileWhenTargetIsInvalid")?,
+    );
+    // 302DF04 asks for the tile first.
+    let lost = match (tile, point) {
+        (true, _) => Lost::Tile,
+        (_, true) => Lost::Point,
+        _ => Lost::Nowhere,
+    };
+    let (cached, transfers) = (r.truth("_useCachedAtkOnly")?, r.truth("_transferSource")?);
+    let (at_end, least) = (
+        r.truth("_waitForAnimEndWhenProjectileInvalid")?,
+        r.real("_minPostDelayWhenProjectileInvalid")?,
+    );
+    // A missing projectile does not hide what else is refused.
+    let (base, shot) = (r.basic(), r.shot());
+    let own = Shooting {
+        shot: shot?,
+        mount: r.mount()?,
+        group: r.mount_group()?,
+        to,
+        lost,
+        cached: cached.then_some(transfers),
+        waits: r.truth("_waitForProjectileInvalid")?,
+        keeps: r.truth("_notClearProjectileWhenCastEnd")?,
+        tells_end: r.truth("_fireAttackFinishWhenProjectileInvalid")?,
+        anim_end: at_end.then_some(least),
+        tells_start: r.truth("_fireCreateProjectileEvent")?,
+    };
+    Ok(Arc::new(Ranged {
+        base: base?,
+        own,
+        kind: kind?,
+    }))
+}
+fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
+    r.flags(Abilities, &[("_splitDamage", 0)]);
+    let mut refresh_target = None;
+    if !ranged {
+        let field = "_refreshInputTargetTrigger";
+        if r.truth("_refreshInputTargetOnCheckSpell")? {
+            let trigger = r.trigger(field)?.map(attack::Refresh::Trigger);
+            refresh_target = Some(trigger.unwrap_or(attack::Refresh::Current));
+        } else {
+            r.ignore(Unused::Native, &[field]);
+        }
+    }
+    Ok(Arc::new(attack::MultiAttack {
+        base: read(r)?,
+        additional: r.whole("_additionalTimes")?,
+        delta: r.real("_triggerDelta")?,
+        events: r.truth("_waitAttackEventForAllAttacks")?,
+        first_actions: ranged && r.truth("_onlyFeedActionsToFirstOne")?,
+        first_buffs: r.truth("_onlyFeedActiveBuffToFirstOne")?,
+        last_buffs: r.truth("_onlyFeedActiveBuffToLastOne")?,
+        single_after_first: ranged && r.truth("_limitToOneTargetAfterFirstRound")?,
+        refresh_times: r.truth("_refreshTimesOnCastStart")?,
+        refresh_check: !ranged && r.truth("_refreshTimesOnCheckAnotherSpell")?,
+        wait_attack: r.truth("_waitForAttackEvent")?,
+        refresh_target,
+        min_post: if ranged {
+            Fp::from(0)
+        } else {
+            Fp::from_float(r.real("_minPostDelay")?)
+        },
+    }))
+}
+
+pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_passiveBuffs")?;
+    r.passive(buffs);
+    Ok(Arc::new(buff::ActiveBuff {
+        base: r.easy()?,
+        buffs: r.buffs("_buffs")?,
+        casting: r.truth("_waitForCasting")?,
+        update_on_spell: r.truth("_updateLifetimeWhenSpellStart")?,
+        early: r.truth("_checkBuffEarlyFinish")?,
+        ignore_infinite: r.truth("_ignoreInfiniteBuffCooldown")?,
+        duration: r.truth("_enableUpdateCooldown")?,
+        pre: Fp::from_float(r.real("_preDelay")?),
+        escape: Fp::from_float(r.real("_escapeTime")?),
+    }))
+}
+pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    r.passive(buffs);
+    Ok(Arc::new(passive::Passive))
+}
+pub(in crate::parts) fn attachment(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    r.passive(buffs);
+    let families = r.whole("_targetFamilyMask")? as u32;
+    if families & !31 != 0 {
+        return Err(r.reject(
+            "_targetFamilyMask",
+            Data("require only ability family bits"),
+        ));
+    }
+    Ok(Arc::new(passive::PassiveAttachment {
+        families,
+        buffs: r.buffs("_additiveActiveBuffs")?,
+        key: r.text("_probKey")?,
+        check: r.validator("_targetValidator")?,
+    }))
+}
+pub(in crate::parts) fn toggle(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    r.passive(buffs);
+    let checker = r.checker("_checker");
+    Ok(Arc::new(toggle::Toggle {
+        checker: checker?,
+        inverse: r.truth("_isInverseToggle")?,
+        off_on_detach: r.truth("_setToggleFalseOnDetached")?,
+        unmanaged: r.buffs("_unmanagedBuffsWhenToggleOn")?,
+        off: r.buffs("_buffsWhenToggleOff")?,
+    }))
+}
+fn grants(r: &mut Row<'_>) -> Result<aura::Grants> {
+    let buffs = r.buffs("_passiveBuffs")?;
+    r.passive(buffs);
+    let own = match r.whole("_selfOption")? {
+        0 => aura::SelfOption::Default,
+        1 => aura::SelfOption::Include,
+        2 => aura::SelfOption::Exclude,
+        _ => {
+            return Err(r.reject("_selfOption", Data("require default, include or exclude")));
+        }
+    };
+    let check = r
+        .validator("_targetValidator")?
+        .ok_or_else(|| r.reject("_targetValidator", Data("require the aura validator")))?;
+    Ok(aura::Grants {
+        own,
+        check,
+        buffs: r.buffs("_buffs")?,
+        remove: r.truth("_removeBuffWhenAbilityDetached")?,
+    })
+}
+fn contact(r: &mut Row<'_>, real_check: bool) -> Result<Class> {
+    r.range()?;
+    Ok(Arc::new(aura::Aura {
+        grants: grants(r)?,
+        real_check,
+        leave: r.truth("_removeBuffWhenTargetLeave")?,
+        once: r.truth("_onlyAddBuffOnceForEachTarget")?,
+        fake_death: r.truth("_ignoreOwnerFakeDeath")?,
+    }))
+}
+pub(in crate::parts) fn projectiles(r: &mut Row<'_>) -> Result<Class> {
+    r.range()?;
+    r.ignore(Unused::Battle, &["_effects"]);
+    let mut check = None;
+    r.refers("_projectileValidator", &mut |own| {
+        let (checks, kind) = (
+            own.truth("_verifyProjectileType")?,
+            own.whole("_projectileType")?,
+        );
+        // No projectile only shows (ONLY_GRAPHIC) before T11.
+        own.ignore(Unused::T11, &["_graphicExclude"]);
+        check = Some(projectile_aura::Check {
+            side: own.whole("_targetSide")? as u8,
+            kind: checks.then_some(kind as u8),
+            keys: own.words("_projectileKeys")?,
+            own_only: own.truth("_onlySourceIsMe")?,
+        });
+        Ok(())
+    })?;
+    let check = check.expect("it has been read");
+    Ok(Arc::new(projectile_aura::ProjectileAura(check)))
+}
+pub(in crate::parts) fn global(r: &mut Row<'_>) -> Result<Class> {
+    let seconds = r.real("_interval")?;
+    let interval = if r.truth("_forceTick")? {
+        let period = Fp::from_float(seconds);
+        if period <= Fp::from(0) {
+            return Err(r.reject("_interval", Data("require a positive refresh period")));
+        }
+        Some(period)
+    } else {
+        None
+    };
+    r.ignore(Unused::Battle, &["_onlyDetectCurrentMapLayer"]);
+    Ok(Arc::new(aura::GlobalAura {
+        grants: grants(r)?,
+        interval,
+        only_initial: r.truth("_onlyDetactTargetWhenStarted")?,
+        listen_reborn: r.truth("_listenUnitRebornEvent")?,
+        remove_first: r.truth("_tryRemoveBuffFirstWhenReborn")?,
+        durable: r.truth("_useDurableRallyPointLikeSwitch")?,
+        disappear: r.truth("_clearBuffsWhenDisappear")?,
+        by_key: r.truth("_forceRemoveAllBuffsByKey")?,
+        include_reborn: r.truth("_removeBuffIncludeReborning")?,
+        exclude_reborn: r.truth("_excludeReborningEntity")?,
+    }))
+}
+
+fn group<G: group::Plan>(
+    plan: G,
+    clear: bool,
+    interrupt: bool,
+    escape: bool,
+    r: &mut Row<'_>,
+) -> Result<Class> {
+    let speed = match r.whole("_timeMode")? {
+        0 => true,
+        1..=3 => false,
+        _ => return Err(r.reject("_timeMode", Data("require a clock from 0 to 3"))),
+    };
+    Ok(Arc::new(group::Group {
+        plan: Arc::new(plan),
+        speed,
+        after_attach: r.truth("_updateCooldownAfterSubAbilitiesAttached")?,
+        clear,
+        interrupt,
+        escape,
+    }))
+}
+pub(in crate::parts) fn parallel(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_abilities")?;
+    let main = r.child("_mainAbility")?;
+    group(
+        group::Parallel {
+            check_children: r.truth("_alsoCheckChildrenAffecting")?,
+            finish_all: r.truth("_finishAllAbilitiesIfOneFinish")?,
+            main,
+        },
+        true,
+        r.truth("_alsoInterruptSubAbilities")?,
+        r.truth("_useEscaptime")?,
+        r,
+    )
+}
+pub(in crate::parts) fn sequence(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_abilities")?;
+    let field = "_interruptableSubAbilityIndice";
+    let indices = r.numbers(field)?.into_iter();
+    let interruptible = every(indices.map(|n| r.index(field, n)))?;
+    let enabled = r.truth("_enableLoop")?;
+    let loops = r.loops(enabled)?.into_iter();
+    let loops = every(loops.map(|(n, check)| Ok((r.index("loopIndex", n)?, check))))?;
+    group(
+        group::Sequence {
+            skip_repeated_data: r.truth("_setDataExceptRedundance")?,
+            stop_if_idle: r.truth("_stopMoveNextWhenNotCasting")?,
+            longest: r.truth("_useLongestAbilityCooldown")?,
+            always_next: r.truth("_alwaysNext")?,
+            skip_failed: r.truth("_forceNextIfCastFail")?,
+            check: r.truth("_checkCanUseSubAbility")?,
+            fire: r.truth("_fireCastStartEventWhenCast")?,
+            stop: r.truth("_alsoStopSubAbilityAffect")?,
+            reset: r.truth("_alsoResetSubAbilityCooldown")?,
+            interruptible,
+            stop_on_death: r.truth("_interruptIfTargetDead")?,
+            at_point: r.truth("_castToInputPosIfTargetInvalid")?,
+            loops,
+        },
+        true,
+        r.truth("_alsoInterruptCurrentSubAbility")?,
+        false,
+        r,
+    )
+}
+pub(in crate::parts) fn first_succeed(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_abilities")?;
+    group(
+        group::FirstSucceed {
+            index: r.group_period()?,
+            follow: r.truth("_fixAffectingAbilityParam")?,
+        },
+        r.truth("_clearInternalCooldownWhenFinish")?,
+        r.truth("_alsoInterruptCurrentSubAbility")?,
+        r.truth("_useEscaptime")?,
+        r,
+    )
+}
+pub(in crate::parts) fn selectable(r: &mut Row<'_>) -> Result<Class> {
+    let slots = r.add_children("_abilityConfigs")?;
+    let escape = r.truth("_useSubAbilityEscapeTime")?;
+    let index = r.whole("_escapeTimeAbilityIndex")?;
+    let escape_index = if !escape || index == -1 {
+        None
+    } else {
+        Some(r.index("_escapeTimeAbilityIndex", index)?)
+    };
+    group(
+        group::Selectable {
+            slots,
+            index: r.group_period()?,
+            sequential: r.truth("_selectAbilitySequentially")?,
+            first_changed: r.truth("_firstAttackIfAbilityChanged")?,
+            follow: r.truth("_updateCooldownBySubAbilityCooldownDuringCasting")?,
+            reset: r.truth("_resetSubAbilities")?,
+            reset_cd: r.truth("_resetSubAbilityCooldown")?,
+            extend: r.truth("_updateSubAbilitiesWhenExtendUpdated")?,
+            check_always: r.truth("_checkIAlwaysTriggerBySubAbility")?,
+            sub_precast: r.truth("_useCurAbCheckAtPreCastPhase")?,
+            current_only: r.truth("_finishByCbOnlyFromSubAbility")?,
+            escape_index,
+        },
+        r.truth("_clearInternalCooldownWhenFinish")?,
+        true,
+        escape,
+        r,
+    )
+}
+pub(in crate::parts) fn random(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_abilities")?;
+    let weighted = r.truth("_isConfigurableProb")?;
+    let all = r.truth("_selectAllAtLeastOnce")?;
+    let different = r.truth("_diffFromLastOneIfNotFirst")?;
+    let keys = r.words("_probKeyList")?;
+    let draw = match r.whole("_selectMethod")? {
+        1 => group::Draw::Loop,
+        0 if weighted => {
+            if keys.len() != r.children() {
+                return Err(r.reject("_probKeyList", Data("require one weight key per child")));
+            }
+            group::Draw::Weighted(keys)
+        }
+        0 if all => group::Draw::All,
+        0 if different => group::Draw::Different,
+        0 => group::Draw::Uniform,
+        _ => return Err(r.reject("_selectMethod", Data("require random or loop"))),
+    };
+    group(
+        group::Random {
+            index: r.group_period()?,
+            draw,
+        },
+        r.truth("_clearInternalCooldownWhenFinish")?,
+        r.truth("_alsoInterruptCurrentSubAbility")?,
+        false,
+        r,
+    )
+}
+
+pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
+    let maximum = r.whole("_maxTarget")?;
+    let load = r.truth("_loadMaxTargetFromBlackboard")?;
+    let condition = match r.whole("_extraCondition")? {
+        0 => hook::Condition::Always,
+        1 => hook::Condition::Fewer { maximum, load },
+        2 => hook::Condition::Absent,
+        _ => {
+            return Err(r.reject(
+                "_extraCondition",
+                Data("require none, fewer targets or no override"),
+            ));
+        }
+    };
+    Ok(Arc::new(hook::BuffToOwner {
+        condition,
+        when: r.event("_extraConditionTiming")?,
+        event: r.event("_runActionOnEvent")?,
+        once: r.truth("_onlyRunOnce")?,
+        buffs: r.buffs("_buffs")?,
+    }))
+}
+pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.flags(
+        Abilities,
+        &[("_persistRemainingCountToSharedBlackboard", 0)],
+    );
+    r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
+    Ok(Arc::new(counter::EventCounter {
+        event: r.event("_countEvent")?,
+        alternate: r.truth("_useAnotherBBKey")?,
+        maximum: r.whole("_triggerTimeCount")?,
+        cost: r.whole("_expendPerTrigger")?,
+        repeat: r.truth("_ignoreTriggerOnce")?,
+        after_end: r.truth("_resetAfterEnd")?,
+        immediate: r.truth("_resetImmediatelyWhenProgressEnd")?,
+        attack_finish: r.truth("_resetWhenAttackFinished")?,
+        wait_period: r.truth("_forceAbilityWaitForPeriodWhenFinalCastEnd")?,
+        recover_limit: r
+            .truth("_overrideRecoverCountLimit")?
+            .then_some(r.whole("_recoverCountLimit")?),
+    }))
+}
+pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
+    let mut bundle = |key| -> Result<[Arc<str>; 3]> {
+        let mut names = Vec::new();
+        r.below(key, &mut |f| {
+            for field in ["beginAnim", "loopAnim", "endAnim"] {
+                names.push(f.word(field)?.unwrap_or_default().into());
+            }
+            Ok(())
+        })?;
+        Ok(names.try_into().expect("one for each of the three"))
+    };
+    let (default, down, up) = (bundle("_default")?, bundle("_down")?, bundle("_up")?);
+    r.flags(Abilities, &[("_earlyFinishEndIdleAnimation", 0)]);
+    Ok(Arc::new(animation::Channeling {
+        default,
+        down: r.truth("_overrideDownAnimation")?.then_some(down),
+        up: r.truth("_overrideUpAnimation")?.then_some(up),
+        front: r.truth("_faceToFront")?,
+        face_default: r.truth("_faceToDefault")?,
+        wait_finish: r.truth("_waitForAttachFinishEvent")?,
+        attack_finish: r.truth("_fireAttackFinishEvent")?,
+        finish_delay: r
+            .truth("_delayToFireAttackSkillEvent")?
+            .then_some(r.real("_delaySecond")?),
+        anim_end: r.truth("_fireAnimEndEvent")?,
+        skip_on_recovery: r.truth("_dontPlayBeginAnimFromInterrupted")?,
+        first_only: r.truth("_onlyPlayBeginAnimWhenFirstAttack")?,
+        end_delay: r
+            .truth("_delayToAnimateEndAnimation")?
+            .then_some(r.real("_delayToAnimateEndAnimationTime")?),
+        idle: r.truth("_playIdleAnimInTheEnd")?,
+    }))
+}
+
+pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(action::EmptyAbility))
+}
+pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(r.animated()?))
+}
+pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
+    multi(r, melee, false)
+}
+pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
+    multi(r, several, true)
+}
+pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(r.heal(false)?))
+}
+pub(in crate::parts) fn ranged_heal(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(heal::RangedHeal {
+        base: r.heal(true)?,
+        shot: r.shot()?,
+        mount: r.mount()?,
+    }))
+}
+pub(in crate::parts) fn to_owner(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(action::ToOwner {
+        base: r.animated()?,
+        actions: r.actions()?,
+    }))
+}
+pub(in crate::parts) fn to_target(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(action::ToTarget {
+        base: r.animated()?,
+        actions: r.actions()?,
+        attack: r.attack_type()?,
+        dynamic: r.truth("_useDynamicAttackType")?,
+    }))
+}
+pub(in crate::parts) fn taken_damage(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(passive::TakenDamage {
+        actions: r.actions()?,
+        buffs: r.buffs("_buffs")?,
+        include_self: r.truth("_alwaysIncludeSelf")?,
+    }))
+}
+pub(in crate::parts) fn contacts(r: &mut Row<'_>) -> Result<Class> {
+    contact(r, false)
+}
+pub(in crate::parts) fn real_check(r: &mut Row<'_>) -> Result<Class> {
+    contact(r, true)
+}
+pub(in crate::parts) fn eliminate(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(projectile_aura::Eliminate(r.animated()?)))
+}
+pub(in crate::parts) fn move_scale(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(projectile_aura::MoveScale(r.real("_moveScale")?)))
+}
+pub(in crate::parts) fn prob_eliminate(r: &mut Row<'_>) -> Result<Behaviour> {
+    let shown = ["_effectOnEliminatePos", "_audioSignalWhenEliminate"];
+    r.ignore(Unused::Battle, &shown);
+    let on_enter = r.truth("_eliminateOnEnter")?;
+    Ok(Arc::new(projectile_aura::ProbEliminate { on_enter }))
+}
+pub(in crate::parts) fn no_pre(r: &mut Row<'_>) -> Result<Behaviour> {
+    let cap = r.real("_maxAnimScale")?;
+    r.check(
+        cap.is_finite() && cap > 0.,
+        "_maxAnimScale",
+        Data("require finite positive scale"),
+    );
+    Ok(Arc::new(animation::NoPre {
+        first: r.text("_animWithPre")?.into(),
+        next: r.text("_animNoPre")?.into(),
+        end: r.text("_endAnim")?.into(),
+        cap,
+    }))
+}
+pub(in crate::parts) fn after_affecting(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(hook::AfterAffecting {
+        buffs: r.buffs("_buffs")?,
+        stop_only: r.truth("_onlyCheckOnStopAffect")?,
+    }))
+}
+pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(hook::During {
+        start: r.event("_startEvent")?,
+        end: r.event("_endEvent")?,
+        buffs: r.buffs("_buffs")?,
+        force: r.truth("_forceFinishBuffOnCastEnd")?,
+    }))
+}
+pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(scale::TraitAttack {
+        default: r.real("_defaultValue")?,
+        overwrite: r.truth("_overwrite")?,
+    }))
+}
+pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(Blocked {
+        min: r.whole("_blockMinCnt")?,
+        max: r.whole("_blockMaxCnt")?,
+        use_min: r.truth("_useBlockAsMin")?,
+        buffs: r.buffs("_buffsToBlockee")?,
+    }))
+}

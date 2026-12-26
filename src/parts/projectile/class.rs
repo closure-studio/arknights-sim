@@ -227,9 +227,10 @@ impl Lasso {
             Link::own_mut(b, id).target = Some(target);
         }
         let again = self.base.keeps_hitting;
+        let host = me.lock(b).map(|id| b.shot(id).host);
         let mut step = 0;
         b.start_battle_coroutine(
-            None,
+            host,
             Routine::new(move |b| {
                 // Its host is the projectile: it ends with it.
                 let Some(id) = me.lock(b) else {

@@ -856,12 +856,23 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
     ] {
         assert_eq!(why(class, name, &value), None, "{name}");
     }
-    for (class, name, value) in [
-        (HEAL, "_useCachedAtkOnly", json!(2)),
-        (HEAL, "_projectileKey", json!("missing_projectile")),
-        (HEAL, "_escapeTime", json!("bf800000")),
-        (HEAL, "_escapeTime", json!("7fc00000")),
-        (ADVANCED, "_postFilter", json!(9)),
+    let seconds = "require nonnegative FP-representable seconds";
+    for (class, name, value, reason) in [
+        (HEAL, "_useCachedAtkOnly", json!(2), "require 0 or 1"),
+        (
+            HEAL,
+            "_projectileKey",
+            json!("missing_projectile"),
+            "missing_projectile: require the prefab of this projectile",
+        ),
+        (HEAL, "_escapeTime", json!("bf800000"), seconds),
+        (HEAL, "_escapeTime", json!("7fc00000"), seconds),
+        (
+            ADVANCED,
+            "_postFilter",
+            json!(9),
+            "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14 and 27 come before P6",
+        ),
     ] {
         let error = why(class, name, &value);
         let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
@@ -871,8 +882,8 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
             "_attackTrigger.selector"
         };
         let expected = format!("{SPOT}._modes[1].{slot}.{name}");
-        let rest = error.split(&expected).nth(1).unwrap_or("");
-        assert!(rest.contains(": require "), "{error}");
+        let own = |line: &str| line.contains(&expected) && line.ends_with(reason);
+        assert!(error.lines().any(own), "{expected}: {reason}\n{error}");
     }
     // A projectile carries the actions of whichever ability launches it.
     assert_eq!(why(HEAL, "_preDelay", &json!("40000000")), None);

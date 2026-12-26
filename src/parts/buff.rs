@@ -9,6 +9,7 @@ use crate::entity::{
 use crate::read::Rule::{self, Data};
 use crate::read::{Faults, Field, Fields, Log, Result, Table, Unused, every};
 use crate::trace::token;
+use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -118,18 +119,9 @@ impl BuffTable {
         Self(Table::new(root.join(TABLE)))
     }
 
-    /// The `templateKey` of what the `request` means, if there is one.
-    pub fn template(&self, log: &Log, request: &Request) -> Result<Option<String>> {
-        match request {
-            Request::Own(data) => Ok(data.template.clone()),
-            Request::Entry { key, .. } => self.template_of(log, key),
-        }
-    }
-
-    /// The `templateKey` of the entry `key`, if there is one.
-    pub fn template_of(&self, log: &Log, key: &str) -> Result<Option<String>> {
-        let entry = self.0.get(log, key)?;
-        Ok(entry.and_then(|entry| Some(entry["templateKey"].as_str()?.to_owned())))
+    /// The entry `key`, if there is one.
+    pub fn raw(&self, log: &Log, key: &str) -> Result<Option<Value>> {
+        self.0.get(log, key)
     }
 
     /// BuffDBUtil.TryGetBuff 2BFC1EC, whose template [`super::node::Templates`] looks up.

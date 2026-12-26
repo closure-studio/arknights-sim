@@ -130,22 +130,23 @@ fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
         return Vec::new();
     }
     let kind = |value: &Value| Some(MountKind(u8::try_from(value.as_i64()?).ok()?));
-    if d.is("_useMountGroup", 1) {
-        let Ok(group) = d.get("_mountGroup") else {
-            return Vec::new();
-        };
-        let points = group.get("mountPoints").ok();
-        let points = points.as_ref().and_then(|points| points.elements().ok());
-        return points
+    let all = |points: Slot<'_, '_>| -> Vec<_> {
+        let points = points.elements().into_iter().flatten();
+        points.filter_map(|p| kind(p.field.value)).collect()
+    };
+    let mut mounts = match d.get("_mountGroup") {
+        Ok(group) if d.is("_useMountGroup", 1) => group.get("mountPoints").map_or(Vec::new(), all),
+        _ => d
+            .value("_mountPointType")
+            .and_then(kind)
             .into_iter()
-            .flatten()
-            .filter_map(|p| kind(p.field.value))
-            .collect();
+            .collect(),
+    };
+    // Of the first spells of a MultiRangedAttack.
+    if d.is("_enableMountPointGroup", 1) {
+        mounts.extend(d.get("_mountPointGroup").map_or(Vec::new(), all));
     }
-    d.value("_mountPointType")
-        .and_then(kind)
-        .into_iter()
-        .collect()
+    mounts
 }
 
 pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
@@ -518,7 +519,7 @@ fn read_mode(
         .trigger
         .as_ref()
         .map(|t| {
-            search::any_trigger(&f.below("_attackTrigger."), h, t.path_id, src.character)
+            search::any_trigger(&f.below("_attackTrigger."), h, t.path_id)
                 .map(|t| t.set_up(src.searches))
         })
         .transpose()?;
@@ -528,7 +529,7 @@ fn read_mode(
             return Ok(None);
         };
         let component = h.components.get(&k).ok_or_else(invalid)?;
-        let selector = search::selector(f, h, Some(component.id), src.character, false)?;
+        let selector = search::selector(f, h, Some(component.id), false)?;
         Ok(Some(selector.set_up(src.searches)))
     };
     let primary = own
@@ -766,7 +767,6 @@ impl PrefabData {
             .or_else(|| self.asset_record(AssetKind::Character, key))
             .unwrap();
         self.with_hierarchy(log, text, |h| {
-            let character = self.enemy_record(key).is_none();
             let mut searches = Searches::default();
             let mut parts = Components::default();
             let clips = if resources {
@@ -779,7 +779,6 @@ impl PrefabData {
             let board = Blackboard::default();
             let mut src = Sources {
                 hierarchy: h,
-                character,
                 searches: &mut searches,
                 prefabs: self,
                 board: &board,
@@ -866,7 +865,6 @@ impl PrefabData {
                 let mut read = |log: &Log| {
                     let mut src = Sources {
                         hierarchy: h,
-                        character,
                         searches: &mut searches,
                         prefabs: self,
                         board: &board,
@@ -915,7 +913,6 @@ impl PrefabData {
                 let path = format!("{key}._commonAbilities");
                 let mut src = Sources {
                     hierarchy: h,
-                    character,
                     searches: &mut searches,
                     prefabs: self,
                     board: &modes[0].data.board,
@@ -986,7 +983,6 @@ impl PrefabData {
             let mut parts = Components::from_specs(std::mem::take(&mut combat.abilities));
             let mut src = Sources {
                 hierarchy: h,
-                character: true,
                 searches: Arc::make_mut(&mut combat.searches),
                 prefabs: self,
                 board: &data.board,

@@ -325,7 +325,8 @@ impl UnitClass for EnemyClass {
         let uid = battle.instance_uid(id);
         battle.common_recycle(id);
         battle.emit(BattleEvent::EnemyRecycled, id, Arg::Nothing);
-        let (template, kept) = (battle.enemy(id).template(), battle.unit(id).kept());
+        let kept = battle.unit(id).kept(battle.ability_position(id));
+        let template = battle.enemy(id).template();
         let counts = battle.pool_enemy(template, kept);
         battle.record(Event::Recycle { uid, counts });
     }

@@ -28,6 +28,7 @@ enum Action {
     Update(bool),
     Selector(String, bool, i32, Option<String>),
     Trigger(bool),
+    /// Whom it is cast on, and whether that is the source of the projectile if there is nobody.
     Auto(bool, Option<(ActionTargetType, bool)>),
     Sp {
         cost: Option<String>,
@@ -184,6 +185,7 @@ impl ActionNode for Node {
                 if *check && !b.skill_available(id) {
                     return false;
                 }
+                // 32AA9AC: only look up the projectile source on a miss with fallback enabled.
                 return if let Some((t, fallback)) = input {
                     let target = b.action_target(s, *t).or_else(|| {
                         if *fallback {

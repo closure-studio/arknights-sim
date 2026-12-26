@@ -2,14 +2,16 @@
 use super::options::selector_options;
 use super::sort::hp_ratio;
 use crate::engine::{
-    BattleController, Blackboard, By, Fp, Given, InstanceId, ObjectPtr, OptionsData, Selector,
-    SelectorClass, SelectorRef, Sort,
+    BattleController, Blackboard, By, Fp, Given, InstanceId, ObjectPtr, OptionsData, Reference,
+    Selector, SelectorClass, SelectorRef, Sort,
 };
 use crate::entity::FLAGS;
-use crate::math::Vec2;
+use crate::math::{EPS, Vec2};
 use crate::parts::sorts;
 use crate::read::Rule::Scope;
 use crate::read::{Fields, Result};
+use crate::sort::legacy_sort;
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 /// Of SourceApplyWay.
@@ -120,33 +122,28 @@ impl Advanced {
         found: &mut Vec<InstanceId>,
     ) {
         let selector = battle.selector(own);
-        let (most, owner) = (selector.given.most, selector.owner.lock(battle));
-        // shortcut: a projectile whose source has left takes those it finds by their UID, and not by the kind
-        // of its selector; a sort by the last state of the source needs that state kept.
+        let (most, owner) = (selector.given.most, battle.selector_owner(selector));
         let Some(owner) = owner else {
-            found.truncate(match selector.left {
-                Some(_) => most,
-                None => 0,
-            });
+            found.clear();
             return;
         };
         if self.excludes_owner && self.options.side == ALLY {
-            found.retain(|&id| id != owner);
+            found.retain(|&id| Some(id) != owner.id);
         }
         // 2AB7418: sorting may use the input, but owner exclusion never does.
-        let owner = selector
+        let by = selector
             .ability
             .as_ref()
             .filter(|_| self.from_input)
             .and_then(|a| battle.input_target(a))
-            .unwrap_or(owner);
+            .map_or(owner, |id| battle.reference(id));
         if self.taunt_last {
             // 2B021AC.
-            battle.rank(found, self.sort, owner, MOST as usize);
+            battle.rank(found, self.sort, &by, MOST as usize);
             found.sort_by_key(|&id| -battle.unit(id).taunt());
             found.truncate(most);
         } else {
-            battle.rank(found, self.sort, owner, most);
+            battle.rank(found, self.sort, &by, most);
         }
     }
 }
@@ -431,7 +428,7 @@ pub(in crate::parts) fn secondary_filter(f: &mut dyn Fields) -> Result<Arc<dyn S
 
 impl Preference {
     /// _CheckSecondFilter 2B19B58.
-    fn takes(&self, battle: &BattleController, owner: InstanceId, id: InstanceId) -> bool {
+    fn takes(&self, battle: &BattleController, owner: &Reference, id: InstanceId) -> bool {
         match self {
             Self::Flyer => !battle.on_ground(id),
             Self::Way(way) => battle.all_apply_way(id) & way != 0,
@@ -442,9 +439,11 @@ impl Preference {
                 sourced,
                 without,
             } => {
-                let by = match sourced {
-                    true => By::Only(Some(owner)),
-                    false => By::Anyone,
+                let by = match (sourced, owner.id) {
+                    (false, _) => By::Anyone,
+                    (true, Some(owner)) => By::Only(Some(owner)),
+                    // Nobody has one from a unit that is gone.
+                    (true, None) => return *without,
                 };
                 battle.enabled_buffs(id, key, by).next().is_some() != *without
             }
@@ -471,15 +470,15 @@ impl SelectorClass for Preferring {
         found: &mut Vec<InstanceId>,
     ) {
         let selector = battle.selector(own);
-        let (most, owner) = (selector.given.most, selector.owner.lock(battle));
+        let (most, owner) = (selector.given.most, battle.selector_owner(selector));
         let Some(owner) = owner else {
             found.clear();
             return;
         };
-        battle.rank(found, self.base.sort, owner, MOST as usize);
+        battle.rank(found, self.base.sort, &owner, MOST as usize);
         let mut passed = 0;
         for index in 0..found.len() {
-            if self.first.takes(battle, owner, found[index]) {
+            if self.first.takes(battle, &owner, found[index]) {
                 found.swap(passed, index);
                 passed += 1;
             }
@@ -619,7 +618,8 @@ impl SelectorClass for WithinHpRatio {
     }
 }
 
-/// SelfSelector: its own unit, without a range.
+/// LatestDeployedAllyAttackRangeSelector: the first in the attack range of its owner, and the first in that of
+/// the ally that came last, while its owner has a certain buff.
 #[derive(Debug)]
 struct Latest {
     base: Advanced,
@@ -688,12 +688,12 @@ impl SelectorClass for Latest {
             let Some(mut found) = b.search_with_range(s, &from, b.ability_position(id)) else {
                 continue;
             };
-            let by = if self.sort_by_ally { id } else { owner };
+            let by = b.reference(if self.sort_by_ally { id } else { owner });
             if self.base.taunt_last {
-                b.rank(&mut found, self.base.sort, by, MOST as usize);
+                b.rank(&mut found, self.base.sort, &by, MOST as usize);
                 found.sort_by_key(|&id| -b.unit(id).taunt());
             } else {
-                b.rank(&mut found, self.base.sort, by, 1);
+                b.rank(&mut found, self.base.sort, &by, 1);
             }
             if let Some(first) = found
                 .first()
@@ -707,11 +707,10 @@ impl SelectorClass for Latest {
     }
 }
 
-#[derive(Debug)]
-struct InputOnly(Arc<OptionsData>);
-pub(in crate::parts) fn input_only(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+/// The options that a RangeSelector itself serializes.
+fn range_options(f: &mut dyn Fields) -> Result<Arc<OptionsData>> {
     use super::options::{CATEGORIES, SIDES, motion};
-    Ok(Arc::new(InputOnly(Arc::new(OptionsData {
+    Ok(Arc::new(OptionsData {
         side: f.mask("_targetSide", SIDES)? as u8,
         motion: motion(f, "_targetMotion")?,
         category: f.mask("_targetCategory", CATEGORIES)?,
@@ -729,7 +728,74 @@ pub(in crate::parts) fn input_only(f: &mut dyn Fields) -> Result<Arc<dyn Selecto
         contained_flag: None,
         professions: 0,
         purpose: 0,
-    }))))
+    }))
+}
+
+/// NearestRangeSelector: those nearest to where it searches.
+#[derive(Debug)]
+struct Nearest {
+    /// `_maxTargetNum`, if `_limitTargetNum`.
+    limit: Option<i32>,
+    options: Arc<OptionsData>,
+}
+pub(in crate::parts) fn nearest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let (limited, most) = (f.truth("_limitTargetNum"), f.whole("_maxTargetNum"));
+    let (options, most) = (range_options(f), most?);
+    Ok(Arc::new(Nearest {
+        limit: limited?.then_some(most),
+        options: options?,
+    }))
+}
+impl SelectorClass for Nearest {
+    /// 2B11560.
+    fn read_board(&self, board: &Blackboard) -> Given {
+        let most = self.limit;
+        let most = most.map_or(MOST, |most| board.int("max_target").unwrap_or(most));
+        Given {
+            most: most.max(0) as usize,
+            options: Some(self.options.clone()),
+            ratios: (None, None),
+        }
+    }
+    /// 2B1163C with _CompareTarget 2B11814: by the square of the distance, then the highest hatred, then the
+    /// UID.
+    fn find_targets(
+        &self,
+        battle: &mut BattleController,
+        own: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let found = battle.search_range(own, at)?.into_iter();
+        let mut found: Vec<_> = found
+            .map(|id| {
+                let (x, y) = battle.ability_position(id);
+                let far = (x - at.0) * (x - at.0) + (y - at.1) * (y - at.1);
+                (far, battle.hatred(id), battle.instance_uid(id), id)
+            })
+            .collect();
+        legacy_sort(&mut found, |a, b| {
+            if a.0 < b.0 - EPS {
+                Ordering::Less
+            } else if a.0 > b.0 + EPS {
+                Ordering::Greater
+            } else if a.1.above(b.1) {
+                Ordering::Less
+            } else if a.1.below(b.1) {
+                Ordering::Greater
+            } else {
+                a.2.cmp(&b.2)
+            }
+        });
+        found.truncate(battle.selector(own).given.most);
+        Some(found.into_iter().map(|(.., id)| id).collect())
+    }
+}
+
+/// InputTargetOnlySelector.
+#[derive(Debug)]
+struct InputOnly(Arc<OptionsData>);
+pub(in crate::parts) fn input_only(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(InputOnly(range_options(f)?)))
 }
 impl SelectorClass for InputOnly {
     fn read_board(&self, _: &Blackboard) -> Given {
@@ -814,6 +880,7 @@ impl SelectorClass for Group {
     }
 }
 
+/// SelfSelector: its own unit, without a range.
 #[derive(Debug)]
 struct Itself;
 
@@ -835,13 +902,7 @@ impl SelectorClass for Itself {
         own: &SelectorRef,
         _: Vec2,
     ) -> Option<Vec<InstanceId>> {
-        Some(
-            battle
-                .selector(own)
-                .owner
-                .lock(battle)
-                .into_iter()
-                .collect(),
-        )
+        let owner = battle.selector_owner(battle.selector(own));
+        Some(owner.and_then(|owner| owner.id).into_iter().collect())
     }
 }

@@ -1,41 +1,19 @@
 //! Exercise the component readers, not class constructors with made-up fields. The small export is
 //! selected from the full scan; SKILL_PREFABS accepts the same format for a complete component census.
+use super::shipped::Shipped;
 use super::*;
 use crate::engine::Blackboard;
-use crate::parts::node::{Templates, User};
-use crate::parts::{NODES, SKILL_BEHAVIOURS, SKILL_NODES, SKILLS, TALENTS, find};
-use crate::stage::GameData;
+use crate::parts::node::{User, node_name};
+use crate::parts::{SKILL_BEHAVIOURS, SKILL_NODE_NAMES, SKILLS, TALENTS, find};
 
 // Runtime tests vary only the inputs they distinguish, on top of complete serialized components.
-fn record<T>(
-    key: &str,
-    changes: &[(&str, Value)],
-    read: impl FnOnce(&Path, &Hierarchy<'_>) -> T,
-) -> T {
+fn record<T>(key: &str, changes: &[(&str, Value)], read: impl Fn(&Path, &Hierarchy<'_>) -> T) -> T {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/skill_prefabs");
-    let file = dir.join(format!("{key}.json"));
-    Log::load(|log| {
-        let fields = dir.join("schema.json");
-        let schema = schema(Field::root(log, &fields, &log.json(&fields)?))?;
-        let mut value = log.json(&file)?;
-        for (field, new) in changes {
-            let object = value
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find_map(|v| {
-                    let names = schema[v[1].as_str().unwrap()].tree[3].as_array().unwrap();
-                    let i = names.iter().position(|f| f[1] == *field)?;
-                    Some(&mut v[2][i])
-                })
-                .unwrap_or_else(|| panic!("{key} {field}"));
-            *object = new.clone();
-        }
-        let seen = Seen::default();
-        let h = hierarchy(&file, &value, &schema, &seen).unwrap();
-        Ok(read(&file, &h))
-    })
-    .unwrap()
+    let mut result = None;
+    Shipped::scan(&dir, Some(key), changes, |file, _, h| {
+        result = Some(read(file, h))
+    });
+    result.unwrap_or_else(|| panic!("missing shipped prefab {key}"))
 }
 
 pub(crate) fn skill_part(key: &str, changes: &[(&str, Value)]) -> skill::SkillPart {
@@ -106,13 +84,9 @@ fn nodes(value: &Value, visit: &mut impl FnMut(&str, &Value)) {
     match value {
         Value::Array(values) => values.iter().for_each(|v| nodes(v, visit)),
         Value::Object(map) => {
-            if let Some(name) = map
-                .get("$type")
-                .and_then(Value::as_str)
-                .and_then(|s| s.strip_prefix("Torappu.Battle.Action.Nodes+"))
-            {
-                let class = name.strip_suffix(", Assembly-CSharp").unwrap_or(name);
-                if find(SKILL_NODES, class).is_some() {
+            if let Some(name) = map.get("$type").and_then(Value::as_str) {
+                let class = node_name(name);
+                if SKILL_NODE_NAMES.contains(&class) {
                     visit(class, value);
                 }
             }
@@ -215,23 +189,15 @@ fn shipped_skill_components_and_nodes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::var_os("SKILL_PREFABS")
         .map_or_else(|| root.join("tests/skill_prefabs"), PathBuf::from);
-    let data = GameData::open(&root.join("data")).unwrap();
-    let prefabs = PrefabData::open(&root.join("prefab_data")).unwrap();
-    let file = data.root.join("battle/buff_template_data.json");
+    let shipped = Shipped::open();
+    let file = shipped.buff_templates();
     let raw = Log::load(|log| log.json(&file)).unwrap();
-    let empty = BTreeMap::new();
-    let mut templates = Templates::new(
-        NODES,
-        &empty,
-        (&data.buffs, &data.breaks),
-        (&data.root, &prefabs),
-    );
     let mut totals: BTreeMap<_, Count> = SKILLS
         .iter()
         .map(|r| r.0)
         .chain(SKILL_BEHAVIOURS.iter().map(|r| r.0))
         .chain(TALENTS.iter().map(|r| r.0))
-        .chain(SKILL_NODES.iter().map(|r| r.0))
+        .chain(SKILL_NODE_NAMES.iter().copied())
         .map(|name| (name, Count::default()))
         .collect();
     let mut missed = BTreeSet::new();
@@ -255,103 +221,84 @@ fn shipped_skill_components_and_nodes() {
             }
         }
     };
-    let mut scan = |file: &Path, value: &Value, h: Option<&Hierarchy<'_>>| {
-        nodes(value, &mut |name, node| {
-            let one = Value::Array(vec![node.clone()]);
-            let result = Log::load(|log| {
-                let user = User {
-                    log,
-                    file,
-                    path: name,
-                };
-                templates.ability_actions(
-                    Field::root(log, file, &one),
-                    &Blackboard::default(),
-                    user,
-                )
-            });
-            result.unwrap_or_else(|e| panic!("{} {name}: {e}", file.display()));
-            count(file, name, Ok(()));
-        });
-        let Some(h) = h else { return };
-        for c in h.components.values() {
-            let name = common::short(c.name);
-            if find(SKILLS, name).is_some() {
-                let skill = SkillPrefab::read(file, h).unwrap();
-                count(
-                    file,
-                    name,
-                    skill.part.map(|part| {
-                        assert_class(name, &part.class);
-                        assert!(h.ids.contains_key(&part.main));
-                        let parts = h.components.values().filter(|v| {
-                            v.owner == 0 && find(SKILL_BEHAVIOURS, common::short(v.name)).is_some()
-                        });
-                        let parts: Vec<_> = parts.collect();
-                        assert_eq!(
-                            part.behaviours.len(),
-                            parts.len(),
-                            "{} {name}",
-                            file.display()
+    let board = Blackboard::default();
+    shipped
+        .reads(&[], &board, |_, _, templates| {
+            let mut scan = |file: &Path, value: &Value, h: Option<&Hierarchy<'_>>| {
+                nodes(value, &mut |name, node| {
+                    let one = Value::Array(vec![node.clone()]);
+                    let result = Log::load(|log| {
+                        let user = User {
+                            log,
+                            file,
+                            path: name,
+                        };
+                        templates.ability_actions(Field::root(log, file, &one), &board, user)
+                    });
+                    result.unwrap_or_else(|e| panic!("{} {name}: {e}", file.display()));
+                    count(file, name, Ok(()));
+                });
+                let Some(h) = h else { return };
+                for c in h.components.values() {
+                    let name = common::short(c.name);
+                    if find(SKILLS, name).is_some() {
+                        let skill = SkillPrefab::read(file, h).unwrap();
+                        count(
+                            file,
+                            name,
+                            skill.part.map(|part| {
+                                assert_class(name, &part.class);
+                                assert!(h.ids.contains_key(&part.main));
+                                let parts = h.components.values().filter(|v| {
+                                    v.owner == 0
+                                        && find(SKILL_BEHAVIOURS, common::short(v.name)).is_some()
+                                });
+                                let parts: Vec<_> = parts.collect();
+                                assert_eq!(
+                                    part.behaviours.len(),
+                                    parts.len(),
+                                    "{} {name}",
+                                    file.display()
+                                );
+                                for ((built, range), expected) in part.behaviours.iter().zip(parts)
+                                {
+                                    assert_class(common::short(expected.name), built);
+                                    assert!(range.end <= part.requests.len());
+                                }
+                            }),
                         );
-                        for ((built, range), expected) in part.behaviours.iter().zip(parts) {
-                            assert_class(common::short(expected.name), built);
-                            assert!(range.end <= part.requests.len());
-                        }
-                    }),
-                );
-            } else if let Some(reader) = find(SKILL_BEHAVIOURS, name) {
-                count(
-                    file,
-                    name,
-                    Faults::read(|f| {
-                        let mut requests = Vec::new();
-                        let part = skill::behaviour(f, c, reader, &mut requests)?;
-                        assert_class(name, &part);
-                        Ok(())
-                    }),
-                );
-            } else if find(TALENTS, name).is_some() {
-                let talent = modes::talent(h, c, &[], None).unwrap();
-                assert_eq!(talent.path_id, c.id);
-                assert_eq!(talent.class, c.name);
-                count(
-                    file,
-                    name,
-                    Faults::read(|f| {
-                        let part = TalentPrefab::read(f, h, &talent)?;
-                        assert_class(name, &part.class);
-                        Ok(())
-                    }),
-                );
-            }
-        }
-    };
-    scan(&file, &raw, None);
-    Log::load(|log| {
-        let file = dir.join("schema.json");
-        let fields = log.json(&file)?;
-        let schema = schema(Field::root(log, &file, &fields))?;
-        let file = dir.join("manifest.json");
-        let manifest = log.json(&file)?;
-        for item in Field::root(log, &file, &manifest)
-            .object()?
-            .get("prefabs")?
-            .indexed()?
-        {
-            let mut item = item.object()?;
-            let kind = item.get("kind")?.string()?;
-            let key = item.get("key")?.string()?;
-            let digest = item.get("fnv1a64")?;
-            let file = dir.join(kind).join(format!("{key}.json"));
-            let (_, value) = checked(log, &file, digest)?;
-            let seen = Seen::default();
-            let h = hierarchy(&file, &value, &schema, &seen).unwrap();
-            scan(&file, &value, Some(&h));
-        }
-        Ok(())
-    })
-    .unwrap();
+                    } else if let Some(reader) = find(SKILL_BEHAVIOURS, name) {
+                        count(
+                            file,
+                            name,
+                            Faults::read(|f| {
+                                let mut requests = Vec::new();
+                                let part = skill::behaviour(f, c, reader, &mut requests)?;
+                                assert_class(name, &part);
+                                Ok(())
+                            }),
+                        );
+                    } else if find(TALENTS, name).is_some() {
+                        let talent = modes::talent(h, c, &[], None).unwrap();
+                        assert_eq!(talent.path_id, c.id);
+                        assert_eq!(talent.class, c.name);
+                        count(
+                            file,
+                            name,
+                            Faults::read(|f| {
+                                let part = TalentPrefab::read(f, h, &talent)?;
+                                assert_class(name, &part.class);
+                                Ok(())
+                            }),
+                        );
+                    }
+                }
+            };
+            scan(&file, &raw, None);
+            Shipped::scan(&dir, None, &[], |file, value, h| scan(file, value, Some(h)));
+            Ok(())
+        })
+        .unwrap();
     let absent = [(
         "UnlockCharacterSkillProgress",
         "no instance in the exported action arrays or buff templates",

@@ -192,14 +192,14 @@ impl BattleController {
     pub(crate) fn hit_state(&self, h: &HitRef) -> HitState {
         *self.hit_states.get(h)
     }
-    pub(crate) fn cache_attack(&mut self, h: &HitRef, source: InstanceId) {
-        self.hit_states.get_mut(h).cached = self.unit(source).atk();
+    /// Without a source there is no attack any more (3222AE4).
+    pub(crate) fn cache_attack(&mut self, h: &HitRef, source: Option<InstanceId>) {
+        let attack = source.map_or(Fp::from(-1), |id| self.unit(id).atk());
+        self.hit_states.get_mut(h).cached = attack;
     }
     pub(crate) fn preprocess_actions(&mut self, list: &ActionList, source: Option<InstanceId>) {
-        if let Some(id) = source {
-            for node in list.nodes() {
-                node.prepare_shot(self, id);
-            }
+        for node in list.nodes() {
+            node.prepare_shot(self, source);
         }
     }
     fn new_damage_node(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp) -> Damage {
@@ -236,9 +236,8 @@ impl BattleController {
         };
         let (kind, old) = (own.main.kind, own.main_node());
         let node = self.new_damage_node(a, kind, scale);
-        if let Some(owner) = self.ability(a).owner.lock(self) {
-            node.prepare_shot(self, owner);
-        }
+        let owner = self.ability(a).owner.lock(self);
+        node.prepare_shot(self, owner);
         list.with(&old, Arc::new(node))
     }
     fn replace_damage(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp, deliver: bool) {

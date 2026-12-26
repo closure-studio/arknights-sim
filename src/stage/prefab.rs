@@ -176,17 +176,17 @@ fn checked(log: &Log, file: &Path, digest: Field<'_>) -> Checked<(String, Value)
     Ok((text, value))
 }
 
-type Entry<'a> = (&'a str, RecordKind, &'a str, Option<&'a str>, Field<'a>);
+type Entry<'a, K = RecordKind> = (&'a str, K, &'a str, Option<&'a str>, Field<'a>);
 
-fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
+fn entry<'a, K>(
+    item: Field<'a>,
+    last: (&str, &str),
+    parse: impl FnOnce(&str) -> Option<K>,
+) -> Checked<Entry<'a, K>> {
     let mut item = item.object()?;
     let field = item.get("kind")?;
     let kind = field.string()?;
-    let parsed = KINDS
-        .iter()
-        .find(|(name, _)| *name == kind)
-        .map(|&(_, k)| k)
-        .ok_or_else(|| field.shape(KIND_NAMES))?;
+    let parsed = parse(kind).ok_or_else(|| field.shape(KIND_NAMES))?;
 
     let name = item.get("key")?;
     let key = name.string()?;
@@ -207,6 +207,66 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     Ok((kind, parsed, key, bundle, digest))
 }
 
+/// The fields of a component of which its reader needs more than those, by [`Raw`].
+macro_rules! raw_fields {
+    ($row:ty) => {
+        impl Fields for $row {
+            fn reject(&self, name: &'static str, rule: Rule) -> Reported {
+                self.f.reject(name, rule)
+            }
+            fn truth(&mut self, name: &'static str) -> Checked<bool> {
+                self.raw().truth(name)
+            }
+            fn whole(&mut self, name: &'static str) -> Checked<i32> {
+                self.raw().whole(name)
+            }
+            fn real(&mut self, name: &'static str) -> Checked<f32> {
+                self.raw().real(name)
+            }
+            fn word(&mut self, name: &'static str) -> Checked<Option<String>> {
+                self.raw().word(name)
+            }
+            fn words(&mut self, name: &'static str) -> Checked<Vec<String>> {
+                self.raw().words(name)
+            }
+            fn numbers(&mut self, name: &'static str) -> Checked<Vec<i32>> {
+                self.raw().numbers(name)
+            }
+            fn member(
+                &mut self,
+                name: &'static str,
+                names: &[(&str, i32)],
+                rule: Rule,
+            ) -> Checked<i32> {
+                self.raw().member(name, names, rule)
+            }
+            fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Checked<i32> {
+                self.raw().number(name, names)
+            }
+            fn members(
+                &mut self,
+                name: &'static str,
+                names: &[(&str, i32)],
+                rule: Rule,
+            ) -> Checked<Vec<i32>> {
+                self.raw().members(name, names, rule)
+            }
+            fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Checked<i32> {
+                self.raw().mask(name, names)
+            }
+            fn below(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
+                self.raw().below(name, read)
+            }
+            fn each(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
+                self.raw().each(name, read)
+            }
+            fn ignore(&mut self, why: Unused, names: &[&'static str]) {
+                self.raw().ignore(why, names);
+            }
+        }
+    };
+}
+
 mod ability;
 mod animation;
 mod combat;
@@ -217,6 +277,8 @@ mod projectile;
 #[cfg(test)]
 pub(crate) mod registered_tests;
 mod search;
+#[cfg(test)]
+pub(crate) mod shipped;
 mod skill;
 mod talent;
 mod unread;
@@ -248,7 +310,51 @@ impl PrefabData {
         };
         let manifest = data.manifest.clone();
         let value = log.json(&manifest)?;
-        let mut m = Field::root(log, &manifest, &value).object()?;
+        let mut spines = Spines::default();
+        let mut graphics = Vec::new();
+        let root = Field::root(log, &manifest, &value);
+        let parse = |name: &str| KINDS.iter().find(|(k, _)| *k == name).map(|&(_, k)| k);
+        data.schema = Self::records(
+            dir,
+            root,
+            &mut spines,
+            parse,
+            |entry, file, schema, spines| {
+                let (_, kind, key, bundle, _) = entry;
+                let owner = match kind {
+                    RecordKind::Enemy => Some(key),
+                    RecordKind::Prefab(AssetKind::Skin) => key.strip_suffix("_defaultskin"),
+                    _ => None,
+                };
+                if let Some(pair) = owner.zip(bundle) {
+                    graphics.push(pair);
+                }
+                data.record(entry, file, schema, spines)
+            },
+        )?;
+        for (key, bundle) in graphics {
+            if let Some(fighter) = data.fighters.get_mut(key) {
+                fighter.bind_skeletons(bundle, &spines);
+            }
+        }
+        Ok(data)
+    }
+
+    /// Check the export once; a component scan need not admit the enclosing unit as a fighter.
+    fn records<'a, K>(
+        dir: &Path,
+        root: Field<'a>,
+        spines: &mut Spines<'a>,
+        parse: impl Fn(&str) -> Option<K>,
+        mut visit: impl FnMut(
+            Entry<'a, K>,
+            PathBuf,
+            &BTreeMap<String, Type>,
+            &mut Spines<'a>,
+        ) -> Checked<()>,
+    ) -> Checked<BTreeMap<String, Type>> {
+        let log = root.log;
+        let mut m = root.object()?;
         let format = m.get("format")?;
         if format.string()? != "arknights-sim-prefab-data 1" {
             return Err(format.shape("arknights-sim-prefab-data 1"));
@@ -256,36 +362,20 @@ impl PrefabData {
         let schema_file = dir.join("schema.json");
         let (_, types) = checked(log, &schema_file, m.get("schema")?)?;
         let schema = schema(Field::root(log, &schema_file, &types))?;
-        let mut spines = Spines::default();
         let bundles = m.optional("bundles").map(|b| spines.bundles(b)).transpose();
         let entries = m.get("prefabs")?.indexed()?;
         m.leave(&["resource", "source", "unread", "absent"]);
         m.close();
         let mut last = ("", "");
-        let mut graphics = Vec::new();
         every(entries.map(|item| {
-            let entry = entry(item, last)?;
-            let (name, kind, key, bundle, _) = entry;
+            let entry = entry(item, last, &parse)?;
+            let (name, _, key, _, _) = entry;
             last = (name, key);
-            let owner = match kind {
-                RecordKind::Enemy => Some(key),
-                RecordKind::Prefab(AssetKind::Skin) => key.strip_suffix("_defaultskin"),
-                _ => None,
-            };
-            if let Some(pair) = owner.zip(bundle) {
-                graphics.push(pair);
-            }
             let file = dir.join(name).join(format!("{key}.json"));
-            data.record(entry, file, &schema, &mut spines)
+            visit(entry, file, &schema, spines)
         }))?;
         bundles?;
-        for (key, bundle) in graphics {
-            if let Some(fighter) = data.fighters.get_mut(key) {
-                fighter.bind_skeletons(bundle, &spines);
-            }
-        }
-        data.schema = schema;
-        Ok(data)
+        Ok(schema)
     }
 
     fn record<'a>(
@@ -604,6 +694,36 @@ impl PrefabData {
         self.tiles.get(key).map(|r| r.text.as_str())
     }
 
+    /// What `record` holds, by the names of the fields.
+    pub(super) fn named(&self, record: &str) -> Value {
+        fn named(node: &Value, value: &Value) -> Value {
+            let fields = node[3].as_array().map_or(&[][..], Vec::as_slice);
+            match value {
+                Value::Array(items) if fields.first().is_some_and(|own| own[0] == "Array") => {
+                    let item = |item| named(&fields[0][3][1], item);
+                    items.iter().map(item).collect()
+                }
+                Value::Array(items) => {
+                    let names = fields
+                        .iter()
+                        .filter_map(|own| Some((own, own[1].as_str()?)));
+                    let pair = |((own, name), item): ((&Value, &str), _)| {
+                        (name.to_owned(), named(own, item))
+                    };
+                    Value::Object(names.zip(items).map(pair).collect())
+                }
+                _ => value.clone(),
+            }
+        }
+        let record: Value = serde_json::from_str(record).expect("opening the data has read it");
+        let objects = record.as_array().into_iter().flatten();
+        let object = |object: &Value| {
+            let class = self.schema.get(object[1].as_str()?)?;
+            Some(named(&class.tree, &object[2]))
+        };
+        objects.filter_map(object).collect()
+    }
+
     pub fn asset_record(&self, kind: AssetKind, key: &str) -> Option<&str> {
         self.assets.get(&(kind, key.into())).map(String::as_str)
     }
@@ -889,6 +1009,11 @@ impl Fields for Raw<'_> {
             words.map(|w| w.field.string().map(str::to_owned)).collect()
         })
     }
+    fn numbers(&mut self, name: &'static str) -> Checked<Vec<i32>> {
+        self.take(name, |slot| {
+            slot.elements()?.map(|number| number.field.int()).collect()
+        })
+    }
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Checked<i32> {
         let number = self.whole(name)?;
         let known = names.iter().any(|&(_, known)| known == number);
@@ -905,9 +1030,7 @@ impl Fields for Raw<'_> {
         names: &[(&str, i32)],
         rule: Rule,
     ) -> Checked<Vec<i32>> {
-        let numbers: Vec<_> = self.take(name, |slot| {
-            slot.elements()?.map(|number| number.field.int()).collect()
-        })?;
+        let numbers = self.numbers(name)?;
         let known = |number| names.iter().any(|&(_, known)| known == number);
         let all = names.is_empty() || numbers.iter().all(|&number| known(number));
         all.then_some(numbers)

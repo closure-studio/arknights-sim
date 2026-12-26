@@ -8,14 +8,14 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{BattleController, BlackboardValue, InstanceId, ObjectPtr};
 use crate::entity::{AbilityRef, Aim, BuffData, MountKind, ProjectileData, ProjectileEvent};
-use crate::math::EPS;
+use crate::math::{norm, round4};
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Object, Result, every};
 use crate::stage::GridPosition;
 use std::sync::Arc;
 
 /// The entry that takes the place of the `_projectileKey` of a node.
-const KEY: &str = "projectile";
+pub(super) const KEY: &str = "projectile";
 
 const MOUNTS: [&str; 15] = [
     "FOOT",
@@ -59,7 +59,7 @@ fn data(
 ) -> Option<Arc<ProjectileData>> {
     let given = b.board(board).text(KEY);
     let key = given.or(own.map(String::as_str))?;
-    (!key.is_empty()).then(|| b.projectile_data(key))
+    b.projectile_data(key)
 }
 
 #[derive(Debug)]
@@ -340,13 +340,11 @@ impl ActionNode for FromProjectile {
             target: Aim::None,
         });
         if let Some(offset) = offset.filter(|offset| *offset > 0.) {
-            // RandomDirectionV2 3B38D10: two draws, and none of a direction for the middle.
-            let mut draw = || 2. * b.random_trivial().range_float(0., 1.) - 1.;
-            let (x, y) = (draw(), draw());
-            let long = (x * x + y * y).sqrt();
-            let far = if long > EPS { offset / long } else { 0. };
-            let [a, b_, z] = b.shot(id).position;
-            b.shot_mut(id).position = [a + far * x, b_ + far * y, z];
+            // RandomDirectionV2 3B38D10: x and then y, of `randomImp` as anything that decides the battle.
+            let mut draw = || 2. * b.random_imp().value() - 1.;
+            let (x, y) = norm((draw(), draw()));
+            let at = &mut b.shot_mut(id).position;
+            (at[0], at[1]) = (round4(at[0] + offset * x), round4(at[1] + offset * y));
         }
         true
     }
@@ -394,7 +392,8 @@ impl ActionNode for FromManaged {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(unit) = b.action_target(snapshot, self.target) else {
+        // 327E9E4: only of a Character.
+        let Some(unit) = b.operator(snapshot, self.target) else {
             return false;
         };
         let Some(data) = data(b, board, self.key.as_ref()) else {
@@ -402,7 +401,7 @@ impl ActionNode for FromManaged {
         };
         let given = board.map(|board| b.board(Some(board)).clone());
         let mut count = self.counts.as_ref().map(|&(_, _, first)| first);
-        for ptr in b.unit(unit).managed.clone() {
+        for ptr in b.managed_shots(unit).clone() {
             let Some(own) = ptr.lock(b) else {
                 continue;
             };
@@ -460,9 +459,9 @@ impl ActionNode for FinishManaged {
         let Some(unit) = b.action_target(snapshot, self.0) else {
             return false;
         };
-        let shots = b.unit(unit).managed.clone();
+        let shots = b.managed_shots(unit).clone();
         b.stop_shots(&shots);
-        b.unit_mut(unit).managed.clear();
+        b.managed_shots(unit).clear();
         true
     }
 }

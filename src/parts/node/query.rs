@@ -3,7 +3,7 @@ use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, require, target, want
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, BuffId, By};
-use crate::read::Rule::{Cards, Data};
+use crate::read::Rule::{Cards, Data, Projectiles};
 use crate::read::{Fields, Object, Result, Unused};
 
 /// The source that the buffs must have with the flag `asks`.
@@ -356,7 +356,13 @@ pub(in crate::parts) fn assign_board(
     let (absent, mode) = ("_defaultValue", "_assignMode");
     let entry = if let Ok(true) = node.bool("_assignString") {
         node.ignore(Unused::Native, &[absent, mode]);
-        Ok(Entry::Text)
+        let rule = Projectiles("require another entry: a projectile is read by its first key");
+        match &to {
+            Ok(Some(to)) if to == super::projectile::KEY => {
+                Err(node.reject("_blackboardKey", rule))
+            }
+            _ => Ok(Entry::Text),
+        }
     } else {
         let rule = Data("require a member of AssignMode");
         let mode = one_of(node, mode, &MODES, rule);

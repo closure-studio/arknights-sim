@@ -177,7 +177,7 @@ SO 是 `/root/closure-hook/dump/libil2cpp.so`（`57bac222`）。结论来自静�
 
 默认步长下，1 秒是 30 次协程恢复。计时器减 30 步后还剩约 1e-6 秒：直接比较的（Buff 剩余时间、补间）第 31 步才到，带容差的（能力冷却、精确计时器）第 30 步就绪。所以框架保留原来的单位、类型和比较方式，**不统一换算成帧数**。
 
-有一套不稳定的快速排序 `LegacySort` `0x68223E8`（算法 `0x682693C`，取中间元素作基准）被约 20 处共用，框架里有：同一时刻的出怪次序、活跃玩家次序、回放日志、按格子选择。它必须是一个公共函数，**连同取基准和交换的次序照做**；换成稳定排序或别的快排，相等元素的次序就变。目标选择的主排序不用它。
+有一套不稳定的快速排序 `LegacySort` `0x68223E8`（算法 `0x682693C`，取中间元素作基准）被约 20 处共用，框架里有：同一时刻的出怪次序、活跃玩家次序、回放日志、按格子选择。它必须是一个公共函数，**连同取基准和交换的次序照做**；换成稳定排序或别的快排，相等元素的次序就变。目标选择的主排序不用它，用运行库的内省排序（`0x743FC0C`、`0x74400D8`：不多于 16 个时插入，否则三数取中分割，深度用尽改堆排），同样不稳定，照做的是 `src/sort.rs` 的 `list_sort`；弹跳按命中次数选下一个也用它，排完才去掉刚命中的那个（`0x2E9BBF8`）。
 
 ## 3. 随机数
 
@@ -1392,7 +1392,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 触发器重置时，把两条附加校验交给选择器：对选择者**隐藏**的不选（定义见下）；敌方的**迷彩**单位不选，这里不理会“能选迷彩”。能力附着时也会重置自己的选择器，附加校验交的是空。所以两者共用一个选择器时，这两条生不生效，要看谁**最后**重置。
 
-隐藏的定义分两边。看敌对目标：有 HIDDEN 或 INVINCIBLE，但**正在近身的不算**（敌人被挡住或自己挡着人；干员挡着敌人；`0x2BC4350`）。看同阵营目标：有 HIDDEN，或有 INVINCIBLE 且没在沉睡，近身也照样算（`0x27B5858`）。`RangedSelectorTrigger` 的选择器设了忽略不可选中时，隐藏和迷彩都不查（`0x2B494D0`）。
+隐藏的定义分两边。看敌对目标：有 HIDDEN 或 INVINCIBLE，但**正在近身的不算**（敌人被挡住或自己挡着人；干员挡着敌人；`0x2BC4350`）。看同阵营目标：有 HIDDEN，或有 INVINCIBLE 且没在沉睡，近身也照样算（`0x27B5858`）。`RangedSelectorTrigger` 的选择器设了忽略不可选中时，免去触发器附加的隐藏和迷彩检查（`0x2B494D0`），不免去选择器自己的命中范围和迷彩检查。范围用 `Reference` 的位置和阵营；只有 `owner.id` 存在时才调用触发器的单位校验。
 
 ### 搜索间隔
 
@@ -1501,7 +1501,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 能力是预制体上的组件。普通攻击、技能效果、天赋效果、光环、被动 Buff 都由能力执行；技能和天赋可以持有能力，另有自己的数据、装卸时机和查询接口。
 
-**T8 实现。** [读取器](src/stage/prefab/ability.rs) 按组件引用构图。同一预制体的两个模式引用同一组件时，只有一个能力；不同实例不共享战斗状态。`AbilityRef` 指向战斗堆里的组件，`AbilityPtr` 另存赋值时的主人指针（`0x29E4D4C`、`0x2688590`），并不要求主人存活。类的步骤在 [class.rs](src/engine/battle/ability/class.rs)，具体实现和附加行为分别在 [ability](src/parts/ability) 和 [behaviour](src/parts/behaviour)。
+**T8 实现。** [组件图](src/stage/prefab/ability.rs) 按组件引用构图，[能力读取器](src/parts/ability/read.rs) 经 `AbilityRow` 读取。同一预制体的两个模式引用同一组件时，只有一个能力；不同实例不共享战斗状态。`AbilityRef` 指向战斗堆里的组件，`AbilityPtr` 另存赋值时的主人指针（`0x29E4D4C`、`0x2688590`），并不要求主人存活。类的步骤在 [class.rs](src/engine/battle/ability/class.rs)，具体实现和附加行为分别在 [ability](src/parts/ability) 和 [behaviour](src/parts/behaviour)。
 
 用到的计时方式见[“等待和计时”](#等待和计时)：能力冷却用普通计时器；Buff 周期、技力和生命回复用精确计时器；施放中的等待是协程。计时器换周期有三种方式，由调用者选定：重新开始（可选立即就绪或等整周期）；保留**已走时间**（`0x3E6ED00`）；保留**进度比例**（`0x3E6EDCC`）。直接写余量不能超过自己的周期。
 
@@ -1885,12 +1885,14 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 命中部件的碰撞回调在 Manual 下排队，按目标 uid 升序、部件编号升序（`behaviourUniqueId`，初始化时从全场计数器取，`0x29EE4DC`）、权重降序、登记先后派发；停在这一步里的弹道仍收到剩下的。持续区 `AuraHitBehaviour` 例外，Manual 下当场回调。权重：离开 2000、进入 1000。所以“离开先于进入”只在目标和部件都相同时成立，不是全局先离开后进入。
 
 - 接触型命中部件碰到地图四边外的边框（`DeathArea`）当场停止弹道，不排队；`_canFlyThroughTheDeathArea` 可以关掉。不穿墙的碰到地块也停；穿墙 = 字段 `_goThroughWall`，或来源在飞、在高台。
-- 碰撞体初始化时乘以弹道黑板的 `projectile_range`（缺省 1）和 `range_scale`。运动把身体节点（没设就是根节点）转向移动方向，挂在它下面的碰撞框一起转。
+- 碰撞体初始化时乘以弹道黑板的 `projectile_range`（缺省 1）和 `range_scale`。运动标了 `_rotateToTarget` 才把身体节点（没设就是根节点）转向移动方向，挂在它下面的碰撞框一起转，方向为零时不转（`0x29DE250`）。沿飞行方向的是身体的 **y 轴**。`_freezeRotationXY`：只在平面内转（`0x2BFE8A8`）；`_freezeRotationZ`：按空间方向转，平面里看到的 y 轴缩短为平面长与全长之比（`0x2BFE90C`）；两个都没有时朝向还取决于相机（`0x2BFEA1C`）。
+- 弹道停用的时候（出生延迟之内）不接触任何东西，边框也不算（`0x29E4AA0`、`0x29ECB2C`）。
 - 皮肤可以让一次发射造两发：先逻辑弹、后图形弹，各占一个 uid，图形弹不结算（`0x26DF3B8`）。
 
 ### 框架要求
 
-- 弹道类和行为各按类名登记；弹道的共同流程只有一份。两张表在 `src/stage/prefab/projectile.rs`（`CLASSES`、`PARTS`），不在 `parts/registry.rs`：构造它们要读整个预制体的层级，也要读它们再发出的弹道。实现仍在 `src/parts/projectile/`。
+- 弹道类和行为各按类名登记在 `parts/registry.rs`（`PROJECTILES`、`PROJECTILE_PARTS`）；弹道的共同流程只有一份。部件的一行还写明别的部件要先知道的事：自己有没有碰撞体、是不是弹跳用的运动、是不是只管显示。只管显示的也占一个部件位置和一个编号。没有登记的部件一律拒绝。
+- 每发弹道有自己的协程宿主，随弹道一起结束：连线、部件的等待、出生延迟都挂在它上面，不挂在来源上。
 - 同一个键的弹道共用一份预制体数据；池按键分开，后进先出，每次取出都换新的 uid。
 - 命中结算走动作列表，弹道不带“伤害数值”字段；缓存的攻击力属于节点。
 - 已在空中的弹道看得到能力黑板和节点后来的变化，这是原版行为。
@@ -2438,6 +2440,10 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 类名表只负责选实现。原版按类型、阵营、`isToken` 区分的地方，流程里照样区分，不能用类名表代替。
 
+能力和弹道的读取函数在 `parts/ability/read.rs`、`parts/projectile/read.rs`，经 `AbilityRow`、`ShotRow` 取字段、子组件、范围和选择器。`stage/prefab/` 实现接口、解析引用，能力、行为、检查器和弹道都在 `parts/registry.rs` 登记。技能预览与装配读同一个 `ABILITIES` 表项：`Buff` 取第一个增益，`Scaled` 给出攻击或治疗倍率键。技能、能力和序列循环的校验器共用递归读取和环检查。
+
+动作节点只有一个 `NODES` 表。`node()` 去掉类型前缀和可选的 `, Assembly-CSharp` 后只查一次。技能节点的名称由同一批表项生成，仅供测试枚举。`TriggerAutoSkill` 指定目标取不到且 `_fallbackToProjectileSource` 为真时才取弹道来源（`0x32AA9AC`）。
+
 ### 三种数据分开放
 
 | 数据 | 例子 | 放法 |
@@ -2708,7 +2714,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 命中率每次施放抽一次 | 1 | `parts/ability/hit.rs` | [“算伤害”](#算伤害) | T8（已改） |
 | 动画键在施放时解析，片段带事件表 | 11 | `prefab/animation.rs`、`engine/battle/ability/timing.rs` | [“能力”](#22-能力) | T8（已改） |
 | 能力用自己的选择器再搜索；范围的形状、缩放、半径读组件 | 9 | `prefab/combat.rs`、`prefab/search.rs` | [“索敌”](#21-索敌)[“用哪一个范围”](#用哪一个范围) | T7（已改）；另设选择器 T8（已改），受击挂点 T9（已改） |
-| 能力等自己发出的弹道失效：`_waitForProjectileInvalid`、`_fireAttackFinishWhenProjectileInvalid`、`_notClearProjectileWhenCastEnd` | 3 | `prefab/ability.rs` | [“弹道”](#27-弹道) | T9（已改） |
+| 能力等自己发出的弹道失效：`_waitForProjectileInvalid`、`_fireAttackFinishWhenProjectileInvalid`、`_notClearProjectileWhenCastEnd` | 3 | `parts/ability/read.rs` | [“弹道”](#27-弹道) | T9（已改） |
 | 单位的字段照读；可部署条件在部署时求值 | 2 | `prefab.rs`、`squad.rs` | [“干员与卡片”](#15-干员与卡片) | T11 |
 | 敌人数据分层叠加，关卡内的键与预制体键分开 | 6 | `level.rs` | [“敌人”](#17-敌人) | T12；不计总数 T13 |
 | 移动速度、步长、移动方式、关卡倍率在运行时读取 | 3 | `level.rs` | [“移动”](#18-移动) | T12 |
@@ -2751,7 +2757,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 范围的两个单点查询 | T7 接取单位和取格子；单点判断不能用取单位代替（`0x2AB07B4`、`0x2AB0C6C`） | T11 | `CheckTargetIn` 随召唤物的宿主范围部署检查（`0x2BF0978`）；`CheckTargetInOriginRange` 随全体干员的攻击范围表（`0x2BC73CC`、`0x29CC968`）和使用它的 `SharedCharacterRangeBehaviour`（`0x314D574`）。T8 已有两份范围格子缓存，不等于完成了单点查询 |
 | 光环扫描 `enter_auras` | T2 开接触回调的入口 | T8（已改） | `simulate_physics` 在移动之后、`after_simulate` 之前派发，拒绝重试和增益编号归光环 |
 | 打击内容 `Content`、`Base`、`HitBuff` | T5 只换计算和施加，仍从它们取数 | T8（已改） | 近战与弹道共用动作节点，见第 22 章 |
-| 弹道的发射配置 `Shot` 和飞行流程 | T8 把里面的内容和攻击力副本换成节点的句柄，并复制“未命中”标志；近战和弹道的命中同时改走节点 | T9 | 副本用的就是 T8 要删的 `Content`，只能一起换；速度、寿命、抛物线和飞行流程在 T9 重写（已改）。多段射击按段换弹道、换挂点、最后一段另换（`0x30314A0`、`0x3030FE4`）在 `parts/ability/attack.rs` 的 `Several`；`_castToFirstRoundTargetLocationsAtProjectileBirth`（5 个预制体，`char_391_rosmon`、`skchr_chyue_3`）仍按字段拒绝，归 T9 第二轮 |
+| 弹道的发射配置 `Shot` 和飞行流程 | T8 把里面的内容和攻击力副本换成节点的句柄，并复制“未命中”标志；近战和弹道的命中同时改走节点 | T9 | 副本用的就是 T8 要删的 `Content`，只能一起换；速度、寿命、抛物线和飞行流程在 T9 重写（已改）。多段射击按段换弹道、换挂点、最后一段另换（`0x30314A0`、`0x3030FE4`）、以后各段打第一段目标所在的位置（`_castToFirstRoundTargetLocationsAtProjectileBirth`，`0x3030B3C`、`0x30301AC`），都在 `parts/ability/attack.rs` 的 `Several` |
 | 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围 | T8（已改） | `spell.rs` 从输入目标开始，按能力的选择器重新取得名单 |
 | 技能的 `Casting` | T10 已删；`SkillClass`、`SkillBehaviour` 使用 T8 的能力、计时和校验 | T10 | 替换按登记人撤销，出手前后都带通道；动态能力读 `range_radius`，按实例或别名移除，逆序卸下 |
 | 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 已接：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
@@ -2822,7 +2828,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | `EnemyGiantBoss` 延迟登场（`0x2BA3364`、`0x2BA3AD0`、`0x2BA3C18`） | 按类名拒绝；`alive`、出生、更新、离场都已是单位类的步骤 | T12 | 等待期间五种存活判断的答案是 11101（依次为 `isAlive`、`alive`、`aliveOrDying`、`aliveOrReborn`、`unfinished`） |
 | `BObjectFollowerEnemy` 离场时打断宿主弹道（`0x2B58F88`） | 按类名拒绝 | T12 | 打断的入口 T9 已有（`stop_shot`）；例 `enemy_10102_crblt` |
 | 能力组件自己的状态，和它存下的主人 uid（`0x29E4D4C`、`0x2688590`） | `AbilityRef`、`AbilityPtr` 分别表示组件和带主人校验的引用 | T8（已改） | 弹道的能力是对组件的裸引用：单位离场、组件还没有换数据时，它仍然有效，`instanceUid` 是存下的那个，主人已锁不到。不能用“主人还在不在”或每次给数据的编号代替 |
-| 对象复用：裸引用在对象换了 uid 之后指到新单位；战局状态为 NONE 时取出的对象不登记（`0x26D9EA0`） | T6 不复用槽位，池里只留 `Kept` 的六个字段；加载时造的对象不进战斗，所以现在没有代码碰得到 | 前者 T9 没有碰到：弹道和能力之间都存带 uid 的引用，随第一个跨回收保存裸引用的；后者 T14，随预置单位 | 现在的裸引用都到不了下一次取出 |
+| 对象复用：裸引用在对象换了 uid 之后指到新单位；战局状态为 NONE 时取出的对象不登记（`0x26D9EA0`） | T6 不复用槽位，池里留 `Kept` 的字段。选择器对主人是裸引用（`0x2B186E8`），T9 给单位加了对象编号 `object`，池里另存离场时的阵营和位置：主人回收后，飞着的弹道照旧按他排序；对象被再次取出，就按新单位 | 前者 T9（已改）；后者 T14，随预置单位 | 存裸引用的零件用 `reference(id)`、`selector_owner`，不存 `InstanceId` |
 | `SwitchSide._alwaysShowEnemyHp`、`_markEnemyKilled` | 为真的拒绝 | T13 | 标记击杀和无害改的是出怪的计数 |
 | `SwitchToRebornState` 和有复活的敌人 | 节点已接；不据此放开敌人 | 节点 T10，敌人 T14 | 见第 28 章。等波次的预设仍拒绝，T13 接波次进度 |
 | 天赋 `ActiveTalent` | T10 已删；`TalentSpec` 给数，`TalentInstance` 保管宿主、订阅和次数，`TalentClass` 决定装卸 | T10 | 光环仍归 T8，同一步进入的目标按 uid 排序，保留 `REORDERED`（见第 40 章） |
@@ -2838,6 +2844,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 弹道带动单位：`PullHitTargetBehaviour`、`NetCatcherProjectile`、事件 52、53 | 按类名拒绝 | T12 | 要移动的替换与打断 |
 | `SummonEnemyBehaviour` | 按类名拒绝 | T13 | 要出怪的入口（推断） |
 | 弹道的出生延迟 `_randomDelayToBorn` | 规则和单元测试已有；带延迟的弹道按特效的名字拒绝 | 特效导出之后 | 特效和延迟共用 `randomTrivial`，特效预制体没有导出，不知道它抽几次。随包有 8 种：`heyak_s3`、`logos_t`、`oxi_s_3_heatwave`、`texas2_s3` 和它的剑雨、`sword_rain`、`enemy_bsnake`、`enemy_mcnist_multi` |
+| 弹道朝相机转（`0x2BFEA1C`，两个冻结位都没有） | 碰撞体在身体 y 轴上的圆照常装配，其余按 `_freezeRotationXY` 拒绝 | P6 | 数据里没有相机的朝向 |
 | 预置单位 | T11 做建造入口 | T14 | 难度、符文和加载次序在 T14 才有，之前继续拒绝 |
 | 剧情、对话、教程动作 | T13 换动作执行器，现有的放行范围不变 | T14 | 真正执行和发完成通知在 T14 |
 
@@ -2880,7 +2887,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 ### T10 核对索引
 
-`stage/prefab/registered_tests.rs::shipped_skill_components_and_nodes` 遍历登记表，校验运行类、主能力、行为次序、Buff 段和字段关闭结果；节点走动作表。默认读 `tests/skill_prefabs`（全量扫描选出的 30 份原始记录）及数据表的模板。`SKILL_PREFABS` 可指定完整导出的目录。4,742 份记录加模板共检出 7,651 个登记组件和节点；6,921 个通过，730 个由明确规则拒绝，没有因字段无人读而拒绝的。55 项中只有 `UnlockCharacterSkillProgress` 无实例；锁定、解锁、恢复和重部署的数据对见 `progress_hook_locks_unlocks_restores_and_resets_shared_pairs`。组件通过不等于整个单位可部署。
+`stage/prefab/shipped.rs` 的 `Shipped` 共用正式导出目录读取流程 `PrefabData::records`：弹道用 `tests/prefab_data` 和 `BUILT` 核对运行类和部件次序；`registered_tests.rs::shipped_skill_components_and_nodes` 校验运行类、主能力、行为次序、Buff 段和字段关闭结果，节点走同一张动作表。技能测试默认读 `tests/skill_prefabs`（全量扫描选出的 30 份原始记录）及数据表的模板。`SKILL_PREFABS` 可指定完整导出的目录；扫描原始组件不改变正式关卡允许的记录种类。T10 合并前的 4,742 份记录加模板共检出 7,651 个登记组件和节点；6,921 个通过，730 个由明确规则拒绝，没有因字段无人读而拒绝的。55 项中只有 `UnlockCharacterSkillProgress` 无实例；锁定、解锁、恢复和重部署的数据对见 `progress_hook_locks_unlocks_restores_and_resets_shared_pairs`。组件通过不等于整个单位可部署。
 
 | 审定项 | 复查入口和能区分行为的用例（短名是可直接筛选的子串） |
 |---|---|
@@ -2905,7 +2912,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | K061；K063 | `battle/skill.rs` 和 `parts/skill/chant.rs`，动画等待与两段 Buff 计时分开；`chant_buffs_follow_two_independent_timers_and_interrupt_cleanup`、`a_multi_attack_counts_once_and_scales_its_interval_before_rounding`。 |
 | K069；K071；K072 | `parts/unit/{character,enemy}.rs` 分别判状态，公共步骤在 `battle/reborn.rs`；`dying_blocks_use_and_silence_only_interrupts_an_effect`、`an_early_exit_cancels_the_tween_without_granting_completion_hp`、`zero_is_not_a_departure_and_completion_is_strict`。 |
 | Q10；Q12；Q13；Q14 | `engine/random.rs`、`stage/assembly.rs`、`engine/context.rs`、`stage/prefab`；依次见 `a_dice_draws_for_every_chance_above_the_tolerance` 与 `every_way_to_choose_takes_its_own_number_of_draws`、`main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad`、`a_clone_within_an_event_has_no_modifier`、`broken_references_name_field_and_target_without_a_substitute`。 |
-| F01；F02；F03；F04；F05 | 仅列本任务：技能事件和中断见 K061；`reborn_tests::Grant` 验证替换天赋实现；类名在 `parts/registry.rs`、能力预览随 `prefab/ability.rs` 的同一登记项；差异反例见下；旧 `Casting`、`ActiveTalent` 已删。字段归属和未登记依赖由 `shipped_skill_components_and_nodes` 和 `exported_operators_load_or_name_the_missing_dependency` 区分。 |
+| F01；F02；F03；F04；F05 | 仅列本任务：技能事件和中断见 K061；`reborn_tests::Grant` 验证替换天赋实现；类名和能力预览元数据都在 `parts/registry.rs` 的同一登记项；差异反例见下；旧 `Casting`、`ActiveTalent` 已删。字段归属和未登记依赖由 `shipped_skill_components_and_nodes` 和 `exported_operators_load_or_name_the_missing_dependency` 区分。 |
 
 **准入测试的运行反例**：`heals` 的时序见 `a_heal_of_oneself_follows_the_payment_at_once_and_lasts_a_period`、`a_short_animation_can_run_out_of_predelay_before_its_marker`；`skills` 见 `a_skill_that_enters_its_state_cuts_a_running_attack` 和 `a_skill_without_its_state_leaves_a_running_attack_alone`；`operators` 见 `enemy_options_filter_before_the_limit_and_the_trigger_checks_visibility`、`operator_talent_and_skill_scale_their_own_circle`；`capacity` 见 `an_operator_without_the_flag_needs_no_place_and_takes_none`；`ungrouped/whole` 见 `a_group_starts_with_the_children_that_are_ready`、`a_child_that_refuses_is_not_waited_for`、`the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned`。
 
@@ -2950,7 +2957,7 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 - **事件**：嵌套事件看不到途中新加的 Buff；重入达到上限时只跳过这个 Buff；停用的 Buff 仍收到离场事件；没有监听者时收尾照做。
 - **索敌**：物理查询收满 128；先取阻挡名单再搜范围；步长名单里的 22 和 75；天赋、敌人技能没有自己的半径键；近身中的隐藏目标。
 - **能力**：结束回调里重新施放，不被外层清掉；加 Buff 的能力停止生效后冷却为 0，别的能力不因此清零；以“目标死亡”结束时，标准能力看生效次数，组按第 11 条判断。
-- **弹道**（在 `projectile_rule_tests.rs`、`projectile_user_tests.rs`、`projectile_tests.rs`）：出生延迟为 0 时在发射那次调用里出生；来源离场后命中；同一个节点先后发射两次，先飞出的读到后写的攻击力；能力中途换掉节点，先飞出的仍用旧节点。
+- **弹道**（在 `src/engine/battle/projectile*_tests.rs`；两张表的每一行、T9 的能力、节点和选择器另由 `src/stage/prefab/shipped.rs` 从随包预制体 `tests/prefab_data/` 逐个装配，核对出来的类和部件，表里新增一行而没有随包的例子就失败）：出生延迟为 0 时在发射那次调用里出生；来源离场后命中；同一个节点先后发射两次，先飞出的读到后写的攻击力；能力中途换掉节点，先飞出的仍用旧节点。
 - **出怪**：同一时刻的多个动作按原版排序的先后；每个有效动作至少占一帧；标了阻塞的动作完成前不结束片段。
 - **随机数**：三条流分别记录抽取次数；`Dice` 的概率为 1 也抽，普通攻击的命中率为 1 不抽；只有一个候选时均匀选择不抽、按权重选择要抽。
 - **阻挡**：踢一个、全放、自己脱离的通知次序和补间各一例；通知里又改了阻挡数或杀死敌人。
@@ -3198,7 +3205,7 @@ N2（`110-p5x-witness`，# 为全局序号）两局的卡片内部隐藏都按�
 
 **能力**（146 种）：
 
-下列星号仍记 P5.7 的基线。T8 的[组件登记表](src/stage/prefab/ability.rs) 有 22 个能力入口，在星号以外还包括 `MultiMeleeAttack`、`MultiRangedAttack`、`AuraAbilityRealCheck`、`TriggerWhenTakenDamageAbility`、`AbilitySelectableGroup`、`AbilityRandomGroup`、`AbilityFirstSucceedGroup`。登记不代表所有字段或含它的单位都已放行。
+下列星号仍记 P5.7 的基线。合并后的[组件登记表](src/parts/registry.rs) 有 25 个能力入口，在星号以外还包括 `MultiMeleeAttack`、`MultiRangedAttack`、`AuraAbilityRealCheck`、`TriggerWhenTakenDamageAbility`、`AbilitySelectableGroup`、`AbilityRandomGroup`、`AbilityFirstSucceedGroup`。登记不代表所有字段或含它的单位都已放行。
 
 `PassiveBuffAbility`＊ 395/1638/352、`MeleeAttack`＊ 240/1338/83/3、`RangedAttack`＊ 203/736/31、`EmptyAbility`＊ 141/440/174、`ActiveBuffAbility`＊ 371/202/5、`AuraAbility`＊ 151/277/90、`EmptyAnimatedAbility`＊ 37/427/38、`ToggleablePassiveBuffAbility`＊ 93/247/5、`AnimatedActionToOwnerAbility`＊ 26/223/13、`GlobalAuraAbility`＊ 114/125/18、`EmptyActiveAbility` 14/211/18、`AnimatedActionToTargetAbility`＊ 43/117/13、`AbilitySequenceGroup`＊ 51/81/6、`Heal`＊ 41/12/79、`EnemyTraceEnemyAbility` 0/117/0、`PassiveAttachmentAbility`＊ 47/54/3、`AbilityParallelGroup`＊ 41/52/6、`MultiMeleeAttack` 47/44/2、`BslimeTalent_1` 0/73/6、`MultiRangedAttack` 36/41/0、`AbilitySelectableGroup` 36/34/0、`ActiveAbilityWrapper` 37/31/1、`ProjectileToTileAbility` 21/32/7、`TraceTargetAbility` 0/41/0、`ToggleablePassiveAbilityGroup` 17/23/0、`RangedHeal`＊ 34/4/0、`AbilityRandomGroup` 19/8/0、`RangedAttackWithExtraActions` 7/13/4、`DurbusAbility` 0/21/1、`SimpleTraceTargetAbility` 0/22/0、`SummonEnemyToTileAbility` 0/22/0、`AbilityFirstSucceedGroup` 11/8/2、`SpawnTokenOnTileAbility` 0/21/0、`RacingColliderAbility` 0/20/0、`EnemyTraceTargetByPriorityAbility` 0/18/0、`SpawnTokenOnTileByIDAbility` 16/0/2、`Act52SideFireSeedAbility` 0/15/0、`AuraAbilityRealCheck` 1/14/0、`KickFootballAbility` 0/14/0、`EnergyBuffAbility` 0/12/0、`StealAttributeAbility` 7/2/2、`ChannelingMeleeAttack` 5/4/1、`CrossRangedAttack` 0/9/0、`DuoRangedAttack` 1/8/0、`GloballUniqueBuffAbility` 1/7/1、`MeleeAttackWithSplashDmg` 4/5/0、`ProjectileToTileWithExtraActionsAbility` 3/5/0、`InstantActionToOwnerAbility` 4/3/0、`MultiChargeRangedAttack` 6/1/0、`NoTargetRangedAttack` 0/6/1、`ActiveOneOfBuffAbility` 6/0/0、`AttachListenerToTileAbility` 4/2/0、`BrownbTalent_1` 2/4/0、`GlobalUniqueBuffToTargetsBySelectorAbility` 1/5/0、`MultiFunnelNormalAttack` 6/0/0、`MultiFunnelTrait` 6/0/0、`PassiveOneOfBuffAbility` 6/0/0、`ProjectileAuraAbility` 6/0/0、`ProjectileToTileOnceAbility` 0/6/0、`AnimatedActionCastOnTileAbility` 0/5/0、`MultiFunnelRemoteAttack` 5/0/0、`RandomAuraAbility` 5/0/0、`SummonEnemyToTargetAbility` 0/5/0、`ToggleableOnlyOncePassiveBuffAbility` 2/3/0、`AroundTargetRangedAttack` 3/1/0、`RangedAttackWithProjectilesRotatingAround` 0/4/0、`ToggleablePassiveWrapperAbility` 3/1/0、`AbilityChargeableGroup` 3/0/0、`BoomberangTrait` 3/0/0、`BurstAttackGroup` 3/0/0、`ChargeRangedAttack` 3/0/0、`MultiAnimActionToOwnerAblity` 0/3/0、`MultiProjectileToTileAbility` 1/2/0、`RangedAttackWithConditionalActions` 1/2/0、`ReloadAnimatedAbility` 3/0/0、`WdslmsStandAbility` 0/3/0、`AbilityExChargeGroup` 2/0/0、`ActiveTraceTileAbility` 0/2/0、`DummyRangeAbility` 2/0/0、`ExChargeRangedAttack` 2/0/0、`GameCityMultiSummonEnemyToTileAbility` 0/2/0、`KingdomZoneAbility` 0/2/0、`LrwzrdRangedAttack` 0/2/0、`MultiRangedAttackWithResetSpellCnt` 2/0/0、`ProjectileToPointAbility` 0/2/0、`AbnormalAccumulateImmuneAbility` 0/1/0、`Act45SideLineAbility` 0/1/0、`Angel2CharacterMenuRelativeAbility` 1/0/0、`AnimatedAbilityWrapper` 0/1/0、`AphrisMeleeAttack` 1/0/0、`ArcbankGlobalAuraAbility` 0/1/0、`ArchookTraitAbility` 0/0/1、`AuraWithHostAsSourceAbility` 0/0/1、`BldskTalent_1` 1/0/0、`BsnakeScreenAttack` 0/1/0、`BsnakeSummonHint` 0/1/0、`BurstRangedAttack` 1/0/0、`CammouTrait` 1/0/0、`CharacterNonPhysicsAuraAbility` 1/0/0、`CharacterSharedTileAuraAbility` 1/0/0、`ColliderControllerAbility` 0/1/0、`ContinuouslyRangedHeal` 1/0/0、`CooledChargeRangedAttack` 0/1/0、`CreepTileLogAbility` 0/0/1、`DistinctFirstFixedCountRangedAttack` 0/1/0、`DsdevrMarkTileAuraAbility` 0/1/0、`EbnhlzS2SpawnTokenAbility` 1/0/0、`EliminateProjectileAbility` 1/0/0、`FoamSpreadAuraAbility` 1/0/0、`FunnelNormalAttack` 1/0/0、`FunnelRemoteAttack` 1/0/0、`FuzeSkill2RangedAttack` 1/0/0、`HoldOutWorldMeshAnimAbility` 0/1/0、`Leizi2Talent1Ability` 1/0/0、`ListenAmmoConsumeAbility` 1/0/0、`LockTargetAbility` 1/0/0、`MainTargetMultiRangedAttack` 0/1/0、`MergeableChargeRangeAttack` 1/0/0、`MultiFunnelExtraActiveCntAbility` 1/0/0、`MultiFunnelsNormalAttack` 1/0/0、`MultiMeleeAttackWithSplashDmg` 1/0/0、`MultiMeleeHeal` 1/0/0、`MultiRangedAttackWithSalvo` 1/0/0、`MultiRangedAttackWithTileSelector` 1/0/0、`NightmSkill_1` 1/0/0、`PausableAuraAbility` 0/1/0、`PoachrRespawnPredefinedAbility` 0/0/1、`ProhibitBuildInRangeAbility` 0/1/0、`PycjmpJumpAbility` 0/1/0、`PyczogMultiRangedAttack` 0/1/0、`RO4DLC2BounceAbility` 0/1/0、`RandomlyRebuildDeckCardsAbility` 0/1/0、`RangedAttackWithControllProjectile` 1/0/0、`RangedAttackWithDoubleConfirm` 1/0/0、`RushAttack` 0/1/0、`SandboxV3GatherTraceTargetAbility` 0/1/0、`Sbell2AttachListenerToTileAbility` 1/0/0、`TargetCenteredAreaMeleeAttack` 1/0/0、`TimedTileLeaseAbility` 1/0/0、`TriggerWhenTakenDamageAbility` 1/0/0、`UlpiaS3Ability` 1/0/0、`VerticalScreenAttack` 0/1/0、`WangVisualStoneCtrlAbility` 1/0/0、`WangVisualStoneMarkAbility` 1/0/0、`Whitw2Skill3FunnelRangedAttack` 1/0/0、`XbcpTalentAbility` 0/0/1
 
@@ -3242,7 +3249,7 @@ T7 已登记：`SelectorTrigger`、`SelectorOrAlwaysTrigger`、`NeverTrigger`、
 
 `AdvancedSelector`＊ 317/895/243、`AdvancedSelectorWithTagAndBuffKey` 30/331/23、`SelfSelector`＊ 52/222/14、`BlockedOrAdvancedSelector`＊ 201/38/23、`TileSelector` 44/138/14、`SelfSelectorInCertainCondition` 11/97/1、`SecondaryFilterAdvancedSelector`＊ 32/58/1、`ParallelGroupSelector` 12/44/1、`AdvancedSelectorInSandbox` 0/38/17、`GroupSelector` 8/35/1、`ArkDexAdvancedSelector` 0/39/0、`BlockedSelector` 8/30/0、`EnemyBlockerOrAdvancedSelector` 0/33/0、`AdvancedSelectorWithID` 0/29/2、`AdvancedSelectorWithValidatorFilter` 5/24/2、`AdvancedSelectorWithEnemyOptions` 5/21/1、`EmptyRangeSelector` 10/7/9、`AdvancedSelectorWithAbnormalFlag` 10/5/0、`AdvancedSelectorWithBuffStackcount` 3/12/0、`RootTileSelector` 1/11/3、`ChainedSelector` 6/6/1、`TargetRootTileSelector` 2/11/0、`AdvancedSelectorWithinHpRatio` 12/0/0、`RandomSelector` 7/3/1、`AdvancedSelectorWithTagAndBuffWithinHpRatio` 2/6/1、`AdvancedSelectorWithTileHeightType` 1/7/1、`AdvancedSelectorWithTrapSheltr` 0/8/0、`NearestRangeSelector` 6/2/0、`AdvancedSelectorWithExCludeWhenSucceeded` 2/5/0、`AdvancedSelectorWithTagAndBuffKeyIgnoredHitRange` 0/5/1、`TokenOrHostSelector` 6/0/0、`AdvancedProjectileSelector` 1/4/0、`AllyBlockedAdvancedSelector` 5/0/0、`AutoChessAdvancedSelector` 0/5/0、`EnemyTokenSelector` 0/2/3、`AdvancedSelectorTokenOrHost` 4/0/0、`AdvancedSelectorWithHostOrTokenRange` 3/0/1、`AdvancedSelectorWithTagAndBuffKeyAndSecondarySort` 0/4/0、`CertainSideSelector` 0/4/0、`ChainedSelectorWithFilter` 4/0/0、`InputTargetOnlySelector` 1/3/0、`MostCharacterSurroundTileSelector` 0/4/0、`AdvancedSelectorWithNoVisionBehind` 0/3/0、`BlockedOrAdvancedSelectorWithRestPostSort` 3/0/0、`BlockedRandomSelector` 3/0/0、`BuffKeyInGlobalRangeOrAdvancedSelector` 0/3/0、`EmpgrdTalentSelector` 0/3/0、`EnemyHostSelector` 0/3/0、`NecromancerQueueTileSelector` 3/0/0、`SmdeerTileSelector` 0/3/0、`AdvancedSelectorWithBuildableType` 0/2/0、`AdvancedSelectorWithElementBreak` 2/0/0、`AdvancedSelectorWithTagFilteredWithCreatedTime` 0/0/2、`AdvancedSelectorWithinHpRatioInBb` 2/0/0、`ArkDexAdvancedSelectorWithEnemyOptions` 0/2/0、`BlemshSleepingFirstSelector` 1/0/1、`BlockedTargetAdvancedSelector` 2/0/0、`MostUnitSurroundTileSelector` 1/1/0、`NextTargetsInSameMagicCircuitSelector` 0/2/0、`SecondaryFilterExAdvancedSelector` 0/2/0、`SfsuiSkillSelector` 0/2/0、`TargetOffsetTileSelector` 0/2/0、`TokenOrAdvancedSelector` 2/0/0、`AdvancedSelectorBaseOnOwnerTile` 0/0/1、`AdvancedSelectorClemnt` 1/0/0、`AdvancedSelectorNightm` 1/0/0、`AdvancedSelectorSortWithCausedDamage` 0/1/0、`AdvancedSelectorUseOwnerPos` 1/0/0、`AdvancedSelectorWithAllAllyBlocked` 1/0/0、`AdvancedSelectorWithInstanceUid` 0/0/1、`AdvancedSelectorWithMassRange` 0/0/1、`AdvancedSelectorWithNoObstacleToTarget` 0/1/0、`AdvancedSelectorWithRandomTarget` 1/0/0、`BlockedAndAdvancedSelector` 1/0/0、`BlockedAndAdvancedSelectorWithRestPostSort` 1/0/0、`BlockedOrRandomSelector` 1/0/0、`BobbTileSelector` 1/0/0、`ChainedSelectorWithSelectorGroup` 0/1/0、`ChainedSelectorWithTargetFreeUnit` 0/1/0、`EnemyOnlyBlockedSelector` 0/1/0、`FilterAttackRangeCoverTileSelector` 0/1/0、`Kalts2S3TransportCharacterSelector` 1/0/0、`Kalts2Selector` 1/0/0、`LatestDeployedAllyAttackRangeSelector` 1/0/0、`NecromancerUpgradeTokenSelector` 1/0/0、`RouteNextCheckPointTileSelector` 0/1/0、`SecondaryFilterGroupSelector` 1/0/0、`SequenceGroupSelector` 1/0/0、`UdflowAdvancedSelector` 1/0/0、`WangTileSelector` 1/0/0
 
-T7 已登记：`AdvancedSelector`、`BlockedOrAdvancedSelector`、`SecondaryFilterAdvancedSelector`、`AdvancedSelectorWithinHpRatio`、`AdvancedSelectorWithinHpRatioInBb`、`SelfSelector`、`TileSelector`。单位的排序种类登记了 0、2、3、4、6、8、11、14、27，格子的过滤种类登记了 0，其余按编号拒绝。
+T9 已登记：`NearestRangeSelector`、`AdvancedProjectileSelector`。T7 已登记：`AdvancedSelector`、`BlockedOrAdvancedSelector`、`SecondaryFilterAdvancedSelector`、`AdvancedSelectorWithinHpRatio`、`AdvancedSelectorWithinHpRatioInBb`、`SelfSelector`、`TileSelector`。单位的排序种类登记了 0、2、3、4、6、8、11、14、27，格子的过滤种类登记了 0，其余按编号拒绝。
 
 **目标校验器**（33 种）：
 

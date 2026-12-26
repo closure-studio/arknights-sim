@@ -535,6 +535,7 @@ pub(crate) trait Fields {
     /// `None` for an empty string or null.
     fn word(&mut self, name: &'static str) -> Result<Option<String>>;
     fn words(&mut self, name: &'static str) -> Result<Vec<String>>;
+    fn numbers(&mut self, name: &'static str) -> Result<Vec<i32>>;
     /// The number of a member of an enum. One that `names` lacks breaks the `rule`.
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32>;
     /// The number of an enum, whether or not one of its `names` has it.
@@ -588,6 +589,13 @@ impl Fields for Object<'_> {
             return Ok(Vec::new());
         }
         every(list.items()?.map(|word| word.string().map(str::to_owned)))
+    }
+    fn numbers(&mut self, name: &'static str) -> Result<Vec<i32>> {
+        let list = self.get(name)?;
+        if list.value.is_null() {
+            return Ok(Vec::new());
+        }
+        every(list.items()?.map(|number| number.int()))
     }
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32> {
         self.get(name)?.member(names, rule)

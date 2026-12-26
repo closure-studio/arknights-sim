@@ -71,7 +71,6 @@ pub(super) fn any_trigger(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     path_id: i64,
-    character: bool,
 ) -> Checked<TriggerPrefab> {
     let component = &h.components[&h.ids[&path_id]];
     let name = short(component.name);
@@ -95,12 +94,7 @@ pub(super) fn any_trigger(
         let list = d.get("_triggers").map_err(|_| missing())?;
         for slot in list.elements().map_err(|_| missing())? {
             let child = slot.trigger(h).ok().flatten().ok_or_else(missing)?;
-            children.push(any_trigger(
-                &f.below("_triggers."),
-                h,
-                child.path_id,
-                character,
-            )?);
+            children.push(any_trigger(&f.below("_triggers."), h, child.path_id)?);
         }
     }
     d.close(f);
@@ -113,7 +107,6 @@ pub(super) fn any_trigger(
             &f.below("selector."),
             h,
             own,
-            character,
             class.finds_tiles(),
         )?)
     } else {
@@ -132,7 +125,6 @@ pub(super) fn selector(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     path_id: Option<i64>,
-    _character: bool,
     tiles: bool,
 ) -> Checked<SelectorPrefab> {
     read_selector(f, h, path_id, tiles, &mut Vec::new())

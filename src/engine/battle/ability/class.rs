@@ -177,7 +177,10 @@ steps! {
         apply_on_target(target: Option<InstanceId>, effects: &Effects) = |b,a| b.apply_effects(a, target, effects);
         buffs_apply() -> bool = |b,a| true;
         shot_actions(event: u8) -> Option<ActionList> = |b,a| None;
-        prepare_shot(list: &ActionList) = |b,a| b.preprocess_actions(list, b.ability(a).owner.lock(b));
+        /// 268BD18: without an owner it leaves what the nodes have.
+        prepare_shot(list: &ActionList) = |b,a| if let owner @ Some(_) = b.ability(a).owner.lock(b) {
+            b.preprocess_actions(list, owner)
+        };
         clear_shots() = |b,a| ();
         gave_damage_or_heal() = |b,a| b.output_attack_or_heal(a);
         face() = |b,a| ();

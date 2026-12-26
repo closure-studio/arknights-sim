@@ -29,9 +29,9 @@ pub(crate) use battle::talent_tests::edited_neighbours;
 pub(crate) use battle::{
     Ask, By, Checks, FIXED_DELTA_TIME_FP, FORCES as PUSH_FORCES, Given, HitRangeProvider,
     HpSwitches, MOST, OptionsData, Range, RangeClass, RangeData, RangeOptions, RangeRef, RangeRow,
-    RangeTable, Reason, Search, Selector, SelectorClass, SelectorData, SelectorRef, Shape, Sort,
-    TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData, TriggerRef, UnitClass,
-    Validator, ValidatorClass, Weights, ZERO_INDEX as PUSH_ZERO_INDEX, turned_up,
+    RangeTable, Reason, Reference, Search, Selector, SelectorClass, SelectorData, SelectorRef,
+    Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData, TriggerRef,
+    UnitClass, Validator, ValidatorClass, Weights, ZERO_INDEX as PUSH_ZERO_INDEX, turned_up,
 };
 pub use battle::{
     BattleController, BuffError, BuffId, CostLockReason, Game, GameResult, SchedulerCounts,

@@ -17,7 +17,7 @@ pub(crate) use range::{
     turned_up,
 };
 pub(crate) use selector::{Given, Search, Selector, SelectorClass, SelectorData, SelectorRef};
-pub(crate) use sort::{Sort, Weights};
+pub(crate) use sort::{Reference, Sort, Weights};
 pub(crate) use tiles::{HitRangeProvider, OnTiles, TileFilter};
 pub(crate) use trigger::{Trigger, TriggerClass, TriggerData, TriggerRef};
 pub(crate) use validator::{Checks, Validator, ValidatorClass};

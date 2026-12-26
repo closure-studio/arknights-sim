@@ -179,6 +179,15 @@ pub struct MemberParameters {
     pub trait_candidate: Option<CandidateParameters>,
 }
 
+impl MemberParameters {
+    pub(super) fn boards(&self) -> impl Iterator<Item = &Blackboard> {
+        let skill = self.skill.iter().map(|skill| &skill.board);
+        let parts = self.talents.iter().chain(&self.trait_candidate);
+        let boards = skill.chain(parts.map(|part| &part.board));
+        boards.map(|board| &board.blackboard)
+    }
+}
+
 /// The module parts of a member that bring a prefab.
 #[derive(Default)]
 pub(super) struct PartPrefabs {

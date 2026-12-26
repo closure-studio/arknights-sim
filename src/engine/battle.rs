@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::entity::Kept;
+use crate::entity::{BattleSide, Kept};
+use crate::math::Vec2;
 use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
@@ -71,6 +72,10 @@ mod parallel_tests;
 mod player;
 pub(crate) mod projectile;
 #[cfg(test)]
+mod projectile_ledger_tests;
+#[cfg(test)]
+mod projectile_repair_tests;
+#[cfg(test)]
 mod projectile_rule_tests;
 #[cfg(test)]
 mod projectile_tests;
@@ -123,9 +128,9 @@ pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 pub(crate) use target::{
     Ask, Checks, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
-    RangeOptions, RangeRef, RangeRow, RangeTable, Search, Selector, SelectorClass, SelectorData,
-    SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData,
-    TriggerRef, Validator, ValidatorClass, Weights, turned_up,
+    RangeOptions, RangeRef, RangeRow, RangeTable, Reference, Search, Selector, SelectorClass,
+    SelectorData, SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass,
+    TriggerData, TriggerRef, Validator, ValidatorClass, Weights, turned_up,
 };
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
@@ -190,6 +195,12 @@ impl Game {
     pub fn result(&self) -> Option<GameResult> {
         self.result
     }
+
+    /// The side and the place of the unit that `object` was last, while it waits in its pool.
+    fn last_state(&self, object: u32) -> Option<(BattleSide, Vec2)> {
+        let mut pooled = self.pooled.iter().flatten().chain(self.player.kept());
+        pooled.find(|kept| kept.object == object)?.last
+    }
 }
 
 /// BattleController owns the simulation state for one battle and advances it in OnTick (RVA 0x26D921C).
@@ -216,15 +227,14 @@ pub struct BattleController {
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
-    /// The last behaviourUniqueId.
-    part_counter: u32,
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
     /// BattleController.eventPool.
     pub(crate) events: EventPool<BattleEvent>,
     abilities: Heap<crate::entity::Ability>,
-    ability_serial: u32,
+    /// The last of GenNextUniqueId 26897AC, which abilities and the parts of projectiles count together.
+    unique_ids: u32,
     pub(crate) hit_states: Heap<ability::HitState>,
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
@@ -275,13 +285,12 @@ impl BattleController {
             fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
-            part_counter: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
             abilities: Heap::default(),
-            ability_serial: 0,
+            unique_ids: 0,
             hit_states: Heap::default(),
             contacts: Vec::new(),
             ranges: Heap::default(),

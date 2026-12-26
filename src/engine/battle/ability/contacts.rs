@@ -92,7 +92,10 @@ impl BattleController {
         for owner in owners {
             let gone = match &owner {
                 Toucher::Aura(a, _) => self.ability(a).owner.lock(self).is_none(),
-                Toucher::Part(me) => self.instance_uid(me.projectile) == 0,
+                // Its object is off before its birth (29E4AA0, 29ECB2C).
+                Toucher::Part(me) => {
+                    self.instance_uid(me.projectile) == 0 || !self.borned(me.projectile)
+                }
             };
             if gone {
                 continue;
@@ -119,19 +122,28 @@ impl BattleController {
     /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
     fn meet_border(&mut self, me: PartRef) {
         let map = &self.game().expect("units exist only in a game").stage().map;
-        let (right, top) = (map.width as f32 - 0.5, map.height as f32 - 0.5);
+        let (wide, high) = (map.width as f32, map.height as f32);
+        let (x, y) = (wide * 0.5 - 0.5, high * 0.5 - 0.5);
+        // Its centre and half of its size: _up, _down, _left, _right, which meet in the corners.
+        let walls = [
+            ((x, high), (wide / 2. + 1., 0.5)),
+            ((x, -1.), (wide / 2. + 1., 0.5)),
+            ((-1., y), (0.5, high / 2. + 1.)),
+            ((wide, y), (0.5, high / 2. + 1.)),
+        ];
         let shot = self.shot(me.projectile);
         let [x, y, _] = shot.position;
-        let out = self.part_colliders(me).iter().any(|shape| {
-            let ((dx, dy), (across, along)) = reach(shape, shot.facing);
-            let (x, y) = (x + dx, y + dy);
-            x - across <= -0.5 || x + across >= right || y - along <= -0.5 || y + along >= top
+        let shapes = self.part_colliders(me);
+        let out = shapes.iter().any(|shape| {
+            let shape = shape.tilted(shot.tilt);
+            let mut walls = walls.iter();
+            walls.any(|&((a, b), half)| meets(&shape, shot.facing, (a - x, b - y), half))
         });
         let own = Toucher::Part(me);
         let Some(watch) = self.contacts.iter_mut().find(|c| c.owner == own) else {
             return;
         };
-        if out && !std::mem::replace(&mut watch.border, out) {
+        if !std::mem::replace(&mut watch.border, out) && out {
             self.touch_part(me, Touch::Border);
         }
     }
@@ -148,19 +160,35 @@ impl BattleController {
     }
 }
 
-/// Where the centre of a collider is from its body, and how far it reaches along each axis.
-fn reach(shape: &Shape, (cos, sin): Vec2) -> (Vec2, Vec2) {
-    let turn = |(x, y): Vec2| (x * cos - y * sin, x * sin + y * cos);
+/// Whether a collider, turned with its body by this angle, overlaps the box around `at` with half of its size.
+fn meets(shape: &Shape, (cos, sin): Vec2, (x, y): Vec2, (wide, high): Vec2) -> bool {
+    // Its centre as the body sees it.
+    let (x, y) = (x * cos + y * sin, y * cos - x * sin);
     match *shape {
-        Shape::Circle { center, radius } => (turn(center), (radius, radius)),
+        Shape::Circle {
+            center: (a, b),
+            radius,
+        } => {
+            let (dx, dy) = (a - x, b - y);
+            let wall = Shape::Box {
+                center: (0., 0.),
+                size: (wide * 2., high * 2.),
+            };
+            wall.touches((dx * cos - dy * sin, dx * sin + dy * cos), radius)
+        }
         Shape::Box {
-            center,
+            center: (a, b),
             size: (width, height),
         } => {
-            let (a, b) = (width / 2., height / 2.);
-            let across = (a * cos).abs() + (b * sin).abs();
-            let along = (a * sin).abs() + (b * cos).abs();
-            (turn(center), (across, along))
+            let (dx, dy) = (a - x, b - y);
+            let (width, height) = (width / 2., height / 2.);
+            let (c, s) = (cos.abs(), sin.abs());
+            // Along the axes of the one and of the other, each with the skin of Shape::touches.
+            let far = |distance: f32, own: f32, other: f32| distance.abs() > own + other + 0.02;
+            !(far(dx, width, wide * c + high * s)
+                || far(dy, height, wide * s + high * c)
+                || far(dx * cos - dy * sin, wide, width * c + height * s)
+                || far(dx * sin + dy * cos, high, width * s + height * c))
         }
     }
 }

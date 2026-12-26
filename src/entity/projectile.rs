@@ -2,7 +2,7 @@
 use super::{AbilityPtr, Attachment, BattleSide, BuffData, States};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
-use crate::engine::{BoardRef, BuffId, Fp, InstanceId, ObjectPtr, PlayerSide};
+use crate::engine::{BoardRef, BuffId, CoroutineHost, Fp, InstanceId, ObjectPtr, PlayerSide};
 use crate::math::Vec2;
 use crate::stage::GridPosition;
 use std::sync::Arc;
@@ -121,6 +121,7 @@ pub(crate) struct Payload {
 pub(crate) struct MountKind(pub u8);
 impl MountKind {
     pub const HIT: Self = Self(1);
+    pub const GROUND: Self = Self(7);
 }
 
 /// ILocatable. Whoever flies to a fixed place has no target to trace (29E5B10).
@@ -162,8 +163,12 @@ pub(crate) struct Projectile {
     /// m_targetsAlreadyHit: until when each is not hit again; below zero is for good.
     pub hits: Vec<(ObjectPtr, Fp)>,
     pub position: [f32; 3],
-    /// Where the x axis of its body points.
+    /// Where the x axis of its body points, a unit vector of the plane.
     pub facing: Vec2,
+    /// How much of the y axis of its body is left in the plane.
+    pub tilt: f32,
+    /// Its object, on which its waits run while it is active.
+    pub host: CoroutineHost,
     pub parts: Vec<Part>,
     /// m_behavioursInited.
     pub ready: bool,
@@ -177,6 +182,14 @@ impl Projectile {
     pub fn move_scale(&self) -> Fp {
         self.scales.iter().fold(Fp::from(1), |all, &by| all * by)
     }
+    /// timeRatio 29E2EE4.
+    pub fn time_ratio(&self) -> f32 {
+        let (zero, one) = (Fp::from(0), Fp::from(1));
+        if self.life.near(zero) {
+            return 1.;
+        }
+        (self.time / self.life).max(zero).min(one).as_float()
+    }
 }
 /// What a projectile leaves in its pool for the next one of its key, as nothing resets it (29E59E0).
 #[derive(Clone)]
@@ -184,4 +197,5 @@ pub(crate) struct Spare {
     pub parts: Vec<Part>,
     pub own: States,
     pub missed: bool,
+    pub host: CoroutineHost,
 }

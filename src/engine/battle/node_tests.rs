@@ -665,7 +665,7 @@ pub(super) fn run_as(
     execute(b, made, source, snapshot)
 }
 
-fn execute(
+pub(super) fn execute(
     b: &mut BattleController,
     (board, template): (Arc<Blackboard>, String),
     source: SourceType,

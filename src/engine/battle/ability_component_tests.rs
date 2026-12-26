@@ -1285,16 +1285,27 @@ fn a_heal_and_its_element_node_use_independent_scales() {
         scale_ep: true,
         force_cached: false,
     };
-    let a = install(&mut b, id, spec(heal));
+    let a = b.make_abilities(id, &[spec(heal)]).pop().unwrap();
+    let mut data = assignment();
+    Arc::make_mut(&mut data.board).put("heal_scale", BlackboardValue::Number(2.));
+    b.give_ability(&a, id, &data);
+    b.attach_ability(&a, id, false);
     let original = Heal::main_node(&b, &a).unwrap();
-    assert_eq!(b.hit_state(&original).scale, Fp::from(1));
+    assert_eq!(b.hit_state(&original).scale, Fp::from(2));
     assert!(b.damage_node(&a).is_none());
     assert_eq!(b.purpose(&a) & 3, 2);
-    assert_eq!(b.scale_shot(&a, Fp::from(3), OVER), Some(Fp::from(1)));
-    let next = Heal::main_node(&b, &a).unwrap();
-    assert_ne!(original, next);
-    assert_eq!(b.hit_state(&next).scale, Fp::from(3));
-    assert_eq!(b.hit_state(&original).scale, Fp::from(1));
+    // Both ways count from what the data gave, and never from each other.
+    let times = crate::engine::projectile::Scaling {
+        overwrite: false,
+        ..OVER
+    };
+    for (how, expected) in [(times, 6), (OVER, 3), (times, 6)] {
+        assert_eq!(b.scale_shot(&a, Fp::from(3), how), Some(Fp::from(2)));
+        let next = Heal::main_node(&b, &a).unwrap();
+        assert_ne!(original, next);
+        assert_eq!(b.hit_state(&next).scale, Fp::from(expected));
+        assert_eq!(b.hit_state(&original).scale, Fp::from(2));
+    }
     let actions = b.event_actions(&a, AbilityEvent::SpellOn).unwrap();
     assert_eq!(actions.nodes().count(), 3);
 }

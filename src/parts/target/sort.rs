@@ -1,5 +1,5 @@
 //! The kinds of sort (FilterType, cs 511395) that the data ask for.
-use crate::engine::{BattleController, Fp, InstanceId, Weights};
+use crate::engine::{BattleController, Fp, InstanceId, Reference, Weights};
 use crate::entity::Attribute;
 
 type Own = Option<Weights>;
@@ -10,7 +10,7 @@ fn plain(weight: Fp) -> Own {
 }
 
 /// ALL 2B03DA8: by the time of creation, which the UIDs follow (2B03E54).
-pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: InstanceId) -> Own {
+pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Reference) -> Own {
     plain(Fp::from(0))
 }
 
@@ -24,7 +24,7 @@ pub(super) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
 pub(in crate::parts) fn hp_ratio_asc(
     battle: &mut BattleController,
     id: InstanceId,
-    _: InstanceId,
+    _: &Reference,
 ) -> Own {
     plain(hp_ratio(battle, id))
 }
@@ -33,7 +33,7 @@ pub(in crate::parts) fn hp_ratio_asc(
 pub(in crate::parts) fn hp_ratio_not_full_asc(
     battle: &mut BattleController,
     id: InstanceId,
-    _: InstanceId,
+    _: &Reference,
 ) -> Own {
     let ratio = hp_ratio(battle, id);
     ratio.below(Fp::from(1)).then(|| plain(ratio)).flatten()
@@ -48,7 +48,7 @@ fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
 pub(in crate::parts) fn hatred_des(
     battle: &mut BattleController,
     id: InstanceId,
-    _: InstanceId,
+    _: &Reference,
 ) -> Own {
     by_hatred(battle, id, Fp::from(0))
 }
@@ -57,7 +57,7 @@ pub(in crate::parts) fn hatred_des(
 pub(in crate::parts) fn hatred_des_fly_first(
     battle: &mut BattleController,
     id: InstanceId,
-    _: InstanceId,
+    _: &Reference,
 ) -> Own {
     by_hatred(battle, id, Fp::from(i32::from(battle.on_ground(id))))
 }
@@ -66,7 +66,7 @@ pub(in crate::parts) fn hatred_des_fly_first(
 pub(in crate::parts) fn def_des(
     battle: &mut BattleController,
     id: InstanceId,
-    _: InstanceId,
+    _: &Reference,
 ) -> Own {
     by_hatred(battle, id, -battle.unit(id).get(Attribute::Def))
 }
@@ -75,15 +75,15 @@ pub(in crate::parts) fn def_des(
 pub(in crate::parts) fn dist_to_source_asc(
     battle: &mut BattleController,
     id: InstanceId,
-    source: InstanceId,
+    source: &Reference,
 ) -> Own {
-    let [x, y, _] = battle.root_position(source);
+    let (x, y) = source.at;
     let [a, b, _] = battle.root_position(id);
     plain(Fp::from_float((x - a) * (x - a) + (y - b) * (y - b)))
 }
 
 /// RANDOM 2B05E18: one draw of `randomImp` for each candidate, be it the only one.
-pub(in crate::parts) fn random(battle: &mut BattleController, _: InstanceId, _: InstanceId) -> Own {
+pub(in crate::parts) fn random(battle: &mut BattleController, _: InstanceId, _: &Reference) -> Own {
     plain(Fp::from_float(battle.random_imp().value()))
 }
 
@@ -91,7 +91,7 @@ pub(in crate::parts) fn random(battle: &mut BattleController, _: InstanceId, _: 
 pub(in crate::parts) fn mass_des(
     battle: &mut BattleController,
     id: InstanceId,
-    _: InstanceId,
+    _: &Reference,
 ) -> Own {
     by_hatred(battle, id, -Fp::from(battle.unit(id).mass_level()))
 }

@@ -40,6 +40,25 @@ impl Shape {
             }
         }
     }
+    /// It on a body whose y axis rises out of the plane, of which this part is left in it.
+    pub(crate) fn tilted(self, part: f32) -> Self {
+        match self {
+            Self::Circle {
+                center: (x, y),
+                radius,
+            } => Self::Circle {
+                center: (x, y * part),
+                radius,
+            },
+            Self::Box {
+                center: (x, y),
+                size: (width, height),
+            } => Self::Box {
+                center: (x, y * part),
+                size: (width, height * part),
+            },
+        }
+    }
     /// Collider2D.OverlapPoint.
     pub(crate) fn contains(&self, at: Vec2) -> bool {
         match *self {
