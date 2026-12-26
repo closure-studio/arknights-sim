@@ -1,6 +1,7 @@
 //! Numeric witnesses from the selected export. No script is synthesized for an exported class.
 use super::shipped::{CARD_QUERIES, CARD_TALENTS, DEVICE_ROOTS, NO_CARD_RECORD, Shipped};
 use super::*;
+use crate::engine::{Blackboard, BlackboardValue};
 use crate::parts::{SELECTORS, TALENTS, VALIDATORS, find};
 use serde_json::json;
 
@@ -178,6 +179,18 @@ fn no_serialized_script_is_claimed_for_a_constructed_part() {
         })
         .unwrap();
     }
+    // GetEnemyDbRefListFromTalentData 2BF9DC8.
+    let class = Log::load(|log| {
+        let fields = json!({});
+        let mut raw = Field::root(log, Path::new("test"), &fields).object()?;
+        find(TALENTS, "DeckTakeExtraEnemyTalent").unwrap()(&mut raw)
+    });
+    let class = class.unwrap();
+    let mut board = Blackboard::default();
+    assert!(class.extra_enemies(&board).is_empty());
+    let keys = BlackboardValue::String("enemy_a|enemy_b".into());
+    board.put("take_extra_enemy_key", keys);
+    assert_eq!(class.extra_enemies(&board), ["enemy_a", "enemy_b"]);
 }
 #[test]
 fn inline_tile_condition_reads_the_complete_mask() {

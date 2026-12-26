@@ -732,11 +732,11 @@ impl PrefabData {
         self.assets.get(&(kind, key.into())).map(String::as_str)
     }
 
-    pub(super) fn tile(&self, key: &str) -> Option<&Judged<Arc<dyn TileClass>>> {
+    pub(crate) fn tile(&self, key: &str) -> Option<&Judged<Arc<dyn TileClass>>> {
         self.tiles.get(key).map(|r| &r.verdict)
     }
 
-    pub(super) fn enemy(&self, log: &Log, key: &str) -> Checked<&EnemyPrefab> {
+    pub(crate) fn enemy(&self, log: &Log, key: &str) -> Checked<&EnemyPrefab> {
         if !self.enemies.contains_key(key) {
             let rule = Enemies("SPAWN requires an enemy prefab");
             return Err(log.refuse(&self.manifest, format!("enemy {key}"), rule));

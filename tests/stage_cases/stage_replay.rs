@@ -7,7 +7,7 @@ use arknights_sim::engine::{
 };
 use arknights_sim::trace::{Difference, Event, Kind, Record, ReplayError, Trace, replay};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -179,9 +179,9 @@ fn lethal_frame_still_reaches_late_update() {
     assert_eq!(late, Some((3689, Some(Lose))), "main_00-04 F3689 P9");
 }
 
+/// Those of the whole baseline are in `keys.rs`.
 #[test]
-fn admitted_signatures_and_components_are_witnessed_by_native_spawns() {
-    // The witnessed set comes from the native references, never from the loader or the levels.
+fn every_enemy_of_the_references_is_admitted() {
     let replayed: BTreeSet<_> = CASES
         .iter()
         .flat_map(|(_, reference)| &reference.records)
@@ -195,73 +195,7 @@ fn admitted_signatures_and_components_are_witnessed_by_native_spawns() {
             .admit_enemy(key)
             .unwrap_or_else(|e| panic!("{key}: {e}"));
     }
-    // Read the signature directly from schema slots, not through the loader.
-    let schema: Vec<Value> = serde_json::from_slice(
-        &std::fs::read(format!("{}/schema.json", common::PREFAB_DIR)).unwrap(),
-    )
-    .unwrap();
-    let mut admitted = BTreeMap::new();
-    for key in PREFABS
-        .enemy_keys()
-        .filter(|k| PREFABS.admit_enemy(k).is_ok())
-    {
-        let objects: Vec<Value> = serde_json::from_str(PREFABS.enemy_record(key).unwrap()).unwrap();
-        let object = |ty: &str| objects.iter().find(|o| o[1] == ty).unwrap();
-        let field = |ty: &str, name: &str| {
-            let fields = schema.iter().find(|t| t["type"] == ty).unwrap()["tree"][3]
-                .as_array()
-                .unwrap();
-            object(ty)[2][fields.iter().position(|f| f[1] == name).unwrap()].clone()
-        };
-        let graphic = objects
-            .iter()
-            .find(|o| o[1] == "GameObject" && o[2][2] == "Graphic")
-            .unwrap();
-        let transform = objects
-            .iter()
-            .find(|o| o[1] == "Transform" && o[2][0][1] == graphic[0])
-            .unwrap();
-        let position = &transform[2][2];
-        let movement = "Torappu.Battle.MoveController";
-        let signature = json!([
-            field(movement, "_steeringFactor"),
-            field(movement, "_maxSteeringForce"),
-            field(movement, "_halfBodyWidth"),
-            position[0],
-            position[1],
-            field("Torappu.Battle.Enemy", "_height"),
-            field("Torappu.Battle.Enemy", "_blockVolume"),
-            field("Rigidbody2D", "m_BodyType"),
-            field("Rigidbody2D", "m_Mass"),
-            field("CircleCollider2D", "m_Radius"),
-            field("CircleCollider2D", "m_IsTrigger")
-        ])
-        .to_string();
-        let components: BTreeSet<_> = objects
-            .iter()
-            .map(|o| o[1].as_str().unwrap())
-            .filter(|&t| t != "GameObject")
-            .map(str::to_owned)
-            .collect();
-        admitted.insert(key, (signature, components));
-    }
-    let mut signatures = BTreeSet::new();
-    let mut classes = BTreeSet::<&String>::new();
-    for key in &replayed {
-        let (signature, components) = &admitted[key];
-        signatures.insert(signature);
-        classes.extend(components);
-    }
-    for (key, (signature, components)) in &admitted {
-        assert!(signatures.contains(signature), "{key} {signature:?}");
-        for class in components {
-            assert!(classes.contains(class), "{key} {class}");
-        }
-    }
-    assert_eq!(replayed.len(), 19, "replayed");
-    assert_eq!(signatures.len(), 4, "signatures");
-    assert_eq!(classes.len(), 23, "classes");
-    assert_eq!(admitted.len() - replayed.len(), 110, "constants only");
+    assert_eq!(replayed.len(), 19);
 }
 
 fn finish(battle: &mut BattleController, end: u32) {

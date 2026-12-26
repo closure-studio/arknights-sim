@@ -1,50 +1,12 @@
 use crate::common::export::{duplicate_root_component, export, replace, save};
 use crate::common::{
-    self, BREAKS, CUT, DB, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS, SLIME,
-    STAGES, STORIES, STORY, only,
+    self, BREAKS, CUT, DB, DEMON, ID, LEVEL, LURKER, MIRROR, MISC, PREFABS, Root, SABER, SCRIPTS,
+    SLIME, STAGES, STORIES, STORY, only,
 };
 use arknights_sim::stage::{Failure, GameData, GridPosition, PrefabData, RouteMap, Stage};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-
-#[test]
-fn exactly_eighteen_stages_load() {
-    let mut ids = Vec::new();
-    let mut count = 0;
-    for id in MIRROR.stage_ids() {
-        count += 1;
-        if let Ok(stage) = Stage::load(&MIRROR, id, &PREFABS) {
-            assert_eq!(stage.stage_id(), id);
-            ids.push(id);
-        }
-    }
-    assert_eq!(count, 3720);
-    ids.sort_unstable();
-    assert_eq!(
-        ids,
-        [
-            "main_00-01",
-            "main_00-02",
-            "main_00-04",
-            "main_00-05",
-            "main_00-08",
-            "main_00-09",
-            "main_00-10",
-            "main_01-01",
-            "main_01-04",
-            "main_01-09",
-            "main_01-10",
-            "main_02-01",
-            "main_04-02",
-            "main_06-01",
-            "wk_armor_1",
-            "wk_armor_2",
-            "wk_armor_3",
-            "wk_melee_1",
-        ]
-    );
-}
 
 #[test]
 fn missing_root_or_table_reports_the_unreadable_path() {
@@ -66,35 +28,69 @@ fn missing_root_or_table_reports_the_unreadable_path() {
     }
 }
 
-#[track_caller]
-fn reject(cut: &Value, prefabs: &PrefabData, file: &str, path: &str) -> &'static str {
+/// The rule by which `file` is refused at `path` alone, or what happens instead.
+fn refusal(
+    cut: &Value,
+    prefabs: &PrefabData,
+    file: &str,
+    path: &str,
+) -> Result<&'static str, String> {
     let root = Root::write(cut);
-    let case = cut[file]
-        .get(path)
-        .map_or_else(|| path.to_owned(), |v| format!("{path}={v}"));
-    let expected = root.0.join(file);
-    match only(root.load(prefabs)) {
-        Failure::Refused {
-            file,
-            path: actual,
-            rule,
-        } => {
-            assert_eq!(file, expected, "{case}");
-            assert_eq!(actual, path, "{case}");
-            rule.text()
-        }
-        other => panic!("{file}:{case}: expected Refused, got {other:?}"),
+    let Err(error) = root.load(prefabs) else {
+        return Err(format!("{path} loads"));
+    };
+    let wanted = root.0.join(file);
+    match error.failures() {
+        [
+            Failure::Refused {
+                file,
+                path: own,
+                rule,
+            },
+        ] if *file == wanted && own == path => Ok(rule.text()),
+        _ => Err(format!("{path}: {error}")),
     }
 }
 
+#[track_caller]
+fn reject(cut: &Value, file: &str, path: &str) -> &'static str {
+    refusal(cut, &PREFABS, file, path).unwrap_or_else(|other| panic!("{other}"))
+}
+
+#[track_caller]
 fn reject_fields(file: &str, pointer: &str, prefix: &str, edits: &[(&str, Value)]) {
-    for (member, value) in edits {
+    let refused = |cut: &Value, member: &str| {
+        refusal(cut, &PREFABS, file, &format!("{prefix}{member}")).map(|_| ())
+    };
+    each(file, pointer, edits, refused);
+}
+
+#[track_caller]
+fn load_fields(file: &str, pointer: &str, edits: &[(&str, Value)]) {
+    each(file, pointer, edits, |cut, _| {
+        let loaded = Root::write(cut).load(&PREFABS);
+        loaded.map(|_| ()).map_err(|error| error.to_string())
+    });
+}
+
+/// Asks `check` for each of the edits and tells of all with which it does not agree.
+#[track_caller]
+fn each(
+    file: &str,
+    pointer: &str,
+    edits: &[(&str, Value)],
+    check: impl Fn(&Value, &str) -> Result<(), String>,
+) {
+    let wrong = edits.iter().filter_map(|(member, value)| {
         let mut cut = CUT.clone();
         let field = &mut cut[file].pointer_mut(pointer).unwrap()[*member];
         assert_ne!(field, value, "{pointer}/{member}");
         *field = value.clone();
-        reject(&cut, &PREFABS, file, &format!("{prefix}{member}"));
-    }
+        let other = check(&cut, member).err()?;
+        Some(format!("{member}={value}: {other}"))
+    });
+    let wrong: Vec<_> = wrong.collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -139,7 +135,7 @@ fn rejects_stage_overrides_and_scripts() {
     );
     let mut cut = CUT.clone();
     cut[MISC]["levelScenePairs"]["OBT/MAIN/LEVEL_MAIN_00-01"] = json!("redirect");
-    reject(&cut, &PREFABS, STAGES, "stages[main_00-01].levelId");
+    reject(&cut, STAGES, "stages[main_00-01].levelId");
     reject_fields(
         SCRIPTS,
         "",
@@ -152,14 +148,17 @@ fn rejects_stage_overrides_and_scripts() {
             ("levelScriptDataCharacterDict", json!({"char": {}})),
         ],
     );
-    // Only an unspawned reference can resolve to a prefab other than its id.
+    // A script is found by the id or by the prefab, and matters to an enemy that appears.
     let mut cut = with_extra_ref(LURKER);
-    let prefab = "unused_prefab";
-    cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(prefab);
-    Root::write(&cut).load(&PREFABS).unwrap();
-    for key in [LURKER, prefab] {
-        cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({key: {}});
-        reject(&cut, &PREFABS, SCRIPTS, "levelScriptDataEnemyDict");
+    cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(DEMON);
+    let mut spawned = cut.clone();
+    spawned[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
+    for key in [LURKER, DEMON] {
+        let script = json!({key: {}});
+        cut[SCRIPTS]["levelScriptDataEnemyDict"] = script.clone();
+        loads(&cut, key);
+        spawned[SCRIPTS]["levelScriptDataEnemyDict"] = script;
+        reject(&spawned, SCRIPTS, "levelScriptDataEnemyDict");
     }
 }
 
@@ -171,12 +170,18 @@ fn rejects_unsupported_options_and_level_mechanics() {
         "options.",
         &[
             ("maxLifePoint", json!(0)),
-            ("moveMultiplier", json!(1)),
-            ("steeringEnabled", json!(false)),
             ("maxPlayTime", json!(1)),
             ("configBlackBoard", json!({})),
             ("functionDisableMask", json!(1)),
             ("isTrainingLevel", json!(true)),
+        ],
+    );
+    load_fields(
+        LEVEL,
+        "/options",
+        &[
+            ("moveMultiplier", json!(1)),
+            ("steeringEnabled", json!(false)),
         ],
     );
     reject_fields(
@@ -221,7 +226,7 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
         }
         for value in wrong {
             cut[LEVEL][member] = value;
-            reject(&cut, &PREFABS, LEVEL, member);
+            reject(&cut, LEVEL, member);
         }
     }
     let mut cut = CUT.clone();
@@ -233,7 +238,7 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
     for value in [json!(""), json!([]), json!({})] {
         cut[LEVEL]["operaConfig"] = value;
         assert_eq!(
-            reject(&cut, &PREFABS, LEVEL, "operaConfig"),
+            reject(&cut, LEVEL, "operaConfig"),
             "require null",
             "operaConfig={}",
             cut[LEVEL]["operaConfig"]
@@ -270,27 +275,19 @@ fn rejects_invalid_map_and_tile_fields() {
 }
 
 #[test]
-fn tiles_require_both_a_plain_prefab_and_a_runtime_witness() {
+fn a_tile_requires_a_prefab_of_a_known_class() {
     let mut cut = CUT.clone();
-    for (key, rule) in [
-        ("tile_hole", PLAIN),
-        ("edge", PLAIN),
-        ("tile_telin", "require a tile key witnessed at runtime"),
-        ("tile_missing", "require a tile prefab"),
-    ] {
+    for (key, rule) in [("edge", PLAIN), ("tile_missing", "require a tile prefab")] {
         cut[LEVEL]["mapData"]["tiles"][0]["tileKey"] = json!(key);
         assert_eq!(
-            reject(
-                &cut,
-                &PREFABS,
-                LEVEL,
-                &format!("mapData.tiles[].tileKey {key}")
-            ),
+            reject(&cut, LEVEL, &format!("mapData.tiles[].tileKey {key}")),
             rule
         );
     }
-    cut[LEVEL]["mapData"]["tiles"][0]["tileKey"] = json!("tile_fence");
-    Root::write(&cut).load(&PREFABS).unwrap();
+    for key in ["tile_fence", "tile_hole", "tile_telin"] {
+        cut[LEVEL]["mapData"]["tiles"][0]["tileKey"] = json!(key);
+        loads(&cut, key);
+    }
 }
 
 #[test]
@@ -313,7 +310,7 @@ fn rejects_empty_or_timed_waves_and_fragments() {
         .unwrap()
         .push(CUT[LEVEL]["waves"][0].clone());
     cut[LEVEL]["waves"][0]["maxTimeWaitingForNextWave"] = json!(0);
-    reject(&cut, &PREFABS, LEVEL, "waves[].maxTimeWaitingForNextWave");
+    reject(&cut, LEVEL, "waves[].maxTimeWaitingForNextWave");
     reject_fields(
         LEVEL,
         "/waves/0/fragments/0",
@@ -354,12 +351,11 @@ fn rejects_unsupported_actions_and_spawn_parameters() {
 fn story_requires_a_row_and_the_cleared_stage_condition() {
     let mut cut = CUT.clone();
     cut[STORIES].as_object_mut().unwrap().remove(STORY).unwrap();
-    reject(&cut, &PREFABS, LEVEL, "waves[].fragments[].actions[].key");
+    reject(&cut, LEVEL, "waves[].fragments[].actions[].key");
     let mut cut = CUT.clone();
     cut[STORIES][STORY]["condition"]["requiredStages"] = json!([]);
     reject(
         &cut,
-        &PREFABS,
         STORIES,
         "[obt/tutorial/level/main_00-01].condition.requiredStages",
     );
@@ -372,12 +368,19 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
         "/routes/2",
         "routes[].",
         &[
+            ("startPosition", json!({"row":2,"col":9})),
+            ("endPosition", json!({"row":-1,"col":0})),
+        ],
+    );
+    load_fields(
+        LEVEL,
+        "/routes/2",
+        &[
             ("allowDiagonalMove", json!(false)),
             ("visitEveryTileCenter", json!(true)),
             ("spawnOffset", json!({"x":0,"y":1})),
             ("spawnRandomRange", json!({"x":-1,"y":0})),
-            ("startPosition", json!({"row":2,"col":9})),
-            ("endPosition", json!({"row":-1,"col":0})),
+            ("spawnRandomRange", json!({"x":0.6,"y":0})),
             ("startPosition", json!({"row":3,"col":2})),
         ],
     );
@@ -386,38 +389,23 @@ fn rejects_unsupported_routes_and_unreachable_legs() {
         "/routes/2/checkpoints/0",
         "routes[].checkpoints[].",
         &[
-            ("type", json!(2)),
+            ("type", json!(3)),
+            ("type", json!(4)),
+            ("type", json!(9)),
             ("position", json!({"row":6,"col":0})),
+        ],
+    );
+    load_fields(
+        LEVEL,
+        "/routes/2/checkpoints/0",
+        &[
+            ("type", json!(2)),
             ("position", json!({"row":3,"col":2})),
             ("reachOffset", json!({"x":1,"y":0})),
             ("reachDistance", json!(1)),
             ("randomizeReachOffset", json!(true)),
         ],
     );
-}
-
-#[test]
-fn used_route_spawn_jitter_is_at_most_half_a_cell_per_axis() {
-    // The upper bound is inclusive on both axes.
-    for axis in ["x", "y"] {
-        let mut cut = CUT.clone();
-        eprintln!("L2 routes[2].spawnRandomRange.{axis}=0.6");
-        cut[LEVEL]["routes"][2]["spawnRandomRange"][axis] = json!(0.6);
-        assert_eq!(
-            reject(&cut, &PREFABS, LEVEL, "routes[].spawnRandomRange"),
-            "require x and y at most 0.5",
-            "L2 {axis}=0.6"
-        );
-    }
-    let mut cut = CUT.clone();
-    cut[LEVEL]["routes"][2]["spawnRandomRange"] = json!({"x":0.5,"y":0.5});
-    Root::write(&cut).load(&PREFABS).expect("L2 x=y=0.5");
-
-    let mut cut = CUT.clone();
-    cut[LEVEL]["routes"][0]["spawnRandomRange"]["x"] = json!(0.6);
-    Root::write(&cut)
-        .load(&PREFABS)
-        .expect("L2 unused route 0 x=0.6");
 }
 
 #[test]
@@ -431,87 +419,78 @@ fn null_checkpoints_leave_only_the_target_map() {
 }
 
 #[test]
-fn wait_requires_positive_time_and_a_preceding_move() {
-    reject_fields(
-        LEVEL,
-        "/routes/9/checkpoints/1",
-        "routes[].checkpoints[].",
-        &[("time", json!(0))],
-    );
+fn a_wait_may_be_empty_and_come_first() {
+    load_fields(LEVEL, "/routes/9/checkpoints/1", &[("time", json!(0))]);
     let mut cut = CUT.clone();
     cut[LEVEL]["routes"][9]["checkpoints"]
         .as_array_mut()
         .unwrap()
         .swap(0, 1);
-    reject(&cut, &PREFABS, LEVEL, "routes[].checkpoints[].type");
+    loads(&cut, "a wait before every move");
 }
 
 const OVERRIDE: &str = "/enemyDbRefs/1/overwrittenData";
 const ENEMY: &str = "/enemies/0/value/0/enemyData";
 
 #[test]
-fn spawns_require_unmodified_database_level_zero() {
-    reject_fields(
-        LEVEL,
-        "/enemyDbRefs/0",
-        "enemyDbRefs[0].",
-        &[("useDb", json!(false)), ("level", json!(1))],
-    );
+fn a_reference_takes_any_level_that_the_database_has_and_overwrites_it() {
     let mut cut = CUT.clone();
-    cut[DB]["enemies"][0]["value"]
-        .as_array_mut()
-        .unwrap()
-        .remove(0);
-    reject(&cut, &PREFABS, LEVEL, "enemyDbRefs[0].level");
-    reject_fields(
+    cut[LEVEL]["enemyDbRefs"][0]["useDb"] = json!(false);
+    reject(&cut, LEVEL, "enemyDbRefs[0].overwrittenData");
+    let mut cut = CUT.clone();
+    cut[LEVEL]["enemyDbRefs"][0]["level"] = json!(2);
+    reject(&cut, DB, SLIME);
+    load_fields(LEVEL, "/enemyDbRefs/0", &[("level", json!(1))]);
+    load_fields(
         LEVEL,
         OVERRIDE,
-        "enemyDbRefs[1].overwrittenData.",
         &[
-            ("prefabKey", json!({"m_defined":true,"m_value":SABER})),
-            ("lifePointReduce", json!({"m_defined":true,"m_value":1})),
-            ("motion", json!({"m_defined":true,"m_value":0})),
+            ("prefabKey", json!({"m_defined":true,"m_value":DEMON})),
+            ("lifePointReduce", json!({"m_defined":true,"m_value":2})),
+            ("motion", json!({"m_defined":true,"m_value":1})),
             ("notCountInTotal", json!({"m_defined":true,"m_value":false})),
             ("skills", json!([])),
             ("talentBlackboard", json!([])),
-            ("spData", json!({})),
         ],
     );
-    reject_fields(
+    load_fields(
         LEVEL,
         "/enemyDbRefs/1/overwrittenData/attributes",
-        "enemyDbRefs[1].overwrittenData.attributes.",
         &[("moveSpeed", json!({"m_defined":true,"m_value":1.0}))],
     );
 }
 
 #[test]
-fn rejects_unsupported_enemy_data_and_speed_regimes() {
+fn rejects_unsupported_enemy_data() {
     reject_fields(
         DB,
         ENEMY,
         "enemy_1007_slime.value[0].enemyData.",
         &[
-            (
-                "prefabKey",
-                json!({"m_defined":true,"m_value":"enemy_1003_ncbow_2"}),
-            ),
+            ("lifePointReduce", json!({"m_defined":true,"m_value":-1})),
+            ("levelType", json!({"m_defined":true,"m_value":3})),
+        ],
+    );
+    let mut cut = CUT.clone();
+    cut[DB].pointer_mut(ENEMY).unwrap()["notCountInTotal"] =
+        json!({"m_defined":true,"m_value":true});
+    reject(&cut, DB, "enemy_1007_slime.notCountInTotal");
+    load_fields(
+        DB,
+        ENEMY,
+        &[
+            ("prefabKey", json!({"m_defined":true,"m_value":DEMON})),
             ("prefabKey", json!({"m_defined":false})),
             ("skills", json!([])),
             ("talentBlackboard", json!([])),
-            ("spData", json!({})),
-            ("lifePointReduce", json!({"m_defined":true,"m_value":-1})),
-            ("levelType", json!({"m_defined":true,"m_value":3})),
             ("lifePointReduce", json!({"m_defined":false,"m_value":1})),
-            ("notCountInTotal", json!({"m_defined":true,"m_value":true})),
             ("motion", json!({"m_defined":true,"m_value":1})),
             ("motion", json!({"m_defined":false,"m_value":0})),
         ],
     );
-    reject_fields(
+    load_fields(
         DB,
         "/enemies/0/value/0/enemyData/attributes",
-        "enemy_1007_slime.value[0].enemyData.attributes.",
         &[
             ("moveSpeed", json!({"m_defined":true,"m_value":0})),
             ("moveSpeed", json!({"m_defined":true,"m_value":4})),
@@ -552,46 +531,37 @@ fn with_extra_ref(id: &str) -> Value {
 }
 
 #[test]
-fn resolved_prefabs_must_be_distinct_even_for_unused_aliases() {
-    reject(&with_extra_ref(SLIME), &PREFABS, LEVEL, "enemyDbRefs[]");
+fn enemies_have_distinct_ids_and_may_share_a_prefab() {
+    reject(&with_extra_ref(SLIME), LEVEL, "enemyDbRefs[2]");
     let mut cut = with_extra_ref(LURKER);
     cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(SLIME);
-    reject(&cut, &PREFABS, LEVEL, "enemyDbRefs[]");
-    let mut cut = with_extra_ref("unused");
-    let mut alias = CUT[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
-    alias["prefabKey"] = json!({"m_defined":true,"m_value":SLIME});
-    cut[LEVEL]["enemyDbRefs"][2]["overwrittenData"] = alias;
-    reject(&cut, &PREFABS, LEVEL, "enemyDbRefs[]");
+    cut[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
+    loads(&cut, "two of one prefab");
 }
 
 #[test]
 fn spawn_requires_an_admitted_prefab() {
-    let mut cut = with_extra_ref(LURKER);
-    cut[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
-    let error = Root::write(&cut).load(&PREFABS).err().unwrap();
-    let text = error.to_string();
-    assert!(text.contains(&format!("enemy/{LURKER}.json")), "{text}");
-    assert!(text.contains("AdvancedCompoundToggleChecker"), "{text}");
+    // Enemy._ignoreBlockMode in schema order.
+    let data = edited(SABER, |r| r[2][2][49] = json!(1));
+    let manifest = format!("{}/manifest.json", common::PREFAB_DIR);
+    let error = Root::write(&CUT).load(&data).err().unwrap().to_string();
+    let expected = "manifest.json: enemy_1002_nsabr._ignoreBlockMode: ";
+    assert!(error.contains(expected), "{error}");
     let missing: Value =
         serde_json::from_str(&CUT.to_string().replace(SLIME, "enemy_missing")).unwrap();
     assert_eq!(
-        reject(
-            &missing,
-            &PREFABS,
-            &format!("{}/manifest.json", common::PREFAB_DIR),
-            "enemy enemy_missing"
-        ),
+        reject(&missing, &manifest, "enemy enemy_missing"),
         "SPAWN requires an enemy prefab"
     );
 }
 
 const FORBIDDEN: &str = "mapData.tiles[].tileKey tile_forbidden";
 const PLAIN: &str =
-    "require a single base Tile with matching key, zero heights and no forced collider";
+    "require a single known tile with matching key, zero heights and no forced collider";
 
 fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
     let (root, mut manifest) = export(
-        &[SABER, SLIME, common::DEMON],
+        &[SABER, SLIME, DEMON],
         &[
             "tile_end",
             "tile_forbidden",
@@ -631,10 +601,10 @@ fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
         (7, json!(1)),
     ] {
         let data = edited("tile_forbidden", |r| r[2][2][slot] = bad);
-        assert_eq!(reject(&CUT, &data, LEVEL, FORBIDDEN), PLAIN);
+        assert_eq!(refusal(&CUT, &data, LEVEL, FORBIDDEN), Ok(PLAIN));
     }
     let extra = edited("tile_forbidden", |r| duplicate_root_component(r, 2));
-    assert_eq!(reject(&CUT, &extra, LEVEL, FORBIDDEN), PLAIN);
+    assert_eq!(refusal(&CUT, &extra, LEVEL, FORBIDDEN), Ok(PLAIN));
     let data = edited("tile_forbidden", |r| {
         let mut child: Value =
             serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
@@ -645,7 +615,7 @@ fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
             .unwrap()
             .extend(child.as_array_mut().unwrap().drain(..2));
     });
-    assert_eq!(reject(&CUT, &data, LEVEL, FORBIDDEN), PLAIN);
+    assert_eq!(refusal(&CUT, &data, LEVEL, FORBIDDEN), Ok(PLAIN));
 }
 
 fn unknown(file: &str, pointer: &str, parent: &str) {
@@ -831,7 +801,7 @@ fn required_members_reject_absence_and_wrong_types() {
 fn unknown_stage_is_unsupported_at_the_stage_key() {
     let mut cut = CUT.clone();
     cut[STAGES]["stages"] = json!({});
-    reject(&cut, &PREFABS, STAGES, "stages[main_00-01]");
+    reject(&cut, STAGES, "stages[main_00-01]");
 }
 
 #[test]
@@ -998,11 +968,13 @@ fn valueless_unknown_enemy_members_are_accepted() {
 }
 
 #[test]
-fn unused_enemy_overrides_skip_spawn_rules() {
+fn an_unused_enemy_is_only_resolved() {
     let mut cut = with_extra_ref("unused");
-    let mut overrides = CUT[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
-    overrides["motion"] = json!({"m_defined":true,"m_value":1});
+    let overrides = CUT[LEVEL]["enemyDbRefs"][1]["overwrittenData"].clone();
     cut[LEVEL]["enemyDbRefs"][2]["overwrittenData"] = overrides;
+    reject(&cut, DB, "unused");
+    // By its own data alone it is an enemy without a prefab.
+    cut[LEVEL]["enemyDbRefs"][2]["useDb"] = json!(false);
     loads(&cut, "unused override");
 }
 

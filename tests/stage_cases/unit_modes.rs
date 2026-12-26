@@ -530,10 +530,9 @@ fn a_slot_does_not_determine_the_class_of_its_ability() {
     };
     let unit = MIRROR.assemble(&data, unit).unwrap();
     let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
-    assert!(
-        error.contains("components Torappu.Battle.Abilities.RangedHeal: rule 18"),
-        "{error}"
-    );
+    // As the heal that it is, it plays a clip that a yokai does not have.
+    let expected = "enemy_1005_yokai.Skill.duration: require this clip";
+    assert!(error.contains(expected), "{error}");
 
     // The same component may occupy both slots.
     let mut r = record("enemy", YOKAI);
@@ -633,7 +632,7 @@ fn an_enemy_no_stage_admits_is_unsupported_in_every_mode() {
     let mut r = record("enemy", SABER);
     let mut objects = r.as_array_mut().unwrap().iter_mut();
     let unit = objects.find(|o| o[1] == "Torappu.Battle.Enemy");
-    *field(unit.unwrap(), "_idleWhenBorn") = json!(1);
+    *field(unit.unwrap(), "_specificBlockMask") = json!(8);
     let (_root, data) = edited(&[SABER], "enemy", SABER, &r);
     let error = data.admit_enemy(SABER).unwrap_err().to_string();
     assert_eq!(unsupported(&data), Some(error));

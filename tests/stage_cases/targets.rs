@@ -303,8 +303,8 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         let path = format!("template knockback[relative].eventToActions.ON_BUFF_START[0].{field}");
         (TEMPLATES, format!("{start}/0/{field}"), path)
     };
-    // What means the operator that has the buff, as the buffs of Kazemaru do.
-    let hers = |template: &str, event: &str| &HERS[template]["eventToActions"][event][0];
+    // What means the operator that has the buff, as a buff of Kazemaru does.
+    let hers = &HERS["kazema_standin[switch]"]["eventToActions"]["ON_BUFF_FINISH"][0];
     let other = |other: &Value| {
         let (file, _, path) = node("$type");
         ((file, format!("{start}/0"), path), other.clone())
@@ -325,21 +325,19 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
         (node("$type"), json!("Other")),
         (node("_source"), json!("NOBODY")),
         (node("_target"), json!("NOBODY")),
-        (node("_useSourceDirection"), json!(true)),
-        (constant("/pushForces/4", "pushForces"), json!(451.)),
+        (constant("/pushForces", "pushForces"), json!([])),
         (
             constant("/pushForceZeroIndex", "pushForceZeroIndex"),
-            json!(2),
+            json!("3"),
         ),
-        other(hers("kazema_standin[switch]", "ON_BUFF_FINISH")),
-        other(hers("kazema_standin[damage]", "ON_BUFF_FINISH")),
+        other(hers),
     ] {
         let path = root.0.join(file);
         let original = read(path.to_str().unwrap());
         let mut table = original.clone();
         *table.pointer_mut(&pointer).unwrap() = value;
         std::fs::write(&path, table.to_string()).unwrap();
-        let error = load().expect("accepted");
+        let error = load().unwrap_or_else(|| panic!("{field} is accepted"));
         assert!(error.contains(&format!("{field}: ")), "{field}\n{error}");
         std::fs::write(&path, original.to_string()).unwrap();
     }

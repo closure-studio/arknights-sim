@@ -60,7 +60,7 @@ pub(super) fn alone(key: &str) -> AbilityBuff {
 }
 
 /// A buff that takes any number of others into its stack.
-fn stacking(key: &str) -> AbilityBuff {
+pub(super) fn stacking(key: &str) -> AbilityBuff {
     let mut own = alone(key);
     let data = own.edit();
     data.alone = false;

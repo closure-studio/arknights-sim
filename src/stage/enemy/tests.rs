@@ -2,20 +2,15 @@
 use crate::parts::controller::MOVE_CONTROLLERS;
 use crate::parts::enemy::skill::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS};
 use crate::parts::unit::{UNITS, UnitKind};
-use crate::read::Log;
+use crate::read::{Field, Log};
 use crate::stage::map::MotionMode;
 use crate::stage::{GameData, PrefabData};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Classes whose shipped prefabs all have an EmptyAnimator or a MeshAnimator, which come with T11.
-const OTHER_ANIMATORS: [&str; 5] = [
-    "BObjectFollowerEnemy",
-    "BounceEnemy",
-    "EnemyLikeNeutral",
-    "EnemyRistar",
-    "FollowerEnemy",
-];
+/// Its only prefab, enemy_1236_bouncy_3, has a collider with a material that is not exported.
+const WITHOUT_MATERIAL: [&str; 1] = ["BounceEnemy"];
 
 /// The move controller that only TeamSideEnemy and ArkDexEnemy have, classes of P6.
 const OF_OTHER_UNITS: [&str; 1] = ["SeparateMoveController"];
@@ -68,7 +63,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     let all = of_units.iter().chain(&of_skills).chain(&of_talents);
     let none = all.filter(|name| read.get(*name).is_none_or(|row| row.0.is_none()));
     let none: Vec<_> = none.copied().collect();
-    let mut expected = [&OTHER_ANIMATORS[..], &OF_OTHER_UNITS].concat();
+    let mut expected = [&WITHOUT_MATERIAL[..], &OF_OTHER_UNITS].concat();
     expected.sort_unstable();
     let mut none = none;
     none.sort_unstable();
@@ -94,4 +89,68 @@ fn an_enemy_has_the_defaults_of_the_original() {
         (sp.sp_type, sp.max_charge_time, sp.cost, sp.initial),
         (2, 1, 3, 0)
     );
+}
+
+/// 442F718 and 4431540: a level that the database does not have is an error and not the next one, the rows add
+/// up, and a skill is laid over the one with exactly its name.
+#[test]
+fn an_enemy_is_made_of_the_rows_up_to_its_level() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let log = Log::default();
+    // The enemy of act53side_ex08 at its level there.
+    let bomber = "enemy_1595_agbmes";
+    assert!(data.enemy_layers(&log, bomber, 1).is_ok());
+    assert!(data.enemy_layers(&Log::default(), bomber, 3).is_err());
+    let hp = |level| {
+        let own = data.enemy_layers(&log, bomber, level).unwrap();
+        own.merge(bomber).unwrap().attributes[crate::engine::Attribute::MaxHp as usize]
+    };
+    assert_ne!(hp(0), hp(1));
+
+    let id = "enemy_10134_pycspy";
+    let named = |name: &str| {
+        let mut own = data.enemies[id][0]["enemyData"].clone();
+        let skill = &mut own["skills"][0];
+        skill["prefabKey"] = json!(name);
+        skill["blackboard"].as_array_mut().unwrap().truncate(1);
+        let mut layers = data.enemy_layers(&log, id, 0).unwrap();
+        let file = Path::new("test");
+        layers.overwrite(Field::root(&log, file, &own)).unwrap();
+        layers.merge(id).unwrap().parameters.skills
+    };
+    let boards = |name| {
+        let skills = named(name);
+        let rows = skills
+            .iter()
+            .filter(|own| own.prefab_key.eq_ignore_ascii_case("lasso"));
+        let entries = |own: &super::EnemySkill| {
+            let board = own.board.as_ref();
+            board.map_or(0, |board| board.blackboard.entries().len())
+        };
+        rows.map(entries).collect::<Vec<_>>()
+    };
+    assert_eq!((boards("Lasso"), boards("LASSO")), (vec![3], vec![3, 1]));
+    // 2B8B828: the prefab does not care for the case, and the last row is the one that counts.
+    let prefabs = &PrefabData::open(Path::new("prefab_data")).unwrap();
+    let graph = prefabs.graph(&log, id).unwrap();
+    let rows = named("LASSO");
+    let bound = super::spec::bind(&graph.enemy_skills, &rows);
+    assert!(bound.iter().any(|(_, row)| row.prefab_key == "LASSO"));
+    assert!(bound.iter().all(|(_, row)| row.prefab_key != "Lasso"));
+}
+
+/// 2A2D4BC: `camp_r_01` has three yokai of its own with one prefab, and an action names each by its own key.
+#[test]
+fn enemies_of_one_prefab_keep_their_own_keys() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = &PrefabData::open(Path::new("prefab_data")).unwrap();
+    let log = Log::default();
+    let (file, level, _) = data.read_level(&log, "camp_r_01").unwrap();
+    let refs = Field::root(&log, &file, &level["enemyDbRefs"]);
+    let ids = ["a", "b", "c"].map(|own| format!("enemy_1105_tyokai_{own}"));
+    let used = |id: &str| ids.iter().any(|own| own == id);
+    let own = data.enemy_entries(prefabs, &refs, None, used).unwrap();
+    let places = ids.each_ref().map(|id| own.position(id).unwrap());
+    let keys = places.map(|i| &*own.0[i].prefab_key);
+    assert_eq!((places, keys), ([0, 1, 2], ["enemy_1105_tyokai"; 3]));
 }

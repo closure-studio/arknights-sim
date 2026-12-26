@@ -51,12 +51,8 @@ impl BattleController {
             self.leave_state(id, next);
         }
         // 462C364: validate the destination only after the exit callback. Stopping clears pending requests.
-        let valid = if self.is_enemy(id) {
-            matches!(next, 1..=7 | 9 | 11 | 13) || next == self.reborn_state(id)
-        } else {
-            matches!(next, 1..=13)
-        };
-        let next = if valid && next > 0 {
+        let last_one = if self.is_enemy(id) { 16 } else { 13 };
+        let next = if (1..=last_one).contains(&next) {
             next
         } else {
             StateMachine::STOPPED

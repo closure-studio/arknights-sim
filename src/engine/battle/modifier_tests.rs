@@ -54,14 +54,20 @@ pub(super) fn does(
     b.put(id, None, doing(event, act))
 }
 
+/// A list that only does `act`.
+pub(super) fn acts(
+    act: impl Fn(&mut BattleController, &mut Snapshot) + Send + Sync + 'static,
+) -> ActionList {
+    ActionList::new(vec![Box::new(Does(AssertUnwindSafe(act)))])
+}
+
 /// A buff that does `act` at `event`.
 pub(super) fn doing(
     event: BuffEvent,
     act: impl Fn(&mut BattleController, &mut Snapshot) + Send + Sync + 'static,
 ) -> AbilityBuff {
     let mut own = passive("does", BuffEvent::BuffStart, vec![]);
-    let list = ActionList::new(vec![Box::new(Does(AssertUnwindSafe(act)))]);
-    own.edit().template = named(Arc::new([(event, list)].into()));
+    own.edit().template = named(Arc::new([(event, acts(act))].into()));
     own.edit().alone = true;
     own
 }

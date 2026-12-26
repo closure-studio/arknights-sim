@@ -386,4 +386,11 @@ mod tests {
             [ids[1], ids[2]]
         );
     }
+
+    /// 2BFB6C8: the square of a tenth as an f32 is more than 0.01, so this one is too near.
+    #[test]
+    fn a_place_a_tenth_away_from_another_one_is_too_near() {
+        let (x, y) = slot((0., 0.), (0.5, 0.), 0.25, [(0.56, 0.08)].into_iter());
+        assert!((x - 0.468_199).abs() < 1e-5 && (y + 0.175_471).abs() < 1e-5);
+    }
 }

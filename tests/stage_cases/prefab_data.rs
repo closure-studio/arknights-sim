@@ -1,6 +1,6 @@
 use crate::common::export::{duplicate_root_component, export, replace, save};
 use crate::common::{PREFAB_DIR, PREFABS, Root, SABER, SLIME, fnv1a64, only};
-use arknights_sim::stage::{AssetKind, Failure, LoadError, PrefabData, ReferenceProblem};
+use arknights_sim::stage::{AssetKind, Failure, LoadError, PrefabData};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -57,15 +57,14 @@ fn records_preserve_exact_bytes_even_when_rejected() {
     assert_eq!(PREFABS.tile_record("tile_missing"), None);
 }
 
-/// The first reason says where in the file it is.
+/// The first reason names the member at `path` of the prefab.
 #[track_caller]
 fn rejects_edit(record: &Value, path: &str) {
-    let (root, data) = open_saber(record);
+    let (_root, data) = open_saber(record);
     let error = data.unwrap().admit_enemy(SABER).unwrap_err();
     let first = error.failures()[0].to_string();
-    let file = root.0.join(format!("enemy/{SABER}.json"));
-    assert!(first.contains(file.to_str().unwrap()), "{first}");
-    assert!(first.contains(path), "{path}: {first}");
+    let expected = format!("manifest.json: {SABER}.{path}");
+    assert!(first.contains(&expected), "{expected}: {first}");
 }
 
 #[track_caller]
@@ -141,28 +140,17 @@ fn an_enemy_may_ask_more_of_its_blocker_but_no_other_mode() {
 }
 
 #[test]
-fn malformed_block_configuration_is_a_record_error() {
-    for (field, value, member) in [
-        ("_specificBlockMask", json!("0"), ""),
-        ("_ignoreBlockMode", json!(256), ""),
-        ("_specialBlockCondition", json!(["0", [], []]), "._type"),
-        (
-            "_specialBlockCondition",
-            json!([0, 0, []]),
-            "._buffKeyPairs",
-        ),
-        ("_specialBlockCondition", json!([0, []]), "._filterTags"),
+fn malformed_block_configuration_is_refused_by_its_member() {
+    for (field, value) in [
+        ("_specificBlockMask", json!("0")),
+        ("_ignoreBlockMode", json!(256)),
+        ("_specialBlockCondition", json!(["0", [], []])),
+        ("_specialBlockCondition", json!([0, 0, []])),
+        ("_specialBlockCondition", json!([0, []])),
     ] {
         let mut record = saber();
         record[2][2][enemy_field(field)] = value;
-        let path = format!("objects[2].Torappu.Battle.Enemy.{field}");
-        record_shape(&record, &format!("{path}{member}"));
-        record[2][2]
-            .as_array_mut()
-            .unwrap()
-            .truncate(enemy_field(field));
-        // A shorter record also lacks later fields; the first one read is reported.
-        record_shape(&record, &path);
+        rejects_edit(&record, field);
     }
 }
 
@@ -224,10 +212,8 @@ fn an_animator_is_a_spine_in_one_place_below_its_graphic() {
     let mut record = saber();
     record[2][2][4][0] = json!(1);
     let (_root, data) = open_saber(&record);
-    match only(data.unwrap().admit_enemy(SABER)) {
-        Failure::Reference(e) => assert_eq!(e.problem, ReferenceProblem::External),
-        other => panic!("expected an external reference, got {other:?}"),
-    }
+    let error = data.unwrap().admit_enemy(SABER).unwrap_err().to_string();
+    assert!(error.contains("_animator"), "{error}");
     record[2][2][4] = json!([0, 0]);
     rejects_edit(&record, "_animator");
 
@@ -264,11 +250,11 @@ fn a_component_without_a_reader_is_refused_by_name() {
 #[test]
 fn a_dynamic_body_only_moves_by_forces_along_the_ground() {
     for (slot, bad, field) in [
-        (4, json!(true), "m_UseAutoMass"),
-        (8, json!("3f800000"), "m_GravityScale"),
-        (10, json!(1), "m_Interpolate"),
-        (13, json!(0), "m_Constraints"),
-        (5, json!("00000000"), "m_Mass"),
+        (4, json!(true), "Rigidbody2D.m_UseAutoMass"),
+        (8, json!("3f800000"), "Rigidbody2D.m_GravityScale"),
+        (10, json!(1), "Rigidbody2D.m_Interpolate"),
+        (13, json!(0), "Rigidbody2D.m_Constraints"),
+        (5, json!("00000000"), "Rigidbody2D.m_Mass"),
     ] {
         let mut record = saber();
         record[4][2][slot] = bad;
@@ -297,7 +283,7 @@ fn a_dynamic_body_only_moves_by_forces_along_the_ground() {
         let mut record = saber();
         let index = capsule(&record).unwrap();
         record[index][2][slot] = bad;
-        rejects_edit(&record, "CapsuleCollider2D");
+        rejects_edit(&record, "ColliderHolder CapsuleCollider2D.");
     }
     // As wide as it is high, it is a circle. A trigger stops nothing.
     for (slot, own) in [(8, json!(["3f800000", "3f800000"])), (4, json!(true))] {
@@ -502,27 +488,12 @@ fn hierarchy_requires_reciprocal_links_that_reach_every_record_once() {
 }
 
 #[test]
-fn rehashed_bad_fields_and_parent_are_record_shape_errors() {
+fn rehashed_bad_fields_and_parents_are_refused() {
     let source = saber();
     for (pointer, bad, path) in [
-        (
-            "/2/2/36",
-            json!("3F800000"),
-            "objects[2].Torappu.Battle.Enemy._delayToBorn",
-        ),
-        (
-            "/2/2/36",
-            json!("0000000"),
-            "objects[2].Torappu.Battle.Enemy._delayToBorn",
-        ),
         ("/2/1", json!("Undeclared"), "objects[2]"),
         ("/2/0", json!(0), "objects[2]"),
         ("/2/0", source[1][0].clone(), "objects[2]"),
-        (
-            "/2/2/4",
-            json!([0, source[8][0], 0]),
-            "objects[2].Torappu.Battle.Enemy._animator",
-        ),
         (
             "/7/2/5",
             json!([0, source[22][0]]),
@@ -534,6 +505,15 @@ fn rehashed_bad_fields_and_parent_are_record_shape_errors() {
         let mut record = saber();
         *record.pointer_mut(pointer).unwrap() = bad;
         record_shape(&record, path);
+    }
+    for (pointer, bad, path) in [
+        ("/2/2/36", json!("3F800000"), "_delayToBorn"),
+        ("/2/2/36", json!("0000000"), "_delayToBorn"),
+        ("/2/2/4", json!([0, source[8][0], 0]), "_animator"),
+    ] {
+        let mut record = saber();
+        *record.pointer_mut(pointer).unwrap() = bad;
+        rejects_edit(&record, path);
     }
 }
 

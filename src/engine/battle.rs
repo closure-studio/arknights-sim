@@ -52,6 +52,8 @@ mod element;
 mod element_tests;
 mod enemy_skill;
 #[cfg(test)]
+mod enemy_tests;
+#[cfg(test)]
 mod event_tests;
 mod facing;
 #[cfg(test)]

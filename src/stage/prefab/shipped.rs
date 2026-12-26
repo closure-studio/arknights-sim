@@ -295,6 +295,10 @@ pub(super) const NO_CARD_RECORD: &[(&str, &str)] = &[
         "not exported: character or module talent",
     ),
     (
+        "DeckTakeExtraEnemyTalent",
+        "not exported: character or module talent",
+    ),
+    (
         "TokenCardBuffConditionAvailableTalent",
         "not exported: token talent",
     ),
@@ -777,6 +781,21 @@ fn the_nodes_for_projectiles_come_out_of_shipped_data() {
         "{:?}",
         data.parts
     );
+}
+
+/// AOEDamage 322E594 around its target by `_useRadius`, as fifty-four templates have it.
+#[test]
+fn an_area_by_its_radius_comes_out_of_shipped_data() {
+    let own = Shipped::open();
+    let board = Blackboard::default();
+    let name = "enemy_ltndru[AOE]";
+    let text = own.reads_with(vec![wanted(name)], &[], &board, |_, user, templates| {
+        let to = crate::parts::node::Subject { own: true };
+        templates.read(&[(name, to)], &board, user)?;
+        Ok(format!("{:?}", templates.read[name].lists))
+    });
+    let text = text.unwrap();
+    assert!(text.contains("Radius("), "{text}");
 }
 
 /// Resolve each deck and deployment action in isolation from unrelated siblings in its list.
