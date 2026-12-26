@@ -47,8 +47,10 @@ pub struct Enemy {
     controller: MoveController,
     pub(crate) blocker: Option<crate::engine::InstanceId>,
     pub(crate) ground: bool,
-    /// Whether its apply way has RANGED (2B788D0).
-    pub(crate) ranged: bool,
+    /// m_currentTile, whose enemies it is one of.
+    pub(crate) registered: Option<GridPosition>,
+    /// SourceApplyWay (2B788D0).
+    pub(crate) way: u8,
     /// Enemy.enemyTags 2B7ABC4.
     pub(crate) tags: Arc<[String]>,
     pub(crate) volume: i32,
@@ -99,10 +101,11 @@ impl Enemy {
             unit,
             holder,
             blocker: None,
+            registered: None,
             volume: run.enemies[template].volume,
             life_reduction: data.life_reduction,
             ground: route.mode == 0,
-            ranged: data.ranged,
+            way: data.way,
             tags: data.tags.clone(),
             slide: None,
             die: run.enemies[template].die,

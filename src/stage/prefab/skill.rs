@@ -1,11 +1,10 @@
 use super::combat::{ATK_SCALE, Basic, Class, Owner, awakes};
 use super::common::{MARK, PARALLEL, mark, parallel, short};
-use super::modes::ModeIndices;
-use super::search::{rules, search};
+use super::modes::{ModeIndices, finds};
+use super::search::{self, SelectorPrefab, TriggerPrefab};
 use super::talent::{anywhere, untimed};
 use super::*;
-use crate::entity::Rules;
-use crate::read::Rule::{Skills, Targets};
+use crate::read::Rule::Skills;
 
 /// What BasicSkill must have, whatever the class of the skill.
 const BASIC_SKILL: &[(&str, i32)] = &[
@@ -27,7 +26,6 @@ const CAST_SKILL: &[(&str, i32)] = &[
     ("_uninterruptibleOnAbilityPredelay", 0),
     ("_canSwitchDuringBorn", 1),
     ("_canCastDuringBorn", 1),
-    ("_checkHasTargetBeforeDoCast", 0),
     ("_shouldCastLikeAttack", 0),
     ("_isRemoteControlled", 0),
     ("_resetAbilityCooldownWhenCastEnd", 0),
@@ -71,7 +69,7 @@ pub(in crate::stage) enum SkillKind {
         /// That of a BuffAfterAffecting.
         after: Option<Request>,
         /// Whom the other ability of the group finds with each cast, and what it puts on them.
-        mark: Option<(Rules, Vec<Request>)>,
+        mark: Option<(SelectorPrefab, Vec<Request>)>,
     },
     /// A skill whose ability attacks.
     Attack(AttackSkill),
@@ -89,16 +87,14 @@ pub(in crate::stage) struct AttackSkill {
 /// What starts the ability of an [`AttackSkill`].
 #[derive(Clone)]
 pub(in crate::stage) enum Start {
-    /// ReplacementSkill: it takes the place of an attack, with the rules of its own trigger, if it has
-    /// one.
-    Replace(Option<Rules>),
-    /// CastSkill: an operation.
+    /// ReplacementSkill: it takes the place of an attack, with its own trigger, if it has one.
+    Replace(Option<TriggerPrefab>),
+    /// CastSkill, an operation: as [`Casting::Strike`].
     Cast {
-        /// Those of the selector of the ability. A SelfSelector, which finds the operator itself, has
-        /// none.
-        rules: Option<Rules>,
-        /// Whether a trigger with the same selector must find a target first.
-        aimed: bool,
+        enters: bool,
+        trigger: Option<TriggerPrefab>,
+        searches: bool,
+        needs: bool,
     },
 }
 
@@ -211,6 +207,7 @@ fn only<'h, 'a>(
     for other in h.components.values().filter(|c| c.id != skill.id) {
         let known = classes.contains(&other.name)
             || shown.contains(&other.name)
+            || finds(other.name)
             || ["Transform", EFFECTS].contains(&other.name);
         f.check(known, other.name, Skills(others));
     }
@@ -258,12 +255,7 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
         "require exactly one, on the root",
     ];
     let abilities = if has(h, &[PARALLEL]) {
-        let shown = [
-            ACTIVE,
-            MARK,
-            "Torappu.Battle.SecondaryFilterAdvancedSelector",
-            "Torappu.Battle.AutoLoadBoxRange",
-        ];
+        let shown = [ACTIVE, MARK];
         let beside = [
             "require only an AbilityParallelGroup, its abilities, their selector and effects beside the skill",
             rules[1],
@@ -288,7 +280,8 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     let after = follows.then(|| only(f, h, skill, &[AFTER], &[ACTIVE], rules));
 
     let cast = &f.below("CastSkill.");
-    let enters_state = cast_skill(cast, &skill.data, false);
+    skill.data.unset(cast, Skills, &["_trigger"]);
+    let enters_state = cast_skill(cast, &skill.data, None).map(|(enters, ..)| enters);
     let (ability, second) = abilities?;
     let own = &f.below("ActiveBuffAbility.");
     let ability = &ability.data;
@@ -320,25 +313,29 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     })
 }
 
-/// What a CastSkill needs, whatever its ability, and whether or not it is `aimed`. Returns whether it
-/// enters SKILL.
-fn cast_skill(f: &Faults<'_>, d: &Slot<'_, '_>, aimed: bool) -> Checked<bool> {
+/// What a CastSkill does with its `trigger`: whether it enters SKILL, whether the trigger searches first, and
+/// whether it needs a target.
+fn cast_skill(
+    f: &Faults<'_>,
+    d: &Slot<'_, '_>,
+    trigger: Option<&Trigger>,
+) -> Checked<(bool, bool, bool)> {
     d.flags(f, Skills, BASIC_SKILL);
     d.flags(f, Skills, CAST_SKILL);
-    let flags = &[
-        ("_allowNoTarget", i32::from(!aimed)),
-        ("_recoverSpIfNoTarget", i32::from(aimed)),
-    ];
-    d.flags(f, Skills, flags);
     d.unset(f, Skills, BASIC_SKILL_UNSET);
-    if aimed {
-        d.flags(f, Skills, &[("_useTriggerInManualMode", 1)]);
-    } else {
-        d.unset(f, Skills, &["_trigger"]);
-        // Only with a trigger (2A62A7C).
-        d.ignore(Unused::Native, &["_useTriggerInManualMode"]);
-    }
-    flag(f, d, "_switchToState")
+    let free = flag(f, d, "_allowNoTarget");
+    let checks = flag(f, d, "_checkHasTargetBeforeDoCast");
+    let refunds = flag(f, d, "_recoverSpIfNoTarget");
+    let searches = flag(f, d, "_useTriggerInManualMode");
+    let enters = flag(f, d, "_switchToState");
+    // 2A62B04, 2A62C58.
+    let needs = !free? || checks?;
+    let rule = Skills("require a _trigger, or no need of a target");
+    f.check(trigger.is_some() || !needs, "_allowNoTarget", rule);
+    // The event of a cast on a target that finds none any more gives the SP back.
+    let rule = Skills("require 1 with a _trigger, else 0");
+    f.check(refunds? == trigger.is_some(), "_recoverSpIfNoTarget", rule);
+    Ok((enters?, searches?, needs))
 }
 
 /// The `_buffs` of a component, which must be one.
@@ -365,40 +362,30 @@ fn has(h: &Hierarchy<'_>, classes: &[&str]) -> bool {
 /// A CastSkill whose ability heals its own operator by a share of the maximum HP.
 fn heal_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
     let cast = &f.below("CastSkill.");
-    if let Ok(enters) = cast_skill(cast, &skill.data, false) {
+    skill.data.unset(cast, Skills, &["_trigger"]);
+    if let Ok((enters, ..)) = cast_skill(cast, &skill.data, None) {
         let rule = Skills("require 0 with a Heal");
         cast.check(!enters, "_switchToState", rule);
     }
-    const SELF: &str = "Torappu.Battle.SelfSelector";
     let beside = [
         "require only a Heal, its effects and its SelfSelector beside the skill",
         "require exactly one, on the root",
     ];
-    let ability = only(f, h, skill, &[HEAL], &[SELF], beside)?;
+    let ability = only(f, h, skill, &[HEAL], &[], beside)?;
     let own = &f.below("Heal.");
     awakes(own, h, ability.owner);
     no_prefix(own, &ability.data);
     let basic = Basic::read(own, h, ability, Class::Heal, Owner::Cast)?;
-    let selector = basic
-        .selector
-        .and_then(|id| h.components.get(h.ids.get(&id)?));
-    let itself = selector.filter(|c| c.name == SELF);
-    own.check(
-        itself.is_some(),
-        "_selector",
-        Targets("require a SelfSelector"),
-    );
-    if let Some(selector) = itself {
-        selector.data.close(&f.below("SelfSelector."));
-    }
     basic.close(own, ability);
     Ok(SkillKind::Attack(AttackSkill {
         basic,
         scale: "heal_scale",
         buffs: Vec::new(),
         start: Start::Cast {
-            rules: None,
-            aimed: false,
+            enters: false,
+            trigger: None,
+            searches: false,
+            needs: false,
         },
     }))
 }
@@ -410,28 +397,16 @@ fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     let trigger = trigger.and_then(|slot| slot.trigger(h));
     let trigger = trigger.map_err(|_| cast.reject("_trigger", Data("require a trigger")))?;
     let aimed = trigger.is_some();
-    if let Ok(enters) = cast_skill(cast, &skill.data, aimed) {
+    let does = cast_skill(cast, &skill.data, trigger.as_ref());
+    if let Ok((enters, ..)) = does {
         let rule = Skills("require 1 with an attack");
         cast.check(enters, "_switchToState", rule);
     }
-    let shown: &[&str] = if aimed {
-        &[
-            "Torappu.Battle.SelectorTrigger",
-            "Torappu.Battle.BlockedOrAdvancedSelector",
-            "Torappu.Battle.AutoLoadBoxRange",
-        ]
-    } else {
-        &[
-            "Torappu.Battle.AdvancedSelector",
-            "Torappu.Battle.SecondaryFilterAdvancedSelector",
-            "Torappu.Battle.AutoLoadBoxRange",
-        ]
-    };
     let beside = [
         "require only a MeleeAttack or RangedAttack, its effects and its selector beside the skill",
         "require exactly one, on the root",
     ];
-    let ability = only(f, h, skill, &[MELEE_ATTACK, RANGED_ATTACK], shown, beside)?;
+    let ability = only(f, h, skill, &[MELEE_ATTACK, RANGED_ATTACK], &[], beside)?;
     let class = if ability.name == MELEE_ATTACK {
         Class::MeleeAttack
     } else {
@@ -441,26 +416,21 @@ fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     let (basic, buffs) = attack(own, h, ability, class, Owner::Cast)?;
     let rule = Skills("require 0 with the _trigger of the skill, else 1");
     own.check(basic.aimed == aimed, "_allowNoTarget", rule);
-    let rules = if aimed {
+    let trigger = trigger.map(|own| {
         let f = &cast.below("_trigger.");
-        search(f, h, trigger.as_ref(), true, class, basic.selector)?.1
-    } else {
-        rules(
-            &own.below("_selector."),
-            h,
-            basic.selector,
-            true,
-            class,
-            true,
-        )?
-    };
+        search::trigger(f, h, Some(&own), true)
+    });
+    let trigger = trigger.transpose()?;
+    let (enters, searches, needs) = does?;
     Ok(SkillKind::Attack(AttackSkill {
         basic,
         scale: ATK_SCALE,
         buffs,
         start: Start::Cast {
-            rules: Some(rules),
-            aimed,
+            enters,
+            trigger,
+            searches,
+            needs,
         },
     }))
 }
@@ -501,20 +471,12 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     let trigger = d.get("_trigger").and_then(|slot| slot.trigger(h));
     let rule = Data("require a trigger of this prefab or null");
     let trigger = trigger.map_err(|_| own.reject("_trigger", rule))?;
-    let searches: &[_] = match trigger {
-        Some(_) => &[
-            "Torappu.Battle.SelectorTrigger",
-            "Torappu.Battle.AdvancedSelector",
-            "Torappu.Battle.AutoLoadBoxRange",
-        ],
-        None => &[],
-    };
     let rules = [
         "require only a RangedAttack or RangedHeal, its effects and its trigger beside the skill",
         "require exactly one, on the root",
     ];
     let classes = &[RANGED_ATTACK, RANGED_HEAL];
-    let ability = only(f, h, skill, classes, searches, rules)?;
+    let ability = only(f, h, skill, classes, &[], rules)?;
     let below = &f.below(&format!("{}.", short(ability.name)));
     let (class, scale, read) = if ability.name == RANGED_ATTACK {
         let class = Class::RangedAttack;
@@ -531,11 +493,11 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         (class, "heal_scale", basic.map(|basic| (basic, Vec::new())))
     };
     // Without a trigger it takes the target of the attack, which a heal cannot.
-    let search = match (class, &trigger) {
+    let trigger = match (class, &trigger) {
         (Class::RangedAttack, None) => None,
         _ => {
             let f = &own.below("_trigger.");
-            Some(search(f, h, trigger.as_ref(), true, class, None)?.1)
+            Some(search::trigger(f, h, trigger.as_ref(), true)?)
         }
     };
     let (basic, buffs) = read?;
@@ -543,6 +505,6 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         basic,
         scale,
         buffs,
-        start: Start::Replace(search),
+        start: Start::Replace(trigger),
     }))
 }

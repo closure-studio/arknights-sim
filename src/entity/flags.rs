@@ -68,7 +68,7 @@ flags! {
     /// ended. An operator with it releases every enemy it holds and blocks none, as with
     /// [`Self::Stunned`].
     3 BlockFree "BLOCK_FREE" None;
-    4 Hidden "HIDDEN" waits!(Targets "T7");
+    4 Hidden "HIDDEN" None;
     /// No search selects it, neither for an attack nor for a heal of its own side, not even an
     /// operator that holds it. Whoever has it as a target already goes on: a cast takes effect, and
     /// a held enemy keeps striking its blocker. All damage is then cancelled, while a heal counts.
@@ -97,7 +97,7 @@ flags! {
     /// As [`Self::Stunned`], with the state FROZEN, in which nothing of the unit moves. An operator with it
     /// keeps the enemies that it holds and can block more.
     16 Frozen "FROZEN" None;
-    17 Camouflage "CAMOUFLAGE" waits!(Targets "T7");
+    17 Camouflage "CAMOUFLAGE" None;
     /// It starts no attack and no heal of its own (27B167C), while a skill can be used. An operator that
     /// attacks stops in its next update, which cuts the cast (2B738C8, 100-p57-k #87732-87736); the cast
     /// of an enemy goes on.
@@ -342,6 +342,10 @@ impl Flags {
         };
         let alone = self.flags.any(own) && !self.immunes.any(own);
         (alone && spared.flag != Some(flag) || combos(0)) && (alone || combos(spared.combos))
+    }
+    /// GetAbnormalImmune.
+    pub fn immune(&self, flag: Flag) -> bool {
+        self.immunes.any(flag.bit())
     }
     /// GetAbnormalAnti 2700760 for any of these flags.
     pub fn wards_off(&self, flags: u64) -> bool {

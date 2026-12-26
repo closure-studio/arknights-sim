@@ -538,15 +538,9 @@ fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
         ),
         (
             VALIDATOR,
-            "_targetOptions.ignoreAllyTargetFree",
-            json!(1),
-            "TargetValidator._targetOptions.ignoreAllyTargetFree",
-        ),
-        (
-            VALIDATOR,
-            "_targetOptions.professionMask",
-            json!(1),
-            "TargetValidator._targetOptions.professionMask",
+            "_targetOptions.targetSide",
+            json!(2),
+            "FilterGroupTagTargetValidator._targetOptions.targetSide",
         ),
         (
             VALIDATOR,

@@ -372,27 +372,22 @@ fn an_ability_beside_a_group_or_unknown_to_it_is_refused() {
     }
 }
 
-/// A range or a number of targets of its own would reach the selector of the mark.
+/// The mark searches with a selector of its own, which takes the range and the `max_target` of the level.
 #[test]
-fn a_level_that_changes_whom_the_mark_finds_is_refused() {
-    let entry = json!({ "key": "max_target", "value": 2., "valueStr": null });
-    for (edit, path) in [
-        (
-            (&|row: &mut Value| row["rangeId"] = json!("3-6")) as &dyn Fn(&mut Value),
-            "rangeId",
-        ),
-        (
-            &|row| {
-                row["blackboard"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(entry.clone())
-            },
-            "blackboard[max_target]",
-        ),
-    ] {
-        let (_root, data) = field_of(|_, row| edit(row));
-        refused(&data, &PREFABS, &format!("skchr_toddi_1 level 1 {path}"));
+fn a_level_changes_whom_the_mark_finds() {
+    for (range, most, marks) in [(None, None, 1), (None, Some(2.), 2), (Some("0-1"), None, 0)] {
+        let (_root, data) = field_of(|_, row| {
+            if let Some(range) = range {
+                row["rangeId"] = json!(range);
+            }
+            let board = row["blackboard"].as_array_mut().unwrap();
+            board.extend(most.map(|most| json!({ "key": "max_target", "value": most })));
+        });
+        let mut b = begin(&data, &PREFABS, [(150, 2)]);
+        replay::advance_to(&mut b, 260);
+        let on = format!("+{MARKED}");
+        let found = buffs_of(&b).iter().filter(|row| row.1.1 == on).count();
+        assert_eq!(found, marks, "{range:?} {most:?}");
     }
 }
 

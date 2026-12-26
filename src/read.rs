@@ -38,8 +38,6 @@ impl fmt::Display for Kind {
 pub enum Rule {
     Data(&'static str),
     Scope(&'static str),
-    /// Triggers, selectors and ranges.
-    Targets(&'static str),
     /// Abilities, their animations and the modes that hold them.
     Abilities(&'static str),
     Projectiles(&'static str),
@@ -60,7 +58,6 @@ impl Rule {
         match self {
             Self::Data(text)
             | Self::Scope(text)
-            | Self::Targets(text)
             | Self::Abilities(text)
             | Self::Projectiles(text)
             | Self::Skills(text)
@@ -524,7 +521,6 @@ pub(crate) enum Unused {
     /// Native reads it in a battle, and here a later task of P5_BATTLE_FRAMEWORK.md will: whoever does so
     /// deletes the variant. Nothing that exists now would do anything else for its value.
     P6,
-    T7,
     T9,
     T11,
     T12,

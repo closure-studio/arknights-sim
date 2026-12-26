@@ -2,13 +2,14 @@
 //! 596 and 608, and Meteor (580) casts S2 in F1440 on five of the six enemies in her range.
 use super::ability_tests::captured_battle;
 use super::buff_tests::{flagged, stunning};
+use super::search_tests::{Finder, selector};
 use super::side_tests::{DATA, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId};
-use crate::entity::{Limit, Reach};
 use crate::parts::sorts;
 use crate::stage::SpSource;
 use crate::trace::Trace;
+use serde_json::json;
 
 const C4: &str = include_str!("../../../tests/references/94-p56c.4.wk_armor_2.trace");
 const METEOR: u32 = 580;
@@ -87,10 +88,10 @@ fn hide(b: &mut BattleController, uids: &[u32]) {
 fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
     let base = at(1445);
     let id = unit(&base, POPUKAR);
-    let mut selector = base.unit(id).triggers[0].selector.clone();
-    assert!(selector.rules.limit == Limit::Blocks);
-    assert_eq!(selector.rules.sort.number, 0);
-    selector.reach = Reach::Circle(100.);
+    let own = Finder {
+        class: base.unit(id).searches.selectors[0].class.clone(),
+        ..Finder::circle(100., json!({}))
+    };
     let everyone: Vec<_> = base
         .enemies()
         .map(|(id, _)| base.instance_uid(id))
@@ -114,15 +115,18 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
             .overwrite(Attribute::BlockCnt, Fp::from(blocks));
         b.character_mut(id).blocked = held.iter().map(|&uid| unit(&b, uid)).collect();
         hide(&mut b, hidden);
-        let found = b.select(id, &selector).into_iter();
+        let found = own.found(&b, id).into_iter();
         let found: Vec<_> = found.map(|id| b.instance_uid(id)).collect();
         assert_eq!(found, expected, "{blocks} {held:?} {hidden:?}");
     }
     // One that finds a single target takes the first of the same list.
     let mut b = base.clone();
     b.character_mut(id).blocked = vec![unit(&b, 608)];
-    selector.rules.limit = Limit::Most(1);
-    assert_eq!(b.select(id, &selector), [unit(&b, 608)]);
+    let own = Finder {
+        class: selector("BlockedOrAdvancedSelector", json!({ "_postFilter": 0 })),
+        ..own
+    };
+    assert_eq!(own.found(&b, id), [unit(&b, 608)]);
 }
 
 /// The attack SP come once per cast (2692534-90), however many targets it reaches.
@@ -155,9 +159,12 @@ fn a_cast_on_as_many_as_it_can_block_gives_one_attack_sp() {
     c.unit.sp.kinds = SpSource::Attack as i32;
     c.unit.sp.set(Fp::from(0));
     c.unit.overwrite(Attribute::BlockCnt, Fp::from(3));
-    for trigger in &mut c.unit.triggers {
-        assert!(trigger.selector.rules.limit == Limit::Blocks);
-        trigger.selector.reach = Reach::Circle(100.);
+    let ranges = c.unit.ranges.clone();
+    for range in ranges {
+        b.ranges.get_mut(&range).shapes = vec![Shape::Circle {
+            center: (0., 0.),
+            radius: 100.,
+        }];
     }
     assert!(b.enemies().count() > 3);
     run_to(&mut b, 1474);
@@ -298,8 +305,9 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
     let found: Vec<_> = b.enemies().map(|(id, _)| id).take(2).collect();
     other.refund_skill(id);
     assert_eq!(found.len(), 2);
-    let (_, targets) = other.before_attack(id, crate::entity::AbilityId(0), found.clone());
-    assert_eq!(targets, found[..1]);
+    let (ability, target) = other.before_attack(id, crate::entity::AbilityId(0), found[0]);
+    assert_ne!(ability, crate::entity::AbilityId(0));
+    assert_eq!(target, found[0]);
     // 1599960-83: the first attack with 4 SP pays all of them, and launches 17 frames later.
     assert_eq!(before, 4 << 32);
     run_to(&mut b, frame + 60);

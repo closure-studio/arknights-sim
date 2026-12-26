@@ -1,5 +1,5 @@
 use super::Unit;
-use super::ability::{AbilityId, Replacement, Selector};
+use super::ability::{AbilityId, Replacement, TriggerId};
 use crate::engine::Fp;
 use crate::stage::SpConfig;
 
@@ -22,13 +22,18 @@ pub(crate) enum Casting {
     },
     /// One of the abilities of the unit.
     Attack(Replacement),
-    /// CastSkill with [`Unit::strike`], which enters SKILL and whose targets this finds when its event
-    /// comes. Without a `selector` it strikes its own unit, beside whatever that does.
+    /// CastSkill with [`Unit::strike`].
     Strike {
-        selector: Option<Selector>,
-        /// Whether it starts only on a target that the selector finds first, and gives the SP back if
-        /// its event finds none any more.
-        aimed: bool,
+        /// Whether it enters SKILL and its selector finds its targets as its event comes. Another one strikes
+        /// its own unit, beside whatever that does.
+        enters: bool,
+        /// `_trigger`, on whose target it is cast. It gives the SP back if its event finds none any more.
+        trigger: Option<TriggerId>,
+        /// `_useTriggerInManualMode`: the trigger searches first, due or not (2A62A7C).
+        searches: bool,
+        /// Without `_allowNoTarget`, or with `_checkHasTargetBeforeDoCast`: it does not start without that
+        /// target (2A62B04, 2A62C58).
+        needs: bool,
     },
 }
 

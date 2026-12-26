@@ -148,6 +148,10 @@ impl BattleController {
         if let Attribute::MaxEp | Attribute::EpRecovery = attribute {
             self.recover_ep(id, Fp::from(0));
         }
+        if attribute == Attribute::RangeForwardExtend {
+            let extend = self.unit(id).get(attribute);
+            self.extend_ranges(id, extend);
+        }
         self.unit_mut(id).react(attribute);
     }
 

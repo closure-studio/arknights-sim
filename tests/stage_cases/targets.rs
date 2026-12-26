@@ -230,22 +230,8 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
         (
             1,
             selector,
-            "_maxNum".into(),
-            json!(0),
-            "RangedAttack._selector._maxNum",
-        ),
-        (
-            1,
-            selector,
-            "_maxNum".into(),
-            json!(129),
-            "RangedAttack._selector._maxNum",
-        ),
-        (
-            1,
-            selector,
             "_postFilter".into(),
-            json!(3),
+            json!(9),
             "RangedAttack._selector._postFilter",
         ),
         (
@@ -263,12 +249,11 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             json!(7),
             "RangedAttack._activeBuffs[0].attributes.attributeModifiers",
         ),
-        // Nothing hides a unit yet.
         (
             0,
             ranged,
             own("attributes.abnormalFlags"),
-            json!([4]),
+            json!([20]),
             "RangedAttack._activeBuffs[0].attributes.abnormalFlags",
         ),
     ] {
@@ -277,20 +262,14 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
         let field = format!("{id} level 1 prefab {id} {field}");
         refused(&MIRROR, &prefabs, &member(METEOR, 1, skill, 1), &field);
     }
-    let entry = json!([{"key": "max_target", "value": 2}]);
-    for (pointer, value, field) in [
-        ("/skillType", json!(2), "skillType Auto"),
-        ("/blackboard", entry, "blackboard[max_target]"),
-    ] {
-        let id = "skchr_shotst_2";
-        let (_root, data) = row_of(id, |l| *l.pointer_mut(pointer).unwrap() = value.clone());
-        refused(
-            &data,
-            &PREFABS,
-            &member(METEOR, 1, 1, 1),
-            &format!("{id} level 1 {field}"),
-        );
-    }
+    let id = "skchr_shotst_2";
+    let (_root, data) = row_of(id, |l| l["skillType"] = json!(2));
+    refused(
+        &data,
+        &PREFABS,
+        &member(METEOR, 1, 1, 1),
+        &format!("{id} level 1 skillType Auto"),
+    );
 }
 
 /// These on their tiles in main_00-01, with their skills at level 1 in phase 1.
@@ -452,32 +431,20 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
     let r = record("character", POPUKAR);
     let commons = nested(component(&mut r.clone(), CHARACTER), "_commonAbilities").clone();
     let change = json!([7, 0, "00000000", 0, 0]);
-    let attack = "_modes[0]._attackTrigger";
     for (class, path, value, field) in [
         (
             blocked,
-            "_limitTargetNum".to_owned(),
-            json!(1),
-            format!("{attack}._limitTargetNum"),
-        ),
-        (
-            blocked,
-            "_allowZeroBlockCntLimit".into(),
-            json!(1),
-            format!("{attack}._allowZeroBlockCntLimit"),
-        ),
-        (
-            blocked,
-            "_postFilter".into(),
+            "_postFilter".to_owned(),
             json!(9),
-            format!("{attack}._postFilter"),
+            // Its attack has the same one.
+            "_modes[0]._attack._selector._postFilter".to_owned(),
         ),
-        // Another selector than that of the trigger would find others as the cast starts.
+        // An ability is no selector.
         (
             MELEE,
             "_selector".into(),
             commons[0].clone(),
-            format!("{attack}.selector"),
+            "_modes[0]._attack._selector.PassiveBuffAbility".into(),
         ),
         (
             "",

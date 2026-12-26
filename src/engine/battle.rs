@@ -73,6 +73,8 @@ mod push_tests;
 mod recovery_tests;
 mod scheduler;
 #[cfg(test)]
+mod search_tests;
+#[cfg(test)]
 mod sequence_tests;
 #[cfg(test)]
 mod side_tests;
@@ -100,7 +102,10 @@ pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 pub(crate) use target::{
-    OptionsData, RangeRow, RangeTable, Shape, Sort, TargetOptions, Weights, turned_up,
+    Ask, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
+    RangeOptions, RangeRef, RangeRow, RangeTable, Selector, SelectorClass, SelectorData,
+    SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData,
+    TriggerRef, Validator, ValidatorClass, Weights, turned_up,
 };
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
@@ -148,6 +153,7 @@ pub struct Game {
     retry_failed_logs: bool,
     result: Option<GameResult>,
     map_random: LegacyRandom,
+    on_tiles: OnTiles,
     /// By enemy template, the pooled objects. The last one to come is the first to go (49FD008, 49FC54C).
     pooled: Vec<Vec<Kept>>,
     scheduler: scheduler::Scheduler,
@@ -197,6 +203,10 @@ pub struct BattleController {
     pub(super) events: EventPool<BattleEvent>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,
+    /// More than one selector or aura can share a range.
+    ranges: Heap<Range>,
+    selectors: Heap<Selector>,
+    triggers: Heap<Trigger>,
 }
 
 impl BattleController {
@@ -243,6 +253,9 @@ impl BattleController {
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
+            ranges: Heap::default(),
+            selectors: Heap::default(),
+            triggers: Heap::default(),
         }
     }
 
@@ -283,6 +296,7 @@ impl BattleController {
             .on_map_random_reset(stage.random_seed, &mut map_random);
         self.game = Some(Game {
             map_random,
+            on_tiles: OnTiles::default(),
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
             pooled: vec![vec![Kept::default()]; stage.enemies.len()],
             player: player::Player::new(&run),

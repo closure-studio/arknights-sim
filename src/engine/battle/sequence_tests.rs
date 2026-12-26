@@ -5,6 +5,7 @@ use super::node_tests::{
     trigger, with,
 };
 use super::push_tests::held;
+use super::search_tests::validator;
 use super::side_tests::advance_until;
 use super::skill_tests::{alone, fill, only, run_to};
 use super::talent_tests::{edited_neighbours, neighbours, passive, uids};
@@ -17,6 +18,7 @@ use crate::entity::{
 };
 use crate::stage::{ActiveTalent, Among, Aura};
 use crate::trace::Event;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 const CARDIGAN: &str = "char_209_ardign";
@@ -35,6 +37,7 @@ pub(super) fn plain(key: &str) -> AbilityBuff {
 fn ability(attack: Attack, after: &[&str]) -> AbilityData {
     AbilityData {
         name: None,
+        selects: None,
         attack,
         interrupt_on_detach: false,
         end_anim: false,
@@ -1006,7 +1009,8 @@ fn a_rally_leaves_and_enters_the_auras() {
     let (mut b, croissant, rangers) = edited_neighbours(|run| {
         let aura = Aura {
             buffs: vec![plain("global")],
-            among: Among::Tagged(vec!["tag".into()]),
+            among: Among::Everyone,
+            validator: validator("FilterGroupTagTargetValidator", &["tag"], json!({})),
         };
         for operator in &mut run.squad {
             operator.tags.push("tag".into());

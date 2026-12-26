@@ -309,6 +309,7 @@ impl BattleController {
     /// Entity.Init and Entity.OnBorn follow, both with the panel without its buffs (Attributes.m_rawData),
     /// beside the HP that the unit has with them.
     pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
+        self.set_up_searches(id);
         self.init_unit(id, dummy);
         self.unit_mut(id).inited = true;
         let (zero, hp) = (Fp::from(0), self.init_hp(id));

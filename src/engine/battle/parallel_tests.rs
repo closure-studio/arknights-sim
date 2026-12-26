@@ -1,16 +1,15 @@
 use super::buff_tests::stunning;
 use super::node_tests::strikes;
-use super::options_tests::asks;
+use super::search_tests::{Finder, selector};
 use super::sequence_tests::{ENDLESS, acts, buffs, gives, plain};
 use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
 use super::talent_tests::{edited_neighbours, passive};
 use super::*;
 use crate::engine::{InstanceId, TickEvent};
-use crate::entity::{
-    AbilityData, AbilityGroup, AbilityId, Attack, Grouping, Limit, Reach, Rules, Selector,
-};
-use crate::parts::sorts;
+use crate::entity::{AbilityData, AbilityGroup, AbilityId, Attack, Grouping};
 use crate::trace::Event;
+use serde_json::json;
+use std::sync::Arc;
 
 const TODDIFONS: &str = "char_363_toddi";
 const COST: i64 = 35 << 32;
@@ -247,35 +246,26 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
             let children = [first, first + 1].map(AbilityId);
             let mut hurts = passive("first", BuffEvent::BuffStart, vec![]);
             hurts.edit().template = strikes(BuffEvent::BuffStart, None, scale);
-            let selector = Selector {
-                rules: Rules {
-                    blocked_first: false,
-                    options: asks(1, (true, false)),
-                    first: None,
-                    sort: sorts(0).unwrap(),
-                    limit: Limit::Most(128),
-                },
-                reach: Reach::Boxes(
-                    [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
-                        .map(|center| Shape::Box {
-                            center,
-                            size: (1., 1.),
-                        })
-                        .into(),
-                ),
-            };
+            let around = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)];
+            let size = (1., 1.);
+            let shapes = around.map(|center| Shape::Box { center, size });
+            let changed =
+                json!({ "_targetSide": "ALLY", "_postFilter": 0, "_limitTargetNum": false });
+            let finder = Finder::new(selector("AdvancedSelector", changed), shapes.to_vec());
+            let selects = finder.add(Arc::make_mut(&mut combat.searches));
             let mark = Attack::Mark {
-                selector,
                 buffs: [plain("mark")].into(),
             };
             let parallel = Attack::Group(AbilityGroup {
                 children: children.into(),
                 kind: Grouping::Parallel,
             });
-            let own = [mark, parallel].map(|attack| AbilityData {
-                attack,
-                ..gives("")
-            });
+            let own =
+                [(mark, Some(selects)), (parallel, None)].map(|(attack, selects)| AbilityData {
+                    attack,
+                    selects,
+                    ..gives("")
+                });
             combat.abilities.push(buffs(hurts, &[]));
             combat.abilities.extend(own);
             combat.commons.extend(children);

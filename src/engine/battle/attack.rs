@@ -6,7 +6,7 @@ use crate::engine::{
 };
 use crate::entity::{
     Ability, AbilityBuff, AbilityGroup, AbilityId, Attack, Cast, Character, Grouping, Hit, Playing,
-    Selector, StateMachine, TriggerId,
+    StateMachine, TriggerId,
 };
 use crate::stage::SpSource;
 use crate::trace::Event;
@@ -24,10 +24,9 @@ pub(super) enum Aim {
     /// AT_BEGINING: those that it was cast on. It is lost without any of them, but for an
     /// [`Attack::Mark`].
     Chosen(Vec<ObjectPtr>),
-    /// BEFORE_SPELL_START: those that this finds when the event comes. The one that the cast was made
-    /// on is among them while it is alive (`_alwaysIncludeTarget`), and without any the cast is lost.
-    /// One that was made on no one goes on without any (`_allowNoTarget`).
-    AtEvent(Selector, Option<ObjectPtr>),
+    /// BEFORE_SPELL_START: those that it finds when the event comes. Without any the cast is lost, but one
+    /// that was made on no one goes on (`_allowNoTarget`).
+    AtEvent(Option<ObjectPtr>),
 }
 
 impl BattleController {
@@ -68,20 +67,63 @@ impl BattleController {
             }
         }
     }
-    /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the targets
-    /// that its trigger finds. An ability that chooses its own as it is cast (2693EAC) does it with
-    /// the same selector, which loading checks, so they are the same.
-    pub(super) fn find_attack(&mut self, id: InstanceId) -> Option<(AbilityId, Vec<InstanceId>)> {
-        let frame = self.fixed_frame_cnt();
-        let (ability, trigger) = self.unit_mut(id).poll_attack(frame)?;
-        let selector = |t: TriggerId| self.unit(id).triggers[t.0].selector.clone();
-        let targets = trigger.map(selector).map(|own| self.select(id, &own));
-        Some((ability, targets.unwrap_or_default()))
+    /// The attack, if its ability is ready (AttackWrapper.get_isValid 2B9DF58), with the target that its
+    /// trigger finds. A unit that cannot attack leaves the trigger alone (2B67A04, 2B9DF58).
+    pub(super) fn find_attack(
+        &mut self,
+        id: InstanceId,
+    ) -> Option<(AbilityId, Option<InstanceId>)> {
+        let unit = self.unit(id);
+        let (ability, trigger) = unit.attack()?;
+        if !unit.ready(ability) {
+            return None;
+        }
+        let searches = unit.can_attack();
+        let target = searches.then(|| self.aim(id, trigger, false)).flatten();
+        Some((ability, target))
+    }
+    /// The target of the trigger, if its search says yes.
+    pub(super) fn aim(
+        &mut self,
+        id: InstanceId,
+        trigger: TriggerId,
+        force: bool,
+    ) -> Option<InstanceId> {
+        let trigger = self.unit(id).triggers[trigger.0].clone();
+        let found = self.search_trigger(&trigger, force);
+        found.then(|| self.trigger_target(&trigger)).flatten()
+    }
+    /// UpdateTargets 2693B44 for a cast on `input`: its selector searches anew (2693EAC). While it is alive the
+    /// input is among them (`_alwaysIncludeTarget`), in the place of the last one (2694688-2694824). Without a
+    /// selector there is the input alone.
+    fn chosen(
+        &mut self,
+        id: InstanceId,
+        ability: AbilityId,
+        input: Option<InstanceId>,
+    ) -> Vec<ObjectPtr> {
+        let unit = self.unit(id);
+        let selects = unit.abilities[ability.0].selects.as_ref();
+        let selector = selects.map(|(own, _)| unit.selectors[own.0].clone());
+        let found = selector.map(|selector| self.find_targets(&selector).unwrap_or_default());
+        let targets = match found {
+            Some(mut targets) => {
+                let kept = input.filter(|&input| self.alive(input));
+                if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
+                    targets.pop();
+                    targets.push(kept);
+                }
+                targets
+            }
+            None => input.into_iter().collect(),
+        };
+        let targets = targets.into_iter();
+        targets.map(|target| ObjectPtr::new(self, target)).collect()
     }
     /// The search of IDLE or MOVE. What it finds is for the state ATTACK. Returns whether it has found any.
     pub(crate) fn seek(&mut self, id: InstanceId) -> bool {
         let found = self.find_attack(id);
-        let found = found.filter(|(_, targets)| !targets.is_empty());
+        let found = found.and_then(|(ability, target)| Some((ability, target?)));
         let any = found.is_some();
         if any {
             self.unit_mut(id).found = found;
@@ -103,33 +145,33 @@ impl BattleController {
                 return;
             };
             return match e.blocker {
-                Some(blocker) => self.cast(id, ability, vec![blocker], first),
+                Some(blocker) => self.cast(id, ability, blocker, first),
                 None => self.request_state(id, StateMachine::DEFAULT),
             };
         }
         if self.character(id).state() != Character::ATTACK {
             return;
         }
-        let Some((ability, targets)) = self.find_attack(id) else {
+        let Some((ability, target)) = self.find_attack(id) else {
             return;
         };
-        if !targets.is_empty() {
-            self.cast(id, ability, targets, first);
+        if let Some(target) = target {
+            self.cast(id, ability, target, first);
         } else if self.fixed_play_time() >= self.character(id).escape {
             self.request_state(id, StateMachine::DEFAULT);
         }
     }
-    /// An attack on `targets`, of which there is one at least. It turns to the first.
+    /// An attack on `target`, or on those that its ability chooses.
     pub(super) fn cast(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
-        targets: Vec<InstanceId>,
+        target: InstanceId,
         first: bool,
     ) {
         let mode = self.unit(id).mode;
         // Character.OnBeforeAttack 2B6A874 asks the skill first.
-        let (ability, targets) = self.before_attack(id, ability, targets);
+        let (ability, target) = self.before_attack(id, ability, target);
         if !self.is_enemy(id) {
             // 2B6A9BC.
             self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
@@ -141,19 +183,21 @@ impl BattleController {
             return;
         }
         let aim = if self.unit(id).abilities[ability.0].at_event {
-            let (_, trigger) = self.unit(id).attack().expect("it is the attack");
-            let selector = self.unit(id).triggers[trigger.0].selector.clone();
-            Aim::AtEvent(selector, Some(ObjectPtr::new(self, targets[0])))
+            Aim::AtEvent(Some(ObjectPtr::new(self, target)))
         } else {
-            let chosen = targets.iter().map(|&target| ObjectPtr::new(self, target));
-            Aim::Chosen(chosen.collect())
+            let chosen = self.chosen(id, ability, Some(target));
+            // 268D79C.
+            if chosen.is_empty() {
+                return;
+            }
+            Aim::Chosen(chosen)
         };
         if !self.start_cast(id, ability, aim, first, None) {
             return;
         }
         self.record(Event::Cast {
             uid: self.instance_uid(id),
-            target: self.instance_uid(targets[0]),
+            target: self.instance_uid(target),
             cooldown: self.unit(id).abilities[ability.0]
                 .cooldown
                 .remaining
@@ -178,17 +222,12 @@ impl BattleController {
                 let group = group.clone();
                 return self.cast_group(id, ability, group, first, by);
             }
-            Attack::Mark { selector, .. } => {
-                let selector = selector.clone();
-                self.select(id, &selector)
-            }
-            Attack::Buffs { .. } => vec![id],
-            _ if self.alive(id) => vec![id],
+            Attack::Mark { .. } => self.chosen(id, ability, None),
+            Attack::Buffs { .. } => vec![ObjectPtr::new(self, id)],
+            _ if self.alive(id) => vec![ObjectPtr::new(self, id)],
             _ => return false,
         };
-        let targets = targets.into_iter();
-        let targets = targets.map(|target| ObjectPtr::new(self, target));
-        let aim = Aim::Chosen(targets.collect());
+        let aim = Aim::Chosen(targets);
         self.start_cast(id, ability, aim, first, by)
     }
     /// AbilityStandard.CastToTarget 268D79C on the unit itself: only an ability that is ready takes it.
@@ -317,12 +356,12 @@ impl BattleController {
         by: Option<AbilityId>,
     ) -> bool {
         self.cleanup(id, ability);
-        let (targets, input, selector) = match aim {
+        let (targets, input, at_event) = match aim {
             Aim::Chosen(targets) => {
                 let input = targets.first().copied();
-                (targets, input, None)
+                (targets, input, false)
             }
-            Aim::AtEvent(selector, input) => (Vec::new(), input, Some(selector)),
+            Aim::AtEvent(input) => (Vec::new(), input, true),
         };
         let a = &mut self.unit_mut(id).abilities[ability.0];
         a.targets = targets;
@@ -348,7 +387,7 @@ impl BattleController {
                 self.show_front(id);
             }
         }
-        self.do_cast(id, ability, (selector, input), (duration, instant));
+        self.do_cast(id, ability, (at_event, input), (duration, instant));
         true
     }
     /// AbilityStandard._DoCast 26961C4, a coroutine of the unit. One that is recycled is inactive, and then it
@@ -358,7 +397,7 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         ability: AbilityId,
-        (selector, input): (Option<Selector>, Option<ObjectPtr>),
+        (at_event, input): (bool, Option<ObjectPtr>),
         (duration, instant): (Fp, bool),
     ) {
         if self.instance_uid(id) == 0 {
@@ -394,9 +433,7 @@ impl BattleController {
                 Phase::Spell => {
                     battle.unit_mut(id).abilities[ability.0].listening = false;
                     battle.raise_ability(BuffEvent::BeforeAbilitySpellOn, id, ability);
-                    let found = selector
-                        .as_ref()
-                        .is_none_or(|selector| battle.update_targets(id, ability, selector, input));
+                    let found = !at_event || battle.update_targets(id, ability, input);
                     let lost = !found || !battle.execute_spell(id, ability, input);
                     if battle.unit(id).abilities[ability.0].cast.is_none() {
                         return Step::Done;
@@ -469,19 +506,10 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         ability: AbilityId,
-        selector: &Selector,
         input: Option<ObjectPtr>,
     ) -> bool {
-        let mut targets = self.select(id, selector);
-        // It takes the place of the last one (2694688-2694824).
-        let kept = input.and_then(|input| input.lock(self));
-        let kept = kept.filter(|&kept| self.alive(kept));
-        if let Some(kept) = kept.filter(|kept| !targets.contains(kept)) {
-            targets.pop();
-            targets.push(kept);
-        }
-        let targets = targets.into_iter();
-        let targets: Vec<_> = targets.map(|t| ObjectPtr::new(self, t)).collect();
+        let live = input.and_then(|input| input.lock(self));
+        let targets = self.chosen(id, ability, live);
         let found = !targets.is_empty() || input.is_none();
         self.unit_mut(id).abilities[ability.0].targets = targets;
         found
@@ -639,6 +667,9 @@ impl BattleController {
         }
         self.detach_talents(id, true);
         self.unit_mut(id).attach(mode);
+        for ability in self.unit(id).slots().abilities() {
+            self.reset_ability_selector(id, ability);
+        }
         self.attach_mode_talents(id);
         // Both by force (2BC78BC-D4).
         self.face_to(id, to, true, false);

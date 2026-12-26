@@ -807,7 +807,7 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
         Run::load(&data, ID, &prefabs, &bait(STEWARD)).map_err(|e| e.to_string())
     };
     let error = load(1).err().unwrap();
-    let field = format!("{STEWARD}._modes[1]._attackTrigger._postFilter: require");
+    let field = format!("{STEWARD}._modes[1]._attackTrigger.selector._postFilter: require");
     assert!(error.contains("squad[1].default mode 1: "), "{error}");
     assert!(error.contains(&field), "{error}");
     for index in [-1, 2] {
@@ -897,7 +897,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_TAKE_DAMAGE",
             0,
             "_targetOptions.targetSide",
-            json!("ALL"),
+            json!("OTHER"),
         ),
         (
             "bubble_t_1",
@@ -1133,7 +1133,7 @@ fn a_heal_that_prefers_ranged_units_is_refused_by_its_field() {
     let (_root, data) = arena(SLIME, |_| {});
     for (preference, field) in [
         (0, None),
-        (1, Some("_attackTrigger._secondaryFilter: require")),
+        (1, Some("_attackTrigger.selector._secondaryFilter: require")),
     ] {
         let (_export, prefabs) = load(preference);
         let mut b = begin(&data, &prefabs, &input(&[BLOCKER]));

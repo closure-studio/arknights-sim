@@ -1,11 +1,14 @@
 use super::combat::awakes;
 use super::common::{PARALLEL, parallel, short};
+use super::modes::is_range;
 use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{ACTIVE, EFFECTS, flag, no_prefix};
 use super::*;
+use crate::engine::{RangeData, Validator};
 use crate::entity::{Attribute, LifeType};
-use crate::read::Rule::{Abilities, Skills, Targets};
+use crate::parts::{VALIDATORS, find};
+use crate::read::Rule::{Abilities, Scope, Skills};
 
 const TALENT: &str = "Torappu.Battle.Talent";
 pub(super) const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
@@ -17,7 +20,6 @@ const CHECKER: &str = "Torappu.Battle.Abilities.BlockedToggleChecker";
 /// The classes of a `_traitAbility`.
 pub(super) const TRAIT: [&str; 2] = [PASSIVE, PARALLEL];
 const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
-const TAG_VALIDATOR: &str = "Torappu.Battle.FilterGroupTagTargetValidator";
 
 /// What a talent must have, besides what [`TalentPrefab`] and `modes::Talent` hold.
 const FLAGS: &[(&str, i32)] = &[
@@ -62,15 +64,12 @@ const GLOBAL_AURA_ABILITY: &[(&str, i32)] = &[
     ("_clearBuffsWhenDisappear", 0),
 ];
 
-/// The options of a validator that takes allies on the ground and in the air (2B18F14, 2B25538). The third
-/// lets every side pass, with or without the advanced ones (2B251FC).
-const ALLIES: &[(&str, i32)] = &[
-    ("targetSide", 1),
-    ("targetMotion", 3),
-    ("ignoreTargetSide", 0),
-];
 /// Those of an attachment, for whom a heal can reach.
-const HEALED: &[(&str, i32)] = &[("targetCategory", 3), ("enableAdvancedOptions", 0)];
+const HEALED: &[(&str, i32)] = &[
+    ("targetMotion", 3),
+    ("targetCategory", 3),
+    ("enableAdvancedOptions", 0),
+];
 /// What native then does not read (2B255AC).
 const ADVANCED: &[&str] = &[
     "checkUnitType",
@@ -82,20 +81,6 @@ const ADVANCED: &[&str] = &[
     "professionMask",
     "purposeMask",
 ];
-/// Those of an aura, for every operator. Without the advanced ones it would ask for no flag (2B255AC), and
-/// with `ignoreAllyTargetFree` not for that one (2B25728).
-const OPERATORS: &[(&str, i32)] = &[
-    ("enableAdvancedOptions", 1),
-    ("ignoreAllyTargetFree", 0),
-    ("ignoreTargetFree", 0),
-    ("targetCategory", 1),
-    ("purposeMask", 0),
-    ("professionMask", 0),
-    ("excludeSomeAbnormalFlags", 0),
-    ("containSomeAbnormalFlags", 0),
-    ("checkUnitType", 0),
-];
-
 /// What a talent does to an operator that has it, besides feeding the slots of its modes.
 pub(in crate::stage) struct TalentPrefab {
     /// `_attachInDummy` and `_attachPassiveBuffsOnDummy` of its ability: whether a preview of the operator has
@@ -114,8 +99,10 @@ pub(in crate::stage) struct TalentPrefab {
 
 /// An AuraAbility or a GlobalAuraAbility.
 pub(in crate::stage) struct AuraPrefab {
-    /// The `_tags` of a global one, which reaches whoever has one of them. The other reaches by range.
-    pub tags: Option<Vec<String>>,
+    /// `_targetValidator`.
+    pub validator: Validator,
+    /// The range on its object, which it takes there (3071C40). A global one has none.
+    pub range: Option<(i64, RangeData)>,
     /// Its `_buffs`, in order.
     pub buffs: Vec<Request>,
 }
@@ -124,7 +111,7 @@ pub(in crate::stage) enum ModulePart {
     /// The `_buffs` of the ability on its root, which stands in for the `_traitAbility` (2FDA9AC).
     Trait(TraitPrefab),
     /// A talent beside those of the operator (2FDBF7C).
-    Talent(Box<Talent>, TalentPrefab),
+    Talent(Box<(Talent, TalentPrefab)>),
 }
 
 impl ModulePart {
@@ -137,7 +124,7 @@ impl ModulePart {
                 f.check(default < 0, "Talent._defaultModeIndex", rule);
                 TalentPrefab::read(f, h, &talent)
             });
-            return Ok(prefab.map(|prefab| Self::Talent(Box::new(talent), prefab)));
+            return Ok(prefab.map(|prefab| Self::Talent(Box::new((talent, prefab)))));
         }
         let shown = |c: &&Component<'_>| ["Transform", EFFECTS].contains(&c.name);
         // GetComponent on the root (29FDDA0).
@@ -153,7 +140,7 @@ impl ModulePart {
     pub fn buffs(&self) -> Box<dyn Iterator<Item = &Request> + '_> {
         match self {
             Self::Trait(this) => Box::new(this.buffs()),
-            Self::Talent(_, talent) => Box::new(talent.buffs()),
+            Self::Talent(talent) => Box::new(talent.1.buffs()),
         }
     }
 }
@@ -308,19 +295,17 @@ impl TalentPrefab {
         let (talent, ability) = (component(talent.path_id), component(ability.path_id));
         let used = ability.data.get("_targetValidator");
         let used = used.and_then(|d| d.pointer()).ok();
-        let class = match ability.name {
-            GLOBAL_AURA => TAG_VALIDATOR,
-            _ => VALIDATOR,
-        };
-        let validator = |c: &&Component<'_>| c.name == class && used == Some((0, c.id));
+        let validator = |c: &&Component<'_>| used == Some((0, c.id));
         let parts: &[&str] = match ability.name {
-            AURA => &["Rigidbody2D", "Torappu.Battle.AutoLoadBoxRange"],
+            AURA => &["Rigidbody2D"],
             _ => &[],
         };
+        let aura_range = |c: &Component<'_>| ability.name == AURA && is_range(c.name);
         let rule = "require only its ability with its parts and effects beside the talent";
         for other in below(h, talent.owner) {
             let known = [talent.id, ability.id].contains(&other.id)
                 || parts.contains(&other.name)
+                || aura_range(other)
                 || validator(&other);
             f.check(known, other.name, Skills(rule));
         }
@@ -344,18 +329,35 @@ impl TalentPrefab {
         let own = &f.below(&format!("{}.", short(ability.name)));
         let d = &ability.data;
         basic(own, ability);
-        // The validator, if every ally passes that these options let pass, besides those of ALLIES.
-        let allies = |options, unset: &[&'static str]| {
-            let validator = h.components.values().find(validator);
+        let missing = || {
             let rule = Data("require the validator of its class in this prefab");
-            let missing = || own.reject("_targetValidator", rule);
-            let validator = &validator.ok_or_else(missing)?.data;
-            let data = validator.get("_targetOptions").map_err(|_| missing())?;
-            let f = &f.below("TargetValidator._targetOptions.");
-            data.flags(f, Targets, ALLIES);
-            data.flags(f, Targets, options);
-            data.unset(f, Targets, unset);
-            Ok(validator)
+            own.reject("_targetValidator", rule)
+        };
+        // A run reads the buffs of an ability only for operators.
+        let allies = |validator: &Component<'_>, own: &[(&'static str, i32)], ignored: &[&str]| {
+            let data = validator
+                .data
+                .get("_targetOptions")
+                .map_err(|_| missing())?;
+            let f = &f.below(&format!("{}._targetOptions.", short(validator.name)));
+            data.flags(f, Abilities, &[("targetSide", 1), ("ignoreTargetSide", 0)]);
+            data.flags(f, Abilities, own);
+            data.ignore(Unused::Native, ignored);
+            Ok(())
+        };
+        let validator = h.components.values().find(validator);
+        let read_validator = || {
+            let validator = validator.ok_or_else(missing)?;
+            let name = short(validator.name);
+            allies(validator, &[], &[])?;
+            let read = find(VALIDATORS, name).ok_or_else(|| {
+                let rule = "require another validator: this one comes with P6";
+                own.reject(name, Scope(rule))
+            })?;
+            let f = &f.below(&format!("{name}."));
+            let read = read(&mut Raw(f, &validator.data));
+            validator.data.close(f);
+            read
         };
         let reaching = || buffs(f, ability, "_buffs", reaching);
         let (mut attached, mut aura) = (Ok(Vec::new()), Ok(None));
@@ -364,36 +366,36 @@ impl TalentPrefab {
             ATTACHMENT => {
                 d.flags(own, Skills, &[("_targetFamilyMask", 15)]);
                 d.unset(own, Skills, &["_probKey"]);
-                let valid = allies(HEALED, &[]);
                 attached = buffs(f, ability, "_additiveActiveBuffs", untimed);
-                let valid = valid?;
-                if let Ok(options) = valid.get("_targetOptions") {
-                    options.ignore(Unused::Native, ADVANCED);
-                }
-                valid.close(&f.below("TargetValidator."));
+                // Every ally whom a heal can reach passes.
+                let valid = validator
+                    .filter(|own| own.name == VALIDATOR)
+                    .ok_or_else(missing)?;
+                allies(valid, HEALED, ADVANCED)?;
+                valid.data.close(&f.below("TargetValidator."));
             }
             AURA => {
                 d.flags(own, Skills, AURA_ABILITY);
-                let valid = allies(OPERATORS, &["excludedBuffKeys"]);
-                range(own, h, ability.owner, true);
+                let validator = read_validator();
+                let range = range(f, h, ability.owner);
                 aura = reaching().and_then(|buffs| {
-                    valid?.close(&f.below("TargetValidator."));
-                    Ok(Some(AuraPrefab { tags: None, buffs }))
+                    Ok(Some(AuraPrefab {
+                        validator: validator?,
+                        range: Some(range?),
+                        buffs,
+                    }))
                 });
                 field = "_passiveBuffs";
             }
             GLOBAL_AURA => {
                 d.flags(own, Skills, GLOBAL_AURA_ABILITY);
-                let validator = allies(OPERATORS, &["excludedBuffKeys"]);
-                let f = &f.below("FilterGroupTagTargetValidator.");
-                let tags = validator.and_then(|validator| {
-                    let tags = strings(f, validator, "_tags");
-                    validator.close(f);
-                    tags
-                });
+                let validator = read_validator();
                 aura = reaching().and_then(|buffs| {
-                    let tags = Some(tags?);
-                    Ok(Some(AuraPrefab { tags, buffs }))
+                    Ok(Some(AuraPrefab {
+                        validator: validator?,
+                        range: None,
+                        buffs,
+                    }))
                 });
                 field = "_passiveBuffs";
             }
@@ -413,12 +415,6 @@ impl TalentPrefab {
             active: None,
         })
     }
-}
-
-fn strings(f: &Faults<'_>, d: &Slot<'_, '_>, field: &'static str) -> Checked<Vec<String>> {
-    let list = d.value(field).and_then(Value::as_array);
-    let strings = list.and_then(|list| list.iter().map(|s| Some(s.as_str()?.into())).collect());
-    strings.ok_or_else(|| f.reject(field, Data("require a list of strings")))
 }
 
 pub(super) const MODIFIERS: &str = "attributes.attributeModifiers";

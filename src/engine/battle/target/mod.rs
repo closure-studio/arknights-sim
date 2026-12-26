@@ -1,66 +1,110 @@
 //! Whom a unit can target (chapters 20 and 21 of P5_BATTLE_FRAMEWORK.md).
 use super::BattleController;
-use crate::engine::{Flag, Fp, InstanceId};
-use crate::entity::{Limit, Preference, Reach, Selector, Spared};
+use crate::engine::{Flag, Fp, InstanceId, ObjectPtr};
+use crate::entity::{AbilityId, Spared};
+use crate::stage::Among;
+use std::sync::Arc;
 
 mod options;
 mod range;
+mod selector;
 mod sort;
+mod tiles;
+mod trigger;
+mod validator;
 pub(crate) use options::{OptionsData, TargetOptions};
-pub(crate) use range::{RangeRow, RangeTable, Shape, turned_up};
+pub(crate) use range::{
+    Ask, MOST, Range, RangeClass, RangeData, RangeOptions, RangeRef, RangeRow, RangeTable, Shape,
+    turned_up,
+};
+pub(crate) use selector::{Given, Selector, SelectorClass, SelectorData, SelectorRef};
 pub(crate) use sort::{Sort, Weights};
+pub(crate) use tiles::{HitRangeProvider, OnTiles, TileFilter};
+pub(crate) use trigger::{Trigger, TriggerClass, TriggerData, TriggerRef};
+pub(crate) use validator::{Validator, ValidatorClass};
 
 impl BattleController {
-    /// The targets that `selector` finds for the unit `id`, in the order in which a cast reaches them.
-    pub(crate) fn select(&mut self, id: InstanceId, selector: &Selector) -> Vec<InstanceId> {
-        let rules = &selector.rules;
-        let most = match rules.limit {
-            Limit::Most(most) => most,
-            Limit::Blocks => self.block_cnt(id).max(1) as usize,
-        };
-        // Native takes blocked enemies without re-checking side or range (2AC5EC0, 2B2608C), but
-        // skips an invincible one (2ABDF1C). The rest comes from the range (2AC66A4-6794). An enemy
-        // holds no one (admission rule 21).
-        let mut targets = Vec::new();
-        if rules.blocked_first && !self.is_enemy(id) {
-            let blocked = self.character(id).blocked.iter().copied();
-            targets.extend(
-                blocked
-                    .filter(|&held| !self.unit(held).invincible())
-                    .take(most),
-            );
+    /// Makes what the unit `id` finds its targets with, and resets it as UnitMode.OnInit does for every mode
+    /// (2BCA558). What two abilities share they share here too.
+    pub(crate) fn set_up_searches(&mut self, id: InstanceId) {
+        let owner = ObjectPtr::new(self, id);
+        let searches = Arc::clone(&self.unit(id).searches);
+        let ranges = searches.ranges.iter().cloned();
+        let ranges: Vec<_> = ranges.map(|data| self.make_range(data, owner)).collect();
+        let mut selectors = Vec::new();
+        for data in &searches.selectors {
+            let range = data.range.map(|range| ranges[range.0].clone());
+            selectors.push(self.make_selector(data.clone(), range, owner));
         }
-        if targets.len() == most {
-            return targets;
+        let mut triggers: Vec<TriggerRef> = Vec::new();
+        for data in &searches.triggers {
+            let selector = data.selector.map(|selector| selectors[selector.0].clone());
+            // Loading puts the children of a group before it.
+            let children = data.children.iter().map(|child| triggers[child.0].clone());
+            let children = children.collect();
+            triggers.push(self.make_trigger(data.class.clone(), selector, children, owner));
         }
-        let options = TargetOptions::bind(rules.options.clone(), self, id);
-        let found = self.tables().all().iter().copied().filter(|&target| {
-            !targets.contains(&target)
-                && self.alive(target)
-                && options.verify(self, target)
-                // SelectorTrigger.Validator 2B49858. isHiddenToAlly 27B5858 leaves out one of its own that
-                // is invincible, unless it only sleeps.
-                && !(self.unit(target).side == self.unit(id).side
-                    && self.unit(target).has(Flag::Invincible)
-                    && !self.unit(target).has(Flag::Doze))
-                && self.reaches(id, &selector.reach, target)
-        });
-        let mut found: Vec<_> = found.collect();
-        self.rank(&mut found, rules.sort, id, 128);
-        if let Some(first) = &rules.first {
-            // 2B1956C-F0 swaps those that pass forward, which mixes up the others.
-            let mut passed = 0;
-            for index in 0..found.len() {
-                if self.passes(found[index], first) {
-                    found.swap(passed, index);
-                    passed += 1;
-                }
+        let unit = self.unit_mut(id);
+        (unit.ranges, unit.selectors, unit.triggers) = (ranges, selectors, triggers);
+        for (trigger, targeting) in &searches.resets {
+            let trigger = self.unit(id).triggers[trigger.0].clone();
+            self.reset_trigger(&trigger, targeting);
+        }
+        for ability in 0..self.unit(id).abilities.len() {
+            self.reset_ability_selector(id, AbilityId(ability));
+        }
+        if !self.is_enemy(id) {
+            self.reset_auras(id);
+        }
+        if let Some(range) = self.hit_range_id(id) {
+            self.register_hit_range(id, range);
+        }
+    }
+
+    /// Ability.Reset 268AD48, as it attaches: its selector is its own then, whoever has reset it before.
+    pub(crate) fn reset_ability_selector(&mut self, id: InstanceId, ability: AbilityId) {
+        let unit = self.unit(id);
+        if let Some((selector, targeting)) = unit.abilities[ability.0].selects.clone() {
+            let selector = unit.selectors[selector.0].clone();
+            self.reset_selector(&selector, &targeting, None);
+        }
+    }
+
+    /// The auras of the current mode of the operator `id` reset their ranges as they attach (3071C40, 2AB32FC).
+    pub(crate) fn reset_auras(&mut self, id: InstanceId) {
+        let run = Arc::clone(&self.running_game().run);
+        let mode = self.unit(id).mode;
+        let talents = run.squad[self.character(id).card].talents.iter();
+        for aura in talents
+            .filter(|t| t.mode == Some(mode))
+            .filter_map(|t| t.aura.as_ref())
+        {
+            if let Among::Others(range, targeting) = &aura.among {
+                let range = self.unit(id).ranges[range.0].clone();
+                self.reset_range(&range, &targeting.range, &targeting.board);
             }
         }
-        let free = most - targets.len();
-        targets.extend(found.into_iter().take(free));
-        targets
     }
+
+    /// OnAbilityRangeForwardExtend: a new value goes to the abilities of the current mode and those beside the
+    /// modes (27C3D1C), and to the trigger of the attack (2BD09AC). Another mode gets it as it comes.
+    pub(crate) fn extend_ranges(&mut self, id: InstanceId, extend: Fp) {
+        let unit = self.unit(id);
+        let slots = unit.slots();
+        let selects = unit.attached();
+        let selects = selects.filter_map(|own| Some(unit.abilities[own.0].selects.as_ref()?.0));
+        let selectors: Vec<_> = selects.map(|own| unit.selectors[own.0].clone()).collect();
+        let triggers = slots.attack.map(|(_, own)| own).into_iter();
+        let triggers = triggers.chain(unit.searches.follows.iter().copied());
+        let triggers: Vec<_> = triggers.map(|own| unit.triggers[own.0].clone()).collect();
+        for selector in selectors {
+            self.extend_selector(&selector, extend);
+        }
+        for trigger in triggers {
+            self.extend_trigger(&trigger, extend);
+        }
+    }
+
     /// isStillMotionTargetFreeWithImmuneFlag 27B55F0 for a source that `walks`. An operator compares its block
     /// mode, which is WALK (2B67C98).
     pub(crate) fn is_motion_target_free(
@@ -81,16 +125,6 @@ impl BattleController {
         let game = self.game().expect("units exist only in a game");
         game.run.squad[self.character(id).card].profession
     }
-    /// SecondaryFilterAdvancedSelector._CheckSecondFilter 2B19B58.
-    fn passes(&self, id: InstanceId, first: &Preference) -> bool {
-        match first {
-            Preference::Flyer => !self.on_ground(id),
-            // Only an operator prefers these, and all its targets are enemies.
-            Preference::Ranged => self.enemy(id).ranged,
-            // Enemy.CheckHasFilterTag 2B7F9D0.
-            Preference::Tagged(tag) => self.enemy(id).tags.iter().any(|own| **own == **tag),
-        }
-    }
     /// Entity.hatred: that of an enemy is computed anew (2B7A124), an operator's was with its last change
     /// (2B5AC0C).
     pub(crate) fn hatred(&self, id: InstanceId) -> Fp {
@@ -99,24 +133,6 @@ impl BattleController {
             self.enemy(id).hatred(game.stage())
         } else {
             self.character(id).hatred()
-        }
-    }
-    pub(super) fn reaches(&self, id: InstanceId, reach: &Reach, target: InstanceId) -> bool {
-        let [x, y, _] = self.root_position(id);
-        let [a, b, _] = self.root_position(target);
-        let body = self.unit(target).body;
-        let radius = body.expect("a run with a squad loads every body").radius;
-        let at = turned_up((a - x, b - y), self.unit(id).direction);
-        match *reach {
-            Reach::Circle(reach) => {
-                let center = (0., 0.);
-                Shape::Circle {
-                    center,
-                    radius: reach,
-                }
-                .touches(at, radius)
-            }
-            Reach::Boxes(ref boxes) => boxes.iter().any(|shape| shape.touches(at, radius)),
         }
     }
 }

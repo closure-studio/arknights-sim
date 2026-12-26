@@ -4,7 +4,7 @@ use crate::entity::BattleSide;
 
 /// Each in the order of its own entries. Whoever leaves one has its last entry take the place.
 #[derive(Clone, Default)]
-pub(in crate::engine) struct UnitTables {
+pub(crate) struct UnitTables {
     all: Vec<InstanceId>,
     /// By [`BattleSide`].
     sides: [Vec<InstanceId>; 3],
@@ -30,7 +30,7 @@ impl UnitTables {
 }
 
 impl BattleController {
-    pub(in crate::engine) fn tables(&self) -> &UnitTables {
+    pub(crate) fn tables(&self) -> &UnitTables {
         &self.object_manager.tables
     }
 

@@ -1,14 +1,14 @@
 use super::buff_tests::{buff, flagged};
 use super::node_tests::learn;
-use super::options_tests::asks;
+use super::search_tests::{Finder, selector, triggers};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, OptionsData};
-use crate::entity::{BattleSide, Character, Limit, Preference, Reach, Rules, Selector, TriggerId};
-use crate::parts::sorts;
+use crate::entity::{BattleSide, Character};
 use crate::stage::level::{Action, ActionKind, Fragment};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
+use serde_json::json;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 // The decoy shares the enemy's route and speed, spawns first and has the higher taunt.
 const DECOY: &str = "enemy_1007_slime";
@@ -298,9 +298,11 @@ fn whatever_cannot_be_blocked_uses_no_capacity_even_for_one_search() {
 fn an_operator_blocks_enemies_whatever_side_it_attacks() {
     let mut battle = start(mixed(BattleSide::Neutral));
     let ([decoy, enemy], [melee, _]) = uids(&mut battle);
-    // On the side of the enemies its selector finds the decoy and not them.
+    // On the side of the enemies its selector finds the decoy and not them. It takes the side as it is
+    // reset (2B2513C).
     let ids: Vec<_> = battle.game().unwrap().deployed().collect();
     battle.unit_mut(ids[0]).side = BattleSide::Enemy;
+    battle.set_up_searches(ids[0]);
     // The ranged one stands on highland; on such a tile the melee one would hold no one either.
     let highland = battle.character(ids[1]).blocks;
     assert_eq!(highland, None);
@@ -314,33 +316,36 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
 }
 
 /// What a selector for one target finds.
-fn one(b: &BattleController, id: InstanceId, selector: &Selector) -> Option<InstanceId> {
-    let found = b.clone().select(id, selector);
+fn one(b: &BattleController, id: InstanceId, finder: &Finder) -> Option<InstanceId> {
+    let found = finder.found(b, id);
     assert!(found.len() <= 1);
     found.first().copied()
 }
 
 /// The plain selector of an enemy shooter.
-fn circle(radius: f32) -> Selector {
-    Selector {
-        rules: Rules {
-            blocked_first: false,
-            options: asks(2, (true, false)),
-            first: None,
-            sort: sorts(4).unwrap(),
-            limit: Limit::Most(1),
-        },
-        reach: Reach::Circle(radius),
-    }
+fn circle(radius: f32) -> Finder {
+    Finder::circle(radius, json!({}))
+}
+
+/// The same for a SelectorTrigger, which also asks its own Validator.
+fn aims(b: &BattleController, id: InstanceId, finder: &Finder) -> Option<InstanceId> {
+    let mut b = b.clone();
+    let trigger = triggers(&mut b, id, |searches| {
+        finder.trigger(searches, "SelectorTrigger", json!({}))
+    });
+    let found = b.search_trigger(&trigger, true);
+    assert_eq!(found, b.trigger_target(&trigger).is_some());
+    b.trigger_target(&trigger)
 }
 
 /// Both enemies only have a Combat slot; this puts its ability in the Attack slot too.
 fn arm(run: &mut Run) {
     for spec in &mut run.enemies {
         let combat = spec.combat.as_mut().unwrap();
-        combat.triggers.push(circle(1.5));
+        let searches = Arc::make_mut(&mut combat.searches);
+        let trigger = circle(1.5).trigger(searches, "SelectorTrigger", json!({}));
         let mode = combat.modes[0].slots.as_mut().unwrap();
-        mode.attack = mode.combat.map(|ability| (ability, TriggerId(0)));
+        mode.attack = mode.combat.map(|ability| (ability, trigger));
         spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
     run.squad[0].panel.set(Attribute::MaxHp, Fp::from(100_000));
@@ -440,10 +445,8 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     use BattleSide::{Ally, Enemy, Neutral};
     let (battle, [operator, other], [decoy, enemy]) = four();
     // ConvertSideType, table 9ED6DB0.
-    let mut same = circle(100.);
-    same.rules.options = asks(1, (true, false));
     // The searching unit is on its own side, but at full HP.
-    same.rules.sort = sorts(3).unwrap();
+    let same = Finder::circle(100., json!({ "_targetSide": "ALLY", "_postFilter": 3 }));
     for (source, opposed) in [
         (Ally, [false, true, false]),
         (Enemy, [true, false, true]),
@@ -486,27 +489,22 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     assert_eq!(one(&b, enemy, &circle(100.)), Some(decoy));
     b.enemy_mut(decoy).ground = false;
     assert_eq!(one(&b, enemy, &circle(100.)), None);
-    let mut all = circle(100.);
-    all.rules.options = asks(2, (true, true));
+    let everywhere = json!({ "_targetMotion": "ALL" });
+    let all = Finder::circle(100., everywhere.clone());
     assert_eq!(one(&b, enemy, &all), Some(decoy));
 
     // Only the class decides whether flyers come first.
     b.unit_mut(decoy).side = Enemy;
     b.unit_mut(operator).hp = Fp::from(1);
     set_taunt(&mut b, enemy, 1);
-    let all = Selector {
-        reach: Reach::Boxes(
-            [Shape::Box {
-                center: (0., 0.),
-                size: (19., 19.),
-            }]
-            .into(),
-        ),
-        ..all
-    };
+    let shapes = vec![Shape::Box {
+        center: (0., 0.),
+        size: (19., 19.),
+    }];
+    let all = Finder { shapes, ..all };
     assert_eq!(one(&b, operator, &all), Some(enemy));
-    let mut air = all;
-    air.rules.first = Some(Preference::Flyer);
+    let class = selector("SecondaryFilterAdvancedSelector", everywhere);
+    let air = Finder { class, ..all };
     assert_eq!(one(&b, operator, &air), Some(decoy));
 }
 
@@ -514,11 +512,10 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
 fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     let (battle, [operator, other], [decoy, enemy]) = four();
     let everyone = circle(100.);
-    let mut heal = circle(100.);
-    let mut options = OptionsData::clone(&heal.rules.options);
-    (options.side, options.purpose) = (1, OptionsData::HEAL);
-    heal.rules.options = Arc::new(options);
-    heal.rules.sort = sorts(3).unwrap();
+    let heal = Finder {
+        purpose: OptionsData::HEAL,
+        ..Finder::circle(100., json!({ "_targetSide": "ALLY", "_postFilter": 3 }))
+    };
     let with = |flag, on: &[InstanceId]| {
         let mut b = battle.clone();
         for id in [operator, other, enemy] {
@@ -537,7 +534,8 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
     assert_eq!(one(&b, enemy, &heal), Some(enemy));
     let b = with(Flag::Invincible, &[other, enemy]);
     assert_eq!(one(&b, enemy, &everyone), Some(operator));
-    assert_eq!(one(&b, enemy, &heal), None);
+    assert_eq!(one(&b, enemy, &heal), Some(enemy));
+    assert_eq!(aims(&b, enemy, &heal), None);
     // The flag of 2B25820 counts for a heal only, and blocking asks for neither.
     let b = with(Flag::HealFree, &[other, enemy]);
     assert_eq!(one(&b, enemy, &everyone), Some(other));
@@ -552,8 +550,10 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
 
     // Of those it holds, an operator takes the first that is not invincible (2AC6464, 2ABDF1C); with
     // none left it searches its range, which has the same rule.
-    let mut held = circle(0.);
-    held.rules.blocked_first = true;
+    let held = Finder {
+        class: selector("BlockedOrAdvancedSelector", json!({})),
+        ..circle(0.)
+    };
     let pick = |flag, on: &[InstanceId]| {
         let mut b = with(flag, on);
         b.character_mut(operator).blocked = vec![decoy, enemy];
@@ -594,8 +594,11 @@ fn set_mass(battle: &mut BattleController, id: InstanceId, mass: f32) {
 #[test]
 fn a_siegesniper_takes_the_heaviest_and_of_equal_ones_the_most_hated() {
     let (mut b, operator, [decoy, enemy]) = siege();
-    let mut selector = b.unit(operator).triggers[0].selector.clone();
-    selector.reach = Reach::Circle(100.);
+    let own = b.unit(operator).searches.selectors[0].class.clone();
+    let selector = Finder {
+        class: own,
+        ..circle(100.)
+    };
     // The decoy has the higher taunt.
     for (masses, expected) in [
         ([0., 0.], decoy),
@@ -626,11 +629,9 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
     let source = base.instance_uid(operator);
     let casts = |b: &BattleController| targets(b, source).len();
     // Its first cast after both are in the range.
-    let selector = base.unit(operator).triggers[0].selector.clone();
+    let range = base.unit(operator).ranges[0].clone();
     advance_until(&mut base, |b| {
-        [decoy, enemy]
-            .iter()
-            .all(|&id| b.reaches(operator, &selector.reach, id))
+        [decoy, enemy].iter().all(|&id| b.range_touches(&range, id))
     });
     let before = casts(&base);
     advance_until(&mut base, |b| casts(b) > before);

@@ -28,8 +28,12 @@ use super::node::unit::{
     clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
     switch_mode, switch_side, trigger_ability,
 };
-use super::target::sort;
-use crate::engine::{BattleController, InstanceId, Sort, Weights};
+use super::target::range::{self, RangeReader};
+use super::target::selector::{self, SelectorReader};
+use super::target::trigger::{self, TriggerReader};
+use super::target::validator::{self, ValidatorReader};
+use super::target::{sort, tile};
+use crate::engine::{BattleController, InstanceId, Sort, TileFilter, Weights};
 
 /// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
@@ -95,6 +99,62 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("VertifyTarget", verify_target),
 ];
 
+/// `Torappu.Battle.<class>` of a range. The others come with P6.
+pub(crate) const RANGES: &[(&str, RangeReader)] = &[
+    ("AutoLoadBoxRange", range::boxes),
+    ("CircleRange", range::circle),
+    ("ConstBoxRange", range::const_boxes),
+    ("EmptyRange", range::empty),
+    ("GlobalRange", range::global),
+    ("GridPositionRange", range::grid),
+    ("LiteCircleRange", range::lite_circle),
+    ("PhysicsRange", range::physics),
+];
+
+/// `Torappu.Battle.<class>` of the selectors.
+pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
+    ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
+    (
+        "AdvancedSelectorWithinHpRatioInBb",
+        selector::within_hp_ratio_of_board,
+    ),
+    ("BlockedOrAdvancedSelector", selector::blocked_or_advanced),
+    (
+        "SecondaryFilterAdvancedSelector",
+        selector::secondary_filter,
+    ),
+    ("SelfSelector", selector::itself),
+    ("TileSelector", tile::tiles),
+];
+
+/// `Torappu.Battle.<class>` of the triggers.
+pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
+    ("AlwaysTrigger", trigger::always),
+    ("GroupTrigger", trigger::group),
+    ("NeverTrigger", trigger::never),
+    ("SelectorOrAlwaysTrigger", trigger::selects_or_always),
+    ("SelectorTrigger", trigger::selects),
+    ("TileTrigger", trigger::tiles),
+];
+
+/// `Torappu.Battle.<class>` of the validators.
+pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
+    ("FilterGroupTagTargetValidator", validator::group_tag),
+    ("TargetValidator", validator::target),
+];
+
+/// By the number of the TileSelector.FilterType.
+static TILE_FILTERS: [TileFilter; 1] = [TileFilter {
+    number: 0,
+    shorten: tile::all,
+}];
+
+/// The kind of filter for tiles `number`.
+pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {
+    TILE_FILTERS.iter().find(|filter| filter.number == number)
+}
+
 /// By the number of the FilterType, `_postFilter` of a selector. The others come with P6.
 pub(crate) static SORTS: [Sort; 9] = [
     kind(0, sort::all),
@@ -121,7 +181,7 @@ pub(crate) fn sorts(number: i64) -> Option<&'static Sort> {
 }
 
 /// What `table` has for `class`.
-pub(super) fn find<T: Copy>(table: &[(&str, T)], class: &str) -> Option<T> {
+pub(crate) fn find<T: Copy>(table: &[(&str, T)], class: &str) -> Option<T> {
     let line = table.iter().find(|(name, _)| *name == class);
     line.map(|&(_, part)| part)
 }

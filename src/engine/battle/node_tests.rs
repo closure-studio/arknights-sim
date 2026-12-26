@@ -255,9 +255,9 @@ pub(super) fn show_sp() -> Act {
     act("SpShowBuff", fields)
 }
 
-/// A hit of `scale` on the enemies within a tile of the owner of the buff.
-pub(super) fn area(scale: f32) -> Act {
-    let options = json!({
+/// The TargetOptions of a node or a validator: every enemy on the ground whom an attack may take.
+pub(super) fn options() -> Value {
+    json!({
         "targetSide": "ENEMY",
         "targetMotion": "WALK_ONLY",
         "targetCategory": "DEFAULT",
@@ -279,12 +279,16 @@ pub(super) fn area(scale: f32) -> Act {
         "professionMask": "NONE",
         "checkUnitType": false,
         "unitTypeMask": "NONE",
-    });
+    })
+}
+
+/// A hit of `scale` on the enemies within a tile of the owner of the buff.
+pub(super) fn area(scale: f32) -> Act {
     let fields = json!({
         "_useAbilitySourceSide": true,
         "_sourceType": "BUFF_SOURCE",
         "_targetType": "BUFF_OWNER",
-        "_targetOptions": options,
+        "_targetOptions": options(),
         "_damageType": "MAGICAL",
         "_sourceApplyWay": "MELEE",
         "_excludeTarget": false,

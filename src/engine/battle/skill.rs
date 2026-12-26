@@ -106,64 +106,49 @@ impl BattleController {
     /// NextAttackOrCombatSkill.DoTick 2A6F26C: a skill with a trigger does not wait for an attack.
     /// The trigger searches in each update without a cast of the skill, whether it is charged or not.
     fn tick_attack_skill(&mut self, id: InstanceId, by: Replacement) {
-        let frame = self.fixed_frame_cnt();
-        let unit = self.unit_mut(id);
         let Some(trigger) = by.trigger else {
             return;
         };
-        if unit.abilities[by.ability.0].cast.is_some()
-            || !unit.triggers[trigger.0].ticker.due(frame)
-        {
+        if self.unit(id).abilities[by.ability.0].cast.is_some() {
             return;
         }
-        let selector = self.unit(id).triggers[trigger.0].selector.clone();
-        let found = self.select(id, &selector);
+        let trigger = self.unit(id).triggers[trigger.0].clone();
+        let found = self.search_trigger(&trigger, false);
         // A replacement that waits for its attack is not paid for again (2A7014C).
         let waits = self.unit(id).replacement.is_some();
-        if !found.is_empty() && !waits && self.skill_available(id) {
+        if found && !waits && self.skill_available(id) {
             self.replace_attack(id, by);
         }
     }
 
     /// ReplacementSkill.OnBeforeAttack 2A6FBF0: a charged skill replaces the attack that is about to
-    /// start, `ability` on `targets`. Without a trigger it takes the first of them; with one it needs a
-    /// target of its own, which that searches for now, due or not. Returns what starts.
+    /// start, `ability` on `target`. With a trigger it needs a target of its own, which that searches for now,
+    /// due or not (Search(true) 2B47030). Returns what starts.
     pub(super) fn before_attack(
         &mut self,
         id: InstanceId,
         ability: AbilityId,
-        targets: Vec<InstanceId>,
-    ) -> (AbilityId, Vec<InstanceId>) {
+        target: InstanceId,
+    ) -> (AbilityId, InstanceId) {
         let Some(&mut Skill {
             cast: Casting::Attack(by),
             ..
         }) = self.skill(id)
         else {
-            return (ability, targets);
+            return (ability, target);
         };
         if ability == by.ability || !self.skill_available(id) {
-            return (ability, targets);
+            return (ability, target);
         }
-        let mut own = None;
-        if let Some(trigger) = by.trigger {
-            let frame = self.fixed_frame_cnt();
-            // Search(true) 2B47030 asks the ticker for its next period, which that refuses while it
-            // is not ready (29CD694).
-            self.unit_mut(id).triggers[trigger.0].ticker.due(frame);
-            let selector = self.unit(id).triggers[trigger.0].selector.clone();
-            let found = self.select(id, &selector);
-            if found.is_empty() {
-                return (ability, targets);
-            }
-            own = Some(found);
-        }
+        let own = match by.trigger {
+            Some(trigger) => self.aim(id, trigger, true),
+            None => Some(target),
+        };
         // The attack goes on if the skill can not be paid for (2A6FDA0-FE00).
-        if !self.replace_attack(id, by) {
-            return (ability, targets);
+        match own {
+            Some(own) if self.replace_attack(id, by) => (by.ability, own),
+            _ => (ability, target),
         }
-        let mut targets = own.unwrap_or(targets);
-        targets.truncate(1);
-        (by.ability, targets)
     }
 
     /// The end of a cast of `ability` for the skill of its operator, once its cooldown is settled.
@@ -206,8 +191,7 @@ impl BattleController {
             return false;
         }
         let enters = match &skill.cast {
-            &Casting::Buff { enters, .. } => enters,
-            Casting::Strike { selector, .. } => selector.is_some(),
+            &Casting::Buff { enters, .. } | &Casting::Strike { enters, .. } => enters,
             Casting::Attack(_) => unreachable!("a replacement casts by itself"),
         };
         if enters {
@@ -229,22 +213,27 @@ impl BattleController {
         let c = self.character(id);
         let skill = c.skill.as_ref().expect("it is available");
         let ability = skill.ability(&c.unit);
-        let (selector, aimed) = match &skill.cast {
-            Casting::Strike { selector, aimed } => (selector.clone(), *aimed),
-            _ => (None, false),
-        };
-        let mut input = None;
-        if let Some(selector) = selector.as_ref().filter(|_| aimed) {
-            // Its trigger searches now, due or not (2A62A7C, 2B47114).
-            input = self.select(id, selector).first().copied();
-            if input.is_none() {
+        let cast = if let Casting::Strike {
+            enters: true,
+            trigger,
+            searches,
+            needs,
+        } = skill.cast
+        {
+            let input = trigger.and_then(|trigger| {
+                if searches {
+                    // Due or not (2A62A7C, 2B47114).
+                    self.aim(id, trigger, true)
+                } else {
+                    self.trigger_target(&self.unit(id).triggers[trigger.0])
+                }
+            });
+            if needs && input.is_none() {
                 // 2A62CD4-D44.
                 return false;
             }
-        }
-        let cast = if let Some(selector) = selector {
             let input = input.map(|target| ObjectPtr::new(self, target));
-            self.start_cast(id, ability, Aim::AtEvent(selector, input), false, None)
+            self.start_cast(id, ability, Aim::AtEvent(input), false, None)
         } else {
             self.cast_directly(id, ability, false, None)
         };

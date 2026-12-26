@@ -61,8 +61,8 @@ fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
             json!(1),
             "CastSkill._switchToState",
         ),
-        (HEAL, "_selector", ability, "Heal._selector"),
-        (HEAL, "_selector", object, "Heal._selector"),
+        (HEAL, "_selector", ability, "Heal._selector.Heal"),
+        (HEAL, "_selector", object, "Heal._selector.class"),
         (HEAL, "_selector", json!([0, 0]), "Heal._selectTargetSource"),
         (
             HEAL,

@@ -329,9 +329,9 @@ fn a_cast_without_a_payment_is_free_but_no_attack_is_replaced() {
             b.add_buff(id, None, flagged("stop", Flag::SpModifyStopped))
                 .unwrap();
         }
-        let (ability, targets) = b.before_attack(id, AbilityId(0), vec![id, id]);
+        let (ability, target) = b.before_attack(id, AbilityId(0), id);
         assert_eq!(ability == AbilityId(0), stopped);
-        assert_eq!(targets.len(), if stopped { 2 } else { 1 });
+        assert_eq!(target, id);
         assert_eq!(b.unit(id).replacement.is_none(), stopped);
         assert_eq!(b.unit(id).has(Flag::SpRecoverStopped), !stopped);
         assert_eq!(sp(&b, id), if stopped { 5 << 32 } else { 0 });

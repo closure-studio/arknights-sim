@@ -83,6 +83,7 @@ impl UnitClass for EnemyClass {
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         battle.common_born(id);
         battle.locate_unit(id);
+        battle.update_current_tile(id, false);
         // InitFaceTo 2B87800.
         let (stage, enemy) = battle.stage_and_enemy(id);
         let to = enemy.next_direction(stage);
@@ -102,6 +103,8 @@ impl UnitClass for EnemyClass {
             if enemy.tick_cursor(stage, dt) {
                 // Enemy.ReachExit 2B8B394.
                 battle.reach_exit(id, true);
+            } else {
+                battle.update_current_tile(id, false);
             }
         } else {
             let (stage, enemy) = battle.stage_and_enemy(id);
@@ -266,6 +269,7 @@ impl UnitClass for EnemyClass {
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.leave(id, reason);
         battle.release(id);
+        battle.leave_tile(id);
         if reason != Reason::ReachExit {
             return;
         }

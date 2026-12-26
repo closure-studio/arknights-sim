@@ -8,7 +8,7 @@ use crate::engine::{
     OptionsData, TargetOptions, TargetType,
 };
 use crate::entity::{Base, Content, DamageType, Flag};
-use crate::read::Rule::{Abilities, Data, Projectiles, Targets};
+use crate::read::Rule::{Abilities, Data, Projectiles};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
 
@@ -668,7 +668,7 @@ pub(in crate::parts) fn aoe_damage(
 ) -> Result<Box<dyn ActionNode>> {
     // The range turns with the operator that is being read (322EDBC).
     if !site.to.own {
-        node.reject("$type", Targets("require a buff on the operator itself"));
+        node.reject("$type", Abilities("require a buff on the operator itself"));
     }
     let wants = wants! {
         "_useAbilitySourceSide": "true",
@@ -687,7 +687,7 @@ pub(in crate::parts) fn aoe_damage(
         "_maxTargetCountKey": "\"\"",
         "_filterType": "\"ALL\"",
     };
-    require(node, Targets, wants);
+    require(node, Abilities, wants);
     // Each only under its flag above.
     let unused = &[
         "_abilityName",

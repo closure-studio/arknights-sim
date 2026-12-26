@@ -1,9 +1,9 @@
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{AttackSkill, Cast, PrefabData, SkillKind, Start};
+use super::prefab::{AttackSkill, Cast, PrefabData, SelectorPrefab, SkillKind, Start};
 use crate::engine::{Blackboard, Fp};
-use crate::entity::{AbilityBuff, BuffData, HitBuff, Rules};
+use crate::entity::{AbilityBuff, BuffData, HitBuff};
 use crate::parts::buff::{Request, check, number};
-use crate::read::Rule::{Data, Skills, Targets};
+use crate::read::Rule::{Data, Skills};
 use crate::read::{Faults, Result, every};
 use std::sync::Arc;
 
@@ -100,7 +100,9 @@ pub(super) struct Beside {
     /// Whether the cast of the buff lasts as long as the buff.
     pub lasts: bool,
     /// How each cast finds whom it marks with its `hits`.
-    pub mark: Option<Rules>,
+    pub mark: Option<SelectorPrefab>,
+    /// The range of its level, if it has one.
+    pub range_id: Option<String>,
     /// What each of its hits puts on its target, in this order.
     pub hits: Vec<HitBuff>,
 }
@@ -169,14 +171,10 @@ fn read_cast(
                 check(f, &data, &data.join(board)).map(|()| data)
             };
             let (own, next) = (read(buff), after.as_ref().map(read).transpose());
-            if let Some((rules, buffs)) = mark {
-                // Its selector would read both: a range of its own and 2AB6D48-60.
-                let rule = Targets("require none for a mark");
-                let range = skill.range_id.as_deref().is_none_or(str::is_empty);
-                f.check(range, "rangeId", rule);
-                let most = board.number("max_target").is_none();
-                f.check(most, "blackboard[max_target]", rule);
-                beside.mark = Some(rules.clone());
+            if let Some((selector, buffs)) = mark {
+                let range = skill.range_id.clone();
+                beside.range_id = range.filter(|range| !range.is_empty());
+                beside.mark = Some(selector.clone());
                 beside.hits = hits(f, buffs, data, &beside.board)?;
             }
             let own = own?;
@@ -261,11 +259,6 @@ impl SkillCast {
             }
         };
         f.check(skill.skill_type == kind_of, &kind(skill), Skills(rule));
-        // Every selector of the skill takes it for its limit (2AB6D48-60). No one asks for any other entry
-        // that neither the attack nor the nodes of its buffs read.
-        let rule = Targets("require no limit of the targets of an attack");
-        let limit = "max_target";
-        f.check(!board.has(limit), &format!("blackboard[{limit}]"), rule);
         let range_id = skill.range_id.clone();
         let range_id = range_id.filter(|id| searches != Some(false) && !id.is_empty());
         let found = searches != Some(true) || range_id.is_some();

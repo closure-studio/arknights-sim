@@ -982,7 +982,8 @@ fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     assert_eq!(launches(&b, 607, 1504), []);
 
     // Without another target it keeps them for the next attack.
-    alone.unit_mut(id).triggers[0].ticker.next = 1550;
+    let trigger = alone.unit(id).triggers[0].clone();
+    alone.trigger_mut(&trigger).ticker.next = 1550;
     run_to(&mut alone, 1519);
     assert_eq!(sp(&alone, id), 5 << 32);
     assert!(alone.unit(id).replacement.is_none());
@@ -1093,7 +1094,7 @@ fn the_payment_comes_before_the_registration_and_the_stop_after_it() {
         ability: AbilityId(usize::MAX),
         trigger: None,
     });
-    let attack = AssertUnwindSafe(|| b.before_attack(id, AbilityId(0), vec![id]));
+    let attack = AssertUnwindSafe(|| b.before_attack(id, AbilityId(0), id));
     assert!(catch_unwind(attack).is_err());
     assert!(b.unit(id).replacement.is_none());
     assert_eq!(sp(&b, id), 0);
@@ -1149,8 +1150,8 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     let hung = 667;
     let mut b = replaced(2212);
     let id = unit(&b, hung);
-    let trigger = b.unit(id).triggers.len() - 1;
-    assert_eq!(b.unit(id).triggers[trigger].ticker.next, 2215);
+    let trigger = b.unit(id).triggers.last().unwrap().clone();
+    assert_eq!(b.trigger(&trigger).ticker.next, 2215);
     fill(&mut b, id);
     let mut well = b.clone();
     run_to(&mut b, 2213);
@@ -1163,7 +1164,7 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     assert_eq!(seen, expected);
     // The forced search leaves the deadline alone: Next does nothing while the ticker is not ready
     // (29CD694-29CD6CC).
-    assert_eq!(b.unit(id).triggers[trigger].ticker.next, 2215);
+    assert_eq!(b.trigger(&trigger).ticker.next, 2215);
 
     // Without a wounded ally the attack goes on.
     let allies: Vec<_> = well.operators().map(|(id, _)| id).collect();
@@ -1174,7 +1175,7 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     assert_eq!(sp(&well, id), 6 << 32);
     let expected = [format!("2213 3 cast {hung} 651 5153960960")];
     assert_eq!(rows(&well, hung, 2213), expected);
-    assert_eq!(well.unit(id).triggers[trigger].ticker.next, 2215);
+    assert_eq!(well.trigger(&trigger).ticker.next, 2215);
 }
 
 /// Registered at F2236 (#985605), while his melee lasts to F2243 (#986386).

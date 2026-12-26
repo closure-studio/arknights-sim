@@ -1,5 +1,6 @@
 use super::GridPosition;
 use crate::math::{Vec2, nds, round_int};
+use std::sync::Arc;
 
 pub(super) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
@@ -28,12 +29,22 @@ impl GridPosition {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Tile {
-    pub(super) passable: u8,
-    pub(super) highland: bool,
+#[derive(Clone)]
+pub(crate) struct Tile {
+    pub(crate) key: Arc<str>,
+    pub(crate) passable: u8,
+    pub(crate) highland: bool,
+    /// buildableType.
+    pub(crate) buildable: i32,
     /// advancedBuildableMask: every bit is a condition that the operator must meet.
-    pub(super) conditions: i32,
+    pub(crate) conditions: i32,
+    /// TileTypesMask (2C07DB4).
+    pub(crate) kinds: i32,
+}
+
+impl Tile {
+    /// The kind of one that `tileTypeDict` does not name.
+    pub(super) const DEFAULT: i32 = 1;
 }
 
 #[derive(Clone)]
@@ -80,6 +91,10 @@ impl TileMap {
 
     pub(crate) fn contains(&self, p: GridPosition) -> bool {
         (p.row as usize) < self.height && (p.col as usize) < self.width
+    }
+
+    pub(crate) fn tile(&self, p: GridPosition) -> &Tile {
+        &self.tiles[self.index(p)]
     }
 
     pub(super) fn index(&self, p: GridPosition) -> usize {

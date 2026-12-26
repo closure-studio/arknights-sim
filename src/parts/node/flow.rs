@@ -7,7 +7,7 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, OptionsData, TargetOptions};
 use crate::entity::{Flag, Spared};
 use crate::parts::target::options::target_options;
-use crate::read::Rule::{Data, Targets};
+use crate::read::Rule::{Abilities, Data};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
 
@@ -205,14 +205,14 @@ pub(in crate::parts) fn if_target(
         // No unit here has an applyWay that a node can ask for.
         "_checkApplyWay": "false",
     };
-    require(node, Targets, wants);
+    require(node, Abilities, wants);
     node.ignore(Unused::Native, &["_applyWay"]);
     let units = [("ENEMY", true), ("CHARACTER", false)];
     let unit = one_of(
         node,
         "_unitType",
         &units,
-        Targets("require ENEMY or CHARACTER"),
+        Abilities("require ENEMY or CHARACTER"),
     );
     let enemy = match node.bool("_checkTargetUnitType")? {
         true => Some(unit?),
@@ -272,7 +272,7 @@ pub(in crate::parts) fn check_blocked(
     // No operator has a token.
     require(
         node,
-        Targets,
+        Abilities,
         wants! { "_checkBlockedBySourceToken": "false" },
     );
     let counts = node.bool("_checkBlockedCount");

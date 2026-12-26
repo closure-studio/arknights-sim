@@ -7,9 +7,10 @@ use super::prefab::{
 use super::skill::Beside;
 use super::squad::Loader;
 use super::{Member, SkillCast, SkillConfig, no_attack};
-use crate::engine::Blackboard;
+use crate::engine::{Blackboard, RangeOptions, Validator};
 use crate::entity::{
-    AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, Grouping, HitBuff, LifeType, Reach,
+    AbilityBuff, AbilityData, AbilityGroup, AbilityId, Attack, Grouping, HitBuff, LifeType,
+    RangeId, Searches, Targeting,
 };
 use crate::parts::buff::{Request, check};
 use crate::parts::node::{Castable, Own, Subject, Templates, User};
@@ -18,20 +19,25 @@ use crate::read::{Faults, Log, Reported, Result, every};
 use std::path::Path;
 use std::sync::Arc;
 
+/// Whether the range table has the range of this ID.
+type KnownRange<'a> = &'a dyn Fn(&str) -> Result<()>;
+
 /// What an operator puts on those that its aura reaches.
 #[derive(Clone)]
 pub(crate) struct Aura {
     pub among: Among,
+    /// `_targetValidator`.
+    pub validator: Validator,
     pub buffs: Vec<AbilityBuff>,
 }
 
 /// Whom an aura reaches.
 #[derive(Clone)]
 pub(crate) enum Among {
-    /// AuraAbility: every other operator in this range.
-    Others(Reach),
-    /// GlobalAuraAbility: every operator with one of these group tags, its own one too.
-    Tagged(Vec<String>),
+    /// AuraAbility: every other operator in this range, which it resets like this.
+    Others(RangeId, Arc<Targeting>),
+    /// GlobalAuraAbility: every one, its own operator too.
+    Everyone,
 }
 
 /// What one active talent does in a battle, besides what it attaches to the heals.
@@ -47,13 +53,10 @@ pub(crate) struct ActiveTalent {
 }
 
 impl ActiveTalent {
-    /// Its aura, if it is a global one, with the tags.
-    pub fn global_aura(&self) -> Option<(&Aura, &[String])> {
+    /// Its aura, if it is a global one, with its validator.
+    pub fn global_aura(&self) -> Option<(&Aura, &Validator)> {
         let aura = self.aura.as_ref()?;
-        match &aura.among {
-            Among::Tagged(tags) => Some((aura, tags)),
-            Among::Others(_) => None,
-        }
+        matches!(aura.among, Among::Everyone).then_some((aura, &aura.validator))
     }
 }
 
@@ -170,7 +173,7 @@ impl Talents {
         m: &Member,
         (unit, beside, parts): (&Assembly<'_>, &Beside, &PartPrefabs),
         attacks: usize,
-        reach: impl Fn(&str) -> Result<Reach>,
+        (searches, known_range): (&mut Searches, KnownRange<'_>),
     ) -> Result<Self> {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!("only a member has a squad entry")
@@ -231,7 +234,14 @@ impl Talents {
             let board = board.collect();
             let origin = Origin::new(log, m, file, candidate.board.source.to_string(), &board);
             let talent = (talent.definition.mode, prefab, candidate);
-            keep(talents.talent(&origin, talent, prefabs, attacks, &reach, templates));
+            keep(talents.talent(
+                &origin,
+                talent,
+                prefabs,
+                attacks,
+                (searches, known_range),
+                templates,
+            ));
         }
         let own_trait = own_trait(log, prefabs, m, parts.trait_ability.as_ref());
         keep(own_trait.and_then(|own| {
@@ -274,14 +284,14 @@ impl Talents {
         (mode, prefab, candidate): (Option<usize>, &TalentPrefab, &CandidateParameters),
         prefabs: &PrefabData,
         attacks: usize,
-        reach: &impl Fn(&str) -> Result<Reach>,
+        (searches, known_range): (&mut Searches, KnownRange<'_>),
         templates: &mut Templates<'_>,
     ) -> Result<()> {
         let range = candidate.range_id.as_deref().filter(|id| !id.is_empty());
         let aura = prefab.aura.as_ref();
         if range.is_some()
             && candidate.attack_range().is_none()
-            && aura.is_none_or(|aura| aura.tags.is_some())
+            && aura.is_none_or(|aura| aura.range.is_none())
         {
             let rule = "require none, or talent_override_rangeid_flag for its mode";
             origin.reject("rangeId", Skills(rule));
@@ -302,16 +312,27 @@ impl Talents {
         let passives = read(&prefab.passives, OPERATOR);
         let aura = aura.map(|aura| {
             let missing = || origin.reject("rangeId", Data("require a range key"));
-            let among = match &aura.tags {
-                Some(tags) => Ok(Among::Tagged(tags.clone())),
-                None => {
-                    let reach = range.ok_or_else(missing).and_then(reach);
-                    reach.map(Among::Others)
-                }
+            let among = match &aura.range {
+                None => Ok(Among::Everyone),
+                Some(own) => range.ok_or_else(missing).and_then(|id| {
+                    known_range(id)?;
+                    // Talent 2A7819C. An operator has no radius of its own.
+                    let targeting = Targeting {
+                        board: Arc::new(origin.board.clone()),
+                        purpose: 0,
+                        range: RangeOptions {
+                            id: Some(id.into()),
+                            radius: origin.board.number("range_radius").unwrap_or(-1.),
+                        },
+                    };
+                    let range = searches.range(own.clone());
+                    Ok(Among::Others(range, Arc::new(targeting)))
+                }),
             };
             let buffs = read(&aura.buffs, OTHER);
             Ok(Aura {
                 among: among?,
+                validator: aura.validator.clone(),
                 buffs: buffs?,
             })
         });
@@ -448,7 +469,7 @@ fn enters_state(prefabs: &PrefabData, skill: &SkillConfig) -> bool {
         SkillCast::Buff(cast) => cast.enters_state,
         SkillCast::Attack { prefab, .. } => {
             let attack = prefabs.skill(prefab).and_then(SkillPrefab::attack);
-            attack.is_some_and(|attack| matches!(attack.start, Start::Cast { rules: Some(_), .. }))
+            attack.is_some_and(|attack| matches!(attack.start, Start::Cast { enters: true, .. }))
         }
     }
 }

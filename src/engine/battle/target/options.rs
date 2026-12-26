@@ -89,9 +89,24 @@ impl TargetOptions {
         sides.into_iter().filter(move |side| mask & side.bit() != 0)
     }
 
+    /// Whether m_targetSideMask has the side.
+    pub fn admits(&self, side: BattleSide) -> bool {
+        self.sides & side.bit() != 0
+    }
+
     /// VerifyTarget 2B18F14.
     pub fn verify(&self, battle: &BattleController, target: InstanceId) -> bool {
-        self.sides & battle.unit(target).side.bit() != 0 && self.verify_any_side(battle, target)
+        self.admits(battle.unit(target).side) && self.verify_any_side(battle, target)
+    }
+
+    /// BlockedBaseSelector.ValidateTargetFree 2ABDE5C.
+    pub fn still_free(&self, battle: &BattleController, id: InstanceId) -> bool {
+        let unit = battle.unit(id);
+        match (self.data.ignore_target_free, self.data.only_some) {
+            (false, _) => !unit.invincible(),
+            (true, true) => !unit.is_target_free(self.data.spared),
+            (true, false) => true,
+        }
     }
 
     /// BattleUtil.VerifyTarget 2BF7D88 and _VerifyAdvanced 2B25538.

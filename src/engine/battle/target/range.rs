@@ -1,11 +1,20 @@
 //! The ranges of a battle (chapter 20 of P5_BATTLE_FRAMEWORK.md): who and which tiles are within one.
 use super::super::BattleController;
-use super::TargetOptions;
-use crate::engine::InstanceId;
+use super::{SelectorRef, TargetOptions};
+use crate::engine::heap::Handle;
+use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
+use crate::entity::Attribute;
 use crate::math::{Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
+
+pub(crate) type RangeRef = Handle<Range>;
+
+/// How many a query takes at most, and the length of the array for what one collider touches (2A9A938).
+pub(crate) const MOST: usize = 128;
 
 /// A collider around the point of a query, as it lies for a unit that faces up.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +37,15 @@ impl Shape {
                 let a = ((center.0 - at.0).abs() - size.0 / 2.).max(0.);
                 let b = ((center.1 - at.1).abs() - size.1 / 2.).max(0.);
                 a * a + b * b <= r * r
+            }
+        }
+    }
+    /// Collider2D.OverlapPoint.
+    pub(crate) fn contains(&self, at: Vec2) -> bool {
+        match *self {
+            Self::Circle { center, radius } => within(center, at, radius),
+            Self::Box { center, size } => {
+                (center.0 - at.0).abs() <= size.0 / 2. && (center.1 - at.1).abs() <= size.1 / 2.
             }
         }
     }
@@ -86,7 +104,205 @@ impl RangeRow {
 /// range_table.json, by `rangeId`.
 pub(crate) type RangeTable = BTreeMap<String, RangeRow>;
 
+/// What an ability asks of a range (Range.Options).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RangeOptions {
+    pub id: Option<Arc<str>>,
+    /// Below zero for that of the collider itself.
+    pub radius: f32,
+}
+
+/// A range as the prefab has it.
+#[derive(Clone, Debug)]
+pub(crate) struct RangeData {
+    pub class: Arc<dyn RangeClass>,
+    /// Whether it lies below what turns with its unit.
+    pub turns: bool,
+    /// `_useBlackboardRangeId`.
+    pub reads_board: bool,
+}
+
+/// A range in a battle.
+#[derive(Clone, Debug)]
+pub(crate) struct Range {
+    data: RangeData,
+    owner: ObjectPtr,
+    /// The colliders as they were made (m_originColliders). `None` before that.
+    pub origin: Option<Vec<Shape>>,
+    /// m_allColliders.
+    pub shapes: Vec<Shape>,
+    /// m_loadedRangeId.
+    pub loaded: Option<Arc<str>>,
+    /// m_currentExtend.
+    extend: Fp,
+}
+
+/// Whom a query takes: first the conditions, then the check of the selector that asks (2A9A578-A594).
+pub(crate) struct Ask<'a> {
+    pub options: &'a TargetOptions,
+    pub by: &'a SelectorRef,
+}
+
+impl Ask<'_> {
+    pub fn takes(&self, battle: &mut BattleController, id: InstanceId) -> bool {
+        self.options.verify(battle, id) && battle.validates(self.by, id)
+    }
+}
+
+/// The class of a range. `crate::parts::target::range` has them.
+pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    /// OnInit (slot 15): it makes the colliders, of which some are not made twice.
+    fn init(&self, _: &mut Range, _: &RangeOptions, _: &RangeTable) {}
+    /// The colliders with this extension, if it takes one (`extendable`, UpdateExtend slot 16).
+    fn extended(&self, _: &[Shape], _: Fp) -> Option<Vec<Shape>> {
+        None
+    }
+    /// DoFindTargets_DISPOSE (slot 11) around `at`, here as a PhysicsRange has it (2AB03EC). `None` is null,
+    /// which is not an empty list.
+    fn find_targets(
+        &self,
+        battle: &mut BattleController,
+        range: &Range,
+        at: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        Some(battle.overlap(range, at, ask))
+    }
+    /// FindTiles (slot 12) around `at`, in rows from the bottom: those whose centre is in a collider (2A9ACC0).
+    fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
+        let direction = battle.range_direction(range);
+        let within = |tile: &GridPosition| {
+            let (x, y) = tile.center();
+            let point = turned_up((x - at.0, y - at.1), direction);
+            range.shapes.iter().any(|shape| shape.contains(point))
+        };
+        battle.all_tiles().filter(within).collect()
+    }
+}
+
 impl BattleController {
+    pub(super) fn make_range(&mut self, data: RangeData, owner: ObjectPtr) -> RangeRef {
+        self.ranges.insert(Range {
+            data,
+            owner,
+            origin: None,
+            shapes: Vec::new(),
+            loaded: None,
+            extend: Fp::from(0),
+        })
+    }
+
+    /// Range.Reset 2AB32FC, with what its unit extends it by now.
+    pub(crate) fn reset_range(
+        &mut self,
+        range: &RangeRef,
+        options: &RangeOptions,
+        board: &Blackboard,
+    ) {
+        let run = Arc::clone(&self.running_game().run);
+        let own = self.ranges.get_mut(range);
+        let mut options = options.clone();
+        if let Some(id) = board.text("range_id").filter(|_| own.data.reads_board) {
+            options.id = Some(id.into());
+        }
+        let class = Arc::clone(&own.data.class);
+        class.init(own, &options, &run.ranges);
+        own.extend = Fp::from(0);
+        if let Some(owner) = own.owner.lock(self) {
+            let extend = self.unit(owner).get(Attribute::RangeForwardExtend);
+            self.extend_range(range, extend, true);
+        }
+    }
+
+    /// UpdateExtend (slot 16). One that takes no extension stays as it is, and so does one that has it already
+    /// unless by `force`.
+    pub(crate) fn extend_range(&mut self, range: &RangeRef, extend: Fp, force: bool) {
+        let own = self.ranges.get_mut(range);
+        if !force && extend == own.extend {
+            return;
+        }
+        let shapes = own.origin.as_deref();
+        if let Some(shapes) = shapes.and_then(|shapes| own.data.class.extended(shapes, extend)) {
+            (own.shapes, own.extend) = (shapes, extend);
+        }
+    }
+
+    pub(super) fn find_in_range(
+        &mut self,
+        range: &RangeRef,
+        at: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        let own = self.ranges.get(range).clone();
+        own.data.class.find_targets(self, &own, at, ask)
+    }
+
+    pub(super) fn find_tiles_in_range(&self, range: &RangeRef, at: Vec2) -> Vec<GridPosition> {
+        let own = self.ranges.get(range);
+        own.data.class.find_tiles(self, own, at)
+    }
+
+    /// Every tile of the map, in rows from the bottom.
+    pub(crate) fn all_tiles(&self) -> impl Iterator<Item = GridPosition> + use<> {
+        let map = &self.game().expect("units exist only in a game").stage().map;
+        let (width, height) = (map.width as i32, map.height as i32);
+        (0..height).flat_map(move |row| (0..width).map(move |col| GridPosition { row, col }))
+    }
+
+    /// Whether the body of `target` overlaps a collider of the range, whose unit it is around.
+    pub(crate) fn range_touches(&self, range: &RangeRef, target: InstanceId) -> bool {
+        let own = self.ranges.get(range);
+        let Some(owner) = own.owner.lock(self) else {
+            return false;
+        };
+        let [x, y, _] = self.root_position(owner);
+        let direction = self.range_direction(own);
+        let mut shapes = own.shapes.iter();
+        shapes.any(|shape| self.touches(shape, (x, y), direction, target))
+    }
+
+    /// The direction that turns the colliders of a range, which face up without it.
+    fn range_direction(&self, range: &Range) -> u8 {
+        let owner = range.owner.lock(self).filter(|_| range.data.turns);
+        owner.map_or(0, |owner| self.unit(owner).direction)
+    }
+
+    /// Whether the body of `target` overlaps the collider around `at`.
+    fn touches(&self, shape: &Shape, at: Vec2, direction: u8, target: InstanceId) -> bool {
+        let [x, y, _] = self.root_position(target);
+        let body = self.unit(target).body.as_ref();
+        let radius = body.expect("a run with a squad loads every body").radius;
+        shape.touches(turned_up((x - at.0, y - at.1), direction), radius)
+    }
+
+    /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a range.
+    pub(crate) fn overlap(&mut self, own: &Range, at: Vec2, ask: &Ask<'_>) -> Vec<InstanceId> {
+        let direction = self.range_direction(own);
+        let mut found = Vec::new();
+        'shapes: for shape in &own.shapes {
+            // The layers of the sides (2A99F94).
+            let touched = self.tables().all().iter().copied().filter(|&id| {
+                ask.options.admits(self.unit(id).side) && self.touches(shape, at, direction, id)
+            });
+            let mut touched: Vec<_> = touched.collect();
+            // Whoever does not pass has taken a place too. Which ones Unity leaves out beyond the last is not
+            // recorded: here it is those with the highest UID.
+            touched.sort_by_key(|&id| self.instance_uid(id));
+            touched.truncate(MOST);
+            for id in touched {
+                // One that did not pass is asked again for another collider.
+                if self.alive(id) && !found.contains(&id) && ask.takes(self, id) {
+                    found.push(id);
+                    if found.len() == MOST {
+                        break 'shapes;
+                    }
+                }
+            }
+        }
+        found.sort_by_key(|&id| self.instance_uid(id));
+        found
+    }
+
     /// LitePhysicsUtil.FindTargetsInBox_DISPOSE 2AAB6E4: whose tile is one of those of the range `id` around
     /// `at`, by side and then in the order of their tables. It asks neither whether they are alive nor for a
     /// limit, and an unknown range has no one. A giant boss (2AABCE0) comes with T12.

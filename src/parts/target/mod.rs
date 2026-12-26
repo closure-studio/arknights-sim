@@ -4,7 +4,12 @@ use crate::stage::GridPosition;
 use serde_json::Value;
 
 pub(crate) mod options;
+pub(crate) mod range;
+pub(super) mod selector;
 pub(super) mod sort;
+pub(super) mod tile;
+pub(super) mod trigger;
+pub(super) mod validator;
 
 /// The rows of range_table.json with grids that can be read. A row gives them for the direction it names.
 pub(crate) fn ranges(table: &Value) -> RangeTable {

@@ -80,6 +80,8 @@ steps! {
         init_hp() -> Fp = |battle: &BattleController, id| battle.unit(id).max_hp();
         /// How long it stays an object after it has left, in seconds (slot 68).
         recycle_delay() -> f32 = |battle: &BattleController, id| battle.unit(id).recycle_delay;
+        /// The range from where alone it can be hit, if it has one (Unit.RangeIdHitRangeProvider 2BD3A90).
+        hit_range_id() -> Option<Arc<str>> = |_: &BattleController, _| None;
         /// initState 27B1A4C.
         first_state() -> i32 = |_: &BattleController, _| 0;
         /// CheckSwitchOut of the state `last`, for a request that is not forced.
