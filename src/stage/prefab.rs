@@ -6,8 +6,8 @@ use crate::parts::buff::{Place, Request};
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
-    self, Broken, Failure, Faults, Field, Fields, Log, Reader, ReferenceError, ReferenceProblem,
-    Reported, Rule, Topic, Unused, every, shape,
+    self, Broken, Failure, Faults, Field, Fields, Log, MASK, Reader, ReferenceError,
+    ReferenceProblem, Reported, Rule, Topic, Unused, every, known_bits, shape,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -156,6 +156,7 @@ pub(in crate::stage) use combat::Loaded;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
+pub(in crate::stage) use search::SelectorPrefab;
 pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
 use unread::Seen;
@@ -443,7 +444,7 @@ impl PrefabData {
             return Ok(None);
         };
         match self.module_part(log, part)? {
-            ModulePart::Talent(talent, prefab) => Ok(Some((talent, prefab))),
+            ModulePart::Talent(talent) => Ok(Some((&talent.0, &talent.1))),
             ModulePart::Trait(_) => {
                 Err(log.refuse(&part.file, &part.path, Data("require a talent")))
             }
@@ -794,6 +795,10 @@ impl Fields for Raw<'_> {
         all.then_some(numbers)
             .ok_or_else(|| self.0.reject(name, rule))
     }
+    fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Checked<i32> {
+        let bits = known_bits(self.whole(name)?, names);
+        bits.ok_or_else(|| self.0.reject(name, MASK))
+    }
     fn below(&mut self, name: &'static str, read: Reader<'_>) -> Checked<()> {
         let missing = |_| self.0.reject(name, Data("require an object"));
         let slot = self.1.get(name).map_err(missing)?;
@@ -871,7 +876,12 @@ pub(super) enum Kind<'a> {
     Rigidbody2D(Rigidbody),
     CircleCollider2D {
         radius: u32,
+        offset: [u32; 2],
         trigger: bool,
+    },
+    BoxCollider2D {
+        offset: [u32; 2],
+        size: [u32; 2],
     },
     CapsuleCollider2D {
         trigger: bool,
@@ -967,7 +977,12 @@ impl<'a> PrefabObject<'a> {
             }),
             "CircleCollider2D" => Kind::CircleCollider2D {
                 radius: d.bits("m_Radius")?,
+                offset: d.get("m_Offset")?.vector(["x", "y"])?,
                 trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
+            },
+            "BoxCollider2D" => Kind::BoxCollider2D {
+                offset: d.get("m_Offset")?.vector(["x", "y"])?,
+                size: d.get("m_Size")?.vector(["x", "y"])?,
             },
             "CapsuleCollider2D" => Kind::CapsuleCollider2D {
                 trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,

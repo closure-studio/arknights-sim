@@ -78,7 +78,7 @@ attributes! {
     /// last point.
     14 SpRecovery "sp_recovery_per_sec" "spRecoveryPerSec" false Some(0.), None, None;
     15 RangeForwardExtend "ability_range_forward_extend" "abilityRangeForwardExtend" false
-        None, None, waits!(Targets "T7");
+        None, None, None;
     16 MaxDeployCount "max_deploy_count" "maxDeployCount" true Some(0.), None, waits!(Cards "T11");
     17 DefPenetrate "def_penetrate" "defPenetrate" false Some(0.), Some(1.), None;
     18 ResPenetrate "magic_resist_penetrate" "magicResistPenetrate" false

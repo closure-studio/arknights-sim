@@ -300,9 +300,9 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         (ACTIVE, "_metadata.blackboardPrefix".into(), json!("x.")),
         (ACTIVE, "_buffs".into(), json!([buff, buff])),
         (ACTIVE, own("overrideType"), json!(5)),
-        (ACTIVE, own("attributes.abnormalFlags"), json!([4])),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([20])),
         // Two flags are no null reference.
-        (ACTIVE, own("attributes.abnormalFlags"), json!([4, 0])),
+        (ACTIVE, own("attributes.abnormalFlags"), json!([20, 0])),
         (ACTIVE, format!("{first}.attributeType"), json!(6)),
     ] {
         let (_root, prefabs) = skill_with(class, &path, value);
@@ -342,13 +342,6 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
     let entry = |key: &str, value: Value| json!([{"key": key, "value": value}]);
     let row_cases = [
         (STEWARD, SHOT, "/skillType", json!(1), "skillType Manual"),
-        (
-            STEWARD,
-            SHOT,
-            "/blackboard",
-            entry("max_target", json!(2)),
-            "blackboard[max_target]",
-        ),
         (
             HUNG,
             MEND,
@@ -410,7 +403,7 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
             REPLACE,
             "_trigger",
             null,
-            "Torappu.Battle.AutoLoadBoxRange",
+            "ReplacementSkill._trigger.class",
         ),
         (HUNG, MEND, REPLACE, "_trigger", json!([0, own]), trigger),
         (
@@ -418,8 +411,8 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
             MEND,
             selector,
             "_postFilter",
-            json!(4),
-            "ReplacementSkill._trigger._postFilter",
+            json!(9),
+            "ReplacementSkill._trigger.selector._postFilter",
         ),
         (
             STEWARD,
@@ -656,7 +649,7 @@ fn the_skill_prefab_decides_which_modes_take_the_range_of_the_skill() {
 }
 
 #[test]
-fn modes_that_share_a_trigger_need_one_range() {
+fn modes_can_share_a_trigger_whatever_their_ranges() {
     let mut r = record("character", SPOT);
     let trigger = field(mode0(&mut r), "_attackTrigger").clone();
     let mut objects = r.as_array_mut().unwrap().iter_mut();
@@ -666,12 +659,10 @@ fn modes_that_share_a_trigger_need_one_range() {
     let mode = objects.find(|o| o[0] == second).unwrap();
     *field(mode, "_attackTrigger") = trigger;
     let (_root, prefabs) = edited(&[SLIME, SABER], "character", SPOT, &r);
-    let error = load(&MIRROR, &prefabs, &member(SPOT, 0, 0, 1)).err();
-    let error = error.unwrap();
-    let expected = format!("{SPOT}._modes[1]._attackTrigger: require one range");
-    assert!(error.contains(&expected), "{error}");
-    // Without the skill both have the range of the operator.
-    load(&MIRROR, &prefabs, &member(SPOT, 0, -1, 0)).unwrap();
+    for skill in [0, -1] {
+        let level = i32::from(skill == 0);
+        load(&MIRROR, &prefabs, &member(SPOT, 0, skill, level)).unwrap();
+    }
 }
 
 /// The template that a buff names for its mode, read as those of the talents are.

@@ -1,0 +1,1337 @@
+//! Selectors, triggers and ranges as the data give them, for the tests of a battle, and their own rules.
+use super::buff_tests::{buff, flagged};
+use super::node_tests::options;
+use super::options_tests::asks;
+use super::side_tests::{advance_until, four, mixed, start};
+use super::talent_tests::neighbours;
+use super::*;
+use crate::engine::{
+    Attribute, Blackboard, BlackboardValue, Buff, Flag, Given, InstanceId, Operation, OptionsData,
+    RangeData, RangeOptions, SelectorClass, SelectorData, SelectorRef, Shape, TriggerData,
+    TriggerRef, Validator,
+};
+use crate::entity::{AttributeModifier, BattleSide, Searches, SelectorId, Targeting, TriggerId};
+use crate::math::Vec2;
+use crate::parts::target::range::Colliders;
+use crate::parts::{RANGES, SELECTORS, TRIGGERS, VALIDATORS, find};
+use crate::read::{Field, Fields, Log, Result};
+use crate::stage::level::{ActionKind, Fragment};
+use crate::stage::{Among, GridPosition, Tile};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// What `read` makes of the fields of a table.
+pub(super) fn part<T>(fields: &Value, read: impl FnOnce(&mut dyn Fields) -> Result<T>) -> T {
+    let read = Log::load(|log| {
+        let mut object = Field::root(log, Path::new("test"), fields).object()?;
+        read(&mut object)
+    });
+    read.unwrap()
+}
+
+/// A selector of this `class`, which takes one enemy on the ground by its hatred but for what `changed` says.
+pub(super) fn selector(class: &str, changed: Value) -> Arc<dyn SelectorClass> {
+    let mut fields = json!({
+        "_limitTargetNum": true,
+        "_maxNum": 1,
+        "_maxTargetKey": "max_target",
+        "_maxTargetExtraKey": "",
+        "_targetSide": "ENEMY",
+        "_targetMotion": "WALK_ONLY",
+        "_targetCategory": "DEFAULT",
+        "_checkUnitType": false,
+        "_unitTypeMask": "ALL",
+        "_ignoreTargetFree": false,
+        "_onlyIgnoreSomeOfTargetFreeCase": false,
+        "_abnormalFlag": "E_NUM",
+        "_abnormalCombo": "E_NUM",
+        "_ignoreMotionMode": false,
+        "_ignoreAllyTargetFree": false,
+        "_ignoreHealFree": false,
+        "_excludeSomeAbnormalFlags": false,
+        "_excludeAbnormalFlag": "E_NUM",
+        "_needProfessionMask": false,
+        "_professionMask": "NONE",
+        "_targetOptionHookedKeys": [],
+        "_ignoreHitRange": false,
+        "_forceIgnoreCamouflage": false,
+        "_postFilter": 4,
+        "_sortByTauntAtLast": false,
+        "_excludeOwner": false,
+        "_abilityInputTargetAsSortSource": false,
+        "_limitedMaxTargetNumToBlockedCnt": false,
+        "_allowZeroBlockCntLimit": false,
+        "_secondaryFilter": 0,
+        "_filterTag": "",
+        "_buffKey": "",
+        "_filterBuffSource": false,
+        "_withoutThisBuff": false,
+        "_excludeEnemyInRootTileAtFirst": "",
+    });
+    for (name, value) in changed.as_object().unwrap() {
+        fields[name] = value.clone();
+    }
+    part(&fields, find(SELECTORS, class).unwrap())
+}
+
+/// A validator of this `class` for the allies, with these options changed.
+pub(super) fn validator(class: &str, tags: &[&str], changed: Value) -> Validator {
+    let mut options = options();
+    options["targetSide"] = "ALLY".into();
+    for (name, value) in changed.as_object().unwrap() {
+        options[name] = value.clone();
+    }
+    let fields = json!({ "_tags": tags, "_targetOptions": options });
+    part(&fields, find(VALIDATORS, class).unwrap())
+}
+
+/// A selector beside a range, and what an ability resets it with.
+#[derive(Clone)]
+pub(super) struct Finder {
+    pub class: Arc<dyn SelectorClass>,
+    /// The class of its range, by its colliders without one.
+    pub range: Option<&'static str>,
+    pub shapes: Vec<Shape>,
+    pub scale: f32,
+    pub offset: Vec2,
+    /// The fields of the range that are not as usual.
+    pub fields: Value,
+    pub turns: bool,
+    pub options: RangeOptions,
+    pub purpose: u8,
+    pub board: Blackboard,
+}
+
+impl Finder {
+    pub fn new(class: Arc<dyn SelectorClass>, shapes: Vec<Shape>) -> Self {
+        Self {
+            class,
+            range: None,
+            shapes,
+            scale: 1.,
+            offset: (0., 0.),
+            fields: json!({}),
+            turns: true,
+            options: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+            purpose: OptionsData::DAMAGE,
+            board: Blackboard::default(),
+        }
+    }
+
+    /// That of an enemy shooter, with these fields of its selector changed.
+    pub fn circle(radius: f32, changed: Value) -> Self {
+        let center = (0., 0.);
+        let shapes = vec![Shape::Circle { center, radius }];
+        Self::new(selector("AdvancedSelector", changed), shapes)
+    }
+
+    /// One for everyone in a range of this class.
+    fn all(range: &'static str, fields: Value) -> Self {
+        let changed = json!({ "_targetSide": "ALL", "_targetMotion": "ALL", "_postFilter": 0, "_limitTargetNum": false });
+        Self {
+            range: Some(range),
+            fields,
+            ..Self::new(selector("AdvancedSelector", changed), Vec::new())
+        }
+    }
+
+    /// It below its unit, with new path IDs.
+    pub fn add(&self, searches: &mut Searches) -> (SelectorId, Arc<Targeting>) {
+        let circle = matches!(self.shapes.first(), Some(Shape::Circle { .. }));
+        let class = if circle {
+            "CircleRange"
+        } else {
+            "PhysicsRange"
+        };
+        let mut fields = json!({
+            "_useTTree": false,
+            "_scaleble": false,
+            "_extendable": false,
+            "_useBlackboardRangeId": false,
+        });
+        for (name, value) in self.fields.as_object().unwrap() {
+            fields[name] = value.clone();
+        }
+        let colliders = Colliders {
+            shapes: self.shapes.clone(),
+            scale: self.scale,
+            offset: self.offset,
+            plain: true,
+        };
+        let read = find(RANGES, self.range.unwrap_or(class)).unwrap();
+        let data = RangeData {
+            class: part(&fields, |f| read(f, colliders)),
+            turns: self.turns,
+            reads_board: fields["_useBlackboardRangeId"] == true,
+        };
+        let path = -1 - searches.selectors.len() as i64;
+        let range = Some(searches.range((path, data)));
+        let class = self.class.clone();
+        let selector = searches.selector(path, SelectorData { class, range });
+        let targeting = Targeting {
+            board: Arc::new(self.board.clone()),
+            purpose: self.purpose,
+            range: self.options.clone(),
+        };
+        (selector, Arc::new(targeting))
+    }
+
+    /// The same for the unit `id` in a battle, whose triggers begin anew.
+    pub fn give(&self, battle: &mut BattleController, id: InstanceId) -> SelectorRef {
+        let mut searches = Searches::clone(&battle.unit(id).searches);
+        let (selector, targeting) = self.add(&mut searches);
+        battle.unit_mut(id).searches = Arc::new(searches);
+        battle.set_up_searches(id);
+        let selector = battle.unit(id).selectors[selector.0].clone();
+        battle.reset_selector(&selector, &targeting, None);
+        selector
+    }
+
+    /// Whom it finds for the unit `id`, which leaves the battle as it is.
+    pub fn found(&self, battle: &BattleController, id: InstanceId) -> Vec<InstanceId> {
+        let mut battle = battle.clone();
+        let selector = self.give(&mut battle, id);
+        battle.find_targets(&selector).unwrap_or_default()
+    }
+
+    /// Whom its range gives the unit `id`, as they come and before any sort.
+    fn candidates(&self, battle: &BattleController, id: InstanceId) -> Option<Vec<InstanceId>> {
+        let mut battle = battle.clone();
+        let selector = self.give(&mut battle, id);
+        let [x, y, _] = battle.root_position(id);
+        battle.search_range(&selector, (x, y))
+    }
+
+    /// The trigger of this `class` with its selector, as [`Self::add`].
+    pub fn trigger(&self, searches: &mut Searches, class: &str, changed: Value) -> TriggerId {
+        let (selector, targeting) = self.add(searches);
+        let trigger = trigger(searches, class, changed, Some(selector), Vec::new());
+        searches.resets.push((trigger, targeting));
+        trigger
+    }
+}
+
+/// A trigger of this `class`, a SelectorTrigger as nearly every one is but for what `changed` says.
+pub(super) fn trigger(
+    searches: &mut Searches,
+    class: &str,
+    changed: Value,
+    selector: Option<SelectorId>,
+    children: Vec<TriggerId>,
+) -> TriggerId {
+    let mut fields = json!({
+        "_keepTarget": false,
+        "_minTargetNum": 1,
+        "_overrideSearchTargetTick": -1,
+        "_checkType": "ALL",
+        "_resetTriggers": true,
+        "_minTileNum": 1,
+    });
+    for (name, value) in changed.as_object().unwrap() {
+        fields[name] = value.clone();
+    }
+    let data = TriggerData {
+        class: part(&fields, find(TRIGGERS, class).unwrap()),
+        selector,
+        children,
+    };
+    let path = -1 - searches.triggers.len() as i64;
+    searches.trigger(path, data)
+}
+
+/// The triggers that `add` gives the unit `id`.
+pub(super) fn triggers(
+    battle: &mut BattleController,
+    id: InstanceId,
+    add: impl FnOnce(&mut Searches) -> TriggerId,
+) -> TriggerRef {
+    let mut searches = Searches::clone(&battle.unit(id).searches);
+    let trigger = add(&mut searches);
+    battle.unit_mut(id).searches = Arc::new(searches);
+    battle.set_up_searches(id);
+    battle.unit(id).triggers[trigger.0].clone()
+}
+
+/// Both enemies, on the side of the enemies, at these places, and the operator at (5,3), which looks up.
+fn field(places: [Vec2; 2]) -> (BattleController, InstanceId, [InstanceId; 2]) {
+    let (mut b, [operator, _], enemies) = four();
+    b.unit_mut(operator).direction = 0;
+    for (id, at) in enemies.into_iter().zip(places) {
+        b.unit_mut(id).side = BattleSide::Enemy;
+        place(&mut b, id, at);
+    }
+    assert_eq!(b.character(operator).tile.center(), (5., 3.));
+    (b, operator, enemies)
+}
+
+fn place(b: &mut BattleController, id: InstanceId, at: Vec2) {
+    b.enemy_mut(id).slide_to(at);
+    b.update_current_tile(id, false);
+}
+
+fn tile(row: i32, col: i32) -> GridPosition {
+    GridPosition { row, col }
+}
+
+/// The colliders of the range of `finder` after its reset for `id`, and after each of these extensions.
+fn shapes(
+    b: &BattleController,
+    id: InstanceId,
+    finder: &Finder,
+    extends: &[f32],
+) -> Vec<Vec<Shape>> {
+    let mut b = b.clone();
+    let own = finder.give(&mut b, id);
+    let range = b.selector(&own).range.clone().unwrap();
+    let mut found = vec![b.ranges.get(&range).shapes.clone()];
+    for &extend in extends {
+        b.extend_range(&range, Fp::from_float(extend), false);
+        found.push(b.ranges.get(&range).shapes.clone());
+    }
+    found
+}
+
+fn square(center: Vec2, size: Vec2) -> Vec<Shape> {
+    vec![Shape::Box { center, size }]
+}
+
+fn round(radius: f32) -> Vec<Shape> {
+    let center = (0., 0.);
+    vec![Shape::Circle { center, radius }]
+}
+
+/// Lets a unit through only when it is asked again, and writes down whom it is asked for.
+#[derive(Debug, Default)]
+struct Second(Mutex<Vec<InstanceId>>);
+
+impl SelectorClass for Second {
+    fn read_board(&self, _: &Blackboard) -> Given {
+        Given {
+            most: 128,
+            options: Some(asks(2, (true, true))),
+            ratios: (None, None),
+        }
+    }
+    fn validates(&self, _: &mut BattleController, _: &SelectorRef, id: InstanceId) -> bool {
+        let mut asked = self.0.lock().unwrap();
+        asked.push(id);
+        asked.iter().filter(|&&other| other == id).count() > 1
+    }
+}
+
+/// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38: collider by collider, each from the oldest. Whoever has been
+/// taken is not asked again, whoever has not is (2A9A578-A594).
+#[test]
+fn a_query_asks_again_only_for_whom_it_has_not_taken() {
+    let (b, operator, [first, second]) = field([(5., 3.), (5., 4.)]);
+    let near = Shape::Box {
+        center: (0., 0.),
+        size: (0.5, 0.5),
+    };
+    let both = Shape::Box {
+        center: (0., 0.5),
+        size: (0.5, 2.),
+    };
+    let class = Arc::new(Second::default());
+    let finder = Finder::new(class.clone(), vec![near, both, both, both]);
+    assert_eq!(finder.found(&b, operator), [first, second]);
+    let asked = class.0.lock().unwrap();
+    assert_eq!(*asked, [first, first, second, second]);
+}
+
+/// 2A9A938 and 2A9A664: 128 places for each collider, which those who do not pass take too, and 128 targets.
+/// Ours alone is that the oldest have the places.
+#[test]
+fn a_query_ends_at_128() {
+    let mut run = mixed(BattleSide::Enemy);
+    let Fragment { actions, .. } = &mut run.stage.waves[0][0];
+    actions.truncate(1);
+    let ActionKind::Spawn {
+        count, interval, ..
+    } = &mut actions[0].kind
+    else {
+        panic!("it spawns the decoys");
+    };
+    (*count, *interval) = (130, 0.);
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().count() == 130);
+    let operator = b.game().unwrap().deployed().next().unwrap();
+    let enemies: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+    let all = json!({ "_postFilter": 0, "_limitTargetNum": false });
+    let around = Finder::circle(100., all);
+    assert_eq!(around.found(&b, operator), enemies[..128]);
+    let everywhere = Finder::all("GlobalRange", json!({}));
+    let units = b.tables().all().to_vec();
+    assert_eq!(everywhere.candidates(&b, operator).unwrap(), units[..128]);
+    // One that does not pass takes a place of the collider, but none among all units of the battle.
+    b.add_buff(enemies[3], None, flagged("free", Flag::TargetFree))
+        .unwrap();
+    let mut rest = enemies.clone();
+    rest.remove(3);
+    assert_eq!(around.found(&b, operator), rest[..127]);
+    let enemies = json!({ "_postFilter": 0, "_limitTargetNum": false });
+    let everywhere = Finder {
+        class: selector("AdvancedSelector", enemies),
+        ..everywhere
+    };
+    assert_eq!(everywhere.found(&b, operator), rest[..128]);
+}
+
+/// GlobalRange 2AA91CC gives the living in the order of their table and every tile (2AA94D0), EmptyRange nothing
+/// at all, which is null (2AA5C48).
+#[test]
+fn a_range_can_be_everywhere_or_nowhere() {
+    let (mut b, operator, [first, _]) = field([(0., 0.), (8., 5.)]);
+    let global = Finder::all("GlobalRange", json!({}));
+    let mut units = b.tables().all().to_vec();
+    let given = |b: &BattleController| global.candidates(b, operator).unwrap();
+    assert_eq!(given(&b), units);
+    b.finish_me(first, Reason::HpZero);
+    units.retain(|&id| id != first);
+    assert_eq!(given(&b), units);
+    let nowhere = |finder: Finder| Finder {
+        range: Some("EmptyRange"),
+        ..finder
+    };
+    assert_eq!(nowhere(global.clone()).candidates(&b, operator), None);
+    let (every, none) = (
+        tiles(json!({}), json!({})),
+        nowhere(tiles(json!({}), json!({}))),
+    );
+    let found = [every, none].map(|finder| {
+        let own = finder.give(&mut b, operator);
+        b.find_tiles(&own)
+    });
+    let map = &b.game().unwrap().stage().map;
+    assert_eq!(found.each_ref().map(Vec::len), [map.width * map.height, 0]);
+    assert_eq!(found[0][..2], [tile(0, 0), tile(0, 1)]);
+}
+
+/// GridPositionRange 2AA25B4: tile by tile, whoever is registered there in the order of their coming, and the
+/// operator behind them. It asks neither whether they live nor how many there are.
+#[test]
+fn a_tile_knows_its_units_as_they_came() {
+    let (mut b, operator, [first, second]) = field([(5., 4.), (5., 4.)]);
+    let positions = json!([
+        { "row": 0, "col": 0 },
+        { "row": 1, "col": 0 },
+        { "row": -9, "col": 0 },
+    ]);
+    let finder = Finder::all("GridPositionRange", json!({ "_gridPositions": positions }));
+    let other = b.units_on(tile(4, 5)).pop().unwrap();
+    assert!(!b.is_enemy(other));
+    assert_eq!(
+        finder.candidates(&b, operator).unwrap(),
+        [operator, first, second, other]
+    );
+    // Within its tile nothing changes, and another one puts it behind the others there (2B7ECF0).
+    place(&mut b, first, (5.2, 4.));
+    assert_eq!(
+        finder.candidates(&b, operator).unwrap(),
+        [operator, first, second, other]
+    );
+    place(&mut b, first, (5., 3.));
+    place(&mut b, first, (5., 4.));
+    assert_eq!(
+        finder.candidates(&b, operator).unwrap(),
+        [operator, second, first, other]
+    );
+    b.update_current_tile(second, true);
+    assert_eq!(
+        finder.candidates(&b, operator).unwrap(),
+        [operator, first, second, other]
+    );
+    // Those outside the map are left out.
+    let finder = Finder {
+        class: tiles(json!({}), json!({})).class,
+        ..finder
+    };
+    let own = finder.give(&mut b, operator);
+    assert_eq!(b.find_tiles(&own), [tile(3, 5), tile(4, 5)]);
+}
+
+/// Enemy.OnFinish 2B8D084: the dead one is on its tile until it is taken off, and then no longer.
+#[test]
+fn a_tile_loses_an_enemy_as_it_leaves() {
+    let (mut b, operator, [first, second]) = field([(5., 4.), (5., 4.)]);
+    let positions = json!([{ "row": 1, "col": 0 }]);
+    let changed = json!({ "_postFilter": 0, "_limitTargetNum": false, "_ignoreTargetFree": true });
+    let finder = Finder {
+        class: selector("AdvancedSelector", changed),
+        ..Finder::all("GridPositionRange", json!({ "_gridPositions": positions }))
+    };
+    assert_eq!(b.units_on(tile(4, 5))[..2], [first, second]);
+    let mut dead = b.clone();
+    b.finish_me(first, Reason::HpZero);
+    assert!(!b.units_on(tile(4, 5)).contains(&first));
+    assert_eq!(finder.found(&b, operator), [second]);
+    // Until then only the sort leaves out the dead.
+    dead.unit_mut(first).hp = Fp::from(0);
+    assert_eq!(dead.units_on(tile(4, 5))[..2], [first, second]);
+}
+
+/// LiteCircleRange 2AAAA44: the units in the order of their table, by the distance of the circle to the edge of
+/// the body, which counts itself. It takes the offset of its collider (2AAAD14), and its tiles are in columns
+/// (2AAA788).
+#[test]
+fn a_lite_circle_measures_the_distance_to_the_body() {
+    let (mut b, operator, [first, second]) = field([(5., 4.5), (5., 4.5)]);
+    let radius = b.unit(first).body.as_ref().unwrap().radius;
+    let finder = Finder {
+        shapes: round(1.501 - radius),
+        class: selector(
+            "AdvancedSelector",
+            json!({ "_postFilter": 0, "_limitTargetNum": false }),
+        ),
+        ..Finder::all("LiteCircleRange", json!({}))
+    };
+    assert_eq!(finder.candidates(&b, operator).unwrap(), [first, second]);
+    let up = Finder {
+        offset: (0., 1.),
+        shapes: round(0.501 - radius),
+        ..finder.clone()
+    };
+    assert_eq!(up.candidates(&b, operator).unwrap(), [first, second]);
+    let around = Finder {
+        shapes: round(1.),
+        class: tiles(json!({}), json!({})).class,
+        ..up
+    };
+    let own = around.give(&mut b, operator);
+    let cross = [(3, 4), (2, 5), (3, 5), (4, 5), (3, 6)];
+    assert_eq!(b.find_tiles(&own), cross.map(|(row, col)| tile(row, col)));
+    place(&mut b, first, (5., 4.51));
+    assert_eq!(finder.candidates(&b, operator).unwrap(), [second]);
+}
+
+/// 2AB0130: each box grows and shrinks by whole tiles at its front end alone, down to nothing, and from its own
+/// size each time.
+#[test]
+fn an_extension_moves_the_front_of_each_box() {
+    let (b, operator, _) = field([(0., 0.); 2]);
+    let own = square((0., 1.), (3., 3.));
+    let finder = Finder {
+        shapes: own.clone(),
+        ..Finder::all("PhysicsRange", json!({ "_extendable": true }))
+    };
+    let found = shapes(&b, operator, &finder, &[1.5, 0.5, -1.5, -5.]);
+    let expected = [
+        ((0., 1.), 3.),
+        ((0., 2.), 5.),
+        ((0., 1.), 3.),
+        ((0., 0.), 1.),
+        ((0., -0.5), 0.),
+    ];
+    let expected = expected.map(|(center, height)| square(center, (3., height)));
+    assert_eq!(found, expected);
+    let fixed = Finder {
+        fields: json!({}),
+        ..finder
+    };
+    assert_eq!(shapes(&b, operator, &fixed, &[1.5]), [own.clone(), own]);
+}
+
+/// InitColliderIfNotByRangeId 2A93CE8, 2A942E8: the range of the table, or its own colliders without a known one.
+/// Only `_useBlackboardRangeId` lets the board name it, and a ConstBoxRange names it itself.
+#[test]
+fn a_range_loads_the_boxes_that_its_ability_names() {
+    let (mut b, operator, _) = field([(0., 0.); 2]);
+    let own = square((0., 0.), (9., 9.));
+    let named = |id: &str| {
+        let row = b.game().unwrap().run.ranges.get(id).unwrap();
+        row.boxes.to_vec()
+    };
+    let (one, two) = (named("0-1"), named("1-1"));
+    let (x4, x5) = (named("x-4"), named("x-5"));
+    assert_eq!((one.len(), two.len(), x4.len(), x5.len()), (1, 1, 1, 2));
+    let ask = |id: Option<&str>, class, reads: bool| Finder {
+        shapes: own.clone(),
+        options: RangeOptions {
+            id: id.map(Into::into),
+            radius: -1.,
+        },
+        board: {
+            let mut board = Blackboard::default();
+            board.put("range_id", BlackboardValue::String("0-1".into()));
+            board
+        },
+        ..Finder::all(
+            class,
+            json!({ "_rangeId": "x-5", "_useBlackboardRangeId": reads }),
+        )
+    };
+    let auto = "AutoLoadBoxRange";
+    for (finder, expected) in [
+        (ask(Some("1-1"), auto, false), &two),
+        (ask(Some("1-1"), auto, true), &one),
+        (ask(None, auto, false), &own),
+        (ask(Some("none"), auto, false), &own),
+        (ask(Some("1-1"), "ConstBoxRange", false), &x5),
+    ] {
+        assert_eq!(shapes(&b, operator, &finder, &[])[0], *expected);
+    }
+    // Another reset without a name leaves those that it has.
+    let own = ask(Some("x-4"), auto, false).give(&mut b, operator);
+    let (_, targeting) = ask(None, auto, false).add(&mut Searches::default());
+    b.reset_selector(&own, &targeting, None);
+    let range = b.selector(&own).range.clone().unwrap();
+    assert_eq!(b.ranges.get(&range).shapes, x4);
+}
+
+/// CircleRange 2A9BA08: a negative radius leaves that of the collider, another one replaces it, or multiplies it
+/// with `_scaleble`; then comes the scale of its object (2A99C00). An extension is not rounded (2A9B880).
+#[test]
+fn a_circle_takes_the_radius_of_its_ability() {
+    let (b, operator, _) = field([(0., 0.); 2]);
+    let circle = |own: f32, factor: bool, given: f32, scale: f32| Finder {
+        shapes: round(own),
+        scale,
+        options: RangeOptions {
+            id: None,
+            radius: given,
+        },
+        ..Finder::all(
+            "CircleRange",
+            json!({ "_scaleble": factor, "_extendable": true }),
+        )
+    };
+    for (finder, expected) in [
+        // enemy_1011_wizard and enemy_10159_mntrjn.
+        (circle(2.1, false, 1.8, 1.), 1.8),
+        (circle(0.5, true, -1., 1.), 0.5),
+        (circle(0.5, true, 3., 1.), 1.5),
+        (circle(0.5, false, 0., 1.), 0.),
+        (circle(0.5, true, 3., 2.), 3.),
+    ] {
+        assert_eq!(shapes(&b, operator, &finder, &[])[0], round(expected));
+    }
+    let found = shapes(&b, operator, &circle(1., true, 1.5, 1.), &[0.25]);
+    assert_eq!(found, [round(1.5), round(1.75)]);
+}
+
+/// 2B66038: what lies below neither the body nor the `_directionTransform` stays as the prefab has it.
+#[test]
+fn a_range_beside_the_body_does_not_turn() {
+    let (mut b, operator, [first, _]) = field([(5., 4.), (0., 0.)]);
+    let mut finder = Finder::circle(0., json!({}));
+    finder.shapes = square((0., 1.), (0.5, 0.5));
+    let found = |b: &BattleController, turns| {
+        let finder = Finder {
+            turns,
+            ..finder.clone()
+        };
+        finder.found(b, operator)
+    };
+    assert_eq!(
+        [true, false].map(|turns| found(&b, turns)),
+        [[first], [first]]
+    );
+    b.unit_mut(operator).direction = 1;
+    assert_eq!(found(&b, true), []);
+    assert_eq!(found(&b, false), [first]);
+}
+
+/// RangeIdHitRangeProvider 2BD3A90, asked with the tile of whoever attacks: everyone registered must agree, and an
+/// unknown range lets everyone in. `_ignoreHitRange` does not ask.
+#[test]
+fn a_hit_range_lets_in_the_tiles_of_a_range_alone() {
+    let (mut b, operator, [first, _]) = field([(5., 4.), (0., 0.)]);
+    let cross = |b: &mut BattleController, range: &str| b.register_hit_range(first, range.into());
+    let finder = Finder::circle(100., json!({ "_maxNum": 9 }));
+    let near = |b: &BattleController| finder.found(b, operator).contains(&first);
+    cross(&mut b, "none");
+    assert!(near(&b));
+    // The four beside it and its own.
+    cross(&mut b, "x-5");
+    assert!(near(&b));
+    place(&mut b, first, (6., 4.));
+    assert!(!near(&b));
+    let blind = Finder::circle(100., json!({ "_maxNum": 9, "_ignoreHitRange": true }));
+    assert!(blind.found(&b, operator).contains(&first));
+    place(&mut b, first, (5., 3.));
+    assert!(near(&b));
+    cross(&mut b, "none");
+    b.unit_mut(first)
+        .hit_ranges
+        .retain(|(name, _)| &**name == "none");
+    place(&mut b, first, (8., 1.));
+    assert!(near(&b));
+}
+
+fn board(entries: &[(&str, f32)]) -> Blackboard {
+    let entries = entries.iter();
+    let entry = |&(key, value): &(&str, f32)| (key.to_owned(), BlackboardValue::Number(value));
+    entries.map(entry).collect()
+}
+
+/// The nearest enemies, of whom the oldest come first in one place, but no more than `most`. The sort 0 has no
+/// limit of its own (2AFCD40).
+fn oldest(most: i32) -> Finder {
+    Finder::circle(100., json!({ "_postFilter": 11, "_maxNum": most }))
+}
+
+fn select(finder: &Finder, class: &str, changed: Value) -> Finder {
+    Finder {
+        class: selector(class, changed),
+        ..finder.clone()
+    }
+}
+
+/// SetData 2AB6C78: the board gives the limit and what comes on top, each rounded down (4352404), within 0 and
+/// 128. Without `_limitTargetNum` it reads neither (2AB6D2C): the `max_target` of a skill was once refused then.
+#[test]
+fn the_board_limits_a_selector_only_with_its_switch() {
+    let finds = |limited, entries: &[(&str, f32)]| {
+        let changed =
+            json!({ "_limitTargetNum": limited, "_maxTargetExtraKey": "extra", "_maxNum": 5 });
+        let class = selector("AdvancedSelector", changed);
+        class.read_board(&board(entries)).most
+    };
+    let both = |most, extra| [("max_target", most), ("extra", extra)];
+    assert_eq!(finds(true, &[]), 5);
+    assert_eq!(finds(true, &both(1.9, 0.9)), 1);
+    assert_eq!(finds(true, &both(2.1, -0.1)), 1);
+    assert_eq!(finds(true, &[("extra", 2.)]), 7);
+    assert_eq!(finds(true, &both(-2., 0.)), 0);
+    assert_eq!(finds(true, &both(128., 2.)), 128);
+    assert_eq!(finds(false, &both(1., 1.)), 128);
+    // The limit is that of the last reset.
+    let (mut b, operator, [first, second]) = field([(5., 4.); 2]);
+    let two = oldest(2);
+    let own = two.give(&mut b, operator);
+    assert_eq!(b.find_targets(&own).unwrap(), [first, second]);
+    b.read_selector_board(&own, &board(&[("max_target", 1.)]));
+    assert_eq!(b.find_targets(&own).unwrap(), [first]);
+}
+
+/// _UpdateTargetOptionsByBlackboard 2AB6E38: the board changes only the options that the data name.
+#[test]
+fn the_board_changes_the_options_that_the_data_hook() {
+    let mut given = board(&[
+        ("ignore_target_free", 1.),
+        ("only_ignore_some_of_target_free_case", 1.),
+    ]);
+    let flag = |given: &mut Blackboard, flag: &str| {
+        given.put("abnormal_flag", BlackboardValue::String(flag.into()));
+    };
+    flag(&mut given, "INVISIBLE");
+    let keys = json!([
+        "ignore_target_free",
+        "only_ignore_some_of_target_free_case",
+        "abnormal_flag"
+    ]);
+    let (mut b, operator, [first, second]) = field([(5., 4.); 2]);
+    let invisible = flagged("invisible", Flag::Invisible);
+    b.add_buff(first, None, invisible).unwrap();
+    let hooked = |keys: &Value| Finder {
+        board: given.clone(),
+        ..select(
+            &oldest(2),
+            "AdvancedSelector",
+            json!({ "_targetOptionHookedKeys": keys, "_postFilter": 11, "_maxNum": 2 }),
+        )
+    };
+    assert_eq!(hooked(&json!([])).found(&b, operator), [second]);
+    let own = hooked(&keys);
+    assert_eq!(own.found(&b, operator), [first, second]);
+    flag(&mut given, "TARGET_FREE");
+    let other = Finder {
+        board: given,
+        ..own
+    };
+    assert_eq!(other.found(&b, operator), [second]);
+}
+
+/// SelectorTrigger.Search 2B47030: one that is not due leaves the target and its time, one that is forced before
+/// its time leaves only that, and one that is due starts the next period whatever it finds.
+#[test]
+fn a_forced_search_takes_a_new_target_and_leaves_the_time() {
+    let (mut b, operator, [first, second]) = field([(5., 4.); 2]);
+    let free = |b: &mut BattleController, id| {
+        b.add_buff(id, None, flagged("free", Flag::TargetFree))
+            .unwrap();
+    };
+    let trigger = triggers(&mut b, operator, |s| {
+        oldest(1).trigger(s, "SelectorTrigger", json!({}))
+    });
+    let from = b.fixed_frame_cnt();
+    assert!(b.search_trigger(&trigger, false));
+    let state =
+        |b: &BattleController| (b.trigger_target(&trigger), b.trigger(&trigger).ticker.next);
+    assert_eq!(state(&b), (Some(first), from + 3));
+    free(&mut b, first);
+    assert!(!b.search_trigger(&trigger, false));
+    assert_eq!(state(&b), (Some(first), from + 3));
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(state(&b), (Some(second), from + 3));
+    for _ in 0..3 {
+        b.on_tick(|_, _| {});
+    }
+    // His own attacks have their own trigger.
+    let from = b.fixed_frame_cnt();
+    free(&mut b, second);
+    assert!(!b.search_trigger(&trigger, true));
+    assert_eq!(state(&b), (None, from + 3));
+}
+
+/// 2B47190-290 and 2B48130: `_minTargetNum`, `_keepTarget` and `_overrideSearchTargetTick`.
+#[test]
+fn a_trigger_can_ask_for_more_keep_its_target_and_search_more_often() {
+    let (b, operator, [first, second]) = field([(5., 4.); 2]);
+    let with = |finder: &Finder, changed: Value| {
+        let mut b = b.clone();
+        let trigger = triggers(&mut b, operator, |s| {
+            finder.trigger(s, "SelectorTrigger", changed)
+        });
+        (b, trigger)
+    };
+    let free = || flagged("free", Flag::TargetFree);
+    // The number counts after the limit.
+    for (most, expected) in [(1, None), (2, Some(first))] {
+        let (mut b, trigger) = with(&oldest(most), json!({ "_minTargetNum": 2 }));
+        assert_eq!(b.search_trigger(&trigger, true), expected.is_some());
+        assert_eq!(b.trigger_target(&trigger), expected);
+    }
+    // One that asks for none says no all the same if there is none.
+    let nowhere = Finder::circle(0., json!({}));
+    let (mut b, trigger) = with(&nowhere, json!({ "_minTargetNum": 0 }));
+    assert!(!b.search_trigger(&trigger, true));
+    for (keeps, expected) in [(true, second), (false, first)] {
+        let (mut b, trigger) = with(&oldest(2), json!({ "_keepTarget": keeps }));
+        b.add_buff(first, None, free()).unwrap();
+        assert!(b.search_trigger(&trigger, true));
+        b.remove_buff_by_key(first, "free");
+        assert!(b.search_trigger(&trigger, true));
+        assert_eq!(b.trigger_target(&trigger), Some(expected));
+    }
+    for (tick, period) in [(-1, 3), (0, 0), (1, 1), (7, 7)] {
+        let (mut b, trigger) = with(&oldest(1), json!({ "_overrideSearchTargetTick": tick }));
+        assert!(b.search_trigger(&trigger, false));
+        assert_eq!(
+            b.trigger(&trigger).ticker.next,
+            b.fixed_frame_cnt() + period
+        );
+        assert_eq!(b.search_trigger(&trigger, false), period == 0);
+    }
+    // SelectorOrAlwaysTrigger 2B49FD0 searches each time.
+    let (mut b, _) = with(&oldest(1), json!({}));
+    let trigger = triggers(&mut b, operator, |s| {
+        oldest(1).trigger(s, "SelectorOrAlwaysTrigger", json!({}))
+    });
+    assert!(b.search_trigger(&trigger, false) && b.search_trigger(&trigger, false));
+}
+
+/// GroupTrigger 2B461CC: its target is that of the first child if all say yes, or of the first that does. Those
+/// behind the one that decides do not search.
+#[test]
+fn a_group_of_triggers_asks_no_further_than_it_must() {
+    let (b, operator, [first, _]) = field([(5., 4.), (5., 4.)]);
+    let search = |kind: &str, children: [&str; 3]| {
+        let mut b = b.clone();
+        let mut own = Vec::new();
+        let group = triggers(&mut b, operator, |searches| {
+            for class in children {
+                own.push(match class {
+                    "SelectorTrigger" => oldest(1).trigger(searches, class, json!({})),
+                    _ => trigger(searches, class, json!({}), None, Vec::new()),
+                });
+            }
+            let group = trigger(
+                searches,
+                "GroupTrigger",
+                json!({ "_checkType": kind }),
+                None,
+                own.clone(),
+            );
+            // Its reset is that of its children.
+            let (_, targeting) = searches.resets.last().unwrap().clone();
+            searches.resets = vec![(group, targeting)];
+            group
+        });
+        let found = b.search_trigger(&group, false);
+        let next = |own: &TriggerId| b.trigger(&b.unit(operator).triggers[own.0]).ticker.next > 0;
+        (
+            found,
+            b.trigger_target(&group),
+            [0, 1, 2].map(|i| next(&own[i])),
+        )
+    };
+    let (yes, no, always) = ("SelectorTrigger", "NeverTrigger", "AlwaysTrigger");
+    let target = Some(first);
+    assert_eq!(search("ALL", [yes, yes, yes]), (true, target, [true; 3]));
+    assert_eq!(
+        search("ALL", [yes, always, no]),
+        (false, None, [true, false, false])
+    );
+    assert_eq!(search("ALL", [no, yes, yes]), (false, None, [false; 3]));
+    assert_eq!(
+        search("AT_LEAST_ONE", [no, yes, yes]),
+        (true, target, [false, true, false])
+    );
+    assert_eq!(
+        search("AT_LEAST_ONE", [always, yes, yes]),
+        (true, None, [false; 3])
+    );
+    assert_eq!(
+        search("AT_LEAST_ONE", [no, no, no]),
+        (false, None, [false; 3])
+    );
+}
+
+/// RangeSelector.Reset 2B15048 replaces the check that a trigger adds. Two abilities can share a selector, whose
+/// last reset decides.
+#[test]
+fn the_last_reset_decides_who_hidden_is_found() {
+    let (mut b, operator, [first, second]) = field([(5., 4.); 2]);
+    b.add_buff(first, None, flagged("hidden", Flag::Hidden))
+        .unwrap();
+    let finder = oldest(2);
+    let trigger = triggers(&mut b, operator, |s| {
+        finder.trigger(s, "SelectorTrigger", json!({}))
+    });
+    let (_, targeting) = finder.add(&mut Searches::default());
+    let own = b.trigger(&trigger).selector.clone().unwrap();
+    assert_eq!(b.find_targets(&own).unwrap(), [second]);
+    b.reset_selector(&own, &targeting, None);
+    assert_eq!(b.find_targets(&own).unwrap(), [first, second]);
+    b.reset_trigger(&trigger, &targeting);
+    assert_eq!(b.find_targets(&own).unwrap(), [second]);
+}
+
+/// Unit.isHidden 2BC4350: an enemy in close combat is hidden to no operator, while an ally is all the same, but
+/// for the invincible one that sleeps (27B5858).
+#[test]
+fn close_combat_gives_a_hidden_enemy_away() {
+    let (mut b, operator, [first, _]) = field([(5., 4.), (0., 0.)]);
+    let finds = |b: &BattleController, side: &str, id| {
+        let mut b = b.clone();
+        let finder = select(
+            &oldest(9),
+            "AdvancedSelector",
+            json!({
+                "_targetSide": side,
+                "_ignoreTargetFree": true,
+                "_ignoreAllyTargetFree": true,
+                "_postFilter": 0,
+                "_limitTargetNum": false,
+            }),
+        );
+        let trigger = triggers(&mut b, operator, |s| {
+            finder.trigger(s, "SelectorTrigger", json!({}))
+        });
+        let own = b.trigger(&trigger).selector.clone().unwrap();
+        b.find_targets(&own).unwrap().contains(&id)
+    };
+    for flag in [Flag::Hidden, Flag::Invincible] {
+        let mut b = b.clone();
+        for id in [operator, first] {
+            b.add_buff(id, None, flagged("hidden", flag)).unwrap();
+        }
+        assert!(!finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
+        b.enemy_mut(first).blocker = Some(operator);
+        b.character_mut(operator).blocked = vec![first];
+        assert!(finds(&b, "ENEMY", first) && !finds(&b, "ALLY", operator));
+        b.add_buff(operator, None, flagged("doze", Flag::Doze))
+            .unwrap();
+        assert_eq!(finds(&b, "ALLY", operator), flag == Flag::Invincible);
+    }
+    b.add_buff(first, None, flagged("camouflage", Flag::Camouflage))
+        .unwrap();
+    assert!(!finds(&b, "ENEMY", first));
+    // `_forceIgnoreCamouflage` opens the check of the selector (2B26230) and not that of the trigger (2B498F0).
+    let finder = select(
+        &oldest(9),
+        "AdvancedSelector",
+        json!({ "_forceIgnoreCamouflage": true }),
+    );
+    assert_eq!(finder.found(&b, operator)[..1], [first]);
+    let trigger = triggers(&mut b, operator, |s| {
+        finder.trigger(s, "SelectorTrigger", json!({}))
+    });
+    assert!(!b.search_trigger(&trigger, true) || b.trigger_target(&trigger) != Some(first));
+}
+
+/// BlockedOrAdvancedSelector 2AC5EC0: whom its unit blocks comes first, in their order, whether in the range or
+/// not and whatever the conditions say, but for the invincible (2ABDE5C). The range gives only the rest.
+#[test]
+fn a_blocker_takes_whom_it_holds_before_the_most_hated() {
+    let (mut b, operator, [held, hated]) = field([(0., 0.), (5., 4.)]);
+    let near = Finder::circle(2., json!({}));
+    let one = select(&near, "BlockedOrAdvancedSelector", json!({}));
+    b.unit_mut(hated)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(one.found(&b, operator), [hated]);
+    b.character_mut(operator).blocked = vec![held];
+    assert_eq!(one.found(&b, operator), [held]);
+    let with = |flag| {
+        let mut b = b.clone();
+        b.add_buff(held, None, flagged("flag", flag)).unwrap();
+        one.found(&b, operator)
+    };
+    assert_eq!(with(Flag::TargetFree), [held]);
+    assert_eq!(with(Flag::Invincible), [hated]);
+    // _limitedMaxTargetNumToBlockedCnt 2BF911C counts at least one, unless the data allow none.
+    b.unit_mut(operator)
+        .overwrite(Attribute::BlockCnt, Fp::from(0));
+    for (zero, expected) in [(false, vec![held]), (true, vec![])] {
+        let changed = json!({
+            "_limitTargetNum": false,
+            "_limitedMaxTargetNumToBlockedCnt": true,
+            "_allowZeroBlockCntLimit": zero,
+        });
+        let own = select(&near, "BlockedOrAdvancedSelector", changed);
+        assert_eq!(own.found(&b, operator), expected);
+    }
+}
+
+/// SelfSelector takes its own unit without a range or a condition.
+#[test]
+fn a_unit_can_select_itself() {
+    let (mut b, operator, _) = field([(5., 4.); 2]);
+    b.add_buff(operator, None, flagged("hidden", Flag::Hidden))
+        .unwrap();
+    let own = select(&Finder::circle(0., json!({})), "SelfSelector", json!({}));
+    assert_eq!(own.found(&b, operator), [operator]);
+}
+
+/// AdvancedSelectorWithinHpRatio 2ABE3B4 compares exactly, and the one with a board (2ABE970) within the
+/// tolerance of Fp.
+#[test]
+fn a_share_of_the_hp_can_be_asked_for() {
+    let (mut b, operator, [first, second]) = field([(5., 4.); 2]);
+    let hp = |b: &mut BattleController, id, hp: i32| {
+        b.unit_mut(id).overwrite(Attribute::MaxHp, Fp::from(4));
+        b.unit_mut(id).hp = Fp::from(hp);
+    };
+    hp(&mut b, first, 2);
+    hp(&mut b, second, 1);
+    let asks = |most: bool, open: bool, least: bool| {
+        json!({
+            "_postFilter": 0,
+            "_limitTargetNum": false,
+            "_filerMaxHp": most,
+            "_maxHpRatio": 0.5,
+            "_maxHpExcludeEqual": open,
+            "_loadMaxHpRatioFromBb": true,
+            "_maxHpBlackboardKey": "most",
+            "_filterMinHp": least,
+            "_minHpRatio": 0.5,
+            "_minHpExcludeEqual": false,
+            "_loadMinHpRatioFromBb": false,
+            "_minHpBlackboardKey": "",
+        })
+    };
+    let classes = [
+        "AdvancedSelectorWithinHpRatio",
+        "AdvancedSelectorWithinHpRatioInBb",
+    ];
+    let found = |b: &BattleController, class, changed: Value, entries: &[(&str, f32)]| {
+        let own = Finder {
+            board: board(entries),
+            ..select(&oldest(9), class, changed)
+        };
+        own.found(b, operator)
+    };
+    for class in classes {
+        assert_eq!(
+            found(&b, class, asks(true, false, false), &[]),
+            [first, second]
+        );
+        assert_eq!(found(&b, class, asks(true, true, false), &[]), [second]);
+        assert_eq!(found(&b, class, asks(false, false, true), &[]), [first]);
+    }
+    let most = [("most", 0.25)];
+    assert_eq!(
+        found(&b, classes[0], asks(true, false, false), &most),
+        [first, second]
+    );
+    assert_eq!(
+        found(&b, classes[1], asks(true, false, false), &most),
+        [second]
+    );
+    // One raw step over the half.
+    b.unit_mut(first).hp = Fp::from_raw(Fp::from(2).raw_value() + 4);
+    let within = |class| found(&b, class, asks(true, false, false), &[]).contains(&first);
+    assert_eq!(classes.map(within), [false, true]);
+}
+
+/// The options of a TileSelector that lets every tile through but for what `changed` says.
+fn tile_options(changed: Value) -> Value {
+    let mut fields = json!({
+        "buildableType": 0,
+        "allowNoneBuildableType": true,
+        "passableMask": 0,
+        "allowNonePassableMask": true,
+        "checkBuildableOrPassable": false,
+        "allowAllAdvancedBuildableMask": true,
+        "advancedBuildableMask": 0,
+        "advancedBuildableMaskExcept": false,
+        "checkHeightType": false,
+        "heightType": 0,
+        "checkTileTypes": false,
+        "tileTypesMask": 0,
+        "exceptTileTypes": false,
+        "checkTileMode": false,
+        "checkTileMoveCost": false,
+        "checkExtraBuildableCheckers": false,
+        "checkTileHidden": false,
+        "allowedTileBlackboardKey": "",
+        "excludeTileBlackboardKey": "",
+    });
+    for (name, value) in changed.as_object().unwrap() {
+        fields[name] = value.clone();
+    }
+    fields
+}
+
+/// TileSelector over the whole map with these options and fields changed.
+fn tiles(options: Value, changed: Value) -> Finder {
+    let mut fields = json!({
+        "_options": tile_options(options),
+        "_limitTargetNum": false,
+        "_maxNum": 1,
+        "_filterType": 0,
+        "_ignoreBlackList": true,
+        "_excludeOwnerRootTile": false,
+        "_alwaysRandomInTheEnd": false,
+        "_ignoreHitRange": false,
+        "_alwaysSort": false,
+        "_extraFilterTypeList": [],
+    });
+    for (name, value) in changed.as_object().unwrap() {
+        fields[name] = value.clone();
+    }
+    Finder {
+        class: part(&fields, find(SELECTORS, "TileSelector").unwrap()),
+        ..Finder::all("GlobalRange", json!({}))
+    }
+}
+
+/// TileSelector 2B3BA80, 2B2D1E4 and 2B3B3A4: the conditions of a tile, `tileTypeDict` (2C07DB4), the four tiles on
+/// which nothing appears, its own one, and the limit. Only one that has too many shuffles, and then all of them.
+#[test]
+fn a_selector_of_tiles_asks_the_map() {
+    let (mut b, operator, _) = field([(5., 4.); 2]);
+    let found = |b: &BattleController, finder: Finder| {
+        let mut b = b.clone();
+        let mut random = b.random_imp().clone();
+        let own = finder.give(&mut b, operator);
+        let tiles = b.find_tiles(&own);
+        let next = b.random_imp().next();
+        let draws = std::iter::from_fn(|| Some(random.next()));
+        (tiles, draws.take_while(|&draw| draw != next).count())
+    };
+    let all = b.all_tiles().collect::<Vec<_>>();
+    let those = |b: &BattleController, takes: &dyn Fn(&Tile) -> bool| {
+        let tiles = all.iter().copied().filter(|&at| takes(b.tile(at)));
+        tiles.collect::<Vec<_>>()
+    };
+    assert_eq!(found(&b, tiles(json!({}), json!({}))), (all.clone(), 0));
+    let high = json!({ "checkHeightType": true, "heightType": 1 });
+    let expected = those(&b, &|tile| tile.highland);
+    assert!(!expected.is_empty() && expected.len() < all.len());
+    assert_eq!(found(&b, tiles(high, json!({}))).0, expected);
+    let melee = json!({ "buildableType": 1, "allowNoneBuildableType": false });
+    let expected = those(&b, &|tile| tile.buildable & 1 != 0);
+    assert!(expected.contains(&tile(3, 5)) && !expected.contains(&tile(4, 5)));
+    assert_eq!(found(&b, tiles(melee, json!({}))).0, expected);
+    // END 4 and START 8.
+    let ends =
+        |except| json!({ "checkTileTypes": true, "tileTypesMask": 12, "exceptTileTypes": except });
+    let named = |tile: &Tile| ["tile_start", "tile_end"].contains(&&*tile.key);
+    let expected = those(&b, &named);
+    assert_eq!(found(&b, tiles(ends(false), json!({}))).0, expected);
+    assert_eq!(
+        found(&b, tiles(ends(true), json!({}))).0,
+        those(&b, &|tile| !named(tile))
+    );
+    assert!(!expected.is_empty());
+    let blacklist = found(&b, tiles(json!({}), json!({ "_ignoreBlackList": false }))).0;
+    assert_eq!(blacklist, those(&b, &|tile| !named(tile)));
+    let own = found(
+        &b,
+        tiles(json!({}), json!({ "_excludeOwnerRootTile": true })),
+    )
+    .0;
+    assert!(own.len() == all.len() - 1 && !own.contains(&tile(3, 5)));
+
+    let limited = |shuffles, most: i32| json!({ "_limitTargetNum": true, "_maxNum": most, "_alwaysRandomInTheEnd": shuffles });
+    assert_eq!(
+        found(&b, tiles(json!({}), limited(false, 2))),
+        (all[..2].to_vec(), 0)
+    );
+    let (some, draws) = found(&b, tiles(json!({}), limited(true, 2)));
+    assert_eq!((some.len(), draws), (2, all.len() - 1));
+    assert_eq!(
+        found(&b, tiles(json!({}), limited(true, 256))),
+        (all.clone(), 0)
+    );
+    let given = Finder {
+        board: board(&[("max_cnt", 3.9)]),
+        ..tiles(json!({}), json!({}))
+    };
+    assert_eq!(found(&b, given).0, all[..3]);
+    // 2B3BC58 asks whether its own unit can be hit from there.
+    b.register_hit_range(operator, "x-4".into());
+    assert_eq!(found(&b, tiles(json!({}), json!({}))).0.len(), 9);
+    assert_eq!(
+        found(&b, tiles(json!({}), json!({ "_ignoreHitRange": true }))).0,
+        all
+    );
+
+    // TileTrigger 2B4B09C, every 5 frames, with its own unit as the target (2B4AEA8).
+    for (least, enough) in [(9, true), (10, false)] {
+        let mut b = b.clone();
+        let trigger = triggers(&mut b, operator, |searches| {
+            tiles(json!({}), json!({})).trigger(
+                searches,
+                "TileTrigger",
+                json!({ "_minTileNum": least }),
+            )
+        });
+        assert_eq!(b.search_trigger(&trigger, false), enough);
+        assert_eq!(b.trigger_target(&trigger), Some(operator));
+        assert_eq!(b.trigger(&trigger).ticker.next, b.fixed_frame_cnt() + 5);
+    }
+}
+
+/// OnAbilityRangeForwardExtend 2BD6140: a change of attribute 15 reaches the range of an attack through its
+/// trigger (2B4A338) if the mode asks for that, and a range that two share is one.
+#[test]
+fn a_forward_extension_reaches_the_ranges_that_follow() {
+    let (b, operator, _) = field([(5., 4.); 2]);
+    let finder = Finder {
+        shapes: square((0., 0.), (1., 1.)),
+        range: Some("PhysicsRange"),
+        fields: json!({ "_extendable": true }),
+        ..oldest(1)
+    };
+    let more = Buff {
+        modifiers: vec![AttributeModifier {
+            attribute: Attribute::RangeForwardExtend,
+            operation: Operation::Addition,
+            value: Fp::from(2),
+        }],
+        ..buff("more", &[])
+    };
+    for (class, follows, height) in [
+        ("SelectorTrigger", true, 3.),
+        ("SelectorTrigger", false, 1.),
+        ("TileTrigger", true, 1.),
+    ] {
+        let mut b = b.clone();
+        let trigger = triggers(&mut b, operator, |searches| {
+            let own = finder.trigger(searches, class, json!({}));
+            if follows {
+                searches.follows.push(own);
+            }
+            own
+        });
+        b.add_buff(operator, None, more.clone()).unwrap();
+        let own = b.trigger(&trigger).selector.clone().unwrap();
+        let range = b.selector(&own).range.clone().unwrap();
+        let expected = square((0., (height - 1.) / 2.), (1., height));
+        assert_eq!(b.ranges.get(&range).shapes, expected, "{class} {follows}");
+        // One that is reset takes what its unit has by then.
+        let (_, targeting) = finder.add(&mut Searches::default());
+        b.reset_selector(&own, &targeting, None);
+        assert_eq!(b.ranges.get(&range).shapes, square((0., 1.), (1., 3.)));
+    }
+    // A second selector on the object has the same range.
+    let mut searches = Searches::default();
+    let (own, _) = finder.add(&mut searches);
+    let range = searches.selectors[own.0].range;
+    let class = selector("SelfSelector", json!({}));
+    let other = searches.selector(-9, SelectorData { class, range });
+    let mut b = b.clone();
+    let unit = b.unit_mut(operator);
+    unit.searches = Arc::new(searches);
+    for mode in &mut unit.modes {
+        mode.slots.as_mut().unwrap().attack = None;
+    }
+    b.set_up_searches(operator);
+    let own = b.unit(operator).selectors[own.0].clone();
+    let (_, targeting) = finder.add(&mut Searches::default());
+    b.reset_selector(&own, &targeting, None);
+    b.add_buff(operator, None, more).unwrap();
+    b.reset_selector(&own, &targeting, None);
+    let other = b.unit(operator).selectors[other.0].clone();
+    let range = b.selector(&other).range.clone().unwrap();
+    assert_eq!(b.ranges.get(&range).shapes, square((0., 1.), (1., 3.)));
+}
+
+/// 2B66038: the aura of Croissant lies beside her body, and the range of her attack below it.
+#[test]
+fn only_what_lies_below_the_body_turns() {
+    let (b, croissant, _) = neighbours();
+    let unit = b.unit(croissant);
+    let (_, attack) = unit.slots().attack.unwrap();
+    let selector = unit.searches.triggers[attack.0].selector.unwrap();
+    let attack = unit.searches.selectors[selector.0].range.unwrap();
+    let game = b.game().unwrap();
+    let mut talents = game.run.squad[b.character(croissant).card].talents.iter();
+    let aura = talents.find_map(|talent| match &talent.aura.as_ref()?.among {
+        Among::Others(range, _) => Some(*range),
+        Among::Everyone => None,
+    });
+    let turns = [attack, aura.unwrap()].map(|range| unit.searches.ranges[range.0].turns);
+    assert_eq!(turns, [true, false]);
+}
+
+/// 2B021AC sorts 128 of them by `_postFilter` and then by taunt, before it takes `_maxNum`.
+#[test]
+fn the_taunt_can_decide_after_the_order() {
+    let (mut b, operator, [near, far]) = field([(5., 4.), (6., 4.)]);
+    b.unit_mut(far)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    let one = |last| {
+        let changed = json!({ "_postFilter": 11, "_sortByTauntAtLast": last });
+        Finder::circle(100., changed).found(&b, operator)
+    };
+    assert_eq!((one(false), one(true)), (vec![near], vec![far]));
+}
+
+/// OnPostFilter 2AB7124 leaves out the owner only among allies.
+#[test]
+fn a_unit_can_leave_itself_out() {
+    let (b, operator, _) = field([(5., 4.); 2]);
+    let found = |out| {
+        let changed = json!({ "_targetSide": "ALLY", "_postFilter": 0, "_excludeOwner": out });
+        Finder::circle(0.1, changed).found(&b, operator)
+    };
+    assert_eq!((found(false), found(true)), (vec![operator], vec![]));
+}
+
+/// _CheckSecondFilter 2B19B58, over the order by distance: the applyWay, a tag, and a buff that is there or not,
+/// from anyone or from the owner alone.
+#[test]
+fn a_second_filter_goes_before_the_order() {
+    let (mut b, operator, [near, far]) = field([(5., 4.), (6., 4.)]);
+    b.add_buff(far, Some(near), buff("mark", &[])).unwrap();
+    b.enemy_mut(near).way = 2;
+    b.enemy_mut(far).way = 1;
+    b.enemy_mut(far).tags = Arc::new(["tag".into()]);
+    let first = |kind: u8, mut changed: Value| {
+        changed["_postFilter"] = json!(11);
+        changed["_secondaryFilter"] = json!(kind);
+        let finder = Finder::circle(100., json!({}));
+        select(&finder, "SecondaryFilterAdvancedSelector", changed).found(&b, operator)
+    };
+    assert_eq!(first(1, json!({})), [near]);
+    assert_eq!(first(5, json!({})), [far]);
+    assert_eq!(first(2, json!({ "_filterTag": "tag" })), [far]);
+    assert_eq!(first(2, json!({ "_filterTag": "ta" })), [near]);
+    let marked = |sourced, without| {
+        first(
+            3,
+            json!({ "_buffKey": "mark", "_filterBuffSource": sourced, "_withoutThisBuff": without }),
+        )
+    };
+    assert_eq!(marked(false, false), [far]);
+    assert_eq!(marked(true, false), [near]);
+    assert_eq!(marked(false, true), [near]);
+}

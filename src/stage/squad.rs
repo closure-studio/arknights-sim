@@ -7,14 +7,18 @@ use super::prefab::{ATK_SCALE, Loaded};
 use super::skill::Beside;
 use super::talent::{ActiveTalent, Talents};
 use super::{GameData, GridPosition, PrefabData, SkillCast, SkillConfig, Stage, no_attack};
-use crate::engine::{Attribute, BlackboardValue, Fp, Panel, UnitClass};
+use crate::engine::{
+    Attribute, Blackboard, BlackboardValue, Fp, OptionsData, Panel, RangeOptions, RangeTable,
+    UnitClass,
+};
 use crate::entity::{
     ATTRIBUTES, AbilityBuff, AbilityGroup, AbilityId, Attack, AttributeRow, BuffData, BuffTemplate,
-    Casting, Combat, Grouping, Masks, Reach, Selector, Skill, attack_time,
+    Casting, Combat, Grouping, Masks, Searches, Skill, Targeting, attack_time,
 };
 use crate::parts::NODES;
 use crate::parts::node::Templates;
-use crate::parts::target::tiles;
+use crate::parts::target::options::PROFESSIONS;
+use crate::parts::target::ranges;
 use crate::read::Rule::{self, Abilities, Cards, Data, Levels, Skills};
 use crate::read::{Field, LoadError, Log, Reported, Result, every};
 use crate::sort::legacy_sort;
@@ -103,6 +107,8 @@ pub(crate) struct Operator {
     pub refund: f32,
     /// What a global aura asks for.
     pub tags: Vec<String>,
+    /// CharacterData.profession, a ProfessionCategory.
+    pub profession: i32,
     /// Whether it takes one of the `characterLimit` places and needs a free one.
     pub occupies: bool,
     /// The mask of tiles it can be deployed on.
@@ -143,6 +149,8 @@ pub struct Run {
     /// The entries of buff_table.json that the breaks of the elements bring, by key: those of every element that
     /// a node of the battle can hurt.
     pub(crate) breaks: BTreeMap<String, Arc<BuffData>>,
+    /// Empty without a squad, when no one looks for a target.
+    pub(crate) ranges: RangeTable,
     pub(crate) operations: Vec<Request>,
 }
 
@@ -197,6 +205,18 @@ fn interpolate(frames: &KeyFrames<Frame>, level: i32) -> Attributes {
     std::array::from_fn(|slot| write(slot, lo[slot] + (hi[slot] - lo[slot]) * t))
 }
 
+/// The entries of the board of an attack that its selector (2AB6D48) and its ranges read.
+const SEARCHED: [&str; 3] = ["max_target", "range_scale", "ability_range_radius"];
+
+/// UnitMode.OnInit 2BCA688-748: the radius that a mode asks its ranges for, from that of its unit and the board of
+/// its attack.
+fn mode_radius(own: f32, board: &Blackboard) -> f32 {
+    let scaled = board
+        .number("range_scale")
+        .map_or(own, |scale| if own < 0. { scale } else { own * scale });
+    board.number("ability_range_radius").unwrap_or(scaled)
+}
+
 /// What the hits of the `_attack` of a mode multiply the attack with. A run executes only a mode whose
 /// slots receive no more than that.
 fn attack_scale(
@@ -220,6 +240,11 @@ fn attack_scale(
                 let field = format!("{unit}._modes[{index}].{slot}[{key}] from {source}");
                 Err(m.reject(log, file, &field, rule))
             };
+            // Its selector and its ranges have the whole board.
+            let search = SEARCHED.iter().any(|key| p.key.eq_ignore_ascii_case(key));
+            if search && slot == "_attack" {
+                continue;
+            }
             let known = scales && slot == "_attack" && p.key.eq_ignore_ascii_case(ATK_SCALE);
             scale = scale.and(match p.value {
                 _ if !known => {
@@ -262,15 +287,17 @@ fn executes(log: &Log, combat: &Combat, mode: usize, path: &str, file: &Path) ->
 }
 
 /// `cast` as the member casts it in a battle, with what is `beside` it: its attack is added to `combat`.
-/// `reach` finds the range of the member without a range of its own.
+/// `reach` is what it asks a range for: its own one, or that of the member.
 fn casting(
     Loader { log, prefabs, .. }: &Loader<'_>,
     m: &Member,
     cast: SkillCast,
     beside: Beside,
-    reach: impl Fn(Option<&str>) -> Result<Reach>,
+    reach: impl Fn(Option<&str>, f32) -> Result<RangeOptions>,
     combat: &mut Combat,
 ) -> Result<Casting> {
+    // 2A518FC.
+    let radius = beside.board.number("ability_range_radius").unwrap_or(-1.);
     match cast {
         SkillCast::Buff(config) => {
             let given = |data| AbilityBuff {
@@ -278,7 +305,7 @@ fn casting(
                 board: Arc::clone(&beside.board),
             };
             let after = beside.after.map(given);
-            let mut add = |attack| {
+            let add = |combat: &mut Combat, attack| {
                 // One in a group has none.
                 let after = after.iter().cloned().collect();
                 combat.abilities.push(no_attack(attack, after));
@@ -286,19 +313,26 @@ fn casting(
             };
             let buffs: Arc<[_]> = [given(config.buff)].into();
             let lasts = beside.lasts;
-            let mut strike = add(Attack::Buffs { buffs, lasts });
-            if let Some(rules) = beside.mark {
-                let reach = reach(None)?;
+            let mut strike = add(combat, Attack::Buffs { buffs, lasts });
+            if let Some(own) = beside.mark {
+                let targeting = Targeting {
+                    board: Arc::clone(&beside.board),
+                    purpose: OptionsData::DAMAGE,
+                    range: reach(beside.range_id.as_deref(), radius)?,
+                };
                 let marks = beside.hits.into_iter().map(|hit| hit.buff);
-                let mark = add(Attack::Mark {
-                    selector: Selector { rules, reach },
-                    buffs: marks.collect(),
-                });
+                let buffs = marks.collect();
+                let mark = add(combat, Attack::Mark { buffs });
+                let selector = own.set_up(Arc::make_mut(&mut combat.searches));
+                combat.abilities[mark.0].selects = Some((selector, Arc::new(targeting)));
                 let children = [strike, mark];
-                strike = add(Attack::Group(AbilityGroup {
-                    children: children.into(),
-                    kind: Grouping::Parallel,
-                }));
+                strike = add(
+                    combat,
+                    Attack::Group(AbilityGroup {
+                        children: children.into(),
+                        kind: Grouping::Parallel,
+                    }),
+                );
                 combat.commons.extend(children);
             }
             combat.strike = Some(strike);
@@ -312,7 +346,7 @@ fn casting(
             scale,
             range_id,
         } => {
-            let reach = reach(range_id.as_deref())?;
+            let reach = (beside.board, reach(range_id.as_deref(), radius)?);
             let skill = (&*prefab, scale);
             prefabs.skill_attack(log, &m.character, skill, beside.hits, reach, combat)
         }
@@ -326,7 +360,7 @@ pub(super) struct Loader<'a> {
     pub file: &'a Path,
     pub prefabs: &'a PrefabData,
     pub templates: Templates<'a>,
-    ranges: &'a Value,
+    ranges: &'a RangeTable,
     battle_phases: KeyFrames<i32>,
 }
 
@@ -353,6 +387,10 @@ impl Loader<'_> {
             let rule = "require centurion, charger, corecaster, dollkeeper, duelist, fastshot, fearless, guardian, physician, protector or siegesniper";
             fail("profession", Skills(rule));
         }
+        let profession = PROFESSIONS.iter().find(|(name, _)| *name == row.profession);
+        let profession = profession
+            .map(|&(_, bit)| bit)
+            .ok_or_else(|| fail("profession", Data("require a ProfessionCategory")));
         if m.favor < 0 {
             fail("favor", Data("require nonnegative trust points"));
         }
@@ -369,9 +407,15 @@ impl Loader<'_> {
         let own = row.range_id;
         let own = own.ok_or_else(|| fail("rangeId", Data("require a range key")));
         let ranges = self.ranges;
-        let reach = |range: Option<&str>| -> Result<Reach> {
-            let reach = tiles(ranges, range.map_or(own, Ok)?);
-            reach.ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
+        let reach = |range: Option<&str>, radius| -> Result<RangeOptions> {
+            let id = range.map_or(own, Ok)?;
+            let known = ranges.get(id).is_some();
+            known
+                .then(|| RangeOptions {
+                    id: Some(id.into()),
+                    radius,
+                })
+                .ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
         let (mut unit, beside) = Assembly::member(
@@ -388,22 +432,34 @@ impl Loader<'_> {
         };
         // Nothing more can be said of one without a prefab.
         p.graph(log, &m.character)?;
-        let reaches = every(unit.modes.iter().map(|m| reach(m.range_id.as_deref())));
+        // An operator has no radius of its own (2BCA1DC).
+        let reaches = every(unit.modes.iter().map(|m| {
+            let received = m.attack.iter().flat_map(|slot| &slot.received);
+            let board = received.map(|entry| (entry.key.clone(), entry.value.clone()));
+            let board: Blackboard = board.collect();
+            let options = reach(m.range_id.as_deref(), mode_radius(-1., &board))?;
+            Ok((Arc::new(board), options))
+        }));
         let combat = reaches.and_then(|reaches| {
             p.combat(
                 log,
                 &m.character,
                 true,
-                |mode| Some(reaches[mode].clone()),
+                |mode| reaches[mode].clone(),
                 |log, mode, _: &_| attack_scale(log, m, &unit.modes, mode, file),
             )
         });
         let attacks = combat.as_ref().map_or(0, |combat| combat.abilities.len());
-        let reached = |id: &str| reach(Some(id));
+        let known = |id: &str| reach(Some(id), -1.).map(|_| ());
         let with = (&unit, &beside, &parts);
-        let talents = Talents::read(self, m, with, attacks, reached);
+        let mut searches = combat.as_ref().map_or_else(
+            |_| Searches::default(),
+            |combat| Searches::clone(&combat.searches),
+        );
+        let talents = Talents::read(self, m, with, attacks, (&mut searches, &known));
         let modes = std::mem::take(&mut self.templates.modes);
         let mut combat = combat?;
+        combat.searches = Arc::new(searches);
         for (place, mode) in &modes {
             executes(log, &combat, *mode, place, file)?;
         }
@@ -444,18 +500,20 @@ impl Loader<'_> {
             class: p.class(&m.character),
             refund: p.refund(&m.character),
             tags: row.tags,
+            profession: profession?,
             occupies,
             buildable,
         })
     }
 }
 
-/// One operator for each member of a squad, the templates of every buff that they can give, and the buffs of
-/// the breaks that they can bring about.
+/// One operator for each member of a squad, the templates of every buff that they can give, the buffs of the
+/// breaks that they can bring about, and the ranges.
 type Squad = (
     Vec<Result<Operator>>,
     BTreeMap<String, BuffTemplate>,
     BTreeMap<String, Arc<BuffData>>,
+    RangeTable,
 );
 
 /// Reads the rows of the `members`, collects what they name, and makes each of them.
@@ -484,7 +542,7 @@ fn squad(
     let requests =
         known.flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
     let raw = collect::templates(log, data, requests);
-    let ranges = log.json(&data.root.join("excel/range_table.json"));
+    let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
     let favor = log.json(&favor_file);
     let phase = |data: Field<'_>| data.object()?.get("battlePhase")?.int();
@@ -492,18 +550,12 @@ fn squad(
         let mut favor = Field::root(log, &favor_file, &favor).object()?;
         keyframes(&favor.get("favorFrames")?, phase)
     });
-    let (raw, ranges) = (raw?, ranges?);
+    let (raw, ranges) = (raw?, ranges(&table?));
     let mut loader = Loader {
         log,
         file,
         prefabs,
-        templates: Templates::new(
-            NODES,
-            &raw,
-            (&data.buffs, &data.breaks),
-            &ranges,
-            &data.root,
-        ),
+        templates: Templates::new(NODES, &raw, (&data.buffs, &data.breaks), &data.root),
         ranges: &ranges,
         battle_phases: battle_phases?,
     };
@@ -511,7 +563,7 @@ fn squad(
     let operators = operators.map(|(m, row)| loader.operator(m, row?));
     let operators = operators.collect();
     let Templates { read, breaks, .. } = loader.templates;
-    Ok((operators, read, breaks))
+    Ok((operators, read, breaks, ranges))
 }
 
 /// The command of `op`. Without its operator or the stage, only what does not need them is judged.
@@ -595,8 +647,14 @@ fn enemies(log: &Log, stage: &Stage, prefabs: &PrefabData, fight: bool) -> Resul
         let combat = fight.then(|| {
             let time = attack_time(|own| panel.get(own));
             let admit = |log: &Log, _, mode: &Loaded| prefabs.check_end(log, key, mode, time);
-            let radius = enemy.range_radius.filter(|&v| v > 0.);
-            prefabs.combat(log, key, false, |_| radius.map(Reach::Circle), admit)
+            // 2B7F2F4. A radius of 0 is one. No layer has a board.
+            let own = enemy.range_radius.unwrap_or(-1.);
+            let board = Arc::new(Blackboard::default());
+            let options = |_| {
+                let radius = mode_radius(own, &board);
+                (Arc::clone(&board), RangeOptions { id: None, radius })
+            };
+            prefabs.combat(log, key, false, options, admit)
         });
         let volume = enemy.block_volume.filter(|&v| v >= 0);
         let die = (fight && prefab.specific_dead).then(|| prefabs.die_time(log, key));
@@ -676,7 +734,7 @@ impl Run {
             true => highland(log, data, &level_id)?,
             false => 0.,
         };
-        let (squad, templates, breaks) = squad?;
+        let (squad, templates, breaks, ranges) = squad?;
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
         // ReplayController..ctor 270B604, by the time alone (27D723C).
@@ -695,7 +753,33 @@ impl Run {
             squad: squad.into_iter().collect::<Result<_>>()?,
             templates,
             breaks,
+            ranges,
             operations,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2BCA688-748, for the radius 1.8 of enemy_1011_wizard and for a unit without one.
+    #[test]
+    fn the_board_of_an_attack_changes_the_radius_of_its_mode() {
+        let radius = |own, entries: &[(&str, f32)]| {
+            let entries = entries.iter();
+            let entries = entries.map(|&(key, v)| (key.to_owned(), BlackboardValue::Number(v)));
+            mode_radius(own, &entries.collect())
+        };
+        let (scale, whole) = (("range_scale", 2.), ("ability_range_radius", 4.));
+        assert_eq!([1.8, 0., -1.].map(|own| radius(own, &[])), [1.8, 0., -1.]);
+        assert_eq!(
+            [1.8, 0., -1.].map(|own| radius(own, &[scale])),
+            [3.6, 0., 2.]
+        );
+        assert_eq!(
+            [1.8, 0., -1.].map(|own| radius(own, &[scale, whole])),
+            [4.; 3]
+        );
     }
 }

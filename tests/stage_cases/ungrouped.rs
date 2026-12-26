@@ -408,21 +408,16 @@ fn what_no_battle_executes_is_refused_by_its_field() {
     );
 
     let (_export, prefabs) = switch_alone(|_| {});
-    for (key, value) in [("attack@max_target", 1.), ("attack@atk_scale", -1.)] {
-        let (_root, data) = field_of(|_, row| {
-            let entry = json!({ "key": key, "value": value });
-            row["blackboard"] = json!([entry]);
-        });
-        let key = key.strip_prefix("attack@").unwrap();
-        let field = format!("_modes[1]._attack[{key}] from skchr_toddi_1 level 1");
-        refused(&data, &prefabs, &field);
-    }
+    let (_root, data) = field_of(|_, row| {
+        row["blackboard"] = json!([{ "key": "attack@atk_scale", "value": -1. }]);
+    });
+    let place = "_modes[1]._attack[atk_scale] from skchr_toddi_1 level 1";
+    refused(&data, &prefabs, place);
 
     let (_root, data) = field_of(|_, row| marking(row));
-    for (name, value) in [("_filterTag", json!("")), ("_secondaryFilter", json!(3))] {
-        let (_export, prefabs) = mark_by_a_shot(|s| *field(s, name) = value.clone());
-        refused(&data, &prefabs, &format!("RangedAttack._selector.{name}"));
-    }
+    let name = "_secondaryFilter";
+    let (_export, prefabs) = mark_by_a_shot(|s| *field(s, name) = json!(4));
+    refused(&data, &prefabs, &format!("RangedAttack._selector.{name}"));
 }
 
 const CEMENT: &str = "char_464_cement";
@@ -430,7 +425,6 @@ const BLAST: &str = "skchr_cement_1";
 const PASSIVE: &str = "Torappu.Battle.Abilities.PassiveBuffAbility";
 const TOGGLED: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility";
 const MELEE: &str = "Torappu.Battle.Abilities.MeleeAttack";
-const TRIGGER: &str = "Torappu.Battle.SelectorTrigger";
 
 /// The PassiveBuffAbility of her trait as the whole of it. `edit` gets it with its own buff, which
 /// stops the SP, and that of the other one, which does nothing but come before it.
@@ -617,6 +611,27 @@ fn an_aimed_strike_without_a_target_costs_nothing_and_ends_the_attack() {
     assert_eq!(paid(&b, 1), [220]);
 }
 
+/// Without `_useTriggerInManualMode` the cast does not search (2A62A7C), and nothing else does before it.
+#[test]
+fn an_aimed_strike_that_does_not_search_finds_no_one() {
+    let (_root, data) = lane(BLAST, ready);
+    let own = trait_record(|own| buffs(own).truncate(1));
+    for (searches, expected) in [(1, vec![600]), (0, vec![])] {
+        let mut r = record("skill", BLAST);
+        let cast = component(&mut r, "Torappu.Battle.CastSkill");
+        *field(cast, "_useTriggerInManualMode") = json!(searches);
+        let root = exported(&ENEMIES, |kind, key| match (kind, key) {
+            ("skill", BLAST) => Some(r.clone()),
+            ("character", CEMENT) => Some(own.clone()),
+            _ => None,
+        });
+        let prefabs = PrefabData::open(&root.0).unwrap();
+        let mut b = cement((&data, &prefabs), 1, [600]).unwrap();
+        replay::advance_to(&mut b, 660);
+        assert_eq!(paid(&b, 1), expected);
+    }
+}
+
 /// All that stand on her tile by the time of the event, F18 after the start, with the scale of the
 /// level.
 #[test]
@@ -688,13 +703,10 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
     let cast = "Torappu.Battle.CastSkill";
     let blocked = "Torappu.Battle.BlockedOrAdvancedSelector";
     for (class, name, value, path) in [
-        (cast, "_allowNoTarget", json!(1), "CastSkill."),
         (cast, "_recoverSpIfNoTarget", json!(0), "CastSkill."),
-        (cast, "_useTriggerInManualMode", json!(0), "CastSkill."),
         (MELEE, "_allowNoTarget", json!(1), "MeleeAttack."),
         (MELEE, "_faceToTarget", json!(0), "MeleeAttack."),
-        (TRIGGER, "_minTargetNum", json!(2), "CastSkill._trigger."),
-        (blocked, "_postFilter", json!(1), "CastSkill._trigger."),
+        (blocked, "_postFilter", json!(1), "MeleeAttack._selector."),
     ] {
         let mut r = record("skill", BLAST);
         *field(component(&mut r, class), name) = value;

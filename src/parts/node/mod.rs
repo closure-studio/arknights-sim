@@ -202,8 +202,6 @@ pub(crate) struct Templates<'a> {
     pub buffs: &'a BuffTable,
     /// What the break of each element brings.
     rows: &'a BTreeMap<Element, ElementBreak>,
-    /// The table of the ranges.
-    ranges: &'a Value,
     /// The table with the forces of a push.
     constants: PathBuf,
     /// Of the member that is being read.
@@ -222,7 +220,6 @@ impl<'a> Templates<'a> {
         nodes: &'a [(&'static str, NodeReader)],
         raw: &'a BTreeMap<String, Value>,
         (buffs, rows): (&'a BuffTable, &'a BTreeMap<Element, ElementBreak>),
-        ranges: &'a Value,
         data_root: &Path,
     ) -> Self {
         Self {
@@ -230,7 +227,6 @@ impl<'a> Templates<'a> {
             raw,
             buffs,
             rows,
-            ranges,
             constants: data_root.join("excel/gamedata_const.json"),
             own: Own {
                 abilities: Ok(Vec::new()),

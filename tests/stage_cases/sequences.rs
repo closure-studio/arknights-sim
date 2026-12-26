@@ -194,7 +194,7 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
         ("m_Enabled", json!(0)),
         ("_waitForAttackEvent", json!(0)),
         ("_waitForCasting", json!(1)),
-        ("_buffs.0.attributes.abnormalFlags", json!([5, 4])),
+        ("_buffs.0.attributes.abnormalFlags", json!([5, 20])),
         ("_buffs.0.attributes.abnormalImmunes", json!([46])),
         ("_buffs.0.lifeTimeType", json!(1)),
     ] {
@@ -372,7 +372,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
 }
 
 /// AOEDamage reads its scale from the board, which is that of her talent, and refuses what it does not
-/// execute, a range there too, which would replace its own (322ED98). Any other text does nothing.
+/// execute. A text there is a range in the place of its own (322ED98), a key, or nothing.
 #[test]
 fn an_area_loads_with_the_scale_of_its_board_only() {
     let loaded = |board: Value, edit: &dyn Fn(&mut Value)| {
@@ -403,25 +403,20 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
         ("_damageType", json!("PHYSICAL")),
         ("_useAbilitySourceSide", json!(false)),
         ("_sourceType", json!("BUFF_OWNER")),
-        ("_targetOptions.excludedBuffKeys", json!(["key"])),
         ("_excludeTarget", json!(true)),
-        ("_rangeId", json!("no-range")),
         ("_useRadius", json!(true)),
         ("_isNoSourceDamage", json!(true)),
         ("_filterType", json!("RANDOM")),
     ] {
         refused(&scale, path, value, path);
     }
-    let motion = "_targetOptions.targetMotion";
-    refused(&scale, motion, json!("ALL"), "_targetOptions");
     let text = |key: &str| {
         json!([
             { "key": "damage_scale", "value": 1.5 },
             { "key": key, "value": 0.0, "valueStr": "x-1" }
         ])
     };
-    refused(&text("range_id"), "", Value::Null, "blackboard[range_id]");
-    for key in ["range", "modifier_custom_key"] {
+    for key in ["range", "range_id", "modifier_custom_key"] {
         assert_eq!(loaded(text(key), &|_| {}), None);
     }
 }

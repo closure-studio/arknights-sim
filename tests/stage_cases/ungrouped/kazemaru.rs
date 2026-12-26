@@ -191,9 +191,9 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     assert_eq!(stuns, [(801, ())]);
 
     let members = "require members of the enum";
-    let unread = "require another flag, as nothing reads this one before T7";
+    let unread = "require another flag, as nothing reads this one before T8";
     for (list, number, rule) in [
-        ("Flags", 2, unread),
+        ("Flags", 20, unread),
         ("Flags", 46, members),
         ("Immunes", 46, members),
         ("ComboImmunes", 4, members),

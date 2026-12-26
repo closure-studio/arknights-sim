@@ -16,8 +16,8 @@ mod unit;
 pub use ability::DamageType;
 pub(crate) use ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, Base, Cast, Clip, Content, Grouping,
-    Hit, HitBuff, Limit, Mode, Order, Parabola, Playing, Preference, Reach, Replacement, Rules,
-    Selector, Shot, TargetSide, TriggerId,
+    Hit, HitBuff, Mode, Parabola, Playing, RangeId, Replacement, Searches, SelectorId, Shot,
+    Targeting, TriggerId,
 };
 pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, attack_time};
 pub use attributes::{Attribute, Panel};
@@ -28,7 +28,7 @@ pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, 
 pub(crate) use contact::Capsule;
 pub(crate) use element::{ELEMENT_NAMES, ELEMENTS, Element, ElementBreak};
 pub use flags::Flag;
-pub(crate) use flags::{COMBOS, FLAGS, Flags, IMMUNITIES, Masks, Provider, flags_in};
+pub(crate) use flags::{COMBOS, FLAGS, Flags, IMMUNITIES, Masks, Provider, Spared, flags_in};
 pub(crate) use machine::StateMachine;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;

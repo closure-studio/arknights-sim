@@ -5,7 +5,7 @@ use crate::common::{
 use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::sequences::HERS;
-use crate::slots::{BAIT, NCBOW, arena};
+use crate::slots::{BAIT, NCBOW, arena, fight};
 use crate::unit_modes::{YOKAI, edited, field, mode0, record};
 use arknights_sim::engine::{BattleController, PlayerSide};
 use arknights_sim::stage::{
@@ -622,7 +622,7 @@ fn invalid_attack_data_is_local_to_its_users() {
         (RANG, "Character", "_clearProjectileWhenDead", json!(1)),
         (RANG, "Character", "_isFixedRotation", json!(1)),
         (RANG, "RangedAttack", "_atkScale", json!("40000000")),
-        (RANG, "SelectorTrigger", "_keepTarget", json!(1)),
+        (RANG, "SelectorTrigger", "_keepTarget", json!(2)),
         (
             "projectile_arrow",
             "SimpleProjectile",
@@ -738,7 +738,29 @@ fn refusal(operator: &str, key: &str, edit: impl Fn(&mut Value)) -> Option<Strin
 }
 
 #[test]
-fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
+fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
+    let refused = |key: &str, class: &str, name: &str, value: &Value| {
+        let operator = if key == NCBOW { SPOT } else { key };
+        refusal(operator, key, |r| {
+            *field(component(r, class), name) = value.clone()
+        })
+    };
+    for (key, class, name, value) in [
+        (NCBOW, ADVANCED, "_postFilter", json!(9)),
+        (NCBOW, ADVANCED, "_abilityInputTargetAsSortSource", json!(1)),
+        (RANG, SECONDARY, "_secondaryFilter", json!(99)),
+        (
+            RANG,
+            SECONDARY,
+            "_excludeEnemyInRootTileAtFirst",
+            json!("x"),
+        ),
+    ] {
+        let error = refused(key, class, name, &value);
+        let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
+        let expected = format!("{key}._modes[0]._attackTrigger.selector.{name}: require ");
+        assert!(error.contains(&expected), "{error}");
+    }
     for (key, class, name, value) in [
         (NCBOW, TRIGGER, "_keepTarget", json!(1)),
         (NCBOW, TRIGGER, "_minTargetNum", json!(0)),
@@ -754,7 +776,6 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         (NCBOW, ADVANCED, "_ignoreMotionMode", json!(1)),
         (NCBOW, ADVANCED, "_forceIgnoreCamouflage", json!(1)),
         (NCBOW, ADVANCED, "_needProfessionMask", json!(1)),
-        (NCBOW, ADVANCED, "_excludeSomeAbnormalFlags", json!(1)),
         (NCBOW, ADVANCED, "_limitTargetNum", json!(0)),
         (NCBOW, ADVANCED, "_maxTargetKey", json!("other")),
         (NCBOW, ADVANCED, "_maxTargetExtraKey", json!("extra")),
@@ -763,51 +784,37 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         (NCBOW, ADVANCED, "_sortByTauntAtLast", json!(1)),
         (NCBOW, ADVANCED, "_ignoreHitRange", json!(1)),
         (NCBOW, ADVANCED, "_checkUnitType", json!(1)),
-        (NCBOW, ADVANCED, "_abilityInputTargetAsSortSource", json!(1)),
         (NCBOW, ADVANCED, "_targetOptionHookedKeys", json!(["key"])),
         (NCBOW, CIRCLE, "_useBlackboardRangeId", json!(1)),
         (NCBOW, CIRCLE, "_extendable", json!(1)),
-        // Its collider has a radius of 2.
         (NCBOW, CIRCLE, "_scaleble", json!(1)),
         (SPOT, BLOCKED, "_limitedMaxTargetNumToBlockedCnt", json!(1)),
         (SPOT, BLOCKED, "_allowZeroBlockCntLimit", json!(1)),
         (SPOT, BOX, "_useBlackboardRangeId", json!(1)),
-        (RANG, SECONDARY, "_secondaryFilter", json!(3)),
-        (
-            RANG,
-            SECONDARY,
-            "_excludeEnemyInRootTileAtFirst",
-            json!("x"),
-        ),
     ] {
-        let operator = if key == NCBOW { SPOT } else { key };
-        let error = refusal(operator, key, |r| {
-            *field(component(r, class), name) = value.clone()
-        });
-        let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
-        let expected = format!("{key}._modes[0]._attackTrigger.{name}: require ");
-        assert!(error.contains(&expected), "{error}");
+        assert_eq!(refused(key, class, name, &value), None, "{class}.{name}");
     }
     // Another class is not run as a plain search or range.
-    let other = "Torappu.Battle.AdvancedSelectorWithAbnormalFlag";
-    let global = "Torappu.Battle.GlobalRange";
-    for (class, other, field) in [(SECONDARY, other, "selector"), (BOX, global, "range")] {
-        let error = refusal(RANG, RANG, |r| component(r, class)[1] = json!(other)).unwrap();
-        let expected = format!("{RANG}._modes[0]._attackTrigger.{field}: require ");
-        assert!(error.contains(&expected), "{error}");
+    for (class, other, place) in [
+        (SECONDARY, "EnemyHostSelector", "selector"),
+        (BOX, "InfiniteLineRange", "selector.InfiniteLineRange"),
+        (TRIGGER, "HpRatioTrigger", "HpRatioTrigger"),
+    ] {
+        let named = format!("Torappu.Battle.{other}");
+        let error = refusal(RANG, RANG, |r| component(r, class)[1] = json!(named)).unwrap();
+        let expected = format!("{RANG}._modes[0]._attackTrigger.{place}");
+        let why = "comes with P6";
+        assert!(error.contains(&expected) && error.contains(why), "{error}");
     }
-    // A second selector would search again for the cast.
+    // A second selector searches again for the cast.
     let shoot = "Torappu.Battle.Abilities.RangedAttack";
     let selector = |r: &mut Value| component(r, ADVANCED)[0].clone();
     let error = refusal(SPOT, NCBOW, |r| {
         let selector = selector(r);
         *field(component(r, shoot), "_selector") = json!([0, selector]);
+        *field(component(r, shoot), "_selectTargetSource") = json!(1);
     });
-    assert!(
-        error
-            .unwrap()
-            .contains("_modes[0]._attack._selector: require null")
-    );
+    assert_eq!(error, None);
 
     // Every class and both motions are taken from the record, whoever has it.
     for (key, class, motion) in [
@@ -819,16 +826,50 @@ fn a_selector_or_trigger_field_without_a_model_is_refused_by_name() {
         let edit = |r: &mut Value| *field(component(r, class), "_targetMotion") = json!(motion);
         assert_eq!(refusal(operator, key, edit), None);
     }
+    // A negative radius leaves that of the collider.
     let (_root, data) = arena(NCBOW, |e| {
         e["rangeRadius"] = json!({ "m_defined": true, "m_value": -1. });
     });
     let squad = crate::slots::input(&[(SPOT, 1, (1, 1), 2)]);
-    let error = Run::load(&data, ID, &PREFABS, &squad)
-        .err()
-        .unwrap()
-        .to_string();
-    let expected = format!("{NCBOW}.rangeRadius: require a positive radius");
-    assert!(error.contains(&expected), "{error}");
+    Run::load(&data, ID, &PREFABS, &squad).unwrap();
+}
+
+/// Enemy.GetModeRangeRadius 2B7F2F4 and CircleRange 2A9BA08: without a radius in the data that of the collider
+/// decides, which is `own`, and 0 is a radius. With `_scaleble` the data give a factor of it.
+#[test]
+fn an_enemy_reaches_as_far_as_its_data_say() {
+    let first = |own: f32, radius: Option<f32>, factor: i32| {
+        let (_root, data) = arena(NCBOW, |enemy| {
+            let value = radius.unwrap_or(0.);
+            let defined = radius.is_some();
+            enemy["rangeRadius"] = json!({ "m_defined": defined, "m_value": value });
+        });
+        let mut r = record("enemy", NCBOW);
+        *field(component(&mut r, CIRCLE), "_scaleble") = json!(factor);
+        *field(range_collider(&mut r), "m_Radius") = json!(format!("{:08x}", own.to_bits()));
+        let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        let rows = fight(&data, &prefabs, &[BAIT], 400);
+        let mut spawns = rows.iter().filter_map(|r| match r.event {
+            Event::Spawn { uid, .. } => Some(uid),
+            _ => None,
+        });
+        let enemy = spawns.next().unwrap();
+        let mut casts = rows.iter();
+        casts.find_map(|r| match r.event {
+            Event::Cast { uid, .. } if uid == enemy => Some(r.frame),
+            _ => None,
+        })
+    };
+    let (one, more) = (
+        first(1., Some(1.), 0).unwrap(),
+        first(1., Some(1.5), 0).unwrap(),
+    );
+    assert!(more < one);
+    assert_eq!(first(1., None, 0), Some(one));
+    assert_eq!(first(1., None, 1), Some(one));
+    assert_eq!(first(0.5, Some(2.), 1), Some(one));
+    assert_eq!(first(0.5, Some(2.), 0), Some(more));
+    assert_eq!(first(1., Some(0.), 0), None);
 }
 
 #[test]
@@ -860,16 +901,14 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         (HEAL, "_cooldown", json!("3f800000")),
         (HEAL, "_escapeTime", json!("bf800000")),
         (HEAL, "_escapeTime", json!("7fc00000")),
-        (ADVANCED, "_targetSide", json!(2)),
-        (ADVANCED, "_postFilter", json!(4)),
-        (ADVANCED, "_excludeOwner", json!(1)),
+        (ADVANCED, "_postFilter", json!(9)),
     ] {
         let error = why(class, name, &value);
         let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
         let slot = if class == HEAL {
             "_attack"
         } else {
-            "_attackTrigger"
+            "_attackTrigger.selector"
         };
         let expected = format!("{SPOT}._modes[1].{slot}.{name}: require ");
         assert!(error.contains(&expected), "{error}");
@@ -931,7 +970,7 @@ fn unexpected(cases: &[Case<'_>]) -> Vec<String> {
 }
 
 #[test]
-fn a_range_needs_the_one_geometry_that_the_search_assumes() {
+fn a_range_is_scaled_or_turned_only_as_a_circle_on_its_own_object() {
     let scale = |bits: &'static str| {
         move |r: &mut Value, class: &str| {
             *field(transform(r, class), "m_LocalScale") = json!([bits, bits, bits]);
@@ -948,26 +987,20 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
         *field(component(r, CIRCLE), "_scaleble") = json!(flag);
         *field(range_collider(r), "m_Radius") = json!(radius);
     };
-    const RADIUS: &str = "_attackTrigger.CircleCollider2D";
     let wrong = unexpected(&[
         // GetWorldRadius 2A99C1C-CAC measures the collider after every scale above it.
-        (
-            "scaled",
-            NCBOW,
-            &|r| eighth(r, CIRCLE),
-            Some("_attackTrigger.m_LocalScale"),
-        ),
+        ("scaled", NCBOW, &|r| eighth(r, CIRCLE), None),
         (
             "scaled above",
             NCBOW,
             &|r| double(r, "Torappu.Battle.UnitMode"),
-            Some("_attackTrigger.m_LocalScale"),
+            None,
         ),
         (
             "scaled boxes",
             RANG,
             &|r| double(r, BOX),
-            Some("_attackTrigger.m_LocalScale"),
+            Some("_attackTrigger.selector.AutoLoadBoxRange.m_LocalScale"),
         ),
         (
             "turned boxes",
@@ -976,8 +1009,9 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
                 let turn = ["00000000", "00000000", "3f3504f3", "3f3504f3"];
                 *field(transform(r, BOX), "m_LocalRotation") = json!(turn);
             },
-            Some("_attackTrigger.m_LocalRotation"),
+            Some("_attackTrigger.selector.AutoLoadBoxRange.m_LocalRotation"),
         ),
+        // It finds nobody (2A9B838).
         (
             "no collider",
             NCBOW,
@@ -988,7 +1022,7 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
                 links.retain(|link| link[0][1] != id);
                 r.as_array_mut().unwrap().retain(|o| o[0] != id);
             },
-            Some(RADIUS),
+            None,
         ),
         (
             "two colliders",
@@ -998,7 +1032,7 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
                 let owner = owner(&mut extra);
                 add(r, extra, 1, owner);
             },
-            Some(RADIUS),
+            None,
         ),
         (
             "a collider below",
@@ -1020,7 +1054,7 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
                 add(r, child, 2, 1);
                 add(r, collider, 3, 1);
             },
-            Some(RADIUS),
+            None,
         ),
         (
             "a collider beside boxes",
@@ -1030,21 +1064,21 @@ fn a_range_needs_the_one_geometry_that_the_search_assumes() {
                 let circle = range_collider(&mut record("enemy", NCBOW)).clone();
                 add(r, circle, 1, owner);
             },
-            Some("_attackTrigger.Collider2D"),
+            None,
         ),
+        // GetComponent takes the first.
         (
             "two ranges",
             RANG,
             &|r| second(r, BOX, "Torappu.Battle.GlobalRange"),
-            Some("_attackTrigger.range"),
+            None,
         ),
         (
             "a flag of 2",
             NCBOW,
             &|r| scaled(r, 2, "3f800000"),
-            Some("_attackTrigger._scaleble"),
+            Some("_attackTrigger.selector.CircleRange._scaleble"),
         ),
-        // As eight admitted enemies have it.
         (
             "a unit collider",
             NCBOW,
@@ -1075,7 +1109,7 @@ fn a_component_is_refused_by_each_field_that_no_run_executes() {
             },
             Some("_attack._checkFaceToFirstCastTargetDownAttack"),
         ),
-        // The range would not turn with the operator.
+        // The range does not turn with the operator then.
         (
             "a body beside the range",
             RANG,
@@ -1083,7 +1117,7 @@ fn a_component_is_refused_by_each_field_that_no_run_executes() {
                 let other = transform(r, "Torappu.Battle.ShadowController")[0].clone();
                 *field(mode0(r), "_bodyTransform") = json!([0, other]);
             },
-            Some("_bodyTransform"),
+            None,
         ),
         // Its own object is the body then, which is above the range (2BD0FEC).
         (

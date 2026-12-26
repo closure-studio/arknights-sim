@@ -1,23 +1,23 @@
 use super::AbilityBuff;
 use super::ability::{
     Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
-    Replacement, Selector, Trigger, TriggerId,
+    Replacement, Searches, TriggerId,
 };
 use super::attributes::{
     Attribute, Attributes, Panel, attack_time, ep_period, hp_period, sp_period,
 };
 use super::buff::Buffs;
 use super::element::{ELEMENTS, Elements};
-use super::flags::{Flag, Masks, SLEEPING, flags_in};
+use super::flags::{Flag, Masks, Spared, flags_in};
 use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
 use crate::engine::context::AttackInfo;
 use crate::engine::{
-    BattleEvent, BuffId, EventPool, Fp, FrameTicker, InstanceId, Listener, ObjectPtr,
-    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, Reason, TweenId, UnitClass, UnitEvent,
-    UnitTweens,
+    BattleEvent, BuffId, EventPool, Fp, HitRangeProvider, InstanceId, Listener, ObjectPtr,
+    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, RangeRef, Reason, SelectorRef, TriggerRef,
+    TweenId, UnitClass, UnitEvent, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -41,7 +41,7 @@ pub(crate) struct Combat {
     pub body: Body,
     /// One per distinct path ID over all modes, which refer to them by index.
     pub abilities: Vec<AbilityData>,
-    pub triggers: Vec<Selector>,
+    pub searches: Arc<Searches>,
     pub modes: Vec<ModeEntry>,
     /// `defaultModeIndex` 2B5A710, the entry that a unit starts in.
     pub default_mode: usize,
@@ -88,6 +88,29 @@ impl BattleSide {
             _ => None,
         }
     }
+
+    /// SideTypes.ALL_SIDE_MASK.
+    pub const ALL: u8 = 7;
+
+    /// Its member of SideType.
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// ConvertSideType 2BF7634, table 9ED6DB0: the sides that `side`, a SideType, means for one of this side.
+    pub fn convert(self, side: u8) -> u8 {
+        let (ally, enemy) = (Self::Ally.bit(), Self::Enemy.bit());
+        let opposite = match self {
+            Self::Enemy => ally | Self::Neutral.bit(),
+            Self::Ally | Self::Neutral => enemy,
+        };
+        match side {
+            1 => self.bit(),
+            2 => opposite,
+            3 => self.bit() | opposite,
+            _ => Self::ALL,
+        }
+    }
 }
 
 /// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset
@@ -126,7 +149,13 @@ pub(crate) struct Unit {
     /// `None` without a squad.
     pub body: Option<Body>,
     pub abilities: Vec<Ability>,
-    pub triggers: Vec<Trigger>,
+    /// What it finds its targets with, and each part of it in the battle.
+    pub searches: Arc<Searches>,
+    pub ranges: Vec<RangeRef>,
+    pub selectors: Vec<SelectorRef>,
+    pub triggers: Vec<TriggerRef>,
+    /// Who limits from where it can be hit (HitRangeManager, 27C4DA8), by name.
+    pub hit_ranges: Vec<(Arc<str>, Arc<dyn HitRangeProvider>)>,
     /// Without a squad, only an empty mode 0.
     pub modes: Vec<ModeEntry>,
     /// Index of the current mode. Its abilities are attached, and `replacement`.
@@ -153,7 +182,7 @@ pub(crate) struct Unit {
     pub recycle_delay: f32,
     /// The ability and the targets that its last search has found for ATTACK, which takes them as it is
     /// entered.
-    pub found: Option<(AbilityId, Vec<InstanceId>)>,
+    pub found: Option<(AbilityId, InstanceId)>,
     /// Where it was last told to face (m_currentLOrR, m_currentUOrD); [`Self::pose`] is what shows.
     pub left: bool,
     pub back: bool,
@@ -329,13 +358,12 @@ impl Unit {
     pub fn block_free(&self) -> bool {
         self.has(Flag::BlockFree) || self.disappeared
     }
-    /// isTargetFreeWithImmuneFlag 27B51B8 for one that does not sleep.
-    pub fn is_target_free_awake(&self) -> bool {
+    /// Entity.isTargetFree 27B5118, and IsStillTargetFreeWithImmuneFlag 27B5530 if anything is spared.
+    pub fn is_target_free(&self, spared: Spared) -> bool {
         use Flag::{Invincible, Invisible, TargetFree, TowerTargetFree};
-        let hides = |flag| self.attributes.flags.has_beside(flag, SLEEPING);
-        [TargetFree, Invincible, Invisible, TowerTargetFree]
-            .into_iter()
-            .any(hides)
+        let hides = |flag| self.attributes.flags.has_beside(flag, spared);
+        let mut hiding = [TargetFree, Invincible, Invisible, TowerTargetFree].into_iter();
+        !self.located || self.disappeared || hiding.any(hides)
     }
     /// Whether it holds no enemy: Character.OnTick 2B68DA4-B8, SearchBlockee 2BB1640-64.
     pub fn blocks_none(&self) -> bool {
@@ -391,11 +419,11 @@ impl Unit {
         combat: Option<Combat>,
         kept: Kept,
     ) -> Self {
-        let (body, abilities, triggers, modes, mode, strike, commons, left) = match combat {
+        let (body, abilities, searches, modes, mode, strike, commons, left) = match combat {
             Some(c) => (
                 Some(c.body),
                 c.abilities,
-                c.triggers,
+                c.searches,
                 c.modes,
                 c.default_mode,
                 c.strike,
@@ -407,14 +435,19 @@ impl Unit {
                     path_id: 0,
                     slots: Ok(Mode::default()),
                 };
-                (None, vec![], vec![], vec![empty], 0, None, vec![], false)
+                (
+                    None,
+                    vec![],
+                    Arc::default(),
+                    vec![empty],
+                    0,
+                    None,
+                    vec![],
+                    false,
+                )
             }
         };
         let abilities = abilities.into_iter();
-        let trigger = |selector| Trigger {
-            selector,
-            ticker: FrameTicker::new(Trigger::SEARCH_TARGET_TICK),
-        };
         let get = |own| panel.get(own);
         let attack_time = attack_time(get);
         Self {
@@ -433,7 +466,11 @@ impl Unit {
             body,
             abilities: abilities.map(|a| Ability::new(a, attack_time)).collect(),
             attributes: Attributes::new(panel),
-            triggers: triggers.into_iter().map(trigger).collect(),
+            searches,
+            ranges: Vec::new(),
+            selectors: Vec::new(),
+            triggers: Vec::new(),
+            hit_ranges: Vec::new(),
             modes,
             mode,
             default_mode: mode,
@@ -644,17 +681,6 @@ impl Unit {
         for ability in self.slots().abilities() {
             self.abilities[ability.0].attach(attack_time);
         }
-    }
-    /// The attack, if its ability is ready, with its trigger if that searches now. It does not
-    /// while it is not due (2B47110-18), nor for a unit that cannot attack, which leaves it alone
-    /// (2B67A04, 2B9DF58).
-    pub fn poll_attack(&mut self, frame: u32) -> Option<(AbilityId, Option<TriggerId>)> {
-        let (ability, trigger) = self.attack()?;
-        if !self.ready(ability) {
-            return None;
-        }
-        let searches = self.can_attack() && self.triggers[trigger.0].ticker.due(frame);
-        Some((ability, searches.then_some(trigger)))
     }
     /// Entity.baseForceLevel 27B4A7C.
     pub(crate) fn force_level(&self) -> i32 {

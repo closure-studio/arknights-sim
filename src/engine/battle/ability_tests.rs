@@ -3,7 +3,7 @@ use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
 use crate::entity::{
-    AbilityId, Attack, Base, BattleSide, Character, Content, DamageType, Hit, ModeEntry, Preference,
+    AbilityId, Attack, Base, BattleSide, Character, Content, DamageType, Hit, ModeEntry,
 };
 use crate::stage::{GridPosition, Input, Member, Operation};
 
@@ -72,15 +72,22 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
     let rules = |i: usize| {
         let combat = &run.squad[i].combat;
         let (_, trigger) = mode(combat).attack.unwrap();
-        let s = &combat.triggers[trigger.0].rules;
-        (s.blocked_first, s.ground_only, s.first.clone())
+        let selector = combat.searches.triggers[trigger.0].selector.unwrap();
+        let selector = &combat.searches.selectors[selector.0].class;
+        let options = selector
+            .read_board(&crate::engine::Blackboard::default())
+            .options;
+        let class = format!("{selector:?}");
+        let class = class.split('(').next().unwrap().split(' ').next().unwrap();
+        (class.to_owned(), !options.unwrap().motion.1)
     };
+    let named = |class: &str, ground| (class.to_owned(), ground);
     assert_eq!(
         [0, 1, 2].map(rules),
         [
-            (false, false, Some(Preference::Flyer)),
-            (true, true, None),
-            (false, false, None)
+            named("Preferring", false),
+            named("Blocked", true),
+            named("Plain", false)
         ]
     );
 }

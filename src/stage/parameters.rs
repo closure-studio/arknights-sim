@@ -1131,7 +1131,7 @@ pub(super) struct EnemyRow<'a> {
     pub(super) prefab_key: Option<&'a str>,
     pub(super) motion: Option<i32>,
     /// Whether `applyWay` has RANGED.
-    pub(super) ranged: Option<bool>,
+    pub(super) way: Option<u8>,
     pub(super) tags: Option<Arc<[String]>>,
     pub(super) life_reduction: Option<i32>,
     pub(super) level_type: Option<i32>,
@@ -1190,9 +1190,9 @@ impl<'a> EnemyRow<'a> {
         let motion = o
             .member("motion", database)
             .and_then(|f| defined(f, |f| f.int()));
-        let ranged = o
+        let way = o
             .member("applyWay", database)
-            .and_then(|f| defined(f, ranged));
+            .and_then(|f| defined(f, apply_way));
         let tags = o
             .member("enemyTags", database)
             .and_then(|f| defined(f, tags));
@@ -1217,7 +1217,7 @@ impl<'a> EnemyRow<'a> {
             layer,
             prefab_key: prefab_key?,
             motion: motion?,
-            ranged: ranged?,
+            way: way?,
             tags: tags?,
             life_reduction: life_reduction?,
             level_type: level_type?,
@@ -1238,11 +1238,10 @@ impl<'a> EnemyRow<'a> {
     }
 }
 
-/// Of a SourceApplyWay.
-fn ranged(way: &Field<'_>) -> Result<bool> {
+/// SourceApplyWay, by bits.
+fn apply_way(way: &Field<'_>) -> Result<u8> {
     match way.int()? {
-        0 | 1 => Ok(false),
-        2 | 3 => Ok(true),
+        known @ 0..=3 => Ok(known as u8),
         _ => Err(way.shape("NONE (0), MELEE (1), RANGED (2) or ALL (3)")),
     }
 }

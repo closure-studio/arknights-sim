@@ -1,0 +1,346 @@
+//! The classes of ranges (chapter 20 of P5_BATTLE_FRAMEWORK.md).
+use crate::engine::{
+    Ask, BattleController, Fp, InstanceId, MOST, Range, RangeClass, RangeOptions, RangeTable, Shape,
+};
+use crate::math::{EPS, Vec2, round_int};
+use crate::read::Rule::{Enemies, Scope};
+use crate::read::{Fields, Result};
+use crate::stage::GridPosition;
+use std::sync::Arc;
+
+/// What is on the object of a range and below it, around that object, its own ones first
+/// (GetComponentsInChildren, 2AB1124).
+#[derive(Debug, Default)]
+pub(crate) struct Colliders {
+    pub shapes: Vec<Shape>,
+    /// How much longer its transform makes the radius of a circle on the object itself (2A99C00).
+    pub scale: f32,
+    /// The offset of the first one, if it is a circle, which only a LiteCircleRange counts.
+    pub offset: Vec2,
+    /// Whether nothing scales or turns that object.
+    pub plain: bool,
+}
+
+impl Colliders {
+    /// Those of a range that adds boxes to its object by the table (2A942E8).
+    fn beside_boxes(self, f: &dyn Fields) -> Result<Vec<Shape>> {
+        if !self.plain {
+            let rule = Scope("require neither a scale nor a rotation");
+            return Err(f.reject("m_LocalScale", rule));
+        }
+        Ok(self.shapes)
+    }
+}
+
+/// Reads the fields of the class of a range.
+pub(crate) type RangeReader = fn(&mut dyn Fields, Colliders) -> Result<Arc<dyn RangeClass>>;
+
+/// UpdateExtend 2AB0130: each box, whatever overlaps it, grows by whole tiles at its front end alone.
+fn extended(shapes: &[Shape], extend: Fp) -> Vec<Shape> {
+    let more = round_int(extend.as_float()) as f32;
+    let grown = shapes.iter().map(|shape| match *shape {
+        Shape::Box { center, size } => {
+            let height = (size.1 + more).max(0.);
+            Shape::Box {
+                center: (center.0, center.1 + (height - size.1) * 0.5),
+                size: (size.0, height),
+            }
+        }
+        circle => circle,
+    });
+    grown.collect()
+}
+
+/// PhysicsRange, for its colliders as they are.
+#[derive(Debug)]
+struct Physics {
+    own: Vec<Shape>,
+    extendable: bool,
+}
+
+pub(in crate::parts) fn physics(f: &mut dyn Fields, own: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Physics {
+        extendable: f.truth("_extendable")?,
+        own: own.shapes,
+    }))
+}
+
+impl RangeClass for Physics {
+    fn init(&self, range: &mut Range, _: &RangeOptions, _: &RangeTable) {
+        if range.origin.is_none() {
+            range.origin = Some(self.own.clone());
+            range.shapes = self.own.clone();
+        }
+    }
+    fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
+        self.extendable.then(|| extended(shapes, extend))
+    }
+}
+
+/// AutoLoadBoxRange, for the tiles of a range of the table, and ConstBoxRange, which names it itself.
+#[derive(Debug)]
+struct Boxes {
+    /// `_rangeId` of a ConstBoxRange.
+    id: Option<Arc<str>>,
+    /// Without a known range its own colliders stay (2A942E8).
+    own: Vec<Shape>,
+    extendable: bool,
+}
+
+pub(in crate::parts) fn boxes(f: &mut dyn Fields, own: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Boxes {
+        extendable: f.truth("_extendable")?,
+        id: None,
+        own: own.beside_boxes(f)?,
+    }))
+}
+
+pub(in crate::parts) fn const_boxes(
+    f: &mut dyn Fields,
+    own: Colliders,
+) -> Result<Arc<dyn RangeClass>> {
+    let id = f.word("_rangeId");
+    Ok(Arc::new(Boxes {
+        extendable: f.truth("_extendable")?,
+        id: Some(id?.unwrap_or_default().into()),
+        own: own.beside_boxes(f)?,
+    }))
+}
+
+impl RangeClass for Boxes {
+    /// InitColliderIfNotByRangeId 2A93CE8.
+    fn init(&self, range: &mut Range, options: &RangeOptions, table: &RangeTable) {
+        let id = self.id.as_ref().or(options.id.as_ref());
+        let id = id.filter(|id| !id.is_empty());
+        if range.origin.is_some() && (id.is_none() || id == range.loaded.as_ref()) {
+            return;
+        }
+        let row = id.and_then(|id| table.get(&**id));
+        let shapes = row.map_or(&*self.own, |row| &row.boxes);
+        range.origin = Some(shapes.to_vec());
+        range.shapes = shapes.to_vec();
+        range.loaded = id.cloned();
+    }
+    fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
+        self.extendable.then(|| extended(shapes, extend))
+    }
+}
+
+/// CircleRange, whose first collider has the radius of the ability.
+#[derive(Debug)]
+struct Circle {
+    own: Colliders,
+    /// `_scaleble`: that radius is a factor of its own.
+    factor: bool,
+    extendable: bool,
+}
+
+impl Circle {
+    fn read(f: &mut dyn Fields, own: Colliders) -> Result<Self> {
+        let (factor, extendable) = (f.truth("_scaleble"), f.truth("_extendable"));
+        Ok(Self {
+            own,
+            factor: factor?,
+            extendable: extendable?,
+        })
+    }
+
+    /// InitCollidersIfNot 2A9BA08. Without a circle first (2A9B6C0) no radius counts. One that takes an
+    /// extension has the first radius that it is given as its own from then on.
+    fn make(&self, range: &mut Range, options: &RangeOptions) {
+        let first = range.origin.is_none();
+        let origin = range.origin.get_or_insert_with(|| self.own.shapes.clone());
+        range.shapes.clone_from(origin);
+        let own = origin.first_mut().zip(range.shapes.first_mut());
+        if let Some((Shape::Circle { radius: own, .. }, Shape::Circle { radius, .. })) = own {
+            let given = match options.radius {
+                unset if unset < 0. => *own,
+                factor if self.factor => *own * factor,
+                whole => whole,
+            };
+            *radius = given * self.own.scale;
+            if first && self.extendable {
+                *own = given;
+            }
+        }
+    }
+
+    /// UpdateExtend 2A9B880, which does not round.
+    fn grown(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
+        let mut shapes = self.extendable.then(|| shapes.to_vec())?;
+        if let Some(Shape::Circle { radius, .. }) = shapes.first_mut() {
+            *radius = (*radius + extend.as_float()) * self.own.scale;
+        }
+        Some(shapes)
+    }
+}
+
+pub(in crate::parts) fn circle(f: &mut dyn Fields, own: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Circle::read(f, own)?))
+}
+
+impl RangeClass for Circle {
+    fn init(&self, range: &mut Range, options: &RangeOptions, _: &RangeTable) {
+        self.make(range, options);
+    }
+    fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
+        self.grown(shapes, extend)
+    }
+}
+
+/// LiteCircleRange 2AAAA44: the units in the order of their table, by the distance alone, and without a limit.
+#[derive(Debug)]
+struct LiteCircle(Circle);
+
+pub(in crate::parts) fn lite_circle(
+    f: &mut dyn Fields,
+    own: Colliders,
+) -> Result<Arc<dyn RangeClass>> {
+    if f.truth("_useTTree")? {
+        return Err(f.reject(
+            "_useTTree",
+            Enemies("require 0: the dynamic tree comes with T12"),
+        ));
+    }
+    Ok(Arc::new(LiteCircle(Circle::read(f, own)?)))
+}
+
+impl RangeClass for LiteCircle {
+    fn init(&self, range: &mut Range, options: &RangeOptions, _: &RangeTable) {
+        self.0.make(range, options);
+    }
+    fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
+        self.0.grown(shapes, extend)
+    }
+    fn find_targets(
+        &self,
+        battle: &mut BattleController,
+        range: &Range,
+        at: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        let Some(&Shape::Circle { radius, .. }) = range.shapes.first() else {
+            return Some(Vec::new());
+        };
+        let own = Fp::from_float(radius);
+        let offset = self.0.own.offset;
+        let (x, y) = (at.0 + offset.0, at.1 + offset.1);
+        let mut found = battle.tables().all().to_vec();
+        found.retain(|&id| {
+            let [a, b, _] = battle.root_position(id);
+            let body = battle.unit(id).body.as_ref();
+            let body = body.expect("a run with a squad loads every body").radius;
+            // MathUtil.CheckDistance 99EBEC8.
+            let reach = own + Fp::from_float(body);
+            let square = Fp::from_float((x - a) * (x - a) + (y - b) * (y - b));
+            battle.alive(id) && square <= reach * reach && ask.takes(battle, id)
+        });
+        Some(found)
+    }
+    /// LitePhysicsUtil.FindTilesInCircleByMapPos_DISPOSE 2AAA788, in columns from the left.
+    fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
+        let Some(&Shape::Circle { radius, .. }) = range.shapes.first() else {
+            return Vec::new();
+        };
+        let radius = (radius / self.0.own.scale).max(0.);
+        let mut tiles: Vec<_> = battle.all_tiles().collect();
+        tiles.retain(|tile| {
+            let (x, y) = tile.center();
+            let square = (x - at.0) * (x - at.0) + (y - at.1) * (y - at.1);
+            square.sqrt() - radius <= EPS
+        });
+        tiles.sort_by_key(|tile| tile.col);
+        tiles
+    }
+}
+
+/// GlobalRange 2AA91CC: every unit, in the order of their table.
+#[derive(Debug)]
+struct Global;
+
+pub(in crate::parts) fn global(_: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Global))
+}
+
+impl RangeClass for Global {
+    fn find_targets(
+        &self,
+        battle: &mut BattleController,
+        _: &Range,
+        _: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        let units = battle.tables().all().to_vec();
+        let found = units
+            .into_iter()
+            .filter(|&id| battle.alive(id) && ask.takes(battle, id));
+        Some(found.take(MOST).collect())
+    }
+    fn find_tiles(&self, battle: &BattleController, _: &Range, _: Vec2) -> Vec<GridPosition> {
+        battle.all_tiles().collect()
+    }
+}
+
+/// GridPositionRange 2AA25B4: who is registered on the tiles beside that of the query, tile after tile. It asks
+/// neither whether they are alive nor whether it has them already, and has no limit.
+#[derive(Debug)]
+struct Grid(Vec<GridPosition>);
+
+pub(in crate::parts) fn grid(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    let mut tiles = Vec::new();
+    f.each("_gridPositions", &mut |tile| {
+        let (row, col) = (tile.whole("row"), tile.whole("col"));
+        tiles.push(GridPosition {
+            row: row?,
+            col: col?,
+        });
+        Ok(())
+    })?;
+    Ok(Arc::new(Grid(tiles)))
+}
+
+impl RangeClass for Grid {
+    fn find_targets(
+        &self,
+        battle: &mut BattleController,
+        range: &Range,
+        at: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        let tiles = self.find_tiles(battle, range, at).into_iter();
+        let units = tiles.flat_map(|tile| battle.units_on(tile));
+        let units = units.collect::<Vec<_>>().into_iter();
+        Some(units.filter(|&id| ask.takes(battle, id)).collect())
+    }
+    fn find_tiles(&self, battle: &BattleController, _: &Range, at: Vec2) -> Vec<GridPosition> {
+        let from = GridPosition::from_vector_position(at.0, at.1);
+        let tiles = self.0.iter().map(|to| GridPosition {
+            row: from.row + to.row,
+            col: from.col + to.col,
+        });
+        tiles.filter(|&tile| battle.on_map(tile)).collect()
+    }
+}
+
+/// EmptyRange 2AA5C48.
+#[derive(Debug)]
+struct Empty;
+
+pub(in crate::parts) fn empty(_: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Empty))
+}
+
+impl RangeClass for Empty {
+    fn find_targets(
+        &self,
+        _: &mut BattleController,
+        _: &Range,
+        _: Vec2,
+        _: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        None
+    }
+    fn find_tiles(&self, _: &BattleController, _: &Range, _: Vec2) -> Vec<GridPosition> {
+        Vec::new()
+    }
+}
