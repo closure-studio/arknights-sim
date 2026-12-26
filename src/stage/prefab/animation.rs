@@ -14,7 +14,8 @@ pub(super) struct Animations {
     /// `_mixSettings`: the animations, one that runs and the next, between which native plays another
     /// or, for an illegal pair, after which it does not play the next (26BB964-26BB9B8). `None` is
     /// any.
-    mixes: Vec<[Option<String>; 2]>,
+    mixes: Vec<Mix>,
+    pub(super) local_spine: bool,
     /// The faces whose events the bake record must hold; `None` without a record. Those of `animator` have none.
     pub(super) faces: Option<&'static [&'static str]>,
     /// By MountPointType: the point that no animation moves, of the front and then of the back.
@@ -55,14 +56,23 @@ fn clips<'a>(file: &'a Path, v: &'a Value) -> impl Iterator<Item = (&'a str, Opt
 }
 
 /// The two pairs of one of the `_mixSettings`. A name that cannot be read stands for any.
-fn pairs(entry: &Slot<'_, '_>) -> [[Option<String>; 2]; 2] {
+struct Mix {
+    pair: [Option<String>; 2],
+    between: Option<String>,
+}
+fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
     let text = |name| Some(entry.value(name)?.as_str()?.to_owned());
     let named = entry.is("acceptAllSource", 0);
     [
         ["sourceAnimName", "targetAnimName"],
         ["illegalSourceAnimName", "illegalTargetAnimName"],
     ]
-    .map(|[source, target]| [text(source).filter(|_| named), text(target)])
+    .map(|[source, target]| Mix {
+        pair: [text(source).filter(|_| named), text(target)],
+        between: (source == "sourceAnimName")
+            .then(|| text("mixAnimName"))
+            .flatten(),
+    })
 }
 
 impl ClipData {
@@ -70,6 +80,16 @@ impl ClipData {
     pub(super) fn front(&self) -> bool {
         self.shown.iter().eq(["Front"])
     }
+}
+
+fn marker(label: &Value) -> Option<Marker> {
+    Some(match label.as_str()? {
+        "OnAttack" => Marker::Attack,
+        "OnAttackFinished" => Marker::AttackFinished,
+        "OnStart" => Marker::Start,
+        "OnAbilityAnimEnd" => Marker::End,
+        _ => return None,
+    })
 }
 
 /// The keys that the states of a unit play.
@@ -81,7 +101,19 @@ impl Animations {
         let name = |key| Some(&self.rows.get(key)?.plays.as_ref()?.0);
         let played: BTreeSet<_> = keys.filter_map(name).collect();
         let plays = |name: &Option<String>| name.as_ref().is_none_or(|n| played.contains(n));
-        let mixed = self.mixes.iter().any(|pair| pair.iter().all(plays));
+        // 26BBA24/26BBAAC: a silent transition into another silent clip on a fixed body
+        // changes neither a marker nor a mount. An illegal pair can still suppress the target.
+        let silent = |key: &String| {
+            self.clips
+                .get(key)
+                .is_some_and(|c| c.duration.is_some() && c.events.values().all(Vec::is_empty))
+        };
+        let mixed = self.mixes.iter().any(|mix| {
+            mix.pair.iter().all(plays)
+                && !(self.local_spine
+                    && mix.between.as_ref().is_some_and(silent)
+                    && mix.pair[1].as_ref().is_some_and(silent))
+        });
         let rule = "require none between two animations that a unit which attacks plays in a run";
         f.check(!mixed, "_mixSettings", Abilities(rule));
     }
@@ -144,7 +176,7 @@ impl Animations {
         for key in ["Die", "Stun"] {
             let shown = self.plays(plays(key));
             let front = shown.is_none_or(|(clip, _)| clip.front());
-            f.check(!operator || front, key, Abilities(rule));
+            f.check(!operator || self.local_spine || front, key, Abilities(rule));
         }
     }
     /// An ability without a clip waits for OnAttack while Idle runs (2B94CA8), which is `key` here and
@@ -202,7 +234,10 @@ impl Animations {
         let settings = animator.get("_mixSettings");
         match settings.as_ref().map(Slot::elements) {
             Ok(Ok(settings)) => self.mixes.extend(settings.flat_map(|entry| pairs(&entry))),
-            _ => self.mixes.push([None, None]),
+            _ => self.mixes.push(Mix {
+                pair: [None, None],
+                between: None,
+            }),
         }
         for row in animator.get("_animations")?.elements()? {
             let text = |name| -> Result<String> {
@@ -285,6 +320,37 @@ impl Animations {
     }
 
     pub(super) fn spine(&mut self, face: usize, file: &Path, v: &Value) {
+        if self.local_spine {
+            for row in v["animations"].as_array().into_iter().flatten() {
+                let Some(name) = row[0].as_str() else {
+                    continue;
+                };
+                let clip = self.clip_mut(name);
+                for event in row[2].as_array().into_iter().flatten() {
+                    let Some(marker) = marker(&event[1]) else {
+                        continue;
+                    };
+                    let time = plain(file, &event[0]).bits().map(f32::from_bits);
+                    let Some(t) = time.ok().filter(|t| t.is_finite() && *t >= 0.) else {
+                        clip.invalid =
+                            Some(("events", Data("require finite nonnegative event times")));
+                        continue;
+                    };
+                    let events = clip.events.entry("Default".into()).or_default();
+                    if matches!(marker, Marker::Attack)
+                        && (!clip.faces.insert("Default".into())
+                            || t <= 0.
+                            || clip.event.replace(t).is_some())
+                    {
+                        clip.invalid = Some((
+                            "events",
+                            Abilities("require one matching OnAttack per face"),
+                        ));
+                    }
+                    events.push((t, marker));
+                }
+            }
+        }
         let mut seen = BTreeSet::new();
         for (name, time) in clips(file, v) {
             let clip = self.clip_mut(name);
@@ -317,13 +383,9 @@ impl Animations {
             let clip = self.clip_mut(name);
             let values = clip.events.entry(face.into()).or_default();
             let times = event[2].as_array().into_iter().flatten();
-            for (time, marker) in times.zip(event[3].as_array().into_iter().flatten()) {
-                let marker = match marker.as_str() {
-                    Some("OnAttack") => Marker::Attack,
-                    Some("OnAttackFinished") => Marker::AttackFinished,
-                    Some("OnStart") => Marker::Start,
-                    Some("OnAbilityAnimEnd") => Marker::End,
-                    _ => continue,
+            for (time, label) in times.zip(event[3].as_array().into_iter().flatten()) {
+                let Some(marker) = marker(label) else {
+                    continue;
                 };
                 if let Some(t) = plain(file, time)
                     .bits()

@@ -176,6 +176,9 @@ impl Modifier {
         let (kind, add) = (TargetType::Ep, DeltaType::Add);
         Self::new(kind, add, value, source, Some(target))
     }
+    pub(crate) fn hp(change: Fp, unit: ObjectPtr) -> Self {
+        Self::signed(TargetType::Hp, change, Some(unit), Some(unit))
+    }
     /// NewSp 29D1CC8.
     pub(crate) fn sp(change: Fp, source: Option<ObjectPtr>, target: ObjectPtr) -> Self {
         Self::signed(TargetType::Sp, change, source, Some(target))

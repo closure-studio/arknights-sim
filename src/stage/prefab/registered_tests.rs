@@ -63,6 +63,11 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "TraitTalent" => "Trait(",
         "AppearTalent" => "Appear(",
         "AppearSyncedTalent" => "Presence",
+        "RallyPointRebornTalent" | "DeckTalentToModifyCardData" | "SandboxHudPluginTalent" => {
+            "Ordinary"
+        }
+        "CardBuffWithSkill" => "WithSkill(",
+        "DeckManagedCardBuffTalent" => "Managed ",
         "FootBallHudPluginTalent" => "Bar",
         "SilenceableTalent" => "Silence(",
         "RebornTalent" | "ManualTriggerRebornTalent" => "Grant ",
@@ -313,6 +318,20 @@ fn shipped_skill_components_and_nodes() {
             };
             scan(&file, &raw, None);
             Shipped::scan(&dir, None, &[], |file, value, h| scan(file, value, Some(h)));
+            for key in [
+                "skill/skchr_nearl2_2",
+                "character/char_1014_nearl2",
+                "token/token_10014_bstalk_crab",
+                "token/trap_409_xbwood",
+                "token/trap_494_xbasky",
+            ] {
+                Shipped::scan(
+                    Path::new("tests/deploy_prefabs"),
+                    Some(key),
+                    &[],
+                    |file, value, h| scan(file, value, Some(h)),
+                );
+            }
             // The only class that none of those has.
             let (all, ball) = (Path::new("prefab_data"), Some("enemy/enemy_4015_musucr"));
             Shipped::scan(all, ball, &[], |file, value, h| scan(file, value, Some(h)));

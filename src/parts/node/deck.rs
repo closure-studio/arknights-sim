@@ -15,7 +15,6 @@ type Node = Result<Box<dyn ActionNode>>;
 struct Gift {
     data: Arc<BuffData>,
     next: bool,
-    hand: bool,
     special: bool,
     switch: bool,
 }
@@ -28,7 +27,8 @@ impl Gift {
             &[("ALL_THE_TIME", false), ("UNTIL_NEXT_SPAWN", true)],
             Data("require ALL_THE_TIME or UNTIL_NEXT_SPAWN"),
         )?;
-        let hand = d.bool("affectInHand")?;
+        // Only Legion puts cards in hand (2DA4A88, 2DAAF10); not the card panel.
+        d.ignore(Unused::P6, &["affectInHand"]);
         let special = d.bool("ignoreSpecialBuild")?;
         let switch = !d.bool("wontSpawnWhenRallyPointSwitch")?;
         d.ignore(
@@ -51,7 +51,6 @@ impl Gift {
         Ok(Self {
             data,
             next,
-            hand,
             special,
             switch,
         })
@@ -65,20 +64,16 @@ impl Gift {
             given,
             key,
             next: self.next,
-            in_hand: self.hand,
             ignore_special: self.special,
             on_switch: self.switch,
         });
-        if self.hand {
-            b.refresh_card_snapshot(c);
-        }
+        b.refresh_card_snapshot(c);
     }
 }
 #[derive(Debug)]
 struct Create {
     gift: Gift,
     who: Target,
-    random: bool,
     hand: bool,
     except_tokens: bool,
     only_tokens: bool,
@@ -87,10 +82,15 @@ struct Create {
     check: bool,
 }
 pub(in crate::parts) fn create(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if v.bool("_randomOneDeckCard")? {
+        return Err(v.reject(
+            "_randomOneDeckCard",
+            crate::read::Rule::Cards("requires UnityEngine.Random (3238A74)"),
+        ));
+    }
     Ok(Box::new(Create {
         gift: Gift::read(v, site)?,
         who: target(v, "_target")?,
-        random: v.bool("_randomOneDeckCard")?,
         hand: v.bool("_filterIsInHand")?,
         except_tokens: v.bool("_exceptTokenAndTrap")?,
         only_tokens: v.bool("_onlyTokenAndTrap")?,
@@ -123,7 +123,7 @@ impl ActionNode for Create {
             .map_or(PlayerSide::Default, |id| b.unit(id).player_side);
         let key = &self.gift.data.key;
         let has = |b: &B, c| b.card(c).grants.iter().any(|g| g.key == *key);
-        let mut cards: Vec<_> = b
+        let cards: Vec<_> = b
             .hand(side)
             .filter(|&c| {
                 let data = b.card_data(c);
@@ -137,11 +137,6 @@ impl ActionNode for Create {
                     && (!self.only || same)
             })
             .collect();
-        if self.random && !cards.is_empty() {
-            let i = b.random_imp().range_int(0, cards.len() as i32);
-            cards.swap(0, i as usize);
-            cards.truncate(1);
-        }
         for c in cards {
             if !self.check || !has(b, c) {
                 self.gift.give(b, c, board, key.to_string());
@@ -213,6 +208,61 @@ pub(in crate::parts) fn swap(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Nod
         gift: Gift::read(v, site)?,
     }))
 }
+#[test]
+fn preferred_right_card_can_pair_twice() {
+    use crate::engine::{
+        Blackboard, Buff,
+        action::{ActionList, BUFF},
+        edited_neighbours,
+    };
+    let (mut b, id, _) = edited_neighbours(|r| {
+        let mut third = r.squad[0].clone();
+        third.member.card = 3;
+        r.squad.push(third);
+    });
+    let cards: Vec<_> = b.hand(b.unit(id).player_side).collect();
+    let a = b.unit(id).parts[0].clone();
+    let mut extra = Blackboard::default();
+    extra.put("pairs", Value::Number(2.));
+    b.merge_ability_board(&a, &extra);
+    let board = b.ability(&a).board.clone();
+    let data = Arc::new(BuffData::from(Buff {
+        key: "swap".into(),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    }));
+    let node = Swap {
+        who: Target::Target,
+        all: Selector::default(),
+        right: Selector::default(),
+        count: "pairs".into(),
+        min: "minimum".into(),
+        gift: Gift {
+            data,
+            next: false,
+            special: false,
+            switch: false,
+        },
+        emit: false,
+    };
+    let list = ActionList::new(vec![Box::new(node)]);
+    let mut snapshot = b.snapshot();
+    snapshot.target = Some(id);
+    assert!(
+        list.node(0)
+            .execute(&mut b, Some(&board), BUFF, &mut snapshot)
+    );
+    let count = |i: usize| {
+        b.card(cards[i])
+            .grants
+            .iter()
+            .filter(|g| g.key.starts_with("swap#"))
+            .count()
+    };
+    assert_eq!([count(0), count(1), count(2)], [1, 1, 2]);
+}
+
 impl ActionNode for Swap {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -252,15 +302,19 @@ impl ActionNode for Swap {
                     continue;
                 }
                 while right > left + 1
-                    && (used[right - 1] || prefer && !self.right.verify(b, None, cards[right - 1]))
+                    && (if prefer {
+                        !self.right.verify(b, None, cards[right - 1])
+                    } else {
+                        used[right - 1]
+                    })
                 {
                     right -= 1;
                 }
                 if right <= left + 1 {
                     break;
                 }
-                right -= 1;
-                for (i, j) in [(left, right), (right, left)] {
+                // 31D1F98 advances only the left index. The first pass can reuse a right card.
+                for (i, j) in [(left, right - 1), (right - 1, left)] {
                     used[i] = true;
                     prices.push((
                         b.card_data(cards[i]).member.card,

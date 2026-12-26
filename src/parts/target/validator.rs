@@ -55,6 +55,9 @@ pub(in crate::parts) fn related(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(class))
 }
 impl ValidatorClass for Related {
+    fn uses_options(&self) -> bool {
+        false
+    }
     fn check(
         &self,
         b: &mut BattleController,
@@ -128,6 +131,9 @@ pub(in crate::parts) fn single_id(f: &mut dyn Fields) -> Result<Validator> {
     )
 }
 impl ValidatorClass for SingleId {
+    fn uses_options(&self) -> bool {
+        false
+    }
     // 2B53358: failed TryGetString retains the component value.
     fn set_data(&self, b: &Blackboard, s: &mut States) {
         s.add(

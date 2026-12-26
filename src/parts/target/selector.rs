@@ -601,8 +601,18 @@ impl Preference {
         match self {
             Self::Flyer => !battle.on_ground(id),
             Self::Way(way) => battle.all_apply_way(id) & way != 0,
-            // Enemy.CheckHasFilterTag 2B7F9D0. No operator has one (2B66304).
-            Self::Tagged(tag) => battle.is_enemy(id) && battle.enemy(id).tags.contains(tag),
+            // Trap.CheckHasFilterTag 2BC2E98 adds its own tags to the character rule.
+            Self::Tagged(tag) => {
+                if battle.is_enemy(id) {
+                    battle.enemy(id).tags.contains(tag)
+                } else {
+                    battle
+                        .character_data(id)
+                        .token
+                        .as_ref()
+                        .is_some_and(|t| t.filter_tags.contains(tag))
+                }
+            }
             Self::Buffed {
                 key,
                 sourced,

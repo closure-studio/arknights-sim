@@ -16,6 +16,7 @@ pub(in crate::stage) struct SelectorPrefab {
     path_id: i64,
     class: Arc<dyn SelectorClass>,
     range: Option<(i64, RangeData)>,
+    my_tile: Option<(i64, RangeData)>,
     children: Vec<SelectorPrefab>,
 }
 
@@ -34,12 +35,14 @@ impl SelectorPrefab {
         Search {
             class: self.class,
             range: self.range.map(|(_, range)| range),
+            my_tile: self.my_tile.map(|(_, range)| range),
             children: self.children.into_iter().map(Self::search).collect(),
         }
     }
     /// It in a unit, which has each component once.
     pub fn set_up(&self, searches: &mut Searches) -> SelectorId {
         let range = self.range.clone().map(|range| searches.range(range));
+        let my_tile = self.my_tile.clone().map(|range| searches.range(range));
         let class = self.class.clone();
         let children = self.children.iter().map(|v| v.set_up(searches)).collect();
         searches.selector(
@@ -47,6 +50,7 @@ impl SelectorPrefab {
             SelectorData {
                 class,
                 range,
+                my_tile,
                 children,
             },
         )
@@ -172,6 +176,20 @@ fn read_selector(
             .and_then(|s| s.target(&h.ids))
             .map_err(|_| missing())?;
     }
+    let my_tile = if d.declares("_myTileRange") && Raw(f, d).truth("_alwaysIncludeMyTile")? {
+        ability::reference(f, h, d, "_myTileRange")?
+            .map(|k| {
+                let component = h
+                    .components
+                    .get(&k)
+                    .filter(|c| modes::is_range(c.name))
+                    .ok_or_else(|| f.reject("_myTileRange", Data("require a local range")))?;
+                read_range(f, h, component)
+            })
+            .transpose()?
+    } else {
+        None
+    };
     d.close(f);
     let rule = Data("require a selector of units, or of tiles for a trigger of tiles");
     f.check(class.finds_tiles() == tiles, name, rule);
@@ -183,6 +201,7 @@ fn read_selector(
         path_id: component.id,
         class,
         range,
+        my_tile,
         children,
     })
 }
@@ -192,6 +211,14 @@ pub(super) fn range(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<
     let mut beside = h.components.values().filter(|c| c.owner == owner);
     let range = beside.find(|c| modes::is_range(c.name));
     let range = range.ok_or_else(|| f.reject("range", Data("require one on its object")))?;
+    read_range(f, h, range)
+}
+fn read_range(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    range: &Component<'_>,
+) -> Checked<(i64, RangeData)> {
+    let owner = range.owner;
     let class = short(range.name);
     let own = &f.below(&format!("{class}."));
     let read = find(RANGES, class).ok_or_else(|| {

@@ -2,7 +2,22 @@
 use super::BattleSide;
 use crate::engine::{BattleController, Blackboard, CardRef, Fp, ObjectPtr, Panel};
 
+/// DeckAura callbacks run under the deck lock (278AEA4/278B638).
+pub(crate) trait DeckAura:
+    Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe
+{
+    fn group(&self) -> &str;
+    fn priority(&self) -> i32 {
+        0
+    }
+    fn enable(&self, b: &mut BattleController);
+    fn disable(&self, _: &mut BattleController) {}
+    fn dirty(&self, b: &mut BattleController);
+}
+pub(crate) type Aura = std::sync::Arc<dyn DeckAura>;
+
 pub(crate) trait DeckModifier {
+    fn price_first(&self) -> bool;
     fn priority(&self, board: &Blackboard) -> Option<i32>;
     fn init(&self, board: &Blackboard, init: &mut DeckInit);
     fn apply(
@@ -42,6 +57,7 @@ pub(crate) struct ShotPair {
     pub logic: String,
     pub graphic: String,
     pub muzzle: super::MountKind,
+    pub skin_logic: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -69,7 +85,7 @@ pub(crate) struct Deployment {
     pub specific_die: bool,
     pub fixed: bool,
     pub refund_cap: f32,
-    pub conditions: Vec<TileCondition>,
+    pub conditions: Vec<crate::parts::tile::Condition>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -80,16 +96,42 @@ pub(crate) struct Overlap {
     pub professions: Option<i32>,
     pub linked: bool,
     pub any: bool,
+    pub disabled: bool,
+    pub sources: Vec<String>,
+    pub uids: Vec<u32>,
+    pub denied: BTreeSet<String>,
 }
 impl Overlap {
-    pub fn accepts(&self, key: &str, profession: i32, linked: bool) -> bool {
-        if self.excluded.iter().any(|id| id == key) {
+    /// 2BF20D0–22EC: remove only one registration, even for the same source.
+    pub fn source(&mut self, key: &str, uid: u32, remove: bool) {
+        fn change<T: PartialEq>(v: &mut Vec<T>, x: T, remove: bool) {
+            if !remove {
+                v.push(x);
+            } else if let Some(i) = v.iter().position(|k| *k == x) {
+                v.remove(i);
+            }
+        }
+        if uid != 0 {
+            change(&mut self.uids, uid, remove);
+        } else if !key.is_empty() {
+            change(&mut self.sources, key.to_owned(), remove);
+        }
+    }
+    pub fn accepts(&self, key: &str, uid: u32, profession: i32, linked: bool) -> bool {
+        if self.disabled || self.denied.contains(key) || self.excluded.iter().any(|id| id == key) {
             return false;
         }
         // 2BF0814–840 seeds the accumulator with relationship && OR, not a fold identity.
         let mut allowed = self.linked && linked && self.any;
         for hit in [
-            self.ids.as_ref().map(|ids| ids.iter().any(|id| id == key)),
+            (self.ids.is_some() || !self.sources.is_empty() || !self.uids.is_empty()).then(|| {
+                self.ids
+                    .iter()
+                    .flatten()
+                    .chain(&self.sources)
+                    .any(|id| id == key)
+                    || self.uids.contains(&uid)
+            }),
             self.professions.map(|m| m & profession != 0),
         ]
         .into_iter()
@@ -103,25 +145,6 @@ impl Overlap {
         }
         allowed
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum TileCondition {
-    Options {
-        buildable: Option<i32>,
-        passable: Option<i32>,
-        advanced: Option<i32>,
-        excluded: i32,
-    },
-    NoEnemies(Vec<String>),
-    Blackboard(String, String),
-    Overlap {
-        exclude_host: bool,
-        excluded: Vec<String>,
-    },
-    Adjacent(String, i32),
-    Water,
-    LinkedToken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +184,8 @@ pub(crate) struct TokenData {
     pub sync_sp: bool,
     pub resource: bool,
     pub trap: bool,
+    pub filter_tags: Vec<String>,
+    pub offset: crate::stage::GridPosition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +268,8 @@ pub(crate) struct Card {
     pub scale: Fp,
     pub delta: i32,
     pub cap_offset: Fp,
+    pub combo: bool,
+    pub combo_unchanged: bool,
     pub advance: i32,
     pub buffs: Vec<CardBuff>,
     pub grants: Vec<Grant>,
@@ -253,7 +280,6 @@ pub(crate) struct Card {
 pub(crate) struct Grant {
     pub key: String,
     pub given: super::AbilityBuff,
-    pub in_hand: bool,
     pub next: bool,
     pub ignore_special: bool,
     pub on_switch: bool,
@@ -265,6 +291,8 @@ pub(crate) struct CardBuff {
     pub board: Blackboard,
     pub ratio: bool,
     pub owner: ObjectPtr,
+    pub stack_key: String,
+    pub advance: i32,
     pub uid: Option<u32>,
     pub source: Option<crate::engine::BuffId>,
     pub life: Lifetime,

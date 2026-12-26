@@ -1,5 +1,6 @@
 //! Modifiers made by card talents. Targets are cards, not the current incarnation of their owner.
 pub(super) mod hold;
+pub(crate) mod managed;
 pub(crate) mod modifier;
 use crate::engine::{
     BattleController as B, Blackboard, BlackboardValue as Value, CardRef, Fp, ObjectPtr,
@@ -55,7 +56,7 @@ fn operator_price(card: &Card, step: Fp, cap: Fp, overridden: Option<(i32, i32)>
 
 type Class = Arc<dyn TalentClass>;
 #[derive(Debug, Default)]
-pub(super) struct Selector {
+pub(crate) struct Selector {
     categories: i32,
     group: Option<String>,
     branch: Option<String>,
@@ -87,11 +88,9 @@ impl Selector {
         Ok(s)
     }
     /// Deck.CardSelector.Verify 279F204. The source really is a card, even during preview.
-    pub(super) fn verify(&self, b: &B, source: Option<CardRef>, target: CardRef) -> bool {
+    pub(crate) fn verify(&self, b: &B, source: Option<CardRef>, target: CardRef) -> bool {
         let data = b.card_data(target);
-        let card = b.card(target);
-        if self.shown && (data.token.as_ref().is_some_and(|t| t.hidden) || !card.reasons.is_empty())
-        {
+        if self.shown && !b.shown_in_list(target) {
             return false;
         }
         if self.state && b.hidden_by_state(target) {
@@ -119,6 +118,7 @@ impl Selector {
 struct Targets {
     count: Selector,
     min: usize,
+    track: bool,
     apply: Option<Selector>,
 }
 impl Targets {
@@ -133,11 +133,8 @@ impl Targets {
                 } else {
                     v.ignore(Unused::Native, &["selectorWhenGetBuff"]);
                 }
-            } else if matches!(kind, Kind::Runtime(..)) && v.truth("trackSourceCardInCardBuff")? {
-                return Err(v.reject(
-                    "trackSourceCardInCardBuff",
-                    Cards("require untracked card modifiers"),
-                ));
+            } else if matches!(kind, Kind::Runtime(..)) {
+                t.track = v.truth("trackSourceCardInCardBuff")?;
             }
             Ok(())
         })?;
@@ -146,12 +143,11 @@ impl Targets {
 }
 #[derive(Debug)]
 struct BuffRow {
-    in_hand: bool,
     next: bool,
     ignore_special: bool,
     on_switch: bool,
 }
-fn read_buffs(d: &mut dyn Fields) -> Result<Vec<BuffRow>> {
+fn read_buffs(d: &mut (impl Fields + ?Sized)) -> Result<Vec<BuffRow>> {
     let mut list = Vec::new();
     d.each("_deckBuffs", &mut |v| {
         let life = v.member(
@@ -169,8 +165,8 @@ fn read_buffs(d: &mut dyn Fields) -> Result<Vec<BuffRow>> {
                 Cards("require no out-of-hand or durance effect"),
             ));
         }
+        v.ignore(Unused::P6, &["affectInHand"]); // Legion only (2DA4A88).
         list.push(BuffRow {
-            in_hand: v.truth("affectInHand")?,
             next: life == 1,
             ignore_special: v.truth("ignoreSpecialBuild")?,
             on_switch: !v.truth("wontSpawnWhenRallyPointSwitch")?,
@@ -197,6 +193,16 @@ enum Kind {
 }
 fn part(kind: Kind, targets: Targets) -> Class {
     Arc::new(Talent { kind, targets })
+}
+pub(super) fn avatar(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(
+        Unused::Battle,
+        &[
+            "_overrideAvatarIdViaLevel",
+            "_overrideAvatarIdViaSkillLevel",
+        ],
+    );
+    super::talent::ordinary(d)
 }
 pub(super) fn initial(_: &mut dyn Fields) -> Result<Class> {
     Ok(part(Kind::Initial, Targets::default()))
@@ -282,18 +288,25 @@ impl TalentClass for Talent {
     }
 }
 impl crate::entity::card::DeckModifier for Talent {
+    fn price_first(&self) -> bool {
+        matches!(self.kind, Kind::Cost)
+    }
     fn priority(&self, board: &Blackboard) -> Option<i32> {
         match self.kind {
             Kind::Cost if self.targets.count.overrides => {
                 Some(board.int("cost").unwrap_or(0).saturating_abs())
             }
-            Kind::Runtime(n, ..) if self.targets.count.overrides => {
+            Kind::Runtime(n, ..) if self.targets.track && self.targets.count.overrides => {
                 Some(board.int("runtime_cost").unwrap_or(n).saturating_abs())
             }
             _ => None,
         }
     }
     fn init(&self, board: &Blackboard, init: &mut crate::entity::card::DeckInit) {
+        // ProcessDeckModifier 278A1D4 restores the default on every unsuccessful hook.
+        if !matches!(self.kind, Kind::Runtime(..)) {
+            init.cap = None;
+        }
         let cost = |default| board.int("cost").unwrap_or(default);
         match &self.kind {
             Kind::Initial => init.initial += cost(0),
@@ -322,6 +335,11 @@ impl crate::entity::card::DeckModifier for Talent {
             return;
         }
         let board = &spec.data.board;
+        let key = if t.track {
+            b.card_data(source).member.character.clone()
+        } else {
+            String::new()
+        };
         let card = b.card_mut(target);
         let rows = match &self.kind {
             Kind::Cost => {
@@ -333,16 +351,17 @@ impl crate::entity::card::DeckModifier for Talent {
                 return;
             }
             Kind::Misc(free, kind, mask, ignore) => {
-                if *free {
+                if board.truth("dont_occupy_deploy_cnt").unwrap_or(*free) {
                     card.base.occupy = 0;
                 }
-                card.base.buildable |= *kind;
-                card.base.advanced |= *mask;
-                card.base.ignore_types |= *ignore;
+                card.base.buildable |= board.int("buildable_type").unwrap_or(*kind);
+                card.base.advanced |= board.int("advanced_buildable_mask").unwrap_or(*mask);
+                card.base.ignore_types |= board
+                    .int("ignore_buildable_type_tile_types")
+                    .unwrap_or(*ignore);
                 return;
             }
             Kind::Runtime(cost, scale, offset, state) => {
-                card.advance |= *state;
                 let mut data = Blackboard::default();
                 for (key, n) in [
                     ("value", board.int("runtime_cost").unwrap_or(*cost) as f32),
@@ -356,13 +375,15 @@ impl crate::entity::card::DeckModifier for Talent {
                 }
                 card.buffs.push(CardBuff {
                     checker: None,
-                    key: String::new(),
+                    key,
+                    advance: *state,
+                    stack_key: String::new(),
                     board: data,
                     ratio: false,
                     owner: ObjectPtr::NULL,
                     uid: None,
                     source: None,
-                    life: Lifetime::Permanent,
+                    life: Lifetime::Next,
                 });
                 return;
             }
@@ -385,7 +406,6 @@ impl crate::entity::card::DeckModifier for Talent {
                 ignore_special: row.ignore_special,
                 on_switch: row.on_switch,
                 next: row.next,
-                in_hand: row.in_hand,
             });
         }
     }

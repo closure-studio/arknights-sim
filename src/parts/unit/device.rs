@@ -55,6 +55,12 @@ fn token_fields(d: &mut dyn Fields) -> Result<Token> {
     };
     // Of the panel that tells of a tile (isFunctional 29942C8).
     d.ignore(Unused::Battle, &["_hideTileOptions"]);
+    if d.truth("_tokenCanBeOverlapDontAddTileBuff")? {
+        return Err(d.reject(
+            "_tokenCanBeOverlapDontAddTileBuff",
+            crate::read::Rule::Cards("require false until tile buff suppression (T14)"),
+        ));
+    }
     let data = TokenData {
         policy,
         side,
@@ -73,6 +79,8 @@ fn token_fields(d: &mut dyn Fields) -> Result<Token> {
         sync_sp: false,
         resource: false,
         trap: false,
+        filter_tags: vec![],
+        offset: crate::stage::GridPosition { row: 0, col: 0 },
     };
     Ok(Token {
         base: CharacterClass::read(d)?,
@@ -97,6 +105,7 @@ struct Trap {
 fn trap_fields(d: &mut dyn Fields) -> Result<Trap> {
     let mut base = token_fields(d)?;
     base.data.trap = true;
+    base.data.filter_tags = d.words("_filterTag")?;
     base.data.sync_sp = d.truth("_syncSpViaTiles")?;
     let custom = d.truth("_customInitHpRatio")?;
     let delay = d.truth("_customRecycleDelay")?;
@@ -200,6 +209,11 @@ impl UnitClass for Giant {
 pub(super) fn giant(d: &mut dyn Fields) -> Result<Class> {
     let mut trap = trap_fields(d)?;
     trap.base.data.rewrite_all = d.truth("_rewriteTileOptionsOnAllLocateTiles")?;
+    d.below("_locateRangeOffset", &mut |v| {
+        trap.base.data.offset =
+            crate::stage::GridPosition::from_vector_position(v.real("x")?, v.real("y")?);
+        Ok(())
+    })?;
     let least = d.real("_minBlockDistToTarget")?;
     Ok(Arc::new(Giant { base: trap, least }))
 }
@@ -222,10 +236,6 @@ impl UnitClass for Rally {
     fn base(&self) -> Option<&dyn UnitClass> {
         Some(&self.base)
     }
-    fn bear_unit(&self, b: &mut B, id: I) {
-        b.character_mut(id).first_rally = true;
-        self.base.bear_unit(b, id);
-    }
     fn withdrawable(&self, b: &B, id: I) -> bool {
         self.base.withdrawable(b, id) && b.character(id).category != 2
     }
@@ -243,7 +253,6 @@ impl UnitClass for Rally {
     /// SwitchCategory 2BB9218: both directions clear, only TRAP_OR_ITEM signals fake death.
     fn switch_category(&self, b: &mut B, id: I, category: i32) {
         self.base.switch_category(b, id, category);
-        b.character_mut(id).first_rally = false;
         if !self.kept.is_empty() {
             b.clear_buffs_but(id, &self.kept, true);
         }

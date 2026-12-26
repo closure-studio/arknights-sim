@@ -104,9 +104,6 @@ impl BattleController {
         self.skill_mut(id).state.count = 0;
         self.skill(id).class.clone().init(self, id);
         self.skill_event(id, SkillEvent::OnInit);
-        if self.unit(id).dummy {
-            self.skill_event(id, SkillEvent::Dummy);
-        }
     }
     pub(crate) fn attach_main_skill(&mut self, id: InstanceId) {
         let a = self.main_skill(id);

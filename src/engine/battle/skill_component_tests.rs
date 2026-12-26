@@ -343,7 +343,7 @@ fn ammunition_is_latched_capped_discarded_and_reset_by_the_tick() {
     )
     .class;
     let mut make = |maximum| {
-        let mut data = spec(EmptyAbility);
+        let mut data = spec(EmptyAbility(false));
         data.behaviours.push(Arc::new(EventCounter {
             event: AbilityEvent::SpellOn,
             alternate: false,
@@ -429,7 +429,7 @@ fn range_switch_affects_new_dynamic_bindings_not_live_ones() {
     b.unit_mut(id).default_mode = 0;
     let register = |b: &mut BattleController| {
         b.register_dynamic(id, "new".into(), &assignment(), true, |b, _| {
-            b.make_abilities(id, &[spec(EmptyAbility)]).pop()
+            b.make_abilities(id, &[spec(EmptyAbility(false))]).pop()
         })
     };
     register(&mut b);

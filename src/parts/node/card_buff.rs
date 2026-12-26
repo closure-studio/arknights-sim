@@ -79,10 +79,12 @@ impl ActionNode for Add {
         let Some(source) = s.buff else {
             return false;
         };
-        let Some(c) = b
-            .action_target(s, self.target)
-            .and_then(|id| b.related_card(id, self.linked))
-        else {
+        let Some(c) = b.action_target(s, self.target).and_then(|id| {
+            if self.linked && (!b.is_character(id) || b.character_data(id).is_token()) {
+                return None;
+            }
+            b.related_card(id, self.linked)
+        }) else {
             return false;
         };
         let card = b.card(c);
@@ -93,19 +95,29 @@ impl ActionNode for Add {
         let Some(data) = buffs.data(source.uid) else {
             return false;
         };
-        let key = buffs.group(source.uid).unwrap_or(&data.key);
+        let stack_key = buffs.group(source.uid).unwrap_or(&data.key);
         if self.limit {
             let Some(board) = buffs.board(source.uid) else {
                 return true;
             };
             let max = b.board(Some(board)).int("max_stack_cnt").unwrap_or(1);
-            if key.is_empty()
-                || card.buffs.iter().filter(|item| item.key == key).count() as i32 >= max
+            if stack_key.is_empty()
+                || card
+                    .buffs
+                    .iter()
+                    .filter(|item| item.stack_key == stack_key)
+                    .count() as i32
+                    >= max
             {
                 return true;
             }
         }
-        let key = self.key.as_deref().unwrap_or(key).to_owned();
+        let key = self
+            .key
+            .as_deref()
+            .filter(|k| !k.is_empty())
+            .unwrap_or(&data.key)
+            .to_owned();
         let board = if self.inherit {
             b.board(given).clone()
         } else {
@@ -121,11 +133,6 @@ impl ActionNode for Add {
             _ => Lifetime::Limited(Fp::from_float(board.number("duration").unwrap_or(0.))),
         };
         let owner = ObjectPtr::new(b, source.target);
-        let uid = buffs
-            .source(source.uid)
-            .and_then(|p| p.lock(b))
-            .filter(|&id| b.is_character(id))
-            .map(|id| b.character(id).card_uid);
         b.add_card_buff(
             c,
             CardBuff {
@@ -134,7 +141,9 @@ impl ActionNode for Add {
                 life,
                 board,
                 owner,
-                uid,
+                uid: None,
+                stack_key: stack_key.to_owned(),
+                advance: 0,
                 source: Some(source),
                 ratio: self.ratio,
             },
@@ -236,7 +245,7 @@ impl ActionNode for Finish {
         &self,
         b: &mut Battle,
         _: NodeRef<'_>,
-        _: Option<&BoardRef>,
+        board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
@@ -250,28 +259,49 @@ impl ActionNode for Finish {
             Self::Key { ignore: true, .. } => sides.push(PlayerSide::Default),
             _ => sides.push(b.unit(own.target).player_side),
         }
+        if matches!(self, Self::Key { ignore: false, .. }) && !b.is_character(own.target) {
+            return false;
+        }
+        let uid = if matches!(
+            self,
+            Self::Key {
+                uid: true,
+                all: true,
+                ..
+            }
+        ) {
+            b.board(board)
+                .text("card_uid")
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or_default()
+        } else {
+            0
+        };
         let mine = b.card_of(own.target);
         for side in sides {
             for c in b.hand(side).collect::<Vec<_>>() {
+                match self {
+                    Self::Key {
+                        all: true,
+                        uid: true,
+                        ..
+                    } if b.card_data(c).member.card != uid => continue,
+                    Self::Key {
+                        all: false,
+                        only: true,
+                        ..
+                    } if mine != Some(c) => continue,
+                    _ => {}
+                }
                 let buffs = &mut b.card_mut(c).buffs;
-                let n = buffs.len();
+                if buffs.is_empty() {
+                    continue;
+                }
                 buffs.retain(|buff| match self {
                     Self::Owner => buff.source != Some(own) || buff.owner != owner,
-                    Self::Key {
-                        key,
-                        uid,
-                        ignore,
-                        only,
-                        ..
-                    } => {
-                        (*only && mine != Some(c))
-                            || (!ignore && *uid && buff.owner != owner)
-                            || key.as_ref().is_none_or(|k| k != &buff.key)
-                    }
+                    Self::Key { key, .. } => key.as_ref().is_none_or(|k| k != &buff.key),
                 });
-                if buffs.len() != n {
-                    b.recompute_card(c);
-                }
+                b.recompute_card(c);
             }
         }
         true

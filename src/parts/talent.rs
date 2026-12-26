@@ -12,6 +12,11 @@ pub(crate) type Reader = fn(&mut dyn Fields) -> Result<Class>;
 #[derive(Debug)]
 pub(crate) struct Ordinary;
 impl TalentClass for Ordinary {}
+/// SandboxHudPluginTalent 2A908AC/2A90BE0 only registers the HUD plugin.
+pub(super) fn sandbox_hud(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(Unused::Battle, &["_pluginName"]);
+    ordinary(d)
+}
 pub(super) fn ordinary(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Ordinary))
 }

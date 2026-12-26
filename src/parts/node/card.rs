@@ -31,6 +31,16 @@ enum Action {
     Reset(bool),
     Refresh,
     Limits(bool, String, String, i32, i32),
+    OverlapId(String, bool, bool),
+    Exclude(Vec<String>, bool),
+    OverlapAll {
+        same: bool,
+        except_self: bool,
+        operators: bool,
+        remove: bool,
+        uid: bool,
+    },
+    OverlapEffect(bool),
     Category(i32),
     Reborn,
     First,
@@ -227,8 +237,89 @@ pub(in crate::parts) fn category(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 pub(in crate::parts) fn reborn(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     command(target(v, "_target")?, Action::Reborn)
 }
+pub(in crate::parts) fn overlap_id(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_target")?,
+        Action::OverlapId(
+            v.word("_sourceId")?.unwrap_or_default(),
+            v.bool("_useBlackboardId")?,
+            v.bool("_isRemove")?,
+        ),
+    )
+}
+pub(in crate::parts) fn overlap_exclude(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_target")?,
+        Action::Exclude(v.words("_sourceIds")?, v.bool("_isRemove")?),
+    )
+}
+pub(in crate::parts) fn overlap_all(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_target")?,
+        Action::OverlapAll {
+            same: v.bool("_verifyPlayerSide")?,
+            except_self: v.bool("_exceptSelf")?,
+            operators: v.bool("_exceptTokenAndTrap")?,
+            remove: v.bool("_isRemove")?,
+            uid: v.bool("_useUid")?,
+        },
+    )
+}
+pub(in crate::parts) fn overlap_effect(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_target")?,
+        Action::OverlapEffect(v.bool("_isOverlapTakeEffect")?),
+    )
+}
 pub(in crate::parts) fn first(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     command(Target::Target, Action::First)
+}
+
+#[test]
+fn overlap_actions_and_empty_withdraw_use_the_resolved_target() {
+    use crate::engine::{
+        action::{ActionList, BUFF},
+        edited_neighbours,
+    };
+    let (mut b, id, other) = edited_neighbours(|_| {});
+    let board = b.ability(&b.unit(id).parts[0]).board.clone();
+    let mut snapshot = b.snapshot();
+    snapshot.target = Some(id);
+    let key = b.character_data(other).member.character.clone();
+    let uid = b.character(other).card_uid;
+    let mut run = |b: &mut Battle, action| {
+        let list = ActionList::new(vec![command(Target::Target, action).unwrap()]);
+        list.node(0).execute(b, Some(&board), BUFF, &mut snapshot)
+    };
+    assert!(!run(&mut b, Action::WithdrawTokens(false, false, None)));
+    assert!(!run(
+        &mut b,
+        Action::Recharge("cnt".into(), false, false, false)
+    ));
+    b.character_mut(id).build_condition.overlap.any = true;
+    assert!(run(
+        &mut b,
+        Action::OverlapAll {
+            same: true,
+            except_self: true,
+            operators: true,
+            remove: false,
+            uid: true
+        }
+    ));
+    let allowed = |b: &Battle| {
+        b.character(id)
+            .build_condition
+            .overlap
+            .accepts(&key, uid, 1, false)
+    };
+    assert!(allowed(&b));
+    assert!(run(&mut b, Action::Exclude(vec![key.clone()], false)));
+    assert!(!allowed(&b));
+    assert!(run(&mut b, Action::Exclude(vec![key.clone()], true)));
+    assert!(allowed(&b));
+    assert!(run(&mut b, Action::OverlapEffect(false)));
+    assert!(!allowed(&b));
 }
 
 impl ActionNode for Command {
@@ -259,7 +350,7 @@ impl ActionNode for Command {
             Action::RemoveTimer => b.modify_cost_timer(id, None),
             Action::Rate(key, n, mul) => {
                 let rate = number(key, *n);
-                if rate <= 0. {
+                if rate == 0. {
                     return false;
                 }
                 b.multiply_cost_period(id, if *mul { rate } else { 1. / rate });
@@ -317,7 +408,13 @@ impl ActionNode for Command {
             }
             Action::KillTokens(_, buff) | Action::WithdrawTokens(_, _, buff) => {
                 let list: Vec<Id> = b.token_or_host(id).take(128).collect();
+                if list.is_empty() && matches!(self.action, Action::WithdrawTokens(..)) {
+                    return false;
+                }
                 for token in list {
+                    if !b.character_data(token).is_token() {
+                        continue;
+                    }
                     if buff
                         .as_ref()
                         .is_some_and(|key| b.enabled_buffs(token, key, By::Anyone).next().is_none())
@@ -339,11 +436,78 @@ impl ActionNode for Command {
                     }
                 }
             }
+            // 335969C–335A348. Only the live instance gains the extra sources.
+            Action::OverlapId(..)
+            | Action::Exclude(..)
+            | Action::OverlapAll { .. }
+            | Action::OverlapEffect(_)
+                if !b.is_character(id) =>
+            {
+                return false;
+            }
+            Action::OverlapId(key, read, remove) => {
+                let key = if *read {
+                    data.text("key").unwrap_or_default().to_owned()
+                } else {
+                    key.clone()
+                };
+                b.character_mut(id)
+                    .build_condition
+                    .overlap
+                    .source(&key, 0, *remove);
+            }
+            Action::Exclude(keys, remove) => {
+                let set = &mut b.character_mut(id).build_condition.overlap.denied;
+                for key in keys.iter().filter(|s| !s.is_empty()) {
+                    if *remove {
+                        set.remove(key);
+                    } else {
+                        set.insert(key.clone());
+                    }
+                }
+            }
+            Action::OverlapEffect(enabled) => {
+                b.character_mut(id).build_condition.overlap.disabled = !*enabled
+            }
+            Action::OverlapAll {
+                same,
+                except_self,
+                operators,
+                remove,
+                uid,
+            } => {
+                let side = b.unit(id).player_side;
+                let sides = if *same {
+                    vec![side]
+                } else {
+                    b.active_sides().collect()
+                };
+                for side in sides {
+                    for c in b.hand(side).collect::<Vec<_>>() {
+                        let d = b.card_data(c);
+                        if *except_self && d.member.card == b.character_data(id).member.card
+                            || *operators && d.profession & 639 == 0
+                        {
+                            continue;
+                        }
+                        let (key, number) = if *uid {
+                            (String::new(), d.member.card)
+                        } else {
+                            (d.member.character.clone(), 0)
+                        };
+                        b.character_mut(id)
+                            .build_condition
+                            .overlap
+                            .source(&key, number, *remove);
+                    }
+                }
+            }
             Action::First => {
                 return b
                     .token_or_host(id)
                     .take(128)
-                    .any(|t| b.is_rally(t) && b.character(t).first_rally);
+                    .find(|&t| b.is_rally(t))
+                    .is_some_and(|t| b.character(t).category == 2);
             }
             Action::Reborn => return b.rally_reborn(id, true),
             Action::Category(cat) => {
@@ -356,44 +520,59 @@ impl ActionNode for Command {
                 if deploy.is_empty() || stack.is_empty() {
                     return false;
                 }
-                let Some(c) = b.related_card(id, *linked) else {
+                if !b.is_character(id) || b.character_data(id).linked == 0 {
                     return false;
+                }
+                let Some(c) = b
+                    .related_card(id, *linked)
+                    .filter(|&c| b.card_data(c).token.as_ref().is_some_and(|t| !t.infinite))
+                else {
+                    return true;
                 };
                 let (max, cap) = (
                     data.int(deploy).unwrap_or(*first),
                     data.int(stack).unwrap_or(*second),
                 );
                 let card = b.card_mut(c);
-                card.max_deploy = max;
-                card.max_stack = cap;
+                card.max_deploy += max;
+                card.max_stack += cap;
             }
             Action::Recharge(key, finish, refresh, force) => {
-                let Some(c) = b.related_card(id, true) else {
+                if !b.is_character(id) || b.character_data(id).linked == 0 {
                     return false;
-                };
-                return b.recharge(
-                    c,
-                    data.int(key).unwrap_or(1),
-                    *finish,
-                    *refresh,
-                    force.then_some(true),
-                );
+                }
+                let n = data.int(key).unwrap_or(1);
+                if let Some(c) = b.token_card(id) {
+                    b.recharge(c, n, *finish, *refresh, force.then_some(true));
+                    b.notify_deck(c.side);
+                }
             }
             Action::Reset(wait) => {
-                let Some(c) = b.related_card(id, true) else {
+                if !b.is_character(id) || b.character_data(id).linked == 0 {
                     return false;
-                };
-                let card = b.card_mut(c);
-                card.restart();
-                if !wait {
-                    card.remaining = Some(Fp::default());
+                }
+                if let Some(c) = b.token_card(id) {
+                    let card = b.card_mut(c);
+                    card.timer_period = Fp::from(
+                        card.snapshot
+                            .int(crate::entity::Attribute::RespawnTime)
+                            .max(0),
+                    );
+                    card.remaining = Some(if *wait {
+                        card.timer_period
+                    } else {
+                        Fp::default()
+                    });
+                    b.notify_deck(c.side);
                 }
             }
             Action::Refresh => {
-                let Some(c) = b.related_card(id, true) else {
+                let Some(c) = b.token_card(id) else {
                     return false;
                 };
-                b.refresh_respawn(c);
+                if b.card(c).state == crate::entity::card::CardState::Respawning {
+                    b.refresh_respawn(c);
+                }
             }
         }
         true

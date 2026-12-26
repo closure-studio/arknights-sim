@@ -291,20 +291,103 @@ impl Attributes {
     /// _CalculateAttributeValue 26FFE48. The set enumerates its places in ascending order (8DB4E54-EB8),
     /// which shows where scalers are multiplied and truncated.
     fn calculate(&self, attribute: Attribute, buffs: &Buffs) -> Fp {
-        let (zero, one) = (Fp::from(0), Fp::from(1));
-        let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);
         let places = self.modifying.get(&attribute).into_iter();
         let modifying = places.flat_map(|own| own.places.iter().flatten());
-        for terms in modifying.filter_map(|&uid| buffs.terms(uid, attribute)) {
-            addition = addition + terms.addition;
-            multiplier = multiplier + terms.multiplier;
-            last = last + terms.final_addition;
-            scale = scale * terms.final_scaler;
-        }
-        let raw = self.raw.get(attribute);
-        let value = ((raw + addition) * multiplier.max(zero) + last) * scale;
+        let value = modified(
+            self.raw.get(attribute),
+            modifying.filter_map(|&uid| buffs.terms(uid, attribute)),
+        );
         let range = self.ranges.get(&attribute).copied();
         keep(range.unwrap_or_else(|| attribute.range()), value)
+    }
+}
+
+fn modified<'a>(raw: Fp, modifiers: impl Iterator<Item = &'a Terms>) -> Fp {
+    let (zero, one) = (Fp::from(0), Fp::from(1));
+    let (mut addition, mut multiplier, mut last, mut scale) = (zero, one, zero, one);
+    for terms in modifiers {
+        addition = addition + terms.addition;
+        multiplier = multiplier + terms.multiplier;
+        last = last + terms.final_addition;
+        scale = scale * terms.final_scaler;
+    }
+    ((raw + addition) * multiplier.max(zero) + last) * scale
+}
+
+impl Panel {
+    /// DeckBuffContainer 2795910, CheckAffectInDeckAndDummy 2797524: no unit or buff instance.
+    pub(crate) fn with_grants(mut self, grants: &[super::card::Grant]) -> Self {
+        use super::OverrideType;
+        // 27957DC, 2797BCC: a wrapper reads the first entry per attribute from its own board,
+        // even for a modifier whose ordinary Buff would use a literal or fetch from the source.
+        struct Wrapper<'a> {
+            key: &'a str,
+            priority: i32,
+            count: i32,
+            cap: i32,
+            values: BTreeMap<Attribute, (Operation, Fp)>,
+        }
+        let mut active: Vec<Wrapper<'_>> = Vec::new();
+        for g in grants
+            .iter()
+            .filter(|g| g.given.data.template.as_deref() == Some("empty"))
+        {
+            let data = &g.given.data;
+            let mut board = (*g.given.board).clone();
+            board.assign(&data.board);
+            let mut values = BTreeMap::new();
+            let mut sum = Fp::default();
+            for change in &data.changes {
+                let a = change.attribute;
+                let value = Fp::from_float(board.number(a.row().name).unwrap_or_default());
+                sum = sum + value;
+                values.entry(a).or_insert((change.operation, value));
+            }
+            // 2798014 sums the named attributes including scalers, unless priorityBBKeys wins.
+            let priority = if data.priority.is_none() && data.priority_keys.is_empty() {
+                (sum * Fp::from(1000)).round().as_int()
+            } else {
+                data.priority(&board, &BTreeMap::new())
+            };
+            let key = if g.key.is_empty() { &data.key } else { &g.key };
+            let kind = data.limits.kind;
+            if kind != OverrideType::Unique {
+                if let Some(old) = active.iter_mut().find(|old| old.key == key) {
+                    if kind == OverrideType::Stack {
+                        old.count = (old.count + 1).min(old.cap);
+                    } else if priority > old.priority {
+                        old.priority = priority;
+                        old.values = values;
+                    }
+                    continue;
+                }
+            }
+            active.push(Wrapper {
+                key,
+                priority,
+                count: 1,
+                cap: board.int("max_stack_cnt").unwrap_or(1),
+                values,
+            });
+        }
+        if !active.is_empty() {
+            for row in ATTRIBUTES {
+                let a = row.attribute;
+                let values: Vec<_> = active
+                    .iter()
+                    .filter_map(|w| {
+                        let &(op, value) = w.values.get(&a)?;
+                        let mut t = Terms::default();
+                        *t.of(op) = value * Fp::from(w.count);
+                        Some(t)
+                    })
+                    .collect();
+                if !values.is_empty() {
+                    self.set(a, a.clamp(modified(self.get(a), values.iter())));
+                }
+            }
+        }
+        self
     }
 }
 

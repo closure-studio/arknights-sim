@@ -364,7 +364,25 @@ pub(in crate::parts) fn demetr(f: &mut dyn Fields, _: Colliders) -> Result<Arc<d
         col: f.word("_locatedColBBKey")?.unwrap_or_default(),
     }))
 }
+impl Demetr {
+    fn center(&self, b: &BattleController, id: InstanceId) -> GridPosition {
+        let board = &b.shared(id).board;
+        match (board.int(&self.row), board.int(&self.col)) {
+            (Some(row), Some(col)) if row != -1 && col != -1 => GridPosition { row, col },
+            _ => b.root_tile(id),
+        }
+    }
+}
 impl RangeClass for Demetr {
+    // OnInit 2AA0BF0 freezes the unfiltered list. Only the filters run again on a query.
+    fn initialized(&self, b: &mut BattleController, r: &crate::engine::RangeRef, id: InstanceId) {
+        if b.is_character(id) {
+            let tiles = self
+                .offsets
+                .find_tiles(b, b.grid_range(r), self.center(b, id).center());
+            b.update_grids(r, id, tiles);
+        }
+    }
     fn holds(&self, b: &BattleController, r: &Range, from: Vec2, at: Vec2) -> bool {
         self.find_tiles(b, r, from)
             .contains(&GridPosition::from_vector_position(at.0, at.1))
@@ -373,16 +391,12 @@ impl RangeClass for Demetr {
         let Some(id) = r.owner.lock(b).filter(|&id| b.is_character(id)) else {
             return vec![];
         };
-        let board = &b.shared(id).board;
-        let center = match (board.int(&self.row), board.int(&self.col)) {
-            (Some(row), Some(col)) if row != -1 && col != -1 => GridPosition { row, col },
-            _ => b.root_tile(id),
-        };
+        let center = self.center(b, id);
         let token = (!b.unit(id).dummy)
             .then(|| b.token_or_host(id).next())
             .flatten()
             .filter(|&x| b.alive(x));
-        let mut tiles = self.offsets.find_tiles(b, r, center.center());
+        let mut tiles = r.grids.to_vec();
         tiles.retain(|&g| {
             self.options.as_ref().is_none_or(|o| o.accepts(b, g))
                 && (!self.reachable || b.stage().reachable(MotionMode::Walk, g, center))
@@ -483,17 +497,44 @@ impl RangeClass for Aphris {
         r.grids
             .contains(&GridPosition::from_vector_position(at.0, at.1))
     }
-    fn find_tiles(&self, _: &BattleController, r: &Range, _: Vec2) -> Vec<GridPosition> {
-        r.grids.to_vec()
+    fn contains_target(
+        &self,
+        b: &BattleController,
+        r: &crate::engine::RangeRef,
+        target: InstanceId,
+    ) -> bool {
+        let tiles = &b.grid_range(r).grids;
+        if b.is_enemy(target) {
+            tiles.contains(&b.root_tile(target))
+                || b.enemy(target).sub_tiles.iter().any(|g| tiles.contains(g))
+        } else if b.character(target).build_condition.extra_range.is_some() {
+            b.character(target)
+                .occupied
+                .iter()
+                .any(|g| tiles.contains(g))
+        } else {
+            tiles.contains(&b.root_tile(target))
+        }
+    }
+    fn find_tiles(&self, b: &BattleController, r: &Range, at: Vec2) -> Vec<GridPosition> {
+        let start = GridPosition::from_vector_position(at.0, at.1);
+        if r.owner.lock(b).is_some_and(|id| b.root_tile(id) == start) {
+            r.grids.to_vec()
+        } else {
+            vec![]
+        }
     }
     fn find_targets(
         &self,
         b: &mut BattleController,
         r: &Range,
-        _: Vec2,
+        at: Vec2,
         ask: &Ask<'_>,
     ) -> Option<Vec<InstanceId>> {
-        Some(on_tiles(b, r.grids.to_vec(), ask))
+        let mut found = on_tiles(b, self.find_tiles(b, r, at), ask);
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|id| seen.insert(*id));
+        Some(found)
     }
 }
 fn on_tiles(b: &mut BattleController, tiles: Vec<GridPosition>, ask: &Ask<'_>) -> Vec<InstanceId> {

@@ -46,7 +46,10 @@ struct Row<'r, 'a, 't> {
 }
 pub(in crate::stage) fn registered(name: &str) -> bool {
     let Some(name) = name.strip_prefix("Torappu.Battle.Abilities.") else {
-        return name == "Torappu.Battle.EmptyAbility";
+        return matches!(
+            name,
+            "Torappu.Battle.EmptyAbility" | "Torappu.Battle.EmptyActiveAbility"
+        );
     };
     find(ABILITIES, name).is_some()
         || find(BEHAVIOURS, name).is_some()
@@ -55,6 +58,7 @@ pub(in crate::stage) fn registered(name: &str) -> bool {
 fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
         "Torappu.Battle.EmptyAbility" => Some("EmptyAbility"),
+        "Torappu.Battle.EmptyActiveAbility" => Some("EmptyActiveAbility"),
         name => name.strip_prefix("Torappu.Battle.Abilities."),
     }
 }

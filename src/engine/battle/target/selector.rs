@@ -22,6 +22,7 @@ pub(crate) struct SelectorData {
     pub class: Arc<dyn SelectorClass>,
     /// The range beside it, which a RangeSelector takes as it awakes (2B18FF4).
     pub range: Option<RangeId>,
+    pub my_tile: Option<RangeId>,
     pub children: Vec<crate::entity::SelectorId>,
 }
 
@@ -30,6 +31,7 @@ pub(crate) struct SelectorData {
 pub(crate) struct Search {
     pub class: Arc<dyn SelectorClass>,
     pub range: Option<RangeData>,
+    pub my_tile: Option<RangeData>,
     pub children: Vec<Search>,
 }
 
@@ -53,6 +55,7 @@ pub(crate) struct Selector {
     /// still the same unit (2B186E8, 2B147F4). 0 for one of a unit, which goes with it.
     pub object: u32,
     pub range: Option<RangeRef>,
+    pub my_tile: Option<RangeRef>,
     pub given: Given,
     /// m_targetOptions, for the side that its unit had at the last reset.
     pub options: Option<TargetOptions>,
@@ -168,6 +171,7 @@ impl BattleController {
         &mut self,
         data: SelectorData,
         range: Option<RangeRef>,
+        my_tile: Option<RangeRef>,
         children: Vec<SelectorRef>,
         owner: ObjectPtr,
     ) -> SelectorRef {
@@ -177,6 +181,7 @@ impl BattleController {
             owner,
             object: 0,
             range,
+            my_tile,
             ability: None,
             given,
             options: None,
@@ -228,12 +233,14 @@ impl BattleController {
         let children = children.map(|own| self.make_shot_selector(own)).collect();
         let range = search.range.clone();
         let range = range.map(|data| self.make_free_range(data));
+        let my_tile = search.my_tile.clone().map(|d| self.make_free_range(d));
         let data = SelectorData {
             class: search.class.clone(),
+            my_tile: None,
             range: None,
             children: Vec::new(),
         };
-        self.make_selector(data, range, children, ObjectPtr::NULL)
+        self.make_selector(data, range, my_tile, children, ObjectPtr::NULL)
     }
     fn hand_selector(&mut self, selector: &SelectorRef, owner: ObjectPtr) {
         let object = owner.lock(self).map_or(0, |id| self.unit(id).object);
@@ -305,7 +312,10 @@ impl BattleController {
         });
         let own = self.selectors.get_mut(selector);
         (own.options, own.extra) = (options, extra);
-        if let Some(range) = own.range.clone() {
+        for range in [own.range.clone(), own.my_tile.clone()]
+            .into_iter()
+            .flatten()
+        {
             self.reset_range(&range, &ability.range, &ability.board);
         }
         self.selector(selector).class.clone().bound(self, selector);
@@ -335,9 +345,8 @@ impl BattleController {
 
     /// CheckTargetIn 2B18B9C, by where the unit stands.
     pub(crate) fn selector_holds(&self, selector: &SelectorRef, target: InstanceId) -> bool {
-        let [x, y, _] = self.root_position(target);
         let range = self.selector(selector).range.as_ref();
-        range.is_some_and(|range| self.range_holds(range, (x, y)))
+        range.is_some_and(|range| self.range_holds_target(range, target))
     }
 
     pub(crate) fn find_projectiles(&self, selector: &SelectorRef) -> Vec<ObjectPtr> {
@@ -361,6 +370,14 @@ impl BattleController {
         at: Vec2,
     ) -> Option<Vec<InstanceId>> {
         let range = self.selector(from).range.clone()?;
+        self.search_geometry(selector, &range, at)
+    }
+    pub(crate) fn search_geometry(
+        &mut self,
+        selector: &SelectorRef,
+        range: &RangeRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
         let own = self.selectors.get(selector);
         // One that no ability has reset finds no one.
         let options = own.options.clone()?;
@@ -368,7 +385,7 @@ impl BattleController {
             options: &options,
             by: selector,
         };
-        self.find_in_range(&range, at, &ask)
+        self.find_in_range(range, at, &ask)
     }
 
     /// RangeSelector.FindTiles 2B16AD0 around where its unit is.

@@ -176,6 +176,7 @@ impl Finder {
             path,
             SelectorData {
                 class,
+                my_tile: None,
                 range,
                 children: Vec::new(),
             },
@@ -611,6 +612,7 @@ fn group_passes_input_and_verifies_only_the_filtered_head() {
         -1000,
         SelectorData {
             class: group,
+            my_tile: None,
             range: None,
             children: vec![key, key],
         },
@@ -628,6 +630,83 @@ fn group_passes_input_and_verifies_only_the_filtered_head() {
     let class = b.selector(&child).class.clone();
     assert!(class.verify_target(&mut b, &child, &mut list));
     assert_eq!(list, [first]);
+}
+
+#[test]
+fn linked_search_appends_own_geometry_and_checks_relationship_without_side_options() {
+    let (mut b, owner, [held, near]) = field([(1., 1.), (5., 4.)]);
+    let token = b
+        .operators()
+        .map(|(id, _)| id)
+        .find(|&id| id != owner)
+        .unwrap();
+    let data = b.character(token).data;
+    let uid = b.character(owner).card_uid;
+    let entry = &mut Arc::make_mut(&mut b.running_game().run).squad[data];
+    entry.linked = uid;
+    entry.token = super::deck_tests::linked(crate::entity::card::Policy::Queued).squad[1]
+        .token
+        .clone();
+    let link = part(
+        &json!({"_isTargetEnemy":false,"_isOwnerEnemy":false,"_checkIsSameHost":false,"_targetOptions":options()}),
+        find(VALIDATORS, "TokenOrHostTargetValidator").unwrap(),
+    );
+    let a = b.unit(owner).parts[0].clone();
+    b.set_validator(&a, &link);
+    assert!(b.validator_takes(&link, &a, token, false));
+    assert!(!b.validator_takes(&link, &a, owner, false));
+    let f = select(
+        &Finder::circle(2., json!({})),
+        "AdvancedSelectorWithHostOrTokenRange",
+        json!({"_fetchHost":false,"_onlyBlockedTargets":true,"_withoutSecondaryFilter":true,"_showRangeInDisplay":true,"_onlyHostOrTokenRangeEffectIfExist":true,"_alwaysIncludeMyTile":true,"_maxNum":4,"_postFilter":0}),
+    );
+    b.unit_mut(token).block.list = vec![held];
+    let s = f.give(&mut b, owner);
+    assert_eq!(b.find_targets(&s).unwrap(), [held]);
+    b.selector_mut(&s).my_tile = b.selector(&s).range.clone();
+    assert_eq!(b.find_targets(&s).unwrap(), [held, near]);
+    assert!(b.selector_contains(&s, (5., 4.), false));
+    let allies = select(
+        &Finder::circle(10., json!({})),
+        "AllyBlockedAdvancedSelector",
+        json!({"_onlyForToken":true,"_targetSide":"ALLY","_targetMotion":"ALL","_postFilter":0}),
+    );
+    assert_eq!(allies.found(&b, owner), [held]);
+    b.add_buff(held, None, flagged("flag", Flag::Invincible))
+        .unwrap();
+    assert!(allies.found(&b, owner).is_empty());
+}
+
+#[test]
+fn frozen_and_turning_ranges_keep_their_own_origins() {
+    let (mut b, owner, [e, _]) = field([(0., 0.); 2]);
+    let here = b.root_tile(owner);
+    let s=Finder::all("DemetrGridPositionRange",json!({"_gridPositions":[{"row":0,"col":0}],"_checkOptions":false,"_checkReachability":false,"_checkTileEmptyExceptOwnerAndToken":false,"_locatedRowBBKey":"r","_locatedColBBKey":"c"})).give(&mut b,owner);
+    let r = b.selector(&s).range.clone().unwrap();
+    b.shared_data(owner)
+        .put("r", crate::engine::BlackboardValue::Number(1.));
+    b.shared_data(owner)
+        .put("c", crate::engine::BlackboardValue::Number(1.));
+    assert_eq!(b.find_tiles_in_range(&r, here.center()), [here]);
+    let s = Finder::all(
+        "AphrisRange",
+        json!({"_infinite":false,"_extendLengthEveryValidateChar":0,"_extendLengthBbKey":""}),
+    )
+    .give(&mut b, owner);
+    let r = b.selector(&s).range.clone().unwrap();
+    b.update_grids(&r, owner, vec![here, here]);
+    assert!(b.find_tiles_in_range(&r, (1., 1.)).is_empty());
+    assert_eq!(
+        b.find_targets(&s)
+            .unwrap()
+            .iter()
+            .filter(|&&id| id == owner)
+            .count(),
+        1
+    );
+    assert!(!b.selector_holds(&s, e));
+    b.enemy_mut(e).sub_tiles.push(here);
+    assert!(b.selector_holds(&s, e));
 }
 
 #[test]
@@ -1472,6 +1551,7 @@ fn a_forward_extension_reaches_the_ranges_that_follow() {
         -9,
         SelectorData {
             class,
+            my_tile: None,
             range,
             children: Vec::new(),
         },

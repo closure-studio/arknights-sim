@@ -74,7 +74,7 @@ impl BattleController {
             .tile
             .is_some_and(|t| t.category_changed)
         {
-            self.change_token_category(id, self.character(id).category);
+            self.token_category_changed(id);
         }
         if self
             .character_data(id)
@@ -165,6 +165,9 @@ impl BattleController {
     }
     pub(super) fn change_token_category(&mut self, id: Id, category: i32) {
         self.character_mut(id).category = category;
+    }
+    /// 2BAD6DC invokes this on a flagged mode change, not on Token.SwitchCategory 2BB9388.
+    fn token_category_changed(&mut self, id: Id) {
         self.restart_main_trigger(id);
         self.mode.clone().retry_global_buffs(self, id, true);
         self.mode.clone().tile_category_changed(self, id);

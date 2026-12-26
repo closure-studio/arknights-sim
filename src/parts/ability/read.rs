@@ -326,7 +326,7 @@ impl Row<'_> {
         self.index("_coolDownAbilityIndex", index)
     }
 }
-fn tiles<T: AbilityClass + 'static>(r: &mut Row<'_>, base: T) -> Result<Class> {
+fn tiles<T: AbilityClass + 'static>(r: &mut Row<'_>, force: bool, base: T) -> Result<Class> {
     r.ignore(
         Unused::Battle,
         &[
@@ -345,7 +345,7 @@ fn tiles<T: AbilityClass + 'static>(r: &mut Row<'_>, base: T) -> Result<Class> {
     );
     Ok(Arc::new(tile::Tiles {
         base,
-        face: r.truth("_faceToTile")?,
+        face: r.truth("_faceToTile")?.then_some(force),
         include: r.truth("_alwaysIncludeInputTargetRootTile")?,
         root: r.truth("_useOwnerRootTileAsTargetSource")?,
     }))
@@ -359,7 +359,7 @@ fn tile_action(r: &mut Row<'_>) -> Result<tile::Action> {
 }
 pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
-    tiles(r, action)
+    tiles(r, action.base.force_face, action)
 }
 pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
     let attack = r.attack(true);
@@ -373,7 +373,7 @@ pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
             .truth("_useCachedAtkOnly")?
             .then_some(r.truth("_transferSource")?),
         waits: r.truth("_waitForProjectileInvalid")?,
-        keeps: true,
+        keeps: false,
         tells_end: r.truth("_fireAttackFinishWhenProjectileInvalid")?,
         anim_end: Some(r.real("_minPostDelayWhenProjectileInvalid")?),
         tells_start: false,
@@ -388,7 +388,7 @@ pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
         keep: r.truth("_notClearProjectileOnCastStart")?,
         clear: r.truth("_finishProjectileWhenCastStart")?,
     };
-    tiles(r, projectile)
+    tiles(r, projectile.base.base.base.force_face, projectile)
 }
 pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
     let base = tile_action(r)?;
@@ -421,7 +421,7 @@ pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
         force: r.truth("_forceSpawn")?,
         refresh: r.truth("_refreshTokenCardCooldown")?,
     };
-    tiles(r, token)
+    tiles(r, token.base.base.force_face, token)
 }
 pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(scale::HostAttack))
@@ -562,6 +562,19 @@ pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
         twice: r.truth("_updateTwiceIfTraceTargetIsNull")?,
         reached: r.buffs("_reachedBuffs")?,
     }))
+}
+pub(in crate::parts) fn prohibit(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    r.passive(buffs);
+    let mut offsets = vec![];
+    r.each("_rangeGridPositions", &mut |g| {
+        offsets.push(crate::stage::GridPosition {
+            row: g.whole("row")?,
+            col: g.whole("col")?,
+        });
+        Ok(())
+    })?;
+    Ok(Arc::new(passive::Prohibit(offsets)))
 }
 pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
@@ -893,7 +906,10 @@ pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
 }
 
 pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
-    Ok(Arc::new(action::EmptyAbility))
+    Ok(Arc::new(action::EmptyAbility(false)))
+}
+pub(in crate::parts) fn empty_active(_: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(action::EmptyAbility(true)))
 }
 pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.animated()?))

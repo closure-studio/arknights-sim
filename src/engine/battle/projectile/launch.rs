@@ -52,11 +52,12 @@ impl BattleController {
             .projectile_data(&pair.graphic)
             .expect("validated skin graphic projectile");
         let owner = owner.unwrap();
-        let start = match shot.start {
-            Aim::Mount(p, crate::entity::MountKind(2)) if p.lock(self) == Some(owner) => {
-                self.aim_at(owner, pair.muzzle)
-            }
-            other => other,
+        // 26DFAD0: only a skin with battle logic enabled requires the original muzzle.
+        let muzzle = matches!(&shot.start,Aim::Mount(p, crate::entity::MountKind(2)) if p.lock(self)==Some(owner));
+        let start = if !pair.skin_logic || muzzle {
+            self.aim_at(owner, pair.muzzle)
+        } else {
+            shot.start
         };
         let player = self.unit(owner).player_side;
         let first = self.allocate(player, None);

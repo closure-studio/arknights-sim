@@ -62,6 +62,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
 ];
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
+    ("CardBuffWithSkill", Plain(card::managed::skill)),
     ("BuffDuringSkill", Plain(skill::during)),
     ("BuffAfterSkill", Plain(skill::after)),
     ("SkillSubTalents", Plain(skill::subtalents)),
@@ -84,10 +85,14 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
 ];
 pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("Talent", talent::ordinary),
+    // 2A827A4 retains a HUD reference; 2A7D920 changes only the card avatar.
+    ("RallyPointRebornTalent", talent::ordinary),
+    ("DeckTalentToModifyCardData", card::avatar),
     ("DeckTalentToAddMaxCost", card::initial),
     ("DeckTalentToModifyRespawnMaxMultiplier", card::scale),
     ("DeckTalentToAddCardCost", card::cost),
     ("DeckTalentToAddMinCostWithBuff", card::minimum),
+    ("DeckManagedCardBuffTalent", card::managed::talent),
     ("DeckBuffTalent", card::buffs),
     ("DeckTalentToModifyHealScaleByCost", card::heal),
     ("DecklikeRuntimeCostTalent", card::runtime),
@@ -105,6 +110,7 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("AppearTalent", talent::appear),
     ("AppearSyncedTalent", talent::presence),
     ("SilenceableTalent", talent::silence),
+    ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("FootBallHudPluginTalent", super::unit::bar),
     ("ProbAdditionNextAtkTalent", talent::addition),
     ("ProbReplaceNextAtkTalent", talent::replace),
@@ -215,6 +221,10 @@ nodes! {
     ("CheckBuildableTypeOfCharacterRootTile", card_node::root),
     ("RespawnCharacter", super::node::respawn::read),
     ("Withdraw", card_node::withdraw),
+    ("ModifyOverlapSourceId",card_node::overlap_id),
+    ("ModifyOverlapExcludeSourceId",card_node::overlap_exclude),
+    ("ModifyOverlapSourceIdWithAllCardId",card_node::overlap_all),
+    ("ModifyOverlapTakeEffect",card_node::overlap_effect),
     ("WithdrawTokens", card_node::withdraw_tokens),
     ("KillTokens", card_node::kill),
     ("RechargeToken", card_node::recharge),
@@ -354,6 +364,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AuraAbilityRealCheck", Ability(ability::real_check)),
     ("EliminateProjectileAbility", Ability(ability::eliminate)),
     ("EmptyAbility", Ability(ability::empty)),
+    ("EmptyActiveAbility", Ability(ability::empty_active)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
     ("GlobalAuraAbility", Ability(ability::global)),
     ("Heal", Scaled(ability::heals, "heal_scale")),
@@ -367,6 +378,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Scaled(ability::multi_ranged, "atk_scale"),
     ),
     ("PassiveAttachmentAbility", Ability(ability::attachment)),
+    ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveBuffAbility", Ability(ability::passive)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
@@ -381,6 +393,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
 
 /// `Torappu.Battle.Abilities.<class>` of what stands beside an ability.
 pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
+    ("Svash2DeckAuraBehaviour", card::managed::aura),
     ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("AbilityEventCounter", ability::counter),
     ("BuffAfterAffecting", ability::after_affecting),

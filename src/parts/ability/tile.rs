@@ -11,7 +11,7 @@ use crate::stage::GridPosition as Grid;
 #[derive(Debug)]
 pub(crate) struct Tiles<T> {
     pub base: T,
-    pub face: bool,
+    pub face: Option<bool>,
     pub include: bool,
     pub root: bool,
 }
@@ -59,10 +59,9 @@ impl<T: AbilityClass + 'static> AbilityClass for Tiles<T> {
         found || b.allows_no_target(a)
     }
     fn face(&self, b: &mut B, a: &AbilityRef) {
-        if let Some(&first) = b.ability(a).cast.tiles.first().filter(|_| self.face) {
-            b.face_point(b.ability_owner(a), first.center(), false);
-        } else {
-            self.base.face(b, a);
+        self.base.face(b, a);
+        if let Some((force, &first)) = self.face.zip(b.ability(a).cast.tiles.first()) {
+            b.face_point(b.ability_owner(a), first.center(), force);
         }
     }
     fn cast_on_targets(&self, b: &mut B, a: &AbilityRef, effects: &Effects) -> bool {
@@ -73,6 +72,13 @@ impl<T: AbilityClass + 'static> AbilityClass for Tiles<T> {
                 |b| b.cast_on_tile(a, at, effects),
             );
             i += 1;
+            if !b.ability(a).cast.active {
+                break;
+            }
+            if !b.owner_can_spell(a) {
+                b.finish_cast(a, crate::entity::FinishReason::OwnerDead, false);
+                break;
+            }
         }
         i != 0
     }
@@ -90,7 +96,11 @@ impl AbilityClass for Action {
         self.actions.purpose()
     }
     fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, _: Grid, _: &Effects) {
-        b.run_ability_actions(a, &self.actions);
+        let owner = b.ability(a).owner;
+        b.within(
+            |ctx| ctx.target = Some(owner),
+            |b| b.run_ability_actions(a, &self.actions),
+        );
     }
 }
 #[derive(Debug)]
@@ -138,7 +148,16 @@ impl AbilityClass for ById {
     }
     /// AbstractSpawnTokenOnTileAbility 3040680 and SpawnTokenOnTileByIDAbility 30551E4.
     fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
-        self.base.cast_on_tile(b, a, at, effects);
+        if let Some(target) = b.bottom(at) {
+            let effects = Effects {
+                actions: Some(self.base.actions.clone()),
+                ..effects.clone()
+            };
+            b.cast_on_target(a, Some(target), &effects);
+            if let Some(s) = b.ability_selector(a) {
+                b.selector_cast_on(&s, target);
+            }
+        }
         let Some(owner) = b.ability(a).owner.lock(b).filter(|&id| b.is_character(id)) else {
             return;
         };
@@ -146,7 +165,7 @@ impl AbilityClass for ById {
             .overlay
             .as_ref()
             .zip(b.bottom(at))
-            .filter(|&(_, id)| b.character_data(id).member.character == self.key)
+            .filter(|&(_, id)| b.alive(id) && b.character_data(id).member.character == self.key)
         {
             for data in list.iter() {
                 b.give_ability_buff(a, old, data);
@@ -170,7 +189,7 @@ impl AbilityClass for ById {
         let dir = if self.direction {
             b.unit(owner).direction
         } else {
-            0
+            3
         };
         let p = Spawn {
             free: true,

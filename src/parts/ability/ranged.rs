@@ -355,7 +355,13 @@ impl<K: RangedKind> AbilityClass for Ranged<K> {
                     }
                     let cast = &b.ability(&a).cast;
                     let rest = cast.duration - (b.fixed_play_time() - cast.started);
-                    match anim_end {
+                    // 305127C uses a fixed wait even when the animation ends earlier.
+                    let rest = if b.ability(&a).class.targets_tiles() {
+                        rest.max(Fp::from_float(anim_end.unwrap_or_default()))
+                    } else {
+                        rest
+                    };
+                    match anim_end.filter(|_| !b.ability(&a).class.targets_tiles()) {
                         Some(least) => {
                             let limit = rest.max(Fp::from_float(least));
                             Step::Child(next_anim_end(b, &a, limit))

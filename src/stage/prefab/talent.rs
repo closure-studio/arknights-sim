@@ -69,7 +69,18 @@ pub(super) fn buffs(
     let list = || f.reject(field, Data("require a list"));
     let buffs = ability.data.get(field).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, d)| request(&f.below(&format!("{field}[{i}].")), &d, place)))
+    every(buffs.map(|(i, d)| {
+        let at = f.below(&format!("{field}[{i}]."));
+        if field == "_deckBuffs" {
+            request(
+                &at.below("buff."),
+                &d.get("buff").map_err(|_| list())?,
+                place,
+            )
+        } else {
+            request(&at, &d, place)
+        }
+    }))
 }
 
 impl TalentPrefab {
@@ -101,18 +112,7 @@ impl TalentPrefab {
         };
         let mut grants = Vec::new();
         if d.declares("_deckBuffs") {
-            let bad = || own.reject("_deckBuffs", Data("require deck buff rows"));
-            let list = d.get("_deckBuffs").map_err(|_| bad())?;
-            let rows = list.elements().map_err(|_| bad())?;
-            let buffs = every(rows.enumerate().map(|(i, row)| {
-                let slot = row.get("buff").map_err(|_| bad())?;
-                request(
-                    &own.below(&format!("_deckBuffs[{i}].buff.")),
-                    &slot,
-                    anywhere,
-                )
-            }))?;
-            grants.push(buffs);
+            grants.push(buffs(f, component, "_deckBuffs", anywhere)?);
         }
         if d.declares("_extraRebornDataPresets") {
             grants.push(buffs(f, component, "_buffs", anywhere)?);

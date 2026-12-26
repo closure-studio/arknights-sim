@@ -108,7 +108,7 @@ pub(crate) enum SkillEvent {
     OnInit,
     Leave,
     Born,
-    Dummy,
+    Dummy(crate::engine::CardRef),
     Tick(Fp),
     BeforeAnimation,
     ChantStart,

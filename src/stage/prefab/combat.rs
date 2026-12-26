@@ -4,7 +4,7 @@ use super::common::short;
 use super::talent::TraitPrefab;
 use super::*;
 use crate::engine::{Blackboard, Fp, RangeOptions};
-use crate::entity::card::{Deployment, Overlap, TileCondition, TokenData};
+use crate::entity::card::{Deployment, Overlap, TokenData};
 use crate::entity::{
     Assignment, Body, Clips, Combat, ComponentKey, Family, Graphic, ModeSpec, MountKind, Refusal,
     Searches,
@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct FighterData {
+    pub(super) local_graphic: bool,
+    pub(super) trap_skin: Option<String>,
     /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
     pub(super) class: Option<Arc<dyn UnitClass>>,
     /// What share of its price a withdrawal gives back.
@@ -231,6 +233,14 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     }
     let switcher = animator.and_then(|c| c.data.get("_faceSwitcher").ok()?.target(&h.ids).ok()?);
     let switcher = switcher.and_then(|switcher| h.components.get(&switcher));
+    if switcher.is_none()
+        && animator.is_some_and(|c| c.name == ANIMATORS[0] && c.data.empty("_faceSwitcher"))
+    {
+        return Ok(Facing {
+            left: false,
+            half_turn: Fp::default(),
+        });
+    }
     let missing = || f.reject("_faceSwitcher", Abilities("require a FaceSwitcher"));
     let switcher = &switcher.ok_or_else(missing)?.data;
     let side = switcher.value("_defaultLOrR");
@@ -311,6 +321,7 @@ fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Deployment> {
                     v.ignore(Unused::Native, &["_excludeSourceIds"]);
                     vec![]
                 },
+                ..Overlap::default()
             };
             v.ignore(Unused::Battle, &["_changeTargetGraphicColor"]);
             Ok(())
@@ -341,7 +352,7 @@ fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Deployment> {
                     .find(|r| r.0 == kind)
                     .ok_or_else(|| v.reject(key, Cards("require a registered build condition")))?
                     .1;
-                let gate: TileCondition = read(&entry).ok_or_else(invalid)?;
+                let gate = read(&entry).ok_or_else(invalid)?;
                 result.conditions.push(gate);
             }
             Ok(())
@@ -375,7 +386,7 @@ impl FighterData {
         let skills = graph.enemy_skills.iter();
         let skills = skills.map(|part| Faults::read(|f| EnemySkillPrefab::read(f, h, part)));
         self.enemy_skills = skills.collect();
-        if !character {
+        if !character || self.local_graphic && self.trap_skin.is_none() {
             self.graphic(h, false);
         }
         self.check(|_, f| {
@@ -439,7 +450,15 @@ impl FighterData {
         });
         let radius = radius.filter(|v| v.is_finite() && *v > 0.);
         let rule = Data("require a positive root trigger radius");
-        let radius = radius.ok_or_else(|| f.reject("m_Radius", rule));
+        // Character.OnAwake 2B69138–1EC only caches a radius for a circle.
+        let token = basic
+            .as_ref()
+            .is_some_and(|(_, class, _)| class.token_data().is_some());
+        let radius = if token && radius.is_none() {
+            Ok(0.)
+        } else {
+            radius.ok_or_else(|| f.reject("m_Radius", rule))
+        };
         if let Some((c, class, refund)) = basic {
             (self.class, self.refund) = (Some(Arc::clone(class)), refund);
             let flags = &[("_motionMode", 0)];
@@ -452,19 +471,34 @@ impl FighterData {
             };
             self.block = (mode, Raw(f, &c.data).truth("_ignoreBlockMode")?);
             self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
-            c.data.unset(f, Cards, &["_animator"]);
+            self.local_graphic =
+                token && (c.data.empty("_skinHolder") || !c.data.empty("_animator"));
+            if self.local_graphic {
+                // MapDependentTrap 2BB4E0C has no local animator. Without a theme it requests _defaultSkin.
+                if c.data.declares("_defaultSkin") && c.data.empty("_animator") {
+                    self.trap_skin = Raw(f, &c.data).word("_defaultSkin")?;
+                }
+                let _ = super::ability::reference(f, h, &c.data, "_animator")?;
+            } else {
+                c.data.unset(f, Cards, &["_animator"]);
+            }
             // With it turns the range of a skill (2B6C898, 27B6C30).
             let turned = "_directionTransform";
             let rule = Abilities("require an object that turns with the operator");
-            f.check(!c.data.empty(turned), turned, rule);
+            let turns = !c.data.empty(turned);
+            f.check(token || turns, turned, rule);
             let holder = c.data.get("_skinHolder");
             let holder = holder
                 .and_then(|holder| holder.target(&h.ids))
                 .ok()
                 .flatten();
             let holder = holder.and_then(|holder| h.components.get(&holder));
+            // 2B69108 uses the unit's own transform for a null skin holder.
+            let holder = holder
+                .map(|c| c.owner)
+                .or_else(|| self.local_graphic.then_some(c.owner));
             self.holder_tilt = holder.map(|holder| {
-                let [x, .., w] = h.nodes[holder.owner].rotation;
+                let [x, .., w] = h.nodes[holder].rotation;
                 (f32::from_bits(x), f32::from_bits(w))
             });
             let rule = Abilities("require a character graphic holder");
@@ -520,6 +554,13 @@ impl FighterData {
             if !matches!(raw.truth("_useFakeProjectile"), Ok(true)) {
                 return;
             }
+            let mut skin_logic = false;
+            if hook.data.declares("_battleLogicConfig") {
+                let _ = raw.below("_battleLogicConfig", &mut |config| {
+                    skin_logic = config.truth("enabled")?;
+                    Ok(())
+                });
+            }
             // CharacterSkinHooker.TryHookProjectile 27A01B8 uses the first match, including the spelling of logicProjecitleKey.
             let _ = raw.each("_fakeProjectileConfigs", &mut |v| {
                 let mut key = |field| {
@@ -537,6 +578,7 @@ impl FighterData {
                         logic,
                         graphic,
                         muzzle,
+                        skin_logic,
                     });
                 Ok(())
             });
@@ -554,7 +596,14 @@ impl FighterData {
             }
         }
         let name = if skin { "FaceSwitcher" } else { "Graphic" };
-        let node = h.nodes.iter().find(|n| n.name == name);
+        let node = if self.local_graphic {
+            h.components
+                .values()
+                .find(|c| ANIMATORS.contains(&c.name))
+                .map(|c| &h.nodes[c.owner])
+        } else {
+            h.nodes.iter().find(|n| n.name == name)
+        };
         self.graphic = node.map(|n| Graphic {
             holder_tilt: self.holder_tilt,
             offset: n.position.map(f32::from_bits),
@@ -604,6 +653,14 @@ impl FighterData {
             if ANIMATORS.contains(&c.name) {
                 let scale = "_spineScale";
                 f.check(one(c, scale), scale, Abilities("require scale 1"));
+                if self.local_graphic && c.name == ANIMATORS[0] && self.animations.faces.is_none() {
+                    self.animations.local_spine = true;
+                    self.animations.faces = Some(&["Default"]);
+                    match animator::single(f, h, c) {
+                        Ok(points) => self.animations.fixed = points.map(|p| p.map(|v| [v; 2])),
+                        Err(_) => return,
+                    }
+                }
                 let rows = self.animations.animator(&c.data);
                 f.check(rows.is_ok(), "_animations", Data("require an array"));
                 c.data.close(&f.below(&format!("{}.", short(c.name))));
@@ -713,8 +770,9 @@ fn read_mode(
         let keep_build = r.truth("_keepCurrentBuildableType")?;
         let advanced = r.truth("_rewriteTileAdvancedBuildMask")?;
         let height = r.truth("_rewriteTileHeightType")?;
+        let rewrite_height = r.truth("_rewriteTileHeight")?;
         let mut tile = crate::entity::card::TileEdit {
-            height: (height && r.truth("_rewriteTileHeight")?).then_some(r.real("_rewriteHeight")?),
+            height: (height && rewrite_height).then_some(r.real("_rewriteHeight")?),
             category_changed: r.truth("_doCategoryChangedOperation")?,
             ..Default::default()
         };
@@ -730,8 +788,8 @@ fn read_mode(
             tile.passable = (!keep_pass).then_some(bits as u8);
             tile.obstacle = q.truth("overrideObstacleLikeMoveCost")?;
             tile.advanced = advanced.then_some(q.whole("advancedBuildMask")?);
-            tile.highland =
-                (height || q.truth("forceSetHeightType")?).then_some(q.whole("heightType")? == 1);
+            let force = q.truth("forceSetHeightType")?;
+            tile.highland = (height || force).then_some(q.whole("heightType")? == 1);
             Ok(())
         })?;
         Some(tile)
@@ -1261,6 +1319,11 @@ impl PrefabData {
     }
 
     fn missing_bake(&self, log: &Log, key: &str) -> Option<Reported> {
+        if let Some(skin) = &self.fighters[key].trap_skin {
+            if self.asset_record(AssetKind::Skin, skin).is_none() {
+                return Some(self.reject(log, key, skin, Data("require this trap skin")));
+            }
+        }
         let rule = Data("require this bake record");
         let missing = self.fighters[key].animations.faces.is_none();
         missing.then(|| self.reject(log, key, "BakeMuzzleData", rule))

@@ -239,11 +239,10 @@ impl ActionNode for TriggerAbility {
             return false;
         };
         let target = owner;
-        let owner = if self.host {
-            let Some(host) = battle.fetch_host(owner) else {
-                return false;
-            };
-            host
+        let owner = if self.host && battle.is_character(owner) {
+            battle
+                .first_character(battle.character_data(owner).linked)
+                .unwrap_or(owner)
         } else {
             owner
         };

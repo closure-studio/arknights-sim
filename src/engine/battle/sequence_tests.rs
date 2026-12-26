@@ -95,6 +95,7 @@ pub(super) fn fixture_clips(combat: &mut crate::entity::Combat) {
         spec.selector = Some(Arc::make_mut(&mut combat.searches).selector(
             i64::MIN + i as i64,
             crate::engine::SelectorData {
+                my_tile: None,
                 class: super::search_tests::selector("SelfSelector", serde_json::json!({})),
                 range: None,
                 children: Vec::new(),
@@ -630,6 +631,10 @@ fn a_node_acts_only_if_the_list_reaches_it() {
     let state = b.character(id).state();
     for (node, does) in [
         (trigger(ability, true), vec!["cast".to_owned()]),
+        (
+            trigger(ability, true).but("_triggerHostAbility", true.into()),
+            vec!["cast".to_owned()],
+        ),
         (
             trigger(ability, false),
             vec!["cast".into(), "to itself".into()],

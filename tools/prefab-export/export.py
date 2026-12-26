@@ -260,7 +260,11 @@ def chosen(path):
         kind, _, key = line.partition('/')
         if kind not in PREFIXES or not KEY.fullmatch(key):
             raise ValueError(f'{path.name}: expected kind/key, got {line!r}')
-        out[f'{PREFIXES[kind]}{key}.prefab'] = kind, key
+        prefix = PREFIXES[kind]
+        if kind == 'skin' and key.startswith('skin_'):
+            prefix = 'dyn/battle/prefabs/skins/trap/'
+        asset = f'character/{key}.bytes' if kind == 'bake' else f'{key}.prefab'
+        out[prefix + asset] = kind, key
     return out
 
 
@@ -391,9 +395,9 @@ class Export:
                 self.skip(b, pid, 'null-script')
             if selects:
                 strings(tree, self.strings, projectiles)
-                if name == SKELETON:
-                    ref = tree['skeletonDataAsset']
-                    self.skeletons.setdefault((b.linked_cab(ref), ref['m_PathID']), set()).add(f'{kind}/{key}')
+            if name == SKELETON and (selects or kind in ('token', 'skin')):
+                ref = tree['skeletonDataAsset']
+                self.skeletons.setdefault((b.linked_cab(ref), ref['m_PathID']), set()).add(f'{kind}/{key}')
         self.projectiles |= projectiles
         prefix = PREFIXES['projectile']
         self.wanted.update({f'{prefix}{p}.prefab': ('projectile', p) for p in projectiles})

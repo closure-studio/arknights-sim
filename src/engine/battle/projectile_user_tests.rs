@@ -528,6 +528,8 @@ fn a_node_launches_with_the_ability_of_its_buff_and_the_given_source() {
 fn a_skin_launches_the_logic_then_an_independent_graphic() {
     let (mut b, owner, buff, _) = carrier();
     let data = b.character(owner).data;
+    b.unit_mut(owner).body.as_mut().unwrap().mounts[5] = Some([[0., 3., 0.]; 2]);
+    let high = crate::math::round4(b.mount_point(owner, MountKind(5))[1]);
     let input = Arc::make_mut(&mut b.running_game().run);
     for key in ["logic", "graphic"] {
         input.shots.insert(
@@ -540,16 +542,43 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
         crate::entity::card::ShotPair {
             logic: "logic".into(),
             graphic: "graphic".into(),
-            muzzle: MountKind(2),
+            muzzle: MountKind(5),
+            skin_logic: false,
         },
     );
-    assert!(run(&mut b, owner, buff, &[emit(json!({}))]));
+    assert!(run(
+        &mut b,
+        owner,
+        buff,
+        &[emit(json!({"_emitOnRootTile":true}))]
+    ));
     let main = flying(&b, "logic")[0];
     let graphic = flying(&b, "graphic")[0];
     assert_eq!(b.instance_uid(main) + 1, b.instance_uid(graphic));
     assert_eq!(b.shot(main).graphic.lock(&b), Some(graphic));
     assert!(b.shot(graphic).only_graphic && !b.shot(main).only_graphic);
     assert!(flying(&b, "projectile_arrow").is_empty());
+    assert_eq!(b.shot(main).position[1], high);
+    assert_ne!(b.shot(graphic).position[1], high);
+    Arc::make_mut(&mut b.running_game().run).squad[data]
+        .replacements
+        .get_mut("projectile_arrow")
+        .unwrap()
+        .skin_logic = true;
+    assert!(run(
+        &mut b,
+        owner,
+        buff,
+        &[emit(json!({"_emitOnRootTile":true}))]
+    ));
+    let actual = flying(&b, "graphic")[1];
+    assert_eq!(
+        b.shot(actual).position,
+        b.shot(flying(&b, "logic")[1]).position
+    );
+    assert_ne!(b.shot(actual).position[1], high);
+    assert!(run(&mut b, owner, buff, &[emit(json!({}))]));
+    assert_eq!(b.shot(flying(&b, "logic")[2]).position[1], high);
 }
 
 #[test]

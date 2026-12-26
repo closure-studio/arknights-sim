@@ -76,6 +76,48 @@ pub(in crate::parts) fn read(
         buff,
     }))
 }
+#[test]
+fn external_respawn_restores_the_fraction_on_the_rebuilt_unit() {
+    use crate::engine::action::{ActionList, BUFF};
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let c = b.card_of(id).unwrap();
+    let uid = b.instance_uid(id);
+    let hp = b.unit(id).max_hp() / Fp::from(2);
+    b.unit_mut(id).hp = hp;
+    let mut snapshot = b.snapshot();
+    snapshot.target = Some(id);
+    let respawn = Respawn {
+        target: Target::Target,
+        row: "row".into(),
+        col: "col".into(),
+        shared: false,
+        same: true,
+        load_dir: false,
+        ignore_type: false,
+        ignore_advanced: false,
+        in_place: true,
+        force_place: true,
+        external: true,
+        force: true,
+        record: false,
+        add: false,
+        placed: None,
+        key: None,
+        progress: None,
+        clear: vec![],
+        buff: None,
+    };
+    let list = ActionList::new(vec![Box::new(respawn)]);
+    assert!(list.node(0).execute(&mut b, None, BUFF, &mut snapshot));
+    let rebuilt = b
+        .operators()
+        .map(|(id, _)| id)
+        .find(|&id| b.card_of(id) == Some(c))
+        .unwrap();
+    assert_ne!(b.instance_uid(rebuilt), uid);
+    assert_eq!(b.unit(rebuilt).hp, hp);
+}
+
 impl ActionNode for Respawn {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -161,8 +203,39 @@ impl ActionNode for Respawn {
                 },
             )
         });
+        let ratios = |b: &BattleController, id| {
+            let u = b.unit(id);
+            let sp = if u.sp.max > 0 {
+                u.sp.value() / Fp::from(u.sp.max)
+            } else {
+                Fp::default()
+            };
+            (u.hp / u.max_hp(), sp)
+        };
+        let saved = self.external.then(|| ratios(b, id));
         let result = b.move_like_respawn(id, destination, dir, self.external, self.force);
         if let SpawnResult::Succeeded(rebuilt) = result {
+            if self.external && rebuilt.is_none() {
+                for key in &self.clear {
+                    b.shared_data(id).remove(key);
+                }
+                return false;
+            }
+            // _DealWithRespawn 3344C00: two self modifiers, not direct writes.
+            if let Some(((hp, sp), id)) = saved.zip(rebuilt) {
+                use crate::engine::{Modifier, ObjectPtr};
+                let ptr = ObjectPtr::new(b, id);
+                let mut m = Modifier::hp((hp - ratios(b, id).0) * b.unit(id).max_hp(), ptr);
+                m.flags |= Modifier::SKIP_MODIFIER_EVENT;
+                b.apply_modifier(id, &mut m, false);
+                let mut m = Modifier::sp(
+                    (sp - ratios(b, id).1) * Fp::from(b.unit(id).sp.max),
+                    Some(ptr),
+                    ptr,
+                );
+                m.flags |= Modifier::SKIP_MODIFIER_EVENT;
+                b.apply_modifier(id, &mut m, false);
+            }
             if let Some((id, (source, given))) = rebuilt.zip(extra) {
                 b.new_buff(id, source, &given, None);
             }

@@ -5,8 +5,12 @@ use crate::engine::action::ActionList;
 use crate::entity::{AbilityEvent, AbilityRef};
 
 #[derive(Debug)]
-pub(crate) struct EmptyAbility;
+pub(crate) struct EmptyAbility(pub bool);
 impl AbilityClass for EmptyAbility {
+    /// EmptyActiveAbility 2687394 differs only in this getter.
+    fn active_category(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.0
+    }
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&super::passive::Passive)
     }

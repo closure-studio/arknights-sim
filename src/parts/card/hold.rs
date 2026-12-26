@@ -55,7 +55,7 @@ impl HoldClass for Accumulate {
         }
         let left = remaining.get_or_insert(self.period);
         *left = *left - dt;
-        if *left <= Fp::default() {
+        if left.at_most(Fp::default()) {
             let board = b.card_board(c);
             let value = (board.number(&self.key).unwrap_or(0.) + self.add).min(self.max);
             board.put(&self.key, Value::Number(value));
@@ -111,6 +111,8 @@ impl HoldClass for Deny {
                     board: (*self.board).clone(),
                     ratio: false,
                     owner: crate::engine::ObjectPtr::NULL,
+                    stack_key: String::new(),
+                    advance: 0,
                     uid: None,
                     source: None,
                     life: Lifetime::Permanent,

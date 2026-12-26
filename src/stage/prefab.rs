@@ -314,7 +314,10 @@ impl PrefabData {
                 let (_, kind, key, bundle, _) = entry;
                 let owner = match kind {
                     RecordKind::Enemy => Some(key),
-                    RecordKind::Prefab(AssetKind::Skin) => key.strip_suffix("_defaultskin"),
+                    RecordKind::Prefab(AssetKind::Character) if entry.0 == "token" => Some(key),
+                    RecordKind::Prefab(AssetKind::Skin) => {
+                        Some(key.strip_suffix("_defaultskin").unwrap_or(key))
+                    }
                     _ => None,
                 };
                 if let Some(pair) = owner.zip(bundle) {
@@ -323,8 +326,23 @@ impl PrefabData {
                 data.record(entry, file, schema, spines)
             },
         )?;
+        for (key, _) in &graphics {
+            let Some(skin) = data.fighters.get(*key).and_then(|f| f.trap_skin.clone()) else {
+                continue;
+            };
+            if let Some((_, skin_bundle)) = graphics.iter().find(|(k, _)| *k == skin) {
+                let mut fighter = data.fighters.remove(*key).unwrap();
+                let text = data.asset_record(AssetKind::Skin, &skin).unwrap();
+                data.with_hierarchy(log, text, |h| {
+                    fighter.graphic(h, false);
+                    Ok(())
+                })?;
+                fighter.bind_skeletons(skin_bundle, &spines);
+                data.fighters.insert((*key).to_owned(), fighter);
+            }
+        }
         for (key, bundle) in graphics {
-            if let Some(fighter) = data.fighters.get_mut(key) {
+            if let Some(fighter) = data.fighters.get_mut(key).filter(|f| f.trap_skin.is_none()) {
                 fighter.bind_skeletons(bundle, &spines);
             }
         }
@@ -441,7 +459,10 @@ impl PrefabData {
             }
             RecordKind::Data(asset) => {
                 if asset == AssetKind::Bake {
-                    let unit = key.strip_suffix("_defaultskin").unwrap_or(key);
+                    let unit = key
+                        .strip_suffix("_defaultskin")
+                        .or_else(|| key.strip_suffix("_default"))
+                        .unwrap_or(key);
                     self.fighter(unit).animations.bake(&file, &value);
                 } else {
                     spines.insert(key, bundle, file, value).map_err(fail)?;
@@ -502,6 +523,10 @@ impl PrefabData {
     fn check_operator(&self, log: &Log, id: &str) -> Checked<()> {
         let skin = format!("{id}_defaultskin");
         let known = |fighter: &FighterData| fighter.class.is_some();
+        if self.fighters.get(id).is_some_and(|f| f.local_graphic) {
+            self.check_unit(log, id)?;
+            return self.missing_skeletons(log, id).map_or(Ok(()), Err);
+        }
         if !self.fighters.get(id).is_some_and(known)
             || self.asset_record(AssetKind::Skin, &skin).is_none()
         {

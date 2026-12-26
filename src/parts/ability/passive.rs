@@ -16,6 +16,76 @@ impl AbilityClass for Passive {
     }
 }
 #[derive(Debug)]
+pub(crate) struct Prohibit(pub Vec<crate::stage::GridPosition>);
+struct BlockEmpty;
+impl crate::parts::tile::TileHandler for BlockEmpty {
+    fn allows(
+        &self,
+        b: &BattleController,
+        at: crate::stage::GridPosition,
+        _: Option<(crate::engine::PlayerSide, u32)>,
+    ) -> bool {
+        b.bottom(at).is_some()
+    }
+}
+#[derive(Clone, Default)]
+struct ManagedTiles {
+    root: Option<crate::stage::GridPosition>,
+    occupied: Vec<crate::stage::GridPosition>,
+    checker: Option<Arc<dyn crate::parts::tile::TileHandler>>,
+}
+impl Prohibit {
+    fn clear(b: &mut BattleController, a: &AbilityRef) {
+        let old = std::mem::take(b.ability_mut(a).own.get_mut::<ManagedTiles>());
+        if let Some(checker) = old.checker {
+            for at in old.occupied {
+                b.tile_handler(at, &checker, false);
+            }
+        }
+    }
+}
+impl AbilityClass for Prohibit {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    fn init_state(&self, own: &mut crate::entity::States) {
+        own.add(ManagedTiles::default());
+    }
+    /// 30966E0 / 30968CC: grid offsets are not rotated. A tile with a character still allows overlap.
+    fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
+        Passive.tick_ability(b, a, dt);
+        let Some(id) = b.ability(a).owner.lock(b) else {
+            return;
+        };
+        let root = b.root_tile(id);
+        if b.ability(a).own.get::<ManagedTiles>().root == Some(root) {
+            return;
+        }
+        Self::clear(b, a);
+        let checker: Arc<dyn crate::parts::tile::TileHandler> = Arc::new(BlockEmpty);
+        let mut occupied = vec![];
+        for g in &self.0 {
+            let at = crate::stage::GridPosition {
+                row: root.row + g.row,
+                col: root.col + g.col,
+            };
+            if b.on_map(at) && !occupied.contains(&at) {
+                b.tile_handler(at, &checker, true);
+                occupied.push(at);
+            }
+        }
+        *b.ability_mut(a).own.get_mut() = ManagedTiles {
+            root: Some(root),
+            checker: Some(checker),
+            occupied,
+        };
+    }
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        Passive.detached(b, a);
+        Self::clear(b, a);
+    }
+}
+#[derive(Debug)]
 pub(crate) struct PassiveAttachment {
     pub buffs: BuffList,
     pub families: u32,

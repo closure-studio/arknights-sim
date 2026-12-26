@@ -163,6 +163,20 @@ pub(in crate::parts) fn deck_buff(f: &mut dyn Fields) -> Result<Arc<dyn TriggerC
         f.truth("_filterIsInHand")?,
     )))
 }
+#[test]
+fn proper_count_measures_stock_not_rows() {
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let c = b.card_of(id).unwrap();
+    let key = b.card_data(c).member.character.clone();
+    let t = b.attack_trigger(id).unwrap();
+    b.trigger_mut(&t).limits = (4, 4);
+    b.card_mut(c).state = crate::entity::card::CardState::Ready;
+    b.card_mut(c).stock = 4;
+    let trigger = Cards::Count(key, 4, 4);
+    assert!(trigger.search(&mut b, &t, false));
+    b.card_mut(c).stock = 3;
+    assert!(!trigger.search(&mut b, &t, false));
+}
 impl TriggerClass for Cards {
     fn contains(&self, _: &BattleController, _: &Trigger, _: crate::math::Vec2) -> bool {
         true
@@ -183,7 +197,8 @@ impl TriggerClass for Cards {
                 let (min, max) = b.trigger(t).limits;
                 let n = hand()
                     .filter(|&c| b.card_data(c).member.character == *key && b.in_hand(c))
-                    .count() as i32;
+                    .map(|c| b.card(c).stock)
+                    .sum::<i32>();
                 !key.is_empty() && (min..=max).contains(&n)
             }
             Self::Gain(key, release) => {

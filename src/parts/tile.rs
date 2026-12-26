@@ -1,12 +1,26 @@
 //! The classes of tiles, and the extra build conditions, which are serialized on the character and not on the map.
 use crate::engine::{BattleController, InstanceId};
-use crate::entity::card::TileCondition;
 use crate::stage::GridPosition;
 use crate::stage::map::{MotionMode, TileMap};
+use crate::stage::squad::CharacterData;
 use serde_json::Value;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
+
+/// Tile.AddListener / AddBuildableChecker (29963BC, 29968F0). Identity is per registration owner.
+pub(crate) trait TileHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn changed(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
+    fn allows(
+        &self,
+        _: &BattleController,
+        _: GridPosition,
+        _: Option<(crate::engine::PlayerSide, u32)>,
+    ) -> bool {
+        true
+    }
+}
+pub(crate) type Handlers = std::collections::BTreeMap<(i32, i32), Vec<Arc<dyn TileHandler>>>;
 
 /// What a class of tiles does otherwise than Tile.
 pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
@@ -51,38 +65,182 @@ pub(crate) const TILES: &[(&str, New)] = &[
     ("Torappu.Battle.HoleTile", || Arc::new(Hole)),
 ];
 
-type Reader = fn(&Value) -> Option<TileCondition>;
+pub(crate) type Condition = Arc<dyn BuildCondition>;
+pub(crate) trait BuildCondition:
+    std::any::Any + Debug + Send + Sync + UnwindSafe + RefUnwindSafe
+{
+    fn allows(
+        &self,
+        b: &BattleController,
+        d: &CharacterData,
+        at: GridPosition,
+        direction: u8,
+        manual: bool,
+    ) -> bool;
+}
+#[derive(Debug)]
+pub(crate) struct Options {
+    buildable: Option<i32>,
+    pub passable: Option<i32>,
+    advanced: Option<i32>,
+    excluded: i32,
+}
+impl BuildCondition for Options {
+    fn allows(
+        &self,
+        b: &BattleController,
+        _: &CharacterData,
+        at: GridPosition,
+        _: u8,
+        _: bool,
+    ) -> bool {
+        let t = b.tile(at);
+        t.kinds & self.excluded <= 0
+            && self.buildable.is_none_or(|v| v & !t.buildable == 0)
+            && self
+                .passable
+                .is_none_or(|v| v & !i32::from(t.passable) == 0)
+            && self.advanced.is_none_or(|v| v & !t.conditions == 0)
+    }
+}
+#[derive(Debug)]
+struct NoEnemies(Vec<String>);
+impl BuildCondition for NoEnemies {
+    fn allows(
+        &self,
+        b: &BattleController,
+        _: &CharacterData,
+        at: GridPosition,
+        _: u8,
+        _: bool,
+    ) -> bool {
+        !b.enemies_on(at)
+            .iter()
+            .any(|&id| self.0.iter().any(|key| key == b.enemy(id).prefab_key()))
+    }
+}
+#[derive(Debug)]
+struct Board(String, String);
+impl BuildCondition for Board {
+    fn allows(
+        &self,
+        b: &BattleController,
+        _: &CharacterData,
+        at: GridPosition,
+        _: u8,
+        _: bool,
+    ) -> bool {
+        b.tile_board(at)
+            .and_then(|v| v.text(&self.0))
+            .is_some_and(|s| !s.is_empty() && s == self.1)
+    }
+}
+#[derive(Debug)]
+struct Overlap {
+    exclude_host: bool,
+    excluded: Vec<String>,
+}
+fn buff(b: &BattleController, id: InstanceId, key: &str) -> bool {
+    b.enabled_buffs(id, key, crate::engine::By::Anyone)
+        .next()
+        .is_some()
+}
+impl BuildCondition for Overlap {
+    fn allows(
+        &self,
+        b: &BattleController,
+        d: &CharacterData,
+        at: GridPosition,
+        _: u8,
+        _: bool,
+    ) -> bool {
+        b.bottom(at).is_some_and(|id| {
+            !b.character_data(id).is_token()
+                && (!self.exclude_host || b.character(id).card_uid != d.linked)
+                && !self.excluded.iter().any(|k| buff(b, id, k))
+        })
+    }
+}
+#[derive(Debug)]
+struct Adjacent(String, i32);
+impl BuildCondition for Adjacent {
+    fn allows(
+        &self,
+        b: &BattleController,
+        _: &CharacterData,
+        at: GridPosition,
+        direction: u8,
+        _: bool,
+    ) -> bool {
+        b.game().unwrap().run.ranges.contains_key(&self.0)
+            && b.footprint(&self.0, at, direction)
+                .into_iter()
+                .any(|g| b.on_map(g) && self.1 & !b.tile(g).conditions == 0)
+    }
+}
+#[derive(Debug)]
+struct Water;
+impl BuildCondition for Water {
+    fn allows(
+        &self,
+        b: &BattleController,
+        _: &CharacterData,
+        at: GridPosition,
+        _: u8,
+        manual: bool,
+    ) -> bool {
+        b.bottom(at)
+            .is_some_and(|id| buff(b, id, "mlyss_wtrman_s_begin"))
+            == manual
+    }
+}
+#[derive(Debug)]
+struct LinkedToken;
+impl BuildCondition for LinkedToken {
+    fn allows(
+        &self,
+        b: &BattleController,
+        d: &CharacterData,
+        at: GridPosition,
+        _: u8,
+        _: bool,
+    ) -> bool {
+        b.bottom(at).is_none_or(|id| {
+            b.character(id).card_uid == d.linked
+                && !b.occupants(at).any(|x| b.character_data(x).is_token())
+        })
+    }
+}
+type Reader = fn(&Value) -> Option<Condition>;
 pub(crate) const BUILD_CONDITIONS: &[(&str, Reader)] = &[
     ("FilterByTileOption", tile_option),
     ("FilterByTileEnemy", |v| {
-        Some(TileCondition::NoEnemies(strings(
+        Some(Arc::new(NoEnemies(strings(
             v,
             "_checkNotContainsId",
             "_enemyIds",
-        )?))
+        )?)))
     }),
     ("FilterByTileBlackboard", |v| {
-        Some(TileCondition::Blackboard(
+        Some(Arc::new(Board(
             v["_blackboardKey"].as_str()?.into(),
             v["_value"].as_str()?.into(),
-        ))
+        )))
     }),
     ("OverlapCharacterCondition", |v| {
-        Some(TileCondition::Overlap {
+        Some(Arc::new(Overlap {
             exclude_host: v["_checkOverlapHost"].as_bool()?,
             excluded: strings(v, "_checkExcludeBuffKey", "_excludeBuffKeys")?,
-        })
+        }))
     }),
     ("CloseToAdvancedMaskTile", |v| {
-        Some(TileCondition::Adjacent(
+        Some(Arc::new(Adjacent(
             v["_rangeId"].as_str()?.into(),
             mask(&v["_mask"], ADVANCED)?,
-        ))
+        )))
     }),
-    ("MlyssWtrmanCondition", |_| Some(TileCondition::Water)),
-    ("Kalts2TokenBuildCondition", |_| {
-        Some(TileCondition::LinkedToken)
-    }),
+    ("MlyssWtrmanCondition", |_| Some(Arc::new(Water))),
+    ("Kalts2TokenBuildCondition", |_| Some(Arc::new(LinkedToken))),
 ];
 fn strings(v: &Value, check: &str, key: &str) -> Option<Vec<String>> {
     if !v[check].as_bool()? {
@@ -123,14 +281,14 @@ fn mask(value: &Value, names: &[(&str, i32)]) -> Option<i32> {
     })
 }
 /// FilterByTileOption 2BF3160–31DC asks for every bit, unlike the ordinary type intersection.
-fn tile_option(v: &Value) -> Option<TileCondition> {
+fn tile_option(v: &Value) -> Option<Condition> {
     let read = |flag: &str, field: &str, names: &[(&str, i32)]| -> Option<Option<i32>> {
         if !v[flag].as_bool()? {
             return Some(None);
         }
         mask(&v[field], names).map(Some)
     };
-    Some(TileCondition::Options {
+    Some(Arc::new(Options {
         buildable: read(
             "_checkBuildableType",
             "_buildableType",
@@ -155,5 +313,5 @@ fn tile_option(v: &Value) -> Option<TileCondition> {
             ],
         )?
         .unwrap_or(0),
-    })
+    }))
 }

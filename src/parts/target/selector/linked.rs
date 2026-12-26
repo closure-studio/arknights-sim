@@ -140,7 +140,15 @@ impl SelectorClass for Linked {
             let mut enemies = Vec::new();
             if b.alive(owner) && b.is_character(owner) {
                 for ally in found.into_iter().filter(|&id| b.is_character(id)) {
-                    append(&mut enemies, b.unit(ally).block.list.iter().copied());
+                    append(
+                        &mut enemies,
+                        b.unit(ally)
+                            .block
+                            .list
+                            .iter()
+                            .copied()
+                            .filter(|&id| !b.unit(id).invincible()),
+                    );
                 }
             }
             return Some(enemies);
@@ -217,6 +225,9 @@ impl SelectorClass for Borrowed {
             && s.range
                 .as_ref()
                 .is_some_and(|r| b.point_in_range(r, point, origin)))
+            || (self.own_tile
+                && !linked.is_empty()
+                && s.my_tile.as_ref().is_some_and(|r| b.range_holds(r, point)))
             || linked
                 .into_iter()
                 .filter_map(|id| Self::attack(b, id))
@@ -237,16 +248,7 @@ impl SelectorClass for Borrowed {
             b.search_range(s, at)?
         };
         let options = b.selector(s).options.clone()?;
-        if self.own_tile && !ids.is_empty() {
-            let tile = b.root_tile(owner);
-            let targets = b.units_on(tile);
-            append(
-                &mut found,
-                targets
-                    .into_iter()
-                    .filter(|&id| options.verify(b, id) && b.validates(s, id)),
-            );
-        }
+        let include_own = self.own_tile && !ids.is_empty();
         for id in ids {
             if self.blocked {
                 let blocked = b.unit(id).block.list.clone();
@@ -260,6 +262,24 @@ impl SelectorClass for Borrowed {
                 if let Some(extra) = b.search_with_range(s, &a, b.ability_position(id)) {
                     append(&mut found, extra);
                 }
+            }
+        }
+        // _AppendMyTileTargets 2ABCB80 follows the linked search and starts with blocked enemies.
+        if include_own {
+            let blocked = b.unit(owner).block.list.clone();
+            append(
+                &mut found,
+                blocked
+                    .into_iter()
+                    .filter(|&id| b.validates(s, id) && options.verify(b, id)),
+            );
+            if let Some(extra) = b
+                .selector(s)
+                .my_tile
+                .clone()
+                .and_then(|range| b.search_geometry(s, &range, b.ability_position(owner)))
+            {
+                append(&mut found, extra);
             }
         }
         self.post_filter(b, s, &mut found);

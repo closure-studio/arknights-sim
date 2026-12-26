@@ -418,7 +418,14 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
         .elements()?
         .map(|slot| {
             let mode = slot
-                .component(h, "UnitMode", |c| c.name == "Torappu.Battle.UnitMode")?
+                .component(h, "UnitMode", |c| {
+                    matches!(
+                        c.name,
+                        "Torappu.Battle.UnitMode"
+                            | "Torappu.Battle.TokenMode"
+                            | "Torappu.Battle.TrapMode"
+                    )
+                })?
                 .ok_or_else(|| slot.broken(ReferenceProblem::Missing))?;
             owners.push(mode.owner);
             Ok(UnitMode {

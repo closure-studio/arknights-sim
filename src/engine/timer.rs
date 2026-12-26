@@ -77,6 +77,16 @@ impl PrecisePeriodicTimer {
     pub fn set_remaining(&mut self, remaining: Fp) {
         self.remaining = remaining.min(self.period);
     }
+    /// Cost timer 2733810 uses ResetButKeepProgress 3E6EDCC, unlike recovery timers.
+    pub fn keep_progress(&mut self, period: Fp) {
+        let progress = PeriodicTimer {
+            period: self.period(),
+            remaining: self.remaining,
+        }
+        .progress();
+        self.period = period;
+        self.remaining = period - progress * period;
+    }
     /// PeriodicTimer.ResetButKeepPastTime 3E6ED00, or MarkInvalid 3E6EEB8 for a period not above zero.
     pub fn retime(&mut self, period: Fp) {
         let zero = Fp::from(0);

@@ -5,6 +5,7 @@ use serde_json::json;
 
 fn device(name: &str, changes: serde_json::Value) -> Run {
     let mut fields = json!({"_sideType":1,"_cardPolicy":0,"_isInfinity":false,"_rechargeOnlyOnce":false,
+        "_filterTag":[],"_tokenCanBeOverlapDontAddTileBuff":false,"_locateRangeOffset":{"x":0.,"y":0.},
         "_notShowInDeck":false,"_ignoreExcludeFromBattle":false,"_category":1,"_hideTileOptions":false,
         "_rewriteTileOptions":false,"_rewriteTileHeightTypeOnMode":false,"_rewriteTileHeightTypeOnModeBySelf":false,
         "_ignoreBlockAnyRoutes":false,"_disableRotateWhenDead":false,"_syncSpViaTiles":false,
@@ -210,9 +211,11 @@ fn rally_death_is_only_the_switch_to_category_two() {
         b.running_game().players.deploy_delta += 1;
     });
     b.events.listen(BattleEvent::RallypointDead, false, &heard);
-    assert!(b.character(id).first_rally && b.withdrawable(id));
+    assert_eq!(b.character(id).category, 1);
+    assert!(b.withdrawable(id));
     b.switch_category(id, 2);
-    assert!(!b.character(id).first_rally && !b.withdrawable(id));
+    assert_eq!(b.character(id).category, 2);
+    assert!(!b.withdrawable(id));
     assert!(!b.withdraw(id, false, false, true));
     b.switch_category(id, 1);
     assert!(b.withdrawable(id));

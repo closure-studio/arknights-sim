@@ -216,14 +216,17 @@ struct Tiles {
     ignores_hit_range: bool,
 }
 
-fn compare_type(f: &mut dyn Fields, name: &'static str) -> Result<i32> {
+pub(in crate::parts) fn compare_type(
+    f: &mut (impl Fields + ?Sized),
+    name: &'static str,
+) -> Result<i32> {
     f.member(
         name,
         &[("LT", 0), ("LE", 1), ("GT", 2), ("GE", 3), ("EQUALS", 4)],
         Scope("require a comparison"),
     )
 }
-fn compare(x: Fp, op: i32, y: Fp) -> bool {
+pub(in crate::parts) fn compare(x: Fp, op: i32, y: Fp) -> bool {
     match op {
         0 => x.below(y),
         1 => !x.above(y),

@@ -194,7 +194,6 @@ fn no_serialized_script_is_claimed_for_a_constructed_part() {
 }
 #[test]
 fn inline_tile_condition_reads_the_complete_mask() {
-    use crate::entity::card::TileCondition;
     use crate::parts::tile::BUILD_CONDITIONS;
     let rows = super::shipped::BUILD_GATES;
     assert!(
@@ -205,11 +204,8 @@ fn inline_tile_condition_reads_the_complete_mask() {
     let root = rows[0].1.split_once('/').unwrap().1;
     let p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
     let deployment = p.deployment(root);
-    assert!(matches!(
-        deployment.conditions.as_slice(),
-        [TileCondition::Options {
-            passable: Some(1),
-            ..
-        }]
-    ));
+    let [gate] = deployment.conditions.as_slice() else {
+        panic!("expected one build condition")
+    };
+    assert!(format!("{gate:?}").contains("passable: Some(1)"));
 }

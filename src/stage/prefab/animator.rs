@@ -11,7 +11,11 @@ type Points = [Option<[f32; 3]>; Body::MOUNTS];
 type Reader = fn(&Faults<'_>, &Hierarchy<'_>, &Component<'_>) -> Checked<Points>;
 
 /// One line for each class.
-const ANIMATORS: &[(&str, Reader)] = &[("EmptyAnimator", empty), ("MeshAnimator", mesh)];
+const ANIMATORS: &[(&str, Reader)] = &[
+    ("EmptyAnimator", empty),
+    ("MeshAnimator", mesh),
+    ("MeshChangeableAnimator", mesh),
+];
 
 pub(super) fn is_still(c: &Component<'_>) -> bool {
     crate::parts::find(ANIMATORS, short(c.name)).is_some()
@@ -81,9 +85,30 @@ fn empty(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points
     ])
 }
 
+// SingleSpineAnimator 26B33D8–26B35FC: null named mounts use the skeleton foot.
+pub(super) fn single(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points> {
+    let foot = named(f, h, c, "_skeleton")?;
+    let at = |node: Option<usize>| node.and_then(|n| placed(h, c.owner, n));
+    let point = |field| Ok(at(named(f, h, c, field)?.or(foot)));
+    Ok([
+        at(foot),
+        point("_hitTransform")?,
+        point("_muzzleTransform")?,
+        point("_headTransform")?,
+        None,
+        at(named(f, h, c, "_specialPoint0")?),
+        at(named(f, h, c, "_specialPoint1")?),
+    ])
+}
+
 /// 26AA744 to 26ABD08. Without a node its muzzle, hit point and head are its foot, which is its first renderer.
 fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points> {
     let shown = [
+        "_changeableRenders",
+        "activeObjInsteadEnableRender",
+        "worldZAngleOffset",
+        "enableSingleRenderWhenDummy",
+        "dummyRenderIndex",
         "_enableShowDamageFlash",
         "_useMaterialTintColorAsDefaultColor",
         "_fixedTweenEndColor",
@@ -125,6 +150,7 @@ fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points>
     let foot = if truth("_useGraphicFootAsFootTransform")? {
         named(f, h, c, "_graphicFootTransform")?.or_else(renderer)
     } else {
+        c.data.ignore(Unused::Native, &["_graphicFootTransform"]);
         renderer()
     };
     // A clip that is not exported can move any node, and a rotation (26AC478) those off its axis. It has none but the

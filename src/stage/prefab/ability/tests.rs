@@ -41,6 +41,7 @@ fn extra_scripts(p: &mut PrefabData) {
 fn shipped_component_readers() {
     let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
     extra_scripts(&mut p);
+    let deployed = PrefabData::open(Path::new("tests/deploy_prefabs")).unwrap();
     let shipped = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
     let data = GameData::open(Path::new("data")).unwrap();
     let raw =
@@ -87,6 +88,21 @@ fn shipped_component_readers() {
             -6735377907623944374,
         ),
         ("AbilityEventCounter", "char_363_toddi", 356072060765503566),
+        (
+            "EmptyActiveAbility",
+            "token_10055_phatm2_mndclv",
+            -1790119094193458857,
+        ),
+        (
+            "ProhibitBuildInRangeAbility",
+            "enemy_8017_vcblva",
+            3318856605109144038,
+        ),
+        (
+            "Svash2DeckAuraBehaviour",
+            "svash2_equip_1_2_p2",
+            -8898539420386388375,
+        ),
         ("EmptyAbility", "char_4016_kazema", 2737766979915450470),
         (
             "TriggerWhenTakenDamageAbility",
@@ -201,7 +217,11 @@ fn shipped_component_readers() {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");
         let character = key.starts_with("char_") || skill;
-        let dir = if skill {
+        let dir = if key.starts_with("token_") {
+            "token"
+        } else if key.contains("_equip_") {
+            "module"
+        } else if skill {
             "skill"
         } else if character {
             "character"
@@ -209,6 +229,11 @@ fn shipped_component_readers() {
             "enemy"
         };
         let (base, p) = if matches!(
+            name,
+            "EmptyActiveAbility" | "ProhibitBuildInRangeAbility" | "Svash2DeckAuraBehaviour"
+        ) {
+            ("tests/deploy_prefabs", &deployed)
+        } else if matches!(
             name,
             "SetAtkScaleAsHostBasedFixed" | "SharedCharacterRangeBehaviour"
         ) {
@@ -342,7 +367,27 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if let Err(e) = result {
+        if name == "ProhibitBuildInRangeAbility" {
+            let refusal = result.unwrap_err().to_string();
+            assert!(
+                refusal
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .ends_with("no part is registered for AssignRootTileToBB")
+            );
+            assert!(
+                refusal.lines().all(|line| [
+                    "AssignRootTileToBB",
+                    "FilterByBlackboardValue",
+                    "AssignValueToBB",
+                    "SetBuildableHighLightUpdaterDirty"
+                ]
+                .iter()
+                .any(|key| line.ends_with(key))),
+                "{refusal}"
+            );
+        } else if let Err(e) = result {
             failures.push(format!("{name}: {e}"));
         }
     }

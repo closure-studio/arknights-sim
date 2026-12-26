@@ -37,6 +37,21 @@ impl BattleController {
                     return;
                 }
                 let buff = BuffId { target: owner, uid };
+                if let Some(incoming) = given
+                    .target
+                    .filter(|_| event == BuffEvent::EntityWillOverlap)
+                    .and_then(|p| p.lock(battle))
+                {
+                    // 277126C writes each enabled buff just before calling it.
+                    let board = battle.unit(owner).buffs.board(uid).cloned();
+                    battle.write(
+                        board.as_ref(),
+                        "direction",
+                        crate::engine::BlackboardValue::Number(
+                            battle.unit(incoming).direction as f32,
+                        ),
+                    );
+                }
                 let top = &mut battle.context.0.top;
                 match row.returns {
                     Returns::Nothing => {}

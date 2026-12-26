@@ -556,9 +556,8 @@ impl MemberTables {
             ..Field::root(log, &self.character_file, value)
         }
         .object()?;
-        if row
-            .int("maxPotentialLevel")
-            .is_ok_and(|max| i64::from(m.potential) > i64::from(max))
+        let max_potential = row.int("maxPotentialLevel");
+        if !options.token && max_potential.is_ok_and(|max| i64::from(m.potential) > i64::from(max))
         {
             fail("potential", "require 0 through maxPotentialLevel");
         }
@@ -577,7 +576,7 @@ impl MemberTables {
         });
         // Without a phase and a level nothing says what the member has unlocked.
         let placed = phase.as_ref().map_err(|&e| e).and_then(|(_, level)| *level);
-        let skill = self.select(log, m, &mut row, placed, file);
+        let skill = self.select(log, m, &mut row, placed, file, options.token);
         let additions = row
             .get("potentialRanks")
             .and_then(|ranks| rank_additions(&ranks, m));
@@ -684,11 +683,19 @@ impl MemberTables {
             .map(|part| part.candidate)
             .collect();
         talents.retain(|own| !replaced(own));
-        for i in overridden {
-            if let Some(key) = &mut module.talents[i].data.prefab_key {
-                key.push_str("_override");
+        // 2BD992C–9964 removes each renamed candidate and appends it to the module list.
+        let mut moved = Vec::new();
+        for (i, mut choice) in std::mem::take(&mut module.talents).into_iter().enumerate() {
+            if overridden.contains(&i) {
+                if let Some(key) = &mut choice.data.prefab_key {
+                    key.push_str("_override");
+                }
+                moved.push(choice);
+            } else {
+                module.talents.push(choice);
             }
         }
+        module.talents.extend(moved);
         if !options.masters.is_empty() {
             let path = self.character_file.with_file_name("char_master_table.json");
             let table = log.json(&path)?;
@@ -826,6 +833,7 @@ impl MemberTables {
         c: &mut Object<'_>,
         placed: Result<()>,
         file: &Path,
+        for_token: bool,
     ) -> Result<(Option<SkillParameters>, Option<String>)> {
         let fail = |field, rule| m.reject(log, file, field, Data(rule));
         if m.skill == -1 {
@@ -841,10 +849,7 @@ impl MemberTables {
         let slot = slot.transpose()?.flatten();
         let slot = slot.ok_or_else(|| fail("skill", "require -1 or a valid skill index"))?;
         let mut slot = slot.object()?;
-        let id = slot.get("skillId").and_then(|id| {
-            let id = id.nullable_string()?;
-            id.ok_or_else(|| fail("skill", "require a skill slot with a skillId"))
-        });
+        let id = slot.get("skillId").and_then(|id| id.nullable_string());
         // TryGetUnlockCondition (4429974): a level above 7 has its own condition.
         let rank = usize::try_from(m.skill_level)
             .unwrap_or(0)
@@ -878,11 +883,21 @@ impl MemberTables {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         slot.close();
-        Ok((Some(self.skill(log, m, id?, prefab, file)?), token))
+        // 2BD8974–89D0: an empty token skill still has an unlock and a possible override.
+        let Some(id) = id?.filter(|s| !s.is_empty()) else {
+            return if for_token {
+                Ok((None, token))
+            } else {
+                Err(fail("skill", "require a skill slot with a skillId"))
+            };
+        };
+        Ok((
+            Some(self.skill(log, m, id, prefab, file, for_token)?),
+            token,
+        ))
     }
 
-    // The client adds specializeLevel to mainSkillLvl (4238150) and reads levels[sum - 1]
-    // (452CC1C). It clamps a larger sum; that input is an error here.
+    // 452CC1C: a token inherits the host's level, which can exceed this skill's last level.
     fn skill(
         &self,
         log: &Log,
@@ -890,12 +905,19 @@ impl MemberTables {
         id: &str,
         prefab: Result<Option<&str>>,
         file: &Path,
+        for_token: bool,
     ) -> Result<SkillParameters> {
         let levels = Field {
             path: format!("{id}.levels"),
             ..Field::root(log, &self.skill_file, &self.skills[id]["levels"])
         };
-        let index = usize::try_from(m.skill_level).ok();
+        let index = usize::try_from(m.skill_level).ok().map(|n| {
+            if for_token {
+                n.max(1).min(levels.value.as_array().map_or(0, Vec::len))
+            } else {
+                n
+            }
+        });
         let row = index
             .and_then(|n| n.checked_sub(1))
             .map(|i| Ok(levels.indexed()?.nth(i)));

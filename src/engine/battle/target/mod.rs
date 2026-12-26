@@ -41,7 +41,8 @@ impl BattleController {
                 .iter()
                 .map(|id| selectors[id.0].clone())
                 .collect();
-            selectors.push(self.make_selector(data.clone(), range, children, owner));
+            let my_tile = data.my_tile.map(|id| ranges[id.0].clone());
+            selectors.push(self.make_selector(data.clone(), range, my_tile, children, owner));
         }
         let mut triggers: Vec<TriggerRef> = Vec::new();
         for data in &searches.triggers {

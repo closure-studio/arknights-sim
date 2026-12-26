@@ -103,7 +103,6 @@ impl ProjectilePart for Snapshot {
 pub(crate) struct Respawn {
     pub base: AuraHit,
     pub range: Option<RangeData>,
-    pub key: String,
     pub direction: String,
     pub track: bool,
     pub verify: bool,
@@ -158,17 +157,6 @@ impl ProjectilePart for Respawn {
             .shot_source(id)
             .filter(|&x| self.track && b.is_character(x))
             .map_or(0, |x| b.character(x).card_uid);
-        let shot = b.shot(id);
-        // 2EB8EFc resolves this id, but 2EB9B78 takes the geometry from the live table instead.
-        let _range_id = b
-            .board(Some(&shot.payload.board))
-            .text(&self.key)
-            .or_else(|| {
-                shot.ability
-                    .as_ref()?
-                    .lock(b)
-                    .and_then(|a| b.ability(a).range.id.as_deref())
-            });
         b.shot_part_mut::<Batch>(me).uid = uid;
         if uid != 0 {
             let this = self.clone();

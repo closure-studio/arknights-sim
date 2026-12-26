@@ -712,6 +712,7 @@ fn a_lasso_holds_its_target_for_its_duration() {
 pub(super) fn listed(found: &[InstanceId]) -> Search {
     Search {
         class: Arc::new(Listed(found.to_vec())),
+        my_tile: None,
         range: None,
         children: Vec::new(),
     }

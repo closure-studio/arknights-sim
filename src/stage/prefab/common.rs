@@ -17,6 +17,9 @@ pub(super) fn subtree<'h, 'a>(
 
 pub(super) fn requests(f: &Faults<'_>, c: &Component<'_>) -> Checked<Vec<Request>> {
     let mut found = Vec::new();
+    if short(c.name) == "Svash2DeckAuraBehaviour" {
+        found.extend(talent::buffs(f, c, "_deckBuffs", talent::anywhere)?);
+    }
     for key in [
         "_additiveActiveBuffs",
         "_buffsToBlockee",

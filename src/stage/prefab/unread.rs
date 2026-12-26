@@ -168,6 +168,53 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
             "_overrideStartEffect",
         ],
     ),
+    (
+        "_cardPolicy",
+        Battle,
+        &[
+            "_alwaysHideHp",
+            "_alwaysShowHp",
+            "_alwaysHideSp",
+            "_asRewardCardInLegionMode",
+            "_forceUseAllyHud",
+            "_setTileGraphicDirtyWhenSwitchMode",
+        ],
+    ),
+    (
+        "_syncSpViaTiles",
+        Battle,
+        &[
+            "_disableUIHub",
+            "_disableUIHubExceptCustom",
+            "_hideSpBarWhenEmpty",
+            "_hideSpBarWhenFull",
+            "_hideSpBarWhenSkill",
+            "_hideSpBarWhenNotHaveSkill",
+        ],
+    ),
+    (
+        "_giantBossInfoType",
+        Battle,
+        &[
+            "_useNormalHud",
+            "_hudOffset",
+            "_hudScale",
+            "_avatarOffset",
+            "_avatarSize",
+            "_hideAvatarBackground",
+            "_enableSpSliderWarning",
+            "_hudDelayToAppear",
+            "_hideHpSlider",
+            "_hideSpSlider",
+            "_giantBossInfoType",
+        ],
+    ),
+    (
+        "_minBlockDistToTarget",
+        Battle,
+        &["m_defaultColliderDatas", "m_directionColliderDatas"],
+    ),
+    ("_dropEffect", Battle, &["_dropEffect"]),
     // The animators. The bake record has the mount points of each clip.
     (
         "_spineScale",
@@ -366,7 +413,6 @@ impl<'a> Slot<'a, '_> {
 
 #[test]
 fn every_unread_field_is_one_of_an_object_with_its_mark() {
-    let types = Log::default().json(Path::new("prefab_data/schema.json"));
     let mut objects = Vec::new();
     fn collect(node: &Value, objects: &mut Vec<BTreeSet<String>>) {
         let below = node[3].as_array().into_iter().flatten();
@@ -378,9 +424,15 @@ fn every_unread_field_is_one_of_an_object_with_its_mark() {
         );
         below.for_each(|node| collect(node, objects));
     }
-    let types = types.unwrap();
-    let trees = types.as_array().unwrap().iter().map(|ty| &ty["tree"]);
-    trees.for_each(|tree| collect(tree, &mut objects));
+    for path in [
+        "prefab_data/schema.json",
+        "tests/deploy_prefabs/schema.json",
+    ] {
+        let types = Log::default().json(Path::new(path)).unwrap();
+        for ty in types.as_array().unwrap() {
+            collect(&ty["tree"], &mut objects);
+        }
+    }
     for (mark, _, names) in UNREAD {
         for name in *names {
             let known =

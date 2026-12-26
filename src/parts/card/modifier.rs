@@ -106,10 +106,15 @@ fn settings(item: &CardBuff, card: &mut Card, _: &mut Times) {
 pub(crate) fn apply(card: &mut Card, buffs: &[CardBuff]) {
     let zero = Fp::default();
     let mut t = Times {
-        period: card.snapshot.get(crate::entity::Attribute::RespawnTime),
+        period: Fp::from(
+            card.snapshot
+                .int(crate::entity::Attribute::RespawnTime)
+                .max(0),
+        ),
         remaining: card.remaining.unwrap_or_default(),
         coefficient: zero,
     };
+    card.advance = buffs.iter().fold(0, |mask, buff| mask | buff.advance);
     card.delta = 0;
     card.scale = Fp::from(1);
     card.cap_offset = zero;

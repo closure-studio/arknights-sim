@@ -114,6 +114,8 @@ fn buff(key: &str, values: &[(&str, f32)], ratio: bool) -> crate::entity::card::
             .collect(),
         ratio,
         owner: ObjectPtr::NULL,
+        stack_key: String::new(),
+        advance: 0,
         uid: None,
         source: None,
         life: Lifetime::Permanent,
@@ -212,7 +214,7 @@ fn all_next_lifetime_and_post_cost_belong_to_one_side() {
 }
 
 // 279D080/279D628. Isolate card policy on two combat graphs with complete animations.
-fn linked(policy: crate::entity::card::Policy) -> Run {
+pub(super) fn linked(policy: crate::entity::card::Policy) -> Run {
     use crate::entity::card::TokenData;
     let mut r = two();
     r.squad[0].linked = 2;
@@ -236,6 +238,8 @@ fn linked(policy: crate::entity::card::Policy) -> Run {
         sync_sp: false,
         resource: false,
         trap: false,
+        offset: GridPosition { row: 0, col: 0 },
+        filter_tags: vec![],
     });
     d.panel.set(Attribute::MaxDeckStackCnt, Fp::from(9));
     d.panel.set(Attribute::MaxDeployCount, Fp::from(10));
@@ -408,46 +412,49 @@ fn the_post_debit_is_marked_once_even_when_the_guard_would_suppress_it() {
     }
 }
 
-#[test]
-fn a_card_keeps_the_modifier_after_its_dummy_is_recycled() {
+fn card_talent(name: &str, fields: serde_json::Value) -> crate::entity::TalentSpec {
     use crate::{
         engine::{Blackboard, BlackboardValue::Number},
-        entity::{TalentSpec, card::Policy},
+        entity::TalentSpec,
         parts::{TALENTS, find},
         read::{Field, Log},
     };
+    let class = Log::load(|log| {
+        let mut raw = Field::root(log, std::path::Path::new(name), &fields).object()?;
+        let class = find(TALENTS, name).unwrap()(&mut raw)?;
+        raw.close();
+        Ok(class)
+    })
+    .unwrap();
+    let mut data = super::ability_component_tests::assignment();
+    let mut board = Blackboard::default();
+    for (k, v) in [
+        ("start", 1.),
+        ("gain", 2.),
+        ("max", 4.),
+        ("scale", 1.25),
+        ("not_valid_to_build", 1.),
+    ] {
+        board.put(k, Number(v));
+    }
+    data.board = Arc::new(board);
+    TalentSpec {
+        class,
+        ability: None,
+        trigger: None,
+        grants: Vec::new(),
+        mode: None,
+        dummy: true,
+        raw: data.board.clone(),
+        data,
+    }
+}
+
+#[test]
+fn a_card_keeps_the_modifier_after_its_dummy_is_recycled() {
+    use crate::entity::card::Policy;
     use serde_json::json;
-    let talent = |name: &str, fields: serde_json::Value| {
-        let class = Log::load(|log| {
-            let mut raw = Field::root(log, std::path::Path::new(name), &fields).object()?;
-            let class = find(TALENTS, name).unwrap()(&mut raw)?;
-            raw.close();
-            Ok(class)
-        })
-        .unwrap();
-        let mut data = super::ability_component_tests::assignment();
-        let mut board = Blackboard::default();
-        for (k, v) in [
-            ("start", 1.),
-            ("gain", 2.),
-            ("max", 4.),
-            ("scale", 1.25),
-            ("not_valid_to_build", 1.),
-        ] {
-            board.put(k, Number(v));
-        }
-        data.board = Arc::new(board);
-        TalentSpec {
-            class,
-            ability: None,
-            trigger: None,
-            grants: Vec::new(),
-            mode: None,
-            dummy: true,
-            raw: data.board.clone(),
-            data,
-        }
-    };
+    let talent = card_talent;
     let mut run = linked(Policy::Unique);
     run.squad[0].talents.push(talent("PeriodModifySharedDataBbTalent",json!({"_cardEffectPluginName":"","_period":1.,"_initKey":"start","_addKey":"gain","_maxKey":"max","_valueKey":"charge"})));
     run.squad[0]
@@ -469,13 +476,22 @@ fn a_card_keeps_the_modifier_after_its_dummy_is_recycled() {
     assert_eq!(b.card_board(host).int("charge"), Some(3));
     assert!(b.card(token).buffs.iter().any(|g| g.key == "deny"));
     b.add_card_buff(host, buff("allow", &[], false));
-    b.draw(host, false, false, true);
+    b.draw(host, false);
     b.update_deck(LOCAL, Fp::from(2));
     assert!(b.card(token).buffs.iter().all(|g| g.key != "deny"));
     assert_eq!(b.card_board(host).int("charge"), Some(3));
     b.recycle_card(host);
     b.update_deck(LOCAL, Fp::from(1));
     assert_eq!(b.card_board(host).int("charge"), Some(4));
+    let mut short = buff("one", &[], false);
+    short.life = crate::entity::card::Lifetime::Limited(D);
+    let mut long = buff("forever", &[], false);
+    long.life = crate::entity::card::Lifetime::Limited(-D);
+    b.add_card_buff(host, short);
+    b.add_card_buff(host, long);
+    b.update_deck(LOCAL, D);
+    assert!(!b.card(host).buffs.iter().any(|g| g.key == "one"));
+    assert!(b.card(host).buffs.iter().any(|g| g.key == "forever"));
 }
 
 #[test]
@@ -485,7 +501,7 @@ fn linked_stock_is_neither_occupancy_nor_cooldown() {
     let h = b.find_card(LOCAL, 1).unwrap();
     let t = b.find_card(LOCAL, 2).unwrap();
     assert!(!b.in_hand(t));
-    b.draw(h, false, false, true);
+    deploy(&mut b, 1, ROAD);
     assert!(b.available_card(t));
     for key in ["scene", "skill", "scene"] {
         b.card_mut(t).reasons.insert(key.into());
@@ -495,7 +511,7 @@ fn linked_stock_is_neither_occupancy_nor_cooldown() {
     b.card_mut(t).reasons.remove("skill");
     assert!(b.available_card(t));
     assert_eq!((b.card(t).max_deploy, b.card(t).max_stack), (10, 10));
-    b.draw(t, false, false, true);
+    b.draw(t, false);
     assert_eq!(
         (b.card(t).stock, b.card(t).state, b.card(t).remaining),
         (7, CardState::Respawning, Some(Fp::from(5)))
@@ -523,9 +539,9 @@ fn queued_draw_keeps_the_running_timer_and_consumes_one_at_a_time() {
     card.queued = 1;
     card.state = CardState::Queuing;
     card.remaining = Some(Fp::from(2));
-    b.draw(c, false, false, true);
+    b.draw(c, false);
     assert_eq!(b.card(c).state, CardState::Queuing);
-    b.draw(c, false, false, true);
+    b.draw(c, false);
     assert_eq!(b.card(c).state, CardState::Respawning);
     assert_eq!(b.card(c).remaining, Some(Fp::from(2)));
     b.recharge(c, 2, true, false, None);
@@ -582,4 +598,5 @@ fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
     assert!(b.character(b.bottom(ROAD).unwrap()).predefined);
 }
 
+mod assembled;
 mod placement;

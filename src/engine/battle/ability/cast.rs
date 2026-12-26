@@ -393,6 +393,7 @@ impl BattleController {
         cast.active = false;
         cast.frame = 0;
         cast.targets.clear();
+        cast.tiles.clear();
         cast.predelay = false;
     }
     /// 268B800: neither callback may be followed by writes to the cast it may have replaced.

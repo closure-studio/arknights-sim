@@ -16,6 +16,11 @@ pub(crate) struct CardRef {
 }
 #[derive(Clone)]
 pub(super) struct Deck {
+    auras: Vec<(crate::entity::card::Aura, bool)>,
+    aura_lock: bool,
+    dirty: bool,
+    sort: bool,
+    combos: Vec<crate::parts::card::managed::Combo>,
     cards: Vec<Card>,
     order: Vec<usize>,
     uids: BTreeMap<u32, usize>,
@@ -27,6 +32,11 @@ pub(super) struct Deck {
 impl Default for Deck {
     fn default() -> Self {
         Self {
+            auras: vec![],
+            aura_lock: false,
+            dirty: false,
+            sort: false,
+            combos: Vec::new(),
             cards: Vec::new(),
             order: Vec::new(),
             uids: BTreeMap::new(),
@@ -74,6 +84,8 @@ impl Deck {
             scale: Fp::from(1),
             delta: 0,
             cap_offset: Fp::default(),
+            combo: false,
+            combo_unchanged: false,
             advance: 0,
             buffs: vec![],
             grants: vec![],
@@ -137,6 +149,55 @@ impl BattleController {
             return None;
         }
         self.find_card(self.unit(id).player_side, uid)
+    }
+    /// Character.RechargeToken 2B61244 and ResetTokenRespawnTime 2B614CC.
+    pub(crate) fn token_card(&self, id: InstanceId) -> Option<CardRef> {
+        if !self.is_character(id) || self.character_data(id).linked == 0 {
+            return None;
+        }
+        self.related_card(id, !self.character_data(id).is_token())
+            .filter(|&c| self.card_data(c).is_token())
+    }
+    pub(crate) fn notify_deck(&mut self, side: Side) {
+        self.mode.clone().on_card_list_changed(self, side);
+    }
+    pub(crate) fn deck_aura(&mut self, side: Side, aura: crate::entity::card::Aura, add: bool) {
+        let deck = &mut self.running_game().player_mut(side).deck;
+        if deck.aura_lock {
+            return;
+        }
+        deck.aura_lock = true;
+        let mut rows = std::mem::take(&mut deck.auras);
+        if add {
+            rows.push((aura, false));
+            rows.sort_by(|(x, _), (y, _)| {
+                x.group()
+                    .encode_utf16()
+                    .cmp(y.group().encode_utf16())
+                    .then_with(|| x.priority().cmp(&y.priority()))
+            });
+            let mut last = None;
+            for (row, active) in &mut rows {
+                let selected = last.as_deref() != Some(row.group());
+                if selected {
+                    row.enable(self);
+                } else if *active {
+                    row.disable(self);
+                }
+                *active = selected;
+                last = Some(row.group().to_owned());
+            }
+        } else if let Some(i) = rows
+            .iter()
+            .rposition(|(a, _)| std::sync::Arc::ptr_eq(a, &aura))
+        {
+            if rows.remove(i).1 {
+                aura.disable(self);
+            }
+        }
+        let deck = &mut self.running_game().player_mut(side).deck;
+        deck.auras = rows;
+        deck.aura_lock = false;
     }
     pub(crate) fn refresh_respawn(&mut self, c: CardRef) {
         let card = self.card_mut(c);
@@ -246,51 +307,27 @@ impl BattleController {
             for spec in held {
                 spec.class.hold(self, c, &spec);
             }
-            for (source, spec) in modifiers.iter() {
-                spec.class
-                    .deck_modifier()
-                    .unwrap()
-                    .apply(self, *source, c, spec);
+            if self.has_skill(id) {
+                self.skill_event(id, crate::entity::SkillEvent::Dummy(c));
+            }
+            for first in [true, false] {
+                for (source, spec) in modifiers.iter() {
+                    let modifier = spec.class.deck_modifier().unwrap();
+                    if modifier.price_first() == first {
+                        modifier.apply(self, *source, c, spec);
+                    }
+                }
             }
             self.card_mut(c).before_hand = self.card(c).snapshot;
-            self.apply_hand_grants(c, id, snapshot);
+            self.refresh_card_snapshot(c);
             self.card_mut(c).origin_cost = self.card(c).snapshot.int(Attribute::Cost);
         }
         self.release_dummy(id);
         self.records = records;
     }
-    fn apply_hand_grants(&mut self, c: CardRef, id: InstanceId, snapshot: crate::engine::Panel) {
-        for grant in self
-            .card(c)
-            .grants
-            .clone()
-            .into_iter()
-            .filter(|g| g.in_hand)
-        {
-            self.new_buff(id, Some(id), &grant.given, None);
-        }
-        if self.card(c).grants.iter().any(|g| g.in_hand) {
-            for row in crate::entity::ATTRIBUTES {
-                let change = self.unit(id).get(row.attribute) - snapshot.get(row.attribute);
-                let panel = &mut self.card_mut(c).snapshot;
-                panel.set(row.attribute, panel.get(row.attribute) + change);
-            }
-        }
-    }
     pub(crate) fn refresh_card_snapshot(&mut self, c: CardRef) {
-        self.card_mut(c).snapshot = self.card(c).before_hand;
-        if self.card(c).grants.iter().any(|g| g.in_hand) {
-            let records = self.records.take();
-            let id = self.make_dummy(c);
-            self.assign_card_data(id, c);
-            let mut snapshot = self.unit(id).attributes.raw;
-            for row in crate::entity::ATTRIBUTES {
-                snapshot.set(row.attribute, self.unit(id).get(row.attribute));
-            }
-            self.apply_hand_grants(c, id, snapshot);
-            self.release_dummy(id);
-            self.records = records;
-        }
+        let card = self.card_mut(c);
+        card.snapshot = card.before_hand.with_grants(&card.grants);
         self.recompute_card(c);
     }
     pub(super) fn build_decks(&mut self) {
@@ -339,7 +376,6 @@ impl BattleController {
                         .max_deploy
                         .max(card.snapshot.int(Attribute::MaxDeckStackCnt));
                 }
-                self.recompute_card(c);
                 self.transition(c, State::Ready);
             }
             self.mode.clone().preprocess_deck_cards(self, side);
@@ -395,8 +431,17 @@ impl BattleController {
             .collect();
         true
     }
+    /// BattleController.SortDeckRuntime 26E34F8 / Deck.Compare 278ACF4, not the initial order.
+    pub(crate) fn sort_runtime(&mut self, side: Side) {
+        let mut order = std::mem::take(&mut self.running_game().player_mut(side).deck.order);
+        order.sort_by_key(|&slot| {
+            let c = CardRef { side, slot };
+            (self.card_cost(c), self.card_data(c).profession & !639 != 0)
+        });
+        self.running_game().player_mut(side).deck.order = order;
+    }
     pub(crate) fn prices_changed(&mut self, side: Side, prices: &[(u32, i32)], notify: bool) {
-        self.sort_hand(side);
+        self.sort_runtime(side);
         self.mode.clone().on_card_list_changed(self, side);
         if notify {
             for &(uid, _) in prices {
@@ -413,13 +458,9 @@ impl BattleController {
             .remove(&uid);
     }
     pub(crate) fn finish_grants(&mut self, c: CardRef, key: &str) {
-        let refresh = self
-            .card(c)
-            .grants
-            .iter()
-            .any(|g| g.key == key && g.in_hand);
+        let old = self.card(c).grants.len();
         self.card_mut(c).grants.retain(|g| g.key != key);
-        if refresh {
+        if self.card(c).grants.len() != old {
             self.refresh_card_snapshot(c);
         }
         let deck = &mut self.running_game().player_mut(c.side).deck;
@@ -470,6 +511,11 @@ impl BattleController {
                     .as_ref()
                     .is_some_and(|t| t.ignore_excluded))
     }
+    pub(crate) fn shown_in_list(&self, c: CardRef) -> bool {
+        self.card(c).reasons.is_empty()
+            && !self.hidden_by_state(c)
+            && !self.card_data(c).token.as_ref().is_some_and(|t| t.hidden)
+    }
     pub(crate) fn available_card(&self, c: CardRef) -> bool {
         let card = self.card(c);
         self.in_hand(c)
@@ -486,32 +532,42 @@ impl BattleController {
             && !card.ignore_limit
             && card.deployed >= card.max_deploy
     }
-    /// Draw 27883B4. A free spawn can still consume a charge when requested explicitly.
-    pub(super) fn draw(&mut self, c: CardRef, free: bool, reduce: bool, update: bool) {
+    /// Draw 27883B4: the callers here all pass false for forceReduceRemainingCnt and dontUpdateState.
+    pub(super) fn draw(&mut self, c: CardRef, free: bool) {
         let t = self.card_data(c).token.clone();
         let card = self.card_mut(c);
-        if t.as_ref().is_some_and(|t| !t.infinite) && (!free || reduce) {
+        if t.as_ref().is_some_and(|t| !t.infinite) && !free {
             card.stock -= 1;
         }
-        if update {
-            match card.policy {
-                Policy::Unique => self.transition(c, State::Using),
-                Policy::Default => {
-                    card.restart();
+        match card.policy {
+            Policy::Unique => self.transition(c, State::Using),
+            Policy::Default => {
+                card.restart();
+                self.transition(c, State::Respawning);
+            }
+            Policy::Queued => {
+                if card.queued > 0 && card.queued >= card.stock {
                     self.transition(c, State::Respawning);
-                }
-                Policy::Queued => {
-                    if card.queued > 0 && card.queued >= card.stock {
-                        self.transition(c, State::Respawning);
-                    }
                 }
             }
         }
-        if let Some(link) = self.linked_card(c).filter(|_| t.is_none()) {
-            self.card_mut(link).host_present = true;
+        let mut combos = std::mem::take(&mut self.running_game().player_mut(c.side).deck.combos);
+        for combo in &mut combos {
+            combo.drawn(self, c);
         }
+        self.running_game().player_mut(c.side).deck.combos = combos;
+    }
+    pub(crate) fn register_combo(&mut self, c: CardRef, combo: crate::parts::card::managed::Combo) {
+        self.running_game()
+            .player_mut(c.side)
+            .deck
+            .combos
+            .push(combo);
     }
     pub(crate) fn recycle_card(&mut self, c: CardRef) {
+        let deck = &mut self.running_game().player_mut(c.side).deck;
+        deck.dirty = true;
+        deck.sort |= deck.auras.iter().any(|r| r.1);
         let t = self.card_data(c).token.clone();
         let card = self.card(c);
         match card.policy {
@@ -557,7 +613,7 @@ impl BattleController {
             return false;
         };
         let card = self.card_mut(c);
-        if t.infinite || (t.recharge_once && !on_finish && card.recharged > 0 && force.is_none()) {
+        if t.infinite || (t.recharge_once && !on_finish && card.recharged > 0) {
             return false;
         }
         if let Some(deploy) = force {
@@ -580,6 +636,7 @@ impl BattleController {
         self.recompute_card(c);
     }
     pub(crate) fn recompute_card(&mut self, c: CardRef) {
+        let old = self.card_cost(c);
         let mut buffs = std::mem::take(&mut self.card_mut(c).buffs);
         buffs.retain(|b| match b.life {
             Lifetime::Source(id) | Lifetime::Sync(id) => {
@@ -591,18 +648,18 @@ impl BattleController {
         crate::parts::card::modifier::apply(card, &buffs);
         buffs.retain(|b| b.life != Lifetime::Immediate);
         card.buffs = buffs;
+        if old != self.card_cost(c) {
+            let deck = &mut self.running_game().player_mut(c.side).deck;
+            deck.sort |= deck.auras.iter().any(|r| r.1);
+        }
     }
     pub(super) fn consume_card_buffs(&mut self, c: CardRef) {
         let special = self.card(c).advance & 1 != 0;
-        let refresh = self
-            .card(c)
-            .grants
-            .iter()
-            .any(|g| g.in_hand && g.next && !(special && g.ignore_special));
+        let old = self.card(c).grants.len();
         self.card_mut(c)
             .grants
             .retain(|g| !g.next || special && g.ignore_special);
-        if refresh {
+        if self.card(c).grants.len() != old {
             self.refresh_card_snapshot(c);
         }
         let last = self.card(c).buffs.len();
@@ -658,15 +715,13 @@ impl BattleController {
                     }
                 }
             }
-            let mut holds = std::mem::take(&mut self.card_mut(c).holds);
-            for hold in &mut holds {
-                hold.class.tick(self, c, hold.state.as_mut().write(), dt);
-            }
-            self.card_mut(c).holds = holds;
             let buffs = &mut self.card_mut(c).buffs;
             let n = buffs.len();
             for i in (0..n).rev() {
                 if let Lifetime::Limited(left) = &mut buffs[i].life {
+                    if *left < Fp::default() {
+                        continue;
+                    }
                     *left = *left - dt;
                     if *left <= Fp::default() {
                         buffs.remove(i);
@@ -676,6 +731,28 @@ impl BattleController {
             if n != buffs.len() {
                 self.recompute_card(c);
             }
+            let mut holds = std::mem::take(&mut self.card_mut(c).holds);
+            for hold in &mut holds {
+                hold.class.tick(self, c, hold.state.as_mut().write(), dt);
+            }
+            self.card_mut(c).holds = holds;
+        }
+        let deck = &mut self.running_game().player_mut(side).deck;
+        let sort = std::mem::take(&mut deck.sort);
+        let dirty = std::mem::take(&mut deck.dirty);
+        if sort {
+            self.sort_runtime(side);
+        }
+        if dirty || sort {
+            let deck = &mut self.running_game().player_mut(side).deck;
+            deck.aura_lock = true;
+            for (a, active) in deck.auras.clone() {
+                if active {
+                    a.dirty(self);
+                }
+            }
+            self.running_game().player_mut(side).deck.aura_lock = false;
+            self.notify_deck(side);
         }
     }
 }

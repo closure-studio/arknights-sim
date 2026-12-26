@@ -21,6 +21,7 @@ pub(super) struct Players {
     pub by_side: BTreeMap<Side, Player>,
     pub shared: Vec<SharedData>,
     pub cost_ceil: i32,
+    cost_period: f32,
     pub no_increase: bool,
     pub negative_scale: Fp,
     pub deploy_delta: i32,
@@ -70,6 +71,7 @@ impl Players {
             by_side,
             shared: vec![SharedData::default(); run.squad.len()],
             cost_ceil: run.cost_ceil,
+            cost_period: run.period.as_float(),
             no_increase: false,
             negative_scale: Fp::from_float(0.5),
             deploy_delta: run.deploy_delta,
@@ -207,8 +209,11 @@ impl BattleController {
     }
     pub(crate) fn multiply_cost_period(&mut self, id: InstanceId, factor: f32) {
         let side = self.unit(id).player_side;
-        let timer = &mut self.running_game().player_mut(side).timer;
-        timer.retime(timer.period() * Fp::from_float(factor));
+        // 2733680 multiplies the shared float option before converting it for this timer.
+        let game = self.running_game();
+        game.players.cost_period *= factor;
+        let period = Fp::from_float(game.players.cost_period);
+        game.player_mut(side).timer.keep_progress(period);
     }
     /// The priority queue inserts before equal entries (2731784, 800E938).
     pub(crate) fn modify_cost_timer(&mut self, id: InstanceId, rate: Option<(i32, f32, bool)>) {
@@ -227,15 +232,16 @@ impl BattleController {
                 },
             );
         } else {
-            rates.retain(|r| r.source != source && r.source.lock(self).is_some());
+            rates.retain(|r| r.source != source || r.source.lock(self).is_none());
         }
         let g = self.running_game();
         let period = rates
             .iter()
             .fold(g.run.period.as_float(), |p, r| p * r.factor);
+        g.players.cost_period = period;
         g.players.no_increase = rates.iter().any(|r| r.locked);
         let p = g.player_mut(side);
-        p.timer.retime(Fp::from_float(period));
+        p.timer.keep_progress(Fp::from_float(period));
         p.rates = rates;
     }
 }

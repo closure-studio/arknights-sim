@@ -292,10 +292,17 @@ impl Loader<'_> {
             fail("maxHp", Data("require binary32 within FP range"));
         }
         let own = row.range_id;
-        let own = own.ok_or_else(|| fail("rangeId", Data("require a range key")));
+        let token = matches!(row.profession, "TRAP" | "TOKEN");
         let ranges = self.ranges;
         let reach = |range: Option<&str>, radius| -> Result<RangeOptions> {
-            let id = range.map_or(own, Ok)?;
+            let Some(id) = range.or(own) else {
+                // A passive device may have no attack range. Never substitute a range table row.
+                return if token {
+                    Ok(RangeOptions { id: None, radius })
+                } else {
+                    Err(fail("rangeId", Data("require a range key")))
+                };
+            };
             let known = ranges.get(id).is_some();
             known
                 .then(|| RangeOptions {
@@ -855,6 +862,173 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A row must survive the production hierarchy, close, conversion and combat graph, not just its class reader.
+    #[test]
+    fn complete_deployment_records() {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let dir = Path::new("tests/deploy_prefabs");
+        let prefabs = PrefabData::open(dir).unwrap();
+        let mut errors = Vec::new();
+        for (key, skill, pair, refusal) in [
+            ("token_10002_kalts_mon3tr", 0, None, None),
+            ("token_10014_bstalk_crab", 0, None, Some("CreateEffect")),
+            ("trap_001_crate", -1, None, Some("skin_crate_wild")),
+            ("trap_207_mufrwl", -1, None, Some("ON_STAGE_END")),
+            ("token_10000_silent_healrb", 1, None, None),
+            (
+                "trap_058_gunctrl",
+                -1,
+                None,
+                Some("GloballUniqueBuffAbility"),
+            ),
+            ("trap_444_xbexbi", -1, None, Some("SandboxIsPlacedItem")),
+            ("trap_494_xbasky", -1, None, None),
+            ("trap_409_xbwood", -1, None, Some("SandboxCheckHasResource")),
+            (
+                "token_10055_phatm2_mndclv",
+                -1,
+                None,
+                Some("CharSearchBlockeeImmed"),
+            ),
+            (
+                "char_003_kalts",
+                0,
+                Some("token_10002_kalts_mon3tr"),
+                Some("BakeMuzzleData"),
+            ),
+            (
+                "char_108_silent",
+                1,
+                Some("token_10000_silent_healrb"),
+                Some("BakeMuzzleData"),
+            ),
+            (
+                "char_249_mlyss",
+                0,
+                Some("token_10030_mlyss_wtrman"),
+                Some("BakeMuzzleData"),
+            ),
+        ] {
+            let operator = pair.is_some();
+            let member = Member {
+                character: key.into(),
+                card: 1,
+                phase: if operator { 2 } else { 0 },
+                level: 1,
+                favor: 0,
+                potential: if operator { 5 } else { 0 },
+                skill,
+                skill_level: if skill < 0 {
+                    0
+                } else if operator {
+                    7
+                } else {
+                    1
+                },
+                module: None,
+            };
+            let slot = Slot {
+                member: &member,
+                player_inst: Some(3),
+                side: PlayerSide::Default,
+                assignment: None,
+                conversion: super::super::parameters::Conversion {
+                    token: !operator,
+                    ..Default::default()
+                },
+                assist: false,
+                placed: None,
+                initial: None,
+            };
+            if let Some(expected) = pair {
+                Log::load(|log| {
+                    let host = data
+                        .members
+                        .convert(log, &member, dir, Default::default())?;
+                    assert_eq!(host.token_key.as_deref(), Some(expected));
+                    let token = Member {
+                        character: expected.into(),
+                        ..member.clone()
+                    };
+                    let row = data.members.convert(
+                        log,
+                        &token,
+                        dir,
+                        super::super::parameters::Conversion {
+                            token: true,
+                            ..Default::default()
+                        },
+                    )?;
+                    assert!(matches!(row.profession, "TRAP" | "TOKEN"));
+                    let expected_skill = match key {
+                        "char_108_silent" => Some("skcom_withdraw"),
+                        "char_249_mlyss" => Some("sktok_mlyss_wtrman_1"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        row.parameters
+                            .skill
+                            .as_ref()
+                            .and_then(|s| s.prefab_key.as_deref()),
+                        expected_skill
+                    );
+                    Ok(())
+                })
+                .unwrap();
+            }
+            let input = DeckInput {
+                members: vec![slot],
+                ..Default::default()
+            };
+            let assembled = Log::load(|log| {
+                let batch = fighters(log, &data, &prefabs, input, &mut vec![], dir)?;
+                every(batch.squad.into_iter())
+            });
+            match (assembled, refusal) {
+                (Ok(rows), None) => {
+                    assert_eq!(rows.len(), 1 + usize::from(operator));
+                    let token = rows.last().unwrap();
+                    assert_eq!(token.member.character, pair.unwrap_or(key));
+                    assert_eq!(token.member.card, 0x40000003);
+                    assert!(token.is_token() && token.panel.int(Attribute::MaxHp) > 0);
+                    if operator {
+                        assert_eq!(
+                            (token.linked, rows[0].linked),
+                            (0x80000003, token.member.card)
+                        );
+                    }
+                }
+                (Err(why), Some(expected)) => {
+                    let message = why.to_string();
+                    let mut lines = message.lines();
+                    let first = lines.next().unwrap();
+                    let accepted = first.contains(expected)
+                        && !message.contains("expected known field")
+                        && (!operator || {
+                            let extra = match key {
+                                "char_003_kalts" => Some("BslimeTalent_1"),
+                                "char_249_mlyss" => Some("CreateEffect"),
+                                _ => None,
+                            };
+                            lines.next().is_some_and(|s| s.contains("default skin"))
+                                && match (extra, lines.next()) {
+                                    (Some(part), Some(s)) => s.contains(part),
+                                    (None, None) => true,
+                                    _ => false,
+                                }
+                                && lines.next().is_none()
+                        });
+                    if !accepted {
+                        errors.push(format!("{key}: {message}"));
+                    }
+                }
+                (Err(why), _) => errors.push(format!("{key}: {why}")),
+                (Ok(_), Some(expected)) => panic!("{key}: missing refusal {expected}"),
+            }
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
 
     #[test]
     fn player_uid_flags_and_preset_indices() {

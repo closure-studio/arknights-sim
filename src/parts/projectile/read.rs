@@ -564,7 +564,8 @@ pub(in crate::parts) fn snapshot(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
 }
 pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let range = r.range("_targetRange")?;
-    let key = r.text("_replacedRangeIdKey")?;
+    // 2EB8EFC stores the id, but geometry comes from the live character (2EB9B78).
+    r.ignore(Unused::Native, &["_replacedRangeIdKey"]);
     let direction = r.text("_sharedBlackboardLocatedDirBBKey")?;
     let track = r.truth("_trackSourceByCardUid")?;
     let verify = r.truth("_checkVerifyTargetOnTick")?;
@@ -572,7 +573,6 @@ pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     Ok(Arc::new(super::aura::Respawn {
         base: read_aura(r)?,
         range,
-        key,
         direction,
         track,
         verify,

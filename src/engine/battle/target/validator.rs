@@ -15,6 +15,9 @@ pub(crate) struct Validator {
 }
 
 pub(crate) trait ValidatorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn uses_options(&self) -> bool {
+        true
+    }
     fn set_data(&self, _: &Blackboard, _: &mut States) {}
     fn tick(&self, _: &BattleController, _: &mut States, _: Fp) {}
     fn combine(&self) -> Option<bool> {
@@ -97,13 +100,14 @@ impl BattleController {
             }
             return and;
         }
-        let allowed = bind(self, v.options.clone()).is_some_and(|options| {
-            if ignore_side {
-                options.verify_any_side(self, id)
-            } else {
-                options.verify(self, id)
-            }
-        });
+        let allowed = !v.class.uses_options()
+            || bind(self, v.options.clone()).is_some_and(|options| {
+                if ignore_side {
+                    options.verify_any_side(self, id)
+                } else {
+                    options.verify(self, id)
+                }
+            });
         let own =
             |(class, _): &&mut (Arc<dyn ValidatorClass>, States)| Arc::ptr_eq(class, &v.class);
         allowed && {
@@ -116,6 +120,10 @@ impl BattleController {
             return false;
         }
         let operator = self.character_data(id);
-        operator.tags.iter().any(|tag| tags.contains(tag))
+        operator
+            .tags
+            .iter()
+            .chain(operator.token.iter().flat_map(|t| &t.filter_tags))
+            .any(|tag| tags.contains(tag))
     }
 }

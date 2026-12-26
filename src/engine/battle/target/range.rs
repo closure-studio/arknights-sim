@@ -175,6 +175,11 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// OnInit (slot 15): it makes the colliders, of which some are not made twice.
     fn init(&self, _: &mut Range, _: &RangeOptions, _: &RangeTable) {}
     fn set_board(&self, _: &mut Range, _: &Blackboard) {}
+    fn initialized(&self, _: &mut BattleController, _: &RangeRef, _: InstanceId) {}
+    fn contains_target(&self, b: &BattleController, r: &RangeRef, target: InstanceId) -> bool {
+        let [x, y, _] = b.root_position(target);
+        b.range_holds(r, (x, y))
+    }
     fn refresh(&self, _: &mut BattleController, _: &RangeRef, _: InstanceId, _: Fp) {}
     /// The colliders with this extension, if it takes one (`extendable`, UpdateExtend slot 16).
     fn extended(&self, _: &[Shape], _: Fp) -> Option<Vec<Shape>> {
@@ -379,6 +384,7 @@ impl BattleController {
         let listen = listen && own.grid_board.is_some();
         own.extend = Fp::from(0);
         if let Some(owner) = own.owner.lock(self) {
+            class.initialized(self, range, owner);
             if listen && !self.unit(owner).dummy {
                 use crate::engine::{BattleEvent, Listener, UnitEvent};
                 let events = [
@@ -520,6 +526,9 @@ impl BattleController {
             return shapes.iter().any(|shape| shape.contains(point));
         }
         own.data.class.holds(self, own, from, at)
+    }
+    pub(crate) fn range_holds_target(&self, r: &RangeRef, id: InstanceId) -> bool {
+        self.grid_range(r).data.class.contains_target(self, r, id)
     }
     pub(crate) fn range_holds(&self, range: &RangeRef, at: Vec2) -> bool {
         self.point_in_range(range, at, false)
