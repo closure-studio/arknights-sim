@@ -3,7 +3,61 @@ use crate::entity::card::TileCondition;
 use serde_json::Value;
 
 type Reader = fn(&Value) -> Option<TileCondition>;
-pub(crate) const BUILD_CONDITIONS: &[(&str, Reader)] = &[("FilterByTileOption", tile_option)];
+pub(crate) const BUILD_CONDITIONS: &[(&str, Reader)] = &[
+    ("FilterByTileOption", tile_option),
+    ("FilterByTileEnemy", |v| {
+        Some(TileCondition::NoEnemies(strings(
+            v,
+            "_checkNotContainsId",
+            "_enemyIds",
+        )?))
+    }),
+    ("FilterByTileBlackboard", |v| {
+        Some(TileCondition::Blackboard(
+            v["_blackboardKey"].as_str()?.into(),
+            v["_value"].as_str()?.into(),
+        ))
+    }),
+    ("OverlapCharacterCondition", |v| {
+        Some(TileCondition::Overlap {
+            exclude_host: v["_checkOverlapHost"].as_bool()?,
+            excluded: strings(v, "_checkExcludeBuffKey", "_excludeBuffKeys")?,
+        })
+    }),
+    ("CloseToAdvancedMaskTile", |v| {
+        Some(TileCondition::Adjacent(
+            v["_rangeId"].as_str()?.into(),
+            mask(&v["_mask"], ADVANCED)?,
+        ))
+    }),
+    ("MlyssWtrmanCondition", |_| Some(TileCondition::Water)),
+    ("Kalts2TokenBuildCondition", |_| {
+        Some(TileCondition::LinkedToken)
+    }),
+];
+fn strings(v: &Value, check: &str, key: &str) -> Option<Vec<String>> {
+    if !v[check].as_bool()? {
+        return Some(Vec::new());
+    }
+    v[key]
+        .as_array()?
+        .iter()
+        .map(|s| Some(s.as_str()?.to_owned()))
+        .collect()
+}
+const ADVANCED: &[(&str, i32)] = &[
+    ("DEFAULT", 1),
+    ("DEEP_SEA", 2),
+    ("TIDE_SEA", 4),
+    ("NIGHT", 8),
+    ("HIDE", 16),
+    ("WOODRD_HOLE", 32),
+    ("RIDGE_FIELD", 64),
+    ("ENEMY_FTPRG", 128),
+    ("RED_FOG", 256),
+    ("ACT47SIDE_DURING_BALLOON_FLOAT", 512),
+    ("ACT47SIDE_BANNED", 1024),
+];
 
 fn mask(value: &Value, names: &[(&str, i32)]) -> Option<i32> {
     if let Some(n) = value.as_i64() {
@@ -27,7 +81,7 @@ fn tile_option(v: &Value) -> Option<TileCondition> {
         }
         mask(&v[field], names).map(Some)
     };
-    Some(TileCondition {
+    Some(TileCondition::Options {
         buildable: read(
             "_checkBuildableType",
             "_buildableType",
@@ -38,23 +92,7 @@ fn tile_option(v: &Value) -> Option<TileCondition> {
             "_passableMask",
             &[("WALK_ONLY", 1), ("FLY_ONLY", 2), ("ALL", 3)],
         )?,
-        advanced: read(
-            "_checkBuildableMask",
-            "_advancedBuildableMask",
-            &[
-                ("DEFAULT", 1),
-                ("DEEP_SEA", 2),
-                ("TIDE_SEA", 4),
-                ("NIGHT", 8),
-                ("HIDE", 16),
-                ("WOODRD_HOLE", 32),
-                ("RIDGE_FIELD", 64),
-                ("ENEMY_FTPRG", 128),
-                ("RED_FOG", 256),
-                ("ACT47SIDE_DURING_BALLOON_FLOAT", 512),
-                ("ACT47SIDE_BANNED", 1024),
-            ],
-        )?,
+        advanced: read("_checkBuildableMask", "_advancedBuildableMask", ADVANCED)?,
         excluded: read(
             "_excludeTileTypes",
             "_excludeTileTypesMask",

@@ -92,9 +92,12 @@ pub(crate) struct CharacterData {
     pub placed: Option<Placed>,
     pub token: Option<TokenData>,
     pub linked: u32,
+    pub assignment: Option<Arc<crate::entity::card::CardAssignment>>,
     pub sub_profession: String,
     pub replacements: BTreeMap<String, crate::entity::card::ShotPair>,
     pub deployment: Deployment,
+    pub overlap_buffs: crate::engine::ability::BuffList,
+    pub overlap_board: Blackboard,
     pub combat: Combat,
     /// As each deployment starts with it. An attack that it casts is among the abilities of `combat`.
     pub skill: Option<Skill>,
@@ -374,6 +377,13 @@ impl Loader<'_> {
             file,
             path: &m.character,
         };
+        let overlap_board = parameters
+            .trait_candidate
+            .as_ref()
+            .map(|t| t.board.blackboard.clone())
+            .unwrap_or_default();
+        let overlap_buffs =
+            p.overlap_buffs(&m.character, &overlap_board, user, &mut self.templates)?;
         for pair in replacements.values() {
             for key in [&pair.logic, &pair.graphic] {
                 self.templates
@@ -381,6 +391,8 @@ impl Loader<'_> {
             }
         }
         Ok(CharacterData {
+            overlap_buffs,
+            overlap_board,
             replacements,
             member: m.clone(),
             panel,
@@ -388,6 +400,7 @@ impl Loader<'_> {
             combat,
             side: PlayerSide::Default,
             linked: 0,
+            assignment: None,
             sub_profession: row.sub_profession.into(),
             preset: false,
             placed: None,
@@ -429,6 +442,7 @@ pub(super) struct Slot<'a> {
     pub assist: bool,
     pub side: PlayerSide,
     pub conversion: super::parameters::Conversion<'a>,
+    pub assignment: Option<Arc<crate::entity::card::CardAssignment>>,
     pub placed: Option<Placed>,
     pub initial: Option<i32>,
 }
@@ -579,9 +593,10 @@ pub(super) fn squad(
             slot.placed.clone(),
             slot.initial,
             *preset,
+            slot.assignment.clone(),
         ));
         if let Some((token, row)) = paired {
-            rows.push((token, row, side, uid, None, None, *preset));
+            rows.push((token, row, side, uid, None, None, *preset, None));
         }
     }
     let known = rows
@@ -592,7 +607,21 @@ pub(super) fn squad(
         .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
     let launchers =
         known.flat_map(|(m, row)| prefabs.launchers(&m.character, &row.parameters, &row.prefabs));
-    let raw = collect::templates(log, data, requests, prefabs, launchers);
+    let own = rows.iter().filter_map(|(_, row, ..)| row.as_ref().ok());
+    let assigned = rows
+        .iter()
+        .filter_map(|row| row.7.as_ref())
+        .flat_map(|data| {
+            let talents = data
+                .talents
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|t| t.data.board.as_ref());
+            talents.chain(data.dynamics.iter().map(|a| a.data.board.as_ref()))
+        });
+    let boards = own.flat_map(|row| row.parameters.boards()).chain(assigned);
+    let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
     let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
     let favor = log.json(&favor_file);
@@ -616,17 +645,34 @@ pub(super) fn squad(
         battle_phases: battle_phases?,
     };
     let operators = rows.into_iter();
-    let operators = operators.map(|(m, row, side, linked, placed, initial, preset)| {
-        let mut data = loader.character(&m, row?)?;
-        data.side = side;
-        data.linked = linked;
-        data.preset = preset;
-        data.placed = placed;
-        if let (Some(n), Some(t)) = (initial, &mut data.token) {
-            t.initial = n;
-        }
-        Ok(data)
-    });
+    let operators = operators.map(
+        |(m, row, side, linked, placed, initial, preset, assignment)| {
+            let mut data = loader.character(&m, row?)?;
+            if let Some(rows) = &assignment {
+                if rows
+                    .talents
+                    .as_ref()
+                    .is_some_and(|t| t.len() != data.talents.len())
+                    || rows.dynamics.iter().any(|d| d.root.0 >= d.graph.len())
+                {
+                    return Err(log.refuse(
+                        file,
+                        "assignment",
+                        Data("require one slot per talent and a local dynamic ability root"),
+                    ));
+                }
+            }
+            data.assignment = assignment;
+            data.side = side;
+            data.linked = linked;
+            data.preset = preset;
+            data.placed = placed;
+            if let (Some(n), Some(t)) = (initial, &mut data.token) {
+                t.initial = n;
+            }
+            Ok(data)
+        },
+    );
     let operators = operators.collect();
     let Templates {
         read,
@@ -745,6 +791,7 @@ impl Run {
                 assist: false,
                 side: PlayerSide::Default,
                 conversion: Default::default(),
+                assignment: None,
                 placed: None,
                 initial: None,
             })
@@ -825,7 +872,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn t11_player_uid_flags_and_preset_indices() {
+    fn player_uid_flags_and_preset_indices() {
         use PlayerSide::{Default as D, SideA as A};
         let mut counter = 0;
         assert_eq!(unique_id(&mut counter, 3, A, false, false), 0x8010_0003);
@@ -850,6 +897,7 @@ mod tests {
             member,
             player_inst: Some(3),
             side: D,
+            assignment: None,
             conversion: Default::default(),
             assist: false,
             placed: None,

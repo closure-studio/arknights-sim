@@ -6,7 +6,7 @@ use crate::stage::{GridPosition, Member, Run, squad::CharacterData};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Default)]
-pub(super) struct SharedData {
+pub(crate) struct SharedData {
     pub board: Blackboard,
     pub skill_count: i32,
     pub build_count: i32,
@@ -23,6 +23,8 @@ pub(super) struct Players {
     pub cost_ceil: i32,
     pub no_increase: bool,
     pub negative_scale: Fp,
+    pub deploy_delta: i32,
+    pub deploy_min: i32,
 }
 
 #[derive(Clone)]
@@ -60,7 +62,7 @@ impl Players {
             };
             let player = by_side.entry(side).or_insert_with(|| Player::new(run));
             if spec.placed.is_none() {
-                player.deck.add(i, spec, run);
+                player.deck.add(i, spec);
             }
         }
         Self {
@@ -70,6 +72,8 @@ impl Players {
             cost_ceil: run.cost_ceil,
             no_increase: false,
             negative_scale: Fp::from_float(0.5),
+            deploy_delta: run.deploy_delta,
+            deploy_min: run.deploy_min,
         }
     }
     pub fn resolve(&self, side: Side) -> Side {
@@ -136,7 +140,7 @@ impl BattleController {
     pub(crate) fn character_data(&self, id: InstanceId) -> &CharacterData {
         &self.game().expect("character in a game").run.squad[self.character(id).data]
     }
-    pub(super) fn shared(&self, id: InstanceId) -> &SharedData {
+    pub(crate) fn shared(&self, id: InstanceId) -> &SharedData {
         &self.game().expect("character in a game").players.shared[self.character(id).data]
     }
     pub(crate) fn shared_data(&mut self, id: InstanceId) -> &mut Blackboard {

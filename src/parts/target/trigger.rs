@@ -17,6 +17,7 @@ const SEARCH_TILE_TICK: u32 = 5;
 #[derive(Debug)]
 struct Selects {
     least: usize,
+    ranged: bool,
     keeps: bool,
     period: u32,
 }
@@ -27,6 +28,7 @@ impl Selects {
         let period = f.whole("_overrideSearchTargetTick")?;
         Ok(Self {
             least: least?.max(0) as usize,
+            ranged: false,
             keeps: keeps?,
             period: match u32::try_from(period) {
                 Ok(period) => period,
@@ -40,7 +42,16 @@ pub(in crate::parts) fn selects(f: &mut dyn Fields) -> Result<Arc<dyn TriggerCla
     Ok(Arc::new(Selects::read(f)?))
 }
 
+pub(in crate::parts) fn ranged(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Selects {
+        ranged: true,
+        ..Selects::read(f)?
+    }))
+}
 impl TriggerClass for Selects {
+    fn ignores_free(&self) -> bool {
+        self.ranged
+    }
     fn period(&self) -> u32 {
         self.period
     }

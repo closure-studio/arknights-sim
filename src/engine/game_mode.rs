@@ -33,6 +33,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn preprocess_player_deck_list(&self, _: &mut BattleController) {}
     fn on_card_spawned(&self, _: &mut BattleController, _: InstanceId) {}
     fn on_card_recycle(&self, _: &mut BattleController, _: super::PlayerSide, _: u32) {}
+    fn on_card_location_reached(&self, _: &mut BattleController, _: super::PlayerSide, _: u32) {}
     fn on_card_list_changed(&self, _: &mut BattleController, _: super::PlayerSide) {}
     // 2B2D588 checks the tile alone; 299BCF8 asks about the incoming character too.
     fn extra_buildable(
@@ -42,6 +43,41 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         _: Option<(super::PlayerSide, u32)>,
     ) -> bool {
         true
+    }
+    fn blocks_manual(&self, _: &BattleController, _: crate::stage::GridPosition) -> bool {
+        false
+    }
+    fn tile_board<'a>(
+        &'a self,
+        _: &'a BattleController,
+        _: crate::stage::GridPosition,
+    ) -> Option<&'a super::Blackboard> {
+        None
+    }
+    /// 2BEFE44: check the selected group before invoking any of the card's delegates.
+    fn dynamic_buildable(
+        &self,
+        _: &BattleController,
+        _: i32,
+        _: crate::stage::GridPosition,
+        _: u8,
+        _: bool,
+    ) -> bool {
+        true
+    }
+    /// A veto here precedes even clearing occupants (26DB8A4, 26DF110).
+    fn exclude_predefined(&self, _: &mut BattleController, _: usize) -> bool {
+        false
+    }
+    fn check_occupation(
+        &self,
+        _: &BattleController,
+        _: crate::stage::GridPosition,
+        _: u8,
+        _: bool,
+        _: (super::PlayerSide, u32),
+    ) -> Option<bool> {
+        None
     }
     fn allow_none_buildable_type(
         &self,
@@ -68,6 +104,14 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn exclude_from_tile_reset(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
     fn tile_rally(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
     fn tile_category_changed(&self, _: &mut BattleController, _: InstanceId) {}
+    // A missing route service is not permission to block a route. Assembly rejects such inputs.
+    fn routes_reachable(&self, _: &BattleController, _: bool) -> Option<bool> {
+        None
+    }
+    fn tile_routes_changed(&self, _: &mut BattleController, _: crate::stage::GridPosition, _: u8) {}
+    fn batching_tiles(&self, _: &BattleController) -> bool {
+        false
+    }
     fn tile_change(
         &self,
         _: &mut BattleController,

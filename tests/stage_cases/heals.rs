@@ -47,41 +47,28 @@ fn every_build_of_hibiscus_and_cardigan_loads() {
     assert_eq!(builds, 2 * 2 * 6 * (5 + 8));
 }
 
-/// Each rule that only a heal of the operator itself has.
+/// State entry, payment and HP: `a_heal_of_oneself_follows_the_payment_at_once_and_lasts_a_period`.
+/// Animation, event and timing: `a_cast_that_has_waited_in_vain_no_longer_listens` and
+/// `a_short_animation_can_run_out_of_predelay_before_its_marker`.
 #[test]
-fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
+fn a_self_heal_checks_selector_references_independently_of_timing() {
     // The ability itself in the place of the selector.
     let ability = json!([0, 4049994279278373242_i64]);
     // The ID of a GameObject names no component.
     let object = json!([0, record("skill", SELF)[0][0]]);
-    for (class, path, value, _field) in [
-        (
-            "Torappu.Battle.CastSkill",
-            "_switchToState",
-            json!(1),
-            "CastSkill._switchToState",
-        ),
-        (HEAL, "_selector", ability, "Heal._selector.Heal"),
-        (HEAL, "_selector", object, "Heal._selector.class"),
-        (HEAL, "_selector", json!([0, 0]), "Heal._selectTargetSource"),
-        (
-            HEAL,
-            "_selectTargetTiming",
-            json!(1),
-            "Heal._selectTargetTiming",
-        ),
-        (
-            HEAL,
-            "_waitForAttackEvent",
-            json!(1),
-            "Heal._waitForAttackEvent",
-        ),
-        (HEAL, "_faceToTarget", json!(1), "Heal._faceToTarget"),
-        (HEAL, "_isHpRatio", json!(0), "Heal._isHpRatio"),
-        (HEAL, "_preDelay", json!("3f800000"), "Heal._preDelay"),
-        (HEAL, "_animKey", json!("Attack"), "Heal._animKey"),
-        (HEAL, "_timeMode", json!(1), "Heal._timeMode"),
-        (HEAL, "_cooldown", json!("3f800000"), "Heal._cooldown"),
+    for (class, path, value) in [
+        ("Torappu.Battle.CastSkill", "_switchToState", json!(1)),
+        (HEAL, "_selector", ability),
+        (HEAL, "_selector", object),
+        (HEAL, "_selector", json!([0, 0])),
+        (HEAL, "_selectTargetTiming", json!(1)),
+        (HEAL, "_waitForAttackEvent", json!(1)),
+        (HEAL, "_faceToTarget", json!(1)),
+        (HEAL, "_isHpRatio", json!(0)),
+        (HEAL, "_preDelay", json!("3f800000")),
+        (HEAL, "_animKey", json!("Attack")),
+        (HEAL, "_timeMode", json!(1)),
+        (HEAL, "_cooldown", json!("3f800000")),
     ] {
         let (_root, prefabs) = prefab_with(SELF, class, path, value.clone());
         for (id, row) in [
@@ -89,9 +76,7 @@ fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
             (MATOIMARU, "skcom_heal_self[2]"),
         ] {
             let m = member(id, 0, 0, 1);
-            if class != HEAL {
-                load(&prefabs, m).unwrap();
-            } else if path == "_selector" && value[1] != 0 {
+            if path == "_selector" && value[1] != 0 {
                 let error = load(&prefabs, m).err().unwrap();
                 assert!(
                     error.contains(&format!("{row} level 1 prefab {SELF} Heal._selector")),

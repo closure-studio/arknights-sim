@@ -8,6 +8,25 @@ use crate::stage::{Module, Operation};
 
 const MATOIMARU: &str = "char_289_gyuki";
 const PLUME: &str = "char_192_falco";
+#[test]
+fn a_separate_trait_gets_no_range_from_the_default_mode() {
+    let run = super::ability_tests::load("main_00-01", &[(PLUME, 1, (3, 5), 0)]);
+    let op = &run.squad[0];
+    let [key] = op.own_trait.as_slice() else {
+        panic!("expected one separate trait")
+    };
+    let (_, data) = op.combat.assigned.iter().find(|(k, _)| k == key).unwrap();
+    assert!(
+        op.combat.modes[op.combat.default_mode]
+            .data
+            .range
+            .id
+            .is_some()
+    );
+    assert_eq!(data.range.id, None);
+    assert_eq!(data.range.radius, -1.);
+}
+
 /// The attack of the enemies that hit Matoimaru in 94-p56c battle 3.
 const ATK: Fp = Fp::from_raw(2576980377600);
 

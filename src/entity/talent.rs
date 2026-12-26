@@ -7,8 +7,12 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn hold(&self, _: &mut BattleController, _: crate::engine::CardRef, _: &TalentSpec) {}
     fn deck_modifier(&self) -> Option<&dyn super::card::DeckModifier> {
         None
+    }
+    fn probability(&self, _: &Blackboard) -> f32 {
+        1.
     }
     fn use_incoming(&self) -> bool {
         false
@@ -74,11 +78,13 @@ pub(crate) struct TalentInstance {
     pub owner: bool,
     pub listeners: Vec<(UnitEvent, Listener)>,
     pub inherited: Option<crate::engine::Fp>,
+    pub probability: f32,
     pub uses: i32,
 }
 impl TalentInstance {
     pub fn new(spec: TalentSpec) -> Self {
         Self {
+            probability: spec.class.probability(&spec.data.board),
             spec,
             valid: true,
             owner: false,

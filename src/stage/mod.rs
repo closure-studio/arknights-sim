@@ -1,5 +1,7 @@
 mod admission;
 mod assembly;
+#[cfg(test)]
+mod assembly_tests;
 mod collect;
 pub(crate) mod level;
 pub(crate) mod map;
@@ -7,8 +9,6 @@ mod parameters;
 pub(crate) mod prefab;
 mod skill;
 pub(crate) mod squad;
-#[cfg(test)]
-mod t10_tests;
 mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;

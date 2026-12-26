@@ -26,6 +26,12 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 输出 `<新目录>/prefab_data` 和 `<新目录>/bundles.txt`（所读每个包的字节数和 SHA-256）。核对后替换仓库的 `prefab_data/` 和 `docs/evidence/stage/bundles.txt`，两者同一次提交。
 
+只要几条记录时加 `--records <文件>`，文件每行一个 `类别/键`。`token/` 取自 `[uc]tokens`，包括召唤物和装置；不能把它们按 `character/` 搜包。测试用的 [tests/prefab_data](../../tests/prefab_data) 就是这样由 [tests/prefab_records.txt](../../tests/prefab_records.txt) 导出的，只供测试装配，不参加回放和普查：
+
+```sh
+/tmp/prefab-venv/bin/python tools/prefab-export/export.py <安装包> <拉取目录> <新目录> --records tests/prefab_records.txt
+```
+
 ## 补齐缺失的包
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。

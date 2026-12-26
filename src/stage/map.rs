@@ -33,6 +33,8 @@ impl GridPosition {
 pub(crate) struct Tile {
     pub(crate) key: Arc<str>,
     pub(crate) passable: u8,
+    pub(crate) obstacle: bool,
+    pub(crate) overlap_height: Option<f32>,
     pub(crate) highland: bool,
     /// buildableType.
     pub(crate) buildable: i32,

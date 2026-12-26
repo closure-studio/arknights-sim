@@ -1,4 +1,5 @@
 //! Modifiers made by card talents. Targets are cards, not the current incarnation of their owner.
+pub(super) mod hold;
 pub(crate) mod modifier;
 use crate::engine::{
     BattleController as B, Blackboard, BlackboardValue as Value, CardRef, Fp, ObjectPtr,
@@ -54,7 +55,7 @@ fn operator_price(card: &Card, step: Fp, cap: Fp, overridden: Option<(i32, i32)>
 
 type Class = Arc<dyn TalentClass>;
 #[derive(Debug, Default)]
-struct Selector {
+pub(super) struct Selector {
     categories: i32,
     group: Option<String>,
     branch: Option<String>,
@@ -66,10 +67,10 @@ struct Selector {
     overrides: bool,
 }
 impl Selector {
-    fn read(d: &mut dyn Fields, name: &'static str) -> Result<Self> {
+    pub(super) fn read(d: &mut dyn Fields, name: &'static str) -> Result<Self> {
         let mut s = Self::default();
         d.below(name, &mut |v| {
-            s.categories = v.whole("categoryMask")?;
+            s.categories = v.mask("categoryMask", crate::parts::target::options::PROFESSIONS)?;
             s.only = v.truth("onlySelectMe")?;
             s.except = v.truth("excludeMe")?;
             s.group = v.word("filterTag")?;
@@ -86,7 +87,7 @@ impl Selector {
         Ok(s)
     }
     /// Deck.CardSelector.Verify 279F204. The source really is a card, even during preview.
-    fn verify(&self, b: &B, source: CardRef, target: CardRef) -> bool {
+    pub(super) fn verify(&self, b: &B, source: Option<CardRef>, target: CardRef) -> bool {
         let data = b.card_data(target);
         let card = b.card(target);
         if self.shown && (data.token.as_ref().is_some_and(|t| t.hidden) || !card.reasons.is_empty())
@@ -96,11 +97,11 @@ impl Selector {
         if self.state && b.hidden_by_state(target) {
             return false;
         }
-        if source == target && self.except {
+        if source == Some(target) && self.except {
             return false;
         }
         if self.only {
-            return source == target;
+            return source == Some(target);
         }
         (self.categories == 0 || self.categories & data.profession != 0)
             && self
@@ -121,18 +122,18 @@ struct Targets {
     apply: Option<Selector>,
 }
 impl Targets {
-    fn read(d: &mut dyn Fields, buffs: bool) -> Result<Self> {
+    fn read(d: &mut dyn Fields, kind: &Kind) -> Result<Self> {
         let mut t = Self::default();
         d.below("_options", &mut |v| {
             t.count = Selector::read(v, "selector")?;
             t.min = v.whole("minCntToTrig")?.max(0) as usize;
-            if buffs {
+            if matches!(kind, Kind::Buffs(..) | Kind::Minimum(..) | Kind::Heal(..)) {
                 if v.truth("useOtherSelectorWhenGetBuff")? {
                     t.apply = Some(Selector::read(v, "selectorWhenGetBuff")?);
                 } else {
                     v.ignore(Unused::Native, &["selectorWhenGetBuff"]);
                 }
-            } else if v.truth("trackSourceCardInCardBuff")? {
+            } else if matches!(kind, Kind::Runtime(..)) && v.truth("trackSourceCardInCardBuff")? {
                 return Err(v.reject(
                     "trackSourceCardInCardBuff",
                     Cards("require untracked card modifiers"),
@@ -213,6 +214,8 @@ pub(super) fn cost(d: &mut dyn Fields) -> Result<Class> {
     ))
 }
 pub(super) fn minimum(d: &mut dyn Fields) -> Result<Class> {
+    let delta = d.whole("_minCostDelta")?;
+    let rows = read_buffs(d)?;
     let mut key = None;
     let mut max = false;
     d.below("_minCostExtremeSetting", &mut |v| {
@@ -220,19 +223,19 @@ pub(super) fn minimum(d: &mut dyn Fields) -> Result<Class> {
         max = v.truth("takeMax")?;
         Ok(())
     })?;
-    Ok(part(
-        Kind::Minimum(d.whole("_minCostDelta")?, key, max, read_buffs(d)?),
-        Targets::read(d, true)?,
-    ))
+    targeted(d, Kind::Minimum(delta, key, max, rows))
+}
+fn targeted(d: &mut dyn Fields, kind: Kind) -> Result<Class> {
+    let targets = Targets::read(d, &kind)?;
+    Ok(part(kind, targets))
 }
 pub(super) fn buffs(d: &mut dyn Fields) -> Result<Class> {
-    Ok(part(Kind::Buffs(read_buffs(d)?), Targets::read(d, true)?))
+    let rows = read_buffs(d)?;
+    targeted(d, Kind::Buffs(rows))
 }
 pub(super) fn heal(d: &mut dyn Fields) -> Result<Class> {
-    Ok(part(
-        Kind::Heal(d.whole("_maxCost")?, read_buffs(d)?),
-        Targets::read(d, true)?,
-    ))
+    let kind = Kind::Heal(d.whole("_maxCost")?, read_buffs(d)?);
+    targeted(d, kind)
 }
 fn fixed(d: &mut dyn Fields, name: &'static str) -> Result<Fp> {
     let mut n = 0;
@@ -249,7 +252,7 @@ pub(super) fn runtime(d: &mut dyn Fields) -> Result<Class> {
         fixed(d, "_multiplierOffset")?,
         d.whole("_advancedCardBuildState")?,
     );
-    Ok(part(kind, Targets::read(d, false)?))
+    targeted(d, kind)
 }
 pub(super) fn misc(d: &mut dyn Fields) -> Result<Class> {
     let kind = Kind::Misc(
@@ -258,7 +261,7 @@ pub(super) fn misc(d: &mut dyn Fields) -> Result<Class> {
         d.whole("_additionMask")?,
         d.whole("_ignoreBuildableTypeTileTypes")?,
     );
-    Ok(part(kind, Targets::read(d, false)?))
+    targeted(d, kind)
 }
 impl TalentClass for Talent {
     fn deck_modifier(&self) -> Option<&dyn crate::entity::card::DeckModifier> {
@@ -292,13 +295,13 @@ impl crate::entity::card::DeckModifier for Talent {
             .apply
             .as_ref()
             .unwrap_or(&t.count)
-            .verify(b, source, target)
+            .verify(b, Some(source), target)
         {
             return;
         }
         if t.min > 0
             && b.hand(target.side)
-                .filter(|&c| t.count.verify(b, source, c))
+                .filter(|&c| t.count.verify(b, Some(source), c))
                 .take(t.min)
                 .count()
                 < t.min
@@ -339,6 +342,7 @@ impl crate::entity::card::DeckModifier for Talent {
                     data.put(key, Value::Number(n));
                 }
                 card.buffs.push(CardBuff {
+                    checker: None,
                     key: String::new(),
                     board: data,
                     ratio: false,
@@ -360,6 +364,7 @@ impl crate::entity::card::DeckModifier for Talent {
         };
         for (row, data) in rows.iter().zip(spec.grants.iter().flatten()) {
             card.grants.push(Grant {
+                key: data.key.to_string(),
                 given: AbilityBuff {
                     data: data.clone(),
                     board: board.clone(),

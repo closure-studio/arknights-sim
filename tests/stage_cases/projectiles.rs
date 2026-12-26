@@ -120,40 +120,68 @@ fn a_projectile_whose_time_is_over_after_its_target_died_hits_nobody() {
 #[test]
 fn a_projectile_is_refused_only_by_a_field_that_nobody_executes() {
     let bits = |v: f32| json!(format!("{:08x}", v.to_bits()));
-    let cases: [(&str, &str, Value, bool); 14] = [
-        (PROJECTILE, "_lifeTimeType", json!(2), true),
-        (PROJECTILE, "_lifeTimeType", json!(3), false),
-        (PROJECTILE, "_getLifeTimeFromBB", json!(1), true),
-        (PROJECTILE, "_lifeTime", bits(f32::NAN), false),
-        (PROJECTILE, "_hitNumType", json!(3), false),
-        (PROJECTILE, "_stopWhenSourceInvalid", json!(1), true),
-        (PROJECTILE, "_alwaysHitTraceTargetInTheEnd", json!(0), true),
-        (PROJECTILE, "_alwaysReachInTheEnd", json!(1), true),
+    let seconds = "require FP-representable seconds";
+    let cases = [
+        (PROJECTILE, "_lifeTimeType", json!(2), ""),
+        (
+            PROJECTILE,
+            "_lifeTimeType",
+            json!(3),
+            "require no CUSTOM: P6",
+        ),
+        (PROJECTILE, "_getLifeTimeFromBB", json!(1), ""),
+        (PROJECTILE, "_lifeTime", bits(-1.), ""),
+        (
+            PROJECTILE,
+            "_lifeTime",
+            bits(f32::NAN),
+            "require a finite number",
+        ),
+        (PROJECTILE, "_lifeTime", bits(2147483520.), ""),
+        (PROJECTILE, "_lifeTime", bits(2147483648.), seconds),
+        (PROJECTILE, "_lifeTime", bits(-2147483648.), seconds),
+        (PROJECTILE, "_hitNumType", json!(3), "require no CUSTOM: P6"),
+        (PROJECTILE, "_stopWhenSourceInvalid", json!(1), ""),
+        (PROJECTILE, "_alwaysHitTraceTargetInTheEnd", json!(0), ""),
+        (PROJECTILE, "_alwaysReachInTheEnd", json!(1), ""),
         // How often an effect draws from the stream that this delay is from is not known.
-        (PROJECTILE, "_randomDelayToBorn", bits(1.), false),
-        (MOVEMENT, "_forceReachedWhenTimeup", json!(0), true),
-        (MOVEMENT, "_awayFromSourceAsDirection", json!(1), true),
-        (MOVEMENT, "_flyToPredefinedLocation", json!(1), false),
-        (MOVEMENT, "_freezeRotationZ", json!(1), true),
-        (MOVEMENT, "_comeBack", json!(1), true),
+        (
+            PROJECTILE,
+            "_randomDelayToBorn",
+            bits(1.),
+            "require how many numbers this effect draws before the birth",
+        ),
+        (MOVEMENT, "_forceReachedWhenTimeup", json!(0), ""),
+        (MOVEMENT, "_awayFromSourceAsDirection", json!(1), ""),
+        (
+            MOVEMENT,
+            "_flyToPredefinedLocation",
+            json!(1),
+            "require no predefined location: P6",
+        ),
+        (MOVEMENT, "_freezeRotationZ", json!(1), ""),
+        (MOVEMENT, "_comeBack", json!(1), ""),
     ];
-    for (class, name, value, loads) in cases {
+    for (class, name, value, reason) in cases {
         let mut arrow = record("projectile", ARROW);
         *field(component(&mut arrow, class), name) = value;
         let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &arrow);
         let squad = input(&[(RANG, 160, (4, 3), 1)]);
         let error = Run::load(&MIRROR, ID, &prefabs, &squad).err();
-        if loads {
+        if reason.is_empty() {
             assert!(error.is_none(), "{name} {error:?}");
             continue;
         }
         let error = error.unwrap_or_else(|| panic!("{name} loads")).to_string();
         let short = class.rsplit('.').next().unwrap();
         let path = format!("{RANG}._modes[0]._attack._projectileKey {ARROW} {short}");
-        assert!(
-            error.contains(&path) && error.contains(name),
-            "{path} {name}\n{error}"
-        );
+        // Path, field and reason of one and the same failure.
+        let end = match name {
+            "_randomDelayToBorn" => format!(".{name} EffectBehaviour: {reason}"),
+            _ => format!(".{name}: {reason}"),
+        };
+        let own = |line: &str| line.contains(&path) && line.ends_with(&end);
+        assert!(error.lines().any(own), "{path} {end}\n{error}");
     }
 }
 

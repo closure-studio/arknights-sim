@@ -27,12 +27,23 @@ pub enum EnemyState {
     Frozen = 13,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Travel {
+    pub distance: f32,
+    pub sampled: Fp,
+    pub invalid: i32,
+    elapsed: Fp,
+}
+
 #[derive(Clone)]
 pub struct Enemy {
     pub(crate) unit: super::Unit,
     prefab_key: String,
     template: usize,
     position: Vec2,
+    last_sample: Vec2,
+    sample: crate::engine::PeriodicTicker,
+    pub(crate) travel: Travel,
     pub(crate) holder: Vec2,
     /// BornState.m_remainingTime.
     pub(crate) born_remaining: Fp,
@@ -49,6 +60,7 @@ pub struct Enemy {
     pub(crate) ground: bool,
     /// m_currentTile, whose enemies it is one of.
     pub(crate) registered: Option<GridPosition>,
+    pub(crate) level_type: i32,
     /// SourceApplyWay (2B788D0).
     pub(crate) way: u8,
     /// Enemy.enemyTags 2B7ABC4.
@@ -105,6 +117,7 @@ impl Enemy {
             volume: run.enemies[template].volume,
             life_reduction: data.life_reduction,
             ground: route.mode == 0,
+            level_type: data.level_type,
             way: data.way,
             tags: data.tags.clone(),
             slide: None,
@@ -115,6 +128,9 @@ impl Enemy {
             prefab_key: key.clone(),
             template,
             position,
+            last_sample: position,
+            sample: crate::engine::PeriodicTicker::waiting(5), // 2B8F288, 2B875F8
+            travel: Travel::default(),
             cursor: DirectionCursor::new(route_index, position, offset, route),
             born_remaining: Fp::from(0),
             pushed: (0., 0.),
@@ -140,6 +156,21 @@ impl Enemy {
         self.cursor.next_direction(stage, locator)
     }
 
+    /// 2B8D86C: sample the chord, not the sum of the steps since the last sample.
+    pub(crate) fn sample_travel(&mut self, dt: Fp) {
+        self.travel.elapsed = self.travel.elapsed + dt;
+        if self.sample.due() {
+            let (x, y) = self.map_position();
+            let dx = x - self.last_sample.0;
+            let dy = y - self.last_sample.1;
+            let distance = (dx * dx + dy * dy).sqrt();
+            self.travel.distance += distance;
+            self.travel.sampled = self.travel.sampled + self.travel.elapsed;
+            self.travel.elapsed = Fp::from(0);
+            self.travel.invalid += i32::from(distance > 4.);
+            self.last_sample = (x, y);
+        }
+    }
     pub(crate) fn stable_position(&self) -> Vec2 {
         self.slide.map_or(self.position, |(_, end)| end)
     }

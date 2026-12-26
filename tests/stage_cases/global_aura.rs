@@ -470,7 +470,7 @@ fn borrow_part(member: &mut Member) {
     member.module = Some(Module { id, level: 1 });
 }
 
-/// The borrowed key is not a root key. Each mode gets its own component (2FDBD5C).
+/// 2FDBD5C builds keys only. A switch detaches the old mode (2BCBF48) and attaches the new one (2BCBDC4).
 #[test]
 fn a_global_aura_of_a_mode_is_reattached_on_each_switch() {
     let (cut, _export, prefabs) = borrowed(1.05);
@@ -496,7 +496,7 @@ fn a_global_aura_of_a_mode_is_reattached_on_each_switch() {
 }
 
 #[test]
-fn t10_j1_equipment_keys_and_payloads_are_validated_independently() {
+fn equipment_keys_and_payloads_are_validated_independently() {
     let input = squad(&[(SPECTER, 1, (3, 5), 1)], 2);
     let path = format!("{MODULE}.phases[1].parts[1].resKey {PART}");
     for (class, name, value, refused) in [

@@ -20,7 +20,7 @@ pub(in crate::stage) enum ModulePart {
 
 impl ModulePart {
     pub(super) fn read(h: &Hierarchy<'_>) -> Result<Judged<Self>> {
-        if let Some((talent, _)) = lone_talent(h)? {
+        if let Some(talent) = lone_talent(h)? {
             let prefab = Faults::read(|f| TalentPrefab::read(f, h, &talent));
             return Ok(prefab.map(|p| Self::Talent(Box::new((talent, p)))));
         }
@@ -93,7 +93,7 @@ impl TalentPrefab {
                 .get("_trigger")
                 .and_then(|v| v.trigger(h))
                 .map_err(|_| own.reject("_trigger", Data("require local talent trigger")))?;
-            t.map(|t| search::any_trigger(&own, h, t.path_id, true))
+            t.map(|t| search::any_trigger(&own, h, t.path_id))
                 .transpose()?
         } else {
             None

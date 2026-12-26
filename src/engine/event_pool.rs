@@ -75,6 +75,9 @@ pub(crate) enum BattleEvent {
     SkillCastSucceed,
     SkillBeginVoice,
     RangeChanged,
+    /// BattleAttackRangeController publishes only after comparing both ordered lists.
+    AttackTilesUpdated,
+    BlockAnyRoutes,
     AmmoConsume,
     RallypointDead,
     UnitReborn,

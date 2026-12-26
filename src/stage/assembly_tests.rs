@@ -11,7 +11,7 @@ fn numbers(values: &[(&str, f32)]) -> Blackboard {
 }
 
 #[test]
-fn t10_j2_j3_j4_j24_master_copy_is_exact_then_overrides_run_in_input_order() {
+fn master_copy_is_exact_then_overrides_run_in_input_order() {
     let log = Log::default();
     let tables = MemberTables::open(&log, Path::new("data")).unwrap();
     let m = Member {
@@ -92,7 +92,7 @@ fn t10_j2_j3_j4_j24_master_copy_is_exact_then_overrides_run_in_input_order() {
 }
 
 #[test]
-fn t10_j5_j22_scale_exclusions_and_independent_number_and_string_imports() {
+fn scale_exclusions_and_independent_number_and_string_imports() {
     let raw = numbers(&[("duration", 3.), ("stun", 4.), ("atk", 1.25), ("def", 5.)]);
     let mut copy = raw.clone();
     let mut skill = numbers(&[("talent_scale", 2.)]);

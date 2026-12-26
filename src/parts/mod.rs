@@ -16,7 +16,9 @@ pub(crate) mod tile;
 pub(crate) mod unit;
 
 pub(crate) use node::query::COMPARE;
+#[cfg(test)]
+pub(crate) use registry::SKILL_NODE_NAMES;
 pub(crate) use registry::{
-    NODES, RANGES, SELECTORS, SKILL_BEHAVIOURS, SKILLS, TALENTS, TRIGGERS, VALIDATORS, find, sorts,
-    tile_filters,
+    ABILITIES, BEHAVIOURS, CHECKERS, NODES, PROJECTILE_PARTS, PROJECTILES, RANGES, SELECTORS,
+    SKILL_BEHAVIOURS, SKILLS, TALENTS, TRIGGERS, VALIDATORS, find, sorts, tile_filters,
 };

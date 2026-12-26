@@ -250,7 +250,8 @@ impl BattleController {
     }
     pub(crate) fn skill_owner_ready(&self, id: InstanceId) -> bool {
         let u = self.unit(id);
-        !u.has(Flag::SkillNotActivatable)
+        u.machine.current() != Character::DYING
+            && !u.has(Flag::SkillNotActivatable)
             && !u.has(Flag::Silenced)
             && (self.skill(id).fields.abnormal
                 || u.has(Flag::SkillActivableInAbnormal)
@@ -297,10 +298,9 @@ impl BattleController {
     }
     pub(crate) fn skill_affecting(&self, id: InstanceId) -> bool {
         let s = self.skill(id);
-        s.state.locked_progress.map_or_else(
-            || s.state.attached || self.affecting(&self.main_skill(id)),
-            |v| v.above(Fp::from(0)),
-        )
+        s.state
+            .locked_progress
+            .map_or_else(|| s.class.affecting(self, id), |v| v.above(Fp::from(0)))
     }
     pub(crate) fn skill_progress(&self, id: InstanceId) -> Fp {
         let s = self.skill(id);
@@ -347,7 +347,10 @@ impl BattleController {
         if self.skill(id).state.waiting_end && !self.skill_affecting(id) {
             self.skill_end(id);
         }
-        if self.skill(id).fields.silenced && self.unit(id).has(Flag::Silenced) {
+        if self.skill(id).fields.silenced
+            && self.skill_affecting(id)
+            && self.unit(id).has(Flag::Silenced)
+        {
             self.stop_skill(id);
         }
         if self.skill(id).fields.overload
@@ -379,7 +382,7 @@ impl BattleController {
         {
             return false;
         }
-        !self.skill(id).state.chanting && self.skill(id).class.clone().use_skill(self, id)
+        !self.skill(id).state.chanting() && self.skill(id).class.clone().use_skill(self, id)
     }
     pub(crate) fn use_auto_skill_to_target(
         &mut self,
@@ -421,11 +424,12 @@ impl BattleController {
         }
         let s = self.skill(id);
         if !remote
-            && s.state.chanting
+            && s.state.chanting()
             && !s
                 .behaviours
                 .iter()
-                .any(|(c, _)| c.chant(&s.board).is_some_and(|(_, stop)| stop))
+                .filter_map(|(c, _)| c.chant())
+                .any(|c| c.suspend[usize::from(s.state.chant[1].is_some())])
         {
             return false;
         }
@@ -440,7 +444,7 @@ impl BattleController {
         if !s.fields.switch {
             return self.cast_skill(id, false);
         }
-        if s.state.chanting {
+        if s.state.chanting() {
             self.request_state(id, StateMachine::DEFAULT);
             return true;
         }
@@ -462,7 +466,10 @@ impl BattleController {
             return;
         }
         let a = self.main_skill(id);
-        let chant = s.behaviours.iter().find_map(|(c, _)| c.chant(&s.board));
+        let chant = s
+            .behaviours
+            .iter()
+            .find_map(|(c, _)| c.chant().map(|_| c.clone()));
         let key = s
             .fields
             .begin_down
@@ -492,21 +499,27 @@ impl BattleController {
             if self.skill(id).fields.early_voice {
                 self.emit(BattleEvent::SkillBeginVoice, id, Arg::Nothing);
             }
-            let time = if let Some((time, _)) = chant {
-                self.skill_mut(id).state.chanting = true;
-                time
+            let mut steps = if let Some(part) = &chant {
+                let steps = part.chant().unwrap().sequence(self, id);
+                if steps.is_empty() {
+                    return;
+                }
+                self.skill_event(id, SkillEvent::ChantStart);
+                steps
             } else if let Some((k, (time, speed))) =
                 key.and_then(|k| self.clip_time(id, &k).map(|t| (k, t)))
             {
-                self.play_ability_clip(&a, &k, speed);
-                Fp::from_float(time)
+                vec![(Some(k), speed, Fp::from_float(time))]
             } else {
-                Fp::from(0)
-            };
+                vec![(None, 1., Fp::from(0))]
+            }
+            .into_iter();
             let owner = ObjectPtr::new(self, id);
-            let mut first = true;
             let routine = Routine::new(move |b| {
-                if std::mem::take(&mut first) {
+                if let Some((clip, speed, time)) = steps.next() {
+                    if let Some(k) = clip {
+                        b.play_ability_clip(&a, &k, speed);
+                    }
                     return Step::Child(wait_for_fixed_seconds_fp(time));
                 }
                 if let Some(id) = owner
@@ -514,7 +527,9 @@ impl BattleController {
                     .filter(|&id| b.has_skill(id) && b.character(id).state() == Character::SKILL)
                 {
                     b.skill_mut(id).state.wait = None;
-                    b.skill_mut(id).state.chanting = false;
+                    if chant.is_some() {
+                        b.skill_event(id, SkillEvent::ChantFinish);
+                    }
                     b.continue_skill(id);
                 }
                 Step::Done
@@ -565,7 +580,7 @@ impl BattleController {
         Some(Arc::new(move |b, a, r, _| {
             let Some(id) = owner.lock(b) else { return };
             b.after_skill(id, a, r);
-            if b.character(id).state() != Character::SKILL || r == FinishReason::Interrupted {
+            if b.character(id).state() != Character::SKILL {
                 return;
             }
             if escape.above(Fp::from(0)) {
@@ -698,9 +713,6 @@ impl BattleController {
         self.skill_event(id, SkillEvent::Succeed);
         self.notify_ability(&self.main_skill(id), BuffEvent::SkillCastSucceed);
         self.emit(BattleEvent::SkillCastSucceed, id, Arg::Nothing);
-        if std::mem::take(&mut self.skill_mut(id).state.retrigger_pending) {
-            self.skill(id).class.clone().retrigger(self, id);
-        }
     }
     fn skill_cast_end(&mut self, id: InstanceId, a: &AbilityRef, r: FinishReason) {
         if self.skill_affecting(id) {
@@ -746,6 +758,7 @@ impl BattleController {
             self.notify_skill_end(id);
         }
         self.skill_event(id, SkillEvent::End);
+        self.skill(id).class.clone().ended(self, id);
     }
     pub(crate) fn finish_skill(&mut self, id: InstanceId) {
         if !self.has_skill(id) {
@@ -768,7 +781,9 @@ impl BattleController {
         if let Some(token) = self.skill_mut(id).state.wait.take() {
             self.stop_battle_coroutine(token);
         }
-        self.skill_mut(id).state.chanting = false;
+        if self.skill(id).state.chanting() {
+            self.skill_event(id, SkillEvent::ChantInterrupt);
+        }
         let a = self.main_skill(id);
         self.interrupt_ability(&a);
         if self.skill(id).fields.stop_on_interrupt {

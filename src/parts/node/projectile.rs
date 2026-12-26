@@ -8,14 +8,14 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{BattleController, BlackboardValue, InstanceId, ObjectPtr};
 use crate::entity::{AbilityRef, Aim, BuffData, MountKind, ProjectileData, ProjectileEvent};
-use crate::math::EPS;
+use crate::math::{norm, round4};
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Object, Result, every};
 use crate::stage::GridPosition;
 use std::sync::Arc;
 
 /// The entry that takes the place of the `_projectileKey` of a node.
-const KEY: &str = "projectile";
+pub(super) const KEY: &str = "projectile";
 
 const MOUNTS: [&str; 15] = [
     "FOOT",
@@ -59,7 +59,7 @@ fn data(
 ) -> Option<Arc<ProjectileData>> {
     let given = b.board(board).text(KEY);
     let key = given.or(own.map(String::as_str))?;
-    (!key.is_empty()).then(|| b.projectile_data(key))
+    b.projectile_data(key)
 }
 
 #[derive(Debug)]
@@ -77,6 +77,7 @@ struct Emit {
     to_projectile: bool,
     /// `_useTileAsTarget`, and whether that of the target comes first.
     to_tile: Option<bool>,
+    tile_selector: Option<(String, Option<ActionTargetType>)>,
     /// `_useSourceAsProjectileSource`.
     by_source: bool,
     snapshot_ability: bool,
@@ -95,21 +96,27 @@ pub(in crate::parts) fn emit(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let wants = wants! {
-        "_startPosFromBB": "false",
-        "_useAbilityTileSelector": "false",
+    require(node, Projectiles, wants! { "_startPosFromBB": "false", });
+    use crate::read::Unused::Native;
+    node.ignore(Native, &["_startPosRowKey", "_startPosColKey"]);
+    let tile_selector = if node.bool("_useAbilityTileSelector")? {
+        let owner = if node.bool("_useAbilityFromOther")? {
+            Some(target(node, "_abilityOwner")?)
+        } else {
+            node.ignore(Native, &["_abilityOwner"]);
+            None
+        };
+        Some((
+            optional_key(node, "_abilityName")?.unwrap_or_default(),
+            owner,
+        ))
+    } else {
+        node.ignore(
+            Native,
+            &["_abilityName", "_useAbilityFromOther", "_abilityOwner"],
+        );
+        None
     };
-    require(node, Projectiles, wants);
-    node.ignore(
-        crate::read::Unused::Native,
-        &[
-            "_startPosRowKey",
-            "_startPosColKey",
-            "_abilityName",
-            "_useAbilityFromOther",
-            "_abilityOwner",
-        ],
-    );
     let mounts = MOUNTS.map(|name| (name, name));
     let mount = one_of(
         node,
@@ -158,6 +165,7 @@ pub(in crate::parts) fn emit(
         to_place: place.then_some(checked),
         to_projectile: flag("_useProjectileAsTarget")?,
         to_tile: tile.then_some(root),
+        tile_selector,
         by_source: flag("_useSourceAsProjectileSource")?,
         snapshot_ability: flag("_useSnapshotAbilityWhenFromBuff")?,
         event: event?,
@@ -179,8 +187,9 @@ impl Emit {
     /// _TryGetProjectileTarget 327C6BC. None ends the node.
     fn aim(
         &self,
-        b: &BattleController,
+        b: &mut BattleController,
         board: Option<&BoardRef>,
+        source: InstanceId,
         target: Option<InstanceId>,
         snapshot: &Snapshot,
     ) -> Option<Aim> {
@@ -200,8 +209,34 @@ impl Emit {
             aim = shot.map_or(Aim::None, |id| Aim::Shot(ObjectPtr::new(b, id)));
         }
         if let Some(root) = self.to_tile {
-            let own = target.filter(|_| root).map(|id| b.root_tile(id));
-            aim = own.or(snapshot.tile).map_or(Aim::None, Aim::Tile);
+            if let Some(id) = target.filter(|_| root) {
+                return Some(Aim::Tile(b.root_tile(id)));
+            }
+            let Some((name, other)) = &self.tile_selector else {
+                return Some(snapshot.tile.map_or(Aim::None, Aim::Tile));
+            };
+            if name.is_empty() {
+                return None;
+            }
+            let owner = match other {
+                Some(which) => b.action_target(snapshot, *which)?,
+                None => source,
+            };
+            // 327CA78 keeps the previous aim if the ability or selector is absent.
+            let Some(s) = b
+                .named_ability(owner, name)
+                .and_then(|a| b.ability_selector(&a))
+            else {
+                return Some(aim);
+            };
+            if !b.selector(&s).class.finds_tiles() {
+                return None;
+            }
+            let tiles = b.find_tiles(&s);
+            let [tile] = tiles.as_slice() else {
+                return None;
+            };
+            aim = Aim::Tile(*tile);
         }
         Some(aim)
     }
@@ -262,7 +297,7 @@ impl ActionNode for Emit {
             return false;
         };
         let target = b.action_target(snapshot, self.target);
-        let Some(aim) = self.aim(b, board, target, snapshot) else {
+        let Some(aim) = self.aim(b, board, source, target, snapshot) else {
             return false;
         };
         let start = self.start(b, (source, target), snapshot);
@@ -340,13 +375,11 @@ impl ActionNode for FromProjectile {
             target: Aim::None,
         });
         if let Some(offset) = offset.filter(|offset| *offset > 0.) {
-            // RandomDirectionV2 3B38D10: two draws, and none of a direction for the middle.
-            let mut draw = || 2. * b.random_trivial().range_float(0., 1.) - 1.;
-            let (x, y) = (draw(), draw());
-            let long = (x * x + y * y).sqrt();
-            let far = if long > EPS { offset / long } else { 0. };
-            let [a, b_, z] = b.shot(id).position;
-            b.shot_mut(id).position = [a + far * x, b_ + far * y, z];
+            // RandomDirectionV2 3B38D10: x and then y, of `randomImp` as anything that decides the battle.
+            let mut draw = || 2. * b.random_imp().value() - 1.;
+            let (x, y) = norm((draw(), draw()));
+            let at = &mut b.shot_mut(id).position;
+            (at[0], at[1]) = (round4(at[0] + offset * x), round4(at[1] + offset * y));
         }
         true
     }
@@ -394,7 +427,8 @@ impl ActionNode for FromManaged {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(unit) = b.action_target(snapshot, self.target) else {
+        // 327E9E4: only of a Character.
+        let Some(unit) = b.operator(snapshot, self.target) else {
             return false;
         };
         let Some(data) = data(b, board, self.key.as_ref()) else {
@@ -402,7 +436,7 @@ impl ActionNode for FromManaged {
         };
         let given = board.map(|board| b.board(Some(board)).clone());
         let mut count = self.counts.as_ref().map(|&(_, _, first)| first);
-        for ptr in b.unit(unit).managed.clone() {
+        for ptr in b.managed_shots(unit).clone() {
             let Some(own) = ptr.lock(b) else {
                 continue;
             };
@@ -460,9 +494,9 @@ impl ActionNode for FinishManaged {
         let Some(unit) = b.action_target(snapshot, self.0) else {
             return false;
         };
-        let shots = b.unit(unit).managed.clone();
+        let shots = b.managed_shots(unit).clone();
         b.stop_shots(&shots);
-        b.unit_mut(unit).managed.clear();
+        b.managed_shots(unit).clear();
         true
     }
 }

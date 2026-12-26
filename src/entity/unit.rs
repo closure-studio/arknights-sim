@@ -57,6 +57,7 @@ pub(crate) struct Combat {
 }
 #[derive(Clone)]
 pub(crate) struct ModeSpec {
+    pub tile: Option<super::card::TileEdit>,
     pub path_id: i64,
     pub refusal: Option<Refusal>,
     pub combat: Option<ComponentKey>,
@@ -121,7 +122,7 @@ impl BattleSide {
 
 /// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset
 /// 27BF880 nor Entity.Init writes these before a talent or the birth can read them. The unit itself has another
-/// ID then, as no plain reference to it lasts that long.
+/// ID then; whoever refers to the object goes by `object`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Kept {
     pub hp: Fp,
@@ -131,11 +132,17 @@ pub(crate) struct Kept {
     pub face_to: Vec2,
     pub direction: u8,
     pub parts: Vec<AbilityRef>,
+    /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
+    pub object: u32,
+    /// Its side and where it stood.
+    pub last: Option<(BattleSide, Vec2)>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Unit {
     pub class: Arc<dyn UnitClass>,
+    /// As in [`Kept`].
+    pub object: u32,
     pub attributes: Attributes,
     /// Entity.inited: Entity.Init has written its HP.
     pub inited: bool,
@@ -157,7 +164,7 @@ pub(crate) struct Unit {
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
-    /// m_managedProjectiles.
+    /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
     pub attachments: Vec<Attachment>,
     pub trait_board: Option<Arc<Blackboard>>,
@@ -217,7 +224,8 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
-    pub fn kept(&self) -> Kept {
+    /// What it leaves in its pool from the place `at`.
+    pub fn kept(&self, at: Vec2) -> Kept {
         Kept {
             hp: self.hp,
             es: self.es,
@@ -226,6 +234,8 @@ impl Unit {
             face_to: self.face_to,
             direction: self.direction,
             parts: self.parts.clone(),
+            object: self.object,
+            last: Some((self.side, at)),
         }
     }
     /// What it has of `attribute` now.
@@ -424,6 +434,7 @@ impl Unit {
         let get = |own| panel.get(own);
         Self {
             class,
+            object: kept.object,
             inited: false,
             hp: kept.hp,
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
@@ -590,6 +601,7 @@ pub(crate) struct Character {
     pub data: usize,
     pub card_uid: u32,
     pub deploy_cost: i32,
+    pub post_cost_handled: bool,
     pub occupied: Vec<crate::stage::GridPosition>,
     pub refund: f32,
     pub raise_refund_cap: bool,
@@ -641,6 +653,7 @@ impl Character {
     pub(crate) const STUN: i32 = 5;
     pub(crate) const DEAD: i32 = 6;
     pub(crate) const BORN: i32 = 7;
+    pub(crate) const DYING: i32 = 11;
     pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
     pub(crate) const REBORN: i32 = 10;

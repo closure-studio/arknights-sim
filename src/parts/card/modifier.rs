@@ -93,6 +93,7 @@ fn settings(item: &CardBuff, card: &mut Card, _: &mut Times) {
     condition.buildable |= bits("buildable_type");
     condition.advanced |= bits("advanced_buildable_mask");
     condition.ignore_types |= bits("ignore_buildable_type_tile_types");
+    condition.dynamic_mask |= bits("dynamic_build_condition_mask");
     condition.needs_target |= on("exclude_no_target_tile");
     condition.forbid_walk |= on("exclude_occupied_by_walk_enemy");
     condition.allow_walk_in_host |= on("allow_walk_enemy_in_host_range");

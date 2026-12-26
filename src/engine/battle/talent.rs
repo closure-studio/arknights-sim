@@ -120,6 +120,7 @@ impl BattleController {
                 let entry = &mut self.unit_mut(id).talents[i];
                 entry.valid = rows[i].is_some();
                 if let Some(row) = &rows[i] {
+                    entry.probability = row.class.probability(&row.data.board);
                     entry.spec = row.clone();
                     entry.uses = 0;
                     entry.inherited = None;

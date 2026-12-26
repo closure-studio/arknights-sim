@@ -22,6 +22,7 @@ pub(super) struct Deck {
     pub step: Fp,
     pub cap: Fp,
     pub overrides: BTreeMap<u32, (i32, i32)>,
+    pub override_source: Option<(String, u32)>,
 }
 impl Default for Deck {
     fn default() -> Self {
@@ -32,11 +33,12 @@ impl Default for Deck {
             step: Fp::from_float(0.5),
             cap: Fp::from(2),
             overrides: BTreeMap::new(),
+            override_source: None,
         }
     }
 }
 impl Deck {
-    pub fn add(&mut self, data: usize, spec: &CharacterData, run: &crate::stage::Run) {
+    pub fn add(&mut self, data: usize, spec: &CharacterData) {
         let slot = self.cards.len();
         assert!(self.uids.insert(spec.member.card, slot).is_none());
         self.order.push(slot);
@@ -44,10 +46,14 @@ impl Deck {
         let stock = token.filter(|t| !t.infinite).map_or(1, |t| t.initial);
         let class = crate::parts::card::class(token);
         self.cards.push(Card {
+            holds: Vec::new(),
+            assignment: spec.assignment.clone(),
+            managed: Vec::new(),
             class,
             policy: (class.policy)(token),
             data,
             snapshot: spec.panel,
+            before_hand: spec.panel,
             state: State::None,
             period: Fp::default(),
             timer_period: Fp::default(),
@@ -69,8 +75,6 @@ impl Deck {
             delta: 0,
             cap_offset: Fp::default(),
             advance: 0,
-            post_delta: run.deploy_delta,
-            post_min: run.deploy_min,
             buffs: vec![],
             grants: vec![],
             base: spec.deployment.clone(),
@@ -149,7 +153,7 @@ impl BattleController {
         }
         self.find_card(c.side, uid)
     }
-    fn transition(&mut self, c: CardRef, to: State) {
+    pub(super) fn transition(&mut self, c: CardRef, to: State) {
         let from = self.card(c).state;
         if from == to {
             return;
@@ -164,12 +168,33 @@ impl BattleController {
             finishes: card.finishes,
         });
     }
+    // 2B5FBB0/2B6DD78. Data is shared by the card, not by an old allocation of the owner.
+    pub(crate) fn assign_card_data(&mut self, id: InstanceId, c: CardRef) {
+        let Some(rows) = self.card(c).assignment.clone() else {
+            return;
+        };
+        if let Some(talents) = &rows.talents {
+            assert_eq!(talents.len(), self.unit(id).talents.len());
+            self.assign_talents(id, self.unit(id).dummy, Some(talents));
+        }
+        if self.unit(id).dummy {
+            return;
+        }
+        self.remove_dynamic(id, |_, _, _| true);
+        for row in &rows.dynamics {
+            self.register_dynamic(id, row.name.clone(), &row.data, row.at_root, |b, _| {
+                let parts = b.make_abilities(id, &row.graph);
+                Some(parts[row.root.0].clone())
+            });
+        }
+    }
     /// MakeDummy (279B320/B92C). Both passes use real pool handles. The trace starts after load.
     fn preview(&mut self, c: CardRef, first: bool, modifiers: &mut Vec<(CardRef, TalentSpec)>) {
         let records = self.records.take();
         let id = self.make_dummy(c);
         if first {
             self.mode.clone().preprocess_character_card(self, id);
+            self.assign_card_data(id, c);
             for talent in &self.unit(id).talents {
                 let spec = &talent.spec;
                 if !talent.valid || spec.mode.is_some() {
@@ -205,37 +230,68 @@ impl BattleController {
                 modifiers.push((c, spec.clone()));
             }
         } else {
+            self.assign_card_data(id, c);
             let mut snapshot = self.unit(id).attributes.raw;
             for row in crate::entity::ATTRIBUTES {
                 snapshot.set(row.attribute, self.unit(id).get(row.attribute));
             }
             self.card_mut(c).snapshot = snapshot;
+            let held: Vec<_> = self
+                .unit(id)
+                .talents
+                .iter()
+                .filter(|t| t.valid && t.spec.mode.is_none())
+                .map(|t| t.spec.clone())
+                .collect();
+            for spec in held {
+                spec.class.hold(self, c, &spec);
+            }
             for (source, spec) in modifiers.iter() {
                 spec.class
                     .deck_modifier()
                     .unwrap()
                     .apply(self, *source, c, spec);
             }
-            for grant in self
-                .card(c)
-                .grants
-                .clone()
-                .into_iter()
-                .filter(|g| g.in_hand)
-            {
-                self.new_buff(id, Some(id), &grant.given, None);
-            }
-            if self.card(c).grants.iter().any(|g| g.in_hand) {
-                for row in crate::entity::ATTRIBUTES {
-                    let change = self.unit(id).get(row.attribute) - snapshot.get(row.attribute);
-                    let panel = &mut self.card_mut(c).snapshot;
-                    panel.set(row.attribute, panel.get(row.attribute) + change);
-                }
-            }
+            self.card_mut(c).before_hand = self.card(c).snapshot;
+            self.apply_hand_grants(c, id, snapshot);
             self.card_mut(c).origin_cost = self.card(c).snapshot.int(Attribute::Cost);
         }
         self.release_dummy(id);
         self.records = records;
+    }
+    fn apply_hand_grants(&mut self, c: CardRef, id: InstanceId, snapshot: crate::engine::Panel) {
+        for grant in self
+            .card(c)
+            .grants
+            .clone()
+            .into_iter()
+            .filter(|g| g.in_hand)
+        {
+            self.new_buff(id, Some(id), &grant.given, None);
+        }
+        if self.card(c).grants.iter().any(|g| g.in_hand) {
+            for row in crate::entity::ATTRIBUTES {
+                let change = self.unit(id).get(row.attribute) - snapshot.get(row.attribute);
+                let panel = &mut self.card_mut(c).snapshot;
+                panel.set(row.attribute, panel.get(row.attribute) + change);
+            }
+        }
+    }
+    pub(crate) fn refresh_card_snapshot(&mut self, c: CardRef) {
+        self.card_mut(c).snapshot = self.card(c).before_hand;
+        if self.card(c).grants.iter().any(|g| g.in_hand) {
+            let records = self.records.take();
+            let id = self.make_dummy(c);
+            self.assign_card_data(id, c);
+            let mut snapshot = self.unit(id).attributes.raw;
+            for row in crate::entity::ATTRIBUTES {
+                snapshot.set(row.attribute, self.unit(id).get(row.attribute));
+            }
+            self.apply_hand_grants(c, id, snapshot);
+            self.release_dummy(id);
+            self.records = records;
+        }
+        self.recompute_card(c);
     }
     pub(super) fn build_decks(&mut self) {
         let sides: Vec<_> = self
@@ -315,6 +371,66 @@ impl BattleController {
         };
         crate::sort::legacy_sort(&mut order, |a, b| key(*a).cmp(&key(*b)));
         self.running_game().player_mut(side).deck.order = order;
+    }
+    pub(crate) fn card_board(&mut self, c: CardRef) -> &mut crate::engine::Blackboard {
+        let data = self.card(c).data;
+        &mut self.running_game().players.shared[data].board
+    }
+    pub(crate) fn override_prices(
+        &mut self,
+        side: Side,
+        key: String,
+        prices: &[(u32, i32)],
+        minimum: i32,
+    ) -> bool {
+        let frame = self.fixed_frame_cnt();
+        let deck = &mut self.running_game().player_mut(side).deck;
+        if deck.override_source.is_some() || prices.is_empty() {
+            return false;
+        }
+        deck.override_source = Some((key, frame));
+        deck.overrides = prices
+            .iter()
+            .map(|&(uid, price)| (uid, (price, minimum)))
+            .collect();
+        true
+    }
+    pub(crate) fn prices_changed(&mut self, side: Side, prices: &[(u32, i32)], notify: bool) {
+        self.sort_hand(side);
+        self.mode.clone().on_card_list_changed(self, side);
+        if notify {
+            for &(uid, _) in prices {
+                self.mode.clone().on_card_location_reached(self, side, uid);
+            }
+        }
+    }
+    pub(crate) fn remove_price(&mut self, c: CardRef) {
+        let uid = self.card_data(c).member.card;
+        self.running_game()
+            .player_mut(c.side)
+            .deck
+            .overrides
+            .remove(&uid);
+    }
+    pub(crate) fn finish_grants(&mut self, c: CardRef, key: &str) {
+        let refresh = self
+            .card(c)
+            .grants
+            .iter()
+            .any(|g| g.key == key && g.in_hand);
+        self.card_mut(c).grants.retain(|g| g.key != key);
+        if refresh {
+            self.refresh_card_snapshot(c);
+        }
+        let deck = &mut self.running_game().player_mut(c.side).deck;
+        if deck
+            .override_source
+            .as_ref()
+            .is_some_and(|(source, _)| source == key)
+        {
+            deck.override_source = None;
+            deck.overrides.clear();
+        }
     }
     /// Raw override before multiplication (278CB78); both casts round down separately.
     pub(crate) fn card_cost(&self, c: CardRef) -> i32 {
@@ -478,9 +594,17 @@ impl BattleController {
     }
     pub(super) fn consume_card_buffs(&mut self, c: CardRef) {
         let special = self.card(c).advance & 1 != 0;
+        let refresh = self
+            .card(c)
+            .grants
+            .iter()
+            .any(|g| g.in_hand && g.next && !(special && g.ignore_special));
         self.card_mut(c)
             .grants
             .retain(|g| !g.next || special && g.ignore_special);
+        if refresh {
+            self.refresh_card_snapshot(c);
+        }
         let last = self.card(c).buffs.len();
         for i in (0..last).rev() {
             let Some(buff) = self.card(c).buffs.get(i) else {
@@ -534,6 +658,11 @@ impl BattleController {
                     }
                 }
             }
+            let mut holds = std::mem::take(&mut self.card_mut(c).holds);
+            for hold in &mut holds {
+                hold.class.tick(self, c, hold.state.as_mut().write(), dt);
+            }
+            self.card_mut(c).holds = holds;
             let buffs = &mut self.card_mut(c).buffs;
             let n = buffs.len();
             for i in (0..n).rev() {

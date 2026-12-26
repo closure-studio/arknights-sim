@@ -1,0 +1,356 @@
+//! Deck grants and exchanges of raw prices (3238744, 31D1640).
+use super::{Site, buff::new_buff, one_of, target};
+use crate::engine::{
+    BattleController as B, BlackboardValue as Value, CardRef, PlayerSide,
+    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, Snapshot},
+};
+use crate::entity::{AbilityBuff, Attribute, BuffData, card::Grant};
+use crate::parts::card::Selector;
+use crate::read::{Object, Result, Rule::Data, Unused};
+use std::sync::Arc;
+
+type Node = Result<Box<dyn ActionNode>>;
+#[derive(Debug)]
+struct Gift {
+    data: Arc<BuffData>,
+    next: bool,
+    hand: bool,
+    special: bool,
+    switch: bool,
+}
+impl Gift {
+    fn read(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Self> {
+        let mut d = v.get("_deckBuff")?.object()?;
+        let next = one_of(
+            &mut d,
+            "lifeType",
+            &[("ALL_THE_TIME", false), ("UNTIL_NEXT_SPAWN", true)],
+            Data("require ALL_THE_TIME or UNTIL_NEXT_SPAWN"),
+        )?;
+        let hand = d.bool("affectInHand")?;
+        let special = d.bool("ignoreSpecialBuild")?;
+        let switch = !d.bool("wontSpawnWhenRallyPointSwitch")?;
+        d.ignore(
+            Unused::Battle,
+            &[
+                "cardEffectType",
+                "cardAnimWhenDeckbuffAdd",
+                "showToastWhenAffect",
+                "skinId",
+            ],
+        );
+        if d.bool("affectOutOfHand")? {
+            return Err(d.reject(
+                "affectOutOfHand",
+                crate::read::Rule::Cards("require an in-hand or deployment grant"),
+            ));
+        }
+        let data = new_buff(v, d.get("buff")?.object()?, Target::Target, site)?;
+        d.close();
+        Ok(Self {
+            data,
+            next,
+            hand,
+            special,
+            switch,
+        })
+    }
+    fn give(&self, b: &mut B, c: CardRef, board: Option<&BoardRef>, key: String) {
+        let given = AbilityBuff {
+            data: self.data.clone(),
+            board: Arc::new(b.board(board).clone()),
+        };
+        b.card_mut(c).grants.push(Grant {
+            given,
+            key,
+            next: self.next,
+            in_hand: self.hand,
+            ignore_special: self.special,
+            on_switch: self.switch,
+        });
+        if self.hand {
+            b.refresh_card_snapshot(c);
+        }
+    }
+}
+#[derive(Debug)]
+struct Create {
+    gift: Gift,
+    who: Target,
+    random: bool,
+    hand: bool,
+    except_tokens: bool,
+    only_tokens: bool,
+    except: bool,
+    only: bool,
+    check: bool,
+}
+pub(in crate::parts) fn create(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Create {
+        gift: Gift::read(v, site)?,
+        who: target(v, "_target")?,
+        random: v.bool("_randomOneDeckCard")?,
+        hand: v.bool("_filterIsInHand")?,
+        except_tokens: v.bool("_exceptTokenAndTrap")?,
+        only_tokens: v.bool("_onlyTokenAndTrap")?,
+        except: v.bool("_excludeTarget")?,
+        only: v.bool("_onlyToTarget")?,
+        check: v.bool("_checkContainsBeforeAdd")?,
+    }))
+}
+impl ActionNode for Create {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let uid = b
+            .action_target(s, self.who)
+            .filter(|&x| b.is_character(x))
+            .map(|id| b.character_data(id).member.card);
+        if uid.is_none() && (self.except || self.only) {
+            return false;
+        }
+        let side = s
+            .source
+            .map_or(PlayerSide::Default, |id| b.unit(id).player_side);
+        let key = &self.gift.data.key;
+        let has = |b: &B, c| b.card(c).grants.iter().any(|g| g.key == *key);
+        let mut cards: Vec<_> = b
+            .hand(side)
+            .filter(|&c| {
+                let data = b.card_data(c);
+                let same = Some(data.member.card) == uid;
+                let normal = data.profession & 0x27f != 0;
+                (!self.hand || b.in_hand(c))
+                    && (!self.except_tokens || normal)
+                    && (!self.only_tokens || !normal)
+                    && !has(b, c)
+                    && (!self.except || !same)
+                    && (!self.only || same)
+            })
+            .collect();
+        if self.random && !cards.is_empty() {
+            let i = b.random_imp().range_int(0, cards.len() as i32);
+            cards.swap(0, i as usize);
+            cards.truncate(1);
+        }
+        for c in cards {
+            if !self.check || !has(b, c) {
+                self.gift.give(b, c, board, key.to_string());
+            }
+        }
+        true
+    }
+}
+#[derive(Debug)]
+struct Finish(Target, String, bool);
+pub(in crate::parts) fn finish(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Finish(
+        target(v, "_target")?,
+        v.string("_deckBuffKey")?.into(),
+        v.bool("_removeFromAllCard")?,
+    )))
+}
+impl ActionNode for Finish {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if self.1.is_empty() {
+            return false;
+        }
+        if self.2 {
+            for c in b.hand(PlayerSide::Default).collect::<Vec<_>>() {
+                b.finish_grants(c, &self.1);
+            }
+        } else {
+            let Some(id) = b.action_target(s, self.0).filter(|&id| b.is_character(id)) else {
+                return false;
+            };
+            let uid = b.character_data(id).member.card;
+            for side in b.active_sides() {
+                if let Some(c) = b.find_card(side, uid) {
+                    b.finish_grants(c, &self.1);
+                }
+            }
+        }
+        true
+    }
+}
+#[derive(Debug)]
+struct Swap {
+    who: Target,
+    all: Selector,
+    right: Selector,
+    count: String,
+    min: String,
+    gift: Gift,
+    emit: bool,
+}
+pub(in crate::parts) fn swap(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Swap {
+        who: target(v, "_sourceType")?,
+        all: Selector::read(v, "_selector")?,
+        right: Selector::read(v, "_rightSelector")?,
+        count: v.string("_countKey")?.into(),
+        min: v.string("_minCostReduceKey")?.into(),
+        emit: v.bool("_emitPredefinedLocationReached")?,
+        gift: Gift::read(v, site)?,
+    }))
+}
+impl ActionNode for Swap {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.who)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let count = b.board(board).int(&self.count).unwrap_or(1);
+        if count <= 0 {
+            return false;
+        }
+        let min = b.board(board).int(&self.min).unwrap_or(-1);
+        let side = b.unit(id).player_side;
+        let key = format!("{}#{}", self.gift.data.key, b.character(id).card_uid);
+        let cards: Vec<_> = b
+            .hand(side)
+            .filter(|&c| self.all.verify(b, None, c))
+            .collect();
+        let mut prices = Vec::new();
+        let mut used = vec![false; cards.len()];
+        // 31D1E74: first prefer rightSelector, then fill missing pairs from all remaining cards.
+        for prefer in [true, false] {
+            let mut right = cards.len();
+            for left in 0..cards.len().min(count as usize) {
+                if used[left] {
+                    continue;
+                }
+                while right > left + 1
+                    && (used[right - 1] || prefer && !self.right.verify(b, None, cards[right - 1]))
+                {
+                    right -= 1;
+                }
+                if right <= left + 1 {
+                    break;
+                }
+                right -= 1;
+                for (i, j) in [(left, right), (right, left)] {
+                    used[i] = true;
+                    prices.push((
+                        b.card_data(cards[i]).member.card,
+                        b.card(cards[j]).snapshot.int(Attribute::Cost),
+                    ));
+                }
+            }
+        }
+        if !b.override_prices(side, key.clone(), &prices, min) {
+            return false;
+        }
+        for &(uid, _) in &prices {
+            let c = b.find_card(side, uid).unwrap();
+            self.gift.give(b, c, board, key.clone());
+        }
+        b.prices_changed(side, &prices, self.emit);
+        true
+    }
+}
+#[derive(Debug)]
+struct Remove(Target);
+pub(in crate::parts) fn remove(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Remove(target(v, "_sourceType")?)))
+}
+impl ActionNode for Remove {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(c) = b.action_target(s, self.0).and_then(|id| b.card_of(id)) else {
+            return false;
+        };
+        b.remove_price(c);
+        true
+    }
+}
+#[derive(Debug)]
+struct Assign(Target, String, bool, bool, bool);
+pub(in crate::parts) fn assign(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign(
+        target(v, "_targetType")?,
+        v.string("_blackBoardKey")?.into(),
+        v.bool("_assignAsString")?,
+        v.bool("_assignHostOrToken")?,
+        v.bool("_assignAsKey")?,
+    )))
+}
+impl ActionNode for Assign {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.0).filter(|&id| b.is_character(id)) else {
+            return false;
+        };
+        if self.1.is_empty() {
+            return false;
+        }
+        let uid = if self.3 {
+            b.character_data(id).linked
+        } else {
+            b.character(id).card_uid
+        };
+        if self.2 && self.4 {
+            b.write(board, &uid.to_string(), Value::Number(1.));
+        } else {
+            b.write(
+                board,
+                &self.1,
+                if self.2 {
+                    Value::String(uid.to_string())
+                } else {
+                    Value::Number(uid as f32)
+                },
+            );
+        }
+        true
+    }
+}

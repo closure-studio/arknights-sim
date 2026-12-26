@@ -285,7 +285,7 @@ fn a_name_can_be_absent_or_ambiguous_before_attachment() {
 /// The nodes that come with the group, each with the values that no run executes, by the template, the
 /// event, the place in the list and the field.
 #[test]
-fn t10_j15_interrupt_fields_are_read_and_unimplemented_group_nodes_refused() {
+fn interrupt_fields_are_read_and_unimplemented_group_nodes_refused() {
     let refused = |edit: &dyn Fn(&mut Value), place: &str| {
         let (_tables, data) = tables(|_, templates| edit(templates));
         let error = load(&data, &PREFABS).err().expect(place);
@@ -418,7 +418,7 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
 }
 
 #[test]
-fn t10_j15_interrupt_nodes_accept_either_skill_state_policy() {
+fn interrupt_nodes_accept_either_skill_state_policy() {
     for skill in ["skcom_def_up[2]", "skchr_spot_1"] {
         let (root, _) = tables(|row, _| {
             row["skills"][0]["skillId"] = json!(skill);

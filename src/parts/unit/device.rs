@@ -24,6 +24,9 @@ impl UnitClass for Token {
     fn token_data(&self) -> Option<&TokenData> {
         Some(&self.data)
     }
+    fn mode_changed(&self, b: &mut B, id: I) {
+        b.refresh_token_tiles(id);
+    }
     fn bear_unit(&self, b: &mut B, id: I) {
         b.character_mut(id).category = self.data.category;
         self.base.bear_unit(b, id);
@@ -55,6 +58,10 @@ fn token_fields(d: &mut dyn Fields) -> Result<Token> {
         category: d.whole("_category")?,
         hide_tile: d.truth("_hideTileOptions")?,
         rewrite: d.truth("_rewriteTileOptions")?,
+        rewrite_all: false,
+        height_only: d.truth("_rewriteTileHeightTypeOnMode")?,
+        height_by_self: d.truth("_rewriteTileHeightTypeOnModeBySelf")?,
+        allow_block: d.truth("_ignoreBlockAnyRoutes")?,
         sync_sp: false,
         resource: false,
         trap: false,
@@ -167,7 +174,9 @@ impl UnitClass for Giant {
     }
 }
 pub(super) fn giant(d: &mut dyn Fields) -> Result<Class> {
-    Ok(Arc::new(Giant(trap_fields(d)?)))
+    let mut trap = trap_fields(d)?;
+    trap.base.data.rewrite_all = d.truth("_rewriteTileOptionsOnAllLocateTiles")?;
+    Ok(Arc::new(Giant(trap)))
 }
 
 #[derive(Debug)]

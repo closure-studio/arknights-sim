@@ -45,8 +45,12 @@ impl BattleController {
         let Some(pair) = pair else {
             return self.make_shot(shot, false, None);
         };
-        let logic = self.projectile_data(&pair.logic);
-        let graphic = self.projectile_data(&pair.graphic);
+        let logic = self
+            .projectile_data(&pair.logic)
+            .expect("validated skin logic projectile");
+        let graphic = self
+            .projectile_data(&pair.graphic)
+            .expect("validated skin graphic projectile");
         let owner = owner.unwrap();
         let start = match shot.start {
             Aim::Mount(p, crate::entity::MountKind(2)) if p.lock(self) == Some(owner) => {
@@ -129,11 +133,19 @@ impl BattleController {
         };
         let payload = self.payload_of(&from, data.base.controller.own_board);
         let owner = source.lock(self);
-        let sides = self.sides(source);
-        let (player, side) = sides.expect("a unit has launched it, or the one that it comes from");
+        // 29E55A4: that of the other projectile, whatever its source has become.
+        let (player, side) = match &from {
+            Origin::Projectile(id) => (self.shot(*id).player, self.shot(*id).side),
+            Origin::Ability(_) | Origin::Unit(..) => {
+                self.sides(source).expect("a unit has launched it")
+            }
+        };
         let position = self.aim_point(&start).unwrap_or_default().map(round4);
-        let (parts, own) = match spare {
-            Some(spare) => (spare.parts, spare.own),
+        let (parts, own, host) = match spare {
+            Some(spare) => {
+                self.set_coroutine_host_active(spare.host, true);
+                (spare.parts, spare.own, spare.host)
+            }
             None => {
                 let mut own = States::default();
                 data.class.init_state(&mut own);
@@ -146,7 +158,7 @@ impl BattleController {
                         own,
                     }
                 });
-                (parts.collect(), own)
+                (parts.collect(), own, self.create_coroutine_host(true))
             }
         };
         let id = allocated.unwrap_or_else(|| self.allocate(player, None));
@@ -156,6 +168,7 @@ impl BattleController {
         self.place_projectile(
             id,
             Projectile {
+                ranges: Vec::new(),
                 only_graphic,
                 logic: ObjectPtr::NULL,
                 graphic: ObjectPtr::NULL,
@@ -185,6 +198,8 @@ impl BattleController {
                 hits: Vec::new(),
                 position,
                 facing: (1., 0.),
+                tilt: 1.,
+                host,
                 parts,
                 ready: false,
                 movement: None,
@@ -202,7 +217,7 @@ impl BattleController {
         if managed && data.base.managed {
             if let Some(owner) = owner {
                 let own = ObjectPtr::new(self, id);
-                self.unit_mut(owner).managed.push(own);
+                self.managed_shots(owner).push(own);
             }
         }
         id
@@ -220,15 +235,18 @@ impl BattleController {
         self.shot_mut(id).keep = keep;
         self.trace_target(id, target);
         self.each_part(id, |battle, class, me| {
-            let uid = battle.next_part_uid();
+            let uid = battle.next_unique_id();
             battle.shot_mut(id).parts[me.index].uid = uid;
             class.init(battle, me, start, target);
         });
         let shot = self.shot_mut(id);
         shot.ready = true;
-        // _InitOuterAdjustableSettings 29E5F7C.
+        // _InitOuterAdjustableSettings 29E5F7C: nobody slows what does not move by itself, whatever it says.
+        let moves = shot
+            .movement
+            .is_some_and(|at| shot.parts[at].class.adjustable() == Some(true));
         let base = &shot.data.base;
-        shot.adjustable = base.adjustable.unwrap_or(base.shown);
+        shot.adjustable = moves && base.adjustable.unwrap_or(base.shown);
         shot.eliminatable = base.eliminatable.unwrap_or(shot.adjustable);
         let (key, most) = (base.delay_key.clone(), base.delay);
         let board = shot.payload.board.clone();
@@ -236,7 +254,8 @@ impl BattleController {
             Some(key) => self.board(Some(&board)).number(&key).unwrap_or(most),
             None => most,
         };
-        let delay = if most.abs() <= EPS {
+        // 29E6084: one below zero is zero.
+        let delay = if most <= EPS {
             0.
         } else {
             self.random_trivial().range_float(0., most)
@@ -245,6 +264,9 @@ impl BattleController {
             self.shot_born(id);
             return;
         }
+        // 29E4AA0: its object is off until then.
+        let host = self.shot(id).host;
+        self.set_coroutine_host_active(host, false);
         // AsyncUtil.InvokeFixedDelayGlobal: recycling does not cancel it. Native asks nothing when it comes, and
         // so it would give birth to whatever the pool has made of the object since; here one that was interrupted
         // before its birth is not born.
@@ -253,6 +275,7 @@ impl BattleController {
             None,
             move |battle| {
                 if let Some(id) = own.lock(battle) {
+                    battle.set_coroutine_host_active(host, true);
                     battle.shot_born(id);
                 }
             },
@@ -274,7 +297,7 @@ impl BattleController {
     ) -> CoroutineId {
         let own = ObjectPtr::new(self, id);
         self.invoke_async_fixed_seconds(
-            None,
+            Some(self.shot(id).host),
             move |battle| {
                 if let Some(id) = own.lock(battle) {
                     call(battle, id);
@@ -337,6 +360,7 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::ProjRecycle { uid });
         self.unwatch_shot(id);
+        self.set_coroutine_host_active(self.shot(id).host, false);
         let shot = self.shot(id);
         let (key, spare) = (
             shot.data.key.clone(),
@@ -344,6 +368,7 @@ impl BattleController {
                 parts: shot.parts.clone(),
                 own: shot.own.clone(),
                 missed: shot.missed,
+                host: shot.host,
             },
         );
         self.leave_spare(key, spare);

@@ -1,0 +1,495 @@
+//! Boundary cases with supplied mode hooks, independent of stage selection.
+use super::*;
+use crate::entity::card::{Policy, TileEdit};
+use serde_json::json;
+
+fn device(name: &str, changes: serde_json::Value) -> Run {
+    let mut fields = json!({"_sideType":1,"_cardPolicy":0,"_isInfinity":false,"_rechargeOnlyOnce":false,
+        "_notShowInDeck":false,"_ignoreExcludeFromBattle":false,"_category":1,"_hideTileOptions":false,
+        "_rewriteTileOptions":false,"_rewriteTileHeightTypeOnMode":false,"_rewriteTileHeightTypeOnModeBySelf":false,
+        "_ignoreBlockAnyRoutes":false,"_disableRotateWhenDead":false,"_syncSpViaTiles":false,
+        "_customInitHpRatio":false,"_customRecycleDelay":false,"_withdrawable":true,"_ignoreParentWithdrawable":false,
+        "_initHpRatio":1.,"_overrideRecycleDelay":1.,"_hitRangeId":"","_blockRadiusSquare":0.125,"_alwaysBlockFreeOptimize":false});
+    fields
+        .as_object_mut()
+        .unwrap()
+        .extend(changes.as_object().unwrap().clone());
+    let read = crate::parts::unit::UNITS
+        .iter()
+        .find(|r| r.0.rsplit('.').next() == Some(name))
+        .unwrap()
+        .2;
+    let class = super::super::search_tests::part(&fields, read);
+    let mut run = linked(Policy::Default);
+    run.squad[1].token = class.token_data().cloned();
+    run.squad[1].class = class;
+    run
+}
+
+// 2BBAC0C, 2BC2434: shared list, separate caps and separate alive checks.
+#[test]
+fn bound_traps_share_writes_not_sp_or_hit_tiles() {
+    struct Bound;
+    impl GameMode for Bound {
+        fn bound_tiles(&self, _: &BattleController, _: GridPosition) -> Vec<GridPosition> {
+            vec![ROAD, WALL]
+        }
+    }
+    let mut b = start(device(
+        "Trap",
+        json!({"_syncSpViaTiles":true,"_hitRangeId":"x-5"}),
+    ));
+    b.mode = Arc::new(Bound);
+    let spawn = |b: &mut BattleController, at| {
+        b.create_runtime_instance(
+            1,
+            at,
+            1,
+            LOCAL,
+            Direct {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let a = spawn(&mut b, ROAD);
+    let other = spawn(&mut b, WALL);
+    assert_eq!(
+        b.bound_characters(b.character(a).sp_group.unwrap()),
+        [a, other]
+    );
+    b.unit_mut(a).sp.max = 10;
+    b.unit_mut(other).sp.max = 3;
+    b.set_sp(a, Fp::from(5));
+    assert_eq!(
+        (b.unit(a).sp.value(), b.unit(other).sp.value()),
+        (Fp::from(5), Fp::from(3))
+    );
+    b.unit_mut(other).hp = Fp::default();
+    b.set_sp(a, Fp::from(2));
+    assert_eq!(
+        (b.unit(a).sp.value(), b.unit(other).sp.value()),
+        (Fp::from(2), Fp::from(3))
+    );
+    let beside = GridPosition {
+        col: ROAD.col + 1,
+        ..ROAD
+    };
+    assert!(b.in_hit_range(a, beside));
+    assert!(!b.in_hit_range(
+        a,
+        GridPosition {
+            row: ROAD.row + 1,
+            ..beside
+        }
+    ));
+    b.set_direction(a, 2);
+    assert_eq!(b.character(a).hit_tiles, b.footprint("x-5", ROAD, 2));
+}
+
+#[test]
+fn a_resource_trap_refills_until_its_last_drop() {
+    struct Stock;
+    impl GameMode for Stock {
+        fn resource_stock(&self, _: &BattleController, _: &str) -> Option<i32> {
+            Some(2)
+        }
+        fn drop_item(&self, b: &mut BattleController, _: InstanceId) {
+            b.running_game().players.deploy_delta += 1;
+        }
+    }
+    let mut run = device("SandboxResTrap", json!({}));
+    super::super::node_tests::learn(&mut run);
+    let mut b = BattleController::with_game_mode(Arc::new(Stock), 0, 0);
+    b.start_game(Arc::new(run));
+    deploy(&mut b, 1, ROAD);
+    let id = deploy(&mut b, 2, WALL);
+    for left in [1, 0] {
+        b.set_hp(
+            id,
+            Fp::default(),
+            crate::engine::HpSwitches::default(),
+            &mut |_, _| {},
+        );
+        assert_eq!(b.character(id).stock, left);
+        assert_eq!(b.game().unwrap().players.deploy_delta, 2 - left);
+        assert_eq!(b.alive(id), left > 0);
+    }
+}
+
+// 2B65104: rejection at the new location does not revive the source.
+#[test]
+fn a_failed_move_returns_the_card_after_the_old_instance_left() {
+    let mut b = start(two());
+    let c = b.find_card(LOCAL, 1).unwrap();
+    let id = deploy(&mut b, 1, ROAD);
+    assert_eq!(
+        b.move_like_respawn(id, WALL, 1, false, false),
+        SpawnResult::Rejected
+    );
+    assert!(b.bottom(ROAD).is_none() && b.bottom(WALL).is_none());
+    assert_eq!(b.card(c).state, CardState::Respawning);
+    assert_eq!(b.card(c).finishes, 1);
+}
+
+// 2BBBC30: both missing roots still go through their registered write slot.
+#[test]
+fn prop_and_v3_damage_is_one_hit_not_the_requested_loss() {
+    use crate::{
+        engine::{Modifier, ObjectPtr, context::AttackInfo},
+        entity::DamageType,
+    };
+    for name in ["PropLikeTrap", "SandboxV3ResTrap"] {
+        let mut b = start(device(name, json!({})));
+        deploy(&mut b, 1, ROAD);
+        let id = deploy(&mut b, 2, WALL);
+        assert_eq!(b.block_radius_square(id), 0.125);
+        let hp = b.unit(id).hp;
+        let info = AttackInfo::new(Fp::from(20), DamageType::Pure, Fp::from(1));
+        let mut m = Modifier::damage(Fp::from(20), &info, None, ObjectPtr::new(&b, id));
+        assert!(b.apply_modifier(id, &mut m, false));
+        assert_eq!(m.real_delta, Fp::from(-1));
+        assert_eq!(b.unit(id).hp, hp - Fp::from(1));
+    }
+}
+
+// 299A078, 2998888, 2787858: a route rejection happens after the operation has succeeded.
+#[test]
+fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
+    struct Block;
+    impl GameMode for Block {
+        fn routes_reachable(&self, b: &BattleController, avoid: bool) -> Option<bool> {
+            assert!(avoid && b.tile(WALL).obstacle);
+            Some(false)
+        }
+    }
+    let mut run = device("Trap", json!({"_rewriteTileOptions":true}));
+    run.squad[1].combat.modes[0].tile = Some(TileEdit {
+        obstacle: true,
+        ..Default::default()
+    });
+    let mut b = start(run);
+    b.mode = Arc::new(Block);
+    deploy(&mut b, 1, ROAD);
+    let before = b.game().unwrap().cost();
+    let original = b.tile(WALL).buildable;
+    let mut changed = b.tile(WALL).clone();
+    changed.buildable = 3;
+    b.running_game()
+        .tile_edits
+        .insert((WALL.row, WALL.col), changed);
+    b.running_game().players.deploy_delta = -4;
+    let c = b.find_card(LOCAL, 2).unwrap();
+    assert_eq!(
+        b.spawn_card(c, WALL, 1, Spawn::default()),
+        SpawnResult::Succeeded(None)
+    );
+    assert!(b.bottom(WALL).is_none());
+    assert_eq!(b.tile(WALL).buildable, original);
+    assert!(!b.tile(WALL).obstacle);
+    assert_eq!(b.game().unwrap().cost(), before - 4);
+    assert_eq!(b.card(c).state, CardState::Ready);
+}
+
+// 2BB9218: changing back does not send a second death notification.
+#[test]
+fn rally_death_is_only_the_switch_to_category_two() {
+    use crate::engine::{BattleEvent, Listener};
+    let mut b = start(device(
+        "RallyPoint",
+        json!({"_retainedBuffsWhenDead":[],"_showFullHpOnBorn":false}),
+    ));
+    deploy(&mut b, 1, ROAD);
+    let id = deploy(&mut b, 2, WALL);
+    let heard: Listener = Arc::new(move |b, (who, _)| {
+        assert_eq!(who, Some(id));
+        b.running_game().players.deploy_delta += 1;
+    });
+    b.events.listen(BattleEvent::RallypointDead, false, &heard);
+    assert!(b.character(id).first_rally && b.withdrawable(id));
+    b.switch_category(id, 2);
+    assert!(!b.character(id).first_rally && !b.withdrawable(id));
+    assert!(!b.withdraw(id, false, false, true));
+    b.switch_category(id, 1);
+    assert!(b.withdrawable(id));
+    assert_eq!(b.game().unwrap().players.deploy_delta, 1);
+}
+
+// 2BAC608 checks the whole footprint at the edge, including on the forced-advanced path.
+#[test]
+fn giant_registers_the_actual_footprint_and_releases_each_cell() {
+    let mut run = device(
+        "GiantTrap",
+        json!({"_rewriteTileOptionsOnAllLocateTiles":false}),
+    );
+    run.squad[1].deployment.extra_range = Some("x-4".into());
+    let mut b = start(run);
+    deploy(&mut b, 1, ROAD);
+    let c = b.find_card(LOCAL, 2).unwrap();
+    let opts = Spawn {
+        ignore_advanced: true,
+        ..Default::default()
+    };
+    for dir in 0..4 {
+        assert!(!b.check_facing(c, GridPosition { row: 0, col: 0 }, dir, opts, true));
+    }
+    let at = GridPosition { row: 3, col: 2 };
+    let id = b
+        .create_runtime_instance(
+            1,
+            at,
+            2,
+            LOCAL,
+            Direct {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let cells = b.footprint("x-4", at, 2);
+    assert_eq!(cells.len(), 9);
+    assert_eq!(b.character(id).occupied, cells);
+    assert!(cells.iter().all(|&g| b.bottom(g) == Some(id)));
+    b.finish_me(id, Reason::Other);
+    assert!(cells.iter().all(|&g| b.bottom(g).is_none()));
+}
+
+// 26D79A0: the inactive entry stops pass two, not the first pass or the final hook.
+#[test]
+fn the_first_inactive_player_stops_only_the_second_preview() {
+    use PlayerSide::{SideA, SideB};
+    struct End;
+    impl GameMode for End {
+        fn preprocess_player_deck_list(&self, b: &mut BattleController) {
+            b.running_game().players.deploy_delta = 7;
+        }
+    }
+    let mut run = two();
+    run.current = SideA;
+    run.squad[1].side = SideB;
+    let mut b = BattleController::with_game_mode(Arc::new(End), 0, 0);
+    b.mark_player_active(SideA, false);
+    b.start_game(Arc::new(run));
+    assert_eq!(b.global_counter(), 2);
+    assert_eq!(b.game().unwrap().players.deploy_delta, 7);
+    assert_eq!(
+        b.card(b.find_card(SideB, 2).unwrap()).state,
+        CardState::None
+    );
+}
+
+// 2734040 and 2734274. Stopping the timer differs from rejecting positive writes.
+#[test]
+fn negative_cost_slows_the_timer_and_locks_are_independent() {
+    let mut r = two();
+    r.period = Fp::from(1);
+    let mut b = start(r);
+    let id = deploy(&mut b, 1, ROAD);
+    b.running_game().player_mut(LOCAL).min_cost = -4;
+    b.set_side_cost(LOCAL, -5);
+    let one = Fp::from(1);
+    b.update_cost(LOCAL, one);
+    assert_eq!(b.game().unwrap().cost(), -4);
+    b.lock_cost_increasement(true, CostLockReason::DialogShow);
+    b.lock_cost_increasement(true, CostLockReason::VaseMode);
+    b.lock_cost_increasement(false, CostLockReason::VaseMode);
+    b.update_cost(LOCAL, one);
+    assert_eq!(b.game().unwrap().cost(), -4);
+    b.lock_cost_increasement(false, CostLockReason::DialogShow);
+    b.update_cost(LOCAL, one);
+    assert_eq!(b.game().unwrap().cost(), -3);
+    b.modify_cost_timer(id, Some((1, 2., true)));
+    b.modify_cost(Some(id), 1);
+    assert_eq!(b.game().unwrap().cost(), -3);
+    assert_eq!(b.game().unwrap().player(LOCAL).timer.period(), Fp::from(2));
+    b.modify_cost_timer(id, None);
+    b.update_cost(LOCAL, Fp::from(4));
+    assert_eq!(b.game().unwrap().cost(), -1);
+}
+
+// 2BEF0F4, 2BEF2EC and 2791168: success in the mode only replaces occupation.
+#[test]
+fn occupation_cannot_bypass_the_other_gates() {
+    struct Accept;
+    impl GameMode for Accept {
+        fn check_occupation(
+            &self,
+            _: &BattleController,
+            _: GridPosition,
+            _: u8,
+            _: bool,
+            _: (PlayerSide, u32),
+        ) -> Option<bool> {
+            Some(true)
+        }
+        fn dynamic_buildable(
+            &self,
+            _: &BattleController,
+            group: i32,
+            _: GridPosition,
+            _: u8,
+            _: bool,
+        ) -> bool {
+            assert_eq!(group, 1);
+            true
+        }
+    }
+    let mut b = start(two());
+    b.mode = Arc::new(Accept);
+    let c = b.find_card(LOCAL, 1).unwrap();
+    let check = |b: &BattleController| b.check_facing(c, WALL, 1, Spawn::default(), false);
+    assert!(!check(&b));
+    b.card_board(c).put(
+        "allow_build_type_include_none_by_ability",
+        crate::engine::BlackboardValue::Number(1.),
+    );
+    assert!(check(&b));
+    b.card_mut(c).condition.tile_key = Some("wrong".into());
+    assert!(!check(&b));
+    let mut skipped = buff("two", &[("dynamic_build_condition_mask", 2.)], false);
+    skipped.checker = Some(|_, _, _| panic!("higher group took precedence"));
+    let mut deny = buff("one", &[("dynamic_build_condition_mask", 1.)], false);
+    deny.checker = Some(|_, _, _| false);
+    b.add_card_buff(c, skipped);
+    b.add_card_buff(c, deny);
+    assert!(!check(&b));
+}
+
+// The six inline conditions that have no record in the selected export.
+#[test]
+fn inline_conditions_are_evaluated_on_the_current_cell() {
+    struct Board(crate::engine::Blackboard);
+    impl GameMode for Board {
+        fn tile_board<'a>(
+            &'a self,
+            _: &'a BattleController,
+            _: GridPosition,
+        ) -> Option<&'a crate::engine::Blackboard> {
+            Some(&self.0)
+        }
+    }
+    let mut b = start(linked(Policy::Default));
+    let c = b.find_card(LOCAL, 2).unwrap();
+    let mut board = crate::engine::Blackboard::default();
+    board.put("tag", crate::engine::BlackboardValue::String("ok".into()));
+    b.mode = Arc::new(Board(board));
+    let host = deploy(&mut b, 1, ROAD);
+    let test = |b: &mut BattleController, name: &str, v: serde_json::Value, manual: bool| {
+        let read = crate::parts::tile::BUILD_CONDITIONS
+            .iter()
+            .find(|r| r.0 == name)
+            .unwrap()
+            .1;
+        let q = &mut b.card_mut(c).condition;
+        q.conditions = vec![read(&v).unwrap()];
+        q.try_overlap = true;
+        q.buildable = 3;
+        b.check_facing(
+            c,
+            ROAD,
+            1,
+            Spawn {
+                manual,
+                ..Default::default()
+            },
+            false,
+        )
+    };
+    assert!(test(
+        &mut b,
+        "FilterByTileEnemy",
+        json!({"_checkNotContainsId":true,"_enemyIds":["absent"]}),
+        false
+    ));
+    assert!(test(
+        &mut b,
+        "FilterByTileBlackboard",
+        json!({"_blackboardKey":"tag","_value":"ok"}),
+        false
+    ));
+    assert!(!test(
+        &mut b,
+        "OverlapCharacterCondition",
+        json!({"_checkOverlapHost":true,"_checkExcludeBuffKey":false}),
+        false
+    ));
+    assert!(test(
+        &mut b,
+        "CloseToAdvancedMaskTile",
+        json!({"_rangeId":"x-4","_mask":"NONE"}),
+        false
+    ));
+    assert!(!test(&mut b, "MlyssWtrmanCondition", json!({}), true));
+    assert!(test(&mut b, "MlyssWtrmanCondition", json!({}), false));
+    assert!(test(&mut b, "Kalts2TokenBuildCondition", json!({}), false));
+    b.character_mut(host).card_uid = 42;
+    assert!(!test(&mut b, "Kalts2TokenBuildCondition", json!({}), false));
+}
+
+// 2B6171C and 314A798: a live host wins; its card still supplies the value after withdrawal.
+#[test]
+fn host_lookup_and_the_attack_snapshot_have_different_lifetimes() {
+    use super::super::search_tests::{Finder, selector};
+    let mut b = start(linked(Policy::Default));
+    let host = deploy(&mut b, 1, ROAD);
+    let token = deploy(&mut b, 2, WALL);
+    let by_link = Finder::new(
+        selector(
+            "TokenOrHostSelector",
+            serde_json::json!({"_maxTargetNum":1,"_checkBuff":false}),
+        ),
+        vec![],
+    );
+    assert_eq!(by_link.found(&b, host), [token]);
+    assert_eq!(by_link.found(&b, token), [host]);
+    let original = b
+        .card(b.card_of(host).unwrap())
+        .snapshot
+        .get(Attribute::Atk);
+    b.overwrite_raw(host, Attribute::Atk, Fp::from(12), true);
+    assert_eq!(b.host_attack(token), Some(Fp::from(12)));
+    b.finish_me(host, Reason::Withdraw);
+    assert_eq!(b.fetch_host(token), None);
+    assert_eq!(b.host_attack(token), Some(original));
+}
+
+// 2B610D0 and 2787858: placement sees the previous flags and charging sees the new price.
+#[test]
+fn manual_flags_and_price_are_observed_at_different_steps() {
+    struct Reprice;
+    impl GameMode for Reprice {
+        fn tile_change(
+            &self,
+            b: &mut BattleController,
+            id: InstanceId,
+            _: GridPosition,
+            enter: bool,
+        ) {
+            if enter {
+                assert!(!b.character(id).manual);
+            }
+        }
+        fn on_card_spawned(&self, b: &mut BattleController, id: InstanceId) {
+            assert!(b.character(id).manual);
+            let c = b.card_of(id).unwrap();
+            assert_eq!(b.character(id).deploy_cost, 30);
+            b.card_mut(c).delta -= 2;
+        }
+    }
+    let mut b = start(two());
+    b.mode = Arc::new(Reprice);
+    let c = b.find_card(LOCAL, 1).unwrap();
+    b.card_mut(c).delta = 30 - b.card_cost(c);
+    let result = b.spawn_card(
+        c,
+        ROAD,
+        1,
+        Spawn {
+            manual: true,
+            ..Default::default()
+        },
+    );
+    assert!(matches!(result, SpawnResult::Succeeded(Some(_))));
+    assert_eq!(b.game().unwrap().cost(), 71);
+}

@@ -535,10 +535,12 @@ pub(crate) trait Fields {
     /// `None` for an empty string or null.
     fn word(&mut self, name: &'static str) -> Result<Option<String>>;
     fn words(&mut self, name: &'static str) -> Result<Vec<String>>;
+    fn numbers(&mut self, name: &'static str) -> Result<Vec<i32>>;
     /// The number of a member of an enum. One that `names` lacks breaks the `rule`.
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32>;
     /// The number of an enum, whether or not one of its `names` has it.
     fn number(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32>;
+    /// An empty name table denotes plain integers, not enum values.
     fn members(
         &mut self,
         name: &'static str,
@@ -591,6 +593,13 @@ impl Fields for Object<'_> {
         }
         every(list.items()?.map(|word| word.string().map(str::to_owned)))
     }
+    fn numbers(&mut self, name: &'static str) -> Result<Vec<i32>> {
+        let list = self.get(name)?;
+        if list.value.is_null() {
+            return Ok(Vec::new());
+        }
+        every(list.items()?.map(|number| number.int()))
+    }
     fn member(&mut self, name: &'static str, names: &[(&str, i32)], rule: Rule) -> Result<i32> {
         self.get(name)?.member(names, rule)
     }
@@ -610,6 +619,9 @@ impl Fields for Object<'_> {
         let list = self.get(name)?;
         if list.value.is_null() {
             return Ok(Vec::new());
+        }
+        if names.is_empty() {
+            return every(list.items()?.map(|field| field.int()));
         }
         // The list is what breaks the rule.
         let member = |field: Field<'_>| {

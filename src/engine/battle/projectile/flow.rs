@@ -112,8 +112,7 @@ impl BattleController {
     /// OnProjectileStop 29EB3E8.
     pub(crate) fn common_shot_stopped(&mut self, id: InstanceId) {
         let class = self.shot(id).data.class.clone();
-        let eliminated = self.shot(id).eliminated;
-        if !eliminated {
+        if !self.shot(id).eliminated {
             if class.forces_at_end(self, id) {
                 self.hit_trace(id);
             }
@@ -132,7 +131,8 @@ impl BattleController {
             let given = std::mem::take(&mut self.shot_mut(id).payload.closing);
             self.take_back(given);
         }
-        if eliminated {
+        // 29EBA04: anything above can have eliminated it by now.
+        if self.shot(id).eliminated {
             self.run_shot_actions(id, ProjectileEvent::Eliminate, None);
         } else {
             if !controller.closing_on_reach && !controller.closing_on_hit {

@@ -10,6 +10,7 @@ use crate::engine::{
 use crate::entity::{
     AbilityEvent, AbilityRef, Aim, Effects, FinishReason, MountKind, ProjectileData, RANGED, States,
 };
+use crate::math::Vec2;
 use crate::stage::GridPosition;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
@@ -75,6 +76,10 @@ pub(crate) trait RangedKind:
     ) -> InstanceId {
         own.create(b, a, &self.shot(b, a, own), target)
     }
+    /// Whether the spells after the first fly to where the targets of the first were as it was cast.
+    fn first_places(&self) -> bool {
+        false
+    }
     /// GetProjectileKey.
     fn shot(&self, _: &BattleController, _: &AbilityRef, own: &Shooting) -> Arc<ProjectileData> {
         own.shot.clone()
@@ -101,6 +106,8 @@ struct Flying {
     turn: usize,
     /// How many ends of an animation it has heard of.
     ends: u32,
+    /// m_locationsFirstSpellCastTo.
+    first: Vec<Vec2>,
 }
 fn flying<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Flying {
     b.ability_mut(a).own.get_mut()
@@ -214,6 +221,9 @@ impl<K: RangedKind> Ranged<K> {
         let shot = ObjectPtr::new(b, id);
         flying(b, a).shots.push(shot);
     }
+    fn to_first_places(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.kind.first_places() && b.ability(a).cast.spells >= 1
+    }
 }
 impl<K: RangedKind> AbilityClass for Ranged<K> {
     fn base(&self) -> Option<&dyn AbilityClass> {
@@ -260,16 +270,27 @@ impl<K: RangedKind> AbilityClass for Ranged<K> {
     }
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
         self.base.cast_start(b, a);
-        flying(b, a).shots.clear();
+        let own = flying(b, a);
+        own.shots.clear();
+        // 3030DB8.
+        own.first.clear();
     }
-    /// 3030BF4.
+    /// 3030BF4, 3030B3C.
     fn update_targets(&self, b: &mut BattleController, a: &AbilityRef, refresh: bool) -> bool {
         let found = self.base.update_targets(b, a, refresh);
         self.own.mounts(b, a);
-        found
+        found || self.to_first_places(b, a)
     }
     /// 302DF04: without a target it can still shoot, and still answers that there was none.
     fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, effects: &Effects) -> bool {
+        // 30301AC.
+        if self.to_first_places(b, a) {
+            let places = flying(b, a).first.clone();
+            for &(x, y) in &places {
+                self.shoot(b, a, Aim::Fixed([x, y, 0.]));
+            }
+            return !places.is_empty();
+        }
         if self.base.cast_on_targets(b, a, effects) {
             return true;
         }
@@ -301,6 +322,11 @@ impl<K: RangedKind> AbilityClass for Ranged<K> {
         if let Some(target) = target {
             let aim = self.own.aim(b, a, target);
             self.shoot(b, a, aim);
+            // 30305DC.
+            if self.kind.first_places() && b.ability(a).cast.spells == 0 {
+                let place = b.ability_position(target);
+                flying(b, a).first.push(place);
+            }
         }
     }
     /// 3035C50.

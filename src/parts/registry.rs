@@ -1,5 +1,7 @@
 //! What reads each class that the data names: a table for each kind of part, with one line for each
 //! part. A class without a line is a missing part.
+use super::ability::read as ability;
+use super::ability::read::Entry::{Buff, Plain as Ability, Scaled};
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
 use super::node::change::{
@@ -29,13 +31,16 @@ use super::node::unit::{
     clear_sp, instant_kill, interrupt_skill, knockback, reborn, set_disappear, sp_show_buff,
     switch_mode, switch_side, trigger_ability,
 };
+use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
+use super::projectile::read::{self as projectile, ShotPart};
 use super::target::range::{self, RangeReader};
 use super::target::selector::{self, SelectorReader};
 use super::target::trigger::{self, TriggerReader};
 use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
-use crate::engine::{BattleController, InstanceId, Sort, TileFilter, Weights};
+use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
+use super::node::{card as card_node, card_buff};
 use super::{card, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
@@ -55,13 +60,27 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("ReplacementSkill", skill::replace),
     ("ReplacementSkillFixed", skill::fixed),
 ];
+use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
-    ("BuffDuringSkill", skill::during),
-    ("BuffAfterSkill", skill::after),
-    ("SkillSubTalents", skill::subtalents),
-    ("SkillProgressHooker", skill::progress),
-    ("ChantBeforeSkill", skill::chant),
-    ("ModifySpDataAfterSkillCast", skill::modify_sp),
+    ("BuffDuringSkill", Plain(skill::during)),
+    ("BuffAfterSkill", Plain(skill::after)),
+    ("SkillSubTalents", Plain(skill::subtalents)),
+    (
+        "SkillProgressHooker",
+        Singles(skill::progress, &["_restoreSkillBuff", "_endSkillBuff"]),
+    ),
+    (
+        "ChantBeforeSkill",
+        Stages(
+            skill::chant,
+            [
+                "_buffsWhenStartChant",
+                "_buffsWhenMainChantEnd",
+                "_buffsWhenExtraChantEnd",
+            ],
+        ),
+    ),
+    ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
 ];
 pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("Talent", talent::ordinary),
@@ -72,6 +91,11 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("DeckBuffTalent", card::buffs),
     ("DeckTalentToModifyHealScaleByCost", card::heal),
     ("DecklikeRuntimeCostTalent", card::runtime),
+    ("PeriodModifySharedDataBbTalent", card::hold::periodic),
+    (
+        "TokenCardBuffConditionAvailableTalent",
+        card::hold::available,
+    ),
     ("DeckMiscTalent", card::misc),
     ("SkillInfluencedTalent", talent::influenced),
     ("TraitTalent", talent::modify_trait),
@@ -86,35 +110,45 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("ManualTriggerRebornTalent", talent::manual),
 ];
 
-use super::node::{card as card_node, card_buff, skill as skill_node};
-/// `Torappu.Battle.Action.Nodes+<class>, Assembly-CSharp`.
-pub(crate) const NODES: &[(&str, NodeReader)] = &[
-    (
-        "AssignSkillProgressToSharedBlackboard",
-        skill_node::assign_progress,
-    ),
-    ("CheckIfDamageHasSharedFlags", skill_node::shared),
-    ("CheckTargetSkillDurationType", skill_node::duration),
-    ("CheckUnitInRebornState", skill_node::in_reborn),
-    ("ForceEnterSkillOverloadProgress", skill_node::overload),
-    ("LockCharacterSkillProgress", skill_node::lock),
-    ("MarkCurrentHpRatio", skill_node::mark),
-    (
-        "ModifyCharacterSkillAbilityBlackboard",
-        skill_node::modify_board,
-    ),
-    ("ModifySpData", skill_node::modify_data),
-    ("RestoreCharacterSkillStates", skill_node::restore),
-    ("SetCastSkillManualTriggerOnly", skill_node::manual),
-    ("SetMultiAppearSkillPendingToCast", skill_node::pending),
-    ("SetSkillCastWithNoSp", skill_node::free),
-    ("SwitchSkillRangeIdModeIndex", skill_node::range),
-    ("SwitchToRebornState", skill_node::reborn),
-    ("TriggerAutoSkill", skill_node::auto),
-    ("TriggerNightmareWake", skill_node::wake),
-    ("TriggerSkill", skill_node::trigger),
-    ("UnlockCharacterSkillProgress", skill_node::unlock),
-    ("UpdateCharSkillSelectorByBlackboard", skill_node::selector),
+// The shipped-component test needs the skill names, not a second dispatch table.
+macro_rules! nodes {
+    (skills { $($name:literal => $read:ident,)* } $($other:tt)*) => {
+        #[cfg(test)]
+        pub(crate) const SKILL_NODE_NAMES: &[&str] = &[$($name,)*];
+        /// `Torappu.Battle.Action.Nodes+<class>` with an optional assembly name.
+        pub(crate) const NODES: &[(&str, NodeReader)] = &[
+            $(($name, super::node::skill::$read),)*
+            $($other)*
+        ];
+    };
+}
+
+nodes! {
+    skills {
+        "AmmoSkillCountModifier" => ammo,
+        "AssignEnemyMoveDistIntoBlackboard" => distance,
+        "AssignEnemyMoveSpeedByTotalDistIntoBlackboard" => speed,
+        "AssignSkillProgressToSharedBlackboard" => assign_progress,
+        "CheckIfDamageHasSharedFlags" => shared,
+        "CheckTargetSkillDurationType" => duration,
+        "CheckUnitInRebornState" => in_reborn,
+        "ForceEnterSkillOverloadProgress" => overload,
+        "LockCharacterSkillProgress" => lock,
+        "MarkCurrentHpRatio" => mark,
+        "ModifyCharacterSkillAbilityBlackboard" => modify_board,
+        "ModifySpData" => modify_data,
+        "RestoreCharacterSkillStates" => restore,
+        "SetCastSkillManualTriggerOnly" => manual,
+        "SetMultiAppearSkillPendingToCast" => pending,
+        "SetSkillCastWithNoSp" => free,
+        "SwitchSkillRangeIdModeIndex" => range,
+        "SwitchToRebornState" => reborn,
+        "TriggerAutoSkill" => auto,
+        "TriggerNightmareWake" => wake,
+        "TriggerSkill" => trigger,
+        "UnlockCharacterSkillProgress" => unlock,
+        "UpdateCharSkillSelectorByBlackboard" => selector,
+    }
     ("AOEDamage", aoe_damage),
     ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),
@@ -157,6 +191,11 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("Knockback", knockback),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCharacterLimit", modify_character_limit),
+    ("AssignCardUIDToBlackBoard", super::node::deck::assign),
+    ("CreateDeckBuff",super::node::deck::create),
+    ("FinishDeckBuffByKey",super::node::deck::finish),
+    ("Svash2LRCardPositionSwap",super::node::deck::swap),
+    ("Svash2RemoveCardOverrideByCardUid",super::node::deck::remove),
     ("CreateCardBuff", card_buff::create),
     ("CreateCardBuffToMyToken", card_buff::token),
     ("FinishCardBuff", card_buff::finish),
@@ -203,15 +242,18 @@ pub(crate) const NODES: &[(&str, NodeReader)] = &[
     ("TriggerAbility", trigger_ability),
     ("TriggerBuffsByKeys", trigger_buffs),
     ("UpdateAbnormalResistanceModifier", set_resistance),
+    ("ModifyAttributeRawDataByEntity",super::node::change::copy_raw),
     ("UpdateAttributeRawData", overwrite_raw),
     ("UpdateBuffAttributeModifier", set_modifier),
     ("UpdateBuffPriorityBlackboardValues", set_priority),
     ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
-];
+}
 
 /// `Torappu.Battle.<class>` of a range. The others come with P6.
 pub(crate) const RANGES: &[(&str, RangeReader)] = &[
+    ("AphrisRange", range::aphris),
+    ("DemetrGridPositionRange", range::demetr),
     ("AutoLoadBoxRange", range::boxes),
     ("CircleRange", range::circle),
     ("ConstBoxRange", range::const_boxes),
@@ -227,8 +269,20 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("AdvancedProjectileSelector", selector::of_projectiles),
     ("TokenOrHostSelector", selector::related),
     ("AdvancedSelectorTokenOrHost", selector::advanced_related),
+    (
+        "AdvancedSelectorWithHostOrTokenRange",
+        selector::linked::borrowed,
+    ),
+    ("AllyBlockedAdvancedSelector", selector::linked::allies),
+    ("BlockedTargetAdvancedSelector", selector::linked::blocked),
+    ("TokenOrAdvancedSelector", selector::linked::merge),
+    (
+        "Kalts2S3TransportCharacterSelector",
+        selector::linked::transport,
+    ),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     (
         "AdvancedSelectorWithinHpRatioInBb",
@@ -243,6 +297,7 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("GroupSelector", selector::group),
     ("InputTargetOnlySelector", selector::input_only),
     ("LatestDeployedAllyAttackRangeSelector", selector::latest),
+    ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
     ("TileSelector", tile::tiles),
 ];
@@ -255,6 +310,7 @@ pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
     ("AlwaysTrigger", trigger::always),
     ("GroupTrigger", trigger::group),
     ("NeverTrigger", trigger::never),
+    ("RangedSelectorTrigger", trigger::ranged),
     ("SelectorOrAlwaysTrigger", trigger::selects_or_always),
     ("SelectorTrigger", trigger::selects),
     ("TileTrigger", trigger::tiles),
@@ -268,9 +324,113 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("OblvnsAttackRangeValidator", validator::overlap),
     ("TokenOrHostTargetValidator", validator::related),
     ("InTokenAttackRangeValidator", validator::in_token_range),
+    ("SingleIdTargetValidator", validator::single_id),
     ("OriginCostTargetValidator", validator::cost),
     ("TargetValidator", validator::target),
     ("WithCooldownTargetValidator", validator::cooldown),
+];
+
+/// `Torappu.Battle.Abilities.<class>`, and `Torappu.Battle.EmptyAbility`.
+pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
+    ("AbilityFirstSucceedGroup", Ability(ability::first_succeed)),
+    ("AbilityParallelGroup", Ability(ability::parallel)),
+    ("AbilityRandomGroup", Ability(ability::random)),
+    ("AbilitySelectableGroup", Ability(ability::selectable)),
+    ("AbilitySequenceGroup", Ability(ability::sequence)),
+    ("ActiveBuffAbility", Buff(ability::active)),
+    (
+        "AnimatedActionCastOnTileAbility",
+        Ability(ability::tile_actions),
+    ),
+    ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
+    ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
+    ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),
+    ("AnimatedActionToTargetAbility", Ability(ability::to_target)),
+    ("AuraAbility", Ability(ability::contacts)),
+    ("AuraAbilityRealCheck", Ability(ability::real_check)),
+    ("EliminateProjectileAbility", Ability(ability::eliminate)),
+    ("EmptyAbility", Ability(ability::empty)),
+    ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
+    ("GlobalAuraAbility", Ability(ability::global)),
+    ("Heal", Scaled(ability::heals, "heal_scale")),
+    ("MeleeAttack", Scaled(ability::melee, "atk_scale")),
+    (
+        "MultiMeleeAttack",
+        Scaled(ability::multi_melee, "atk_scale"),
+    ),
+    (
+        "MultiRangedAttack",
+        Scaled(ability::multi_ranged, "atk_scale"),
+    ),
+    ("PassiveAttachmentAbility", Ability(ability::attachment)),
+    ("PassiveBuffAbility", Ability(ability::passive)),
+    ("ProjectileAuraAbility", Ability(ability::projectiles)),
+    ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
+    ("RangedHeal", Scaled(ability::ranged_heal, "heal_scale")),
+    ("ToggleablePassiveBuffAbility", Ability(ability::toggle)),
+    (
+        "TriggerWhenTakenDamageAbility",
+        Ability(ability::taken_damage),
+    ),
+];
+
+/// `Torappu.Battle.Abilities.<class>` of what stands beside an ability.
+pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
+    ("SharedCharacterRangeBehaviour", ability::shared_range),
+    ("AbilityEventCounter", ability::counter),
+    ("BuffAfterAffecting", ability::after_affecting),
+    ("BuffToOwner", ability::owner_buffs),
+    ("BuffToOwnerDuringAbility", ability::during),
+    ("NoPreOneshotAnimation", ability::no_pre),
+    ("ProjectileMoveScaleBehaviour", ability::move_scale),
+    ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
+    ("SetAtkScaleAsHostBasedFixed", ability::host_scale),
+    ("ThreePartChannelingAnimation", ability::channeling),
+    ("UpdateAtkScaleByTraitData", ability::trait_scale),
+];
+
+/// `Torappu.Battle.Abilities.<class>` of the checkers of a toggle.
+pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] =
+    &[("BlockedToggleChecker", ability::blocked)];
+
+/// `Torappu.Battle.<class>` of the projectiles. The others come with P6.
+pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
+    ("BounceProjectile", projectile::bounce),
+    ("LassoProjectile", projectile::lasso),
+    ("SimpleProjectile", projectile::simple),
+];
+
+/// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is
+/// read. The others come with P6.
+pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
+    ("AdvancedMovement", Acts(projectile::advanced)),
+    ("AttachToTarget", Acts(projectile::attach)),
+    ("AuraHitBehaviour", Shaped(projectile::aura)),
+    (
+        "RespawnProjectileAuraBehaviour",
+        Shaped(projectile::respawn),
+    ),
+    ("SourceRangeSnapshotBehaviour", Acts(projectile::snapshot)),
+    ("BounceHitBehaviour", Acts(projectile::bounces)),
+    ("BouncedAdvancedMovement", Bounces(projectile::bounced)),
+    ("EffectBehaviour", Shown),
+    ("HarpoonRenderer", Shown),
+    ("HitBehaviour", Shaped(projectile::hit)),
+    ("MultiHitBehaviour", Shaped(projectile::multi)),
+    ("ParacurveMovement", Acts(projectile::paracurve)),
+    ("PositionBasedLineRenderer", Shown),
+    ("ProjectileActionBehaviour", Acts(projectile::adds)),
+    #[cfg(test)]
+    ("Registered", Shaped(projectile::hit)),
+    ("ScaleableHitBehaviour", Shaped(projectile::scaled)),
+    (
+        "ScatteredProjectileHitBehaviour",
+        Acts(projectile::scattered),
+    ),
+    ("SelectorHitBehaviour", Acts(projectile::selects)),
+    ("SequenceEffectBehaviour", Shown),
+    ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
+    ("TriggerAudioSignalBehaviour", Shown),
 ];
 
 /// By the number of the TileSelector.FilterType.
@@ -291,7 +451,7 @@ pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {
 }
 
 /// By the number of the FilterType, `_postFilter` of a selector. The others come with P6.
-pub(crate) static SORTS: [Sort; 9] = [
+pub(crate) static SORTS: [Sort; 11] = [
     kind(0, sort::all),
     kind(2, sort::hp_ratio_asc),
     kind(3, sort::hp_ratio_not_full_asc),
@@ -301,11 +461,13 @@ pub(crate) static SORTS: [Sort; 9] = [
     kind(11, sort::dist_to_source_asc),
     kind(14, sort::random),
     kind(27, sort::mass_des),
+    kind(34, sort::newest),
+    kind(64, sort::linked_hp),
 ];
 
 const fn kind(
     number: i32,
-    weigh: fn(&mut BattleController, InstanceId, InstanceId) -> Option<Weights>,
+    weigh: fn(&mut BattleController, InstanceId, &Reference) -> Option<Weights>,
 ) -> Sort {
     Sort { number, weigh }
 }

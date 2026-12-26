@@ -30,7 +30,7 @@ pub(crate) enum ExecuteCondition {
 pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// What may run it.
     fn allowed_source(&self) -> SourceType;
-    fn prepare_shot(&self, _: &mut BattleController, _: super::InstanceId) {}
+    fn prepare_shot(&self, _: &mut BattleController, _: Option<super::InstanceId>) {}
     fn purpose(&self) -> u8 {
         0
     }

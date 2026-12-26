@@ -149,7 +149,7 @@ pub(super) fn fire_at(
 pub(super) fn enemies() -> Arc<crate::engine::OptionsData> {
     asks(2, (true, true))
 }
-fn hit(radius: f32) -> Hit {
+pub(super) fn hit(radius: f32) -> Hit {
     Hit {
         options: enemies(),
         around: Around {
@@ -175,11 +175,11 @@ fn hit(radius: f32) -> Hit {
         checks_range: false,
     }
 }
-fn hits(hit: Hit) -> Arc<dyn ProjectilePart> {
+pub(super) fn hits(hit: Hit) -> Arc<dyn ProjectilePart> {
     Arc::new(Hits { hit, kind: Plain })
 }
 /// One that never ends by its hits.
-fn piercing(life: f32) -> class::Simple {
+pub(super) fn piercing(life: f32) -> class::Simple {
     class::Simple {
         hits: (LifeType::Infinity, 0),
         stops_at_max: false,
@@ -187,11 +187,11 @@ fn piercing(life: f32) -> class::Simple {
         ..simple(life)
     }
 }
-fn grants(key: &str) -> Arc<BuffData> {
+pub(super) fn grants(key: &str) -> Arc<BuffData> {
     Arc::new(buff(key, &[]).into())
 }
 /// All that it has hit or tried to, by its UID, as its place in the table is free after it.
-fn impacts(b: &BattleController, own: u32) -> Vec<(u32, u8, u8)> {
+pub(super) fn impacts(b: &BattleController, own: u32) -> Vec<(u32, u8, u8)> {
     let rows = b.trace().unwrap().iter();
     let rows = rows.filter_map(|row| match row.event {
         Event::Impact {
@@ -579,6 +579,7 @@ fn the_board_makes_a_loaded_range_larger() {
     let circle = || {
         let fields = json!({ "_scaleble": true, "_extendable": false });
         let own = Colliders {
+            validators: Default::default(),
             shapes: vec![Shape::Circle {
                 center: (0., 0.),
                 radius: 0.6,
@@ -685,16 +686,19 @@ fn a_lasso_holds_its_target_for_its_duration() {
     let (mut b, a, [one, ..]) = field(shot.clone());
     let id = fire(&mut b, &a, &shot, one);
     let (own, uid) = (ObjectPtr::new(&b, id), b.instance_uid(id));
-    while impacts(&b, uid).is_empty() {
-        b.on_tick(|_, _| {});
-    }
+    // It is there in its first step, and hits as it arrives.
+    run_for(&mut b, 1);
+    assert_eq!(impacts(&b, uid).len(), 1);
     let start = b.fixed_frame_cnt();
     let mut hits = vec![start];
     let mut known = 1;
     while own.lock(&b).is_some() {
         b.on_tick(|_, _| {});
+        let frame = b.fixed_frame_cnt() - start;
+        assert!(frame <= 601, "it does not end");
         let all = impacts(&b, uid);
-        assert!(all.len() <= known + 1, "one in a frame");
+        // It tries in every frame but the last.
+        assert_eq!(all.len() - known, usize::from(frame < 601), "{frame}");
         known = all.len();
         if all.iter().filter(|row| row.2 == 1).count() > hits.len() {
             hits.push(b.fixed_frame_cnt());
@@ -735,7 +739,7 @@ impl SelectorClass for Listed {
         b.shots()
     }
 }
-fn selects(found: &[InstanceId]) -> Selects {
+pub(super) fn selects(found: &[InstanceId]) -> Selects {
     Selects {
         search: Some(listed(found)),
         resets_range: false,
@@ -823,7 +827,11 @@ fn a_bounce_goes_from_one_to_the_next_with_a_scale_of_its_own() {
     let lost = [0, 1, 2].map(|i| hp[i] - b.unit(all[i]).hp);
     assert_eq!(lost, [50, 100, 25].map(Fp::from));
     // It has arrived three times, and stops only once.
-    assert_eq!(log.take().matches("reached").count(), 3);
+    let told = log.take();
+    assert_eq!(told.matches("reached").count(), 3);
+    assert_eq!(told.matches("stopped").count(), 1);
+    // It stops within the last arrival.
+    assert!(told.ends_with("hit stopped reached"), "{told}");
     // Alone it finds nobody else and ends.
     let id = fire(&mut b, &a, &shot("alone", &all[..1]), all[0]);
     let (own, uid) = (ObjectPtr::new(&b, id), b.instance_uid(id));
@@ -1060,7 +1068,7 @@ fn a_periodic_selection_ends_after_its_number_of_choices() {
 }
 
 #[test]
-fn a_tile_is_where_the_projectile_is_and_nobody_is_the_target() {
+fn a_tile_is_where_the_projectile_is_and_whoever_was_the_target_stays_it() {
     #[derive(Debug)]
     struct Where(Log);
     impl ActionNode for Where {
@@ -1069,15 +1077,17 @@ fn a_tile_is_where_the_projectile_is_and_nobody_is_the_target() {
         }
         fn execute(
             &self,
-            _: &mut BattleController,
+            b: &mut BattleController,
             _: NodeRef<'_>,
             _: Option<&BoardRef>,
             _: SourceType,
             s: &mut Snapshot,
         ) -> bool {
             let tile = s.tile.unwrap();
+            let (target, main) = (s.target, s.main_target);
+            let [target, main] = [target, main].map(|own| own.map_or(0, |id| b.instance_uid(id)));
             self.0
-                .say(format!("{},{} {}", tile.row, tile.col, s.target.is_none()));
+                .say(format!("{},{} {target} {main}", tile.row, tile.col));
             true
         }
     }
@@ -1089,12 +1099,23 @@ fn a_tile_is_where_the_projectile_is_and_nobody_is_the_target() {
     let kind = Tiles(true);
     let parts: Vec<Arc<dyn ProjectilePart>> = vec![moves(20.), Arc::new(Selected { own, kind })];
     let shot = Arc::new(made("test", piercing(5.), parts));
-    let (mut b, a, _) = field(shot.clone());
+    let (mut b, a, [one, two, _]) = field(shot.clone());
     let id = fire_at(&mut b, &a, &shot, Aim::Fixed([4.25, 1.75, 0.]));
     let list = ActionList::new(vec![Box::new(Where(log.clone()))]);
     b.register_actions(id, ProjectileEvent::HitTile, &list, false, false);
     run_for(&mut b, 20);
-    assert_eq!(log.take(), "2,4 true");
+    assert_eq!(log.take(), "2,4 0 0");
+    // Within the event of another, only the main target is that of the projectile (29ED344).
+    let id = fire(&mut b, &a, &shot, one);
+    b.register_actions(id, ProjectileEvent::HitTile, &list, false, false);
+    let outer = Some(ObjectPtr::new(&b, two));
+    let tile = crate::stage::GridPosition { row: 1, col: 5 };
+    b.within(
+        |top| (top.target, top.main_target) = (outer, Some(two)),
+        |b| b.run_shot_actions_on(id, ProjectileEvent::HitTile, tile),
+    );
+    let [one, two] = [one, two].map(|id| b.instance_uid(id));
+    assert_eq!(log.take(), format!("1,5 {two} {one}"));
 }
 
 /// AdvancedMovement (2ED036C, 2ED12F0, 2ED2110) on a straight way of two tiles.
@@ -1132,7 +1153,8 @@ fn a_movement_waits_flies_its_distance_and_comes_back() {
     };
     let way = run(waits, start);
     let moved = way.iter().position(|&x| x > 0.01).unwrap();
-    assert!((3..=4).contains(&moved), "{way:?}");
+    // It asks before it counts, and a remainder of the third step is none.
+    assert_eq!(moved, 3, "{way:?}");
     far(&way, moved, 0.2);
     // The distance is flown in the whole life of 2 seconds, whatever its speed.
     let line = Advanced {

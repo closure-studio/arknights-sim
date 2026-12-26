@@ -7,15 +7,25 @@ use crate::entity::{
     AbilityBuff, AbilityRef, Character, FinishReason, Registrant, Replaced, SkillBehaviour,
     SkillClass, SkillEvent,
 };
-use crate::parts::behaviour::counter::Count;
+mod ammo;
 use crate::read::{Fields, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;
+pub(super) use ammo::{AmmoChange, ammo};
 use std::sync::Arc;
 
 type Class = Arc<dyn SkillClass>;
 type Behaviour = Arc<dyn SkillBehaviour>;
 pub(crate) type Reader = fn(&mut dyn Fields) -> Result<Class>;
-pub(crate) type BehaviourReader = fn(&mut dyn Fields) -> Result<Behaviour>;
+type PartReader = fn(&mut dyn Fields) -> Result<Behaviour>;
+#[derive(Clone, Copy)]
+pub(crate) enum BehaviourReader {
+    Plain(PartReader),
+    Singles(PartReader, &'static [&'static str]),
+    Stages(
+        fn(&mut dyn Fields, [usize; 3]) -> Result<Behaviour>,
+        [&'static str; 3],
+    ),
+}
 
 fn auto(b: &mut Battle, id: Id) {
     if b.skill(id).kind == SkillType::Auto {
@@ -36,7 +46,7 @@ pub(super) fn token(d: &mut dyn Fields) -> Result<Class> {
 impl SkillClass for CastToken {
     fn stop_for_stock(&self, b: &Battle, id: Id) -> bool {
         self.0
-            && b.find_card(b.unit(id).player_side, b.character_data(id).linked)
+            && b.related_card(id, true)
                 .is_some_and(|c| b.card(c).stock == b.card(c).max_stack)
     }
     fn available(&self, b: &mut Battle, id: Id) -> bool {
@@ -103,6 +113,31 @@ impl Next {
         }
     }
 }
+// NextAttackOrCombatSkill.DoTick checks neither attachment nor cooldown (2A6F26C).
+fn next_target(b: &mut Battle, id: Id, pre: bool) -> bool {
+    let a = b.main_skill(id);
+    if b.skill(id).kind != SkillType::Auto || !b.active_category(&a) || b.affecting(&a) {
+        return false;
+    }
+    if pre {
+        if b.skill(id).state.pre_registered {
+            if b.has_replacement(id, Registrant::Skill) {
+                return false;
+            }
+            b.skill_mut(id).state.pre_registered = false;
+        }
+        if !b.skill_available(id)
+            || [Channel::Attack, Channel::Combat].into_iter().any(|c| {
+                b.raw_channel(id, c)
+                    .is_some_and(|a| b.ability(&a).cast.active)
+            })
+        {
+            return false;
+        }
+    }
+    b.skill_trigger(id)
+        .is_some_and(|t| b.search_trigger(&t, false))
+}
 fn ordinary_before(b: &mut Battle, id: Id) {
     if b.skill(id).kind != SkillType::Auto || !b.skill_available(id) {
         return;
@@ -131,38 +166,23 @@ impl SkillClass for Next {
         true
     }
     fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
-        if b.skill(id).kind != SkillType::Auto
-            || self.pre == Some(false)
-            || b.ability(&b.main_skill(id)).cast.active
-        {
-            return;
-        }
-        let Some(t) = b.skill_trigger(id) else { return };
-        if !b.search_trigger(&t, false)
-            || !b.skill_available(id)
-            || b.has_replacement(id, Registrant::Skill)
-        {
+        if self.pre == Some(false) || !next_target(b, id, self.pre.is_some()) {
             return;
         }
         if self.pre.is_none() {
             b.cast_skill(id, false);
-            return;
+        } else {
+            self.register(b, id);
+            b.skill_mut(id).state.pre_registered = b.has_replacement(id, Registrant::Skill);
         }
-        if [Channel::Attack, Channel::Combat]
-            .into_iter()
-            .any(|c| b.casting_channel(id, c))
-        {
-            return;
-        }
-        self.register(b, id);
-        b.skill_mut(id).state.pre_registered = true;
     }
     fn before(&self, b: &mut Battle, id: Id, _: Channel, a: &AbilityRef) -> bool {
         let own = b.main_skill(id);
-        if std::mem::take(&mut b.skill_mut(id).state.pre_registered)
-            && b.has_replacement(id, Registrant::Skill)
-            && a == &own
-        {
+        let pre = std::mem::take(&mut b.skill_mut(id).state.pre_registered);
+        if pre && a != &own {
+            b.cancel_replacement(id, Registrant::Skill);
+        }
+        if pre && a == &own && b.has_replacement(id, Registrant::Skill) {
             if b.skill_available(id) {
                 if b.pay(id) {
                     b.cast_succeeds(id);
@@ -180,10 +200,11 @@ impl SkillClass for Next {
     }
     fn after(&self, b: &mut Battle, id: Id, _: Channel, a: &AbilityRef, _: FinishReason) {
         let own = b.main_skill(id);
-        if a == &own && b.cancel_replacement(id, Registrant::Skill) {
+        let update = a == &own && b.cancel_replacement(id, Registrant::Skill);
+        b.reset_cooldown(&own, false);
+        if update {
             b.update_recovery(id);
         }
-        b.reset_cooldown(&own, false);
     }
     fn finish(&self, b: &mut Battle, id: Id) {
         b.cancel_replacement(id, Registrant::Skill);
@@ -196,6 +217,14 @@ pub(super) fn addition(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Addition))
 }
 impl SkillClass for Addition {
+    fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
+        if next_target(b, id, false) {
+            b.cast_skill(id, false);
+        }
+    }
+    fn use_skill(&self, b: &mut Battle, id: Id) -> bool {
+        b.cast_skill(id, false)
+    }
     fn next_attack(&self) -> bool {
         true
     }
@@ -214,17 +243,28 @@ impl SkillClass for Addition {
         true
     }
     fn after(&self, b: &mut Battle, id: Id, _: Channel, _: &AbilityRef, _: FinishReason) {
-        b.detach_ability(&b.main_skill(id));
-        b.update_recovery(id);
+        if b.ability(&b.main_skill(id)).attached {
+            b.detach_ability(&b.main_skill(id));
+            b.update_recovery(id);
+        }
     }
 }
 
 #[derive(Debug)]
-struct Passive;
-pub(super) fn passive(_: &mut dyn Fields) -> Result<Class> {
-    Ok(Arc::new(Passive))
+struct Passive {
+    dummy: bool,
+}
+pub(super) fn passive(d: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Passive {
+        dummy: d.truth("_attachInDummy")?,
+    }))
 }
 impl SkillClass for Passive {
+    fn init(&self, b: &mut Battle, id: Id) {
+        if !b.unit(id).dummy || self.dummy {
+            b.attach_main_skill(id);
+        }
+    }
     fn available(&self, _: &mut Battle, _: Id) -> bool {
         false
     }
@@ -256,15 +296,19 @@ struct Appear {
     multiple: bool,
 }
 pub(super) fn appear(d: &mut dyn Fields) -> Result<Class> {
-    Ok(Arc::new(Appear {
-        locate: d.truth("_castOnLocate")?,
-        multiple: false,
-    }))
+    appearance(d, false)
 }
 pub(super) fn multi_appear(d: &mut dyn Fields) -> Result<Class> {
+    appearance(d, true)
+}
+fn appearance(d: &mut dyn Fields, multiple: bool) -> Result<Class> {
+    d.ignore(
+        Unused::Battle,
+        &["_overrideAudioSignalId", "_overrideStartEffect"],
+    );
     Ok(Arc::new(Appear {
         locate: d.truth("_castOnLocate")?,
-        multiple: true,
+        multiple,
     }))
 }
 impl SkillClass for Appear {
@@ -312,11 +356,10 @@ pub(super) fn attach(d: &mut dyn Fields) -> Result<Class> {
 }
 impl Attach {
     fn end(&self, b: &mut Battle, id: Id) {
-        if !b.skill(id).state.attached {
+        if !self.affecting(b, id) {
             return;
         }
         b.detach_ability(&b.main_skill(id));
-        b.skill_mut(id).state.attached = false;
         b.skill_mut(id).state.remaining = Fp::from(0);
         b.update_recovery(id);
         b.skill_end(id);
@@ -324,8 +367,11 @@ impl Attach {
 }
 impl SkillClass for Attach {
     fn init(&self, _: &mut Battle, _: Id) {}
+    fn affecting(&self, b: &Battle, id: Id) -> bool {
+        b.ability(&b.main_skill(id)).attached
+    }
     fn available(&self, b: &mut Battle, id: Id) -> bool {
-        !b.skill(id).state.attached && !b.used_up(id) && b.basic_available(id)
+        !self.affecting(b, id) && !b.used_up(id) && b.basic_available(id)
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
         if !b.pay(id) {
@@ -334,7 +380,6 @@ impl SkillClass for Attach {
         b.attach_main_skill(id);
         let time = b.skill(id).board.number("duration").unwrap_or(-1.);
         b.skill_mut(id).state.remaining = Fp::from_float(time);
-        b.skill_mut(id).state.attached = true;
         b.skill_start(id);
         if let Some(once) = b.skill_once(id, state) {
             once(b, &b.main_skill(id), FinishReason::Normal, false);
@@ -342,7 +387,12 @@ impl SkillClass for Attach {
         true
     }
     fn tick(&self, b: &mut Battle, id: Id, dt: Fp) {
-        if !self.infinite && b.skill(id).state.attached {
+        if !b.alive(id) {
+            return;
+        }
+        if !self.affecting(b, id) {
+            auto(b, id);
+        } else if !self.infinite {
             let left = b.skill(id).state.remaining - dt;
             b.skill_mut(id).state.remaining = left;
             if left <= Fp::from(0) {
@@ -385,7 +435,7 @@ impl SkillClass for Toggle {
             return false;
         }
         let a = b.main_skill(id);
-        let on = !b.skill(id).state.attached;
+        let on = !b.skill(id).state.toggled;
         if !self.handled {
             let mode = if !on {
                 b.unit(id).default_mode
@@ -396,7 +446,7 @@ impl SkillClass for Toggle {
             };
             b.switch_ability_mode(id, mode, false, self.restart, false);
         }
-        b.skill_mut(id).state.attached = on;
+        b.skill_mut(id).state.toggled = on;
         if on {
             b.attach_main_skill(id);
         } else {
@@ -451,146 +501,14 @@ impl SkillClass for Suspend {
         }
     }
     fn protected(&self, b: &Battle, id: Id) -> bool {
-        self.protect || b.skill(id).fields.protect && b.ability(&b.main_skill(id)).cast.predelay
+        self.protect && b.skill_affecting(id) && b.unit(id).stunned()
+            || b.skill(id).fields.protect && b.ability(&b.main_skill(id)).cast.predelay
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
         b.cast_main(id, state, None)
     }
     fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
         auto(b, id);
-    }
-}
-
-#[derive(Debug)]
-struct Ammo {
-    finish: bool,
-    discard: bool,
-    main: bool,
-    raw: bool,
-    mode: i32,
-    extra: bool,
-    valid: bool,
-}
-pub(super) fn ammo(d: &mut dyn Fields) -> Result<Class> {
-    d.ignore(Unused::Battle, &["_hideProgressOnAffect"]);
-    Ok(Arc::new(Ammo {
-        finish: d.truth("_finishSkillWithProgress")?,
-        discard: d.truth("_canDiscardRemainingCount")?,
-        main: d.truth("_fetchFromMainAttack")?,
-        raw: d.truth("_fromMainRawAttack")?,
-        mode: d.whole("_modeIndex")?,
-        extra: d.truth("_useExtraModeProgress")?,
-        valid: d.truth("_checkBulletProgressValid")?,
-    }))
-}
-impl Ammo {
-    // 2A66910/2A66D8C: exclude the current mode when collecting additional counters.
-    fn sources(&self, b: &Battle, id: Id) -> Vec<(AbilityRef, usize)> {
-        let u = b.unit(id);
-        let fields = &b.skill(id).fields;
-        let mut sources = vec![];
-        let mut add = |a: Option<AbilityRef>| {
-            if let Some(pair) = a
-                .and_then(|a| Some((a.clone(), b.behaviour_index::<Count>(&a)?)))
-                .filter(|pair| !sources.contains(pair))
-            {
-                sources.push(pair);
-            }
-        };
-        if fields.counter {
-            add(Some(b.main_skill(id)));
-        }
-        if self.main
-            && (self.mode < 0
-                || self.mode == u.mode as i32
-                || fields.counter_modes.contains(&(u.mode as i32)))
-        {
-            add(if self.raw {
-                b.raw_channel(id, Channel::Attack)
-            } else {
-                b.channel(id, Channel::Attack)
-            });
-            if self.extra {
-                for &mode in fields.counter_modes.iter().chain([&self.mode]) {
-                    if mode != u.mode as i32 {
-                        add(u.modes.get(mode as usize).and_then(|m| m.attack.clone()));
-                    }
-                }
-            }
-        }
-        sources
-    }
-}
-impl SkillClass for Ammo {
-    fn progress(&self, b: &Battle, id: Id) -> Option<Fp> {
-        let sources = self.sources(b, id);
-        let (a, i) = sources.first()?;
-        if !self.extra {
-            return Some(b.behaviour::<Count>(a, *i).progress());
-        }
-        let mut used = 0;
-        let mut max = 0;
-        for (a, i) in sources {
-            let c = b.behaviour::<Count>(&a, i);
-            max += c.maximum + c.addition;
-            used += c.used;
-        }
-        Some((Fp::from(max - used) / Fp::from(max.max(1))).clamp(Fp::from(0), Fp::from(1)))
-    }
-    fn available(&self, b: &mut Battle, id: Id) -> bool {
-        b.cast_available(id)
-    }
-    fn discardable(&self, b: &Battle, id: Id) -> bool {
-        if !self.discard
-            || !b.skill_affecting(id)
-            || !b.unit(id).can_use_ability()
-            || b.unit(id).has(Flag::Levitate)
-        {
-            return false;
-        }
-        let Some(progress) = self.progress(b, id) else {
-            return false;
-        };
-        let limit = b
-            .skill(id)
-            .board
-            .int("ammo_discard_limit_count")
-            .unwrap_or(-1);
-        (limit <= 0 || b.skill(id).state.discards < limit)
-            && (!self.valid || progress.above(Fp::from(0)))
-    }
-    fn use_skill(&self, b: &mut Battle, id: Id) -> bool {
-        if self.discardable(b, id) {
-            b.skill_mut(id).state.discards += 1;
-            b.discard_skill(id, false);
-            true
-        } else {
-            b.begin_skill(id)
-        }
-    }
-    fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
-        b.cast_main(id, state, None)
-    }
-    fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
-        auto(b, id);
-        if !self.finish || !b.skill_affecting(id) {
-            return;
-        }
-        if !self.progress(b, id).is_some_and(|p| p.near(Fp::from(0))) {
-            return;
-        }
-        let sources = self.sources(b, id);
-        if sources
-            .iter()
-            .all(|(a, i)| b.behaviour::<Count>(a, *i).ready_to_reset)
-        {
-            for (a, i) in sources {
-                b.behaviour_mut::<Count>(&a, i).reset();
-            }
-            let a = b.main_skill(id);
-            b.stop_affect(&a);
-            b.reset_cooldown(&a, false);
-        }
     }
 }
 
@@ -602,7 +520,7 @@ struct Retrigger {
     limit: i32,
     interval: Fp,
     outside: bool,
-    modes: Vec<i32>,
+    modes: Option<Vec<i32>>,
 }
 pub(super) fn cost(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Cost(None)))
@@ -617,21 +535,50 @@ pub(super) fn retrigger(d: &mut dyn Fields) -> Result<Class> {
         ],
     );
     let modes = if d.truth("_canRetriggerInSpecificMode")? {
-        d.members("_modes", &[], Skills("require mode indices"))?
+        Some(d.members("_modes", &[], Skills("require mode indices"))?)
     } else {
         d.ignore(Unused::Native, &["_modes"]);
-        vec![]
+        None
     };
     Ok(Arc::new(Cost(Some(Retrigger {
         key: d.word("_retriggerCostKey")?.unwrap_or_default(),
         limit: d.whole("_maxRetriggerCount")?,
-        interval: Fp::from_float(d.real("_retriggerInterval")?),
+        interval: Fp::from(d.whole("_retriggerInterval")?),
         outside: d.truth("_allowRetriggerOutsideSkill")?,
         modes,
     }))))
 }
 // 2A72778: the secondary debit has all three shared bits, also on the main cast of this subtype.
 const SECONDARY: u32 = 2 | 64 | 0x20000;
+impl Retrigger {
+    fn fire(&self, b: &mut Battle, id: Id, a: &AbilityRef) -> bool {
+        let board = b.skill(id).board.clone();
+        let cost = board.int(&self.key).unwrap_or(0).max(0);
+        if cost != 0 && !b.modify_cost_with(Some(id), -cost, SECONDARY) {
+            return false;
+        }
+        let s = &mut b.skill_mut(id).state;
+        s.retriggers += 1;
+        s.retrigger_left = if s.retriggers < board.int("max_retrigger_cnt").unwrap_or(self.limit) {
+            board
+                .number("retrigger_interval")
+                .map(Fp::from_float)
+                .unwrap_or(self.interval)
+        } else {
+            Fp::from(0)
+        };
+        let trigger = b.skill_trigger(id);
+        let ok = if let Some(target) = trigger.as_ref().and_then(|t| b.trigger_target(t)) {
+            b.cast_on(a, Some(target), None, true)
+        } else if trigger.is_none() || b.skill(id).fields.no_target {
+            b.cast_direct(a, None, true)
+        } else {
+            return false;
+        };
+        b.notify_ability(a, BuffEvent::SkillRetriggered);
+        ok
+    }
+}
 impl SkillClass for Cost {
     fn init(&self, b: &mut Battle, id: Id) {
         b.attach_main_skill(id);
@@ -646,90 +593,126 @@ impl SkillClass for Cost {
                 .is_some_and(|g| g.cost() >= b.skill(id).board.int("cost").unwrap_or(0).max(0))
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
-        b.cast_main(
+        let ok = b.cast_main(
             id,
             state,
             Some(if self.0.is_some() { SECONDARY } else { 0x40000 }),
-        )
+        );
+        if ok && std::mem::take(&mut b.skill_mut(id).state.retrigger_pending) {
+            if let (Some(r), Some(k)) = (&self.0, b.skill(id).retrigger) {
+                r.fire(b, id, &b.unit(id).parts[k.0].clone());
+            }
+        }
+        ok
     }
     fn tick(&self, b: &mut Battle, id: Id, dt: Fp) {
+        auto(b, id);
         let s = &mut b.skill_mut(id).state;
         s.retrigger_left = (s.retrigger_left - dt).max(Fp::from(0));
-        auto(b, id);
+    }
+    fn ended(&self, b: &mut Battle, id: Id) {
+        if let Some(k) = b.skill(id).retrigger {
+            let state = &mut b.skill_mut(id).state;
+            state.retriggers = 0;
+            state.retrigger_left = Fp::from(0);
+            b.stop_affect(&b.unit(id).parts[k.0].clone());
+        }
+    }
+    fn finish(&self, b: &mut Battle, id: Id) {
+        if let Some(k) = b.skill(id).retrigger {
+            b.detach_ability(&b.unit(id).parts[k.0].clone());
+        }
     }
     fn retrigger(&self, b: &mut Battle, id: Id) -> bool {
         let Some(r) = &self.0 else { return false };
-        let s = b.skill(id);
-        let Some(k) = s.retrigger else { return false };
-        let a = b.unit(id).parts[k.0].clone();
-        let cost = s.board.int(&r.key).unwrap_or(0);
-        let limit = s.board.int("max_retrigger_cnt").unwrap_or(r.limit);
-        if !b.skill_owner_ready(id)
-            || !b.ready(&a)
-            || limit >= 0 && s.state.retriggers >= limit
-            || s.state.retrigger_left.above(Fp::from(0))
-            || !r.modes.is_empty() && !r.modes.contains(&(b.unit(id).mode as i32))
-            || b.game().is_none_or(|g| g.cost() < cost)
+        if !(r.outside && self.available(b, id) || b.skill_affecting(id))
+            || !b.skill_owner_ready(id)
         {
             return false;
         }
-        if !b.skill_affecting(id) {
-            if !r.outside || !self.available(b, id) {
-                return false;
-            }
-            b.skill_mut(id).state.retrigger_pending = true;
-            return b.begin_skill(id);
-        }
-        if cost != 0 && !b.modify_cost_with(Some(id), -cost, SECONDARY) {
+        let s = b.skill(id);
+        let cost = s.board.int(&r.key).unwrap_or(0).max(0);
+        if b.game().is_none_or(|g| g.cost() < cost)
+            || s.state.retriggers >= s.board.int("max_retrigger_cnt").unwrap_or(r.limit)
+        {
             return false;
         }
-        b.skill_mut(id).state.retriggers += 1;
-        b.skill_mut(id).state.retrigger_left = r.interval;
-        let target = b.skill_trigger(id).and_then(|t| b.trigger_target(&t));
-        if target.is_some() {
-            b.cast_on(&a, target, None, false);
-        } else {
-            b.cast_direct(&a, None, false);
+        let Some(k) = s.retrigger else { return false };
+        let a = b.unit(id).parts[k.0].clone();
+        if !b.ready(&a)
+            || s.state.retrigger_left.above(Fp::from(0))
+            || r.modes
+                .as_ref()
+                .is_some_and(|m| !m.contains(&(b.unit(id).mode as i32)))
+        {
+            return false;
         }
-        b.notify_ability(&a, BuffEvent::SkillRetriggered);
-        true
+        if r.outside && !b.skill_affecting(id) {
+            b.skill_mut(id).state.retrigger_pending = true;
+            let ok = self.use_skill(b, id);
+            if !ok {
+                b.skill_mut(id).state.retrigger_pending = false;
+            }
+            return ok;
+        }
+        r.fire(b, id, &a)
     }
 }
 
-#[derive(Debug)]
-struct SkillBuff {
-    during: bool,
+fn give(b: &mut Battle, id: Id, i: usize, range: std::ops::Range<usize>, track: bool) {
+    let board = b.skill(id).board.clone();
+    let source = crate::entity::AbilityPtr::new(b, &b.main_skill(id));
+    for index in range {
+        let data = b.skill(id).behaviours[i].1.buffs[index].clone();
+        let buff = b.new_buff(
+            id,
+            Some(id),
+            &AbilityBuff {
+                data,
+                board: board.clone(),
+            },
+            Some(&source),
+        );
+        if let Some(buff) = buff.filter(|_| track) {
+            b.skill_mut(id).behaviours[i].1.given.push(buff);
+        }
+    }
 }
+fn clear(b: &mut Battle, id: Id, i: usize) {
+    for buff in std::mem::take(&mut b.skill_mut(id).behaviours[i].1.given) {
+        b.remove_buff(buff);
+    }
+}
+#[derive(Debug)]
+struct During;
+#[derive(Debug)]
+struct After;
 pub(super) fn during(_: &mut dyn Fields) -> Result<Behaviour> {
-    Ok(Arc::new(SkillBuff { during: true }))
+    Ok(Arc::new(During))
 }
 pub(super) fn after(_: &mut dyn Fields) -> Result<Behaviour> {
-    Ok(Arc::new(SkillBuff { during: false }))
+    Ok(Arc::new(After))
 }
-impl SkillBehaviour for SkillBuff {
+impl SkillBehaviour for During {
     fn event(&self, b: &mut Battle, id: Id, i: usize, event: SkillEvent) {
-        if !matches!(event, SkillEvent::Start | SkillEvent::End) {
-            return;
+        if matches!(event, SkillEvent::Start | SkillEvent::End) {
+            clear(b, id, i);
         }
-        if self.during == (event == SkillEvent::Start) {
-            let board = b.skill(id).board.clone();
-            for data in b.skill(id).behaviours[i].1.buffs.clone() {
-                if let Some(buff) = b.new_buff(
-                    id,
-                    Some(id),
-                    &AbilityBuff {
-                        data,
-                        board: board.clone(),
-                    },
-                    Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
-                ) {
-                    b.skill_mut(id).behaviours[i].1.given.push(buff);
-                }
+        if event == SkillEvent::Start {
+            give(b, id, i, 0..b.skill(id).behaviours[i].1.buffs.len(), true);
+        }
+    }
+}
+impl SkillBehaviour for After {
+    fn event(&self, b: &mut Battle, id: Id, i: usize, event: SkillEvent) {
+        let part = &mut b.skill_mut(id).behaviours[i].1;
+        match event {
+            SkillEvent::Start => part.armed = true,
+            SkillEvent::End if std::mem::take(&mut part.armed) => {
+                let len = part.buffs.len();
+                give(b, id, i, 0..len, false);
             }
-        } else {
-            for buff in std::mem::take(&mut b.skill_mut(id).behaviours[i].1.given) {
-                b.remove_buff(buff);
-            }
+            _ => {}
         }
     }
 }
@@ -806,16 +789,6 @@ struct Progress {
     add: Blackboard,
     remove: Blackboard,
 }
-impl Progress {
-    // _ResetSharedData 2A5FCF4: the serialized assignments come last, even for the same key.
-    fn reset(&self, b: &mut Battle, id: Id) {
-        let board = b.shared_data(id);
-        for k in [&self.respawn, &self.in_place, &self.progress, &self.inherit] {
-            board.put(k, BlackboardValue::Number(0.));
-        }
-        board.assign(&self.reset);
-    }
-}
 pub(super) fn progress(d: &mut dyn Fields) -> Result<Behaviour> {
     let mut key = |k| d.word(k).map(Option::unwrap_or_default);
     let hook = Progress {
@@ -824,11 +797,19 @@ pub(super) fn progress(d: &mut dyn Fields) -> Result<Behaviour> {
         duration: key("_skillDurationBBKey")?,
         respawn: key("_respawnBBKey")?,
         in_place: key("_respawnInPlaceBBKey")?,
-        reset: super::buff::own_board(d, "_resetBlackboard")?,
-        add: super::buff::own_board(d, "_addRespawnBlackboard")?,
-        remove: super::buff::own_board(d, "_removeRespawnBlackboard")?,
+        reset: crate::parts::buff::data_pairs(d, "_resetBlackboard")?,
+        add: crate::parts::buff::data_pairs(d, "_addRespawnBlackboard")?,
+        remove: crate::parts::buff::data_pairs(d, "_removeRespawnBlackboard")?,
     };
     Ok(Arc::new(hook))
+}
+impl Progress {
+    fn reset(&self, board: &mut Blackboard) {
+        for key in [&self.respawn, &self.in_place, &self.progress, &self.inherit] {
+            board.put(key, BlackboardValue::Number(0.));
+        }
+        board.assign(&self.reset);
+    }
 }
 impl SkillBehaviour for Progress {
     fn progress(&self, b: &mut Battle, id: Id, i: usize, action: ProgressAction) -> Option<bool> {
@@ -853,18 +834,6 @@ impl SkillBehaviour for Progress {
                 };
                 b.skill_mut(id).state.remaining = Fp::from_float(duration);
                 let value = b.shared_data(id).number(&self.progress).unwrap_or_default();
-                if let Some(data) = b.skill(id).behaviours[i].1.buffs.first().cloned() {
-                    b.new_buff(
-                        id,
-                        Some(id),
-                        &AbilityBuff {
-                            data,
-                            board: b.skill(id).board.clone(),
-                        },
-                        Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
-                    );
-                }
-                self.reset(b, id);
                 Fp::from_float(value)
             }
         };
@@ -873,6 +842,10 @@ impl SkillBehaviour for Progress {
         timer.remaining = timer.period * progress;
         state.locked_progress = Some(progress);
         state.progress_timer = Some(timer);
+        if matches!(action, ProgressAction::Restore) {
+            give(b, id, i, 0..1, false);
+            self.reset(b.shared_data(id));
+        }
         Some(true)
     }
     fn event(&self, b: &mut Battle, id: Id, i: usize, event: SkillEvent) {
@@ -881,17 +854,21 @@ impl SkillBehaviour for Progress {
                 b.skill_mut(id).state.remaining = b.ability(&b.main_skill(id)).cooldown.remaining;
                 b.skill_mut(id).state.progress_timer = None;
             }
-            SkillEvent::End => b.skill_mut(id).state.progress_timer = None,
-            SkillEvent::Leave => {
-                b.skill_mut(id).state.progress_timer = None;
-                // OnOwnerFinish 2A5FE04: moving in place preserves the tile, not a normal finish.
-                if b.unit(id).finish_reason == Some(crate::engine::Reason::MoveLikeRespawnSelf) {
-                    let add = b.shared_data(id).truth(&self.in_place) == Some(true);
-                    b.shared_data(id)
-                        .assign(if add { &self.add } else { &self.remove });
-                    b.exclude_from_tile_reset(id, add);
-                } else {
-                    self.reset(b, id);
+            SkillEvent::End | SkillEvent::Leave => {
+                let state = &mut b.skill_mut(id).state;
+                if state.progress_timer.take().is_some() {
+                    state.locked_progress = None;
+                }
+                if event == SkillEvent::Leave {
+                    if b.unit(id).finish_reason == Some(crate::engine::Reason::MoveLikeRespawnSelf)
+                    {
+                        let board = b.shared_data(id);
+                        let in_place = board.truth(&self.in_place).unwrap_or(false);
+                        board.assign(if in_place { &self.add } else { &self.remove });
+                        b.exclude_from_tile_reset(id, in_place);
+                    } else {
+                        self.reset(b.shared_data(id));
+                    }
                 }
             }
             SkillEvent::Tick(dt) => {
@@ -904,18 +881,9 @@ impl SkillBehaviour for Progress {
                 if timer.ready() {
                     state.progress_timer = None;
                     state.locked_progress = None;
-                    if let Some(data) = b.skill(id).behaviours[i].1.buffs.get(1).cloned() {
-                        b.new_buff(
-                            id,
-                            Some(id),
-                            &AbilityBuff {
-                                data,
-                                board: b.skill(id).board.clone(),
-                            },
-                            Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
-                        );
-                    }
-                    b.interrupt_skill(id);
+                    b.reset_cooldown(&b.main_skill(id), false);
+                    b.stop_skill(id);
+                    give(b, id, i, 1..2, false);
                 }
             }
             _ => {}
@@ -923,27 +891,5 @@ impl SkillBehaviour for Progress {
     }
 }
 
-#[derive(Debug)]
-struct Chant {
-    stop: bool,
-}
-pub(super) fn chant(d: &mut dyn Fields) -> Result<Behaviour> {
-    Ok(Arc::new(Chant {
-        stop: d.truth("_suspendableWhenMainChant")?,
-    }))
-}
-impl SkillBehaviour for Chant {
-    fn chant(&self, board: &Blackboard) -> Option<(Fp, bool)> {
-        let time = board.number("chant_duration")?;
-        Some((Fp::from_float(time), self.stop))
-    }
-    fn event(&self, b: &mut Battle, id: Id, _: usize, event: SkillEvent) {
-        if matches!(event, SkillEvent::Tick(_))
-            && b.skill(id).state.chanting
-            && !b.skill_owner_ready(id)
-            && b.character(id).state() == Character::SKILL
-        {
-            b.request_state(id, crate::entity::StateMachine::DEFAULT);
-        }
-    }
-}
+mod chant;
+pub(super) use chant::chant;

@@ -28,7 +28,12 @@ pub(super) fn requests(f: &Faults<'_>, c: &Component<'_>) -> Checked<Vec<Request
         "_buffsWhenToggleOff",
         "_buffsWhenDiscard",
     ] {
-        if c.data.declares(key) {
+        // Validators and selectors also have `_buffs`, but theirs are strings (2B4E36C, 2AC1358).
+        if c.data.node[3].as_array().is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|field| field[1] == key && field[3][0][3][1][0] == "BuffData")
+        }) {
             found.extend(talent::buffs(f, c, key, talent::anywhere)?);
         }
     }

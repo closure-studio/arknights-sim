@@ -1,0 +1,587 @@
+//! Reads the classes and the parts of a projectile. What only its prefab knows it asks a [`ShotRow`] for.
+use super::class::{Bounce, Lasso, Life, LifeType, Link, Simple};
+use super::hit::{self, Around, Hit, Hits, Multi, Scaled};
+use super::movement::{
+    Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
+    Spread, Turn,
+};
+use super::selector::{self, Scattered, Selected, Selects, Tiles};
+use super::{action::Adds, aura::AuraHit, bounce};
+use crate::engine::action::ActionList;
+use crate::engine::projectile::{ProjectileClass, ProjectilePart};
+use crate::engine::{OptionsData, RangeData, Search, Shape, Validator};
+use crate::entity::{MountKind, ProjectileData, ProjectileEvent};
+use crate::parts::COMPARE;
+use crate::parts::target::options::target_options;
+use crate::parts::target::range::Colliders;
+use crate::read::Rule::{self, Data, Projectiles};
+use crate::read::{Fields, Result, Topic, Unused};
+use std::sync::Arc;
+
+/// A component of a projectile with what lies around it in the prefab.
+pub(crate) trait ShotRow: Fields {
+    /// Notes the `rule` that the field `name` breaks and reads on.
+    fn check(&self, holds: bool, name: &'static str, rule: Rule);
+    /// Fields that a run executes with one number only, and those that it executes empty.
+    fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
+    fn unset(&self, topic: Topic, names: &[&'static str]);
+    /// As many numbers as there are `axes`.
+    fn vector(&self, name: &'static str, axes: &[&'static str]) -> Result<Vec<f32>>;
+    /// Of the colliders that turn with the body: whether one of them reaches beside its y axis, or None if no turn
+    /// changes any of them.
+    fn turned(&self) -> Result<Option<bool>>;
+    /// Whether its body is an object of its own that has colliders.
+    fn has_loose_body(&self) -> Result<bool>;
+    /// Whether one of its movements goes on to another target ([`ShotPart::Bounces`]).
+    fn has_bounces(&self) -> bool;
+    fn range(&self, name: &'static str) -> Result<Option<RangeData>>;
+    /// Those of the component itself.
+    fn colliders(&self) -> Result<Colliders>;
+    /// The selector of units, or of `tiles`.
+    fn search(&self, name: &'static str, tiles: bool) -> Result<Option<Search>>;
+    fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
+    /// Its `_actions`.
+    fn buffs(&mut self) -> Result<crate::engine::ability::BuffList>;
+    fn actions(&mut self) -> Result<ActionList>;
+    /// The projectile that it launches by itself.
+    fn launched(&mut self, name: &'static str) -> Result<Arc<ProjectileData>>;
+}
+pub(crate) type Row<'r> = dyn ShotRow + 'r;
+pub(crate) type ClassReader = fn(&mut Row<'_>) -> Result<Arc<dyn ProjectileClass>>;
+pub(crate) type PartReader = fn(&mut Row<'_>) -> Result<Arc<dyn ProjectilePart>>;
+
+/// What is to be known of a class of parts before it is read.
+#[derive(Clone, Copy)]
+pub(crate) enum ShotPart {
+    /// It only shows or sounds.
+    Shown,
+    Acts(PartReader),
+    /// It has colliders, which its body can turn.
+    Shaped(PartReader),
+    /// It is a movement that goes on to the next target of a BounceHitBehaviour.
+    Bounces(PartReader),
+}
+
+impl Row<'_> {
+    fn text(&mut self, name: &'static str) -> Result<String> {
+        Ok(self.word(name)?.unwrap_or_default())
+    }
+    /// The number `value` of `name`, or a `rule` that it breaks.
+    fn known<T>(&self, name: &'static str, value: Option<T>, rule: Rule) -> Result<T> {
+        value.ok_or_else(|| self.reject(name, rule))
+    }
+    /// Seconds of the battle, which counts them as an FP. Some mean something below zero.
+    fn time(&mut self, name: &'static str) -> Result<f32> {
+        let time = self.real(name)?;
+        let known = Some(time).filter(|time| time.abs() < 2147483648.);
+        self.known(name, known, Data("require FP-representable seconds"))
+    }
+    fn life(&mut self, from_board: bool) -> Result<Life> {
+        Ok(Life {
+            kind: self.life_type("_lifeTimeType")?,
+            time: self.time("_lifeTime")?,
+            from_board,
+        })
+    }
+    /// Of a class that can take it from its board.
+    fn given_life(&mut self) -> Result<Life> {
+        let from_board = self.truth("_getLifeTimeFromBB")?;
+        self.life(from_board)
+    }
+    fn life_type(&mut self, name: &'static str) -> Result<LifeType> {
+        Ok(match self.whole(name)? {
+            0 => LifeType::Immediately,
+            1 => LifeType::Limited,
+            2 => LifeType::Infinity,
+            // CUSTOM, for which a class has a method of its own.
+            _ => return Err(self.reject(name, Projectiles("require no CUSTOM: P6"))),
+        })
+    }
+
+    /// The class of BasicMovement around `kind`.
+    pub fn movement<K: Moving>(&mut self, kind: K) -> Result<Arc<dyn ProjectilePart>> {
+        let flight = self.flight()?;
+        Ok(Arc::new(Movement { flight, kind }))
+    }
+    fn flight(&mut self) -> Result<Flight> {
+        let fixed = self.truth("_flyToPredefinedLocation")?;
+        let rule = Projectiles("require no predefined location: P6");
+        self.check(!fixed, "_flyToPredefinedLocation", rule);
+        let ratio = |ratio: f32, angle: f32| Spread::Ratio { ratio, angle };
+        // 29DC240, in this order.
+        let (part, angle) = (
+            self.real("_sourceDirectionArcAngleRatio")?,
+            self.real("_sourceToTargetArcAngle")?,
+        );
+        let by_face = self.truth("_adjustSourceToTargetArcAngleBySourceFace")?;
+        let source = self.truth("_useSourceDirection")?;
+        let source_random = self.truth("_useSourceDirectionRandomArcAngleStart")?;
+        let source_ratio = self.truth("_useSourceDirectionArcAngleWithRatio")?;
+        let away = self.truth("_awayFromSourceAsDirection")?;
+        let to_random = self.truth("_useSourceToTargetRandomArcAngleStart")?;
+        let to_ratio = self.truth("_useSourceToTargetArcAngleWithRatio")?;
+        let target = self.truth("_useTargetDirection")?;
+        let start = self.truth("_useStartToTarget")?;
+        let heading = if source {
+            Heading::Source(match (source_random, source_ratio) {
+                (true, _) => Some(Spread::Random),
+                (_, true) => Some(ratio(part, 0.)),
+                _ => None,
+            })
+        } else if away {
+            Heading::AwayFromSource
+        } else if to_random {
+            Heading::ToTarget(Spread::Random, false)
+        } else if to_ratio {
+            Heading::ToTarget(ratio(part, angle), by_face)
+        } else if target {
+            Heading::TargetFace
+        } else if start {
+            Heading::StartToTarget
+        } else {
+            Heading::StartFace
+        };
+        let reset = match self.truth("_resetToTracetargetMapPosV3")? {
+            true => Reset::Target,
+            false => Reset::Plane,
+        };
+        Ok(Flight {
+            heading,
+            keeps_heading: to_random || to_ratio,
+            flat: self.truth("_flyToTargetLocationOnly")?,
+            turns: self.turns()?,
+            reaches_at_end: self.truth("_forceReachedWhenTimeup")?,
+            reset_always: self.truth("_forceResetToTargetPosWhenReached")?,
+            reset_without_target: self.truth("_resetToTargetPosWhenReached")?,
+            reset,
+            keeps_place: self.truth("_handleWithIBuildableTarget")?,
+            checks_when_reached: self.truth("_fixOnProjectileReached")?,
+            only_in_time: self.time("_onlyReachedInTime")?,
+        })
+    }
+    /// How its body turns, if that changes what its colliders meet.
+    fn turns(&mut self) -> Result<Option<Turn>> {
+        let (flat, upright) = (
+            self.truth("_freezeRotationXY")?,
+            self.truth("_freezeRotationZ")?,
+        );
+        let exact = self.truth("_exactMatchCameraForward")?;
+        let turned = match self.truth("_rotateToTarget")? {
+            true => self.turned()?,
+            false => None,
+        };
+        let turn = match (flat, upright) {
+            (true, _) => Turn::Flat,
+            (_, true) => Turn::Rising,
+            _ => Turn::Camera,
+        };
+        // Such a body also turns about its flight, to a camera that is no part of a battle here.
+        let known = turn != Turn::Camera || turned.is_none_or(|beside| !beside && !exact);
+        let rule =
+            Projectiles("require 1, or circles in the line of flight: no camera is modelled");
+        self.check(known, "_freezeRotationXY", rule);
+        Ok(turned.map(|_| turn))
+    }
+    fn advanced(&mut self) -> Result<Advanced> {
+        let way = match self.whole("_moveType")? {
+            0 => MoveType::None,
+            1 => MoveType::Trace,
+            2 => MoveType::TraceInLifetime,
+            3 => MoveType::Line,
+            4 => MoveType::Direction,
+            5 => MoveType::Distance,
+            _ => {
+                let rule = Projectiles("require no movement by a function: P6");
+                return Err(self.reject("_moveType", rule));
+            }
+        };
+        let later = self.real("_delayToReachAfterHit")? == 0.;
+        self.check(later, "_delayToReachAfterHit", Projectiles("require 0: P6"));
+        // 2ECFE88: by the numbers of UnityEngine.Random, and only of a body that is not the projectile itself.
+        let offset = self.vector("_randomOffset", &["x", "y", "z"])?;
+        let still = offset.iter().all(|v| *v == 0.) || !self.has_loose_body()?;
+        let rule = Projectiles("require no random offset of its colliders");
+        self.check(still, "_randomOffset", rule);
+        let (step, last) = (self.real("_deltaSpeedPerSec")?, self.real("_finalSpeed")?);
+        Ok(Advanced {
+            way,
+            speed: self.real("_speed")?,
+            speed_key: self.word("_speedKey")?.map(Into::into),
+            distance: self.real("_distance")?,
+            comes_back: self.truth("_comeBack")?,
+            back_scale: self.real("_comeBackSpeedScale")?,
+            delay_to_start: self.real("_delayToStart")?,
+            delay_after: self.time("_delayAfterReached")?,
+            untrace: self.truth("_clearTraceTargetWhenReached")?,
+            once: self.truth("_updateDelayTimeOnlyOnce")?,
+            sharp: self.truth("_skipSmoothLerpDirection")?,
+            inertia: self.truth("_addInertia")?,
+            turn_speed: self.real("_turnSpeed")?,
+            dynamic: self.truth("_useDynamicSpeed")?.then_some((step, last)),
+            force_mount: self.truth("_forceUseTargetMountPoint")?,
+            turns_early: self.truth("_rotateToTargetOnDelayToStart")?,
+            stops_when_reached: self.truth("_fixProjectileHasReached")?,
+        })
+    }
+
+    /// `contact`: whether they meet others as they fly, which goes by where a circle lies on its object. Those who
+    /// look around them go by the object (2A99E38).
+    fn around(&mut self, contact: bool) -> Result<Around> {
+        if let Some(range) = self.range("_rangeToLoad")? {
+            return Ok(Around {
+                range: Some(range),
+                own: Vec::new(),
+            });
+        }
+        let mut own = self.colliders()?;
+        let rule = Projectiles("require neither a scale nor a rotation");
+        self.check(own.plain || own.shapes.is_empty(), "m_LocalScale", rule);
+        if let Some(Shape::Circle { center, .. }) = own.shapes.first_mut().filter(|_| contact) {
+            *center = (center.0 + own.offset.0, center.1 + own.offset.1);
+        }
+        Ok(Around {
+            range: None,
+            own: own.shapes,
+        })
+    }
+    fn options(&mut self) -> Result<Arc<OptionsData>> {
+        let mut options = None;
+        self.below("_targetOptions", &mut |f| {
+            options = Some(target_options(f)?);
+            Ok(())
+        })?;
+        Ok(Arc::new(options.expect("it has been read")))
+    }
+    pub fn hits<K: hit::Dealing>(&mut self, kind: K) -> Result<Arc<dyn ProjectilePart>> {
+        let passes = self.truth("_goThroughWall")?;
+        let rule = Projectiles("require 1: no wall is modelled");
+        self.check(passes, "_goThroughWall", rule);
+        let (checks_range, purpose) = (
+            self.truth("_checkHitRange")?,
+            self.whole("_hitRangePurposeMask")?,
+        );
+        let rule = Projectiles("require 1, the purpose of the range that a unit is hit in");
+        self.check(!checks_range || purpose == 1, "_hitRangePurposeMask", rule);
+        let (on_reach, on_stop) = (
+            self.truth("_onlyCheckHitWhenReachTarget")?,
+            self.truth("_onlyCheckHitWhenStop")?,
+        );
+        let hit = Hit {
+            options: self.options()?,
+            around: self.around(!on_reach && !on_stop)?,
+            on_reach,
+            on_stop,
+            own_purpose: self.truth("_overridePurposeMaskWithTargetOptions")?,
+            ignores_scale: self.truth("_ignoreRangeScale")?,
+            merges_motion: self.truth("_mergeTraceTargetMotion")?,
+            passes_border: self.truth("_canFlyThroughTheDeathArea")?,
+            takes_camouflaged: self.truth("_ignoreCamouflage")?,
+            only_trace: self.truth("_onlyTraceTarget")?,
+            except_trace: self.truth("_exceptTraceTarget")?,
+            except_source: self.truth("_exceptSource")?,
+            except_fliers: self.truth("_exceptFlyCharacter")?,
+            only_marks: self.truth("_markReachedOnlyWhenTargetEnter")?,
+            ignores_leaving: self.truth("_dontCheckTargetLeft")?,
+            checks_range,
+        };
+        Ok(Arc::new(Hits { hit, kind }))
+    }
+    pub fn selects<K: selector::Choosing>(
+        &mut self,
+        kind: K,
+        tiles: bool,
+    ) -> Result<Arc<dyn ProjectilePart>> {
+        let own = self.choice(tiles)?;
+        Ok(Arc::new(Selected { own, kind }))
+    }
+    fn choice(&mut self, tiles: bool) -> Result<Selects> {
+        let search = self.search("_selector", tiles)?;
+        // Only the tile below the projectile needs none (2ECA464).
+        let needs = !tiles || !self.truth("_onlyInputPos")?;
+        let rule = Data("require a selector");
+        self.check(search.is_some() || !needs, "_selector", rule);
+        let shown = [
+            "_effectsWhenSelect",
+            "_effectsWhenSelectPredict",
+            "_playAudioWhenSelect",
+            "_selectEffectOnGround",
+        ];
+        self.ignore(Unused::Battle, &shown);
+        Ok(Selects {
+            search,
+            resets_range: self.truth("_resetRangeSelectorByBB")?,
+            ignores_scale: self.truth("_ignoreRangeScale")?,
+            interval: self.time("_interval")?,
+            interval_key: self.text("_intervalBbKey")?,
+            waits_first: self.truth("_waitFirstPeriod")?,
+            first: self.time("_firstPeriod")?,
+            on_reach: self.truth("_onlyCheckHitWhenReachTarget")?,
+            on_stop: self.truth("_onlyCheckHitWhenStop")?,
+            except_trace: self.truth("_exceptTraceTarget")?,
+            except_source: self.truth("_exceptSource")?,
+            passing: self.truth("_hitPasserby")?,
+            tolerant: self.truth("_ignoreSmallEps")?,
+            times: self.whole("_limitedHitTimes")?,
+            times_key: self.text("_limitedHitTimesBbKey")?,
+            stops_when_used: self.truth("_stopWhenLimitedHitTimesUsedUp")?,
+        })
+    }
+}
+
+pub(in crate::parts) fn bounce(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(Bounce(r.life(false)?)))
+}
+pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    let key = r.word("_maxHitNumBBKey")?;
+    // 29F0414: an empty one means `max_target`.
+    let key = key.unwrap_or_else(|| "max_target".into());
+    let from_board = r.truth("_getMaxHitNumFromBB")?;
+    let (limited, zero) = (
+        r.truth("_limitedMaxHitNumToSourceBlockedCnt")?,
+        r.truth("_allowZeroBlockCntLimit")?,
+    );
+    Ok(Arc::new(Simple {
+        life: r.given_life()?,
+        hits: (r.life_type("_hitNumType")?, r.whole("_maxHitNum")?),
+        hits_key: from_board.then_some(key),
+        block_limit: limited.then_some(i32::from(!zero)),
+        stops_at_max: r.truth("_stopAfterMaxHit")?,
+        stops_at_first: r.truth("_stopAfterFirstHit")?,
+        needs_source: r.truth("_stopWhenSourceInvalid")?,
+        forces_at_end: r.truth("_alwaysHitTraceTargetInTheEnd")?,
+        forces_on_reach: r.truth("_alwaysHitTraceTargetWhenReached")?,
+        reaches_at_end: r.truth("_alwaysReachInTheEnd")?,
+    }))
+}
+pub(in crate::parts) fn lasso(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    let (split, times) = (r.truth("_splitDamage")?, r.whole("_maxHitTimes")?);
+    // 29DA640 divides the damage by the number of its hits, of which one without a limit has none.
+    let rule = Projectiles("require no division of its damage by a number of hits: P6");
+    r.check(!split || times <= 0, "_splitDamage", rule);
+    Ok(Arc::new(Lasso {
+        base: Link {
+            life: r.given_life()?,
+            duration: r.time("_linkDuration")?,
+            times,
+            silenced: r.truth("_isSilenceable")?,
+            keeps_hitting: r.truth("_keepHitTarget")?,
+            spares_invincible: r.truth("_dontHitInvincibleTarget")?,
+        },
+        keeps_after_switch: r.truth("_keepWhenRallyPointLikeSwitch")?,
+    }))
+}
+
+pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = r.advanced()?;
+    r.movement(kind)
+}
+pub(in crate::parts) fn paracurve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
+    let raise = r.truth("_useRandomHeight")?;
+    let heights = r.vector("_randomHeightRange", &["x", "y"])?;
+    let kind = Paracurve {
+        speed: r.real("_speed")?,
+        raise: r.real("_raiseHeight")?,
+        threshold: r.real("_noRaiseHeightThreshold")?,
+        delay: waits.then_some(delay),
+        once: r.truth("_updateDelayTimeOnlyOnce")?,
+        comes_back: r.truth("_comeBack")?,
+        back_scale: r.real("_comeBackSpeedScale")?,
+        inverse: r.truth("_inverseParacurve")?,
+        random_inverse: r.truth("_randomInverseParacurve")?,
+        random_raise: raise.then_some((heights[0], heights[1])),
+    };
+    r.movement(kind)
+}
+pub(in crate::parts) fn attach(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let (attached, mount) = (r.truth("_attachToMountPoint")?, r.whole("_mountPointType")?);
+    let mount = u8::try_from(mount).ok().filter(|kind| *kind < 30);
+    let mount = r.known("_mountPointType", mount, Data("require a MountPointType"))?;
+    let waits = r.truth("_delayAfterReached")?;
+    let delay = (r.time("_delayTime")?, r.time("_extraDelayTime")?);
+    let kind = AttachTo {
+        keeps: r.truth("_keepUpdate")?,
+        mount: attached.then_some(MountKind(mount)),
+        flat_mount: r.truth("_ignoreMountPointHeight")?,
+        checks: r.truth("_checkReached")?,
+        delay: waits.then_some(delay),
+        once: r.truth("_updateDelayTimeOnlyOnce")?,
+        delay_to_start: r.real("_delayToStart")?,
+        at_once: r.truth("_immediatelyReach")?,
+        ends_with_target: r.truth("_stopIfTargetDead")?,
+        ends_when_gone: r.truth("_stopIfTargetDisappeared")?,
+        follows: r.truth("_followTarget")?,
+        looks_from_source: r.truth("_rotBySourceToTarget")?,
+    };
+    r.movement(kind)
+}
+pub(in crate::parts) fn bounced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let base = r.advanced()?;
+    let rule = Projectiles("require no way back of one that bounces: P6");
+    r.check(!base.comes_back, "_comeBack", rule);
+    let kind = Bounced {
+        follow: r.truth("_followLogicProjectile")?,
+        base,
+        later_speed: r.real("_speedAfterFirstReach")?,
+        delay: r.real("_delayToBounce")?,
+    };
+    r.movement(kind)
+}
+
+pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.hits(hit::Plain)
+}
+pub(in crate::parts) fn multi(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let once_reached = r.truth("_hitAfterReached")?;
+    r.hits(Multi { once_reached })
+}
+pub(in crate::parts) fn scaled(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let extra = (
+        r.real("_atkScale")?,
+        r.text("_atkScaleKey")?,
+        r.truth("_updateAppendAtkScaleEachHit")?,
+    );
+    let (trace, others) = (
+        r.text("_atkScaleKeyTraceTgt")?,
+        r.text("_atkScaleKeyExcludeTraceTgt")?,
+    );
+    let (by_number, number) = (
+        r.whole("_compareTargetNumType")?,
+        r.text("_atkScaleKeyCheckTargetNum")?,
+    );
+    let by_number = COMPARE.get(by_number as usize).map(|&(_, holds)| holds);
+    let by_number = r.known(
+        "_compareTargetNumType",
+        by_number,
+        Data("require a CompareType"),
+    )?;
+    let kind = Scaled {
+        extra: r.truth("_applyExtraAtkScale")?.then_some(extra),
+        valid_key: r.word("_checkValidViaBBKey")?,
+        trace: r.truth("_applyAtkScaleTraceTgt")?.then_some(trace),
+        others: r.truth("_applyAtkScaleExcludeTraceTgt")?.then_some(others),
+        number: r
+            .truth("_applyAtkScaleCheckTargetNum")?
+            .then_some((by_number, number)),
+    };
+    r.hits(kind)
+}
+pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::Plain, false)
+}
+pub(in crate::parts) fn tiles(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let below = r.truth("_onlyInputPos")?;
+    r.selects(Tiles(below), true)
+}
+pub(in crate::parts) fn scattered(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let shot = r.launched("_projectileKey")?;
+    r.selects(Scattered(shot), false)
+}
+pub(in crate::parts) fn bounces(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // Nobody else asks for the next target, and only such a movement goes there.
+    let rule = Projectiles("require a movement beside it that bounces: P6");
+    r.check(r.has_bounces(), "BounceHitBehaviour", rule);
+    let other = r.truth("_dealHitWithOtherSelector")?;
+    let rule = Projectiles("require no other selector: P6");
+    r.check(!other, "_dealHitWithOtherSelector", rule);
+    r.ignore(Unused::Native, &["_hitSelector"]);
+    r.ignore(Unused::Battle, &["_overwritedMainEffectAfterFirstHit"]);
+    let (chain, key) = (r.truth("_isChainLightingUse")?, r.word("_bounceBBKey")?);
+    let key = match chain {
+        true => "max_target".into(),
+        false => key.unwrap_or_else(|| "times".into()),
+    };
+    let (repeats, one) = (
+        r.truth("_allowRepetitionIfNoTarget")?,
+        r.truth("_fixAllowRepetitionIfNoTarget")?,
+    );
+    let fading = bounce::Fading {
+        once: r.truth("_onlyApplyAppendAtkScaleAfterStartBounceOnce")?,
+        key: r.word("_bounceAtkScaleBlackboard")?,
+        overwrite: r.truth("_overWriteAtkScale")?,
+    };
+    let kind = bounce::Bounce {
+        key,
+        interval: r.time("_perDamageInterval")?,
+        repeats: r.truth("_bounceTimesAsDamageTimes")?,
+        rate: r.real("_atkScaleRatePerBounce")?,
+        from_board: r.word("_baseAtkScaleBlackboard")?.is_some(),
+        fading: (!r.truth("_notApplyBounceAtkScale")?).then_some(fading),
+        only_last: r.truth("_canSelectAllExceptTracetarget")?,
+        again: repeats.then_some(if one { 1 } else { 2 }),
+        hits_last: r.truth("_hitTraceTargetIfNoOtherTarget")?,
+        from_last: r.truth("_useMapPosIfTargetInvalid")?,
+        check: r.validator("_bounceConditionValidator")?,
+        by_count: r.truth("_sortTargetsByHitCountAsc")?,
+        marks: r.truth("_assignHasStartBounceToBB")?,
+        only_alive: r.truth("_dontHitWhenTargetDead")?,
+    };
+    r.selects(kind, false)
+}
+pub(in crate::parts) fn snapshot(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.ignore(
+        Unused::Battle,
+        &["_tileEffectKeyOnBorn", "_tileEffectKeyOnStop"],
+    );
+    Ok(Arc::new(super::aura::Snapshot {
+        range: r.range("_targetRange")?,
+        reanchor: r.truth("_reanchorWhenMoved")?,
+    }))
+}
+pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let range = r.range("_targetRange")?;
+    let key = r.text("_replacedRangeIdKey")?;
+    let direction = r.text("_sharedBlackboardLocatedDirBBKey")?;
+    let track = r.truth("_trackSourceByCardUid")?;
+    let verify = r.truth("_checkVerifyTargetOnTick")?;
+    let buffs = r.buffs()?;
+    Ok(Arc::new(super::aura::Respawn {
+        base: read_aura(r)?,
+        range,
+        key,
+        direction,
+        track,
+        verify,
+        buffs,
+    }))
+}
+pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let own = [
+        ("_checkVerifyTargetOnTick", 0),
+        ("_trackSourceByCardUid", 0),
+    ];
+    r.flags(Projectiles, &own);
+    r.unset(Projectiles, &["_buffs"]);
+    Ok(Arc::new(read_aura(r)?))
+}
+fn read_aura(r: &mut Row<'_>) -> Result<AuraHit> {
+    let (own, ticks) = (r.truth("_manuallyTickInterval")?, r.whole("_tickInterval")?);
+    let ticks = u32::try_from(ticks).ok().filter(|ticks| *ticks > 0);
+    let ticks = r.known(
+        "_tickInterval",
+        ticks,
+        Data("require a positive number of ticks"),
+    )?;
+    Ok(AuraHit {
+        options: r.options()?,
+        check: r.validator("_targetValidator")?,
+        around: r.around(true)?,
+        on_reach: r.truth("_onlyCheckHitWhenReachTarget")?,
+        harmless: r.truth("_hitTargetNoDamage")?,
+        ticks: if own { ticks } else { 10 },
+    })
+}
+pub(in crate::parts) fn adds(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let event = r.whole("_ev")? as usize;
+    let event = ProjectileEvent::ALL.get(event).copied();
+    let rule = Projectiles("require an event before ON_PROJECTILE_TRIGGER (6): T14");
+    let event = r.known("_ev", event, rule);
+    let actions = r.actions();
+    Ok(Arc::new(Adds {
+        event: event?,
+        actions: actions?,
+        additive: !r.truth("_overwriteActions")?,
+        caches: r.truth("_preprocessActionsForProjectile")?,
+        again: r.truth("_applyOnApplyAtkScaleToDamageNode")?,
+    }))
+}

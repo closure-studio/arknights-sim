@@ -129,6 +129,7 @@ impl ActionNode for Add {
         b.add_card_buff(
             c,
             CardBuff {
+                checker: None,
                 key,
                 life,
                 board,

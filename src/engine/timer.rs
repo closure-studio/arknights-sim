@@ -136,6 +136,13 @@ impl PeriodicTicker {
     pub const fn new(period: u8) -> Self {
         Self { period, count: 0 }
     }
+    /// PeriodicTicker.Reset(true), 3E6E884.
+    pub const fn waiting(period: u8) -> Self {
+        Self {
+            period,
+            count: period,
+        }
+    }
     /// Tick 3E6E8AC and, if it is ready then, Next 3E6E8CC.
     pub fn due(&mut self) -> bool {
         self.count = self.count.saturating_sub(1);

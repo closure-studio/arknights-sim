@@ -345,6 +345,86 @@ impl ActionNode for ModifyAttributeDataRangeOverride {
     }
 }
 
+/// ModifyAttributeRawDataByEntity 321B5A0. The whole source is sampled before any write to the target.
+#[derive(Debug)]
+struct CopyRaw {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    card: bool,
+    attributes: Vec<Attribute>,
+    scaled: Vec<Attribute>,
+}
+pub(in crate::parts) fn copy_raw(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let source = target(node, "_sourceType")?;
+    let target = target(node, "_targetType")?;
+    let card = node.bool("_useCardSnapshot")?;
+    let ratio = node.bool("_useRatio")?;
+    let attributes = node
+        .get("_typesNeedtoModify")?
+        .items()?
+        .map(attribute_field)
+        .collect::<Result<_>>()?;
+    let scaled = if ratio {
+        node.get("_typesNeedtoUseRatio")?
+            .items()?
+            .map(attribute_field)
+            .collect::<Result<_>>()?
+    } else {
+        node.ignore(Unused::Native, &["_typesNeedtoUseRatio"]);
+        Vec::new()
+    };
+    Ok(Box::new(CopyRaw {
+        source,
+        target,
+        card,
+        attributes,
+        scaled,
+    }))
+}
+impl ActionNode for CopyRaw {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let character = |which| b.action_target(s, which).filter(|&id| b.is_character(id));
+        let (Some(target), Some(source)) = (character(self.target), character(self.source)) else {
+            return false;
+        };
+        let mut raw = if self.card {
+            // 321B8C4 / 321C010: each active deck may supply the last matching data uid.
+            let uid = b.character_data(source).member.card;
+            let Some(card) = b
+                .active_sides()
+                .filter_map(|side| b.find_card(side, uid))
+                .last()
+            else {
+                return false;
+            };
+            b.card(card).snapshot
+        } else {
+            b.unit(source).attributes.raw
+        };
+        let scale = b.fp(board, "scale", 1.);
+        for &a in &self.scaled {
+            raw.set(a, raw.get(a) * scale);
+        }
+        for &a in &self.attributes {
+            b.overwrite_raw(target, a, raw.get(a), true);
+        }
+        true
+    }
+}
+
 /// UpdateAttributeRawData 321B050.
 #[derive(Debug)]
 struct UpdateAttributeRawData {
@@ -439,7 +519,9 @@ impl ActionNode for UpdateAbnormalResistanceModifier {
 /// The attribute that a node changes.
 fn attribute(node: &mut Object<'_>) -> Result<Attribute> {
     // As in `add_buff`, an end animation could start before the event of its attack.
-    let field = node.get("_attributeType")?;
+    attribute_field(node.get("_attributeType")?)
+}
+fn attribute_field(field: crate::read::Field<'_>) -> Result<Attribute> {
     let name = field.string()?;
     let named = |row: &&AttributeRow| row.name.eq_ignore_ascii_case(name);
     let row = ATTRIBUTES.iter().find(named);

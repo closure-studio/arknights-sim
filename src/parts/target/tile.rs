@@ -98,7 +98,7 @@ pub(in crate::parts) fn enemy_then_nearest(
 
 /// TileSelector.Options, as far as a tile here has what they ask for.
 #[derive(Debug)]
-struct Options {
+pub(super) struct Options {
     extra: bool,
     cost: Option<(i32, i32)>,
     /// `buildableType` and `allowNoneBuildableType`, and the same of the passable mask.
@@ -115,7 +115,7 @@ struct Options {
 }
 
 impl Options {
-    fn read(f: &mut dyn Fields) -> Result<Self> {
+    pub(super) fn read(f: &mut dyn Fields) -> Result<Self> {
         let buildable = (f.whole("buildableType"), f.truth("allowNoneBuildableType"));
         let passable = (f.whole("passableMask"), f.truth("allowNonePassableMask"));
         let either = f.truth("checkBuildableOrPassable");
@@ -138,12 +138,12 @@ impl Options {
             None
         };
         let extra = f.truth("checkExtraBuildableCheckers")?;
-        f.ignore(Unused::Native, &["modeIndex"]);
         for name in ["checkTileMode", "checkTileHidden"] {
             if f.truth(name)? {
                 return Err(f.reject(name, Levels("require 0: the special tiles come with P6")));
             }
         }
+        f.ignore(Unused::Native, &["modeIndex"]);
         for name in ["allowedTileBlackboardKey", "excludeTileBlackboardKey"] {
             if f.word(name)?.is_some_and(|key| !key.is_empty()) {
                 let rule = Levels("require an empty string: the boards of tiles come with P6");
@@ -164,6 +164,9 @@ impl Options {
         })
     }
 
+    pub(super) fn accepts(&self, b: &BattleController, at: GridPosition) -> bool {
+        self.verify(b.tile(at)) && (!self.extra || b.extra_buildable(at, None))
+    }
     /// Verify 2B2D1E4.
     fn verify(&self, tile: &Tile) -> bool {
         let shares = |own: i32, mask: i32| mask & own == mask || mask & own > 0;
@@ -401,9 +404,7 @@ impl SelectorClass for Tiles {
     fn validates_tile(&self, battle: &BattleController, own: &Selector, at: GridPosition) -> bool {
         let owner = own.owner.lock(battle);
         let near = |owner| self.ignores_hit_range || battle.in_hit_range(owner, at);
-        owner.is_none_or(near)
-            && self.options.verify(battle.tile(at))
-            && (!self.options.extra || battle.extra_buildable(at, None))
+        owner.is_none_or(near) && self.options.accepts(battle, at)
     }
     /// OnPostFilter 2B3B3A4. It shuffles only if there are too many.
     fn post_filter_tiles(

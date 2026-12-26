@@ -1,7 +1,96 @@
 //! Runtime links of deployed devices. None of these are keyed by hand position.
 use super::{BattleController, InstanceId as Id};
 use crate::engine::{Arg, BattleEvent, HpSwitches, ObjectPtr};
+use crate::stage::{GridPosition as Grid, Tile};
+
+// 299A100: changing obstacle cost dirties the walk route even when the passability mask is kept.
+fn routes(old: &Tile, new: &Tile) -> u8 {
+    (old.passable ^ new.passable) | u8::from(old.obstacle != new.obstacle)
+}
+
 impl BattleController {
+    pub(super) fn restore_token_tile(&mut self, at: Grid) {
+        let Some(old) = self.running_game().tile_edits.remove(&(at.row, at.col)) else {
+            return;
+        };
+        let changed = routes(&old, self.tile(at));
+        if changed != 0 {
+            self.mode.clone().tile_routes_changed(self, at, changed);
+        }
+    }
+    /// 29986D4 / 2999F40: on rejection restore the map's original, not the preceding edit.
+    pub(super) fn write_token_tile(&mut self, id: Id, at: Grid, switching: bool) -> bool {
+        let Some(t) = self.character_data(id).token.as_ref() else {
+            return true;
+        };
+        if !t.rewrite || !switching && self.tile(at).conditions == 16 {
+            return true;
+        }
+        let allow = t.allow_block;
+        let height_only = switching && t.height_only;
+        let owner = if height_only && !t.height_by_self {
+            self.bottom(at).unwrap_or(id)
+        } else {
+            id
+        };
+        let u = self.unit(owner);
+        let Some(change) = u.combat.modes[u.mode].tile else {
+            return false;
+        };
+        let mut tile = self.tile(at).clone();
+        if !height_only {
+            tile.buildable = change.buildable.unwrap_or(tile.buildable);
+            tile.passable = change.passable.unwrap_or(tile.passable);
+            tile.obstacle = change.obstacle;
+            tile.conditions = change.advanced.unwrap_or(tile.conditions);
+        }
+        tile.highland = change.highland.unwrap_or(tile.highland);
+        tile.overlap_height = change.height.or(tile.overlap_height);
+        let changed = routes(self.tile(at), &tile);
+        self.running_game()
+            .tile_edits
+            .insert((at.row, at.col), tile);
+        if changed == 0 {
+            return true;
+        }
+        self.mode.clone().tile_routes_changed(self, at, changed);
+        if allow
+            || self.mode.batching_tiles(self)
+            || self
+                .mode
+                .routes_reachable(self, true)
+                .expect("route check required at assembly")
+        {
+            return true;
+        }
+        self.running_game().tile_edits.remove(&(at.row, at.col));
+        self.mode.clone().tile_routes_changed(self, at, changed);
+        false
+    }
+    // 2BAD6DC and 2BACED0: a mode change does not repeat the original placement.
+    pub(crate) fn refresh_token_tiles(&mut self, id: Id) {
+        let root = self.root_tile(id);
+        self.write_token_tile(id, root, true);
+        let u = self.unit(id);
+        if u.combat.modes[u.mode]
+            .tile
+            .is_some_and(|t| t.category_changed)
+        {
+            self.change_token_category(id, self.character(id).category);
+        }
+        if self
+            .character_data(id)
+            .token
+            .as_ref()
+            .is_some_and(|t| t.rewrite_all)
+        {
+            for at in self.character(id).occupied.clone() {
+                if at != root {
+                    self.write_token_tile(id, at, true);
+                }
+            }
+        }
+    }
     /// Trap 2BC3170, 2BC3048. The provider also checks the live relative displacement.
     pub(crate) fn cache_hit_tiles(&mut self, id: Id) {
         if let Some(key) = self.hit_range_id(id) {

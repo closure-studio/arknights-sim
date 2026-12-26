@@ -12,6 +12,7 @@ use std::sync::Arc;
 /// (GetComponentsInChildren, 2AB1124).
 #[derive(Debug, Default)]
 pub(crate) struct Colliders {
+    pub validators: [Option<crate::engine::Validator>; 2],
     pub shapes: Vec<Shape>,
     /// How much longer its transform makes the radius of a circle on the object itself (2A99C00).
     pub scale: f32,
@@ -290,6 +291,9 @@ impl RangeClass for Global {
 struct Grid(Vec<GridPosition>);
 
 pub(in crate::parts) fn grid(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Grid(offsets(f)?)))
+}
+fn offsets(f: &mut dyn Fields) -> Result<Vec<GridPosition>> {
     let mut tiles = Vec::new();
     f.each("_gridPositions", &mut |tile| {
         let (row, col) = (tile.whole("row"), tile.whole("col"));
@@ -299,7 +303,178 @@ pub(in crate::parts) fn grid(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn
         });
         Ok(())
     })?;
-    Ok(Arc::new(Grid(tiles)))
+    Ok(tiles)
+}
+
+#[derive(Debug)]
+struct Demetr {
+    offsets: Grid,
+    options: Option<super::tile::Options>,
+    empty: bool,
+    row: String,
+    col: String,
+}
+pub(in crate::parts) fn demetr(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    let mut options = None;
+    if f.truth("_checkOptions")? {
+        f.below("_options", &mut |fields| {
+            options = Some(super::tile::Options::read(fields)?);
+            Ok(())
+        })?;
+    } else {
+        f.ignore(crate::read::Unused::Native, &["_options"]);
+    }
+    if f.truth("_checkReachability")? {
+        return Err(f.reject(
+            "_checkReachability",
+            Scope("require Map.CheckReachable (T12, 2AA1FD0)"),
+        ));
+    }
+    Ok(Arc::new(Demetr {
+        offsets: Grid(offsets(f)?),
+        options,
+        empty: f.truth("_checkTileEmptyExceptOwnerAndToken")?,
+        row: f.word("_locatedRowBBKey")?.unwrap_or_default(),
+        col: f.word("_locatedColBBKey")?.unwrap_or_default(),
+    }))
+}
+impl RangeClass for Demetr {
+    fn holds(&self, b: &BattleController, r: &Range, from: Vec2, at: Vec2) -> bool {
+        self.find_tiles(b, r, from)
+            .contains(&GridPosition::from_vector_position(at.0, at.1))
+    }
+    fn find_tiles(&self, b: &BattleController, r: &Range, _: Vec2) -> Vec<GridPosition> {
+        let Some(id) = r.owner.lock(b).filter(|&id| b.is_character(id)) else {
+            return vec![];
+        };
+        let board = &b.shared(id).board;
+        let center = match (board.int(&self.row), board.int(&self.col)) {
+            (Some(row), Some(col)) if row != -1 && col != -1 => GridPosition { row, col },
+            _ => b.root_tile(id),
+        };
+        let token = (!b.unit(id).dummy)
+            .then(|| b.token_or_host(id).next())
+            .flatten()
+            .filter(|&x| b.alive(x));
+        let mut tiles = self.offsets.find_tiles(b, r, center.center());
+        tiles.retain(|&g| {
+            self.options.as_ref().is_none_or(|o| o.accepts(b, g))
+                && (!self.empty || b.bottom(g).is_none_or(|x| x == id || Some(x) == token))
+        });
+        tiles
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        r: &Range,
+        at: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        Some(on_tiles(b, self.find_tiles(b, r, at), ask))
+    }
+}
+
+#[derive(Debug)]
+struct Aphris {
+    infinite: bool,
+    extendable: bool,
+    length: i32,
+    key: String,
+    validators: [Option<crate::engine::Validator>; 2],
+}
+pub(in crate::parts) fn aphris(f: &mut dyn Fields, own: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Aphris {
+        infinite: f.truth("_infinite")?,
+        extendable: f.truth("_extendable")?,
+        length: f.whole("_extendLengthEveryValidateChar")?,
+        key: f.word("_extendLengthBbKey")?.unwrap_or_default(),
+        validators: own.validators,
+    }))
+}
+impl RangeClass for Aphris {
+    fn init(&self, r: &mut Range, options: &RangeOptions, _: &RangeTable) {
+        r.loaded = options.id.clone();
+    }
+    fn set_board(&self, r: &mut Range, board: &crate::engine::Blackboard) {
+        r.grid_board = Some(Arc::new(board.clone()));
+    }
+    // 2A96714: stop before revisiting a cell. Turning is independent of granting extra length.
+    fn refresh(
+        &self,
+        b: &mut BattleController,
+        r: &crate::engine::RangeRef,
+        id: InstanceId,
+        extend: Fp,
+    ) {
+        let range = b.grid_range(r);
+        let board = range.grid_board.as_ref().unwrap();
+        let mut left = range
+            .loaded
+            .as_ref()
+            .and_then(|key| b.game()?.run.ranges.get(key.as_ref()))
+            .map_or(0, |row| row.tiles.len() as i32);
+        if self.extendable {
+            left += extend.as_int();
+        }
+        let extra = board.int(&self.key).unwrap_or(self.length).max(0);
+        let mut checks = Vec::new();
+        for v in self.validators.iter().flatten() {
+            v.set_data(board, &mut checks);
+        }
+        let mut grid = b.root_tile(id);
+        let mut dir = b.unit(id).direction;
+        let mut tiles = Vec::new();
+        while (self.infinite || left > 0) && b.on_map(grid) && !tiles.contains(&grid) {
+            tiles.push(grid);
+            let (x, y) = crate::engine::turned_up((0., 1.), (4 - dir) % 4);
+            grid.row += y as i32;
+            grid.col += x as i32;
+            left -= 1;
+            if !self.infinite && left <= 0 || tiles.contains(&grid) {
+                break;
+            }
+            let (Some(next), Some(v)) = (b.bottom(grid), &self.validators[0]) else {
+                continue;
+            };
+            let bind =
+                |b: &BattleController, data| Some(crate::engine::TargetOptions::bind(data, b, id));
+            if !b.alive(next) || !b.checks_take(v, &mut checks, &bind, Some(id), next, false) {
+                continue;
+            }
+            if self.validators[1]
+                .as_ref()
+                .is_some_and(|v| b.checks_take(v, &mut checks, &bind, Some(id), next, false))
+                && !self.infinite
+            {
+                left += extra;
+            }
+            dir = b.unit(next).direction;
+        }
+        b.update_grids(r, id, tiles);
+    }
+    fn holds(&self, _: &BattleController, r: &Range, _: Vec2, at: Vec2) -> bool {
+        r.grids
+            .contains(&GridPosition::from_vector_position(at.0, at.1))
+    }
+    fn find_tiles(&self, _: &BattleController, r: &Range, _: Vec2) -> Vec<GridPosition> {
+        r.grids.to_vec()
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        r: &Range,
+        _: Vec2,
+        ask: &Ask<'_>,
+    ) -> Option<Vec<InstanceId>> {
+        Some(on_tiles(b, r.grids.to_vec(), ask))
+    }
+}
+fn on_tiles(b: &mut BattleController, tiles: Vec<GridPosition>, ask: &Ask<'_>) -> Vec<InstanceId> {
+    let mut found = Vec::new();
+    for tile in tiles {
+        found.extend(b.units_on(tile).into_iter().filter(|&id| ask.takes(b, id)));
+    }
+    found
 }
 
 impl RangeClass for Grid {
@@ -325,10 +500,7 @@ impl RangeClass for Grid {
         at: Vec2,
         ask: &Ask<'_>,
     ) -> Option<Vec<InstanceId>> {
-        let tiles = self.find_tiles(battle, range, at).into_iter();
-        let units = tiles.flat_map(|tile| battle.units_on(tile));
-        let units = units.collect::<Vec<_>>().into_iter();
-        Some(units.filter(|&id| ask.takes(battle, id)).collect())
+        Some(on_tiles(battle, self.find_tiles(battle, range, at), ask))
     }
     fn find_tiles(&self, battle: &BattleController, _: &Range, at: Vec2) -> Vec<GridPosition> {
         let from = GridPosition::from_vector_position(at.0, at.1);

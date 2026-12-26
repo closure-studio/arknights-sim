@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::entity::Kept;
+use crate::entity::{BattleSide, Kept};
+use crate::math::Vec2;
 use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
@@ -74,8 +75,14 @@ mod player;
 pub(crate) use deck::CardRef;
 pub(crate) use deploy::{Spawn, SpawnResult};
 mod deck;
+#[cfg(test)]
+mod deck_tests;
 mod operation;
 pub(crate) mod projectile;
+#[cfg(test)]
+mod projectile_ledger_tests;
+#[cfg(test)]
+mod projectile_repair_tests;
 #[cfg(test)]
 mod projectile_rule_tests;
 #[cfg(test)]
@@ -87,6 +94,8 @@ mod push;
 mod push_tests;
 mod reborn;
 #[cfg(test)]
+mod reborn_tests;
+#[cfg(test)]
 mod recovery_tests;
 mod scheduler;
 #[cfg(test)]
@@ -97,17 +106,19 @@ mod sequence_tests;
 mod side_tests;
 mod skill;
 #[cfg(test)]
+mod skill_component_tests;
+#[cfg(test)]
 mod skill_tests;
+#[cfg(test)]
+mod sp_component_tests;
 #[cfg(test)]
 mod sp_tests;
 mod state;
 #[cfg(test)]
 mod state_tests;
-#[cfg(test)]
-mod t10_tests;
-#[cfg(test)]
-mod t11_tests;
 mod talent;
+#[cfg(test)]
+mod talent_component_tests;
 #[cfg(test)]
 pub(super) mod talent_tests;
 mod target;
@@ -125,9 +136,9 @@ pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 pub(crate) use target::{
     Ask, Checks, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
-    RangeOptions, RangeRef, RangeRow, RangeTable, Search, Selector, SelectorClass, SelectorData,
-    SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData,
-    TriggerRef, Validator, ValidatorClass, Weights, turned_up,
+    RangeOptions, RangeRef, RangeRow, RangeTable, Reference, Search, Selector, SelectorClass,
+    SelectorData, SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass,
+    TriggerData, TriggerRef, Validator, ValidatorClass, Weights, turned_up,
 };
 
 // GlobalConsts.FIXED_DELTA_TIME_FP comes from Time.fixedDeltaTime (2.8.01 RVA 0x99DD50C–0x99DD53C). Runtime value verified on 2.8.01 in docs/CLOCK.md.
@@ -169,9 +180,11 @@ pub struct SchedulerCounts {
 pub struct Game {
     pub(crate) run: Arc<Run>,
     players: player::Players,
+    attack_ranges: Vec<target::AttackTiles>,
     operations: operation::Operations,
     loading: bool,
     slots: std::collections::BTreeMap<(i32, i32), Vec<super::ObjectPtr>>,
+    tile_edits: std::collections::BTreeMap<(i32, i32), crate::stage::Tile>,
     sp_groups: Vec<Vec<super::ObjectPtr>>,
     character_pool: std::collections::BTreeMap<String, Vec<(InstanceId, Kept)>>,
     /// BattleCostManager.m_costLockReason, one for all players.
@@ -196,6 +209,13 @@ impl Game {
 
     pub fn result(&self) -> Option<GameResult> {
         self.result
+    }
+
+    /// The side and the place of the unit that `object` was last, while it waits in its pool.
+    fn last_state(&self, object: u32) -> Option<(BattleSide, Vec2)> {
+        let characters = self.character_pool.values().flatten().map(|(_, kept)| kept);
+        let mut pooled = self.pooled.iter().flatten().chain(characters);
+        pooled.find(|kept| kept.object == object)?.last
     }
 }
 
@@ -225,15 +245,14 @@ pub struct BattleController {
     buff_counter: u32,
     // extract::buff_records numbers from the last add54 before StartGame, not the allocator.
     trace_buff_base: u32,
-    /// The last behaviourUniqueId.
-    part_counter: u32,
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
     /// BattleController.eventPool.
     pub(crate) events: EventPool<BattleEvent>,
     abilities: Heap<crate::entity::Ability>,
-    ability_serial: u32,
+    /// The last of GenNextUniqueId 26897AC, which abilities and the parts of projectiles count together.
+    unique_ids: u32,
     pub(crate) hit_states: Heap<ability::HitState>,
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
@@ -285,13 +304,12 @@ impl BattleController {
             inactive_players: HashSet::new(),
             buff_counter: 0,
             trace_buff_base: 0,
-            part_counter: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
             abilities: Heap::default(),
-            ability_serial: 0,
+            unique_ids: 0,
             hit_states: Heap::default(),
             contacts: Vec::new(),
             ranges: Heap::default(),
@@ -368,9 +386,11 @@ impl BattleController {
             // Loading has recycled one of each without Entity.Init (_CreateEnemyItem 2A2DCA0).
             pooled: vec![vec![Kept::default()]; stage.enemies.len()],
             players: player::Players::new(&run),
+            attack_ranges: Vec::new(),
             operations: operation::Operations::new(replay),
             loading: true,
             slots: Default::default(),
+            tile_edits: Default::default(),
             sp_groups: Vec::new(),
             character_pool: Default::default(),
             cost_lock: 0,
@@ -381,6 +401,7 @@ impl BattleController {
             scheduler_host,
             pool_host: self.create_coroutine_host(true),
         });
+        self.init_attack_ranges();
         self.build_decks();
         self.empty_slots();
         self.running_game().loading = false;

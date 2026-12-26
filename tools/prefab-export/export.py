@@ -34,6 +34,7 @@ PREFIXES = {
     'enemy': 'dyn/battle/prefabs/enemies/',
     'tile': 'dyn/battle/prefabs/[uc]tiles/',
     'character': 'dyn/battle/prefabs/characters/',
+    'token': 'dyn/battle/prefabs/[uc]tokens/',
     'skin': 'dyn/battle/prefabs/skins/character/',
     'skill': 'dyn/battle/prefabs/[uc]skills/',
     'module': 'dyn/battle/prefabs/[uc]equips/',
@@ -41,7 +42,7 @@ PREFIXES = {
     'bake': 'dyn/gamedata/bakemuzzledata/',
 }
 # The records of a step may select projectiles and skeletons of the later ones.
-STEPS = (('enemy', 'tile', 'character'), ('skin',), ('skill', 'module'), ('projectile',), ('bake',))
+STEPS = (('enemy', 'tile', 'character', 'token'), ('skin',), ('skill', 'module'), ('projectile',), ('bake',))
 KEY = re.compile(r'[\w-][\w.-]*', re.ASCII)
 EXTERNAL = re.compile(r'archive:/(CAB-[0-9a-f]{32})/\1|Library/unity default resources')
 PROJECTILE_FIELD = re.compile(r'\w*[pP]rojec\w*Keys?')  # also FakeProjectileConfig.logicProjecitleKey (sic)
@@ -252,13 +253,25 @@ class Bundle:
         return rows
 
 
+def chosen(path):
+    """The same for the records that a file names as kind/key, one per line."""
+    out = {}
+    for line in path.read_text('utf-8').splitlines():
+        kind, _, key = line.partition('/')
+        if kind not in PREFIXES or not KEY.fullmatch(key):
+            raise ValueError(f'{path.name}: expected kind/key, got {line!r}')
+        out[f'{PREFIXES[kind]}{key}.prefab'] = kind, key
+    return out
+
+
 class Export:
-    def __init__(self, bundles):
+    def __init__(self, bundles, records=None):
         self.bundles = bundles
         self.index = bundles.index
         self.scripts = bundles.scripts()
-        self.wanted = selection()
-        for kind in ('enemy', 'tile'):
+        self.only = records is not None
+        self.wanted = chosen(records) if self.only else selection()
+        for kind in () if self.only else ('enemy', 'tile'):
             prefix = PREFIXES[kind]
             for path in filter(lambda p: p.startswith(prefix), self.index.holder):
                 self.wanted[path] = kind, path[len(prefix):].removesuffix('.prefab')
@@ -361,7 +374,7 @@ class Export:
 
     def prefab(self, b, kind, key, rows, owner):
         inside = set(rows)
-        selects = kind not in ('enemy', 'tile') or key in self.enemies
+        selects = not self.only and (kind not in ('enemy', 'tile') or key in self.enemies)
         projectiles = set()
         encoded = []
         for pid in rows:
@@ -499,12 +512,13 @@ def main():
     cli.add_argument('apk', type=Path)
     cli.add_argument('pulled', type=Path, help='files pulled from Bundles/ of the device, under their own names')
     cli.add_argument('out', type=Path, help='a new directory')
+    cli.add_argument('--records', type=Path, help='only these records, as kind/key lines')
     args = cli.parse_args()
     if args.out.exists():
         raise SystemExit(f'{args.out}: expected a new path')
     check_environment()
     bundles = Bundles(args.apk, args.pulled)
-    export = Export(bundles)
+    export = Export(bundles, args.records)
     try:
         export.run()
         export.check()

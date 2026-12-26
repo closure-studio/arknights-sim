@@ -102,7 +102,9 @@ impl BattleController {
     /// The tile at a place of the map.
     pub(crate) fn tile(&self, at: GridPosition) -> &Tile {
         let game = self.game().expect("units exist only in a game");
-        game.stage().map.tile(at)
+        game.tile_edits
+            .get(&(at.row, at.col))
+            .unwrap_or_else(|| game.stage().map.tile(at))
     }
 
     /// Map.CheckGridValid.

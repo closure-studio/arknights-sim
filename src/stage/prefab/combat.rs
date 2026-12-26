@@ -20,6 +20,7 @@ pub(super) struct FighterData {
     pub(super) class: Option<Arc<dyn UnitClass>>,
     /// What share of its price a withdrawal gives back.
     refund: f32,
+    pub(super) overlap_buffs: Vec<crate::parts::buff::Request>,
     deployment: Deployment,
     replacements: std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
     /// What no mode of it can do without.
@@ -128,22 +129,23 @@ fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
         return Vec::new();
     }
     let kind = |value: &Value| Some(MountKind(u8::try_from(value.as_i64()?).ok()?));
-    if d.is("_useMountGroup", 1) {
-        let Ok(group) = d.get("_mountGroup") else {
-            return Vec::new();
-        };
-        let points = group.get("mountPoints").ok();
-        let points = points.as_ref().and_then(|points| points.elements().ok());
-        return points
+    let all = |points: Slot<'_, '_>| -> Vec<_> {
+        let points = points.elements().into_iter().flatten();
+        points.filter_map(|p| kind(p.field.value)).collect()
+    };
+    let mut mounts = match d.get("_mountGroup") {
+        Ok(group) if d.is("_useMountGroup", 1) => group.get("mountPoints").map_or(Vec::new(), all),
+        _ => d
+            .value("_mountPointType")
+            .and_then(kind)
             .into_iter()
-            .flatten()
-            .filter_map(|p| kind(p.field.value))
-            .collect();
+            .collect(),
+    };
+    // Of the first spells of a MultiRangedAttack.
+    if d.is("_enableMountPointGroup", 1) {
+        mounts.extend(d.get("_mountPointGroup").map_or(Vec::new(), all));
     }
-    d.value("_mountPointType")
-        .and_then(kind)
-        .into_iter()
-        .collect()
+    mounts
 }
 
 pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
@@ -439,6 +441,36 @@ impl FighterData {
             let rule = Abilities("require a character graphic holder");
             f.check(self.holder_tilt.is_some(), "_skinHolder", rule);
             self.deployment = deployment(f, &c.data)?;
+            if c.data.declares("_willBuildOverlapBuffSource") {
+                let mut fields = Raw(f, &c.data);
+                let key = "_willBuildOverlapBuffSource";
+                if let Some(k) = super::ability::reference(f, h, &c.data, key)? {
+                    let source = h
+                        .components
+                        .get(&k)
+                        .ok_or_else(|| f.reject(key, Data("require a local buff ability")))?;
+                    self.overlap_buffs = talent::buffs(f, source, "_buffs", talent::anywhere)?;
+                }
+                self.deployment.overlap_direction =
+                    fields.truth("_assignDirectionToBBWhenTryingOverlap")?;
+                let state = fields.whole("_newCardStateAfterOverlapLikeSpawn")?;
+                if fields.truth("_updateCardStateAfterOverlapLikeSpawn")? {
+                    use crate::entity::card::CardState::*;
+                    self.deployment.overlap_state = Some(match state {
+                        0 => None,
+                        1 => Ready,
+                        2 => Using,
+                        3 => Respawning,
+                        4 => Queuing,
+                        _ => {
+                            return Err(f.reject(
+                                "_newCardStateAfterOverlapLikeSpawn",
+                                Data("require a card state from 0 to 4"),
+                            ));
+                        }
+                    });
+                }
+            }
         }
         self.radius = radius?;
         Ok(())
@@ -468,7 +500,8 @@ impl FighterData {
                 let origin = key("originProjectileKey")?;
                 let logic = key("logicProjecitleKey")?;
                 let graphic = key("graphicProjectileKey")?;
-                let muzzle = super::ability::mount(f, v.whole("_fakeMuzzlePoint")?)?;
+                let point = v.whole("_fakeMuzzlePoint")?;
+                let muzzle = crate::parts::ability::read::mount(v, "_fakeMuzzlePoint", point)?;
                 this.replacements
                     .entry(origin)
                     .or_insert(crate::entity::card::ShotPair {
@@ -589,7 +622,7 @@ fn read_mode(
         .trigger
         .as_ref()
         .map(|t| {
-            search::any_trigger(&f.below("_attackTrigger."), h, t.path_id, src.character)
+            search::any_trigger(&f.below("_attackTrigger."), h, t.path_id)
                 .map(|t| t.set_up(src.searches))
         })
         .transpose()?;
@@ -599,7 +632,7 @@ fn read_mode(
             return Ok(None);
         };
         let component = h.components.get(&k).ok_or_else(invalid)?;
-        let selector = search::selector(f, h, Some(component.id), src.character, false)?;
+        let selector = search::selector(f, h, Some(component.id), false)?;
         Ok(Some(selector.set_up(src.searches)))
     };
     let primary = own
@@ -642,8 +675,40 @@ fn read_mode(
     ] {
         let _ = own.get(key);
     }
+    let tile = if own.declares("_tileOptions") {
+        let mut r = Raw(f, own);
+        let keep_pass = r.truth("_keepCurrentPassableMask")?;
+        let keep_build = r.truth("_keepCurrentBuildableType")?;
+        let advanced = r.truth("_rewriteTileAdvancedBuildMask")?;
+        let height = r.truth("_rewriteTileHeightType")?;
+        let mut tile = crate::entity::card::TileEdit {
+            height: (height && r.truth("_rewriteTileHeight")?).then_some(r.real("_rewriteHeight")?),
+            category_changed: r.truth("_doCategoryChangedOperation")?,
+            ..Default::default()
+        };
+        r.below("_tileOptions", &mut |q| {
+            tile.buildable = (!keep_build).then_some(q.whole("buildableType")?);
+            let bits = q.whole("passableMask")?;
+            if !(0..=3).contains(&bits) {
+                return Err(q.reject(
+                    "passableMask",
+                    Data("require NONE, WALK_ONLY, FLY_ONLY or ALL"),
+                ));
+            }
+            tile.passable = (!keep_pass).then_some(bits as u8);
+            tile.obstacle = q.truth("overrideObstacleLikeMoveCost")?;
+            tile.advanced = advanced.then_some(q.whole("advancedBuildMask")?);
+            tile.highland =
+                (height || q.truth("forceSetHeightType")?).then_some(q.whole("heightType")? == 1);
+            Ok(())
+        })?;
+        Some(tile)
+    } else {
+        None
+    };
     own.close(f);
     Ok(ModeSpec {
+        tile,
         path_id: mode.path_id,
         display: primary,
         extra_display,
@@ -675,6 +740,30 @@ impl PrefabData {
         key: &str,
     ) -> std::collections::BTreeMap<String, crate::entity::card::ShotPair> {
         self.fighters[key].replacements.clone()
+    }
+    pub(in crate::stage) fn overlap_buffs(
+        &self,
+        key: &str,
+        board: &Blackboard,
+        user: User<'_>,
+        templates: &mut Templates<'_>,
+    ) -> Checked<crate::engine::ability::BuffList> {
+        let buffs = &self.fighters[key].overlap_buffs;
+        if buffs.is_empty() {
+            return Ok(Arc::default());
+        }
+        Faults::read(|f| {
+            super::ability::resolved(
+                f,
+                "_willBuildOverlapBuffSource",
+                buffs,
+                board,
+                user,
+                Some(templates),
+                false,
+            )
+        })
+        .map_err(|why| user.log.broken(user.file, user.path, &why))
     }
     pub(in crate::stage) fn deployment(&self, key: &str) -> Deployment {
         self.fighters[key].deployment.clone()
@@ -842,7 +931,6 @@ impl PrefabData {
             .or_else(|| self.asset_record(AssetKind::Character, key))
             .unwrap();
         self.with_hierarchy(log, text, |h| {
-            let character = self.enemy_record(key).is_none();
             let mut searches = Searches::default();
             let mut parts = Components::default();
             let clips = if resources {
@@ -855,7 +943,6 @@ impl PrefabData {
             let board = Blackboard::default();
             let mut src = Sources {
                 hierarchy: h,
-                character,
                 searches: &mut searches,
                 prefabs: self,
                 board: &board,
@@ -942,7 +1029,6 @@ impl PrefabData {
                 let mut read = |log: &Log| {
                     let mut src = Sources {
                         hierarchy: h,
-                        character,
                         searches: &mut searches,
                         prefabs: self,
                         board: &board,
@@ -963,6 +1049,7 @@ impl PrefabData {
                     read(log)?
                 } else {
                     Log::load(read).unwrap_or_else(|e| ModeSpec {
+                        tile: None,
                         path_id: def.path_id,
                         display: None,
                         extra_display: Vec::new(),
@@ -991,7 +1078,6 @@ impl PrefabData {
                 let path = format!("{key}._commonAbilities");
                 let mut src = Sources {
                     hierarchy: h,
-                    character,
                     searches: &mut searches,
                     prefabs: self,
                     board: &modes[0].data.board,
@@ -1062,7 +1148,6 @@ impl PrefabData {
             let mut parts = Components::from_specs(std::mem::take(&mut combat.abilities));
             let mut src = Sources {
                 hierarchy: h,
-                character: true,
                 searches: Arc::make_mut(&mut combat.searches),
                 prefabs: self,
                 board: &data.board,

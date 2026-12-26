@@ -90,6 +90,50 @@ impl ValidatorClass for InToken {
     }
 }
 #[derive(Debug)]
+struct SingleId {
+    key: String,
+    board: bool,
+    reverse: bool,
+}
+pub(in crate::parts) fn single_id(f: &mut dyn Fields) -> Result<Validator> {
+    let key = f.word("_targetId")?.unwrap_or_default();
+    let board = f.truth("_loadFromBlackboard")?;
+    let reverse = f.truth("_reverse")?;
+    options(
+        f,
+        Arc::new(SingleId {
+            key,
+            board,
+            reverse,
+        }),
+    )
+}
+impl ValidatorClass for SingleId {
+    // 2B53358: failed TryGetString retains the component value.
+    fn set_data(&self, b: &Blackboard, s: &mut States) {
+        s.add(
+            b.text("target")
+                .filter(|_| self.board)
+                .unwrap_or(&self.key)
+                .to_owned(),
+        );
+    }
+    fn check(
+        &self,
+        b: &mut BattleController,
+        s: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let name = if b.is_enemy(id) {
+            b.enemy(id).prefab_key()
+        } else {
+            b.character_data(id).member.character.as_str()
+        };
+        (name == s.get::<String>()) != self.reverse
+    }
+}
+#[derive(Debug)]
 struct Cost(String, i32);
 #[derive(Clone)]
 struct Threshold(i32);

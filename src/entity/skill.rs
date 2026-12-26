@@ -16,6 +16,9 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn stop_for_stock(&self, _: &BattleController, _: InstanceId) -> bool {
         false
     }
+    fn affecting(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.affecting(&b.main_skill(id))
+    }
     fn next_attack(&self) -> bool {
         false
     }
@@ -44,6 +47,7 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         _: FinishReason,
     ) {
     }
+    fn ended(&self, _: &mut BattleController, _: InstanceId) {}
     fn finish(&self, _: &mut BattleController, _: InstanceId) {}
     fn protected(&self, b: &BattleController, id: InstanceId) -> bool {
         b.skill(id).fields.protect && b.ability(&b.main_skill(id)).cast.predelay
@@ -107,6 +111,9 @@ pub(crate) enum SkillEvent {
     Dummy,
     Tick(Fp),
     BeforeAnimation,
+    ChantStart,
+    ChantFinish,
+    ChantInterrupt,
     AfterAttack,
 }
 
@@ -131,17 +138,34 @@ pub(crate) trait SkillBehaviour: Debug + Send + Sync + UnwindSafe + RefUnwindSaf
         None
     }
     fn event(&self, b: &mut BattleController, id: InstanceId, index: usize, event: SkillEvent);
-    fn chant(&self, _: &Blackboard) -> Option<(Fp, bool)> {
+    fn chant(&self) -> Option<&Chant> {
         None
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct Chant {
+    pub clips: [Option<String>; 3],
+    pub suspend: [bool; 2],
+    pub finish: bool,
+    pub ends: [usize; 3],
 }
 
 #[derive(Default, Clone)]
 pub(crate) struct BehaviourData {
     pub buffs: Vec<Arc<BuffData>>,
+    pub armed: bool,
     pub given: Vec<BuffId>,
     pub sub: Vec<ComponentKey>,
     pub saved: Option<Recovery>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Ammunition {
+    // First is the latched main source. The rest are looked up by mode for individual adjustments.
+    pub sources: Vec<(usize, AbilityRef, usize)>,
+    pub changes: Vec<(BuffId, i32, f32)>,
+    pub discards: i32,
 }
 
 #[derive(Clone, Default)]
@@ -161,20 +185,49 @@ pub(crate) struct SkillState {
     pub escape: Option<Fp>,
     pub wait: Option<crate::engine::CoroutineId>,
     pub reported: bool,
-    pub chanting: bool,
-    pub attached: bool,
+    pub chant: [Option<crate::engine::PeriodicTimer>; 2],
+    pub toggled: bool,
     pub remaining: Fp,
-    pub range_mode: i32,
     pub progress_timer: Option<crate::engine::PeriodicTimer>,
     pub locked_progress: Option<Fp>,
-    pub discards: i32,
+    pub ammo: Option<Box<Ammunition>>,
     pub retriggers: i32,
     pub retrigger_pending: bool,
     pub retrigger_left: Fp,
 }
 
+impl SkillState {
+    pub fn chanting(&self) -> bool {
+        self.chant.iter().any(Option::is_some)
+    }
+}
+
+/// Character.GetModeRangeId (2B61D00). The index can be switched without rewriting assigned abilities.
+#[derive(Clone, Default)]
+pub(crate) struct ModeRanges {
+    pub index: i32,
+    pub extra: Vec<i32>,
+    pub usage: u8,
+    pub skill: Option<String>,
+    pub fallback: Vec<Option<String>>,
+}
+impl ModeRanges {
+    pub fn get(&self, mode: usize, usage: u8) -> Option<&str> {
+        let i = mode as i32;
+        self.skill
+            .as_deref()
+            .filter(|s| {
+                !s.is_empty()
+                    && self.usage & usage == usage
+                    && (self.index == i || self.extra.contains(&i))
+            })
+            .or_else(|| self.fallback.get(mode)?.as_deref())
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Skill {
+    pub ranges: ModeRanges,
     pub class: Arc<dyn SkillClass>,
     pub fields: Arc<SkillFields>,
     pub kind: SkillType,

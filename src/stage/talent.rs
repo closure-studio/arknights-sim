@@ -91,11 +91,19 @@ impl Talents {
                 if let Some(&known) = keys.get(&path) {
                     return Ok(known);
                 }
+                let mut assignment = data.clone();
+                if part.retrigger == Some(path) {
+                    let range = board.text("extra_range_id").or(data.range.id.as_deref());
+                    let radius = board
+                        .number("extra_range_radius")
+                        .unwrap_or(data.range.radius);
+                    assignment.range = reach(range, radius)?;
+                }
                 let a = prefabs.add_ability(
                     user,
                     key,
                     Some(path),
-                    data.clone(),
+                    assignment,
                     &mut combat,
                     templates,
                 )?;
@@ -139,13 +147,13 @@ impl Talents {
                     continue;
                 };
                 let Some(a) = &sub.ability else { continue };
-                let mut raw = row.board.blackboard.clone();
-                raw.import(&board, "talent@", true, false);
+                let (raw, range) = plan.talent(parameters, graph, sub, &sub.key, sub.mode, row);
+                let radius = row.board.blackboard.number("range_radius").unwrap_or(-1.);
                 let data = Assignment {
                     board: Arc::new(raw),
                     family: Family::Talent,
                     signal: None,
-                    range: reach(row.range_id.as_deref(), -1.)?,
+                    range: reach(range.as_deref(), radius)?,
                 };
                 let Some((_, own)) = behaviours.iter_mut().find(|(b, _)| b.owns_subtalents())
                 else {
@@ -162,8 +170,11 @@ impl Talents {
             }
             let fields = part.fields.clone();
             let config = Recovery::from_data(&s.sp, &s.board.blackboard, fields.recover);
+            let mut ranges = plan.ranges.clone();
+            for id in &mut ranges.fallback {
+                *id = reach(id.as_deref(), -1.)?.id.map(|v| v.to_string());
+            }
             let state = SkillState {
-                range_mode: prefab.range.index,
                 maximum: board
                     .int("skill_max_trigger_time")
                     .unwrap_or(fields.maximum),
@@ -171,6 +182,7 @@ impl Talents {
                 ..Default::default()
             };
             result.skill = Some(Skill {
+                ranges,
                 class: part.class.clone(),
                 fields,
                 kind: s.skill_type,
@@ -192,12 +204,7 @@ impl Talents {
                 file,
                 path: &origin,
             };
-            let fallback = t.mode.unwrap_or(plan.default_mode);
-            let radius = t
-                .raw
-                .blackboard
-                .number("range_radius")
-                .unwrap_or(reaches[fallback].1.radius);
+            let radius = t.raw.blackboard.number("range_radius").unwrap_or(-1.);
             let range = reach(t.range.as_deref(), radius)?;
             let data = Assignment {
                 family: Family::Talent,
@@ -278,7 +285,13 @@ impl Talents {
             let data = Assignment {
                 family: Family::General,
                 signal: None,
-                range: reach(None, -1.)?,
+                range: match plan.trait_range.as_deref() {
+                    Some(id) => reach(Some(id), -1.)?,
+                    None => RangeOptions {
+                        id: None,
+                        radius: -1.,
+                    },
+                },
                 board,
             };
             result.own_trait.push(prefabs.add_ability(

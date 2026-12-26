@@ -16,15 +16,46 @@ use crate::entity::{PartRef, ProjectileData};
 use std::sync::Arc;
 
 impl BattleController {
-    /// Of the run, for a node that names it by its key.
-    pub(crate) fn projectile_data(&self, key: &str) -> Arc<ProjectileData> {
+    /// Of the run, for a node that names it by its key. Loading has read every one that a board of the data
+    /// names, so any other key has no prefab.
+    pub(crate) fn projectile_data(&self, key: &str) -> Option<Arc<ProjectileData>> {
         let run = &self.game().expect("units exist only in a game").run;
-        run.shots[key].clone()
+        run.shots.get(key).cloned()
     }
-    /// GenNextUniqueId (29EE4DC), of which only the order of the parts among each other counts.
-    pub(crate) fn next_part_uid(&mut self) -> u32 {
-        self.part_counter += 1;
-        self.part_counter
+    /// GenNextUniqueId 26897AC.
+    pub(crate) fn next_unique_id(&mut self) -> u32 {
+        self.unique_ids = self.unique_ids.wrapping_add(1);
+        self.unique_ids
+    }
+    /// The list of managed projectiles: an operator has it in the data that all its deployments share (2B5D570),
+    /// an enemy has its own (2B7A4F4).
+    pub(crate) fn managed_shots(&mut self, owner: InstanceId) -> &mut Vec<ObjectPtr> {
+        if let Some(c) = self.card_of(owner) {
+            &mut self.card_mut(c).managed
+        } else {
+            &mut self.unit_mut(owner).managed
+        }
+    }
+    /// Components referring to one PhysicsRange share it only within this projectile.
+    pub(crate) fn shot_range(
+        &mut self,
+        id: InstanceId,
+        data: &crate::engine::RangeData,
+        kept: Option<crate::engine::RangeRef>,
+    ) -> crate::engine::RangeRef {
+        if let Some((_, range)) = self
+            .shot(id)
+            .ranges
+            .iter()
+            .find(|(class, _)| Arc::ptr_eq(class, &data.class))
+        {
+            return range.clone();
+        }
+        let range = kept.unwrap_or_else(|| self.make_free_range(data.clone()));
+        self.shot_mut(id)
+            .ranges
+            .push((data.class.clone(), range.clone()));
+        range
     }
     pub(crate) fn shot_part<T: 'static>(&self, me: PartRef) -> &T {
         self.shot(me.projectile).parts[me.index].own.get()

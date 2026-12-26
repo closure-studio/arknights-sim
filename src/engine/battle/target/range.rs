@@ -40,6 +40,25 @@ impl Shape {
             }
         }
     }
+    /// It on a body whose y axis rises out of the plane, of which this part is left in it.
+    pub(crate) fn tilted(self, part: f32) -> Self {
+        match self {
+            Self::Circle {
+                center: (x, y),
+                radius,
+            } => Self::Circle {
+                center: (x, y * part),
+                radius,
+            },
+            Self::Box {
+                center: (x, y),
+                size: (width, height),
+            } => Self::Box {
+                center: (x, y * part),
+                size: (width, height * part),
+            },
+        }
+    }
     /// Collider2D.OverlapPoint.
     pub(crate) fn contains(&self, at: Vec2) -> bool {
         match *self {
@@ -126,13 +145,15 @@ pub(crate) struct RangeData {
 #[derive(Clone, Debug)]
 pub(crate) struct Range {
     data: RangeData,
-    owner: ObjectPtr,
+    pub owner: ObjectPtr,
     /// The colliders as they were made (m_originColliders). `None` before that.
     pub origin: Option<Vec<Shape>>,
     /// m_allColliders.
     pub shapes: Vec<Shape>,
     /// m_loadedRangeId.
     pub loaded: Option<Arc<str>>,
+    pub grids: Arc<[GridPosition]>,
+    pub grid_board: Option<Arc<Blackboard>>,
     /// m_currentExtend.
     extend: Fp,
 }
@@ -153,6 +174,8 @@ impl Ask<'_> {
 pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// OnInit (slot 15): it makes the colliders, of which some are not made twice.
     fn init(&self, _: &mut Range, _: &RangeOptions, _: &RangeTable) {}
+    fn set_board(&self, _: &mut Range, _: &Blackboard) {}
+    fn refresh(&self, _: &mut BattleController, _: &RangeRef, _: InstanceId, _: Fp) {}
     /// The colliders with this extension, if it takes one (`extendable`, UpdateExtend slot 16).
     fn extended(&self, _: &[Shape], _: Fp) -> Option<Vec<Shape>> {
         None
@@ -186,7 +209,92 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     }
 }
 
+/// The two views share insertion and removal order (29CC968, 29CD16C).
+#[derive(Clone, PartialEq)]
+pub(crate) struct AttackTiles {
+    pub id: InstanceId,
+    pub current: Arc<[GridPosition]>,
+    pub origin: Arc<[GridPosition]>,
+}
 impl BattleController {
+    pub(in crate::engine::battle) fn init_attack_ranges(&mut self) {
+        use crate::engine::{Arg, BattleEvent::*, Listener};
+        for event in [UnitBorn, UnitFinish, RallypointReborn, RangeChanged] {
+            let callback: Listener = Arc::new(move |b, (unit, _)| {
+                let Some(id) = unit.filter(|&x| b.is_character(x)) else {
+                    return;
+                };
+                let index = b.attack_ranges().iter().position(|row| row.id == id);
+                if event == UnitFinish {
+                    let Some(i) = index else {
+                        return;
+                    };
+                    b.running_game().attack_ranges.remove(i);
+                } else {
+                    if !b.unit(id).inited || b.unit(id).dummy {
+                        return;
+                    }
+                    let row = AttackTiles {
+                        id,
+                        current: b.attack_range_tiles(id, false),
+                        origin: b.attack_range_tiles(id, true),
+                    };
+                    let rows = &mut b.running_game().attack_ranges;
+                    if let Some(i) = index {
+                        if event == RangeChanged && rows[i] == row {
+                            return;
+                        }
+                        rows[i] = row;
+                    } else {
+                        rows.push(row);
+                    }
+                }
+                b.emit(AttackTilesUpdated, id, Arg::Nothing);
+            });
+            self.events.listen(event, false, &callback);
+        }
+    }
+    pub(crate) fn attack_ranges(&self) -> &[AttackTiles] {
+        &self.game().unwrap().attack_ranges
+    }
+    /// ExternColliderBatch overlays leave the original shapes intact for CheckTargetInOriginRange.
+    pub(crate) fn replace_range_tiles(
+        &mut self,
+        r: &RangeRef,
+        id: InstanceId,
+        tiles: Vec<GridPosition>,
+    ) {
+        let at = self.root_tile(id);
+        let direction = self.range_direction(self.ranges.get(r));
+        let offsets = tiles
+            .into_iter()
+            .map(|tile| {
+                let (x, y) = turned_up(
+                    ((tile.col - at.col) as f32, (tile.row - at.row) as f32),
+                    direction,
+                );
+                GridPosition {
+                    row: y as i32,
+                    col: x as i32,
+                }
+            })
+            .collect();
+        let range = self.ranges.get_mut(r);
+        let shapes = range
+            .origin
+            .get_or_insert_with(|| range.shapes.clone())
+            .clone();
+        range.shapes = shapes;
+        range
+            .shapes
+            .extend_from_slice(&RangeRow::new(offsets).boxes);
+        self.unit_mut(id).attack_tiles = [None, None];
+        self.emit(
+            crate::engine::BattleEvent::RangeChanged,
+            id,
+            crate::engine::Arg::Nothing,
+        );
+    }
     pub(in crate::engine::battle) fn make_range(
         &mut self,
         data: RangeData,
@@ -196,6 +304,8 @@ impl BattleController {
             data,
             owner,
             origin: None,
+            grids: Arc::default(),
+            grid_board: None,
             shapes: Vec::new(),
             loaded: None,
             extend: Fp::from(0),
@@ -205,6 +315,45 @@ impl BattleController {
     /// One of a projectile, which is no unit's and which nothing turns or extends.
     pub(crate) fn make_free_range(&mut self, data: RangeData) -> RangeRef {
         self.make_range(data, ObjectPtr::NULL)
+    }
+    pub(crate) fn set_shot_tiles(
+        &mut self,
+        r: &RangeRef,
+        at: GridPosition,
+        tiles: &[GridPosition],
+        direction: u8,
+    ) {
+        let offsets = tiles
+            .iter()
+            .map(|g| {
+                let (x, y) = turned_up(
+                    ((g.col - at.col) as f32, (g.row - at.row) as f32),
+                    direction,
+                );
+                GridPosition {
+                    row: y as i32,
+                    col: x as i32,
+                }
+            })
+            .collect();
+        let range = self.ranges.get_mut(r);
+        range.shapes = range
+            .origin
+            .get_or_insert_with(|| range.shapes.clone())
+            .clone();
+        // Group boxes in source coordinates, then turn the batch back to map axes.
+        for &shape in RangeRow::new(offsets).boxes.iter() {
+            if let Shape::Box { center, size } = shape {
+                range.shapes.push(Shape::Box {
+                    center: turned_up(center, (4 - direction) % 4),
+                    size: if direction % 2 != 0 {
+                        (size.1, size.0)
+                    } else {
+                        size
+                    },
+                });
+            }
+        }
     }
     pub(crate) fn range_shapes(&self, range: &RangeRef) -> &[Shape] {
         &self.ranges.get(range).shapes
@@ -225,8 +374,37 @@ impl BattleController {
         }
         let class = Arc::clone(&own.data.class);
         class.init(own, &options, &run.ranges);
+        let listen = own.grid_board.is_none();
+        class.set_board(own, board);
+        let listen = listen && own.grid_board.is_some();
         own.extend = Fp::from(0);
         if let Some(owner) = own.owner.lock(self) {
+            if listen && !self.unit(owner).dummy {
+                use crate::engine::{BattleEvent, Listener, UnitEvent};
+                let events = [
+                    BattleEvent::UnitBorn,
+                    BattleEvent::UnitFinish,
+                    BattleEvent::RallypointReborn,
+                ];
+                let r = range.clone();
+                let update: Listener = Arc::new(move |b, _| {
+                    let ext = b.ranges.get(&r).extend;
+                    class.refresh(b, &r, owner, ext);
+                });
+                for event in events {
+                    self.events.listen(event, false, &update);
+                }
+                let r = range.clone();
+                let finish: Listener = Arc::new(move |b, _| {
+                    for event in events {
+                        b.events.forget(event, &update);
+                    }
+                    b.ranges.get_mut(&r).grid_board = None;
+                });
+                self.unit_mut(owner)
+                    .events
+                    .listen(UnitEvent::Finish, true, &finish);
+            }
             self.unit_mut(owner).attack_tiles = [None, None];
             let extend = self.unit(owner).get(Attribute::RangeForwardExtend);
             self.extend_range(range, extend, true);
@@ -240,6 +418,14 @@ impl BattleController {
         if !force && extend == own.extend {
             return;
         }
+        if own.grid_board.is_some() {
+            own.extend = extend;
+            let class = own.data.class.clone();
+            if let Some(id) = own.owner.lock(self) {
+                class.refresh(self, range, id, extend);
+            }
+            return;
+        }
         let shapes = own.origin.as_deref();
         if let Some(shapes) = shapes.and_then(|shapes| own.data.class.extended(shapes, extend)) {
             (own.shapes, own.extend) = (shapes, extend);
@@ -250,6 +436,16 @@ impl BattleController {
         }
     }
 
+    pub(crate) fn grid_range(&self, r: &RangeRef) -> &Range {
+        self.ranges.get(r)
+    }
+    pub(crate) fn update_grids(&mut self, r: &RangeRef, id: InstanceId, grids: Vec<GridPosition>) {
+        let range = self.ranges.get_mut(r);
+        if *range.grids != grids {
+            range.grids = grids.into();
+            self.unit_mut(id).attack_tiles = [None, None];
+        }
+    }
     pub(super) fn find_in_range(
         &mut self,
         range: &RangeRef,
@@ -285,19 +481,16 @@ impl BattleController {
             .into_iter()
             .flat_map(|m| &m.extra_display)
             .map(|key| u.selectors[key.0].clone());
-        let at = self.ability_position(id);
         let mut tiles = Vec::new();
         for selector in display.into_iter().chain(extras) {
-            let Some(range) = &self.selector(&selector).range else {
-                continue;
-            };
-            let mut range = self.ranges.get(range).clone();
-            if origin {
-                if let Some(shapes) = range.origin.take() {
-                    range.shapes = shapes;
-                }
-            }
-            tiles.extend(range.data.class.find_tiles(self, &range, at));
+            tiles.extend(
+                self.all_tiles()
+                    .filter(|tile| {
+                        self.selector_contains(&selector, tile.center(), origin)
+                            && !tiles.contains(tile)
+                    })
+                    .collect::<Vec<_>>(),
+            );
         }
         let tiles: Arc<[_]> = tiles.into();
         self.unit_mut(id).attack_tiles[index] = Some(tiles.clone());

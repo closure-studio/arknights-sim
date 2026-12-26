@@ -36,12 +36,25 @@ pub(crate) enum Reset {
     /// Only its x and y.
     Plane,
 }
+/// How its body turns to its direction, RotateToCertainDirection 29DE250. Its y axis is what points there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// `_freezeRotationXY`, FaceTo2d 2BFE8A8: in the plane.
+    Flat,
+    /// `_freezeRotationZ`, FaceTo3dUpwardMajor 2BFE90C: out of the plane, about an axis in it.
+    Rising,
+    /// Neither, FaceToWithCameraForward 2BFEA1C: where its x axis is only a camera knows.
+    Camera,
+}
 /// The fields of BasicMovement.
 #[derive(Clone, Debug)]
 pub(crate) struct Flight {
     pub heading: Heading,
+    /// `_useSourceToTargetRandomArcAngleStart` or `_useSourceToTargetArcAngleWithRatio`, also if another heading
+    /// comes before them: whoever traces a target does not turn to it at the start (2ED19E8).
+    pub keeps_heading: bool,
     pub flat: bool,
-    pub turns: bool,
+    pub turns: Option<Turn>,
     /// `_forceReachedWhenTimeup`.
     pub reaches_at_end: bool,
     /// `_forceResetToTargetPosWhenReached`, `_resetToTargetPosWhenReached`.
@@ -74,7 +87,7 @@ pub(crate) struct Motion {
 pub(crate) struct Call<'a> {
     top: &'a dyn Moving,
     flight: &'a Flight,
-    me: PartRef,
+    pub me: PartRef,
 }
 
 pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'static {
@@ -219,7 +232,7 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         (own.first, own.waits) = (true, true);
         let mount = b.aim_at(target, MountKind::HIT);
         b.trace_target(me.projectile, &mount);
-        let uid = b.next_part_uid();
+        let uid = b.next_unique_id();
         let shot = b.shot_mut(me.projectile);
         shot.parts[me.index].uid = uid;
         let here = Aim::Fixed(shot.position);
@@ -397,9 +410,22 @@ impl Call<'_> {
     /// DoUpdateRotation 29DD5B8, whose result only a collider reads.
     fn turn(&self, b: &mut BattleController) {
         let [x, y, z] = self.own(b).direction;
-        if self.flight.turns && length([x, y, z]) > EPS {
-            b.shot_mut(self.me.projectile).facing = (x, y);
-        }
+        let long = length([x, y, z]);
+        let Some(turn) = self.flight.turns.filter(|_| long > EPS) else {
+            return;
+        };
+        let flat = length([x, y, 0.]);
+        let ((x, y), tilt) = match turn {
+            Turn::Flat if flat > 0. => ((x / flat, y / flat), 1.),
+            // The angle of (0, 0) is zero.
+            Turn::Flat => ((1., 0.), 1.),
+            Turn::Rising | Turn::Camera if flat > 0. => ((x / flat, y / flat), flat / long),
+            // LookRotation of nothing turns nothing.
+            Turn::Rising => ((0., 1.), 1.),
+            Turn::Camera => ((0., 1.), 0.),
+        };
+        let shot = b.shot_mut(self.me.projectile);
+        (shot.facing, shot.tilt) = ((y, -x), tilt);
     }
 
     /// CheckReached 29DDAFC.
@@ -534,15 +560,11 @@ impl Advanced {
     /// The next position of OnTick 2ED036C.
     fn next(&self, b: &mut BattleController, c: Call<'_>, dt: f32) -> Vec3 {
         let position = c.position(b);
-        let (direction, ratio) = {
-            let shot = b.shot(c.me.projectile);
-            let life = shot.life.as_float();
-            (c.own(b).direction, shot.time.as_float() / life)
-        };
+        let direction = c.own(b).direction;
         match self.way {
             MoveType::None => position,
             MoveType::Line | MoveType::Distance => {
-                let ratio = if ratio >= 0. { ratio.min(1.) } else { 0. };
+                let ratio = b.shot(c.me.projectile).time_ratio();
                 let own = c.own(b);
                 [0, 1, 2].map(|i| own.origin[i] + (own.target[i] - own.origin[i]) * ratio)
             }
@@ -666,7 +688,7 @@ impl Moving for Advanced {
                 let target = c.trace_point(b);
                 let own = c.own_mut(b);
                 own.target = target;
-                if !matches!(c.flight.heading, Heading::ToTarget(..)) {
+                if !c.flight.keeps_heading {
                     own.direction = normalized(difference(target, own.origin)).0;
                 }
             }
@@ -1028,10 +1050,11 @@ impl Moving for AttachTo {
         self.look(b, c);
         if let Some(target) = traced.filter(|_| self.ends_when_gone) {
             let own = ObjectPtr::new(b, c.me.projectile);
-            // _OnBeforeAppearOrDisappear 2ED86DC.
+            // _OnBeforeAppearOrDisappear 2ED86DC: before it disappears.
             let listener: Listener = Arc::new(move |b, (_, arg)| {
-                let id = own.lock(b).filter(|&id| b.borned(id));
-                if let (Some(id), Arg::On(false)) = (id, arg) {
+                let flies = |b: &BattleController, id| b.borned(id) && !b.shot(id).stopped;
+                let id = own.lock(b).filter(|&id| flies(b, id));
+                if let (Some(id), Arg::On(true)) = (id, arg) {
                     b.stop_shot(id);
                 }
             });

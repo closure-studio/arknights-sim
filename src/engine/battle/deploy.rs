@@ -25,6 +25,22 @@ pub(crate) enum SpawnResult {
     Rejected,
     Succeeded(Option<Id>),
 }
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Direct {
+    pub force: bool,
+    pub check_build: bool,
+    pub preprocess: bool,
+    pub preset: bool,
+    pub allegiance: Option<BattleSide>,
+}
+struct BuildCheck<'a> {
+    data: usize,
+    side: Side,
+    condition: &'a Deployment,
+    manual: bool,
+    ignore_type: bool,
+    direction: u8,
+}
 struct Build {
     data: usize,
     side: Side,
@@ -114,9 +130,11 @@ impl BattleController {
         if condition.try_overlap {
             return true;
         }
+        self.verify_overlap(bottom, at, d, manual)
+    }
+    fn verify_overlap(&self, bottom: Id, at: Grid, d: &CharacterData, manual: bool) -> bool {
         let target = self.character_data(bottom);
-        let linked = (target.linked != 0 && target.linked == d.member.card)
-            || (d.linked != 0 && d.linked == target.member.card);
+        let linked = target.linked == d.member.card || d.linked == self.character(bottom).card_uid;
         target
             .deployment
             .overlap
@@ -137,27 +155,65 @@ impl BattleController {
             card.map(|c| (c.side, self.card_data(c).member.card)),
         )
     }
-    fn check_cell(
-        &self,
-        at: Grid,
-        c: CardRef,
-        manual: bool,
-        ignore_advanced: bool,
-        ignore_type: bool,
-    ) -> bool {
+    // 2BF003C: only marked, still allocated projectiles of this card grant the exception.
+    fn projectile_allows(&self, at: Grid, side: Side, uid: u32) -> bool {
+        let Some(c) = self.find_card(side, uid) else {
+            return false;
+        };
+        self.card(c)
+            .managed
+            .iter()
+            .rev()
+            .filter_map(|p| p.lock(self))
+            .any(|id| {
+                let shot = self.shot(id);
+                let bb = self.board(Some(&shot.payload.board));
+                if bb.truth("ignore_build_type_target") != Some(true) {
+                    return false;
+                }
+                let key = bb.text("ignore_build_type_target_range").unwrap_or("0-1");
+                let dir = bb.int("ignore_build_type_target_dir").unwrap_or(0);
+                let [x, y, _] = shot.position;
+                let origin = Grid::from_vector_position(x, y);
+                (0..4).contains(&dir)
+                    && self.game().unwrap().run.ranges.contains_key(key)
+                    && self.footprint(key, origin, dir as u8).contains(&at)
+            })
+    }
+    fn check_cell(&self, at: Grid, check: &BuildCheck<'_>, ignore_advanced: bool) -> bool {
         if !self.on_map(at) {
             return false;
         }
-        let q = &self.card(c).condition;
+        let BuildCheck {
+            data,
+            side,
+            condition: q,
+            manual,
+            ignore_type,
+            direction,
+        } = *check;
+        let game = self.game().unwrap();
+        let d = &game.run.squad[data];
+        let source = (side, d.member.card);
+        if !self.mode.extra_buildable(self, at, Some(source))
+            || manual && self.mode.blocks_manual(self, at)
+        {
+            return false;
+        }
         let tile = self.tile(at);
         let mask = if manual {
             q.manual_type.unwrap_or(q.buildable)
         } else {
             q.buildable
         };
+        let shared = &game.players.shared[data].board;
+        let ignore = ignore_type
+            || shared.truth("ignore_build_type_by_project") == Some(true)
+                && self.projectile_allows(at, side, d.member.card);
         if tile.kinds & q.ignore_types == 0
             && tile.buildable & mask == 0
-            && !(ignore_type && tile.buildable != 0)
+            && !(ignore && tile.buildable != 0)
+            && shared.truth("allow_build_type_include_none_by_ability") != Some(true)
             && !(tile.buildable == 0 && self.mode.allow_none_buildable_type(self, at))
         {
             return false;
@@ -165,31 +221,18 @@ impl BattleController {
         if !ignore_advanced && tile.conditions & !q.advanced != 0 {
             return false;
         }
-        if c.side != Side::Default
+        if side != Side::Default
             && tile.players != 0
-            && (tile.players == 255 || tile.players & (1 << c.side as i32) == 0)
+            && (tile.players == 255 || tile.players & (1 << side as i32) == 0)
         {
             return false;
         }
-        if !self.can_overlap(at, self.card_data(c), q, manual) {
-            return false;
-        }
-        if q.tile_key
-            .as_deref()
-            .is_some_and(|k| k != tile.key.as_ref())
+        if !self
+            .mode
+            .check_occupation(self, at, direction, manual, source)
+            .unwrap_or_else(|| self.can_overlap(at, d, q, manual))
         {
             return false;
-        }
-        for gate in &q.conditions {
-            if tile.kinds & gate.excluded > 0
-                || gate.buildable.is_some_and(|v| v & !tile.buildable != 0)
-                || gate
-                    .passable
-                    .is_some_and(|v| v & !i32::from(tile.passable) != 0)
-                || gate.advanced.is_some_and(|v| v & !tile.conditions != 0)
-            {
-                return false;
-            }
         }
         if q.forbid_walk
             && self
@@ -200,14 +243,96 @@ impl BattleController {
             if !q.allow_walk_in_host {
                 return false;
             }
-            let Some(host) = self.first_character(self.card_data(c).linked) else {
+            let Some(host) = self.first_character(d.linked) else {
                 return false;
             };
             if !self.attack_contains(host, at.center(), false) {
                 return false;
             }
         }
-        self.extra_buildable(at, Some(c))
+        if q.tile_key
+            .as_deref()
+            .is_some_and(|k| k != tile.key.as_ref())
+        {
+            return false;
+        }
+        use crate::entity::card::TileCondition::*;
+        let buff = |id, key: &str| {
+            self.enabled_buffs(id, key, crate::engine::By::Anyone)
+                .next()
+                .is_some()
+        };
+        let allowed = q.conditions.iter().all(|gate| match gate {
+            Options {
+                excluded,
+                buildable,
+                passable,
+                advanced,
+            } => {
+                tile.kinds & excluded <= 0
+                    && buildable.is_none_or(|v| v & !tile.buildable == 0)
+                    && passable.is_none_or(|v| v & !i32::from(tile.passable) == 0)
+                    && advanced.is_none_or(|v| v & !tile.conditions == 0)
+            }
+            NoEnemies(keys) => !self.units_on(at).into_iter().any(|id| {
+                self.is_enemy(id) && keys.iter().any(|k| k == self.enemy(id).prefab_key())
+            }),
+            Blackboard(k, value) => self
+                .mode
+                .tile_board(self, at)
+                .and_then(|b| b.text(k))
+                .is_some_and(|v| !v.is_empty() && v == value),
+            Overlap {
+                exclude_host,
+                excluded,
+            } => self.bottom(at).is_some_and(|id| {
+                !self.character_data(id).is_token()
+                    && (!exclude_host || self.character(id).card_uid != d.linked)
+                    && !excluded.iter().any(|k| buff(id, k))
+            }),
+            Adjacent(key, mask) => {
+                game.run.ranges.contains_key(key)
+                    && self
+                        .footprint(key, at, direction)
+                        .into_iter()
+                        .any(|g| self.on_map(g) && mask & !self.tile(g).conditions == 0)
+            }
+            Water => {
+                self.bottom(at)
+                    .is_some_and(|id| buff(id, "mlyss_wtrman_s_begin"))
+                    == manual
+            }
+            LinkedToken => self.bottom(at).is_none_or(|id| {
+                self.character(id).card_uid == d.linked
+                    && !game.slots[&(at.row, at.col)]
+                        .iter()
+                        .filter_map(|p| p.lock(self))
+                        .any(|x| self.character_data(x).is_token())
+            }),
+        });
+        if !allowed || q.dynamic_mask & 3 == 0 {
+            return allowed;
+        }
+        let group = if q.dynamic_mask & 1 != 0 { 1 } else { 2 };
+        if !self
+            .mode
+            .dynamic_buildable(self, group, at, direction, manual)
+        {
+            return false;
+        }
+        let Some(c) = self.find_card(side, d.member.card) else {
+            return true;
+        };
+        // 2791168: unlike the global group, no card delegate short-circuits the next.
+        let mut valid = true;
+        for buff in &self.card(c).buffs {
+            if let Some(test) = buff.checker.filter(|_| {
+                buff.board.int("dynamic_build_condition_mask").unwrap_or(0) & group != 0
+            }) {
+                valid &= test(self, c, at);
+            }
+        }
+        valid
     }
     pub(crate) fn footprint(&self, range: &str, at: Grid, direction: u8) -> Vec<Grid> {
         self.game().unwrap().run.ranges[range]
@@ -257,22 +382,41 @@ impl BattleController {
         p: Spawn,
         ignore_type: bool,
     ) -> bool {
-        if self
-            .card(c)
-            .condition
-            .extra_range
-            .as_ref()
-            .is_some_and(|range| {
-                self.footprint(range, at, direction)
-                    .into_iter()
-                    .any(|cell| {
-                        cell != at && !self.check_cell(cell, c, p.manual, false, ignore_type)
-                    })
-            })
-        {
+        let card = self.card(c);
+        self.check_placement(
+            at,
+            &BuildCheck {
+                data: card.data,
+                side: c.side,
+                condition: &card.condition,
+                manual: p.manual,
+                ignore_type,
+                direction,
+            },
+            p.ignore_advanced,
+        )
+    }
+    fn check_placement(&self, at: Grid, check: &BuildCheck<'_>, ignore_advanced: bool) -> bool {
+        if check.direction > 3 {
             return false;
         }
-        self.check_cell(at, c, p.manual, p.ignore_advanced, ignore_type)
+        if let Some(range) = &check.condition.extra_range {
+            if !self.game().unwrap().run.ranges.contains_key(range) {
+                return false;
+            }
+            for cell in self.footprint(range, at, check.direction) {
+                if cell != at && !self.check_cell(cell, check, false) {
+                    return false;
+                }
+            }
+        }
+        self.check_cell(at, check, ignore_advanced)
+    }
+    // 2996D04 asks the live bottom's build condition, not the incoming card's try-overlap switch.
+    fn accepts_build(&self, at: Grid, d: &CharacterData, manual: bool) -> bool {
+        self.bottom(at)
+            .filter(|&id| self.alive_or_dying(id))
+            .is_none_or(|id| self.verify_overlap(id, at, d, manual))
     }
     /// 2B65104/2B657DC: a failed spawn cannot roll back the old instance's departure.
     pub(crate) fn move_like_respawn(
@@ -363,6 +507,12 @@ impl BattleController {
             }
             return true;
         }
+        if self.mode.clone().exclude_predefined(self, index) {
+            return true;
+        }
+        if let Some(id) = self.bottom(p.tile).filter(|&id| self.alive(id)) {
+            self.finish_me(id, Reason::Other);
+        }
         let key = (p.tile.row, p.tile.col);
         let stack = self
             .running_game()
@@ -375,8 +525,17 @@ impl BattleController {
                 self.finish_me(id, Reason::Other);
             }
         }
-        let Some(id) = self.create_runtime_instance(index, p.tile, p.direction, d.side, true, true)
-        else {
+        let Some(id) = self.create_runtime_instance(
+            index,
+            p.tile,
+            p.direction,
+            d.side,
+            Direct {
+                force: true,
+                preset: true,
+                ..Default::default()
+            },
+        ) else {
             return false;
         };
         if let Some(c) = self.related_card(id, true) {
@@ -392,17 +551,15 @@ impl BattleController {
         tile: Grid,
         direction: u8,
         side: Side,
-        force: bool,
-        preset: bool,
+        options: Direct,
     ) -> Option<Id> {
-        if !self.on_map(tile) || direction > 3 {
+        if !self.on_map(tile)
+            || direction > 3
+            || options.preprocess && self.mode.clone().exclude_predefined(self, data)
+        {
             return None;
         }
-        let d = &self.game()?.run.squad[data];
-        if !force && !self.can_overlap(tile, d, &d.deployment, false) {
-            return None;
-        }
-        let id = self.build_at(Build {
+        let spec = Build {
             data,
             side,
             tile,
@@ -410,8 +567,35 @@ impl BattleController {
             volume: 0,
             price: 0,
             dummy: false,
-            preset,
-        });
+            preset: options.preset,
+        };
+        let id = self.allocate_character(&spec);
+        let game = self.game().unwrap();
+        let d = &game.run.squad[data];
+        if !options.force
+            && (!self.accepts_build(tile, d, false)
+                || options.check_build
+                    && !self.check_placement(
+                        tile,
+                        &BuildCheck {
+                            data,
+                            side: game.players.current,
+                            condition: &d.deployment,
+                            manual: false,
+                            ignore_type: false,
+                            direction,
+                        },
+                        false,
+                    ))
+        {
+            self.common_recycle(id);
+            self.pool_character(id);
+            return None;
+        }
+        if let Some(allegiance) = options.allegiance {
+            self.unit_mut(id).side = allegiance;
+        }
+        self.init_build(id, spec);
         if !self.locate_character(id, false, false) {
             self.release_dummy(id);
             return None;
@@ -440,7 +624,7 @@ impl BattleController {
         self.pool_character(id);
     }
     pub(crate) fn pool_character(&mut self, id: Id) {
-        let kept = self.unit(id).kept();
+        let kept = self.unit(id).kept(self.ability_position(id));
         let key = self.character_data(id).member.character.clone();
         self.running_game()
             .character_pool
@@ -450,6 +634,11 @@ impl BattleController {
     }
     /// _BuildAtInternal 2B5ED40. A per-instance raw panel prevents leaking the temporary cost.
     fn build_at(&mut self, b: Build) -> Id {
+        let id = self.allocate_character(&b);
+        self.init_build(id, b);
+        id
+    }
+    fn allocate_character(&mut self, b: &Build) -> Id {
         let run = Arc::clone(&self.running_game().run);
         let d = &run.squad[b.data];
         let spare = self
@@ -481,12 +670,9 @@ impl BattleController {
             Character {
                 unit,
                 data: b.data,
-                card_uid: if b.dummy || b.preset {
-                    0
-                } else {
-                    d.member.card
-                },
+                card_uid: if b.dummy { 0 } else { d.member.card },
                 deploy_cost: b.price,
+                post_cost_handled: false,
                 occupied: vec![],
                 refund: d.refund,
                 raise_refund_cap: false,
@@ -515,9 +701,17 @@ impl BattleController {
                 skill: d.skill.clone(),
             },
         );
-        let preset = self.trace().map(|_| d.member.character.clone());
+        id
+    }
+    fn init_build(&mut self, id: Id, b: Build) {
+        let preset = self
+            .trace()
+            .map(|_| self.character_data(id).member.character.clone());
         self.init(id, b.dummy, preset);
         if !b.dummy {
+            if let Some(c) = self.card_of(id) {
+                self.assign_card_data(id, c);
+            }
             let shared = &mut self.running_game().players.shared[b.data];
             shared.build_count += 1;
             shared.origin.get_or_insert(b.tile);
@@ -526,7 +720,46 @@ impl BattleController {
             }
             self.update_hatred(id);
         }
-        id
+    }
+    /// 2BC0940: the token is allocated, but has not gone through BuildAt or Born.
+    fn apply_overlap(&mut self, id: Id, c: CardRef, at: Grid, direction: u8, p: Spawn) -> bool {
+        let Some(bottom) = self.bottom(at) else {
+            return false;
+        };
+        let d = self.card_data(c);
+        if !p.manual
+            || !d.is_token()
+            || d.overlap_buffs.is_empty()
+            || !self.check_facing(
+                c,
+                at,
+                direction,
+                Spawn {
+                    manual: true,
+                    ..Default::default()
+                },
+                false,
+            )
+        {
+            return false;
+        }
+        let mut board = d.overlap_board.clone();
+        if d.deployment.overlap_direction {
+            board.put(
+                "direction",
+                crate::engine::BlackboardValue::Number(direction as f32),
+            );
+        }
+        let board = Arc::new(board);
+        let mut added = false;
+        for data in d.overlap_buffs.clone().iter() {
+            let given = crate::entity::AbilityBuff {
+                data: data.clone(),
+                board: board.clone(),
+            };
+            added |= self.new_buff(bottom, Some(id), &given, None).is_some();
+        }
+        added
     }
     pub(crate) fn update_hatred(&mut self, id: Id) {
         let count = self.build_count;
@@ -534,6 +767,7 @@ impl BattleController {
         ch.built_hatred = Character::built_hatred(count, ch.built_at);
     }
     fn register_on(&mut self, at: Grid, id: Id) {
+        self.mode.clone().tile_change(self, id, at, true);
         let ptr = ObjectPtr::new(self, id);
         let key = (at.row, at.col);
         let old = self
@@ -570,11 +804,21 @@ impl BattleController {
             .or_default()
             .insert(index, ptr);
         self.character_mut(id).occupied.push(at);
-        self.mode.clone().tile_change(self, id, at, true);
     }
     pub(crate) fn leave_character_tiles(&mut self, id: Id) {
         let ptr = ObjectPtr::new(self, id);
-        for at in std::mem::take(&mut self.character_mut(id).occupied) {
+        let cells = std::mem::take(&mut self.character_mut(id).occupied);
+        if self
+            .character_data(id)
+            .token
+            .as_ref()
+            .is_some_and(|t| t.rewrite)
+        {
+            for &at in &cells {
+                self.restore_token_tile(at);
+            }
+        }
+        for at in cells {
             self.mode.clone().tile_change(self, id, at, false);
             if let Some(v) = self.running_game().slots.get_mut(&(at.row, at.col)) {
                 v.retain(|p| *p != ptr);
@@ -595,6 +839,15 @@ impl BattleController {
         let cells = self.footprint(key, ch.tile, ch.unit.direction);
         for at in cells {
             if self.on_map(at) {
+                if at != self.character(id).tile
+                    && self
+                        .character_data(id)
+                        .token
+                        .as_ref()
+                        .is_some_and(|t| t.rewrite_all)
+                {
+                    self.write_token_tile(id, at, false);
+                }
                 self.register_on(at, id);
             }
         }
@@ -625,6 +878,14 @@ impl BattleController {
             if !self.tile_allows_overlap(at, manual) {
                 return false;
             }
+        }
+        if !self.write_token_tile(id, at, false) {
+            self.emit(
+                crate::engine::BattleEvent::BlockAnyRoutes,
+                id,
+                crate::engine::Arg::Nothing,
+            );
+            return false;
         }
         self.locate_on_tile(id, manual, free)
     }
@@ -671,9 +932,7 @@ impl BattleController {
         if d.is_token() && !p.ignore_host && !card.host_present {
             return SpawnResult::Rejected;
         }
-        if self.bottom(at).is_some_and(|id| self.alive_or_dying(id))
-            && !self.can_overlap(at, d, &card.condition, p.manual)
-        {
+        if direction > 3 {
             return SpawnResult::Rejected;
         }
         let b = Build {
@@ -686,7 +945,27 @@ impl BattleController {
             dummy: false,
             preset: false,
         };
-        let id = self.build_at(b);
+        let id = self.allocate_character(&b);
+        if self.apply_overlap(id, c, at, direction, p) {
+            self.common_recycle(id);
+            self.pool_character(id);
+            self.post_delta(c, None, 0, true);
+            if !self.card(c).ignore_respawning {
+                self.draw(c, p.free, p.force_reduce, !p.dont_update);
+            }
+            if let Some(state) = self.card(c).condition.overlap_state {
+                self.transition(c, state);
+            }
+            self.consume_card_buffs(c);
+            self.mode.clone().on_card_list_changed(self, c.side);
+            return SpawnResult::Succeeded(None);
+        }
+        if !self.accepts_build(at, self.card_data(c), p.manual) {
+            self.common_recycle(id);
+            self.pool_character(id);
+            return SpawnResult::Rejected;
+        }
+        self.init_build(id, b);
         // 2787858: the operation has succeeded already, even if LocateCharacter fails now.
         if !self.locate_character(id, p.manual, p.free) {
             self.release_dummy(id);
@@ -722,8 +1001,9 @@ impl BattleController {
         pending: i32,
         guard: bool,
     ) -> i32 {
-        let card = self.card(c);
-        let mut amount = card.post_delta;
+        let game = self.game().unwrap();
+        let mut amount = game.players.deploy_delta;
+        let floor = game.players.deploy_min;
         if amount == 0 {
             return 0;
         }
@@ -733,8 +1013,8 @@ impl BattleController {
             if guard && v <= 0 {
                 return 0;
             }
-            if card.post_min != i32::MIN && card.post_min < v {
-                amount = amount.max(card.post_min - v);
+            if floor != i32::MIN && floor < v {
+                amount = amount.max(floor - v);
             }
         }
         self.modify_cost_on(c.side, source, amount, 0x200000);

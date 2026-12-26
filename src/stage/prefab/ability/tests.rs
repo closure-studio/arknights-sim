@@ -28,83 +28,11 @@ fn extra_scripts(p: &mut PrefabData) {
         json!(["float", "_defaultValue", 0, []]),
         json!(["UInt8", "_overwrite", 0, []]),
     ]);
-    // sktok_beewax is not exported here. Its host scale behaviour has only the MonoBehaviour header.
-    let mut host = scale.clone();
-    host[3].as_array_mut().unwrap().truncate(4);
     for (name, tree) in [
-        ("SetAtkScaleAsHostBasedFixed", host),
         ("TriggerWhenTakenDamageAbility", damage),
         ("UpdateAtkScaleByTraitData", scale),
     ] {
         let ty = format!("Torappu.Battle.Abilities.{name}");
-        assert!(p.schema.insert(ty, Type { mono: true, tree }).is_none());
-    }
-    // Those of projectiles, in the layouts of char_4133_logos, skchr_logos_3, skchr_yu_3 and hbound_equip_1.
-    let head = |class: &str| {
-        let mut tree = p.schema[class].tree.clone();
-        let fields = tree[3].as_array_mut().unwrap();
-        let own = fields.iter().position(|field| field[1] == "_buffs");
-        fields.truncate(own.unwrap_or(fields.len()));
-        tree
-    };
-    let like = |class: &str, field: &str, name: &str| {
-        let fields = p.schema[class].tree[3].as_array().unwrap();
-        let mut own = fields.iter().find(|own| own[1] == field).unwrap().clone();
-        own[1] = json!(name);
-        own
-    };
-    let plain = |kind: &str, name: &str| json!([kind, name, 0, []]);
-    let real_check = "Torappu.Battle.Abilities.AuraAbilityRealCheck";
-    let after = "Torappu.Battle.Abilities.BuffAfterAffecting";
-    let text = |name| like("Torappu.Battle.EmptyAbility", "_overrideSignalId", name);
-    let words = "Torappu.Battle.Abilities.MultiRangedAttack";
-    let mut added = Vec::new();
-    for (name, like, own) in [
-        (
-            "Abilities.EliminateProjectileAbility",
-            "Torappu.Battle.Abilities.EmptyAnimatedAbility",
-            vec![],
-        ),
-        (
-            "Abilities.ProjectileAuraAbility",
-            real_check,
-            vec![
-                like(real_check, "_effects", "_effects"),
-                like(real_check, "_targetValidator", "_projectileValidator"),
-            ],
-        ),
-        (
-            "Abilities.ProjectileMoveScaleBehaviour",
-            after,
-            vec![plain("float", "_moveScale")],
-        ),
-        (
-            "Abilities.ProjectileProbElimateBehaviour",
-            after,
-            vec![
-                plain("UInt8", "_eliminateOnEnter"),
-                text("_effectOnEliminatePos"),
-                text("_audioSignalWhenEliminate"),
-            ],
-        ),
-        (
-            "ProjectileValidator",
-            after,
-            vec![
-                plain("int", "_targetSide"),
-                plain("UInt8", "_verifyProjectileType"),
-                plain("int", "_projectileType"),
-                plain("UInt8", "_graphicExclude"),
-                like(words, "_additionalProjectiles", "_projectileKeys"),
-                plain("UInt8", "_onlySourceIsMe"),
-            ],
-        ),
-    ] {
-        let mut tree = head(like);
-        tree[3].as_array_mut().unwrap().extend(own);
-        added.push((format!("Torappu.Battle.{name}"), tree));
-    }
-    for (ty, tree) in added {
         assert!(p.schema.insert(ty, Type { mono: true, tree }).is_none());
     }
 }
@@ -113,6 +41,7 @@ fn extra_scripts(p: &mut PrefabData) {
 fn shipped_component_readers() {
     let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
     extra_scripts(&mut p);
+    let shipped = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
     let data = GameData::open(Path::new("data")).unwrap();
     let raw =
         serde_json::from_slice(&std::fs::read("data/battle/buff_template_data.json").unwrap())
@@ -122,6 +51,8 @@ fn shipped_component_readers() {
         .map(|x| x.0)
         .chain(BEHAVIOURS.iter().map(|x| x.0))
         .chain(CHECKERS.iter().map(|x| x.0))
+        // `shipped.rs` loads those of projectiles.
+        .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
         .collect();
     let mut failures = Vec::new();
     for (name, key, id) in [
@@ -180,8 +111,13 @@ fn shipped_component_readers() {
         ),
         (
             "SetAtkScaleAsHostBasedFixed",
-            "char_4016_kazema",
-            -5354781700799494042,
+            "sktok_beewax",
+            6927881506065636496,
+        ),
+        (
+            "SharedCharacterRangeBehaviour",
+            "char_4228_closur",
+            -7728196263897149934,
         ),
         (
             "UpdateAtkScaleByTraitData",
@@ -256,29 +192,9 @@ fn shipped_component_readers() {
             "enemy_10196_ubba",
             8672848280956713094,
         ),
-        (
-            "EliminateProjectileAbility",
-            "enemy_10025_vtmstr",
-            -3714856342256237814,
-        ),
-        (
-            "ProjectileAuraAbility",
-            "enemy_10196_ubba",
-            8672848280956713094,
-        ),
-        (
-            "ProjectileMoveScaleBehaviour",
-            "char_4016_kazema",
-            -5354781700799494042,
-        ),
-        (
-            "ProjectileProbElimateBehaviour",
-            "char_4016_kazema",
-            -5354781700799494042,
-        ),
     ] {
         assert!(names.remove(name), "{name}");
-        let skill = key.starts_with("skchr_");
+        let skill = key.starts_with("skchr_") || key.starts_with("sktok_");
         let character = key.starts_with("char_") || skill;
         let dir = if skill {
             "skill"
@@ -287,9 +203,15 @@ fn shipped_component_readers() {
         } else {
             "enemy"
         };
-        let file = Path::new("prefab_data")
-            .join(dir)
-            .join(format!("{key}.json"));
+        let (base, p) = if matches!(
+            name,
+            "SetAtkScaleAsHostBasedFixed" | "SharedCharacterRangeBehaviour"
+        ) {
+            ("tests/prefab_data", &shipped)
+        } else {
+            ("prefab_data", &p)
+        };
+        let file = Path::new(base).join(dir).join(format!("{key}.json"));
         let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         match name {
             // Every pyczog tile action references the P6 ForceSetToTilePosition node.
@@ -318,10 +240,6 @@ fn shipped_component_readers() {
                     json!(1),
                 ]);
             }
-            "SetAtkScaleAsHostBasedFixed" => {
-                record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                record[78][2].as_array_mut().unwrap().truncate(4);
-            }
             "UpdateAtkScaleByTraitData" => {
                 record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
                 record[78][2][4] = json!("3f4ccccd");
@@ -348,29 +266,6 @@ fn shipped_component_readers() {
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
             }
-            "EliminateProjectileAbility" => {
-                record[68][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-            }
-            "ProjectileAuraAbility" => {
-                record[73][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                let own = record[73][2].as_array_mut().unwrap();
-                own.truncate(11);
-                own.extend([json!([]), json!([0, 8314211628653361286_i64])]);
-                record[76][1] = json!("Torappu.Battle.ProjectileValidator");
-                let own = record[76][2].as_array_mut().unwrap();
-                own.truncate(4);
-                own.extend([1, 1, 1, 1].map(|value| json!(value)));
-                own.extend([json!([]), json!(0)]);
-            }
-            "ProjectileMoveScaleBehaviour" | "ProjectileProbElimateBehaviour" => {
-                record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                let own = record[78][2].as_array_mut().unwrap();
-                own.truncate(4);
-                own.extend(match name {
-                    "ProjectileMoveScaleBehaviour" => vec![json!("3f800000")],
-                    _ => vec![json!(1), json!("yu_skill3_annex_01"), json!("yu_elimated")],
-                });
-            }
             _ => {}
         }
         let seen = Seen::default();
@@ -383,13 +278,12 @@ fn shipped_component_readers() {
                 crate::parts::NODES,
                 &raw,
                 (&data.buffs, &data.breaks),
-                (&data.root, &p),
+                (&data.root, p),
             );
             let mut src = Sources {
                 hierarchy: &h,
-                character,
                 searches: &mut Searches::default(),
-                prefabs: &p,
+                prefabs: p,
                 board: &Blackboard::default(),
                 user: User {
                     log,
@@ -423,6 +317,9 @@ fn shipped_component_readers() {
                     };
                     if let Some(read) = find(BEHAVIOURS, name) {
                         let behaviour = read(&mut row)?;
+                        if name == "SharedCharacterRangeBehaviour" {
+                            assert!(format!("{behaviour:?}").starts_with("Shared {"));
+                        }
                         if name == "SetAtkScaleAsHostBasedFixed" {
                             assert_eq!(format!("{behaviour:?}"), "HostAttack");
                         }
@@ -446,7 +343,7 @@ fn shipped_component_readers() {
 // The sole exported component is enemy-to-enemy. The original must identify its T12 dependency;
 // toggle the two side fields in memory to load the character version through the same reader.
 #[test]
-fn t11_link_validator_distinguishes_enemy_and_operator_links() {
+fn link_validator_distinguishes_enemy_and_operator_links() {
     let p = PrefabData::open(Path::new("prefab_data")).unwrap();
     let file = Path::new("prefab_data/enemy/enemy_1369_bmbcar1.json");
     let mut record: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
@@ -468,7 +365,7 @@ fn t11_link_validator_distinguishes_enemy_and_operator_links() {
         let path = "TokenOrHostTargetValidator";
         assert_eq!(super::super::common::short(v.name), path);
         let loaded = Log::load(|log| {
-            Faults::read(|f| read_validator(f, &h, v, User { log, file, path }, &mut vec![]))
+            Faults::read(|f| read_validator(f, &h, v, Some(User { log, file, path }), &mut vec![]))
                 .map_err(|why| log.broken(file, path, &why))
         });
         if enemy {

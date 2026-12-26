@@ -283,10 +283,18 @@ impl ActionNode for Command {
             }
             // 31D4B80 and 3345700. ReturnDeployCost reads the current stat.
             Action::Post(pre, guard) => {
-                let Some(c) = b.card_of(id) else {
+                let side = b.unit(id).player_side;
+                let key = &b.character_data(id).member.character;
+                let Some(c) = b
+                    .hand(side)
+                    .find(|&c| b.card_data(c).member.character == *key)
+                else {
                     return false;
                 };
-                b.post_delta(c, Some(id), if *pre { b.card_cost(c) } else { 0 }, *guard);
+                // TryMarkDeployCostPostDeltaHandled 2B6E694: even a guarded zero consumes the mark.
+                if !std::mem::replace(&mut b.character_mut(id).post_cost_handled, true) {
+                    b.post_delta(c, Some(id), if *pre { b.card_cost(c) } else { 0 }, *guard);
+                }
             }
             Action::Return(key) => {
                 let value = b.unit(id).int(crate::entity::Attribute::Cost) as f32

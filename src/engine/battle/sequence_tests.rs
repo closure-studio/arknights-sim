@@ -1161,6 +1161,43 @@ fn a_rally_leaves_and_enters_the_auras() {
     assert_eq!(rows, []);
 }
 
+#[test]
+fn interrupt_resets_an_idle_cooldown_only_when_ignoring_the_effect_gate() {
+    // A heal, unlike an active buff, can be on cooldown without an effect.
+    let b = alone(CARDIGAN, &[], |_| {});
+    let id = only(&b);
+    for (reset, always) in [(true, false), (false, true), (true, true)] {
+        let mut b = b.clone();
+        let a = b.main_skill(id);
+        b.change_cooldown(&a, Fp::from(5), true, false);
+        let node = interrupt()
+            .but("_resetAbilityCooldown", json!(reset))
+            .but("_resetAbilityCooldownIgnoreAffecting", json!(always));
+        assert!(!b.skill_affecting(id));
+        assert!(run(&mut b, id, 0, &[node]));
+        assert_eq!(
+            b.ability(&a).cooldown.remaining,
+            Fp::from(if always { 0 } else { 5 })
+        );
+    }
+}
+
+#[test]
+fn interrupt_can_leave_the_skill_state_without_an_active_effect() {
+    for leave in [false, true] {
+        let (mut b, id) = super::skill_component_tests::charged();
+        b.unit_mut(id)
+            .machine
+            .enter(crate::entity::Character::SKILL);
+        let node = interrupt().but("_switchOutFromSkillState", json!(leave));
+        assert!(run(&mut b, id, 0, &[node]));
+        assert_eq!(
+            b.character(id).state() == crate::entity::Character::SKILL,
+            !leave
+        );
+    }
+}
+
 /// 31D7F24 with StopAffect 303B6A8 of the ability of the skill: its buffs go at once, and its SP can
 /// come again. Without an effect nothing happens to the skill. ClearCharacterSp 3330C8C leaves no SP
 /// and starts the period of the next point again, and no other list or cast hears of either.

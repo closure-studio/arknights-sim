@@ -50,12 +50,15 @@ pub(crate) struct Deployment {
     pub advanced: i32,
     pub manual_type: Option<i32>,
     pub ignore_types: i32,
+    pub dynamic_mask: i32,
     pub tile_key: Option<String>,
     pub extra_range: Option<String>,
     pub occupy: i32,
     pub needs_target: bool,
     pub try_overlap: bool,
     pub overlap: Overlap,
+    pub overlap_direction: bool,
+    pub overlap_state: Option<CardState>,
     pub forbid_walk: bool,
     pub allow_walk_in_host: bool,
     pub in_host: bool,
@@ -103,11 +106,22 @@ impl Overlap {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct TileCondition {
-    pub buildable: Option<i32>,
-    pub passable: Option<i32>,
-    pub advanced: Option<i32>,
-    pub excluded: i32,
+pub(crate) enum TileCondition {
+    Options {
+        buildable: Option<i32>,
+        passable: Option<i32>,
+        advanced: Option<i32>,
+        excluded: i32,
+    },
+    NoEnemies(Vec<String>),
+    Blackboard(String, String),
+    Overlap {
+        exclude_host: bool,
+        excluded: Vec<String>,
+    },
+    Adjacent(String, i32),
+    Water,
+    LinkedToken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +130,18 @@ pub(crate) enum Policy {
     Unique,
     Queued,
 }
+/// The record belongs to a mode, not the token prefab as a whole.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TileEdit {
+    pub buildable: Option<i32>,
+    pub passable: Option<u8>,
+    pub obstacle: bool,
+    pub advanced: Option<i32>,
+    pub highland: Option<bool>,
+    pub height: Option<f32>,
+    pub category_changed: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct TokenData {
     pub policy: Policy,
@@ -129,6 +155,10 @@ pub(crate) struct TokenData {
     pub hide_tile: bool,
     pub category: i32,
     pub rewrite: bool,
+    pub rewrite_all: bool,
+    pub height_only: bool,
+    pub height_by_self: bool,
+    pub allow_block: bool,
     pub sync_sp: bool,
     pub resource: bool,
     pub trap: bool,
@@ -151,12 +181,46 @@ pub(crate) struct CardClass {
     pub policy: fn(Option<&TokenData>) -> Policy,
     pub price: RawPrice,
 }
+/// Components resolved when the card's runtime data is assigned (2B5FDD4). Each mode creates its own graph.
+#[derive(Clone)]
+pub(crate) struct DynamicAbility {
+    pub name: std::sync::Arc<str>,
+    pub graph: std::sync::Arc<[super::AbilitySpec]>,
+    pub root: super::ComponentKey,
+    pub data: super::Assignment,
+    pub at_root: bool,
+}
+#[derive(Clone, Default)]
+pub(crate) struct CardAssignment {
+    pub talents: Option<Vec<Option<super::TalentSpec>>>,
+    pub dynamics: Vec<DynamicAbility>,
+}
+#[derive(Clone)]
+pub(crate) struct Hold {
+    pub class: std::sync::Arc<dyn HoldClass>,
+    pub state: Box<dyn super::PartState>,
+}
+pub(crate) trait HoldClass:
+    Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe
+{
+    fn tick(
+        &self,
+        b: &mut crate::engine::BattleController,
+        c: crate::engine::CardRef,
+        state: &mut dyn std::any::Any,
+        dt: Fp,
+    );
+}
 #[derive(Clone)]
 pub(crate) struct Card {
+    pub holds: Vec<Hold>,
+    pub assignment: Option<std::sync::Arc<CardAssignment>>,
+    pub managed: Vec<ObjectPtr>,
     pub class: CardClass,
     pub policy: Policy,
     pub data: usize,
     pub snapshot: Panel,
+    pub before_hand: Panel,
     pub state: CardState,
     pub period: Fp,
     pub timer_period: Fp,
@@ -182,8 +246,6 @@ pub(crate) struct Card {
     pub delta: i32,
     pub cap_offset: Fp,
     pub advance: i32,
-    pub post_delta: i32,
-    pub post_min: i32,
     pub buffs: Vec<CardBuff>,
     pub grants: Vec<Grant>,
     pub base: Deployment,
@@ -191,6 +253,7 @@ pub(crate) struct Card {
 }
 #[derive(Clone)]
 pub(crate) struct Grant {
+    pub key: String,
     pub given: super::AbilityBuff,
     pub in_hand: bool,
     pub next: bool,
@@ -199,6 +262,7 @@ pub(crate) struct Grant {
 }
 #[derive(Clone)]
 pub(crate) struct CardBuff {
+    pub checker: Option<fn(&BattleController, CardRef, crate::stage::GridPosition) -> bool>,
     pub key: String,
     pub board: Blackboard,
     pub ratio: bool,

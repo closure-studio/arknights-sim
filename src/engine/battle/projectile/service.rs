@@ -15,10 +15,13 @@ pub(crate) struct Scaling {
 
 impl BattleController {
     /// SetTraceTarget 29E5B10: a unit or one of its mount points is traced, a tile has a position, and a fixed
-    /// place is neither.
+    /// place is neither. What stays of a unit is where it stands, also if a mount point of it is traced (29E5E40).
     pub(crate) fn trace_target(&mut self, id: InstanceId, to: &Aim) {
         let (trace, at) = match *to {
-            Aim::Unit(ptr) | Aim::Mount(ptr, _) => (Some(ptr), self.aim_point(to)),
+            Aim::Unit(ptr) | Aim::Mount(ptr, _) => {
+                let at = ptr.lock(self).map(|id| self.root_position(id));
+                (Some(ptr), at)
+            }
             Aim::Tile(_) => (None, self.aim_point(to)),
             Aim::None | Aim::Fixed(_) | Aim::Shot(_) => (None, None),
         };
@@ -62,14 +65,10 @@ impl BattleController {
     /// RegisterMoveScale 29ED57C.
     pub(crate) fn add_move_scale(&mut self, id: InstanceId, by: Fp) -> bool {
         let shot = self.shot_mut(id);
-        let takes = shot.adjustable
-            && shot
-                .movement
-                .is_some_and(|at| shot.parts[at].class.adjustable() == Some(true));
-        if takes {
+        if shot.adjustable {
             shot.scales.push(by);
         }
-        takes
+        shot.adjustable
     }
     /// UnregisterMoveScale 29ED7E4.
     pub(crate) fn remove_move_scale(&mut self, id: InstanceId, by: Fp) {
@@ -119,7 +118,7 @@ impl BattleController {
     pub(crate) fn extend_board(&mut self, board: &BoardRef, by: &Blackboard) {
         self.boards.get_mut(board).assign(by);
     }
-    /// RegisterExtraBlackboard 29E6E30: added, `board` goes into a copy of its own.
+    /// RegisterExtraBlackboard 29E6E30: into a copy of its own, or as a copy (29E6F68).
     pub(crate) fn register_board(&mut self, id: InstanceId, board: &BoardRef, additive: bool) {
         let board = if additive {
             let own = self.shot(id).payload.board.clone();
@@ -128,7 +127,7 @@ impl BattleController {
             self.boards.get_mut(&own).assign(&extra);
             own
         } else {
-            board.clone()
+            self.copy_board(board)
         };
         self.shot_mut(id).payload.board = board;
     }

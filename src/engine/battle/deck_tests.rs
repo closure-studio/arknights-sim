@@ -1,4 +1,5 @@
 //! Deck, placement and operation witnesses. The native countdown uses raw fixed time.
+use super::deploy::Direct;
 use super::side_tests::{advance_until, load, start};
 use super::*;
 use crate::entity::{Attribute, BattleSide, card::CardState};
@@ -37,6 +38,10 @@ fn price_uses_raw_override_before_both_floors() {
     let mut b = start(two());
     let c = b.find_card(LOCAL, 2).unwrap();
     assert_eq!(b.card_cost(c), 7);
+    b.card_mut(c).finishes = 2;
+    b.card_mut(c).cap_offset = Fp::from_float(-0.25);
+    assert_eq!(b.card_cost(c), 12); // player.rs:290-293 formerly returned 14.
+    b.card_mut(c).cap_offset = Fp::default();
     b.card_mut(c).finishes = 1;
     b.card_mut(c).scale = Fp::from_float(0.7);
     assert_eq!(b.card_cost(c), 6);
@@ -44,11 +49,8 @@ fn price_uses_raw_override_before_both_floors() {
     assert_eq!(b.card_cost(c), 8);
     b.card_mut(c).scale = Fp::from(1);
     b.card_mut(c).delta = 0;
-    b.running_game()
-        .player_mut(LOCAL)
-        .deck
-        .overrides
-        .insert(2, (12, 0));
+    assert!(b.override_prices(LOCAL, "first".into(), &[(2, 12)], 0));
+    assert!(!b.override_prices(LOCAL, "second".into(), &[(2, 22)], 0));
     assert_eq!(b.card_cost(c), 18);
     assert_eq!(b.card(c).snapshot.int(Attribute::Cost), 7);
     b.card_mut(c).delta = 83;
@@ -104,6 +106,7 @@ fn buff(key: &str, values: &[(&str, f32)], ratio: bool) -> crate::entity::card::
         entity::card::{CardBuff, Lifetime},
     };
     CardBuff {
+        checker: None,
         key: key.into(),
         board: values
             .iter()
@@ -198,8 +201,8 @@ fn all_next_lifetime_and_post_cost_belong_to_one_side() {
     assert_eq!((b.card_cost(a2), b.card_cost(other)), (8, 7));
     b.consume_card_buffs(a);
     assert_eq!(b.card_cost(a2), 7);
-    b.card_mut(other).post_delta = -4;
-    b.card_mut(other).post_min = 3;
+    b.running_game().players.deploy_delta = -4;
+    b.running_game().players.deploy_min = 3;
     b.set_side_cost(SideB, 5);
     assert_eq!(b.post_delta(other, None, 0, true), -2);
     assert_eq!(b.game().unwrap().player(SideB).cost, 3);
@@ -208,7 +211,7 @@ fn all_next_lifetime_and_post_cost_belong_to_one_side() {
     assert_eq!(b.game().unwrap().cost(), 99);
 }
 
-// 279D080/279D628. No exported token root: use the card service on the two ordinary combat graphs.
+// 279D080/279D628. Isolate card policy on two combat graphs with complete animations.
 fn linked(policy: crate::entity::card::Policy) -> Run {
     use crate::entity::card::TokenData;
     let mut r = two();
@@ -227,6 +230,10 @@ fn linked(policy: crate::entity::card::Policy) -> Run {
         hide_tile: false,
         category: 1,
         rewrite: false,
+        rewrite_all: false,
+        height_only: false,
+        height_by_self: false,
+        allow_block: false,
         sync_sp: false,
         resource: false,
         trap: false,
@@ -237,6 +244,242 @@ fn linked(policy: crate::entity::card::Policy) -> Run {
     d.panel.set(Attribute::RespawnTime, Fp::from(5));
     r
 }
+fn deploy(b: &mut BattleController, uid: u32, at: GridPosition) -> InstanceId {
+    let c = b.find_card(LOCAL, uid).unwrap();
+    let SpawnResult::Succeeded(Some(id)) = b.spawn_card(
+        c,
+        at,
+        1,
+        Spawn {
+            strict: true,
+            ..Default::default()
+        },
+    ) else {
+        panic!("failed to deploy {uid}")
+    };
+    id
+}
+
+#[test]
+fn assignments_and_shared_state_follow_the_card_not_the_allocation() {
+    use super::ability_component_tests::{assignment, spec};
+    use crate::engine::ObjectPtr;
+    use crate::entity::{
+        ComponentKey,
+        card::{CardAssignment, DynamicAbility},
+    };
+    let mut run = two();
+    let dynamic = DynamicAbility {
+        name: "new-slot".into(),
+        graph: vec![spec(crate::parts::ability::passive::Passive)].into(),
+        root: ComponentKey(0),
+        data: assignment(),
+        at_root: true,
+    };
+    run.squad[0].assignment = Some(Arc::new(CardAssignment {
+        talents: None,
+        dynamics: vec![dynamic],
+    }));
+    let mut b = start(run);
+    let c = b.find_card(LOCAL, 1).unwrap();
+    let id = deploy(&mut b, 1, ROAD);
+    let old = b.unit(id).dynamics[0].ability.clone();
+    assert!(b.ability(&old).attached);
+    b.count_skill(id);
+    b.shared_data(id)
+        .put("across", crate::engine::BlackboardValue::Number(12.));
+    let rows = vec![None; b.unit(id).talents.len()];
+    b.card_mut(c).assignment = Some(Arc::new(CardAssignment {
+        talents: Some(rows),
+        dynamics: Vec::new(),
+    }));
+    b.assign_card_data(id, c);
+    assert!(b.unit(id).dynamics.is_empty() && !b.ability(&old).attached);
+    assert!(b.unit(id).talents.iter().all(|t| !t.valid));
+    assert!(b.attack_ranges().iter().any(|r| r.id == id));
+    let ptr = ObjectPtr::new(&b, id);
+    b.finish_me(id, Reason::Withdraw);
+    assert!(b.attack_ranges().iter().all(|r| r.id != id));
+    b.card_mut(c).remaining = Some(D);
+    b.update_deck(LOCAL, D);
+    let next = deploy(&mut b, 1, ROAD);
+    assert_ne!(ObjectPtr::new(&b, next), ptr);
+    assert_eq!(
+        (b.skill_count(next), b.shared(next).board.int("across")),
+        (1, Some(12))
+    );
+    assert_eq!(
+        b.card_board(b.find_card(LOCAL, 2).unwrap()).int("across"),
+        None
+    );
+}
+
+#[test]
+fn raw_copy_samples_the_live_panel_or_the_card_before_overwriting() {
+    use super::node_tests::{act, run_as};
+    use crate::engine::{action::BUFF, context::Snapshot};
+    use serde_json::json;
+    let mut b = start(two());
+    let source = deploy(&mut b, 1, ROAD);
+    let target = deploy(&mut b, 2, WALL);
+    let c = b.card_of(source).unwrap();
+    let atk = b.card(c).snapshot.get(Attribute::Atk);
+    b.overwrite_raw(source, Attribute::Atk, Fp::from(12), true);
+    for (card, want) in [(true, atk), (false, Fp::from(12))] {
+        let copy=act("ModifyAttributeRawDataByEntity",json!({"_targetType":"TARGET","_sourceType":"SOURCE","_useCardSnapshot":card,"_useRatio":true,"_typesNeedtoUseRatio":["ATK"],"_typesNeedtoModify":["ATK","DEF"]})).with("scale",0.5);
+        let mut s = Snapshot {
+            source: Some(source),
+            target: Some(target),
+            ..b.snapshot()
+        };
+        assert!(run_as(&mut b, &[copy], BUFF, &mut s));
+        assert_eq!(
+            b.unit(target).attributes.raw.get(Attribute::Atk),
+            want * Fp::from_float(0.5)
+        );
+        assert_eq!(
+            b.unit(source).attributes.raw.get(Attribute::Atk),
+            Fp::from(12)
+        );
+    }
+}
+
+#[test]
+fn direct_checks_share_the_footprint_but_not_the_draw() {
+    let mut b = start(two());
+    let c = b.find_card(LOCAL, 1).unwrap();
+    let checked = Direct {
+        check_build: true,
+        ..Default::default()
+    };
+    assert!(
+        b.create_runtime_instance(0, WALL, 1, LOCAL, checked)
+            .is_none()
+    );
+    let id = b
+        .create_runtime_instance(0, ROAD, 1, LOCAL, checked)
+        .unwrap();
+    assert_eq!(b.bottom(ROAD), Some(id));
+    assert_eq!(b.card(c).state, CardState::Ready);
+    assert_eq!(b.character(id).deploy_cost, 0);
+    assert!(
+        b.create_runtime_instance(0, ROAD, 1, LOCAL, Direct::default())
+            .is_none()
+    );
+    assert_eq!(b.bottom(ROAD), Some(id));
+    assert!(
+        b.create_runtime_instance(0, WALL, 1, LOCAL, Direct::default())
+            .is_some()
+    );
+    assert!(
+        b.create_runtime_instance(
+            0,
+            ROAD,
+            1,
+            LOCAL,
+            Direct {
+                force: true,
+                ..checked
+            }
+        )
+        .is_some()
+    );
+    assert_eq!(b.units_on(ROAD), [id]);
+    assert_eq!(b.game().unwrap().slots[&(ROAD.row, ROAD.col)].len(), 2);
+}
+
+#[test]
+fn the_post_debit_is_marked_once_even_when_the_guard_would_suppress_it() {
+    use super::node_tests::{act, run_as};
+    use crate::engine::{action::BUFF, context::Snapshot};
+    let mut b = start(two());
+    let source = deploy(&mut b, 1, ROAD);
+    b.running_game().players.deploy_delta = -3;
+    let node = act(
+        "ApplyDeployCostPostDelta",
+        serde_json::json!({"_costSourceType":"SOURCE","_willNotDecreaseIfCurrentLe0":true,"_preCalcCardCost":true}),
+    );
+    let mut s = Snapshot {
+        source: Some(source),
+        ..b.snapshot()
+    };
+    for amount in [1, 50] {
+        b.set_side_cost(LOCAL, amount);
+        assert!(run_as(&mut b, std::slice::from_ref(&node), BUFF, &mut s));
+        assert_eq!(b.game().unwrap().cost(), amount);
+    }
+}
+
+#[test]
+fn a_card_keeps_the_modifier_after_its_dummy_is_recycled() {
+    use crate::{
+        engine::{Blackboard, BlackboardValue::Number},
+        entity::{TalentSpec, card::Policy},
+        parts::{TALENTS, find},
+        read::{Field, Log},
+    };
+    use serde_json::json;
+    let talent = |name: &str, fields: serde_json::Value| {
+        let class = Log::load(|log| {
+            let mut raw = Field::root(log, std::path::Path::new(name), &fields).object()?;
+            let class = find(TALENTS, name).unwrap()(&mut raw)?;
+            raw.close();
+            Ok(class)
+        })
+        .unwrap();
+        let mut data = super::ability_component_tests::assignment();
+        let mut board = Blackboard::default();
+        for (k, v) in [
+            ("start", 1.),
+            ("gain", 2.),
+            ("max", 4.),
+            ("scale", 1.25),
+            ("not_valid_to_build", 1.),
+        ] {
+            board.put(k, Number(v));
+        }
+        data.board = Arc::new(board);
+        TalentSpec {
+            class,
+            ability: None,
+            trigger: None,
+            grants: Vec::new(),
+            mode: None,
+            dummy: true,
+            raw: data.board.clone(),
+            data,
+        }
+    };
+    let mut run = linked(Policy::Unique);
+    run.squad[0].talents.push(talent("PeriodModifySharedDataBbTalent",json!({"_cardEffectPluginName":"","_period":1.,"_initKey":"start","_addKey":"gain","_maxKey":"max","_valueKey":"charge"})));
+    run.squad[0]
+        .talents
+        .push(talent("DeckTalentToModifyRespawnMaxMultiplier", json!({})));
+    run.squad[1].talents.push(talent(
+        "TokenCardBuffConditionAvailableTalent",
+        json!({"_cardBuffKey":"deny","_hostAllowMark":"allow"}),
+    ));
+    let mut b = start(run);
+    let host = b.find_card(LOCAL, 1).unwrap();
+    let token = b.find_card(LOCAL, 2).unwrap();
+    assert_eq!(b.card_board(host).int("charge"), Some(1));
+    assert_eq!(
+        b.game().unwrap().player(LOCAL).deck.cap,
+        Fp::from_float(1.25)
+    );
+    b.update_deck(LOCAL, Fp::from(1));
+    assert_eq!(b.card_board(host).int("charge"), Some(3));
+    assert!(b.card(token).buffs.iter().any(|g| g.key == "deny"));
+    b.add_card_buff(host, buff("allow", &[], false));
+    b.draw(host, false, false, true);
+    b.update_deck(LOCAL, Fp::from(2));
+    assert!(b.card(token).buffs.iter().all(|g| g.key != "deny"));
+    assert_eq!(b.card_board(host).int("charge"), Some(3));
+    b.recycle_card(host);
+    b.update_deck(LOCAL, Fp::from(1));
+    assert_eq!(b.card_board(host).int("charge"), Some(4));
+}
+
 #[test]
 fn linked_stock_is_neither_occupancy_nor_cooldown() {
     use crate::entity::card::Policy;
@@ -245,6 +488,13 @@ fn linked_stock_is_neither_occupancy_nor_cooldown() {
     let t = b.find_card(LOCAL, 2).unwrap();
     assert!(!b.in_hand(t));
     b.draw(h, false, false, true);
+    assert!(b.available_card(t));
+    for key in ["scene", "skill", "scene"] {
+        b.card_mut(t).reasons.insert(key.into());
+    }
+    b.card_mut(t).reasons.remove("scene");
+    assert!(!b.in_hand(t));
+    b.card_mut(t).reasons.remove("skill");
     assert!(b.available_card(t));
     assert_eq!((b.card(t).max_deploy, b.card(t).max_stack), (10, 10));
     b.draw(t, false, false, true);
@@ -312,9 +562,26 @@ fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
     assert!(b.predefined(Some("guard"), false));
     assert!(b.bottom(ROAD).is_none());
     let replacement = b
-        .create_runtime_instance(0, ROAD, 1, LOCAL, false, false)
+        .create_runtime_instance(0, ROAD, 1, LOCAL, Direct::default())
         .unwrap();
     assert!(b.predefined(Some("guard"), false));
     assert_eq!(b.bottom(ROAD), Some(replacement));
     assert_eq!(b.game().unwrap().cost(), 99);
+    struct Exclude;
+    impl GameMode for Exclude {
+        fn exclude_predefined(&self, _: &mut BattleController, index: usize) -> bool {
+            index == 0
+        }
+    }
+    b.mode = Arc::new(Exclude);
+    assert!(b.predefined(Some("guard"), true));
+    assert_eq!(b.bottom(ROAD), Some(replacement));
+    b.mode = Arc::new(DefaultGameMode);
+    let previous = crate::engine::ObjectPtr::new(&b, replacement);
+    assert!(b.predefined(Some("guard"), true));
+    // The old allocation is gone even if its slot has already been reused (7F99558).
+    assert_eq!(previous.lock(&b), None);
+    assert!(b.character(b.bottom(ROAD).unwrap()).predefined);
 }
+
+mod placement;

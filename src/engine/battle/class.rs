@@ -112,6 +112,8 @@ steps! {
         bear_unit() = BattleController::common_born;
         switch_category(category:i32) = BattleController::change_token_category;
         direction_changed() = |_:&mut BattleController,_|();
+        /// OnSwitchMode 2BAD6DC after base, excluding initial attachment and same-mode re-entry.
+        mode_changed() = |_:&mut BattleController,_|();
         /// Character.Withdraw and LocateOnTile (slots 233, 234), not OnLocate.
         withdraw(dead:bool,force:bool,manual:bool) -> bool = BattleController::ordinary_withdraw;
         locate_on_tile(manual:bool,free:bool) -> bool = BattleController::common_locate_on_tile;

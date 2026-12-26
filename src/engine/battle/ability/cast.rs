@@ -111,8 +111,7 @@ impl BattleController {
 
     /// SetData 2689710 changes identity even when a subclass replaces DoSetData.
     pub(crate) fn give_ability(&mut self, a: &AbilityRef, owner: InstanceId, data: &Assignment) {
-        self.ability_serial = self.ability_serial.wrapping_add(1);
-        self.ability_mut(a).serial = self.ability_serial;
+        self.ability_mut(a).serial = self.next_unique_id();
         self.ability_mut(a).validators.clear();
         self.set_data(a, owner, data);
     }

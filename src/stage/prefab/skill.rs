@@ -5,7 +5,7 @@ use super::search::TriggerPrefab;
 use super::*;
 use crate::engine::Validator;
 use crate::entity::{SkillBehaviour, SkillClass, SkillFields};
-use crate::parts::{SKILL_BEHAVIOURS, SKILLS, VALIDATORS, find};
+use crate::parts::{SKILL_BEHAVIOURS, SKILLS, find};
 use crate::read::Rule::Skills;
 use std::ops::Range;
 
@@ -13,16 +13,16 @@ pub(in crate::stage) struct SkillPrefab {
     attack: ModeIndices,
     pub range: ModeIndices,
     pub sub: Vec<Talent>,
-    usage: u8,
+    pub usage: u8,
     pub writes_duration: bool,
     pub default_mode: Option<usize>,
     pub part: Judged<SkillPart>,
 }
 
-pub(in crate::stage) struct SkillPart {
+pub(crate) struct SkillPart {
     pub class: Arc<dyn SkillClass>,
     pub fields: Arc<SkillFields>,
-    pub trigger: Option<TriggerPrefab>,
+    pub(in crate::stage) trigger: Option<TriggerPrefab>,
     pub main: i64,
     pub extra: Vec<i64>,
     pub retrigger: Option<i64>,
@@ -57,9 +57,42 @@ impl SkillPrefab {
     pub(in crate::stage) fn feeds(&self, mode: usize) -> bool {
         self.attack.feeds(mode)
     }
-    pub(in crate::stage) fn ranges(&self, mode: usize, usage: u8) -> bool {
-        self.usage & usage != 0 && self.range.lists(mode)
-    }
+}
+
+pub(super) fn behaviour(
+    f: &Faults<'_>,
+    c: &Component<'_>,
+    reader: crate::parts::skill::BehaviourReader,
+    requests: &mut Vec<Request>,
+) -> Checked<Arc<dyn SkillBehaviour>> {
+    use crate::parts::skill::BehaviourReader::*;
+    let path = f.below(&format!("{}.", short(c.name)));
+    let mut raw = Raw(&path, &c.data);
+    requests.extend(common::requests(&path, c)?);
+    let part = match reader {
+        Plain(read) => read(&mut raw)?,
+        Singles(read, keys) => {
+            for &key in keys {
+                let slot = c
+                    .data
+                    .get(key)
+                    .map_err(|_| path.reject(key, Data("require buff")))?;
+                requests.push(request(&path.below(key), &slot, talent::anywhere)?);
+            }
+            read(&mut raw)?
+        }
+        Stages(read, keys) => {
+            let start = requests.len();
+            let mut ends = [0; 3];
+            for (end, key) in ends.iter_mut().zip(keys) {
+                requests.extend(talent::buffs(f, c, key, talent::anywhere)?);
+                *end = requests.len() - start;
+            }
+            read(&mut raw, ends)?
+        }
+    };
+    c.data.close(&path);
+    Ok(part)
 }
 
 fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillPart> {
@@ -92,16 +125,8 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         let Some(v) = reference(key)? else {
             return Ok(None);
         };
-        let reader = find(VALIDATORS, short(v.name)).ok_or_else(|| {
-            own.reject(
-                &format!("{key}.{}", v.name),
-                Skills("no registered skill validator"),
-            )
-        })?;
         let site = own.below(&format!("{key}."));
-        let value = reader(&mut Raw(&site, &v.data));
-        v.data.close(&site);
-        value.map(Some)
+        ability::read_validator(&site, h, v, None, &mut Vec::new()).map(Some)
     };
     let trigger = d
         .declares("_trigger")
@@ -113,7 +138,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         .transpose()?
         .flatten();
     let trigger = trigger
-        .map(|t| search::any_trigger(&own.below("_trigger."), h, t.path_id, true))
+        .map(|t| search::any_trigger(&own.below("_trigger."), h, t.path_id))
         .transpose()?;
     let switch = flag("_switchToState")?;
     let begin = flag("_playSkillBeginAnim")?;
@@ -252,39 +277,24 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let mut discard = 0..0;
     for c in h.components.values() {
         let start = requests.len();
-        requests.extend(common::requests(f, c)?);
-        if short(c.name) == "SkillProgressHooker" {
-            for k in ["_restoreSkillBuff", "_endSkillBuff"] {
-                let v = c
-                    .data
-                    .get(k)
-                    .map_err(|_| own.reject(k, Data("require buff")))?;
-                requests.push(request(&own.below(k), &v, talent::anywhere)?);
-            }
+        let class_name = short(c.name);
+        if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
+            let part = behaviour(f, c, reader, &mut requests)?;
+            behaviours.push((part, start..requests.len()));
+            continue;
         }
+        requests.extend(common::requests(f, c)?);
         if c.id == skill.id {
             discard = start..requests.len();
         }
-        if short(c.name) == "ActiveBuffAbility" && requests.len() > start {
+        if ability::preview(c).0 && requests.len() > start {
             preview_buff.get_or_insert(start);
         }
-        let class_name = short(c.name);
-        if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
-            let path = f.below(&format!("{class_name}."));
-            let behaviour = reader(&mut Raw(&path, &c.data))?;
-            behaviours.push((behaviour, start..requests.len()));
-            c.data.close(&path);
-        } else if c.name.starts_with("Torappu.Battle.Skills.") {
+        if c.name.starts_with("Torappu.Battle.Skills.") {
             f.reject(c.name, Skills("no registered skill behaviour"));
         }
     }
-    let scale = match short(main.name) {
-        "MeleeAttack" | "RangedAttack" | "MultiMeleeAttack" | "MultiRangedAttack" => {
-            Some("atk_scale")
-        }
-        "RangedHeal" | "Heal" => Some("heal_scale"),
-        _ => None,
-    };
+    let scale = ability::preview(main).1;
     d.ignore(Unused::Battle, &["_attachSignalIds"]);
     d.close(&own);
     Ok(SkillPart {

@@ -21,8 +21,8 @@ pub(crate) struct Count {
     pub used: i32,
     pub maximum: i32,
     pub addition: i32,
-    #[cfg_attr(not(test), expect(dead_code, reason = "T10 ammo recovery"))]
     pub recover_limit: Option<i32>,
+    recovered: i32,
     pub ready_to_reset: bool,
     pub skip_next: bool,
     pub ignore_until_cast: bool,
@@ -32,6 +32,26 @@ impl Count {
     pub fn reset(&mut self) {
         self.ready_to_reset = false;
         self.used = 0;
+        self.recovered = 0;
+    }
+    pub fn discard(&mut self, soft: bool) {
+        self.used = self.maximum + self.addition;
+        if !soft {
+            self.ready_to_reset = true;
+        }
+    }
+    pub fn recover(&mut self, amount: i32, skip_limit: bool) -> i32 {
+        if self.ready_to_reset {
+            return 0;
+        }
+        let mut amount = amount.min(self.used).max(0);
+        if !skip_limit {
+            let limit = self.recover_limit.unwrap_or(self.maximum + self.addition);
+            amount = amount.min((limit - self.recovered).max(0));
+            self.recovered += amount;
+        }
+        self.used -= amount;
+        amount
     }
     fn limit(&self) -> Fp {
         Fp::from((self.maximum + self.addition).max(1))
