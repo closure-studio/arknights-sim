@@ -63,17 +63,31 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     let all = of_units.iter().chain(&of_skills).chain(&of_talents);
     let none = all.filter(|name| read.get(*name).is_none_or(|row| row.0.is_none()));
     let none: Vec<_> = none.copied().collect();
-    // 32B256C is a native call edge but no FixedDirectionEnemy ships in the export.
-    let mut expected = [
-        &WITHOUT_MATERIAL[..],
-        &OF_OTHER_UNITS,
-        &["FixedDirectionEnemy"],
-    ]
-    .concat();
+    let mut expected = [&WITHOUT_MATERIAL[..], &OF_OTHER_UNITS].concat();
     expected.sort_unstable();
     let mut none = none;
     none.sort_unstable();
     assert_eq!(none, expected);
+}
+
+#[test]
+fn shipped_inline_enemies_and_null_skill_key() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let file = Path::new("data/levels/activities/act23side/level_act23side_01.json");
+    Log::load(|log| {
+        let level = log.json(file)?;
+        let f = |key: &str| Field::root(log, file, &level[key]);
+        let entries = data.enemy_entries(&prefabs, &f("enemyDbRefs"), Some(f("enemies")))?;
+        assert!(entries.position("enemy_1297_ymflag").is_some());
+        assert!(entries.position("enemy_1302_ymtro_2").is_some());
+        for id in ["enemy_10101_crgun", "enemy_10101_crgun_2"] {
+            let row = data.enemy_parameters(log, id, 0)?;
+            assert!(row.parameters.skills.iter().any(|s| s.prefab_key == "biu"));
+        }
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// What no layer defines is as EnemyData..ctor 442F958 leaves it, and an enemy holds one charge of SP

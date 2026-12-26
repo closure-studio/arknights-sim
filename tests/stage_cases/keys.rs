@@ -58,6 +58,11 @@ fn every_stage_of_the_baseline_loads() {
 }
 
 #[test]
+fn main_00_06_loads_with_a_blocking_cleared_story() {
+    Stage::load(&MIRROR, "main_00-06", &PREFABS).unwrap();
+}
+
+#[test]
 fn every_enemy_of_the_baseline_is_admitted() {
     let lost = lost(include_str!("../baseline/enemies.txt"), |line| {
         let key = line.strip_prefix("admitted ").unwrap();

@@ -575,6 +575,7 @@ pub struct Stage {
     pub(crate) random_seed: i32,
     pub(crate) map: TileMap,
     pub(crate) handbooks: super::schedule::Handbooks,
+    pub(crate) schedule: super::schedule::Definitions,
     pub(crate) waves: Vec<Wave>,
     pub(crate) branches: Branches,
     pub(crate) routes: Routes,
@@ -647,6 +648,7 @@ impl Stage {
         level.close();
 
         let mut spawns = BTreeSet::<&str>::new();
+        let mut required = BTreeSet::new();
         let mut used = BTreeSet::new();
         for action in waves
             .iter()
@@ -660,6 +662,7 @@ impl Stage {
             if action.action_type == 0 {
                 if let Some(key) = action.key.as_deref().filter(|k| !k.is_empty()) {
                     spawns.insert(key);
+                    required.insert(action.route_index as usize);
                 }
             }
         }
@@ -669,36 +672,12 @@ impl Stage {
         });
         let listed = routes.as_ref().map_or(&[][..], |routes| routes);
         let missing = |&i: &usize| matches!(listed.get(i), None | Some(Ok(None)));
-        if routes.is_ok() && used.iter().any(missing) {
+        if routes.is_ok() && required.iter().any(missing) {
             let path = "waves[].fragments[].actions[].routeIndex";
             let rule = "SPAWN requires an existing WALK or FLY route";
             log.refuse(file, path, Data(rule));
         }
-        for a in branches
-            .iter()
-            .flat_map(|v| v.values())
-            .flatten()
-            .flat_map(|p| &p.actions)
-        {
-            if matches!(a.action_type, 0 | 1)
-                && extra.as_ref().is_ok_and(|routes| {
-                    routes
-                        .get(a.route_index as usize)
-                        .is_none_or(Option::is_none)
-                })
-            {
-                log.refuse(
-                    file,
-                    "branches[].phases[].actions[].routeIndex",
-                    Data("require an existing extra route"),
-                );
-            }
-            if a.action_type == 0 {
-                if let Some(key) = a.key.as_deref().filter(|k| !k.is_empty()) {
-                    spawns.insert(key);
-                }
-            }
-        }
+        // A branch can supply a route alone (3362538); only dispatch resolves its spawn key.
         let enemies = refs.and_then(|refs| {
             let enemies = data.enemy_entries(prefabs, &refs, own)?;
             for key in &spawns {
@@ -728,6 +707,7 @@ impl Stage {
         }
         Ok(Self {
             stage_id: stage_id.into(),
+            schedule: super::schedule::definitions(),
             campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
             quiet_finish: data.quiet_finish.contains(stage_id),
             bgm: bgm?,

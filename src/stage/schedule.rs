@@ -1,14 +1,38 @@
 //! LevelData.WaveData, FragmentData and ActionData. Objects created by the scheduler are not deserialized.
 use super::GameData;
+use crate::engine::{
+    GameMode,
+    scheduler::{Execute, Preprocess, WaveHandler, WavePlugin},
+};
+use crate::parts::{HANDLERS, MODES, PLUGINS, PREPROCESSORS, find, schedule::EXECUTORS};
 use crate::read::Log;
 use crate::read::{
     Field, Object, Result,
-    Rule::{Data, Levels, Waves},
+    Rule::{Levels, Waves},
     Unused, every,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+
+#[derive(Clone)]
+pub(crate) struct Definitions {
+    pub mode: Arc<dyn GameMode>,
+    pub pre: Preprocess,
+    pub handler: &'static dyn WaveHandler,
+    pub plugins: Vec<Arc<dyn WavePlugin>>,
+    pub executors: &'static [Execute],
+}
+pub(super) fn definitions() -> Definitions {
+    let (_, make) = MODES.iter().find(|r| r.0 == 0).expect("default game mode");
+    Definitions {
+        mode: make(),
+        pre: find(PREPROCESSORS, "DefaultSchedulerPreprocessor").unwrap(),
+        handler: find(HANDLERS, "DefaultWaveHandler").unwrap(),
+        plugins: vec![find(PLUGINS, "DialogController").unwrap()()],
+        executors: EXECUTORS,
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Handbook {
@@ -99,8 +123,6 @@ pub(crate) struct Action {
     pub hidden_group: Option<Arc<str>>,
     pub random_group: Option<Arc<str>>,
     pub random_pack: Option<Arc<str>>,
-    pub random_type: i32,
-    pub refresh_type: i32,
     pub weight: i32,
     pub dont_block_wave: bool,
     pub force_block_wave_in_branch: bool,
@@ -108,7 +130,6 @@ pub(crate) struct Action {
     pub not_count_in_total: bool,
     pub use_extra_route: bool,
     pub extra_meta: Option<crate::engine::heap::Handle<crate::engine::Blackboard>>,
-    pub action_id: [i32; 4],
 }
 
 /// The constructor 4435C14. The reader below overwrites even absent serialized fields (5B6792C).
@@ -129,8 +150,6 @@ impl Default for Action {
             hidden_group: None,
             random_group: None,
             random_pack: None,
-            random_type: 0,
-            refresh_type: 0,
             weight: 0,
             dont_block_wave: false,
             force_block_wave_in_branch: false,
@@ -138,7 +157,6 @@ impl Default for Action {
             not_count_in_total: false,
             use_extra_route: false,
             extra_meta: None,
-            action_id: [0; 4],
         }
     }
 }
@@ -173,8 +191,7 @@ pub(crate) fn read_action(f: Field<'_>) -> Result<Action> {
     let hidden = text(&mut o, "hiddenGroup");
     let group = text(&mut o, "randomSpawnGroupKey");
     let pack = text(&mut o, "randomSpawnGroupPackKey");
-    let random = int(&mut o, "randomType");
-    let refresh = int(&mut o, "refreshType");
+    o.ignore(Unused::Battle, &["randomType", "refreshType"]);
     let weight = int(&mut o, "weight");
     let dont = flag(&mut o, "dontBlockWave");
     let force = flag(&mut o, "forceBlockWaveInBranch");
@@ -204,8 +221,6 @@ pub(crate) fn read_action(f: Field<'_>) -> Result<Action> {
         hidden_group: hidden?,
         random_group: group?,
         random_pack: pack?,
-        random_type: random?,
-        refresh_type: refresh?,
         weight: weight?,
         dont_block_wave: dont?,
         force_block_wave_in_branch: force?,
@@ -287,22 +302,15 @@ pub(super) fn fragment(
             let mut raw = field.object()?;
             let kind = a.action_type;
             // EMPTY is an intentional hole, not an unregistered component (2A37348).
-            if kind != 13 && crate::parts::schedule::executor(kind).is_none() {
+            if kind != 13 && EXECUTORS.get(kind as usize).is_none() {
                 return Err(raw.reject(
                     "actionType",
                     Waves("require a registered level action executor"),
                 ));
             }
-            if kind == 0
-                && a.key.as_deref().is_none_or(str::is_empty)
-                && a.count > 0
-                && a.random_group.is_none()
-            {
-                return Err(raw.reject("key", Data("SPAWN requires an enemy key")));
-            }
             match kind {
-                2 if !branch && !a.block_fragment => data.story(raw.get("key")?, stage_id)?,
-                2 | 3 => {
+                2 => data.story(raw.get("key")?, stage_id)?,
+                3 => {
                     return Err(raw.reject(
                         "actionType",
                         Levels("require the story playback completion source (T14)"),

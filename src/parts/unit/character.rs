@@ -148,7 +148,7 @@ impl UnitClass for CharacterClass {
         match state {
             // 2B70D78. Missing Born calls the continuation synchronously, unlike a short clip.
             Character::BORN => {
-                if battle.character(id).predefined && battle.fixed_frame_cnt() == 0 {
+                if battle.character(id).predefined && !battle.is_playing() {
                     battle.request_state(id, StateMachine::DEFAULT);
                     return;
                 }

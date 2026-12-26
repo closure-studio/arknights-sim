@@ -2634,7 +2634,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `engine/battle/lifecycle.rs` | 163 | 替换为一条离场流程（T6 已改）；干员和敌人各自的部分在 `parts/unit/` |
 | `engine/battle/player.rs` | 342 | 玩家表和共享记录留在 `player`；卡及预览归 `deck`，两层检查、建造、占格和扣款归 `deploy`，实时与回放归 `operation`。不再用坐标查队员或用队员下标表示实例 |
 | `engine/battle/push.rs` | 41 | 算力的部分移成节点，施力、保护期、请求失衡是公共服务；力表读 `gamedata_const`（T12 已改）：节点在 `parts/node/unit.rs`，施力、失衡、拉力在 `engine/battle/displace.rs` |
-| `engine/battle/scheduler.rs` | 343 | T13 已换主子驱动、可改队列和共享动作；`scheduler/` 分开执行、预览、登记与计数、分支和直接生成。`parts/schedule.rs` 按表找类型，复用 `sort::legacy_sort` |
+| `engine/battle/scheduler.rs` | 343 | T13 已换主子驱动、可改队列和共享动作；`scheduler/` 分开执行、预览、登记与计数、分支和直接生成。`parts/registry.rs` 登记模式、预处理、波处理器和插件，`stage/schedule.rs` 装配它们和执行器表；队列复用 `sort::legacy_sort` |
 | `engine/battle/select.rs` | 201 | `compare` 和格子、圆的几何计算保留，移到 `engine/battle/target/`；其余替换（T7 已改） |
 | `engine/battle/skill.rs` | 241 | 扣技力和登记的次序保留；其余按[“技能”](#24-技能)一章重写 |
 | `engine/coroutine.rs` | 365 | 保留；补“条件累计等待” |
@@ -2772,7 +2772,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 整列目标直接当施放目标 | T7 换掉触发器、选择器和范围 | T8（已改） | `spell.rs` 从输入目标开始，按能力的选择器重新取得名单 |
 | 技能的 `Casting` | T10 已删；`SkillClass`、`SkillBehaviour` 使用 T8 的能力、计时和校验 | T10 | 替换按登记人撤销，出手前后都带通道；动态能力读 `range_radius`，按实例或别名移除，逆序卸下 |
 | 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 已接：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12 已改）、等波次（T13）、重加全局 Buff（T14）齐了，才放开有复活的敌人 |
-| 等波次、等片段的检查点（3、4），赶场的检查点（9），不计总数的敌人，出生延迟 | `parts/checkpoint.rs` 的 `CHECKPOINTS`、`scheduler/{queue,ledger}.rs` | T12、T13（已改） | 3、4 读出生时的调度快照；9 需要 BossRush 模式的波次表和回收跟踪（`0x29795D4`）。主表不再过滤非零延迟和不计总数的敌人 |
+| 等波次、等片段的检查点（3、4），赶场的检查点（9），不计总数的敌人，出生延迟 | `parts/checkpoint.rs` 的 `CHECKPOINTS`、`scheduler/{queue,ledger}.rs` | T12、T13（已改） | 3、4 读出生时的调度快照；9 的查询和回收跟踪已接，T14 提供 BossRush 的波次表和模式实现（`0x29795D4`）。主表不再过滤非零延迟和不计总数的敌人 |
 | 状态、写门和手动推进 | T13 已拆 | T14 | 首推在状态 1，进入 2 后允许写；放弃可无结果，执行结算可先有结果。T14 接外层推进许可，不重复跑固定步（`0x26F06A8`、`0x26D40B4`） |
 | 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6（已改） | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
 | `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8（已改） | 攻击时间变化通知已装上的能力，已经开始的施放保留当时的时长 |
@@ -2841,8 +2841,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | `BObjectFollowerEnemy` 离场时打断宿主弹道（`0x2B58F88`） | `parts/unit/followers.rs` | T12（已改） | 例 `enemy_10102_crblt` |
 | 能力组件自己的状态，和它存下的主人 uid（`0x29E4D4C`、`0x2688590`） | `AbilityRef`、`AbilityPtr` 分别表示组件和带主人校验的引用 | T8（已改） | 弹道的能力是对组件的裸引用：单位离场、组件还没有换数据时，它仍然有效，`instanceUid` 是存下的那个，主人已锁不到。不能用“主人还在不在”或每次给数据的编号代替 |
 | 对象复用：裸引用在对象换了 uid 之后指到新单位；战局状态为 NONE 时取出的对象不登记（`0x26D9EA0`） | 干员可复用池槽；`ObjectPtr` 仍核对分配号。预览耗号但不登记，回放在开始处对齐记录锚点 | 裸引用 T9，预览 T11，加载次序 T14 | 存裸引用的零件用 `reference(id)`、`selector_owner`，不存 `InstanceId` |
-| `SwitchSide._alwaysShowEnemyHp`、`_markEnemyKilled` | T13 已接 | T13 | 换边后对敌人分别置显示标志、标击杀并设无害；标记不要求移出最终名单，另一节点 `MarkEnemyKilledAndUnharmful` 要求移出（`0x2A36A9C`） |
-| `SwitchToRebornState` 和有复活的敌人 | 节点已接；不据此放开敌人 | 节点 T10，敌人 T14 | 见第 28 章。T13 已接 `_rebornAfterWave`，按主表已出波数严格超过目标判断（`0x2B9BEB0`）；仍等 T14 重挂全局 Buff |
+| `SwitchSide._alwaysShowEnemyHp`、`_markEnemyKilled` | T13 已接 | T13 | 换边后两开关独立：前者只影响显示，不保存；后者给敌人标击杀并设无害，按回收策略保留最终名单席位。`MarkEnemyKilledAndUnharmful` 则要求移出（`0x334B334`、`0x334B350`、`0x2A36A9C`） |
+| `SwitchToRebornState` 和有复活的敌人 | 节点已接；不据此放开敌人 | 节点 T10，敌人 T14 | 见第 28 章。T13 已接 `_rebornAfterWave`：默认行从天赋黑板取 `after_wave_cnt`，没有才用 `_rebornAfterWaveCnt`；额外预设用自己的值。主表已出波数须严格超过进入时波数加该值（`0x2A83114`、`0x2A83508`、`0x2B9C7E0`）；仍等 T14 重挂全局 Buff |
 | 天赋 `ActiveTalent` | T10 已删；`TalentSpec` 给数，`TalentInstance` 保管宿主、订阅和次数，`TalentClass` 决定装卸 | T10 | 光环仍归 T8，同一步进入的目标按 uid 排序，保留 `REORDERED`（见第 40 章） |
 | 技能跨部署保留的次数和黑板 | `Players.shared` 按数据行保存次数和黑板；`SkillProgressHooker` 在离场时处理原地重部署 | T11（已改） | 复用槽位不保留施放态或上次能力工作板；`CastTokenSkill` 查关联卡库存 |
 | 动态能力的登记和逆序移除 | `deck::assign_card_data` 调 `register_dynamic`、`remove_dynamic` | T11（已改） | 首个生产调用是给卡片数据时的 `AssignDynamicAbility`（`0x2B5FDD4`）。重给数据前先移除旧绑定；新绑定读当前 GENERAL 范围（`0x2BCC558`） |
@@ -2867,9 +2867,14 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | `trap_055_tileblock` 的预制体 | 按名报缺；登场放置的规则已有 | 导出器 | `prefab_data` 没有召唤物目录，所以 `enemy_1526_sfsui` 整体不能加载。`a_giant_boss_blocks_the_tiles_beneath_it` 用别的召唤物 |
 | 敌人碰撞体的材质 `m_Material` | 文件里有就读，引用没有导出的按名拒绝 | 导出器 | 只有 `enemy_1236_bouncy_3` 引用了材质。设备上读到的是摩擦 0、弹性 1.0，导出后应得这两个数；没有引用的用 Unity 默认值 |
 | `SummonEnemyBehaviour` | T13 已登记 | T13 | 出生槽 6 从弹道黑板取键与偏移，调用非受管运行路生成，跟随者另存弹道指针（`0x2EC8020`） |
+| `SummonEnemiesFollowMyRoute`、`SummonEnemiesFollowMyRouteWithBuff` | T13 已接 `delay_summon` | T13 | 召唤协程归调度器；第一种按点位、偏移、距离与延迟逐个生成。第二种在循环内复制原参数，附加增益用原黑板和指定来源（`0x32AE398`、`0x32AF9CC`、`0x32AFC90`）。附带的 `TriggerAbility` 在受领者上查已挂能力（`0x33027EC`） |
+| `SummonEnemyToTileAbility` | 生成服务已有，能力未登记 | P6 | 22 种敌人、115 个关卡文件。接能力的选格、计时和生成调用，不再归 T13 |
+| `SummonEnemiesFollowBranchRoute`、`SummonEnemiesOnTargetTile`、`ModifyRuntimeRouteUseBranchRoute`、`SummonEnemyOnTargetTileWithRuntimeRoute`、`SummonTrackingEnemyWithFixedDirection` | T13 已登记并执行验证 | T13，移出 P6 | 分支全路生成包含末下标，返回末次结果。投射物没有追踪目标就取自身所在格。定向生成失败或类型不合即停（`0x32ADDCC`、`0x32B34FC`、`0x2A34164`） |
+| `Danmaku.Act3FunProjectileEnemy` | T13 登记具体类，继承定向移动步骤 | P6 | `enemy_5010_catrdg` 的仇恨规则归 P6；抽象基类 `FixedDirectionEnemy` 不是预制体入口 |
+| 调度器模式接线 | T13 已接 `Stage.schedule`、`critical_pause` | T14 | 选择模式时一并绑定预处理、处理器、插件。`RandomGroupSchedulerPreprocessor` 先抽全关，再按下标、同包、空键删除；默认不抽。保留 `advanced_wave_tag`；Act1Vase、ArkDexCapture 用 `add_total`。严重错误暂停普通固定步，不封手动推进 |
 | 弹道的出生延迟 `_randomDelayToBorn` | 规则和单元测试已有；带延迟的弹道按特效的名字拒绝 | 特效导出之后 | 特效和延迟共用 `randomTrivial`，特效预制体没有导出，不知道它抽几次。随包有 8 种：`heyak_s3`、`logos_t`、`oxi_s_3_heatwave`、`texas2_s3` 和它的剑雨、`sword_rain`、`enemy_bsnake`、`enemy_mcnist_multi` |
 | 弹道朝相机转（`0x2BFEA1C`，两个冻结位都没有） | 碰撞体在身体 y 轴上的圆照常装配，其余按 `_freezeRotationXY` 拒绝 | P6 | 数据里没有相机的朝向 |
-| 预置单位 | T11 做建造入口 | T14 | 难度、符文和加载次序在 T14 才有，之前继续拒绝 |
+| 预置单位、`ActivePredifinedInst` | T11 建造；T13 接动作 6、10、12 和节点 | T14 | 装卡时用 `GetAliasId` 填 `CharacterData.alias`，无预置别名才用角色键。按登记顺序只查第一张，按指定原因解隐藏，返回操作前是否隐藏（`0x2788E54`、`0x2788FFC`）；与预置实例命中合计须恰为一，沙盒允许零。难度、符文与加载次序仍归 T14 |
 | 剧情、对话、教程动作 | T13 已接执行器、回调和波插件 | T14 | 接播放源、全局开始及结束标志、回放许可与命令。真正播放、预置和模式事件未接齐前按需拒绝（`0x2A3F668`、`0x2A406F0`） |
 | 直接生成的上游 | T13 已有宿主、NPC、数组和延迟入口 | T14 | 对话及 AVG 的 NPC（`0x2DEB490`、`0x2E27454`），脚本管理器的带宿主路线（`0x2920620`、`0x2933684`），脚本数组路线（`0x2E0F1B0`）复用 `scheduler/summon.rs` |
 
@@ -2916,7 +2921,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 |---|---|---|
 | `stage/squad.rs::DeckInput`、`parameters.rs` | 组牌时收集宿主及召唤物的两份配置、模组黑板和弹道依赖；预置摆放不等于给一张角色卡 | `player_uid_flags_and_preset_indices`、`master_copy_is_exact_then_overrides_run_in_input_order` |
 | `battle/deck.rs`、`parts/card` | 来源换原价、三趟重算、持有修饰、跨部署共享板。卡片类和四种修饰由代码构造，非序列化组件 | `deck_tests` 的价格、计时、库存、持有和重赋用例 |
-| `battle/deploy.rs`、`battle/device.rs` | 卡、直建及预置共用落格；每局单独存格覆盖。T12 已接路线重算和静态阻挡；T13 接脚本调用；T14 接难度、符文、绑定组、模式库存、全局重挂及批量更新。没有所需服务时不准整局加载 | `deck_tests::placement` 的附格、路网否决、绑定、集结和库存用例用构造的战局，不是关卡实录 |
+| `battle/deploy.rs`、`battle/device.rs` | 卡、直建及预置共用落格；每局单独存格覆盖。T12 已接路线重算和静态阻挡；T13 已接脚本调用和按别名激活；T14 接预置卡别名、难度、符文、绑定组、模式库存、全局重挂及批量更新。没有所需服务时不准整局加载 | `deck_tests::placement` 的附格、路网否决、绑定、集结和库存用例用构造的战局，不是关卡实录 |
 | `parts/registry.rs`、`parts/unit`、`parts/tile.rs` | 组件、单位和内联条件分别按各自的类表读取。格子过滤 7 先取仇恨前缀，不足即查最近空格（含空前缀），再仅对未占的后缀做 `Next(i,n)` 交换；宽度 1 不耗随机数（`0x2B32104`、`0x2B34DAC`、`0x68E20FC`） | `prefab/shipped.rs`、`prefab/card_tests.rs`、`prefab/ability/tests.rs`、`filter_seven_refills_only_the_unclaimed_suffix` |
 
 `tests/prefab_records.txt` 只决定测试导出。组件读成功不等于整套依赖可运行：例如 `svash2_s_3[deck_build]` 的 `AssignValueToBB`、`FilterByBlackboardValue` 仍按类名报缺件。未导出项在 `NO_CARD_RECORD` 和 `BUILD_GATES` 标明来源；不拿测试记录补正式 `prefab_data`。

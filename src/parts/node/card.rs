@@ -254,15 +254,15 @@ impl ActionNode for Command {
             // 31D50F4, 31D5390, 31D4E64. A period change is not a queued rate modifier.
             Action::AddTimer(key, n, p, locked, flag) => {
                 let locked = flag.as_ref().and_then(|k| data.truth(k)).unwrap_or(*locked);
-                b.modify_cost_timer(id, Some((*p, number(key, *n), locked)));
+                return b.modify_cost_timer(id, Some((*p, number(key, *n), locked)));
             }
-            Action::RemoveTimer => b.modify_cost_timer(id, None),
+            Action::RemoveTimer => return b.modify_cost_timer(id, None),
             Action::Rate(key, n, mul) => {
                 let rate = number(key, *n);
                 if rate <= 0. {
                     return false;
                 }
-                b.multiply_cost_period(id, if *mul { rate } else { 1. / rate });
+                return b.multiply_cost_period(id, if *mul { rate } else { 1. / rate });
             }
             Action::Root(mask, all) => {
                 let on = |tile| b.tile(tile).buildable == *mask;

@@ -127,7 +127,7 @@ impl BattleController {
 
     /// 26EE304–3E0: the mode, not the driver, owns the decision to call OnTick.
     pub(crate) fn fixed_update(&mut self, paused: bool, always_move: bool) {
-        if self.is_playing() && (!paused || always_move) {
+        if self.is_playing() && (always_move || !paused && !self.critical_pause()) {
             self.mode.clone().tick(self, |b| b.step_frame(|_, _| {}));
         }
     }

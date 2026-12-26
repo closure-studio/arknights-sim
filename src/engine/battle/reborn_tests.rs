@@ -40,10 +40,19 @@ pub(super) fn grant(b: &mut BattleController, id: InstanceId, manual: bool) {
 #[test]
 fn a_rebirth_waits_past_its_requested_wave() {
     let (mut b, id) = charged();
-    grant(&mut b, id, false);
+    let mut spec =
+        super::ability_component_tests::talent(crate::entity::ComponentKey(0), None, false);
+    let (data, prefabs) = &*super::side_tests::DATA;
+    crate::stage::prefab::shipped::pope_reborn(data, prefabs, &mut spec);
+    assert_eq!(spec.raw.int("after_wave_cnt"), Some(1));
+    let i = b.unit(id).talents.len();
+    b.unit_mut(id)
+        .talents
+        .push(crate::entity::TalentInstance::new(spec));
+    b.mount_talent(id, i, true);
     b.suicide(id, false, false);
-    let u = &mut b.unit_mut(id).rebirth;
-    u.current.as_mut().unwrap().after_waves = Some(1);
+    let u = &b.unit(id).rebirth;
+    assert_eq!(u.current.as_ref().unwrap().after_waves, Some(1));
     let before = u.remaining;
     let wave = u.entered_wave;
     b.scheduler_mut(scheduler::MAIN).completed_waves = wave + 1;

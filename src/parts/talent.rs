@@ -297,6 +297,9 @@ impl TalentClass for Grant {
         }
         let index = t.uses as usize;
         let mut data = self.base.clone();
+        if let Some(after) = &mut data.after_waves {
+            *after = board.int("after_wave_cnt").unwrap_or(*after);
+        }
         let mut duration = board.number("duration").unwrap_or(1.);
         let mut ratio = board.number("hp_ratio").unwrap_or(1.);
         if index <= self.extra.len() {

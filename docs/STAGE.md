@@ -49,7 +49,7 @@ awk '
 
 ## 支持集和加载失败
 
-**严格加载。** 在上述运行条件下，加载成功就运行到胜或负。不等出怪才决定支持与否，也不接受只跑一段的关卡。即使某个 SPAWN 在预计败北之后，它用的路线、敌人数据和预制体也须通过加载检查（[src/stage/level.rs](../src/stage/level.rs) 的 `Stage::parse`）。
+**加载和执行的边界。** 主波次中有键的 SPAWN 即使排在预计败北之后，也要检查敌人引用和路线。分支可能只供取路，不能据此要求它的敌人也在表中。实际生成时才发现缺键或缺路的，由 `spawn_error` 报告，普通固定步暂停；这不是当场判负。缺路的预览当场完成，不阻塞片段。见 [Stage::parse](../src/stage/level.rs) 和 [spawn_enemy](../src/engine/battle/scheduler/spawn.rs)。
 
 普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），不跳过任何条目：每个关卡行、每个敌人预制体，以及 `character_table` 的每名干员（没有预制体的只试一个配置，有的试各阶段、技能等级和模组的组合）都各有一段，写明能加载，或列出全部原因及其类别；随后是各类条目的合计和按原因的汇总（失败数、条目数），最后是能加载的键。同一份数据的输出逐字节相同。键的基线在 `tests/baseline/`，由 [tests/stage_cases/keys.rs](../tests/stage_cases/keys.rs) 逐键核对，只能增加。下列数量只对 `eac2158d` 和本版 `prefab_data/` 成立（[examples/support_census.rs](../examples/support_census.rs)）。
 
@@ -91,7 +91,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `battle_misc_table`（`misc`） | effectBlacklist、particleEffectManagerConfigs；`miscConfig` 忽略 palsyOverflowEffect、defaultDozeAnimPlaybackSpeed、defaultDozeAnim、AUTOCHESS；prdBaseProbs 等 P6 |
 | 关卡根、`options`（`level_rules`、`options`） | 根的 levelId、bgmEvent、environmentSe；选项的 characterLimit、initialCost、maxCost、costIncreaseTime |
 | 地块、波次和片段（`tile_map`、`waves`） | 地块的 buildableType；波次和片段的 name |
-| 动作（`action`） | isValid；非 SPAWN 的 count、interval、routeIndex、autoPreviewRoute、autoDisplayEnemyInfo；类型 5 的 key |
+| 动作（`action`） | isValid、actionId、randomType、refreshType；非 SPAWN 的 count、interval、autoPreviewRoute、autoDisplayEnemyInfo；除 SPAWN 和预览外的 routeIndex |
 | 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
 | `EnemyData`（`EnemyRow::read`） | name、description、numOfExtraDrops |
 | `attributes`（`EnemyRow::read`） | spRecoveryPerSec。12 个免疫成员（`IMMUNITIES`，`src/entity/flags.rs`）为真时各记一次永久的免疫计数，见「免疫」 |
@@ -132,15 +132,15 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | `waves[]`、`branches{}.phases[]` | 可以有空波、空片段。两级延迟、`maxTimeWaitingForNextWave`、advancedWaveTag 照读。分支动作不能带 randomSpawnGroupKey：原版在那里用 `UnityEngine.Random`，抽值无法确定。 |
 | 动作 | `actionType` 在 `src/parts/schedule.rs` 中有执行器，或是空槽 EMPTY（13）。播放剧情、对话、操作教程、预置和战斗事件的几种等 T14，按名拒绝。成员都可缺省，`managedByScheduler` 缺省为假。文件里的 notCountInTotal、useExtraRoute、extraMeta、isValid、actionId 原版会改写，不读。 |
-| SPAWN | `count` 大于 0 而没有随机组的，key 不能为空，须是关卡里的敌人。主波次的 routeIndex 指向 `routes[]`，分支的指向 `extraRoutes[]`，都不得是占位（2）。 |
-| STORY | key 必须命中剧情行，disabled 为假，repeatable 为真。condition 的 minProgress、maxProgress、minPlayerLevel 依次为 0、−1、1；requiredFlags、excludedFlags 为空数组；requiredStages 只有本 stageId 一项，minState 为 0，maxState 为 1。 |
+| SPAWN | 主波次有键时，须是关卡里的敌人，routeIndex 须指向 `routes[]` 中的步行或飞行路线。空键占位、预览、分支的键和 `extraRoutes[]` 下标不做这项检查。随机组预处理由模式选用，先抽完所有组，再逐片段删落选项、同包项和所有空键项。 |
+| STORY | 主波和分支都允许通关后不播放的剧情。即使 `blockFragment` 为真也在分派当帧扣回阻塞数（`main_00-06`，`0x2A3F3D8`）。key 必须命中剧情行，disabled 为假，repeatable 为真。condition 的 minProgress、maxProgress、minPlayerLevel 依次为 0、−1、1；requiredFlags、excludedFlags 为空数组；requiredStages 只有本 stageId 一项，minState 为 0，maxState 为 1。 |
 
 | 路线和敌人（`src/stage/level.rs` 的 `route`、`checkpoint`；`src/stage/enemy/`） | 通过条件 |
 |---|---|
 | SPAWN 所用 `routes[]` | startPosition、endPosition 和有位置的检查点（0、6、8、10）在图内。allowDiagonalMove、三个 visitEvery 开关、spawnOffset、spawnRandomRange 照读，走不通不是加载错误。 |
-| `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0 至 10。3、4 比较敌人出生时的片段和波次起点；9 要 BossRush 的波次表，用到它的关卡等 T14。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
+| `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0 至 10。3、4 在玩家固定时间首次达到出生快照中的片段、波次起点加等待时长时放行（`main_00-03` 的 15、25 秒和 `main_00-11` 第三波的两个 30 秒）；9 的查询与回收跟踪已接，波次表等 T14 的 BossRush 模式。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
 | 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过；它自带整行数据，后来版本才有的成员可以不写。引用和自带的由同一个函数 `enemy_rows` 列出，装配和参数查询共用。分支和召唤可以用其中任何一个，所以没有动作提到的也要能加载。等级取所求等级以内的各行依次叠加，遇到第一个更高的就停（`0x442F898`）。 |
-| 每个敌人的数据 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义则拒绝（`0x442F7D4`）。notCountInTotal 和 `_delayToBorn` 由调度器读，不再拒绝。 |
+| 每个敌人的数据 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义则拒绝（`0x442F7D4`）。`notCountInTotal` 排除总数和受管名单，`_delayToBorn` 和 `_onlyDelayToBornOnTileStart` 决定建队时的出生补偿。 |
 | `enemy_database.enemies[]` | key 唯一。lifePointReduce 为非负整数，levelType 为普通（0）、精英（1）、首领（2）或未定义（算普通；首领的元素上限加 1000，`0x26860A8`）。motion、moveSpeed、skills、talentBlackboard、spData、viewRadius 照读。 |
 | 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
@@ -238,10 +238,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 ### 调度和出怪
 
 1. `StartGame` 在 F0 同步启动调度协程，进入第 0 波并让出，首次恢复在 F1 阶段 7。调度等待用 [P2 协程](COROUTINES.md)：`N(t) = max(1, roundTiesEven(f32(t / dt)))`，所以波次前后各等零秒也各用一次恢复（RVA `0x2A31050`、`0x26F9928`）。
-2. 每片段单独建队列。令 `b = action.preDelay + fragment.preDelay`，片段延迟不另等。SPAWN 先按 `b + interval × i` 展开，i 从 0 开始；若自动预览，再追加 `b - 3` 和 `(b - 3) + 0.3` 两项类型 1。STORY 和敌情展示各只在 b 加一项。各步用 `f32`。原生快排只比偏移，闭区间取偏左中点作枢轴，等值也交换，不是稳定排序（RVA `0x2A31558`、`0x2A3BF28`、`0x682693C`）。
-3. 前一偏移初始为 0，仅正差值等待 `N(差值)`；每个分派项还占一次恢复。**每个实际分派的队列项先记一条 `action`**，下标是排序后的位置。预览分配 UID 并在同一次恢复中回收，`TickEvent` 中没有预览对象；出怪另取 UID 并依次记 `foot`、`spawn`（RVA `0x2A39768`）。
+2. 每片段单独建队列。令 `b = action.preDelay + fragment.preDelay`，片段延迟不另等。查到 SPAWN 的敌人时先做一次 `b = max(0, b - delayToBorn)`。按 `b + interval × i` 展开，i 从 0 开始；若自动预览，再追加 `b - 3` 和 `(b - 3) + 0.3` 两项类型 1。显式预览用 `b` 和 `b + 0.3`。STORY 和敌情展示各只在 b 加一项。各步用 `f32`。原生快排只比偏移，闭区间取偏左中点作枢轴，等值也交换，不是稳定排序（RVA `0x2A31558`、`0x2A3BF28`、`0x682693C`）。
+3. 前一偏移初始为 0，仅正差值等待 `N(差值)`；每个分派项还占一次恢复。**每个实际分派的队列项先记一条 `action`**，下标是排序后的位置。预览有自己的 UID 和路线游标，回收前调用完成回调；出怪另取 UID 并依次记 `foot`、`spawn`（RVA `0x2A39768`）。
 4. Map 独用 `LegacyRandom(level.randomSeed)`，不是战斗种子。按出怪顺序先 x 后 y 在各轴 `[-r,r]` 取偏移，即使范围为零也抽两次。格心加抖动后存为位置 p；游标定位点 `L = pos + (-抖动)`，不是脚点（RVA `0x2965E18`、`0x29829DC`、`0x2B866CC`）。
-5. `_DoSpawn` 先加出怪计数，再创建敌人，依次加入波次和最终名单，**两次追加都完成、让出前**才记 `spawn`。原生 `spawnOut` 还没追加；参考取紧随其后的同局同帧同阶段 `_DoSpawn iterOut`（状态 0 → 2，返回 1，WaitForFixedUpdate）。提取器要求九槽差为 `(1,1,0,0,0,0,0,0,0)`，只用来校验，绝不用差值补算（RVA `0x2A3C948–0x2A3CC44`）。
+5. `_DoSpawn` 先取序号，再创建敌人。受管、计入总数且出生后仍存活的进入最终名单；没设 `dontBlockWave` 且不是分支或分支指定了 `forceBlockWaveInBranch` 时才同时阻塞波次。以下是两次追加都发生的参考记录：追加完成、让出前才记 `spawn`。原生 `spawnOut` 还没追加；参考取紧随其后的同局同帧同阶段 `_DoSpawn iterOut`（状态 0 → 2，返回 1，WaitForFixedUpdate）。提取器要求九槽差为 `(1,1,0,0,0,0,0,0,0)`，只用来校验，绝不用差值补算（RVA `0x2A3C948–0x2A3CC44`）。
 
 ### 回收计数和脚点
 
@@ -314,7 +314,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
 | 黑板 | [blackboard.rs](../src/engine/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
 
-空键和非可打印 ASCII 键均拒绝。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
+键为 `null` 的行跳过（`0x4351BA0`，如 `enemy_10101_crgun` 的 `biu`）；空字符串和非可打印 ASCII 键仍拒绝。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
 
 **模组。** `Member.module` 为 `None` 或 `Module { id, level }`，`id` 是 `uniEquipId`，`level` 从 1 计。
 
@@ -387,7 +387,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `FinishBuff`、`FinishDerivedBuff` | 结束本增益（`0x31AF574`）；结束由它派生的增益（`0x31B0C64`）。`_updateOverrideMap` 为真时同组的下一个当场接上 | |
   | `ClearAllBuffs` | 按加上的次序逐个结束并收尾键不在 `_retainedBuffsWhenClear` 中的增益，前一个收尾之后才轮到下一个（`0x275AB90`）。其间各组不更新，等待中的增益不会接上（`0x275B1DC`）；最后，收尾带来的增益若键不在名单中也离开，没有 `buff_off`，也不收尾（`0x275B480`–`574`、`0x275B6E0`–`F8`） | |
   | `SwitchMode` | 切换到黑板的 `mode`，没有则为 `_modeIndex`；`_restoreDefault` 时回到默认模式（`0x31D7184`）。`_restartFSM` 见「模式切换」 | 不在干员自己给自己的增益上；技能进入 SKILL 时的 `_restartFSM` |
-  | `TriggerAbility` | 施放自己的一个共用能力或天赋的 ActiveBuffAbility，不论它是否就绪（`0x268DC1C`）。`_castDirectly` 为假时以自己为目标，须已就绪，即没有施放也没有效果（`0x268D9C0`、`0x303B484`），否则正在进行的施放不变；接受时多写一行 `cast`（100-p57-k，seq 91365）。名称取黑板的 `ability_name`，没有则取 `_abilityName`（`0x3302554`），与能力的 `namedAsAlias` 比较，该项为空则比较对象名（`0x2688A3C`）；空名什么都不施放（`0x33027C4`）。施放被拒绝时节点仍为真，除非 `_useCastResult` | 不在干员自己给自己的增益上；`_ownerType`、`_targetType` 不为 BUFF_OWNER；`_useFirstActiveAbility`、`_triggerHostAbility`；没有这样的能力或有两个；`_castDirectly` 为假而不是 ActiveBuffAbility |
+  | `TriggerAbility` | 施放自己的一个共用能力或天赋的 ActiveBuffAbility，不论它是否就绪（`0x268DC1C`）。`_castDirectly` 为假时以自己为目标，须已就绪，即没有施放也没有效果（`0x268D9C0`、`0x303B484`），否则正在进行的施放不变；接受时多写一行 `cast`（100-p57-k，seq 91365）。名称取黑板的 `ability_name`，没有则取 `_abilityName`（`0x3302554`），与能力的 `namedAsAlias` 比较，该项为空则比较对象名（`0x2688A3C`）；空名什么都不施放（`0x33027C4`）。运行时按挂载顺序取实际受领者或宿主的首个同名能力，召唤物也一样（`0x33027EC`）；找不到返回假。已尝试施放后，除非 `_useCastResult`，否则节点为真 | `_ownerType`、`_targetType` 不为 BUFF_OWNER；`_useFirstActiveAbility` |
   | `InterruptCharacterSkill` | 技能正在生效时停止其能力：施放以原因 1 结束，给出的增益失效，计时归零（`0x31D7F24`、`0x303B6A8`） | 四个选项；进入 SKILL 的技能 |
   | `OnRallyPointLikeReborn` | 重新进入光环：范围光环收回增益，下一次阶段 6 再进入；全场光环收回后当场重新给出（`0x2B6E798`、`0x307FCF0`）。阻挡不变（100-p57-k，seq 87661–87678） | |
   | `ClearCharacterSp` | 对自己施加一个减去全部 SP 的修正，回复计时重新开始（`0x3330C8C`）。本来就没有 SP 或没有技能时，这次修改不生效，写一条原因为 0 的 `cancel`（100-p57-k，seq 87667） | |
@@ -398,7 +398,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | `_useSourceDirection` |
   | `InstantKill` | 结束目标，`_killSource` 时结束来源，并返回它是否仍存活（`0x322B0C8`）。依次看：`_noReason` 以原因 7 离场；`_markReachExit` 以原因 1 离场，`_switchState` 时先进入 REACH_EXIT，只有这样才继续往前走（`0x2B93DD0`）；否则自杀（`0x27B9380`），增益和 Undeadable 都救不了（`0x27BD5E4`、`0x27BD8C0`），`_noSource` 时原因是 8 | `_skipReborn`（等 T10）；`_withdrawIfRallyPoint`（等 T11） |
   | `SetDisappear` | 只对敌人（`0x334D858`）：先发 28 或 43，再改标志；消失时进入 DISAPPEAR，出现时强制转向路线（`0x273BBA8`、`0x2B87EFC`）。消失的单位不能被另一方选中、受伤或阻挡，走不动，游标的等待照常计时 | |
-  | `SwitchSide` | 注销，改阵营，再登记到各表末尾（`0x2BCF81C`）。阵营取黑板的 `value`，没有则为 `_sideType`（`0x334B27C`） | 不是单一阵营的值 |
+  | `SwitchSide` | 注销，改阵营，再登记到各表末尾（`0x2BCF81C`）。阵营取黑板的 `value`，没有则为 `_sideType`。换边后 `_markEnemyKilled` 对敌人记一次击杀并设无害，是否保留在最终名单按回收策略；独立的 `_alwaysShowEnemyHp` 只影响显示（`0x334B27C`、`0x334B334`、`0x334B350`） | 不是单一阵营的值 |
 
 - *节点的执行。* `run_actions`（[action.rs](../src/engine/action.rs)）与 `ActionUtil.RunActions`（`0x3377290`）相同：上一个结果从真开始；节点不允许本次来源（`allowedSource`，`0x33774C0`）或执行条件不满足（`0x33774D4`）时，列表到此为止并返回假；否则执行它，用它的结果取代上一个。所以节点返回假并不结束列表：其后 `AlwaysNext` 总是执行，`IfNot` 只在上一个为假时执行，两者都返回真，其余节点要求上一个为真（`0x33771BC`）。空列表返回真。例如 `Evade`、`IfNot`、`CreateBuff` 只反击没有被闪避的命中。
 - *事件的遍历。* 除 `ON_BUFF_START` 和 `ON_BUFF_FINISH` 外，事件都由 `raise` 发起（`0x27614C8`、`0x2762CA0`、`0x2764230`、`0x2763964`、`0x276B8F8`、`0x276BDF4`）：取增益列表的副本，按 UID 次序，轮到时再查该增益是否生效（`0x27616EC`、`0x2762EC4`、`0x276446C`、`0x2763BAC`、`0x276BB40`、`0x276C038`），所以在遍历中失效的不再收到；倍率、伤害和取消原因依次传给下一个节点和下一个增益，下一次命中重新开始。已失效的增益在遍历之后收尾，没有任何节点时也一样，只有 `ON_POST_TRY_SET_HP_ZERO` 在没有生效的增益有非空列表时不收尾（`0x276BEC4`、`0x273F13C`）。每个增益对每个事件各记一个深度：在自己的节点中再次收到同一事件最多到两层，`ON_TARGET_KILLED` 为十层，再深就跳过它的节点（`0x2741C84`、`0x274B2E8`）；别的增益和别的事件不受影响。

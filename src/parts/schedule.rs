@@ -1,43 +1,13 @@
 //! The scheduler looks up a class or an action number. No special mode in the queue.
 use crate::engine::scheduler::{
-    self, ActionRef, Done, Execute, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
+    self, ActionRef, Done, Execute, Sid, WaveHandler, WavePlugin, WaveRef,
 };
 use crate::engine::{
-    Arg, BattleController as B, BattleEvent, DefaultGameMode, GameMode, Routine, Step,
-    wait_for_fixed_seconds,
+    Arg, BattleController as B, BattleEvent, Routine, Step, wait_for_fixed_seconds,
 };
 use crate::stage::schedule::Wave;
-use std::sync::Arc;
 
-type Factory<T> = fn() -> Arc<T>;
-
-pub(crate) fn game_mode(number: i32) -> Option<Arc<dyn GameMode>> {
-    const MODES: &[(i32, Factory<dyn GameMode>)] = &[(0, || Arc::new(DefaultGameMode))];
-    MODES.iter().find(|r| r.0 == number).map(|r| r.1())
-}
-const PREPROCESSORS: &[(&str, Preprocess)] = &[
-    ("SchedulerPreprocessor", |_, _, _| {}),
-    ("RandomGroupSchedulerPreprocessor", |b, waves, _| {
-        random_groups(b, waves)
-    }),
-];
-pub(crate) fn preprocessor(key: &str) -> Option<Preprocess> {
-    super::registry::find(PREPROCESSORS, key)
-}
-const HANDLERS: &[(&str, &dyn WaveHandler)] = &[("DefaultWaveHandler", &DefaultWaves)];
-pub(crate) fn handler(key: &str) -> Option<&'static dyn WaveHandler> {
-    super::registry::find(HANDLERS, key)
-}
-pub(crate) fn default_preprocessor() -> Preprocess {
-    preprocessor("SchedulerPreprocessor").unwrap()
-}
-pub(crate) fn default_handler() -> &'static dyn WaveHandler {
-    handler("DefaultWaveHandler").unwrap()
-}
-pub(crate) fn default_plugins() -> Vec<Arc<dyn WavePlugin>> {
-    vec![plugin("DialogController").unwrap()]
-}
-struct DefaultWaves;
+pub(super) struct DefaultWaves;
 impl WaveHandler for DefaultWaves {
     fn skipping(&self, b: &B, s: Sid) -> bool {
         b.scheduler(s).skipping
@@ -54,8 +24,10 @@ impl WaveHandler for DefaultWaves {
 }
 
 /// 2A498D8. Only preprocessing uses the battle's weighted draw. A branch does not run this pass.
-fn random_groups(b: &mut B, waves: &mut [Wave]) {
-    for f in waves.iter_mut().flat_map(|w| &mut w.fragments) {
+pub(super) fn random_groups(b: &mut B, waves: &mut [Wave]) {
+    let mut removals = Vec::new();
+    for f in waves.iter().flat_map(|w| &w.fragments) {
+        let mut drop = Vec::new();
         let eligible = |t| matches!(t, 0 | 6 | 13);
         let mut groups = Vec::new();
         for a in &f.actions {
@@ -84,32 +56,36 @@ fn random_groups(b: &mut B, waves: &mut [Wave]) {
                 .random_imp()
                 .uniform_with_weight(&weights)
                 .map(|i| rows[i].0);
-            let losers = rows
-                .into_iter()
-                .filter(|(i, _)| Some(*i) != winner)
-                .collect::<Vec<_>>();
-            let mut drop = losers.iter().map(|(i, _)| *i).collect::<Vec<_>>();
-            for (_, a) in losers {
-                if let Some(pack) = a.random_pack.as_ref().filter(|p| !p.is_empty()) {
-                    drop.extend(f.actions.iter().enumerate().filter_map(|(i, other)| {
-                        (Some(i) != winner && other.random_pack.as_ref() == Some(pack)).then_some(i)
-                    }));
+            // An empty winner stays among the deletions and takes its pack with it.
+            for (i, a) in rows {
+                if Some(i) != winner || a.key.as_deref().is_none_or(str::is_empty) {
+                    drop.push(i);
                 }
             }
-            drop.sort_unstable();
-            drop.dedup();
-            for i in drop.into_iter().rev() {
-                f.actions.remove(i);
-            }
         }
-        f.actions.retain(|a| {
-            !eligible(a.action_type) || a.key.as_deref().is_some_and(|k| !k.is_empty())
-        });
+        removals.push(drop);
+    }
+    for (f, mut drop) in waves
+        .iter_mut()
+        .flat_map(|w| &mut w.fragments)
+        .zip(removals)
+    {
+        drop.sort_unstable();
+        let packs = drop
+            .into_iter()
+            .rev()
+            .filter_map(|i| f.actions.remove(i).random_pack)
+            .filter(|p| !p.is_empty())
+            .collect::<std::collections::BTreeSet<_>>();
+        f.actions
+            .retain(|a| a.random_pack.as_ref().is_none_or(|p| !packs.contains(p)));
+        f.actions
+            .retain(|a| a.key.as_deref().is_some_and(|k| !k.is_empty()));
     }
 }
 
 /// The playback owner supplies the commands and clocks; only scheduling belongs here.
-struct Dialog;
+pub(super) struct Dialog;
 impl WavePlugin for Dialog {
     fn has_before(&self, b: &mut B, s: Sid) -> bool {
         b.mode.clone().has_dialog(b, s, true)
@@ -143,31 +119,11 @@ fn plugin_dialog(s: Sid, before: bool) -> Routine {
         Step::Done
     })
 }
-pub(crate) fn plugin(key: &str) -> Option<Arc<dyn WavePlugin>> {
-    const PLUGINS: &[(&str, Factory<dyn WavePlugin>)] =
-        &[("DialogController", || Arc::new(Dialog))];
-    super::registry::find(PLUGINS, key).map(|p| p())
-}
-
-/// Scheduler._InitActionExecutors 2A2E364. EMPTY has no entry.
-const EXECUTORS: &[(i32, Execute)] = &[
-    (0, spawn),
-    (1, preview),
-    (2, story),
-    (3, story),
-    (4, music),
-    (5, info),
-    (6, activate),
-    (7, opera),
-    (8, trigger),
-    (9, parse),
-    (10, withdraw),
-    (11, dialog),
-    (12, show),
+/// Scheduler._InitActionExecutors 2A2E364, indexed by ActionType. EMPTY (13) has no entry.
+pub(crate) const EXECUTORS: &[Execute] = &[
+    spawn, preview, story, story, music, info, activate, opera, trigger, parse, withdraw, dialog,
+    show,
 ];
-pub(crate) fn executor(kind: i32) -> Option<Execute> {
-    EXECUTORS.iter().find(|r| r.0 == kind).map(|r| r.1)
-}
 
 fn once(
     effect: impl Fn(&mut B)
@@ -246,7 +202,7 @@ fn info(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 fn activate(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         let key = b.action_data(&a).key.clone().expect("preset alias");
-        b.activate_predefined(&key);
+        b.activate_predefined(&key, "deck_default_hidden");
         complete(b, &a, &done);
     })
 }
@@ -259,7 +215,7 @@ fn withdraw(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 }
 fn show(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
-        b.reveal_cards(None);
+        b.reveal_cards(None, "deck_default_hidden");
         complete(b, &a, &done);
     })
 }

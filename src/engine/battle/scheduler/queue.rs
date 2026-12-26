@@ -1,4 +1,4 @@
-use super::{Action, ActionRef, Arg, B, BattleEvent, Event, Routine, Sid, Step, WaveRef, schedule};
+use super::{Action, ActionRef, Arg, B, BattleEvent, Event, Routine, Sid, Step, WaveRef};
 use crate::engine::{wait_for_fixed_seconds, wait_while_fixed, wait_while_for_fixed_seconds};
 use crate::sort::legacy_sort;
 use std::sync::Arc;
@@ -106,8 +106,7 @@ impl B {
     }
     pub(super) fn dispatch_action(&self, s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
         let kind = self.action_data(&a).action_type;
-        let execute =
-            schedule::executor(kind).unwrap_or_else(|| panic!("No action executor at slot {kind}"));
+        let execute = self.stage().schedule.executors[kind as usize];
         execute(s, a, done)
     }
 }

@@ -46,7 +46,6 @@ macro_rules! steps {
                 None
             }
             fn follows_object(&self) -> bool { false }
-            fn fixed_direction(&self) -> bool { false }
             /// Whether it is a FootballEnemy.
             fn is_football(&self) -> bool {
                 false
@@ -196,6 +195,8 @@ steps! {
         end_pull(source: ObjectPtr) = BattleController::common_end_pull;
         /// FallDown of an enemy (slot 236) into the hole at `tile`. Whether it does.
         fall_down(tile: GridPosition, mode: MotionMode) -> bool = BattleController::common_fall_down;
+        /// SetFixedMoveDirection (2BA4D14); false if the class does not accept a direction.
+        set_fixed_direction(direction:Vec2) -> bool = |_:&mut BattleController,_,_|false;
         /// _MoveByRoute of an enemy (slot 238).
         move_by_route(dt: f32) = BattleController::common_move_by_route;
         /// OnRootTileChanged of an enemy (slot 241), which stands on `tile` now.

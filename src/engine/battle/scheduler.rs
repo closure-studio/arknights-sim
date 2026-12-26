@@ -13,7 +13,6 @@ use crate::engine::{
     heap::{Handle, Heap},
     wait_while_fixed, wait_while_for_fixed_seconds,
 };
-use crate::parts::schedule;
 use crate::stage::enemy::EnemyEntry;
 use crate::stage::schedule::{Action, Fragment, Wave};
 use crate::trace::Event;
@@ -52,7 +51,6 @@ pub(crate) trait WavePlugin: Send + Sync + UnwindSafe + RefUnwindSafe {
 pub(crate) struct Snapshot {
     pub wave_start: Fp,
     pub fragment_start: Fp,
-    pub action_start: f32,
     pub layer: PlayerSide,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -86,7 +84,6 @@ pub(crate) struct Scheduler {
     index: Sid,
     necessary: bool,
     state: State,
-    start_frame: u32,
     host: CoroutineHost,
     handle: Option<CoroutineId>,
     handler: &'static dyn WaveHandler,
@@ -133,7 +130,6 @@ impl Scheduler {
             bound: false,
             handle: None,
             state: State::NotStarted,
-            start_frame: 0,
             plugins: vec![],
             waves: vec![],
             enabled: Default::default(),
@@ -194,7 +190,7 @@ impl Scheduler {
         not(test),
         expect(
             dead_code,
-            reason = "Act1Vase and ArkDexCapture mode calls 2814FC0, 2D1C690"
+            reason = "T14: Act1Vase and ArkDexCapture mode calls 2814FC0, 2D1C690"
         )
     )]
     pub fn add_total(&mut self, by: i32) {
@@ -221,6 +217,9 @@ impl Game {
     }
 }
 impl B {
+    pub(crate) fn critical_pause(&self) -> bool {
+        self.game().is_some_and(|g| g.driver.critical.is_some())
+    }
     pub(crate) fn scheduler(&self, s: Sid) -> &Scheduler {
         self.game()
             .unwrap()
@@ -288,21 +287,8 @@ impl B {
             })
         })
     }
-    pub(crate) fn reveal_cards(&mut self, alias: Option<&str>) -> bool {
-        let mut changed = false;
-        for side in self.active_sides() {
-            let cards = self
-                .hand(side)
-                .filter(|&c| alias.is_none_or(|key| self.card_data(c).member.character == key))
-                .collect::<Vec<_>>();
-            for c in cards {
-                changed |= self.card_mut(c).reasons.remove("deck_default_hidden");
-            }
-        }
-        changed
-    }
-    pub(crate) fn activate_predefined(&mut self, alias: &str) -> bool {
-        let hidden = self.reveal_cards(Some(alias));
+    pub(crate) fn activate_predefined(&mut self, alias: &str, reason: &str) -> bool {
+        let hidden = self.reveal_cards(Some(alias), reason);
         let preset = self.predefined(Some(alias), true);
         if hidden != preset || (!hidden && self.mode.sandbox_presets()) {
             return true;
@@ -333,11 +319,11 @@ impl B {
                 continue;
             }
             let host = self.create_coroutine_host(true);
-            self.running_game().driver.slots.push(Scheduler::new(
-                &input,
-                host,
-                schedule::default_handler(),
-            ));
+            let handler = self.stage().schedule.handler;
+            self.running_game()
+                .driver
+                .slots
+                .push(Scheduler::new(&input, host, handler));
             if s == MAIN {
                 self.reset_scheduler(input);
             } else {
@@ -421,13 +407,11 @@ impl B {
         }
     }
     pub(crate) fn start_scheduler(&mut self, s: Sid) {
-        let frame = self.fixed_frame_cnt();
         let sc = self.scheduler_mut(s);
         if sc.state != State::NotStarted {
             return;
         }
         sc.state = State::Running;
-        sc.start_frame = frame;
         sc.wave_enemies.clear();
         sc.final_enemies.clear();
         let host = sc.host;

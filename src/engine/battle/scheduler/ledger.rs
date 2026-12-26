@@ -57,9 +57,9 @@ impl Scheduler {
         r.due = self.completed_waves.wrapping_add(delta);
     }
     pub(crate) fn track_all(&mut self, delta: i32) {
-        for i in 0..self.wave_enemies.len() {
-            self.track_next(self.wave_enemies[i], delta);
-        }
+        let r = &mut self.reservations;
+        r.shared.extend_from_slice(&self.wave_enemies);
+        r.due = self.completed_waves.wrapping_add(delta);
     }
     pub(crate) fn track_specific(&mut self, id: I, delta: i32) {
         let r = &mut self.reservations;

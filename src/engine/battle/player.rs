@@ -209,13 +209,24 @@ impl BattleController {
             self.set_side_cost(side, value + 1);
         }
     }
-    pub(crate) fn multiply_cost_period(&mut self, id: InstanceId, factor: f32) {
+    pub(crate) fn multiply_cost_period(&mut self, id: InstanceId, factor: f32) -> bool {
+        if !self.is_playing() {
+            return false;
+        }
         let side = self.unit(id).player_side;
         let timer = &mut self.running_game().player_mut(side).timer;
         timer.retime(timer.period() * Fp::from_float(factor));
+        true
     }
     /// The priority queue inserts before equal entries (2731784, 800E938).
-    pub(crate) fn modify_cost_timer(&mut self, id: InstanceId, rate: Option<(i32, f32, bool)>) {
+    pub(crate) fn modify_cost_timer(
+        &mut self,
+        id: InstanceId,
+        rate: Option<(i32, f32, bool)>,
+    ) -> bool {
+        if !self.is_playing() {
+            return false;
+        }
         let side = self.unit(id).player_side;
         let source = ObjectPtr::new(self, id);
         let mut rates = std::mem::take(&mut self.running_game().player_mut(side).rates);
@@ -241,5 +252,6 @@ impl BattleController {
         let p = g.player_mut(side);
         p.timer.retime(Fp::from_float(period));
         p.rates = rates;
+        true
     }
 }
