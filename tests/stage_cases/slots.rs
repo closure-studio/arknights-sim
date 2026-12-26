@@ -1165,7 +1165,7 @@ fn a_looping_animation_row_needs_a_readable_speed_too() {
 #[test]
 fn a_muzzle_or_event_of_another_face_does_not_count() {
     for (rows, reason) in [
-        ("mountPoints", "Attack.mountPoints: require a muzzle"),
+        ("mountPoints", "Attack.mountPoints: require the mount point"),
         ("events", "Attack.events: require Default or both"),
     ] {
         for face in ["Front", "Down"] {

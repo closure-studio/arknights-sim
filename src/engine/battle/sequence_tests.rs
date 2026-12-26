@@ -17,7 +17,8 @@ use crate::entity::{
     AbilityBuff, AbilitySpec, Animation, Character, ComponentKey, DamageType, Marker, Replaced,
     TargetSource, Timeline,
 };
-use crate::parts::ability::{action, attack::RangedAttack, aura, buff as ability_buff, group};
+use crate::parts::ability::ranged::{Plain, Ranged};
+use crate::parts::ability::{action, aura, buff as ability_buff, group};
 use crate::parts::behaviour::buff::{AfterAffecting, Armed};
 use crate::trace::Event;
 use serde_json::json;
@@ -102,7 +103,7 @@ pub(super) fn fixture_clips(combat: &mut crate::entity::Combat) {
             key.clone(),
             Arc::new(Animation {
                 faces: [Some(t.clone()), Some(t)],
-                muzzle: None,
+                mounts: Default::default(),
                 speed: 1.,
                 looping: false,
             }),
@@ -382,8 +383,12 @@ fn an_attack_goes_on_without_the_group() {
     let (mut b, _, rangers) = edited_neighbours(|run| {
         let combat = &mut run.squad[1].combat;
         for ability in &mut combat.abilities {
-            if let Some(ranged) = ability.class.concrete().downcast_ref::<RangedAttack>() {
-                let mut ranged = ranged.clone();
+            if let Some(ranged) = ability.class.concrete().downcast_ref::<Ranged<Plain>>() {
+                let mut ranged = Ranged {
+                    base: ranged.base.clone(),
+                    own: ranged.own.clone(),
+                    kind: Plain,
+                };
                 ranged.base.base.escape = Fp::from(1);
                 ability.class = Arc::new(ranged);
             }

@@ -575,7 +575,7 @@ fn invalid_attack_data_is_local_to_its_users() {
         (SABER, "MeleeAttack", "_activeBuffs", json!([1])),
         (SABER, "MeleeAttack", "_resetCdStrategy", json!(4)),
         (SABER, "SkeletonAnimation", "timeScale", json!("40000000")),
-        (RANG, "Character", "_clearProjectileWhenDead", json!(1)),
+        (RANG, "Character", "_clearProjectileWhenDead", json!(2)),
         (RANG, "Character", "_isFixedRotation", json!(1)),
         (RANG, "RangedAttack", "_atkScale", json!("7fc00000")),
         (RANG, "SelectorTrigger", "_keepTarget", json!(2)),
@@ -852,12 +852,12 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         (HEAL, "_selectTargetSource", json!(1)),
         (HEAL, "_waitForAttackEvent", json!(0)),
         (HEAL, "_cooldown", json!("3f800000")),
+        (HEAL, "_mountPointType", json!(1)),
     ] {
         assert_eq!(why(class, name, &value), None, "{name}");
     }
     for (class, name, value) in [
         (HEAL, "_useCachedAtkOnly", json!(2)),
-        (HEAL, "_mountPointType", json!(1)),
         (HEAL, "_projectileKey", json!("missing_projectile")),
         (HEAL, "_escapeTime", json!("bf800000")),
         (HEAL, "_escapeTime", json!("7fc00000")),
@@ -870,8 +870,9 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         } else {
             "_attackTrigger.selector"
         };
-        let expected = format!("{SPOT}._modes[1].{slot}.{name}: require ");
-        assert!(error.contains(&expected), "{error}");
+        let expected = format!("{SPOT}._modes[1].{slot}.{name}");
+        let rest = error.split(&expected).nth(1).unwrap_or("");
+        assert!(rest.contains(": require "), "{error}");
     }
     // A projectile carries the actions of whichever ability launches it.
     assert_eq!(why(HEAL, "_preDelay", &json!("40000000")), None);

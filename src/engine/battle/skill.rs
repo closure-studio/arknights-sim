@@ -760,7 +760,8 @@ impl BattleController {
     pub(crate) fn discard_skill(&mut self, id: InstanceId, refresh: bool) {
         for data in self.skill(id).discard.clone() {
             let board = self.skill(id).board.clone();
-            self.new_buff(id, Some(id), &AbilityBuff { data, board });
+            let source = crate::entity::AbilityPtr::new(self, &self.main_skill(id));
+            self.new_buff(id, Some(id), &AbilityBuff { data, board }, Some(&source));
         }
         let a = self.main_skill(id);
         self.stop_affect(&a);

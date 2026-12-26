@@ -1,0 +1,468 @@
+//! Nodes that launch projectiles and that end those of a unit (cs 729129).
+use super::buff::new_buff;
+use super::{Site, User, list, one_of, optional_key, require, target, wants};
+use crate::engine::action::{
+    ALL, ActionList, ActionNode, BUFF, BoardRef, FROM_ABILITY, FROM_PROJECTILE, NodeRef, SourceType,
+};
+use crate::engine::context::{ActionTargetType, Snapshot};
+use crate::engine::projectile::{Launch, Origin};
+use crate::engine::{BattleController, BlackboardValue, InstanceId, ObjectPtr};
+use crate::entity::{AbilityRef, Aim, BuffData, MountKind, ProjectileData, ProjectileEvent};
+use crate::math::EPS;
+use crate::read::Rule::{Data, Projectiles};
+use crate::read::{Object, Result, every};
+use crate::stage::GridPosition;
+use std::sync::Arc;
+
+/// The entry that takes the place of the `_projectileKey` of a node.
+const KEY: &str = "projectile";
+
+const MOUNTS: [&str; 15] = [
+    "FOOT",
+    "HIT",
+    "MUZZLE",
+    "HEAD",
+    "UI",
+    "SPECIAL_0",
+    "SPECIAL_1",
+    "GROUND",
+    "SPECIAL_2",
+    "SPECIAL_3",
+    "SPECIAL_4",
+    "SPECIAL_5",
+    "SPECIAL_6",
+    "SPECIAL_7",
+    "SPECIAL_8",
+];
+
+/// `_projectileKey`, with every projectile read that it can come to mean.
+fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Option<String>> {
+    let own = optional_key(node, "_projectileKey")?;
+    let given = site.board.text(KEY).filter(|key| !key.is_empty());
+    let given = given.map(str::to_owned);
+    let path = format!("{} ", node.path("_projectileKey"));
+    let user = User {
+        path: &path,
+        ..site.user
+    };
+    every(
+        own.iter()
+            .chain(&given)
+            .map(|key| site.t.projectile(key, site.board, user)),
+    )?;
+    Ok(own)
+}
+fn data(
+    b: &BattleController,
+    board: Option<&BoardRef>,
+    own: Option<&String>,
+) -> Option<Arc<ProjectileData>> {
+    let given = b.board(board).text(KEY);
+    let key = given.or(own.map(String::as_str))?;
+    (!key.is_empty()).then(|| b.projectile_data(key))
+}
+
+#[derive(Debug)]
+struct Emit {
+    key: Option<String>,
+    source: ActionTargetType,
+    target: ActionTargetType,
+    mount: MountKind,
+    /// Where it starts: first the tile of the source, then the target, then the projectile that runs the node.
+    from_tile: bool,
+    from_target: bool,
+    from_projectile: bool,
+    /// `_targetPosFromBB`, and whether that has to be a tile of the map.
+    to_place: Option<bool>,
+    to_projectile: bool,
+    /// `_useTileAsTarget`, and whether that of the target comes first.
+    to_tile: Option<bool>,
+    /// `_useSourceAsProjectileSource`.
+    by_source: bool,
+    snapshot_ability: bool,
+    event: ProjectileEvent,
+    actions: ActionList,
+    more_actions: bool,
+    caches: bool,
+    buffs: Vec<Arc<BuffData>>,
+    more_buffs: bool,
+    /// `_extraBlackboard`, and whether it goes into the board of the projectile.
+    board: Option<bool>,
+    /// `_dealHitTargetAfterCreate`, and whether by force.
+    hits: Option<bool>,
+}
+pub(in crate::parts) fn emit(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let wants = wants! {
+        "_startPosFromBB": "false",
+        "_useAbilityTileSelector": "false",
+    };
+    require(node, Projectiles, wants);
+    node.ignore(
+        crate::read::Unused::Native,
+        &[
+            "_startPosRowKey",
+            "_startPosColKey",
+            "_abilityName",
+            "_useAbilityFromOther",
+            "_abilityOwner",
+        ],
+    );
+    let mounts = MOUNTS.map(|name| (name, name));
+    let mount = one_of(
+        node,
+        "_mountPoint",
+        &mounts,
+        Data("require a MountPointType"),
+    );
+    let events = ProjectileEvent::ALL.map(|event| (event.name(), event));
+    let event = one_of(
+        node,
+        "_ev",
+        &events,
+        Data("require an event of a projectile"),
+    );
+    let actions = node.get("_actions").and_then(|field| list(field, site));
+    let mut buffs = Vec::new();
+    let given = node.get("_buffDataList")?;
+    if !given.value.is_null() {
+        buffs = every(given.indexed()?.map(|field| {
+            // On whomever it hits.
+            new_buff(
+                node,
+                field.object()?,
+                ActionTargetType::ProjectileTraceTarget,
+                site,
+            )
+        }))?;
+    }
+    let (source, to) = (target(node, "_sourceType"), target(node, "_targetType"));
+    let mut flag = |name: &str| node.bool(name);
+    let (tile, root) = (flag("_useTileAsTarget")?, flag("_useTargetRootTile")?);
+    let (place, checked) = (flag("_targetPosFromBB")?, flag("_checkPosAsTile")?);
+    let (extra, own_board) = (flag("_extraBlackboard")?, flag("_overwriteBlackboard")?);
+    let (hits, force) = (
+        flag("_dealHitTargetAfterCreate")?,
+        flag("_forceDealHitTarget")?,
+    );
+    let mut emit = Emit {
+        key: None,
+        source: source?,
+        target: to?,
+        mount: MountKind(0),
+        from_tile: flag("_emitOnRootTile")?,
+        from_target: flag("_useTargetAsStartPoint")?,
+        from_projectile: flag("_useSourceProjectileAsStartPoint")?,
+        to_place: place.then_some(checked),
+        to_projectile: flag("_useProjectileAsTarget")?,
+        to_tile: tile.then_some(root),
+        by_source: flag("_useSourceAsProjectileSource")?,
+        snapshot_ability: flag("_useSnapshotAbilityWhenFromBuff")?,
+        event: event?,
+        actions: actions?,
+        more_actions: !flag("_overwriteActions")?,
+        caches: flag("_cacheAtkToActions")?,
+        buffs,
+        more_buffs: !flag("_overwriteBuffs")?,
+        board: extra.then_some(!own_board),
+        hits: hits.then_some(force),
+    };
+    let mount = mount?;
+    let place = MOUNTS.iter().position(|name| *name == mount);
+    emit.mount = MountKind(place.expect("one of them") as u8);
+    emit.key = key(node, site)?;
+    Ok(Box::new(emit))
+}
+impl Emit {
+    /// _TryGetProjectileTarget 327C6BC. None ends the node.
+    fn aim(
+        &self,
+        b: &BattleController,
+        board: Option<&BoardRef>,
+        target: Option<InstanceId>,
+        snapshot: &Snapshot,
+    ) -> Option<Aim> {
+        let mut aim = target.map_or(Aim::None, |id| b.aim_at(id, MountKind::HIT));
+        if let Some(checked) = self.to_place {
+            let board = b.board(board);
+            let (row, col) = (board.int("row")?, board.int("col")?);
+            let tile = GridPosition { row, col };
+            if checked && !b.on_map(tile) {
+                return None;
+            }
+            let (x, y) = tile.center();
+            aim = Aim::Fixed([x, y, 0.]);
+        }
+        if self.to_projectile {
+            let shot = snapshot.projectile;
+            aim = shot.map_or(Aim::None, |id| Aim::Shot(ObjectPtr::new(b, id)));
+        }
+        if let Some(root) = self.to_tile {
+            let own = target.filter(|_| root).map(|id| b.root_tile(id));
+            aim = own.or(snapshot.tile).map_or(Aim::None, Aim::Tile);
+        }
+        Some(aim)
+    }
+    /// _GetProjectileStart 327CC6C.
+    fn start(
+        &self,
+        b: &BattleController,
+        (source, target): (InstanceId, Option<InstanceId>),
+        snapshot: &Snapshot,
+    ) -> Aim {
+        if self.from_tile {
+            return Aim::Tile(b.root_tile(source));
+        }
+        if let Some(target) = target.filter(|_| self.from_target) {
+            return b.aim_at(target, self.mount);
+        }
+        if let Some(shot) = snapshot.projectile.filter(|_| self.from_projectile) {
+            return Aim::Shot(ObjectPtr::new(b, shot));
+        }
+        b.aim_at(source, self.mount)
+    }
+    /// 327C47C-C5C0.
+    fn ability(
+        &self,
+        b: &BattleController,
+        by: SourceType,
+        snapshot: &Snapshot,
+    ) -> Option<AbilityRef> {
+        let kept = match by {
+            FROM_ABILITY => return snapshot.ability.clone(),
+            BUFF => b.buff_ability(snapshot.buff?),
+            FROM_PROJECTILE => b.shot(snapshot.projectile?).ability.clone(),
+            _ => return None,
+        };
+        if by == BUFF && self.snapshot_ability {
+            return snapshot.ability.clone();
+        }
+        kept?.lock(b).cloned()
+    }
+}
+impl ActionNode for Emit {
+    fn allowed_source(&self) -> SourceType {
+        BUFF | FROM_ABILITY | FROM_PROJECTILE
+    }
+    /// 327C310.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        by: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(snapshot, self.source) else {
+            return false;
+        };
+        let Some(data) = data(b, board, self.key.as_ref()) else {
+            return false;
+        };
+        let target = b.action_target(snapshot, self.target);
+        let Some(aim) = self.aim(b, board, target, snapshot) else {
+            return false;
+        };
+        let start = self.start(b, (source, target), snapshot);
+        let Some(ability) = self.ability(b, by, snapshot) else {
+            return false;
+        };
+        let id = b.launch(Launch {
+            data: &data,
+            from: match self.by_source {
+                true => Origin::Unit(source, ability),
+                false => Origin::Ability(ability),
+            },
+            start,
+            target: aim,
+        });
+        b.register_actions(
+            id,
+            self.event,
+            &self.actions,
+            self.more_actions,
+            self.caches,
+        );
+        b.register_buffs(id, &self.buffs, self.more_buffs);
+        if let (Some(additive), Some(board)) = (self.board, board) {
+            b.register_board(id, board, additive);
+        }
+        if let (Some(force), Some(target)) = (self.hits, target) {
+            b.hit_with(id, target, force);
+        }
+        true
+    }
+}
+
+/// EmitProjectileFromProjectile 327E384.
+#[derive(Debug)]
+struct FromProjectile {
+    key: Option<String>,
+    offset: Option<String>,
+}
+pub(in crate::parts) fn from_projectile(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let offset = optional_key(node, "_emitOffsetBbKey");
+    let key = key(node, site)?;
+    Ok(Box::new(FromProjectile {
+        key,
+        offset: offset?,
+    }))
+}
+impl ActionNode for FromProjectile {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(own) = snapshot.projectile else {
+            return false;
+        };
+        let Some(data) = data(b, board, self.key.as_ref()) else {
+            return false;
+        };
+        let offset = self.offset.as_ref();
+        let offset = offset.and_then(|key| b.board(board).number(key));
+        let id = b.launch(Launch {
+            data: &data,
+            from: Origin::Projectile(own),
+            start: Aim::None,
+            target: Aim::None,
+        });
+        if let Some(offset) = offset.filter(|offset| *offset > 0.) {
+            // RandomDirectionV2 3B38D10: two draws, and none of a direction for the middle.
+            let mut draw = || 2. * b.random_trivial().range_float(0., 1.) - 1.;
+            let (x, y) = (draw(), draw());
+            let long = (x * x + y * y).sqrt();
+            let far = if long > EPS { offset / long } else { 0. };
+            let [a, b_, z] = b.shot(id).position;
+            b.shot_mut(id).position = [a + far * x, b_ + far * y, z];
+        }
+        true
+    }
+}
+
+/// EmitProjectileFromManagedProjectiles 327E8C0.
+#[derive(Debug)]
+struct FromManaged {
+    key: Option<String>,
+    target: ActionTargetType,
+    from_projectile: bool,
+    copies: bool,
+    /// The entry that counts up from one projectile to the next, by how much and from where.
+    counts: Option<(String, f32, f32)>,
+}
+pub(in crate::parts) fn from_managed(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let (from_projectile, copies) = (node.bool("_useProjectileAsSource"), node.bool("_copyBb"));
+    let entry = optional_key(node, "_addBbKeyForEachProjectile");
+    let (step, first) = (
+        node.float("_addBbValue")?,
+        node.float("_addBbDefaultValue")?,
+    );
+    let key = key(node, site)?;
+    Ok(Box::new(FromManaged {
+        key,
+        target: target?,
+        from_projectile: from_projectile?,
+        copies: copies?,
+        counts: entry?.map(|entry| (entry, step, first)),
+    }))
+}
+impl ActionNode for FromManaged {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(unit) = b.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let Some(data) = data(b, board, self.key.as_ref()) else {
+            return false;
+        };
+        let given = board.map(|board| b.board(Some(board)).clone());
+        let mut count = self.counts.as_ref().map(|&(_, _, first)| first);
+        for ptr in b.unit(unit).managed.clone() {
+            let Some(own) = ptr.lock(b) else {
+                continue;
+            };
+            let kept = b.shot(own).payload.board.clone();
+            if let Some(given) = given.as_ref().filter(|_| self.copies) {
+                b.extend_board(&kept, given);
+            }
+            if let (Some((key, step, _)), Some(count)) = (&self.counts, &mut count) {
+                b.write(Some(&kept), key, BlackboardValue::Number(*count));
+                *count += step;
+            }
+            let (from, start, target) = if self.from_projectile {
+                let trace = b.shot(own).trace.map_or(Aim::None, Aim::Unit);
+                (Origin::Projectile(own), Aim::None, trace)
+            } else {
+                let ability = snapshot.buff.and_then(|buff| b.buff_ability(buff));
+                let Some(ability) = ability.and_then(|own| own.lock(b).cloned()) else {
+                    continue;
+                };
+                let target = Aim::Unit(ObjectPtr::new(b, unit));
+                (Origin::Ability(ability), Aim::Shot(ptr), target)
+            };
+            b.launch(Launch {
+                data: &data,
+                from,
+                start,
+                target,
+            });
+        }
+        true
+    }
+}
+
+/// FinishManagedProjectiles 327DEAC.
+#[derive(Debug)]
+struct FinishManaged(ActionTargetType);
+pub(in crate::parts) fn finish_managed(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(FinishManaged(target(node, "_targetType")?)))
+}
+impl ActionNode for FinishManaged {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(unit) = b.action_target(snapshot, self.0) else {
+            return false;
+        };
+        let shots = b.unit(unit).managed.clone();
+        b.stop_shots(&shots);
+        b.unit_mut(unit).managed.clear();
+        true
+    }
+}

@@ -238,7 +238,7 @@ events! {
     96 AutoChessModeChanged "ON_AUTO_CHESS_MODE_CHANGED" NEVER Owner [] 0 Nothing Some("auto chess mode");
     97 OwnerBlockModeChanged "ON_OWNER_BLOCK_MODE_CHANGED" ALWAYS Owner [] 0 Nothing Some("T12");
     98 OwnerHpFull "ON_OWNER_HP_FULL" HEARD Owner [] 2 Nothing None;
-    99 ProjectileSelectTargets "ON_PROJECTILE_SELECT_TARGETS" ALWAYS Owner [Projectile] 0 Nothing Some("T9");
+    99 ProjectileSelectTargets "ON_PROJECTILE_SELECT_TARGETS" ALWAYS Owner [Projectile] 0 Nothing None;
     100 OwnerReborn "ON_OWNER_REBORN" UNASKED Owner [] 0 Nothing None;
     101 SandboxV3ResourceCntChange "ON_SANDBOX_V3_RESOURCE_CNT_CHANGE" HEARD Owner [] 0 Nothing Some("sandbox V3");
     102 BlockCntChange "ON_BLOCK_CNT_CHANGE" HEARD Owner [] 0 Nothing None;

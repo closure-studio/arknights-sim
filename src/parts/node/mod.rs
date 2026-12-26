@@ -9,6 +9,7 @@ pub(crate) mod flow;
 pub(crate) mod hit;
 pub(super) mod modifier;
 pub(super) mod player;
+pub(super) mod projectile;
 pub(super) mod query;
 pub(super) mod skill;
 pub(super) mod unit;
@@ -17,10 +18,11 @@ use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
 use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
-use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag};
+use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag, ProjectileData};
 use crate::parts::buff::{BuffTable, EVENT_PRIORITY};
 use crate::read::Rule::{self, Abilities, Data, Enemies};
-use crate::read::{Field, Fields, Log, Object, Result, Topic, Unused, every};
+use crate::read::{Faults, Field, Fields, Log, Object, Result, Topic, Unused, every};
+use crate::stage::prefab::{Launcher, PrefabData};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -204,6 +206,11 @@ pub(crate) struct Templates<'a> {
     rows: &'a BTreeMap<Element, ElementBreak>,
     /// The table with the forces of a push.
     constants: PathBuf,
+    prefabs: &'a PrefabData,
+    /// The projectiles that are being read, each of which launches the next one.
+    launching: Vec<String>,
+    /// By key: every projectile that a node can launch.
+    pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Of the member that is being read.
     pub own: Own,
     /// The modes that the nodes of its buffs switch to, each with its place.
@@ -220,7 +227,7 @@ impl<'a> Templates<'a> {
         nodes: &'a [(&'static str, NodeReader)],
         raw: &'a BTreeMap<String, Value>,
         (buffs, rows): (&'a BuffTable, &'a BTreeMap<Element, ElementBreak>),
-        data_root: &Path,
+        (data_root, prefabs): (&Path, &'a PrefabData),
     ) -> Self {
         Self {
             nodes,
@@ -228,6 +235,9 @@ impl<'a> Templates<'a> {
             buffs,
             rows,
             constants: data_root.join("excel/gamedata_const.json"),
+            prefabs,
+            launching: Vec::new(),
+            shots: BTreeMap::new(),
             own: Own {
                 abilities: Ok(Vec::new()),
             },
@@ -252,6 +262,31 @@ impl<'a> Templates<'a> {
             t: self,
         };
         list(field, &mut site)
+    }
+
+    /// Reads the projectile `key` for a node with this `board`. One that launches itself is known by then.
+    fn projectile(&mut self, key: &str, board: &Blackboard, user: User<'_>) -> Result<()> {
+        if self.launching.iter().any(|own| own == key) {
+            return Ok(());
+        }
+        self.launching.push(key.into());
+        let prefabs = self.prefabs;
+        let read = Faults::read(|f| {
+            let templates = Some(&mut *self);
+            prefabs.projectile(
+                f,
+                key,
+                Launcher {
+                    board,
+                    user,
+                    templates,
+                },
+            )
+        });
+        self.launching.pop();
+        let read = read.map_err(|broken| user.log.broken(user.file, user.path, &broken))?;
+        self.shots.insert(key.into(), read);
+        Ok(())
     }
 
     fn has(&self, name: &str) -> bool {

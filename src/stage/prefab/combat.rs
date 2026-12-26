@@ -5,15 +5,13 @@ use super::talent::TraitPrefab;
 use super::*;
 use crate::engine::{Blackboard, Fp, RangeOptions};
 use crate::entity::{
-    Assignment, Body, Combat, ComponentKey, Family, Graphic, ModeSpec, Parabola, Refusal, Searches,
+    Assignment, Body, Combat, ComponentKey, Family, Graphic, ModeSpec, MountKind, Refusal, Searches,
 };
 use crate::parts::node::{Templates, User};
 use crate::read::Rule::{Abilities, Projectiles};
 use crate::read::{LoadError, Reported};
 use std::sync::Arc;
 
-/// The speed, the arc and the lifetime of a projectile.
-pub(super) type Flight = Judged<(f32, Option<Parabola>, Fp)>;
 #[derive(Default)]
 pub(super) struct FighterData {
     /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
@@ -25,6 +23,8 @@ pub(super) struct FighterData {
     /// What no mode of it can do without.
     invalid: Vec<Broken>,
     radius: f32,
+    /// `_clearProjectileWhenDead`.
+    clears_shots: bool,
     /// One for each talent of the graph; empty for an enemy.
     pub(super) talents: Vec<Judged<TalentPrefab>>,
     /// Those of them that a node of a buff casts, each group before its children.
@@ -86,12 +86,6 @@ impl Slot<'_, '_> {
             Err(_) => *s.field.value == "" || s.field.array().is_ok_and(|list| list.is_empty()),
         })
     }
-    pub(super) fn zeroes(&self, f: &Faults<'_>, topic: Topic, fields: &[&'static str]) {
-        for &name in fields {
-            let zero = self.bits(name).ok() == Some(0);
-            f.check(zero, name, topic("require zero"));
-        }
-    }
     pub(super) fn on(&self, f: &Faults<'_>, topic: Topic, name: &'static str) -> Checked<bool> {
         match self.flag(name) {
             Ok(flag @ 0..=1) => Ok(flag == 1),
@@ -130,176 +124,28 @@ impl Slot<'_, '_> {
         }
     }
 }
-/// Which buffs the ActionController of a projectile puts on whom it hits, and which it takes back or
-/// adds at the end (29EC29C, 29EC344, 29EB8A8, 29EF344): those of its ability, each time, and no more.
-const ACTION_CONTROLLER: &[(&str, i32)] = &[
-    ("_detachBuffsWhenTargetLeave", 0),
-    ("_detachAllBuffsWhenStopped", 0),
-    ("_onlyAddBuffsToTraceTarget", 0),
-    ("_onlyAddBuffsToTargetOnce", 0),
-    ("_dontAddBuffs", 0),
-    ("_excludeAttachments", 0),
-    ("_useSelfBlackboard", 0),
-    ("_useExtraBuffsWhenStopHit", 0),
-    ("_addExtraBuffsWhenReached", 0),
-    ("_detachAllExtraBuffsWhenStopped", 0),
-];
-const EFFECT_BEHAVIOUR: &str = "Torappu.Battle.Projectiles.EffectBehaviour";
-
-pub(super) fn flight(h: &Hierarchy<'_>) -> Flight {
-    Faults::read(|f| {
-        let mut components = h.components.values();
-        let p = components.find(|c| c.name.ends_with(".SimpleProjectile"));
-        let lifetime = match p {
-            Some(p) => projectile_data(f, &p.data),
-            None => Err(f.reject("projectile", Projectiles("require SimpleProjectile"))),
-        };
-        let mut components = h.components.values();
-        let m = components.find(|c| c.name.ends_with("Movement"));
-        let shown = ["Transform", "SpriteRenderer", EFFECT_BEHAVIOUR];
-        for other in h.components.values().filter(|c| !shown.contains(&c.name)) {
-            let known = [p, m].into_iter().flatten().any(|c| c.id == other.id);
-            let rule = Projectiles("require only its movement and effects beside the projectile");
-            f.check(known, other.name, rule);
-        }
-        let (speed, arc) = movement(f, m)?;
-        Ok((speed, arc, lifetime?))
-    })
-}
-
-/// The lifetime of a SimpleProjectile.
-fn projectile_data(f: &Faults<'_>, p: &Slot<'_, '_>) -> Checked<Fp> {
-    p.zeroes(f, Projectiles, &["_randomDelayToBorn"]);
-    let flags = &[
-        ("_maxHitNum", 1),
-        ("_hitNumType", 1),
-        ("_lifeTimeType", 1),
-        ("_getLifeTimeFromBB", 0),
-        ("_stopAfterFirstHit", 0),
-        ("_alwaysReachInTheEnd", 0),
-        ("_canHitSameTargetMultipleTimes", 0),
-        ("_stopAfterMaxHit", 1),
-        ("_alwaysHitTraceTargetInTheEnd", 1),
-        ("_stopWhenSourceInvalid", 0),
-        ("_alwaysHitTraceTargetWhenReached", 0),
-        ("_containsChildrenBehaviours", 0),
-        ("_eliminatableStatus", 0),
-        ("_fireProjectileReachedEvent", 0),
-        ("_fixDealHitTargetLeft", 0),
-        ("_getMaxHitNumFromBB", 0),
-        ("_limitedMaxHitNumToSourceBlockedCnt", 0),
-        ("_managedBySource", 0),
-        ("_movementAdjustableStatus", 0),
-        ("_projectileType", 0),
-    ];
-    p.flags(f, Projectiles, flags);
-    p.unset(f, Projectiles, &["_randomDelayToBornKey"]);
-    match p.get("_actionController") {
-        Ok(controller) => {
-            let f = &f.below("_actionController.");
-            controller.flags(f, Projectiles, ACTION_CONTROLLER);
-            controller.unset(f, Projectiles, &["_extraBuffsInTheEnd"]);
-        }
-        Err(_) => {
-            f.reject("_actionController", Data("require an object"));
-        }
+/// The mount points from which the ability `d` launches.
+fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
+    if d.value("_projectileKey").is_none() {
+        return Vec::new();
     }
-    let lifetime = p.seconds(f, "_lifeTime");
-    p.close(f);
-    lifetime
-}
-
-fn movement(f: &Faults<'_>, m: Option<&Component<'_>>) -> Checked<(f32, Option<Parabola>)> {
-    let class = m.and_then(|m| m.name.rsplit('.').next());
-    let arc: fn(&Faults<'_>, &Slot<'_, '_>) -> Checked<Option<Parabola>> = match class {
-        Some("AdvancedMovement") => |f, d| {
-            straight(f, d);
-            Ok(None)
-        },
-        Some("ParacurveMovement") => |f, d| arc(f, d).map(Some),
-        _ => {
-            let rule = Projectiles("require ParacurveMovement or AdvancedMovement");
-            return Err(f.reject("movement", rule));
-        }
-    };
-    let d = &m.expect("its class is known").data;
-    d.zeroes(f, Projectiles, &["_onlyReachedInTime"]);
-    let flags = &[
-        // It reaches its end when the lifetime of the projectile is over too (29DD6BC-EC).
-        ("_forceReachedWhenTimeup", 1),
-        ("_comeBack", 0),
-        ("_flyToPredefinedLocation", 0),
-        ("_flyToTargetLocationOnly", 0),
-        // Another direction at the start, some of them random (29DC240).
-        ("_awayFromSourceAsDirection", 0),
-        ("_useSourceDirectionArcAngleWithRatio", 0),
-        ("_useSourceDirectionRandomArcAngleStart", 0),
-        ("_useSourceToTargetArcAngleWithRatio", 0),
-        ("_useSourceToTargetRandomArcAngleStart", 0),
-        ("_useStartToTarget", 0),
-        ("_useTargetDirection", 0),
-        // Another end (29DD904, 29DD284).
-        ("_fixOnProjectileReached", 0),
-        ("_fixProjectileZWhenReached", 0),
-        ("_forceResetToTargetPosWhenReached", 0),
-        ("_handleWithIBuildableTarget", 0),
-        ("_resetToTracetargetMapPosV3", 0),
-    ];
-    d.flags(f, Projectiles, flags);
-    let arc = arc(f, d);
-    let speed = d.bits("_speed").ok().map(f32::from_bits);
-    let speed = speed.filter(|v| v.is_finite() && *v > 0.);
-    let rule = Data("require finite positive speed");
-    let speed = speed.ok_or_else(|| f.reject("_speed", rule));
-    d.close(f);
-    Ok((speed?, arc?))
-}
-
-/// What an AdvancedMovement needs to fly straight.
-fn straight(f: &Faults<'_>, d: &Slot<'_, '_>) {
-    let flags = &[
-        ("_moveType", 1),
-        ("_addInertia", 0),
-        ("_useDynamicSpeed", 0),
-        ("_skipSmoothLerpDirection", 0),
-    ];
-    d.flags(f, Projectiles, flags);
-    let times = &[
-        "_delayToStart",
-        "_delayAfterReached",
-        "_delayToReachAfterHit",
-    ];
-    d.zeroes(f, Projectiles, times);
-    d.unset(f, Projectiles, &["_speedKey"]);
-    let offset = d.get("_randomOffset");
-    let offset = offset.and_then(|v| v.vector(["x", "y", "z"]));
-    let rule = Projectiles("require zero offset");
-    f.check(offset.ok() == Some([0; 3]), "_randomOffset", rule);
-}
-
-/// The arc of a ParacurveMovement.
-fn arc(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Parabola> {
-    let flags = &[
-        ("_useRandomHeight", 0),
-        ("_randomInverseParacurve", 0),
-        ("_inverseParacurve", 0),
-        ("_delayAfterReached", 0),
-        ("_useSourceDirection", 0),
-    ];
-    d.flags(f, Projectiles, flags);
-    d.zeroes(f, Projectiles, &["_delayTime"]);
-    let distance = |name| {
-        let distance = d.bits(name).ok().map(f32::from_bits);
-        let distance = distance.filter(|v| v.is_finite() && *v >= 0.);
-        let rule = Data("require finite nonnegative distance");
-        distance.ok_or_else(|| f.reject(name, rule))
-    };
-    let raise = distance("_raiseHeight");
-    let threshold = distance("_noRaiseHeightThreshold");
-    Ok(Parabola {
-        raise: raise?,
-        threshold: threshold?,
-    })
+    let kind = |value: &Value| Some(MountKind(u8::try_from(value.as_i64()?).ok()?));
+    if d.is("_useMountGroup", 1) {
+        let Ok(group) = d.get("_mountGroup") else {
+            return Vec::new();
+        };
+        let points = group.get("mountPoints").ok();
+        let points = points.as_ref().and_then(|points| points.elements().ok());
+        return points
+            .into_iter()
+            .flatten()
+            .filter_map(|p| kind(p.field.value))
+            .collect();
+    }
+    d.value("_mountPointType")
+        .and_then(kind)
+        .into_iter()
+        .collect()
 }
 
 pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
@@ -535,8 +381,7 @@ impl FighterData {
                 ("_useSpecificDeadAnim", 0),
             ];
             c.data.flags(f, Cards, flags);
-            c.data
-                .flags(f, Projectiles, &[("_clearProjectileWhenDead", 0)]);
+            self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
             c.data.unset(f, Cards, &["_animator"]);
             // With it turns the range of a skill (2B6C898, 27B6C30).
             let turned = "_directionTransform";
@@ -781,7 +626,8 @@ impl PrefabData {
             let rule = Abilities("require this node, or FaceSwitcher in the skin");
             self.reject(log, key, "Graphic", rule)
         });
-        let hit = f.animations.hit.ok_or_else(|| {
+        let mounts = f.animations.fixed;
+        let hit = mounts[usize::from(MountKind::HIT.0)].ok_or_else(|| {
             let rule = Projectiles("require one constant hit mount point in the bake record");
             self.bake_error(log, key, "mountPoints", rule)
         });
@@ -793,8 +639,9 @@ impl PrefabData {
             radius: f.radius,
             graphic: *graphic,
             half_turn: facing.half_turn,
-            hit: hit?,
+            mounts,
         };
+        hit?;
         Ok((graphic, body, facing.left))
     }
 
@@ -855,8 +702,8 @@ impl PrefabData {
                             if waits || c.data.is("_timeMode", 1) {
                                 let clip = clips.plays(name).map(|p| p.0);
                                 f.check(clip.and_then(|clip| clip.duration).is_some(), &format!("{name}.duration"), Data("require this clip in the skeleton"));
-                                if c.data.value("_projectileKey").is_some() {
-                                    f.check(clip.and_then(|clip| clips.muzzles(clip)).is_some(), &format!("{name}.mountPoints"), Data("require a muzzle mount point per face in the bake record"));
+                                for kind in shot_mounts(&c.data) {
+                                    f.check(clip.is_some_and(|clip| clips.places(clip, kind)), &format!("{name}.mountPoints"), Data("require the mount point of its projectile per face in the bake record"));
                                 }
                             }
                         }
@@ -949,7 +796,7 @@ impl PrefabData {
         })
     }
 
-    fn with_hierarchy<T>(
+    pub(super) fn with_hierarchy<T>(
         &self,
         log: &Log,
         text: &str,
@@ -1066,6 +913,7 @@ impl PrefabData {
                 clips,
                 body,
                 left,
+                clears_shots: self.fighters[key].clears_shots,
             })
         })
     }

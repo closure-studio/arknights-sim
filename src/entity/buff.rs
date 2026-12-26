@@ -1,6 +1,6 @@
 use super::attributes::{Attribute, Terms};
 use super::flags::{Flag, Masks};
-use super::{BuffData, BuffTemplate, LifeType, Limits, Lists, OverrideType};
+use super::{AbilityPtr, BuffData, BuffTemplate, LifeType, Limits, Lists, OverrideType};
 use crate::engine::action::ActionList;
 use crate::engine::{
     Blackboard, BoardRef, BuffEvent, BuffId, Call, Fp, ObjectPtr, PrecisePeriodicTimer,
@@ -46,6 +46,8 @@ pub(crate) struct BuffState {
     pub uid: u32,
     /// Whoever has put it on, who can be gone.
     source: Option<ObjectPtr>,
+    /// Of which ability it is (273E264).
+    ability: Option<AbilityPtr>,
     pub data: Arc<BuffData>,
     /// Buff.blackboard, which is its own from its creation on.
     board: BoardRef,
@@ -108,6 +110,7 @@ pub(crate) struct BuffState {
 /// Who gives a new buff, what it competes in, and what else of it depends on more than its data.
 pub(crate) struct Given {
     pub source: Option<ObjectPtr>,
+    pub ability: Option<AbilityPtr>,
     pub group: Option<String>,
     /// Whether its unit is an enemy with a mass level of 4 or more, which is off the ground or bound to it for
     /// half the time (_ModifyLifeTimeFinally 273FF20).
@@ -145,6 +148,7 @@ impl BuffState {
         Self {
             uid,
             source: given.source,
+            ability: given.ability,
             data: Arc::clone(data),
             board: own,
             lists: Lists::clone(&template.lists),
@@ -309,6 +313,9 @@ impl Buffs {
     }
     pub fn source(&self, uid: u32) -> Option<ObjectPtr> {
         self.objects.get(&uid)?.source
+    }
+    pub fn ability(&self, uid: u32) -> Option<&AbilityPtr> {
+        self.objects.get(&uid)?.ability.as_ref()
     }
     pub fn board(&self, uid: u32) -> Option<&BoardRef> {
         Some(&self.objects.get(&uid)?.board)

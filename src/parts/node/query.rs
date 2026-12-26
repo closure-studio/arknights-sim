@@ -96,7 +96,7 @@ impl ActionNode for CheckContainsBuff {
 }
 
 /// CompareType (cs 382031), as whether it holds for less, equal and greater (99EA598).
-const COMPARE: [(&str, [bool; 3]); 5] = [
+pub(crate) const COMPARE: [(&str, [bool; 3]); 5] = [
     ("LT", [true, false, false]),
     ("LE", [true, true, false]),
     ("GT", [false, false, true]),

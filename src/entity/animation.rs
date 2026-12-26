@@ -1,5 +1,5 @@
 //! Runtime animation rows. Logical keys and animation names are different (26B041C).
-use crate::entity::{AbilityRef, Muzzle};
+use crate::entity::{AbilityRef, MountKind, MountTrack};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -20,7 +20,8 @@ pub(crate) struct Timeline {
 #[derive(Clone)]
 pub(crate) struct Animation {
     pub faces: [Option<Arc<Timeline>>; 2],
-    pub muzzle: Option<Arc<Muzzle>>,
+    /// The mount points whose track the bake record has for every face.
+    pub mounts: BTreeMap<MountKind, Arc<MountTrack>>,
     pub speed: f32,
     pub looping: bool,
 }

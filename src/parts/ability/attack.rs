@@ -1,15 +1,11 @@
-//! Direct, projectile and repeated basic attacks.
+//! Direct and repeated basic attacks.
 use crate::engine::ability::{AbilityClass, BasicAttack, BuffList};
 use crate::engine::action::ActionList;
 use crate::engine::{
     BattleController, Fp, InstanceId, Listener, Routine, Step, UnitEvent,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
-use crate::entity::{
-    AbilityEvent, AbilityRef, Assignment, DamageType, Effects, FinishReason, MELEE, RANGED, Shot,
-    States,
-};
-use crate::parts::node::hit::Damage;
+use crate::entity::{AbilityEvent, AbilityRef, Assignment, Effects, MELEE, States};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -50,67 +46,6 @@ impl AbilityClass for MeleeAttack {
             }
         }
         found
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct RangedAttack {
-    pub base: BasicAttack,
-    pub shot: Shot,
-    pub cached: Option<bool>,
-}
-impl AbilityClass for RangedAttack {
-    fn base(&self) -> Option<&dyn AbilityClass> {
-        Some(&self.base)
-    }
-    fn apply_way(&self, _: &BattleController, _: &AbilityRef) -> u8 {
-        RANGED
-    }
-    fn new_damage_node(
-        &self,
-        b: &mut BattleController,
-        a: &AbilityRef,
-        kind: DamageType,
-        scale: Fp,
-    ) -> Damage {
-        b.damage_action(a, kind, scale, self.cached)
-    }
-    fn event_actions(
-        &self,
-        _: &BattleController,
-        _: &AbilityRef,
-        _: AbilityEvent,
-    ) -> Option<ActionList> {
-        None
-    }
-    fn shot_actions(
-        &self,
-        b: &mut BattleController,
-        a: &AbilityRef,
-        event: u8,
-    ) -> Option<ActionList> {
-        if event != 0 {
-            return None;
-        }
-        let actions = b.basic_actions(a)?;
-        b.prepare_shot(a, &actions);
-        Some(actions)
-    }
-    fn cast_on_target(
-        &self,
-        b: &mut BattleController,
-        a: &AbilityRef,
-        target: Option<InstanceId>,
-        _: &Effects,
-    ) {
-        self.base.cast_on_target(b, a, target, &Effects::default());
-        if let Some(id) = target {
-            b.launch_ability(a, id, &self.shot);
-        }
-    }
-    fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
-        self.base.cast_end(b, a, reason);
-        b.clear_shots(a);
     }
 }
 
@@ -258,21 +193,5 @@ impl AbilityClass for MultiAttack {
             cast.targets.extend(cast.input);
         }
         self.base.cast_on_targets(b, a, effects)
-    }
-}
-
-impl BattleController {
-    /// 29E44B4. A handout shares the board and nodes. Merely querying the ability for its purpose
-    /// must never run the projectile preprocessor.
-    pub(crate) fn launch_ability(&mut self, a: &AbilityRef, id: InstanceId, shot: &Shot) {
-        let buffs = self.active_buffs(a);
-        let attachments = self.attachments(a);
-        let actions = self.shot_actions(a, 0);
-        let effects = Effects {
-            buffs,
-            attachments,
-            actions,
-        };
-        self.launch(a, id, shot, effects);
     }
 }

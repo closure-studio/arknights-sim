@@ -12,6 +12,7 @@ mod flags;
 mod machine;
 mod muzzle;
 mod node;
+mod projectile;
 mod reborn;
 mod skill;
 mod sp;
@@ -28,15 +29,19 @@ pub(crate) use buff::{BuffState, Buffs, Given, Joined};
 pub use buff_data::BuffData;
 pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
 pub(crate) use contact::Capsule;
-pub(crate) use contacts::Contacts;
+pub(crate) use contacts::{Contacts, Toucher};
 pub(crate) use element::{ELEMENT_NAMES, ELEMENTS, Element, ElementBreak};
 pub use flags::Flag;
 pub(crate) use flags::{COMBOS, FLAGS, Flags, IMMUNITIES, Masks, Provider, Spared, flags_in};
 pub(crate) use machine::StateMachine;
 #[cfg(test)]
 pub(crate) use muzzle::Pose;
-pub(crate) use muzzle::{Graphic, Muzzle, Track};
+pub(crate) use muzzle::{Graphic, MountTrack, Track, rotate};
 pub(crate) use node::{BuffTemplate, Lists};
+pub(crate) use projectile::{
+    Aim, BaseFields, Controller, MountKind, Part, PartRef, Payload, Projectile, ProjectileData,
+    ProjectileEvent, Spare,
+};
 pub(crate) use reborn::*;
 pub(crate) use skill::*;
 pub(crate) use sp::Recovery;

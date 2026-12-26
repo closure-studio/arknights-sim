@@ -2,6 +2,7 @@
 use super::BattleController;
 use super::buff_tests::{buff, run_for, strike, struck};
 use super::event_tests::{costs, pays};
+use super::side_tests::DATA;
 use super::talent_tests::{keyed, neighbours, passive};
 use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{AttackInfo, Layer, Snapshot};
@@ -540,7 +541,7 @@ impl BattleController {
         given: AbilityBuff,
     ) -> Option<BuffId> {
         learn(Arc::make_mut(&mut self.running_game().run));
-        self.new_buff(target, source, &given)
+        self.new_buff(target, source, &given, None)
     }
     pub(super) fn end_buff(&mut self, target: InstanceId, uid: u32) -> bool {
         self.mark_finish(BuffId { target, uid }, true)
@@ -611,7 +612,7 @@ fn attempt(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String, Vec<Fai
     let log = Log::default();
     let nodes = [NODES, &[("Echo", echo)]].concat();
     let (buffs, breaks) = (BuffTable::new(&data), BTreeMap::new());
-    let mut templates = Templates::new(&nodes, &raw, (&buffs, &breaks), &data);
+    let mut templates = Templates::new(&nodes, &raw, (&buffs, &breaks), (&data, &DATA.1));
     let castable = |index| Castable {
         name: ability_name(index),
         buffs: true,

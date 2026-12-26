@@ -37,20 +37,6 @@ pub(crate) const ADDITION: u8 = 8;
 pub(crate) const MELEE: u8 = 1;
 pub(crate) const RANGED: u8 = 2;
 
-/// Launch configuration only. Events and attack values come from the component at launch.
-#[derive(Clone, Debug)]
-pub(crate) struct Shot {
-    pub key: Arc<str>,
-    pub speed: f32,
-    pub lifetime: Fp,
-    pub arc: Option<Parabola>,
-}
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Parabola {
-    pub raise: f32,
-    pub threshold: f32,
-}
-
 pub(crate) type AbilityRef = Handle<Ability>;
 pub(crate) type HitRef = Handle<HitState>;
 

@@ -699,6 +699,7 @@ impl SkillBehaviour for SkillBuff {
                         data,
                         board: board.clone(),
                     },
+                    Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
                 ) {
                     b.skill_mut(id).behaviours[i].1.given.push(buff);
                 }
@@ -831,6 +832,7 @@ impl SkillBehaviour for Progress {
                             data,
                             board: b.skill(id).board.clone(),
                         },
+                        Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
                     );
                 }
                 for key in [&self.progress, &self.inherit, &self.respawn, &self.in_place] {
@@ -873,6 +875,7 @@ impl SkillBehaviour for Progress {
                                 data,
                                 board: b.skill(id).board.clone(),
                             },
+                            Some(&crate::entity::AbilityPtr::new(b, &b.main_skill(id))),
                         );
                     }
                     b.interrupt_skill(id);

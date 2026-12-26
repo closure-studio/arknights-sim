@@ -1,0 +1,535 @@
+//! Who launches projectiles and who does something with them: RangedAttack, the abilities that have a projectile as
+//! their target, and the nodes.
+use super::Reason;
+use super::ability_component_tests::{assignment, basic, install, spec};
+use super::buff_tests::{buff, run_for, struck};
+use super::event_tests::{costs, heard};
+use super::modifier_tests::Log;
+use super::node_tests::{act, refused, run, run_as};
+use super::projectile_rule_tests::{Listed, Spy, field, fire_at};
+use super::projectile_tests::*;
+use crate::engine::ability::BasicAttack;
+use crate::engine::action::{ActionList, FROM_PROJECTILE};
+use crate::engine::context::Snapshot;
+use crate::engine::{
+    BattleController, Fp, InstanceId, ObjectPtr, RangeClass, RangeData, RangeOptions, RangeTable,
+    Shape, UnitEvent,
+};
+use crate::entity::{
+    AbilityRef, Aim, Attribute, DamageType, MELEE, MountKind, NORMAL, PartRef, ProjectileData,
+    ProjectileEvent, TargetSource,
+};
+use crate::parts::ability::projectile_aura::{
+    Check, Eliminate, MoveScale, ProbEliminate, ProjectileAura,
+};
+use crate::parts::ability::ranged::{Destination, Lost, MountGroup, Plain, Ranged};
+use crate::parts::node::hit::Damage;
+use crate::parts::projectile::class::Simple;
+use crate::parts::projectile::movement::{Flight, Motion, Movement};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// Its spell comes half a second after the cast begins, which lasts two.
+fn slow(shot: Arc<ProjectileData>) -> Ranged<Plain> {
+    let mut base = BasicAttack {
+        kind: DamageType::Pure,
+        ..basic()
+    };
+    base.base.source = TargetSource::Input;
+    base.base.include = true;
+    base.base.delay = 0.5;
+    shooter(base, shot)
+}
+/// It only ends by its time or its arrival, and nothing makes up for either.
+fn plain(key: &str, speed: f32, life: f32) -> Arc<ProjectileData> {
+    let class = Simple {
+        forces_at_end: false,
+        forces_on_reach: true,
+        ..simple(life)
+    };
+    let flight = Flight {
+        reaches_at_end: false,
+        ..flight()
+    };
+    let kind = advanced(speed);
+    Arc::new(made(key, class, vec![Arc::new(Movement { flight, kind })]))
+}
+/// What flies now, but for the arrows of others.
+fn flying(b: &BattleController, key: &str) -> Vec<InstanceId> {
+    let shots = b.shots().into_iter().filter_map(|shot| shot.lock(b));
+    shots.filter(|&id| *b.shot(id).data.key == *key).collect()
+}
+
+#[test]
+fn a_cast_waits_for_its_projectile_and_takes_it_along_if_it_is_cut() {
+    let shot = plain("slow", 0.01, 4.);
+    for (waits, keeps) in [(false, false), (true, false), (true, true)] {
+        let (mut b, _, [one, ..]) = field(shot.clone());
+        let owner = b.operators().next().unwrap().0;
+        let mut own = slow(shot.clone());
+        (own.own.waits, own.own.keeps) = (waits, keeps);
+        (own.own.tells_end, own.own.tells_start) = (true, true);
+        let a = install(&mut b, owner, spec(own));
+        let told = [
+            (UnitEvent::ProjectileCreated, 3),
+            (UnitEvent::AttackFinished, 5),
+        ];
+        heard(&mut b, owner, &[], &told, &[]);
+        assert!(b.cast_on(&a, Some(one), None, false));
+        let told = |b: &mut BattleController, ticks, by| {
+            let paid = costs(b, |b| run_for(b, ticks));
+            paid.iter().filter(|&&own| own == 10 + by).count()
+        };
+        let mut started = b.clone();
+        assert_eq!(told(&mut started, 40, 3), 1);
+        run_for(&mut b, 40);
+        assert_eq!(flying(&b, "slow").len(), 1);
+        let mut cut = b.clone();
+        // 302CF4C: only one that waits for them takes them along, unless `_notClearProjectileWhenCastEnd`.
+        cut.interrupt_ability(&a);
+        assert_eq!(flying(&cut, "slow").len(), usize::from(!waits || keeps));
+        run_for(&mut b, 50);
+        assert_eq!(b.ability(&a).cast.active, waits);
+        // The event of the unit comes once, and only from here (3035C50).
+        assert_eq!(told(&mut b, 60, 5), usize::from(waits));
+        assert!(!b.ability(&a).cast.active && flying(&b, "slow").is_empty());
+    }
+}
+
+#[test]
+fn a_projectile_goes_where_its_ability_sends_it() {
+    let shot = arrow("slow", 0.01, 5.);
+    for (to, traced) in [
+        (Destination::Target, true),
+        (Destination::Input, false),
+        (Destination::TargetPlace, false),
+        (Destination::TargetTile, false),
+        (Destination::OverTile, false),
+    ] {
+        let (mut b, _, [one, ..]) = field(shot.clone());
+        let owner = b.operators().next().unwrap().0;
+        b.enemy_mut(one).slide_to((3.25, 2.125));
+        let mut own = slow(shot.clone());
+        own.own.to = to;
+        let a = install(&mut b, owner, spec(own));
+        assert!(b.cast_on(&a, Some(one), None, false));
+        run_for(&mut b, 20);
+        let [id] = flying(&b, "slow")[..] else {
+            panic!("{to:?}");
+        };
+        assert_eq!(b.shot(id).trace.is_some(), traced);
+        let index = b.shot(id).movement.unwrap();
+        let me = PartRef {
+            projectile: id,
+            index,
+        };
+        let place = b.shot_part::<Motion>(me).target;
+        let expected = match to {
+            Destination::Target => b.mount_point(one, MountKind::HIT),
+            Destination::Input | Destination::TargetPlace | Destination::OverTile => {
+                [3.25, 2.125, 0.]
+            }
+            Destination::TargetTile => [3., 2., 0.],
+        };
+        assert_eq!(place, expected, "{to:?}");
+    }
+}
+
+/// char_253_greyy: `_emitToInputPosWhenTargetIsInvalid`, and what lies near is hit at the arrival.
+#[test]
+fn a_lost_target_still_draws_a_projectile_to_where_it_was() {
+    for (lost, place) in [
+        (Lost::Nowhere, None),
+        (Lost::Point, Some([3.25, 2., 0.])),
+        (Lost::Tile, Some([3., 2., 0.])),
+    ] {
+        let shot = arrow("slow", 0.01, 5.);
+        let (mut b, _, [one, ..]) = field(shot.clone());
+        let owner = b.operators().next().unwrap().0;
+        b.enemy_mut(one).slide_to((3.25, 2.));
+        let mut own = slow(shot.clone());
+        own.own.lost = lost;
+        own.base.base.empty = true;
+        let a = install(&mut b, owner, spec(own));
+        assert!(b.cast_on(&a, Some(one), None, false));
+        struck(&mut b, None, one, Fp::from(1_000_000), DamageType::Pure);
+        run_for(&mut b, 20);
+        let shots = flying(&b, "slow");
+        assert_eq!(shots.len(), usize::from(place.is_some()), "{lost:?}");
+        for id in shots {
+            assert!(b.shot(id).trace.is_none());
+            let index = b.shot(id).movement.unwrap();
+            let me = PartRef {
+                projectile: id,
+                index,
+            };
+            assert_eq!(Some(b.shot_part::<Motion>(me).target), place);
+        }
+    }
+}
+
+/// GetNextMountPoint 27C8628.
+#[test]
+fn a_group_of_mount_points_goes_round_or_draws_and_one_alone_does_neither() {
+    let shot = arrow("slow", 0.01, 5.);
+    let (mut b, _, [one, ..]) = field(shot.clone());
+    let owner = b.operators().next().unwrap().0;
+    let mounts = &mut b.unit_mut(owner).body.as_mut().unwrap().mounts;
+    for (kind, up) in [(5, 1.), (6, 2.)] {
+        mounts[kind] = Some([[0., up, 0.]; 2]);
+    }
+    let [low, high] = [5, 6].map(|kind| b.mount_point(owner, MountKind(kind))[1]);
+    let middle = (low + high) / 2.;
+    let start = |b: &mut BattleController, random, points: &[u8]| {
+        let mut own = slow(shot.clone());
+        own.own.group = Some(MountGroup {
+            random,
+            points: points.iter().map(|&kind| MountKind(kind)).collect(),
+        });
+        let a = install(b, owner, spec(own));
+        let mut found = Vec::new();
+        for _ in 0..3 {
+            assert!(b.cast_on(&a, Some(one), None, false));
+            run_for(b, 20);
+            let id = flying(b, "slow")[0];
+            found.push(b.shot(id).position[1] > middle);
+            b.stop_shot(id);
+            b.interrupt_ability(&a);
+            b.reset_cooldown(&a, false);
+        }
+        found
+    };
+    assert_eq!(start(&mut b.clone(), false, &[5, 6]), [false, true, false]);
+    let next = |b: &BattleController| b.clone().random_imp().range_int(0, 1_000_000);
+    let (mut alone, mut drawn) = (b.clone(), b.clone());
+    assert_eq!(start(&mut alone, true, &[6]), [true; 3]);
+    let mut plain = b.clone();
+    start(&mut plain, false, &[5, 6]);
+    assert_eq!(next(&alone), next(&plain));
+    start(&mut drawn, true, &[5, 6]);
+    assert_ne!(next(&drawn), next(&plain));
+}
+
+/// `_clearProjectileWhenDead`, which only char_4004_pudd has (2B65D2C).
+#[test]
+fn whoever_leaves_may_take_his_projectiles_along() {
+    for clears in [false, true] {
+        let shot = plain("slow", 0.5, 5.);
+        let (mut b, _, [one, ..]) = field(shot.clone());
+        let owner = b.operators().next().unwrap().0;
+        Arc::make_mut(&mut b.unit_mut(owner).combat).clears_shots = clears;
+        let a = install(&mut b, owner, spec(slow(shot)));
+        assert!(b.cast_on(&a, Some(one), None, false));
+        run_for(&mut b, 20);
+        let shot = ObjectPtr::new(&b, flying(&b, "slow")[0]);
+        b.finish_me(owner, Reason::Withdraw);
+        run_for(&mut b, 2);
+        assert_eq!(shot.lock(&b).is_none(), clears);
+    }
+}
+
+#[test]
+fn an_attack_that_goes_faster_tells_its_projectiles() {
+    let log = Log::default();
+    let shot = Arc::new(made(
+        "slow",
+        simple(5.),
+        vec![moves(0.01), Spy::quiet(&log)],
+    ));
+    let (mut b, _, [one, ..]) = field(shot.clone());
+    let owner = b.operators().next().unwrap().0;
+    let a = install(&mut b, owner, spec(slow(shot)));
+    assert!(b.cast_on(&a, Some(one), None, false));
+    run_for(&mut b, 20);
+    assert_eq!(log.take(), "born");
+    b.attack_time_changed(&a, Fp::from(1));
+    assert_eq!(log.take(), "time");
+}
+
+#[derive(Debug)]
+struct Round(f32);
+impl RangeClass for Round {
+    fn init(&self, range: &mut crate::engine::Range, _: &RangeOptions, _: &RangeTable) {
+        range.shapes = vec![Shape::Circle {
+            center: (0., 0.),
+            radius: self.0,
+        }];
+        range.origin = Some(range.shapes.clone());
+    }
+}
+/// An aura of Spot for projectiles of his side, one tile wide.
+fn aura(
+    b: &mut BattleController,
+    check: Check,
+    behaviour: impl crate::engine::ability::BehaviourClass + 'static,
+) -> AbilityRef {
+    let owner = b.operators().next().unwrap().0;
+    let mut own = spec(ProjectileAura(check));
+    own.behaviours.push(Arc::new(behaviour));
+    let a = b.make_abilities(owner, &[own]).pop().unwrap();
+    let data = RangeData {
+        class: Arc::new(Round(1.)),
+        turns: false,
+        reads_board: false,
+    };
+    let range = b.make_range(data, ObjectPtr::new(b, owner));
+    b.ability_mut(&a).collider = Some(range);
+    b.give_ability(&a, owner, &assignment());
+    b.attach_ability(&a, owner, false);
+    a
+}
+fn any() -> Check {
+    Check {
+        side: 1,
+        kind: None,
+        keys: Vec::new(),
+        own_only: false,
+    }
+}
+
+/// 308B830, 314733C.
+#[test]
+fn an_aura_slows_a_projectile_with_a_main_effect_as_long_as_it_is_within() {
+    let shot = |shown| {
+        let mut data = made("slow", simple(9.), vec![moves(1.)]);
+        data.base.shown = shown;
+        Arc::new(data)
+    };
+    let far = Aim::Fixed([6., 2., 0.]);
+    for (shown, check, slows) in [
+        (true, any(), true),
+        (false, any(), false),
+        (true, Check { side: 2, ..any() }, false),
+        (
+            true,
+            Check {
+                keys: vec!["other".into()],
+                ..any()
+            },
+            false,
+        ),
+        (
+            true,
+            Check {
+                keys: vec!["slow".into()],
+                own_only: true,
+                ..any()
+            },
+            true,
+        ),
+    ] {
+        let (mut b, a, _) = field(shot(shown));
+        let aura = aura(&mut b, check, MoveScale(0.5));
+        let id = fire_at(&mut b, &a, &shot(shown), far);
+        // The first step may come before the aura has seen it.
+        run_for(&mut b, 2);
+        let (time, [x, ..]) = (b.shot(id).time, b.shot(id).position);
+        run_for(&mut b, 10);
+        let expected = if slows { 0.5 } else { 1. };
+        let passed = (b.shot(id).time - time).as_float();
+        assert!((passed - expected / 3.).abs() < 0.001, "{passed}");
+        assert!((b.shot(id).position[0] - x - expected / 3.).abs() < 0.01);
+        assert_eq!(b.shot(id).scales.len(), usize::from(slows));
+        let mut left = b.clone();
+        run_for(&mut left, 60);
+        assert!(left.shot(id).position[0] > 3. && left.shot(id).scales.is_empty());
+        // 308B110.
+        b.detach_ability(&aura);
+        assert!(b.shot(id).scales.is_empty());
+    }
+}
+
+#[test]
+fn a_projectile_is_eliminated_by_an_aura_or_an_ability_unless_it_cannot_be() {
+    for (shown, on_enter, gone) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+    ] {
+        let mut data = made("slow", simple(9.), vec![moves(0.01)]);
+        data.base.shown = shown;
+        let shot = Arc::new(data);
+        let (mut b, a, [one, ..]) = field(shot.clone());
+        aura(&mut b, any(), ProbEliminate { on_enter });
+        let id = fire(&mut b, &a, &shot, one);
+        let own = ObjectPtr::new(&b, id);
+        run_for(&mut b, 3);
+        assert_eq!(own.lock(&b).is_none(), gone);
+    }
+    let shot = arrow("slow", 0.01, 9.);
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let owner = b.ability_owner(&a);
+    let mut own = super::ability_component_tests::animated();
+    own.source = TargetSource::Input;
+    let catcher = install(&mut b, owner, spec(Eliminate(own)));
+    let hp = b.unit(one).hp;
+    let id = fire(&mut b, &a, &shot, one);
+    let made = b.reset_shot_selector(id, None, &(Arc::new(Listed(Vec::new())), None));
+    b.ability_mut(&catcher).selector = Some(made);
+    let own = ObjectPtr::new(&b, id);
+    assert!(b.cast_on(&catcher, Some(one), None, false));
+    run_for(&mut b, 5);
+    assert!(own.lock(&b).is_none());
+    assert_eq!(b.unit(one).hp, hp, "an eliminated one hits nobody");
+}
+
+/// A node with an attack of its own, whose source is gone when it hits (29E65BC, E8 NO-CACHE).
+#[test]
+fn an_attack_that_no_registration_has_kept_is_gone_with_its_source() {
+    for (caches, lost) in [(true, 100), (false, 0)] {
+        let shot = arrow("slow", 1., 5.);
+        let (mut b, a, [one, ..]) = field(shot.clone());
+        let owner = b.ability_owner(&a);
+        b.overwrite_raw(owner, Attribute::Atk, Fp::from(100), true);
+        let node = Damage {
+            state: b.make_hit(Fp::from(1)),
+            kind: DamageType::Pure,
+            cached: Some(false),
+            way: MELEE,
+            attack: NORMAL,
+            dynamic: false,
+        };
+        let id = fire(&mut b, &a, &shot, one);
+        let list = ActionList::new(vec![Box::new(node)]);
+        b.register_actions(id, ProjectileEvent::HitObject, &list, false, caches);
+        let hp = b.unit(one).hp;
+        b.finish_me(owner, Reason::Withdraw);
+        run_for(&mut b, 60);
+        assert_eq!(hp - b.unit(one).hp, Fp::from(lost));
+    }
+}
+
+fn emit(fields: Value) -> super::node_tests::Act {
+    let mut all = json!({
+        "_mountPoint": "MUZZLE", "_emitOnRootTile": false, "_ev": "ON_HIT_OBJECT", "_actions": [],
+        "_overwriteActions": false, "_buffDataList": [], "_overwriteBuffs": false,
+        "_sourceType": "BUFF_OWNER", "_targetType": "TARGET", "_targetPosFromBB": false,
+        "_projectileKey": "projectile_arrow", "_useSourceAsProjectileSource": false,
+        "_useProjectileAsTarget": false, "_useTargetAsStartPoint": false,
+        "_useSourceProjectileAsStartPoint": false, "_startPosFromBB": false, "_startPosRowKey": "",
+        "_startPosColKey": "", "_checkPosAsTile": true, "_extraBlackboard": false,
+        "_overwriteBlackboard": false, "_useTileAsTarget": false, "_cacheAtkToActions": false,
+        "_useSnapshotAbilityWhenFromBuff": false, "_useTargetRootTile": false,
+        "_useAbilityTileSelector": false, "_abilityName": "", "_useAbilityFromOther": false,
+        "_abilityOwner": "SOURCE", "_dealHitTargetAfterCreate": false, "_forceDealHitTarget": true,
+    });
+    for (name, value) in fields.as_object().unwrap() {
+        all[name] = value.clone();
+    }
+    act("EmitProjectile", all)
+}
+/// Spot with a buff of his ability, and `projectile_arrow` as one that his units manage.
+fn carrier() -> (BattleController, InstanceId, u32, [InstanceId; 3]) {
+    let mut data = made("projectile_arrow", simple(9.), vec![moves(0.01)]);
+    data.base.managed = true;
+    let shot = Arc::new(data);
+    let (mut b, a, all) = field(shot.clone());
+    let owner = b.ability_owner(&a);
+    let game_run = Arc::make_mut(&mut b.running_game().run);
+    game_run.shots.insert("projectile_arrow".into(), shot);
+    let own = b.give_ability_buff(&a, owner, &Arc::new(buff("carrier", &[]).into()));
+    (b, owner, own.unwrap().uid, all)
+}
+
+#[test]
+fn a_node_launches_with_the_ability_of_its_buff_and_the_given_source() {
+    let (mut b, owner, own, _) = carrier();
+    let known = |b: &BattleController| flying(b, "projectile_arrow");
+    assert!(run(&mut b, owner, own, &[emit(json!({}))]));
+    let [id] = known(&b)[..] else { panic!() };
+    let me = ObjectPtr::new(&b, owner);
+    assert_eq!((b.shot(id).source, b.shot(id).trace), (me, Some(me)));
+    assert_eq!(b.unit(owner).managed, [ObjectPtr::new(&b, id)]);
+    // 29E4B34 does not put it into the list of its source.
+    let given = emit(json!({ "_useSourceAsProjectileSource": true }));
+    assert!(run(&mut b, owner, own, &[given]));
+    assert_eq!((known(&b).len(), b.unit(owner).managed.len()), (2, 1));
+    // The board names another place, which has to be on the map if the node says so.
+    for (checks, row, found) in [(true, 2, true), (true, 99, false), (false, 99, true)] {
+        let mut b = b.clone();
+        let place = emit(json!({ "_targetPosFromBB": true, "_checkPosAsTile": checks }));
+        let place = place.with("row", row as f32).with("col", 4.);
+        assert_eq!(run(&mut b, owner, own, &[place]), found);
+        assert_eq!(known(&b).len(), 2 + usize::from(found));
+        if found {
+            assert!(b.shot(known(&b)[2]).trace.is_none());
+        }
+    }
+    // A buff that no ability has brought launches nothing.
+    let buff = b
+        .add_buff(owner, None, buff("alone", &[]))
+        .unwrap()
+        .unwrap();
+    assert!(!run(&mut b, owner, buff.uid, &[emit(json!({}))]));
+}
+
+#[test]
+fn the_nodes_for_managed_projectiles_emit_from_each_and_end_them() {
+    let (mut b, owner, own, _) = carrier();
+    for given in [false, false, true] {
+        let node = emit(json!({ "_useSourceAsProjectileSource": given }));
+        assert!(run(&mut b, owner, own, &[node]));
+    }
+    let first = flying(&b, "projectile_arrow");
+    assert_eq!((first.len(), b.unit(owner).managed.len()), (3, 2));
+    let each = act(
+        "EmitProjectileFromManagedProjectiles",
+        json!({ "_targetType": "BUFF_OWNER", "_projectileKey": "projectile_arrow",
+            "_useProjectileAsSource": true, "_addBbKeyForEachProjectile": "turn", "_addBbValue": 2.0,
+            "_addBbDefaultValue": 5.0, "_copyBb": false }),
+    );
+    assert!(run(&mut b, owner, own, &[each]));
+    let all = flying(&b, "projectile_arrow");
+    assert_eq!(all.len(), 5);
+    let children: Vec<_> = all[3..].iter().map(|&id| b.shot(id).position).collect();
+    assert_eq!(children, [0, 1].map(|i| b.shot(first[i]).position));
+    // They share the board of the ability, which has what the last one was given.
+    let board = b.shot(first[1]).payload.board.clone();
+    assert_eq!(b.board(Some(&board)).int("turn"), Some(7));
+    let ends = act(
+        "FinishManagedProjectiles",
+        json!({ "_targetType": "BUFF_OWNER" }),
+    );
+    assert!(run(&mut b, owner, own, &[ends]));
+    assert!(b.unit(owner).managed.is_empty());
+    assert_eq!(flying(&b, "projectile_arrow"), [first[2], all[3], all[4]]);
+}
+
+#[test]
+fn a_projectile_emits_another_beside_it() {
+    let (mut b, owner, own, _) = carrier();
+    assert!(run(&mut b, owner, own, &[emit(json!({}))]));
+    let id = flying(&b, "projectile_arrow")[0];
+    let node = act(
+        "EmitProjectileFromProjectile",
+        json!({ "_projectileKey": "projectile_arrow", "_emitOffsetBbKey": "off" }),
+    );
+    let mut snapshot = Snapshot {
+        projectile: Some(id),
+        ..b.snapshot()
+    };
+    let mut draws = b.clone();
+    assert!(run_as(
+        &mut b,
+        &[node.with("off", 0.5)],
+        FROM_PROJECTILE,
+        &mut snapshot
+    ));
+    let child = flying(&b, "projectile_arrow")[1];
+    let ([x, y, _], [cx, cy, _]) = (b.shot(id).position, b.shot(child).position);
+    assert!((((cx - x).powi(2) + (cy - y).powi(2)).sqrt() - 0.5).abs() < 1e-4);
+    // RandomDirectionV2 3B38D10 takes two of randomTrivial.
+    draws.random_trivial().range_float(0., 1.);
+    draws.random_trivial().range_float(0., 1.);
+    let next = |mut b: BattleController| b.random_trivial().range_float(0., 1.);
+    assert_eq!(next(b), next(draws));
+}
+
+#[test]
+fn what_nobody_builds_yet_is_refused_by_its_field() {
+    for field in ["_startPosFromBB", "_useAbilityTileSelector"] {
+        assert_eq!(refused(emit(json!({ field: true }))).0, field);
+    }
+    let missing = emit(json!({ "_projectileKey": "projectile_nobody" }));
+    assert_eq!(refused(missing).0, "_projectileKey projectile_nobody");
+}

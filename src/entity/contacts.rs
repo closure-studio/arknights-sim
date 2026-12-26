@@ -1,19 +1,29 @@
 //! MultiEnterExitHandler: a unit may overlap several fixtures of the same range.
 use crate::engine::{ObjectPtr, RangeRef};
-use crate::entity::AbilityRef;
+use crate::entity::{AbilityRef, PartRef};
+
+/// Whose colliders they are.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Toucher {
+    /// Those of a range of its ability, around its unit.
+    Aura(AbilityRef, RangeRef),
+    /// Those of a projectile, for the part that has them.
+    Part(PartRef),
+}
 
 #[derive(Clone)]
 pub(crate) struct Contacts {
-    pub owner: AbilityRef,
-    pub range: RangeRef,
+    pub owner: Toucher,
+    /// Whether a projectile touches the frame around the map.
+    pub border: bool,
     inside: Vec<(ObjectPtr, usize)>,
 }
 
 impl Contacts {
-    pub fn new(owner: AbilityRef, range: RangeRef) -> Self {
+    pub fn new(owner: Toucher) -> Self {
         Self {
             owner,
-            range,
+            border: false,
             inside: Vec::new(),
         }
     }

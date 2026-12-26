@@ -3,7 +3,7 @@ use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
 use crate::engine::{Arg, BattleEvent, BoardRef, Buff, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, BuffData, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits,
+    AbilityBuff, AbilityPtr, BuffData, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits,
 };
 use crate::trace::{Event, token};
 use std::fmt;
@@ -87,7 +87,7 @@ impl BattleController {
             data: Arc::new(buff.into()),
             board: Arc::default(),
         };
-        Ok(self.new_buff(target, source, &given))
+        Ok(self.new_buff(target, source, &given, None))
     }
 
     /// The next buff of these data for `target` in this `group`, with a board of its own and the nodes of its
@@ -97,10 +97,12 @@ impl BattleController {
         (target, source): (InstanceId, Option<InstanceId>),
         group: Option<String>,
         AbilityBuff { data, board }: &AbilityBuff,
+        ability: Option<&AbilityPtr>,
     ) -> BuffState {
         let run = Arc::clone(&self.running_game().run);
         let given = Given {
             source: source.map(|id| ObjectPtr::new(self, id)),
+            ability: ability.cloned(),
             group,
             heavy: self.is_enemy(target) && self.unit(target).mass_level() >= 4,
             slows: data.is_resistable() && data.template.as_ref() != Some(&run.stage.slowing),
@@ -188,6 +190,7 @@ impl BattleController {
         data: &Arc<BuffData>,
         board: &BoardRef,
         extra: Option<&BoardRef>,
+        ability: Option<&AbilityPtr>,
     ) -> Option<BuffId> {
         let mut board = self.boards.get(board).clone();
         if let Some(extra) = extra {
@@ -200,7 +203,13 @@ impl BattleController {
                 data: data.clone(),
                 board: Arc::new(board),
             },
+            ability,
         )
+    }
+
+    /// The ability of a buff, which can be gone by now.
+    pub(crate) fn buff_ability(&self, BuffId { target, uid }: BuffId) -> Option<AbilityPtr> {
+        self.any_unit(target)?.buffs.ability(uid).cloned()
     }
 
     pub(crate) fn new_buff(
@@ -208,6 +217,7 @@ impl BattleController {
         target: InstanceId,
         source: Option<InstanceId>,
         given: &AbilityBuff,
+        ability: Option<&AbilityPtr>,
     ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
@@ -222,7 +232,7 @@ impl BattleController {
         let place = operator.map(|id| self.character(id).card);
         let card = place.map(|place| self.running_game().run.squad[place].member.card);
         let group = self.unit_mut(target).buffs.group_key(&given.data, card);
-        let next = self.reset_buff((target, source), group, given);
+        let next = self.reset_buff((target, source), group, given, ability);
         if given.data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
             return None;
         }

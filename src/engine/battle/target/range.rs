@@ -168,6 +168,12 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     ) -> Option<Vec<InstanceId>> {
         Some(battle.overlap(range, at, ask))
     }
+    /// CheckTargetIn (slot 13) of a point, here as a PhysicsRange has it (2AB07B4).
+    fn holds(&self, battle: &BattleController, range: &Range, from: Vec2, at: Vec2) -> bool {
+        let direction = battle.range_direction(range);
+        let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
+        range.shapes.iter().any(|shape| shape.contains(point))
+    }
     /// FindTiles (slot 12) around `at`, in rows from the bottom: those whose centre is in a collider (2A9ACC0).
     fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
         let direction = battle.range_direction(range);
@@ -181,7 +187,11 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 }
 
 impl BattleController {
-    pub(super) fn make_range(&mut self, data: RangeData, owner: ObjectPtr) -> RangeRef {
+    pub(in crate::engine::battle) fn make_range(
+        &mut self,
+        data: RangeData,
+        owner: ObjectPtr,
+    ) -> RangeRef {
         self.ranges.insert(Range {
             data,
             owner,
@@ -190,6 +200,14 @@ impl BattleController {
             loaded: None,
             extend: Fp::from(0),
         })
+    }
+
+    /// One of a projectile, which is no unit's and which nothing turns or extends.
+    pub(crate) fn make_free_range(&mut self, data: RangeData) -> RangeRef {
+        self.make_range(data, ObjectPtr::NULL)
+    }
+    pub(crate) fn range_shapes(&self, range: &RangeRef) -> &[Shape] {
+        &self.ranges.get(range).shapes
     }
 
     /// Range.Reset 2AB32FC, with what its unit extends it by now.
@@ -242,6 +260,16 @@ impl BattleController {
         own.data.class.find_tiles(self, own, at)
     }
 
+    /// CheckTargetIn (slot 13) of something that is only a point.
+    pub(crate) fn range_holds(&self, range: &RangeRef, at: Vec2) -> bool {
+        let own = self.ranges.get(range);
+        let Some(owner) = own.owner.lock(self) else {
+            return false;
+        };
+        let [x, y, _] = self.root_position(owner);
+        own.data.class.holds(self, own, (x, y), at)
+    }
+
     /// Every tile of the map, in rows from the bottom.
     pub(crate) fn all_tiles(&self) -> impl Iterator<Item = GridPosition> + use<> {
         let map = &self.game().expect("units exist only in a game").stage().map;
@@ -279,12 +307,30 @@ impl BattleController {
     /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a range.
     pub(crate) fn overlap(&mut self, own: &Range, at: Vec2, ask: &Ask<'_>) -> Vec<InstanceId> {
         let direction = self.range_direction(own);
+        self.overlap_by(
+            &own.shapes,
+            ask.options,
+            |battle, shape, id| battle.touches(shape, at, direction, id),
+            |battle, id| ask.takes(battle, id),
+        )
+    }
+    /// The same of any colliders, by who touches one and who is taken.
+    pub(crate) fn overlap_by(
+        &mut self,
+        shapes: &[Shape],
+        options: &TargetOptions,
+        touches: impl Fn(&Self, &Shape, InstanceId) -> bool,
+        takes: impl Fn(&mut Self, InstanceId) -> bool,
+    ) -> Vec<InstanceId> {
         let mut found = Vec::new();
-        'shapes: for shape in &own.shapes {
+        'shapes: for shape in shapes {
             // The layers of the sides (2A99F94).
-            let touched = self.tables().all().iter().copied().filter(|&id| {
-                ask.options.admits(self.unit(id).side) && self.touches(shape, at, direction, id)
-            });
+            let touched = self
+                .tables()
+                .all()
+                .iter()
+                .copied()
+                .filter(|&id| options.admits(self.unit(id).side) && touches(self, shape, id));
             let mut touched: Vec<_> = touched.collect();
             // Whoever does not pass has taken a place too. Which ones Unity leaves out beyond the last is not
             // recorded: here it is those with the highest UID.
@@ -292,7 +338,7 @@ impl BattleController {
             touched.truncate(MOST);
             for id in touched {
                 // One that did not pass is asked again for another collider.
-                if self.alive(id) && !found.contains(&id) && ask.takes(self, id) {
+                if self.alive(id) && !found.contains(&id) && takes(self, id) {
                     found.push(id);
                     if found.len() == MOST {
                         break 'shapes;

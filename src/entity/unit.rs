@@ -12,7 +12,7 @@ use super::skill::Skill;
 use super::sp::Sp;
 use super::{Clips, Playback, Searches, TriggerId};
 use crate::engine::context::AttackInfo;
-use crate::engine::{Blackboard, ability::AttackHooks};
+use crate::engine::{Blackboard, ObjectPtr, ability::AttackHooks};
 use crate::engine::{
     EventPool, Fp, HitRangeProvider, InstanceId, PeriodicTicker, PlayerSide, PrecisePeriodicTimer,
     RangeRef, Reason, SelectorRef, TriggerRef, TweenId, UnitClass, UnitEvent, UnitTweens,
@@ -29,8 +29,13 @@ pub(crate) struct Body {
     pub graphic: Graphic,
     /// Half of `_switchTime`, the time a turn takes.
     pub half_turn: Fp,
-    /// The baked mount point where shots arrive: that of the front, then that of the back.
-    pub hit: [[f32; 3]; 2],
+    /// By MountPointType: the baked mount points that no animation moves, that of the front and then that of
+    /// the back. Everyone has the one where shots arrive.
+    pub mounts: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
+}
+impl Body {
+    /// FOOT to SPECIAL_1. No bake record has another.
+    pub const MOUNTS: usize = 7;
 }
 /// What the prefab configures for combat.
 #[derive(Clone)]
@@ -46,6 +51,8 @@ pub(crate) struct Combat {
     pub trait_board: Option<Arc<Blackboard>>,
     pub clips: Clips,
     pub left: bool,
+    /// `_clearProjectileWhenDead`: what it has launched ends when it leaves.
+    pub clears_shots: bool,
 }
 #[derive(Clone)]
 pub(crate) struct ModeSpec {
@@ -147,6 +154,8 @@ pub(crate) struct Unit {
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
+    /// m_managedProjectiles.
+    pub managed: Vec<ObjectPtr>,
     pub attachments: Vec<Attachment>,
     pub trait_board: Option<Arc<Blackboard>>,
     pub dummy: bool,
@@ -424,6 +433,7 @@ impl Unit {
             body: Some(combat.body),
             parts: kept.parts,
             attached: Vec::new(),
+            managed: Vec::new(),
             attachments: Vec::new(),
             dummy: false,
             trait_board: combat.trait_board.clone(),
@@ -693,7 +703,7 @@ mod tests {
                     height: 0.,
                 },
                 half_turn: Fp::from(1),
-                hit: [[0.; 3]; 2],
+                mounts: [None; Body::MOUNTS],
             },
             abilities: vec![],
             searches: Arc::default(),
@@ -705,6 +715,7 @@ mod tests {
             strike: None,
             commons: vec![],
             left: false,
+            clears_shots: false,
         };
         Unit::new(
             class,

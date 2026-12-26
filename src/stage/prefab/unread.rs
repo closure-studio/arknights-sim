@@ -1,6 +1,6 @@
 //! Which fields of the components that a run takes nobody has read.
 use super::*;
-use Unused::{Baked, Battle, Native, P6, T9, T12};
+use Unused::{Baked, Battle, Native, P6, T12};
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -23,15 +23,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
     ("_animKey", Native, &["_cooldownKey"]),
     // 306AC64, 306AF8C, 306C3A4.
     ("_animKey", T12, &["_affectedBySlowDown"]),
-    (
-        "_mountGroup",
-        Native,
-        &[
-            "_mountGroup",                          // `_useMountGroup`
-            "_minPostDelayWhenProjectileInvalid",   // `_waitForProjectileInvalid` (3035C50)
-            "_waitForAnimEndWhenProjectileInvalid", // the same
-        ],
-    ),
     ("SerializedState", Native, &["SerializedObjectReferences"]), // An empty state refers to none.
     (
         "_createEffectOnDummy",
@@ -311,73 +302,27 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
     ),
     // The projectiles.
     (
-        "_maxHitNum",
+        "_actionController",
         Battle,
         &[
             "_clearMainEffectWhenReached",
-            "_mainEffect",
             "_overrideAudioSignal",
             "_stopGraphicProjectileWhenClearMainEffect",
         ],
     ),
     (
-        "_maxHitNum",
-        Native,
-        &[
-            "_allowZeroBlockCntLimit", // `_limitedMaxHitNumToSourceBlockedCnt` (29F0488)
-            "_keepAlreadyHitTime",     // `_canHitSameTargetMultipleTimes`
-            "_maxHitNumBBKey",         // `_getMaxHitNumFromBB` (29F0414)
-        ],
-    ),
-    // What turns, and what is moved to where the target was once that has left the field (29DDA68). No
-    // projectile that flies has anything there but its effects.
-    ("_maxHitNum", T9, &["_bodyTransform"]),
-    (
-        "_forceReachedWhenTimeup",
-        T9,
-        &[
-            "_freezeRotationXY",
-            "_freezeRotationZ",
-            "_resetToTargetPosWhenReached",
-            "_rotateToTarget",
-        ],
-    ),
-    (
         "_forceReachedWhenTimeup",
         Battle,
-        &["_exactMatchCameraForward"],
+        // The second takes the z of its place and not that of its transform (29DDA84), which are the same.
+        &["_exactMatchCameraForward", "_fixProjectileZWhenReached"],
     ),
     (
         "_forceReachedWhenTimeup",
         Native,
-        &[
-            "_adjustSourceToTargetArcAngleBySourceFace", // `_useSourceToTargetArcAngleWithRatio`
-            "_comeBackSpeedScale",                       // `_comeBack`
-            "_predefinedLocation",                       // `_flyToPredefinedLocation`
-            "_sourceDirectionArcAngleRatio",             // The flags of an arc angle (29DC240).
-            "_sourceToTargetArcAngle",                   // The same.
-            "_updateDelayTimeOnlyOnce",                  // `_delayAfterReached` (2ED13E4)
-        ],
+        &["_predefinedLocation"], // `_flyToPredefinedLocation`
     ),
-    ("_useRandomHeight", Native, &["_randomHeightRange"]),
     ("_moveType", Battle, &["_drawFuncTurnAndWaveDebugLine"]),
-    (
-        "_moveType",
-        Native,
-        &[
-            "_clearTraceTargetWhenReached",  // `_delayAfterReached` (2ED13E4)
-            "_deltaSpeedPerSec",             // `_useDynamicSpeed`
-            "_distance",                     // FIXED_DISTANCE (2ED1B30)
-            "_finalSpeed",                   // `_useDynamicSpeed`
-            "_fixProjectileHasReached",      // `_delayToStart`
-            "_forceUseTargetMountPoint",     // `_comeBack` (2ED2330)
-            "_moveTypeData",                 // The movements by a function (2ED1E10).
-            "_rotateToTargetOnDelayToStart", // `_delayToStart`
-            "_turnSpeed",                    // `_addInertia` (2ED0900)
-            // One that traces its target takes its direction from there (2ED1D64, 2ED08F4).
-            "_useSourceDirection",
-        ],
-    ),
+    ("_moveType", Native, &["_moveTypeData"]), // The movements by a function (2ED1E10).
 ];
 
 /// The values of a record that someone has read, or named as unused.

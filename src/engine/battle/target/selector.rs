@@ -1,12 +1,12 @@
 //! The selectors of a battle (chapter 21 of P5_BATTLE_FRAMEWORK.md): who comes first of those that an ability
 //! can have.
 use super::super::BattleController;
-use super::range::{Ask, RangeRef};
+use super::range::{Ask, RangeData, RangeOptions, RangeRef};
 use super::trigger::TriggerClass;
 use super::{OptionsData, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Flag, Fp, InstanceId, ObjectPtr};
-use crate::entity::{RangeId, Targeting};
+use crate::entity::{BattleSide, RangeId, Targeting};
 use crate::math::Vec2;
 use crate::stage::GridPosition;
 use std::fmt::Debug;
@@ -39,6 +39,9 @@ pub(crate) struct Selector {
     pub class: Arc<dyn SelectorClass>,
     pub ability: Option<crate::entity::AbilityRef>,
     pub owner: ObjectPtr,
+    /// For one of a projectile, the side and the tile that its owner had at the launch. They count once it is
+    /// gone, which native does not notice.
+    pub left: Option<(BattleSide, GridPosition)>,
     pub range: Option<RangeRef>,
     pub given: Given,
     /// m_targetOptions, for the side that its unit had at the last reset.
@@ -75,6 +78,10 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
         let mut found = battle.search_range(own, at)?;
         self.post_filter(battle, own, &mut found);
         Some(found)
+    }
+    /// FindProjectiles_CLEAR (slot 21). Most find none.
+    fn find_projectiles(&self, _: &BattleController, _: &Selector) -> Vec<ObjectPtr> {
+        Vec::new()
     }
     /// ValidateTarget (slot 16), before anything is sorted.
     fn validates(&self, battle: &mut BattleController, own: &SelectorRef, id: InstanceId) -> bool {
@@ -120,6 +127,7 @@ impl BattleController {
         self.selectors.insert(Selector {
             class: data.class,
             owner,
+            left: None,
             range,
             ability: None,
             given,
@@ -127,6 +135,50 @@ impl BattleController {
             extra: None,
             taken: Vec::new(),
         })
+    }
+
+    /// SetData and Reset for a projectile, by whom has launched it. Without `made` it gets one of its own.
+    pub(crate) fn reset_shot_selector(
+        &mut self,
+        id: InstanceId,
+        made: Option<SelectorRef>,
+        (class, range): &(Arc<dyn SelectorClass>, Option<RangeData>),
+    ) -> SelectorRef {
+        let selector = made.unwrap_or_else(|| {
+            let range = range.clone().map(|data| self.make_free_range(data));
+            let data = SelectorData {
+                class: class.clone(),
+                range: None,
+            };
+            self.make_selector(data, range, ObjectPtr::NULL)
+        });
+        let shot = self.shot(id);
+        let ability = shot.ability.as_ref().and_then(|own| own.lock(self));
+        let board = Arc::new(self.board(Some(&shot.payload.board)).clone());
+        let ability = match ability {
+            Some(a) => Targeting {
+                board,
+                ..self.targeting(a)
+            },
+            None => Targeting {
+                ability: None,
+                board,
+                purpose: 0,
+                range: RangeOptions {
+                    id: None,
+                    radius: -1.,
+                },
+            },
+        };
+        let (x, y) = shot.source_at;
+        let left = Some((shot.side, GridPosition::from_vector_position(x, y)));
+        let owner = shot.source;
+        let own = self.selector_mut(&selector);
+        (own.owner, own.left, own.options) = (owner, left, None);
+        if owner.lock(self).is_some() {
+            self.reset_selector(&selector, &ability, None);
+        }
+        selector
     }
 
     /// SetData 2AB6C78 alone.
@@ -170,6 +222,20 @@ impl BattleController {
         class.find_targets(self, selector, (x, y))
     }
 
+    pub(crate) fn find_projectiles(&self, selector: &SelectorRef) -> Vec<ObjectPtr> {
+        let own = self.selector(selector);
+        own.class.find_projectiles(self, own)
+    }
+    /// The same from another place, which one of a projectile gives.
+    pub(crate) fn find_targets_at(
+        &mut self,
+        selector: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let class = self.selector(selector).class.clone();
+        class.find_targets(self, selector, at)
+    }
+
     /// The part of 2B147F8 before its post filter.
     pub(crate) fn search_range(
         &mut self,
@@ -189,12 +255,18 @@ impl BattleController {
 
     /// RangeSelector.FindTiles 2B16AD0 around where its unit is.
     pub(crate) fn find_tiles(&mut self, selector: &SelectorRef) -> Vec<GridPosition> {
-        let own = self.selector(selector);
-        let (Some(range), Some(owner)) = (own.range.clone(), own.owner.lock(self)) else {
+        let Some(owner) = self.selector(selector).owner.lock(self) else {
             return Vec::new();
         };
         let [x, y, _] = self.root_position(owner);
-        let mut tiles = self.find_tiles_in_range(&range, (x, y));
+        self.find_tiles_at(selector, (x, y))
+    }
+    pub(crate) fn find_tiles_at(&mut self, selector: &SelectorRef, at: Vec2) -> Vec<GridPosition> {
+        let own = self.selector(selector);
+        let Some(range) = own.range.clone() else {
+            return Vec::new();
+        };
+        let mut tiles = self.find_tiles_in_range(&range, at);
         let class = Arc::clone(&own.class);
         tiles.retain(|&tile| class.validates_tile(self, own, tile));
         class.post_filter_tiles(self, selector, &mut tiles);
@@ -216,27 +288,30 @@ impl BattleController {
     /// TargetSelector.ValidateTarget 2B25ECC, canSelectCamouflageTarget 306A6C4.
     pub(crate) fn common_validates(&mut self, selector: &SelectorRef, id: InstanceId) -> bool {
         let own = self.selectors.get(selector);
-        let Some(owner) = own.owner.lock(self) else {
+        let owner = own.owner.lock(self);
+        let at = owner.map(|owner| (self.unit(owner).side, self.root_tile(owner)));
+        let Some((side, tile)) = at.or(own.left) else {
             return false;
         };
-        let near = own.class.ignores_hit_range() || self.in_hit_range(id, self.root_tile(owner));
+        let near = own.class.ignores_hit_range() || self.in_hit_range(id, tile);
         let sees = own
             .ability
             .as_ref()
             .is_some_and(|a| self.sees_camouflage(a));
         let camouflaged =
-            !sees && !own.class.takes_camouflaged() && self.is_camouflaged_to(owner, id);
+            !sees && !own.class.takes_camouflaged() && self.is_camouflaged_to(side, id);
         let extra = own.extra.clone();
-        near && !camouflaged && extra.is_none_or(|extra| extra.validates(self, owner, id))
+        let extra = extra.zip(owner);
+        near && !camouflaged && extra.is_none_or(|(extra, owner)| extra.validates(self, owner, id))
     }
 
-    /// 2B26230-54, 2B498F0-4990C: whether `id` is on the other side of `owner` now and camouflaged.
-    pub(crate) fn is_camouflaged_to(&self, owner: InstanceId, id: InstanceId) -> bool {
-        let (owner, unit) = (self.unit(owner), self.unit(id));
-        // Entity.isCamouflage 27B5EE4.
-        let flags = &unit.attributes.flags;
-        owner.side.convert(2) & unit.side.bit() != 0
-            && flags.has(Flag::Camouflage)
-            && !flags.immune(Flag::Invisible)
+    /// 2B26230-54, 2B498F0-4990C: whether `id` is on the other side of `side` now and camouflaged.
+    pub(crate) fn is_camouflaged_to(&self, side: BattleSide, id: InstanceId) -> bool {
+        side.convert(2) & self.unit(id).side.bit() != 0 && self.is_camouflaged(id)
+    }
+    /// Entity.isCamouflage 27B5EE4.
+    pub(crate) fn is_camouflaged(&self, id: InstanceId) -> bool {
+        let flags = &self.unit(id).attributes.flags;
+        flags.has(Flag::Camouflage) && !flags.immune(Flag::Invisible)
     }
 }

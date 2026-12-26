@@ -1,6 +1,8 @@
 //! The animation resources of a unit: what its animators, spine records and bake record hold.
 use super::*;
-use crate::entity::{Animation, Clips, Graphic, Marker, Muzzle, Timeline, Track};
+use crate::entity::{
+    Animation, Body, Clips, Graphic, Marker, MountKind, MountTrack, Timeline, Track,
+};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -15,8 +17,8 @@ pub(super) struct Animations {
     mixes: Vec<[Option<String>; 2]>,
     /// The faces whose events the bake record must hold; `None` without a record.
     pub(super) faces: Option<&'static [&'static str]>,
-    /// The one point of the front, then that of the back.
-    pub(super) hit: Option<[[f32; 3]; 2]>,
+    /// By MountPointType: the point that no animation moves, of the front and then of the back.
+    pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
 }
 struct Row {
     /// The animation, and whether it runs without loop at speed 1. `None` if the row is malformed,
@@ -38,8 +40,8 @@ pub(super) struct ClipData {
     faces: BTreeSet<String>,
     /// The faces that have it: each clip of a face has a hit mount point.
     shown: BTreeSet<String>,
-    /// By face; `None` is a malformed track.
-    muzzle: BTreeMap<String, Option<Arc<Track>>>,
+    /// By MountPointType and face; `None` is a malformed track.
+    mounts: BTreeMap<(u8, String), Option<Arc<Track>>>,
 }
 
 /// Each animation of a spine record with its duration, if that is valid.
@@ -159,10 +161,20 @@ impl Animations {
         let rule = "require no events in its clip on a unit that casts without one";
         f.check(silent, "Idle", Abilities(rule));
     }
-    /// The muzzle of each face, if the bake record has them all.
-    pub(super) fn muzzles(&self, clip: &ClipData) -> Option<Vec<Arc<Track>>> {
+    /// The mount point of each face, if the bake record has them all.
+    pub(super) fn mounts(&self, clip: &ClipData, kind: MountKind) -> Option<Vec<Arc<Track>>> {
         let faces = self.faces?.iter();
-        faces.map(|&face| clip.muzzle.get(face)?.clone()).collect()
+        faces
+            .map(|&face| clip.mounts.get(&(kind.0, face.to_owned()))?.clone())
+            .collect()
+    }
+
+    /// Whether the record says where this mount point is while the clip plays. FOOT and GROUND are the unit.
+    pub(super) fn places(&self, clip: &ClipData, kind: MountKind) -> bool {
+        let fixed = self.fixed.get(usize::from(kind.0));
+        [0, 7].contains(&kind.0)
+            || self.mounts(clip, kind).is_some()
+            || fixed.is_some_and(Option::is_some)
     }
 
     /// Stage admission checks consistency; a run also requires the resources it plays.
@@ -254,14 +266,18 @@ impl Animations {
             if faces.iter().all(Option::is_none) || row.speed <= 0. || !row.speed.is_finite() {
                 continue;
             }
-            let muzzle = self
-                .muzzles(clip)
-                .map(|faces| Arc::new(Muzzle { graphic, faces }));
+            let kinds = (0..Body::MOUNTS as u8).map(MountKind);
+            let mounts = kinds
+                .filter_map(|kind| {
+                    let faces = self.mounts(clip, kind)?;
+                    Some((kind, Arc::new(MountTrack { graphic, faces })))
+                })
+                .collect();
             table.0.insert(
                 Arc::from(key.as_str()),
                 Arc::new(Animation {
                     faces,
-                    muzzle,
+                    mounts,
                     speed: row.speed,
                     looping: row.looping,
                 }),
@@ -349,33 +365,37 @@ impl Animations {
 
     fn mount_points(&mut self, file: &Path, v: &Value) {
         let rows = || v["mountPoints"].as_array().into_iter().flatten();
-        // Being hit must not depend on an animation: every track of a face holds the same single
-        // point.
-        let hit = |face: &str| {
-            let hits = rows().filter(|m| m[2] == 1 && m[0] == face);
-            let mut hits = hits.map(|m| match track(file, m)?.1[..] {
-                [point] => Some(point),
-                _ => None,
-            });
-            let first = hits.next()??;
-            hits.all(|p| p == Some(first)).then_some(first)
-        };
-        self.hit = match self.faces {
-            Some([front, back]) => hit(front).zip(hit(back)).map(<[_; 2]>::from),
-            Some([only]) => hit(only).map(|point| [point; 2]),
-            _ => None,
-        };
-        for m in rows().filter(|m| m[2] == 1) {
+        for m in rows() {
+            let Some(kind) = m[2].as_u64().filter(|&kind| kind < Body::MOUNTS as u64) else {
+                continue;
+            };
+            let kind = kind as u8;
             let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
-            self.clip_mut(name).shown.insert(face.into());
-        }
-        for m in rows().filter(|m| m[2] == 2) {
-            let [face, name] = [0, 1].map(|i| m[i].as_str().unwrap_or_default());
-            let muzzle = &mut self.clip_mut(name).muzzle;
+            let clip = self.clip_mut(name);
+            if MountKind(kind) == MountKind::HIT {
+                clip.shown.insert(face.into());
+            }
             let track =
                 track(file, m).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
-            muzzle.insert(face.into(), track);
+            clip.mounts.insert((kind, face.into()), track);
         }
+        // Being hit must not depend on an animation: every track of a face holds the same single point.
+        let still = |kind: u8, face: &str| {
+            let mut points = self.clips.values().filter_map(|clip| {
+                let track = clip.mounts.get(&(kind, face.to_owned()))?;
+                Some(track.as_ref().and_then(|track| track.constant()))
+            });
+            let first = points.next()??;
+            points.all(|point| point == Some(first)).then_some(first)
+        };
+        let fixed: [_; Body::MOUNTS] = std::array::from_fn(|kind| match self.faces {
+            Some([front, back]) => still(kind as u8, front)
+                .zip(still(kind as u8, back))
+                .map(<[_; 2]>::from),
+            Some([only]) => still(kind as u8, only).map(|point| [point; 2]),
+            _ => None,
+        });
+        self.fixed = fixed;
     }
 }
 

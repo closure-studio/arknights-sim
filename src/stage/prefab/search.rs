@@ -26,6 +26,10 @@ pub(in crate::stage) struct TriggerPrefab {
 }
 
 impl SelectorPrefab {
+    /// It in a projectile.
+    pub fn search(self) -> (Arc<dyn SelectorClass>, Option<RangeData>) {
+        (self.class, self.range.map(|(_, range)| range))
+    }
     /// It in a unit, which has each component once.
     pub fn set_up(&self, searches: &mut Searches) -> SelectorId {
         let range = self.range.clone().map(|range| searches.range(range));
@@ -131,8 +135,8 @@ pub(super) fn selector(
     let class = class?;
     let rule = Data("require a selector of units, or of tiles for a trigger of tiles");
     f.check(class.finds_tiles() == tiles, name, rule);
-    // Awake 2B18FF4. Only a RangeSelector serializes how many it takes.
-    let ranged = d.declares("_limitTargetNum");
+    // Awake 2B18FF4. Only a RangeSelector serializes how many it takes, but for the one that hides it.
+    let ranged = d.declares("_limitTargetNum") || name == "AdvancedProjectileSelector";
     let range = ranged.then(|| range(f, h, component.owner)).transpose()?;
     Ok(SelectorPrefab {
         path_id: component.id,
@@ -200,7 +204,7 @@ fn turns(h: &Hierarchy<'_>, node: usize) -> bool {
 
 /// What a range on the object `owner` takes from it and those below it (PhysicsRange.FetchColliders 2AB1124),
 /// as it lies for a unit that faces up.
-fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<Colliders> {
+pub(super) fn colliders(f: &Faults<'_>, h: &Hierarchy<'_>, owner: usize) -> Checked<Colliders> {
     let near = |n: usize| {
         h.nodes[n].rotation.map(f32::from_bits)[..3]
             .iter()

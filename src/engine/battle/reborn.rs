@@ -133,6 +133,7 @@ impl BattleController {
                     data: buff.clone(),
                     board: data.board.clone(),
                 },
+                None,
             );
         }
     }

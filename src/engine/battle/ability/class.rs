@@ -1,5 +1,6 @@
 //! Virtual calls re-enter through BattleController. A base call starts one layer lower.
 use crate::engine::action::ActionList;
+use crate::engine::projectile::Scaling;
 use crate::engine::{
     BattleController, Blackboard, BlackboardValue, Fp, InstanceId, Routine, SelectorRef,
 };
@@ -31,6 +32,16 @@ pub(crate) trait BehaviourClass: Debug + Send + Sync + UnwindSafe + RefUnwindSaf
         _: &AbilityRef,
         _: usize,
         _: Option<InstanceId>,
+    ) {
+    }
+    /// OnProjectileEnter and OnProjectileExit of a ProjectileAuraBehaviour (slots 17, 18).
+    fn projectile(
+        &self,
+        _: &mut BattleController,
+        _: &AbilityRef,
+        _: usize,
+        _: InstanceId,
+        _entered: bool,
     ) {
     }
     fn stop_affect(&self, _: &mut BattleController, _: &AbilityRef, _: usize) {}
@@ -122,8 +133,6 @@ steps! {
         attack_type() -> u8 = |b,a| 0;
         dynamic_type() -> bool = |b,a| false;
         damage_node() -> Option<HitRef> = |b,a| None;
-        #[cfg_attr(not(test), expect(dead_code, reason = "T9 projectile heal node lookup"))]
-        heal_node() -> Option<HitRef> = |b,a| None;
         anim_key() -> Option<Arc<str>> = |b,a| None;
         looks_down() -> bool = |b,a| b.ability_looks(a, 2);
         looks_up() -> bool = |b,a| b.ability_looks(a, 0);
@@ -174,8 +183,8 @@ steps! {
         gave_damage_or_heal() = |b,a| b.output_attack_or_heal(a);
         face() = |b,a| ();
         new_damage_node(kind: DamageType, scale: Fp) -> crate::parts::node::hit::Damage = |b,a| b.damage_action(a, kind, scale, None);
-        #[cfg_attr(not(test), expect(dead_code, reason = "T9 projectile scale override, 29EA680"))]
-        scale_shot(scale: Fp, overwrite: bool) -> bool = |b,a| false;
+        /// Gives new handouts another scale and answers with the one before. None for whom scales no hit.
+        scale_shot(scale: Fp, how: Scaling) -> Option<Fp> = |b,a| None;
         contact(target: InstanceId, entered: bool) = |b,a| ();
     }
 }

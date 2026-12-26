@@ -1,0 +1,379 @@
+//! RangedAttack (cs 841170) and its projectiles: from where and to where they fly, and what waits for them.
+use crate::engine::ability::{AbilityClass, BasicAttack};
+use crate::engine::action::ActionList;
+use crate::engine::projectile::{Launch, Origin};
+use crate::engine::{
+    Arg, BattleController, Fp, InstanceId, Listener, ObjectPtr, Routine, Step, UnitEvent,
+    wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
+};
+use crate::entity::{
+    AbilityEvent, AbilityRef, Aim, DamageType, Effects, FinishReason, MountKind, ProjectileData,
+    RANGED, States,
+};
+use crate::parts::node::hit::Damage;
+use crate::stage::GridPosition;
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+/// ProjectileDestinationType. All but the first are places, so nobody is traced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Target,
+    Input,
+    TargetPlace,
+    TargetTile,
+    /// Where the target is, at the height of its tile.
+    OverTile,
+}
+/// Where one flies to when no target is left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lost {
+    Nowhere,
+    Tile,
+    Point,
+}
+/// Entity.MountPointGroup (cs 490846).
+#[derive(Clone, Debug)]
+pub(crate) struct MountGroup {
+    pub random: bool,
+    pub points: Vec<MountKind>,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Shooting {
+    pub shot: Arc<ProjectileData>,
+    pub mount: MountKind,
+    pub group: Option<MountGroup>,
+    pub to: Destination,
+    pub lost: Lost,
+    /// `_useCachedAtkOnly` with `_transferSource`.
+    pub cached: Option<bool>,
+    pub waits: bool,
+    /// `_notClearProjectileWhenCastEnd`.
+    pub keeps: bool,
+    pub tells_end: bool,
+    /// `_waitForAnimEndWhenProjectileInvalid` with `_minPostDelayWhenProjectileInvalid`.
+    pub anim_end: Option<f32>,
+    pub tells_start: bool,
+}
+
+/// The virtual methods that only the classes of RangedAttack have (slots 119 to 122).
+pub(crate) trait RangedKind:
+    Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'static
+{
+    fn waits(&self, _: &BattleController, _: &AbilityRef, own: &Shooting) -> bool {
+        own.waits
+    }
+    fn to_point(&self, _: &BattleController, _: &AbilityRef, own: &Shooting) -> bool {
+        own.lost == Lost::Point
+    }
+    fn create(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        own: &Shooting,
+        target: Aim,
+    ) -> InstanceId {
+        own.create(b, a, &self.shot(b, a, own), target)
+    }
+    /// GetProjectileKey.
+    fn shot(&self, _: &BattleController, _: &AbilityRef, own: &Shooting) -> Arc<ProjectileData> {
+        own.shot.clone()
+    }
+}
+#[derive(Debug)]
+pub(crate) struct Plain;
+impl RangedKind for Plain {}
+
+#[derive(Debug)]
+pub(crate) struct Ranged<K> {
+    pub base: BasicAttack,
+    pub own: Shooting,
+    pub kind: K,
+}
+#[derive(Clone, Default)]
+struct Flying {
+    /// m_projectiles.
+    shots: Vec<ObjectPtr>,
+    /// m_mountPointsCache, m_mountPointIndex.
+    mounts: Vec<MountKind>,
+    next: usize,
+    /// MountPointGroup.m_index, which outlives a cast.
+    turn: usize,
+    /// How many ends of an animation it has heard of.
+    ends: u32,
+}
+fn flying<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Flying {
+    b.ability_mut(a).own.get_mut()
+}
+
+impl Shooting {
+    /// _GetMountPoint 303577C.
+    fn mount(&self, b: &mut BattleController, a: &AbilityRef) -> MountKind {
+        let own = flying(b, a);
+        let Some(&mount) = own.mounts.get(own.next) else {
+            return self.mount;
+        };
+        own.next += 1;
+        mount
+    }
+    /// 302D0CC.
+    fn create(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        data: &Arc<ProjectileData>,
+        target: Aim,
+    ) -> InstanceId {
+        let owner = b.ability_owner(a);
+        let mount = self.mount(b, a);
+        let id = b.launch(Launch {
+            data,
+            from: Origin::Ability(a.clone()),
+            start: b.aim_at(owner, mount),
+            target,
+        });
+        if self.tells_start {
+            let own = ObjectPtr::new(b, id);
+            b.emit(UnitEvent::ProjectileCreated, owner, Arg::Projectile(own));
+        }
+        id
+    }
+    /// 302C718.
+    fn aim(&self, b: &BattleController, a: &AbilityRef, target: InstanceId) -> Aim {
+        let place = b.root_position(target);
+        let tile = || b.tile_point(b.root_tile(target));
+        Aim::Fixed(match self.to {
+            Destination::Target => return b.aim_at(target, MountKind::HIT),
+            Destination::Input => {
+                let (x, y) = b.ability(a).cast.point;
+                [x, y, 0.]
+            }
+            Destination::TargetPlace => place,
+            Destination::TargetTile => tile(),
+            Destination::OverTile => [place[0], place[1], tile()[2]],
+        })
+    }
+    /// RebuildMountPointCacheIfNeeded 30350B0: one for each target. One point needs no draw.
+    fn mounts(&self, b: &mut BattleController, a: &AbilityRef) {
+        let Some(MountGroup { random, points }) = &self.group else {
+            return;
+        };
+        let count = b.ability(a).cast.targets.len();
+        let mut mounts = Vec::with_capacity(count);
+        for _ in 0..count {
+            let turn = flying(b, a).turn;
+            mounts.push(match points.as_slice() {
+                [] => MountKind(0),
+                [only] => *only,
+                points if *random => {
+                    let turn = b.random_imp().range_int(0, points.len() as i32) as usize;
+                    flying(b, a).turn = turn;
+                    points[turn]
+                }
+                points => {
+                    flying(b, a).turn = (turn + 1) % points.len();
+                    points[turn]
+                }
+            });
+        }
+        let own = flying(b, a);
+        (own.mounts, own.next) = (mounts, 0);
+    }
+}
+
+/// WaitForNextEvent 306EB98 for the end of the animation.
+fn next_anim_end(b: &mut BattleController, a: &AbilityRef, limit: Fp) -> Routine {
+    let (me, owner) = (a.clone(), b.ability(a).owner);
+    let heard: Listener = Arc::new(move |b, _| flying(b, &me).ends += 1);
+    if let Some(id) = owner.lock(b) {
+        let events = &mut b.unit_mut(id).events;
+        events.listen(UnitEvent::AnimationEnd, true, &heard);
+    }
+    let (me, before) = (a.clone(), flying(b, a).ends);
+    let mut start = true;
+    Routine::new(move |b| {
+        if std::mem::take(&mut start) {
+            let me = me.clone();
+            let waits = move |b: &mut BattleController| flying(b, &me).ends == before;
+            return Step::Child(wait_while_for_fixed_seconds_fp(waits, limit));
+        }
+        if let Some(id) = owner.lock(b) {
+            let events = &mut b.unit_mut(id).events;
+            events.forget(UnitEvent::AnimationEnd, &heard);
+        }
+        Step::Done
+    })
+}
+
+impl<K: RangedKind> Ranged<K> {
+    fn shoot(&self, b: &mut BattleController, a: &AbilityRef, target: Aim) {
+        let id = self.kind.create(b, a, &self.own, target);
+        let shot = ObjectPtr::new(b, id);
+        flying(b, a).shots.push(shot);
+    }
+}
+impl<K: RangedKind> AbilityClass for Ranged<K> {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Flying::default());
+    }
+    fn apply_way(&self, _: &BattleController, _: &AbilityRef) -> u8 {
+        RANGED
+    }
+    fn new_damage_node(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        kind: DamageType,
+        scale: Fp,
+    ) -> Damage {
+        b.damage_action(a, kind, scale, self.own.cached)
+    }
+    fn event_actions(
+        &self,
+        _: &BattleController,
+        _: &AbilityRef,
+        _: AbilityEvent,
+    ) -> Option<ActionList> {
+        None
+    }
+    /// 30300E8.
+    fn shot_actions(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        event: u8,
+    ) -> Option<ActionList> {
+        if event != 0 {
+            return None;
+        }
+        let actions = b.basic_actions(a)?;
+        b.prepare_shot(a, &actions);
+        Some(actions)
+    }
+    /// 3031248.
+    fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.reset(b, a);
+        let own = flying(b, a);
+        own.shots.clear();
+        own.mounts.clear();
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.cast_start(b, a);
+        flying(b, a).shots.clear();
+    }
+    /// 3030BF4.
+    fn update_targets(&self, b: &mut BattleController, a: &AbilityRef, refresh: bool) -> bool {
+        let found = self.base.update_targets(b, a, refresh);
+        self.own.mounts(b, a);
+        found
+    }
+    /// 302DF04: without a target it can still shoot, and still answers that there was none.
+    fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, effects: &Effects) -> bool {
+        if self.base.cast_on_targets(b, a, effects) {
+            return true;
+        }
+        if !b.allows_no_target(a) {
+            return false;
+        }
+        let (x, y) = b.ability(a).cast.point;
+        if self.own.lost == Lost::Tile {
+            let (x, y) = GridPosition::from_vector_position(x, y).center();
+            self.shoot(b, a, Aim::Fixed([x, y, 0.]));
+        } else if self.kind.to_point(b, a, &self.own) {
+            self.shoot(b, a, Aim::Fixed([x, y, 0.]));
+        }
+        false
+    }
+    /// 302C61C: buffs and attachments go with the projectile.
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        let direct = Effects {
+            actions: effects.actions.clone(),
+            ..Effects::default()
+        };
+        self.base.cast_on_target(b, a, target, &direct);
+        if let Some(target) = target {
+            let aim = self.own.aim(b, a, target);
+            self.shoot(b, a, aim);
+        }
+    }
+    /// 3035C50.
+    fn wait_postdelay(&self, b: &mut BattleController, a: &AbilityRef) -> Routine {
+        if !self.kind.waits(b, a, &self.own) {
+            return self.base.wait_postdelay(b, a);
+        }
+        let (tells, anim_end, me) = (self.own.tells_end, self.own.anim_end, a.clone());
+        let mut step = 0;
+        Routine::new(move |b| {
+            step += 1;
+            let a = me.clone();
+            match step {
+                1 => Step::Child(wait_while_for_fixed_seconds_fp(
+                    move |b| {
+                        let shots = flying(b, &a).shots.clone();
+                        shots.iter().any(|shot| shot.lock(b).is_some())
+                    },
+                    Fp::from(3600),
+                )),
+                2 => {
+                    flying(b, &a).shots.clear();
+                    if tells {
+                        let owner = b.ability_owner(&a);
+                        b.emit(UnitEvent::AttackFinished, owner, Arg::Ability(a.clone()));
+                    }
+                    let cast = &b.ability(&a).cast;
+                    let rest = cast.duration - (b.fixed_play_time() - cast.started);
+                    match anim_end {
+                        Some(least) => {
+                            let limit = rest.max(Fp::from_float(least));
+                            Step::Child(next_anim_end(b, &a, limit))
+                        }
+                        None if rest.above(Fp::from(0)) => {
+                            Step::Child(wait_for_fixed_seconds_fp(rest))
+                        }
+                        None => Step::Done,
+                    }
+                }
+                _ => Step::Done,
+            }
+        })
+    }
+    /// 302CF4C.
+    fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
+        self.base.cast_end(b, a, reason);
+        if self.own.waits && !self.own.keeps {
+            b.clear_shots(a);
+        }
+        flying(b, a).mounts.clear();
+    }
+    /// ClearProjectile 3035480.
+    fn clear_shots(&self, b: &mut BattleController, a: &AbilityRef) {
+        let mut at = 0;
+        while let Some(&shot) = flying(b, a).shots.get(at) {
+            b.stop_shots(&[shot]);
+            at += 1;
+        }
+        flying(b, a).shots.clear();
+    }
+    /// 3035A80.
+    fn attack_time_changed(&self, b: &mut BattleController, a: &AbilityRef, value: Fp) {
+        self.base.attack_time_changed(b, a, value);
+        let mut at = 0;
+        while let Some(&shot) = flying(b, a).shots.get(at) {
+            if let Some(id) = shot.lock(b) {
+                b.shot_time_changed(id, value);
+            }
+            at += 1;
+        }
+    }
+}
