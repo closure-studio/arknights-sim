@@ -1273,3 +1273,26 @@ fn checkpoint(item: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Chec
         reach_distance: reach_distance?,
     })
 }
+
+/// 2C07F10: DEFAULT is a bit of every tile, also of one that `tileTypeDict` names.
+#[test]
+fn every_tile_is_of_the_default_kind_too() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let log = Log::default();
+    let (file, mut level, _) = data.read_level(&log, "main_00-01").unwrap();
+    let own = &mut level["mapData"];
+    let cells = [0, 1, 2].map(|i| own["map"][0][i].as_u64().unwrap() as usize);
+    let first = own["tiles"].as_array().unwrap().len();
+    for (i, key) in ["tile_hole", "tile_start", "tile_road"].iter().enumerate() {
+        let mut tile = own["tiles"][cells[i]].clone();
+        tile["tileKey"] = (*key).into();
+        own["tiles"].as_array_mut().unwrap().push(tile);
+        own["map"][0][i] = (first + i).into();
+    }
+    let map = tile_map(Field::root(&log, &file, own), &prefabs, &data.tile_kinds).unwrap();
+    // The first row of the file is the highest.
+    let row = map.height as i32 - 1;
+    let kinds = [0, 1, 2].map(|col| map.tile(GridPosition { row, col }).kinds);
+    assert_eq!(kinds, [3, 9, 1]);
+}
