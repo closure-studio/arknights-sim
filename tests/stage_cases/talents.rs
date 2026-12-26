@@ -840,11 +840,11 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
     load(&|_| {}).unwrap();
     load(&|r| *nested(component(r, ATTACHMENT), modifiers) = json!([[0, 1, "3f000000", 0, 0]]))
         .unwrap();
+    load(&|r| *nested(component(r, ATTACHMENT), modifiers) = json!([[7, 1, "00000000", 0, 0]]))
+        .unwrap();
     for (class, path, value) in [
         (ATTACHMENT, "_targetFamilyMask", json!(1)),
         (ATTACHMENT, "_probKey", json!("prob")),
-        // The attack speed.
-        (ATTACHMENT, modifiers, json!([[7, 1, "00000000", 0, 0]])),
         (VALIDATOR, "_targetOptions.targetSide", json!(2)),
         (VALIDATOR, "_targetOptions.targetMotion", json!(1)),
         (VALIDATOR, "_targetOptions.targetCategory", json!(1)),
@@ -1100,17 +1100,15 @@ fn the_lifetime_of_a_buff_that_strips_the_board_falls_back_to_the_whole_board() 
         });
         assert_eq!(off, Some(start + ticks), "{board:?}");
     }
-    // A heal by a skill would give the `duration` of the skill, and any other one that of the prefab.
-    let field = "talents[0].candidates[0] blackboard[duration]: require";
+    // A missing duration falls back to the value supplied by the casting ability.
     for (prefabs, board) in [(&whole.1, ("prob", 0.2)), (&stripped.1, own)] {
-        let error = load(prefabs, &[board]).err().unwrap();
-        assert!(error.contains(field), "{error}");
+        load(prefabs, &[board]).unwrap();
     }
 }
 
 /// B6 of review 1: the search of a heal would ask an ally for the ranged attack of an enemy.
 #[test]
-fn a_heal_that_prefers_ranged_units_is_refused_by_its_field() {
+fn a_heal_uses_the_secondary_selector_of_its_mode() {
     let load = |preference: i32| {
         let mut r = record("character", SPOT);
         let mut rangers = record("character", RANG);
@@ -1133,7 +1131,11 @@ fn a_heal_that_prefers_ranged_units_is_refused_by_its_field() {
     let (_root, data) = arena(SLIME, |_| {});
     for (preference, field) in [
         (0, None),
-        (1, Some("_attackTrigger.selector._secondaryFilter: require")),
+        (1, None),
+        (
+            99,
+            Some("_attackTrigger.selector._secondaryFilter: require"),
+        ),
     ] {
         let (_export, prefabs) = load(preference);
         let mut b = begin(&data, &prefabs, &input(&[BLOCKER]));

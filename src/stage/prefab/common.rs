@@ -99,9 +99,6 @@ pub(in crate::stage) enum ActiveCast {
     /// An AnimatedActionToOwnerAbility.
     Action {
         animation: String,
-        cap: f32,
-        /// `_waitForAttackEvent` 0.
-        instant: bool,
         /// Its `_activeBuffs`.
         buffs: Vec<Request>,
     },
@@ -109,7 +106,6 @@ pub(in crate::stage) enum ActiveCast {
     Sequence {
         /// Indices into the [`ActivePrefab`] of the operator.
         children: Vec<usize>,
-        always_next: bool,
     },
 }
 
@@ -176,11 +172,9 @@ impl ActivePrefab {
             ACTION => {
                 let action = action(own, h, d, selects);
                 let buffs = buffs(f, ability, "_activeBuffs", talent::given);
-                action.and_then(|(animation, cap, instant)| {
+                action.and_then(|animation| {
                     Ok(ActiveCast::Action {
                         animation,
-                        cap,
-                        instant,
                         buffs: buffs?,
                     })
                 })
@@ -191,11 +185,10 @@ impl ActivePrefab {
                 // The validators of the loops get their data even without `_enableLoop` (306873C).
                 let unset = &["_selector", "_overrideSignalId", "_abilityLoopSettings"];
                 d.unset(own, Abilities, unset);
-                let always_next = d.on(own, Abilities, "_alwaysNext");
-                always_next.map(|always_next| ActiveCast::Sequence {
-                    children: Vec::new(),
-                    always_next,
-                })
+                d.on(own, Abilities, "_alwaysNext")
+                    .map(|_| ActiveCast::Sequence {
+                        children: Vec::new(),
+                    })
             }
         };
         let mut followers = h.components.values();
@@ -273,7 +266,7 @@ fn action(
     h: &Hierarchy<'_>,
     d: &Slot<'_, '_>,
     selects: impl Fn(&Component<'_>) -> bool,
-) -> Checked<(String, f32, bool)> {
+) -> Checked<String> {
     animated(f, d, TO_OWNER);
     let selected = h.components.values().find(|c| selects(c));
     let rule = Abilities("require a SelfSelector beside it");
@@ -284,8 +277,9 @@ fn action(
     let key = d.value("_animKey").and_then(Value::as_str);
     let key = key.filter(|key| !key.is_empty());
     let key = key.ok_or_else(|| f.reject("_animKey", Data("require an animation key")));
-    let (cap, waits) = (cap(f, d), d.on(f, Abilities, "_waitForAttackEvent"));
-    Ok((key?.to_owned(), cap?, !waits?))
+    cap(f, d)?;
+    d.on(f, Abilities, "_waitForAttackEvent")?;
+    Ok(key?.to_owned())
 }
 
 /// What an animated action needs, with those of its class, `own`.

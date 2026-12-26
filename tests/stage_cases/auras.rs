@@ -338,8 +338,9 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let path = "_passiveBuffs.0.attributes.attributeModifiers";
         *nested(component(r, AURA), path) = json!([[7, 1, "00000000", 1, 0]]);
     };
-    let modifiers = "AuraAbility._passiveBuffs[0].attributes.attributeModifiers";
-    refused(&edit, modifiers);
+    let mut r = record("character", CROISSANT);
+    edit(&mut r);
+    assert_eq!(refusal(CROISSANT, &r, &[]), None);
     // Another range, and one that is scaled.
     let host = |r: &mut Value| {
         let host = &field(component(r, AURA), "m_GameObject")[1];
@@ -401,25 +402,21 @@ fn a_talent_belongs_below_a_mode_by_its_ability() {
         let found = objects.filter(|o| o[1] == class);
         found.map(|o| transform(r, o)).collect::<Vec<_>>()
     };
-    let refused = |character: &str, r: &Value, field: &str| {
-        let error = refusal(character, r, &[SPOT]).unwrap();
-        let expected = format!("{character}.talents[0].candidates[0] {field}");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+    let accepts = |character: &str, r: &Value| {
+        assert_eq!(refusal(character, r, &[SPOT]), None);
     };
     let mut r = record("character", CROISSANT);
     let [talents, modes] = [TALENT, MODE].map(|class| all(&r, class));
     let root = all(&r, "Torappu.Battle.Character");
     let mut both = r.clone();
     hang(&mut both, &talents[1], &modes[0]);
-    refused(CROISSANT, &both, "AuraAbility: require one aura per mode");
+    accepts(CROISSANT, &both);
     hang(&mut r, &talents[1], &root[0]);
-    let field = "Talent.mode: require an aura below the object of a mode";
-    refused(CROISSANT, &r, field);
+    accepts(CROISSANT, &r);
     let mut r = record("character", SPOT);
     let [talents, modes] = [TALENT, MODE].map(|class| all(&r, class));
     hang(&mut r, &talents[0], &modes[0]);
-    let field = "Talent.mode: require an attachment outside the objects of the modes";
-    refused(SPOT, &r, field);
+    accepts(SPOT, &r);
 }
 
 #[test]

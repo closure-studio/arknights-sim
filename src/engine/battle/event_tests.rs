@@ -10,11 +10,10 @@ use super::side_tests::{advance_until, start};
 use super::talent_tests::{neighbours, passive, uids};
 use super::*;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
-use crate::engine::context::{AbilityRef, ActionTargetType, Snapshot};
+use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::event_pool::Told;
 use crate::engine::{Arg, InstanceId, Listener, Modifier, ObjectPtr, TargetType, UnitEvent};
-use crate::entity::{AbilityBuff, AbilityId, Attribute, BuffData, DamageType, Operation};
-use crate::stage::ActiveTalent;
+use crate::entity::{AbilityBuff, Attribute, BuffData, DamageType, Operation};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -313,19 +312,16 @@ fn a_panic_leaves_no_depth_behind() {
 fn a_unit_that_is_recycled_within_a_layer_stays_for_plain_references() {
     let (mut b, _, rangers) = neighbours();
     let own = ObjectPtr::new(&b, rangers);
-    let ability = AbilityRef {
-        owner: own,
-        ability: AbilityId(0),
-    };
+    let ability = b.unit(rangers).parts[0].clone();
     b.within(
         |top| {
             (top.source, top.main_target) = (Some(own), Some(rangers));
-            top.ability = Some(ability);
+            top.ability = Some(ability.clone());
         },
         |b| {
             let owner = |b: &BattleController| {
                 let snapshot = b.snapshot();
-                assert_eq!(snapshot.ability, Some(ability));
+                assert_eq!(snapshot.ability, Some(ability.clone()));
                 b.action_target(&snapshot, ActionTargetType::AbilityOwner)
             };
             assert_eq!(owner(b), Some(rangers));
@@ -520,16 +516,13 @@ fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
         ]
     };
     let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
-    let talent = ActiveTalent {
-        mode: None,
-        dummy: true,
-        passives: vec![pays("talent", &heard(10))],
-        aura: None,
-    };
-    let operator = run.squad.iter_mut().next().unwrap();
-    operator.talents = vec![talent];
-    operator.commons = vec![pays("common", &heard(20))];
-    operator.own_trait = vec![pays("trait", &heard(30))];
+    let op = &mut run.squad[0];
+    op.talents = vec![
+        op.combat
+            .passive_talent(None, true, vec![pays("talent", &heard(10))]),
+    ];
+    op.combat.commons = vec![op.combat.passive(pays("common", &heard(20)))];
+    op.own_trait = vec![op.combat.passive(pays("trait", &heard(30)))];
     let mut b = start(run);
     for (event, by) in [(BattleEvent::UnitBorn, 1), (BattleEvent::UnitPostBorn, 2)] {
         b.events.listen(event, false, &paid(by));

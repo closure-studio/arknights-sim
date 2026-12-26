@@ -83,19 +83,30 @@ fn a_heal_of_oneself_that_no_battle_executes_is_refused_by_its_field() {
         (HEAL, "_timeMode", json!(1), "Heal._timeMode"),
         (HEAL, "_cooldown", json!("3f800000"), "Heal._cooldown"),
     ] {
-        let (_root, prefabs) = prefab_with(SELF, class, path, value);
+        let (_root, prefabs) = prefab_with(SELF, class, path, value.clone());
         for (id, row) in [
             (CARDIGAN, "skcom_heal_self[1]"),
             (MATOIMARU, "skcom_heal_self[2]"),
         ] {
-            let field = format!("{row} level 1 prefab {SELF} {field}");
-            refused(&MIRROR, &prefabs, &member(id, 0, 0, 1), &field);
+            let m = member(id, 0, 0, 1);
+            if class != HEAL {
+                let field = format!("{row} level 1 prefab {SELF} {field}");
+                refused(&MIRROR, &prefabs, &m, &field);
+            } else if path == "_selector" && value[1] != 0 {
+                let error = load(&prefabs, m).err().unwrap();
+                assert!(
+                    error.contains(&format!("{row} level 1 prefab {SELF} Heal._selector")),
+                    "{error}"
+                );
+            } else {
+                assert_eq!(load(&prefabs, m).err(), None, "{path}");
+            }
         }
     }
 }
 
 #[test]
-fn a_heal_as_an_attack_waits_for_its_event_and_takes_no_share_of_the_hp() {
+fn a_heal_as_an_attack_reads_its_ratio_and_timing() {
     let why = |name: &str, value: Value| {
         let mut r = record("character", HIBISCUS);
         *field(component(&mut r, HEAL), name) = value;
@@ -110,7 +121,8 @@ fn a_heal_as_an_attack_waits_for_its_event_and_takes_no_share_of_the_hp() {
         ("_faceToTarget", json!(0)),
         ("_animKey", json!("")),
     ] {
-        let error = why(name, value).unwrap_or_else(|| panic!("{name} is not checked"));
+        assert_eq!(why(name, value), None, "{name}");
+        let error = why(name, json!(99)).unwrap_or_else(|| panic!("{name} is not checked"));
         let expected = format!("_attack.{name}: require ");
         assert!(error.contains(&expected), "{error}");
     }

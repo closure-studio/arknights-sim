@@ -5,7 +5,8 @@ pub(super) mod buff;
 pub(super) mod change;
 pub(super) mod element;
 pub(super) mod finish;
-pub(super) mod flow;
+pub(crate) mod flow;
+pub(crate) mod hit;
 pub(super) mod modifier;
 pub(super) mod player;
 pub(super) mod query;
@@ -238,6 +239,23 @@ impl<'a> Templates<'a> {
         }
     }
 
+    pub(crate) fn ability_actions(
+        &mut self,
+        field: Field<'_>,
+        board: &Blackboard,
+        user: User<'_>,
+    ) -> Result<ActionList> {
+        let mut site = Site {
+            event: BuffEvent::AbilitySpellOn,
+            to: Subject { own: true },
+            board,
+            user,
+            names: &[],
+            t: self,
+        };
+        list(field, &mut site)
+    }
+
     fn has(&self, name: &str) -> bool {
         self.raw.contains_key(name)
     }
@@ -339,7 +357,7 @@ impl<'a> Templates<'a> {
 }
 
 /// None is the same as an empty one (33772D4).
-fn list(nodes: Field<'_>, site: &mut Site<'_, '_>) -> Result<ActionList> {
+pub(crate) fn list(nodes: Field<'_>, site: &mut Site<'_, '_>) -> Result<ActionList> {
     let mut found = Vec::new();
     if !nodes.value.is_null() {
         found = every(nodes.indexed()?.map(|field| node(field, site)))?;

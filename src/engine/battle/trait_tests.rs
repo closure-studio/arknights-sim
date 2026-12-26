@@ -113,11 +113,11 @@ fn matoimaru_outlives_one_lethal_hit_of_each_deployment_as_captured() {
     for _ in 0..2 {
         advance_until(&mut b, |b| b.operators().count() == 1);
         let id = operator(&b);
-        let (attack, _) = b.unit(id).attack().unwrap();
+        let attack = b.channel(id, super::ability::Channel::Attack).unwrap();
         for (i, (before, delta, after)) in HITS.into_iter().enumerate() {
             if i == 8 {
                 // time54 at #1597971.
-                b.unit_mut(id).abilities[attack.0].cooldown.remaining = Fp::from_raw(3579142144);
+                b.ability_mut(&attack).cooldown.remaining = Fp::from_raw(3579142144);
             }
             let row = format!("enemy {before} 2078764173120 {delta} {after}");
             let expected: Vec<String> = match i {
@@ -136,7 +136,7 @@ fn matoimaru_outlives_one_lethal_hit_of_each_deployment_as_captured() {
             assert_eq!(hit(&mut b, enemy, id), expected, "hit {i}");
             if i == 8 {
                 let unit = b.unit(id);
-                let ability = &unit.abilities[attack.0];
+                let ability = b.ability(&attack);
                 assert_eq!(unit.max_hp().raw_value(), 7211422014044);
                 assert_eq!(unit.get(Attribute::AttackSpeed), Fp::from(130));
                 assert_eq!(ability.cooldown.period.raw_value(), 4955731495);
@@ -214,15 +214,17 @@ fn swollen(modifiers: &[(Attribute, Op, f32)]) -> (BattleController, InstanceId,
 #[test]
 fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
     let (mut b, id, larger) = swollen(&[(Attribute::AttackSpeed, Op::Addition, 100.)]);
-    let (attack, _) = b.unit(id).attack().unwrap();
-    b.unit_mut(id).abilities[attack.0].cooldown.remaining = Fp::from_raw(1234567891);
+    let attack = b.channel(id, super::ability::Channel::Attack).unwrap();
+    b.ability_mut(&attack).cooldown.remaining = Fp::from_raw(1234567891);
     b.unit_mut(id).hp = Fp::from_raw(50000);
-    let ability = b.unit(id).abilities[attack.0].clone();
+    let ability = b.ability(&attack).clone();
     let base = b.unit(id).get(Attribute::BaseAttackTime);
     let after = |speeds: &[i32]| {
         let mut ability = ability.clone();
         for &speed in speeds {
-            ability.retime(base / (Fp::from(speed) / Fp::from(100)));
+            ability
+                .cooldown
+                .retime(base / (Fp::from(speed) / Fp::from(100)));
         }
         ability.cooldown.remaining
     };
@@ -231,7 +233,7 @@ fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
     let rows = told(&mut b, |b| assert!(b.remove_buff(larger)));
     let write = "share 50000 4294967296";
     assert_eq!(rows, ["off", write, HEAL, LOWER, REBORN, "off"]);
-    assert_eq!(b.unit(id).abilities[attack.0].cooldown.remaining, native);
+    assert_eq!(b.ability(&attack).cooldown.remaining, native);
     assert!(b.unit(id).buffs.has_ended());
     assert!(told(&mut b, |b| b.finish_buffs(id)).is_empty());
     assert!(!b.unit(id).buffs.has_ended());

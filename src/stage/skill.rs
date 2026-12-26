@@ -1,7 +1,7 @@
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{AttackSkill, Cast, PrefabData, SelectorPrefab, SkillKind, Start};
+use super::prefab::{AttackSkill, Cast, PrefabData, SkillKind, Start};
 use crate::engine::{Blackboard, Fp};
-use crate::entity::{AbilityBuff, BuffData, HitBuff};
+use crate::entity::BuffData;
 use crate::parts::buff::{Request, check, number};
 use crate::read::Rule::{Data, Skills};
 use crate::read::{Faults, Result, every};
@@ -95,16 +95,9 @@ const OVERRIDES: [&str; 6] = [
 pub(super) struct Beside {
     /// The board of its level, which all its buffs get.
     pub board: Arc<Blackboard>,
-    /// The buff that follows the effect of each cast.
-    pub after: Option<Arc<BuffData>>,
-    /// Whether the cast of the buff lasts as long as the buff.
-    pub lasts: bool,
-    /// How each cast finds whom it marks with its `hits`.
-    pub mark: Option<SelectorPrefab>,
-    /// The range of its level, if it has one.
+    pub source: String,
+    pub prefab: String,
     pub range_id: Option<String>,
-    /// What each of its hits puts on its target, in this order.
-    pub hits: Vec<HitBuff>,
 }
 
 /// Finds what a request means, and reports by itself what is wrong with that.
@@ -157,11 +150,12 @@ fn read_cast(
     data: Resolve<'_>,
     beside: &mut Beside,
 ) -> Result<SkillCast> {
+    beside.source = skill.board.source.to_string();
+    beside.prefab = key.to_owned();
     let board = &skill.board.blackboard;
     match &cast.kind {
         SkillKind::Buff {
             enters_state,
-            lasts,
             buff,
             after,
             mark,
@@ -171,15 +165,13 @@ fn read_cast(
                 check(f, &data, &data.join(board)).map(|()| data)
             };
             let (own, next) = (read(buff), after.as_ref().map(read).transpose());
-            if let Some((selector, buffs)) = mark {
+            if let Some((_, buffs)) = mark {
                 let range = skill.range_id.clone();
                 beside.range_id = range.filter(|range| !range.is_empty());
-                beside.mark = Some(selector.clone());
-                beside.hits = hits(f, buffs, data, &beside.board)?;
+                hits(f, buffs, data, &beside.board)?;
             }
             let own = own?;
-            beside.after = next?;
-            beside.lasts = *lasts;
+            next?;
             Ok(SkillCast::Buff(BuffCast {
                 automatic: skill.skill_type == SkillType::Auto,
                 enters_state: *enters_state,
@@ -189,7 +181,7 @@ fn read_cast(
         SkillKind::Attack(attack) => {
             let hits = hits(f, &attack.buffs, data, &beside.board);
             let cast = SkillCast::attack(f, skill, key, attack);
-            beside.hits = hits?;
+            hits?;
             cast
         }
     }
@@ -200,19 +192,12 @@ fn hits(
     buffs: &[Request],
     data: Resolve<'_>,
     board: &Arc<Blackboard>,
-) -> Result<Vec<HitBuff>> {
+) -> Result<()> {
     every(buffs.iter().map(|request| {
         let data = data(request)?;
-        check(f, &data, &data.join(board))?;
-        let buff = AbilityBuff {
-            data,
-            board: Arc::clone(board),
-        };
-        Ok(HitBuff {
-            buff,
-            attached: false,
-        })
+        check(f, &data, &data.join(board))
     }))
+    .map(|_| ())
 }
 
 fn kind(skill: &SkillParameters) -> String {

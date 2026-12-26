@@ -165,6 +165,18 @@ impl BattleController {
         host
     }
 
+    #[cfg(test)]
+    pub(crate) fn host_running(&self, host: CoroutineHost) -> bool {
+        self.coroutine_simulator
+            .handlers
+            .values()
+            .any(|h| h.host == Some(host))
+    }
+
+    pub(crate) fn coroutine_host_active(&self, host: CoroutineHost) -> bool {
+        self.coroutine_simulator.host_active[host.0]
+    }
+
     pub fn set_coroutine_host_active(&mut self, host: CoroutineHost, active_in_hierarchy: bool) {
         self.coroutine_simulator.host_active[host.0] = active_in_hierarchy;
     }

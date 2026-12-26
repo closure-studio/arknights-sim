@@ -376,13 +376,12 @@ fn abilities_outside_the_slots_are_listed_and_keep_the_mode_unsupported() {
     let fields: Vec<_> = unit.abilities.iter().map(|a| &*a.field).collect();
     assert!(fields.contains(&"_commonAbilities[0]"), "{fields:?}");
     let first = &unit.abilities[0];
-    let expected = format!(
-        "{} {} [0,{}]",
-        first.field, first.ability.class, first.ability.path_id
-    );
+    assert_eq!(first.field, "_commonAbilities[0]");
+    assert!(first.ability.path_id != 0);
+    let expected = "components Torappu.Battle.Abilities.AuraAbilityRealCheck: rule 18";
     for mode in &unit.modes {
         let error = mode.unsupported.as_ref().unwrap().to_string();
-        assert!(error.contains(&expected), "{error}");
+        assert!(error.contains(expected), "{error}");
     }
 
     // A null entry is no ability: this enemy stays admitted, and only lacks its resources.
@@ -402,7 +401,7 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
         (
             &*PREFABS,
             "enemy_1031_mrogue",
-            "_combat._damageType: require 1",
+            "BakeMuzzleData: require this bake record",
         ),
         (&cut, ZOMSBR, ZOMSBR_GAP),
     ] {
@@ -417,6 +416,42 @@ fn a_mode_a_squad_run_cannot_execute_says_why() {
         "enemy_1011_wizard_2",
     ] {
         assert!(enemy(key).modes[0].unsupported.is_none(), "{key}");
+    }
+}
+
+#[test]
+fn a_skeleton_path_id_does_not_resolve_in_another_bundle() {
+    const SKIN: &str = "char_120_hibisc_defaultskin";
+    let root = exported(&[ZOMSBR], |kind, key| {
+        let pointer = match (kind, key) {
+            // File 4, not 5, contains this asset.
+            ("enemy", ZOMSBR) => json!([5, 5324220112008395432_i64]),
+            // A valid face of another skin is not local to this one.
+            ("skin", SKIN) => json!([0, 1189542449334074591_i64]),
+            _ => return None,
+        };
+        let mut unit = record(kind, key);
+        let face = unit
+            .as_array_mut()?
+            .iter_mut()
+            .find(|c| c[1] == "Spine.Unity.SkeletonAnimation")?;
+        *field(face, "skeletonDataAsset") = pointer;
+        Some(unit)
+    });
+    let data = PrefabData::open(&root.0).unwrap();
+    let hibisc = Member {
+        character: "char_120_hibisc".into(),
+        ..spot(0, 1, 0)
+    };
+    let unit = MIRROR.assemble(&data, UnitRef::Member(&hibisc)).unwrap();
+    for (unit, missing) in [
+        (enemy_of(&data, ZOMSBR), "[5,5324220112008395432]"),
+        (unit, "[0,1189542449334074591]"),
+    ] {
+        let [gap] = &unit.unresolved[..] else {
+            panic!("expected only {missing}, got {:?}", unit.unresolved);
+        };
+        assert!(gap.to_string().contains(missing), "{gap}");
     }
 }
 
@@ -592,9 +627,7 @@ fn a_keyed_trait_reaches_the_slots_as_a_talent() {
             let expected = [("x", V::String("y".into()))];
             assert_eq!(received(&mode.attack), expected);
         }
-        let error = load(data, &spot(0, 1, 0)).err().unwrap();
-        let field = "char_284_spot._modes[0]._attack[x] from char_284_spot.trait.candidates[0]";
-        assert!(error.contains(field), "{error}");
+        load(data, &spot(0, 1, 0)).unwrap();
         // With the talent unlocked, two boards claim component "1".
         let unit = assemble(data, &spot(1, 1, 0));
         let error = unit.unresolved[0].to_string();

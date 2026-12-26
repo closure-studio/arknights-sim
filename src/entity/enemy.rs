@@ -183,15 +183,6 @@ impl Enemy {
             self.unit.has(Flag::Frozen).then_some(EnemyState::Frozen)
         }
     }
-    /// Whether the cast that `Attack` or `Combat` has started still runs.
-    pub(crate) fn casts(&self) -> bool {
-        let slots = self.unit.slots();
-        let slot = match self.state() {
-            Some(EnemyState::Attack) => slots.attack.map(|(ability, _)| ability),
-            _ => slots.combat,
-        };
-        slot.is_some_and(|ability| self.unit.abilities[ability.0].cast.is_some())
-    }
     /// TruncateCurrentPos, which ends each tick of its state machine (2B908E8).
     pub(crate) fn truncate(&mut self) {
         self.position = store(self.position);

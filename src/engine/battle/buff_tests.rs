@@ -9,7 +9,7 @@ use crate::engine::{
     Attribute, AttributeModifier, Buff, EnemyState, Flag, InstanceId, Modifier, ObjectPtr,
     Operation, TickEvent,
 };
-use crate::entity::{AbilityId, Base, Character, Content, DamageType};
+use crate::entity::{Character, DamageType};
 use crate::math::nds;
 use Attribute::*;
 use Operation::*;
@@ -155,7 +155,7 @@ fn modified_attributes_keep_to_their_native_limits() {
             buff("speed", &[(AttackSpeed, Addition, change)]),
         );
         assert_eq!(raw(&b, id, Attribute::AttackSpeed), speed * ONE);
-        let cooldown = &b.unit(id).abilities[0].cooldown;
+        let cooldown = b.part(id, 0).cooldown;
         assert_eq!(cooldown.period.raw_value(), period);
         assert!(b.remove_buff(slow));
     }
@@ -195,12 +195,12 @@ fn healing(base: Fp) -> (BattleController, InstanceId) {
     let (id, _) = b.operators().next().unwrap();
     assert!(b.switch_mode(id, 1).unwrap());
     b.unit_mut(id).hp = Fp::from(500);
-    advance_until(&mut b, |b| b.unit(id).abilities[1].cast.is_some());
+    advance_until(&mut b, |b| b.part(id, 1).cast.active);
     (b, id)
 }
 
 fn cooldown(b: &BattleController, id: InstanceId, ability: usize) -> i64 {
-    b.unit(id).abilities[ability].cooldown.remaining.raw_value()
+    b.part(id, ability).cooldown.remaining.raw_value()
 }
 
 #[test]
@@ -221,18 +221,18 @@ fn a_cooldown_keeps_its_progress_as_captured() {
             id,
             buff("skill", &[(BaseAttackTime, Addition, 1.3)]),
         );
-        let a = &mut b.unit_mut(id).abilities[1];
+        let a = b.part_mut(id, 1);
         assert_eq!(a.cooldown.period.raw_value(), 10_737_418_240);
         a.cooldown.restart();
         run_for(&mut b, ticks);
         assert_eq!(cooldown(&b, id, 1), before);
-        assert_eq!(b.unit(id).abilities[1].cast.is_some(), ticks == 17);
+        assert_eq!(b.part(id, 1).cast.active, ticks == 17);
         assert!(b.remove_buff_by_key(id, "skill"));
         assert_eq!(cooldown(&b, id, 1), after);
     }
     // Half of 2 s stays half.
     let (mut b, id) = healing(Fp::from(2));
-    b.unit_mut(id).abilities[1].cooldown.remaining = Fp::from(1);
+    b.part_mut(id, 1).cooldown.remaining = Fp::from(1);
     add(&mut b, id, buff("fast", &[(AttackSpeed, Addition, 100.)]));
     assert_eq!(cooldown(&b, id, 1), ONE / 2);
 }
@@ -376,14 +376,14 @@ fn a_change_of_the_attack_time_leaves_a_ready_ability_ready_and_a_detached_one_a
     b.unit_mut(id).hp = b.unit(id).max_hp();
     run_for(&mut b, 65);
     for buff in [fast, slow] {
-        assert!(b.unit(id).ready(AbilityId(1)));
+        assert!(b.ready(&b.unit(id).parts[1]));
         add(&mut b, id, buff);
         assert_eq!(cooldown(&b, id, 1), 0);
     }
-    let period = |b: &BattleController, i: usize| b.unit(id).abilities[i].cooldown.period;
+    let period = |b: &BattleController, i: usize| b.part(id, i).cooldown.period;
     assert_eq!(period(&b, 1), Fp::from(2));
     // Ability 0 has been detached since F1.
-    b.unit_mut(id).abilities[0].cooldown.remaining = Fp::from(1);
+    b.part_mut(id, 0).cooldown.remaining = Fp::from(1);
     assert!(b.remove_buff_by_key(id, "fast"));
     assert_eq!((cooldown(&b, id, 0), period(&b, 0)), (ONE, Fp::from(2)));
     assert!(b.switch_mode(id, 0).unwrap());
@@ -568,7 +568,7 @@ fn a_buff_ends_at_zero_and_before_the_cooldown_counts() {
         ..buff("skill", &[(BaseAttackTime, Addition, 1.3)])
     };
     add(&mut b, id, skill);
-    let a = &mut b.unit_mut(id).abilities[1];
+    let a = b.part_mut(id, 1);
     a.cooldown.restart();
     run_for(&mut b, 30);
     assert_eq!(keys(&b, id), ["skill"]);
@@ -622,7 +622,7 @@ fn a_removed_buff_is_finished_by_the_next_tick_or_the_next_buff() {
     let (mut b, id) = healing(Fp::from_float(1.2));
     run_for(&mut b, 1);
     let first = add(&mut b, id, skill());
-    b.unit_mut(id).abilities[1].cooldown.remaining = Fp::from_raw(6_442_455_040);
+    b.part_mut(id, 1).cooldown.remaining = Fp::from_raw(6_442_455_040);
     assert!(b.remove_buff(first) && !b.remove_buff(first));
     assert!(!b.remove_buff_by_key(id, "skill"));
     assert!(keys(&b, id).is_empty() && !b.unit(id).stunned());
@@ -696,10 +696,10 @@ fn a_mode_switch_before_the_finish_keeps_what_the_first_pass_left() {
     run_for(&mut b, 1);
     let skill = [(Atk, Multiplier, 0.15), (BaseAttackTime, Addition, 1.3)];
     let skill = add(&mut b, id, buff("skill", &skill));
-    b.unit_mut(id).abilities[1].cooldown.remaining = Fp::from_raw(8_303_605_760);
+    b.part_mut(id, 1).cooldown.remaining = Fp::from_raw(8_303_605_760);
     assert!(b.remove_buff(skill) && b.switch_mode(id, 0).unwrap());
     run_for(&mut b, 1);
-    let period = |i: usize| b.unit(id).abilities[i].cooldown.period.raw_value();
+    let period = |i: usize| b.part(id, i).cooldown.period.raw_value();
     assert_eq!(
         (cooldown(&b, id, 1), period(1)),
         (3_985_730_924, 5_153_960_960)
@@ -709,7 +709,7 @@ fn a_mode_switch_before_the_finish_keeps_what_the_first_pass_left() {
     // 70-p54 battle 2, F950 (#448768-448774): +100 speed ends on an ability that is ready.
     let fast = add(&mut b, id, buff("fast", &[(AttackSpeed, Addition, 100.)]));
     let left = |b: &BattleController| {
-        let period = b.unit(id).abilities[0].cooldown.period.raw_value();
+        let period = b.part(id, 0).cooldown.period.raw_value();
         (period, cooldown(b, id, 0))
     };
     assert_eq!(left(&b), (2_576_980_480, 0));
@@ -1339,8 +1339,8 @@ fn a_new_cast_and_the_end_of_the_birth_finish_ended_buffs_before_others_tick() {
     b.unit_mut(bubble).hp = Fp::from(1);
     let mut ahead = b.clone();
     let casting = |b: &BattleController| {
-        let cast = b.unit(spot).abilities[1].cast;
-        cast.is_some_and(|cast| cast.frame > frame)
+        let cast = &b.part(spot, 1).cast;
+        cast.active && cast.frame > frame
     };
     advance_until(&mut ahead, casting);
     let next = ahead.fixed_frame_cnt();
@@ -1460,8 +1460,8 @@ fn a_disarmed_unit_starts_no_attack_and_only_an_operator_stops_its_own() {
     let (mut b, spot) = crowd();
     let slime = b.character(spot).blocked[0];
     let casting = |b: &BattleController, id: InstanceId| {
-        let mut abilities = b.unit(id).abilities.iter();
-        abilities.any(|a| a.cast.is_some())
+        let mut abilities = b.unit(id).parts.iter().map(|a| b.ability(a));
+        abilities.any(|a| a.cast.active)
     };
     for (id, stops) in [(spot, true), (slime, false)] {
         advance_until(&mut b, |b| !casting(b, id));
@@ -1783,13 +1783,15 @@ fn damage_finishes_the_ended_buffs_of_its_source_in_the_calculation() {
         run_for(&mut b, 25);
         [spot, bubble].map(|id| speed_up(&mut b, id));
         let from = b.trace().unwrap().len();
-        let content = Content {
+        let mut hit = b.test_damage(
+            Some(spot),
+            bubble,
             damage,
-            base: Base::Launch { sourced: true },
-            scale: Fp::from(1),
-            buffs: [].into(),
-        };
-        b.deal(Some(spot), bubble, Fp::from(atk), &content);
+            Some(true),
+            Fp::from(atk),
+            Fp::from(1),
+        );
+        b.apply_modifier(bubble, &mut hit, false);
         let uids = [spot, bubble].map(|id| b.instance_uid(id));
         assert_eq!(
             payers(&b, from),

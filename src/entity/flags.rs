@@ -104,7 +104,7 @@ flags! {
     18 ForceDisarmed "FORCE_DISARMED" None;
     /// It counts as [`Self::Stunned`] wherever that is read (27B1394), with an immunity of its own.
     19 StunnedNoAmplifyDamage "STUNNED_NO_AMPLIFY_DAMAGE" None;
-    20 DisableCombat "DISABLE_COMBAT" waits!(Abilities "T8");
+    20 DisableCombat "DISABLE_COMBAT" None;
     21 ElementFreeAll "ELEMENT_FREE_ALL" None;
     22 UnmovablePrivate "UNMOVABLE_PRIVATE" waits!(Enemies "T12");
     /// It does nothing by itself: the data slow the unit down with an attribute.

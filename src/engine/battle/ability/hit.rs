@@ -1,0 +1,261 @@
+//! The list is immutable. Its nodes share only their own two mutable values with in-flight shots.
+use super::{AbilityClass, Animated};
+use crate::engine::action::{ActionList, ActionNode};
+use crate::engine::{BattleController, Fp, InstanceId, Modifier};
+use crate::entity::{
+    AbilityRef, Assignment, Attribute, BUFF_ATTACK, DamageType, Element, FinishReason, HitRef,
+    States,
+};
+use crate::parts::node::flow::AlwaysNext;
+use crate::parts::node::hit::{Damage, ElementHit};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HitState {
+    pub scale: Fp,
+    pub cached: Fp,
+}
+impl HitState {
+    /// ApplyDamage.ctor 322426C; zero is a possible attack.
+    fn new(scale: Fp) -> Self {
+        Self {
+            scale,
+            cached: Fp::from(-1),
+        }
+    }
+    pub(crate) fn attack(&self, current: Option<Fp>) -> Option<Fp> {
+        current.or_else(|| (self.cached != Fp::from(-1)).then_some(self.cached))
+    }
+}
+/// BattleUtil.MergeScale 2BF7F8C.
+pub(crate) fn merge_scale(base: Fp, factor: Fp) -> Fp {
+    (base * factor).max(Fp::from(0))
+}
+
+#[derive(Clone)]
+pub(crate) struct HitList<T> {
+    pub original: Fp,
+    pub extra: Option<Damage>,
+    pub main: T,
+    pub element: Option<ElementHit>,
+    pub actions: ActionList,
+}
+impl<T: ActionNode + Clone + 'static> HitList<T> {
+    pub fn new(original: Fp, extra: Option<Damage>, main: T, element: Option<ElementHit>) -> Self {
+        let mut list: Vec<Box<dyn ActionNode>> = Vec::new();
+        if let Some(node) = &extra {
+            list.push(Box::new(node.clone()));
+            list.push(Box::new(AlwaysNext));
+        }
+        list.push(Box::new(main.clone()));
+        if let Some(node) = &element {
+            list.push(Box::new(AlwaysNext));
+            list.push(Box::new(node.clone()));
+        }
+        Self {
+            original,
+            extra,
+            main,
+            element,
+            actions: ActionList::new(list),
+        }
+    }
+    /// 30181C8: neither the initial scale nor the other nodes change when replacing the main hit.
+    pub fn replace(&mut self, main: T) {
+        *self = Self::new(
+            self.original,
+            self.extra.clone(),
+            main,
+            self.element.clone(),
+        );
+    }
+    pub fn scale(&self, x: Fp, overwrite: bool) -> Fp {
+        if overwrite {
+            x
+        } else {
+            merge_scale(self.original, x)
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub(crate) struct BasicAttack {
+    pub base: Animated,
+    pub kind: DamageType,
+    pub extra: Option<DamageType>,
+    pub scale: Fp,
+    pub key: String,
+    pub attack: u8,
+    pub dynamic: bool,
+    pub deliver: bool,
+    pub element: Option<Element>,
+    pub ratio: f32,
+}
+#[derive(Clone, Default)]
+struct BasicState(Option<HitList<Damage>>);
+impl AbilityClass for BasicAttack {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(BasicState::default());
+    }
+    fn attack_type(&self, _: &BattleController, _: &AbilityRef) -> u8 {
+        self.attack
+    }
+    fn dynamic_type(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.dynamic
+    }
+    fn purpose(&self, b: &BattleController, a: &AbilityRef) -> u8 {
+        self.base.purpose(b, a) | crate::engine::OptionsData::DAMAGE
+    }
+    fn is_harmful(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        true
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        id: InstanceId,
+        data: &Assignment,
+    ) {
+        self.base.set_data(b, a, id, data);
+        let board = Some(&b.ability(a).board);
+        let scale = merge_scale(self.scale, b.fp(board, &self.key, 1.));
+        let ep = b.fp(board, "ep_damage_ratio", self.ratio).max(Fp::from(0));
+        let extra = self.extra.map(|kind| b.new_damage_node(a, kind, scale));
+        let main = b.new_damage_node(a, self.kind, scale);
+        let element = self
+            .element
+            .filter(|_| ep > Fp::from(0))
+            .map(|kind| ElementHit {
+                state: b.make_hit(ep),
+                kind: Some(kind),
+                continuous: false,
+            });
+        b.ability_mut(a).own.get_mut::<BasicState>().0 =
+            Some(HitList::new(scale, extra, main, element));
+    }
+    fn damage_node(&self, b: &BattleController, a: &AbilityRef) -> Option<HitRef> {
+        Some(
+            b.ability(a)
+                .own
+                .get::<BasicState>()
+                .0
+                .as_ref()?
+                .main
+                .state
+                .clone(),
+        )
+    }
+    /// 30194E0: one draw before any start callbacks, shared by every target and segment.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        let unit = b.unit(b.ability_owner(a));
+        let rate = match self.kind {
+            DamageType::Physical => unit.get(Attribute::HitratePhysical),
+            DamageType::Arts => unit.get(Attribute::HitrateMagical),
+            _ => Fp::from(1),
+        };
+        b.ability_mut(a).missed =
+            rate < Fp::from(1) && !b.dice(rate.as_float(), "AbstractBasicAttack");
+        self.base.cast_start(b, a);
+    }
+    fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
+        b.ability_mut(a).missed = false;
+        self.base.cast_end(b, a, reason);
+    }
+    fn scale_shot(&self, b: &mut BattleController, a: &AbilityRef, x: Fp, overwrite: bool) -> bool {
+        let Some(list) = &b.ability(a).own.get::<BasicState>().0 else {
+            return false;
+        };
+        let kind = list.main.kind;
+        let scale = list.scale(x, overwrite);
+        b.replace_damage(a, kind, scale, self.deliver);
+        true
+    }
+}
+impl BattleController {
+    pub(crate) fn make_hit(&mut self, scale: Fp) -> HitRef {
+        self.hit_states.insert(HitState::new(scale))
+    }
+    pub(crate) fn hit_state(&self, h: &HitRef) -> HitState {
+        *self.hit_states.get(h)
+    }
+    pub(crate) fn cache_attack(&mut self, h: &HitRef, source: InstanceId) {
+        self.hit_states.get_mut(h).cached = self.unit(source).atk();
+    }
+    pub(crate) fn preprocess_actions(&mut self, list: &ActionList, source: Option<InstanceId>) {
+        if let Some(id) = source {
+            for node in list.nodes() {
+                node.prepare_shot(self, id);
+            }
+        }
+    }
+    pub(crate) fn damage_action(
+        &mut self,
+        a: &AbilityRef,
+        kind: DamageType,
+        scale: Fp,
+        cached: Option<bool>,
+    ) -> Damage {
+        Damage {
+            kind,
+            state: self.make_hit(scale),
+            cached,
+            way: self.apply_way(a),
+            attack: self.attack_type(a),
+            dynamic: self.dynamic_type(a),
+        }
+    }
+    pub(crate) fn basic_actions(&self, a: &AbilityRef) -> Option<ActionList> {
+        Some(
+            self.ability(a)
+                .own
+                .get::<BasicState>()
+                .0
+                .as_ref()?
+                .actions
+                .clone(),
+        )
+    }
+    fn replace_damage(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp, deliver: bool) {
+        let node = self.new_damage_node(a, kind, scale);
+        if let Some(old) = self.damage_node(a).filter(|_| deliver) {
+            self.hit_states.get_mut(&node.state).cached = self.hit_state(&old).cached;
+        }
+        self.ability_mut(a)
+            .own
+            .get_mut::<BasicState>()
+            .0
+            .as_mut()
+            .expect("assigned attack")
+            .replace(node);
+    }
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "T9 projectile damage replacement")
+    )]
+    pub(crate) fn change_damage_kind(&mut self, a: &AbilityRef, kind: DamageType) {
+        let Some(list) = &self.ability(a).own.get::<BasicState>().0 else {
+            return;
+        };
+        self.replace_damage(a, kind, list.original, false);
+    }
+    pub(crate) fn scale_attack(&mut self, a: &AbilityRef, x: Fp, overwrite: bool) {
+        if let Some(list) = &self.ability(a).own.get::<BasicState>().0 {
+            let scale = list.scale(x, overwrite);
+            let node = list.main.state.clone();
+            self.hit_states.get_mut(&node).scale = scale;
+        }
+    }
+    /// 27C431C: a projectile carries its own roll even after its ability has finished.
+    pub(crate) fn missed_attack(&self, hit: &Modifier, force: bool) -> bool {
+        if force || hit.attack_type == BUFF_ATTACK || hit.source(self).is_none() {
+            return false;
+        }
+        let snapshot = self.snapshot();
+        if let Some(shot) = snapshot.projectile {
+            return self.shot_missed(shot);
+        }
+        snapshot.ability.is_some_and(|a| self.ability(&a).missed)
+    }
+}

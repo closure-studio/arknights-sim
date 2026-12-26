@@ -8,7 +8,6 @@ use super::side_tests::{advance_until, start, template};
 use crate::engine::{
     BattleController, BuffEvent, FIXED_DELTA_TIME_FP, Flag, InstanceId, Listener, UnitEvent,
 };
-use crate::entity::ModeEntry;
 use crate::math::Vec2;
 use crate::parts::unit::UNITS;
 use crate::read::{Field, Log};
@@ -166,11 +165,8 @@ fn what_forces_a_direction_shows_it_at_once() {
 fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
     let slime = template(&run, SLIME);
-    let modes = &mut run.enemies[slime].combat.as_mut().unwrap().modes;
-    modes.push(ModeEntry {
-        path_id: 1,
-        slots: Ok(Default::default()),
-    });
+    let modes = &mut run.enemies[slime].combat.modes;
+    modes.push(modes[0].empty(1));
     let mut b = start(run);
     let id = loop {
         b.on_tick(|_, _| {});
@@ -240,7 +236,7 @@ fn a_switch_of_the_mode_leaves_the_direction_of_the_body() {
     does(&mut b, id, BuffEvent::DirectionChanged, move |b, _| {
         own.say(b.unit(id).direction.to_string());
     });
-    b.change_mode(id, 0);
+    b.switch_ability_mode(id, 0, true, false, false);
     assert_eq!(log.take(), "0 3");
 }
 

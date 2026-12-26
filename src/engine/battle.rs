@@ -17,10 +17,12 @@ use super::{
     LegacyRandom, Phase, PlayerSide, Tweens,
 };
 
+pub(crate) mod ability;
+#[cfg(test)]
+mod ability_component_tests;
 #[cfg(test)]
 pub(super) mod ability_tests;
 mod action;
-mod attack;
 #[cfg(test)]
 mod attribute_tests;
 mod attributes;
@@ -200,7 +202,11 @@ pub struct BattleController {
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
     /// BattleController.eventPool.
-    pub(super) events: EventPool<BattleEvent>,
+    pub(crate) events: EventPool<BattleEvent>,
+    abilities: Heap<crate::entity::Ability>,
+    ability_serial: u32,
+    hit_states: Heap<ability::HitState>,
+    contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,
     /// More than one selector or aura can share a range.
@@ -253,6 +259,10 @@ impl BattleController {
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
+            abilities: Heap::default(),
+            ability_serial: 0,
+            hit_states: Heap::default(),
+            contacts: Vec::new(),
             ranges: Heap::default(),
             selectors: Heap::default(),
             triggers: Heap::default(),
@@ -394,8 +404,6 @@ impl BattleController {
     /// a target, otherwise it returns to IDLE once the escape time of the last cast that ended has
     /// passed.
     ///
-    /// In a run without a squad enemies have only mode 0.
-    ///
     /// # Errors
     ///
     /// The reason why the simulator cannot execute the mode, where the client would switch. The
@@ -411,11 +419,10 @@ impl BattleController {
         let Some(next) = unit.other_mode(mode) else {
             return Ok(false);
         };
-        if let Err(refusal) = &next.slots {
+        if let Some(refusal) = &next.refusal {
             return Err(refusal.0.clone());
         }
-        self.change_mode(id, mode);
-        Ok(true)
+        Ok(self.switch_ability_mode(id, mode, false, false, false))
     }
 
     fn require_on_field(&self, call: &str, id: InstanceId) {

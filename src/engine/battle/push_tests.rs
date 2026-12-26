@@ -130,7 +130,13 @@ fn the_force_level_less_the_mass_level_picks_the_force() {
 /// Spot holds the first slime of main_00-01, which has just begun to strike it.
 pub(super) fn held() -> (BattleController, InstanceId, InstanceId) {
     let mut b = start(load("main_00-01", &[(SPOT, 160, (2, 6), 1)]));
-    let casts = |b: &BattleController, id| b.unit(id).abilities.iter().any(|a| a.cast.is_some());
+    let casts = |b: &BattleController, id| {
+        b.unit(id)
+            .parts
+            .iter()
+            .map(|a| b.ability(a))
+            .any(|a| a.cast.active)
+    };
     advance_until(&mut b, |b| {
         b.enemies()
             .any(|(id, e)| e.blocker.is_some() && casts(b, id))
@@ -147,7 +153,13 @@ fn a_push_without_force_changes_nothing() {
     b.push(spot, id, 1);
     assert_eq!(b.enemy(id).state(), Some(EnemyState::Combat));
     assert_eq!(b.enemy(id).blocker, Some(spot));
-    assert!(b.unit(id).abilities.iter().any(|a| a.cast.is_some()));
+    assert!(
+        b.unit(id)
+            .parts
+            .iter()
+            .map(|a| b.ability(a))
+            .any(|a| a.cast.active)
+    );
 }
 
 /// 327A4D0-5F8: only the target has to be an enemy. An enemy pushes with its own force level from where it

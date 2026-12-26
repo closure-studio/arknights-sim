@@ -599,50 +599,46 @@ fn an_empty_ability_without_a_key_needs_no_animation_but_a_silent_idle() {
 }
 
 #[test]
-fn an_empty_ability_is_rejected_by_field_unless_it_works_like_an_attack() {
+fn an_empty_ability_accepts_animated_fields_and_rejects_malformed_values() {
     let error = |name: &str, value: Value| {
         let (_export, prefabs) = edited_empty(|ability| *field(ability, name) = value.clone());
         rejection(&prefabs, YOKAI)
     };
     assert_eq!(error("_selectTargetSource", json!(2)), None);
-    for (name, value, rule) in [
-        ("_selectTargetSource", json!(3), "require 1 or 2"),
-        ("_timeMode", json!(2), "require 0"),
-        ("_waitForAttackEvent", json!(0), "require 1"),
-        ("_faceToTarget", json!(0), "require 1"),
-        ("_resetCdStrategy", json!(0), "require 1"),
-        ("_selectTargetTiming", json!(1), "require 0"),
-        ("_interuptIfTargetDead", json!(1), "require 0"),
-        ("_allowNoTarget", json!(1), "require 0"),
-        ("_alwaysIncludeTarget", json!(0), "require 1"),
-        ("_escapeTime", json!("3f800000"), "require zero"),
-        ("_preDelay", json!("3f800000"), "require zero"),
-        ("_cooldown", json!("3f800000"), "require zero"),
-        (
-            "_selector",
-            json!([0, 8646020601647070049i64]),
-            "require null",
-        ),
-        ("_activeBuffs", json!([1]), "require empty buff list"),
-        ("_upAnimKey", json!("Attack"), "require no other animation"),
+    for (name, value) in [
+        ("_selectTargetSource", json!(3)),
+        ("_timeMode", json!(2)),
+        ("_waitForAttackEvent", json!(0)),
+        ("_faceToTarget", json!(0)),
+        ("_resetCdStrategy", json!(0)),
+        ("_selectTargetTiming", json!(1)),
+        ("_interuptIfTargetDead", json!(1)),
+        ("_allowNoTarget", json!(1)),
+        ("_alwaysIncludeTarget", json!(0)),
+        ("_escapeTime", json!("3f800000")),
+        ("_preDelay", json!("3f800000")),
+        ("_cooldown", json!("3f800000")),
+        ("_upAnimKey", json!("Attack")),
+    ] {
+        assert_eq!(error(name, value), None, "{name}");
+    }
+    for (name, value) in [
+        ("_selectTargetSource", json!(5)),
+        ("_selectTargetTiming", json!(4)),
+        ("_timeMode", json!(4)),
+        ("_activeBuffs", json!([1])),
+        ("_selector", json!([0, 8646020601647070049i64])),
     ] {
         let error = error(name, value).unwrap_or_else(|| panic!("{name} is not checked"));
-        let expected = format!("{YOKAI}._modes[0]._combat.{name}: {rule}");
-        let late = format!("{YOKAI}._combat.{name}: {rule}");
-        assert!(
-            error.contains(&expected) || error.contains(&late),
-            "{error}"
-        );
+        assert!(error.contains(name), "{error}");
     }
-    // An attack still needs its key.
-    for (class, slot) in [(MELEE, "_combat"), (RANGED, "_attack")] {
+    // An empty key uses the period and does not request a clip.
+    for class in [MELEE, RANGED] {
         let mut r = record("enemy", NCBOW);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
         *field(objects.find(|o| o[1] == class).unwrap(), "_animKey") = json!("");
         let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
-        let error = rejection(&prefabs, NCBOW).unwrap();
-        let expected = format!("{NCBOW}.{slot}._animKey: require an animation key");
-        assert!(error.contains(&expected), "{error}");
+        assert_eq!(rejection(&prefabs, NCBOW), None, "{class}");
     }
 }
 
@@ -1041,7 +1037,7 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
 }
 
 #[test]
-fn an_end_animation_needs_a_clip_and_an_ability_that_does_not_launch() {
+fn an_end_animation_needs_a_clip_and_can_follow_a_launch() {
     let root = exported(&[DEMON], |kind, name| {
         let mut record = record(kind, name);
         if kind != "spine" || record["skeletonDataAsset"]["name"] != DEMON_SKELETON {
@@ -1061,15 +1057,11 @@ fn an_end_animation_needs_a_clip_and_an_ability_that_does_not_launch() {
     let mut objects = shooter.as_array_mut().unwrap().iter_mut();
     *field(objects.find(|o| o[1] == NO_PRE).unwrap(), "_endAnim") = json!("Idle");
     let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &shooter);
-    let error = rejection(&data, NCBOW).unwrap();
-    assert!(
-        error.contains(&format!("{NCBOW}._attack._endAnim: ")),
-        "{error}"
-    );
+    assert_eq!(rejection(&data, NCBOW), None);
 }
 
 #[test]
-fn an_end_animation_starts_after_the_event_or_the_attack_time_is_rejected() {
+fn a_short_animation_can_run_out_of_predelay_before_its_marker() {
     let at = |base: f32| {
         arena(DEMON, move |enemy| {
             attack_time(base)(enemy);
@@ -1087,11 +1079,13 @@ fn an_end_animation_starts_after_the_event_or_the_attack_time_is_rejected() {
     assert_eq!(story, [(30, "event"), (31, "damage"), (32, "end")]);
     // Two frames: the only step before the end animation is too short.
     let (_root, data) = at(0.4);
-    let error = Run::load(&data, ID, &PREFABS, &input(&squad))
-        .err()
-        .unwrap();
-    let expected = format!("{DEMON}._combat._endAnim: require OnAttack before");
-    assert!(error.to_string().contains(&expected), "{error}");
+    let records = fight(&data, &PREFABS, &squad, 32);
+    let mut short = self::story(&records, uid(&records, DEMON));
+    short.retain(|(_, word)| matches!(*word, "event" | "damage" | "end"));
+    assert_eq!(
+        short,
+        [(30, "damage"), (31, "end"), (31, "event"), (32, "damage")]
+    );
 }
 
 #[test]
@@ -1160,13 +1154,9 @@ fn a_looping_animation_row_needs_a_readable_speed_too() {
         rejection(&data, NCBOW)
     };
     assert_eq!(error("Idle", json!("3f800000")), None);
-    let plain = "require one _animations row without loop at speed 1";
+    assert_eq!(error("Combat", json!("3f800000")), None);
     let readable = "require animName, loop and speed as in the schema";
-    for (key, speed, rule) in [
-        ("Idle", "bad", EVENTLESS),
-        ("Combat", "bad", readable),
-        ("Combat", "3f800000", plain),
-    ] {
+    for (key, speed, rule) in [("Idle", "bad", EVENTLESS), ("Combat", "bad", readable)] {
         let error = error(key, json!(speed)).unwrap();
         assert!(error.contains(&format!("{NCBOW}.{key}: {rule}")), "{error}");
     }
@@ -1205,9 +1195,10 @@ fn an_undecoded_animation_is_rejected_by_field() {
     let enemy = "Torappu.Battle.Enemy";
     let no_key = "_combat._animWithPre: require an animation key";
     let no_event = "Attack_Idle.events: require Default or both";
-    let own_key = "_combat._animKey: require empty with NoPreOneshotAnimation";
-    let up_key = "_combat._upAnimKey: require empty with NoPreOneshotAnimation";
-    let cap = "_combat._maxAnimScale: require finite";
+    for key in ["_animKey", "_upAnimKey"] {
+        assert_eq!(edit(MELEE, key, json!("Attack")), None);
+    }
+    let cap = "_maxAnimScale: require finite";
     let end = "_combat._endAnim: require empty or one _animations row whose clip has no events";
     for (class, name, value, reason) in [
         (NO_PRE, "_animWithPre", json!(""), no_key),
@@ -1216,11 +1207,9 @@ fn an_undecoded_animation_is_rejected_by_field() {
         // The end animation would fire a second OnAttack in the same cast.
         (NO_PRE, "_endAnim", json!("Attack_NoPre"), end),
         (NO_PRE, "_endAnim", json!("Attack_End"), end),
-        (MELEE, "_animKey", json!("Attack"), own_key),
-        (MELEE, "_upAnimKey", json!("Attack"), up_key),
     ] {
         let error = edit(class, name, value).unwrap();
-        assert!(error.contains(&format!("{DEMON}.{reason}")), "{error}");
+        assert!(error.contains(DEMON) && error.contains(reason), "{error}");
     }
     for name in ["_dontSetEnemyFaceByCursorWhenBorn", "_useMoveDirAsFaceDir"] {
         let error = edit(enemy, name, json!(1)).unwrap();
@@ -1247,10 +1236,11 @@ fn a_kind_of_damage_that_no_formula_covers_is_refused_by_name() {
             rejection(&data, key)
         };
         assert_eq!(edit("_damageType", own), None);
+        assert_eq!(edit("_damageType", 3), None);
+        assert_eq!(edit("_elementDamageType", 1), None);
         for (name, value, rule) in [
-            ("_damageType", 3, own),
-            ("_damageType", 5, own),
-            ("_elementDamageType", 1, 0),
+            ("_damageType", 5, "none, physical, magical or pure damage"),
+            ("_elementDamageType", 99, "an ElementType"),
         ] {
             let error = edit(name, value).unwrap();
             let rule = format!("{key}._modes[0].{slot}.{name}: require {rule}");
@@ -1340,13 +1330,15 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
             rejection(&data, NCBOW)
         };
         let end = "require empty or one _animations row whose clip has no events";
-        let other = "require no other end animation than _endAnimKey";
+        for name in ["_downEndAnimKey", "_upEndAnimKey"] {
+            assert_eq!(error(name, json!("Idle")), None);
+        }
+        assert_eq!(error("_onlyPlayEndAnimWhenIsLastAbility", json!(1)), None);
         for (name, value, rule) in [
             ("_endAnimKey", json!("MissingEnd"), end),
             ("_endAnimKey", json!("Combat"), end),
-            ("_downEndAnimKey", json!("Idle"), other),
-            ("_upEndAnimKey", json!("Idle"), other),
-            ("_onlyPlayEndAnimWhenIsLastAbility", json!(1), "require 0"),
+            ("_downEndAnimKey", json!("MissingEnd"), end),
+            ("_upEndAnimKey", json!("MissingEnd"), end),
         ] {
             let error = error(name, value).unwrap();
             assert!(
@@ -1416,7 +1408,7 @@ fn a_mode_that_cannot_run_reports_why() {
         unsupported(&PREFABS, UnitRef::Member(&squad[0]), 1)
     };
     let error = why(BUBBLE).unwrap();
-    let reason = format!("{BUBBLE}._attack._animKey: require an animation key");
+    let reason = format!("{BUBBLE}._modes[1]._animatorHooker: require null");
     assert!(error.contains(&reason), "{error}");
     assert_eq!(why(SPOT), None);
 }

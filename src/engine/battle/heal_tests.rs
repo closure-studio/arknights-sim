@@ -117,7 +117,7 @@ fn heals_follow_the_captured_ones() {
     let hurt = |b: &mut BattleController, by| b.unit_mut(id).hp = Fp::from_raw(max - by);
     let count = b.trace().unwrap().len();
     hurt(&mut b, heals[0]);
-    advance_until(&mut b, |b| b.unit(id).abilities[1].cast.is_some());
+    advance_until(&mut b, |b| b.part(id, 1).cast.active);
     let first = b.fixed_frame_cnt();
     for next in &heals[1..] {
         run_for(&mut b, 75);
@@ -223,7 +223,7 @@ pub(super) fn cast_at_bubble() -> (BattleController, InstanceId, InstanceId, u32
     run_for(&mut b, 40);
     let max = b.unit(bubble).max_hp();
     b.unit_mut(bubble).hp = max - Fp::from(13);
-    advance_until(&mut b, |b| b.unit(spot).abilities[1].cast.is_some());
+    advance_until(&mut b, |b| b.part(spot, 1).cast.active);
     let frame = b.fixed_frame_cnt();
     let uids = [spot, bubble].map(|id| b.instance_uid(id));
     assert_eq!(targets(&b, uids[0]), [uids[1]]);
@@ -320,7 +320,7 @@ fn an_operator_waits_out_the_escape_time_of_its_last_cast() {
         (true, &[(5, "end 1"), (39, "2>1")]),
     ] {
         let (mut b, spot, _, frame) = cast_at_bubble();
-        b.unit_mut(spot).abilities[1].interrupt_on_detach = ends;
+        std::sync::Arc::make_mut(&mut b.part_mut(spot, 1).meta).interrupt_on_detach = ends;
         run_for(&mut b, 5);
         assert!(b.switch_mode(spot, 0).unwrap());
         run_for(&mut b, 60);
@@ -382,7 +382,13 @@ fn tuye_casts() -> (BattleController, InstanceId, InstanceId, u32) {
     let ids: Vec<_> = b.operators().map(|(id, _)| id).collect();
     run_for(&mut b, 40);
     b.unit_mut(ids[1]).hp = b.unit(ids[1]).max_hp() - Fp::from(13);
-    let casts = |b: &BattleController| b.unit(ids[0]).abilities.iter().any(|a| a.cast.is_some());
+    let casts = |b: &BattleController| {
+        b.unit(ids[0])
+            .parts
+            .iter()
+            .map(|a| b.ability(a))
+            .any(|a| a.cast.active)
+    };
     advance_until(&mut b, casts);
     let frame = b.fixed_frame_cnt();
     (b, ids[0], ids[1], frame)

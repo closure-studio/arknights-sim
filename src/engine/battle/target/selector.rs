@@ -37,6 +37,7 @@ pub(crate) struct Given {
 #[derive(Clone, Debug)]
 pub(crate) struct Selector {
     pub class: Arc<dyn SelectorClass>,
+    pub ability: Option<crate::entity::AbilityRef>,
     pub owner: ObjectPtr,
     pub range: Option<RangeRef>,
     pub given: Given,
@@ -80,6 +81,7 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
         battle.common_validates(own, id)
     }
     /// OnPostFilter (slot 40): whom it leaves out, the order and the number.
+    fn cast_on(&self, _: &mut BattleController, _: &SelectorRef, _: InstanceId) {}
     fn post_filter(&self, _: &mut BattleController, _: &SelectorRef, _: &mut Vec<InstanceId>) {}
     /// ValidateTile (slot 17) and OnPostFilter of tiles (slot 41).
     fn validates_tile(&self, _: &BattleController, _: &Selector, _: GridPosition) -> bool {
@@ -95,6 +97,12 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
 }
 
 impl BattleController {
+    pub(crate) fn selector_cast_on(&mut self, selector: &SelectorRef, id: InstanceId) {
+        self.selector(selector)
+            .class
+            .clone()
+            .cast_on(self, selector, id);
+    }
     pub(crate) fn selector(&self, selector: &SelectorRef) -> &Selector {
         self.selectors.get(selector)
     }
@@ -113,6 +121,7 @@ impl BattleController {
             class: data.class,
             owner,
             range,
+            ability: None,
             given,
             options: None,
             extra: None,
@@ -134,6 +143,7 @@ impl BattleController {
         ability: &Targeting,
         extra: Option<Arc<dyn TriggerClass>>,
     ) {
+        self.selector_mut(selector).ability = ability.ability.clone();
         self.read_selector_board(selector, &ability.board);
         let own = self.selectors.get(selector);
         let owner = own.owner.lock(self).expect("its unit resets it");
@@ -192,26 +202,30 @@ impl BattleController {
     }
 
     /// OnAbilityExtendUpdated 2B1668C.
-    pub(super) fn extend_selector(&mut self, selector: &SelectorRef, extend: Fp) {
+    pub(crate) fn extend_selector(&mut self, selector: &SelectorRef, extend: Fp) {
         if let Some(range) = self.selector(selector).range.clone() {
             self.extend_range(&range, extend, false);
         }
     }
 
-    pub(super) fn validates(&mut self, selector: &SelectorRef, id: InstanceId) -> bool {
+    pub(crate) fn validates(&mut self, selector: &SelectorRef, id: InstanceId) -> bool {
         let class = Arc::clone(&self.selectors.get(selector).class);
         class.validates(self, selector, id)
     }
 
-    /// TargetSelector.ValidateTarget 2B25ECC. No level has layers. No ability that a run executes takes a
-    /// camouflaged unit by itself (canSelectCamouflageTarget 306A6C4), as `_attackType` SPLASH waits for T8.
+    /// TargetSelector.ValidateTarget 2B25ECC, canSelectCamouflageTarget 306A6C4.
     pub(crate) fn common_validates(&mut self, selector: &SelectorRef, id: InstanceId) -> bool {
         let own = self.selectors.get(selector);
         let Some(owner) = own.owner.lock(self) else {
             return false;
         };
         let near = own.class.ignores_hit_range() || self.in_hit_range(id, self.root_tile(owner));
-        let camouflaged = !own.class.takes_camouflaged() && self.is_camouflaged_to(owner, id);
+        let sees = own
+            .ability
+            .as_ref()
+            .is_some_and(|a| self.sees_camouflage(a));
+        let camouflaged =
+            !sees && !own.class.takes_camouflaged() && self.is_camouflaged_to(owner, id);
         let extra = own.extra.clone();
         near && !camouflaged && extra.is_none_or(|extra| extra.validates(self, owner, id))
     }

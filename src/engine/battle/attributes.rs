@@ -75,6 +75,13 @@ impl BattleController {
     fn flag_changed(&mut self, id: InstanceId, flag: Flag) {
         self.unit_mut(id).attributes.flags.rank(flag);
         self.emit(UnitEvent::AbnormalFlagDirty, id, Arg::Flag(flag));
+        if flag == Flag::Levitate {
+            self.emit(
+                UnitEvent::Levitate(self.unit(id).has(flag)),
+                id,
+                Arg::Nothing,
+            );
+        }
         self.combo_changed(id);
     }
 
@@ -153,6 +160,11 @@ impl BattleController {
             self.extend_ranges(id, extend);
         }
         self.unit_mut(id).react(attribute);
+        match attribute {
+            Attribute::AttackSpeed | Attribute::BaseAttackTime => self.push_attack_time(id),
+            Attribute::SlowDown => self.push_slow_down(id),
+            _ => {}
+        }
     }
 
     /// OverrideDataRange 26FCC70, or ClearDataRangeOverride 26FCE20 without a `range`. An override without

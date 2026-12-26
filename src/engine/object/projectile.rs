@@ -2,16 +2,18 @@ use super::*;
 use crate::engine::BuffEvent;
 use crate::engine::Fp;
 use crate::engine::context::Layer;
-use crate::entity::{Body, Content, Shot};
+use crate::engine::{BoardRef, action::FROM_PROJECTILE};
+use crate::entity::{AbilityPtr, AbilityRef, Body, Effects, Shot};
 use crate::math::{EPS, round4};
 
 #[derive(Clone)]
 pub(super) struct Projectile {
+    ability: AbilityPtr,
     source: ObjectPtr,
     target: ObjectPtr,
-    /// That of the source at the launch.
-    atk: Fp,
-    content: Content,
+    board: BoardRef,
+    effects: Effects,
+    missed: bool,
     speed: f32,
     arc: Option<ArcMotion>,
     position: [f32; 3],
@@ -137,26 +139,35 @@ impl BattleController {
         };
         (p.source, p.target)
     }
-    /// `time` is how far the owner's animation has run.
-    pub(in crate::engine) fn launch(
+    pub(crate) fn shot_missed(&self, id: InstanceId) -> bool {
+        matches!(&self.object_manager.instances[id.0].payload, Payload::Projectile(p) if p.missed)
+    }
+    pub(crate) fn launch(
         &mut self,
-        owner: InstanceId,
+        a: &AbilityRef,
         target: InstanceId,
-        shot: Shot,
-        time: f32,
+        shot: &Shot,
+        effects: Effects,
     ) {
+        let owner = self.ability_owner(a);
         let source = self.instance_uid(owner);
         let unit = self.unit(owner);
-        let muzzle = self.mount(owner, shot.muzzle.point(time, unit.pose()));
+        let point = unit
+            .playback
+            .as_ref()
+            .and_then(|play| Some(play.clip.muzzle.as_ref()?.point(play.elapsed, unit.pose())));
+        let muzzle = self.mount(owner, point.unwrap_or([0.; 3]));
         let position = muzzle.map(round4);
         let destination = self.hit_point(target);
         let p = Projectile {
+            ability: AbilityPtr::new(self, a),
             source: ObjectPtr::new(self, owner),
             target: ObjectPtr::new(self, target),
-            atk: unit.atk(),
+            board: self.ability(a).board.clone(),
+            missed: self.ability(a).missed,
+            effects,
             speed: shot.speed,
-            arc: ArcMotion::new(&shot, muzzle, destination),
-            content: shot.content,
+            arc: ArcMotion::new(shot, muzzle, destination),
             position,
             destination,
             time: Fp::from(0),
@@ -172,7 +183,7 @@ impl BattleController {
             self.record(Event::Launch {
                 uid,
                 source,
-                key: shot.key.into(),
+                key: shot.key.to_string(),
             });
         }
         // Projectile.OnProjectileBorn 29EB14C.
@@ -215,6 +226,7 @@ impl BattleController {
             // A source that is no object any more is null, whose UID is 0.
             let source = p.source.lock(self);
             let layer = Layer {
+                ability: p.ability.lock(self).cloned(),
                 source: Some(p.source),
                 target: Some(ObjectPtr::new(self, t)),
                 projectile: Some(ObjectPtr::new(self, id)),
@@ -227,7 +239,18 @@ impl BattleController {
             }
             self.within(
                 |top| *top = layer,
-                |battle| battle.deal(source, t, p.atk, &p.content),
+                |battle| {
+                    battle.apply_attachments(&p.effects.attachments, t, source, &p.board);
+                    for data in p.effects.buffs.iter() {
+                        if !p.missed || !data.damage_missable {
+                            battle.new_buff_from_boards(t, source, data, &p.board, None);
+                        }
+                    }
+                    if let Some(list) = &p.effects.actions {
+                        let mut snapshot = battle.snapshot();
+                        battle.run_actions(list, Some(&p.board), FROM_PROJECTILE, &mut snapshot);
+                    }
+                },
             );
         }
         let impact = hit.map(|t| Event::Impact {
@@ -260,7 +283,7 @@ impl BattleController {
 mod tests {
     use super::*;
     use crate::engine::battle::ability_tests::{MAIN_01_01, captured_battle};
-    use crate::entity::{Hit, Pose};
+    use crate::entity::Pose;
 
     // Replay the step on a copy with the target sampled by P3, before round4 hides low bits.
     fn before_rounding(b: &mut BattleController, frame: u32, uid: u32) -> [u32; 3] {
@@ -404,20 +427,31 @@ mod tests {
     fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
         let (mut b, id) = turning(1314);
         let target = b.enemies().next().unwrap().0;
-        let slot = b.unit(id).slots().abilities().next().unwrap();
-        let motion = b.unit(id).abilities[slot.0].playback.motion(true).unwrap();
-        let Some(Hit::Shot(shot)) = motion.hit.clone() else {
-            unreachable!("Meteor shoots");
-        };
+        let slot = b
+            .channel(id, crate::engine::ability::Channel::Attack)
+            .unwrap();
+        let shot = b
+            .ability(&slot)
+            .class
+            .concrete()
+            .downcast_ref::<crate::parts::ability::attack::RangedAttack>()
+            .unwrap()
+            .shot
+            .clone();
+        let key = b.anim_key(&slot).unwrap();
+        b.play_ability_clip(&slot, &key, 1.);
+        let playback = b.unit_mut(id).playback.as_mut().unwrap();
+        playback.elapsed = 0.5;
+        let muzzle = playback.clip.muzzle.clone().unwrap();
         let root = b.root_position(id)[0];
         // She stands almost edge-on.
         let pose = b.unit(id).pose();
         let still = Pose { turn: None, ..pose };
-        let beside = |pose| (shot.muzzle.point(0.5, pose)[0]).abs();
+        let beside = |pose| (muzzle.point(0.5, pose)[0]).abs();
         assert!(beside(still) > 0.16 && beside(pose) < 0.01);
-        let expected = shot.muzzle.point(0.5, pose)[0] + root;
+        let expected = muzzle.point(0.5, pose)[0] + root;
         let count = b.object_manager.instances.len();
-        b.launch(id, target, shot, 0.5);
+        b.launch(&slot, target, &shot, Effects::default());
         let Payload::Projectile(p) = &b.object_manager.instances[count].payload else {
             unreachable!("the shot is the newest object");
         };

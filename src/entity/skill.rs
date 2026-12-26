@@ -1,5 +1,11 @@
 use super::Unit;
-use super::ability::{AbilityId, Replacement, TriggerId};
+use super::{AbilityRef, ComponentKey, TriggerId};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Replacement {
+    pub ability: ComponentKey,
+    pub trigger: Option<TriggerId>,
+}
 use crate::engine::Fp;
 use crate::stage::SpConfig;
 
@@ -43,12 +49,13 @@ impl Skill {
         Fp::from(self.config.cost).at_most(sp)
     }
     /// BasicSkill.get_ability 2A4EBF8: the one of its `unit` that it casts.
-    pub fn ability(&self, unit: &Unit) -> AbilityId {
-        match self.cast {
+    pub fn ability(&self, unit: &Unit) -> AbilityRef {
+        let key = match self.cast {
             Casting::Attack(by) => by.ability,
             Casting::Buff { .. } | Casting::Strike { .. } => {
-                unit.strike.expect("loaded with its skill")
+                unit.combat.strike.expect("loaded with its skill")
             }
-        }
+        };
+        unit.parts[key.0].clone()
     }
 }

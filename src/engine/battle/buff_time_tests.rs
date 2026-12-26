@@ -9,7 +9,6 @@ use crate::engine::{
     Listener, UnitEvent,
 };
 use crate::entity::{AbilityBuff, Attribute, LifeType, Operation, Trigger};
-use crate::stage::ActiveTalent;
 use crate::trace::Event;
 use std::sync::Arc;
 
@@ -271,12 +270,9 @@ fn a_buff_of_a_talent_starts_in_the_first_update_of_its_unit() {
     ];
     let (b, ..) = edited_neighbours(|run| {
         learn(run);
-        run.squad[1].talents.push(ActiveTalent {
-            mode: None,
-            dummy: true,
-            passives,
-            aura: None,
-        });
+        let op = &mut run.squad[1];
+        let talent = op.combat.passive_talent(None, true, passives);
+        op.talents.push(talent);
     });
     let rows = b.trace().unwrap().iter();
     let rows = rows.filter_map(|r| {

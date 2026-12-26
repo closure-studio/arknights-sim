@@ -8,7 +8,7 @@ use super::talent_tests::{keyed, neighbours, passive};
 use super::*;
 use crate::engine::modifier::{Modifier, TargetType};
 use crate::engine::{Arg, Flag, ObjectPtr, UnitEvent};
-use crate::entity::{AbilityId, Masks};
+use crate::entity::Masks;
 use crate::stage::SpSource;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -308,8 +308,8 @@ fn a_cast_without_a_payment_is_free_but_no_attack_is_replaced() {
     b.add_buff(id, None, flagged("stop", Flag::SpModifyStopped))
         .unwrap();
     assert!(b.use_skill(id));
-    let ability = b.unit(id).strike.unwrap();
-    assert!(b.unit(id).abilities[ability.0].cast.is_some());
+    let ability = b.unit(id).combat.strike.unwrap();
+    assert!(b.part(id, ability.0).cast.active);
     assert_eq!(sp(&b, id), full);
     let paid = |b: &BattleController| {
         let mut rows = b.trace().unwrap().iter();
@@ -329,8 +329,8 @@ fn a_cast_without_a_payment_is_free_but_no_attack_is_replaced() {
             b.add_buff(id, None, flagged("stop", Flag::SpModifyStopped))
                 .unwrap();
         }
-        let (ability, target) = b.before_attack(id, AbilityId(0), id);
-        assert_eq!(ability == AbilityId(0), stopped);
+        let (ability, target) = b.hook_attack(id, id);
+        assert_eq!(ability == b.unit(id).parts[0], stopped);
         assert_eq!(target, id);
         assert_eq!(b.unit(id).replacement.is_none(), stopped);
         assert_eq!(b.unit(id).has(Flag::SpRecoverStopped), !stopped);
@@ -372,8 +372,8 @@ fn the_skill_gives_the_flag_that_stops_its_sp() {
     assert_eq!(sp(&immune, id), 2 << 32);
 
     *heard.lock().unwrap() = 1;
-    let ability = b.unit(id).strike.unwrap();
-    while b.unit(id).abilities[ability.0].affects() {
+    let ability = b.unit(id).combat.strike.unwrap();
+    while b.affecting(&b.unit(id).parts[ability.0]) {
         assert_eq!(*heard.lock().unwrap(), 1);
         run_for(&mut b, 1);
     }

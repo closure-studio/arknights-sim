@@ -290,6 +290,17 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         (ACTIVE, own(flags), json!([6, 20])),
     ] {
         let (_root, prefabs) = prefab_with(GHOST, class, &path, value);
+        if path.ends_with(flags) {
+            let mut b = begin_with((&data, &prefabs), 7, &[(100, 2)]);
+            replay::advance_to(&mut b, 101);
+            assert!(
+                b.trace()
+                    .unwrap()
+                    .iter()
+                    .any(|r| matches!(r.event, Event::Skill { .. }))
+            );
+            continue;
+        }
         let class = class.rsplit('.').next().unwrap();
         let path = path.replace(".0.", "[0].");
         refused(&data, &prefabs, &m, &format!("{prefab} {class}.{path}"));

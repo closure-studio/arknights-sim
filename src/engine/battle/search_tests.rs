@@ -16,7 +16,7 @@ use crate::parts::target::range::Colliders;
 use crate::parts::{RANGES, SELECTORS, TRIGGERS, VALIDATORS, find};
 use crate::read::{Field, Fields, Log, Result};
 use crate::stage::level::{ActionKind, Fragment};
-use crate::stage::{Among, GridPosition, Tile};
+use crate::stage::{GridPosition, Tile};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -173,6 +173,7 @@ impl Finder {
         let class = self.class.clone();
         let selector = searches.selector(path, SelectorData { class, range });
         let targeting = Targeting {
+            ability: None,
             board: Arc::new(self.board.clone()),
             purpose: self.purpose,
             range: self.options.clone(),
@@ -250,6 +251,11 @@ pub(super) fn triggers(
     add: impl FnOnce(&mut Searches) -> TriggerId,
 ) -> TriggerRef {
     let mut searches = Searches::clone(&battle.unit(id).searches);
+    if let Some(a) = battle.channel(id, super::ability::Channel::Attack) {
+        if let Some(t) = battle.unit(id).combat.modes[battle.unit(id).mode].trigger {
+            searches.resets.push((t, Arc::new(battle.targeting(&a))));
+        }
+    }
     let trigger = add(&mut searches);
     battle.unit_mut(id).searches = Arc::new(searches);
     battle.set_up_searches(id);
@@ -1251,7 +1257,8 @@ fn a_forward_extension_reaches_the_ranges_that_follow() {
     let unit = b.unit_mut(operator);
     unit.searches = Arc::new(searches);
     for mode in &mut unit.modes {
-        mode.slots.as_mut().unwrap().attack = None;
+        mode.attack = None;
+        mode.trigger = None;
     }
     b.set_up_searches(operator);
     let own = b.unit(operator).selectors[own.0].clone();
@@ -1269,15 +1276,14 @@ fn a_forward_extension_reaches_the_ranges_that_follow() {
 fn only_what_lies_below_the_body_turns() {
     let (b, croissant, _) = neighbours();
     let unit = b.unit(croissant);
-    let (_, attack) = unit.slots().attack.unwrap();
+    let attack = unit.combat.modes[unit.mode].trigger.unwrap();
     let selector = unit.searches.triggers[attack.0].selector.unwrap();
     let attack = unit.searches.selectors[selector.0].range.unwrap();
     let game = b.game().unwrap();
-    let mut talents = game.run.squad[b.character(croissant).card].talents.iter();
-    let aura = talents.find_map(|talent| match &talent.aura.as_ref()?.among {
-        Among::Others(range, _) => Some(*range),
-        Among::Everyone => None,
-    });
+    let talents = game.run.squad[b.character(croissant).card].talents.iter();
+    let aura = talents
+        .flat_map(|t| &t.abilities)
+        .find_map(|k| unit.combat.abilities[k.0].range);
     let turns = [attack, aura.unwrap()].map(|range| unit.searches.ranges[range.0].turns);
     assert_eq!(turns, [true, false]);
 }

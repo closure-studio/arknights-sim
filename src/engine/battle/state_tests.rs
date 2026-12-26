@@ -225,8 +225,8 @@ fn a_frozen_operator_goes_on_blocking() {
     b.put(spot, None, gives("own", &[Flag::Frozen]));
     run_for(&mut b, 1);
     let casts = |b: &BattleController| {
-        let abilities = b.unit(spot).abilities.iter();
-        abilities.filter(|ability| ability.cast.is_some()).count()
+        let abilities = b.unit(spot).parts.iter().map(|a| b.ability(a));
+        abilities.filter(|ability| ability.cast.active).count()
     };
     for _ in 0..90 {
         assert_eq!((state(&b, spot), casts(&b)), (Character::FROZEN, 0));
@@ -385,7 +385,8 @@ fn a_machine_that_stops_forgets_what_its_last_state_asks_for() {
 fn an_operator_that_dies_at_its_birth_leaves_its_card_ready() {
     let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
     let kill = instant_kill().but("_targetType", json!("BUFF_OWNER"));
-    run.squad[0].commons = vec![passive("kills", BuffEvent::OwnerPostBorn, vec![kill])];
+    let combat = &mut run.squad[0].combat;
+    combat.commons = vec![combat.passive(passive("kills", BuffEvent::OwnerPostBorn, vec![kill]))];
     run.initial = run.cap;
     let cost = run.squad[0].panel.int(Attribute::Cost);
     let mut b = start(run);

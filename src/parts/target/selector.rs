@@ -8,7 +8,7 @@ use crate::engine::{
 use crate::entity::FLAGS;
 use crate::math::Vec2;
 use crate::parts::sorts;
-use crate::read::Rule::{Abilities, Scope};
+use crate::read::Rule::Scope;
 use crate::read::{Fields, Result};
 use std::sync::Arc;
 
@@ -36,6 +36,7 @@ struct Advanced {
     /// `_sortByTauntAtLast`.
     taunt_last: bool,
     excludes_owner: bool,
+    from_input: bool,
 }
 
 impl Advanced {
@@ -54,11 +55,7 @@ impl Advanced {
         });
         let taunt_last = f.truth("_sortByTauntAtLast");
         let excludes_owner = f.truth("_excludeOwner");
-        // It sorts from the input target of an AbilityStandard (2AB7418), which comes with that.
-        if f.truth("_abilityInputTargetAsSortSource")? {
-            let rule = Abilities("require 0: the input target of an ability comes with T8");
-            return Err(f.reject("_abilityInputTargetAsSortSource", rule));
-        }
+        let from_input = f.truth("_abilityInputTargetAsSortSource")?;
         let (most, key, extra) = (most?, key?.unwrap_or_default(), extra?.unwrap_or_default());
         Ok(Self {
             limit: limited?.then_some((most, key, extra)),
@@ -69,6 +66,7 @@ impl Advanced {
             sort: sort?,
             taunt_last: taunt_last?,
             excludes_owner: excludes_owner?,
+            from_input,
         })
     }
 
@@ -130,6 +128,13 @@ impl Advanced {
         if self.excludes_owner && self.options.side == ALLY {
             found.retain(|&id| id != owner);
         }
+        // 2AB7418: sorting may use the input, but owner exclusion never does.
+        let owner = selector
+            .ability
+            .as_ref()
+            .filter(|_| self.from_input)
+            .and_then(|a| battle.input_target(a))
+            .unwrap_or(owner);
         if self.taunt_last {
             // 2B021AC.
             battle.rank(found, self.sort, owner, MOST as usize);
@@ -307,7 +312,16 @@ impl Preference {
         match self {
             Self::Flyer => !battle.on_ground(id),
             // Loading admits it only for those who search for enemies.
-            Self::Way(way) => battle.enemy(id).way & way != 0,
+            Self::Way(way) => {
+                let actual = if battle.is_enemy(id) {
+                    battle.enemy(id).way
+                } else {
+                    battle
+                        .channel(id, crate::engine::ability::Channel::Attack)
+                        .map_or(0, |a| battle.apply_way(&a))
+                };
+                actual & way != 0
+            }
             // Enemy.CheckHasFilterTag 2B7F9D0. No operator has one (2B66304).
             Self::Tagged(tag) => battle.is_enemy(id) && battle.enemy(id).tags.contains(tag),
             Self::Buffed {

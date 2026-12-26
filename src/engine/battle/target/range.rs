@@ -250,6 +250,7 @@ impl BattleController {
     }
 
     /// Whether the body of `target` overlaps a collider of the range, whose unit it is around.
+    #[cfg(test)]
     pub(crate) fn range_touches(&self, range: &RangeRef, target: InstanceId) -> bool {
         let own = self.ranges.get(range);
         let Some(owner) = own.owner.lock(self) else {
@@ -262,7 +263,7 @@ impl BattleController {
     }
 
     /// The direction that turns the colliders of a range, which face up without it.
-    fn range_direction(&self, range: &Range) -> u8 {
+    pub(crate) fn range_direction(&self, range: &Range) -> u8 {
         let owner = range.owner.lock(self).filter(|_| range.data.turns);
         owner.map_or(0, |owner| self.unit(owner).direction)
     }

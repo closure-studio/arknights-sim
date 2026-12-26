@@ -5,8 +5,8 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Fp};
 use crate::entity::{ATTRIBUTES, Attribute, AttributeModifier, AttributeRow, FLAGS, Flag};
 use crate::parts::buff::OPERATIONS;
-use crate::read::Rule::{Abilities, Data};
-use crate::read::{Fields, Object, Result, Rule, Unused};
+use crate::read::Rule::Data;
+use crate::read::{Fields, Object, Result, Unused};
 
 /// TriggerBuffsByKeys 31BD308.
 #[derive(Debug)]
@@ -439,15 +439,11 @@ impl ActionNode for UpdateAbnormalResistanceModifier {
 /// The attribute that a node changes.
 fn attribute(node: &mut Object<'_>) -> Result<Attribute> {
     // As in `add_buff`, an end animation could start before the event of its attack.
-    let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
     let field = node.get("_attributeType")?;
     let name = field.string()?;
     let named = |row: &&AttributeRow| row.name.eq_ignore_ascii_case(name);
     let row = ATTRIBUTES.iter().find(named);
     let row = row.ok_or_else(|| field.reject(Data("require an attribute")))?;
-    let late = timed.contains(&row.attribute).then_some(TIMED);
-    let refused = row.missing.or(late).map(|rule| field.reject(rule));
+    let refused = row.missing.map(|rule| field.reject(rule));
     refused.map_or(Ok(row.attribute), Err)
 }
-const TIMED: Rule =
-    Abilities("require none of the attack time, which changes with an animation (T8)");

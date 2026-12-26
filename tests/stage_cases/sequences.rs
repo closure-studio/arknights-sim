@@ -167,6 +167,11 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     let refused = |id: i64, path: &str, value: Value, place: &str| {
         let mut r = record("character", KAZEMARU);
         *nested(object(&mut r, id), path) = value;
+        if path == "_buffs.0.attributes.abnormalFlags" {
+            let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
+            load(&data, &prefabs).unwrap();
+            return;
+        }
         let error = refusal(&data, &r);
         let expected = format!("{KAZEMARU}._commonAbilities[0].{place}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");

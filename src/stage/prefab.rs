@@ -85,6 +85,8 @@ const KINDS: [(&str, RecordKind); 9] = [
 const KIND_NAMES: &str = "bake, character, enemy, module, projectile, skill, skin, spine or tile";
 
 pub struct PrefabData {
+    schema: BTreeMap<String, Type>,
+    module_records: BTreeMap<String, String>,
     shots: BTreeMap<String, combat::Flight>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
@@ -95,8 +97,72 @@ pub struct PrefabData {
     tiles: BTreeMap<String, Record<Judged<()>>>,
     assets: BTreeMap<(AssetKind, String), String>,
     skills: BTreeMap<String, SkillPrefab>,
-    skins: BTreeMap<String, Vec<i64>>,
-    starts: BTreeMap<i64, bool>,
+}
+
+/// The manifest names external files by CAB, but local files only by their bundle.
+#[derive(Default)]
+struct Spines<'a> {
+    externals: BTreeMap<&'a str, Vec<&'a str>>,
+    local: BTreeMap<(&'a str, i64), &'a str>,
+    records: BTreeMap<(&'a str, i64), (PathBuf, Value)>,
+}
+
+impl<'a> Spines<'a> {
+    fn bundles(&mut self, bundles: Field<'a>) -> Checked<()> {
+        every(bundles.indexed()?.map(|entry| {
+            let mut entry = entry.object()?;
+            let name = entry.get("name")?;
+            let externals = entry.get("externals")?;
+            let files = every(externals.indexed()?.map(|file| file.string()))?;
+            entry.close();
+            if self.externals.insert(name.string()?, files).is_some() {
+                return Err(name.shape("unique bundle name"));
+            }
+            Ok(())
+        }))?;
+        Ok(())
+    }
+
+    fn insert(
+        &mut self,
+        key: &'a str,
+        bundle: Option<&'a str>,
+        file: PathBuf,
+        value: Value,
+    ) -> Result<()> {
+        // An unrelated or unreadable record is not a resource for any PPtr.
+        let Some((cab, path)) = key.split_once('_') else {
+            return Ok(());
+        };
+        let Some(id) = value["skeletonDataAsset"]["pathID"].as_i64() else {
+            return Ok(());
+        };
+        if id == 0 || path != id.to_string() || !cab.starts_with("CAB-") {
+            return Ok(());
+        }
+        let previous = bundle.and_then(|bundle| self.local.insert((bundle, id), cab));
+        if previous.is_some() {
+            return Err(shape(
+                &file,
+                "skeletonDataAsset.pathID".into(),
+                "unique pathID in its bundle",
+            ));
+        }
+        self.records.insert((cab, id), (file, value));
+        Ok(())
+    }
+
+    fn get(&self, bundle: &str, file: i32, id: i64) -> Option<&(PathBuf, Value)> {
+        let cab = if file == 0 {
+            *self.local.get(&(bundle, id))?
+        } else {
+            let index = usize::try_from(file).ok()? - 1;
+            let external = self.externals.get(bundle)?.get(index)?;
+            let (cab, name) = external.strip_prefix("archive:/")?.split_once('/')?;
+            (cab == name).then_some(cab)?
+        };
+        self.records.get(&(cab, id))
+    }
 }
 
 fn checked(log: &Log, file: &Path, digest: Field<'_>) -> Checked<(String, Value)> {
@@ -111,7 +177,7 @@ fn checked(log: &Log, file: &Path, digest: Field<'_>) -> Checked<(String, Value)
     Ok((text, value))
 }
 
-type Entry<'a> = (&'a str, RecordKind, &'a str, Field<'a>);
+type Entry<'a> = (&'a str, RecordKind, &'a str, Option<&'a str>, Field<'a>);
 
 fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     let mut item = item.object()?;
@@ -137,11 +203,12 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     }
 
     let digest = item.get("fnv1a64")?;
-    item.leave(&["bundle"]);
+    let bundle = item.optional("bundle").map(|b| b.string()).transpose()?;
     item.close();
-    Ok((kind, parsed, key, digest))
+    Ok((kind, parsed, key, bundle, digest))
 }
 
+mod ability;
 mod animation;
 mod combat;
 mod common;
@@ -150,13 +217,11 @@ mod search;
 mod skill;
 mod talent;
 mod unread;
-pub(in crate::stage) use combat::ATK_SCALE;
 use combat::FighterData;
-pub(in crate::stage) use combat::Loaded;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use search::SelectorPrefab;
+pub(in crate::stage) use search::TriggerPrefab;
 pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
 use unread::Seen;
@@ -167,13 +232,13 @@ impl PrefabData {
 
     fn read(log: &Log, dir: &Path) -> Checked<Self> {
         let mut data = Self {
+            schema: BTreeMap::new(),
+            module_records: BTreeMap::new(),
             manifest: dir.join("manifest.json"),
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
             assets: BTreeMap::new(),
             skills: BTreeMap::new(),
-            skins: BTreeMap::new(),
-            starts: BTreeMap::new(),
             shots: BTreeMap::new(),
             units: BTreeMap::new(),
             fighters: BTreeMap::new(),
@@ -189,28 +254,44 @@ impl PrefabData {
         let schema_file = dir.join("schema.json");
         let (_, types) = checked(log, &schema_file, m.get("schema")?)?;
         let schema = schema(Field::root(log, &schema_file, &types))?;
-        let entries = m.get("prefabs")?.items()?;
-        // Where the exporter found the records, and which it lacks.
-        m.leave(&["resource", "source", "bundles", "unread", "absent"]);
+        let mut spines = Spines::default();
+        let bundles = m.optional("bundles").map(|b| spines.bundles(b)).transpose();
+        let entries = m.get("prefabs")?.indexed()?;
+        m.leave(&["resource", "source", "unread", "absent"]);
         m.close();
         let mut last = ("", "");
-        every(entries.enumerate().map(|(i, mut item)| {
-            item.path = format!("prefabs[{i}]");
-            let (name, kind, key, digest) = entry(item, last)?;
+        let mut graphics = Vec::new();
+        every(entries.map(|item| {
+            let entry = entry(item, last)?;
+            let (name, kind, key, bundle, _) = entry;
             last = (name, key);
+            let owner = match kind {
+                RecordKind::Enemy => Some(key),
+                RecordKind::Prefab(AssetKind::Skin) => key.strip_suffix("_defaultskin"),
+                _ => None,
+            };
+            if let Some(pair) = owner.zip(bundle) {
+                graphics.push(pair);
+            }
             let file = dir.join(name).join(format!("{key}.json"));
-            data.record(kind, key, file, digest, &schema)
+            data.record(entry, file, &schema, &mut spines)
         }))?;
+        bundles?;
+        for (key, bundle) in graphics {
+            if let Some(fighter) = data.fighters.get_mut(key) {
+                fighter.bind_skeletons(bundle, &spines);
+            }
+        }
+        data.schema = schema;
         Ok(data)
     }
 
-    fn record(
+    fn record<'a>(
         &mut self,
-        kind: RecordKind,
-        key: &str,
+        (_, kind, key, bundle, digest): Entry<'a>,
         file: PathBuf,
-        digest: Field<'_>,
-        schema: &BTreeMap<&str, Type<'_>>,
+        schema: &BTreeMap<String, Type>,
+        spines: &mut Spines<'a>,
     ) -> Checked<()> {
         let log = digest.log;
         let (text, value) = checked(log, &file, digest)?;
@@ -255,10 +336,16 @@ impl PrefabData {
             }
             RecordKind::Module => {
                 let part = h().and_then(|h| ModulePart::read(&h)).map_err(fail)?;
+                self.module_records.insert(key.into(), text);
                 self.modules.insert(key.into(), part);
             }
             RecordKind::Data(asset) => {
-                self.record_data(asset, key, &file, &value);
+                if asset == AssetKind::Bake {
+                    let unit = key.strip_suffix("_defaultskin").unwrap_or(key);
+                    self.fighter(unit).animations.bake(&file, &value);
+                } else {
+                    spines.insert(key, bundle, file, value).map_err(fail)?;
+                }
                 self.assets.insert((asset, key.into()), text);
             }
         }
@@ -310,46 +397,17 @@ impl PrefabData {
             if let Some(key) = key.strip_suffix("_defaultskin") {
                 self.fighter(key).graphic(h, true);
             }
-            let ids = h
-                .components
-                .values()
-                .filter_map(|c| match c.kind {
-                    Kind::Skeleton(0, id) => Some(id),
-                    _ => None,
-                })
-                .collect();
-            self.skins.insert(key.into(), ids);
         }
         Ok(())
-    }
-
-    fn record_data(&mut self, asset: AssetKind, key: &str, file: &Path, value: &Value) {
-        if asset == AssetKind::Bake {
-            let key = key.strip_suffix("_defaultskin").unwrap_or(key);
-            self.fighter(key).animations.bake(file, value);
-        }
-        if let (AssetKind::Spine, Some(id)) = (asset, value["skeletonDataAsset"]["pathID"].as_i64())
-        {
-            if let Some(key) = value["skeletonDataAsset"]["name"]
-                .as_str()
-                .and_then(|n| n.strip_suffix("_SkeletonData"))
-            {
-                self.fighter(key).animations.spine(file, value);
-            }
-            let valid = animation::valid_start(file, value);
-            self.starts
-                .entry(id)
-                .and_modify(|v| *v = false)
-                .or_insert(valid);
-        }
     }
 
     /// Whether a run can deploy the operator `id`, whatever its modes.
     fn check_operator(&self, log: &Log, id: &str) -> Checked<()> {
         let skin = format!("{id}_defaultskin");
-        let known =
-            |fighter: &FighterData| fighter.class.is_some() && self.skins.contains_key(&skin);
-        if !self.fighters.get(id).is_some_and(known) {
+        let known = |fighter: &FighterData| fighter.class.is_some();
+        if !self.fighters.get(id).is_some_and(known)
+            || self.asset_record(AssetKind::Skin, &skin).is_none()
+        {
             let rule = "require basic character prefab with normalized birth, refund within the price and default skin";
             return Err(log.refuse(&self.manifest, id, Cards(rule)));
         }
@@ -357,14 +415,13 @@ impl PrefabData {
             let rule = "require one Born row that plays Start without loop at speed 1";
             return Err(log.refuse(&self.manifest, skin, Abilities(rule)));
         }
-        match self.skins[&skin].as_slice() {
-            [a, b] if a != b && [a, b].iter().all(|id| self.starts.get(id) == Some(&true)) => {
-                Ok(())
-            }
-            _ => Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
+        if self.fighters[id].has_start_faces() {
+            Ok(())
+        } else {
+            Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
                 let rule = "require two distinct local spine faces with unique pathIDs and positive Start clips";
                 log.refuse(&self.manifest, skin, Abilities(rule))
-            })),
+            }))
         }
     }
 
@@ -398,12 +455,6 @@ impl PrefabData {
 
     pub(super) fn skill(&self, key: &str) -> Option<&SkillPrefab> {
         self.skills.get(key)
-    }
-
-    /// What the common abilities of an operator put on it at each deployment, in order. Only for one
-    /// that [`Self::combat`] accepts.
-    pub(super) fn commons(&self, character: &str) -> &[Request] {
-        &self.fighters[character].commons
     }
 
     /// Those of its common abilities that a node of a buff casts, with the ones that they cast. Also only
@@ -518,12 +569,12 @@ impl PrefabData {
     }
 }
 
-struct Type<'a> {
+struct Type {
     mono: bool,
-    tree: &'a Value,
+    tree: Value,
 }
 
-fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
+fn schema(root: Field<'_>) -> Checked<BTreeMap<String, Type>> {
     let mut types = BTreeMap::new();
     for item in root.items()? {
         let mut o = item.object()?;
@@ -532,7 +583,7 @@ fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
         if name.is_empty()
             || types
                 .last_key_value()
-                .is_some_and(|(&prev, _)| prev >= name)
+                .is_some_and(|(prev, _): (&String, _)| prev.as_str() >= name)
         {
             return Err(key.shape("strictly increasing nonempty type key"));
         }
@@ -540,7 +591,13 @@ fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
         let tree = o.get("tree")?.value;
         o.leave(&["script", "assembly"]);
         o.close();
-        types.insert(name, Type { mono, tree });
+        types.insert(
+            name.to_owned(),
+            Type {
+                mono,
+                tree: tree.clone(),
+            },
+        );
     }
     Ok(types)
 }
@@ -1061,7 +1118,7 @@ struct Objects<'a> {
 impl<'a> Objects<'a> {
     fn read(
         root: &Field<'a, &'static str, ()>,
-        schema: &BTreeMap<&str, Type<'a>>,
+        schema: &'a BTreeMap<String, Type>,
         seen: &'a Seen,
     ) -> Result<Self> {
         let items = root.array()?;
@@ -1088,7 +1145,7 @@ impl<'a> Objects<'a> {
                 .ok_or_else(|| error("type declared in schema"))?;
             let data = Slot {
                 field: field(name, value),
-                node: ty.tree,
+                node: &ty.tree,
                 seen,
             };
             list.push(PrefabObject {
@@ -1131,7 +1188,7 @@ impl<'a> Objects<'a> {
 fn hierarchy<'a>(
     file: &'a Path,
     record: &'a Value,
-    schema: &BTreeMap<&str, Type<'a>>,
+    schema: &'a BTreeMap<String, Type>,
     seen: &'a Seen,
 ) -> Result<Hierarchy<'a>> {
     let root = plain(file, record);
@@ -1214,6 +1271,28 @@ fn hierarchy<'a>(
         nodes,
         components,
     })
+}
+
+#[test]
+fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
+    let data = PrefabData::open(Path::new("prefab_data")).unwrap();
+    // Two different external file indices point to the same skeleton, without a bake.
+    for key in ["enemy_5056_yrnorm", "enemy_5068_iznsbr"] {
+        let (clip, _) = data.fighters[key].animations.plays("Attack").unwrap();
+        assert_eq!(clip.duration, Some(1.), "{key}");
+        assert_eq!(clip.event, None, "{key}");
+    }
+    for (key, duration, event) in [
+        ("enemy_1037_lunsbr", 0x3f800000, 0x3ecccccd),
+        ("enemy_1043_zomsbr", 0x3f800000, 0x3ecccccd),
+        ("enemy_1043_zomsbr_2", 0x3f800000, 0x3ecccccd),
+        ("enemy_1044_zomstr", 0x3fc44444, 0x3f5dddde),
+        ("enemy_1061_zomshd", 0x3f800000, 0x3eeeeeef),
+    ] {
+        let (clip, _) = data.fighters[key].animations.plays("Attack").unwrap();
+        assert_eq!(clip.duration.map(f32::to_bits), Some(duration), "{key}");
+        assert_eq!(clip.event.map(f32::to_bits), Some(event), "{key}");
+    }
 }
 
 #[test]

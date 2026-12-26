@@ -1,12 +1,15 @@
+use super::ability_component_tests::{animated, spec};
 use super::buff_tests::stunning;
 use super::node_tests::strikes;
 use super::search_tests::{Finder, selector};
+use super::sequence_tests::fixture_clips;
 use super::sequence_tests::{ENDLESS, acts, buffs, gives, plain};
 use super::skill_tests::{alone_on, fill, only, rows, run_to, sp};
 use super::talent_tests::{edited_neighbours, passive};
 use super::*;
 use crate::engine::{InstanceId, TickEvent};
-use crate::entity::{AbilityData, AbilityGroup, AbilityId, Attack, Grouping};
+use crate::entity::{AbilitySpec, ComponentKey, TargetSource};
+use crate::parts::ability::{action, buff::ActiveBuff, group};
 use crate::trace::Event;
 use serde_json::json;
 use std::sync::Arc;
@@ -21,32 +24,31 @@ const LEFT: i64 = 81_920;
 /// the mode and the mark. `edit` gets the last two.
 fn with_children(
     ops: &[(u32, u8)],
-    edit: impl FnOnce(&mut [AbilityData]),
-) -> (BattleController, InstanceId, [AbilityId; 3]) {
+    edit: impl FnOnce(&mut [AbilitySpec]),
+) -> (BattleController, InstanceId, [ComponentKey; 3]) {
     let mut b = alone_on(TODDIFONS, (1, 2), ops, |run| {
         let abilities = &mut run.squad[0].combat.abilities;
         let group = abilities.len() - 1;
         edit(&mut abilities[group - 2..group]);
+        fixture_clips(&mut run.squad[0].combat);
     });
     // As a point comes, so that the next one takes a whole second.
     run_to(&mut b, 31);
     let id = only(&b);
     fill(&mut b, id);
     run_to(&mut b, 40);
-    let group = b.unit(id).strike.unwrap();
-    let Attack::Group(AbilityGroup { children, .. }) = &b.unit(id).abilities[group.0].attack else {
-        panic!("not a group");
-    };
-    let abilities = [group, children[0], children[1]];
+    let group = b.unit(id).combat.strike.unwrap();
+    let children = &b.unit(id).combat.abilities[group.0].children;
+    let abilities = [group, children[0].0, children[1].0];
     (b, id, abilities)
 }
 
-fn toddifons(ops: &[(u32, u8)]) -> (BattleController, InstanceId, [AbilityId; 3]) {
+fn toddifons(ops: &[(u32, u8)]) -> (BattleController, InstanceId, [ComponentKey; 3]) {
     with_children(ops, |_| {})
 }
 
-fn casts(b: &BattleController, id: InstanceId, abilities: [AbilityId; 3]) -> [bool; 3] {
-    abilities.map(|a| b.unit(id).abilities[a.0].cast.is_some())
+fn casts(b: &BattleController, id: InstanceId, abilities: [ComponentKey; 3]) -> [bool; 3] {
+    abilities.map(|a| b.part(id, a.0).cast.active)
 }
 
 /// 3064448: the group ends once, within the end of the child that its order makes the last one in that
@@ -54,10 +56,14 @@ fn casts(b: &BattleController, id: InstanceId, abilities: [AbilityId; 3]) -> [bo
 #[test]
 fn a_group_whose_children_end_in_one_frame_ends_once() {
     let (mut b, id, abilities) = with_children(&[(50, 2)], |children| {
-        let Attack::Buffs { lasts, .. } = &mut children[0].attack else {
-            panic!("not a buff");
-        };
-        *lasts = false;
+        let mut active = children[0]
+            .class
+            .concrete()
+            .downcast_ref::<ActiveBuff>()
+            .unwrap()
+            .clone();
+        active.casting = false;
+        children[0].class = Arc::new(active);
     });
     let uid = b.instance_uid(id);
     // From the update after F52, which finds no effect any more, a point takes 30.
@@ -133,7 +139,7 @@ fn a_group_starts_with_the_children_that_are_ready() {
         run_to(&mut b, 49);
         b.face_to(id, (0., -1.), false, false);
         for ability in late {
-            b.unit_mut(id).abilities[ability.0].cooldown.remaining = Fp::from_raw(6 * STEP - 1);
+            b.part_mut(id, ability.0).cooldown.remaining = Fp::from_raw(6 * STEP - 1);
         }
         run_to(&mut b, frame - 1);
         assert_eq!((sp(&b, id), rows(&b, uid, 50)), (COST, vec![]));
@@ -142,7 +148,7 @@ fn a_group_starts_with_the_children_that_are_ready() {
         // The mark turns her to where she is deployed (306B614).
         let to = if expected[2] { (1., 0.) } else { (0., -1.) };
         assert_eq!(b.unit(id).face_to, to);
-        let left = b.unit(id).abilities[abilities[0].0].cast.unwrap().left;
+        let left = b.part(id, abilities[0].0).own.get::<group::Jobs>().running;
         assert_eq!(left, expected[1..].iter().filter(|&&casts| casts).count());
         assert_eq!(sp(&b, id), 0);
         run_to(&mut b, 700);
@@ -165,9 +171,12 @@ fn a_child_that_refuses_is_not_waited_for() {
     ] {
         let (mut b, id, [group, ..]) = with_children(&[], |own| own.clone_from_slice(&children));
         b.unit_mut(id).hp = Fp::from(0);
-        assert_eq!(b.cast_directly(id, group, false, None), left.is_some());
-        let cast = b.unit(id).abilities[group.0].cast;
-        assert_eq!(cast.map(|cast| cast.left), left);
+        assert_eq!(b.direct(id, group, false), left.is_some());
+        let a = b.part(id, group.0);
+        assert_eq!(
+            a.cast.active.then(|| a.own.get::<group::Jobs>().running),
+            left
+        );
     }
 }
 
@@ -243,7 +252,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
         let (mut b, croissant, _) = edited_neighbours(|run| {
             let combat = &mut run.squad[0].combat;
             let first = combat.abilities.len();
-            let children = [first, first + 1].map(AbilityId);
+            let children = [first, first + 1].map(ComponentKey);
             let mut hurts = passive("first", BuffEvent::BuffStart, vec![]);
             hurts.edit().template = strikes(BuffEvent::BuffStart, None, scale);
             let around = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)];
@@ -253,29 +262,39 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
                 json!({ "_targetSide": "ALLY", "_postFilter": 0, "_limitTargetNum": false });
             let finder = Finder::new(selector("AdvancedSelector", changed), shapes.to_vec());
             let selects = finder.add(Arc::make_mut(&mut combat.searches));
-            let mark = Attack::Mark {
-                buffs: [plain("mark")].into(),
-            };
-            let parallel = Attack::Group(AbilityGroup {
-                children: children.into(),
-                kind: Grouping::Parallel,
+            let mut base = animated();
+            base.period = 0.;
+            base.source = TargetSource::Owner;
+            base.buffs = vec![plain("mark").data].into();
+            let mut mark = spec(action::ToTarget {
+                base,
+                actions: crate::engine::action::ActionList::new(vec![]),
+                attack: 1,
+                dynamic: false,
             });
-            let own =
-                [(mark, Some(selects)), (parallel, None)].map(|(attack, selects)| AbilityData {
-                    attack,
-                    selects,
-                    ..gives("")
-                });
-            combat.abilities.push(buffs(hurts, &[]));
-            combat.abilities.extend(own);
-            combat.commons.extend(children);
-            combat.strike = Some(AbilityId(first + 2));
+            mark.selector = Some(selects.0);
+            let mut parallel = spec(group::Group {
+                plan: Arc::new(group::Parallel {
+                    check_children: true,
+                    finish_all: false,
+                    main: None,
+                }),
+                speed: false,
+                after_attach: false,
+                clear: true,
+                interrupt: false,
+                escape: false,
+            });
+            parallel.children = children.map(|key| (key, None)).to_vec();
+            combat.abilities.extend([buffs(hurts, &[]), mark, parallel]);
+            combat.commons.push(ComponentKey(first + 2));
+            combat.strike = Some(ComponentKey(first + 2));
             group = combat.strike;
         });
         let (uid, from) = (b.instance_uid(croissant), b.trace().unwrap().len());
         b.on_tick(|b, event| match event {
             TickEvent::Phase(Phase::PlayerOrReplayInput) => {
-                assert!(b.cast_directly(croissant, group.unwrap(), false, None));
+                assert!(b.direct(croissant, group.unwrap(), false));
             }
             TickEvent::Phase(Phase::PhysicsAndDialog) => {
                 if let Some(reason) = leaves {
@@ -311,23 +330,24 @@ fn a_group_and_another_ability_do_not_hear_of_each_other() {
         let ops: &[_] = if casts { &[(50, 2)] } else { &[] };
         let mut b = alone_on(TODDIFONS, (1, 2), ops, |run| {
             let combat = &mut run.squad[0].combat;
-            own = Some(AbilityId(combat.abilities.len()));
+            own = Some(ComponentKey(combat.abilities.len()));
             combat.abilities.push(acts("other", Some(0.28), &["after"]));
             combat.commons.extend(own);
+            fixture_clips(combat);
         });
         run_to(&mut b, 31);
         let id = only(&b);
         fill(&mut b, id);
         if let Some(frame) = other {
             run_to(&mut b, frame);
-            assert!(b.cast_directly(id, own.unwrap(), true, None));
+            assert!(b.direct(id, own.unwrap(), true));
         }
         run_to(&mut b, 700);
         assert_eq!(
             b.unit(id)
-                .abilities
+                .parts
                 .iter()
-                .filter(|a| a.cast.is_some())
+                .filter(|a| b.ability(a).cast.active)
                 .count(),
             0
         );
@@ -364,23 +384,24 @@ fn another_ability_goes_on_when_the_group_is_cancelled() {
         let mut own = None;
         let mut b = alone_on(TODDIFONS, (1, 2), ops, |run| {
             let combat = &mut run.squad[0].combat;
-            own = Some(AbilityId(combat.abilities.len()));
+            own = Some(ComponentKey(combat.abilities.len()));
             combat.abilities.push(acts("other", Some(0.28), &["after"]));
             combat.commons.extend(own);
+            fixture_clips(combat);
         });
         run_to(&mut b, 31);
         let id = only(&b);
         fill(&mut b, id);
         run_to(&mut b, 300);
-        assert!(b.cast_directly(id, own.unwrap(), true, None));
+        assert!(b.direct(id, own.unwrap(), true));
         // Before the event of the other one.
         run_to(&mut b, 305);
-        let group = b.unit(id).strike.unwrap();
-        assert_eq!(b.unit(id).abilities[group.0].cast.is_some(), cancelled);
+        let group = b.unit(id).combat.strike.unwrap();
+        assert_eq!(b.part(id, group.0).cast.active, cancelled);
         if cancelled {
             b.interrupt_skill(id);
-            assert!(b.unit(id).abilities[group.0].cast.is_none());
-            assert!(b.unit(id).abilities[own.unwrap().0].cast.is_some());
+            assert!(!b.part(id, group.0).cast.active);
+            assert!(b.part(id, own.unwrap().0).cast.active);
         }
         run_to(&mut b, 400);
         let uid = b.instance_uid(id);

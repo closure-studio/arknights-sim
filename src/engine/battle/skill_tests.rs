@@ -3,7 +3,7 @@ use super::buff_tests::{buff, flagged, struck, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, PlayerSide, TickEvent};
-use crate::entity::{ATTRIBUTES, AbilityId, AttributeRow, Casting, DamageType, Replacement};
+use crate::entity::{ATTRIBUTES, AttributeRow, ComponentKey, DamageType, Replacement};
 use crate::stage::{Input, Operation, SpSource};
 use crate::trace::{Header, Trace};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -18,10 +18,6 @@ const REPLACED: &str = include_str!("../../../tests/references/80-p55.2.main_01-
 /// 15 s in raw, and what a tick leaves of them (71-p54c battle 0 #46370, #46454).
 const LIFETIME: i64 = 64_424_509_440;
 const NEXT: i64 = 64_281_344_000;
-
-pub(super) fn skill(b: &mut BattleController, id: InstanceId) -> &mut crate::entity::Skill {
-    b.character_mut(id).skill.as_mut().unwrap()
-}
 
 pub(super) fn sp(b: &BattleController, id: InstanceId) -> i64 {
     b.unit(id).sp.value().raw_value()
@@ -233,12 +229,22 @@ fn a_clip_without_an_end_animation_runs_on_through_a_skill() {
         run_to(&mut b, 592);
         let id = only(&b);
         fill(&mut b, id);
-        b.unit_mut(id).abilities[0].end_anim = ends;
+        let class = &mut b.part_mut(id, 0).class;
+        let mut melee = class
+            .concrete()
+            .downcast_ref::<crate::parts::ability::attack::MeleeAttack>()
+            .unwrap()
+            .clone();
+        melee.base.base.ends[0] = if ends { "Idle" } else { "" }.into();
+        *class = Arc::new(melee);
         run_to(&mut b, 593);
         // SKILL plays nothing (2B74160), only IDLE after it does (2B713A8).
-        assert_eq!(b.unit(id).playing.is_some(), !ends);
+        assert_eq!(
+            b.unit(id).playback.as_ref().is_some_and(|p| p.by.is_some()),
+            !ends
+        );
         run_to(&mut b, 594);
-        assert!(b.unit(id).playing.is_none());
+        assert!(b.unit(id).playback.is_none());
     }
 }
 
@@ -464,8 +470,7 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
     let mut control = captured(None);
     let bubble = |b: &BattleController| b.operators().nth(1).map(|(id, _)| id);
     advance_until(&mut control, |b| {
-        b.fixed_frame_cnt() > 2060
-            && bubble(b).is_some_and(|id| b.unit(id).abilities[0].cast.is_some())
+        b.fixed_frame_cnt() > 2060 && bubble(b).is_some_and(|id| b.part(id, 0).cast.active)
     });
     let id = bubble(&control).unwrap();
     let base = control.unit(id).get(Attribute::Def).raw_value();
@@ -640,7 +645,7 @@ fn a_death_finishes_an_ended_buff_before_the_state_machine_stops() {
     let more = b.add_buff(id, None, more).unwrap().unwrap();
     b.unit_mut(id).hp = Fp::from(1);
     run_to(&mut b, 52);
-    assert!(b.unit(id).abilities[1].cast.is_some());
+    assert!(b.part(id, 1).cast.active);
     assert!(b.remove_buff_by_key(id, "spot_s_1"));
     assert!(b.remove_buff(more) && b.operators().count() == 0);
     let expected = [
@@ -897,8 +902,8 @@ fn a_replaced_attack_that_is_cut_is_lost_and_the_next_one_is_plain() {
     // Cast at F1503, launched at F1519 (#902342, #904188).
     let mut cut = replaced(1504);
     let id = unit(&cut, steward);
-    let [own, skill] = [0, cut.unit(id).abilities.len() - 1];
-    assert!(cut.unit(id).abilities[skill].cast.is_some());
+    let [own, skill] = [0, cut.unit(id).parts.len() - 1];
+    assert!(cut.part(id, skill).cast.active);
     let mut stun = stunning();
     stun.lifetime = Some(Fp::from(1));
     cut.add_buff(id, None, stun).unwrap();
@@ -912,7 +917,7 @@ fn a_replaced_attack_that_is_cut_is_lost_and_the_next_one_is_plain() {
     assert_eq!(rows(&cut, steward, 1505), expected);
     assert!(cut.unit(id).replacement.is_none());
     assert_eq!(
-        cut.unit(id).abilities[own].cooldown.remaining.raw_value(),
+        cut.part(id, own).cooldown.remaining.raw_value(),
         left - 143_165_440
     );
     assert_eq!(sp(&cut, id), 0);
@@ -987,7 +992,7 @@ fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     run_to(&mut alone, 1519);
     assert_eq!(sp(&alone, id), 5 << 32);
     assert!(alone.unit(id).replacement.is_none());
-    assert!(alone.unit(id).ready(AbilityId(0)));
+    assert!(alone.ready(&alone.unit(id).parts[0]));
     let lost = [
         format!("1519 7 cast_end 607 3 {left} 0"),
         "1519 7 char_state 607 2 1".into(),
@@ -1090,11 +1095,11 @@ fn the_payment_comes_before_the_registration_and_the_stop_after_it() {
     let mut b = replaced(1502);
     let id = unit(&b, 607);
     assert_eq!(sp(&b, id), 5 << 32);
-    skill(&mut b, id).cast = Casting::Attack(Replacement {
-        ability: AbilityId(usize::MAX),
+    let bad = Replacement {
+        ability: ComponentKey(usize::MAX),
         trigger: None,
-    });
-    let attack = AssertUnwindSafe(|| b.before_attack(id, AbilityId(0), id));
+    };
+    let attack = AssertUnwindSafe(|| b.replace_attack(id, bad));
     assert!(catch_unwind(attack).is_err());
     assert!(b.unit(id).replacement.is_none());
     assert_eq!(sp(&b, id), 0);
@@ -1191,8 +1196,12 @@ fn a_paid_replacement_waits_through_a_stun() {
     run_to(&mut b, 2240);
     fill(&mut b, id);
     advance_until(&mut b, |b| {
-        let skill = b.unit(id).replacement.expect("still the one that is paid");
-        b.unit(id).abilities[skill.ability.0].cast.is_some()
+        let skill = b
+            .unit(id)
+            .replacement
+            .as_ref()
+            .expect("still the one that is paid");
+        b.ability(&skill.ability).cast.active
     });
     let seen = rows(&b, 667, 2239);
     let cut = format!(
@@ -1211,11 +1220,11 @@ fn a_paid_replacement_waits_through_a_stun() {
 fn the_cooldown_of_a_replaced_attack_follows_the_attack_speed() {
     let mut b = replaced(1504);
     let id = unit(&b, 607);
-    let skill = b.unit(id).abilities.len() - 1;
-    let before = b.unit(id).abilities[skill].cooldown.remaining.raw_value();
+    let skill = b.unit(id).parts.len() - 1;
+    let before = b.part(id, skill).cooldown.remaining.raw_value();
     let faster = buff("faster", &[(Attribute::AttackSpeed, Op::Addition, 100.)]);
     b.add_buff(id, None, faster).unwrap();
-    let after = b.unit(id).abilities[skill].cooldown.remaining.raw_value();
+    let after = b.part(id, skill).cooldown.remaining.raw_value();
     assert!((after - before / 2).abs() <= 2, "{before} {after}");
     // The cast keeps its 26 frames (F1503 to F1529) and now lasts longer than the cooldown.
     run_to(&mut b, 1528);
@@ -1277,7 +1286,7 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
     // It cuts a running attack.
     let mut b = replaced(1700);
     let id = unit(&b, 633);
-    advance_until(&mut b, |b| b.unit(id).abilities[0].cast.is_some());
+    advance_until(&mut b, |b| b.part(id, 0).cast.active);
     fill(&mut b, id);
     let frame = b.fixed_frame_cnt() + 1;
     run_to(&mut b, frame);

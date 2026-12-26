@@ -553,6 +553,10 @@ fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
         *nested(component(&mut r, class), name) = value;
         let (_export, prefabs) = edited(&[SABER, SLIME], "module", PART, &r);
         let error = operators::run(&FIXTURE, &input, &prefabs).err();
+        if name == "_buffs.0.attributes.attributeModifiers" {
+            assert_eq!(error, None, "{name}");
+            continue;
+        }
         let error = error.unwrap_or_else(|| panic!("{name} accepted"));
         let expected = format!("{path} {refused}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");

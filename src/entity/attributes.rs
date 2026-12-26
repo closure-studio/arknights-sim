@@ -109,9 +109,9 @@ attributes! {
         Some(0.), Some(100.), None;
     32 EpResistance "ep_resistance" "epResistance" false Some(0.), Some(100.), None;
     33 HitratePhysical "damage_hitrate_physical" "damageHitratePhysical" false
-        Some(0.), Some(1.), waits!(Abilities "T8");
+        Some(0.), Some(1.), None;
     34 HitrateMagical "damage_hitrate_magical" "damageHitrateMagical" false
-        Some(0.), Some(1.), waits!(Abilities "T8");
+        Some(0.), Some(1.), None;
     /// How fast the unit recovers from the break of an element, and the buffs of that pass.
     35 EpBreakRecoverSpeed "ep_break_recover_speed" "epBreakRecoverSpeed" false
         Some(0.), None, None;

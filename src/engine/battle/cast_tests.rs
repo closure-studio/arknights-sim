@@ -12,13 +12,13 @@ use super::talent_tests::neighbours;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::Snapshot;
 use crate::engine::{BuffEvent, Fp, InstanceId};
-use crate::entity::{AbilityBuff, AbilityId, DamageType, StateMachine};
+use crate::entity::{AbilityBuff, ComponentKey, DamageType, StateMachine};
 use crate::stage::Run;
 use crate::trace::Event;
 use std::sync::Arc;
 
 /// What a [`Meets`] does with the ability that starts.
-type Act = fn(&mut BattleController, InstanceId, AbilityId);
+type Act = fn(&mut BattleController, InstanceId, ComponentKey);
 
 /// A part of no class, for the ability of the context.
 struct Meets(Act);
@@ -41,9 +41,15 @@ impl ActionNode for Meets {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let ability = snapshot.ability.unwrap();
-        let owner = ability.owner.lock(battle).unwrap();
-        (self.0)(battle, owner, ability.ability);
+        let a = snapshot.ability.as_ref().unwrap();
+        let owner = battle.ability_owner(a);
+        let i = battle
+            .unit(owner)
+            .parts
+            .iter()
+            .position(|part| part == a)
+            .unwrap();
+        (self.0)(battle, owner, ComponentKey(i));
         true
     }
 }
@@ -56,9 +62,9 @@ fn meets(event: BuffEvent, act: Act) -> AbilityBuff {
 }
 
 /// Pays 1 for an ability that is casting, and 10 more once its cooldown runs.
-fn tells(b: &mut BattleController, id: InstanceId, ability: AbilityId) {
-    let a = &b.unit(id).abilities[ability.0];
-    let (casts, runs) = (a.cast.is_some(), !a.cooldown.ready());
+fn tells(b: &mut BattleController, id: InstanceId, ability: ComponentKey) {
+    let a = b.part(id, ability.0);
+    let (casts, runs) = (a.cast.active, !a.cooldown.ready());
     b.modify_cost(None, 100 + i32::from(casts) + 10 * i32::from(runs));
 }
 
@@ -70,7 +76,7 @@ fn an_ability_is_casting_when_its_start_is_heard_of() {
     let (mut b, id, first) = with_group(vec![acts("one", None, &[])], true, vec![]);
     b.put(id, None, hears());
     let paid = costs(&mut b, |b| {
-        assert!(b.cast_directly(id, AbilityId(first + 1), true, None));
+        assert!(b.direct(id, ComponentKey(first + 1), true));
     });
     assert_eq!(paid, [111, 101]);
 
@@ -103,7 +109,7 @@ fn an_ability_is_casting_when_its_start_is_heard_of() {
 #[test]
 fn an_ability_does_not_start_itself_again() {
     let (mut b, id, first) = with_group(vec![gives("one")], true, vec![]);
-    let own = AbilityId(first);
+    let own = ComponentKey(first);
     let again = trigger(own, true)
         .but("_notInterruptAbilityIfCasting", true.into())
         .but("_useCastResult", true.into());
@@ -115,7 +121,7 @@ fn an_ability_does_not_start_itself_again() {
     );
     let from = b.trace().unwrap().len();
     let paid = costs(&mut b, |b| {
-        assert!(b.cast_directly(id, own, true, None));
+        assert!(b.direct(id, own, true));
         run_for(b, 5);
     });
     assert!(paid.is_empty(), "{paid:?}");
@@ -125,7 +131,7 @@ fn an_ability_does_not_start_itself_again() {
 }
 
 /// Cardigan with an action that meets her at the event of its clip, and what she hears of its spell.
-fn acting(start: AbilityBuff) -> (BattleController, InstanceId, AbilityId) {
+fn acting(start: AbilityBuff) -> (BattleController, InstanceId, ComponentKey) {
     let (mut b, id, first) = with_group(vec![acts("one", Some(0.28), &[])], true, vec![]);
     b.put(id, None, start);
     let heard = [
@@ -134,7 +140,7 @@ fn acting(start: AbilityBuff) -> (BattleController, InstanceId, AbilityId) {
         (BuffEvent::AbilityCastOnTarget, 19),
     ];
     b.put(id, None, pays("hears", &heard));
-    (b, id, AbilityId(first))
+    (b, id, ComponentKey(first))
 }
 
 /// 268DEEC runs whatever has become of the cast: one that ends as it starts (268B8A8) still brings the
@@ -142,11 +148,11 @@ fn acting(start: AbilityBuff) -> (BattleController, InstanceId, AbilityId) {
 #[test]
 fn a_cast_that_ends_as_it_starts_still_has_a_spell_on_no_one() {
     let (mut b, id, own) = acting(meets(BuffEvent::AbilityStart, |b, id, ability| {
-        b.interrupt_cast(id, ability);
+        b.cut(id, ability);
     }));
     let paid = costs(&mut b, |b| {
-        assert!(b.cast_directly(id, own, true, None));
-        assert!(b.unit(id).abilities[own.0].cast.is_none());
+        assert!(b.direct(id, own, true));
+        assert!(!b.part(id, own.0).cast.active);
         run_for(b, 40);
     });
     assert_eq!(paid, [17, 18]);
@@ -161,12 +167,12 @@ fn a_cast_within_the_start_of_another_runs_beside_it() {
     let again = with(buff("again", &[]), &[(BuffEvent::AbilityStart, nodes)]);
     b.put(id, None, again);
     let paid = costs(&mut b, |b| {
-        assert!(b.cast_directly(id, own, true, None));
+        assert!(b.direct(id, own, true));
         run_for(b, 40);
     });
     assert_eq!(paid, [17, 18, 19, 17, 18, 19]);
-    let a = &b.unit(id).abilities[own.0];
-    assert!(a.cast.is_none() && a.routines.is_empty());
+    let a = b.part(id, own.0);
+    assert!(!a.cast.active && !b.host_running(a.host));
 }
 
 /// 268DB40 and 26FB5C8: an operator that is recycled as it enters ATTACK keeps the state until the change is
@@ -191,7 +197,7 @@ fn a_unit_that_leaves_as_it_casts_casts_nothing() {
         struck(b, None, id, Fp::from(100_000), DamageType::Physical);
     }));
     let paid = costs(&mut b, |b| {
-        assert!(!b.cast_directly(id, own, true, None));
+        assert!(!b.direct(id, own, true));
         run_for(b, 40);
     });
     assert!(paid.is_empty(), "{paid:?}");

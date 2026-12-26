@@ -89,20 +89,19 @@ fn a_unit_is_stunned_until_the_last_of_its_stuns_ends() {
 }
 
 #[test]
-fn a_unit_with_an_end_animation_takes_no_other_attack_time() {
+fn a_unit_with_an_end_animation_can_change_attack_time() {
     use Attribute::*;
     let (_root, data) = arena(DEMON, |_| {});
     let mut b = begin(&data);
     replay::advance_to(&mut b, 20);
     let [demon, operator] = [ENEMY, OPERATOR].map(|uid| find(&b, uid));
-    let count = b.trace().unwrap().len();
-    // Whether it gets faster or slower.
+    // Whether it gets faster or slower, removing the buff restores the previous period.
     for (attribute, value) in [(AttackSpeed, 10.), (BaseAttackTime, 1.)] {
-        let error = b.add_buff(demon, None, adding("time", attribute, value));
-        let error = error.unwrap_err().to_string();
-        let expected = "buff \"time\": modifiers: require no AttackSpeed or BaseAttackTime on";
-        assert!(error.starts_with(expected), "{error}");
-        assert_eq!(b.trace().unwrap().len(), count);
+        let change = b
+            .add_buff(demon, None, adding("time", attribute, value))
+            .unwrap()
+            .unwrap();
+        assert!(b.remove_buff(change));
     }
     for attribute in [AttackSpeed, BaseAttackTime] {
         let time = adding(&format!("{attribute:?}"), attribute, 1.);

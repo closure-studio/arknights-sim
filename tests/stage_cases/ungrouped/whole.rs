@@ -393,7 +393,7 @@ fn a_level_changes_whom_the_mark_finds() {
 
 /// 309C5C4: the checker takes it for the least number of enemies.
 #[test]
-fn a_board_that_changes_what_counts_as_a_block_is_refused() {
+fn a_board_can_change_what_counts_as_a_block() {
     let (root, _) = lane(BLAST, |_, _| {});
     let path = root.0.join(CHARS);
     let mut table = read(path.to_str().unwrap());
@@ -405,9 +405,7 @@ fn a_board_that_changes_what_counts_as_a_block_is_refused() {
     }] });
     std::fs::write(path, table.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    let error = cement((&data, &PREFABS), 1, []).err().unwrap();
-    assert!(
-        error.contains("blackboard[cnt]: require no such entry"),
-        "{error}"
-    );
+    let mut battle = cement((&data, &PREFABS), 1, []).unwrap();
+    replay::advance_to(&mut battle, 150);
+    assert!(battle.operators().next().is_some());
 }

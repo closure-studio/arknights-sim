@@ -112,6 +112,7 @@ pub(crate) struct Trigger {
 /// the rest once there is one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuffData {
+    pub(crate) damage_missable: bool,
     pub(crate) key: String,
     /// `templateKey`, by which the run has its nodes. A buff of `add_buff` has none.
     pub(crate) template: Option<String>,
@@ -332,6 +333,7 @@ impl From<Buff> for BuffData {
             event_priority: None,
             durable: false,
             stoppers: 0,
+            damage_missable: false,
             key: buff.key,
         }
     }

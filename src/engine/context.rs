@@ -1,5 +1,5 @@
 use super::{BattleController, BuffId, Fp, InstanceId, Modifier, ObjectPtr};
-use crate::entity::{AbilityId, DamageType};
+use crate::entity::{AbilityRef, DamageType};
 use crate::stage::GridPosition;
 
 /// What belongs to the calls that run just now, and not to the battle. A clone of the battle that one of
@@ -11,14 +11,6 @@ impl<T: Default> Clone for Call<T> {
     fn clone(&self) -> Self {
         Self::default()
     }
-}
-
-/// An ability of a unit, which stays the same one after its unit has left.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct AbilityRef {
-    /// m_owner, which is no one once the unit is gone (268845C).
-    pub owner: ObjectPtr,
-    pub ability: AbilityId,
 }
 
 /// BattleFormula.AttackInfo (cs 273414). Without an attack its values are zero (2782024), and `None` is the
@@ -167,7 +159,7 @@ impl BattleController {
             MainBuffSource => source(snapshot.main_buff),
             ProjectileSource => self.shot_ends(snapshot.projectile?).0.lock(self),
             ProjectileTraceTarget => self.shot_ends(snapshot.projectile?).1.lock(self),
-            AbilityOwner => snapshot.ability?.owner.lock(self),
+            AbilityOwner => self.ability(snapshot.ability.as_ref()?).owner.lock(self),
         }
     }
 
@@ -190,7 +182,7 @@ impl BattleController {
             source: lock(top.source),
             target: lock(top.target),
             buff: buff(top.buff),
-            ability: top.ability,
+            ability: top.ability.clone(),
             modifier: top.modifier.clone(),
             projectile: lock(top.projectile),
             tile: top.tile,

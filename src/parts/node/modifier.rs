@@ -7,7 +7,7 @@ use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, BuffId, CancelReason, Fp, Modifier, ObjectPtr,
     OptionsData, TargetOptions, TargetType,
 };
-use crate::entity::{Base, Content, DamageType, Flag};
+use crate::entity::{BUFF_ATTACK, DamageType, Flag};
 use crate::read::Rule::{Abilities, Data, Projectiles};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
@@ -731,12 +731,7 @@ impl ActionNode for AoeDamage {
         let Some((source, around)) = source.zip(around) else {
             return false;
         };
-        let content = Content {
-            damage: DamageType::Arts,
-            base: Base::Current,
-            scale: battle.fp(board, &self.key, 1.),
-            buffs: Arc::new([]),
-        };
+        let scale = battle.fp(board, &self.key, 1.);
         // 322ED98.
         let range = battle.board(board).text("range_id").map(str::to_owned);
         let range = range.or_else(|| self.range.clone()).unwrap_or_default();
@@ -744,7 +739,18 @@ impl ActionNode for AoeDamage {
         let options = TargetOptions::bind(Arc::clone(&self.options), battle, source);
         for target in battle.find_on_tiles(&range, at, direction, &options) {
             let atk = battle.unit(source).atk();
-            let mut hit = battle.hit(Some(source), target, atk, &content);
+            let mut info = crate::engine::context::AttackInfo::new(atk, DamageType::Arts, scale);
+            let value = battle.calculate_damage(Some(source), target, &mut info, true);
+            let mut bare =
+                crate::engine::context::AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
+            battle.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
+            let mut hit = Modifier::damage(
+                value,
+                &info,
+                Some(ObjectPtr::new(battle, source)),
+                ObjectPtr::new(battle, target),
+            );
+            hit.attack_type = BUFF_ATTACK;
             // 322F34C, then 322F360.
             add_keys(&mut hit, self.custom.as_deref(), battle, board);
             battle.apply_modifier(target, &mut hit, false);

@@ -6,7 +6,7 @@ use crate::entity::{
     ATTRIBUTES, AttributeRow, BuffData, COMBOS, Change, FLAGS, Flag, LifeType, Limits, Masks,
     Operation, OverrideType, Trigger, flags_in,
 };
-use crate::read::Rule::{self, Abilities, Data};
+use crate::read::Rule::{self, Data};
 use crate::read::{Faults, Field, Fields, Log, Result, Table, Unused, every};
 use crate::trace::token;
 use std::path::Path;
@@ -219,10 +219,7 @@ fn data(d: &mut dyn Fields, board: Result<Blackboard>, copied: bool) -> Result<B
     if copied {
         d.ignore(Unused::Native, &FORGOTTEN);
     }
-    // No buff of a run can be that yet.
-    if let Ok(true) = d.truth("isDamageMissable") {
-        d.reject("isDamageMissable", Abilities("require false"));
-    }
+    let damage_missable = d.truth("isDamageMissable");
     let forgotten = |name| copied && FORGOTTEN.contains(&name);
     let key = key(d);
     let template = d.word("templateKey").and_then(|template| {
@@ -277,6 +274,7 @@ fn data(d: &mut dyn Fields, board: Result<Blackboard>, copied: bool) -> Result<B
     below?;
     let (masks, changes) = attributes.expect("the attributes were read");
     Ok(BuffData {
+        damage_missable: damage_missable?,
         key: key?,
         template: template?,
         life: life?,

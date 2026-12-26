@@ -137,9 +137,7 @@ fn a_talent_below_a_mode_can_change_the_attack_for_its_own_time() {
         beside(&data, &prefabs)
     };
     changing(2).unwrap();
-    let field = "attributes.attributeModifiers: require none of the attack time";
-    let error = changing(7).err().unwrap();
-    assert!(error.contains(field), "{field}\n{error}");
+    changing(7).unwrap();
 }
 
 /// A [`stand`] with `value` in this field of the buff of its talent.
@@ -191,9 +189,9 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     assert_eq!(stuns, [(801, ())]);
 
     let members = "require members of the enum";
-    let unread = "require another flag, as nothing reads this one before T8";
+    let (_export, enabled) = stand_with("attributes.abnormalFlags", json!([20]));
+    beside(&data, &enabled).unwrap();
     for (list, number, rule) in [
-        ("Flags", 20, unread),
         ("Flags", 46, members),
         ("Immunes", 46, members),
         ("ComboImmunes", 4, members),
@@ -323,10 +321,10 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
     expect(hooker(pairs, first), [None, None]);
     let last = json!([["Idle", "None"], ["Idle", "Idle_B"]]);
     expect(hooker(pairs, last), [None, Some(&eventless("Idle"))]);
-    let own = "_modes[1]._animatorHooker: require one that replaces no key of an ability";
+    expect(hooker(pairs, json!([["Attack_B", "Attack"]])), [None, None]);
     expect(
-        hooker(pairs, json!([["Attack_B", "Attack"]])),
-        [None, Some(own)],
+        hooker(pairs, json!([["Attack_B", "None"]])),
+        [None, Some("None.duration: require this clip")],
     );
     let other = "_modes[1]._animatorHooker: require null or a SimpleUnitAnimatorHooker";
     expect(

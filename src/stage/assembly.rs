@@ -61,7 +61,7 @@ pub struct AssembledMode<'a> {
     /// The range that the selected skill gives the mode, whether it is active or not, else that of a
     /// talent below it (2B61D00); `None` leaves it the unit's own.
     pub range_id: Option<String>,
-    /// The components and resources that keep a run with a squad from executing the mode. It covers
+    /// The components and resources that keep a run from executing the mode. It covers
     /// only the prefab: `Run::load` also judges the unit's own settings, such as a member's active
     /// talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,

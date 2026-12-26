@@ -12,6 +12,8 @@ pub(crate) type BoardRef = Handle<Blackboard>;
 pub(crate) type SourceType = u32;
 /// FROM_BUFF.
 pub(crate) const BUFF: SourceType = 1;
+pub(crate) const FROM_ABILITY: SourceType = 2;
+pub(crate) const FROM_PROJECTILE: SourceType = 4;
 /// Everything that can run a list.
 pub(crate) const ALL: SourceType = 63;
 
@@ -28,6 +30,10 @@ pub(crate) enum ExecuteCondition {
 pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// What may run it.
     fn allowed_source(&self) -> SourceType;
+    fn prepare_shot(&self, _: &mut BattleController, _: super::InstanceId) {}
+    fn purpose(&self) -> u8 {
+        0
+    }
 
     /// 315C9FC.
     fn execute_condition(&self) -> ExecuteCondition {
@@ -55,6 +61,12 @@ impl ActionList {
         Self(nodes.into())
     }
 
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = &dyn ActionNode> {
+        self.0.iter().map(Box::as_ref)
+    }
+    pub(crate) fn purpose(&self) -> u8 {
+        self.nodes().fold(0, |mask, node| mask | node.purpose())
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

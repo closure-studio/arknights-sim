@@ -510,17 +510,13 @@ fn a_run_reports_the_broken_slot_instead_of_another_melee_attack() {
 }
 
 #[test]
-fn unsupported_classes_in_a_used_slot_are_rejected_by_name() {
-    // Only the `_attack` of an operator may heal.
+fn a_slot_does_not_determine_the_class_of_its_ability() {
+    // The slot and the class are independent.
     let mut r = record("character", SPOT);
     *field(mode0(&mut r), "_combat") = json!([0, 6405633531981111114i64]);
     let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, &r);
-    let error = Run::load(&MIRROR, ID, &data, &squad(SPOT, GROUND, 30));
-    let error = error.err().unwrap().to_string();
-    assert!(
-        error.contains("_combat Torappu.Battle.Abilities.RangedHeal"),
-        "{error}"
-    );
+    let unit = Run::load(&MIRROR, ID, &data, &squad(SPOT, GROUND, 30));
+    unit.unwrap();
     let heal = object(&mut r, 6405633531981111114).clone();
     let mut r = record("enemy", YOKAI);
     let mode = mode0(&mut r);
@@ -535,21 +531,16 @@ fn unsupported_classes_in_a_used_slot_are_rejected_by_name() {
     let unit = MIRROR.assemble(&data, unit).unwrap();
     let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
     assert!(
-        error.contains("_attack Torappu.Battle.Abilities.RangedHeal"),
+        error.contains("components Torappu.Battle.Abilities.RangedHeal: rule 18"),
         "{error}"
     );
 
-    // Only `_combat` may hold an empty ability.
+    // The same component may occupy both slots.
     let mut r = record("enemy", YOKAI);
     let mode = mode0(&mut r);
     *field(mode, "_attack") = field(mode, "_combat").clone();
     let (_root, data) = edited(&YOKAI_ENEMIES, "enemy", YOKAI, &r);
-    let error = Run::load(&MIRROR, YOKAI_STAGE, &data, &Input::default());
-    let error = error.err().unwrap().to_string();
-    assert!(
-        error.contains("_attack Torappu.Battle.Abilities.EmptyAnimatedAbility"),
-        "{error}"
-    );
+    Run::load(&MIRROR, YOKAI_STAGE, &data, &Input::default()).unwrap();
 }
 
 const YOKAI_STAGE: &str = "main_00-05";
@@ -649,7 +640,7 @@ fn an_enemy_no_stage_admits_is_unsupported_in_every_mode() {
 }
 
 #[test]
-fn an_operator_with_a_combat_slot_is_rejected() {
+fn an_operator_can_share_an_attack_with_its_combat_slot() {
     // No exported operator has one, in any mode.
     for key in ["char_284_spot", BUBBLE, "char_501_durin", RANG] {
         let modes = PREFABS.modes(key).unwrap();
@@ -665,24 +656,19 @@ fn an_operator_with_a_combat_slot_is_rejected() {
         let input = squad(BUBBLE, GROUND, 30);
         Run::load(&MIRROR, ID, &data, &input).map_err(|e| e.to_string())
     };
-    let expected = format!("{BUBBLE}._modes[0]._combat: require an empty slot on an operator");
     for slot in [attack, combat] {
         *field(mode0(&mut r), "_combat") = slot;
-        let error = load(&r).err().unwrap();
-        assert!(error.contains(&expected), "{error}");
+        load(&r).unwrap();
     }
-    // The object of the second mode is off while the first one is current (2BCBB70).
+    // A reference is resolved by PPtr, including a component under another mode.
     *field(mode0(&mut r), "_combat") = other;
-    let error = load(&r).err().unwrap();
-    let inactive = format!("{BUBBLE}._modes[0]._combat.m_IsActive: require ");
-    assert!(error.contains(&inactive), "{error}");
+    load(&r).unwrap();
     // Nothing switches the object of a mode that the unit does not list.
     let mut objects = r.as_array_mut().unwrap().iter_mut();
     let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
     let modes = field(unit.unwrap(), "_modes").as_array_mut().unwrap();
     modes.truncate(1);
-    let error = load(&r).err().unwrap();
-    assert!(error.contains(&expected), "{error}");
+    load(&r).unwrap();
 }
 
 /// The cut of [`ID`] with the tables a squad needs and enough cost.
@@ -780,14 +766,12 @@ fn a_run_rejects_an_ability_it_would_not_execute() {
     let mut objects = own.as_array_mut().unwrap().iter_mut();
     let unit = objects.find(|o| o[1] == "Torappu.Battle.Character");
     *field(unit.unwrap(), "_traitAbility") = heal.clone();
-    for (record, at) in [
-        (&own, name("_traitAbility")),
-        (&general, name("_modes[0]._generalAbilities")),
-        (&common, name("_commonAbilities[1]")),
-    ] {
+    let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, &own);
+    let error = Run::load(&MIRROR, ID, &data, &m).err().unwrap().to_string();
+    assert!(error.contains(&name("_traitAbility")), "{error}");
+    for record in [&general, &common] {
         let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, record);
-        let error = Run::load(&MIRROR, ID, &data, &m).err().unwrap().to_string();
-        assert!(error.contains(&at), "{error}");
+        Run::load(&MIRROR, ID, &data, &m).unwrap();
     }
     let mut null = original;
     *field(mode0(&mut null), "_generalAbilities") = json!([[0, 0]]);

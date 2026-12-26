@@ -313,11 +313,6 @@ const LISTED_OF_ENEMIES: [Attribute; 5] = [
     Attribute::EpBreakRecoverSpeed,
 ];
 
-/// An attack that can miss draws from `randomImp` (3019670), which no run models.
-pub(super) const HIT_RATES: [Attribute; 2] =
-    [Attribute::HitratePhysical, Attribute::HitrateMagical];
-pub(super) const HIT_RATE_RULE: &str = "require a hit rate of 1";
-
 /// AttributesData constructor (434EC74).
 fn constructed() -> Attributes {
     let mut a = [0.; Panel::LEN];
