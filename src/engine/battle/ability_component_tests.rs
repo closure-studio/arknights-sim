@@ -5,8 +5,7 @@ use super::event_tests::{costs, heard};
 use super::projectile_tests::{OVER, arrow, fire, shooter};
 use super::side_tests::{advance_until, start};
 use crate::engine::ability::{
-    AbilityClass, Animated, AttackHook, BasicAttack, BehaviourClass, Channel, Clock, EasyToStart,
-    Face, ResetAt,
+    AbilityClass, Animated, AttackHook, BehaviourClass, Channel, Clock, EasyToStart, Face, ResetAt,
 };
 use crate::engine::action::ActionList;
 use crate::engine::{
@@ -18,6 +17,7 @@ use crate::entity::{
     ComponentKey, Contacts, DamageType, Family, FinishReason, Metadata, Mode, NORMAL, PartState,
     Replaced, Spared, SpeedTiming, TargetSource, TargetTiming, Timeline, Toucher,
 };
+use crate::parts::ability::hit::BasicAttack;
 use crate::parts::ability::{attack, aura, buff as ability_buff, group, passive};
 use crate::parts::behaviour::counter::{Count, EventCounter};
 use std::sync::{Arc, Mutex};
@@ -186,6 +186,8 @@ pub(super) fn animated() -> Animated {
         keys: Default::default(),
         ends: Default::default(),
         face: Face::Keep,
+        force_face: false,
+        first_down: false,
         only_last: false,
         slow: false,
         ignore_palsy: false,
@@ -355,7 +357,8 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
             }),
         );
     }
-    b.face_to(id, (0., 1.), true, false);
+    b.set_direction(id, 0);
+    b.face_to(id, (0., -1.), true, false);
     let a = install(&mut b, id, spec(s));
     assert!(b.cast_direct(&a, None, false));
     assert_eq!(b.ability(&a).cast.duration, Fp::from(1));
@@ -429,6 +432,8 @@ fn shared_cache_follows_the_last_handout_but_not_node_replacement() {
         spec(shooter(basic(), arrow("projectile_arrow", 1., 5.))),
     );
     let old = b.damage_node(&a).unwrap();
+    b.change_damage_kind(&a, DamageType::Physical);
+    assert_eq!(b.damage_node(&a).as_ref(), Some(&old));
     assert_eq!(b.hit_state(&old).attack(None), None);
     assert!(b.shot_actions(&a, 1).is_none());
     assert_eq!(b.hit_state(&old).attack(None), None);
@@ -544,6 +549,44 @@ fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
 }
 
 #[test]
+fn multi_refreshes_times_and_hands_out_one_projectile_action_list() {
+    let (mut b, id) = owner();
+    let ranged = shooter(basic(), arrow("projectile_arrow", 1., 5.));
+    let a = install(
+        &mut b,
+        id,
+        spec(attack::MultiAttack {
+            base: Arc::new(ranged),
+            additional: 0,
+            delta: 0.1,
+            events: false,
+            first_actions: true,
+            first_buffs: false,
+            last_buffs: false,
+            single_after_first: true,
+            refresh_times: true,
+            refresh_check: true,
+            refresh_target: None,
+            wait_attack: false,
+            min_post: Fp::from(0),
+        }),
+    );
+    b.assign_ability_board(&a, "times", BlackboardValue::Number(3.));
+    b.cast_start(&a);
+    assert!(b.shot_actions(&a, 0).is_some());
+    assert!(b.shot_actions(&a, 0).is_none());
+    assert!(!b.another_spell(&a, 1));
+    let target = crate::engine::ObjectPtr::new(&b, id);
+    b.ability_mut(&a).cast.input = Some(target);
+    assert!(b.another_spell(&a, 2));
+    assert_eq!(b.ability(&a).cast.targets, [target]);
+    b.assign_ability_board(&a, "times", BlackboardValue::Number(1.));
+    assert!(!b.another_spell(&a, 1));
+    b.cast_start(&a);
+    assert!(b.shot_actions(&a, 0).is_some());
+}
+
+#[test]
 fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
     let (mut b, id) = owner();
     let mut base = basic();
@@ -575,6 +618,9 @@ fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
         last_buffs: false,
         single_after_first: false,
         refresh_times: false,
+        refresh_check: false,
+        refresh_target: None,
+        wait_attack: true,
         min_post: Fp::from(0),
     });
     s.behaviours.push(Arc::new(EventCounter {
@@ -840,6 +886,7 @@ fn aura_grants() -> aura::Grants {
         own: aura::SelfOption::Default,
         remove: true,
         check: Validator {
+            children: Vec::new(),
             class: Arc::new(AliveBelowFull),
             options: Arc::new(options),
         },
@@ -939,13 +986,19 @@ fn global_aura_rechecks_only_when_the_timer_fires_and_forgets_all_listeners() {
     assert_eq!(keys(&b, id).iter().filter(|&&key| key == "aura").count(), 1);
     b.unit_mut(id).hp = hp;
     b.tick_ability(&a, Fp::from(1));
-    assert!(keys(&b, id).contains(&"aura"));
+    assert!(!keys(&b, id).contains(&"aura"));
+    b.unit_mut(id).hp = hp - Fp::from(1);
     b.tick_ability(&a, Fp::from(1));
     assert!(!keys(&b, id).contains(&"aura"));
+    b.tick_ability(&a, Fp::from(1));
+    assert!(keys(&b, id).contains(&"aura"));
     b.detach_ability(&a);
     b.unit_mut(id).hp = hp - Fp::from(1);
     b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
     assert!(!keys(&b, id).contains(&"aura"));
+    b.attach_ability(&a, id, false);
+    b.emit(BattleEvent::RallypointDead, id, Arg::Nothing);
+    assert!(keys(&b, id).contains(&"aura"));
 }
 
 #[test]
@@ -1062,7 +1115,7 @@ fn loop_group_increments_before_picking_and_selectable_does_not_fall_through() {
         index: 0,
         sequential: true,
         first_changed: false,
-        follow: false,
+        follow: true,
         reset: false,
         reset_cd: false,
         extend: false,
@@ -1088,9 +1141,26 @@ fn loop_group_increments_before_picking_and_selectable_does_not_fall_through() {
     assert!(!b.cast_direct(a, None, false));
     assert!(b.ready(&parts[1]) && b.ready(a));
     b.reset_cooldown(&parts[0], false);
-    assert!(b.cast_direct(a, None, false));
+    b.assign_ability_board(a, "test", BlackboardValue::Number(7.));
+    for child in &parts[..2] {
+        assert_eq!(b.board(Some(&b.ability(child).board)).int("test"), Some(7));
+    }
+    let reset = Arc::new(Mutex::new(None));
+    let observed = reset.clone();
+    assert!(b.cast_direct(
+        a,
+        Some(Arc::new(
+            move |_, _, _, flag| *observed.lock().unwrap() = Some(flag)
+        )),
+        false
+    ));
     assert!(b.ability(&parts[0]).cast.active);
-    b.interrupt_ability(a);
+    assert!(!b.at_precast(a));
+    b.attack_time_changed(a, Fp::from(10));
+    assert_eq!(b.cooldown(a), Fp::from(2));
+    b.finish_cast(&parts[0], FinishReason::TargetDead, true);
+    assert_eq!(*reset.lock().unwrap(), Some(true));
+    assert!(!b.ready(a));
     assert!(!b.ability(&parts[0]).cast.active);
 }
 
@@ -1190,7 +1260,7 @@ fn the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned()
     let mut s = spec(Toggle {
         checker: Arc::new(checker),
         inverse: false,
-        off_on_detach: false,
+        off_on_detach: true,
         unmanaged: vec![grant("unmanaged", 4)].into(),
         off: vec![grant("off", 4)].into(),
     });
@@ -1207,6 +1277,7 @@ fn the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned()
     assert!(!keys(&b, id).contains(&"off"));
     b.detach_ability(&a);
     assert!(!keys(&b, id).contains(&"on"));
+    assert!(!keys(&b, id).contains(&"off"));
     assert!(keys(&b, id).contains(&"unmanaged"));
 }
 
@@ -1238,8 +1309,71 @@ fn first_succeed_tries_the_next_ready_child_when_the_first_has_no_target() {
     assert!(b.ready(&parts[0]));
     assert!(b.affecting(&parts[1]));
     assert_eq!(b.cooldown(a), Fp::from(3));
+    assert!(!b.at_precast(a));
     b.interrupt_ability(a);
     assert!(b.ready(&parts[1]));
+}
+
+#[test]
+fn no_selector_does_not_make_the_owner_a_target() {
+    let (mut b, id) = owner();
+    let mut class = animated();
+    class.source = TargetSource::Owner;
+    class.include = true;
+    let a = install(&mut b, id, spec(class.clone()));
+    assert!(!b.update_targets(&a, true));
+    assert!(b.ability(&a).cast.targets.is_empty());
+    class.empty = true;
+    class.include = false;
+    let a = install(&mut b, id, spec(class));
+    assert!(b.update_targets(&a, true));
+    assert!(b.ability(&a).cast.targets.is_empty());
+}
+
+#[test]
+fn during_consumes_only_one_start_and_rearms_after_end() {
+    let (mut b, id) = owner();
+    let mut s = spec(animated());
+    s.behaviours
+        .push(Arc::new(crate::parts::behaviour::buff::During {
+            buffs: vec![grant("during", 4)].into(),
+            start: AbilityEvent::SpellOn,
+            end: AbilityEvent::SpellEnd,
+            force: true,
+        }));
+    let a = install(&mut b, id, s);
+    for end in [
+        AbilityEvent::SpellEnd,
+        AbilityEvent::CastEnd,
+        AbilityEvent::Detached,
+    ] {
+        b.ability_event(&a, AbilityEvent::SpellOn);
+        let first = super::talent_tests::uids(&b, id);
+        b.ability_event(&a, AbilityEvent::SpellOn);
+        assert_eq!(first, super::talent_tests::uids(&b, id));
+        assert!(keys(&b, id).contains(&"during"));
+        b.ability_event(&a, end);
+        assert!(!keys(&b, id).contains(&"during"));
+    }
+}
+
+#[test]
+fn stripped_duration_uses_the_second_output_even_on_a_miss() {
+    let mut data = grant("test", 1);
+    Arc::make_mut(&mut data).strips = true;
+    let mut board = Blackboard::default();
+    board.put("duration", BlackboardValue::Number(7.));
+    let mut extra = Blackboard::default();
+    assert_eq!(data.join_boards(&board, None).number("duration"), Some(7.));
+    assert_eq!(
+        data.join_boards(&board, Some(&extra)).number("duration"),
+        Some(0.)
+    );
+    extra.put("duration", BlackboardValue::Number(3.));
+    assert_eq!(
+        data.join_boards(&board, Some(&extra)).number("duration"),
+        Some(3.)
+    );
 }
 
 #[test]

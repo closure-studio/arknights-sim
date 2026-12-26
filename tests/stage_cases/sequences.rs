@@ -258,41 +258,28 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     );
 }
 
-/// TriggerAbility finds one ability by its alias, or by the name of its object without one. A name that
-/// none has, or two, is refused where it stands.
+/// TriggerAbility resolves names in attachment order, not against a prefab-wide list.
 #[test]
-fn a_node_needs_the_name_of_one_ability() {
-    let averts = "kazema_tr.eventToActions.ON_BEFORE_TRY_SET_HP_ZERO[0]._failNodes[2]";
-    let hits = "trigger_ability[onstart].eventToActions.ON_BUFF_START[0]";
+fn a_name_can_be_absent_or_ambiguous_before_attachment() {
     let named = [
         (STAND, "kazema[switch2stand]"),
         (NORMAL, "kazema[switch2normal]"),
     ];
     let (_tables, data) = tables(|_, _| {});
-    for (aliases, refused) in [
-        (vec![], None),
-        // The names of their objects.
-        (vec![(STAND, ""), (NORMAL, "")], None),
-        (vec![(STAND, "another")], Some(averts)),
-        // The first child has the name of its group.
-        (vec![(BEGIN, named[0].1)], Some(averts)),
-        // The board of a buff names the ability of her talent by its object, `1`.
-        (vec![(HIT, "hit")], Some(hits)),
-        (vec![(BEGIN, "1")], Some(hits)),
+    for aliases in [
+        vec![],
+        vec![(STAND, ""), (NORMAL, "")],
+        vec![(STAND, "another")],
+        vec![(BEGIN, named[0].1)],
+        vec![(HIT, "hit")],
+        vec![(BEGIN, "1")],
     ] {
         let mut r = record("character", KAZEMARU);
         for (id, alias) in named.into_iter().chain(aliases) {
             *nested(object(&mut r, id), "_metadata.namedAsAlias") = json!(alias);
         }
         let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
-        let error = load(&data, &prefabs).err();
-        let Some(place) = refused else {
-            assert_eq!(error, None);
-            continue;
-        };
-        let expected = format!("{place}._abilityName: require the search name of one ability");
-        let error = error.expect(place);
-        assert!(error.contains(&expected), "{error}");
+        assert_eq!(load(&data, &prefabs).err(), None);
     }
 }
 
@@ -327,7 +314,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
             json!("no_such_template"),
         ),
         (lethal, "0._failNodes.2._ownerType", json!("TARGET")),
-        (lethal, "0._failNodes.2._castDirectly", json!(false)),
+        (lethal, "0._failNodes.2._castDirectly", json!("bad")),
         (lethal, "0._failNodes.2._useFirstActiveAbility", json!(true)),
         (begin, "1._switchOutFromSkillState", json!(true)),
         (begin, "1._interruptSkillSelf", json!(true)),
@@ -339,7 +326,7 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
             "0._targetType",
             json!("NOBODY"),
         ),
-        ((stand_in, "ON_BUFF_FINISH"), "0._abilityName", json!("no")),
+        ((stand_in, "ON_BUFF_FINISH"), "0._abilityName", json!(42)),
     ] {
         let steps: Vec<_> = path.split('.').collect();
         let edit = |templates: &mut Value| {

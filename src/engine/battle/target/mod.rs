@@ -16,11 +16,11 @@ pub(crate) use range::{
     Ask, MOST, Range, RangeClass, RangeData, RangeOptions, RangeRef, RangeRow, RangeTable, Shape,
     turned_up,
 };
-pub(crate) use selector::{Given, Selector, SelectorClass, SelectorData, SelectorRef};
+pub(crate) use selector::{Given, Search, Selector, SelectorClass, SelectorData, SelectorRef};
 pub(crate) use sort::{Sort, Weights};
 pub(crate) use tiles::{HitRangeProvider, OnTiles, TileFilter};
 pub(crate) use trigger::{Trigger, TriggerClass, TriggerData, TriggerRef};
-pub(crate) use validator::{Validator, ValidatorClass};
+pub(crate) use validator::{Checks, Validator, ValidatorClass};
 
 impl BattleController {
     /// Makes what the unit `id` finds its targets with, and resets it as UnitMode.OnInit does for every mode
@@ -30,10 +30,16 @@ impl BattleController {
         let searches = Arc::clone(&self.unit(id).searches);
         let ranges = searches.ranges.iter().cloned();
         let ranges: Vec<_> = ranges.map(|data| self.make_range(data, owner)).collect();
-        let mut selectors = Vec::new();
+        self.unit_mut(id).created = self.fixed_play_time();
+        let mut selectors: Vec<SelectorRef> = Vec::new();
         for data in &searches.selectors {
             let range = data.range.map(|range| ranges[range.0].clone());
-            selectors.push(self.make_selector(data.clone(), range, owner));
+            let children = data
+                .children
+                .iter()
+                .map(|id| selectors[id.0].clone())
+                .collect();
+            selectors.push(self.make_selector(data.clone(), range, children, owner));
         }
         let mut triggers: Vec<TriggerRef> = Vec::new();
         for data in &searches.triggers {
@@ -57,6 +63,7 @@ impl BattleController {
     /// OnAbilityRangeForwardExtend: a new value goes to the abilities of the current mode and those beside the
     /// modes (27C3D1C), and to the trigger of the attack (2BD09AC). Another mode gets it as it comes.
     pub(crate) fn extend_ranges(&mut self, id: InstanceId, extend: Fp) {
+        self.unit_mut(id).attack_tiles = [None, None];
         let unit = self.unit(id);
         let abilities = unit.attached.clone();
         let triggers = unit.modes[unit.mode].trigger.clone().into_iter();

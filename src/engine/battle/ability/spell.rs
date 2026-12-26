@@ -43,17 +43,11 @@ impl BattleController {
             }
         };
         if let (Some(selector), Some(at)) = (self.ability_selector(a), center) {
-            let class = self.selector(&selector).class.clone();
-            if let Some(found) = class.find_targets(self, &selector, at) {
+            if let Some(found) = self.find_targets_at(&selector, at, input) {
                 for id in found {
                     let ptr = ObjectPtr::new(self, id);
                     self.ability_mut(a).cast.targets.push(ptr);
                 }
-            }
-        } else if self.target_source(a) == TargetSource::Owner {
-            let owner = self.ability(a).owner;
-            if owner.lock(self).is_some_and(|id| self.alive(id)) {
-                self.ability_mut(a).cast.targets.push(owner);
             }
         }
         // 26946AC: replace the tail even if the selector had room for another target.
@@ -290,10 +284,7 @@ impl BattleController {
                 continue;
             }
             if let Some(validator) = &extra.check {
-                let Some(by) = self.ability(&extra.by).owner.lock(self) else {
-                    continue;
-                };
-                if !self.validator_takes(validator, by, target) {
+                if !self.validator_takes(validator, &extra.by, target, false) {
                     continue;
                 }
             }

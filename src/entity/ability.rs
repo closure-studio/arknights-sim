@@ -274,6 +274,7 @@ pub(crate) struct Ability {
     pub class: Arc<dyn AbilityClass>,
     pub own: States,
     pub meta: Arc<Metadata>,
+    pub validators: crate::engine::Checks,
     pub behaviours: Vec<Behaviour>,
     pub owner: ObjectPtr,
     pub serial: u32,

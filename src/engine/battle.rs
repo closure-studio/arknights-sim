@@ -112,8 +112,8 @@ pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
 pub(crate) use push::{FORCES, ZERO_INDEX};
 pub(crate) use target::{
-    Ask, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
-    RangeOptions, RangeRef, RangeRow, RangeTable, Selector, SelectorClass, SelectorData,
+    Ask, Checks, Given, HitRangeProvider, MOST, OnTiles, OptionsData, Range, RangeClass, RangeData,
+    RangeOptions, RangeRef, RangeRow, RangeTable, Search, Selector, SelectorClass, SelectorData,
     SelectorRef, Shape, Sort, TargetOptions, TileFilter, Trigger, TriggerClass, TriggerData,
     TriggerRef, Validator, ValidatorClass, Weights, turned_up,
 };
@@ -215,7 +215,7 @@ pub struct BattleController {
     pub(crate) events: EventPool<BattleEvent>,
     abilities: Heap<crate::entity::Ability>,
     ability_serial: u32,
-    hit_states: Heap<ability::HitState>,
+    pub(crate) hit_states: Heap<ability::HitState>,
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,

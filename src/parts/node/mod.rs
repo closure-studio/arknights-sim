@@ -19,7 +19,7 @@ use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, PUSH_FORCES, PUSH_ZERO_INDEX};
 use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag, ProjectileData};
 use crate::parts::buff::{BuffTable, EVENT_PRIORITY};
-use crate::read::Rule::{self, Abilities, Data, Enemies};
+use crate::read::Rule::{self, Data, Enemies};
 use crate::read::{Faults, Field, Fields, Log, Object, Result, Topic, Unused, every};
 use crate::stage::prefab::{Launcher, PrefabData};
 use serde_json::Value;
@@ -126,24 +126,10 @@ fn optional_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
     Ok(key.filter(|key| !key.is_empty()).map(str::to_owned))
 }
 
-/// The entries by which loading knows which mode, which ability and which element a node means.
+/// These entries are sampled by the executing node, after any earlier writes.
 const MODE: &str = "mode";
 const ABILITY: &str = "ability_name";
 const ELEMENT: &str = "element_type";
-
-/// The entry of a board that a node writes, or none for an empty key.
-fn written_key(node: &mut Object<'_>, name: &str) -> Result<Option<String>> {
-    let key = optional_key(node, name)?;
-    let known = |key: &String| {
-        let mut known = [MODE, ABILITY, ELEMENT].into_iter();
-        known.any(|own| own.eq_ignore_ascii_case(key))
-    };
-    if key.as_ref().is_some_and(known) {
-        let rule = "require an entry that names no mode, ability or element";
-        return Err(node.reject(name, Abilities(rule)));
-    }
-    Ok(key)
-}
 
 /// A string that is not empty.
 fn key<'a>(object: &mut Object<'a>, name: &str) -> Result<&'a str> {
@@ -180,21 +166,6 @@ impl BuffKey {
     }
 }
 
-/// An ability that a node can cast.
-pub(crate) struct Castable {
-    /// Its search name, if it is the only one that has it.
-    pub name: Option<String>,
-    /// Whether it is an ActiveBuffAbility, which asks for no target.
-    pub buffs: bool,
-}
-
-/// What the nodes of a buff on an operator can refer to.
-pub(crate) struct Own {
-    pub abilities: Result<Vec<Castable>>,
-    /// Whether its skill enters SKILL, which only the end of its cast leaves in a run.
-    pub enters_state: bool,
-}
-
 /// Makes nodes of the raw buff templates.
 pub(crate) struct Templates<'a> {
     /// What reads each class of a node.
@@ -213,8 +184,8 @@ pub(crate) struct Templates<'a> {
     /// By key: every projectile that a node can launch.
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Of the member that is being read.
-    pub own: Own,
-    /// The modes that the nodes of its buffs switch to, each with its place.
+    pub enters_state: bool,
+    /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
@@ -239,10 +210,7 @@ impl<'a> Templates<'a> {
             prefabs,
             launching: Vec::new(),
             shots: BTreeMap::new(),
-            own: Own {
-                abilities: Ok(Vec::new()),
-                enters_state: false,
-            },
+            enters_state: false,
             modes: Vec::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),

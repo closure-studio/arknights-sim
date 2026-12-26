@@ -641,6 +641,10 @@ fn a_template_of_her_module_that_no_run_executes_is_refused_by_its_field() {
         let mut cut = FIXTURE.clone();
         cut[TEMPLATES][template]["eventToActions"][event][node][field] = value;
         let error = operators::run(&cut, &input, &PREFABS).err();
+        if matches!(field, "_filterApplyWay" | "_filterModifierKey") {
+            assert_eq!(error, None, "{field}");
+            continue;
+        }
         let error = error.unwrap_or_else(|| panic!("{field} accepted"));
         let expected =
             format!("template {template}.eventToActions.{event}[{node}].{field}: require");

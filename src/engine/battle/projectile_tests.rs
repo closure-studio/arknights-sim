@@ -1,11 +1,12 @@
 //! The rules of chapter 27 and 36 (T9), each on a projectile that is made for it and flies in a battle.
 use super::ability_tests::{MAIN_01_01, captured_battle};
 use super::turn_tests::turning;
-use crate::engine::ability::{BasicAttack, Channel};
+use crate::engine::ability::Channel;
 use crate::engine::projectile::{Launch, Origin, ProjectileClass, ProjectilePart, Scaling};
 use crate::engine::{BattleController, InstanceId};
 use crate::entity::{AbilityRef, BaseFields, Controller, MountKind, PartRef, Pose, ProjectileData};
 use crate::math::round4;
+use crate::parts::ability::hit::BasicAttack;
 use crate::parts::ability::ranged::{Destination, Lost, Plain, Ranged, Shooting};
 use crate::parts::projectile::class::{Life, LifeType, Simple};
 use crate::parts::projectile::movement::{

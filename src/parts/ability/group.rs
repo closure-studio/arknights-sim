@@ -1,6 +1,8 @@
 //! Children finish synchronously through their one-shot callback. Groups have no casting coroutine.
 use crate::engine::ability::AbilityClass;
-use crate::engine::{BattleController, Blackboard, Fp, InstanceId, ObjectPtr, Validator};
+use crate::engine::{
+    BattleController, Blackboard, BlackboardValue, Fp, InstanceId, ObjectPtr, Validator,
+};
 use crate::entity::{AbilityEvent, AbilityRef, Assignment, FinishReason, Finished, States};
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
@@ -19,6 +21,7 @@ pub(crate) struct Group<G> {
 pub(crate) struct Jobs {
     period: Fp,
     escape: Fp,
+    started: usize,
     pub(crate) running: usize,
     pub(crate) selected: Option<usize>,
     next: usize,
@@ -94,8 +97,9 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
         a: &AbilityRef,
         _: usize,
         reason: FinishReason,
+        reset: bool,
     ) {
-        b.finish_cast(a, reason, false);
+        b.finish_cast(a, reason, reset);
     }
     fn interrupt(&self, b: &mut BattleController, a: &AbilityRef) {
         for c in children(b, a) {
@@ -122,14 +126,20 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
     fn extend_children(&self) -> bool {
         false
     }
+    fn pass_assignments(&self) -> bool {
+        false
+    }
+    fn follow_cast(&self) -> bool {
+        false
+    }
     fn share_board(&self) -> bool {
         false
     }
     fn always(&self, _: &BattleController, _: &AbilityRef) -> bool {
         false
     }
-    fn precast(&self, b: &BattleController, a: &AbilityRef) -> bool {
-        b.ability(a).cast.spells == 0
+    fn precast(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        false
     }
     fn escape(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         jobs(b, a).escape
@@ -137,9 +147,9 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
 }
 fn callback<G: Plan>(plan: &Arc<G>, a: &AbilityRef, index: usize) -> Finished {
     let (plan, me) = (plan.clone(), a.clone());
-    Arc::new(move |b, _, reason, _| {
+    Arc::new(move |b, _, reason, reset| {
         if b.ability(&me).cast.active {
-            plan.done(b, &me, index, reason);
+            plan.done(b, &me, index, reason, reset);
         }
     })
 }
@@ -211,7 +221,11 @@ impl<G: Plan> AbilityClass for Group<G> {
         }
     }
     fn attack_time_changed(&self, b: &mut BattleController, a: &AbilityRef, time: Fp) {
-        if self.speed && (self.plan.attack_period() || self.clear) {
+        if self.plan.follow_cast() && b.ability(a).cast.active {
+            let current = child(b, a, jobs(b, a).selected.expect("casting child"));
+            b.attack_time_changed(&current, time);
+            retime(b, a, b.cooldown(&current));
+        } else if self.speed && (self.plan.attack_period() || self.clear) {
             retime(b, a, time);
         }
     }
@@ -259,9 +273,26 @@ impl<G: Plan> AbilityClass for Group<G> {
             }
         }
     }
+    fn assign_ability_board(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        key: &str,
+        value: BlackboardValue,
+    ) {
+        b.write(Some(&b.ability(a).board.clone()), key, value.clone());
+        if self.plan.pass_assignments() {
+            for c in children(b, a) {
+                b.ability(&c)
+                    .class
+                    .clone()
+                    .assign_ability_board(b, &c, key, value.clone());
+            }
+        }
+    }
     fn update_selector(&self, b: &mut BattleController, a: &AbilityRef) {
         b.read_ability_selector(a);
-        if self.plan.share_board() {
+        if self.plan.pass_assignments() {
             for c in children(b, a) {
                 b.update_selector(&c);
             }
@@ -379,12 +410,8 @@ impl Sequence {
             }
             jobs_mut(b, a).selected = Some(i);
             let job = jobs(b, a);
-            let point = !job.direct
-                && self.at_point
-                && job
-                    .target
-                    .and_then(|p| p.lock(b))
-                    .is_none_or(|id| !b.alive(id));
+            let point =
+                !job.direct && self.at_point && job.target.and_then(|p| p.lock(b)).is_none();
             let ok = if from != 0 && self.check && !b.unit(b.ability_owner(a)).can_use_ability() {
                 false
             } else if point {
@@ -405,6 +432,14 @@ impl Sequence {
     }
 }
 impl Plan for Sequence {
+    fn assigned(&self, b: &mut BattleController, a: &AbilityRef) {
+        for (_, v) in &self.loops {
+            b.set_validator(a, v);
+        }
+    }
+    fn precast(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        jobs(b, a).selected == Some(0)
+    }
     fn assign_once(&self) -> bool {
         self.skip_repeated_data
     }
@@ -422,6 +457,7 @@ impl Plan for Sequence {
     }
     fn started(&self, b: &mut BattleController, a: &AbilityRef) {
         if self.fire {
+            b.behaviours(a, |b, c, i| c.cast_start(b, a, i));
             b.ability_event(a, AbilityEvent::CastStart);
         }
     }
@@ -446,6 +482,7 @@ impl Plan for Sequence {
         a: &AbilityRef,
         i: usize,
         reason: FinishReason,
+        reset: bool,
     ) {
         let state = jobs(b, a);
         let reason = if reason != FinishReason::Normal && !self.always_next {
@@ -463,14 +500,14 @@ impl Plan for Sequence {
             let again = self
                 .loops
                 .iter()
-                .any(|(at, v)| *at == i && b.validator_takes(v, owner, owner));
+                .any(|(at, v)| *at == i && b.validator_takes(v, a, owner, false));
             match self.next(b, a, if again { i } else { i + 1 }) {
                 Some(true) => return,
                 Some(false) => FinishReason::Interrupted,
                 None => FinishReason::Normal,
             }
         };
-        b.finish_cast(a, reason, false);
+        b.finish_cast(a, reason, reset);
     }
 }
 
@@ -490,8 +527,16 @@ impl Plan for Parallel {
     fn affects(&self, b: &BattleController, a: &AbilityRef) -> bool {
         b.ability(a).cast.active || self.check_children && affecting(b, a)
     }
-    fn share_board(&self) -> bool {
+    fn pass_assignments(&self) -> bool {
         true
+    }
+    fn precast(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let job = jobs(b, a);
+        if self.finish_all {
+            job.running == 0 && self.main.is_none_or(|i| b.at_precast(&child(b, a, i)))
+        } else {
+            job.started == job.running
+        }
     }
     fn end(&self, b: &mut BattleController, a: &AbilityRef, interrupt: bool, _: bool) {
         for c in children(b, a) {
@@ -509,6 +554,7 @@ impl Plan for Parallel {
                 jobs_mut(b, a).selected = Some(i);
             }
         }
+        jobs_mut(b, a).started = running;
         jobs_mut(b, a).running = running;
         running > 0
     }
@@ -519,15 +565,19 @@ impl Plan for Parallel {
         a: &AbilityRef,
         i: usize,
         reason: FinishReason,
+        reset: bool,
     ) {
+        if self.finish_all && self.main.is_none_or(|main| main == i) {
+            for c in children(b, a) {
+                if b.ability(&c).cast.active {
+                    b.finish_cast(&c, reason, reset);
+                }
+            }
+        }
         let job = jobs_mut(b, a);
         job.running -= 1;
         if job.running == 0 {
-            b.finish_cast(a, reason, false);
-        } else if self.finish_all && self.main.is_none_or(|main| main == i) {
-            for c in children(b, a) {
-                b.finish_cast(&c, reason, false);
-            }
+            b.finish_cast(a, reason, reset);
         }
     }
 }
@@ -545,9 +595,11 @@ impl Plan for FirstSucceed {
         false
     }
     fn affects(&self, b: &BattleController, a: &AbilityRef) -> bool {
-        jobs(b, a)
-            .selected
-            .is_some_and(|i| b.affecting(&child(b, a, i)))
+        if let Some(i) = jobs(b, a).selected.filter(|_| self.follow) {
+            b.affecting(&child(b, a, i))
+        } else {
+            b.ability(a).cast.active
+        }
     }
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool {
         for (i, c) in children(b, a).iter().enumerate() {
@@ -584,6 +636,12 @@ pub(crate) struct Selectable {
     pub escape_index: Option<usize>,
 }
 impl Plan for Selectable {
+    fn pass_assignments(&self) -> bool {
+        true
+    }
+    fn follow_cast(&self) -> bool {
+        self.follow
+    }
     fn end(&self, b: &mut BattleController, a: &AbilityRef, interrupt: bool, clear: bool) {
         if clear {
             for c in children(b, a) {
@@ -624,7 +682,7 @@ impl Plan for Selectable {
         if let Some(i) = jobs(b, a).selected.filter(|_| self.sub_precast) {
             return b.at_precast(&child(b, a, i));
         }
-        b.ability(a).cast.spells == 0
+        false
     }
     fn escape(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         self.escape_index
@@ -636,9 +694,10 @@ impl Plan for Selectable {
         a: &AbilityRef,
         i: usize,
         reason: FinishReason,
+        reset: bool,
     ) {
         if !self.current_only || jobs(b, a).selected == Some(i) {
-            b.finish_cast(a, reason, false);
+            b.finish_cast(a, reason, reset);
         }
     }
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool {
@@ -714,7 +773,7 @@ impl Random {
                 Some(i)
             }
             Draw::Weighted(_) => {
-                let weights = job.weights[..n].to_vec();
+                let weights = job.weights.clone();
                 b.random_imp().uniform_with_weight(&weights)
             }
             Draw::All => {
@@ -736,6 +795,9 @@ impl Random {
     }
 }
 impl Plan for Random {
+    fn share_board(&self) -> bool {
+        true
+    }
     fn period(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         b.cooldown(&child(b, a, self.index))
     }
@@ -760,9 +822,7 @@ impl Plan for Random {
             .int("random_range_num")
             .filter(|&v| v > 0)
             .map_or(count, |v| count.min(v as usize));
-        let job = jobs_mut(b, a);
-        job.pool.clear();
-        job.limit = limit;
+        jobs_mut(b, a).limit = limit;
     }
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool {
         let Some(i) = self.pick(b, a) else {

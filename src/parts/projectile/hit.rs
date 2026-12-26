@@ -249,7 +249,7 @@ impl Dealing for Scaled {
         }
         let mut scale = Fp::from(1);
         let mut merge =
-            |by: f32| scale = crate::engine::ability::merge_scale(scale, Fp::from_float(by));
+            |by: f32| scale = crate::parts::ability::hit::merge_scale(scale, Fp::from_float(by));
         let trace = b.shot_target(me.projectile) == Some(target);
         if self.trace.is_some() && trace {
             merge(own.trace);

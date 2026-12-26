@@ -6,19 +6,20 @@ use super::buff_tests::{buff, run_for, struck};
 use super::event_tests::{costs, heard};
 use super::modifier_tests::Log;
 use super::node_tests::{act, refused, run, run_as};
-use super::projectile_rule_tests::{Listed, Spy, field, fire_at};
+use super::projectile_rule_tests::{Spy, field, fire_at, listed};
 use super::projectile_tests::*;
-use crate::engine::ability::BasicAttack;
 use crate::engine::action::{ActionList, FROM_PROJECTILE};
 use crate::engine::context::Snapshot;
 use crate::engine::{
-    BattleController, Fp, InstanceId, ObjectPtr, RangeClass, RangeData, RangeOptions, RangeTable,
-    Shape, UnitEvent,
+    BattleController, Fp, InstanceId, Listener, ObjectPtr, RangeClass, RangeData, RangeOptions,
+    RangeTable, Shape, UnitEvent,
 };
 use crate::entity::{
     AbilityRef, Aim, Attribute, DamageType, MELEE, MountKind, NORMAL, PartRef, ProjectileData,
     ProjectileEvent, TargetSource,
 };
+use crate::parts::ability::attack::{MultiAttack, Several};
+use crate::parts::ability::hit::BasicAttack;
 use crate::parts::ability::projectile_aura::{
     Check, Eliminate, MoveScale, ProbEliminate, ProjectileAura,
 };
@@ -210,6 +211,60 @@ fn a_group_of_mount_points_goes_round_or_draws_and_one_alone_does_neither() {
     assert_ne!(next(&drawn), next(&plain));
 }
 
+/// MultiRangedAttack 30314A0 and 3030FE4: which one and from where, spell by spell.
+#[test]
+fn each_spell_of_a_multiple_shot_has_its_own_projectile_and_point() {
+    let shot = |key| arrow(key, 0.01, 20.);
+    let (mut b, _, [one, ..]) = field(shot("first"));
+    let owner = b.operators().next().unwrap().0;
+    b.unit_mut(owner).body.as_mut().unwrap().mounts[5] = Some([[0., 2., 0.]; 2]);
+    let [low, high] = [2, 5].map(|kind| b.mount_point(owner, MountKind(kind))[1]);
+    let Ranged { base, mut own, .. } = slow(shot("first"));
+    own.tells_start = true;
+    let kind = Several {
+        later: vec![shot("second"), shot("third")],
+        last: Some(shot("last")),
+        mounts: vec![MountKind(5), MountKind(5)],
+    };
+    let a = install(
+        &mut b,
+        owner,
+        spec(MultiAttack {
+            refresh_target: None,
+            base: Arc::new(Ranged { base, own, kind }),
+            additional: 4,
+            delta: 0.1,
+            events: false,
+            first_actions: false,
+            first_buffs: false,
+            last_buffs: false,
+            single_after_first: false,
+            refresh_times: false,
+            refresh_check: false,
+            wait_attack: false,
+            min_post: Fp::from(0),
+        }),
+    );
+    let log = Log::default();
+    let hears = log.clone();
+    let events = &mut b.unit_mut(owner).events;
+    let told: Listener = Arc::new(move |_, _| hears.say("told".into()));
+    events.listen(UnitEvent::ProjectileCreated, false, &told);
+    assert!(b.cast_on(&a, Some(one), None, false));
+    run_for(&mut b, 50);
+    let found = ["first", "second", "third", "last"].map(|key| {
+        let shots = flying(&b, key).into_iter();
+        shots
+            .map(|id| b.shot(id).position[1] > (low + high) / 2.)
+            .collect::<Vec<_>>()
+    });
+    // The third stays for the fourth spell, and the fifth is the last.
+    let expected = [vec![true], vec![true], vec![false; 2], vec![false]];
+    assert_eq!(found, expected);
+    // 302D0CC tells of those alone that have no point of their own.
+    assert_eq!(log.take(), "told told told");
+}
+
 /// `_clearProjectileWhenDead`, which only char_4004_pudd has (2B65D2C).
 #[test]
 fn whoever_leaves_may_take_his_projectiles_along() {
@@ -364,7 +419,7 @@ fn a_projectile_is_eliminated_by_an_aura_or_an_ability_unless_it_cannot_be() {
     let catcher = install(&mut b, owner, spec(Eliminate(own)));
     let hp = b.unit(one).hp;
     let id = fire(&mut b, &a, &shot, one);
-    let made = b.reset_shot_selector(id, None, &(Arc::new(Listed(Vec::new())), None));
+    let made = b.reset_shot_selector(id, None, &listed(&[]));
     b.ability_mut(&catcher).selector = Some(made);
     let own = ObjectPtr::new(&b, id);
     assert!(b.cast_on(&catcher, Some(one), None, false));

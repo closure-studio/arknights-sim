@@ -3,7 +3,7 @@ use super::{BattleController, Touch};
 use crate::engine::action::FROM_PROJECTILE;
 use crate::engine::context::Layer;
 use crate::engine::{
-    BlackboardValue, BuffEvent, BuffId, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
+    BlackboardValue, BuffEvent, BuffId, Checks, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
     TargetOptions, Validator,
 };
 use crate::entity::{PartRef, ProjectileEvent};
@@ -144,15 +144,17 @@ impl BattleController {
         let shot = self.shot(id);
         TargetOptions::bind_from(data, self, shot.side, shot.source)
     }
-    /// TargetValidator.SetData for the source of the projectile and its board, and then Validate.
+    /// TargetValidator.Validate for the source of the projectile.
     pub(crate) fn shot_validates(
-        &self,
+        &mut self,
         id: InstanceId,
-        validator: &Validator,
+        (validator, checks): (&Validator, &mut Checks),
         target: InstanceId,
+        ignore_side: bool,
     ) -> bool {
-        let options = self.shot_options(id, validator.options.clone());
-        options.verify(self, target) && validator.class.validates(self, target)
+        let bind = |b: &Self, data| Some(b.shot_options(id, data));
+        let source = self.shot_source(id);
+        self.checks_take(validator, checks, &bind, source, target, ignore_side)
     }
     /// TrigOrQueueFixedPtrEvent of a contact: by the UID of the unit, then by that of the part.
     pub(crate) fn queue_touch(&mut self, me: PartRef, what: Touch, id: InstanceId, weight: u32) {

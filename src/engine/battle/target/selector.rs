@@ -21,6 +21,15 @@ pub(crate) struct SelectorData {
     pub class: Arc<dyn SelectorClass>,
     /// The range beside it, which a RangeSelector takes as it awakes (2B18FF4).
     pub range: Option<RangeId>,
+    pub children: Vec<crate::entity::SelectorId>,
+}
+
+/// One of a projectile, which has it to itself.
+#[derive(Clone, Debug)]
+pub(crate) struct Search {
+    pub class: Arc<dyn SelectorClass>,
+    pub range: Option<RangeData>,
+    pub children: Vec<Search>,
 }
 
 /// What a selector takes from the board of its ability. A search reads that no more.
@@ -50,11 +59,16 @@ pub(crate) struct Selector {
     extra: Option<Arc<dyn TriggerClass>>,
     /// m_tmpList: those that a search has already.
     pub taken: Vec<InstanceId>,
+    pub children: Vec<SelectorRef>,
+    pub input: Option<InstanceId>,
+    pub coverage: Option<Vec<GridPosition>>,
+    pub listening: bool,
 }
 
 /// The class of a selector. `crate::parts::target::selector` has them.
 pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// SetData (slot 22) with the board of its ability.
+    fn bound(&self, _: &mut BattleController, _: &SelectorRef) {}
     fn read_board(&self, board: &Blackboard) -> Given;
     /// Whether it finds tiles instead of units.
     fn finds_tiles(&self) -> bool {
@@ -82,6 +96,23 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
     /// FindProjectiles_CLEAR (slot 21). Most find none.
     fn find_projectiles(&self, _: &BattleController, _: &Selector) -> Vec<ObjectPtr> {
         Vec::new()
+    }
+    /// VerifyTarget 2B18CFC: filter the supplied list, then check only its head.
+    fn verify_target(
+        &self,
+        b: &mut BattleController,
+        own: &SelectorRef,
+        candidates: &mut Vec<InstanceId>,
+    ) -> bool {
+        self.post_filter(b, own, candidates);
+        let Some(&id) = candidates.first() else {
+            return false;
+        };
+        self.validates(b, own, id)
+            && b.selector(own)
+                .options
+                .as_ref()
+                .is_none_or(|o| o.verify(b, id))
     }
     /// ValidateTarget (slot 16), before anything is sorted.
     fn validates(&self, battle: &mut BattleController, own: &SelectorRef, id: InstanceId) -> bool {
@@ -121,6 +152,7 @@ impl BattleController {
         &mut self,
         data: SelectorData,
         range: Option<RangeRef>,
+        children: Vec<SelectorRef>,
         owner: ObjectPtr,
     ) -> SelectorRef {
         let given = data.class.read_board(&Blackboard::default());
@@ -134,6 +166,10 @@ impl BattleController {
             options: None,
             extra: None,
             taken: Vec::new(),
+            children,
+            input: None,
+            coverage: None,
+            listening: false,
         })
     }
 
@@ -142,16 +178,9 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         made: Option<SelectorRef>,
-        (class, range): &(Arc<dyn SelectorClass>, Option<RangeData>),
+        search: &Search,
     ) -> SelectorRef {
-        let selector = made.unwrap_or_else(|| {
-            let range = range.clone().map(|data| self.make_free_range(data));
-            let data = SelectorData {
-                class: class.clone(),
-                range: None,
-            };
-            self.make_selector(data, range, ObjectPtr::NULL)
-        });
+        let selector = made.unwrap_or_else(|| self.make_shot_selector(search));
         let shot = self.shot(id);
         let ability = shot.ability.as_ref().and_then(|own| own.lock(self));
         let board = Arc::new(self.board(Some(&shot.payload.board)).clone());
@@ -173,18 +202,45 @@ impl BattleController {
         let (x, y) = shot.source_at;
         let left = Some((shot.side, GridPosition::from_vector_position(x, y)));
         let owner = shot.source;
-        let own = self.selector_mut(&selector);
-        (own.owner, own.left, own.options) = (owner, left, None);
+        self.hand_selector(&selector, owner, left);
         if owner.lock(self).is_some() {
             self.reset_selector(&selector, &ability, None);
         }
         selector
     }
 
+    fn make_shot_selector(&mut self, search: &Search) -> SelectorRef {
+        let children = search.children.iter();
+        let children = children.map(|own| self.make_shot_selector(own)).collect();
+        let range = search.range.clone();
+        let range = range.map(|data| self.make_free_range(data));
+        let data = SelectorData {
+            class: search.class.clone(),
+            range: None,
+            children: Vec::new(),
+        };
+        self.make_selector(data, range, children, ObjectPtr::NULL)
+    }
+    fn hand_selector(
+        &mut self,
+        selector: &SelectorRef,
+        owner: ObjectPtr,
+        left: Option<(BattleSide, GridPosition)>,
+    ) {
+        let own = self.selector_mut(selector);
+        (own.owner, own.left, own.options) = (owner, left, None);
+        for child in own.children.clone() {
+            self.hand_selector(&child, owner, left);
+        }
+    }
+
     /// SetData 2AB6C78 alone.
     pub(crate) fn read_selector_board(&mut self, selector: &SelectorRef, board: &Blackboard) {
         let own = self.selectors.get_mut(selector);
         own.given = own.class.read_board(board);
+        for child in own.children.clone() {
+            self.read_selector_board(&child, board);
+        }
     }
 
     /// SetData and then Reset (2AB6C78, 2B15048), for an ability of its unit. `extra` is the trigger that
@@ -195,8 +251,19 @@ impl BattleController {
         ability: &Targeting,
         extra: Option<Arc<dyn TriggerClass>>,
     ) {
-        self.selector_mut(selector).ability = ability.ability.clone();
         self.read_selector_board(selector, &ability.board);
+        self.bind_selector(selector, ability, extra);
+    }
+    fn bind_selector(
+        &mut self,
+        selector: &SelectorRef,
+        ability: &Targeting,
+        extra: Option<Arc<dyn TriggerClass>>,
+    ) {
+        self.selector_mut(selector).ability = ability.ability.clone();
+        for child in self.selector(selector).children.clone() {
+            self.bind_selector(&child, ability, extra.clone());
+        }
         let own = self.selectors.get(selector);
         let owner = own.owner.lock(self).expect("its unit resets it");
         let options = own.given.options.clone().map(|data| {
@@ -212,28 +279,34 @@ impl BattleController {
         if let Some(range) = own.range.clone() {
             self.reset_range(&range, &ability.range, &ability.board);
         }
+        self.selector(selector).class.clone().bound(self, selector);
     }
 
     /// FindTargets_DISPOSE 2B25D3C from where its unit is.
     pub(crate) fn find_targets(&mut self, selector: &SelectorRef) -> Option<Vec<InstanceId>> {
         let own = self.selectors.get(selector);
-        let (class, owner) = (Arc::clone(&own.class), own.owner.lock(self)?);
+        let owner = own.owner.lock(self)?;
         let [x, y, _] = self.root_position(owner);
-        class.find_targets(self, selector, (x, y))
+        let input = own.ability.as_ref().and_then(|a| self.input_target(a));
+        self.find_targets_at(selector, (x, y), input)
+    }
+    /// The same from another place, as one of a projectile asks too.
+    pub(crate) fn find_targets_at(
+        &mut self,
+        selector: &SelectorRef,
+        at: Vec2,
+        input: Option<InstanceId>,
+    ) -> Option<Vec<InstanceId>> {
+        let class = self.selector(selector).class.clone();
+        let saved = std::mem::replace(&mut self.selector_mut(selector).input, input);
+        let found = class.find_targets(self, selector, at);
+        self.selector_mut(selector).input = saved;
+        found
     }
 
     pub(crate) fn find_projectiles(&self, selector: &SelectorRef) -> Vec<ObjectPtr> {
         let own = self.selector(selector);
         own.class.find_projectiles(self, own)
-    }
-    /// The same from another place, which one of a projectile gives.
-    pub(crate) fn find_targets_at(
-        &mut self,
-        selector: &SelectorRef,
-        at: Vec2,
-    ) -> Option<Vec<InstanceId>> {
-        let class = self.selector(selector).class.clone();
-        class.find_targets(self, selector, at)
     }
 
     /// The part of 2B147F8 before its post filter.
@@ -242,8 +315,17 @@ impl BattleController {
         selector: &SelectorRef,
         at: Vec2,
     ) -> Option<Vec<InstanceId>> {
+        self.search_with_range(selector, selector, at)
+    }
+    /// 2B0F1B8: borrow geometry only. The caller still supplies options and validation.
+    pub(crate) fn search_with_range(
+        &mut self,
+        selector: &SelectorRef,
+        from: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let range = self.selector(from).range.clone()?;
         let own = self.selectors.get(selector);
-        let range = own.range.clone().expect("loading asks for its range");
         // One that no ability has reset finds no one.
         let options = own.options.clone()?;
         let ask = Ask {

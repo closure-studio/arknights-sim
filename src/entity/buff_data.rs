@@ -175,16 +175,29 @@ impl BuffData {
     /// One that `strips` takes only the entries addressed to its key (273FB64-C54), but the lifetime
     /// falls back to the whole board (273FC68-FE80).
     pub(crate) fn join(&self, given: &Blackboard) -> Blackboard {
-        if !self.strips {
-            let mut board = given.clone();
-            board.assign(&self.board);
-            return board;
+        self.join_boards(given, None)
+    }
+    pub(crate) fn join_boards(&self, given: &Blackboard, extra: Option<&Blackboard>) -> Blackboard {
+        let select = |source: &Blackboard| {
+            if self.strips {
+                source.talent(&self.key)
+            } else {
+                source.clone()
+            }
+        };
+        let mut board = select(given);
+        if let Some(second) = extra {
+            board.assign(&select(second));
         }
-        let mut board = given.talent(&self.key);
         board.assign(&self.board);
         let key = self.duration_key();
-        if let (false, Some(value)) = (board.has(key), given.number(key)) {
-            board.put(key, BlackboardValue::Number(value));
+        if self.strips && !board.has(key) {
+            // 273FCA4–FCC8: both lookups write the same out value, even on a miss.
+            let first = given.number(key);
+            let last = extra.map_or(first, |b| b.number(key));
+            if first.is_some() || last.is_some() {
+                board.put(key, BlackboardValue::Number(last.unwrap_or(0.)));
+            }
         }
         board
     }

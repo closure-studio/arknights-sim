@@ -7,18 +7,19 @@ use super::modifier_tests::Log;
 use super::options_tests::asks;
 use super::projectile_tests::*;
 use super::search_tests::part;
-use crate::engine::ability::{BasicAttack, Channel};
+use crate::engine::ability::Channel;
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::Snapshot;
 use crate::engine::projectile::{Launch, Origin, ProjectileClass, ProjectilePart, Scaling, Touch};
 use crate::engine::{
     BattleController, BlackboardValue, BuffEvent, Fp, Given, InstanceId, ObjectPtr, RangeData,
-    Selector, SelectorClass, SelectorRef, Shape, Validator, ValidatorClass,
+    Search, Selector, SelectorClass, SelectorRef, Shape, Validator, ValidatorClass,
 };
 use crate::entity::{
     AbilityRef, Aim, BuffData, DamageType, MountKind, PartRef, ProjectileData, ProjectileEvent,
 };
 use crate::math::Vec2;
+use crate::parts::ability::hit::BasicAttack;
 use crate::parts::projectile::action::Adds;
 use crate::parts::projectile::aura::AuraHit;
 use crate::parts::projectile::bounce::{Bounce, Fading};
@@ -704,6 +705,13 @@ fn a_lasso_holds_its_target_for_its_duration() {
     assert!(hits.windows(2).all(|pair| pair[1] - pair[0] == 31));
 }
 
+pub(super) fn listed(found: &[InstanceId]) -> Search {
+    Search {
+        class: Arc::new(Listed(found.to_vec())),
+        range: None,
+        children: Vec::new(),
+    }
+}
 /// A selector of these, whoever they are.
 #[derive(Debug)]
 pub(super) struct Listed(pub Vec<InstanceId>);
@@ -729,7 +737,7 @@ impl SelectorClass for Listed {
 }
 fn selects(found: &[InstanceId]) -> Selects {
     Selects {
-        search: Some((Arc::new(Listed(found.to_vec())), None)),
+        search: Some(listed(found)),
         resets_range: false,
         ignores_scale: true,
         interval: 1.,
@@ -941,11 +949,25 @@ fn an_aura_of_a_projectile_takes_refused_ones_later_and_forgets_those_who_leave(
             b.unit(id).hp < b.unit(id).max_hp()
         }
     }
+    #[derive(Debug)]
+    struct Both;
+    impl ValidatorClass for Both {
+        fn combine(&self) -> Option<bool> {
+            Some(true)
+        }
+    }
+    // The validator asks for allies, and nobody listens (2E99F7C).
+    let hurt = Validator {
+        class: Arc::new(Hurt),
+        options: asks(1, (true, true)),
+        children: Vec::new(),
+    };
     let within = AuraHit {
         options: enemies(),
         check: Some(Validator {
-            class: Arc::new(Hurt),
+            class: Arc::new(Both),
             options: enemies(),
+            children: vec![(false, hurt)],
         }),
         around: hit(0.2).around,
         on_reach: false,

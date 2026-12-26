@@ -96,7 +96,8 @@ impl BattleController {
         &mut self,
         (target, source): (InstanceId, Option<InstanceId>),
         group: Option<String>,
-        AbilityBuff { data, board }: &AbilityBuff,
+        data: &Arc<BuffData>,
+        board: crate::engine::Blackboard,
         ability: Option<&AbilityPtr>,
     ) -> BuffState {
         let run = Arc::clone(&self.running_game().run);
@@ -115,7 +116,7 @@ impl BattleController {
         let template = data.template.as_ref();
         let template = template.map_or(&none, |key| &run.templates[key]);
         let uid = self.next_buff();
-        let copy = self.boards.insert(data.join(board));
+        let copy = self.boards.insert(board);
         let board = (self.boards.get(&copy), copy.clone());
         let source = source.and_then(|id| self.any_unit(id));
         let has = |attribute| Some(source?.get(attribute));
@@ -203,19 +204,8 @@ impl BattleController {
         extra: Option<&BoardRef>,
         ability: Option<&AbilityPtr>,
     ) -> Option<BuffId> {
-        let mut board = self.boards.get(board).clone();
-        if let Some(extra) = extra {
-            board.assign(self.boards.get(extra));
-        }
-        self.new_buff(
-            target,
-            source,
-            &AbilityBuff {
-                data: data.clone(),
-                board: Arc::new(board),
-            },
-            ability,
-        )
+        let board = data.join_boards(self.boards.get(board), extra.map(|b| self.boards.get(b)));
+        self.create_buff((target, source), data, board, ability)
     }
 
     /// The ability of a buff, which can be gone by now.
@@ -230,11 +220,21 @@ impl BattleController {
         given: &AbilityBuff,
         ability: Option<&AbilityPtr>,
     ) -> Option<BuffId> {
+        let board = given.data.join(&given.board);
+        self.create_buff((target, source), &given.data, board, ability)
+    }
+    fn create_buff(
+        &mut self,
+        (target, source): (InstanceId, Option<InstanceId>),
+        data: &Arc<BuffData>,
+        board: crate::engine::Blackboard,
+        ability: Option<&AbilityPtr>,
+    ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
         let walks = self.is_enemy(target).then(|| self.enemy(target).ground);
         let giver = source.and_then(|id| self.any_unit(id));
-        let masks = given.data.masks;
+        let masks = data.masks;
         if !unit.takes(&masks, walks, giver) {
             return None;
         }
@@ -242,13 +242,13 @@ impl BattleController {
         let operator = source.filter(|&id| !self.is_enemy(id));
         let place = operator.map(|id| self.character(id).card);
         let card = place.map(|place| self.running_game().run.squad[place].member.card);
-        let group = self.unit_mut(target).buffs.group_key(&given.data, card);
-        let next = self.reset_buff((target, source), group, given, ability);
-        if given.data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
+        let group = self.unit_mut(target).buffs.group_key(data, card);
+        let next = self.reset_buff((target, source), group, data, board, ability);
+        if data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
             return None;
         }
         let uid = next.uid;
-        let row = self.buff_on(target, uid, source, given.data.key.clone());
+        let row = self.buff_on(target, uid, source, data.key.clone());
         self.unit_mut(target).buffs.add(next, Some(row));
         let own = BuffId { target, uid };
         // 274D6F8. One that its unit gets before that starts in [`Self::tick_buff`].

@@ -1,12 +1,12 @@
 //! BounceHitBehaviour (cs 286995): on each arrival it hits whom it flew to and sends the projectile on to the next.
 use super::selector::{Choosing, Selects};
-use crate::engine::ability::merge_scale;
 use crate::engine::projectile::Scaling;
 use crate::engine::{
-    BattleController, BlackboardValue, CoroutineId, Fp, InstanceId, ObjectPtr, Validator,
+    BattleController, BlackboardValue, Checks, CoroutineId, Fp, InstanceId, ObjectPtr, Validator,
 };
 use crate::entity::{PartRef, States};
 use crate::math::{EPS, Vec2};
+use crate::parts::ability::hit::merge_scale;
 use crate::sort::list_sort;
 
 /// How each bounce changes the scale of the hit.
@@ -51,6 +51,7 @@ struct Bouncing {
     /// m_targetsList, or m_targetCountDict.
     hit: Vec<(ObjectPtr, u32)>,
     waits: Vec<CoroutineId>,
+    checks: Checks,
 }
 impl Bouncing {
     fn count(&self, target: ObjectPtr) -> u32 {
@@ -102,7 +103,7 @@ impl Bounce {
         me: PartRef,
         at: Vec2,
     ) -> Option<InstanceId> {
-        let found = b.find_targets_at(&Selects::selector(b, me), at);
+        let found = b.find_targets_at(&Selects::selector(b, me), at, None);
         let found = found.unwrap_or_default();
         let last = b.shot_target(me.projectile);
         let state = b.shot_part::<Bouncing>(me);
@@ -161,7 +162,12 @@ impl Choosing for Bounce {
             true => b.fp(Some(&board), "atk_scale", 1.),
             false => Fp::from(1),
         };
+        let mut checks = Checks::new();
+        if let Some(check) = &self.check {
+            check.set_data(entries, &mut checks);
+        }
         *b.shot_part_mut(me) = Bouncing {
+            checks,
             left: all,
             all,
             interval,
@@ -207,8 +213,14 @@ impl Choosing for Bounce {
             }
         }
         let goes_on = state.left > 0;
-        let holds = |check| last.is_some_and(|last| b.shot_validates(id, check, last));
-        let goes_on = self.check.as_ref().is_none_or(holds) && goes_on;
+        let holds = self.check.as_ref().is_none_or(|check| {
+            let mut checks = std::mem::take(&mut b.shot_part_mut::<Bouncing>(me).checks);
+            let own = (check, &mut checks);
+            let holds = last.is_some_and(|last| b.shot_validates(id, own, last, false));
+            b.shot_part_mut::<Bouncing>(me).checks = checks;
+            holds
+        });
+        let goes_on = holds && goes_on;
         let next = match goes_on {
             true => self.next(b, own, me, at),
             false => None,

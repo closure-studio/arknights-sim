@@ -60,6 +60,7 @@ impl BattleController {
                 harms: false,
                 purpose: 0,
                 passives: Vec::new(),
+                validators: Vec::new(),
                 subscriptions: Vec::new(),
                 on_start: None,
                 on_finish: None,
@@ -112,6 +113,7 @@ impl BattleController {
     pub(crate) fn give_ability(&mut self, a: &AbilityRef, owner: InstanceId, data: &Assignment) {
         self.ability_serial = self.ability_serial.wrapping_add(1);
         self.ability_mut(a).serial = self.ability_serial;
+        self.ability_mut(a).validators.clear();
         self.set_data(a, owner, data);
     }
     fn projected(&self, a: &AbilityRef, board: &Blackboard) -> Blackboard {
@@ -232,6 +234,7 @@ impl BattleController {
     }
     pub(crate) fn standard_tick(&mut self, a: &AbilityRef, dt: Fp) {
         self.ability_mut(a).cooldown.update(dt);
+        self.tick_validators(a, dt);
         self.behaviours(a, |b, class, i| class.tick(b, a, i, dt));
     }
     pub(crate) fn standard_stop_affect(&mut self, a: &AbilityRef) {
@@ -301,13 +304,8 @@ impl BattleController {
         }
         self.ability_mut(a).cast.once = once;
         self.ability_mut(a).cooldown.restart();
-        let owner = self.ability(a).owner;
-        let stays = owner.lock(self).is_some_and(|id| self.alive_or_reborn(id));
         self.start_casting(a);
-        if stays && !owner.lock(self).is_some_and(|id| self.alive_or_reborn(id)) {
-            return false;
-        }
-        // 268DEEC: a listener can already have finished this cast.
+        // 268DB48: starting succeeded even if a listener has since removed the owner.
         self.start_battle_coroutine(Some(self.ability(a).host), routine(a.clone()));
         true
     }

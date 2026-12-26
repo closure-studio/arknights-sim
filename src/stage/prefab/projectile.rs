@@ -12,7 +12,7 @@ use crate::parts::projectile::movement::{
     Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
     Spread,
 };
-use crate::parts::projectile::selector::{self, Scattered, Search, Selected, Selects, Tiles};
+use crate::parts::projectile::selector::{self, Scattered, Selected, Selects, Tiles};
 use crate::parts::projectile::{action::Adds, aura::AuraHit, bounce};
 use crate::parts::target::options::target_options;
 use crate::parts::{COMPARE, find};
@@ -522,7 +522,7 @@ impl Row<'_, '_, '_> {
     }
     fn search(&self, tiles: bool) -> Checked<Selects> {
         let search = reference(self.f, self.h, &self.c.data, "_selector")?;
-        let search = search.map(|index| -> Checked<Search> {
+        let search = search.map(|index| -> Checked<crate::engine::Search> {
             let (f, id) = (self.f.below("_selector."), self.h.components[&index].id);
             Ok(search::selector(&f, self.h, Some(id), false, tiles)?.search())
         });

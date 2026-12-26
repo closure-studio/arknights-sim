@@ -125,24 +125,31 @@ pub(crate) struct During {
     pub force: bool,
 }
 #[derive(Clone, Default)]
-struct Owned(Vec<BuffId>);
+struct Owned {
+    added: bool,
+    buffs: Vec<BuffId>,
+}
 impl BehaviourClass for During {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Owned::default())
     }
     fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
-        if let Some(id) = b.ability(a).owner.lock(b).filter(|_| event == self.start) {
-            for data in self.buffs.iter() {
-                if let Some(buff) = b.give_ability_buff(a, id, data) {
-                    b.behaviour_mut::<Owned>(a, i).0.push(buff);
+        if event == self.start && !b.behaviour::<Owned>(a, i).added {
+            if let Some(id) = b.ability(a).owner.lock(b) {
+                for data in self.buffs.iter() {
+                    if let Some(buff) = b.give_ability_buff(a, id, data) {
+                        b.behaviour_mut::<Owned>(a, i).buffs.push(buff);
+                    }
                 }
             }
+            // 311B134: an unsuccessful grant still consumes this start.
+            b.behaviour_mut::<Owned>(a, i).added = true;
         }
         if event == self.end
             || event == AbilityEvent::Detached
             || self.force && event == AbilityEvent::CastEnd
         {
-            for buff in std::mem::take(&mut b.behaviour_mut::<Owned>(a, i).0) {
+            for buff in std::mem::take(b.behaviour_mut::<Owned>(a, i)).buffs {
                 b.remove_buff(buff);
             }
         }

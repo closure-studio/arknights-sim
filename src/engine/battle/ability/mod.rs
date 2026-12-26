@@ -2,13 +2,12 @@
 mod cast;
 mod class;
 mod contacts;
-mod hit;
 mod host;
 mod spell;
 mod timing;
 mod unit;
 
+pub(crate) use crate::parts::ability::hit::HitState;
 pub(crate) use class::{AbilityClass, BehaviourClass, BuffList};
-pub(crate) use hit::{BasicAttack, HitList, HitState, merge_scale};
 pub(crate) use host::{AttackHook, AttackHooks, Channel};
 pub(crate) use timing::{Animated, Clock, EasyToStart, Face, ResetAt};

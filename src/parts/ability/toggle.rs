@@ -108,13 +108,13 @@ impl AbilityClass for Toggle {
         }
     }
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
-        clear_off(b, a);
         Passive.detach(b, a);
+        clear_off(b, a);
     }
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
         Passive.detached(b, a);
         if self.off_on_detach {
-            self.set(b, a, false, false);
+            self.set(b, a, false, true);
         }
         self.checker.detached(b, a);
     }

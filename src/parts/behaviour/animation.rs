@@ -4,7 +4,7 @@ use crate::engine::{
     Arg, BattleController, Listener, Routine, Step, UnitEvent, wait_for_fixed_seconds,
     wait_while_for_fixed_seconds,
 };
-use crate::entity::{AbilityRef, FinishReason, PartState, SpeedTiming};
+use crate::entity::{AbilityEvent, AbilityRef, FinishReason, PartState, SpeedTiming};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -14,9 +14,58 @@ pub(crate) struct NoPre {
     pub end: Arc<str>,
     pub cap: f32,
 }
+impl NoPre {
+    fn key(&self, b: &BattleController, a: &AbilityRef) -> &str {
+        if b.ability(a).cast.first {
+            &self.first
+        } else {
+            &self.next
+        }
+    }
+}
 impl BehaviourClass for NoPre {
-    fn state(&self) -> Box<dyn PartState> {
-        Box::new(self.clone())
+    fn speed(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        _: usize,
+        _: SpeedTiming,
+    ) -> Option<f32> {
+        let (length, rate) = b.clip_time(b.ability_owner(a), self.key(b, a))?;
+        let mut scale = b.cooldown(a).as_float() / length;
+        if self.cap >= 0. {
+            scale = scale.min(self.cap);
+        }
+        Some(rate / scale)
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let key = self.key(b, a);
+        let speed = b.ability(a).speed;
+        let Some((length, rate)) = b.clip_time(b.ability_owner(a), key) else {
+            return;
+        };
+        b.play_ability_clip(a, key, speed);
+        if self.end.is_empty() {
+            return;
+        }
+        let (me, end) = (a.clone(), self.end.clone());
+        let mut wait = Some(wait_for_fixed_seconds(length * rate / speed));
+        let run = Routine::new(move |b| {
+            if let Some(wait) = wait.take() {
+                return Step::Child(wait);
+            }
+            b.play_ability_clip(&me, &end, b.ability(&me).speed);
+            Step::Done
+        });
+        b.start_battle_coroutine(Some(b.ability(a).behaviours[i].host), run);
+    }
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: FinishReason) {
+        b.stop_all_battle_coroutines(b.ability(a).behaviours[i].host);
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Detached {
+            b.stop_all_battle_coroutines(b.ability(a).behaviours[i].host);
+        }
     }
 }
 
@@ -47,10 +96,11 @@ struct Sequence {
 }
 impl Channeling {
     fn keys(&self, b: &BattleController, a: &AbilityRef) -> &Bundle {
-        if let Some(keys) = self.down.as_ref().filter(|_| b.looks_down(a)) {
+        let direction = b.unit(b.ability_owner(a)).direction;
+        if let Some(keys) = self.down.as_ref().filter(|_| direction == 2) {
             return keys;
         }
-        if let Some(keys) = self.up.as_ref().filter(|_| b.looks_up(a)) {
+        if let Some(keys) = self.up.as_ref().filter(|_| direction == 0) {
             return keys;
         }
         &self.default
@@ -62,6 +112,8 @@ impl Channeling {
         let (me, class) = (a.clone(), self.clone());
         let keys = self.keys(b, a).clone();
         let skip = recover && self.skip_on_recovery || self.first_only && !b.ability(a).cast.first;
+        b.behaviour_mut::<Sequence>(a, i).finished = false;
+        let mut interrupted = recover;
         let mut phase = 0;
         let run = Routine::new(move |b| {
             loop {
@@ -77,6 +129,10 @@ impl Channeling {
                     }
                     1 => {
                         if !keys[1].is_empty() {
+                            if std::mem::take(&mut interrupted) {
+                                phase = 1;
+                                return Step::Child(wait_for_fixed_seconds(b.delta_play_time()));
+                            }
                             b.play_ability_clip(&me, &keys[1], 1.);
                         }
                         if class.wait_finish {
@@ -94,7 +150,7 @@ impl Channeling {
                         if class.attack_finish && class.finish_delay.is_none() {
                             b.emit(UnitEvent::AttackFinished, owner, Arg::Ability(me.clone()));
                         }
-                        if let Some(wait) = class.end_delay {
+                        if let Some(wait) = class.end_delay.filter(|_| !keys[2].is_empty()) {
                             return Step::Child(wait_for_fixed_seconds(wait));
                         }
                     }
@@ -149,7 +205,11 @@ impl BehaviourClass for Channeling {
         .as_float();
         let keys = self.keys(b, a);
         let id = b.ability_owner(a);
-        let (begin, x) = b.clip_time(id, &keys[0]).unwrap_or((0., 1.));
+        let (begin, x) = if self.first_only && !b.ability(a).cast.first {
+            (0., 1.)
+        } else {
+            b.clip_time(id, &keys[0]).unwrap_or((0., 1.))
+        };
         let (end, y) = b.clip_time(id, &keys[2]).unwrap_or((0., 1.));
         let scale = if begin + end < total || begin + end == 0. {
             1.
@@ -164,13 +224,11 @@ impl BehaviourClass for Channeling {
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
         let id = b.ability_owner(a);
         if self.front {
-            b.face_to(id, (0., -1.), false, false);
-        } else if self.face_default && !b.is_enemy(id) {
-            b.face_to(id, b.character(id).deployment(), false, false);
+            b.face_front(id, false);
+        } else if self.face_default {
+            b.face_direction(id, false);
         }
-        let state = b.behaviour_mut::<Sequence>(a, i);
-        state.finished = false;
-        if state.listeners.is_empty() {
+        if b.behaviour::<Sequence>(a, i).listeners.is_empty() {
             for on in [true, false] {
                 for event in [
                     UnitEvent::Stunned(on),

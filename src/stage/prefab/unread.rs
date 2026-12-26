@@ -10,19 +10,19 @@ use std::collections::HashSet;
 const UNREAD: &[(&str, Unused, &[&str])] = &[
     // The record names its class.
     ("m_Script", Native, &["m_Name", "m_Script"]),
-    // Every ability. The first is for the preview of an operator (268A1F8), which has the buffs of its talents
-    // alone. The other names a sound (2689814).
     (
-        "_metadata",
+        "_triggerDelta",
         Battle,
-        &["_attachPassiveBuffsOnDummy", "_overrideSignalId"],
+        &[
+            "_addSpellCntToAllHitSignalId",
+            "_addSpellCntToAllSignalId",
+            "_addSpellCntToLastSignalId",
+            "_addSpellCntToSignalId",
+            "_onlyTrigAudioSignalForFirstHit",
+            "_onlyTrigAudioSignalForFirstSpell",
+            "_onlyTrigAudioSignalForFirstOne",
+        ],
     ),
-    // By this name a node finds an ability (2688A3C).
-    ("blackboardPrefix", P6, &["namedAsAlias"]),
-    // The readers accept no `_timeMode` LOAD_FROM_BLACKBOARD (306B1A8).
-    ("_animKey", Native, &["_cooldownKey"]),
-    // 306AC64, 306AF8C, 306C3A4.
-    ("_animKey", T12, &["_affectedBySlowDown"]),
     ("SerializedState", Native, &["SerializedObjectReferences"]), // An empty state refers to none.
     (
         "_createEffectOnDummy",
@@ -30,14 +30,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         &["_createEffectOnDummy", "_effects"],
     ),
     ("_forceTick", Battle, &["_effects"]),
-    ("_forceTick", Native, &["_interval"]), // 307D53C.
-    (
-        "_alsoInterruptCurrentSubAbility",
-        Native,
-        &["_interruptableSubAbilityIndice"], // 3069558.
-    ),
-    // It only names the bound that an entry `cnt` of the board replaces (309C5C4), which none has.
-    ("_useBlockAsMin", Native, &["_useBlockAsMin"]),
     // The selectors: only under a flag that must be zero (2B256B8, 2B25754, 2B25610).
     (
         "_targetSide",
@@ -200,12 +192,10 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
             "_addIndexToSignalId", // The name of a sound (2BC9F10).
             "_alwaysHideHp",
             "_alwaysHideSp",
-            "_extraRangesToShow",
             "_hideUIAttackRange",
             "_includeIndexZero",
             "_overrideDeadEffect",
             "_overrideStartEffect",
-            "_rangeToShow",
         ],
     ),
     // The animators. The bake record has the mount points of each clip.

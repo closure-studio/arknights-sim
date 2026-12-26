@@ -86,8 +86,6 @@ const PARALLEL_GROUP: &[(&str, i32)] = &[
 /// An ability of `_commonAbilities`, of a group there or of a talent that a node of a buff casts.
 pub(in crate::stage) struct ActivePrefab {
     path_id: i64,
-    /// Its search name (2688A3C), if no other ability of the prefab has it.
-    pub name: Option<String>,
     pub cast: ActiveCast,
     /// The `_buffs` of the BuffAfterAffecting beside it.
     pub after: Vec<Request>,
@@ -204,7 +202,6 @@ impl ActivePrefab {
         let index = known.len();
         known.push(Self {
             path_id: ability.id,
-            name: unique_name(h, ability),
             cast: cast?,
             after: after.transpose()?.unwrap_or_default(),
         });
@@ -241,22 +238,6 @@ impl ActivePrefab {
 /// The name of a class without its namespace.
 pub(super) fn short(class: &str) -> &str {
     class.rsplit('.').next().expect("a class has a name")
-}
-
-/// The search name of `ability`: its alias, or the name of its object (2688A3C).
-fn unique_name(h: &Hierarchy<'_>, ability: &Component<'_>) -> Option<String> {
-    let name = |c: &Component<'_>| {
-        let alias = c.data.get("_metadata").ok()?;
-        let alias = alias.value("namedAsAlias")?.as_str()?;
-        let object = h.nodes[c.owner].name;
-        Some(if alias.is_empty() { object } else { alias }.to_owned())
-    };
-    let own = name(ability)?;
-    let named = h
-        .components
-        .values()
-        .filter(|c| name(c).as_ref() == Some(&own));
-    (named.count() == 1).then_some(own)
 }
 
 /// The animation of an AnimatedActionToOwnerAbility, its cap, and whether it waits for no event. Its own
