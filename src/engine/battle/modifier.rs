@@ -2,7 +2,7 @@ use super::{BattleController, Reason, Written};
 use crate::engine::context::{AttackInfo, Layer};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Arg, BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
-use crate::entity::{Base, Content, DamageType, HitBuff, Spared};
+use crate::entity::Spared;
 use crate::stage::SpSource;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -17,70 +17,8 @@ pub(crate) struct HpSwitches {
 }
 
 impl BattleController {
-    /// A hit on `target`. `source` is `None` for a unit that is no object any more, and `atk` the
-    /// attack that it had when it struck or launched.
-    pub(crate) fn deal(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        atk: Fp,
-        content: &Content,
-    ) {
-        // The list of the attachments of a source that has left is empty (93-p56b battle 0, F1699).
-        let left = source.is_none_or(|id| !self.alive_or_reborn(id));
-        for HitBuff { buff, attached } in content.buffs.iter() {
-            if !(*attached && left) {
-                self.new_buff(target, source, buff);
-            }
-        }
-        let mut modifier = self.hit(source, target, atk, content);
-        self.apply_modifier(target, &mut modifier, false);
-    }
-
-    /// The modifier that a hit makes, by the services of BattleUtil.
-    pub(crate) fn hit(
-        &mut self,
-        source: Option<InstanceId>,
-        target: InstanceId,
-        atk: Fp,
-        content: &Content,
-    ) -> Modifier {
-        let atk = match content.base {
-            Base::Current => source.map_or(atk, |id| self.unit(id).atk()),
-            Base::Launch { .. } => atk,
-            Base::TargetMaxHp => self.unit(target).max_hp(),
-        };
-        let mut info = AttackInfo::new(atk, content.damage, content.scale);
-        let own = ObjectPtr::new(self, target);
-        if content.damage == DamageType::Heal {
-            // CalculateHeal 2735C0C, of which no buff hears (2735CB0-CC).
-            let value = self.unit(target).calculate(&info, None);
-            return Modifier::heal(value, source.map(|id| ObjectPtr::new(self, id)), own);
-        }
-        let by = match content.base {
-            Base::Launch { sourced } => {
-                // CalculateCachedAtkDamageFromProjectile 2BF8A2C forgets the source only after its event.
-                if let Some(source) = source {
-                    let event = BuffEvent::CalculateCachedProjectileDamage;
-                    self.raise_attack(event, source, target, &mut info);
-                }
-                source.filter(|_| sourced)
-            }
-            Base::Current | Base::TargetMaxHp => source,
-        };
-        let hears = !matches!(content.base, Base::Launch { .. });
-        let value = self.calculate_damage(by, target, &mut info, hears);
-        if hears && by.is_some() {
-            // CalculateDamageBySource 2BF8654 does it again for the bare attack (2BF87F8). Only the user
-            // interface reads the result, originValue.
-            let mut bare = AttackInfo::new(atk, content.damage, Fp::from(1));
-            self.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
-        }
-        Modifier::damage(value, &info, by.map(|id| ObjectPtr::new(self, id)), own)
-    }
-
     /// BattleFormula.CalculateDamage 2734A9C, of which the `target` hears, and the `source` if it `hears`.
-    pub(super) fn calculate_damage(
+    pub(crate) fn calculate_damage(
         &mut self,
         source: Option<InstanceId>,
         target: InstanceId,
@@ -101,7 +39,7 @@ impl BattleController {
     }
 
     /// The buffs of `owner` hear of `event` of an attack on `target`, which can change `info`.
-    fn raise_attack(
+    pub(crate) fn raise_attack(
         &mut self,
         event: BuffEvent,
         owner: InstanceId,
@@ -199,6 +137,9 @@ impl BattleController {
         }
         if !force && self.is_unhurtable(id, modifier) {
             modifier.cancel(CancelReason::Unhurtable);
+        }
+        if self.missed_attack(modifier, force) {
+            modifier.cancel(CancelReason::Miss);
         }
         // SpController.OnTakeDamage 27C6298.
         if !modifier.is_cancelled() && !modifier.ignore_for_sp {

@@ -1,8 +1,4 @@
-use super::AbilityBuff;
-use super::ability::{
-    Ability, AbilityData, AbilityGroup, AbilityId, Attack, DamageType, Grouping, Mode, Playing,
-    Replacement, Searches, TriggerId,
-};
+use super::ability::*;
 use super::attributes::{
     Attribute, Attributes, Panel, attack_time, ep_period, hp_period, sp_period,
 };
@@ -13,11 +9,12 @@ use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
+use super::{Clips, Playback, Searches, TriggerId};
 use crate::engine::context::AttackInfo;
+use crate::engine::{Blackboard, ability::AttackHooks};
 use crate::engine::{
-    BattleEvent, BuffId, EventPool, Fp, HitRangeProvider, InstanceId, Listener, ObjectPtr,
-    PeriodicTicker, PlayerSide, PrecisePeriodicTimer, RangeRef, Reason, SelectorRef, TriggerRef,
-    TweenId, UnitClass, UnitEvent, UnitTweens,
+    EventPool, Fp, HitRangeProvider, InstanceId, PeriodicTicker, PlayerSide, PrecisePeriodicTimer,
+    RangeRef, Reason, SelectorRef, TriggerRef, TweenId, UnitClass, UnitEvent, UnitTweens,
 };
 use crate::math::{EPS, Vec2, norm};
 use crate::read::LoadError;
@@ -39,28 +36,27 @@ pub(crate) struct Body {
 #[derive(Clone)]
 pub(crate) struct Combat {
     pub body: Body,
-    /// One per distinct path ID over all modes, which refer to them by index.
-    pub abilities: Vec<AbilityData>,
+    pub abilities: Vec<AbilitySpec>,
     pub searches: Arc<Searches>,
-    pub modes: Vec<ModeEntry>,
-    /// `defaultModeIndex` 2B5A710, the entry that a unit starts in.
+    pub modes: Vec<ModeSpec>,
     pub default_mode: usize,
-    /// The ability of a CastSkill, which is attached in every mode.
-    pub strike: Option<AbilityId>,
-    /// The abilities of `_commonAbilities` and of the talents that a node casts, and the children of a
-    /// group that is `strike`. They are attached in every mode, and none is an attack.
-    pub commons: Vec<AbilityId>,
-    /// The side its graphic faces until it is turned.
+    pub strike: Option<ComponentKey>,
+    pub commons: Vec<ComponentKey>,
+    pub assigned: Vec<(ComponentKey, Assignment)>,
+    pub trait_board: Option<Arc<Blackboard>>,
+    pub clips: Clips,
     pub left: bool,
 }
-/// One entry of `_modes`.
 #[derive(Clone)]
-pub(crate) struct ModeEntry {
-    /// Entries with the same one are the same mode.
+pub(crate) struct ModeSpec {
     pub path_id: i64,
-    /// Why a run cannot execute the mode, which is never the case for the first entry and the one
-    /// that a unit starts in.
-    pub slots: Result<Mode, Refusal>,
+    pub refusal: Option<Refusal>,
+    pub combat: Option<ComponentKey>,
+    pub attack: Option<ComponentKey>,
+    pub trigger: Option<TriggerId>,
+    pub generals: Vec<ComponentKey>,
+    pub animations: Arc<[(Arc<str>, Arc<str>)]>,
+    pub data: Assignment,
 }
 /// Why a run cannot execute a mode.
 #[derive(Clone, Debug)]
@@ -116,7 +112,7 @@ impl BattleSide {
 /// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset
 /// 27BF880 nor Entity.Init writes these before a talent or the birth can read them. The unit itself has another
 /// ID then, as no plain reference to it lasts that long.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Kept {
     pub hp: Fp,
     pub es: Fp,
@@ -124,6 +120,7 @@ pub(crate) struct Kept {
     pub max_es_ratio: Fp,
     pub face_to: Vec2,
     pub direction: u8,
+    pub parts: Vec<AbilityRef>,
 }
 
 #[derive(Clone)]
@@ -147,7 +144,12 @@ pub(crate) struct Unit {
     pub player_side: PlayerSide,
     pub side: BattleSide,
     pub body: Option<Body>,
-    pub abilities: Vec<Ability>,
+    pub combat: Arc<Combat>,
+    pub parts: Vec<AbilityRef>,
+    pub attached: Vec<AbilityRef>,
+    pub attachments: Vec<Attachment>,
+    pub trait_board: Option<Arc<Blackboard>>,
+    pub dummy: bool,
     /// What it finds its targets with, and each part of it in the battle.
     pub searches: Arc<Searches>,
     pub ranges: Vec<RangeRef>,
@@ -155,32 +157,31 @@ pub(crate) struct Unit {
     pub triggers: Vec<TriggerRef>,
     /// Who limits from where it can be hit (HitRangeManager, 27C4DA8), by name.
     pub hit_ranges: Vec<(Arc<str>, Arc<dyn HitRangeProvider>)>,
-    pub modes: Vec<ModeEntry>,
+    pub modes: Vec<Mode>,
     /// Index of the current mode. Its abilities are attached, and `replacement`.
     pub mode: usize,
     /// The mode that it returns to when a buff no longer holds another one (2BC7A80).
     pub default_mode: usize,
     /// Character +3E0: the attack of the skill that stands in for the one of the mode.
-    pub replacement: Option<Replacement>,
-    /// As [`Combat::strike`].
-    pub strike: Option<AbilityId>,
-    /// As [`Combat::commons`].
-    pub commons: Vec<AbilityId>,
-    /// What the others of its common abilities put on it at its birth.
-    pub passives: Vec<AbilityBuff>,
+    pub replacement: Option<Replaced>,
+    pub commons: Vec<AbilityRef>,
+    pub dynamics: Vec<Dynamic>,
+    pub attack_hooks: AttackHooks,
+    pub attack_override: Option<AbilityRef>,
+    pub combat_override: Option<AbilityRef>,
+    pub last_attack: Option<AbilityRef>,
+    pub escape: Fp,
+    pub clips: Arc<Clips>,
+    pub playback: Option<Playback>,
     pub buffs: Buffs,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
-    pub playing: Option<Playing>,
     /// m_stateMachine.
     pub machine: StateMachine,
     /// Why it leaves, once it does: Entity.finishReason.
     pub finish_reason: Option<Reason>,
     /// m_delayToRecycle: how long it stays an object after that, in seconds.
     pub recycle_delay: f32,
-    /// The ability and the targets that its last search has found for ATTACK, which takes them as it is
-    /// entered.
-    pub found: Option<(AbilityId, InstanceId)>,
     /// Where it was last told to face (m_currentLOrR, m_currentUOrD); [`Self::pose`] is what shows.
     pub left: bool,
     pub back: bool,
@@ -208,6 +209,7 @@ impl Unit {
             max_es_ratio: self.max_es_ratio,
             face_to: self.face_to,
             direction: self.direction,
+            parts: self.parts.clone(),
         }
     }
     /// What it has of `attribute` now.
@@ -379,12 +381,6 @@ impl Unit {
                 let period = ep_period(|own| self.get(own));
                 self.ep.timer.retime(period);
             }
-            Attribute::AttackSpeed | Attribute::BaseAttackTime => {
-                for ability in self.attached() {
-                    let attack_time = self.attack_time();
-                    self.abilities[ability.0].retime(attack_time);
-                }
-            }
             // Read where they are used.
             _ => {}
         }
@@ -401,14 +397,6 @@ impl Unit {
         let period = hp_period(|own| self.get(own));
         self.recovery.retime(period);
     }
-    /// Whether an end animation follows the clips of an attack in a mode that can become current.
-    pub fn has_end_animation(&self) -> bool {
-        let mut modes = self.modes.iter().filter_map(|m| m.slots.as_ref().ok());
-        modes.any(|mode| {
-            let mut abilities = mode.abilities();
-            abilities.any(|ability| self.abilities[ability.0].attack.ends())
-        })
-    }
     pub fn new(
         class: Arc<dyn UnitClass>,
         panel: Panel,
@@ -417,9 +405,7 @@ impl Unit {
         combat: Combat,
         kept: Kept,
     ) -> Self {
-        let abilities = combat.abilities.into_iter();
         let get = |own| panel.get(own);
-        let attack_time = attack_time(get);
         Self {
             class,
             inited: false,
@@ -434,29 +420,38 @@ impl Unit {
             player_side,
             side,
             body: Some(combat.body),
-            abilities: abilities.map(|a| Ability::new(a, attack_time)).collect(),
+            parts: kept.parts,
+            attached: Vec::new(),
+            attachments: Vec::new(),
+            dummy: false,
+            trait_board: combat.trait_board.clone(),
             attributes: Attributes::new(panel),
-            searches: combat.searches,
+            searches: combat.searches.clone(),
             ranges: Vec::new(),
             selectors: Vec::new(),
             triggers: Vec::new(),
             hit_ranges: Vec::new(),
-            modes: combat.modes,
+            modes: Vec::new(),
             mode: combat.default_mode,
             default_mode: combat.default_mode,
             replacement: None,
-            strike: combat.strike,
-            commons: combat.commons,
-            passives: Vec::new(),
+            commons: Vec::new(),
+            dynamics: Vec::new(),
+            last_attack: None,
+            attack_override: None,
+            combat_override: None,
+            attack_hooks: AttackHooks::default(),
+            clips: Arc::new(combat.clips.clone()),
+            playback: None,
+            escape: Fp::from(0),
             buffs: Buffs::default(),
             events: EventPool::default(),
-            playing: None,
             machine: StateMachine::new(),
             finish_reason: None,
             // 2B87378, 2B69F68.
             recycle_delay: 1.,
-            found: None,
             left: combat.left,
+            combat: Arc::new(combat),
             back: false,
             unturned: true,
             face_to: kept.face_to,
@@ -467,26 +462,6 @@ impl Unit {
             turn: None,
         }
     }
-    /// `_UpdateCooldownFromSubAbilities` of each group, of the cooldowns that its children have in
-    /// DoSetData, before they attach: the sum in a sequence (3068804) and the longest in parallel
-    /// (30639AC). That of an animated action comes from its clip as it attaches, so a new object has none
-    /// yet, and one that is used `again` has kept it (100-p57-k, seq 93622 and 626930).
-    pub fn time_groups(&mut self, again: bool) {
-        for i in 0..self.abilities.len() {
-            if let Attack::Group(group) = &self.abilities[i].attack {
-                let children = group.children.iter().map(|child| &self.abilities[child.0]);
-                let known = children.filter(|a| again || matches!(a.attack, Attack::Buffs { .. }));
-                let periods = known.map(|a| a.cooldown.period);
-                let period = match group.kind {
-                    Grouping::Sequence { .. } => periods.fold(Fp::from(0), |sum, own| sum + own),
-                    Grouping::Parallel => periods.fold(Fp::from(0), Fp::max),
-                };
-                self.abilities[i].cooldown.period = period;
-            }
-        }
-    }
-    /// FaceSwitcher.StartSwitch 26A6150. `to` is the parsed direction, which with the face before it
-    /// decides the way round (2BFF368). The first direction and a forced one show at once.
     fn switch(
         &mut self,
         (left, back): (bool, bool),
@@ -561,96 +536,17 @@ impl Unit {
     }
     /// The entry `mode`, if the unit has it and is in another one. SwitchMode does nothing for any
     /// other index (2BC7A1C-30) and for the current mode, whichever index names it (2BC7750-70).
-    pub fn other_mode(&self, mode: usize) -> Option<&ModeEntry> {
-        let next = self.modes.get(mode)?;
-        (next.path_id != self.modes[self.mode].path_id).then_some(next)
+    pub fn other_mode(&self, mode: usize) -> Option<&ModeSpec> {
+        let modes = &self.combat.modes;
+        let next = modes.get(mode)?;
+        (next.path_id != modes[self.mode].path_id).then_some(next)
     }
-    /// Unit.get_currentModeIndex 2BC38C0: a mode keeps the first index that names it
-    /// (UnitMode.InitOnce 2BD0F58).
     pub fn mode_index(&self) -> usize {
-        let current = self.modes[self.mode].path_id;
-        let mut modes = self.modes.iter();
-        let first = modes.position(|mode| mode.path_id == current);
-        first.expect("the current mode is one of them")
-    }
-    /// The slots of the current mode.
-    pub fn slots(&self) -> Mode {
-        *self.modes[self.mode]
-            .slots
-            .as_ref()
-            .expect("only an executable mode becomes current")
-    }
-    /// Every ability that counts down: that of the skill and the common ones, then the attacks.
-    pub fn attached(&self) -> impl Iterator<Item = AbilityId> + use<> {
-        let commons = self.commons.clone();
-        self.strike.into_iter().chain(commons).chain(self.attacks())
-    }
-    /// The abilities of the current mode and the one that stands in for its attack.
-    pub fn attacks(&self) -> impl Iterator<Item = AbilityId> + use<> {
-        let replacement = self.replacement.map(|by| by.ability);
-        self.slots().abilities().chain(replacement)
-    }
-    /// Unit.TryFindFirstAttachedAbility: loading gives a name to one ability only.
-    pub fn named(&self, name: &str) -> Option<AbilityId> {
-        let named = |ability: &Ability| ability.name.as_deref() == Some(name);
-        self.abilities.iter().position(named).map(AbilityId)
-    }
-    /// Ability.get_isAffecting. A parallel group with `_alsoCheckChildrenAffecting` has an effect as long
-    /// as any child does (306303C).
-    pub fn affects(&self, ability: AbilityId) -> bool {
-        let ability = &self.abilities[ability.0];
-        let child = match &ability.attack {
-            Attack::Group(AbilityGroup {
-                children,
-                kind: Grouping::Parallel,
-                ..
-            }) => children.iter().any(|&child| self.affects(child)),
-            _ => false,
-        };
-        child || ability.affects()
-    }
-    /// Ability.get_isReady 2688E94 of an attached ability: it is cooled down and has no effect.
-    pub fn ready(&self, ability: AbilityId) -> bool {
-        self.abilities[ability.0].cooldown.ready() && !self.affects(ability)
-    }
-    /// Character.attack and attackTrigger 2B5B4F4: those of the replacement, if there is one. Without
-    /// a trigger of its own it takes the target of the other.
-    pub fn attack(&self) -> Option<(AbilityId, TriggerId)> {
-        let (ability, trigger) = self.slots().attack?;
-        Some(match self.replacement {
-            Some(by) => (by.ability, by.trigger.unwrap_or(trigger)),
-            None => (ability, trigger),
-        })
-    }
-    /// Character.RegisterReplacement 2B67044 and Ability.UpdateCooldownToMatch 268AA1C: `by` takes
-    /// over what is left of the cooldown.
-    pub fn replace_attack(&mut self, by: Replacement) {
-        let (current, _) = self.attack().expect("every mode of an operator attacks");
-        let left = self.abilities[current.0].cooldown.remaining;
-        let attack_time = self.attack_time();
-        let ability = &mut self.abilities[by.ability.0];
-        ability.attach(attack_time);
-        ability.cooldown.remaining = left;
-        self.replacement = Some(by);
-    }
-    /// Character.ClearReplacement 2B671B0: the attack of the mode takes the cooldown back.
-    pub fn restore_attack(&mut self) {
-        let by = self
-            .replacement
-            .take()
-            .expect("only a replaced attack is restored");
-        let left = self.abilities[by.ability.0].cooldown.remaining;
-        let (own, _) = self.attack().expect("every mode of an operator attacks");
-        self.abilities[own.0].cooldown.remaining = left;
-    }
-    /// ActivateMode 2BCBB8C attaches the abilities of the next mode, none of which is casting.
-    /// Each timer is at zero then, whatever was left. The triggers are not reset.
-    pub fn attach(&mut self, mode: usize) {
-        self.mode = mode;
-        let attack_time = self.attack_time();
-        for ability in self.slots().abilities() {
-            self.abilities[ability.0].attach(attack_time);
-        }
+        let modes = &self.combat.modes;
+        modes
+            .iter()
+            .position(|m| m.path_id == modes[self.mode].path_id)
+            .unwrap()
     }
     /// Entity.baseForceLevel 27B4A7C.
     pub(crate) fn force_level(&self) -> i32 {
@@ -677,20 +573,7 @@ pub(crate) struct Character {
     pub tile: crate::stage::GridPosition,
     /// BornState.m_remainingTime.
     pub born_remaining: Fp,
-    /// Until when it stays in ATTACK without a target (AttackState +18): `_escapeTime` after the
-    /// end of its last cast.
-    pub escape: Fp,
     pub blocked: Vec<InstanceId>,
-    /// The buffs that the talents below its current mode have put on it and then on others, and those
-    /// of its global aura, each with the index of its talent (Ability +78, AuraAbility +180,
-    /// GlobalAuraAbility +178) and the unit that has it. One that is gone with its unit stays listed,
-    /// as natively, and is left alone. A unit that did not take the buff, or that an aura has met while it
-    /// was `AllyTargetFree`, is listed without one.
-    pub granted: Vec<(usize, ObjectPtr, Option<BuffId>)>,
-    /// How its global auras listen to the pool of the battle.
-    pub listeners: Vec<(BattleEvent, Listener)>,
-    /// The buffs that the ToggleablePassiveBuffAbility of its trait has put on it, while that is on.
-    pub toggled: Option<Vec<BuffId>>,
     pub search: PeriodicTicker,
     /// The side it blocks (blockSideMask 2B5C934), whichever it attacks. `None` on a tile where it
     /// blocks no one.
@@ -701,7 +584,7 @@ pub(crate) struct Character {
 }
 /// MapUtil.ParseDirection (2BFEB54): 0 up, 1 right, 2 down or 3 left, the first of the nearest.
 /// `sideways` favours right and left.
-pub(super) fn parse_direction(to: Vec2, sideways: f32) -> u8 {
+pub(crate) fn parse_direction(to: Vec2, sideways: f32) -> u8 {
     let (x, y) = norm(to);
     let mut nearest = (y, 0);
     for (dot, direction) in [(sideways + x, 1), (-y, 2), (sideways - x, 3)] {
@@ -716,6 +599,7 @@ impl Character {
     /// Character.States.State.
     pub(crate) const IDLE: i32 = 1;
     pub(crate) const ATTACK: i32 = 2;
+    pub(crate) const COMBAT: i32 = 3;
     pub(crate) const SKILL: i32 = 4;
     pub(crate) const STUN: i32 = 5;
     pub(crate) const DEAD: i32 = 6;
@@ -807,11 +691,11 @@ mod tests {
                 hit: [[0.; 3]; 2],
             },
             abilities: vec![],
-            triggers: vec![],
-            modes: vec![ModeEntry {
-                path_id: 1,
-                slots: Ok(Mode::default()),
-            }],
+            searches: Arc::default(),
+            modes: vec![],
+            assigned: vec![],
+            trait_board: None,
+            clips: Clips::default(),
             default_mode: 0,
             strike: None,
             commons: vec![],

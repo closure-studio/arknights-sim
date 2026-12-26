@@ -118,9 +118,9 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         (
             TEMPLATES,
             format!("{AFTER}/1/_buff/isDamageMissable"),
-            json!(true),
-            MissingPart,
-            format!("{muso}[1]._buff.isDamageMissable: require false"),
+            json!("yes"),
+            BadData,
+            format!("{muso}[1]._buff.isDamageMissable: expected boolean"),
         ),
         (
             TEMPLATES,

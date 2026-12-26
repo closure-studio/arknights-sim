@@ -126,13 +126,17 @@ impl UnitClass for EnemyClass {
     fn enter_state(&self, battle: &mut BattleController, id: InstanceId, last: i32) {
         // What the state plays takes the place of the clip of an attack by one without events, which loading
         // checks (`FighterData::check_replacements`).
-        battle.unit_mut(id).playing = None;
+        battle.unit_mut(id).playback = None;
         let state = battle.enemy(id).state();
         match state {
             // 2B9260C.
             Some(EnemyState::Attack) => battle.enter_attack(id, last),
             // 2B94B38.
-            Some(EnemyState::Combat) => battle.act(id, true),
+            Some(EnemyState::Combat) => {
+                if battle.can_start_channel(id, crate::engine::ability::Channel::Combat) {
+                    battle.start_channel(id, crate::engine::ability::Channel::Combat, true);
+                }
+            }
             // 2B96310, 2B99970. Its coroutine only fades the graphic.
             Some(EnemyState::Frozen | EnemyState::Disappear) => {
                 if state == Some(EnemyState::Frozen) {
@@ -169,7 +173,12 @@ impl UnitClass for EnemyClass {
         let state = battle.enemy(id).state();
         match state {
             // 2B92D10, 2B953A4.
-            Some(EnemyState::Attack | EnemyState::Combat) => battle.interrupt(id),
+            Some(EnemyState::Attack) => {
+                battle.interrupt_channel(id, crate::engine::ability::Channel::Attack)
+            }
+            Some(EnemyState::Combat) => {
+                battle.interrupt_channel(id, crate::engine::ability::Channel::Combat)
+            }
             // 2B96670, 2B99B5C.
             Some(EnemyState::Frozen | EnemyState::Disappear) => {
                 if state == Some(EnemyState::Frozen) {
@@ -191,6 +200,8 @@ impl UnitClass for EnemyClass {
 
     /// The OnTick of the state that the enemy is in at first, then that of its machine (2B9081C).
     fn tick_state(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
+        let attack = battle.casting_channel(id, crate::engine::ability::Channel::Attack);
+        let combat = battle.casting_channel(id, crate::engine::ability::Channel::Combat);
         let e = battle.enemy_mut(id);
         let abnormal = e.abnormal_state().map(|state| state as i32);
         let next = abnormal.unwrap_or(StateMachine::DEFAULT);
@@ -219,11 +230,11 @@ impl UnitClass for EnemyClass {
                     }
                 }
             }
-            Some(EnemyState::Attack) if !e.casts() => {
+            Some(EnemyState::Attack) if !attack => {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
-            Some(EnemyState::Combat) if !e.casts() => match e.blocker {
-                Some(_) => battle.act(id, false),
+            Some(EnemyState::Combat) if !combat => match e.blocker {
+                Some(_) => battle.next_channel(id, crate::engine::ability::Channel::Combat),
                 None => battle.request_state(id, StateMachine::DEFAULT),
             },
             // 2B95664, 2B9651C. What holds the state asks for the same one, which changes nothing.

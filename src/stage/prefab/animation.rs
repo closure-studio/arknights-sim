@@ -1,6 +1,6 @@
 //! The animation resources of a unit: what its animators, spine records and bake record hold.
 use super::*;
-use crate::entity::Track;
+use crate::entity::{Animation, Clips, Graphic, Marker, Muzzle, Timeline, Track};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -23,6 +23,8 @@ struct Row {
     /// which matters only to an ability that plays it.
     plays: Option<(String, bool)>,
     unique: bool,
+    speed: f32,
+    looping: bool,
 }
 /// The resources of one animation, judged only when an ability plays it.
 #[derive(Default)]
@@ -30,6 +32,8 @@ pub(super) struct ClipData {
     invalid: Option<(&'static str, Rule)>,
     pub(super) duration: Option<f32>,
     pub(super) event: Option<f32>,
+    times: Vec<Option<f32>>,
+    events: BTreeMap<String, Vec<(f32, Marker)>>,
     /// The faces with events.
     faces: BTreeSet<String>,
     /// The faces that have it: each clip of a face has a hit mount point.
@@ -203,6 +207,8 @@ impl Animations {
             let Ok(key) = text("animKey") else {
                 continue;
             };
+            let rate = speed.as_ref().map_or(0., |&x| f32::from_bits(x));
+            let looping = looped.as_ref().is_ok_and(|&x| x != 0);
             let plays = || -> Result<_> {
                 let (name, looped, speed) = (name?, looped?, f32::from_bits(speed?));
                 let plain = looped == 0 && speed == 1.;
@@ -217,19 +223,63 @@ impl Animations {
             known.or_insert(Row {
                 plays,
                 unique: true,
+                speed: rate,
+                looping,
             });
         }
         Ok(())
+    }
+
+    pub(super) fn runtime(&self, graphic: Graphic) -> Clips {
+        let mut table = Clips::default();
+        for (key, row) in &self.rows {
+            let Some((name, _)) = &row.plays else {
+                continue;
+            };
+            let clip = &self.clips[name];
+            let mut faces = [None, None];
+            for (i, &face) in self.faces.unwrap_or_default().iter().enumerate() {
+                let Some(&Some(duration)) = clip.times.get(i) else {
+                    continue;
+                };
+                let events = clip.events.get(face).cloned().unwrap_or_default();
+                faces[i] = Some(Arc::new(Timeline {
+                    duration,
+                    markers: events.into(),
+                }));
+            }
+            if self.faces.is_some_and(|f| f.len() == 1) {
+                faces[1] = faces[0].clone();
+            }
+            if faces.iter().all(Option::is_none) || row.speed <= 0. || !row.speed.is_finite() {
+                continue;
+            }
+            let muzzle = self
+                .muzzles(clip)
+                .map(|faces| Arc::new(Muzzle { graphic, faces }));
+            table.0.insert(
+                Arc::from(key.as_str()),
+                Arc::new(Animation {
+                    faces,
+                    muzzle,
+                    speed: row.speed,
+                    looping: row.looping,
+                }),
+            );
+        }
+        table
     }
 
     fn clip_mut(&mut self, name: &str) -> &mut ClipData {
         self.clips.entry(name.into()).or_default()
     }
 
-    pub(super) fn spine(&mut self, file: &Path, v: &Value) {
+    pub(super) fn spine(&mut self, face: usize, file: &Path, v: &Value) {
         let mut seen = BTreeSet::new();
         for (name, time) in clips(file, v) {
             let clip = self.clip_mut(name);
+            clip.times.resize(face + 1, None);
+            clip.times[face] = time;
             if !seen.insert(name)
                 || !time.is_some_and(|t| clip.duration.replace(t).is_none_or(|old| old == t))
             {
@@ -253,8 +303,30 @@ impl Animations {
 
     fn events(&mut self, file: &Path, v: &Value) {
         for event in v["events"].as_array().into_iter().flatten() {
-            // An ability hears of OnAttack alone: Start brings OnStart, and the wait goes on (100-p57-k,
-            // seq 169902-172978).
+            let [face, name] = [0, 1].map(|i| event[i].as_str().unwrap_or_default());
+            let clip = self.clip_mut(name);
+            let values = clip.events.entry(face.into()).or_default();
+            let times = event[2].as_array().into_iter().flatten();
+            for (time, marker) in times.zip(event[3].as_array().into_iter().flatten()) {
+                let marker = match marker.as_str() {
+                    Some("OnAttack") => Marker::Attack,
+                    Some("OnAttackFinished") => Marker::AttackFinished,
+                    Some("OnStart") => Marker::Start,
+                    Some("OnAbilityAnimEnd") => Marker::End,
+                    _ => continue,
+                };
+                if let Some(t) = plain(file, time)
+                    .bits()
+                    .ok()
+                    .map(f32::from_bits)
+                    .filter(|t| t.is_finite() && *t >= 0.)
+                {
+                    values.push((t, marker));
+                } else {
+                    clip.invalid = Some(("events", Data("require finite nonnegative event times")));
+                }
+            }
+            values.sort_by(|x, y| x.0.total_cmp(&y.0));
             let names = event[3].as_array().filter(|names| !names.is_empty());
             if names.is_some_and(|names| names.iter().all(|name| name != "OnAttack")) {
                 continue;

@@ -1,13 +1,10 @@
 use super::{BattleController, Reason};
 use crate::engine::BuffEvent;
 use crate::engine::context::Layer;
-use crate::engine::{
-    Arg, BattleEvent, Buff, Flag, Fp, InstanceId, Listener, ObjectPtr, UnitEvent, Validator,
-};
+use crate::engine::{Arg, BattleEvent, BoardRef, Buff, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::{
-    AbilityBuff, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits, RangeId, Unit,
+    AbilityBuff, BuffData, BuffState, BuffTemplate, Buffs, FLAGS, Given, Joined, Limits,
 };
-use crate::stage::{Among, Aura};
 use crate::trace::{Event, token};
 use std::fmt;
 use std::sync::Arc;
@@ -71,7 +68,6 @@ impl BattleController {
         buff: Buff,
     ) -> Result<Option<BuffId>, BuffError> {
         self.require_on_field("add_buff", target);
-        let unit = self.unit(target);
         let mut unread = buff.modifiers.iter();
         let unread = unread.find_map(|own| own.attribute.row().missing);
         let mut flags = buff.flags.iter();
@@ -80,13 +76,8 @@ impl BattleController {
             Some(("key", "require one word without control characters"))
         } else if let Some(rule) = unread {
             Some(("modifiers", rule.text()))
-        } else if let Some(rule) = unheard {
-            Some(("flags", rule.text()))
-        } else if buff.changes_attack_time() && unit.has_end_animation() {
-            let rule = "require no AttackSpeed or BaseAttackTime on a unit with an end animation";
-            Some(("modifiers", rule))
         } else {
-            None
+            unheard.map(|rule| ("flags", rule.text()))
         };
         if let Some((field, rule)) = refusal {
             let key = buff.key;
@@ -140,83 +131,44 @@ impl BattleController {
         self.buff_counter
     }
 
-    /// Character.OnInit 2B6926C attaches the talents of the operator `id`, which is in its default mode, in
-    /// their order: all but those of its other modes (2A78964), and of a `dummy` those alone that say so
-    /// (2B694A0-C4). Each puts its buffs on it with the operator as the source, and a global aura then
-    /// reaches those that are on the field already (GlobalAuraAbility.DoAttach 307D898-8F8). `granted`
-    /// has what goes with the mode or the aura.
+    /// Character.OnInit 2B6926C. A mode talent follows its mode; root talents remain attached.
     pub(crate) fn attach_talents(&mut self, id: InstanceId, dummy: bool) {
+        self.visit_talents(id, None, true, dummy);
+    }
+    pub(super) fn attach_mode_talents(&mut self, id: InstanceId) {
+        self.visit_talents(id, Some(true), true, self.unit(id).dummy);
+    }
+    pub(super) fn detach_talents(&mut self, id: InstanceId, modal: bool) {
+        self.visit_talents(id, Some(modal), false, self.unit(id).dummy);
+    }
+    fn visit_talents(&mut self, id: InstanceId, modal: Option<bool>, attach: bool, dummy: bool) {
+        if self.is_enemy(id) {
+            return;
+        }
         let run = Arc::clone(&self.running_game().run);
         let talents = &run.squad[self.character(id).card].talents;
-        for (index, talent) in talents.iter().enumerate() {
-            let other = |mode| mode != self.unit(id).mode;
-            if dummy && !talent.dummy || talent.mode.is_some_and(other) {
+        for talent in talents {
+            if dummy && !talent.dummy
+                || modal.is_some_and(|m| m != talent.mode.is_some())
+                || talent.mode.is_some_and(|m| m != self.unit(id).mode_index())
+            {
                 continue;
             }
-            for passive in &talent.passives {
-                let buff = self.new_buff(id, Some(id), passive);
-                if talent.mode.is_some() {
-                    let own = ObjectPtr::new(self, id);
-                    self.character_mut(id).granted.push((index, own, buff));
-                }
-            }
-            let Some((aura, validator)) = talent.global_aura() else {
-                continue;
-            };
-            // 307D898-8F8 reads the length again each time.
-            let mut next = 0;
-            while let Some(&target) = self.tables().all().get(next) {
-                next += 1;
-                if self.aura_takes(validator, id, target) {
-                    self.grant(id, index, aura, target);
+            for key in &talent.abilities {
+                let a = self.unit(id).parts[key.0].clone();
+                if attach {
+                    self.attach_ability(&a, id, dummy);
+                } else {
+                    self.detach_ability(&a);
                 }
             }
         }
     }
-
-    /// GlobalAuraAbility.DoAttach 307D964-DACC: each global aura of the operator `id` listens until it
-    /// leaves (307DE98-E010), its own birth included. None asks again later: `_forceTick` is off, and the
-    /// ticker runs only online (3080350).
-    pub(crate) fn listen_auras(&mut self, id: InstanceId) {
+    pub(crate) fn attach_trait(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
-        let talents = run.squad[self.character(id).card].talents.iter();
-        for (index, _) in talents
-            .enumerate()
-            .filter(|(_, t)| t.global_aura().is_some())
-        {
-            // _OnUnitBornOrRallyPointReborn 307F804.
-            let born: Listener = Arc::new(move |battle, (unit, _)| {
-                battle.deal_global_aura(id, index, unit.expect("it has a unit"));
-            });
-            // _OnRallyPointLikeSwitch 307FCF0.
-            let switched: Listener = Arc::new(move |battle, (unit, _)| {
-                let unit = unit.expect("it has a unit");
-                battle.leave_auras(id, unit, |by| by == index);
-                battle.deal_global_aura(id, index, unit);
-            });
-            for (event, listener) in [
-                (BattleEvent::UnitBorn, &born),
-                (BattleEvent::RallypointReborn, &born),
-                (BattleEvent::RallypointlikeSwitch, &switched),
-            ] {
-                self.events.listen(event, false, listener);
-                let listener = Arc::clone(listener);
-                self.character_mut(id).listeners.push((event, listener));
-            }
-        }
-    }
-
-    /// GlobalAuraAbility.DealTarget 307F2A8: the aura gives its buffs to the unit `id`, unless it has
-    /// already.
-    fn deal_global_aura(&mut self, owner: InstanceId, talent: usize, id: InstanceId) {
-        let run = Arc::clone(&self.running_game().run);
-        let operator = self.character(owner);
-        let aura = run.squad[operator.card].talents[talent].global_aura();
-        let (aura, validator) = aura.expect("only a global aura listens");
-        let mut granted = operator.granted.iter();
-        let has = granted.any(|&(by, unit, _)| by == talent && unit.lock(self) == Some(id));
-        if !has && self.aura_takes(validator, owner, id) {
-            self.grant(owner, talent, aura, id);
+        for key in &run.squad[self.character(id).card].own_trait {
+            let a = self.unit(id).parts[key.0].clone();
+            self.attach_ability(&a, id, false);
         }
     }
 
@@ -227,9 +179,7 @@ impl BattleController {
         self.emit(UnitEvent::Born, id, Arg::Nothing);
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());
         self.register_unit(id);
-        for passive in std::mem::take(&mut self.unit_mut(id).passives) {
-            self.new_buff(id, Some(id), &passive);
-        }
+        self.birth_commons(id);
         self.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
         self.emit(BattleEvent::UnitPostBorn, id, Arg::Nothing);
         self.raise(BuffEvent::OwnerPostBorn, id, Layer::default());
@@ -238,186 +188,32 @@ impl BattleController {
     /// Once for each allocation. Its abilities hear of it first (T8).
     pub(crate) fn common_locate(&mut self, id: InstanceId) {
         if !std::mem::replace(&mut self.unit_mut(id).located, true) {
-            self.emit(UnitEvent::Locate, id, Arg::Nothing);
+            self.owner_located(id);
         }
     }
 
-    /// GlobalAuraAbility.VerityTarget 307F5E4 and AuraAbility 3071588.
-    fn aura_takes(&self, validator: &Validator, owner: InstanceId, id: InstanceId) -> bool {
-        self.alive(id) && self.validator_takes(validator, owner, id)
+    pub(crate) fn new_buff_from_boards(
+        &mut self,
+        target: InstanceId,
+        source: Option<InstanceId>,
+        data: &Arc<BuffData>,
+        board: &BoardRef,
+        extra: Option<&BoardRef>,
+    ) -> Option<BuffId> {
+        let mut board = self.boards.get(board).clone();
+        if let Some(extra) = extra {
+            board.assign(self.boards.get(extra));
+        }
+        self.new_buff(
+            target,
+            source,
+            &AbilityBuff {
+                data: data.clone(),
+                board: Arc::new(board),
+            },
+        )
     }
 
-    /// The talents of the mode that a switch has just made current (2BCBDC4, 2A7838C). An aura enters
-    /// others only with the next physics step.
-    pub(super) fn attach_mode_talents(&mut self, id: InstanceId) {
-        if self.is_enemy(id) {
-            return;
-        }
-        let run = Arc::clone(&self.running_game().run);
-        let mode = self.unit(id).mode;
-        self.reset_auras(id);
-        let talents = run.squad[self.character(id).card].talents.iter();
-        for (index, talent) in talents.enumerate().filter(|(_, t)| t.mode == Some(mode)) {
-            for passive in &talent.passives {
-                let buff = self.new_buff(id, Some(id), passive);
-                let granted = (index, ObjectPtr::new(self, id), buff);
-                self.character_mut(id).granted.push(granted);
-            }
-        }
-    }
-
-    /// The talents of the current mode (`modal`) leave with it, once its casts have ended, and a
-    /// global aura with its operator. Each takes its buffs off its operator (Ability.DoDetach
-    /// 268A3E8), then off those that its aura has reached, in the order in which it has (3070944-9E0,
-    /// 307E690-758). One that is leaving keeps them for its own end (268A4E4, 30709B8; 93-p56b battle 4,
-    /// F1650).
-    pub(super) fn detach_talents(&mut self, id: InstanceId, modal: bool) {
-        if self.is_enemy(id) {
-            return;
-        }
-        let run = Arc::clone(&self.running_game().run);
-        let operator = self.character_mut(id);
-        let talents = &run.squad[operator.card].talents;
-        let granted = std::mem::take(&mut operator.granted).into_iter();
-        let (mut granted, kept): (Vec<_>, _) =
-            granted.partition(|&(talent, ..)| talents[talent].mode.is_some() == modal);
-        operator.granted = kept;
-        granted.sort_by_key(|&(talent, ..)| talent);
-        for buff in granted.into_iter().filter_map(|(.., buff)| buff) {
-            if self.alive_or_dying(buff.target) {
-                self.remove_buff(buff);
-            }
-        }
-        if !modal {
-            for (event, listener) in std::mem::take(&mut self.character_mut(id).listeners) {
-                self.events.forget(event, &listener);
-            }
-        }
-    }
-
-    /// The ToggleablePassiveBuffAbility of a trait: BlockedToggleChecker.OnTick 309C694 asks only here,
-    /// after the SP of the update (100-p57-c #30513-30514), and only a change does anything (30A6100).
-    pub(crate) fn toggle(&mut self, id: InstanceId) {
-        let run = Arc::clone(&self.running_game().run);
-        let operator = self.character_mut(id);
-        let buffs = &run.squad[operator.card].blocking;
-        let on = !buffs.is_empty() && !operator.blocked.is_empty();
-        if on == operator.toggled.is_some() {
-            return;
-        }
-        for buff in operator.toggled.take().into_iter().flatten() {
-            self.remove_buff(buff);
-        }
-        if on {
-            let put = |passive| self.new_buff(id, Some(id), passive);
-            let toggled = buffs.iter().filter_map(put).collect();
-            self.character_mut(id).toggled = Some(toggled);
-        }
-    }
-
-    /// The triggers of Physics2D.Simulate, for AuraAbility.OnTriggerEnter2D 3071648: an aura enters
-    /// each other living operator that it reaches and has not entered, also in BORN. None leaves it
-    /// again, because none moves; the end of the aura or of the other one takes the buffs off.
-    ///
-    /// Box2D reports the contacts of one step by the numbers of its colliders, which it reuses. Here
-    /// they come in the order of the UIDs, which only numbers the buffs of that step differently.
-    pub(in crate::engine) fn enter_auras(&mut self) {
-        let run = Arc::clone(&self.running_game().run);
-        let aura = |(id, unit): (InstanceId, &Unit)| {
-            let operator = (!self.is_enemy(id)).then(|| self.character(id))?;
-            let mut talents = run.squad[operator.card].talents.iter().enumerate();
-            talents.find_map(|(index, talent)| {
-                let aura = talent.aura.as_ref()?;
-                let Among::Others(range, _) = aura.among else {
-                    return None;
-                };
-                (talent.mode == Some(unit.mode)).then_some((id, index, aura, range))
-            })
-        };
-        let owners: Vec<_> = self.units().filter_map(aura).collect();
-        for (owner, talent, aura, range) in owners {
-            let ids = self.units().map(|(id, _)| id);
-            let enters = |&id: &_| self.enters(owner, talent, range, id);
-            let entered: Vec<_> = ids.filter(enters).collect();
-            for target in entered {
-                self.trig_or_queue_fixed_entity_event(target, |battle, target| {
-                    if !battle.aura_takes(&aura.validator, owner, target) {
-                        // The contact begins only once, so nothing asks again.
-                        let met = (talent, ObjectPtr::new(battle, target), None);
-                        battle.character_mut(owner).granted.push(met);
-                    } else {
-                        battle.grant(owner, talent, aura, target);
-                    }
-                });
-            }
-        }
-    }
-
-    /// Character.OnRallyPointLikeReborn 2B6E798 switches the collider of the operator `id` off and on
-    /// (2B6E8C0), once the battle has heard of it (2B6E89C). The auras of others lose it at once, with the
-    /// buffs that they have given it, and enter it again with the next physics step. No block hears of the
-    /// collider (100-p57-k, seq 87661-78).
-    pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
-        self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
-        let run = Arc::clone(&self.running_game().run);
-        let others = self.units().map(|(id, _)| id);
-        let others = others.filter(|&other| other != id && !self.is_enemy(other));
-        for owner in others.collect::<Vec<_>>() {
-            let talents = &run.squad[self.character(owner).card].talents;
-            self.leave_auras(owner, id, |by| {
-                let aura = talents[by].aura.as_ref();
-                aura.is_some_and(|aura| matches!(aura.among, Among::Others(..)))
-            });
-        }
-    }
-
-    /// The auras of the talents `which` of the operator `owner` take their buffs off `id`.
-    fn leave_auras(&mut self, owner: InstanceId, id: InstanceId, which: impl Fn(usize) -> bool) {
-        let granted = std::mem::take(&mut self.character_mut(owner).granted).into_iter();
-        let gone = |&(talent, unit, _): &(usize, ObjectPtr, Option<BuffId>)| {
-            which(talent) && unit.lock(self) == Some(id)
-        };
-        let (left, kept): (Vec<_>, _) = granted.partition(gone);
-        self.character_mut(owner).granted = kept;
-        for buff in left.into_iter().filter_map(|(.., buff)| buff) {
-            self.remove_buff(buff);
-        }
-    }
-
-    /// What has entered is known to the ability alone, and by its allocation (30715B4-162C).
-    fn enters(&self, owner: InstanceId, talent: usize, range: RangeId, target: InstanceId) -> bool {
-        let mut granted = self.character(owner).granted.iter();
-        let entered = |&(by, unit, _): &(usize, ObjectPtr, Option<BuffId>)| {
-            by == talent && unit.lock(self) == Some(target)
-        };
-        target != owner
-            && !self.is_enemy(target)
-            && self.alive(owner)
-            && self.alive(target)
-            && !granted.any(entered)
-            && self.range_touches(&self.unit(owner).ranges[range.0], target)
-    }
-
-    /// AuraAbility.DealTargetTouched 3070E9C, GlobalAuraAbility.DealTarget 307F2A8.
-    fn grant(&mut self, owner: InstanceId, talent: usize, aura: &Aura, target: InstanceId) {
-        let entered = ObjectPtr::new(self, target);
-        for passive in &aura.buffs {
-            let buff = self.new_buff(target, Some(owner), passive);
-            let granted = &mut self.character_mut(owner).granted;
-            granted.push((talent, entered, buff));
-        }
-    }
-
-    /// BuffContainer.NewBuff 274D45C. Others finish first (274D540), which can bring the talents of a
-    /// mode. Then the unit can refuse it, but one that is resistable only once it has a UID (274D658). The
-    /// start of the buff runs (274D708) before its modifiers count (274D788, 274D7A4). Like any
-    /// `target` that is still an object, an enemy that has died takes it, start and all, for the shots it
-    /// has left: 274D6F8 asks whether it is initialized, not whether it is alive (95-p56d battle 1, UID
-    /// 50: dead #412389, OnStart #412737, OnEnable #412738).
-    ///
-    /// One that is over after its start, as a push always is, or that its group does not take finishes at
-    /// once, and there is none (274D7AC-B8; 92-p56a battle 0, seq 125368-125384). Only one that stays has
-    /// a row.
     pub(crate) fn new_buff(
         &mut self,
         target: InstanceId,
@@ -689,7 +485,7 @@ impl BattleController {
     /// BuffContainer._CheckFinishedBuffs 274D7E4: those that have ended finish, the last one of the list
     /// first (8C9C8FC), and leave their groups after that. The finish of one can bring a buff, before
     /// which the others finish.
-    pub(super) fn finish_buffs(&mut self, id: InstanceId) {
+    pub(crate) fn finish_buffs(&mut self, id: InstanceId) {
         if !self.unit(id).buffs.has_ended() {
             return;
         }
@@ -749,7 +545,7 @@ impl BattleController {
     }
 
     /// Whether `buff` is still an object.
-    pub(in crate::engine) fn has_buff(&self, buff: BuffId) -> bool {
+    pub(crate) fn has_buff(&self, buff: BuffId) -> bool {
         let unit = self.any_unit(buff.target);
         unit.is_some_and(|unit| unit.buffs.has(buff.uid))
     }

@@ -99,8 +99,7 @@ impl TriggerClass for Never {
     }
 }
 
-/// SelectorOrAlwaysTrigger 2B49F00: a SelectorTrigger that searches each time. It would say yes without a target
-/// for an AbilitySelectableGroup or a MultiChargeRangedAttack, the only IAlwaysTrigger, and no run has either.
+/// SelectorOrAlwaysTrigger 2B49F00 always searches first, then asks IAlwaysTrigger.
 #[derive(Debug)]
 struct SelectsOrAlways(Selects);
 
@@ -117,6 +116,12 @@ impl TriggerClass for SelectsOrAlways {
     }
     fn search(&self, battle: &mut BattleController, own: &TriggerRef, _: bool) -> bool {
         self.0.search(battle, own, true)
+            || battle
+                .trigger(own)
+                .selector
+                .as_ref()
+                .and_then(|s| battle.selector(s).ability.as_ref())
+                .is_some_and(|a| battle.always_trigger(a))
     }
 }
 

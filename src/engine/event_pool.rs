@@ -25,6 +25,12 @@ pub(crate) enum UnitEvent {
     BuffTrigger,
     BuffFinish,
     AppearOrDisappear,
+    Attack,
+    AttackFinished,
+    AttackCheckpoint,
+    AnimationStart,
+    AnimationEnd,
+    Levitate(bool),
     BlockeeChanged,
     /// Whether the state STUN of an operator begins.
     Stunned(bool),
@@ -54,6 +60,11 @@ pub(crate) enum BattleEvent {
     AppliedModifier,
     LifePointChanged,
     CharacterAtkOrCbt,
+    AbilityCasted,
+    RangeChanged,
+    AmmoConsume,
+    RallypointDead,
+    UnitReborn,
     RallypointReborn,
     RallypointlikeSwitch,
 }
@@ -61,6 +72,8 @@ pub(crate) enum BattleEvent {
 /// What an event brings beside its unit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Arg {
+    Ability(crate::entity::AbilityRef),
+    Ammo(i32),
     Nothing,
     Modifier(Modifier),
     Buff(BuffId),

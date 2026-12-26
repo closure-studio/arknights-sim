@@ -1,0 +1,118 @@
+//! Passive abilities never start a cast. The attachment lives on its unit, not on any one attack.
+use crate::engine::ability::{AbilityClass, BuffList};
+use crate::engine::action::ActionList;
+use crate::engine::{Arg, BattleController, Fp, InstanceId, Listener, UnitEvent, Validator};
+use crate::entity::{AbilityRef, Attachment, Effects, TargetSource};
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub(crate) struct Passive;
+impl AbilityClass for Passive {
+    fn active_category(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        false
+    }
+    fn cooldown(&self, _: &BattleController, _: &AbilityRef) -> Fp {
+        Fp::from(0)
+    }
+}
+#[derive(Debug)]
+pub(crate) struct PassiveAttachment {
+    pub buffs: BuffList,
+    pub families: u32,
+    pub key: String,
+    pub check: Option<Validator>,
+}
+impl AbilityClass for PassiveAttachment {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    /// 3094A78. Registration does not target only the ability active at attach time.
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, dummy: bool) {
+        Passive.attach(b, a, id, dummy);
+        let board = b.ability(a).board.clone();
+        let probability = if self.key.is_empty() {
+            -1.
+        } else {
+            b.board(Some(&board)).number(&self.key).unwrap_or(-1.)
+        };
+        let extra = Attachment {
+            by: a.clone(),
+            board,
+            probability,
+            check: self.check.clone(),
+            buffs: self.buffs.clone(),
+            families: self.families,
+        };
+        b.unit_mut(id).attachments.push(extra);
+    }
+    fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
+        if let Some(id) = b.ability(a).owner.lock(b) {
+            b.unit_mut(id).attachments.retain(|entry| &entry.by != a);
+        }
+        Passive.detach(b, a);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TakenDamage {
+    pub buffs: BuffList,
+    pub actions: ActionList,
+    pub include_self: bool,
+}
+impl AbilityClass for TakenDamage {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    fn target_source(&self, _: &BattleController, _: &AbilityRef) -> TargetSource {
+        TargetSource::Owner
+    }
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        Passive.attached(b, a);
+        let me = a.clone();
+        let class = self.clone();
+        let listener: Listener = Arc::new(move |b, (_, arg)| {
+            if matches!(arg, Arg::Modifier(hit) if !hit.is_cancelled() && !hit.ignore_for_sp) {
+                class.trigger(b, &me);
+            }
+        });
+        let id = b.ability_owner(a);
+        b.unit_mut(id)
+            .events
+            .listen(UnitEvent::TakeDamage, false, &listener);
+        b.ability_mut(a)
+            .subscriptions
+            .push((UnitEvent::TakeDamage, listener));
+    }
+}
+impl TakenDamage {
+    /// 30A8D6C: no cast, no selector acknowledgement and no output SP.
+    pub(crate) fn trigger(&self, b: &mut BattleController, a: &AbilityRef) {
+        let effects = Effects {
+            actions: Some(self.actions.clone()),
+            buffs: self.buffs.clone(),
+            attachments: b.attachments(a),
+        };
+        let owner = b.ability(a).owner;
+        let Some(id) = owner.lock(b) else {
+            return;
+        };
+        b.within(
+            |top| {
+                top.ability = Some(a.clone());
+                top.source = Some(owner);
+            },
+            |b| {
+                let mut include = self.include_self;
+                if let Some(targets) = b.ability_selector(a).and_then(|s| b.find_targets(&s)) {
+                    for target in targets {
+                        b.cast_on_target(a, Some(target), &effects);
+                        include &= target != id;
+                    }
+                }
+                if include {
+                    b.cast_on_target(a, Some(id), &effects);
+                }
+            },
+        );
+    }
+}

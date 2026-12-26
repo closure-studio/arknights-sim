@@ -136,7 +136,7 @@ fn a_projectile_that_ends_in_another_way_is_refused_by_its_field() {
         let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &arrow);
         let squad = input(&[(RANG, 160, (4, 3), 1)]);
         let error = Run::load(&MIRROR, ID, &prefabs, &squad).err().unwrap();
-        let expected = format!("{RANG}.{name}: require");
+        let expected = format!("{RANG}._modes[0]._attack.{name}: require");
         assert!(error.to_string().contains(&expected), "{expected}\n{error}");
     }
 }
@@ -359,7 +359,7 @@ fn a_cached_hit_without_a_source_still_brings_the_buffs_of_its_shooter() {
 #[test]
 fn a_flag_of_a_cached_attack_without_a_model_is_refused_by_name() {
     for (cached, transfer, refused) in [
-        (0, 1, "_transferSource: require 0"),
+        (0, 1, ""),
         (1, 0, ""),
         (1, 1, ""),
         (2, 0, "_useCachedAtkOnly: require 0 or 1"),

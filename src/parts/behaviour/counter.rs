@@ -1,0 +1,111 @@
+//! AbilityEventCounter (31204D0). A skill queries progress; the counter never ends the skill.
+use crate::engine::ability::BehaviourClass;
+use crate::engine::{Arg, BattleController, BattleEvent, Fp};
+use crate::entity::{AbilityEvent, AbilityRef, PartState};
+
+#[derive(Debug)]
+pub(crate) struct EventCounter {
+    pub event: AbilityEvent,
+    pub alternate: bool,
+    pub maximum: i32,
+    pub cost: i32,
+    pub repeat: bool,
+    pub after_end: bool,
+    pub immediate: bool,
+    pub attack_finish: bool,
+    pub wait_period: bool,
+    pub recover_limit: Option<i32>,
+}
+#[derive(Clone, Default)]
+pub(crate) struct Count {
+    pub used: i32,
+    pub maximum: i32,
+    pub addition: i32,
+    #[cfg_attr(not(test), expect(dead_code, reason = "T10 ammo recovery"))]
+    pub recover_limit: Option<i32>,
+    pub ready_to_reset: bool,
+    pub skip_next: bool,
+    pub ignore_until_cast: bool,
+    triggered: bool,
+}
+impl Count {
+    #[cfg_attr(not(test), expect(dead_code, reason = "T10 skill reset"))]
+    pub fn reset(&mut self) {
+        self.ready_to_reset = false;
+        self.used = 0;
+    }
+    fn limit(&self) -> Fp {
+        Fp::from((self.maximum + self.addition).max(1))
+    }
+    pub fn progress(&self) -> Fp {
+        let n = self.limit();
+        ((n - Fp::from(self.used)) / n).clamp(Fp::from(0), Fp::from(1))
+    }
+    pub fn exhausted(&self, cost: i32) -> bool {
+        let p = self.progress();
+        p.near(Fp::from(0)) || p.below(Fp::from(cost) / self.limit())
+    }
+}
+impl BehaviourClass for EventCounter {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Count::default())
+    }
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let board = b.board(Some(&b.ability(a).board));
+        let key = if self.alternate {
+            "another_trigger_time"
+        } else {
+            "trigger_time"
+        };
+        let maximum = board.int(key).unwrap_or(self.maximum);
+        let recover_limit = self
+            .recover_limit
+            .map(|n| board.int("ammo_recover_limit_count").unwrap_or(n));
+        *b.behaviour_mut(a, i) = Count {
+            maximum,
+            recover_limit,
+            ..Count::default()
+        };
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        b.behaviour_mut::<Count>(a, i).ignore_until_cast = false;
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        let c = b.behaviour_mut::<Count>(a, i);
+        if event == self.event && !c.ignore_until_cast && (!c.triggered || self.repeat) {
+            c.triggered = true;
+            if !c.skip_next {
+                c.used += self.cost;
+            }
+            // 3120B18: the event carries GetConsumedCount even when GetExpendCount returned zero.
+            b.emit(
+                BattleEvent::AmmoConsume,
+                b.ability_owner(a),
+                Arg::Ammo(self.cost),
+            );
+        }
+        let c = b.behaviour_mut::<Count>(a, i);
+        if matches!(event, AbilityEvent::Detached | AbilityEvent::CastEnd) {
+            c.skip_next = false;
+            c.triggered = false;
+            if self.after_end && c.exhausted(self.cost) {
+                c.ready_to_reset = true;
+                if self.wait_period {
+                    b.reset_cooldown(a, true);
+                }
+            }
+        } else if event == AbilityEvent::AttackFinish && self.attack_finish {
+            c.skip_next = false;
+            c.triggered = false;
+            if c.exhausted(self.cost) {
+                c.ready_to_reset = true;
+            }
+        }
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: Fp) {
+        let c = b.behaviour_mut::<Count>(a, i);
+        if self.immediate && c.exhausted(self.cost) {
+            c.ready_to_reset = true;
+        }
+    }
+}

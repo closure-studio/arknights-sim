@@ -1,9 +1,16 @@
-use super::{AbilityBuff, Muzzle};
+//! Ability components belong to the pooled object. A cast does not own its component.
+use crate::engine::ability::{AbilityClass, BehaviourClass, HitState};
+use crate::engine::action::ActionList;
+use crate::engine::heap::Handle;
 use crate::engine::{
-    Blackboard, BuffId, CoroutineId, FIXED_DELTA_TIME_FP, Fp, ObjectPtr, PeriodicTimer, RangeData,
-    RangeOptions, SelectorData, TriggerData,
+    BattleController, Blackboard, BoardRef, BuffId, CoroutineHost, Fp, Listener, ObjectPtr,
+    PeriodicTimer, UnitEvent,
 };
-use crate::math::round_int;
+use crate::engine::{RangeOptions, RangeRef, SelectorRef, TriggerRef, Validator};
+use crate::entity::{BuffData, RangeId, SelectorId, TriggerId};
+use crate::math::Vec2;
+use std::any::Any;
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 /// DamageType (cs 426126) but for NONE, which an `Option` tells.
@@ -17,531 +24,308 @@ pub enum DamageType {
 }
 
 impl DamageType {
-    /// The bit of a DamageTypeMask.
     pub(crate) fn mask(own: Option<Self>) -> u32 {
         1 << own.map_or(0, |own| own as u32)
     }
 }
-#[derive(Clone)]
+
+/// Modifier.SourceAttackType (cs 682700) and SourceApplyWay (cs 1043188).
+pub(crate) const NORMAL: u8 = 1;
+pub(crate) const SPLASH: u8 = 2;
+pub(crate) const BUFF_ATTACK: u8 = 4;
+pub(crate) const ADDITION: u8 = 8;
+pub(crate) const MELEE: u8 = 1;
+pub(crate) const RANGED: u8 = 2;
+
+/// Launch configuration only. Events and attack values come from the component at launch.
+#[derive(Clone, Debug)]
 pub(crate) struct Shot {
-    pub key: &'static str,
+    pub key: Arc<str>,
     pub speed: f32,
-    /// `_lifeTime` (m_lifeTime +A0): the flight ends in the step in which this time has passed.
     pub lifetime: Fp,
-    pub content: Content,
     pub arc: Option<Parabola>,
-    /// [front/back][right/left] in graphic-holder space.
-    pub muzzle: Arc<Muzzle>,
 }
-/// What a strike, or a shot at its impact, does to its target.
-#[derive(Clone, Debug)]
-pub(crate) struct Content {
-    pub damage: DamageType,
-    pub base: Base,
-    /// What it multiplies `base` with (m_atkScale +230, m_healScale +218).
-    pub scale: Fp,
-    /// What it puts on the target before it changes the HP (29EC388, 29EC2C8).
-    pub buffs: Arc<[HitBuff]>,
-}
-/// What a hit multiplies.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Base {
-    /// The attack that its source has at the hit, dead or not, or, once that is no object any more,
-    /// the one it had at the launch (3222780-322284C, 325DB44-DC2C).
-    Current,
-    /// `_useCachedAtkOnly`: the attack that its source had at the launch, whatever has become of it
-    /// (3222CF0, 325DB48). `sourced` is whether the change of the HP has a source at all: that of a heal
-    /// has, that of damage only with `_transferSource` (2BF8B78).
-    Launch { sourced: bool },
-    /// `_isHpRatio`: the maximum HP of the target (325DAE8-325DB10).
-    TargetMaxHp,
-}
-/// A buff on whom a hit reaches.
-#[derive(Clone, Debug)]
-pub(crate) struct HitBuff {
-    pub buff: AbilityBuff,
-    /// Whether a talent has attached it to the abilities of its operator, which takes it back when it
-    /// leaves (3094C64): a hit after that comes without it. One of the ability itself needs no source
-    /// (29EEDE8).
-    pub attached: bool,
-}
-#[derive(Clone, Copy)]
 pub(crate) struct Parabola {
     pub raise: f32,
     pub threshold: f32,
 }
-/// What a cast does to its target.
-#[derive(Clone)]
-pub(crate) enum Hit {
-    Strike(Content),
-    Shot(Shot),
-    /// `_activeBuffs` of an AnimatedActionToOwnerAbility, whose target is its owner.
-    Buffs(Arc<[AbilityBuff]>),
-}
-/// One animation and what its OnAttack event starts, if anything.
-#[derive(Clone)]
-pub(crate) struct Clip {
-    pub duration: f32,
-    pub event: f32,
-    pub hit: Option<Hit>,
-    /// Whether the back of an operator does not have it.
-    pub front: bool,
-}
-/// One ability as the prefab configures it.
-#[derive(Clone)]
-pub(crate) struct AbilityData {
-    /// Its search name (2688A3C), if a node can cast it by one.
-    pub name: Option<String>,
-    pub attack: Attack,
-    /// `_interruptAbilityOnDetach`: a mode switch ends its cast instead of dropping it.
-    pub interrupt_on_detach: bool,
-    /// `_selector`, with what the ability resets it for as it attaches. Without one a cast takes the target
-    /// of the trigger.
-    pub selects: Option<(SelectorId, Arc<Targeting>)>,
-    /// Whether it has an `_endAnimKey`, whose clip has no events.
-    pub end_anim: bool,
-    /// `_escapeTime`: how long after its cast an operator without a target stays in ATTACK.
-    pub escape: Fp,
-    /// `_selectTargetTiming` BEFORE_SPELL_START of a basic attack: it searches again as its event
-    /// comes.
-    pub at_event: bool,
-    /// What BuffAfterAffecting puts on the owner once each cast has no effect any more. A group has none.
-    pub after: Arc<[AbilityBuff]>,
-}
-/// Abilities of the same unit that are cast as one.
-#[derive(Clone)]
-pub(crate) struct AbilityGroup {
-    pub children: Arc<[AbilityId]>,
-    pub kind: Grouping,
-}
-/// How a group casts its children.
-#[derive(Clone, Copy)]
-pub(crate) enum Grouping {
-    /// AbilitySequenceGroup: one after another. With `always_next` (`_alwaysNext`) the next one follows
-    /// also one that has been interrupted.
-    Sequence { always_next: bool },
-    /// AbilityParallelGroup: all at once, and it ends with the last one.
-    Parallel,
-}
-/// What a cast plays and starts.
-#[derive(Clone)]
-pub(crate) enum Attack {
-    /// Without a clip a cast lasts the whole period and does nothing to its target.
-    NoClip,
-    /// Without a clip or `_waitForAttackEvent`: the spell comes after a wait of zero, and the cast
-    /// lasts the whole period.
-    Instant(Content),
-    /// The ability plays its `_animKey`, and a cast lasts as long as the scaled clip. `timed` is
-    /// `_timeMode` FROM_ANIMATION: the period is the length of the clip, whatever the attack time
-    /// (306B210-58). Without `_waitForAttackEvent` it is `instant`: the spell comes after a wait of
-    /// zero, whatever the clip.
-    Own {
-        clip: Clip,
-        cap: f32,
-        timed: bool,
-        instant: bool,
-    },
-    /// NoPreOneshotAnimation plays `first` or `next` for an ability without `_animKey`, whose
-    /// cast then lasts the whole period.
-    /// `ends` if an end animation follows the clip.
-    NoPre {
-        first: Clip,
-        next: Clip,
-        cap: f32,
-        ends: bool,
-    },
-    /// An ActiveBuffAbility puts these on its owner, one update after the cast and one before its end.
-    /// With `_waitForCasting` the cast `lasts` as long as the longest of them (303C8C8, 303CB90).
-    Buffs {
-        buffs: Arc<[AbilityBuff]>,
-        lasts: bool,
-    },
-    /// An AnimatedActionToTargetAbility without an animation that puts these on whom it finds as it is
-    /// cast. It lasts one update after its spell, also without a target (`_allowNoTarget`).
-    Mark {
-        buffs: Arc<[AbilityBuff]>,
-    },
-    Group(AbilityGroup),
-}
-/// A clip at the speed the ability plays it.
-#[derive(Clone)]
-pub(crate) struct Motion {
-    pub speed: f32,
-    pub event: f32,
-    pub hit: Option<Hit>,
-    pub front: bool,
-}
-#[derive(Clone)]
-pub(crate) struct Playback {
-    pub duration: Fp,
-    /// Played by a cast made on entering ATTACK or COMBAT (`firstAttack`), and by any other.
-    /// `None` leaves the running clip alone.
-    pub motions: Option<[Motion; 2]>,
-}
-impl Clip {
-    fn at(&self, speed: f32) -> Motion {
-        Motion {
-            speed,
-            event: self.event,
-            hit: self.hit.clone(),
-            front: self.front,
-        }
-    }
-}
-impl Playback {
-    pub fn motion(&self, first: bool) -> Option<&Motion> {
-        let [entering, other] = self.motions.as_ref()?;
-        Some(if first { entering } else { other })
-    }
-}
-/// ActiveBuffAbility.SetLifeTime 303BCF4: the longest lifetime of its `buffs`, that of one which lasts
-/// until it is removed being so many seconds.
-fn lasting(buffs: &[AbilityBuff]) -> Fp {
-    const ENDLESS: Fp = Fp::from_float(180_000.);
-    let lifetime = |given: &AbilityBuff| given.data.with(&given.board).lifetime;
-    let lifetimes = buffs.iter().map(|given| lifetime(given).unwrap_or(ENDLESS));
-    lifetimes.fold(Fp::from(0), Fp::max)
-}
-/// A negative cap is no cap.
-fn capped(scale: f32, cap: f32) -> f32 {
-    if cap >= 0. { scale.min(cap) } else { scale }
-}
-impl Attack {
-    /// PassiveAttachmentAbility.DoAttach 3094A78, for buffs whose validator takes only allies: they
-    /// come with every heal.
-    pub fn attach(&mut self, buffs: &Arc<[HitBuff]>) {
-        for content in self.contents() {
-            if content.damage == DamageType::Heal {
-                content.buffs = buffs.clone();
-            }
-        }
-    }
-    /// Its hits multiply the attack with `scale`.
-    pub fn scale(&mut self, scale: Fp) {
-        self.contents().for_each(|content| content.scale = scale);
-    }
-    fn contents<'a>(&'a mut self) -> impl Iterator<Item = &'a mut Content> {
-        let hit = |clip: &'a mut Clip| match &mut clip.hit {
-            Some(Hit::Shot(shot)) => Some(&mut shot.content),
-            Some(Hit::Strike(content)) => Some(content),
-            Some(Hit::Buffs(_)) | None => None,
-        };
-        let contents = match self {
-            Self::NoClip | Self::Buffs { .. } | Self::Mark { .. } | Self::Group(_) => [None, None],
-            Self::Instant(content) => [Some(content), None],
-            Self::Own { clip, .. } => [hit(clip), None],
-            Self::NoPre { first, next, .. } => [hit(first), hit(next)],
-        };
-        contents.into_iter().flatten()
-    }
-    /// Whether the spell waits for no event.
-    pub fn instant(&self) -> bool {
-        match self {
-            Self::Instant(_) | Self::Buffs { .. } | Self::Mark { .. } => true,
-            Self::Own { instant, .. } => *instant,
-            Self::NoClip | Self::NoPre { .. } | Self::Group(_) => false,
-        }
-    }
-    /// Whether an end animation follows its clips.
-    pub fn ends(&self) -> bool {
-        matches!(self, Self::NoPre { ends: true, .. })
-    }
-    /// Whether the end animation would replace a clip whose event has not fired. It starts in the
-    /// P7 where a float wait of the scaled clip runs out (31128CC–D4, 26F9884); that wait counts
-    /// the P7 of the cast frame, so the animation has made one step less.
-    pub fn ends_before_event(&self, attack_time: Fp) -> bool {
-        let Self::NoPre {
-            first,
-            next,
-            ends: true,
-            ..
-        } = self
-        else {
-            return false;
-        };
-        let (_, playback) = self.playback(attack_time);
-        let dt = FIXED_DELTA_TIME_FP.as_float();
-        [first, next]
-            .into_iter()
-            .zip(playback.motions.iter().flatten())
-            .any(|(clip, motion)| {
-                let ticks = round_int(clip.duration / motion.speed / dt).max(1);
-                let elapsed = (1..ticks).fold(0., |t, _| t + dt * motion.speed);
-                elapsed <= motion.event
-            })
-    }
-    /// The period of the cooldown, and what a cast plays, at this attack time of the unit.
-    fn playback(&self, period: Fp) -> (Fp, Playback) {
-        match self {
-            // The empty key plays nothing (306B2E4, 306B3C0) and leaves the period (306C37C).
-            Self::NoClip | Self::Instant(_) => {
-                let duration = period;
-                let motions = None;
-                (period, Playback { duration, motions })
-            }
-            // AbstractAnimatedAbility 306C30C–5D8. OnCastStart plays 1/scale (306B3D8–3F0), not
-            // the clamped speed that behaviours read.
-            &Self::Own {
-                ref clip,
-                cap,
-                timed,
-                ..
-            } => {
-                let period = if timed {
-                    Fp::from_float(clip.duration)
-                } else {
-                    period
-                };
-                let scale = capped((period.as_float() / clip.duration).max(0.1), cap);
-                let motion = clip.at(1. / scale);
-                let duration = Fp::from_float(clip.duration * scale);
-                let motions = Some([motion.clone(), motion]);
-                (period, Playback { duration, motions })
-            }
-            // No clip answers to the empty key, so 306C37C leaves m_attackTime at the period; the
-            // behaviour scales its own clip without the 0.1 floor (31126A8–3112738). It plays the
-            // speed that DoUpdatePlaybackSpeed clamps (2692C24–44).
-            Self::NoPre {
-                first, next, cap, ..
-            } => {
-                let play = |clip: &Clip| {
-                    let scale = capped(period.as_float() / clip.duration, *cap);
-                    clip.at((1. / scale).clamp(0.01, 100.))
-                };
-                let duration = period;
-                let motions = Some([play(first), play(next)]);
-                (period, Playback { duration, motions })
-            }
-            Self::Buffs { buffs, lasts } => {
-                let period = lasting(buffs);
-                let duration = if *lasts { period } else { Fp::from(0) };
-                let motions = None;
-                (period, Playback { duration, motions })
-            }
-            // A mark is SPECIFIED with a `_cooldown` of 0 (100-p57-t #87726). The period of a group
-            // comes from its children ([`super::Unit::time_groups`]).
-            Self::Mark { .. } | Self::Group(_) => {
-                let duration = Fp::from(0);
-                let motions = None;
-                (Fp::from(0), Playback { duration, motions })
-            }
-        }
-    }
-}
 
-/// Index into [`super::Unit::abilities`], fixed for the unit's life. Slots of one path ID hold
-/// the same index, so they share one timer and one cast.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct AbilityId(pub usize);
+pub(crate) type AbilityRef = Handle<Ability>;
+pub(crate) type HitRef = Handle<HitState>;
 
-/// What a native ability object owns.
-#[derive(Clone)]
-pub(crate) struct Ability {
-    pub name: Option<String>,
-    pub attack: Attack,
-    /// What `attack` gives at the attack time of the unit, while the ability is attached.
-    pub playback: Playback,
-    pub interrupt_on_detach: bool,
-    pub selects: Option<(SelectorId, Arc<Targeting>)>,
-    pub end_anim: bool,
-    pub escape: Fp,
-    pub at_event: bool,
-    /// +70. Its period is that of `attack` at the same attack time.
-    pub cooldown: PeriodicTimer,
-    pub cast: Option<Cast>,
-    /// Native firstAttack of the last cast, which picks the [`Motion`].
-    pub first: bool,
-    /// m_castTargets: whom the last cast is on.
-    pub targets: Vec<ObjectPtr>,
-    /// What runs for it. An [`AbilityGroup`] has none, as its last child ends it: its own wait, of
-    /// 3600 s in a sequence (306A258), is longer than any of them. There is more than one if a cast
-    /// starts within the start of another (268DEE4-F14).
-    pub routines: Vec<CoroutineId>,
-    /// Whether its `_OnReceiveEvent` waits in the unit's `onceEventsMap`. A cast registers it
-    /// (306ED34) and the event or the end of the wait removes it (306ECD8), but nothing that stops
-    /// the routine does (306EB94). The map is a set (9A2D5BC), so it waits once at most.
-    pub listening: bool,
-    pub after: Arc<[AbilityBuff]>,
-    /// Whether [`Self::after`] is still to come for the last cast (+29).
-    pub pending: bool,
-    /// The buffs that the last spell of an ActiveBuffAbility has put on (+1A8).
-    pub given: Vec<BuffId>,
+/// 29E4D4C, 2688590: compares the saved owner, not its liveness or abilityUniqueId.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AbilityPtr {
+    pub ability: AbilityRef,
+    owner: ObjectPtr,
 }
-/// Exists from StartCastingInternal (268C370) to CleanupForNextCast (268AEE8), like native
-/// m_isCasting +60.
-#[derive(Clone, Copy)]
-pub(crate) struct Cast {
-    /// Native m_castStartFrameCnt +64.
-    pub frame: u32,
-    /// m_cachedDuration +140: a change of the attack time leaves the cast as it is (306B4C8).
-    pub duration: Fp,
-    /// The [`AbilityGroup`] that hears of its end.
-    pub by: Option<AbilityId>,
-    /// How many children of an [`AbilityGroup`] are still to end (m_remainingJobCnt +150).
-    pub left: usize,
-}
-/// The attack clip on a unit's animator. It runs until another animation starts, which the end of
-/// its cast need not do ([`Ability::plays_end`]).
-#[derive(Clone, Copy)]
-pub(crate) struct Playing {
-    pub speed: f32,
-    pub event: f32,
-    pub elapsed: f32,
-}
-impl Playing {
-    pub fn start(motion: &Motion) -> Self {
+impl AbilityPtr {
+    pub fn new(b: &BattleController, ability: &AbilityRef) -> Self {
         Self {
-            speed: motion.speed,
-            event: motion.event,
-            elapsed: 0.,
+            ability: ability.clone(),
+            owner: b.ability(ability).owner,
         }
     }
-    /// Whether the event comes with this step (27044B8). It comes once: a cast without a clip may
-    /// start to listen after it.
-    pub fn step(&mut self, dt: f32) -> bool {
-        let passed = self.elapsed > self.event;
-        self.elapsed += dt * self.speed;
-        !passed && self.elapsed > self.event
-    }
-}
-impl Ability {
-    pub fn new(data: AbilityData, attack_time: Fp) -> Self {
-        let (period, playback) = data.attack.playback(attack_time);
-        Self {
-            name: data.name,
-            playback,
-            attack: data.attack,
-            interrupt_on_detach: data.interrupt_on_detach,
-            selects: data.selects,
-            end_anim: data.end_anim,
-            escape: data.escape,
-            at_event: data.at_event,
-            cooldown: PeriodicTimer::new(period),
-            cast: None,
-            first: false,
-            targets: Vec::new(),
-            routines: Vec::new(),
-            listening: false,
-            after: data.after,
-            pending: false,
-            given: Vec::new(),
-        }
-    }
-    /// Ability.get_isAffecting, but for a parallel group ([`super::Unit::affects`]). The timer of an
-    /// ActiveBuffAbility is what is left of its effect (303B484).
-    pub fn affects(&self) -> bool {
-        let buffs = matches!(self.attack, Attack::Buffs { .. });
-        self.cast.is_some() || buffs && !self.cooldown.ready()
-    }
-    /// DoAttach 306B1A8 resets the timer to zero with the current period (268AEE0), which
-    /// ResetButKeepPastTime then keeps, and OnAttached 2687904 updates the playback.
-    pub fn attach(&mut self, attack_time: Fp) {
-        let (period, playback) = self.attack.playback(attack_time);
-        self.playback = playback;
-        self.cooldown = PeriodicTimer::new(period);
-    }
-    /// AbstractAnimatedAbility.OnAttackTimeChanged 306ADD0, casting or not. Only `_timeMode`
-    /// FROM_ATTACK_SPEED hears of it.
-    pub fn retime(&mut self, attack_time: Fp) {
-        if let Attack::Buffs { .. }
-        | Attack::Mark { .. }
-        | Attack::Group(_)
-        | Attack::Own { timed: true, .. } = self.attack
-        {
-            return;
-        }
-        let (period, playback) = self.attack.playback(attack_time);
-        self.playback = playback;
-        self.cooldown.retime(period);
-    }
-    /// Whether a cast that ends now plays `_endAnimKey` (OnCastEnd 306B900-BA1C): not if the
-    /// cooldown has run out and the cast lasts a period or more, so that the next one can follow.
-    pub fn plays_end(&self) -> bool {
-        let (duration, cooldown) = (self.playback.duration, &self.cooldown);
-        self.end_anim && (cooldown.progress().below(Fp::from(1)) || duration.below(cooldown.period))
-    }
-    /// Entity 27C36B0–3738 skips only the ability whose cast frame is the current one (268AD10).
-    pub fn tick(&mut self, frame: u32, dt: Fp) {
-        if self.cast.is_none_or(|cast| cast.frame != frame) {
-            self.cooldown.update(dt);
-        }
+    pub fn lock(&self, b: &BattleController) -> Option<&AbilityRef> {
+        (b.ability(&self.ability).owner == self.owner).then_some(&self.ability)
     }
 }
 
-/// Index into [`super::Unit::ranges`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RangeId(pub usize);
-/// Index into [`super::Unit::selectors`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SelectorId(pub usize);
-/// Index into [`super::Unit::triggers`], as [`AbilityId`] is into the abilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TriggerId(pub usize);
+pub(crate) trait PartState: Any + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn clone_state(&self) -> Box<dyn PartState>;
+    fn read(&self) -> &dyn Any;
+    fn write(&mut self) -> &mut dyn Any;
+}
+impl<T: Any + Clone + Send + Sync + UnwindSafe + RefUnwindSafe> PartState for T {
+    fn clone_state(&self) -> Box<dyn PartState> {
+        Box::new(self.clone())
+    }
+    fn read(&self) -> &dyn Any {
+        self
+    }
+    fn write(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+impl Clone for Box<dyn PartState> {
+    fn clone(&self) -> Self {
+        (**self).clone_state()
+    }
+}
 
-/// What an ability gives its selector, and that its range, as they are reset for it.
+#[derive(Clone, Default)]
+pub(crate) struct States(Vec<Box<dyn PartState>>);
+impl States {
+    pub fn add<T: PartState>(&mut self, value: T) {
+        self.0.push(Box::new(value));
+    }
+    pub fn get<T: 'static>(&self) -> &T {
+        self.0
+            .iter()
+            .find_map(|s| (**s).read().downcast_ref())
+            .expect("class owns this state")
+    }
+    pub fn get_mut<T: 'static>(&mut self) -> &mut T {
+        self.0
+            .iter_mut()
+            .find_map(|s| (**s).write().downcast_mut())
+            .expect("class owns this state")
+    }
+}
+
+/// cs 20448. Event 7 can be selected by a counter even without an automatic emitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AbilityEvent {
+    Attached,
+    Detached,
+    CastStart,
+    CastEnd,
+    SpellOn,
+    SpellEnd,
+    AttackFinish,
+    CheckPoint,
+    Overload,
+}
+impl AbilityEvent {
+    pub const ALL: [Self; 9] = [
+        Self::Attached,
+        Self::Detached,
+        Self::CastStart,
+        Self::CastEnd,
+        Self::SpellOn,
+        Self::SpellEnd,
+        Self::AttackFinish,
+        Self::CheckPoint,
+        Self::Overload,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FinishReason {
+    Normal,
+    Interrupted,
+    OwnerDead,
+    TargetDead,
+    Palsy,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetSource {
+    None,
+    Owner,
+    Input,
+    Point,
+    Grid,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetTiming {
+    Start,
+    Each,
+    Lost,
+    First,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpeedTiming {
+    Force,
+    Start,
+    Recover,
+}
+
 #[derive(Clone, Debug)]
-pub(crate) struct Targeting {
+pub(crate) struct Metadata {
+    pub name: Arc<str>,
+    pub object_name: Arc<str>,
+    pub signal: Option<Arc<str>>,
+    pub prefix: Arc<str>,
+    pub interrupt_on_detach: bool,
+    pub ignore_dead: bool,
+    pub passive_on_dummy: bool,
+    pub force_harm: bool,
+    pub passive: Arc<[Arc<BuffData>]>,
+}
+
+/// Keys are local to the prefab graph, not ability instance numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ComponentKey(pub usize);
+#[derive(Clone, Debug)]
+pub(crate) struct AbilitySpec {
+    pub class: Arc<dyn AbilityClass>,
+    pub meta: Arc<Metadata>,
+    pub behaviours: Vec<Arc<dyn BehaviourClass>>,
+    pub selector: Option<SelectorId>,
+    pub range: Option<RangeId>,
+    pub children: Vec<(ComponentKey, Option<TriggerId>)>,
+    pub active: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Behaviour {
+    pub class: Arc<dyn BehaviourClass>,
+    pub own: Box<dyn PartState>,
+    pub host: CoroutineHost,
+}
+
+/// Ability.FamilyGroup (cs 18870) is assigned by the slot, not the class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Family {
+    Attack,
+    Combat,
+    Skill,
+    Talent,
+    General,
+}
+
+#[derive(Clone)]
+pub(crate) struct Assignment {
+    pub family: Family,
+    pub signal: Option<Arc<str>>,
     pub board: Arc<Blackboard>,
-    /// An ActionPurposeMask.
-    pub purpose: u8,
     pub range: RangeOptions,
 }
-
-/// What a unit finds its targets with: each component of its prefabs once, as more than one ability can have
-/// it. Loading builds it and nothing changes it.
-#[derive(Clone, Default)]
-pub(crate) struct Searches {
-    pub ranges: Vec<RangeData>,
-    pub selectors: Vec<SelectorData>,
-    pub triggers: Vec<TriggerData>,
-    /// The triggers in the order in which UnitMode.OnInit resets them (2BCA558). The last one decides.
-    pub resets: Vec<(TriggerId, Arc<Targeting>)>,
-    /// Those that a new forward extension reaches while their mode is off too (2BD6140).
-    pub follows: Vec<TriggerId>,
-    /// Their path IDs.
-    pub paths: (Vec<i64>, Vec<i64>, Vec<i64>),
+#[derive(Clone)]
+pub(crate) struct Dynamic {
+    pub name: Arc<str>,
+    pub alias: Option<Arc<str>>,
+    pub data: Assignment,
+    pub ability: AbilityRef,
 }
-
-/// The index of the component `path`, whose data are made if it is a new one.
-fn known<T>(paths: &mut Vec<i64>, values: &mut Vec<T>, path: i64, value: T) -> usize {
-    let known = paths.iter().position(|&known| known == path);
-    known.unwrap_or_else(|| {
-        paths.push(path);
-        values.push(value);
-        values.len() - 1
-    })
-}
-
-impl Searches {
-    pub fn range(&mut self, (path, data): (i64, RangeData)) -> RangeId {
-        RangeId(known(&mut self.paths.0, &mut self.ranges, path, data))
-    }
-    pub fn selector(&mut self, path: i64, data: SelectorData) -> SelectorId {
-        SelectorId(known(&mut self.paths.1, &mut self.selectors, path, data))
-    }
-    pub fn trigger(&mut self, path: i64, data: TriggerData) -> TriggerId {
-        TriggerId(known(&mut self.paths.2, &mut self.triggers, path, data))
-    }
-}
-
-/// The ability that a skill casts in place of an attack, with its own trigger, if it has one.
-#[derive(Clone, Copy)]
-pub(crate) struct Replacement {
-    pub ability: AbilityId,
-    pub trigger: Option<TriggerId>,
-}
-
-/// The slots of a unit mode. `None` is an empty slot.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone)]
 pub(crate) struct Mode {
-    pub combat: Option<AbilityId>,
-    pub attack: Option<(AbilityId, TriggerId)>,
+    pub general_range: RangeOptions,
+    pub combat: Option<AbilityRef>,
+    pub attack: Option<AbilityRef>,
+    pub trigger: Option<TriggerRef>,
+    pub generals: Vec<AbilityRef>,
+    pub dynamics: Vec<Dynamic>,
+    pub animations: Arc<[(Arc<str>, Arc<str>)]>,
 }
 impl Mode {
-    /// Each ability once: Attach and Detach skip the second of two equal slots (2689EA4, 2689F54).
-    pub fn abilities(self) -> impl Iterator<Item = AbilityId> {
-        let attack = self.attack.map(|(ability, _)| ability);
-        let combat = self.combat.filter(|_| self.combat != attack);
-        combat.into_iter().chain(attack)
+    /// UnitMode.Active 2BCBDC4. A single component in two slots is attached only once.
+    pub fn ordered(&self) -> impl Iterator<Item = &AbilityRef> {
+        self.generals
+            .iter()
+            .chain(&self.combat)
+            .chain(&self.attack)
+            .chain(self.dynamics.iter().map(|d| &d.ability))
     }
+}
+#[derive(Clone)]
+pub(crate) struct Replaced {
+    pub ability: AbilityRef,
+    pub trigger: Option<TriggerRef>,
+}
+
+pub(crate) type Started =
+    Arc<dyn Fn(&mut BattleController, &AbilityRef) + Send + Sync + UnwindSafe + RefUnwindSafe>;
+pub(crate) type Finished = Arc<
+    dyn Fn(&mut BattleController, &AbilityRef, FinishReason, bool)
+        + Send
+        + Sync
+        + UnwindSafe
+        + RefUnwindSafe,
+>;
+
+#[derive(Clone, Default)]
+pub(crate) struct Cast {
+    pub active: bool,
+    pub frame: u32,
+    pub first: bool,
+    pub input: Option<ObjectPtr>,
+    pub point: Vec2,
+    pub targets: Vec<ObjectPtr>,
+    pub spells: i32,
+    pub predelay: bool,
+    pub attack_finished: bool,
+    pub reason: Option<FinishReason>,
+    pub once: Option<Finished>,
+    pub started: Fp,
+    pub duration: Fp,
+    pub attack_events: u32,
+    pub attack_listener: Option<Listener>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Ability {
+    pub class: Arc<dyn AbilityClass>,
+    pub own: States,
+    pub meta: Arc<Metadata>,
+    pub behaviours: Vec<Behaviour>,
+    pub owner: ObjectPtr,
+    pub serial: u32,
+    pub family: Family,
+    pub signal: Option<Arc<str>>,
+    pub speed: f32,
+    pub board: BoardRef,
+    pub range: RangeOptions,
+    pub selector: Option<SelectorRef>,
+    pub collider: Option<RangeRef>,
+    pub children: Vec<(AbilityRef, Option<TriggerRef>)>,
+    pub host: CoroutineHost,
+    pub attached: bool,
+    pub cooldown: PeriodicTimer,
+    pub cast: Cast,
+    pub missed: bool,
+    pub harms: bool,
+    pub purpose: u8,
+    pub passives: Vec<BuffId>,
+    pub subscriptions: Vec<(UnitEvent, Listener)>,
+    pub on_start: Option<Started>,
+    pub on_finish: Option<Finished>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Attachment {
+    pub families: u32,
+    pub probability: f32,
+    pub buffs: Arc<[Arc<BuffData>]>,
+    pub board: BoardRef,
+    pub by: AbilityRef,
+    pub check: Option<Validator>,
+}
+
+/// Immutable handout for one spell or for the projectile that receives it.
+#[derive(Clone, Default)]
+pub(crate) struct Effects {
+    pub buffs: Arc<[Arc<BuffData>]>,
+    pub attachments: Arc<[Attachment]>,
+    pub actions: Option<ActionList>,
 }

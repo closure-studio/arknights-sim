@@ -520,21 +520,14 @@ fn rejects_unsupported_enemy_data_and_speed_regimes() {
 }
 
 #[test]
-fn a_hit_rate_other_than_one_is_refused_where_it_is_defined() {
+fn hit_rates_are_supported_in_the_database_and_the_stage_override() {
     let rate = |value: f32| json!({"m_defined": true, "m_value": value});
     for name in ["damageHitratePhysical", "damageHitrateMagical"] {
-        reject_fields(
-            DB,
-            "/enemies/0/value/0/enemyData/attributes",
-            "enemy_1007_slime.value[0].enemyData.attributes.",
-            &[(name, rate(0.5))],
-        );
-        reject_fields(
-            LEVEL,
-            "/enemyDbRefs/1/overwrittenData/attributes",
-            "enemyDbRefs[1].overwrittenData.attributes.",
-            &[(name, rate(0.0))],
-        );
+        let mut cut = CUT.clone();
+        cut[DB]["enemies"][0]["value"][0]["enemyData"]["attributes"][name] = rate(0.5);
+        loads(&cut, name);
+        cut[LEVEL]["enemyDbRefs"][1]["overwrittenData"]["attributes"][name] = rate(0.0);
+        loads(&cut, name);
     }
     // Only the last layer that defines it counts.
     let mut cut = CUT.clone();

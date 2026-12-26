@@ -1,0 +1,1300 @@
+//! Regression witnesses for P5 §36. The parts below enter through the same component graph as a prefab.
+use super::ability_tests::{SPOT, load};
+use super::buff_tests::{buff, keys, run_for};
+use super::event_tests::{costs, heard};
+use super::side_tests::{advance_until, start};
+use crate::engine::ability::{
+    AbilityClass, Animated, AttackHook, BasicAttack, BehaviourClass, Channel, Clock, EasyToStart,
+    Face, ResetAt,
+};
+use crate::engine::action::ActionList;
+use crate::engine::{
+    Arg, BattleController, BattleEvent, Blackboard, BlackboardValue, BuffEvent, Fp, InstanceId,
+    Listener, ObjectPtr, OptionsData, RangeOptions, UnitEvent, Validator, ValidatorClass,
+};
+use crate::entity::{
+    AbilityEvent, AbilityRef, AbilitySpec, Animation, Assignment, Attribute, BuffData,
+    ComponentKey, Contacts, DamageType, Family, FinishReason, Metadata, Mode, NORMAL, PartState,
+    Replaced, Shot, Spared, SpeedTiming, TargetSource, TargetTiming, Timeline,
+};
+use crate::parts::ability::{attack, aura, buff as ability_buff, group, passive};
+use crate::parts::behaviour::counter::{Count, EventCounter};
+use std::sync::{Arc, Mutex};
+
+impl BattleController {
+    pub(super) fn part(&self, id: InstanceId, index: usize) -> &crate::entity::Ability {
+        self.ability(&self.unit(id).parts[index])
+    }
+    pub(super) fn part_mut(&mut self, id: InstanceId, index: usize) -> &mut crate::entity::Ability {
+        let a = self.unit(id).parts[index].clone();
+        self.ability_mut(&a)
+    }
+    pub(super) fn direct(&mut self, id: InstanceId, key: ComponentKey, first: bool) -> bool {
+        self.cast_direct(&self.unit(id).parts[key.0].clone(), None, first)
+    }
+    pub(super) fn cut(&mut self, id: InstanceId, key: ComponentKey) {
+        self.interrupt_ability(&self.unit(id).parts[key.0].clone());
+    }
+    pub(super) fn test_damage(
+        &mut self,
+        source: Option<InstanceId>,
+        target: InstanceId,
+        kind: crate::entity::DamageType,
+        cached: Option<bool>,
+        atk: Fp,
+        scale: Fp,
+    ) -> crate::engine::Modifier {
+        let state = self.make_hit(scale);
+        self.hit_states.get_mut(&state).cached = atk;
+        let hit = crate::parts::node::hit::Damage {
+            state,
+            kind,
+            cached,
+            way: crate::entity::MELEE,
+            attack: crate::entity::NORMAL,
+            dynamic: false,
+        };
+        hit.calculate(self, source, target, Some(target)).unwrap()
+    }
+    pub(super) fn hook_attack(
+        &mut self,
+        id: InstanceId,
+        target: InstanceId,
+    ) -> (AbilityRef, InstanceId) {
+        assert!(self.before_channel(id, Channel::Attack));
+        let a = self.channel(id, Channel::Attack).unwrap();
+        let target = self
+            .unit(id)
+            .replacement
+            .as_ref()
+            .and_then(|r| r.trigger.as_ref())
+            .and_then(|t| self.trigger_target(t))
+            .unwrap_or(target);
+        (a, target)
+    }
+}
+
+impl crate::entity::Combat {
+    pub(super) fn passive(&mut self, buff: crate::entity::AbilityBuff) -> ComponentKey {
+        let mut part = spec(passive::Passive);
+        Arc::make_mut(&mut part.meta).passive = vec![buff.data].into();
+        Arc::make_mut(&mut part.meta).passive_on_dummy = true;
+        let key = ComponentKey(self.abilities.len());
+        self.abilities.push(part);
+        self.assigned.push((
+            key,
+            Assignment {
+                board: buff.board,
+                ..assignment()
+            },
+        ));
+        key
+    }
+    pub(super) fn passive_talent(
+        &mut self,
+        mode: Option<usize>,
+        dummy: bool,
+        passives: Vec<crate::entity::AbilityBuff>,
+    ) -> crate::stage::ActiveTalent {
+        let abilities = passives
+            .into_iter()
+            .map(|buff| self.passive(buff))
+            .collect();
+        crate::stage::ActiveTalent {
+            mode,
+            dummy,
+            abilities,
+        }
+    }
+}
+impl crate::entity::ModeSpec {
+    pub(super) fn empty(&self, path_id: i64) -> Self {
+        Self {
+            path_id,
+            combat: None,
+            attack: None,
+            trigger: None,
+            generals: vec![],
+            ..self.clone()
+        }
+    }
+}
+
+fn owner() -> (BattleController, InstanceId) {
+    let mut b = start(load("main_00-01", &[(SPOT, 160, (2, 2), 3)]));
+    advance_until(&mut b, |b| {
+        b.operators()
+            .any(|(id, _)| b.unit(id).located && b.alive(id))
+    });
+    let id = b.operators().next().unwrap().0;
+    (b, id)
+}
+pub(super) fn assignment() -> Assignment {
+    Assignment {
+        family: Family::General,
+        signal: Some("test".into()),
+        board: Arc::new(Blackboard::default()),
+        range: RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+    }
+}
+pub(super) fn spec(class: impl AbilityClass + 'static) -> AbilitySpec {
+    AbilitySpec {
+        class: Arc::new(class),
+        meta: Arc::new(Metadata {
+            name: "ability".into(),
+            object_name: "part".into(),
+            prefix: "".into(),
+            signal: None,
+            interrupt_on_detach: false,
+            ignore_dead: false,
+            passive_on_dummy: false,
+            force_harm: false,
+            passive: Arc::default(),
+        }),
+        selector: None,
+        range: None,
+        active: true,
+        behaviours: Vec::new(),
+        children: Vec::new(),
+    }
+}
+fn install(b: &mut BattleController, id: InstanceId, spec: AbilitySpec) -> AbilityRef {
+    let a = b.make_abilities(id, &[spec]).pop().unwrap();
+    b.give_ability(&a, id, &assignment());
+    b.attach_ability(&a, id, false);
+    a
+}
+pub(super) fn easy() -> EasyToStart {
+    EasyToStart {
+        event: false,
+        break_on_death: false,
+        reset: ResetAt::Half,
+    }
+}
+pub(super) fn animated() -> Animated {
+    Animated {
+        base: easy(),
+        clock: Clock::Specified,
+        period: 2.,
+        delay: 0.,
+        escape: Fp::from(0),
+        cap: -1.,
+        keys: Default::default(),
+        ends: Default::default(),
+        face: Face::Keep,
+        only_last: false,
+        slow: false,
+        ignore_palsy: false,
+        source: TargetSource::None,
+        timing: TargetTiming::Start,
+        include: false,
+        empty: false,
+        buffs: Arc::default(),
+    }
+}
+fn grant(key: &str, seconds: i32) -> Arc<BuffData> {
+    let mut data = buff(key, &[]);
+    data.lifetime = Some(Fp::from(seconds));
+    Arc::new(data.into())
+}
+
+#[derive(Debug)]
+struct Probe {
+    answer: Option<f32>,
+    log: Arc<Mutex<Vec<usize>>>,
+}
+#[derive(Clone, Default)]
+struct Calls {
+    ticks: usize,
+    finishes: usize,
+    spells: usize,
+    targets: usize,
+}
+impl BehaviourClass for Probe {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Calls::default())
+    }
+    fn speed(
+        &self,
+        _: &mut BattleController,
+        _: &AbilityRef,
+        i: usize,
+        _: SpeedTiming,
+    ) -> Option<f32> {
+        self.log.lock().unwrap().push(i);
+        self.answer
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, ev: AbilityEvent) {
+        if ev == AbilityEvent::SpellOn {
+            b.behaviour_mut::<Calls>(a, i).spells += 1;
+        }
+    }
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        _: Option<InstanceId>,
+    ) {
+        b.behaviour_mut::<Calls>(a, i).targets += 1;
+    }
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: FinishReason) {
+        assert!(!b.ability(a).cast.active && b.ability(a).cast.targets.is_empty());
+        b.behaviour_mut::<Calls>(a, i).finishes += 1;
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: Fp) {
+        b.behaviour_mut::<Calls>(a, i).ticks += 1;
+    }
+}
+fn probe() -> Arc<Probe> {
+    Arc::new(Probe {
+        answer: None,
+        log: Arc::default(),
+    })
+}
+
+#[test]
+fn direct_overwrite_drops_the_old_callback_and_the_first_frame_skips_every_hook() {
+    // D37/D53: attack.rs:354 used a global host; entity/ability.rs:459 skipped only the timer.
+    let (mut b, id) = owner();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut s = spec(animated());
+    for answer in [Some(0.75), None, Some(1.5)] {
+        s.behaviours.push(Arc::new(Probe {
+            answer,
+            log: log.clone(),
+        }));
+    }
+    let a = install(&mut b, id, s);
+    assert_eq!(*log.lock().unwrap(), [2, 1, 0]);
+    assert_eq!(b.ability(&a).speed, 0.75);
+    let discarded = Arc::new(
+        |_: &mut BattleController, _: &AbilityRef, _: FinishReason, _: bool| {
+            panic!("discarded cast finished")
+        },
+    );
+    assert!(b.cast_direct(&a, Some(discarded), false));
+    assert!(!b.cast_on(&a, Some(id), None, false));
+    assert!(b.cast_at(&a, (4., 7.), None, true));
+    assert_eq!(b.ability(&a).cast.point, (4., 7.));
+    assert_eq!(b.ability(&a).cast.input, None);
+    b.tick_abilities(id, b.delta_play_time_fp());
+    assert_eq!(b.behaviour::<Calls>(&a, 0).ticks, 0);
+    assert_eq!(b.ability(&a).cooldown.remaining, Fp::from(2));
+    b.activate_ability(&a, false);
+    run_for(&mut b, 2);
+    let calls = b.behaviour::<Calls>(&a, 0);
+    assert_eq!((calls.spells, calls.finishes), (0, 0));
+    assert!(!b.cast_direct(&a, None, false));
+    b.detach_ability(&a);
+    assert!(!b.ability(&a).cast.active);
+}
+
+#[test]
+fn loss_reads_the_count_before_the_next_pre_delay_resets_it() {
+    // D11: attack.rs:656 cleaned both timers. The previously successful cast now keeps its remainder.
+    let (mut b, id) = owner();
+    let a = install(&mut b, id, spec(animated()));
+    assert!(b.cast_direct(&a, None, false));
+    assert!(b.finish_cast(&a, FinishReason::TargetDead, false));
+    assert!(b.ready(&a));
+    assert!(b.cast_direct(&a, None, false));
+    run_for(&mut b, 1);
+    assert_eq!(b.ability(&a).cast.spells, 1);
+    assert!(b.cast_direct(&a, None, false));
+    assert!(b.ability(&a).cast.predelay);
+    assert!(b.finish_cast(&a, FinishReason::TargetDead, false));
+    assert_eq!(b.ability(&a).cooldown.remaining, Fp::from(2));
+    assert!(!b.finish_cast(&a, FinishReason::Normal, true));
+}
+
+#[test]
+fn a_once_callback_may_recast_after_the_standing_callback() {
+    let (mut b, id) = owner();
+    let a = install(&mut b, id, spec(animated()));
+    b.ability_mut(&a).on_finish = Some(Arc::new(|b, a, _, _| {
+        assert!(!b.ability(a).cast.active);
+        b.assign_ability_board(a, "seen", BlackboardValue::Number(1.));
+    }));
+    assert!(b.cast_direct(
+        &a,
+        Some(Arc::new(|b, a, _, _| {
+            assert_eq!(b.board(Some(&b.ability(a).board)).int("seen"), Some(1));
+            assert!(b.cast_direct(a, None, true));
+        })),
+        false
+    ));
+    b.interrupt_ability(&a);
+    assert!(b.ability(&a).cast.active && b.ability(&a).cast.first);
+    assert!(b.ability(&a).cast.once.is_none());
+}
+
+#[test]
+fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_frame() {
+    let (mut b, id) = owner();
+    let mut s = animated();
+    s.cap = 1.;
+    s.keys = ["A".into(), "".into(), "Up".into()];
+    let clips = Arc::make_mut(&mut b.unit_mut(id).clips);
+    for (name, duration) in [("A", 1.), ("Up", 3.)] {
+        let t = Arc::new(Timeline {
+            duration,
+            markers: Arc::default(),
+        });
+        clips.0.insert(
+            name.into(),
+            Arc::new(Animation {
+                speed: 1.,
+                looping: false,
+                faces: [Some(t.clone()), Some(t)],
+                muzzle: None,
+            }),
+        );
+    }
+    b.face_to(id, (0., 1.), true, false);
+    let a = install(&mut b, id, spec(s));
+    assert!(b.cast_direct(&a, None, false));
+    assert_eq!(b.ability(&a).cast.duration, Fp::from(1));
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().face.duration, 3.);
+    let time = Fp::from_float(0.02);
+    assert!(!ResetAt::Half.due(time, Fp::from(1)));
+    assert!(ResetAt::Frame.due(time, Fp::from(1)));
+    assert!(ResetAt::Epsilon.due(Fp::from(0), time));
+    assert!(!ResetAt::Never.due(Fp::from(0), time));
+}
+
+#[test]
+fn active_buffs_outlive_the_cast_and_are_removed_before_the_timer_is_cleared() {
+    // D10: attack.rs:604 used to clear the timer before removing the buffs.
+    let (mut b, id) = owner();
+    let class = ability_buff::ActiveBuff {
+        base: easy(),
+        buffs: vec![grant("short", 1), grant("long", 4)].into(),
+        casting: false,
+        update_on_spell: false,
+        early: false,
+        ignore_infinite: false,
+        duration: false,
+        pre: Fp::from(0),
+        escape: Fp::from(0),
+    };
+    let a = install(&mut b, id, spec(class));
+    assert!(b.cast_direct(&a, None, false));
+    assert!(!keys(&b, id).contains(&"long"));
+    run_for(&mut b, 2);
+    assert!(!b.ability(&a).cast.active && b.affecting(&a));
+    assert_eq!(b.cooldown(&a), Fp::from(4));
+    assert!(keys(&b, id).contains(&"short"));
+    let me = a.clone();
+    let heard = Arc::new(Mutex::new(0));
+    let count = heard.clone();
+    let listener: Listener = Arc::new(move |b, _| {
+        assert!(!b.ability(&me).cooldown.ready());
+        *count.lock().unwrap() += 1;
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::BuffFinish, false, &listener);
+    b.stop_affect(&a);
+    assert_eq!(*heard.lock().unwrap(), 2);
+    assert!(b.ready(&a));
+    assert!(!keys(&b, id).contains(&"long"));
+}
+
+fn basic() -> BasicAttack {
+    BasicAttack {
+        base: animated(),
+        kind: DamageType::Physical,
+        extra: None,
+        scale: Fp::from(2),
+        key: "factor".into(),
+        attack: NORMAL,
+        dynamic: false,
+        deliver: false,
+        element: None,
+        ratio: 0.,
+    }
+}
+#[test]
+fn shared_cache_follows_the_last_handout_but_not_node_replacement() {
+    // D05: object/projectile.rs::launch kept the first value per shot instead.
+    let (mut b, id) = owner();
+    let shot = Shot {
+        key: "projectile_arrow".into(),
+        speed: 1.,
+        lifetime: Fp::from(5),
+        arc: None,
+    };
+    let a = install(
+        &mut b,
+        id,
+        spec(attack::RangedAttack {
+            base: basic(),
+            shot,
+            cached: Some(true),
+        }),
+    );
+    let old = b.damage_node(&a).unwrap();
+    assert_eq!(b.hit_state(&old).attack(None), None);
+    assert!(b.shot_actions(&a, 1).is_none());
+    assert_eq!(b.hit_state(&old).attack(None), None);
+    let first = b.shot_actions(&a, 0).unwrap();
+    let value = b.unit(id).atk();
+    assert_eq!(b.hit_state(&old).attack(None), Some(value));
+    let fork = b.clone();
+    b.overwrite_raw(id, Attribute::Atk, value + Fp::from(100), true);
+    let second = b.shot_actions(&a, 0).unwrap();
+    assert_ne!(value, b.unit(id).atk());
+    assert_eq!(b.hit_state(&old).attack(None), Some(b.unit(id).atk()));
+    assert_eq!(fork.hit_state(&old).attack(None), Some(value));
+    b.scale_attack(&a, Fp::from(3), false);
+    b.scale_attack(&a, Fp::from(4), false);
+    assert_eq!(b.hit_state(&old).scale, Fp::from(8));
+    assert!(b.scale_shot(&a, Fp::from(1), true));
+    let new = b.damage_node(&a).unwrap();
+    assert_ne!(old, new);
+    assert_eq!(b.hit_state(&new).attack(None), None);
+    b.change_damage_kind(&a, DamageType::Arts);
+    assert_eq!(b.hit_state(&b.damage_node(&a).unwrap()).scale, Fp::from(2));
+    assert_eq!(b.hit_state(&old).scale, Fp::from(8));
+    drop((first, second));
+}
+
+#[test]
+fn two_flying_shots_keep_the_last_cache_on_the_retired_node() {
+    // D05: 268BC30 hands out one action list, 30181C8 replaces it for future handouts.
+    let (mut b, id) = owner();
+    let shot = Shot {
+        key: "test".into(),
+        speed: 10.,
+        lifetime: Fp::from(1),
+        arc: None,
+    };
+    let a = install(
+        &mut b,
+        id,
+        spec(attack::RangedAttack {
+            base: BasicAttack {
+                kind: DamageType::Pure,
+                ..basic()
+            },
+            shot: shot.clone(),
+            cached: Some(true),
+        }),
+    );
+    let hp = b.unit(id).hp;
+    for atk in [3, 5] {
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(atk), true);
+        b.launch_ability(&a, id, &shot);
+    }
+    assert_eq!(b.unit(id).hp, hp);
+    assert!(b.scale_shot(&a, Fp::from(7), true));
+    b.overwrite_raw(id, Attribute::Atk, Fp::from(11), true);
+    run_for(&mut b, 5);
+    assert_eq!(hp - b.unit(id).hp, Fp::from(2 * 5 * 2));
+}
+
+#[test]
+fn a_miss_survives_discard_but_not_finish() {
+    let (mut b, id) = owner();
+    let a = install(
+        &mut b,
+        id,
+        spec(attack::MeleeAttack {
+            base: basic(),
+            input_first: false,
+        }),
+    );
+    b.overwrite_raw(id, Attribute::HitratePhysical, Fp::from(0), true);
+    assert!(b.cast_direct(&a, None, true));
+    assert!(b.ability(&a).missed);
+    b.clean(&a);
+    assert!(b.ability(&a).missed);
+    assert!(b.cast_direct(&a, None, false));
+    b.ability_mut(&a).on_finish = Some(Arc::new(|b, a, _, _| assert!(!b.ability(a).missed)));
+    assert!(b.interrupt_ability(&a));
+}
+
+#[test]
+fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
+    // D12/D54: attack.rs:74,487 handed the trigger list to the spell; no standalone settlement.
+    let (mut b, id) = owner();
+    let mut class = animated();
+    class.source = TargetSource::Input;
+    class.include = true;
+    let a = install(&mut b, id, spec(class));
+    assert!(!b.cast_at(&a, (0., 0.), None, false));
+    assert!(b.ready(&a));
+    assert!(b.cast_on(&a, Some(id), None, true));
+    assert_eq!(b.ability(&a).cast.targets, [ObjectPtr::new(&b, id)]);
+    b.interrupt_ability(&a);
+    let taken = passive::TakenDamage {
+        buffs: vec![grant("solo", 3)].into(),
+        actions: ActionList::new(Vec::new()),
+        include_self: true,
+    };
+    let mut s = spec(taken.clone());
+    s.behaviours.push(probe());
+    let solo = install(&mut b, id, s);
+    heard(
+        &mut b,
+        id,
+        &[
+            (BuffEvent::AbilityCastOnTarget, 1),
+            (BuffEvent::OutputAtkOrHeal, 2),
+            (BuffEvent::AbilitySpellOn, 3),
+        ],
+        &[],
+        &[],
+    );
+    assert_eq!(costs(&mut b, |b| taken.trigger(b, &solo)), [1]);
+    assert!(keys(&b, id).contains(&"solo"));
+    let calls = b.behaviour::<Calls>(&solo, 0);
+    assert_eq!((calls.targets, calls.spells, calls.finishes), (1, 0, 0));
+    assert!(!b.ability(&solo).cast.active && b.ability(&solo).cooldown.ready());
+}
+
+#[test]
+fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
+    let (mut b, id) = owner();
+    let mut base = basic();
+    base.base.keys[0] = "multi".into();
+    base.base.period = 0.6782609;
+    let timeline = Arc::new(Timeline {
+        duration: 1.,
+        markers: Arc::default(),
+    });
+    Arc::make_mut(&mut b.unit_mut(id).clips).0.insert(
+        "multi".into(),
+        Arc::new(Animation {
+            faces: [Some(timeline.clone()), Some(timeline)],
+            looping: false,
+            speed: 1.,
+            muzzle: None,
+        }),
+    );
+    let mut s = spec(attack::MultiAttack {
+        base: Arc::new(attack::MeleeAttack {
+            base,
+            input_first: false,
+        }),
+        additional: 4,
+        delta: 0.05,
+        events: false,
+        first_actions: false,
+        first_buffs: false,
+        last_buffs: false,
+        single_after_first: false,
+        refresh_times: false,
+        min_post: Fp::from(0),
+    });
+    s.behaviours.push(Arc::new(EventCounter {
+        event: AbilityEvent::SpellOn,
+        alternate: false,
+        maximum: 5,
+        cost: 1,
+        repeat: false,
+        after_end: true,
+        immediate: false,
+        attack_finish: false,
+        wait_period: false,
+        recover_limit: Some(2),
+    }));
+    let a = install(&mut b, id, s);
+    let n = b.behaviour_index::<Count>(&a).unwrap();
+    let seen = Arc::new(Mutex::new(0));
+    let count = seen.clone();
+    let cb: Listener = Arc::new(move |_, _| *count.lock().unwrap() += 1);
+    b.events.listen(BattleEvent::AmmoConsume, false, &cb);
+    assert!(b.cast_direct(&a, None, false));
+    for spells in 1..=5 {
+        run_for(&mut b, 1);
+        assert_eq!(b.ability(&a).cast.spells, spells);
+    }
+    assert_eq!(b.behaviour::<Count>(&a, n).used, 1);
+    assert_eq!(b.behaviour::<Count>(&a, n).recover_limit, Some(2));
+    b.behaviour_mut::<Count>(&a, n).reset();
+    assert_eq!(b.behaviour::<Count>(&a, n).progress(), Fp::from(1));
+    assert_eq!(*seen.lock().unwrap(), 1);
+    assert_eq!(
+        (Fp::from_float(0.05 * b.anim_scale(&a)) / b.delta_play_time_fp())
+            .round()
+            .as_int(),
+        1
+    );
+}
+
+#[test]
+fn sequence_follows_a_parallel_group_and_an_abnormal_end_stops_it_without_always_next() {
+    let (mut b, id) = owner();
+    let mut parallel = spec(group::Group {
+        plan: Arc::new(group::Parallel {
+            check_children: true,
+            finish_all: false,
+            main: None,
+        }),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: false,
+        escape: false,
+    });
+    parallel.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+    let mut seq = spec(group::Group {
+        plan: Arc::new(group::Sequence {
+            skip_repeated_data: false,
+            stop_if_idle: false,
+            longest: false,
+            always_next: false,
+            skip_failed: false,
+            check: false,
+            fire: false,
+            stop: true,
+            reset: false,
+            interruptible: Vec::new(),
+            stop_on_death: false,
+            at_point: false,
+            loops: Vec::new(),
+        }),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: true,
+        escape: false,
+    });
+    seq.children = vec![(ComponentKey(2), None), (ComponentKey(3), None)];
+    let parts = b.make_abilities(
+        id,
+        &[
+            spec(animated()),
+            spec(animated()),
+            parallel,
+            spec(animated()),
+            seq,
+        ],
+    );
+    let parent = &parts[4];
+    b.give_ability(parent, id, &assignment());
+    b.attach_ability(parent, id, false);
+    assert!(b.unit(id).attached.ends_with(&[
+        parent.clone(),
+        parts[2].clone(),
+        parts[0].clone(),
+        parts[1].clone(),
+        parts[3].clone()
+    ]));
+    assert_eq!(b.cooldown(parent), Fp::from(4));
+    b.assign_ability_board(&parts[0], "isolated", BlackboardValue::Number(2.));
+    assert_eq!(
+        b.board(Some(&b.ability(&parts[1]).board)).int("isolated"),
+        None
+    );
+    assert!(b.cast_direct(parent, None, true));
+    assert!(b.ability(&parts[0]).cast.first && !b.ability(parent).cast.first);
+    b.finish_cast(&parts[0], FinishReason::Normal, false);
+    assert!(b.ability(&parts[2]).cast.active);
+    b.finish_cast(&parts[1], FinishReason::TargetDead, false);
+    assert_eq!(
+        b.ability(parent).cast.reason,
+        Some(FinishReason::TargetDead)
+    );
+    assert!(!b.ability(&parts[3]).cast.active);
+    assert!(parts.iter().all(|a| b.ability(a).cooldown.ready()));
+}
+
+#[test]
+fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remainder() {
+    // D09/D56/D57: unit.rs:556,599,609 used slot order and copied an uncapped remainder;
+    // attack.rs:624 restored direction before the state restart.
+    let (mut b, id) = owner();
+    let common = install(&mut b, id, spec(passive::Passive));
+    let parts = b.make_abilities(id, &[spec(animated()), spec(animated())]);
+    let a = &parts[0];
+    let other = &parts[1];
+    let mode = Mode {
+        general_range: assignment().range,
+        attack: Some(a.clone()),
+        combat: Some(a.clone()),
+        trigger: None,
+        generals: Vec::new(),
+        dynamics: Vec::new(),
+        animations: Arc::default(),
+    };
+    let index = b.unit(id).modes.len();
+    b.unit_mut(id).modes.push(mode);
+    b.assign_mode(id, index, &assignment());
+    let direction = b.unit(id).direction;
+    let seen = Arc::new(Mutex::new(false));
+    let check = seen.clone();
+    let cb: Listener = Arc::new(move |b, _| {
+        *check.lock().unwrap() = true;
+        b.set_direction(id, (direction + 1) % 4);
+    });
+    b.events.listen(BattleEvent::RangeChanged, false, &cb);
+    assert!(b.switch_ability_mode(id, index, false, false, false));
+    assert!(*seen.lock().unwrap());
+    assert_eq!(b.unit(id).direction, direction);
+    assert!(b.unit(id).attached.ends_with(&[common, a.clone()]));
+    assert!(!b.switch_ability_mode(id, index, false, false, false));
+    b.give_ability(other, id, &assignment());
+    b.register_replacement(
+        id,
+        Replaced {
+            ability: other.clone(),
+            trigger: None,
+        },
+    );
+    assert_eq!(b.channel(id, Channel::Attack).as_ref(), Some(other));
+    b.update_cooldown(other, Fp::from(5), true, false);
+    assert!(!b.unregister_replacement(id, a));
+    assert!(b.unregister_replacement(id, other));
+    let timer = b.ability(a).cooldown;
+    assert_eq!((timer.period, timer.remaining), (Fp::from(2), Fp::from(2)));
+    assert!(!b.ability(other).attached);
+}
+
+struct SwitchAttack {
+    next: AbilityRef,
+    log: Arc<Mutex<Vec<&'static str>>>,
+    veto: bool,
+}
+impl AttackHook for SwitchAttack {
+    fn before(&self, b: &mut BattleController, id: InstanceId, _: Channel, _: &AbilityRef) -> bool {
+        self.log.lock().unwrap().push("skill");
+        if self.veto {
+            return false;
+        }
+        b.register_replacement(
+            id,
+            Replaced {
+                ability: self.next.clone(),
+                trigger: None,
+            },
+        );
+        true
+    }
+    fn after(&self, _: &mut BattleController, _: InstanceId, a: &AbilityRef, _: FinishReason) {
+        assert_eq!(a, &self.next);
+        self.log.lock().unwrap().push("after");
+    }
+}
+#[test]
+fn the_skill_can_replace_or_veto_the_attack_before_the_global_event() {
+    // D55: attack.rs:123 retained the original channel and target across notifications.
+    let (mut b, id) = owner();
+    let a = b.make_abilities(id, &[spec(animated())]).pop().unwrap();
+    b.give_ability(&a, id, &assignment());
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let heard = log.clone();
+    let listener: Listener = Arc::new(move |_, _| heard.lock().unwrap().push("event"));
+    b.events
+        .listen(BattleEvent::CharacterAtkOrCbt, false, &listener);
+    for veto in [true, false] {
+        b.unit_mut(id).attack_hooks.skill = Some(Arc::new(SwitchAttack {
+            next: a.clone(),
+            log: log.clone(),
+            veto,
+        }));
+        assert_eq!(b.start_channel(id, Channel::Attack, false), !veto);
+        assert_eq!(b.ability(&a).cast.active, !veto);
+    }
+    b.interrupt_ability(&a);
+    assert_eq!(*log.lock().unwrap(), ["skill", "skill", "event", "after"]);
+}
+
+#[test]
+fn multiple_colliders_only_notify_on_zero_crossings() {
+    let (b, id) = owner();
+    let a = b.channel(id, Channel::Attack).unwrap();
+    let range = b.unit(id).ranges.first().unwrap().clone();
+    let mut watch = Contacts::new(a, range);
+    let ptr = ObjectPtr::new(&b, id);
+    let events: Vec<_> = [0, 1, 2, 1, 0, 0]
+        .into_iter()
+        .filter_map(|n| watch.update(ptr, n))
+        .collect();
+    assert_eq!(events, [true, false]);
+}
+
+#[derive(Debug)]
+struct AliveBelowFull;
+impl ValidatorClass for AliveBelowFull {
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.unit(id).hp < b.unit(id).max_hp()
+    }
+}
+fn aura_grants() -> aura::Grants {
+    let options = OptionsData {
+        side: 0,
+        any_side: true,
+        motion: (true, true),
+        category: OptionsData::DEFAULT,
+        advanced: false,
+        excluded_buffs: vec![],
+        unit_types: None,
+        ignore_target_free: false,
+        only_some: false,
+        spared: Spared {
+            flag: None,
+            combos: 0,
+        },
+        ignore_motion: false,
+        ignore_ally_free: false,
+        ignore_heal_free: false,
+        excluded_flag: None,
+        contained_flag: None,
+        professions: 0,
+        purpose: 0,
+    };
+    aura::Grants {
+        buffs: vec![grant("aura", 5)].into(),
+        own: aura::SelfOption::Default,
+        remove: true,
+        check: Validator {
+            class: Arc::new(AliveBelowFull),
+            options: Arc::new(options),
+        },
+    }
+}
+#[test]
+fn aura_retries_only_rejections_and_real_check_revokes_at_the_next_tenth_tick() {
+    // D17: buff.rs:326 recorded a rejected target permanently.
+    let (mut b, id) = owner();
+    let full = b.unit(id).max_hp();
+    b.unit_mut(id).hp = full;
+    for real_check in [false, true] {
+        let mut s = spec(aura::Aura {
+            grants: aura_grants(),
+            leave: true,
+            once: false,
+            fake_death: false,
+            real_check,
+        });
+        s.range = Some(crate::entity::RangeId(0));
+        let a = install(&mut b, id, s);
+        b.contact(&a, id, true);
+        assert!(!keys(&b, id).contains(&"aura"));
+        b.unit_mut(id).hp = full - Fp::from(1);
+        for _ in 0..9 {
+            b.tick_ability(&a, b.delta_play_time_fp());
+        }
+        assert!(!keys(&b, id).contains(&"aura"));
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert!(keys(&b, id).contains(&"aura"));
+        b.unit_mut(id).hp = full;
+        for _ in 0..10 {
+            b.tick_ability(&a, b.delta_play_time_fp());
+        }
+        assert_eq!(keys(&b, id).contains(&"aura"), !real_check);
+        b.contact(&a, id, false);
+        b.unit_mut(id).hp = full - Fp::from(1);
+        b.contact(&a, id, true);
+        assert!(keys(&b, id).contains(&"aura"));
+        b.detach_ability(&a);
+        assert!(!keys(&b, id).contains(&"aura"));
+        b.unit_mut(id).hp = full;
+    }
+}
+
+#[test]
+fn a_common_attack_reports_output_once_per_cast_and_once_per_spell() {
+    // D54: attack.rs:511 suppressed both events for every common ability.
+    let (mut b, id) = owner();
+    let a = install(
+        &mut b,
+        id,
+        spec(attack::MeleeAttack {
+            base: basic(),
+            input_first: false,
+        }),
+    );
+    b.unit_mut(id).commons.push(a.clone());
+    heard(
+        &mut b,
+        id,
+        &[
+            (BuffEvent::OutputAtkOrHeal, 1),
+            (BuffEvent::OutputAtkOrHealEachSpell, 2),
+        ],
+        &[],
+        &[],
+    );
+    assert!(b.cast_direct(&a, None, false));
+    assert_eq!(costs(&mut b, |b| run_for(b, 1)), [1, 2]);
+    assert_eq!(costs(&mut b, |b| assert!(b.spell(&a))), [2]);
+}
+
+#[test]
+fn global_aura_rechecks_only_when_the_timer_fires_and_forgets_all_listeners() {
+    let (mut b, id) = owner();
+    let hp = b.unit(id).max_hp();
+    b.unit_mut(id).hp = hp - Fp::from(1);
+    let a = install(
+        &mut b,
+        id,
+        spec(aura::GlobalAura {
+            grants: aura_grants(),
+            interval: Some(Fp::from(2)),
+            only_initial: false,
+            listen_reborn: true,
+            remove_first: false,
+            durable: false,
+            disappear: false,
+            by_key: false,
+            include_reborn: false,
+            exclude_reborn: false,
+        }),
+    );
+    assert!(keys(&b, id).contains(&"aura"));
+    b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+    assert_eq!(keys(&b, id).iter().filter(|&&key| key == "aura").count(), 1);
+    b.unit_mut(id).hp = hp;
+    b.tick_ability(&a, Fp::from(1));
+    assert!(keys(&b, id).contains(&"aura"));
+    b.tick_ability(&a, Fp::from(1));
+    assert!(!keys(&b, id).contains(&"aura"));
+    b.detach_ability(&a);
+    b.unit_mut(id).hp = hp - Fp::from(1);
+    b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+    assert!(!keys(&b, id).contains(&"aura"));
+}
+
+#[test]
+fn a_contact_callback_is_visible_to_the_next_aura_in_the_same_physics_step() {
+    // D36: buff.rs:326 searched only one grant per operator; the second enter must see the first.
+    #[derive(Debug)]
+    struct HasFirst;
+    impl ValidatorClass for HasFirst {
+        fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+            keys(b, id).contains(&"first")
+        }
+    }
+    let (mut b, id) = owner();
+    b.unit_mut(id).hp = b.unit(id).max_hp() - Fp::from(1);
+    for key in ["first", "second"] {
+        let mut grants = aura_grants();
+        grants.buffs = vec![grant(key, 3)].into();
+        if key == "second" {
+            grants.check.class = Arc::new(HasFirst);
+        }
+        let mut s = spec(aura::Aura {
+            grants,
+            leave: true,
+            once: false,
+            fake_death: false,
+            real_check: false,
+        });
+        s.range = Some(crate::entity::RangeId(0));
+        install(&mut b, id, s);
+    }
+    let range = b.unit(id).ranges[0].clone();
+    b.ranges.get_mut(&range).shapes = vec![crate::engine::Shape::Circle {
+        center: (0., 0.),
+        radius: 0.5,
+    }];
+    assert!(!keys(&b, id).contains(&"first"));
+    b.simulate_physics(b.delta_play_time());
+    assert!(keys(&b, id).contains(&"second"));
+}
+
+#[test]
+fn a_contact_sees_simulated_motion_before_the_rounded_writeback() {
+    // D36: Simulate 26D9650 precedes OnAfterPhysicSimulate 2B98950.
+    #[derive(Debug)]
+    struct Observe(InstanceId, Arc<Mutex<Option<(f32, f32)>>>);
+    impl ValidatorClass for Observe {
+        fn validates(&self, b: &BattleController, _: InstanceId) -> bool {
+            *self.1.lock().unwrap() = Some(b.enemy(self.0).map_position());
+            true
+        }
+    }
+    let (mut b, id) = owner();
+    advance_until(&mut b, |b| b.enemies().any(|(id, _)| b.alive(id)));
+    let enemy = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
+    b.knock_back(enemy, (1., 0.), super::push::FORCES[5]);
+    let before = b.enemy(enemy).map_position();
+    let seen = Arc::new(Mutex::new(None));
+    let mut grants = aura_grants();
+    grants.check.class = Arc::new(Observe(enemy, seen.clone()));
+    let mut s = spec(aura::Aura {
+        grants,
+        leave: true,
+        once: false,
+        fake_death: false,
+        real_check: false,
+    });
+    s.range = Some(crate::entity::RangeId(0));
+    install(&mut b, id, s);
+    let range = b.unit(id).ranges[0].clone();
+    b.ranges.get_mut(&range).shapes = vec![crate::engine::Shape::Circle {
+        center: (0., 0.),
+        radius: 0.5,
+    }];
+    b.simulate_physics(b.delta_play_time());
+    let during = seen.lock().unwrap().unwrap();
+    let after = b.enemy(enemy).map_position();
+    assert_ne!(before, during);
+    assert_ne!(during, after);
+    assert_eq!(crate::math::round4(during.0), crate::math::round4(after.0));
+}
+
+#[test]
+fn loop_group_increments_before_picking_and_selectable_does_not_fall_through() {
+    let (mut b, id) = owner();
+    let mut looping = spec(group::Group {
+        plan: Arc::new(group::Random {
+            index: 0,
+            draw: group::Draw::Loop,
+        }),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: false,
+        escape: false,
+    });
+    looping.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+    let parts = b.make_abilities(id, &[spec(animated()), spec(animated()), looping]);
+    let a = &parts[2];
+    b.give_ability(a, id, &assignment());
+    b.attach_ability(a, id, false);
+    assert!(b.cast_direct(a, None, true));
+    assert!(b.ability(&parts[1]).cast.active && !b.ability(&parts[0]).cast.active);
+    b.interrupt_ability(a);
+    assert!(b.ability(&parts[1]).cast.active);
+    b.detach_ability(a);
+    let slots = (0..2)
+        .map(|_| group::Selection {
+            input: false,
+            trigger_direct: false,
+        })
+        .collect();
+    let plan = group::Selectable {
+        slots,
+        index: 0,
+        sequential: true,
+        first_changed: false,
+        follow: false,
+        reset: false,
+        reset_cd: false,
+        extend: false,
+        check_always: false,
+        sub_precast: false,
+        current_only: true,
+        escape_index: None,
+    };
+    let mut choose = spec(group::Group {
+        plan: Arc::new(plan),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: true,
+        escape: false,
+    });
+    choose.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+    let parts = b.make_abilities(id, &[spec(animated()), spec(animated()), choose]);
+    let a = &parts[2];
+    b.give_ability(a, id, &assignment());
+    b.attach_ability(a, id, false);
+    b.reset_cooldown(&parts[0], true);
+    assert!(!b.cast_direct(a, None, false));
+    assert!(b.ready(&parts[1]) && b.ready(a));
+    b.reset_cooldown(&parts[0], false);
+    assert!(b.cast_direct(a, None, false));
+    assert!(b.ability(&parts[0]).cast.active);
+    b.interrupt_ability(a);
+    assert!(!b.ability(&parts[0]).cast.active);
+}
+
+#[test]
+fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
+    let (mut b, id) = owner();
+    advance_until(&mut b, |b| b.enemies().any(|(i, _)| b.alive(i)));
+    let enemy = b.enemies().find(|(i, _)| b.alive(*i)).unwrap().0;
+    let mut action = animated();
+    action.source = TargetSource::Input;
+    action.include = true;
+    let combat = install(&mut b, id, spec(action));
+    let index = b.unit(id).mode;
+    let mode = &mut b.unit_mut(id).modes[index];
+    mode.attack = None;
+    mode.trigger = None;
+    mode.combat = Some(combat.clone());
+    b.character_mut(id).blocked.push(enemy);
+    b.reset_cooldown(&combat, true);
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(b.character(id).state(), crate::entity::Character::COMBAT);
+    assert!(!b.ability(&combat).cast.active);
+    b.reset_cooldown(&combat, false);
+    b.tick_state(id, b.delta_play_time_fp());
+    assert!(b.ability(&combat).cast.active);
+    assert_eq!(b.input_target(&combat), Some(enemy));
+    b.character_mut(id).blocked.clear();
+    b.interrupt_ability(&combat);
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
+}
+
+#[test]
+fn a_runtime_dynamic_is_registered_before_attach_and_removed_by_alias() {
+    let (mut b, id) = owner();
+    let mut data = assignment();
+    Arc::make_mut(&mut data.board).put("alias", BlackboardValue::String("temporary".into()));
+    b.register_dynamic(id, "common".into(), &data, true, |b, _| {
+        b.make_abilities(id, &[spec(passive::Passive)]).pop()
+    });
+    let dynamic = b.unit(id).dynamics.last().unwrap();
+    assert_eq!(dynamic.name.as_ref(), "common");
+    let a = dynamic.ability.clone();
+    let mut extra = Blackboard::default();
+    extra.put("extra", BlackboardValue::Number(3.));
+    b.update_board(&a, &extra);
+    let board = b.board(Some(&b.ability(&a).board));
+    assert_eq!(board.int("extra"), Some(3));
+    assert_eq!(board.text("alias"), Some("temporary"));
+    assert!(b.ability(&a).attached);
+    assert_eq!(b.named_ability(id, "ability"), Some(a.clone()));
+    assert!(b.named_ability(id, "temporary").is_none());
+    b.remove_dynamic(id, |_, alias| alias == Some("temporary"));
+    assert!(!b.ability(&a).attached);
+    assert!(b.unit(id).dynamics.iter().all(|d| d.ability != a));
+}
+
+#[test]
+fn a_heal_and_its_element_node_use_independent_scales() {
+    use crate::parts::ability::heal::Heal;
+    let (mut b, id) = owner();
+    let heal = Heal {
+        base: animated(),
+        hp_ratio: false,
+        continuous: false,
+        ignore_free: false,
+        no_node: false,
+        ep: true,
+        scale_ep: true,
+        force_cached: false,
+    };
+    let a = install(&mut b, id, spec(heal));
+    let original = b.heal_node(&a).unwrap();
+    assert_eq!(b.hit_state(&original).scale, Fp::from(1));
+    assert!(b.damage_node(&a).is_none());
+    assert_eq!(b.purpose(&a) & 3, 2);
+    assert!(b.scale_shot(&a, Fp::from(3), false));
+    let next = b.heal_node(&a).unwrap();
+    assert_ne!(original, next);
+    assert_eq!(b.hit_state(&next).scale, Fp::from(3));
+    assert_eq!(b.hit_state(&original).scale, Fp::from(1));
+    let actions = b.event_actions(&a, AbilityEvent::SpellOn).unwrap();
+    assert_eq!(actions.nodes().count(), 3);
+}
+
+#[test]
+fn the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned() {
+    use crate::parts::ability::toggle::Toggle;
+    use crate::parts::checker::Blocked;
+    let (mut b, id) = owner();
+    let checker = Blocked {
+        min: 2,
+        max: -1,
+        use_min: true,
+        buffs: Arc::default(),
+    };
+    let mut s = spec(Toggle {
+        checker: Arc::new(checker),
+        inverse: false,
+        off_on_detach: false,
+        unmanaged: vec![grant("unmanaged", 4)].into(),
+        off: vec![grant("off", 4)].into(),
+    });
+    Arc::make_mut(&mut s.meta).passive = vec![grant("on", 4)].into();
+    let a = b.make_abilities(id, &[s]).pop().unwrap();
+    let mut data = assignment();
+    Arc::make_mut(&mut data.board).put("cnt", BlackboardValue::Number(1.));
+    b.give_ability(&a, id, &data);
+    b.attach_ability(&a, id, false);
+    assert!(keys(&b, id).contains(&"off"));
+    advance_until(&mut b, |b| !b.character(id).blocked.is_empty());
+    b.tick_ability(&a, b.delta_play_time_fp());
+    assert!(keys(&b, id).contains(&"on"));
+    assert!(!keys(&b, id).contains(&"off"));
+    b.detach_ability(&a);
+    assert!(!keys(&b, id).contains(&"on"));
+    assert!(keys(&b, id).contains(&"unmanaged"));
+}
+
+#[test]
+fn first_succeed_tries_the_next_ready_child_when_the_first_has_no_target() {
+    let (mut b, id) = owner();
+    let mut first = animated();
+    first.source = TargetSource::Point;
+    let mut second = animated();
+    second.period = 3.;
+    let mut parent = spec(group::Group {
+        plan: Arc::new(group::FirstSucceed {
+            index: 0,
+            follow: true,
+        }),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: true,
+        escape: false,
+    });
+    parent.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+    let parts = b.make_abilities(id, &[spec(first), spec(second), parent]);
+    let a = &parts[2];
+    b.give_ability(a, id, &assignment());
+    b.attach_ability(a, id, false);
+    assert_eq!(b.cooldown(a), Fp::from(2));
+    assert!(b.cast_direct(a, None, false));
+    assert!(b.ready(&parts[0]));
+    assert!(b.affecting(&parts[1]));
+    assert_eq!(b.cooldown(a), Fp::from(3));
+    b.interrupt_ability(a);
+    assert!(b.ready(&parts[1]));
+}
+
+#[test]
+fn owner_death_during_settlement_reports_output_but_does_not_count_a_spell() {
+    #[derive(Debug)]
+    struct KillOwner;
+    impl BehaviourClass for KillOwner {
+        fn cast_on_target(
+            &self,
+            b: &mut BattleController,
+            a: &AbilityRef,
+            _: usize,
+            _: Option<InstanceId>,
+        ) {
+            let id = b.ability_owner(a);
+            b.unit_mut(id).hp = Fp::from(0);
+        }
+        fn event(&self, _: &mut BattleController, _: &AbilityRef, _: usize, event: AbilityEvent) {
+            assert_ne!(event, AbilityEvent::SpellEnd);
+        }
+    }
+    let (mut b, id) = owner();
+    let mut class = animated();
+    class.source = TargetSource::Input;
+    class.include = true;
+    let mut s = spec(class);
+    Arc::make_mut(&mut s.meta).force_harm = true;
+    s.behaviours.push(Arc::new(KillOwner));
+    let a = install(&mut b, id, s);
+    heard(
+        &mut b,
+        id,
+        &[
+            (BuffEvent::OutputAtkOrHeal, 1),
+            (BuffEvent::OutputAtkOrHealEachSpell, 2),
+        ],
+        &[],
+        &[],
+    );
+    assert!(b.cast_on(&a, Some(id), None, false));
+    assert_eq!(costs(&mut b, |b| run_for(b, 1)), [1, 2]);
+    assert_eq!(b.ability(&a).cast.reason, Some(FinishReason::OwnerDead));
+    assert_eq!(b.ability(&a).cast.spells, 0);
+}

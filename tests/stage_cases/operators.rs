@@ -582,14 +582,14 @@ fn invalid_attack_data_is_local_to_its_users() {
     let schema: Value =
         serde_json::from_slice(&std::fs::read(root.0.join("schema.json")).unwrap()).unwrap();
     for (key, class, field, bad) in [
-        (SABER, "MeleeAttack", "_faceToTarget", json!(0)),
-        (SABER, "MeleeAttack", "_timeMode", json!(1)),
+        (SABER, "MeleeAttack", "_faceToTarget", json!(2)),
+        (SABER, "MeleeAttack", "_timeMode", json!(4)),
         (SABER, "MeleeAttack", "_activeBuffs", json!([1])),
-        (SABER, "MeleeAttack", "_resetCdStrategy", json!(0)),
+        (SABER, "MeleeAttack", "_resetCdStrategy", json!(4)),
         (SABER, "SkeletonAnimation", "timeScale", json!("40000000")),
         (RANG, "Character", "_clearProjectileWhenDead", json!(1)),
         (RANG, "Character", "_isFixedRotation", json!(1)),
-        (RANG, "RangedAttack", "_atkScale", json!("40000000")),
+        (RANG, "RangedAttack", "_atkScale", json!("7fc00000")),
         (RANG, "SelectorTrigger", "_keepTarget", json!(2)),
         (
             "projectile_arrow",
@@ -715,7 +715,7 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
     };
     for (key, class, name, value) in [
         (NCBOW, ADVANCED, "_postFilter", json!(9)),
-        (NCBOW, ADVANCED, "_abilityInputTargetAsSortSource", json!(1)),
+        (NCBOW, ADVANCED, "_abilityInputTargetAsSortSource", json!(2)),
         (RANG, SECONDARY, "_secondaryFilter", json!(99)),
         (
             RANG,
@@ -861,12 +861,16 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         (HEAL, "_ignoreHealFree", json!(1)),
         (HEAL, "_applyEPHeal", json!(1)),
         (HEAL, "_applyHealScaleToEPHealScale", json!(1)),
-        (HEAL, "_useCachedAtkOnly", json!(2)),
-        (HEAL, "_mountPointType", json!(1)),
-        (HEAL, "_projectileKey", json!("projectile_arrow")),
         (HEAL, "_selectTargetSource", json!(1)),
         (HEAL, "_waitForAttackEvent", json!(0)),
         (HEAL, "_cooldown", json!("3f800000")),
+    ] {
+        assert_eq!(why(class, name, &value), None, "{name}");
+    }
+    for (class, name, value) in [
+        (HEAL, "_useCachedAtkOnly", json!(2)),
+        (HEAL, "_mountPointType", json!(1)),
+        (HEAL, "_projectileKey", json!("missing_projectile")),
         (HEAL, "_escapeTime", json!("bf800000")),
         (HEAL, "_escapeTime", json!("7fc00000")),
         (ADVANCED, "_postFilter", json!(9)),
@@ -881,15 +885,14 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         let expected = format!("{SPOT}._modes[1].{slot}.{name}: require ");
         assert!(error.contains(&expected), "{error}");
     }
-    // It waits for its event, so the delay is never read; an attack cannot launch the heal.
+    // A projectile carries the actions of whichever ability launches it.
     assert_eq!(why(HEAL, "_preDelay", &json!("40000000")), None);
     assert_eq!(why(HEAL, "_useCachedAtkOnly", &json!(1)), None);
     let error = refusal(RANG, RANG, |r| {
         let shoot = component(r, "Torappu.Battle.Abilities.RangedAttack");
         *field(shoot, "_projectileKey") = json!("projectile_spot");
     });
-    let expected = format!("{RANG}._modes[0]._attack._projectileKey: require ");
-    assert!(error.unwrap().contains(&expected));
+    assert_eq!(error, None);
 }
 
 fn owner(component: &mut Value) -> i64 {

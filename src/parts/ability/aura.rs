@@ -1,0 +1,392 @@
+//! Contact auras recheck failures. Global auras instead subscribe to the unit table.
+use super::passive::Passive;
+use crate::engine::ability::{AbilityClass, BuffList};
+use crate::engine::{
+    Arg, BattleController, BattleEvent, BuffId, Fp, InstanceId, Listener, ObjectPtr, OptionsData,
+    PeriodicTimer, TargetOptions, UnitEvent, Validator,
+};
+use crate::entity::{AbilityRef, Assignment, States};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SelfOption {
+    Default,
+    Include,
+    Exclude,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Grants {
+    pub buffs: BuffList,
+    pub check: Validator,
+    pub own: SelfOption,
+    pub remove: bool,
+}
+#[derive(Clone, Default)]
+struct Recipients(Vec<(ObjectPtr, Vec<BuffId>)>);
+fn recipients<'a>(b: &'a BattleController, a: &AbilityRef) -> &'a [(ObjectPtr, Vec<BuffId>)] {
+    &b.ability(a).own.get::<Recipients>().0
+}
+fn contains(b: &BattleController, a: &AbilityRef, p: ObjectPtr) -> bool {
+    recipients(b, a).iter().any(|(target, _)| *target == p)
+}
+fn take(b: &mut BattleController, a: &AbilityRef, p: ObjectPtr, remove: bool) {
+    let list = &mut b.ability_mut(a).own.get_mut::<Recipients>().0;
+    if let Some(i) = list.iter().position(|v| v.0 == p) {
+        let (_, buffs) = list.remove(i);
+        if remove && p.lock(b).is_some() {
+            for buff in buffs {
+                b.remove_buff(buff);
+            }
+        }
+    }
+}
+impl Grants {
+    fn grant(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+        let p = ObjectPtr::new(b, target);
+        if contains(b, a, p) || self.own == SelfOption::Exclude && b.ability(a).owner == p {
+            return;
+        }
+        b.ability_mut(a)
+            .own
+            .get_mut::<Recipients>()
+            .0
+            .push((p, Vec::new()));
+        for data in self.buffs.iter() {
+            let Some(buff) = b.give_ability_buff(a, target, data) else {
+                continue;
+            };
+            let given = &mut b.ability_mut(a).own.get_mut::<Recipients>().0;
+            if let Some((_, list)) = given.iter_mut().find(|(t, _)| *t == p) {
+                list.push(buff);
+            } else {
+                if self.remove {
+                    b.remove_buff(buff);
+                }
+                break;
+            }
+        }
+    }
+    fn clear(&self, b: &mut BattleController, a: &AbilityRef, reborn: bool, by_key: bool) {
+        let given = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Recipients>().0);
+        if !self.remove {
+            return;
+        }
+        for (ptr, buffs) in given {
+            let Some(id) = ptr.lock(b) else {
+                continue;
+            };
+            if !(b.alive_or_dying(id) || reborn && b.alive_or_reborn(id)) {
+                continue;
+            }
+            if by_key {
+                for data in self.buffs.iter() {
+                    b.remove_one_buff(id, &data.key, false);
+                }
+            } else {
+                for buff in buffs {
+                    b.remove_buff(buff);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Aura {
+    pub grants: Grants,
+    pub leave: bool,
+    pub once: bool,
+    pub fake_death: bool,
+    pub real_check: bool,
+}
+#[derive(Clone, Default)]
+struct Overlaps {
+    ticks: u8,
+    /// RealCheck keeps every entrant; the ordinary class keeps only the ones it has not admitted.
+    checked: Vec<ObjectPtr>,
+    seen: Vec<ObjectPtr>,
+}
+impl Aura {
+    fn admits(&self, b: &BattleController, a: &AbilityRef, target: InstanceId) -> bool {
+        let owner = b.ability_owner(a);
+        let options = TargetOptions::bind(self.grants.check.options.clone(), b, owner);
+        options.admits(b.unit(target).side)
+    }
+    /// 30710A8. After the layer gate, the validator ignores side (3070028).
+    fn enter(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> bool {
+        let owner = b.ability_owner(a);
+        if !b.alive(owner) || !b.alive(target) {
+            return false;
+        }
+        let ptr = ObjectPtr::new(b, target);
+        let v = &self.grants.check;
+        let options = TargetOptions::bind(v.options.clone(), b, owner);
+        if !options.verify_any_side(b, target) || !v.class.validates(b, target) {
+            return false;
+        }
+        if contains(b, a, ptr) {
+            return true;
+        }
+        if self.once {
+            let seen = &mut b.ability_mut(a).own.get_mut::<Overlaps>().seen;
+            if seen.contains(&ptr) {
+                return false;
+            }
+            seen.push(ptr);
+        }
+        self.grants.grant(b, a, target);
+        true
+    }
+}
+impl AbilityClass for Aura {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    fn init_state(&self, state: &mut States) {
+        state.add(Recipients::default());
+        state.add(Overlaps::default());
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        Passive.set_data(b, a, owner, data);
+        let range = b.ability(a).collider.clone().expect("an aura has a range");
+        b.reset_range(&range, &data.range, &b.targeting(a).board);
+    }
+    fn extend_updated(&self, b: &mut BattleController, a: &AbilityRef, value: Fp) {
+        if let Some(range) = b.ability(a).collider.clone() {
+            b.extend_range(&range, value, false);
+        }
+    }
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
+        Passive.attach(b, a, owner, dummy);
+        let range = b.ability(a).collider.clone().expect("an aura has a range");
+        b.watch_range(a, &range);
+        *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
+        // 307035C: INCLUDE on attachment bypasses the advanced validator, not motion or category.
+        let options = &self.grants.check.options;
+        let moves = if b.on_ground(owner) {
+            options.motion.0
+        } else {
+            options.motion.1
+        };
+        if self.grants.own == SelfOption::Include
+            && self.admits(b, a, owner)
+            && moves
+            && options.category & OptionsData::DEFAULT != 0
+        {
+            self.grants.grant(b, a, owner);
+        }
+    }
+    fn contact(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, entered: bool) {
+        if !b.ability(a).attached
+            || !b
+                .ability(a)
+                .owner
+                .lock(b)
+                .is_some_and(|o| self.fake_death || b.alive(o))
+            || !self.admits(b, a, id)
+        {
+            return;
+        }
+        let ptr = ObjectPtr::new(b, id);
+        if entered {
+            if !b.alive(id) {
+                return;
+            }
+            let valid = self.enter(b, a, id);
+            if b.ability(a).attached && (self.real_check || !valid) {
+                b.ability_mut(a).own.get_mut::<Overlaps>().checked.push(ptr);
+            }
+        } else if b.alive_or_dying(id) {
+            b.ability_mut(a)
+                .own
+                .get_mut::<Overlaps>()
+                .checked
+                .retain(|p| *p != ptr);
+            take(b, a, ptr, self.leave);
+        }
+    }
+    fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
+        Passive.tick_ability(b, a, dt);
+        let state = b.ability_mut(a).own.get_mut::<Overlaps>();
+        state.ticks += 1;
+        if state.ticks < 10 {
+            return;
+        }
+        state.ticks = 0;
+        let mut check = state.checked.clone();
+        if !self.real_check {
+            check.reverse();
+        }
+        for ptr in check {
+            if !b.ability(a).attached {
+                break;
+            }
+            let target = ptr.lock(b);
+            let valid = target.is_some_and(|id| self.enter(b, a, id));
+            if self.real_check && !valid {
+                take(b, a, ptr, true);
+            }
+            if target.is_none() || valid && !self.real_check {
+                b.ability_mut(a)
+                    .own
+                    .get_mut::<Overlaps>()
+                    .checked
+                    .retain(|p| *p != ptr);
+            }
+        }
+    }
+    fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
+        b.clear_passives(a);
+        self.grants.clear(b, a, false, false);
+        *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
+        b.unwatch_range(a);
+        Passive.detach(b, a);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct GlobalAura {
+    pub grants: Grants,
+    pub interval: Option<Fp>,
+    pub only_initial: bool,
+    pub listen_reborn: bool,
+    pub remove_first: bool,
+    pub durable: bool,
+    pub disappear: bool,
+    pub by_key: bool,
+    pub include_reborn: bool,
+    pub exclude_reborn: bool,
+}
+#[derive(Clone, Default)]
+struct Watching {
+    events: Vec<(BattleEvent, Listener)>,
+    timer: Option<PeriodicTimer>,
+}
+impl GlobalAura {
+    fn valid(&self, b: &BattleController, a: &AbilityRef, id: InstanceId) -> bool {
+        b.alive(id)
+            && (!self.exclude_reborn || !b.is_reborning(id))
+            && b.validator_takes(&self.grants.check, b.ability_owner(a), id)
+    }
+    fn deal(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) {
+        if !contains(b, a, ObjectPtr::new(b, id)) && self.valid(b, a, id) {
+            self.grants.grant(b, a, id);
+        }
+    }
+    /// 307EF3C: backwards on refresh, unlike the initial forward walk.
+    fn refresh(&self, b: &mut BattleController, a: &AbilityRef) {
+        let old: Vec<_> = recipients(b, a).iter().rev().map(|v| v.0).collect();
+        for ptr in old {
+            let target = ptr.lock(b);
+            if target.is_none_or(|id| !self.valid(b, a, id)) {
+                take(b, a, ptr, target.is_some_and(|id| b.alive(id)));
+            }
+        }
+        for id in b.aura_units().into_iter().rev() {
+            self.deal(b, a, id);
+        }
+    }
+    fn heard(&self, b: &mut BattleController, a: &AbilityRef, event: BattleEvent, id: InstanceId) {
+        let p = ObjectPtr::new(b, id);
+        match event {
+            BattleEvent::RallypointDead => {
+                take(b, a, p, true);
+                return;
+            }
+            BattleEvent::RallypointlikeSwitch if self.durable => return,
+            BattleEvent::RallypointlikeSwitch => take(b, a, p, true),
+            BattleEvent::UnitReborn if self.remove_first => take(b, a, p, true),
+            BattleEvent::UnitBorn | BattleEvent::RallypointReborn
+                if self.only_initial && b.ability(a).owner != p =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        self.deal(b, a, id);
+    }
+}
+impl AbilityClass for GlobalAura {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    fn init_state(&self, state: &mut States) {
+        state.add(Recipients::default());
+        state.add(Watching::default());
+    }
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
+        Passive.attach(b, a, owner, dummy);
+        for id in b.aura_units() {
+            self.deal(b, a, id);
+        }
+        let mut events = vec![
+            BattleEvent::UnitBorn,
+            BattleEvent::RallypointReborn,
+            BattleEvent::RallypointDead,
+            BattleEvent::RallypointlikeSwitch,
+        ];
+        if self.listen_reborn {
+            events.push(BattleEvent::UnitReborn);
+        }
+        for event in events {
+            let (me, class) = (a.clone(), self.clone());
+            let cb: Listener = Arc::new(move |b, (unit, _)| {
+                if let Some(id) = unit {
+                    class.heard(b, &me, event, id);
+                }
+            });
+            b.events.listen(event, false, &cb);
+            b.ability_mut(a)
+                .own
+                .get_mut::<Watching>()
+                .events
+                .push((event, cb));
+        }
+        if self.disappear {
+            let (me, class) = (a.clone(), self.clone());
+            let cb: Listener = Arc::new(move |b, (_, given)| match given {
+                Arg::On(true) => class
+                    .grants
+                    .clear(b, &me, class.include_reborn, class.by_key),
+                Arg::On(false) => class.refresh(b, &me),
+                _ => {}
+            });
+            b.unit_mut(owner)
+                .events
+                .listen(UnitEvent::AppearOrDisappear, false, &cb);
+            b.ability_mut(a)
+                .subscriptions
+                .push((UnitEvent::AppearOrDisappear, cb));
+        }
+        b.ability_mut(a).own.get_mut::<Watching>().timer = self.interval.map(|period| {
+            let mut timer = PeriodicTimer::new(period);
+            timer.restart();
+            timer
+        });
+    }
+    fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
+        Passive.tick_ability(b, a, dt);
+        let Some(timer) = &mut b.ability_mut(a).own.get_mut::<Watching>().timer else {
+            return;
+        };
+        timer.update(dt);
+        if timer.ready() {
+            timer.restart();
+            self.refresh(b, a);
+        }
+    }
+    fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
+        let state = std::mem::take(b.ability_mut(a).own.get_mut::<Watching>());
+        for (event, cb) in state.events {
+            b.events.forget(event, &cb);
+        }
+        self.grants.clear(b, a, self.include_reborn, self.by_key);
+        Passive.detach(b, a);
+    }
+}

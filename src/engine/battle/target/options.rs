@@ -110,7 +110,7 @@ impl TargetOptions {
     }
 
     /// BattleUtil.VerifyTarget 2BF7D88 and _VerifyAdvanced 2B25538.
-    fn verify_any_side(&self, battle: &BattleController, id: InstanceId) -> bool {
+    pub(crate) fn verify_any_side(&self, battle: &BattleController, id: InstanceId) -> bool {
         let data = &*self.data;
         let (walks, flies) = data.motion;
         let moves = match battle.on_ground(id) {

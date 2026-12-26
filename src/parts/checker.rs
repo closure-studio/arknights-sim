@@ -1,0 +1,114 @@
+//! The checker owns its subscriptions. Neither a cast nor a change of the toggle owns them.
+use crate::engine::ability::BuffList;
+use crate::engine::{BattleController, BattleEvent, BuffId, Fp, Listener, ObjectPtr, UnitEvent};
+use crate::entity::{AbilityRef, States};
+use std::fmt::Debug;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+pub(crate) trait Checker: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn init(&self, state: &mut States);
+    fn load(&self, b: &mut BattleController, a: &AbilityRef);
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool;
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef);
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef);
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) -> Option<bool>;
+    fn restore_delay(&self, _: &BattleController, _: &AbilityRef) -> Fp {
+        Fp::from(0)
+    }
+}
+#[derive(Debug)]
+pub(crate) struct Blocked {
+    pub min: i32,
+    pub max: i32,
+    pub use_min: bool,
+    pub buffs: BuffList,
+}
+#[derive(Clone, Default)]
+struct Blocking {
+    min: i32,
+    max: i32,
+    given: Vec<(ObjectPtr, Vec<BuffId>)>,
+    listener: Option<Listener>,
+}
+impl Blocked {
+    fn update(b: &mut BattleController, a: &AbilityRef, buffs: &BuffList) {
+        if buffs.is_empty() {
+            return;
+        }
+        let owner = b.ability_owner(a);
+        let targets = b.blockees(owner).to_vec();
+        let mut old = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Blocking>().given);
+        let mut given = Vec::new();
+        for id in targets {
+            let ptr = ObjectPtr::new(b, id);
+            if let Some(i) = old.iter().position(|v| v.0 == ptr) {
+                given.push(old.remove(i));
+            } else {
+                given.push((
+                    ptr,
+                    buffs
+                        .iter()
+                        .filter_map(|data| b.give_ability_buff(a, id, data))
+                        .collect(),
+                ));
+            }
+        }
+        b.ability_mut(a).own.get_mut::<Blocking>().given = given;
+        for (_, list) in old {
+            for buff in list {
+                b.remove_buff(buff);
+            }
+        }
+    }
+}
+impl Checker for Blocked {
+    fn init(&self, state: &mut States) {
+        state.add(Blocking::default());
+    }
+    /// 309C5C4: `cnt` overrides exactly one bound.
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let count = b.board(Some(&b.ability(a).board)).int("cnt");
+        let state = b.ability_mut(a).own.get_mut::<Blocking>();
+        (state.min, state.max) = if self.use_min {
+            (count.unwrap_or(self.min), self.max)
+        } else {
+            (self.min, count.unwrap_or(self.max))
+        };
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let state = b.ability(a).own.get::<Blocking>();
+        let n = b.blockees(b.ability_owner(a)).len() as i32;
+        n >= state.min && (state.max < 0 || n <= state.max)
+    }
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let owner = b.ability_owner(a);
+        let me = a.clone();
+        let buffs = self.buffs.clone();
+        let cb: Listener = Arc::new(move |b, _| Self::update(b, &me, &buffs));
+        b.unit_mut(owner)
+            .events
+            .listen(UnitEvent::BlockeeChanged, false, &cb);
+        b.events.listen(BattleEvent::RallypointReborn, false, &cb);
+        b.ability_mut(a).own.get_mut::<Blocking>().listener = Some(cb);
+        Self::update(b, a, &self.buffs);
+    }
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let state = b.ability_mut(a).own.get_mut::<Blocking>();
+        let old = std::mem::take(&mut state.given);
+        if let Some(cb) = state.listener.take() {
+            if let Some(id) = b.ability(a).owner.lock(b) {
+                b.unit_mut(id).events.forget(UnitEvent::BlockeeChanged, &cb);
+            }
+            b.events.forget(BattleEvent::RallypointReborn, &cb);
+        }
+        for (_, list) in old {
+            for buff in list {
+                b.remove_buff(buff);
+            }
+        }
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        Some(self.initial(b, a))
+    }
+}

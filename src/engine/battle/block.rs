@@ -91,7 +91,7 @@ impl BattleController {
                     let blockable = distance <= f32::from_bits(0x3eff_febd)
                         && self.alive(enemy)
                         // Enemy.hasCombat 2B7BA98, of the current mode.
-                        && e.unit.slots().combat.is_some()
+                        && self.raw_channel(enemy, super::ability::Channel::Combat).is_some()
                         && !e.unit.block_free()
                         && e.ground;
                     blockable.then(|| Candidate {

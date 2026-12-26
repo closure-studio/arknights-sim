@@ -310,6 +310,7 @@ impl BattleController {
     /// beside the HP that the unit has with them.
     pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
         self.set_up_searches(id);
+        self.init_abilities(id, dummy);
         self.init_unit(id, dummy);
         self.unit_mut(id).inited = true;
         let (zero, hp) = (Fp::from(0), self.init_hp(id));
@@ -453,19 +454,7 @@ impl BattleController {
         ) {
             return;
         }
-        let unit = self.unit_mut(id);
-        if !unit.playing.as_mut().is_some_and(|clip| clip.step(dt)) {
-            return;
-        }
-        // Emit calls every listener once (9A2D70C), also one whose cast is gone.
-        for index in 0..self.unit(id).abilities.len() {
-            let ability = &mut self.unit_mut(id).abilities[index];
-            if std::mem::take(&mut ability.listening) {
-                self.record(Event::AnimEvent {
-                    uid: self.instance_uid(id),
-                });
-            }
-        }
+        self.tick_animation(id, dt);
     }
     pub(super) fn tick_payload(&mut self, id: InstanceId, dt: Fp) {
         // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not

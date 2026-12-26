@@ -305,8 +305,8 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
     let found: Vec<_> = b.enemies().map(|(id, _)| id).take(2).collect();
     other.refund_skill(id);
     assert_eq!(found.len(), 2);
-    let (ability, target) = other.before_attack(id, crate::entity::AbilityId(0), found[0]);
-    assert_ne!(ability, crate::entity::AbilityId(0));
+    let (ability, target) = other.hook_attack(id, found[0]);
+    assert_ne!(ability, other.unit(id).parts[0]);
     assert_eq!(target, found[0]);
     // 1599960-83: the first attack with 4 SP pays all of them, and launches 17 frames later.
     assert_eq!(before, 4 << 32);

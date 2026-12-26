@@ -401,18 +401,14 @@ fn what_no_battle_executes_is_refused_by_its_field() {
         _ => None,
     });
     let prefabs = PrefabData::open(&root.0).unwrap();
-    refused(
-        &data,
-        &prefabs,
-        "_modes[1]._attack[atk_scale] from skchr_toddi_1 level 1",
-    );
+    let mut b = replay::recorded(Arc::new(load(&data, &prefabs, []).unwrap()), 0);
+    replay::advance_to(&mut b, 90);
 
     let (_export, prefabs) = switch_alone(|_| {});
     let (_root, data) = field_of(|_, row| {
         row["blackboard"] = json!([{ "key": "attack@atk_scale", "value": -1. }]);
     });
-    let place = "_modes[1]._attack[atk_scale] from skchr_toddi_1 level 1";
-    refused(&data, &prefabs, place);
+    load(&data, &prefabs, []).unwrap();
 
     let (_root, data) = field_of(|_, row| marking(row));
     let name = "_secondaryFilter";
@@ -705,8 +701,13 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
     for (class, name, value, path) in [
         (cast, "_recoverSpIfNoTarget", json!(0), "CastSkill."),
         (MELEE, "_allowNoTarget", json!(1), "MeleeAttack."),
-        (MELEE, "_faceToTarget", json!(0), "MeleeAttack."),
-        (blocked, "_postFilter", json!(1), "MeleeAttack._selector."),
+        (MELEE, "_faceToTarget", json!(2), "MeleeAttack."),
+        (
+            blocked,
+            "_postFilter",
+            json!(1),
+            "CastSkill._trigger.selector.",
+        ),
     ] {
         let mut r = record("skill", BLAST);
         *field(component(&mut r, class), name) = value;

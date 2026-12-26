@@ -79,7 +79,7 @@ impl Field {
     pub fn push(self, top: &mut Layer, given: &Layer) {
         match self {
             Self::Target => top.target = given.target,
-            Self::Ability => top.ability = given.ability,
+            Self::Ability => top.ability = given.ability.clone(),
             Self::Modifier => top.modifier = given.modifier.clone(),
             Self::Projectile => top.projectile = given.projectile,
             Self::Tile => top.tile = given.tile,
@@ -214,7 +214,7 @@ events! {
     72 OwnerBeforeDead "ON_OWNER_BEFORE_DEAD" UNFILTERED Owner [] 0 Nothing None;
     73 BeingCalculateDamage "ON_BEING_CALCULATE_DAMAGE" HEARD Owner [AtkInfo] 2 AtkInfo None;
     74 StageEnd "ON_STAGE_END" HEARD Pushed [] 0 Nothing Some("cooperate mode");
-    75 UnitSwitchMode "ON_UNIT_SWITCH_MODE" HEARD Pushed [] 0 Nothing Some("T8");
+    75 UnitSwitchMode "ON_UNIT_SWITCH_MODE" HEARD Pushed [] 0 Nothing None;
     76 CooperatePlayerDying "COOPERATE_PLAYER_DYING" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     77 CooperatePlayerRevive "COOPERATE_PLAYER_REVIVE" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     78 EnterUnbalancedState "ON_ENTER_UNBALANCED_STATE" HEARD Owner [] 0 Nothing Some("T12");

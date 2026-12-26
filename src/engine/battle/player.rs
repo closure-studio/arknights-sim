@@ -134,7 +134,9 @@ impl BattleController {
             let id = loading.allocate(PlayerSide::Default, None);
             let tile = GridPosition { row: 0, col: 0 };
             loading.init_character(id, i, op.panel, (tile, 0, true), true);
-            let kept = loading.unit(id).kept();
+            let mut kept = loading.unit(id).kept();
+            // Handles allocated by the preload copy do not belong to this battle.
+            kept.parts.clear();
             self.pool_character(i, kept);
         }
     }
@@ -333,14 +335,12 @@ impl BattleController {
         let run = Arc::clone(&game.run);
         let op = &run.squad[i];
         let card = &mut game.player.cards[i];
-        let (again, kept) = (card.finishes > 0, card.pooled.pop().unwrap_or_default());
+        let kept = card.pooled.pop().unwrap_or_default();
         let combat = op.combat.clone();
         let class = Arc::clone(&op.class);
         let mut unit = self.new_unit(id, class, panel, BattleSide::Ally, combat, kept);
         unit.attributes.flags = Flags::new(&op.immunities);
         unit.direction = direction;
-        unit.passives = op.commons.clone();
-        unit.time_groups(again);
         if let Some(skill) = &op.skill {
             unit.start_sp(&skill.config);
         }
@@ -351,11 +351,7 @@ impl BattleController {
             built_hatred: Character::built_hatred(count, now),
             tile,
             born_remaining: Fp::from(0),
-            escape: Fp::from(0),
             blocked: Vec::new(),
-            granted: Vec::new(),
-            listeners: Vec::new(),
-            toggled: None,
             search: PeriodicTicker::new(3),
             blocks: ground.then_some(BattleSide::Enemy),
             height: if ground { 0. } else { run.highland },

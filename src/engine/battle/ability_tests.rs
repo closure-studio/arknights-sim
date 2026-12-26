@@ -2,9 +2,8 @@ use super::buff_tests::{buff, run_for, stunning};
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
-use crate::entity::{
-    AbilityId, Attack, Base, BattleSide, Character, Content, DamageType, Hit, ModeEntry,
-};
+use crate::entity::{BattleSide, Character, DamageType, Marker, ModeSpec};
+use crate::parts::ability::attack::{MeleeAttack, RangedAttack};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
 pub(super) const SLIME: &str = "enemy_1007_slime";
@@ -82,27 +81,37 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
         let bindings = b.enemies().map(|(id, enemy)| {
             let unit = b.unit(id);
             let key = enemy.prefab_key();
-            let mut attached = unit.attached();
+            let mut attached = unit.attached.iter();
             let ability = attached
                 .next()
                 .unwrap_or_else(|| panic!("{key} is unarmed"));
             assert!(attached.next().is_none(), "{key}");
-            let Attack::Own { clip, .. } = &unit.abilities[ability.0].attack else {
-                panic!("{key} has no attack clip");
+            let class = &b.ability(ability).class;
+            let shot = if let Some(shooter) = class.concrete().downcast_ref::<RangedAttack>() {
+                Some(shooter.shot.key.clone())
+            } else {
+                assert!(
+                    class.concrete().is::<MeleeAttack>(),
+                    "{key} has no damaging hit"
+                );
+                None
             };
-            let shot = match &clip.hit {
-                Some(Hit::Strike(_)) => None,
-                Some(Hit::Shot(shot)) => Some(shot.key),
-                _ => panic!("{key} has no damaging hit"),
-            };
-            let slots = unit.slots();
+            let slots = &unit.modes[unit.mode];
+            let name = b.anim_key(ability).unwrap();
+            let clip = unit.clips.resolve(&name, &slots.animations).unwrap().faces[0]
+                .as_ref()
+                .unwrap();
             (
                 key.to_owned(),
                 slots.combat.is_some(),
                 slots.attack.is_some(),
                 shot,
                 clip.duration,
-                clip.event,
+                clip.markers
+                    .iter()
+                    .find(|(_, m)| *m == Marker::Attack)
+                    .unwrap()
+                    .0,
             )
         });
         bindings.collect::<Vec<_>>()
@@ -125,16 +134,16 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
     let enemy = |run: &Run, key| run.enemies[template(run, key)].combat.clone();
     let slime = enemy(&load("main_00-01", &[(SPOT, 160, (2, 2), 1)]), SLIME);
     assert_eq!(slime.abilities.len(), 1);
-    let mode = |combat: &crate::entity::Combat| *combat.modes[0].slots.as_ref().unwrap();
+    let mode = |combat: &crate::entity::Combat| combat.modes[0].clone();
     assert!(mode(&slime).combat.is_some() && mode(&slime).attack.is_none());
     let mocock = enemy(&run, MOCOCK);
     assert_eq!(mocock.abilities.len(), 1);
-    let (attack, _) = mode(&mocock).attack.unwrap();
+    let attack = mode(&mocock).attack.unwrap();
     assert_eq!(mode(&mocock).combat, Some(attack));
 
     let rules = |i: usize| {
         let combat = &run.squad[i].combat;
-        let (_, trigger) = mode(combat).attack.unwrap();
+        let trigger = mode(combat).trigger.unwrap();
         let selector = combat.searches.triggers[trigger.0].selector.unwrap();
         let selector = &combat.searches.selectors[selector.0].class;
         let options = selector
@@ -227,10 +236,14 @@ fn a_shared_ability_counts_down_once_per_frame() {
     run.stage.max_life_point = 1000;
     let mut battle = start(run);
     let ability = |b: &BattleController, id: InstanceId| {
-        let [ability] = &b.unit(id).abilities[..] else {
+        let [ability] = &b.unit(id).parts[..] else {
             panic!("mocock has one ability");
         };
-        (ability.cooldown.remaining, ability.cast.map(|c| c.frame))
+        let ability = b.ability(ability);
+        (
+            ability.cooldown.remaining,
+            ability.cast.active.then_some(ability.cast.frame),
+        )
     };
     let casting = |b: &BattleController| {
         find(b, MOCOCK).filter(|&id| ability(b, id).1 == Some(b.fixed_frame_cnt()))
@@ -238,7 +251,7 @@ fn a_shared_ability_counts_down_once_per_frame() {
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
     // The cast frame itself does not count.
-    let period = battle.unit(id).abilities[0].cooldown.period;
+    let period = battle.part(id, 0).cooldown.period;
     let (mut left, _) = ability(&battle, id);
     assert_eq!(left, period);
     while left >= Fp::EN5 {
@@ -290,7 +303,7 @@ fn a_strike_turns_the_enemy_like_a_shot() {
     advance_until(&mut battle, |b| b.fixed_frame_cnt() == 605);
     let id = find(&battle, SLIME).unwrap();
     assert!(battle.enemy(id).map_position().0 < 2. && battle.unit(id).left);
-    advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.is_some());
+    advance_until(&mut battle, |b| b.part(id, 0).cast.active);
     assert!(!battle.unit(id).left);
 }
 
@@ -300,7 +313,8 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     // At its first cast both enemies are in range of the ranged operator.
     let casting = |b: &BattleController| {
         let (id, _) = b.operators().last()?;
-        let cast = b.unit(id).abilities[0].cast?;
+        let cast = &b.part(id, 0).cast;
+        cast.active.then_some(())?;
         (cast.frame == b.fixed_frame_cnt()).then_some(id)
     };
     advance_until(&mut battle, |b| casting(b).is_some());
@@ -310,7 +324,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
     let is_target = |&id: &InstanceId| battle.instance_uid(id) == target;
     let target = battle.enemies().map(|(id, _)| id).find(is_target).unwrap();
     battle.finish_me(target, Reason::HpZero);
-    advance_until(&mut battle, |b| !b.unit(id).abilities[0].listening);
+    advance_until(&mut battle, |b| b.part(id, 0).cast.attack_events != 0);
     let lost = battle.fixed_frame_cnt() + 1;
     // The spell of the next P7 finds no target. The flag is set after the state poll of that tick
     // and cleared before the next.
@@ -347,18 +361,22 @@ fn only_the_abilities_of_the_current_mode_count_down() {
     let slime = template(&run, SLIME);
     let modes = &mut run.enemies[slime].combat.modes;
     // The second mode has nothing, the third the same ability as the first.
-    let first = modes[0].slots.clone();
-    let entry = |path_id, slots| ModeEntry { path_id, slots };
-    modes.extend([entry(1, Ok(Default::default())), entry(2, first)]);
+    modes.extend([
+        modes[0].empty(1),
+        ModeSpec {
+            path_id: 2,
+            ..modes[0].clone()
+        },
+    ]);
     let mut battle = start(run);
     let casting = |b: &BattleController| {
         let mut ids = b.enemies().map(|(id, _)| id);
-        ids.find(|&id| b.unit(id).abilities[0].cast.is_some())
+        ids.find(|&id| b.part(id, 0).cast.active)
     };
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
     battle.on_tick(|_, _| {});
-    let left = |b: &BattleController| b.unit(id).abilities[0].cooldown.remaining;
+    let left = |b: &BattleController| b.part(id, 0).cooldown.remaining;
 
     let mut idle = battle.clone();
     assert!(idle.switch_mode(id, 1).unwrap());
@@ -373,12 +391,15 @@ fn only_the_abilities_of_the_current_mode_count_down() {
 
     // Also one that both modes have: its cast is gone and it strikes again.
     assert!(battle.switch_mode(id, 2).unwrap());
-    assert!(casting(&battle) != Some(id) && battle.unit(id).ready(AbilityId(0)));
+    assert!(casting(&battle) != Some(id) && battle.ready(&battle.unit(id).parts[0]));
     battle.on_tick(|_, _| {});
-    let ability = &battle.unit(id).abilities[0];
+    let ability = battle.part(id, 0);
     let frame = battle.fixed_frame_cnt();
     assert_eq!(
-        ability.cast.map(|c| (c.frame, ability.first)),
+        ability
+            .cast
+            .active
+            .then_some((ability.cast.frame, ability.cast.first)),
         Some((frame, false))
     );
     let period = ability.cooldown.period;
@@ -390,7 +411,7 @@ fn only_the_abilities_of_the_current_mode_count_down() {
 fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     let mut run = load("main_04-02", &[(RANG, 400, (2, 2), 0)]);
     let modes = &mut run.squad[0].combat.modes;
-    modes.push(ModeEntry {
+    modes.push(ModeSpec {
         path_id: 1,
         ..modes[0].clone()
     });
@@ -405,7 +426,7 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     // A cast at a target beside it turns it left or right only.
     let sideways = |b: &BattleController| {
         let (x, y) = b.unit(id).face_to;
-        b.unit(id).abilities[0].cast.is_some() && y.abs() < x.abs()
+        b.part(id, 0).cast.active && y.abs() < x.abs()
     };
     advance_until(&mut battle, sideways);
     assert!(back(&battle));
@@ -435,7 +456,7 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     // Deployed to the left, with the slime held on its right.
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 3)]);
     let modes = &mut run.squad[0].combat.modes;
-    modes.push(ModeEntry {
+    modes.push(ModeSpec {
         path_id: 1,
         ..modes[0].clone()
     });
@@ -443,7 +464,7 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
     let spot = |b: &BattleController| b.operators().next().map(|(id, _)| id);
     let casting = |b: &BattleController| {
         let id = spot(b)?;
-        b.unit(id).abilities[0].cast.map(|_| id)
+        b.part(id, 0).cast.active.then_some(id)
     };
     advance_until(&mut battle, |b| casting(b).is_some());
     let id = casting(&battle).unwrap();
@@ -472,12 +493,17 @@ fn an_operator_goes_idle_the_way_it_was_deployed_unless_it_blocks() {
 fn a_cast_that_has_waited_in_vain_no_longer_listens() {
     let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 1)]);
     let slime = template(&run, SLIME);
-    let abilities = &mut run.enemies[slime].combat.abilities;
-    // The event comes with the end of the cast, a tick after the wait for it has run out.
-    let Attack::Own { clip, .. } = &mut abilities[0].attack else {
-        panic!("the slime plays its own clip");
-    };
-    clip.event = clip.duration;
+    let combat = &mut run.enemies[slime].combat;
+    let attack = combat.abilities[0]
+        .class
+        .concrete()
+        .downcast_ref::<MeleeAttack>()
+        .unwrap();
+    let clip = Arc::make_mut(combat.clips.0.get_mut(&attack.base.base.keys[0]).unwrap());
+    for face in clip.faces.iter_mut().flatten() {
+        let t = Arc::make_mut(face);
+        t.markers = vec![(t.duration, Marker::Attack)].into();
+    }
     let mut battle = start(run);
     let count = |b: &BattleController| {
         let slimes =
@@ -506,22 +532,29 @@ fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
         spec.panel.set(Attribute::AttackSpeed, Fp::from(100));
         let combat = &mut spec.combat;
         let data = &mut combat.abilities[0];
-        (data.interrupt_on_detach, data.end_anim) = (true, end_anim);
-        let Attack::Own { clip, cap, .. } = &mut data.attack else {
-            panic!("the slime plays its own clip");
-        };
-        // The scale is at least 0.1, which makes a cast longer than a very short period.
+        Arc::make_mut(&mut data.meta).interrupt_on_detach = true;
+        let mut attack = data
+            .class
+            .concrete()
+            .downcast_ref::<MeleeAttack>()
+            .unwrap()
+            .clone();
+        let anim = &mut attack.base.base;
+        anim.ends[0] = if end_anim { "Idle" } else { "" }.into();
+        anim.cap = 1.;
         let scale = (period / duration).clamp(0.1, 1.);
-        (clip.duration, *cap) = (duration / 30., 1.);
-        clip.event = (cut as f32 + 0.2) / 30. / scale;
-        combat.modes.push(ModeEntry {
-            path_id: 1,
-            slots: Ok(Default::default()),
-        });
+        let clip = Arc::make_mut(combat.clips.0.get_mut(&anim.keys[0]).unwrap());
+        for face in clip.faces.iter_mut().flatten() {
+            let t = Arc::make_mut(face);
+            t.duration = duration / 30.;
+            t.markers = vec![((cut as f32 + 0.2) / 30. / scale, Marker::Attack)].into();
+        }
+        data.class = Arc::new(attack);
+        combat.modes.push(combat.modes[0].empty(1));
         let mut battle = start(run);
         let casting = |b: &BattleController| {
             let mut ids = b.enemies().map(|(id, _)| id);
-            ids.find(|&id| b.unit(id).abilities[0].cast.is_some())
+            ids.find(|&id| b.part(id, 0).cast.active)
         };
         advance_until(&mut battle, |b| casting(b).is_some());
         let id = casting(&battle).unwrap();
@@ -556,7 +589,7 @@ fn an_enemy_does_not_turn_to_a_target_that_is_almost_where_it_stands() {
         let mut battle = start(load("main_00-01", &[(SPOT, deployed, (2, 2), 1)]));
         advance_until(&mut battle, |b| b.fixed_frame_cnt() == deployed);
         let id = find(&battle, SLIME).unwrap();
-        advance_until(&mut battle, |b| b.unit(id).abilities[0].cast.is_some());
+        advance_until(&mut battle, |b| b.part(id, 0).cast.active);
         assert!((battle.enemy(id).map_position().0 - x).abs() < 1e-4);
         assert_eq!(battle.unit(id).left, left, "{deployed}");
     }
@@ -611,7 +644,7 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
 }
 
 /// The Ranger beside the way of an enemy without a defence, with this in the content of his arrows.
-fn shooting(base: Base) -> (BattleController, InstanceId) {
+fn shooting(base: Option<bool>) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(RANG, 1, (1, 6), 0)]);
     run.initial = run.cap;
     run.squad[0].panel.set(Attribute::HpRecovery, Fp::from(2));
@@ -619,13 +652,14 @@ fn shooting(base: Base) -> (BattleController, InstanceId) {
         spec.panel.set(Attribute::Def, Fp::from(0));
         spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
-    let Attack::Own { clip, .. } = &mut run.squad[0].combat.abilities[0].attack else {
-        panic!("he plays a clip");
-    };
-    let Some(Hit::Shot(shot)) = &mut clip.hit else {
-        panic!("he shoots");
-    };
-    shot.content.base = base;
+    let class = &mut run.squad[0].combat.abilities[0].class;
+    let mut shooter = class
+        .concrete()
+        .downcast_ref::<RangedAttack>()
+        .unwrap()
+        .clone();
+    shooter.cached = base;
+    *class = Arc::new(shooter);
     let mut b = start(run);
     advance_until(&mut b, |b| {
         b.operators().count() == 1 && b.enemies().count() == 1
@@ -638,9 +672,9 @@ fn shooting(base: Base) -> (BattleController, InstanceId) {
 fn a_shooter_that_lies_dead_is_still_an_object() {
     // The bonus goes with him. Without a source in the hit it is nobody's.
     for (base, bonus, sourced) in [
-        (Base::Current, 0, true),
-        (Base::Launch { sourced: false }, 5, false),
-        (Base::Launch { sourced: true }, 5, true),
+        (None, 0, true),
+        (Some(false), 5, false),
+        (Some(true), 5, true),
     ] {
         let (mut b, id) = shooting(base);
         let (uid, atk) = (b.instance_uid(id), b.unit(id).atk());
@@ -667,11 +701,7 @@ fn a_shooter_that_lies_dead_is_still_an_object() {
 /// have ended (2764230, 27640A4), also if the hit then has no source.
 #[test]
 fn a_hit_finishes_the_ended_buffs_of_its_shooter_first() {
-    for base in [
-        Base::Current,
-        Base::Launch { sourced: false },
-        Base::Launch { sourced: true },
-    ] {
+    for base in [None, Some(false), Some(true)] {
         let (mut b, id) = shooting(base);
         let (enemy, _) = b.enemies().next().unwrap();
         b.unit_mut(id).hp = Fp::from(10);
@@ -681,14 +711,16 @@ fn a_hit_finishes_the_ended_buffs_of_its_shooter_first() {
         run_for(&mut b, 23);
         assert!(b.remove_buff(slow));
         assert_eq!(b.unit(id).hp, Fp::from(10));
-        let content = Content {
-            damage: DamageType::Physical,
-            base,
-            scale: Fp::from(1),
-            buffs: [].into(),
-        };
         let count = b.trace().unwrap().len();
-        b.deal(Some(id), enemy, Fp::from(100), &content);
+        let mut hit = b.test_damage(
+            Some(id),
+            enemy,
+            DamageType::Physical,
+            base,
+            Fp::from(100),
+            Fp::from(1),
+        );
+        b.apply_modifier(enemy, &mut hit, false);
         assert_eq!(b.unit(id).hp, Fp::from(11));
         let rows = b.trace().unwrap()[count..].iter().map(|r| &r.event);
         let rows = rows.map(|e| matches!(e, Event::Recover { .. }));

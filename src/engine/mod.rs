@@ -9,7 +9,7 @@ pub(crate) mod event_pool;
 mod fixed;
 mod frame;
 mod game_mode;
-mod heap;
+pub(crate) mod heap;
 mod modifier;
 mod object;
 mod random;
@@ -22,6 +22,7 @@ pub use crate::entity::{
 };
 pub use crate::math::round4;
 pub(crate) use action::BoardRef;
+pub(crate) use battle::ability;
 #[cfg(test)]
 pub(crate) use battle::talent_tests::edited_neighbours;
 pub(crate) use battle::{

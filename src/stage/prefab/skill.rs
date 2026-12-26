@@ -1,8 +1,8 @@
-use super::combat::{ATK_SCALE, Basic, Class, Owner, awakes};
+use super::combat::{ATK_SCALE, awakes};
 use super::common::{MARK, PARALLEL, mark, parallel, short};
 use super::modes::{ModeIndices, finds};
 use super::search::{self, SelectorPrefab, TriggerPrefab};
-use super::talent::{anywhere, untimed};
+use super::talent::anywhere;
 use super::*;
 use crate::read::Rule::Skills;
 
@@ -63,8 +63,6 @@ pub(in crate::stage) enum SkillKind {
     Buff {
         /// `_switchToState`.
         enters_state: bool,
-        /// `_waitForCasting`.
-        lasts: bool,
         buff: Request,
         /// That of a BuffAfterAffecting.
         after: Option<Request>,
@@ -76,7 +74,6 @@ pub(in crate::stage) enum SkillKind {
 }
 
 pub(in crate::stage) struct AttackSkill {
-    pub(super) basic: Basic,
     /// The entry of the board that its hits multiply the attack with.
     pub(in crate::stage) scale: &'static str,
     /// The `_activeBuffs`, which each hit puts on its target in this order.
@@ -306,7 +303,6 @@ fn buff_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     });
     Ok(SkillKind::Buff {
         enters_state,
-        lasts,
         after: after.transpose()?,
         buff,
         mark: mark?,
@@ -375,10 +371,7 @@ fn heal_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Check
     let own = &f.below("Heal.");
     awakes(own, h, ability.owner);
     no_prefix(own, &ability.data);
-    let basic = Basic::read(own, h, ability, Class::Heal, Owner::Cast)?;
-    basic.close(own, ability);
     Ok(SkillKind::Attack(AttackSkill {
-        basic,
         scale: "heal_scale",
         buffs: Vec::new(),
         start: Start::Cast {
@@ -407,15 +400,14 @@ fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
         "require exactly one, on the root",
     ];
     let ability = only(f, h, skill, &[MELEE_ATTACK, RANGED_ATTACK], &[], beside)?;
-    let class = if ability.name == MELEE_ATTACK {
-        Class::MeleeAttack
-    } else {
-        Class::RangedAttack
-    };
     let own = &f.below(&format!("{}.", short(ability.name)));
-    let (basic, buffs) = attack(own, h, ability, class, Owner::Cast)?;
+    let buffs = hit_buffs(own, &ability.data)?;
     let rule = Skills("require 0 with the _trigger of the skill, else 1");
-    own.check(basic.aimed == aimed, "_allowNoTarget", rule);
+    own.check(
+        ability.data.is("_allowNoTarget", i32::from(!aimed)),
+        "_allowNoTarget",
+        rule,
+    );
     let trigger = trigger.map(|own| {
         let f = &cast.below("_trigger.");
         search::trigger(f, h, Some(&own), true)
@@ -423,7 +415,6 @@ fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     let trigger = trigger.transpose()?;
     let (enters, searches, needs) = does?;
     Ok(SkillKind::Attack(AttackSkill {
-        basic,
         scale: ATK_SCALE,
         buffs,
         start: Start::Cast {
@@ -435,31 +426,13 @@ fn strike_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     }))
 }
 
-/// The attack `ability` of a skill, with what its hits put on their targets.
-fn attack(
-    f: &Faults<'_>,
-    h: &Hierarchy<'_>,
-    ability: &Component<'_>,
-    class: Class,
-    owner: Owner,
-) -> Checked<(Basic, Vec<Request>)> {
-    let d = &ability.data;
-    awakes(f, h, ability.owner);
-    no_prefix(f, d);
-    let basic = Basic::read(f, h, ability, class, owner);
-    let buffs = hit_buffs(f, d);
-    let basic = basic?;
-    basic.close(f, ability);
-    Ok((basic, buffs?))
-}
-
 /// The `_activeBuffs` of the ability `d`.
 pub(super) fn hit_buffs(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Vec<Request>> {
     let name = "_activeBuffs";
     let list = || f.reject(name, Data("require a list of buffs"));
     let buffs = d.get(name).map_err(|_| list())?;
     let buffs = buffs.elements().map_err(|_| list())?.enumerate();
-    every(buffs.map(|(i, buff)| request(&f.below(&format!("{name}[{i}].")), &buff, untimed)))
+    every(buffs.map(|(i, buff)| request(&f.below(&format!("{name}[{i}].")), &buff, anywhere)))
 }
 
 fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillKind> {
@@ -478,31 +451,17 @@ fn attack_skill(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Che
     let classes = &[RANGED_ATTACK, RANGED_HEAL];
     let ability = only(f, h, skill, classes, &[], rules)?;
     let below = &f.below(&format!("{}.", short(ability.name)));
-    let (class, scale, read) = if ability.name == RANGED_ATTACK {
-        let class = Class::RangedAttack;
-        let read = attack(below, h, ability, class, Owner::Skill);
-        (class, ATK_SCALE, read)
-    } else {
-        let class = Class::RangedHeal;
-        awakes(below, h, ability.owner);
-        no_prefix(below, &ability.data);
-        let basic = Basic::read(below, h, ability, class, Owner::Skill);
-        if let Ok(basic) = &basic {
-            basic.close(below, ability);
-        }
-        (class, "heal_scale", basic.map(|basic| (basic, Vec::new())))
-    };
-    // Without a trigger it takes the target of the attack, which a heal cannot.
-    let trigger = match (class, &trigger) {
-        (Class::RangedAttack, None) => None,
+    let attacks = ability.name == RANGED_ATTACK;
+    let scale = if attacks { ATK_SCALE } else { "heal_scale" };
+    let buffs = hit_buffs(below, &ability.data)?;
+    let trigger = match (attacks, &trigger) {
+        (true, None) => None,
         _ => {
             let f = &own.below("_trigger.");
             Some(search::trigger(f, h, trigger.as_ref(), true)?)
         }
     };
-    let (basic, buffs) = read?;
     Ok(SkillKind::Attack(AttackSkill {
-        basic,
         scale,
         buffs,
         start: Start::Replace(trigger),

@@ -5,8 +5,8 @@ use super::modes::lone_talent;
 use super::search::range;
 use super::skill::{ACTIVE, EFFECTS, flag, no_prefix};
 use super::*;
-use crate::engine::{RangeData, Validator};
-use crate::entity::{Attribute, LifeType};
+use crate::engine::RangeData;
+use crate::entity::LifeType;
 use crate::parts::{VALIDATORS, find};
 use crate::read::Rule::{Abilities, Scope, Skills};
 
@@ -99,8 +99,6 @@ pub(in crate::stage) struct TalentPrefab {
 
 /// An AuraAbility or a GlobalAuraAbility.
 pub(in crate::stage) struct AuraPrefab {
-    /// `_targetValidator`.
-    pub validator: Validator,
     /// The range on its object, which it takes there (3071C40). A global one has none.
     pub range: Option<(i64, RangeData)>,
     /// Its `_buffs`, in order.
@@ -276,21 +274,6 @@ impl TalentPrefab {
             return Err(f.reject(&ability.class, Abilities(rule)));
         }
         let own = &f.below("Talent.");
-        let mode = talent.mode;
-        let rule = match (&*ability.class, mode) {
-            (ATTACHMENT, Some(_)) => Some("require an attachment outside the objects of the modes"),
-            (AURA, None) => Some("require an aura below the object of a mode"),
-            (GLOBAL_AURA, Some(_)) => {
-                Some("require a global aura outside the objects of the modes")
-            }
-            (ACTIVE, Some(_)) => {
-                Some("require an ability that a node casts outside the objects of the modes")
-            }
-            _ => None,
-        };
-        if let Some(rule) = rule {
-            own.reject("mode", Skills(rule));
-        }
         let component = |id: i64| &h.components[&h.ids[&id]];
         let (talent, ability) = (component(talent.path_id), component(ability.path_id));
         let used = ability.data.get("_targetValidator");
@@ -359,14 +342,14 @@ impl TalentPrefab {
             validator.data.close(f);
             read
         };
-        let reaching = || buffs(f, ability, "_buffs", reaching);
+        let reaching = || buffs(f, ability, "_buffs", anywhere);
         let (mut attached, mut aura) = (Ok(Vec::new()), Ok(None));
         let mut field = "_buffs";
         match ability.name {
             ATTACHMENT => {
                 d.flags(own, Skills, &[("_targetFamilyMask", 15)]);
                 d.unset(own, Skills, &["_probKey"]);
-                attached = buffs(f, ability, "_additiveActiveBuffs", untimed);
+                attached = buffs(f, ability, "_additiveActiveBuffs", anywhere);
                 // Every ally whom a heal can reach passes.
                 let valid = validator
                     .filter(|own| own.name == VALIDATOR)
@@ -379,8 +362,8 @@ impl TalentPrefab {
                 let validator = read_validator();
                 let range = range(f, h, ability.owner);
                 aura = reaching().and_then(|buffs| {
+                    validator?;
                     Ok(Some(AuraPrefab {
-                        validator: validator?,
                         range: Some(range?),
                         buffs,
                     }))
@@ -391,21 +374,14 @@ impl TalentPrefab {
                 d.flags(own, Skills, GLOBAL_AURA_ABILITY);
                 let validator = read_validator();
                 aura = reaching().and_then(|buffs| {
-                    Ok(Some(AuraPrefab {
-                        validator: validator?,
-                        range: None,
-                        buffs,
-                    }))
+                    validator?;
+                    Ok(Some(AuraPrefab { range: None, buffs }))
                 });
                 field = "_passiveBuffs";
             }
             _ => {}
         }
-        let place = match mode {
-            Some(_) => untimed,
-            None => anywhere,
-        };
-        let passives = buffs(f, ability, field, place);
+        let passives = buffs(f, ability, field, anywhere);
         d.close(own);
         Ok(Self {
             dummy,
@@ -417,25 +393,8 @@ impl TalentPrefab {
     }
 }
 
-pub(super) const MODIFIERS: &str = "attributes.attributeModifiers";
-
-/// One that comes or goes while an ability of its unit is cast, or within a switch of its mode.
-pub(super) fn untimed(f: &Faults<'_>, data: &BuffData) {
-    let timed = [Attribute::AttackSpeed, Attribute::BaseAttackTime];
-    let mut changes = data.changes.iter();
-    let none = !changes.any(|change| timed.contains(&change.attribute));
-    let rule = "require none of the attack time, which changes with an animation (T8)";
-    f.check(none, MODIFIERS, Abilities(rule));
-}
-
 /// Of a place that takes any.
 pub(super) fn anywhere(_: &Faults<'_>, _: &BuffData) {}
-
-/// Without modifiers, so that none changes the HP or the attack of others in the middle of a tick.
-fn reaching(f: &Faults<'_>, data: &BuffData) {
-    let rule = Abilities("require none on an aura before T8");
-    f.check(data.changes.is_empty(), MODIFIERS, rule);
-}
 
 /// Of an ability of `_commonAbilities` that is cast.
 pub(super) fn given(f: &Faults<'_>, data: &BuffData) {

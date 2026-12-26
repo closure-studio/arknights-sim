@@ -12,7 +12,6 @@ use crate::engine::{
 };
 use crate::engine::{FIXED_DELTA_TIME_FP, UnitEvent};
 use crate::entity::{BattleSide, BuffData, DamageType, ELEMENTS, Element, ElementBreak, LifeType};
-use crate::stage::ActiveTalent;
 use crate::stage::level::extra_ep;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -619,12 +618,11 @@ fn a_unit_comes_with_full_elements() {
     );
     let less = [(Attribute::MaxEp, Operation::Addition, -600.)];
     let (b, _, rangers) = edited_neighbours(|run| {
-        run.squad[1].talents.push(ActiveTalent {
-            mode: None,
-            dummy: true,
-            passives: vec![with(buff("less", &less), &[])],
-            aura: None,
-        });
+        let op = &mut run.squad[1];
+        let talent = op
+            .combat
+            .passive_talent(None, true, vec![with(buff("less", &less), &[])]);
+        op.talents.push(talent);
         learn(run);
         for (data, _) in run.stage.enemies.values_mut() {
             data.extra_ep = 1000;

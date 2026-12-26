@@ -85,6 +85,8 @@ const KINDS: [(&str, RecordKind); 9] = [
 const KIND_NAMES: &str = "bake, character, enemy, module, projectile, skill, skin, spine or tile";
 
 pub struct PrefabData {
+    schema: BTreeMap<String, Type>,
+    module_records: BTreeMap<String, String>,
     shots: BTreeMap<String, combat::Flight>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
@@ -206,6 +208,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     Ok((kind, parsed, key, bundle, digest))
 }
 
+mod ability;
 mod animation;
 mod combat;
 mod common;
@@ -214,13 +217,11 @@ mod search;
 mod skill;
 mod talent;
 mod unread;
-pub(in crate::stage) use combat::ATK_SCALE;
 use combat::FighterData;
-pub(in crate::stage) use combat::Loaded;
 pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use search::SelectorPrefab;
+pub(in crate::stage) use search::TriggerPrefab;
 pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
 use unread::Seen;
@@ -231,6 +232,8 @@ impl PrefabData {
 
     fn read(log: &Log, dir: &Path) -> Checked<Self> {
         let mut data = Self {
+            schema: BTreeMap::new(),
+            module_records: BTreeMap::new(),
             manifest: dir.join("manifest.json"),
             enemies: BTreeMap::new(),
             tiles: BTreeMap::new(),
@@ -279,6 +282,7 @@ impl PrefabData {
                 fighter.bind_skeletons(bundle, &spines);
             }
         }
+        data.schema = schema;
         Ok(data)
     }
 
@@ -286,7 +290,7 @@ impl PrefabData {
         &mut self,
         (_, kind, key, bundle, digest): Entry<'a>,
         file: PathBuf,
-        schema: &BTreeMap<&str, Type<'_>>,
+        schema: &BTreeMap<String, Type>,
         spines: &mut Spines<'a>,
     ) -> Checked<()> {
         let log = digest.log;
@@ -332,6 +336,7 @@ impl PrefabData {
             }
             RecordKind::Module => {
                 let part = h().and_then(|h| ModulePart::read(&h)).map_err(fail)?;
+                self.module_records.insert(key.into(), text);
                 self.modules.insert(key.into(), part);
             }
             RecordKind::Data(asset) => {
@@ -452,12 +457,6 @@ impl PrefabData {
         self.skills.get(key)
     }
 
-    /// What the common abilities of an operator put on it at each deployment, in order. Only for one
-    /// that [`Self::combat`] accepts.
-    pub(super) fn commons(&self, character: &str) -> &[Request] {
-        &self.fighters[character].commons
-    }
-
     /// Those of its common abilities that a node of a buff casts, with the ones that they cast. Also only
     /// for one that [`Self::combat`] accepts.
     pub(super) fn actives(&self, character: &str) -> &[ActivePrefab] {
@@ -570,12 +569,12 @@ impl PrefabData {
     }
 }
 
-struct Type<'a> {
+struct Type {
     mono: bool,
-    tree: &'a Value,
+    tree: Value,
 }
 
-fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
+fn schema(root: Field<'_>) -> Checked<BTreeMap<String, Type>> {
     let mut types = BTreeMap::new();
     for item in root.items()? {
         let mut o = item.object()?;
@@ -584,7 +583,7 @@ fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
         if name.is_empty()
             || types
                 .last_key_value()
-                .is_some_and(|(&prev, _)| prev >= name)
+                .is_some_and(|(prev, _): (&String, _)| prev.as_str() >= name)
         {
             return Err(key.shape("strictly increasing nonempty type key"));
         }
@@ -592,7 +591,13 @@ fn schema(root: Field<'_>) -> Checked<BTreeMap<&str, Type<'_>>> {
         let tree = o.get("tree")?.value;
         o.leave(&["script", "assembly"]);
         o.close();
-        types.insert(name, Type { mono, tree });
+        types.insert(
+            name.to_owned(),
+            Type {
+                mono,
+                tree: tree.clone(),
+            },
+        );
     }
     Ok(types)
 }
@@ -1113,7 +1118,7 @@ struct Objects<'a> {
 impl<'a> Objects<'a> {
     fn read(
         root: &Field<'a, &'static str, ()>,
-        schema: &BTreeMap<&str, Type<'a>>,
+        schema: &'a BTreeMap<String, Type>,
         seen: &'a Seen,
     ) -> Result<Self> {
         let items = root.array()?;
@@ -1140,7 +1145,7 @@ impl<'a> Objects<'a> {
                 .ok_or_else(|| error("type declared in schema"))?;
             let data = Slot {
                 field: field(name, value),
-                node: ty.tree,
+                node: &ty.tree,
                 seen,
             };
             list.push(PrefabObject {
@@ -1183,7 +1188,7 @@ impl<'a> Objects<'a> {
 fn hierarchy<'a>(
     file: &'a Path,
     record: &'a Value,
-    schema: &BTreeMap<&str, Type<'a>>,
+    schema: &'a BTreeMap<String, Type>,
     seen: &'a Seen,
 ) -> Result<Hierarchy<'a>> {
     let root = plain(file, record);

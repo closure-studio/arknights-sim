@@ -10,8 +10,8 @@ use crate::engine::{
     ObjectPtr,
 };
 use crate::entity::{
-    AbilityBuff, AbilityId, Attribute, Buff, BuffData, BuffTemplate, DamageType, LifeType, Lists,
-    Operation, Unit,
+    AbilityBuff, Attribute, Buff, BuffData, BuffTemplate, ComponentKey, DamageType, LifeType,
+    Lists, Operation, Unit,
 };
 use crate::parts::NODES;
 use crate::parts::buff::BuffTable;
@@ -209,7 +209,7 @@ pub(super) fn ability_name(index: usize) -> Option<String> {
     Some(format!("ability {index}"))
 }
 
-pub(super) fn trigger(ability: AbilityId, directly: bool) -> Act {
+pub(super) fn trigger(ability: ComponentKey, directly: bool) -> Act {
     let fields = json!({
         "_ownerType": "BUFF_OWNER",
         "_targetType": "BUFF_OWNER",

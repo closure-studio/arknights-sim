@@ -208,9 +208,9 @@ fn operators_ignore_non_enemy_decoys_and_block_and_attack_the_enemy() {
         let combat = &mut run.enemies[decoy_index].combat;
         if !armed {
             combat.abilities.clear();
-            combat.modes[0].slots = Ok(Default::default());
+            combat.modes[0] = combat.modes[0].empty(combat.modes[0].path_id);
         }
-        let mode = combat.modes[0].slots.as_ref().unwrap();
+        let mode = &combat.modes[0];
         assert_eq!(mode.combat.is_some(), armed);
         let mut battle = start(run);
         let ([decoy, enemy], operators) = uids(&mut battle);
@@ -236,7 +236,7 @@ fn ghost() -> Run {
     let modes = &mut run.enemies[index].combat.modes;
     let mut second = modes[0].clone();
     second.path_id += 1;
-    modes[0].slots = Ok(Default::default());
+    modes[0] = modes[0].empty(modes[0].path_id);
     modes.push(second);
     run
 }
@@ -303,6 +303,12 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
     let ids: Vec<_> = battle.game().unwrap().deployed().collect();
     battle.unit_mut(ids[0]).side = BattleSide::Enemy;
     battle.set_up_searches(ids[0]);
+    let unit = battle.unit(ids[0]);
+    let trigger = unit.combat.modes[unit.mode].trigger.unwrap();
+    let trigger = unit.triggers[trigger.0].clone();
+    let attack = unit.modes[unit.mode].attack.clone().unwrap();
+    battle.reset_trigger(&trigger, &battle.targeting(&attack));
+    battle.unit_mut(ids[0]).modes[0].trigger = Some(trigger);
     // The ranged one stands on highland; on such a tile the melee one would hold no one either.
     let highland = battle.character(ids[1]).blocks;
     assert_eq!(highland, None);
@@ -344,8 +350,9 @@ fn arm(run: &mut Run) {
         let combat = &mut spec.combat;
         let searches = Arc::make_mut(&mut combat.searches);
         let trigger = circle(1.5).trigger(searches, "SelectorTrigger", json!({}));
-        let mode = combat.modes[0].slots.as_mut().unwrap();
-        mode.attack = mode.combat.map(|ability| (ability, trigger));
+        let mode = &mut combat.modes[0];
+        mode.attack = mode.combat;
+        mode.trigger = Some(trigger);
         spec.panel.set(Attribute::MaxHp, Fp::from(100_000));
     }
     run.squad[0].panel.set(Attribute::MaxHp, Fp::from(100_000));
@@ -637,7 +644,9 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
     advance_until(&mut base, |b| casts(b) > before);
     let chosen = [decoy, enemy].map(|id| base.instance_uid(id));
     assert_eq!(targets(&base, source).last(), Some(&chosen[0]));
-    let ability = base.unit(operator).slots().attack.unwrap().0;
+    let ability = base
+        .channel(operator, super::ability::Channel::Attack)
+        .unwrap();
     // What the cast reaches, how it ends, and what is left of its cooldown then.
     let cast = |mut b: BattleController| {
         let from = b.trace().unwrap().len();
@@ -651,7 +660,7 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
             })
         };
         advance_until(&mut b, |b| ends(b).is_some());
-        assert!(b.unit(operator).abilities[ability.0].cast.is_none());
+        assert!(!b.ability(&ability).cast.active);
         let reached = events(&b).skip(from).filter_map(|e| match e {
             Event::Effect { uid, target } if *uid == source => Some(*target),
             _ => None,

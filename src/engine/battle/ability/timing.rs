@@ -1,0 +1,497 @@
+//! EasyToStartAbility and AbstractAnimatedAbility. Only the current cast freezes its duration.
+use super::{AbilityClass, BuffList};
+use crate::engine::{
+    Arg, BattleController, Fp, InstanceId, PeriodicTimer, Routine, Step, UnitEvent,
+    wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
+};
+use crate::entity::{
+    AbilityRef, Animation, FinishReason, Marker, Playback, SPLASH, SpeedTiming, States,
+    TargetSource, TargetTiming,
+};
+use crate::parts::behaviour::animation::NoPre;
+use crate::trace::Event;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ResetAt {
+    Never,
+    Half,
+    Frame,
+    Epsilon,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct EasyToStart {
+    pub event: bool,
+    pub break_on_death: bool,
+    pub reset: ResetAt,
+}
+impl AbilityClass for EasyToStart {
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        b.standard_cast_start(a);
+        b.ability_mut(a).cast.duration = b.duration(a);
+    }
+    fn wait_predelay(&self, b: &mut BattleController, a: &AbilityRef) -> Routine {
+        let stop = self.break_on_death;
+        let me = a.clone();
+        if self.event {
+            return b.wait_attack_event(a, b.ability(a).cast.duration, stop);
+        }
+        if !stop {
+            return wait_for_fixed_seconds_fp(b.pre_delay(a));
+        }
+        wait_while_for_fixed_seconds_fp(
+            move |b| b.input_target(&me).is_some_and(|id| b.alive(id)),
+            b.pre_delay(a),
+        )
+    }
+    fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
+        b.standard_cast_end(a, reason);
+        let own = b.ability(a);
+        if own.cast.duration.near(b.cooldown(a))
+            && self
+                .reset
+                .due(own.cooldown.remaining, b.delta_play_time_fp())
+        {
+            b.ability_mut(a).cooldown.make_ready();
+        }
+    }
+}
+impl ResetAt {
+    /// 306E2D8: the two comparisons do not use the same clock.
+    pub(crate) fn due(self, remaining: Fp, step: Fp) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Half => remaining.below(super::super::HALF_FIXED_DELTA_TIME_FP),
+            Self::Frame => remaining.below(step),
+            Self::Epsilon => remaining.at_most(Fp::from(0)),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Clock {
+    Attack,
+    Animation,
+    Specified,
+    Board(Arc<str>),
+}
+#[derive(Clone, Debug)]
+pub(crate) enum Face {
+    Target,
+    Default,
+    Front,
+    First,
+    Keep,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Animated {
+    pub base: EasyToStart,
+    pub clock: Clock,
+    pub period: f32,
+    pub delay: f32,
+    pub escape: Fp,
+    pub cap: f32,
+    pub keys: [Arc<str>; 3],
+    pub ends: [Arc<str>; 3],
+    pub face: Face,
+    pub only_last: bool,
+    pub slow: bool,
+    pub ignore_palsy: bool,
+    pub source: TargetSource,
+    pub timing: TargetTiming,
+    pub include: bool,
+    pub empty: bool,
+    pub buffs: BuffList,
+}
+#[derive(Clone, Copy, Default)]
+struct Times {
+    period: f32,
+    duration: Fp,
+    pre: Fp,
+    speed: f32,
+    scale: f32,
+}
+
+/// GetConvertedAnimSlowDown 2BF79B0. The coefficient on the missing fraction is exactly one.
+fn anim_slow_down(b: &BattleController, id: InstanceId) -> f32 {
+    b.unit(id)
+        .get(crate::entity::Attribute::SlowDown)
+        .clamp(Fp::from_float(0.03), Fp::from(4))
+        .as_float()
+}
+impl Animated {
+    /// 306C320-5BC. The scale belongs to the default key, not the directional key actually played.
+    fn times(&self, b: &BattleController, a: &AbilityRef) -> Times {
+        let mut out = *b.ability(a).own.get::<Times>();
+        out.duration = b.cooldown(a);
+        let mut scale = 1.;
+        let mut speed = 1.;
+        let id = b.ability_owner(a);
+        let no_pre = b.no_pre(a);
+        let cap = no_pre.map_or(self.cap, |behaviour| behaviour.cap);
+        let key = no_pre.map_or(&self.keys[0], |v| {
+            if b.ability(a).cast.first {
+                &v.first
+            } else {
+                &v.next
+            }
+        });
+        if let Some((mut length, rate)) = b.clip_time(id, key) {
+            speed = rate;
+            let slow = b.slowed(a).then(|| anim_slow_down(b, id));
+            if let (Clock::Animation, Some(factor)) = (&self.clock, slow) {
+                length /= factor;
+                speed *= factor;
+            }
+            let ratio = out.duration.as_float() / length;
+            scale = if no_pre.is_some() {
+                ratio
+            } else {
+                ratio.max(0.1)
+            };
+            if cap >= 0. {
+                scale = scale.min(slow.map_or(cap, |factor| (cap / factor).min(2.5)));
+            }
+            if no_pre.is_none() {
+                out.duration = Fp::from_float(length * scale);
+            }
+        }
+        out.pre = if self.base.event {
+            out.duration
+        } else {
+            out.duration.min(Fp::from_float(self.delay * scale))
+        };
+        out.scale = scale;
+        out.speed = (1. / scale) * speed;
+        out
+    }
+    fn key(&self, b: &BattleController, a: &AbilityRef, keys: &[Arc<str>; 3]) -> Option<Arc<str>> {
+        let index = if !keys[1].is_empty() && b.looks_down(a) {
+            1
+        } else if !keys[2].is_empty() && b.looks_up(a) {
+            2
+        } else {
+            0
+        };
+        (!keys[index].is_empty()).then(|| keys[index].clone())
+    }
+}
+impl AbilityClass for Animated {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        own.add(Times {
+            period: self.period,
+            ..Times::default()
+        });
+    }
+    fn pre_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        b.ability(a).own.get::<Times>().pre
+    }
+    fn duration(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        b.ability(a).own.get::<Times>().duration
+    }
+    fn escape_time(&self, _: &BattleController, _: &AbilityRef) -> Fp {
+        self.escape
+    }
+    fn ignores_palsy(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.ignore_palsy
+    }
+    fn sees_camouflage(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        b.dynamic_type(a) || b.attack_type(a) == SPLASH
+    }
+    fn slowed(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.slow
+            && b.unit(b.ability_owner(a))
+                .get(crate::entity::Attribute::SlowDown)
+                != Fp::from(1)
+    }
+    fn target_source(&self, _: &BattleController, _: &AbilityRef) -> TargetSource {
+        self.source
+    }
+    fn target_timing(&self, _: &BattleController, _: &AbilityRef) -> TargetTiming {
+        self.timing
+    }
+    fn allows_no_target(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.empty || self.base.allows_no_target(b, a)
+    }
+    fn always_include(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.include
+    }
+    fn passives(&self, _: &BattleController, _: &AbilityRef) -> BuffList {
+        Arc::default()
+    }
+    fn active_buffs(&self, _: &BattleController, _: &AbilityRef) -> BuffList {
+        self.buffs.clone()
+    }
+    fn cooldown(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        let period = b.ability(a).own.get::<Times>().period;
+        match self.clock {
+            Clock::Attack => b.unit(b.ability_owner(a)).attack_time(),
+            Clock::Animation if b.slowed(a) => {
+                Fp::from_float(period / anim_slow_down(b, b.ability_owner(a)))
+            }
+            _ => Fp::from_float(period),
+        }
+    }
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, dummy: bool) {
+        let value = match &self.clock {
+            Clock::Animation => b.clip_time(id, &self.keys[0]).map(|(length, _)| length),
+            Clock::Board(key) => b.board(Some(&b.ability(a).board)).number(key),
+            _ => None,
+        };
+        b.ability_mut(a).own.get_mut::<Times>().period = value.unwrap_or(self.period);
+        self.base.attach(b, a, id, dummy);
+        b.update_cooldown(a, b.cooldown(a), false, true);
+    }
+    fn update_speed(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        when: SpeedTiming,
+    ) -> Option<f32> {
+        if when != SpeedTiming::Force && b.no_pre(a).is_none() {
+            return None;
+        }
+        let times = self.times(b, a);
+        *b.ability_mut(a).own.get_mut() = times;
+        Some(times.speed)
+    }
+    fn attack_time_changed(&self, b: &mut BattleController, a: &AbilityRef, time: Fp) {
+        if matches!(self.clock, Clock::Attack) {
+            b.refresh_speed(a, SpeedTiming::Force);
+            let period = b.cooldown(a);
+            b.ability_mut(a).cooldown.retime(period);
+        }
+        b.behaviours(a, |b, c, i| c.attack_time_changed(b, a, i, time));
+    }
+    fn slow_down_changed(&self, b: &mut BattleController, a: &AbilityRef) {
+        if !self.slow {
+            return;
+        }
+        b.refresh_speed(a, SpeedTiming::Force);
+        if matches!(self.clock, Clock::Animation) {
+            let period = b.cooldown(a);
+            b.ability_mut(a).cooldown.retime(period);
+        }
+    }
+    fn anim_key(&self, b: &BattleController, a: &AbilityRef) -> Option<Arc<str>> {
+        if let Some(own) = b.no_pre(a) {
+            return Some(if b.ability(a).cast.first {
+                own.first.clone()
+            } else {
+                own.next.clone()
+            });
+        }
+        self.key(b, a, &self.keys)
+    }
+    fn face(&self, b: &mut BattleController, a: &AbilityRef) {
+        let id = b.ability_owner(a);
+        match self.face {
+            Face::Target => {
+                if let Some(target) = b.input_target(a) {
+                    b.face_target(id, target);
+                } else {
+                    let (x, y) = b.ability(a).cast.point;
+                    let (u, v) = b.ability_position(id);
+                    b.face_to(id, (x - u, y - v), false, false);
+                }
+            }
+            Face::First => {
+                if let Some(first) = b
+                    .ability(a)
+                    .cast
+                    .targets
+                    .first()
+                    .and_then(|p| p.lock(b))
+                    .filter(|&id| b.alive(id))
+                {
+                    b.face_target(id, first);
+                }
+            }
+            Face::Default if !b.is_enemy(id) => {
+                b.face_to(id, b.character(id).deployment(), false, false)
+            }
+            Face::Front => b.face_to(id, (0., -1.), false, false),
+            Face::Default | Face::Keep => {}
+        }
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.cast_start(b, a);
+        if b.ability(a).owner.lock(b).is_none() {
+            return;
+        }
+        b.face(a);
+        if let Some(key) = b.anim_key(a) {
+            b.play_ability_clip(a, &key, b.ability(a).speed);
+        }
+    }
+    fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
+        self.base.cast_end(b, a, reason);
+        let Some(id) = b.ability(a).owner.lock(b) else {
+            return;
+        };
+        let owner = b.unit(id);
+        if self.only_last && b.is_enemy(id) && owner.last_attack.as_ref() != Some(a) {
+            return;
+        }
+        let end = b
+            .no_pre(a)
+            .map(|v| v.end.clone())
+            .or_else(|| self.key(b, a, &self.ends));
+        if end.as_ref().is_none_or(|key| key.is_empty()) || !owner.can_use_ability() {
+            return;
+        }
+        if matches!(self.clock, Clock::Attack)
+            && !b.ability(a).cooldown.progress().below(Fp::from(1))
+            && !b.duration(a).below(b.cooldown(a))
+            && !self.escape.above(Fp::from(0))
+        {
+            return;
+        }
+        if let Some(key) = end {
+            b.play_ability_clip(a, &key, 1.);
+            if let Some(play) = &mut b.unit_mut(id).playback {
+                play.by = None;
+            }
+        }
+    }
+}
+
+impl BattleController {
+    fn no_pre(&self, a: &AbilityRef) -> Option<&NoPre> {
+        self.behaviour_index::<NoPre>(a)
+            .map(|i| self.behaviour(a, i))
+    }
+    pub(crate) fn anim_scale(&self, a: &AbilityRef) -> f32 {
+        self.ability(a).own.get::<Times>().scale
+    }
+    pub(crate) fn change_cooldown(
+        &mut self,
+        a: &AbilityRef,
+        period: Fp,
+        wait: bool,
+        keep_past: bool,
+    ) {
+        let timer = &mut self.ability_mut(a).cooldown;
+        let elapsed = timer.period - timer.remaining;
+        *timer = PeriodicTimer::new(period);
+        if keep_past {
+            timer.remaining = (period - elapsed).max(Fp::from(0));
+        } else if wait {
+            timer.restart();
+        }
+    }
+    /// 2692AE8. Lower component indices get the last word.
+    pub(crate) fn refresh_speed(&mut self, a: &AbilityRef, when: SpeedTiming) {
+        let mut speed = self.update_speed(a, when);
+        for i in (0..self.ability(a).behaviours.len()).rev() {
+            let class = self.ability(a).behaviours[i].class.clone();
+            speed = class.speed(self, a, i, when).or(speed);
+        }
+        if let Some(speed) = speed {
+            self.ability_mut(a).speed = speed.clamp(0.01, 100.);
+        }
+    }
+    /// WaitForNextEvent 306EB98: a stopped coroutine never reaches the unsubscribe step.
+    pub(crate) fn wait_attack_event(&mut self, a: &AbilityRef, limit: Fp, stop: bool) -> Routine {
+        let owner = self.ability(a).owner;
+        let Some(id) = owner.lock(self) else {
+            return wait_for_fixed_seconds_fp(Fp::from(0));
+        };
+        let me = a.clone();
+        let before = self.ability(a).cast.attack_events;
+        // Registering the same delegate again after an interrupt does not add another listener.
+        let cb = self
+            .ability_mut(a)
+            .cast
+            .attack_listener
+            .get_or_insert_with(|| {
+                Arc::new(move |b, (sender, _)| {
+                    // A pooled ability keeps this delegate across unit allocations.
+                    let id = sender.expect("a unit emits its own attack marker");
+                    b.record(Event::AnimEvent {
+                        uid: b.instance_uid(id),
+                    });
+                    b.ability_mut(&me).cast.attack_events += 1;
+                })
+            })
+            .clone();
+        self.unit_mut(id)
+            .events
+            .listen(UnitEvent::Attack, true, &cb);
+        let me = a.clone();
+        let mut start = true;
+        Routine::new(move |b| {
+            if std::mem::take(&mut start) {
+                let me = me.clone();
+                return Step::Child(wait_while_for_fixed_seconds_fp(
+                    move |b| {
+                        b.ability(&me).cast.attack_events == before
+                            && (!stop || b.input_target(&me).is_some_and(|id| b.alive(id)))
+                    },
+                    limit,
+                ));
+            }
+            if let Some(id) = owner.lock(b) {
+                b.unit_mut(id).events.forget(UnitEvent::Attack, &cb);
+            }
+            Step::Done
+        })
+    }
+    fn animation(&self, id: InstanceId, key: &str) -> Option<&Arc<Animation>> {
+        let unit = self.unit(id);
+        unit.clips.resolve(key, &unit.modes[unit.mode].animations)
+    }
+    pub(crate) fn clip_time(&self, id: InstanceId, key: &str) -> Option<(f32, f32)> {
+        let clip = self.animation(id, key)?;
+        let face = clip.faces[usize::from(self.unit(id).back)]
+            .as_ref()
+            .or(clip.faces[0].as_ref())?;
+        Some((face.duration / clip.speed, clip.speed))
+    }
+    pub(crate) fn ability_looks(&self, a: &AbilityRef, direction: u8) -> bool {
+        crate::entity::parse_direction(self.unit(self.ability_owner(a)).face_to, 0.) == direction
+    }
+    pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
+        let id = self.ability_owner(a);
+        let Some(clip) = self.animation(id, key).cloned() else {
+            return;
+        };
+        // A front-only clip turns its owner before the first event (27B64AC).
+        if clip.faces[1].is_none() && clip.faces[0].is_some() {
+            self.show_front(id);
+        }
+        let Some(face) = clip.faces[usize::from(self.unit(id).back)].clone() else {
+            return;
+        };
+        self.unit_mut(id).playback = Some(Playback {
+            by: Some(a.clone()),
+            clip,
+            face,
+            speed,
+            elapsed: 0.,
+            next: 0,
+        });
+    }
+    pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
+        let Some(play) = &mut self.unit_mut(id).playback else {
+            return;
+        };
+        play.elapsed += dt * play.speed;
+        while let Some(play) = &mut self.unit_mut(id).playback {
+            let Some(marker) = play.next_marker() else {
+                break;
+            };
+            let arg = play.by.clone().map_or(Arg::Nothing, Arg::Ability);
+            let event = match marker {
+                Marker::Attack => UnitEvent::Attack,
+                Marker::AttackFinished => UnitEvent::AttackFinished,
+                Marker::Start => UnitEvent::AnimationStart,
+                Marker::End => UnitEvent::AnimationEnd,
+            };
+            self.emit(event, id, arg);
+        }
+    }
+}

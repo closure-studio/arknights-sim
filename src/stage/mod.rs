@@ -13,7 +13,6 @@ pub(crate) mod route;
 pub(crate) use map::Tile;
 #[cfg(test)]
 pub(crate) use talent::ActiveTalent;
-pub(crate) use talent::{Among, Aura};
 
 pub use crate::engine::blackboard::{Blackboard, BlackboardValue};
 pub use crate::read::{Failure, Kind, LoadError, ReferenceError, ReferenceProblem, Rule};
@@ -48,22 +47,4 @@ pub enum RouteMap {
 pub struct RouteNode {
     pub next: Option<GridPosition>,
     pub distance: i32,
-}
-
-use crate::engine::Fp;
-use crate::entity::{AbilityBuff, AbilityData, Attack};
-use std::sync::Arc;
-
-/// An ability that is no attack: it has none of the settings of one.
-fn no_attack(attack: Attack, after: Arc<[AbilityBuff]>) -> AbilityData {
-    AbilityData {
-        name: None,
-        attack,
-        interrupt_on_detach: false,
-        end_anim: false,
-        escape: Fp::from(0),
-        selects: None,
-        at_event: false,
-        after,
-    }
 }

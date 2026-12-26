@@ -15,6 +15,13 @@ impl<T> std::fmt::Debug for Handle<T> {
     }
 }
 
+impl<T> PartialEq for Handle<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.slot, &other.slot)
+    }
+}
+impl<T> Eq for Handle<T> {}
+
 impl<T> Clone for Handle<T> {
     fn clone(&self) -> Self {
         Self {

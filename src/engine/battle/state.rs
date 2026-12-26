@@ -1,6 +1,6 @@
 //! The state machine of a unit. What its states do is a matter of its class. OnStateChanged 462C8E0 tells nobody
 //! in a battle.
-use super::BattleController;
+use super::{BattleController, ability::Channel};
 use crate::engine::InstanceId;
 use crate::entity::StateMachine;
 use crate::trace::Event;
@@ -66,7 +66,7 @@ impl BattleController {
             self.record(event);
         }
         if next == StateMachine::STOPPED {
-            self.unit_mut(id).playing = None;
+            self.unit_mut(id).playback = None;
         } else {
             self.enter_state(id, last);
         }
@@ -74,15 +74,10 @@ impl BattleController {
     /// The first cast of ATTACK, on what the state before it has found. One that starts again searches by
     /// itself (2B7351C, 2B926E4), and without any target the state ends at once.
     pub(crate) fn enter_attack(&mut self, id: InstanceId, last: i32) {
-        let found = if last == StateMachine::STOPPED {
-            let found = self.find_attack(id);
-            found.and_then(|(ability, target)| Some((ability, target?)))
-        } else {
-            self.unit_mut(id).found.take()
-        };
-        match found {
-            Some((ability, target)) => self.cast(id, ability, target, true),
-            None => self.request_state(id, StateMachine::DEFAULT),
+        if (last == StateMachine::STOPPED && !self.search_attack(id))
+            || !self.start_channel(id, Channel::Attack, true)
+        {
+            self.request_state(id, StateMachine::DEFAULT);
         }
     }
 }

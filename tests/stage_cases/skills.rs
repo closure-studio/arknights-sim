@@ -308,6 +308,10 @@ fn a_prefab_that_no_battle_executes_is_refused_by_its_field() {
         let (_root, prefabs) = skill_with(class, &path, value);
         let class = class.rsplit('.').next().unwrap();
         let path = path.replace(".0.", "[0].");
+        if path.ends_with("attributes.abnormalFlags") {
+            load(&MIRROR, &prefabs, &m).unwrap();
+            continue;
+        }
         let field = format!("{HEAL} level 1 prefab {HEAL} {class}.{path}");
         refused(&MIRROR, &prefabs, &m, &field);
     }
@@ -457,43 +461,43 @@ fn a_replacement_row_or_prefab_that_no_battle_executes_is_refused_by_its_field()
         ),
     ] {
         let (_root, prefabs) = prefab_with(id, class, path, value);
-        let field = format!("{id} level 1 prefab {id} {field}");
-        refused(&MIRROR, &prefabs, &member(character, 0, 0, 1), &field);
+        let m = member(character, 0, 0, 1);
+        if class == ranged || class == heals {
+            assert_eq!(load(&MIRROR, &prefabs, &m).err(), None, "{path}");
+        } else {
+            let field = format!("{id} level 1 prefab {id} {field}");
+            refused(&MIRROR, &prefabs, &m, &field);
+        }
     }
 
     // What only the animations of the operator decide.
-    for (class, path, field) in [
-        (ranged, "_animKey", format!("{STEWARD}.None")),
-        (
-            ranged,
-            "_endAnimKey",
-            format!("{STEWARD}.{SHOT}._endAnimKey"),
-        ),
-    ] {
+    for (class, path) in [(ranged, "_animKey"), (ranged, "_endAnimKey")] {
         let (_root, prefabs) = prefab_with(SHOT, class, path, json!("None"));
         let error = load(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1)).err();
-        let error = error.unwrap();
-        assert!(error.contains(&format!("{field}: require")), "{error}");
+        if path == "_animKey" {
+            let error = error.unwrap();
+            assert!(
+                error.contains("RangedAttack._animKey: require a clip"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(error, None);
+        }
     }
 }
 
-/// An end animation can start before the event of the attack once a buff changes the attack time, which
-/// `add_buff` refuses. No buff of a skill can do that: an operator does not load if his skill uses a
-/// mode with one or has one itself.
+/// The ability reads its owner's attack time at runtime.
 #[test]
-fn an_end_animation_after_the_attack_of_an_operator_is_refused() {
+fn a_no_pre_behaviour_can_follow_the_attack_of_an_operator() {
     let ends = |record, class| no_pre(record, class, ["Attack", "Attack", "Idle"]);
     let spot = member(SPOT, 0, 0, 1);
     let time = |m: &AttributeModifier| m.attribute == Attribute::BaseAttackTime;
     let (_, _, buff) = cast_of(&assemble(&MIRROR, &PREFABS, &spot));
     assert!(buff.modifiers.iter().any(time));
-    let rule = "NoPreOneshotAnimation: require at most one, on an enemy";
     for class in [MELEE, "Torappu.Battle.Abilities.RangedHeal"] {
         let r = ends(record("character", SPOT), class);
         let (_root, prefabs) = edited(&[SLIME, SABER], "character", SPOT, &r);
-        let error = load(&MIRROR, &prefabs, &spot).err().unwrap();
-        let expected = format!("{SPOT}._attack.{rule}");
-        assert!(error.contains(&expected), "{class}\n{error}");
+        assert_eq!(load(&MIRROR, &prefabs, &spot).err(), None, "{class}");
     }
     let r = ends(
         record("skill", SHOT),
@@ -791,7 +795,7 @@ fn a_projectile_that_handles_buffs_otherwise_is_refused_by_its_field() {
         let (_root, prefabs) = edited(&[SLIME, SABER], "projectile", ARROW, &r);
         let error = load(&MIRROR, &prefabs, &member(RANG, 0, -1, 0));
         let error = error.err().unwrap();
-        let expected = format!("{RANG}._actionController.{field}: require");
+        let expected = format!("{RANG}._modes[0]._attack._actionController.{field}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
 }
@@ -809,7 +813,7 @@ fn a_skill_whose_mode_no_run_executes_is_refused() {
         error.contains("ON_BUFF_START[0]._modeIndex mode 2: require a mode of the operator"),
         "{error}"
     );
-    // The attack of Bubble's second mode has no animation of its own.
+    // Bubble's second mode uses unsupported hook settings.
     let mut r = record("skill", "skcom_def_up");
     let ability = component(&mut r, ACTIVE);
     *nested(ability, "_buffs.0.templateKey") = json!("switch_mode");
@@ -818,7 +822,7 @@ fn a_skill_whose_mode_no_run_executes_is_refused() {
     let error = load(&MIRROR, &prefabs, &member(BUBBLE, 0, 0, 1))
         .err()
         .unwrap();
-    let mode = format!("{BUBBLE}._attack._animKey: require an animation key");
+    let mode = format!("{BUBBLE}._modes[1]._animatorHooker: require null");
     assert!(
         error.contains("ON_BUFF_START[0]._modeIndex mode 1:") && error.contains(&mode),
         "{error}"

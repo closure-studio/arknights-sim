@@ -883,7 +883,7 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     let mut b = begin(&data, &PREFABS, &[(bubble, 1, (1, 1), 1)]);
     replay::advance_to(&mut b, 100);
     let message = refused(&mut b, OPERATOR, 1);
-    let reason = format!("{bubble}._attack._animKey: require an animation key");
+    let reason = format!("{bubble}._modes[1]._animatorHooker: require null");
     assert!(message.contains(&reason), "{message}");
     assert!(!switch(&mut b, OPERATOR, 2));
 
@@ -905,9 +905,7 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     });
     let mut b = begin(&data, &prefabs, &[BLOCKER]);
     replay::advance_to(&mut b, 100);
-    let message = refused(&mut b, OPERATOR, 1);
-    let reason = format!("{SPOT}._modes[1]._combat: require an empty slot on an operator");
-    assert!(message.contains(&reason), "{message}");
+    assert!(switch(&mut b, OPERATOR, 1));
 
     // A board that only the second mode receives, from a trait that counts as talent "1".
     let mut cut = squad_cut();
@@ -931,9 +929,7 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     let mut b = begin(&game, &prefabs, &[(SPOT, 1, (3, 5), 1)]);
     replay::advance_to(&mut b, 40);
     let uid = b.instance_uid(b.operators().next().unwrap().0);
-    let message = refused(&mut b, uid, 1);
-    let reason = format!("{SPOT}._modes[1]._attack[x] from {SPOT}.trait.candidates[0]");
-    assert!(message.contains(&reason), "{message}");
+    assert!(switch(&mut b, uid, 1));
 
     // The attack time of the enemy decides about the second mode only: the first one strikes
     // with a copy that no NoPreOneshotAnimation replaces.
@@ -956,9 +952,8 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     let mut b = begin(&data, &prefabs, &[BLOCKER]);
     replay::advance_to(&mut b, 10);
     let uid = b.instance_uid(b.enemies().next().unwrap().0);
-    let message = refused(&mut b, uid, 1);
-    let reason = format!("{DEMON}._combat._endAnim: require OnAttack before");
-    assert!(message.contains(&reason), "{message}");
+    assert!(switch(&mut b, uid, 1));
+    replay::advance_to(&mut b, 90);
 }
 
 #[test]

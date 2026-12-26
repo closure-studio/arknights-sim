@@ -1,8 +1,11 @@
 use super::BattleController;
-use super::attack::{Aim, End};
+use super::ability::{AttackHook, Channel};
 use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
-use crate::entity::{AbilityId, Casting, Character, Replacement, Skill, StateMachine};
+use crate::entity::{
+    AbilityRef, Casting, Character, FinishReason, Replaced, Replacement, Skill, StateMachine,
+};
 use crate::trace::Event;
+use std::sync::Arc;
 
 impl BattleController {
     /// `None` for an enemy and for an operator without a skill.
@@ -53,10 +56,13 @@ impl BattleController {
 
     /// ReplacementSkill.DoCast 2A70078 and ApplyModification 2A70188: the skill of `id`, if it can be paid for,
     /// puts its attack `by` in place of the one of the mode. Returns whether it does.
-    fn replace_attack(&mut self, id: InstanceId, by: Replacement) -> bool {
+    pub(crate) fn replace_attack(&mut self, id: InstanceId, by: Replacement) -> bool {
         let paid = self.pay(id);
         if paid {
-            self.unit_mut(id).replace_attack(by);
+            let unit = self.unit(id);
+            let ability = unit.parts[by.ability.0].clone();
+            let trigger = by.trigger.map(|t| unit.triggers[t.0].clone());
+            self.register_replacement(id, Replaced { ability, trigger });
             self.cast_succeeds(id);
         }
         paid
@@ -77,7 +83,7 @@ impl BattleController {
         let c = self.character(id);
         let skill = c.skill.as_ref().expect("whoever asks has one");
         if !skill.config.recovers_during_effect {
-            let affects = c.unit.affects(skill.ability(&c.unit));
+            let affects = self.affecting(&skill.ability(&c.unit));
             self.stop_sp(id, affects);
         }
     }
@@ -109,7 +115,7 @@ impl BattleController {
         let Some(trigger) = by.trigger else {
             return;
         };
-        if self.unit(id).abilities[by.ability.0].cast.is_some() {
+        if self.ability(&self.unit(id).parts[by.ability.0]).cast.active {
             return;
         }
         let trigger = self.unit(id).triggers[trigger.0].clone();
@@ -121,58 +127,25 @@ impl BattleController {
         }
     }
 
-    /// ReplacementSkill.OnBeforeAttack 2A6FBF0: a charged skill replaces the attack that is about to
-    /// start, `ability` on `target`. With a trigger it needs a target of its own, which that searches for now,
-    /// due or not (Search(true) 2B47030). Returns what starts.
-    pub(super) fn before_attack(
-        &mut self,
-        id: InstanceId,
-        ability: AbilityId,
-        target: InstanceId,
-    ) -> (AbilityId, InstanceId) {
-        let Some(&mut Skill {
-            cast: Casting::Attack(by),
-            ..
-        }) = self.skill(id)
-        else {
-            return (ability, target);
-        };
-        if ability == by.ability || !self.skill_available(id) {
-            return (ability, target);
-        }
-        let own = match by.trigger {
-            Some(trigger) => self.aim(id, trigger, true),
-            None => Some(target),
-        };
-        // The attack goes on if the skill can not be paid for (2A6FDA0-FE00).
-        match own {
-            Some(own) if self.replace_attack(id, by) => (by.ability, own),
-            _ => (ability, target),
-        }
-    }
-
-    /// The end of a cast of `ability` for the skill of its operator, once its cooldown is settled.
-    pub(super) fn after_attack(&mut self, id: InstanceId, ability: AbilityId, reason: End) {
-        let Some(&mut Skill {
-            cast: Casting::Attack(by),
-            ..
-        }) = self.skill(id)
-        else {
+    pub(crate) fn init_skill_ability(&mut self, id: InstanceId) {
+        let Some(skill) = self.character(id).skill.clone() else {
             return;
         };
-        // CancelAfterAttack 2A70370.
-        if ability == by.ability {
-            // OnCastFinish 2A704C4: only a target that is gone before the spell gives the SP back.
-            if reason == End::Lost {
-                self.refund_skill(id);
-            }
-            self.unit_mut(id).restore_attack();
-            self.update_recovery(id);
+        let a = skill.ability(self.unit(id));
+        let t = match skill.cast {
+            Casting::Attack(by) => by.trigger,
+            Casting::Strike { trigger, .. } => trigger,
+            Casting::Buff { .. } => None,
+        };
+        if let Some(t) = t {
+            let t = self.unit(id).triggers[t.0].clone();
+            self.reset_trigger(&t, &self.targeting(&a));
         }
-        // So one that waits for the end of this attack follows it at once.
-        self.unit_mut(id).abilities[by.ability.0]
-            .cooldown
-            .make_ready();
+        if let Casting::Attack(by) = skill.cast {
+            self.unit_mut(id).attack_hooks.skill = Some(Arc::new(by));
+        } else {
+            self.attach_ability(&a, id, self.unit(id).dummy);
+        }
     }
 
     /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether that
@@ -187,7 +160,7 @@ impl BattleController {
         let skill = c.skill.as_ref().expect("it is available");
         let ability = skill.ability(&c.unit);
         // 2688E94.
-        if !c.unit.ready(ability) {
+        if !self.ready(&ability) {
             return false;
         }
         let enters = match &skill.cast {
@@ -213,6 +186,16 @@ impl BattleController {
         let c = self.character(id);
         let skill = c.skill.as_ref().expect("it is available");
         let ability = skill.ability(&c.unit);
+        let owner = ObjectPtr::new(self, id);
+        let finish: crate::entity::Finished = Arc::new(move |b, _, reason, _| {
+            let Some(id) = owner.lock(b) else { return };
+            if reason == FinishReason::TargetDead {
+                b.refund_skill(id);
+            }
+            if reason != FinishReason::Interrupted && b.character(id).state() == Character::SKILL {
+                b.request_state(id, StateMachine::DEFAULT);
+            }
+        });
         let cast = if let Casting::Strike {
             enters: true,
             trigger,
@@ -223,7 +206,9 @@ impl BattleController {
             let input = trigger.and_then(|trigger| {
                 if searches {
                     // Due or not (2A62A7C, 2B47114).
-                    self.aim(id, trigger, true)
+                    let t = self.unit(id).triggers[trigger.0].clone();
+                    self.search_trigger(&t, true);
+                    self.trigger_target(&t)
                 } else {
                     self.trigger_target(&self.unit(id).triggers[trigger.0])
                 }
@@ -232,10 +217,9 @@ impl BattleController {
                 // 2A62CD4-D44.
                 return false;
             }
-            let input = input.map(|target| ObjectPtr::new(self, target));
-            self.start_cast(id, ability, Aim::AtEvent(input), false, None)
+            self.cast_on(&ability, input, Some(finish), false)
         } else {
-            self.cast_directly(id, ability, false, None)
+            self.cast_direct(&ability, Some(finish), false)
         };
         if cast {
             // It has been cast, whether or not it can be paid for (2A62D64).
@@ -253,8 +237,8 @@ impl BattleController {
 
     /// Ends the cast, if one still runs. The effect goes on (`_stopAffectOnInterrupt` is 0).
     pub(crate) fn stop_skill(&mut self, id: InstanceId) {
-        if let Some(ability) = self.unit(id).strike {
-            self.interrupt_cast(id, ability);
+        if let Some(key) = self.unit(id).combat.strike {
+            self.interrupt_ability(&self.unit(id).parts[key.0].clone());
         }
     }
 
@@ -266,8 +250,8 @@ impl BattleController {
             return;
         };
         let ability = skill.ability(&c.unit);
-        if c.unit.affects(ability) {
-            self.stop_affect(id, ability);
+        if self.affecting(&ability) {
+            self.stop_affect(&ability);
         }
     }
 
@@ -275,5 +259,38 @@ impl BattleController {
     pub(crate) fn clear_sp(&mut self, id: InstanceId, force: bool) {
         self.change_own_sp(id, -self.unit(id).sp.value(), force);
         self.unit_mut(id).sp.restart();
+    }
+}
+
+impl AttackHook for Replacement {
+    fn before(&self, b: &mut BattleController, id: InstanceId, _: Channel, a: &AbilityRef) -> bool {
+        if a != &b.unit(id).parts[self.ability.0] && b.skill_available(id) {
+            let ready = self.trigger.is_none_or(|t| {
+                let t = b.unit(id).triggers[t.0].clone();
+                b.search_trigger(&t, true)
+                    && (!b.trigger(&t).class.aims() || b.trigger_target(&t).is_some())
+            });
+            if ready {
+                b.replace_attack(id, *self);
+            }
+        }
+        true
+    }
+    fn after(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        a: &AbilityRef,
+        reason: FinishReason,
+    ) {
+        let own = b.unit(id).parts[self.ability.0].clone();
+        if a == &own {
+            if reason == FinishReason::TargetDead {
+                b.refund_skill(id);
+            }
+            b.unregister_replacement(id, a);
+            b.update_recovery(id);
+        }
+        b.ability_mut(&own).cooldown.make_ready();
     }
 }

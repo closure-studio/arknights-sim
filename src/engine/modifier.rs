@@ -64,6 +64,8 @@ pub struct Modifier {
     target_type: TargetType,
     delta: DeltaType,
     /// `None` is the DamageType NONE.
+    pub(crate) attack_type: u8,
+    pub(crate) apply_way: u8,
     pub(crate) damage: Option<DamageType>,
     /// `None` is the ElementType NONE.
     pub(crate) element: Option<Element>,

@@ -131,11 +131,13 @@ impl ActionNode for SwitchMode {
         };
         // Unit.SwitchMode does nothing for an index without a mode (2BC7A1C-30).
         if let Some(mode) = mode.filter(|&mode| battle.unit(target).other_mode(mode).is_some()) {
-            battle.change_mode(target, mode);
-            // One that leaves has no state any more (2BCEEB4).
-            if self.restart && battle.alive_or_reborn(target) {
-                battle.restart_state(target);
-            }
+            battle.switch_ability_mode(
+                target,
+                mode,
+                false,
+                self.restart && battle.alive_or_reborn(target),
+                false,
+            );
         }
         true
     }
@@ -233,17 +235,27 @@ impl ActionNode for TriggerAbility {
         }
         let written = battle.board(board).text(ABILITY);
         let name = written.or(self.name.as_deref());
-        let named = name.and_then(|name| battle.unit(owner).named(name));
+        let named = name.and_then(|name| battle.named_ability(owner, name));
         let Some(ability) = named else {
             return false;
         };
-        if self.waits && battle.unit(owner).abilities[ability.0].cast.is_some() {
+        if self.waits && battle.ability(&ability).cast.active {
             return false;
         }
         let casts = if self.directly {
-            battle.cast_directly(owner, ability, true, None)
+            battle.cast_direct(&ability, None, true)
         } else {
-            battle.cast_on_itself(owner, ability)
+            let cast = battle.cast_on(&ability, Some(owner), None, true);
+            if cast {
+                let uid = battle.instance_uid(owner);
+                let cooldown = battle.ability(&ability).cooldown.remaining.raw_value();
+                battle.record(crate::trace::Event::Cast {
+                    uid,
+                    target: uid,
+                    cooldown,
+                });
+            }
+            cast
         };
         casts || !self.counts
     }

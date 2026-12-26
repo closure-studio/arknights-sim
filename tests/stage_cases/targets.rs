@@ -259,8 +259,18 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
     ] {
         let id = format!("skchr_shotst_{}", skill + 1);
         let (_root, prefabs) = prefab_with(&id, class, &path, value);
-        let field = format!("{id} level 1 prefab {id} {field}");
-        refused(&MIRROR, &prefabs, &member(METEOR, 1, skill, 1), &field);
+        if class == ranged && path != "_allowNoTarget" {
+            let input = skilled(&[(METEOR, skill)]);
+            let error = Run::load(&MIRROR, ID, &prefabs, &input).err();
+            assert_eq!(error.map(|e| e.to_string()), None, "{path}");
+        } else if class == selector {
+            let input = skilled(&[(METEOR, skill)]);
+            let error = Run::load(&MIRROR, ID, &prefabs, &input).err().unwrap();
+            assert!(error.to_string().contains(field), "{error}");
+        } else {
+            let field = format!("{id} level 1 prefab {id} {field}");
+            refused(&MIRROR, &prefabs, &member(METEOR, 1, skill, 1), &field);
+        }
     }
     let id = "skchr_shotst_2";
     let (_root, data) = row_of(id, |l| l["skillType"] = json!(2));
@@ -471,8 +481,16 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
         });
         *nested(found.unwrap(), &path) = value;
         let (_root, prefabs) = edited(&[SLIME, SABER], "character", POPUKAR, &r);
+        if path == common("attributes.attributeModifiers") {
+            popukar(&prefabs).unwrap();
+            continue;
+        }
         let error = popukar(&prefabs).unwrap_err();
-        let expected = format!("{POPUKAR}.{field}: require");
+        let expected = if path == common("templateKey") {
+            format!("{POPUKAR}._commonAbilities template other: require a template of this name")
+        } else {
+            format!("{POPUKAR}.{field}: require")
+        };
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
     popukar(&PREFABS).unwrap();

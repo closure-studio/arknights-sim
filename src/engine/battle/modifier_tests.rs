@@ -13,7 +13,7 @@ use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Arg, Attribute, Flag, Listener, ObjectPtr, Operation, UnitEvent};
-use crate::entity::{AbilityBuff, Base, Casting, Content, DamageType, HitBuff, Masks, Skill};
+use crate::entity::{AbilityBuff, Casting, DamageType, Masks, Skill};
 use crate::stage::{SpConfig, SpSource};
 use serde_json::json;
 use std::panic::AssertUnwindSafe;
@@ -957,40 +957,13 @@ fn a_list_hears_the_keys_of_an_area() {
 /// was missing, and a shot with a source had no penetration.
 #[test]
 fn each_service_calculates_with_its_own_source_and_events() {
-    let bare = |base| Content {
-        damage: DamageType::Physical,
-        base,
-        scale: Fp::from(2),
-        buffs: [].into(),
-    };
     for (base, there, value, atk, sourced, events) in [
-        (Base::Current, true, 340, 380, true, "S14 T73 S31 T73"),
+        (None, true, 340, 380, true, "S14 T73 S31 T73"),
         // By the attack that it had, once the source is gone.
-        (Base::Current, false, 120, 200, false, "T73"),
-        (
-            Base::Launch { sourced: false },
-            true,
-            120,
-            200,
-            false,
-            "S40 T73",
-        ),
-        (
-            Base::Launch { sourced: true },
-            true,
-            160,
-            200,
-            true,
-            "S40 T73",
-        ),
-        (
-            Base::Launch { sourced: true },
-            false,
-            120,
-            200,
-            false,
-            "T73",
-        ),
+        (None, false, 120, 200, false, "T73"),
+        (Some(false), true, 120, 200, false, "S40 T73"),
+        (Some(true), true, 160, 200, true, "S40 T73"),
+        (Some(true), false, 120, 200, false, "T73"),
     ] {
         let (mut b, target, source) = neighbours();
         b.unit_mut(source).overwrite(Attribute::Atk, Fp::from(190));
@@ -1011,7 +984,14 @@ fn each_service_calculates_with_its_own_source_and_events() {
             }
         }
         let own = there.then_some(source);
-        let hit = b.hit(own, target, Fp::from(100), &bare(base));
+        let hit = b.test_damage(
+            own,
+            target,
+            DamageType::Physical,
+            base,
+            Fp::from(100),
+            Fp::from(2),
+        );
         assert_eq!(hit.value(), Fp::from(value), "{base:?}");
         assert_eq!(hit.origin_atk(), Fp::from(atk), "{base:?}");
         assert_eq!(hit.source(&b), own.filter(|_| sourced), "{base:?}");
@@ -1058,15 +1038,16 @@ fn a_change_of_the_type_comes_before_the_formula() {
             battle.modify_cost(None, 1);
         },
     );
-    let content = Content {
-        damage: DamageType::Physical,
-        base: Base::Current,
-        scale: Fp::from(2),
-        buffs: [].into(),
-    };
     let mut hit = Modifier::default();
     let told = costs(&mut b, |b| {
-        hit = b.hit(Some(source), target, Fp::from(0), &content);
+        hit = b.test_damage(
+            Some(source),
+            target,
+            DamageType::Physical,
+            None,
+            Fp::from(0),
+            Fp::from(2),
+        );
     });
     assert_eq!(told, [1]);
     assert_eq!(hit.value(), Fp::from_raw(100 * 80 * 42_949_672));
@@ -1113,22 +1094,23 @@ fn a_hit_gives_its_buffs_before_it_takes_anything() {
     // The share is that of the value that was read last.
     assert_eq!(unit.max_hp(), Fp::from(1000));
     let half = buff("half", &[(Attribute::MaxHp, Operation::FinalScaler, 0.5)]);
-    let content = Content {
-        damage: DamageType::Pure,
-        base: Base::TargetMaxHp,
-        scale: Fp::from_float(0.25),
-        buffs: [HitBuff {
-            buff: AbilityBuff {
-                data: Arc::new(half.into()),
-                board: Arc::default(),
-            },
-            attached: false,
-        }]
-        .into(),
+    let half = AbilityBuff {
+        data: Arc::new(half.into()),
+        board: Arc::default(),
     };
     // A half of 500 is left, and a quarter of the new maximum goes.
     let done = rows(&mut b, |b| {
-        b.deal(Some(source), target, Fp::from(0), &content)
+        b.new_buff(target, Some(source), &half);
+        let hp = b.unit(target).max_hp();
+        let mut hit = b.test_damage(
+            Some(source),
+            target,
+            DamageType::Pure,
+            Some(true),
+            hp,
+            Fp::from_float(0.25),
+        );
+        b.apply_modifier(target, &mut hit, false);
     });
     let lost = Fp::from(125).raw_value();
     assert_eq!(done, [(lost, -lost)]);

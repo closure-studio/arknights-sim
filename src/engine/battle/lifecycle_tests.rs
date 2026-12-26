@@ -19,10 +19,10 @@ use crate::engine::{
     ObjectPtr, Operation, PeriodicTimer, UnitClass, UnitEvent,
 };
 use crate::entity::Attribute::{MaxHp, RespawnTime};
-use crate::entity::{AbilityId, BattleSide, Character, DamageType, Element, Masks, Trigger};
+use crate::entity::{BattleSide, Character, DamageType, Element, Masks, Trigger};
 use crate::parts::unit::enemy::EnemyClass;
 use crate::stage::squad::Request;
-use crate::stage::{ActiveTalent, SpConfig, SpSource};
+use crate::stage::{SpConfig, SpSource};
 use crate::trace::Event;
 use serde_json::json;
 use std::sync::Arc;
@@ -255,13 +255,13 @@ fn a_unit_is_registered_between_its_birth_and_its_common_abilities() {
     };
     let mut run = load("main_00-01", &[(SPOT, 60, (2, 6), 1)]);
     let operator = run.squad.iter_mut().next().unwrap();
-    operator.talents = vec![ActiveTalent {
-        mode: None,
-        dummy: true,
-        passives: vec![tells(BuffEvent::OwnerBorn)],
-        aura: None,
-    }];
-    operator.commons = vec![tells(BuffEvent::BuffStart)];
+    operator.talents =
+        vec![
+            operator
+                .combat
+                .passive_talent(None, true, vec![tells(BuffEvent::OwnerBorn)]),
+        ];
+    operator.combat.commons = vec![operator.combat.passive(tells(BuffEvent::BuffStart))];
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());
     assert_eq!(log.take(), "0 of 1 1 of 1");
@@ -310,17 +310,12 @@ fn the_talents_of_an_operator_find_the_hp_of_its_last_object() {
         let unit = b.unit(snapshot.buff.unwrap().target);
         own.say(format!("{} {}", unit.hp.as_int(), unit.inited));
     });
-    let talent = |dummy, passive| ActiveTalent {
-        mode: None,
-        dummy,
-        passives: vec![passive],
-        aura: None,
-    };
     let more = |key, by| with(buff(key, &[(MaxHp, Operation::Addition, by)]), &[]);
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap;
     let operator = &mut run.squad[0];
     operator.panel.set(RespawnTime, Fp::from(1));
+    let mut talent = |dummy, passive| operator.combat.passive_talent(None, dummy, vec![passive]);
     operator.talents = vec![
         talent(true, more("both", 100.)),
         talent(false, more("field", 10.)),
@@ -360,12 +355,11 @@ fn the_buff_of_a_talent_takes_off_what_it_is_against() {
             ..Masks::default()
         },
     );
-    run.squad[0].talents = vec![ActiveTalent {
-        mode: None,
-        dummy: true,
-        passives: vec![gives("own", &[Flag::Silenced]), against],
-        aura: None,
-    }];
+    run.squad[0].talents = vec![run.squad[0].combat.passive_talent(
+        None,
+        true,
+        vec![gives("own", &[Flag::Silenced]), against],
+    )];
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());
     let (id, _) = b.operators().next().unwrap();
@@ -483,28 +477,34 @@ fn a_recycled_unit_has_no_buffs_but_still_tells() {
 fn an_ability_that_ends_its_owner_is_the_last_to_count_down() {
     let counted = |ends: bool| {
         let (mut b, id, _) = neighbours();
-        let unit = b.unit_mut(id);
-        let first = unit.attached().next().unwrap();
-        // One more after it.
-        let second = AbilityId(unit.abilities.len());
-        unit.abilities.push(unit.abilities[first.0].clone());
-        unit.commons = vec![first, second];
+        let mut spec =
+            super::ability_component_tests::spec(crate::parts::ability::passive::Passive);
+        let data = gives("own", &[Flag::Silenced]).data;
+        spec.behaviours
+            .push(Arc::new(crate::parts::behaviour::buff::AfterAffecting {
+                buffs: vec![data].into(),
+                stop_only: false,
+            }));
+        let parts = b.make_abilities(id, &[spec.clone(), spec]);
+        for a in &parts {
+            b.give_ability(a, id, &super::ability_component_tests::assignment());
+            b.attach_ability(a, id, false);
+            let cooldown = &mut b.ability_mut(a).cooldown;
+            *cooldown = PeriodicTimer::new(Fp::from(1));
+            cooldown.restart();
+        }
+        b.ability_event(&parts[0], crate::entity::AbilityEvent::CastStart);
         let leave: Listener = Arc::new(move |b, _| {
             if ends {
                 b.finish_me(id, Reason::Withdraw);
             }
         });
-        unit.events.listen(UnitEvent::BuffStart, false, &leave);
-        let ability = &mut unit.abilities[first.0];
-        (ability.pending, ability.after) = (true, [gives("own", &[Flag::Silenced])].into());
-        for ability in [first, second] {
-            let cooldown = &mut unit.abilities[ability.0].cooldown;
-            *cooldown = PeriodicTimer::new(Fp::from(1));
-            cooldown.restart();
-        }
+        b.unit_mut(id)
+            .events
+            .listen(UnitEvent::BuffStart, false, &leave);
         learn(Arc::make_mut(&mut b.running_game().run));
         b.tick_unit(id, Fp::from(1));
-        [first, second].map(|a| b.unit(id).abilities[a.0].cooldown.ready())
+        [0, 1].map(|i| b.ability(&parts[i]).cooldown.ready())
     };
     assert_eq!([false, true].map(counted), [[true, true], [true, false]]);
 }

@@ -1,0 +1,73 @@
+//! ActionArray on the owner runs once, even when the ordinary spell hit several targets.
+use crate::engine::BattleController;
+use crate::engine::ability::{AbilityClass, Animated};
+use crate::engine::action::ActionList;
+use crate::entity::{AbilityEvent, AbilityRef};
+
+#[derive(Debug)]
+pub(crate) struct EmptyAbility;
+impl AbilityClass for EmptyAbility {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&super::passive::Passive)
+    }
+    fn ignores_palsy(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        true
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ToOwner {
+    pub base: Animated,
+    pub actions: ActionList,
+}
+impl AbilityClass for ToOwner {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn purpose(&self, b: &BattleController, a: &AbilityRef) -> u8 {
+        self.base.purpose(b, a) | self.actions.purpose()
+    }
+    /// 3015534: complete the base spell first, then replace source, ability and target only.
+    fn spell_start(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
+        if !self.base.spell_start(b, a) {
+            return false;
+        }
+        let owner = b.ability(a).owner;
+        b.within(
+            |top| {
+                top.ability = Some(a.clone());
+                top.target = Some(owner);
+                top.source = Some(owner);
+            },
+            |b| b.run_ability_actions(a, &self.actions),
+        );
+        true
+    }
+}
+#[derive(Debug)]
+pub(crate) struct ToTarget {
+    pub base: Animated,
+    pub actions: ActionList,
+    pub attack: u8,
+    pub dynamic: bool,
+}
+impl AbilityClass for ToTarget {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn attack_type(&self, _: &BattleController, _: &AbilityRef) -> u8 {
+        self.attack
+    }
+    fn dynamic_type(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.dynamic
+    }
+    /// 3015A8C: unlike ToOwner these actions participate in ordinary settlement.
+    fn event_actions(
+        &self,
+        _: &BattleController,
+        _: &AbilityRef,
+        event: AbilityEvent,
+    ) -> Option<ActionList> {
+        (event == AbilityEvent::SpellOn).then(|| self.actions.clone())
+    }
+}

@@ -1,7 +1,5 @@
 use super::map::{Tile, TileMap};
-use super::parameters::{
-    Attributes, EnemyLayer, EnemyLayers, EnemyRow, HIT_RATE_RULE, HIT_RATES, MemberTables,
-};
+use super::parameters::{Attributes, EnemyLayer, EnemyLayers, EnemyRow, MemberTables};
 use super::prefab::Prefab;
 use super::route::{self, Checkpoint, Route, Tables};
 use super::{GridPosition, LoadError, PrefabData};
@@ -763,7 +761,7 @@ fn enemy_refs<'a>(
         });
         let prefab = prefabs.enemy(log, &key);
         if prefabs.enemy_record(&key).is_some() {
-            prefabs.check_combat(log, &key, 0)?;
+            prefabs.check_combat(log, &key, 0, false)?;
         }
         Ok(Some((key, (enemy?, prefab?))))
     };
@@ -1439,21 +1437,6 @@ fn admit(id: &str, row: &EnemyRow<'_>, layers: &EnemyLayers<'_>) -> Result<Enemy
         let rule = "require defined positive speed";
         row.reject("attributes.moveSpeed", Data(rule))
     });
-    for rate in HIT_RATES {
-        let slot = rate as usize;
-        let mut defined = layers
-            .0
-            .iter()
-            .rev()
-            .filter(|layer| layer.attributes[slot].is_some());
-        let last = defined
-            .next()
-            .filter(|layer| layer.attributes[slot] != Some(1.));
-        if let Some(layer) = last {
-            let name = format!("attributes.{}", rate.row().field);
-            layer.reject(&name, Abilities(HIT_RATE_RULE));
-        }
-    }
     if row.prefab_key != Some(id) {
         let rule = "require defined prefab key equal to enemy id";
         row.reject("prefabKey", Enemies(rule));

@@ -975,7 +975,13 @@ fn a_node_sets_a_modifier_of_a_buff() {
     ));
     assert_eq!(b.unit(rangers).atk(), Fp::from(0));
 
-    for attribute in ["MOVE_SPEED", "ATTACK_SPEED", "SLOW_DOWN"] {
+    let speed = b.unit(rangers).get(Attribute::AttackSpeed);
+    set(&mut b, node("ATTACK_SPEED", "ADDITION", 1., false));
+    assert_eq!(
+        b.unit(rangers).get(Attribute::AttackSpeed),
+        speed + Fp::from(1)
+    );
+    for attribute in ["MOVE_SPEED", "SLOW_DOWN"] {
         let node = node(attribute, "ADDITION", 1., false);
         assert_eq!(refused(node).0, "_attributeType");
     }

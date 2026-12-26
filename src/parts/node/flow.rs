@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// AlwaysNext 32E2C0C.
 #[derive(Debug)]
-struct AlwaysNext;
+pub(crate) struct AlwaysNext;
 
 pub(in crate::parts) fn always_next(
     _: &mut Object<'_>,

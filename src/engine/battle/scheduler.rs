@@ -308,6 +308,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
     let (panel, side) = (spec.panel, spec.side);
     // SB11: the scheduler runs before the pool, so this frame's recycles are not available yet.
     let pooled = battle.running_game().pooled[template].pop();
+    let reused = pooled.is_some();
     let kept = pooled.unwrap_or_default();
     let unit = battle.new_unit(id, class, panel, side, combat, kept);
     let game = battle.running_game();
@@ -316,7 +317,7 @@ fn spawn(battle: &mut BattleController, template: usize, route_index: usize) {
         template,
         route_index,
         &mut game.map_random,
-        pooled.is_some(),
+        reused,
         unit,
     );
     let ((x, y), foot) = (enemy.map_position(), enemy.foot_offset());

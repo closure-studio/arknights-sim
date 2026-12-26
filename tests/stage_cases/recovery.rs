@@ -1,10 +1,10 @@
 //! HP recovery and the limits of attributes, on edited data through the production loader.
-use crate::common::{CHARS, ID, LEVEL, PREFABS, Root, SLIME, only, replay};
+use crate::common::{CHARS, ID, PREFABS, Root, SLIME, replay};
 use crate::slots::{BAIT, Deploy, RANG, SPOT, arena, input};
 use crate::stun::{BLOCKER, ENEMY, Stun, find};
 use crate::unit_modes::squad_cut;
 use arknights_sim::engine::{BattleController, Phase};
-use arknights_sim::stage::{Failure, GameData, Run};
+use arknights_sim::stage::{GameData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -226,8 +226,8 @@ fn the_limits_reach_the_interval_the_speed_and_the_damage() {
 }
 
 #[test]
-fn an_operator_hit_rate_other_than_one_is_refused_by_name() {
-    for name in ["damageHitratePhysical", "damageHitrateMagical"] {
+fn an_operator_hit_rate_is_read_from_its_own_panel_slot() {
+    for (name, index) in [("damageHitratePhysical", 33), ("damageHitrateMagical", 34)] {
         let mut cut = squad_cut();
         let frames = &mut cut[CHARS][SPOT]["phases"][0]["attributesKeyFrames"];
         for frame in frames.as_array_mut().unwrap() {
@@ -235,13 +235,22 @@ fn an_operator_hit_rate_other_than_one_is_refused_by_name() {
         }
         let root = Root::write(&cut);
         let data = GameData::open(&root.0).unwrap();
-        let squad = input(&[(SPOT, 30, (2, 2), 1)]);
-        let failure = only(Run::load(&data, ID, &PREFABS, &squad));
-        let Failure::Refused { file, path, .. } = failure else {
-            panic!("{name}: {failure}");
-        };
-        assert_eq!(file, root.0.join(LEVEL));
-        assert_eq!(path, format!("squad[1].{name}"));
+        let mut b = begin(&data, &[(SPOT, 30, (2, 2), 1)]);
+        replay::advance_to(&mut b, 40);
+        let slots = b
+            .trace()
+            .unwrap()
+            .iter()
+            .find_map(|r| match &r.event {
+                Event::Panel {
+                    uid: crate::stun::OPERATOR,
+                    slots,
+                    ..
+                } => Some(&slots.0),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(slots[index], ONE / 2, "{name}");
     }
 }
 

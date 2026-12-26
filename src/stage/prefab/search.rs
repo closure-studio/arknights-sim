@@ -57,13 +57,10 @@ pub(super) fn trigger(
 ) -> Checked<TriggerPrefab> {
     let trigger = trigger.ok_or_else(|| f.reject("class", Data("require a trigger")))?;
     let read = any_trigger(f, h, trigger.path_id, character)?;
-    // The attacks that a run executes are cast on a target.
-    let rule = Abilities("require a trigger with a target: an ability without one comes with T8");
-    f.check(read.class.aims(), short(&trigger.class), rule);
     Ok(read)
 }
 
-fn any_trigger(
+pub(super) fn any_trigger(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     path_id: i64,
@@ -128,7 +125,7 @@ pub(super) fn selector(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     path_id: Option<i64>,
-    character: bool,
+    _character: bool,
     tiles: bool,
 ) -> Checked<SelectorPrefab> {
     let component = path_id.and_then(|id| h.components.get(h.ids.get(&id)?));
@@ -142,18 +139,6 @@ pub(super) fn selector(
     awakes(f, h, component.owner);
     let d = &component.data;
     let class = read(&mut Raw(f, d));
-    let ways = d.is("_secondaryFilter", 1) || d.is("_secondaryFilter", 5);
-    if d.declares("_secondaryFilter") && ways {
-        // Enemies alone have an applyWay that is known.
-        let rule = Abilities(
-            "require an attack of an operator on enemies: the applyWay of others comes with T8",
-        );
-        f.check(
-            character && d.is("_targetSide", 2),
-            "_secondaryFilter",
-            rule,
-        );
-    }
     d.close(f);
     let class = class?;
     let rule = Data("require a selector of units, or of tiles for a trigger of tiles");

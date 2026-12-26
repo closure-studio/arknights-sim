@@ -1,4 +1,5 @@
 //! Torappu.Battle.Character, the class of an operator.
+use crate::engine::ability::Channel;
 use crate::engine::context::Layer;
 use crate::engine::{
     Arg, BattleController, BattleEvent, BuffEvent, BuffId, Fp, InstanceId, Reason, UnitClass,
@@ -90,15 +91,10 @@ impl UnitClass for CharacterClass {
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let run = Arc::clone(&battle.running_game().run);
         let character = battle.character(id);
-        let op = &run.squad[character.card];
         let to = character.born_facing(run.stage.starts_beside(character.tile.col));
         battle.face_to(id, to, true, false);
-        battle.listen_auras(id);
         battle.common_born(id);
-        // Its trait comes last (2B699FC-A3C).
-        for passive in &op.own_trait {
-            battle.new_buff(id, Some(id), passive);
-        }
+        battle.attach_trait(id);
     }
 
     /// 2B6A19C.
@@ -115,7 +111,6 @@ impl UnitClass for CharacterClass {
         if !battle.alive(id) {
             return;
         }
-        battle.toggle(id);
         // 2B68DA4-CC follow the flags, not the state.
         if battle.unit(id).blocks_none() {
             battle.release_all(id);
@@ -132,7 +127,7 @@ impl UnitClass for CharacterClass {
         // checks (`FighterData::check_replacements`). ATTACK plays nothing before its cast, and SKILL nothing
         // at all (2B74160), so there the clip of a cast that plays no end animation goes on.
         if state != Character::SKILL {
-            battle.unit_mut(id).playing = None;
+            battle.unit_mut(id).playback = None;
         }
         match state {
             // 2B70D78, for the clip that each has (2B5E158). It takes this time at any length.
@@ -149,6 +144,14 @@ impl UnitClass for CharacterClass {
             }
             // 2B733B8.
             Character::ATTACK => battle.enter_attack(id, last),
+            // 2B71710: combat takes the blockee directly, even without an attack trigger.
+            Character::COMBAT => {
+                if battle.can_start_channel(id, Channel::Combat)
+                    && battle.combat_target(id).is_some()
+                {
+                    battle.start_channel(id, Channel::Combat, true);
+                }
+            }
             // 2B74160.
             Character::SKILL => battle.start_skill(id),
             // 2B74A40. Only the front has the clip, which loading checks.
@@ -190,7 +193,8 @@ impl UnitClass for CharacterClass {
                 }
             }
             // 2B73C34.
-            Character::ATTACK => battle.interrupt(id),
+            Character::ATTACK => battle.interrupt_channel(id, Channel::Attack),
+            Character::COMBAT => battle.interrupt_channel(id, Channel::Combat),
             // 2B74540.
             Character::SKILL => battle.stop_skill(id),
             // 2B74CEC.
@@ -224,16 +228,41 @@ impl UnitClass for CharacterClass {
                 battle.request_state(id, abnormal.unwrap_or(StateMachine::DEFAULT));
             }
             // 2B713B0, 2B737E8.
-            Character::IDLE | Character::ATTACK if abnormal.is_some() => {
+            Character::IDLE | Character::ATTACK | Character::COMBAT if abnormal.is_some() => {
                 battle.request_state(id, next);
-            }
-            Character::IDLE => {
-                battle.seek(id);
             }
             Character::ATTACK if !c.unit.can_attack() => {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
-            Character::ATTACK => battle.act(id, false),
+            Character::IDLE | Character::ATTACK => {
+                let idle = c.state() == Character::IDLE;
+                // 2B7390C: an active replacement finishes before the transition to COMBAT.
+                if battle.raw_channel(id, Channel::Combat).is_some()
+                    && battle.combat_target(id).is_some()
+                    && (idle
+                        || battle
+                            .unit(id)
+                            .replacement
+                            .as_ref()
+                            .is_none_or(|r| !battle.ability(&r.ability).cast.active))
+                {
+                    battle.request_state(id, Character::COMBAT);
+                } else if idle {
+                    battle.seek(id);
+                } else {
+                    battle.next_channel(id, Channel::Attack);
+                }
+            }
+            Character::COMBAT => {
+                if battle.casting_channel(id, Channel::Combat) {
+                    return;
+                }
+                if battle.combat_target(id).is_none() {
+                    battle.request_state(id, StateMachine::DEFAULT);
+                } else {
+                    battle.next_channel(id, Channel::Combat);
+                }
+            }
             // 2B742E8. Any flag that stops it comes with the next update.
             Character::SKILL if !c.unit.can_use_ability() => {
                 battle.request_state(id, StateMachine::DEFAULT);

@@ -11,8 +11,8 @@ use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
-use crate::entity::{AbilityBuff, Base, Content, DamageType, Lists, OverrideType};
-use crate::stage::{ActiveTalent, GridPosition, Input, Member, Operation};
+use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
+use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -498,12 +498,11 @@ fn a_talent_of_a_mode_can_change_the_hp() {
     let more = |key: &str, by| buff(key, &[(Attribute::MaxHp, Op::Multiplier, by)]);
     let (mut b, id, _) = edited_neighbours(|run| {
         for (mode, own) in [(0, more("double", 1.)), (1, more("more", 0.5))] {
-            run.squad[0].talents.push(ActiveTalent {
-                mode: Some(mode),
-                dummy: true,
-                passives: vec![with(own, &[])],
-                aura: None,
-            });
+            let op = &mut run.squad[0];
+            let talent = op
+                .combat
+                .passive_talent(Some(mode), true, vec![with(own, &[])]);
+            op.talents.push(talent);
         }
         learn(run);
     });
@@ -512,9 +511,9 @@ fn a_talent_of_a_mode_can_change_the_hp() {
     let share = |by| double * by / Fp::from(4);
     assert_eq!(b.unit(id).mode, 0);
     b.unit_mut(id).hp = share(Fp::from(1));
-    b.change_mode(id, 1);
+    b.switch_ability_mode(id, 1, true, false, false);
     assert_eq!(hp(&b), (share(Fp::from_float(0.75)), share(Fp::from(3))));
-    b.change_mode(id, 0);
+    b.switch_ability_mode(id, 0, true, false, false);
     assert_eq!(hp(&b), (share(Fp::from(1)), double));
 }
 
@@ -542,9 +541,9 @@ fn an_aura_enters_an_invincible_ally() {
     assert_eq!(started, [(5, "moeshd_t_1[aura]".into())]);
 }
 
-/// OnTriggerEnter2D 3071648 comes once and asks isAllyTargetFree (2B2573C).
+/// OnTriggerEnter2D 3071648 checks isAllyTargetFree. A rejection is retried at tick ten.
 #[test]
-fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
+fn an_aura_retries_an_ally_that_was_free_as_they_met() {
     let (mut b, croissant, rangers) = neighbours();
     let free = |b: &mut BattleController| {
         let free = flagged("free", Flag::AllyTargetFree);
@@ -562,8 +561,10 @@ fn an_aura_stays_away_from_an_ally_that_was_free_as_they_met() {
     assert!(!has(&b));
     run_for(&mut b, 5);
     assert!(b.remove_buff(flag));
-    run_for(&mut b, 5);
+    run_for(&mut b, 4);
     assert!(!has(&b));
+    run_for(&mut b, 1);
+    assert!(has(&b));
     // That of the next mode meets it anew.
     b.switch_mode(croissant, 0).unwrap();
     run_for(&mut b, 1);
@@ -1116,13 +1117,16 @@ fn counts_as(
     atk: i32,
 ) -> bool {
     b.unit_mut(source).overwrite(Attribute::Atk, Fp::from(100));
-    let content = Content {
-        damage,
-        base: Base::Current,
-        scale: Fp::from(1),
-        buffs: [].into(),
+    let hit = if damage == DamageType::Heal {
+        let info = AttackInfo::new(b.unit(source).atk(), damage, Fp::from(1));
+        crate::engine::Modifier::heal(
+            b.unit(target).calculate(&info, None),
+            Some(crate::engine::ObjectPtr::new(b, source)),
+            crate::engine::ObjectPtr::new(b, target),
+        )
+    } else {
+        b.test_damage(Some(source), target, damage, None, Fp::from(0), Fp::from(1))
     };
-    let hit = b.hit(Some(source), target, Fp::from(0), &content);
     let info = AttackInfo::new(Fp::from(atk), damage, Fp::from(1));
     hit.value() == b.unit(target).calculate(&info, None)
 }
@@ -1185,10 +1189,24 @@ fn the_ended_buffs_finish_after_the_walk_over_the_buffs_of_the_attacker() {
     input.squad[0].phase = 1;
     let (data, prefabs) = &*DATA;
     let mut run = Run::load(data, "main_01-01", prefabs, &input).unwrap();
-    let talents = run.squad[0].talents.iter_mut();
-    let own = talents.flat_map(|talent| &mut talent.passives).next();
-    let nodes = vec![atk_scale(2.)];
-    *own.unwrap() = passive("scale", BuffEvent::CalculateDamage, nodes);
+    let op = &mut run.squad[0];
+    let key = *op
+        .talents
+        .iter()
+        .filter(|t| t.mode == Some(0))
+        .flat_map(|t| &t.abilities)
+        .find(|k| !op.combat.abilities[k.0].meta.passive.is_empty())
+        .unwrap();
+    let scale = passive("scale", BuffEvent::CalculateDamage, vec![atk_scale(2.)]);
+    let meta = Arc::make_mut(&mut op.combat.abilities[key.0].meta);
+    Arc::make_mut(&mut meta.passive)[0] = scale.data;
+    op.combat
+        .assigned
+        .iter_mut()
+        .find(|(k, _)| *k == key)
+        .unwrap()
+        .1
+        .board = scale.board;
     let mut b = start(run);
     advance_until(&mut b, |b| b.fixed_frame_cnt() == 700);
     let croissant = b.operators().next().unwrap().0;
