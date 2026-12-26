@@ -113,7 +113,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         .transpose()?
         .flatten();
     let trigger = trigger
-        .map(|t| search::any_trigger(&own, h, t.path_id, true))
+        .map(|t| search::any_trigger(&own.below("_trigger."), h, t.path_id, true))
         .transpose()?;
     let switch = flag("_switchToState")?;
     let begin = flag("_playSkillBeginAnim")?;

@@ -155,12 +155,7 @@ fn a_lethal_hit_in_her_second_mode_ends_kazemaru() {
     assert_eq!(story(&b, at("finish 2")), expected);
 }
 
-fn refusal(data: &GameData, record: &Value) -> String {
-    let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, record);
-    load(data, &prefabs).err().expect("accepted")
-}
-
-/// Every value of a common ability that no run executes, by its place below the group.
+/// Common groups and their children go through the ordinary component readers.
 #[test]
 fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     let (_tables, data) = tables(|_, _| {});
@@ -174,13 +169,13 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
                 | "_actions.SerializedState"
                 | "_activeBuffs.0.overrideType"
                 | "_buffs.0.attributes.abnormalImmunes"
-                | "_buffs.0.lifeTimeType"
         ) {
             let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
             load(&data, &prefabs).unwrap();
             return;
         }
-        let error = refusal(&data, &r);
+        let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
+        let error = load(&data, &prefabs).err().expect(place);
         let field = place.rsplit('.').next().unwrap();
         assert!(error.contains(field), "{place}\n{error}");
     };

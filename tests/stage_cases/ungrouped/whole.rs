@@ -377,7 +377,7 @@ fn an_ability_beside_a_group_or_unknown_to_it_is_refused() {
         let child = take(&mut r, |o| o[1] == class);
         let id = child[0].as_i64().unwrap();
         add(&mut r, child, id, root);
-        refused(&r, "require one unambiguous main ability");
+        refused(&r, class);
     }
 }
 
