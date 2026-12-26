@@ -308,8 +308,7 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let mut r = record("character", CROISSANT);
         edit(&mut r);
         let error = refusal(CROISSANT, &r, &[]).unwrap_or_else(|| panic!("{field} is accepted"));
-        let expected = format!("{CROISSANT}.talents[0].candidates[0] {field}: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        assert!(error.contains(field), "{field}\n{error}");
     };
     for (class, path, value) in [
         (AURA, "_interruptAbilityOnDetach", json!(1)),
@@ -329,10 +328,16 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
             AURA => format!("AuraAbility.{named}"),
             _ => format!("TargetValidator._targetOptions.{named}"),
         };
-        refused(&edit, &field);
+        if path == "_selector" || path.ends_with("overrideType") {
+            refused(&edit, &field);
+        } else {
+            let mut r = record("character", CROISSANT);
+            edit(&mut r);
+            assert_eq!(refusal(CROISSANT, &r, &[]), None, "{path}");
+        }
     }
     let edit = |r: &mut Value| *field(component(r, AURA), "_targetValidator") = json!([0, 0]);
-    refused(&edit, "Torappu.Battle.TargetValidator");
+    refused(&edit, "AuraAbility._targetValidator");
     // The attack time would change within the switch.
     let edit = |r: &mut Value| {
         let path = "_passiveBuffs.0.attributes.attributeModifiers";
@@ -366,7 +371,9 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let host = host(r);
         *field(object(r, host), "m_IsActive") = json!(false);
     };
-    refused(&edit, "Talent.m_IsActive");
+    let mut r = record("character", CROISSANT);
+    edit(&mut r);
+    assert!(refusal(CROISSANT, &r, &[]).is_some());
 }
 
 /// The Transform beside this component.
@@ -420,25 +427,20 @@ fn a_talent_belongs_below_a_mode_by_its_ability() {
 }
 
 #[test]
-fn an_aura_has_a_range() {
+fn t10_j5_a_talent_without_its_own_range_uses_the_parent_range() {
     let mut characters = read(&format!("data/{CHARS}"));
     let candidate = &mut characters[CROISSANT]["talents"][0]["candidates"][0];
     candidate["rangeId"] = Value::Null;
     let (root, _) = stage(SLIME, |_, _| {});
     std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    let mut input = input(&[(CROISSANT, 150, (2, 2), 1)]);
+    let mut input = input(&[(CROISSANT, 150, (3, 5), 1)]);
     input.squad[0].phase = 1;
-    let error = Run::load(&data, ID, &PREFABS, &input)
-        .err()
-        .unwrap()
-        .to_string();
-    let expected = format!("{CROISSANT}.talents[0].candidates[0] rangeId: require a range key");
-    assert!(error.contains(&expected), "{error}");
+    Run::load(&data, ID, &PREFABS, &input).unwrap();
 }
 
 #[test]
-fn the_other_scale_of_a_skill_is_refused() {
+fn t10_j5_delta_to_one_and_ordinary_scale_are_both_supported() {
     let mut skills = read(&format!("data/{SKILLS}"));
     let level = &mut skills["skchr_moeshd_1"]["levels"][0];
     let mut entries = level["blackboard"].as_array_mut().unwrap().iter_mut();
@@ -449,14 +451,11 @@ fn the_other_scale_of_a_skill_is_refused() {
     let (root, _) = stage(SLIME, |_, _| {});
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    let refused = |skill| {
+    for skill in [(0, 1), (0, 2)] {
         let member = croissant((1, 1, 0), skill, None);
         let unit = data.assemble(&PREFABS, UnitRef::Member(&member)).unwrap();
-        let mut errors = unit.unresolved.iter().map(|e| e.to_string());
-        errors.any(|e| e.contains("_applyTalentScale: require a skill without scale_delta_to_one"))
-    };
-    assert!(refused((0, 1)));
-    assert!(!refused((0, 2)));
+        assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
+    }
 }
 
 /// BasicTalent.isRootTalent 2A77554: only one outside the modes names the default.

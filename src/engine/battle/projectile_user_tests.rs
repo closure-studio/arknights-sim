@@ -8,6 +8,7 @@ use super::modifier_tests::Log;
 use super::node_tests::{act, refused, run, run_as};
 use super::projectile_rule_tests::{Spy, field, fire_at, listed};
 use super::projectile_tests::*;
+use super::skill_tests::{alone, fill, only, run_to};
 use crate::engine::action::{ActionList, FROM_PROJECTILE};
 use crate::engine::context::Snapshot;
 use crate::engine::{
@@ -591,6 +592,42 @@ fn a_projectile_emits_another_beside_it() {
             (own, b.random_trivial().value())
         };
         assert_eq!(next(&mut b), next(&mut draws));
+    }
+}
+
+/// TriggerAutoSkill 32AA9AC: if there is no input target, `_fallbackToProjectileSource` takes whom the projectile is
+/// from.
+#[test]
+fn an_automatic_skill_falls_back_to_the_source_of_a_projectile() {
+    let mut b = alone(super::ability_tests::SPOT, &[], |_| {});
+    run_to(&mut b, 40);
+    let owner = only(&b);
+    fill(&mut b, owner);
+    b.skill_mut(owner).kind = crate::stage::SkillType::Auto;
+    let shot = arrow("test", 0.01, 9.);
+    let a = install(&mut b, owner, spec(shooter(basic(), shot.clone())));
+    let id = fire(&mut b, &a, &shot, owner);
+    for (falls_back, projectile, expected) in [
+        (false, Some(id), None),
+        (true, None, None),
+        (true, Some(id), Some(owner)),
+    ] {
+        let mut b = b.clone();
+        let node = act(
+            "TriggerAutoSkill",
+            json!({
+                "_targetType": "TARGET", "_checkBeforeTrigger": true, "_useInputTarget": true,
+                "_inputTargetType": "MODIFIER_SOURCE", "_fallbackToProjectileSource": falls_back,
+            }),
+        );
+        let mut snapshot = Snapshot {
+            target: Some(owner),
+            projectile,
+            ..b.snapshot()
+        };
+        let ran = run_as(&mut b, &[node], FROM_PROJECTILE, &mut snapshot);
+        let input = b.input_target(&b.main_skill(owner));
+        assert_eq!((ran, input), (true, expected), "{falls_back}");
     }
 }
 

@@ -96,16 +96,34 @@ impl crate::entity::Combat {
         mode: Option<usize>,
         dummy: bool,
         passives: Vec<crate::entity::AbilityBuff>,
-    ) -> crate::stage::ActiveTalent {
-        let abilities = passives
-            .into_iter()
-            .map(|buff| self.passive(buff))
+    ) -> crate::entity::TalentSpec {
+        let mut passives = passives.into_iter();
+        let key = self.passive(passives.next().expect("one passive"));
+        let meta = Arc::make_mut(&mut self.abilities[key.0].meta);
+        meta.passive = meta
+            .passive
+            .iter()
+            .cloned()
+            .chain(passives.map(|b| b.data))
             .collect();
-        crate::stage::ActiveTalent {
-            mode,
-            dummy,
-            abilities,
-        }
+        talent(key, mode, dummy)
+    }
+}
+pub(super) fn talent(
+    key: ComponentKey,
+    mode: Option<usize>,
+    dummy: bool,
+) -> crate::entity::TalentSpec {
+    let data = assignment();
+    crate::entity::TalentSpec {
+        class: Arc::new(crate::parts::talent::Ordinary),
+        ability: Some(key),
+        mode,
+        dummy,
+        trigger: None,
+        grants: vec![],
+        raw: data.board.clone(),
+        data,
     }
 }
 impl crate::entity::ModeSpec {
@@ -775,6 +793,8 @@ fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remaind
     b.register_replacement(
         id,
         Replaced {
+            by: crate::entity::Registrant::Talent(0),
+            cancel_on_miss: false,
             ability: other.clone(),
             trigger: None,
         },
@@ -802,13 +822,23 @@ impl AttackHook for SwitchAttack {
         b.register_replacement(
             id,
             Replaced {
+                by: crate::entity::Registrant::Talent(1),
+                cancel_on_miss: false,
                 ability: self.next.clone(),
                 trigger: None,
             },
         );
         true
     }
-    fn after(&self, _: &mut BattleController, _: InstanceId, a: &AbilityRef, _: FinishReason) {
+    fn after(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        kind: Channel,
+        a: &AbilityRef,
+        _: FinishReason,
+    ) {
+        assert_eq!(kind, Channel::Attack);
         assert_eq!(a, &self.next);
         self.log.lock().unwrap().push("after");
     }
@@ -1197,12 +1227,16 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
 fn a_runtime_dynamic_is_registered_before_attach_and_removed_by_alias() {
     let (mut b, id) = owner();
     let mut data = assignment();
-    Arc::make_mut(&mut data.board).put("alias", BlackboardValue::String("temporary".into()));
-    b.register_dynamic(id, "common".into(), &data, true, |b, _| {
+    let board = Arc::make_mut(&mut data.board);
+    board.put("alias", BlackboardValue::String("temporary".into()));
+    board.put("range_radius", BlackboardValue::Number(3.5));
+    board.put("DYNAMIC_ABILITY_AT_ROOT", BlackboardValue::Number(1.));
+    b.register_dynamic(id, "common".into(), &data, false, |b, _| {
         b.make_abilities(id, &[spec(passive::Passive)]).pop()
     });
     let dynamic = b.unit(id).dynamics.last().unwrap();
     assert_eq!(dynamic.name.as_ref(), "common");
+    assert_eq!(dynamic.data.range.radius, 3.5);
     let a = dynamic.ability.clone();
     let mut extra = Blackboard::default();
     extra.put("extra", BlackboardValue::Number(3.));
@@ -1213,7 +1247,14 @@ fn a_runtime_dynamic_is_registered_before_attach_and_removed_by_alias() {
     assert!(b.ability(&a).attached);
     assert_eq!(b.named_ability(id, "ability"), Some(a.clone()));
     assert!(b.named_ability(id, "temporary").is_none());
-    b.remove_dynamic(id, |_, alias| alias == Some("temporary"));
+    b.register_dynamic(id, "common".into(), &data, true, |b, _| {
+        b.make_abilities(id, &[spec(passive::Passive)]).pop()
+    });
+    let second = b.unit(id).dynamics.last().unwrap().ability.clone();
+    assert_ne!(a, second);
+    b.remove_dynamic(id, |key, _, _| key == &second);
+    assert!(!b.ability(&second).attached && b.ability(&a).attached);
+    b.remove_dynamic(id, |_, _, alias| alias == Some("temporary"));
     assert!(!b.ability(&a).attached);
     assert!(b.unit(id).dynamics.iter().all(|d| d.ability != a));
 }

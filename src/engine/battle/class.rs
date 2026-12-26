@@ -82,6 +82,7 @@ steps! {
         recycle_delay() -> f32 = |battle: &BattleController, id| battle.unit(id).recycle_delay;
         /// The range from where alone it can be hit, if it has one (Unit.RangeIdHitRangeProvider 2BD3A90).
         hit_range_id() -> Option<Arc<str>> = |_: &BattleController, _| None;
+        reborn_state() -> i32 = |_: &BattleController, _| -1;
         /// initState 27B1A4C.
         first_state() -> i32 = |_: &BattleController, _| 0;
         /// CheckSwitchOut of the state `last`, for a request that is not forced.
@@ -92,6 +93,7 @@ steps! {
         write_modifier(modifier: &mut Modifier, force: bool) -> bool = BattleController::common_write_modifier;
         /// OnTakeDamage 27C4568.
         take_damage(modifier: &mut Modifier, force: bool) = BattleController::common_take_damage;
+        on_reborn(data:crate::entity::RebornData) = BattleController::common_reborn;
         /// SetHpInternal 27BD378.
         set_hp(hp: Fp, switches: HpSwitches, written: Written<'_>) = BattleController::common_set_hp;
         /// SetSpInternal 27BDC7C.

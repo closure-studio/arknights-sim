@@ -13,8 +13,10 @@ mod machine;
 mod muzzle;
 mod node;
 mod projectile;
+mod reborn;
 mod skill;
 mod sp;
+mod talent;
 mod target;
 mod unit;
 pub use ability::DamageType;
@@ -40,7 +42,10 @@ pub(crate) use projectile::{
     Aim, BaseFields, Controller, MountKind, Part, PartRef, Payload, Projectile, ProjectileData,
     ProjectileEvent, Spare,
 };
-pub(crate) use skill::{Casting, Replacement, Skill};
+pub(crate) use reborn::*;
+pub(crate) use skill::*;
+pub(crate) use sp::Recovery;
+pub(crate) use talent::*;
 pub(crate) use target::{RangeId, Searches, SelectorId, Targeting, TriggerId};
 pub(crate) use unit::{
     BattleSide, Body, Character, Combat, Kept, ModeSpec, Refusal, Unit, parse_direction,

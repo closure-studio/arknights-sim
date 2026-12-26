@@ -234,8 +234,16 @@ impl Mode {
             .chain(self.dynamics.iter().map(|d| &d.ability))
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Registrant {
+    Skill,
+    Talent(usize),
+}
+
 #[derive(Clone)]
 pub(crate) struct Replaced {
+    pub by: Registrant,
+    pub cancel_on_miss: bool,
     pub ability: AbilityRef,
     pub trigger: Option<TriggerRef>,
 }

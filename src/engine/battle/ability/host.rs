@@ -25,7 +25,14 @@ pub(crate) trait AttackHook: Send + Sync + UnwindSafe + RefUnwindSafe {
         channel: Channel,
         a: &AbilityRef,
     ) -> bool;
-    fn after(&self, b: &mut BattleController, id: InstanceId, a: &AbilityRef, reason: FinishReason);
+    fn after(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        channel: Channel,
+        a: &AbilityRef,
+        reason: FinishReason,
+    );
 }
 #[derive(Clone, Default)]
 pub(crate) struct AttackHooks {
@@ -136,6 +143,22 @@ impl BattleController {
             .and_then(|r| r.trigger.clone())
             .or_else(|| unit.modes[unit.mode].trigger.clone())
     }
+    pub(crate) fn has_replacement(&self, id: InstanceId, by: crate::entity::Registrant) -> bool {
+        self.unit(id)
+            .replacement
+            .as_ref()
+            .is_some_and(|r| r.by == by)
+    }
+    pub(crate) fn cancel_replacement(
+        &mut self,
+        id: InstanceId,
+        by: crate::entity::Registrant,
+    ) -> bool {
+        let Some(old) = self.unit(id).replacement.clone().filter(|r| r.by == by) else {
+            return false;
+        };
+        self.unregister_replacement(id, &old.ability)
+    }
     pub(crate) fn register_replacement(&mut self, id: InstanceId, by: Replaced) {
         if let Some(old) = self.unit(id).replacement.clone() {
             self.unregister_replacement(id, &old.ability);
@@ -215,8 +238,25 @@ impl BattleController {
         if !self.can_start_channel(id, Channel::Attack) {
             return false;
         }
+        if let Some(result) = self.try_hook_search_target(id) {
+            return result;
+        }
         self.attack_trigger(id)
             .is_some_and(|trigger| self.search_trigger(&trigger, false))
+    }
+    /// 2A70788. A failed takeover isn't a request to search with the original trigger.
+    fn try_hook_search_target(&mut self, id: InstanceId) -> Option<bool> {
+        let r = self.unit(id).replacement.clone()?;
+        let trigger = r.trigger?;
+        let success = self.search_trigger(&trigger, r.cancel_on_miss);
+        if !success
+            && r.cancel_on_miss
+            && self.cancel_replacement(id, r.by)
+            && r.by == crate::entity::Registrant::Skill
+        {
+            self.skill_mut(id).state.pre_registered = false;
+        }
+        Some(success)
     }
     pub(crate) fn before_channel(&mut self, id: InstanceId, kind: Channel) -> bool {
         let enemy = self.is_enemy(id);
@@ -242,7 +282,14 @@ impl BattleController {
         self.raise(BuffEvent::BeforeAttack, id, Layer::default());
         true
     }
-    fn after_channel(&mut self, id: InstanceId, a: &AbilityRef, reason: FinishReason) {
+    // A replacement may have been removed or switched to another mode before the callback.
+    fn after_channel(
+        &mut self,
+        id: InstanceId,
+        kind: Channel,
+        a: &AbilityRef,
+        reason: FinishReason,
+    ) {
         if let Some(skill) = self
             .unit(id)
             .attack_hooks
@@ -250,10 +297,10 @@ impl BattleController {
             .clone()
             .filter(|_| !self.is_enemy(id))
         {
-            skill.after(self, id, a, reason);
+            skill.after(self, id, kind, a, reason);
         }
         for hook in self.unit(id).attack_hooks.talents.clone() {
-            hook.after(self, id, a, reason);
+            hook.after(self, id, kind, a, reason);
         }
         self.notify_ability(a, BuffEvent::AfterAttack);
     }
@@ -282,7 +329,7 @@ impl BattleController {
             };
             let deadline = b.fixed_play_time() + b.escape_time(a);
             b.unit_mut(id).escape = deadline;
-            b.after_channel(id, a, reason);
+            b.after_channel(id, kind, a, reason);
             if reason == FinishReason::Interrupted || (kind == Channel::Attack && b.is_enemy(id)) {
                 return;
             }
@@ -291,7 +338,7 @@ impl BattleController {
             }
         });
         if !self.cast_on(&a, target, Some(cb), first) {
-            self.after_channel(id, &a, FinishReason::Interrupted);
+            self.after_channel(id, kind, &a, FinishReason::Interrupted);
             return false;
         }
         self.unit_mut(id).last_attack = Some(a.clone());
@@ -438,6 +485,11 @@ impl BattleController {
         {
             return;
         }
+        let root = root
+            || data
+                .board
+                .number("DYNAMIC_ABILITY_AT_ROOT")
+                .is_some_and(|n| Fp::from_float(n).above(Fp::from(0)));
         let alias = data.board.text("alias").map(Arc::from);
         let count = if root { 1 } else { u.modes.len() };
         for i in 0..count {
@@ -453,6 +505,9 @@ impl BattleController {
                 given.range = self.unit(id).modes[mode.unwrap_or(self.unit(id).default_mode)]
                     .general_range
                     .clone();
+            }
+            if let Some(radius) = data.board.number("range_radius") {
+                given.range.radius = radius;
             }
             let entry = Dynamic {
                 name: name.clone(),
@@ -479,7 +534,7 @@ impl BattleController {
     pub(crate) fn remove_dynamic(
         &mut self,
         id: InstanceId,
-        matches: impl Fn(&str, Option<&str>) -> bool,
+        matches: impl Fn(&AbilityRef, &str, Option<&str>) -> bool,
     ) {
         let u = self.unit_mut(id);
         let mut removed = Vec::new();
@@ -487,14 +542,14 @@ impl BattleController {
             std::iter::once(&mut u.dynamics).chain(u.modes.iter_mut().map(|m| &mut m.dynamics))
         {
             list.retain(|d| {
-                if !matches(&d.name, d.alias.as_deref()) {
+                if !matches(&d.ability, &d.name, d.alias.as_deref()) {
                     return true;
                 }
                 removed.push(d.ability.clone());
                 false
             });
         }
-        for a in removed {
+        for a in removed.into_iter().rev() {
             self.detach_ability(&a);
             self.activate_ability(&a, false);
         }

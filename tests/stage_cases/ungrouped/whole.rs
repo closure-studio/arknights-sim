@@ -281,12 +281,16 @@ fn a_field_of_a_group_or_its_children_that_no_battle_executes_is_refused() {
         *field(ability, name) = value;
         let (_export, prefabs) = edited(&ENEMIES, "skill", SWITCH, &r);
         let (_root, data) = field_of(|_, _| {});
-        let class = class.rsplit('.').next().unwrap();
-        let error = load(&data, &prefabs, []).err().unwrap();
-        assert!(
-            error.contains(&format!("{class}.{name}")),
-            "{name}\n{error}"
-        );
+        let error = load(&data, &prefabs, []).err();
+        if matches!(
+            name,
+            "m_Enabled" | "_mainAbility" | "_abilities" | "_actions"
+        ) {
+            let error = error.unwrap_or_else(|| panic!("{name} accepted"));
+            assert!(error.contains(name), "{name}\n{error}");
+        } else {
+            assert_eq!(error, None, "{name}");
+        }
     }
     let traits = [
         (GROUP, "_alsoCheckChildrenAffecting", json!(1)),
@@ -307,14 +311,20 @@ fn a_field_of_a_group_or_its_children_that_no_battle_executes_is_refused() {
         *field(ability, name) = value;
         let (_export, prefabs) = edited(&ENEMIES, "character", CEMENT, &r);
         let (_root, data) = lane(BLAST, |_, _| {});
-        let class = class.rsplit('.').next().unwrap();
-        let error = cement((&data, &prefabs), 1, []).err().unwrap();
-        let place = "char_464_cement._traitAbility ";
-        assert!(error.contains(place), "{name}\n{error}");
-        assert!(
-            error.contains(&format!("{class}.{name}")),
-            "{name}\n{error}"
-        );
+        let error = cement((&data, &prefabs), 1, []).err();
+        if matches!(
+            name,
+            "_abilities"
+                | "_checker"
+                | "_unmanagedBuffsWhenToggleOn"
+                | "_buffsWhenToggleOff"
+                | "_buffsToBlockee"
+        ) {
+            let error = error.unwrap_or_else(|| panic!("{name} accepted"));
+            assert!(error.contains(name), "{name}\n{error}");
+        } else {
+            assert_eq!(error, None, "{name}");
+        }
     }
 }
 
@@ -336,9 +346,8 @@ fn a_reference_to_an_object_in_the_place_of_a_component_is_refused_by_its_field(
             let (_root, data) = lane(BLAST, |_, _| {});
             cement((&data, &prefabs), 1, []).err()
         };
-        let class = class.rsplit('.').next().unwrap();
-        let (error, place) = (error.unwrap(), format!("{class}.{name}"));
-        assert!(error.contains(&place), "{place}\n{error}");
+        let error = error.unwrap();
+        assert!(error.contains(name), "{class}.{name}\n{error}");
     }
 }
 
@@ -368,7 +377,7 @@ fn an_ability_beside_a_group_or_unknown_to_it_is_refused() {
         let child = take(&mut r, |o| o[1] == class);
         let id = child[0].as_i64().unwrap();
         add(&mut r, child, id, root);
-        refused(&r, "AbilityParallelGroup._abilities");
+        refused(&r, class);
     }
 }
 

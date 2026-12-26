@@ -335,10 +335,7 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
     reject(invalid, "stamp");
     let mut cut = FIXTURE.clone();
     cut[CHARS][RANG]["subProfessionId"] = json!("closerange");
-    let error = run(&cut, &input(&[RANG], &[(1, 0, 1)]), &PREFABS)
-        .err()
-        .unwrap();
-    assert!(error.contains("profession: require "), "{error}");
+    run(&cut, &input(&[RANG], &[(1, 0, 1)]), &PREFABS).unwrap();
     let mut cut = FIXTURE.clone();
     cut[CHARS]["other"] = cut[CHARS][RANG].clone();
     let error = run(&cut, &input(&["other"], &[(1, 0, 1)]), &PREFABS)
@@ -350,7 +347,7 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
 /// Without a skill at level 1 of phase 0, without one fully developed, then with each skill at level 7:
 /// what the refusal names, or an empty text when the member loads.
 #[test]
-fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
+fn t10_j24_exported_operators_load_or_name_the_missing_dependency() {
     let mut cut = FIXTURE.clone();
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
@@ -362,15 +359,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
         (CROISSANT, &[""; 4]),
         (RANG, &[""; 2]),
         (SPOT, &[""; 3]),
-        (
-            BUBBLE,
-            &[
-                "",
-                "",
-                "",
-                "skchr_bubble_2 Torappu.Battle.Abilities.ThreePartChannelingAnimation",
-            ],
-        ),
+        (BUBBLE, &["", "", "", "bubble_s_2"]),
         ("char_143_ghost", &[""; 4]),
         ("char_281_popka", &[""; 3]),
         ("char_126_shotst", &[""; 4]),
@@ -394,7 +383,7 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             &[
                 "",
                 "talents[0].candidates[2] template cement_t_1",
-                "skchr_cement_1 level 7 spData.maxChargeTime",
+                "talents[0].candidates[2] template cement_t_1",
                 "skchr_cement_2",
             ],
         ),
@@ -402,9 +391,9 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             "char_402_tuye",
             &[
                 "",
-                "talents[0].candidates[2] Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
-                "skchr_tuye_1 Torappu.Battle.Abilities.RangedHeal",
-                "skchr_tuye_2 Torappu.Battle.CastSkillWithLimitTimes",
+                "AdvancedCompoundToggleChecker",
+                "SetAttributeAsDynamicVar",
+                "BuffTriggerEventCounter",
             ],
         ),
         (
@@ -412,11 +401,12 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             &[
                 "",
                 "",
-                "skchr_kazema_1 Torappu.Battle.ReplacementSkillFixed",
-                "skchr_kazema_2 Torappu.Battle.Abilities.AbilitySequenceGroup",
+                "BuffDuringCastingFixed",
+                "no part is registered for KillTokens",
             ],
         ),
     ];
+    let mut differences = Vec::new();
     for (id, expected) in cases {
         assert!(PREFABS.modes(id).is_ok(), "{id}");
         cut[CHARS][id] = table[id].clone();
@@ -442,14 +432,12 @@ fn exported_operators_load_or_are_refused_by_the_field_that_is_unsupported() {
             (member.phase, member.level, member.skill) = build;
             member.skill_level = if member.skill < 0 { 0 } else { 7 };
             let error = run(&cut, &input, &PREFABS).err().unwrap_or_default();
-            assert_eq!(
-                error.is_empty(),
-                field.is_empty(),
-                "{id} {build:?}: {error}"
-            );
-            assert!(error.contains(field), "{id} {build:?}: {error}");
+            if error.is_empty() != field.is_empty() || !error.contains(field) {
+                differences.push(format!("{id} {build:?}: {error}"));
+            }
         }
     }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
 #[test]

@@ -39,8 +39,76 @@ use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
 
+use super::{skill, talent};
+
+pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
+    ("CastSkill", skill::cast),
+    ("CastSkillWithCost", skill::cost),
+    ("RetriggerableCastSkillWithCost", skill::retrigger),
+    ("CastSkillWithLimitTimes", skill::ammo),
+    ("CastSkillWithSuspendable", skill::suspend),
+    ("AutoCastablePassiveSkill", skill::auto_passive),
+    ("PassiveSkill", skill::passive),
+    ("AppearSkill", skill::appear),
+    ("MultiAppearSkill", skill::multi_appear),
+    ("AttachOrDetachSkill", skill::attach),
+    ("ToggleSkill", skill::toggle),
+    ("NextAtkAdditionSkill", skill::addition),
+    ("ReplacementSkill", skill::replace),
+    ("ReplacementSkillFixed", skill::fixed),
+];
+pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
+    ("BuffDuringSkill", skill::during),
+    ("BuffAfterSkill", skill::after),
+    ("SkillSubTalents", skill::subtalents),
+    ("SkillProgressHooker", skill::progress),
+    ("ChantBeforeSkill", skill::chant),
+    ("ModifySpDataAfterSkillCast", skill::modify_sp),
+];
+pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
+    ("Talent", talent::ordinary),
+    ("SkillInfluencedTalent", talent::influenced),
+    ("TraitTalent", talent::modify_trait),
+    ("ConstrainedTalent", talent::ordinary),
+    ("SkillSyncedTalent", talent::synced),
+    ("AppearTalent", talent::appear),
+    ("AppearSyncedTalent", talent::presence),
+    ("SilenceableTalent", talent::silence),
+    ("ProbAdditionNextAtkTalent", talent::addition),
+    ("ProbReplaceNextAtkTalent", talent::replace),
+    ("RebornTalent", talent::reborn),
+    ("ManualTriggerRebornTalent", talent::manual),
+];
+
+use super::node::skill as skill_node;
 /// `Torappu.Battle.Action.Nodes+<class>`.
 pub(crate) const NODES: &[(&str, NodeReader)] = &[
+    (
+        "AssignSkillProgressToSharedBlackboard",
+        skill_node::assign_progress,
+    ),
+    ("CheckIfDamageHasSharedFlags", skill_node::shared),
+    ("CheckTargetSkillDurationType", skill_node::duration),
+    ("CheckUnitInRebornState", skill_node::in_reborn),
+    ("ForceEnterSkillOverloadProgress", skill_node::overload),
+    ("LockCharacterSkillProgress", skill_node::lock),
+    ("MarkCurrentHpRatio", skill_node::mark),
+    (
+        "ModifyCharacterSkillAbilityBlackboard",
+        skill_node::modify_board,
+    ),
+    ("ModifySpData", skill_node::modify_data),
+    ("RestoreCharacterSkillStates", skill_node::restore),
+    ("SetCastSkillManualTriggerOnly", skill_node::manual),
+    ("SetMultiAppearSkillPendingToCast", skill_node::pending),
+    ("SetSkillCastWithNoSp", skill_node::free),
+    ("SwitchSkillRangeIdModeIndex", skill_node::range),
+    ("SwitchToRebornState", skill_node::reborn),
+    ("TriggerAutoSkill", skill_node::auto),
+    ("TriggerNightmareWake", skill_node::wake),
+    ("TriggerSkill", skill_node::trigger),
+    ("UnlockCharacterSkillProgress", skill_node::unlock),
+    ("UpdateCharSkillSelectorByBlackboard", skill_node::selector),
     ("AOEDamage", aoe_damage),
     ("AddTempLifePoint", add_temp_life_point),
     ("AlwaysNext", always_next),

@@ -27,6 +27,8 @@ impl State {
 
 #[derive(Clone)]
 struct Card {
+    shared: crate::engine::Blackboard,
+    skill_count: i32,
     state: State,
     finishes: u32,
     period: Fp,
@@ -70,6 +72,8 @@ impl Player {
                 .squad
                 .iter()
                 .map(|op| Card {
+                    shared: Default::default(),
+                    skill_count: 0,
                     state: State::Ready,
                     finishes: 0,
                     period: op.panel.get(Attribute::RespawnTime),
@@ -167,6 +171,18 @@ impl BattleController {
             limit: run.limit,
         };
         self.record(start);
+    }
+
+    pub(crate) fn shared_data(&mut self, id: InstanceId) -> &mut crate::engine::Blackboard {
+        let card = self.character(id).card;
+        &mut self.running_game().player.cards[card].shared
+    }
+    pub(super) fn skill_count(&self, id: InstanceId) -> i32 {
+        self.player().cards[self.character(id).card].skill_count
+    }
+    pub(super) fn count_skill(&mut self, id: InstanceId) {
+        let card = self.character(id).card;
+        self.running_game().player.cards[card].skill_count += 1;
     }
 
     pub(super) fn player(&self) -> &Player {
@@ -350,6 +366,12 @@ impl BattleController {
         let class = Arc::clone(&op.class);
         let mut unit = self.new_unit(id, class, panel, BattleSide::Ally, combat, kept);
         unit.attributes.flags = Flags::new(&op.immunities);
+        unit.talents = op
+            .talents
+            .iter()
+            .cloned()
+            .map(crate::entity::TalentInstance::new)
+            .collect();
         unit.direction = direction;
         if let Some(skill) = &op.skill {
             unit.start_sp(&skill.config);

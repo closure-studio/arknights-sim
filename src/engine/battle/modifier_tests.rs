@@ -13,8 +13,7 @@ use crate::engine::action::{ALL, ActionList, ActionNode, BUFF, BoardRef, NodeRef
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Arg, Attribute, Flag, Listener, ObjectPtr, Operation, UnitEvent};
-use crate::entity::{AbilityBuff, Casting, DamageType, Masks, Skill};
-use crate::stage::{SpConfig, SpSource};
+use crate::entity::{AbilityBuff, DamageType, Masks, Recovery};
 use serde_json::json;
 use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
@@ -133,19 +132,14 @@ fn told(edit: Edit) -> (BattleController, [InstanceId; 3], Log) {
     let ids = [target, source, b.enemies().next().unwrap().0];
     let log = Log::default();
     b.unit_mut(target).hp = Fp::from(500);
-    let sp = SpConfig {
+    b.unit_mut(target).start_sp(&Recovery {
         cost: 9,
+        charges: 1,
         initial: 0,
-        source: SpSource::Hit,
-        increment: Fp::from(1),
+        kinds: 4,
+        increments: [Fp::from(1); 4],
         recovers_during_effect: false,
-    };
-    let cast = Casting::Buff {
-        automatic: false,
-        enters: false,
-    };
-    b.unit_mut(target).start_sp(&sp);
-    b.character_mut(target).skill = Some(Skill { config: sp, cast });
+    });
     use BuffEvent::*;
     for (who, id) in ["T", "S", "O"].into_iter().zip(ids) {
         for event in [

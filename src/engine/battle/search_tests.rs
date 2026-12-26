@@ -1448,7 +1448,7 @@ fn only_what_lies_below_the_body_turns() {
     let game = b.game().unwrap();
     let talents = game.run.squad[b.character(croissant).card].talents.iter();
     let aura = talents
-        .flat_map(|t| &t.abilities)
+        .flat_map(|t| &t.ability)
         .find_map(|k| unit.combat.abilities[k.0].range);
     let turns = [attack, aura.unwrap()].map(|range| unit.searches.ranges[range.0].turns);
     assert_eq!(turns, [true, false]);

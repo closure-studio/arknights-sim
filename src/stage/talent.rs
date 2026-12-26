@@ -1,41 +1,36 @@
-//! Unlocked talents attach in prefab order, including a module's extra talent first (2B6926C).
-use super::assembly::{Assembly, Parameters};
-use super::parameters::PartPrefabs;
-use super::prefab::{ModulePart, SkillPrefab, Start};
+//! Bind an assignment plan to the component instances of a battle. The preview has already
+//! determined ordering, candidate precedence and the working boards.
+use super::Member;
+use super::assembly::AssignmentPlan;
+use super::parameters::{MemberParameters, PartPrefabs};
+use super::prefab::ModulePart;
 use super::squad::Loader;
-use super::{Member, SkillCast};
 use crate::engine::{Blackboard, RangeOptions};
-use crate::entity::{Assignment, Combat, ComponentKey, Family};
-use crate::parts::node::User;
-use crate::read::{Result, Rule::Data};
+use crate::entity::{
+    Assignment, BehaviourData, Combat, ComponentKey, Family, Recovery, Skill, SkillState,
+    TalentSpec,
+};
+use crate::parts::node::{Subject, User};
+use crate::read::{Result, Rule::Data, every};
 use std::sync::Arc;
-
-#[derive(Clone)]
-pub(crate) struct ActiveTalent {
-    pub mode: Option<usize>,
-    pub dummy: bool,
-    pub abilities: Vec<ComponentKey>,
-}
 
 #[derive(Default)]
 pub(super) struct Talents {
-    pub default_mode: usize,
-    pub active: Vec<ActiveTalent>,
+    pub active: Vec<TalentSpec>,
     pub own_trait: Vec<ComponentKey>,
+    pub skill: Option<Skill>,
 }
 
 impl Talents {
     pub fn read(
         loader: &mut Loader<'_>,
         m: &Member,
-        unit: &Assembly<'_>,
+        parameters: &MemberParameters,
+        plan: &AssignmentPlan<'_>,
         parts: &PartPrefabs,
         reaches: &[(Arc<Blackboard>, RangeOptions)],
         reach: impl Fn(Option<&str>, f32) -> Result<RangeOptions>,
     ) -> Result<(Self, Combat)> {
-        let Parameters::Member(parameters) = &unit.parameters else {
-            unreachable!()
-        };
         let Loader {
             log,
             file,
@@ -43,151 +38,248 @@ impl Talents {
             ref mut templates,
             ..
         } = *loader;
-        let mut result = Self::default();
         let graph = prefabs.graph(log, &m.character)?;
-        let added = prefabs.module_talent(log, parts.talent.as_ref())?;
-        let mut active = Vec::new();
-        for (i, definition) in graph.talents.iter().enumerate() {
-            if parameters.keyed(&definition.key).next().is_none() {
-                continue;
-            }
-            result.default_mode = definition.default_mode.unwrap_or(result.default_mode);
-            if unit
-                .talents
-                .iter()
-                .any(|t| t.definition.path_id == definition.path_id)
-            {
-                let known = &prefabs.talents(&m.character)[i];
-                let candidate = parameters.keyed(&definition.key).next().unwrap();
-                let path = format!("squad[{}].{} ", m.card, candidate.board.source);
-                let prefab = known.as_ref().map_err(|why| log.broken(file, &path, why))?;
-                active.push((definition, prefab, m.character.as_str()));
-            }
-        }
-        if let Some((definition, prefab)) = added.filter(|(definition, _)| {
-            unit.talents
-                .iter()
-                .any(|t| t.definition.path_id == definition.path_id)
-        }) {
-            active.insert(
-                0,
-                (
-                    definition,
-                    prefab,
-                    parts.talent.as_ref().unwrap().key.as_str(),
-                ),
-            );
-        }
-        templates.enters_state = unit.skill.as_ref().is_some_and(|s| match &s.cast {
-            SkillCast::Buff(cast) => cast.enters_state,
-            SkillCast::Attack { prefab, .. } => prefabs
-                .skill(prefab)
-                .and_then(SkillPrefab::attack)
-                .is_some_and(|a| matches!(a.start, Start::Cast { enters: true, .. })),
+        let active = every(plan.talents.iter().map(|t| {
+            let path = format!("squad[{}].{} ", m.card, t.raw.source);
+            let prefab = if let Some(p) = prefabs.talent_prefab(&t.asset, t.def) {
+                p.as_ref().map_err(|why| log.broken(file, &path, why))?
+            } else {
+                let part = parts
+                    .talents
+                    .iter()
+                    .find(|p| p.key == t.asset)
+                    .expect("mounted module");
+                prefabs
+                    .module_talent(log, Some(part))?
+                    .expect("mounted talent")
+                    .1
+            };
+            Ok((t, prefab))
+        }))?;
+        let selected = parameters.skill.as_ref().and_then(|s| {
+            let key = s.prefab_key.as_deref()?;
+            Some((s, key, prefabs.skill(key)?.part.as_ref().ok()?))
         });
-        // A common passive can already name an ability of an unlocked talent.
         let mut combat = prefabs.combat(
             log,
             &m.character,
             true,
-            |mode| reaches[mode].clone(),
+            |i| reaches[i].clone(),
             Some(templates),
         )?;
-        for (def, prefab, key) in active {
-            let talent = unit
-                .talents
-                .iter()
-                .find(|t| t.definition.path_id == def.path_id)
-                .unwrap();
-            let board: Blackboard = talent
-                .received
-                .iter()
-                .map(|p| (p.key.clone(), p.value.clone()))
-                .collect();
-            let candidate = parameters.keyed(&def.key).next().unwrap();
-            let id = candidate.range_id.as_deref().filter(|s| !s.is_empty());
-            let path = format!("squad[{}].{}", m.card, candidate.board.source);
-            if id.is_some()
-                && candidate.attack_range().is_none()
-                && prefab.aura.as_ref().is_none_or(|a| a.range.is_none())
-            {
-                return Err(log.refuse(
-                    file,
-                    format!("{path} rangeId"),
-                    Data("require none, or talent_override_rangeid_flag for its mode"),
-                ));
-            }
-            if prefab.aura.as_ref().is_some_and(|a| a.range.is_some()) && id.is_none() {
-                return Err(log.refuse(
-                    file,
-                    format!("{path} rangeId"),
-                    Data("require a range key for the aura"),
-                ));
-            }
-            let range = reach(id, board.number("ability_range_radius").unwrap_or(-1.))?;
-            let data = Assignment {
-                family: Family::Talent,
-                signal: None,
-                range,
-                board: Arc::new(board),
-            };
+        combat.default_mode = plan.default_mode;
+        let mut result = Self::default();
+        if let Some((s, key, part)) = selected {
+            let board = Arc::new(plan.skill.clone());
+            let path = format!("squad[{}].{}.{}", m.card, m.character, s.board.source);
             let user = User {
                 log,
                 file,
                 path: &path,
             };
-            let path = def.ability.as_ref().map(|a| a.path_id);
-            let a = prefabs.add_ability(user, key, path, data, &mut combat, templates)?;
-            result.active.push(ActiveTalent {
-                mode: def.mode,
-                dummy: prefab.dummy,
-                abilities: vec![a],
+            let data = Assignment {
+                board: board.clone(),
+                family: Family::Skill,
+                signal: None,
+                range: reach(
+                    plan.skill_range.as_deref().filter(|s| !s.is_empty()),
+                    plan.radius,
+                )?,
+            };
+            let mut keys = std::collections::BTreeMap::new();
+            let mut add = |path| {
+                if let Some(&known) = keys.get(&path) {
+                    return Ok(known);
+                }
+                let a = prefabs.add_ability(
+                    user,
+                    key,
+                    Some(path),
+                    data.clone(),
+                    &mut combat,
+                    templates,
+                )?;
+                keys.insert(path, a);
+                Ok(a)
+            };
+            let main = add(part.main)?;
+            let extra = every(part.extra.iter().copied().map(&mut add))?;
+            let retrigger = part.retrigger.map(add).transpose()?;
+            combat.strike = Some(main);
+            let trigger = part
+                .trigger
+                .as_ref()
+                .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
+            let mut load = |range: std::ops::Range<usize>| {
+                every(part.requests[range].iter().map(|request| {
+                    let data = templates.buffs.resolve(user, request)?;
+                    if let Some(name) = data.template.as_deref() {
+                        templates.read(
+                            &[(name, Subject { own: true })],
+                            &data.join(&board),
+                            user,
+                        )?;
+                    }
+                    Ok(data)
+                }))
+            };
+            let mut behaviours = every(part.behaviours.iter().map(|(class, range)| {
+                Ok((
+                    class.clone(),
+                    BehaviourData {
+                        buffs: load(range.clone())?,
+                        ..BehaviourData::default()
+                    },
+                ))
+            }))?;
+            let discard = load(part.discard.clone())?;
+            let prefab = prefabs.skill(key).expect("selected skill");
+            for sub in &prefab.sub {
+                let Some(row) = parameters.keyed(&sub.key) else {
+                    continue;
+                };
+                let Some(a) = &sub.ability else { continue };
+                let mut raw = row.board.blackboard.clone();
+                raw.import(&board, "talent@", true, false);
+                let data = Assignment {
+                    board: Arc::new(raw),
+                    family: Family::Talent,
+                    signal: None,
+                    range: reach(row.range_id.as_deref(), -1.)?,
+                };
+                let Some((_, own)) = behaviours.iter_mut().find(|(b, _)| b.owns_subtalents())
+                else {
+                    return Err(log.refuse(file, &path, Data("require SkillSubTalents")));
+                };
+                own.sub.push(prefabs.add_ability(
+                    user,
+                    key,
+                    Some(a.path_id),
+                    data,
+                    &mut combat,
+                    templates,
+                )?);
+            }
+            let fields = part.fields.clone();
+            let config = Recovery::from_data(&s.sp, &s.board.blackboard, fields.recover);
+            let state = SkillState {
+                range_mode: prefab.range.index,
+                maximum: board
+                    .int("skill_max_trigger_time")
+                    .unwrap_or(fields.maximum),
+                minimum: board.int("skill_cost_min_sp").unwrap_or(-1),
+                ..Default::default()
+            };
+            result.skill = Some(Skill {
+                class: part.class.clone(),
+                fields,
+                kind: s.skill_type,
+                duration_type: s.duration_type,
+                config,
+                board,
+                trigger,
+                extra,
+                retrigger,
+                behaviours,
+                state,
+                discard,
             });
         }
-        let board = parameters
-            .trait_candidate
-            .as_ref()
-            .map(|c| Arc::new(c.board.blackboard.clone()));
-        combat.trait_board = board.clone();
-        let own = graph
-            .abilities
-            .iter()
-            .find(|own| own.field == "_traitAbility");
+        for (t, prefab) in active {
+            let origin = format!("squad[{}].{}", m.card, t.raw.source);
+            let user = User {
+                log,
+                file,
+                path: &origin,
+            };
+            let fallback = t.mode.unwrap_or(plan.default_mode);
+            let radius = t
+                .raw
+                .blackboard
+                .number("range_radius")
+                .unwrap_or(reaches[fallback].1.radius);
+            let range = reach(t.range.as_deref(), radius)?;
+            let data = Assignment {
+                family: Family::Talent,
+                signal: None,
+                board: Arc::new(t.working.clone()),
+                range,
+            };
+            let ability = t
+                .def
+                .ability
+                .as_ref()
+                .map(|a| {
+                    prefabs.add_ability(
+                        user,
+                        &t.asset,
+                        Some(a.path_id),
+                        data.clone(),
+                        &mut combat,
+                        templates,
+                    )
+                })
+                .transpose()?;
+            let trigger = prefab
+                .trigger
+                .as_ref()
+                .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
+            let grants = every(prefab.grants.iter().map(|requests| {
+                every(requests.iter().map(|request| {
+                    let buff = templates.buffs.resolve(user, request)?;
+                    if let Some(name) = buff.template.as_deref() {
+                        templates.read(
+                            &[(name, Subject { own: true })],
+                            &buff.join(&t.raw.blackboard),
+                            user,
+                        )?;
+                    }
+                    Ok(buff)
+                }))
+            }))?;
+            result.active.push(TalentSpec {
+                trigger,
+                grants,
+                mode: t.mode,
+                dummy: prefab.dummy,
+                ability,
+                class: prefab.class.clone(),
+                raw: Arc::new(t.raw.blackboard.clone()),
+                data,
+            });
+        }
+        let own = graph.abilities.iter().find(|a| a.field == "_traitAbility");
         let source = if let Some(part) = &parts.trait_ability {
             if !matches!(prefabs.module_part(log, part)?, ModulePart::Trait(_)) {
                 return Err(log.refuse(&part.file, &part.path, Data("require a trait")));
             }
             Some((&part.key, None))
         } else {
-            own.map(|own| (&m.character, Some(own.ability.path_id)))
+            own.map(|a| (&m.character, Some(a.ability.path_id)))
         };
-        if let Some((key, path)) = source {
-            let candidate = parameters.trait_candidate.as_ref();
-            let origin = candidate.map_or_else(
+        if let Some((key, path)) = source.filter(|_| {
+            parameters
+                .trait_candidate
+                .as_ref()
+                .and_then(|c| c.prefab_key.as_deref())
+                .is_none_or(str::is_empty)
+        }) {
+            let origin = parameters.trait_candidate.as_ref().map_or_else(
                 || format!("squad[{}].{}._traitAbility", m.card, m.character),
                 |c| format!("squad[{}].{}", m.card, c.board.source),
             );
-            if let Some(c) = candidate {
-                for (field, value) in [("prefabKey", &c.prefab_key), ("rangeId", &c.range_id)] {
-                    if value.as_ref().is_some_and(|s| !s.is_empty()) {
-                        return Err(log.refuse(
-                            file,
-                            format!("{origin} {field}"),
-                            Data("require none for a trait with an ability"),
-                        ));
-                    }
-                }
-            }
             let user = User {
                 log,
                 file,
                 path: &origin,
             };
+            let board = Arc::new(plan.trait_board.clone());
+            combat.trait_board = Some(board.clone());
             let data = Assignment {
                 family: Family::General,
                 signal: None,
                 range: reach(None, -1.)?,
-                board: board.unwrap_or_default(),
+                board,
             };
             result.own_trait.push(prefabs.add_ability(
                 user,

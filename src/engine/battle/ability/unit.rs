@@ -32,6 +32,7 @@ impl BattleController {
             .collect();
         unit.commons = combat.commons.iter().copied().map(get).collect();
         unit.parts = parts;
+        self.link_talents(id);
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data);
         }
@@ -82,6 +83,7 @@ impl BattleController {
     }
 
     pub(crate) fn is_reborning(&self, id: InstanceId) -> bool {
-        self.alive_or_reborn(id) && !self.alive(id)
+        self.any_unit(id)
+            .is_some_and(|u| u.machine.current() == self.reborn_state(id))
     }
 }

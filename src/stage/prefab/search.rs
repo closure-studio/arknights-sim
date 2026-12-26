@@ -67,17 +67,6 @@ impl TriggerPrefab {
     }
 }
 
-/// The trigger of an ability that needs a target.
-pub(super) fn trigger(
-    f: &Faults<'_>,
-    h: &Hierarchy<'_>,
-    trigger: Option<&Trigger>,
-) -> Checked<TriggerPrefab> {
-    let trigger = trigger.ok_or_else(|| f.reject("class", Data("require a trigger")))?;
-    let read = any_trigger(f, h, trigger.path_id)?;
-    Ok(read)
-}
-
 pub(super) fn any_trigger(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,

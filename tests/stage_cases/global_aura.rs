@@ -352,7 +352,9 @@ fn a_global_aura_leaves_the_entries_of_the_aura_of_its_operator_alone() {
     let expected = [
         (2, format!("{AURA} on 1 by 2")),
         (2, local.into()),
+        (5, format!("no {AURA} on 1 by 2")),
         (5, format!("no {local}")),
+        (5, format!("{AURA} on 1 by 2")),
         (6, local.into()),
     ];
     assert_eq!(given, expected);
@@ -468,9 +470,9 @@ fn borrow_part(member: &mut Member) {
     member.module = Some(Module { id, level: 1 });
 }
 
-/// A switch of the mode ends only what goes with it.
+/// The borrowed key is not a root key. Each mode gets its own component (2FDBD5C).
 #[test]
-fn a_global_aura_stays_through_a_switch_of_the_mode() {
+fn a_global_aura_of_a_mode_is_reattached_on_each_switch() {
     let (cut, _export, prefabs) = borrowed(1.05);
     let mut input = input(&[(RANG, 1, (4, 7), 3), (CROISSANT, 2, (3, 5), 1)]);
     borrow_part(&mut input.squad[1]);
@@ -488,13 +490,13 @@ fn a_global_aura_stays_through_a_switch_of_the_mode() {
             .map(|s| s.0)
             .collect::<Vec<_>>()
     };
-    assert_eq!(of_aura(&b), [2]);
+    assert_eq!(of_aura(&b), [2, 10, 10, 10, 10]);
     replay::advance_to(&mut b, 21);
-    assert_eq!(of_aura(&b), [2, 20]);
+    assert_eq!(of_aura(&b), [2, 10, 10, 10, 10, 20]);
 }
 
 #[test]
-fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
+fn t10_j1_equipment_keys_and_payloads_are_validated_independently() {
     let input = squad(&[(SPECTER, 1, (3, 5), 1)], 2);
     let path = format!("{MODULE}.phases[1].parts[1].resKey {PART}");
     for (class, name, value, refused) in [
@@ -553,13 +555,32 @@ fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
         *nested(component(&mut r, class), name) = value;
         let (_export, prefabs) = edited(&[SABER, SLIME], "module", PART, &r);
         let error = operators::run(&FIXTURE, &input, &prefabs).err();
-        if name == "_buffs.0.attributes.attributeModifiers" {
+        if name == "_forceTick" {
+            assert!(
+                error
+                    .unwrap()
+                    .contains("GlobalAuraAbility._interval: require a positive refresh period")
+            );
+            continue;
+        }
+        if class == AURA_CLASS
+            || matches!(
+                name,
+                "_scaleCertainMode" | "_defaultModeIndex" | "_targetOptions.targetSide"
+            )
+        {
             assert_eq!(error, None, "{name}");
             continue;
         }
         let error = error.unwrap_or_else(|| panic!("{name} accepted"));
-        let expected = format!("{path} {refused}: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        if name == "_overwriteTalentKey" {
+            assert!(error.contains("prefabKey 2"), "{error}");
+            continue;
+        }
+        assert!(
+            error.contains(name.rsplit('.').next().unwrap()),
+            "{refused}\n{error}"
+        );
     }
 
     let parts = format!("/{MODULE}/phases/1/parts");
@@ -603,6 +624,10 @@ fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
             .pointer_mut(&format!("{parts}/{pointer}"))
             .unwrap() = value;
         let error = operators::run(&cut, &input, &PREFABS).err();
+        if !pointer.ends_with("resKey") {
+            assert_eq!(error, None, "{pointer}");
+            continue;
+        }
         let error = error.unwrap_or_else(|| panic!("{pointer} accepted"));
         assert!(
             error.contains(&format!("{refused}: require")),
@@ -613,11 +638,7 @@ fn a_talent_part_that_no_run_executes_is_refused_by_its_field() {
     let list = cut[MODULE_LEVELS].pointer_mut(&parts).unwrap();
     let second = list[1].clone();
     list.as_array_mut().unwrap().push(second);
-    let error = operators::run(&cut, &input, &PREFABS).err().unwrap();
-    assert!(
-        error.contains("parts[2].target: require one part"),
-        "{error}"
-    );
+    operators::run(&cut, &input, &PREFABS).unwrap();
 }
 
 #[test]

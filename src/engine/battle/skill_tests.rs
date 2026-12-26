@@ -3,7 +3,7 @@ use super::buff_tests::{buff, flagged, struck, stunning};
 use super::side_tests::{DATA, advance_until, events, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, PlayerSide, TickEvent};
-use crate::entity::{ATTRIBUTES, AttributeRow, ComponentKey, DamageType, Replacement};
+use crate::entity::{ATTRIBUTES, AttributeRow, ComponentKey, DamageType};
 use crate::stage::{Input, Operation, SpSource};
 use crate::trace::{Header, Trace};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1078,7 +1078,7 @@ fn stopped_sp_come_by_no_attack_and_no_hit_but_back_from_a_lost_cast() {
 fn a_hit_gives_the_increment_of_the_row() {
     let mut b = alone(HUNG, &[], |run| {
         let skill = run.squad[0].skill.as_mut().unwrap();
-        skill.config.increment = Fp::from_float(1.5);
+        skill.config.increments[2] = Fp::from_float(1.5);
     });
     run_to(&mut b, 40);
     let id = only(&b);
@@ -1095,11 +1095,8 @@ fn the_payment_comes_before_the_registration_and_the_stop_after_it() {
     let mut b = replaced(1502);
     let id = unit(&b, 607);
     assert_eq!(sp(&b, id), 5 << 32);
-    let bad = Replacement {
-        ability: ComponentKey(usize::MAX),
-        trigger: None,
-    };
-    let attack = AssertUnwindSafe(|| b.replace_attack(id, bad));
+    Arc::make_mut(&mut b.unit_mut(id).combat).strike = Some(ComponentKey(usize::MAX));
+    let attack = AssertUnwindSafe(|| b.cast_skill(id, false));
     assert!(catch_unwind(attack).is_err());
     assert!(b.unit(id).replacement.is_none());
     assert_eq!(sp(&b, id), 0);
