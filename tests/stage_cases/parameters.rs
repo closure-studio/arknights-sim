@@ -142,7 +142,10 @@ fn silverash_reports_parameters_but_does_not_load() {
         }
     );
     let error = load(silverash(2)).err().unwrap();
-    assert!(error.contains("squad[1].profession"), "{error}");
+    assert!(
+        error.contains("char_172_svrash: require an enemy or character prefab"),
+        "{error}"
+    );
 }
 
 #[test]

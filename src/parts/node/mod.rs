@@ -10,6 +10,7 @@ pub(crate) mod hit;
 pub(super) mod modifier;
 pub(super) mod player;
 pub(super) mod query;
+pub(super) mod skill;
 pub(super) mod unit;
 
 use super::registry::find;
@@ -189,8 +190,6 @@ pub(crate) struct Castable {
 /// What the nodes of a buff on an operator can refer to.
 pub(crate) struct Own {
     pub abilities: Result<Vec<Castable>>,
-    /// Whether its skill enters SKILL, which only the end of its cast leaves in a run.
-    pub enters_state: bool,
 }
 
 /// Makes nodes of the raw buff templates.
@@ -231,7 +230,6 @@ impl<'a> Templates<'a> {
             constants: data_root.join("excel/gamedata_const.json"),
             own: Own {
                 abilities: Ok(Vec::new()),
-                enters_state: false,
             },
             modes: Vec::new(),
             read: BTreeMap::new(),

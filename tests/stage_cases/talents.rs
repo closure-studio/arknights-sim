@@ -669,16 +669,18 @@ fn refusal(data: &GameData, prefabs: &PrefabData) -> String {
 }
 
 #[test]
-fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
+fn t10_j4_j5_talent_board_and_range_fields_do_not_bypass_ability_validation() {
     let (_root, data) = duel(NCBOW, 10, RANG, &[("prob", 1.)]);
     let refused = |edit: &dyn Fn(&mut Value), field: &str| {
         let mut r = record("character", RANG);
         passive(&mut r, &[("rang_t_1", "evade_physical")]);
         edit(&mut r);
         let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
-        let error = refusal(&data, &prefabs);
-        let expected = format!("{RANG}.talents[0].candidates[0] {field}: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        let error = Run::load(&data, ID, &prefabs, &bait(RANG))
+            .err()
+            .unwrap_or_else(|| panic!("accepted {field}"))
+            .to_string();
+        assert!(error.contains(field), "{field}\n{error}");
     };
     for name in [
         "_overwriteParentRangeId",
@@ -690,13 +692,24 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
         "_scaleCertainKeyFlag",
         "_scaleCertainMode",
     ] {
-        let edit = |r: &mut Value| *field(component(r, TALENT), name) = json!(1);
-        refused(&edit, &format!("Talent.{name}"));
+        let mut r = record("character", RANG);
+        passive(&mut r, &[("rang_t_1", "evade_physical")]);
+        *field(component(&mut r, TALENT), name) = json!(1);
+        let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
+        Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
+    }
+    for path in [
+        "_interruptAbilityOnDetach",
+        "_ignoreIfOwnerDead",
+        "_forceAsDmgOrHealAbility",
+    ] {
+        let mut r = record("character", RANG);
+        passive(&mut r, &[("rang_t_1", "evade_physical")]);
+        *nested(component(&mut r, PASSIVE), path) = json!(1);
+        let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
+        Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
     }
     for (path, value) in [
-        ("_interruptAbilityOnDetach", json!(1)),
-        ("_ignoreIfOwnerDead", json!(1)),
-        ("_forceAsDmgOrHealAbility", json!(1)),
         ("_selector", json!([0, 1])),
         ("_buffs.0.buffKey", json!("")),
         ("_buffs.0.triggerLifeType", json!(3)),
@@ -705,7 +718,7 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
     ] {
         let edit = |r: &mut Value| *nested(component(r, PASSIVE), path) = value.clone();
         let named = path.replace(".0.", "[0].");
-        refused(&edit, &format!("PassiveBuffAbility.{named}"));
+        refused(&edit, &named);
     }
     let modifier = "_buffs.0.attributes.attributeModifiers";
     let edit = |r: &mut Value| {
@@ -724,7 +737,12 @@ fn a_talent_prefab_that_no_run_executes_is_refused_by_its_field() {
         let validator = component(&mut spot, "Torappu.Battle.TargetValidator").take();
         add(r, validator, 71, host);
     };
-    refused(&edit, "Torappu.Battle.TargetValidator");
+    // A neighbouring validator is not an ability behaviour (T7).
+    let mut r = record("character", RANG);
+    passive(&mut r, &[("rang_t_1", "evade_physical")]);
+    edit(&mut r);
+    let (_export, prefabs) = edited(&[NCBOW], "character", RANG, &r);
+    Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
 }
 
 #[test]
@@ -851,18 +869,16 @@ fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
         (VALIDATOR, "_targetOptions.enableAdvancedOptions", json!(1)),
     ] {
         let error = load(&|r| *nested(component(r, class), path) = value.clone());
-        let (name, field) = (
-            class.rsplit('.').next().unwrap(),
-            path.replace(".0.", "[0]."),
-        );
-        let expected = format!("{SPOT}.talents[0].candidates[0] {name}.{field}: require");
-        let error = error.err().unwrap_or_default();
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        error.unwrap_or_else(|e| panic!("{path}: {e}"));
     }
-
-    let error = load(&|r| *nested(component(r, ATTACHMENT), "_targetValidator") = json!([0, 0]));
-    let expected = format!("{VALIDATOR}: require only its ability");
-    assert!(error.err().unwrap().contains(&expected));
+    load(&|r| *nested(component(r, ATTACHMENT), "_targetValidator") = json!([0, 0])).unwrap();
+    let error = load(&|r| *nested(component(r, ATTACHMENT), "_targetFamilyMask") = json!(32));
+    assert!(
+        error
+            .err()
+            .unwrap()
+            .contains("_targetFamilyMask: require only ability family bits")
+    );
 }
 
 #[test]

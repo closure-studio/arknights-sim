@@ -104,10 +104,13 @@ impl BattleController {
     }
 
     /// Entity.Suicide 27B9380. Only CheckEntitySuicide reads m_isSuicide.
-    pub(crate) fn suicide(&mut self, id: InstanceId, no_source: bool) {
+    pub(crate) fn suicide(&mut self, id: InstanceId, no_source: bool, skip_reborn: bool) {
         if self.alive(id) {
-            let force = true;
-            let switches = HpSwitches { force, no_source };
+            let switches = HpSwitches {
+                force: true,
+                no_source,
+                skip_reborn,
+            };
             self.set_hp(id, Fp::from(0), switches, &mut |_, _| {});
         }
     }

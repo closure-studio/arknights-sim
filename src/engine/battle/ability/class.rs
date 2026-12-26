@@ -130,9 +130,8 @@ steps! {
     }
     does {
         set_data(owner: InstanceId, data: &Assignment) = |b,a| b.common_set_ability_data(a, owner, data);
-        #[cfg_attr(not(test), expect(dead_code, reason = "T10 incremental skill data"))]
+        on_overload() = |b,a| b.ability_event(a,AbilityEvent::Overload);
         update_board(extra: &Blackboard) = |b,a| b.merge_ability_board(a, extra);
-        #[cfg_attr(not(test), expect(dead_code, reason = "T10 skill writes to the ability board"))]
         assign_ability_board(key: &str, value: BlackboardValue) = |b,a| b.write(Some(&b.ability(a).board.clone()), key, value);
         update_selector() = |b,a| b.read_ability_selector(a);
         attach(owner: InstanceId, dummy: bool) = |b,a| b.common_attach(a, owner, dummy);

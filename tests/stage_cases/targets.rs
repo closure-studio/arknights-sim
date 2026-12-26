@@ -4,7 +4,7 @@ use crate::common::{
     CHARS, CONSTANTS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
 };
 use crate::sequences::HERS;
-use crate::skills::{component, member, nested, prefab_with, refused, row_of};
+use crate::skills::{component, member, nested, prefab_with, row_of};
 use crate::slots::{MELEE, input, stage};
 use crate::stun::{Stun, find};
 use crate::talents::without_empty;
@@ -259,27 +259,19 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
     ] {
         let id = format!("skchr_shotst_{}", skill + 1);
         let (_root, prefabs) = prefab_with(&id, class, &path, value);
-        if class == ranged && path != "_allowNoTarget" {
+        if class != selector {
             let input = skilled(&[(METEOR, skill)]);
             let error = Run::load(&MIRROR, ID, &prefabs, &input).err();
             assert_eq!(error.map(|e| e.to_string()), None, "{path}");
-        } else if class == selector {
+        } else {
             let input = skilled(&[(METEOR, skill)]);
             let error = Run::load(&MIRROR, ID, &prefabs, &input).err().unwrap();
             assert!(error.to_string().contains(field), "{error}");
-        } else {
-            let field = format!("{id} level 1 prefab {id} {field}");
-            refused(&MIRROR, &prefabs, &member(METEOR, 1, skill, 1), &field);
         }
     }
     let id = "skchr_shotst_2";
     let (_root, data) = row_of(id, |l| l["skillType"] = json!(2));
-    refused(
-        &data,
-        &PREFABS,
-        &member(METEOR, 1, 1, 1),
-        &format!("{id} level 1 skillType Auto"),
-    );
+    Run::load(&data, ID, &PREFABS, &skilled(&[(METEOR, 1)])).unwrap();
 }
 
 /// These on their tiles in main_00-01, with their skills at level 1 in phase 1.

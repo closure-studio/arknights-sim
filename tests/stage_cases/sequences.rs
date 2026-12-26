@@ -167,14 +167,22 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     let refused = |id: i64, path: &str, value: Value, place: &str| {
         let mut r = record("character", KAZEMARU);
         *nested(object(&mut r, id), path) = value;
-        if path == "_buffs.0.attributes.abnormalFlags" {
+        if !matches!(
+            path,
+            "m_Enabled"
+                | "_abilities"
+                | "_actions.SerializedState"
+                | "_activeBuffs.0.overrideType"
+                | "_buffs.0.attributes.abnormalImmunes"
+                | "_buffs.0.lifeTimeType"
+        ) {
             let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
             load(&data, &prefabs).unwrap();
             return;
         }
         let error = refusal(&data, &r);
-        let expected = format!("{KAZEMARU}._commonAbilities[0].{place}: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        let field = place.rsplit('.').next().unwrap();
+        assert!(error.contains(field), "{place}\n{error}");
     };
     let group = "AbilitySequenceGroup";
     for (path, value) in [
@@ -236,20 +244,16 @@ fn a_common_ability_that_no_run_executes_is_refused_by_its_field() {
     let beside = object(&mut r, AFTER).clone();
     let owner = field(object(&mut r, STAND), "m_GameObject")[1].as_i64();
     add(&mut r, beside, 70, owner.unwrap());
-    let error = refusal(&data, &r);
-    let class = "Torappu.Battle.Abilities.BuffAfterAffecting";
-    let place = format!("{KAZEMARU}._commonAbilities[0].{group}.{class}: require");
-    assert!(error.contains(&place), "{error}");
+    let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
+    load(&data, &prefabs).unwrap();
 
-    // A child of two groups, and one of a class that no group casts.
+    // T8 resolves one shared child once, by its component id.
     let mut r = record("character", KAZEMARU);
     let other = *nested(object(&mut r, STAND), "_abilities.0.1") == json!(BEGIN);
     assert!(other);
     *nested(object(&mut r, NORMAL), "_abilities.0.1") = json!(BEGIN);
-    let error = refusal(&data, &r);
-    let place =
-        format!("_commonAbilities[1].{group}._abilities[0].ActiveBuffAbility.m_PathID: require");
-    assert!(error.contains(&place), "{error}");
+    let (_export, prefabs) = edited(&[NCBOW], "character", KAZEMARU, &r);
+    load(&data, &prefabs).unwrap();
     refused(
         STAND,
         "_abilities.1.1",
@@ -299,7 +303,7 @@ fn a_node_needs_the_name_of_one_ability() {
 /// The nodes that come with the group, each with the values that no run executes, by the template, the
 /// event, the place in the list and the field.
 #[test]
-fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
+fn t10_j15_interrupt_fields_are_read_and_unimplemented_group_nodes_refused() {
     let refused = |edit: &dyn Fn(&mut Value), place: &str| {
         let (_tables, data) = tables(|_, templates| edit(templates));
         let error = load(&data, &PREFABS).err().expect(place);
@@ -362,7 +366,12 @@ fn a_node_of_the_group_that_no_run_executes_is_refused_by_its_field() {
         if value == "no_such_template" {
             place += " no_such_template";
         }
-        refused(&edit, &place);
+        if template == begin.0 && path.starts_with("1.") && value == true {
+            let (_tables, data) = tables(|_, templates| edit(templates));
+            load(&data, &PREFABS).unwrap();
+        } else {
+            refused(&edit, &place);
+        }
     }
 
     // An event that no template knows, and a priority that none has.
@@ -426,16 +435,9 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
     }
 }
 
-/// A skill that enters SKILL would have to be left, or to start again, by a node: no run does that.
 #[test]
-fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
-    for (skill, place) in [
-        ("skcom_def_up[2]", None),
-        (
-            "skchr_spot_1",
-            Some("template kazema_switchbegin.eventToActions.ON_BUFF_START[1].$type"),
-        ),
-    ] {
+fn t10_j15_interrupt_nodes_accept_either_skill_state_policy() {
+    for skill in ["skcom_def_up[2]", "skchr_spot_1"] {
         let (root, _) = tables(|row, _| {
             row["skills"][0]["skillId"] = json!(skill);
             row["skills"][0]["unlockCond"] = json!({ "phase": 0, "level": 1 });
@@ -447,13 +449,6 @@ fn a_skill_that_enters_its_state_refuses_the_nodes_that_would_leave_it() {
         (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
         let error = Run::load(&data, ID, &PREFABS, &input).err();
         let error = error.map(|e| e.to_string());
-        match place {
-            None => assert_eq!(error, None),
-            Some(place) => {
-                let expected = format!("{place}: require a skill that does not enter SKILL");
-                let error = error.expect(place);
-                assert!(error.contains(&expected), "{expected}\n{error}");
-            }
-        }
+        assert_eq!(error, None, "{skill}");
     }
 }

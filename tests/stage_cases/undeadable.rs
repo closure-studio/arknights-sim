@@ -290,7 +290,7 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         (ACTIVE, own(flags), json!([6, 20])),
     ] {
         let (_root, prefabs) = prefab_with(GHOST, class, &path, value);
-        if path.ends_with(flags) {
+        if !path.ends_with("overrideType") {
             let mut b = begin_with((&data, &prefabs), 7, &[(100, 2)]);
             replay::advance_to(&mut b, 101);
             assert!(
@@ -309,7 +309,14 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
     let first = component(&mut r, AFTER)[0].as_i64().unwrap();
     copy(&mut r, first, 70);
     let (_export, prefabs) = edited(&[SLIME], "skill", GHOST, &r);
-    refused(&data, &prefabs, &m, &format!("{prefab} {AFTER}"));
+    let mut b = begin_with((&data, &prefabs), 7, &[(100, 2)]);
+    replay::advance_to(&mut b, 101);
+    assert!(
+        b.trace()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(r.event, Event::Skill { .. }))
+    );
 }
 
 /// 273E858-8A4: without its entry the stun has the `lifeTime` of the prefab, which is 0, so that it is over

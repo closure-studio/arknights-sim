@@ -1,262 +1,165 @@
+//! A preview of the selected level. A battle constructs the actual component from its prefab.
 use super::parameters::{SkillParameters, SkillType};
-use super::prefab::{AttackSkill, Cast, PrefabData, SkillKind, Start};
+use super::prefab::PrefabData;
 use crate::engine::{Blackboard, Fp};
-use crate::entity::BuffData;
+use crate::entity::{BuffData, Recovery};
 use crate::parts::buff::{Request, check, number};
-use crate::read::Rule::{Data, Skills};
-use crate::read::{Faults, Result, every};
+use crate::read::Rule::Data;
+use crate::read::{Faults, Result};
 use std::sync::Arc;
 
-/// The skill of one member as a battle casts it. Loading builds it and nothing changes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillConfig {
     pub sp: SpConfig,
     pub cast: SkillCast,
 }
 
+/// The selected level's nominal cost, initial amount and increment. The complete mask and charges
+/// are on SkillParameters.sp, not reconstructed from this preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpConfig {
-    /// What a cast takes, which is also the most there can be: the skill holds one charge
-    /// (452BC28).
     pub cost: i32,
-    /// The SP at each deployment.
     pub initial: i32,
     pub source: SpSource,
-    /// SP for each second, or for each event of another source.
     pub increment: Fp,
-    /// Whether SP comes in while the skill affects its operator.
     pub recovers_during_effect: bool,
 }
 
-impl SpConfig {
-    /// The SP per second in the panel of the operator, whose own rate it replaces. It is 1 for a skill
-    /// that gets none for the time (452BB78-BD4, 27BCC24-84).
-    pub(super) fn rate(&self) -> Fp {
-        match self.source {
-            SpSource::Time => self.increment,
-            SpSource::Attack | SpSource::Hit => Fp::from(1),
-        }
-    }
-}
-
-/// What gives SP: the bits of SpType.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpSource {
     Time = 1,
-    /// Each cast of the operator whose spell comes.
     Attack = 2,
-    /// Each hit on the operator that is not cancelled.
     Hit = 4,
+    Never = 8,
+    Combined = 16,
 }
 
-/// What a cast does, by the class of the skill.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SkillCast {
-    /// CastSkill.
     Buff(BuffCast),
-    /// A skill whose ability attacks or heals: a ReplacementSkill, which casts by itself in the place
-    /// of an attack, or a CastSkill, which an operation casts.
     Attack {
-        /// The skill prefab that has the ability.
         prefab: String,
-        /// What its hit multiplies the attack with.
         scale: Fp,
-        /// The range of its own trigger or selector. Without one a ReplacementSkill replaces the first
-        /// attack that starts, and a CastSkill has the range of the operator, which a heal of the
-        /// operator itself does not search.
         range_id: Option<String>,
+    },
+    Component {
+        prefab: String,
     },
 }
 
-/// The cast that puts one buff on the operator.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuffCast {
-    /// Whether it casts by itself as soon as it can, or by an operation.
     pub automatic: bool,
-    /// Whether the cast ends a running attack and takes the operator into SKILL.
     pub enters_state: bool,
-    /// The skill gives it the board of its level.
     pub buff: Arc<BuffData>,
 }
 
-/// Entries that native reads instead of a field of the prefab (2A51D2C, 2A51D58).
-const OVERRIDES: [&str; 6] = [
-    "skill_max_trigger_time",
-    "skill_cost_min_sp",
-    // SpData.Init 452BA34: each adds a kind of SP with an increment of its own.
-    "INCREASE_WITH_TIME",
-    "INCREASE_WHEN_ATTACK",
-    "INCREASE_WHEN_TAKEN_DAMAGE",
-    "NEVER_USE",
-];
-
-/// What a skill has beside its [`SkillConfig`].
-#[derive(Default)]
-pub(super) struct Beside {
-    /// The board of its level, which all its buffs get.
-    pub board: Arc<Blackboard>,
-    pub source: String,
-    pub prefab: String,
-    pub range_id: Option<String>,
-}
-
-/// Finds what a request means, and reports by itself what is wrong with that.
 pub(super) type Resolve<'a> = &'a dyn Fn(&Request) -> Result<Arc<BuffData>>;
 
 impl SkillConfig {
     pub(super) fn read(
         f: &Faults<'_>,
         prefabs: &PrefabData,
-        skill: &SkillParameters,
+        s: &SkillParameters,
         data: Resolve<'_>,
-    ) -> Result<(Self, Beside)> {
-        // Nothing casts it.
-        if skill.skill_type == SkillType::Passive {
-            return Err(f.reject(&kind(skill), Skills("require Manual or Auto")));
-        }
-        let source = SpSource::read(f, skill);
-        let board = &skill.board.blackboard;
-        for key in OVERRIDES {
-            let field = format!("blackboard[{key}]");
-            let rule = Skills("require no such entry");
-            f.check(!board.has(key), &field, rule);
-        }
-        let key = skill.prefab_key.as_deref().unwrap_or("null");
-        let path = format!("prefab {key}");
-        let missing = || f.reject(&path, Data("require this skill prefab"));
-        let prefab = prefabs.skill(key).ok_or_else(missing)?;
-        let cast = prefab.cast.as_ref();
-        let cast = cast.map_err(|broken| f.below(&format!("{path} ")).reject_all(broken))?;
-        let mut beside = Beside {
-            board: board.clone().into(),
-            ..Beside::default()
-        };
-        let kind = read_cast(f, (skill, key, cast), data, &mut beside);
-        let sp = SpConfig {
-            cost: skill.sp.cost,
-            initial: skill.sp.initial.min(skill.sp.cost),
-            source: source?,
-            increment: Fp::from_float(skill.sp.increment),
-            recovers_during_effect: cast.recovers_sp,
-        };
-        Ok((Self { sp, cast: kind? }, beside))
-    }
-}
-
-/// What a `cast` of the prefab `key` does, with what is `beside` it.
-fn read_cast(
-    f: &Faults<'_>,
-    (skill, key, cast): (&SkillParameters, &str, &Cast),
-    data: Resolve<'_>,
-    beside: &mut Beside,
-) -> Result<SkillCast> {
-    beside.source = skill.board.source.to_string();
-    beside.prefab = key.to_owned();
-    let board = &skill.board.blackboard;
-    match &cast.kind {
-        SkillKind::Buff {
-            enters_state,
-            buff,
-            after,
-            mark,
-        } => {
-            let read = |request| {
-                let data = data(request)?;
-                check(f, &data, &data.join(board)).map(|()| data)
-            };
-            let (own, next) = (read(buff), after.as_ref().map(read).transpose());
-            if let Some((_, buffs)) = mark {
-                let range = skill.range_id.clone();
-                beside.range_id = range.filter(|range| !range.is_empty());
-                hits(f, buffs, data, &beside.board)?;
-            }
-            let own = own?;
-            next?;
-            Ok(SkillCast::Buff(BuffCast {
-                automatic: skill.skill_type == SkillType::Auto,
-                enters_state: *enters_state,
-                buff: own,
-            }))
-        }
-        SkillKind::Attack(attack) => {
-            let hits = hits(f, &attack.buffs, data, &beside.board);
-            let cast = SkillCast::attack(f, skill, key, attack);
-            hits?;
-            cast
-        }
-    }
-}
-
-fn hits(
-    f: &Faults<'_>,
-    buffs: &[Request],
-    data: Resolve<'_>,
-    board: &Arc<Blackboard>,
-) -> Result<()> {
-    every(buffs.iter().map(|request| {
-        let data = data(request)?;
-        check(f, &data, &data.join(board))
-    }))
-    .map(|_| ())
-}
-
-fn kind(skill: &SkillParameters) -> String {
-    format!("skillType {:?}", skill.skill_type)
-}
-
-impl SpSource {
-    /// That of a row which a battle executes.
-    fn read(f: &Faults<'_>, skill: &SkillParameters) -> Result<Self> {
-        let sp = &skill.sp;
-        let rule = Skills("require NONE (0)");
-        f.check(skill.duration_type == 0, "durationType", rule);
-        let rule = Skills("require one charge");
-        f.check(sp.max_charge_time == 1, "spData.maxChargeTime", rule);
-        let rule = Skills("require positive SP");
-        f.check(sp.cost > 0, "spData.spCost", rule);
-        let rule = Data("require nonnegative SP");
-        f.check(sp.initial >= 0, "spData.initSp", rule);
-        f.check(sp.increment >= 0., "spData.increment", rule);
-        let mut sources = [Self::Time, Self::Attack, Self::Hit].into_iter();
-        let source = sources.find(|&s| s as i32 == sp.sp_type);
-        let rule = Skills("require time (1), attacks (2) or damage taken (4)");
-        source.ok_or_else(|| f.reject("spData.spType", rule))
-    }
-}
-
-impl SkillCast {
-    /// That of the attack in the prefab `key`.
-    fn attack(
-        f: &Faults<'_>,
-        skill: &SkillParameters,
-        key: &str,
-        attack: &AttackSkill,
     ) -> Result<Self> {
-        let board = &skill.board.blackboard;
-        let (kind_of, rule, searches) = match &attack.start {
-            Start::Replace(search) => {
-                let rule = "require Auto for a ReplacementSkill";
-                (SkillType::Auto, rule, Some(search.is_some()))
-            }
-            Start::Cast { .. } => {
-                let rule = "require Manual for a CastSkill with an attack or a heal";
-                (SkillType::Manual, rule, None)
-            }
+        let key = s.prefab_key.as_deref().unwrap_or("null");
+        let path = format!("prefab {key}");
+        let prefab = prefabs
+            .skill(key)
+            .ok_or_else(|| f.reject(&path, Data("require this skill prefab")))?;
+        let part = prefab
+            .part
+            .as_ref()
+            .map_err(|why| f.below(&format!("{path} ")).reject_all(why))?;
+        let board = &s.board.blackboard;
+        let recovery = recovery(f, s, board, part.fields.recover)?;
+        let source = match recovery.kinds {
+            1 => SpSource::Time,
+            2 => SpSource::Attack,
+            4 => SpSource::Hit,
+            8 => SpSource::Never,
+            _ => SpSource::Combined,
         };
-        f.check(skill.skill_type == kind_of, &kind(skill), Skills(rule));
-        let range_id = skill.range_id.clone();
-        let range_id = range_id.filter(|id| searches != Some(false) && !id.is_empty());
-        let found = searches != Some(true) || range_id.is_some();
-        let rule = Data("require a range for the trigger of the skill");
-        f.check(found, "rangeId", rule);
-        let scale = number(f, board, attack.scale, 1.)?;
-        let field = format!("blackboard[{}]", attack.scale);
-        let rule = Data("require a nonnegative number");
-        f.check(scale >= Fp::from(0), &field, rule);
-        Ok(Self::Attack {
-            prefab: key.into(),
-            scale,
-            range_id,
-        })
+        let sp = SpConfig {
+            cost: recovery.cost,
+            initial: recovery.initial,
+            source,
+            increment: Fp::from_float(s.sp.increment),
+            recovers_during_effect: part.fields.recover,
+        };
+        let mut buffs = Vec::new();
+        for req in &part.requests {
+            let buff = data(req)?;
+            check(f, &buff, &buff.join(board))?;
+            buffs.push(buff);
+        }
+        let cast = if let Some(scale) = part.scale {
+            let v = number(f, board, scale, 1.)?;
+            f.check(
+                v >= Fp::from(0),
+                &format!("blackboard[{scale}]"),
+                Data("require a nonnegative number"),
+            );
+            SkillCast::Attack {
+                prefab: key.into(),
+                scale: v,
+                range_id: s.range_id.clone().filter(|id| {
+                    !id.is_empty() && (!part.class.next_attack() || part.trigger.is_some())
+                }),
+            }
+        } else if let Some(i) = part.preview_buff {
+            SkillCast::Buff(BuffCast {
+                automatic: s.skill_type == SkillType::Auto,
+                enters_state: part.fields.switch,
+                buff: buffs[i].clone(),
+            })
+        } else {
+            SkillCast::Component { prefab: key.into() }
+        };
+        Ok(Self { sp, cast })
     }
+}
+
+fn recovery(
+    f: &Faults<'_>,
+    s: &SkillParameters,
+    board: &Blackboard,
+    recover: bool,
+) -> Result<Recovery> {
+    let sp = &s.sp;
+    f.check(
+        matches!(s.duration_type, 0 | 1),
+        "durationType",
+        Data("require NONE (0) or AMMO (1)"),
+    );
+    f.check(
+        (0..=15).contains(&sp.sp_type),
+        "spData.spType",
+        Data("require a mask of 1, 2, 4, 8"),
+    );
+    f.check(
+        sp.max_charge_time >= 0 && sp.max_charge_time.checked_mul(sp.cost).is_some(),
+        "spData.maxChargeTime",
+        Data("require a nonnegative charge count with capacity within i32"),
+    );
+    f.check(
+        sp.cost >= 0,
+        "spData.spCost",
+        Data("require nonnegative SP"),
+    );
+    f.check(
+        sp.initial >= 0,
+        "spData.initSp",
+        Data("require nonnegative SP"),
+    );
+    f.check(
+        sp.increment >= 0.,
+        "spData.increment",
+        Data("require nonnegative SP"),
+    );
+    for key in Recovery::KEYS {
+        number(f, board, key, 1.)?;
+    }
+    Ok(Recovery::from_data(sp, board, recover))
 }

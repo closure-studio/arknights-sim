@@ -188,7 +188,7 @@ fn a_withdrawal_gives_back_the_share_of_the_prefab_up_to_the_first_price() {
 #[test]
 fn a_trait_that_no_run_executes_is_refused_by_its_field() {
     // The part of the module, by its file and its key in the table.
-    let path = format!("{MODULE}.phases[0].parts[0].resKey {PART} PassiveBuffAbility");
+    let path = "PassiveBuffAbility";
     for (name, value, refused) in [
         ("_selector", json!([0, 1]), "_selector"),
         (
@@ -204,6 +204,10 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
         let ability = objects.find(|o| o[1] == PASSIVE).unwrap();
         *nested(ability, name) = value;
         let (_export, prefabs) = edited(&[SABER, SLIME], "module", PART, &r);
+        if matches!(name, "_ignoreIfOwnerDead" | "_metadata.blackboardPrefix") {
+            operators::run(&FIXTURE, &with_module(1), &prefabs).unwrap();
+            continue;
+        }
         let error = refusal(&FIXTURE, &with_module(1), &prefabs);
         let expected = format!("{path}.{refused}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
@@ -216,6 +220,10 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
         *cut[MODULE_LEVELS]
             .pointer_mut(&format!("{candidate}/{name}"))
             .unwrap() = json!("2");
+        if name == "rangeId" {
+            operators::run(&cut, &with_module(1), &PREFABS).unwrap();
+            continue;
+        }
         let error = refusal(&cut, &with_module(1), &PREFABS);
         let expected = format!("overrideTraitDataBundle.candidates[0] {refused}: require");
         assert!(error.contains(&expected), "{expected}\n{error}");
@@ -419,19 +427,15 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
     play(&run(&nodes), &with_module(1), 300);
 }
 
-/// The first thing in each of the 9 that no run executes yet, of the 26 exported parts. All are read
-/// on the module of Matoimaru, as something else of their own operator may be refused before them.
+/// Borrow the parts on Matoimaru to isolate their own dependencies.
 #[test]
-fn the_other_exported_module_parts_are_refused_by_their_first_field() {
+fn t10_j1_module_parts_use_the_ability_registry_then_check_their_templates() {
     let read = |file: &str| {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, templates) = (read(MODULE_LEVELS), read(TEMPLATES));
     for (name, field) in [
-        (
-            "bubble",
-            "resKey bubble_equip_1_{}_p1 Torappu.Battle.Abilities.ToggleablePassiveBuffAbility",
-        ),
+        ("bubble", ""),
         (
             "toddi",
             "addOrOverrideTalentDataBundle.candidates[0] template toddi_e_002[atk].eventToActions.ON_CALCULATE_DAMAGE[0].$type",
@@ -448,8 +452,11 @@ fn the_other_exported_module_parts_are_refused_by_their_first_field() {
             let mut parts = parts.as_array().unwrap().iter();
             let part = parts.find(|part| part["resKey"].is_string()).unwrap();
             cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] = part.clone();
+            if field.is_empty() {
+                operators::run(&cut, &with_module(1), &PREFABS).unwrap();
+                continue;
+            }
             let error = refusal(&cut, &with_module(1), &PREFABS);
-            let field = field.replace("{}", &level.to_string());
             let path = format!("{MODULE}.phases[0].parts[0].{field}: ");
             assert!(error.contains(&path), "{path}\n{error}");
         }
@@ -486,22 +493,19 @@ fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
     let (_export, prefabs) = edited(&[SLIME, SABER], "module", part, &r);
     let mut cut = FIXTURE.clone();
     cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0]["resKey"] = json!(part);
-    let error = refusal(&cut, &with_module(1), &prefabs);
-    let field = format!("resKey {part} AbilityParallelGroup._alsoCheckChildrenAffecting: require");
-    assert!(error.contains(&field), "{error}");
+    operators::run(&cut, &with_module(1), &prefabs).unwrap();
 }
 
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
-fn every_module_loads_or_is_refused_by_its_first_field() {
+fn t10_j1_every_module_loads_or_is_refused_by_its_first_field() {
     const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
-    const TOGGLE: &str = "Torappu.Battle.Abilities.ToggleablePassiveBuffAbility: require";
     for (operator, top, refusal) in [
         ("126_shotst", 70, ""),
         ("143_ghost", 80, ""),
         ("201_moeshd", 80, ""),
         ("289_gyuki", 70, ""),
-        ("381_bubble", 70, TOGGLE),
+        ("381_bubble", 70, ""),
         ("226_hmau", 80, TALENT),
     ] {
         for level in 1..=3 {

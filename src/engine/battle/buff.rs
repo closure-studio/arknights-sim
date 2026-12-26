@@ -131,37 +131,26 @@ impl BattleController {
         self.buff_counter
     }
 
-    /// Character.OnInit 2B6926C. A mode talent follows its mode; root talents remain attached.
-    pub(crate) fn attach_talents(&mut self, id: InstanceId, dummy: bool) {
-        self.visit_talents(id, None, true, dummy);
-    }
     pub(super) fn attach_mode_talents(&mut self, id: InstanceId) {
-        self.visit_talents(id, Some(true), true, self.unit(id).dummy);
+        self.visit_talents(id, true, true, self.unit(id).dummy);
     }
     pub(super) fn detach_talents(&mut self, id: InstanceId, modal: bool) {
-        self.visit_talents(id, Some(modal), false, self.unit(id).dummy);
+        self.visit_talents(id, modal, false, self.unit(id).dummy);
     }
-    fn visit_talents(&mut self, id: InstanceId, modal: Option<bool>, attach: bool, dummy: bool) {
-        if self.is_enemy(id) {
-            return;
-        }
-        let run = Arc::clone(&self.running_game().run);
-        let talents = &run.squad[self.character(id).card].talents;
-        for talent in talents {
-            if dummy && !talent.dummy
-                || modal.is_some_and(|m| m != talent.mode.is_some())
-                || talent.mode.is_some_and(|m| m != self.unit(id).mode_index())
+    fn visit_talents(&mut self, id: InstanceId, modal: bool, attach: bool, dummy: bool) {
+        for i in 0..self.unit(id).talents.len() {
+            let talent = &self.unit(id).talents[i];
+            if !talent.valid
+                || dummy && !talent.spec.dummy
+                || modal != talent.spec.mode.is_some()
+                || talent
+                    .spec
+                    .mode
+                    .is_some_and(|m| m != self.unit(id).mode_index())
             {
                 continue;
             }
-            for key in &talent.abilities {
-                let a = self.unit(id).parts[key.0].clone();
-                if attach {
-                    self.attach_ability(&a, id, dummy);
-                } else {
-                    self.detach_ability(&a);
-                }
-            }
+            self.mount_talent(id, i, attach);
         }
     }
     pub(crate) fn attach_trait(&mut self, id: InstanceId) {

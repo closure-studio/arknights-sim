@@ -628,10 +628,14 @@ fn a_keyed_trait_reaches_the_slots_as_a_talent() {
             assert_eq!(received(&mode.attack), expected);
         }
         load(data, &spot(0, 1, 0)).unwrap();
-        // With the talent unlocked, two boards claim component "1".
+        // The trait writes last in the index, but there is still one component.
         let unit = assemble(data, &spot(1, 1, 0));
-        let error = unit.unresolved[0].to_string();
-        assert!(error.contains("require one talent or trait"), "{error}");
+        assert!(unit.unresolved.is_empty());
+        assert_eq!(unit.talents.len(), 1);
+        assert_eq!(
+            received(&unit.modes[0].attack),
+            [("x", V::String("y".into()))]
+        );
     });
 }
 
@@ -655,7 +659,7 @@ fn a_caller_can_build_what_it_reads() {
 }
 
 #[test]
-fn an_unlocked_talent_assembles_but_does_not_load() {
+fn an_unlocked_talent_accepts_a_known_range() {
     let m = spot(1, 1, 1);
     let mut cut = FIXTURE.clone();
     let candidates = &mut cut[CHARS][SPOT]["talents"][0]["candidates"];
@@ -664,11 +668,7 @@ fn an_unlocked_talent_assembles_but_does_not_load() {
     }
     with_data(&cut, |data| {
         assert_eq!(assemble(data, &m).talents.len(), 1);
-        let error = load(data, &m).err().unwrap();
-        assert!(
-            error.contains("squad[1].char_284_spot.talents[0].candidates[0] rangeId: require"),
-            "{error}"
-        );
+        load(data, &m).unwrap();
         assert!(assemble(data, &spot(0, 1, 1)).talents.is_empty());
         load(data, &spot(0, 1, 1)).unwrap();
     });

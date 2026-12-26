@@ -1,9 +1,8 @@
+//! A preview and a deployment traverse the same ordered components and use the same assignments.
 use super::parameters::{
-    Board, CandidateParameters, EnemyParameters, EnemySkill, MemberParameters, PartPrefab,
-    SkillParameters, Source,
+    Board, CandidateParameters, EnemyParameters, MemberParameters, PartPrefab, Source,
 };
-use super::prefab::{Ability, PrefabData, SkillPrefab, Talent, UnitAbility, UnitMode};
-use super::skill::Beside;
+use super::prefab::{Ability, Graph, PrefabData, Talent, UnitAbility, UnitMode};
 use super::{GameData, Member, SkillConfig};
 use crate::engine::blackboard::addressed;
 use crate::engine::{Blackboard, BlackboardValue, Fp};
@@ -13,254 +12,361 @@ use crate::read::Rule::{Enemies, Skills};
 use crate::read::{Failure, Faults, LoadError, Log};
 use std::sync::Arc;
 
-/// A true value removes an enemy talent (2B8BB24).
-const DISABLED: &str = "enemy_talent_disabled";
-
 #[derive(Clone, Copy, Debug)]
 pub enum UnitRef<'a> {
     Member(&'a Member),
-    /// An enemy database entry at one level.
-    Enemy {
-        key: &'a str,
-        level: i32,
-    },
-    /// An enemy as `enemyDbRefs[]` of a stage configures it.
-    StageEnemy {
-        stage_id: &'a str,
-        key: &'a str,
-    },
+    Enemy { key: &'a str, level: i32 },
+    StageEnemy { stage_id: &'a str, key: &'a str },
 }
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Parameters {
     Member(Box<MemberParameters>),
     Enemy(EnemyParameters),
 }
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
     pub key: String,
     pub value: BlackboardValue,
     pub source: Source,
 }
-
-/// What Ability.SetData gives a slot (2BCA558), after the ability's own prefix (2689814).
 #[derive(Debug, PartialEq)]
 pub struct SlotParameters {
     pub received: Vec<Parameter>,
 }
-
 #[derive(Debug)]
 pub struct AssembledMode<'a> {
     pub definition: &'a UnitMode,
-    /// `None` is an empty slot.
     pub combat: Option<SlotParameters>,
     pub attack: Option<SlotParameters>,
-    /// What each of `definition.general` receives.
     pub general: Vec<SlotParameters>,
-    /// The range that the selected skill gives the mode, whether it is active or not, else that of a
-    /// talent below it (2B61D00); `None` leaves it the unit's own.
     pub range_id: Option<String>,
-    /// The components and resources that keep a run from executing the mode. It covers
-    /// only the prefab: `Run::load` also judges the unit's own settings, such as a member's active
-    /// talents and slot boards, or an enemy's attack time.
     pub unsupported: Option<LoadError>,
 }
-
-/// A talent component the unit's parameters switch on.
 #[derive(Debug)]
 pub struct AssembledTalent<'a> {
     pub definition: &'a Talent,
-    /// The board of its key as `definition.ability` receives it, after that ability's own prefix
-    /// (2689814); without an ability, as the component itself does.
     pub received: Vec<Parameter>,
 }
-
-/// The configuration of one unit. It holds no battle state, so equal units may share it.
 #[derive(Debug)]
 pub struct Assembly<'a> {
     pub parameters: Parameters,
-    /// The selected skill, unless `unresolved` names what a battle cannot cast.
     pub skill: Option<SkillConfig>,
-    /// In `_modes` order; empty without a usable unit prefab.
     pub modes: Vec<AssembledMode<'a>>,
     pub talents: Vec<AssembledTalent<'a>>,
-    /// Abilities of the unit outside its modes. Each keeps every mode unsupported, unless it is the
-    /// `_traitAbility` or a common ability of an operator that a run executes.
     pub abilities: &'a [UnitAbility],
-    /// Every missing resource, unsupported setting and parameter without a receiver, by location.
     pub unresolved: Vec<Failure>,
 }
 
-/// Merges boards in order. Each entry keeps the source that assigned it last.
+pub(super) struct Mounted<'a> {
+    pub def: &'a Talent,
+    pub asset: String,
+    pub mode: Option<usize>,
+    pub key: String,
+    pub raw: Board,
+    pub working: Blackboard,
+    pub range: Option<String>,
+}
+#[derive(Default)]
+pub(super) struct AssignmentPlan<'a> {
+    pub talents: Vec<Mounted<'a>>,
+    pub skill: Blackboard,
+    pub skill_range: Option<String>,
+    pub radius: f32,
+    pub default_mode: usize,
+    pub default_range: Option<String>,
+    pub trait_board: Blackboard,
+    pub mode_boards: Vec<Arc<Blackboard>>,
+}
+
+/// 2B6C584–5B0: the trait writes last. Selection by rank happened before this lookup.
+impl MemberParameters {
+    pub(super) fn keyed(&self, key: &str) -> Option<&CandidateParameters> {
+        self.talents
+            .iter()
+            .chain(&self.trait_candidate)
+            .rev()
+            .find(|c| c.prefab_key.as_deref() == Some(key))
+    }
+}
+
+struct Mount<'a> {
+    def: &'a Talent,
+    asset: String,
+    mode: Option<usize>,
+    key: String,
+    order: Vec<usize>,
+}
+
+/// 2FDB1E4–710: the per-mode name scan has no validModeIndices gate. Only after a miss
+/// do we choose a new parent. Children appended to the same parent retain part order.
+fn mounts<'a>(
+    prefabs: &'a PrefabData,
+    graph: &'a Graph,
+    log: &Log,
+    key: &str,
+    parts: &[PartPrefab],
+) -> Vec<Mount<'a>> {
+    let mut list: Vec<_> = graph
+        .talents
+        .iter()
+        .map(|t| Mount {
+            def: t,
+            asset: key.into(),
+            mode: t.mode,
+            key: t.key.clone(),
+            order: t.order.clone(),
+        })
+        .collect();
+    let mut children = std::collections::BTreeSet::new();
+    for p in parts {
+        let Ok(Some((def, _))) = prefabs.module_talent(log, Some(p)) else {
+            continue;
+        };
+        let valid = |mode: Option<usize>| {
+            p.modes.is_empty() || p.modes.contains(&mode.map_or(-1, |i| i as i32))
+        };
+        let mut parents = Vec::new();
+        for local in [false, true] {
+            for t in &graph.talents {
+                if t.object == p.original
+                    && (if local {
+                        t.mode.is_some()
+                    } else {
+                        valid(t.mode)
+                    })
+                {
+                    parents.push((t.parent.clone(), t.mode));
+                }
+            }
+        }
+        let new_name = format!(
+            "e{}",
+            p.original.strip_suffix("_root").unwrap_or(&p.original)
+        );
+        if parents.is_empty() {
+            if p.original.ends_with("_root") {
+                parents.push((graph.direction.clone(), None));
+            } else {
+                for (i, parent) in graph.bodies.iter().enumerate() {
+                    if valid(Some(i))
+                        && !graph
+                            .talents
+                            .iter()
+                            .any(|t| t.mode == Some(i) && t.object == new_name)
+                    {
+                        parents.push((parent.clone(), Some(i)));
+                    }
+                }
+            }
+        }
+        for (mut parent, mode) in parents {
+            if !children.insert((parent.clone(), new_name.clone()))
+                || graph
+                    .talents
+                    .iter()
+                    .any(|t| t.parent == parent && t.object == new_name)
+            {
+                continue;
+            }
+            parent.push(usize::MAX);
+            let key = if def.explicit_key {
+                def.key.clone()
+            } else {
+                new_name.clone()
+            };
+            list.push(Mount {
+                def,
+                asset: p.key.clone(),
+                mode,
+                key,
+                order: parent,
+            });
+        }
+    }
+    list.sort_by(|a, b| a.order.cmp(&b.order));
+    list
+}
+
 fn receive(boards: &[Board], prefix: &str) -> Vec<Parameter> {
     let mut merged = Blackboard::default();
-    for board in boards {
-        merged.assign(&board.blackboard);
+    for b in boards {
+        merged.assign(&b.blackboard);
     }
     if !prefix.is_empty() {
         merged = merged.project(prefix);
     }
-    let parameter = |(key, value): &(String, BlackboardValue)| {
-        let full = format!("{prefix}{key}");
-        let mut last = boards.iter().rev();
-        let board = last.find(|b| b.blackboard.has(&full));
-        Parameter {
-            key: key.clone(),
-            value: value.clone(),
-            source: board.expect("a merged key has a board").source.clone(),
+    merged
+        .entries()
+        .iter()
+        .map(|(key, value)| {
+            let full = format!("{prefix}{key}");
+            let board = boards
+                .iter()
+                .rev()
+                .find(|b| b.blackboard.has(&full))
+                .expect("the key came from a board");
+            Parameter {
+                key: key.clone(),
+                value: value.clone(),
+                source: board.source.clone(),
+            }
+        })
+        .collect()
+}
+
+impl<'a> AssignmentPlan<'a> {
+    fn member(
+        &mut self,
+        p: &MemberParameters,
+        prefabs: &'a PrefabData,
+        graph: &'a Graph,
+        log: &Log,
+        m: &Member,
+        parts: &[PartPrefab],
+    ) {
+        let all = mounts(prefabs, graph, log, &m.character, parts);
+        for c in p.talents.iter().chain(&p.trait_candidate) {
+            if let Some(key) = c
+                .prefab_key
+                .as_deref()
+                .filter(|k| !k.is_empty() && *k != "#" && !all.iter().any(|t| t.key == *k))
+            {
+                prefabs.reject(
+                    log,
+                    &m.character,
+                    &format!("{} prefabKey {key}", c.board.source),
+                    Skills("require a talent component with this key"),
+                );
+            }
         }
-    };
-    merged.entries().iter().map(parameter).collect()
-}
-
-fn attack(board: &Board) -> Board {
-    Board {
-        source: board.source.clone(),
-        blackboard: board.blackboard.attack(),
-    }
-}
-
-/// The attack entries of a skill, with the duration that it may write to them (2A51934-A30):
-/// positive as FP, unless the board has an `attack@duration` in any case.
-fn skill_attack(skill: &SkillParameters, prefab: &SkillPrefab) -> Board {
-    let own = &skill.board.blackboard;
-    let mut board = attack(&skill.board);
-    let missing = prefab.writes_duration && !own.has("attack@duration");
-    if let Some(n) = own.number("duration").filter(|_| missing) {
-        let value = Fp::from_float(n);
-        if value > Fp::from(0) {
-            let value = BlackboardValue::Number(value.as_float());
-            board.blackboard.put("duration", value);
-        }
-    }
-    board
-}
-
-impl CandidateParameters {
-    /// Its `rangeId`, if the mode above the talent takes it for its own (2A78B54).
-    pub(super) fn attack_range(&self) -> Option<&str> {
-        let flag = self.board.blackboard.number("talent_override_rangeid_flag");
-        let set = flag.is_some_and(|n| n > 0.);
-        self.range_id.as_deref().filter(|id| set && !id.is_empty())
-    }
-}
-
-impl MemberParameters {
-    /// Character._PreprocessTalents (2B6C2C8): a trait with a prefab key counts as a talent.
-    pub(super) fn keyed(&self, key: &str) -> impl Iterator<Item = &CandidateParameters> {
-        let all = self.talents.iter().chain(&self.trait_candidate);
-        all.filter(move |c| c.prefab_key.as_deref() == Some(key))
-    }
-}
-
-impl Parameters {
-    /// What the tables have for a talent component; those of an enemy have no candidates.
-    fn candidate(&self, talent: &Talent) -> Option<&CandidateParameters> {
-        match self {
-            Self::Member(p) => p.keyed(&talent.key).next(),
-            Self::Enemy(_) => None,
-        }
-    }
-
-    /// The board of a talent component, or `None` if the component stays off.
-    fn talent(&self, talent: &Talent) -> Option<Board> {
-        match self {
-            // Character._AssignTalents (2B6D19C).
-            Self::Member(p) => {
-                let skill = p.skill.as_ref().map_or(-1, |s| s.index);
-                let mut candidates = p.keyed(&talent.key);
-                let on = talent.skills.is_empty() || talent.skills.contains(&skill);
-                let mut board = candidates.next().filter(|_| on)?.board.clone();
-                // BasicTalent._CreateBlackboard (2A77F20, 2A78C5C); without the key it is 1.
-                let skill = p.skill.as_ref().filter(|_| talent.scaled);
-                let scale = skill.and_then(|s| s.board.blackboard.number("talent_scale"));
-                if let Some(scale) = scale {
-                    board.blackboard = board.blackboard.scaled(scale);
+        let row = p.skill.as_ref();
+        let skill = row.and_then(|s| prefabs.skill(s.prefab_key.as_deref()?));
+        let mut external = Blackboard::default();
+        for t in &all {
+            let Some(c) = p.keyed(&t.key) else { continue };
+            let d = t.def;
+            if t.mode.is_none() {
+                if let Some(i) = d.default_mode.filter(|&i| i < graph.modes.len()) {
+                    self.default_mode = i;
                 }
-                Some(board)
+                if d.influence && d.raw
+                    || prefabs
+                        .talent_class(&t.asset, d)
+                        .is_some_and(|class| class.use_incoming())
+                {
+                    external.import(&c.board.blackboard, "skill@", true, true);
+                }
             }
-            // Enemy._AssignTalent (2B8BB24): a talent without entries is still on.
-            Self::Enemy(p) => {
-                let blackboard = p.talent.blackboard.talent(&talent.key);
-                let source = p.talent.source.clone();
-                let disabled = blackboard.truth(DISABLED) == Some(true);
-                (!disabled).then_some(Board { source, blackboard })
+            if let Some(s) = c.range_id.as_ref().filter(|s| {
+                d.override_default && (t.mode.is_none() || d.cross_mode) && !s.is_empty()
+            }) {
+                self.default_range = Some(s.clone());
             }
+        }
+        if let Some(i) = skill
+            .and_then(|s| s.default_mode)
+            .filter(|&i| i < graph.modes.len())
+        {
+            self.default_mode = i;
+        }
+        if let Some(row) = row {
+            self.skill = row.board.blackboard.clone();
+            self.skill.assign(&external);
+            self.radius = self.skill.number("ability_range_radius").unwrap_or(-1.);
+            let mut range = None;
+            for f in &graph.flow {
+                f.apply(p, 1, "", &row.board.blackboard, &mut self.skill, &mut range);
+            }
+            self.skill_range = range
+                .filter(|s| !s.is_empty())
+                .or_else(|| row.range_id.clone());
+            if let Some(n) = self.skill.number("duration").filter(|&n| {
+                skill.is_some_and(|s| s.writes_duration)
+                    && !self.skill.has("attack@duration")
+                    && Fp::from_float(n) > Fp::from(0)
+            }) {
+                self.skill
+                    .put("attack@duration", BlackboardValue::Number(n));
+            }
+        }
+        for t in all {
+            let d = t.def;
+            let Some(c) = p.keyed(&t.key) else { continue };
+            if !d.skills.is_empty() && !d.skills.contains(&m.skill) {
+                continue;
+            }
+            let raw = &c.board.blackboard;
+            let mut working = raw.clone();
+            if row.is_some()
+                && d.scaled
+                && t.mode
+                    .is_none_or(|i| d.scale_modes.is_empty() || d.scale_modes.contains(&(i as i32)))
+            {
+                working.scale_talent(&self.skill, d.scale_keys.as_deref());
+            }
+            working.import(&self.skill, "talent@", d.numbers, d.strings);
+            let borrow = d.borrow_range
+                && self
+                    .skill
+                    .number("talent_range_flag")
+                    .is_some_and(|v| v > 0.);
+            let range = row
+                .filter(|_| borrow)
+                .and_then(|s| s.range_id.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| c.range_id.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.default_range.clone());
+            if let Some(id) = range.as_ref().filter(|_| d.write_range) {
+                working.put("projectile_range", BlackboardValue::String(id.clone()));
+            }
+            let mut delta = None;
+            for f in &graph.flow {
+                f.apply(p, 0, &t.key, raw, &mut working, &mut delta);
+            }
+            let range = delta.filter(|s| !s.is_empty()).or(range);
+            self.talents.push(Mounted {
+                def: d,
+                key: t.key,
+                asset: t.asset,
+                mode: t.mode,
+                raw: c.board.clone(),
+                working,
+                range,
+            });
+        }
+        let raw = p
+            .trait_candidate
+            .as_ref()
+            .map(|c| c.board.blackboard.clone())
+            .unwrap_or_default();
+        self.trait_board = raw.clone();
+        for t in self.talents.iter().filter(|t| t.mode.is_none()) {
+            if let Some(class) = prefabs.talent_class(&t.asset, t.def) {
+                class.process_trait(&t.raw.blackboard, &mut self.trait_board);
+            }
+        }
+        let mut range = None;
+        for f in &graph.flow {
+            f.apply(p, 2, "", &raw, &mut self.trait_board, &mut range);
         }
     }
 }
 
 impl<'a> Assembly<'a> {
-    /// With `part`, that of the module which adds a talent.
     pub(super) fn member(
         prefabs: &'a PrefabData,
         buffs: &BuffTable,
         m: &Member,
         p: MemberParameters,
-        part: Option<&PartPrefab>,
-    ) -> (Self, Beside) {
+        parts: &[PartPrefab],
+    ) -> (Self, AssignmentPlan<'a>) {
         let log = Log::default();
-        let added = prefabs.module_talent(&log, part).ok().flatten();
-        let added = added.map(|(talent, _)| talent);
+        let mut plan = AssignmentPlan::default();
         if let Ok(graph) = prefabs.graph(&log, &m.character) {
-            if let (Some(talent), Some(part)) = (added, part) {
-                let fail = |field: &str, rule| {
-                    let field = format!("{} {} {field}", part.path, part.key);
-                    log.refuse(&part.file, field, Skills(rule));
-                };
-                let mut own = p.keyed(&talent.key);
-                // With the key of another one the part would take its place (2FDBE6C).
-                if graph.talents.iter().any(|t| t.key == talent.key) {
-                    fail("key", "require a key that no talent of the operator has");
-                }
-                match own.next() {
-                    None => fail("key", "require the prefab key of its candidate"),
-                    Some(own) if !attack(&own.board).blackboard.entries().is_empty() => {
-                        fail("blackboard", "require no entry for the attack");
-                    }
-                    Some(_) => {}
-                }
-            }
-            for candidate in p.talents.iter().chain(&p.trait_candidate) {
-                let Some(key) = &candidate.prefab_key else {
-                    continue;
-                };
-                if !added
-                    .into_iter()
-                    .chain(&graph.talents)
-                    .any(|t| t.key == *key)
-                {
-                    let field = format!("{} prefabKey {key}", candidate.board.source);
-                    let rule = Skills("require a talent component with this key");
-                    prefabs.reject(&log, &m.character, &field, rule);
-                }
-            }
-            for talent in added.into_iter().chain(&graph.talents) {
-                let fail = |field, rule| {
-                    let field = format!("talent [0,{}].{field}", talent.path_id);
-                    prefabs.reject(&log, &m.character, &field, Skills(rule));
-                };
-                let keyed = p.keyed(&talent.key).count();
-                let skill = p.skill.as_ref().filter(|_| keyed > 0);
-                if keyed > 1 {
-                    fail("key", "require one talent or trait per prefab key");
-                }
-                if let Some(switch) = talent.skill_switch.filter(|_| skill.is_some()) {
-                    fail(switch, "require 0 beside a skill");
-                }
-                // The key that 2A78C5C prefers scales the distance to one.
-                let delta = skill.and_then(|s| s.board.blackboard.number("scale_delta_to_one"));
-                if talent.scaled && delta.is_some() {
-                    fail(
-                        "_applyTalentScale",
-                        "require a skill without scale_delta_to_one",
-                    );
-                }
-            }
+            plan.member(&p, prefabs, graph, &log, m, parts);
         }
-        let config = p.skill.as_ref();
-        let config = config.and_then(|s| {
+        let skill = p.skill.as_ref().and_then(|s| {
             let path = format!("{} ", s.board.source);
             let user = User {
                 log: &log,
@@ -268,134 +374,177 @@ impl<'a> Assembly<'a> {
                 path: &format!("{}.{}", m.character, s.board.source),
             };
             let resolve = |request: &_| buffs.resolve(user, request);
-            let config = Faults::read(|f| SkillConfig::read(f, prefabs, s, &resolve));
-            let report = |broken: Vec<_>| prefabs.broken(&log, &m.character, &path, &broken);
-            config.map_err(report).ok()
+            Faults::read(|f| SkillConfig::read(f, prefabs, s, &resolve))
+                .map_err(|why| prefabs.broken(&log, &m.character, &path, &why))
+                .ok()
         });
-        let (skill, beside) = config.unzip();
-        let parameters = Parameters::Member(Box::new(p));
-        let unit = Self {
-            skill,
-            ..Self::new(prefabs, &m.character, parameters, added, log)
-        };
-        (unit, beside.unwrap_or_default())
+        let mut unit = Self::new(
+            prefabs,
+            &m.character,
+            Parameters::Member(Box::new(p)),
+            &mut plan,
+            log,
+        );
+        unit.skill = skill;
+        (unit, plan)
     }
 
     fn enemy(prefabs: &'a PrefabData, p: EnemyParameters) -> Self {
         let key = p.prefab_key.clone();
         let log = Log::default();
-        // EnemySkill.AssignData (27AB648) passes the row's board to the ability of the component
-        // with its key.
-        for EnemySkill { prefab_key, .. } in &p.skills {
-            let field = format!("skills[{prefab_key}]");
-            let rule = "require its EnemySkill component, which the reader does not resolve";
-            prefabs.reject(&log, &key, &field, Enemies(rule));
+        for s in &p.skills {
+            prefabs.reject(
+                &log,
+                &key,
+                &format!("skills[{}]", s.prefab_key),
+                Enemies("require its EnemySkill component, which the reader does not resolve"),
+            );
         }
+        let mut plan = AssignmentPlan::default();
         if let Ok(graph) = prefabs.graph(&log, &key) {
             for (entry, _) in p.talent.blackboard.entries() {
                 if !graph
                     .talents
                     .iter()
-                    .any(|t| addressed(entry, &t.key).is_some())
+                    .any(|t| t.key.is_empty() || addressed(entry, &t.key).is_some())
                 {
-                    let field = format!("{} key {entry}", p.talent.source);
-                    let rule = Enemies("require a talent component that receives this entry");
-                    prefabs.reject(&log, &key, &field, rule);
+                    prefabs.reject(
+                        &log,
+                        &key,
+                        &format!("{} key {entry}", p.talent.source),
+                        Enemies("require a talent component that receives this entry"),
+                    );
                 }
             }
+            for d in &graph.talents {
+                let working = p.talent.blackboard.talent(&d.key);
+                if working.truth("enemy_talent_disabled") == Some(true) {
+                    continue;
+                }
+                let raw = Board {
+                    blackboard: working.clone(),
+                    source: p.talent.source.clone(),
+                };
+                plan.talents.push(Mounted {
+                    def: d,
+                    key: d.key.clone(),
+                    asset: key.clone(),
+                    mode: d.mode,
+                    raw,
+                    range: working.text("range_id").map(str::to_owned),
+                    working,
+                });
+            }
         }
-        Self::new(prefabs, &key, Parameters::Enemy(p), None, log)
+        Self::new(prefabs, &key, Parameters::Enemy(p), &mut plan, log)
     }
 
-    /// With the talent that a module has `added`, and what the `log` has so far.
     fn new(
         prefabs: &'a PrefabData,
         key: &str,
         parameters: Parameters,
-        added: Option<&'a Talent>,
+        plan: &mut AssignmentPlan<'a>,
         log: Log,
     ) -> Self {
-        let Ok(graph) = prefabs.graph(&log, key) else {
-            return Self {
-                parameters,
-                skill: None,
-                modes: Vec::new(),
-                talents: Vec::new(),
-                abilities: &[],
-                unresolved: log.failures(),
+        let mut modes = Vec::new();
+        let mut talents = Vec::new();
+        let mut abilities: &[UnitAbility] = &[];
+        if let Ok(graph) = prefabs.graph(&log, key) {
+            prefabs.missing_animation(&log, key);
+            abilities = &graph.abilities;
+            let member = match &parameters {
+                Parameters::Member(p) => Some(p),
+                _ => None,
             };
-        };
-        prefabs.missing_animation(&log, key);
-        // That of the module comes first (94-p56c #1050651-58).
-        let active: Vec<(&Talent, Board)> = added
-            .into_iter()
-            .chain(&graph.talents)
-            .filter_map(|t| Some((t, parameters.talent(t)?)))
-            .collect();
-        // A run rejects an enemy that its stage does not admit, whatever the mode.
-        let character = matches!(parameters, Parameters::Member(_));
-        let unsupported = |mode| prefabs.check_mode(key, mode, character).err();
-        let skill = match &parameters {
-            Parameters::Member(p) => p.skill.as_ref(),
-            Parameters::Enemy(_) => None,
-        };
-        let skill = skill.and_then(|s| Some((s, prefabs.skill(s.prefab_key.as_deref()?)?)));
-        // Character.GetAttackBlackboard (2B676E0), Enemy.GetAttackBlackboard (2B8C164).
-        let slot = |ability: &Arc<Ability>, mode: usize| {
-            let feeding = active
-                .iter()
-                .filter(|(t, _)| t.attack_modes.contains(&mode));
-            let mut boards: Vec<Board> = feeding.map(|(_, board)| attack(board)).collect();
-            if let Some((skill, prefab)) = skill.filter(|(_, prefab)| prefab.feeds(mode)) {
-                boards.push(skill_attack(skill, prefab));
+            let skill = member
+                .and_then(|p| p.skill.as_ref())
+                .and_then(|s| Some((s, prefabs.skill(s.prefab_key.as_deref()?)?)));
+            for (i, definition) in graph.modes.iter().enumerate() {
+                // 2A87044: feed the data row, never the copy scaled for the talent ability.
+                let mut boards: Vec<_> = plan
+                    .talents
+                    .iter()
+                    .filter(|t| {
+                        t.mode.is_none_or(|j| j == i)
+                            && t.def.attack_index.as_ref().is_some_and(|m| m.feeds(i))
+                    })
+                    .map(|t| Board {
+                        source: t.raw.source.clone(),
+                        blackboard: t.raw.blackboard.attack(),
+                    })
+                    .collect();
+                if let Some((s, _)) = skill.filter(|(_, d)| d.feeds(i)) {
+                    boards.push(Board {
+                        source: s.board.source.clone(),
+                        blackboard: plan.skill.attack(),
+                    });
+                }
+                let mut board = Blackboard::default();
+                for b in &boards {
+                    board.assign(&b.blackboard);
+                }
+                plan.mode_boards.push(Arc::new(board));
+                let slot = |a: &Arc<Ability>| SlotParameters {
+                    received: receive(&boards, &a.blackboard_prefix),
+                };
+                let range_id = skill
+                    .filter(|(_, d)| d.ranges(i, 2))
+                    .and_then(|(s, _)| s.range_id.clone())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        plan.talents
+                            .iter()
+                            .filter(|t| t.mode == Some(i))
+                            .find_map(|t| {
+                                if !t
+                                    .raw
+                                    .blackboard
+                                    .number("talent_override_rangeid_flag")
+                                    .map_or(t.def.override_parent, |v| v > 0.)
+                                {
+                                    return None;
+                                }
+                                member?
+                                    .keyed(&t.key)?
+                                    .range_id
+                                    .clone()
+                                    .filter(|s| !s.is_empty())
+                            })
+                    })
+                    .or_else(|| plan.default_range.clone());
+                modes.push(AssembledMode {
+                    definition,
+                    combat: definition.combat.as_ref().map(slot),
+                    attack: definition.attack.as_ref().map(slot),
+                    general: definition.general.iter().map(slot).collect(),
+                    range_id,
+                    unsupported: prefabs.check_mode(key, i, member.is_some()).err(),
+                });
             }
-            SlotParameters {
-                received: receive(&boards, &ability.blackboard_prefix),
+            for t in &plan.talents {
+                let prefix = t.def.ability.as_ref().map_or("", |a| &a.blackboard_prefix);
+                let board = Board {
+                    source: t.raw.source.clone(),
+                    blackboard: t.working.clone(),
+                };
+                talents.push(AssembledTalent {
+                    definition: t.def,
+                    received: receive(&[board], prefix),
+                });
             }
-        };
-        let range_id = |mode| {
-            let skill = skill.filter(|(_, prefab)| prefab.ranges(mode));
-            let own = skill.and_then(|(skill, _)| skill.range_id.as_deref());
-            let below = active.iter().filter(|(t, _)| t.mode == Some(mode));
-            let given = own.filter(|range| !range.is_empty()).or_else(|| {
-                let mut ranges = below.filter_map(|(t, _)| parameters.candidate(t)?.attack_range());
-                ranges.next()
-            });
-            given.map(str::to_owned)
-        };
-        let modes = graph.modes.iter().enumerate();
-        let modes = modes.map(|(i, definition)| AssembledMode {
-            definition,
-            combat: definition.combat.as_ref().map(|a| slot(a, i)),
-            attack: definition.attack.as_ref().map(|a| slot(a, i)),
-            general: definition.general.iter().map(|a| slot(a, i)).collect(),
-            range_id: range_id(i),
-            unsupported: unsupported(i),
-        });
-        let modes = modes.collect();
-        let talents = active.iter().map(|(definition, board)| {
-            let ability = definition.ability.as_ref();
-            let prefix = ability.map_or("", |a| &a.blackboard_prefix);
-            AssembledTalent {
-                definition,
-                received: receive(std::slice::from_ref(board), prefix),
-            }
-        });
+        }
         Self {
             parameters,
             skill: None,
             modes,
-            talents: talents.collect(),
-            abilities: &graph.abilities,
+            talents,
+            abilities,
             unresolved: log.failures(),
         }
     }
 }
 
 impl GameData {
-    /// Joins a unit's parameters with the components of its prefab. An error is an invalid input or
-    /// a rank or module entry that no run supports; a missing resource leaves the rest readable and
-    /// is listed in [Assembly::unresolved].
     pub fn assemble<'a>(
         &self,
         prefabs: &'a PrefabData,
@@ -404,13 +553,18 @@ impl GameData {
         Log::load(|log| {
             Ok(match unit {
                 UnitRef::Member(m) => {
-                    let row = self.members.member(log, m, &self.members.character_file)?;
+                    let row = self.members.convert(
+                        log,
+                        m,
+                        &self.members.character_file,
+                        Default::default(),
+                    )?;
                     Assembly::member(
                         prefabs,
                         &self.buffs,
                         m,
                         row.parameters,
-                        row.prefabs.talent.as_ref(),
+                        &row.prefabs.talents,
                     )
                     .0
                 }

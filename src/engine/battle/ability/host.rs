@@ -122,6 +122,22 @@ impl BattleController {
             .and_then(|r| r.trigger.clone())
             .or_else(|| unit.modes[unit.mode].trigger.clone())
     }
+    pub(crate) fn has_replacement(&self, id: InstanceId, by: crate::entity::Registrant) -> bool {
+        self.unit(id)
+            .replacement
+            .as_ref()
+            .is_some_and(|r| r.by == by)
+    }
+    pub(crate) fn cancel_replacement(
+        &mut self,
+        id: InstanceId,
+        by: crate::entity::Registrant,
+    ) -> bool {
+        let Some(old) = self.unit(id).replacement.clone().filter(|r| r.by == by) else {
+            return false;
+        };
+        self.unregister_replacement(id, &old.ability)
+    }
     pub(crate) fn register_replacement(&mut self, id: InstanceId, by: Replaced) {
         if let Some(old) = self.unit(id).replacement.clone() {
             self.unregister_replacement(id, &old.ability);
@@ -201,8 +217,25 @@ impl BattleController {
         if !self.can_start_channel(id, Channel::Attack) {
             return false;
         }
+        if let Some(result) = self.try_hook_search_target(id) {
+            return result;
+        }
         self.attack_trigger(id)
             .is_some_and(|trigger| self.search_trigger(&trigger, false))
+    }
+    /// 2A70788. A failed takeover isn't a request to search with the original trigger.
+    fn try_hook_search_target(&mut self, id: InstanceId) -> Option<bool> {
+        let r = self.unit(id).replacement.clone()?;
+        let trigger = r.trigger?;
+        let success = self.search_trigger(&trigger, r.cancel_on_miss);
+        if !success
+            && r.cancel_on_miss
+            && self.cancel_replacement(id, r.by)
+            && r.by == crate::entity::Registrant::Skill
+        {
+            self.skill_mut(id).state.pre_registered = false;
+        }
+        Some(success)
     }
     pub(crate) fn before_channel(&mut self, id: InstanceId, kind: Channel) -> bool {
         let enemy = self.is_enemy(id);
@@ -424,6 +457,11 @@ impl BattleController {
         {
             return;
         }
+        let root = root
+            || data
+                .board
+                .number("DYNAMIC_ABILITY_AT_ROOT")
+                .is_some_and(|n| Fp::from_float(n).above(Fp::from(0)));
         let alias = data.board.text("alias").map(Arc::from);
         let count = if root { 1 } else { u.modes.len() };
         for i in 0..count {
@@ -439,6 +477,9 @@ impl BattleController {
                 given.range = self.unit(id).modes[mode.unwrap_or(self.unit(id).default_mode)]
                     .general_range
                     .clone();
+            }
+            if let Some(radius) = data.board.number("range_radius") {
+                given.range.radius = radius;
             }
             let entry = Dynamic {
                 name: name.clone(),

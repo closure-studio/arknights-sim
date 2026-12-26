@@ -87,7 +87,7 @@ flags! {
     10 UnusedPlaceholder1 "UNUSED_PLACEHOLDER_1" None;
     /// As [`Self::ForceDisarmed`], but not while it is [`Self::Invincible`] (27B1714).
     11 Disarmed "DISARMED" None;
-    12 Silenced "SILENCED" waits!(Skills "T10");
+    12 Silenced "SILENCED" None;
     13 Unmovable "UNMOVABLE" waits!(Enemies "T12");
     /// Native has no use for it either.
     14 UnusedPlaceholder2 "UNUSED_PLACEHOLDER_2" None;
@@ -109,7 +109,7 @@ flags! {
     22 UnmovablePrivate "UNMOVABLE_PRIVATE" waits!(Enemies "T12");
     /// It does nothing by itself: the data slow the unit down with an attribute.
     23 Cold "COLD" None;
-    24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" waits!(Skills "T10");
+    24 SkillNotActivatable "SKILL_NOT_ACTIVATABLE" None;
     25 Levitate "LEVITATE" waits!(Enemies "T12");
     26 Durance "DURANCE" waits!(Cards "T11");
     27 NotWithdrawable "NOT_WITHDRAWABLE" waits!(Cards "T11");
@@ -123,7 +123,7 @@ flags! {
     /// As [`Self::TargetFree`] (27B52E0).
     32 TowerTargetFree "TOWER_TARGET_FREE" None;
     33 Feared "FEARED" waits!(Enemies "T12");
-    34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" waits!(Skills "T10");
+    34 SkillActivableInAbnormal "SKILL_ACTIVABLE_IN_ABNORMAL" None;
     /// As [`Self::TargetFree`], but only for a unit that moves in the other way (27B55F0).
     35 MotionTargetFree "MOTION_TARGET_FREE" None;
     36 ForceLevitate "FORCE_LEVITATE" waits!(Enemies "T12");

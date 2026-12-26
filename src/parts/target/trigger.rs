@@ -77,9 +77,6 @@ pub(in crate::parts) fn always(_: &mut dyn Fields) -> Result<Arc<dyn TriggerClas
 }
 
 impl TriggerClass for Always {
-    fn aims(&self) -> bool {
-        false
-    }
     fn search(&self, _: &mut BattleController, _: &TriggerRef, _: bool) -> bool {
         true
     }

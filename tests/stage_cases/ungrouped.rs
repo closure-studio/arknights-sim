@@ -364,12 +364,9 @@ fn the_tag_only_changes_the_order_of_the_targets() {
 #[test]
 fn what_no_battle_executes_is_refused_by_its_field() {
     let (_root, data) = field_of(|_, _| {});
-    let skill = "skchr_toddi_1 level 1 prefab skchr_toddi_1";
     for (name, value) in [("_waitForAttackEvent", 1), ("_waitForCasting", 0)] {
         let (_export, prefabs) = switch_alone(|ability| *field(ability, name) = json!(value));
-        // Without the wait it asks for the usual pair.
-        let field = format!("{skill} ActiveBuffAbility._waitForAttackEvent");
-        refused(&data, &prefabs, &field);
+        load(&data, &prefabs, []).unwrap();
     }
     let mut r = switch_record(|_| {});
     *field(
@@ -377,11 +374,7 @@ fn what_no_battle_executes_is_refused_by_its_field() {
         "_switchToState",
     ) = json!(1);
     let (_export, prefabs) = edited(&ENEMIES, "skill", SWITCH, &r);
-    refused(
-        &data,
-        &prefabs,
-        &format!("{skill} CastSkill._switchToState"),
-    );
+    load(&data, &prefabs, []).unwrap();
 
     // One attack for both modes, on the root, which both can cast. It has one board.
     let mut unit = record("character", TODDIFONS);
@@ -717,6 +710,12 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
             _ => None,
         });
         let prefabs = PrefabData::open(&root.0).unwrap();
-        refused(&prefabs, &format!("{skill} {path}{name}: require"));
+        if name == "_faceToTarget" {
+            refused(&prefabs, "MeleeAttack._faceToTarget: require 0 or 1");
+        } else if class == blocked {
+            refused(&prefabs, &format!("{skill} {path}{name}: require"));
+        } else {
+            cement((&data, &prefabs), 1, []).unwrap();
+        }
     }
 }

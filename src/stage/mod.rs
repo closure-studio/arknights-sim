@@ -7,12 +7,12 @@ mod parameters;
 pub(crate) mod prefab;
 mod skill;
 pub(crate) mod squad;
+#[cfg(test)]
+mod t10_tests;
 mod talent;
 pub use squad::{Input, Member, Module, Operation, Run};
 pub(crate) mod route;
 pub(crate) use map::Tile;
-#[cfg(test)]
-pub(crate) use talent::ActiveTalent;
 
 pub use crate::engine::blackboard::{Blackboard, BlackboardValue};
 pub use crate::read::{Failure, Kind, LoadError, ReferenceError, ReferenceProblem, Rule};

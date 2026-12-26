@@ -1,5 +1,5 @@
 use crate::read::Rule::Data;
-use crate::read::{Field, Result, Unused, every};
+use crate::read::{Field, Result, every};
 
 /// Key prefix of the entries a skill or talent addresses to the attack ability
 /// (`ATTACK_BLACKBOARD_PREFIX`).
@@ -14,7 +14,7 @@ pub enum BlackboardValue {
 /// Torappu.Blackboard (cs 279976): ordered entries, each a number or a string. Keys compare without
 /// case. Data can bring one key twice, and then a lookup takes the first entry of its type.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Blackboard(Vec<(String, BlackboardValue)>);
+pub struct Blackboard(Vec<(String, BlackboardValue)>, Vec<(usize, f32)>);
 
 impl Blackboard {
     /// _TryGetNumber 4351BA0, which passes over a string (4351CA0). `None` is a missing key; an explicit
@@ -68,34 +68,55 @@ impl Blackboard {
     /// Any other takes one after another, and each keeps the case of its key.
     pub fn assign(&mut self, other: &Self) {
         if self.0.is_empty() {
-            self.0.clone_from(&other.0);
+            self.clone_from(other);
         } else {
-            for entry in &other.0 {
-                self.replace(entry.clone());
-            }
+            self.merge(other);
         }
     }
 
     /// MergeTo(ref List, List) 4351760, one after another like [`Self::assign`], but an empty board gets no
     /// key twice either.
     pub(crate) fn merge(&mut self, other: &Self) {
-        for entry in &other.0 {
-            self.replace(entry.clone());
+        for (i, entry) in other.0.iter().enumerate() {
+            let at = self.replace(entry.clone());
+            if let Some(value) = other.string_number(i) {
+                self.1.push((at, value));
+            }
         }
     }
 
     /// RemoveKey 43510D0: the last entry that has the key.
     pub fn remove(&mut self, key: &str) {
         if let Some(last) = self.0.iter().rposition(|(k, _)| same(k, key)) {
-            self.0.remove(last);
+            self.remove_at(last);
         }
     }
 
+    fn remove_at(&mut self, at: usize) {
+        self.0.remove(at);
+        self.1.retain_mut(|(i, _)| {
+            let keep = *i != at;
+            if *i > at {
+                *i -= 1;
+            }
+            keep
+        });
+    }
+
+    // Only prefix writes see a string entry's numeric slot (43532E4); ordinary lookups skip it.
+    fn string_number(&self, index: usize) -> Option<f32> {
+        self.1.iter().find(|(i, _)| *i == index).map(|&(_, v)| v)
+    }
+
     /// _AssignInternal 4350C4C.
-    fn replace(&mut self, entry: (String, BlackboardValue)) {
-        match self.0.iter_mut().find(|(key, _)| same(key, &entry.0)) {
-            Some(first) => *first = entry,
-            None => self.0.push(entry),
+    fn replace(&mut self, entry: (String, BlackboardValue)) -> usize {
+        if let Some(i) = self.0.iter().position(|(key, _)| same(key, &entry.0)) {
+            self.1.retain(|&(n, _)| n != i);
+            self.0[i] = entry;
+            i
+        } else {
+            self.0.push(entry);
+            self.0.len() - 1
         }
     }
 
@@ -115,55 +136,71 @@ impl Blackboard {
         subset
     }
 
-    /// The entries of one enemy talent, whatever the case of its prefix. AssignByPrefix 43530B8 takes the
-    /// number of every entry, which of a string is zero, and AssignValueStrByPrefix 4353410 comes after
-    /// it.
-    pub(crate) fn talent(&self, talent: &str) -> Self {
-        let mut subset = Self::default();
-        let own = || {
-            let own = |(key, value)| Some((addressed(key, talent)?, value));
-            self.0
-                .iter()
-                .map(|(key, value)| (&**key, value))
-                .filter_map(own)
-        };
-        for (key, value) in own() {
-            let number = match value {
-                BlackboardValue::Number(number) => *number,
-                BlackboardValue::String(_) => 0.,
-            };
-            subset.put(key, BlackboardValue::Number(number));
-        }
-        for (key, value) in own() {
-            if let BlackboardValue::String(_) = value {
-                subset.put(key, value.clone());
+    /// AssignByPrefix 43530B8 precedes AssignValueStrByPrefix 4353410 (2A78138).
+    pub(crate) fn import(&mut self, other: &Self, prefix: &str, numbers: bool, strings: bool) {
+        for text in [false, true] {
+            if !(if text { strings } else { numbers }) {
+                continue;
+            }
+            for (i, (name, value)) in other.0.iter().enumerate() {
+                let Some((head, key)) = name.split_at_checked(prefix.len()) else {
+                    continue;
+                };
+                if !same(head, prefix) {
+                    continue;
+                }
+                match (text, value) {
+                    (true, BlackboardValue::Number(_)) => (),
+                    (false, BlackboardValue::String(_)) => self.put(
+                        key,
+                        BlackboardValue::Number(other.string_number(i).unwrap_or(0.)),
+                    ),
+                    _ => self.put(key, value.clone()),
+                }
             }
         }
+    }
+
+    pub(crate) fn talent(&self, talent: &str) -> Self {
+        if talent.is_empty() {
+            return self.clone();
+        }
+        let mut subset = Self::default();
+        subset.import(self, &format!("{talent}."), true, true);
         subset
     }
 
-    /// The board that a skill scales a talent with (435053C, 43503F8): every number is multiplied as
-    /// a float, before the rule of any key reads it.
-    pub(crate) fn scaled(&self, scale: f32) -> Self {
-        let mut scaled = self.clone();
-        for (_, value) in &mut scaled.0 {
-            if let BlackboardValue::Number(n) = value {
-                *n *= scale;
+    /// 2A78C5C/43503F8: each operation rounds to binary32.
+    pub(crate) fn scale_talent(&mut self, skill: &Self, keys: Option<&[String]>) {
+        let delta = skill.number("scale_delta_to_one");
+        let scale = skill.number("talent_scale").unwrap_or(1.);
+        for (key, value) in &mut self.0 {
+            let apply = keys.map_or_else(
+                || !matches!(key.as_str(), "duration" | "stun"),
+                |list| list.contains(key),
+            );
+            if let (true, BlackboardValue::Number(n)) = (apply, value) {
+                *n = delta.map_or_else(|| *n * scale, |k| (*n - 1.) * k + 1.);
             }
         }
-        scaled
     }
 
     /// The client copies a table's list verbatim (4350038).
     pub(crate) fn read(field: &Field<'_>) -> Result<Self> {
-        Ok(Self(entries(field)?))
+        entries(field)
     }
 
     /// EnemyDatabase._ApplyBlackboardData (4430784) removes the exact key, then appends.
     pub(crate) fn overlay(&mut self, delta: &Field<'_>) -> Result<()> {
-        for (key, value) in entries(delta)? {
-            self.0.retain(|(k, _)| *k != key);
-            self.0.push((key, value));
+        let data = entries(delta)?;
+        for (i, (key, value)) in data.0.iter().enumerate() {
+            while let Some(at) = self.0.iter().position(|(k, _)| k == key) {
+                self.remove_at(at);
+            }
+            if let Some(n) = data.string_number(i) {
+                self.1.push((self.0.len(), n));
+            }
+            self.0.push((key.clone(), value.clone()));
         }
         Ok(())
     }
@@ -172,7 +209,7 @@ impl Blackboard {
 /// The constructor that takes a list 4350038: the entries as they are, also those that share a key.
 impl FromIterator<(String, BlackboardValue)> for Blackboard {
     fn from_iter<T: IntoIterator<Item = (String, BlackboardValue)>>(entries: T) -> Self {
-        Self(entries.into_iter().collect())
+        Self(entries.into_iter().collect(), Vec::new())
     }
 }
 
@@ -188,8 +225,9 @@ pub(crate) fn addressed<'a>(key: &'a str, talent: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(talent).then_some(rest)
 }
 
-fn entries(field: &Field<'_>) -> Result<Vec<(String, BlackboardValue)>> {
-    every(field.indexed()?.map(|entry| {
+fn entries(field: &Field<'_>) -> Result<Blackboard> {
+    let mut hidden = Vec::new();
+    let entries = every(field.indexed()?.enumerate().map(|(i, entry)| {
         let mut pair = entry.object()?;
         let key = pair.get("key").and_then(|key| {
             let name = key.string()?;
@@ -204,15 +242,20 @@ fn entries(field: &Field<'_>) -> Result<Vec<(String, BlackboardValue)>> {
         let text = text.map_or(Ok(None), |text| text.nullable_string());
         let value = text.and_then(|text| match text.filter(|s| !s.is_empty()) {
             Some(text) => {
-                // No lookup finds the number of a string (4351CA0).
-                pair.ignore(Unused::Native, &["value"]);
+                if let Some(number) = pair.optional("value") {
+                    let n = number.float()?;
+                    if n != 0. {
+                        hidden.push((i, n));
+                    }
+                }
                 Ok(BlackboardValue::String(text.into()))
             }
             None => Ok(BlackboardValue::Number(pair.float("value")?)),
         });
         pair.close();
         Ok((key?.into(), value?))
-    }))
+    }))?;
+    Ok(Blackboard(entries, hidden))
 }
 
 #[cfg(test)]
@@ -229,7 +272,7 @@ mod tests {
 
     fn board(entries: &[(&str, BlackboardValue)]) -> Blackboard {
         let entry = |(key, value): &(&str, BlackboardValue)| ((*key).to_owned(), value.clone());
-        Blackboard(entries.iter().map(entry).collect())
+        entries.iter().map(entry).collect()
     }
 
     #[test]

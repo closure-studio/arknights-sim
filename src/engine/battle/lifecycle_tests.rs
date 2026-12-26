@@ -19,10 +19,10 @@ use crate::engine::{
     ObjectPtr, Operation, PeriodicTimer, UnitClass, UnitEvent,
 };
 use crate::entity::Attribute::{MaxHp, RespawnTime};
+use crate::entity::Recovery;
 use crate::entity::{BattleSide, Character, DamageType, Element, Masks, Trigger};
 use crate::parts::unit::enemy::EnemyClass;
 use crate::stage::squad::Request;
-use crate::stage::{SpConfig, SpSource};
 use crate::trace::Event;
 use serde_json::json;
 use std::sync::Arc;
@@ -223,11 +223,12 @@ fn an_operator_without_hp_goes_on_with_its_state_and_its_buffs() {
         b.put(id, None, buff);
         let zero = Fp::from(0);
         b.unit_mut(id).hp = zero;
-        b.unit_mut(id).start_sp(&SpConfig {
+        b.unit_mut(id).start_sp(&Recovery {
             cost: 9,
             initial: 0,
-            source: SpSource::Time,
-            increment: Fp::from(1),
+            charges: 1,
+            kinds: 1,
+            increments: [Fp::from(1); 4],
             recovers_during_effect: false,
         });
         b.tick_unit(id, Fp::from(1));
@@ -573,8 +574,10 @@ fn each_switch_of_a_kill_has_its_own_end() {
 
     let waits = |field: &str| refused(instant_kill().but(field, json!(true)));
     let because = |field: &str, why: &str| (field.to_owned(), why.to_owned());
-    let reborn = because("_skipReborn", "require false before T10");
-    assert_eq!(waits("_skipReborn"), reborn);
+    assert_eq!(
+        ended(&["_skipReborn"]),
+        target(Reason::HpZero, "target", false)
+    );
     let rally = because("_withdrawIfRallyPoint", "require false before T11");
     assert_eq!(waits("_withdrawIfRallyPoint"), rally);
 }

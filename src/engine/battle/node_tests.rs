@@ -618,7 +618,6 @@ fn attempt(lists: &[(BuffEvent, Vec<Act>)]) -> (Arc<Blackboard>, String, Vec<Fai
     };
     templates.own = Own {
         abilities: Ok((0..64).map(castable).collect()),
-        enters_state: false,
     };
     let to = Subject { own: true };
     let user = User {

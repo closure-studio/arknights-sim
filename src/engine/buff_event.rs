@@ -159,7 +159,7 @@ events! {
     17 AbilityFinish "ON_ABILITY_FINISH" ALWAYS Owner [Ability] 0 Nothing None;
     18 AbilitySpellOn "ON_ABILITY_SPELL_ON" ALWAYS Owner [Ability] 0 Nothing None;
     19 AbilityCastOnTarget "ON_ABILITY_CAST_ON_TARGET" ALWAYS Pushed [Ability, Target] 0 Nothing None;
-    20 SkillFinish "ON_SKILL_FINISH" ALWAYS Owner [Ability] 0 Nothing Some("T10");
+    20 SkillFinish "ON_SKILL_FINISH" ALWAYS Owner [Ability] 0 Nothing None;
     21 AfterOutputDamage "ON_AFTER_OUTPUT_DAMAGE" ALWAYS Owner [Modifier] 2 Nothing None;
     22 OutputAtkOrHeal "ON_OUTPUT_ATK_OR_HEAL" ALWAYS Owner [Ability] 2 Nothing None;
     23 AfterAttack "ON_AFTER_ATTACK" ALWAYS Owner [Ability] 0 Nothing None;
@@ -172,7 +172,7 @@ events! {
     30 AbnormalFlagDirty "ON_ABNORMAL_FLAG_DIRTY" ALWAYS Owner [] 0 Nothing None;
     31 AfterCalculateDamage "ON_AFTER_CALCULATE_DAMAGE" ALWAYS Pushed [Target] 2 Nothing None;
     32 BuffLateEnable "ON_BUFF_LATE_ENABLE" OWN Owner [] 0 Nothing None;
-    33 SkillStart "ON_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
+    33 SkillStart "ON_SKILL_START" ALWAYS Owner [Ability] 0 Nothing None;
     34 OwnerReachExit "ON_OWNER_REACH_EXIT" UNASKED Owner [MainTarget] 0 Nothing None;
     35 OwnerPostBorn "ON_OWNER_POST_BORN" UNASKED Owner [] 0 Nothing None;
     36 OtherBuffStart "ON_OTHER_BUFF_START" HEARD Owner [MainBuff] 0 Nothing None;
@@ -204,7 +204,7 @@ events! {
     62 EnterLevitateState "ON_ENTER_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     63 BeforeExitLevitateState "ON_BEFORE_EXIT_LEVITATE_STATE" HEARD Owner [] 0 Nothing Some("T12");
     64 EntityWillOverlap "ON_ENTITY_WILL_OVERLAP" HEARD Pushed [Target] 0 Nothing Some("T11");
-    65 SkillCastSucceed "ON_SKILL_CAST_SUCCEED" HEARD Owner [Ability] 0 Nothing Some("T10");
+    65 SkillCastSucceed "ON_SKILL_CAST_SUCCEED" HEARD Owner [Ability] 0 Nothing None;
     66 DirectionChanged "ON_DIRECTION_CHANGED" HEARD Owner [] 0 Nothing None;
     67 BeforeDirectionChange "ON_BEFORE_DIRECTION_CHANGE" HEARD Owner [] 0 Nothing None;
     68 TakeEpDamage "ON_TAKE_EP_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
@@ -219,7 +219,7 @@ events! {
     77 CooperatePlayerRevive "COOPERATE_PLAYER_REVIVE" HEARD Pushed [] 0 Nothing Some("cooperate mode");
     78 EnterUnbalancedState "ON_ENTER_UNBALANCED_STATE" HEARD Owner [] 0 Nothing Some("T12");
     79 BeforeEpBreakFinish "ON_BEFORE_EP_BREAK_FINISH" HEARD Owner [] 2 Nothing None;
-    80 ToggleSkillStart "ON_TOGGLE_SKILL_START" ALWAYS Owner [Ability] 0 Nothing Some("T10");
+    80 ToggleSkillStart "ON_TOGGLE_SKILL_START" ALWAYS Owner [Ability] 0 Nothing None;
     81 BeforeEpBreakStart "ON_BEFORE_EP_BREAK_START" HEARD Owner [] 2 Nothing None;
     82 PostTrySetHpZero "ON_POST_TRY_SET_HP_ZERO" HEARD Owner [MainBuff] 2 Nothing None;
     83 AfterOutputElementDamage "ON_AFTER_OUTPUT_ELEMENT_DAMAGE" HEARD Owner [Modifier] 2 Nothing None;
@@ -234,12 +234,12 @@ events! {
     92 OutputAtkOrHealEachSpell "ON_OUTPUT_ATK_OR_HEAL_EACH_SPELL" ALWAYS Owner [Ability] 2 Nothing None;
     93 PalsyOverflow "ON_PALSY_OVERFLOW" HEARD Pushed [] 0 Nothing Some("T12");
     94 TriggerPalsy "ON_TRIGGER_PALSY" HEARD Pushed [] 0 Nothing Some("T12");
-    95 SkillRetriggered "ON_SKILL_RETRIGGERED" ALWAYS Owner [Ability] 0 Nothing Some("T10");
+    95 SkillRetriggered "ON_SKILL_RETRIGGERED" ALWAYS Owner [Ability] 0 Nothing None;
     96 AutoChessModeChanged "ON_AUTO_CHESS_MODE_CHANGED" NEVER Owner [] 0 Nothing Some("auto chess mode");
     97 OwnerBlockModeChanged "ON_OWNER_BLOCK_MODE_CHANGED" ALWAYS Owner [] 0 Nothing Some("T12");
     98 OwnerHpFull "ON_OWNER_HP_FULL" HEARD Owner [] 2 Nothing None;
     99 ProjectileSelectTargets "ON_PROJECTILE_SELECT_TARGETS" ALWAYS Owner [Projectile] 0 Nothing Some("T9");
-    100 OwnerReborn "ON_OWNER_REBORN" UNASKED Owner [] 0 Nothing Some("T14");
+    100 OwnerReborn "ON_OWNER_REBORN" UNASKED Owner [] 0 Nothing None;
     101 SandboxV3ResourceCntChange "ON_SANDBOX_V3_RESOURCE_CNT_CHANGE" HEARD Owner [] 0 Nothing Some("sandbox V3");
     102 BlockCntChange "ON_BLOCK_CNT_CHANGE" HEARD Owner [] 0 Nothing None;
     103 SandboxV3RecipeChange "ON_SANDBOX_V3_RECIPE_CHANGE" HEARD Owner [] 0 Nothing Some("sandbox V3");
@@ -249,7 +249,7 @@ events! {
     107 ProjectileBorn "ON_PROJECTILE_BORN" HEARD Pushed [Projectile] 0 Nothing None;
     108 ProjectileHitTarget "ON_PROJECTILE_HIT_TARGET" HEARD Pushed [Projectile, Target] 0 Nothing None;
     109 OwnerBornExit "ON_OWNER_BORN_EXIT" ALWAYS Owner [] 0 Nothing None;
-    110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing Some("T10");
+    110 NightmareWake "ON_NIGHTMARE_WAKE" HEARD Owner [] 0 Nothing None;
     111 BuffBeforeFinish "ON_BUFF_BEFORE_FINISH" OWN Owner [] 0 Nothing None;
 }
 

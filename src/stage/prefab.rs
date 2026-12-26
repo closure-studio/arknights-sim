@@ -1,7 +1,7 @@
 use super::admission::{self, Rejection};
 use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::engine::UnitClass;
-use crate::entity::{BattleSide, BuffData, Capsule};
+use crate::entity::{BattleSide, Capsule};
 use crate::parts::buff::{Place, Request};
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
@@ -212,17 +212,17 @@ mod ability;
 mod animation;
 mod combat;
 mod common;
+mod flow;
 mod modes;
 mod search;
 mod skill;
 mod talent;
 mod unread;
 use combat::FighterData;
-pub(in crate::stage) use common::{ActiveCast, ActivePrefab};
+pub(in crate::stage) use common::ActivePrefab;
 pub(in crate::stage) use modes::Graph;
 pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
-pub(in crate::stage) use search::TriggerPrefab;
-pub(in crate::stage) use skill::{AttackSkill, Cast, SkillKind, SkillPrefab, Start};
+pub(in crate::stage) use skill::SkillPrefab;
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
 use unread::Seen;
 impl PrefabData {
@@ -477,12 +477,33 @@ impl PrefabData {
 
     /// The part of a module by its `resKey`.
     pub(super) fn module_part(&self, log: &Log, part: &PartPrefab) -> Checked<&ModulePart> {
-        let PartPrefab { file, path, key } = part;
+        let PartPrefab {
+            file, path, key, ..
+        } = part;
         match self.modules.get(key) {
             Some(Ok(part)) => Ok(part),
             Some(Err(broken)) => Err(log.broken(file, &format!("{path} {key} "), broken)),
             None => Err(log.refuse(file, path, Data("require this module prefab"))),
         }
+    }
+
+    pub(super) fn talent_prefab(&self, key: &str, d: &Talent) -> Option<&Judged<TalentPrefab>> {
+        let graph = self.units.get(key)?.as_ref().ok()?;
+        let i = graph.talents.iter().position(|t| std::ptr::eq(t, d))?;
+        self.talents(key).get(i)
+    }
+    pub(super) fn talent_class(
+        &self,
+        key: &str,
+        d: &Talent,
+    ) -> Option<&dyn crate::entity::TalentClass> {
+        if let Some(Ok(ModulePart::Talent(part))) = self.modules.get(key) {
+            return Some(part.1.class.as_ref());
+        }
+        self.talent_prefab(key, d)?
+            .as_ref()
+            .ok()
+            .map(|p| p.class.as_ref())
     }
 
     /// The talent that this part of the module of a member adds.
@@ -516,18 +537,15 @@ impl PrefabData {
             .and_then(|unit| unit.as_ref().ok());
         let known = known.into_iter().flat_map(|graph| &graph.talents);
         let known = known.zip(self.talents(character));
-        let active = known.filter(|(known, _)| parameters.keyed(&known.key).next().is_some());
+        let active = known.filter(|(known, _)| parameters.keyed(&known.key).is_some());
         let talents = active.flat_map(|(_, talent)| talent);
         let talents = talents.flat_map(TalentPrefab::buffs);
-        let parts = parts.talent.iter().chain(&parts.trait_ability);
+        let parts = parts.talents.iter().chain(&parts.trait_ability);
         let parts = parts.filter_map(|part| self.modules.get(&part.key)?.as_ref().ok());
         let own_trait = self.own_trait(character).into_iter();
         let own_trait = own_trait.flat_map(TraitPrefab::buffs);
         let commons = self.fighters.get(character).into_iter();
-        let commons = commons.flat_map(|f| {
-            let actives = f.actives.iter().flat_map(ActivePrefab::buffs);
-            f.commons.iter().chain(actives)
-        });
+        let commons = commons.flat_map(|f| f.actives.iter().flat_map(ActivePrefab::buffs));
         let buffs = talents.chain(own_trait).chain(commons);
         let skill = parameters.skill.as_ref();
         let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));

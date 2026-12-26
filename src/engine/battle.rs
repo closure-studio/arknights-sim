@@ -71,6 +71,7 @@ mod player;
 mod push;
 #[cfg(test)]
 mod push_tests;
+mod reborn;
 #[cfg(test)]
 mod recovery_tests;
 mod scheduler;
@@ -88,6 +89,9 @@ mod sp_tests;
 mod state;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod t10_tests;
+mod talent;
 #[cfg(test)]
 pub(super) mod talent_tests;
 mod target;

@@ -14,6 +14,7 @@ pub(crate) struct HpSwitches {
     pub force: bool,
     /// Its end tells of no killer (27C0110).
     pub no_source: bool,
+    pub skip_reborn: bool,
 }
 
 impl BattleController {
@@ -338,7 +339,11 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         mut hp: Fp,
-        HpSwitches { force, no_source }: HpSwitches,
+        HpSwitches {
+            force,
+            no_source,
+            skip_reborn,
+        }: HpSwitches,
         written: Written<'_>,
     ) {
         if !force && !self.alive(id) {
@@ -404,13 +409,15 @@ impl BattleController {
             let uid = self.instance_uid(id);
             self.record(Event::HpZero { uid });
             // Entity.OnHpZero 27C00E8.
-            self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
-            // 27C00F8.
-            let reason = match no_source {
-                true => Reason::HpZeroWithNoSource,
-                false => Reason::HpZero,
-            };
-            self.finish_me(id, reason);
+            if !self.is_reborning(id) && (skip_reborn || !self.try_reborn(id, false)) {
+                self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
+                let reason = if no_source {
+                    Reason::HpZeroWithNoSource
+                } else {
+                    Reason::HpZero
+                };
+                self.finish_me(id, reason);
+            }
         }
         // 27BDB24.
         if consumer.is_some() && self.unfinished(id) {

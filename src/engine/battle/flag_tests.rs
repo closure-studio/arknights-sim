@@ -567,9 +567,8 @@ fn a_buff_has_no_flag_that_nothing_reads() {
     let disabled = flagged("own", Flag::DisableCombat);
     b.add_buff(rangers, None, disabled).unwrap().unwrap();
     assert!(b.unit(rangers).has(Flag::DisableCombat));
-    let error = b
-        .add_buff(rangers, None, flagged("later", Flag::SkillNotActivatable))
-        .unwrap_err();
-    let rule = "require another flag, as nothing reads this one before T10";
-    assert_eq!((error.field, error.rule), ("flags", rule));
+    b.add_buff(rangers, None, flagged("skill", Flag::SkillNotActivatable))
+        .unwrap()
+        .unwrap();
+    assert!(b.unit(rangers).has(Flag::SkillNotActivatable));
 }

@@ -1,296 +1,782 @@
+//! BasicSkill: the attempt, state, cast and effect have separate lifetimes.
 use super::BattleController;
-use super::ability::{AttackHook, Channel};
-use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
-use crate::entity::{
-    AbilityRef, Casting, Character, FinishReason, Replaced, Replacement, Skill, StateMachine,
+use crate::engine::{
+    Arg, BattleEvent, BlackboardValue, BuffEvent, Flag, Fp, InstanceId, Listener, Modifier,
+    ObjectPtr, Routine, Step, UnitEvent,
+    ability::{AttackHook, Channel},
+    wait_for_fixed_seconds_fp,
 };
+use crate::entity::{
+    AbilityBuff, AbilityRef, Character, FinishReason, Finished, Recovery, Skill, SkillEvent,
+    StateMachine,
+};
+use crate::stage::SkillType;
 use crate::trace::Event;
 use std::sync::Arc;
 
+struct SkillHook;
+impl AttackHook for SkillHook {
+    fn before(&self, b: &mut BattleController, id: InstanceId, c: Channel, a: &AbilityRef) -> bool {
+        b.skill(id).class.clone().before(b, id, c, a)
+    }
+    fn after(&self, b: &mut BattleController, id: InstanceId, a: &AbilityRef, r: FinishReason) {
+        b.skill_event(id, SkillEvent::AfterAttack);
+        b.skill(id).class.clone().after(b, id, a, r);
+    }
+}
+
 impl BattleController {
-    /// `None` for an enemy and for an operator without a skill.
-    fn skill(&mut self, id: InstanceId) -> Option<&mut Skill> {
-        if self.is_enemy(id) {
-            return None;
-        }
-        self.character_mut(id).skill.as_mut()
+    pub(crate) fn has_skill(&self, id: InstanceId) -> bool {
+        !self.is_enemy(id) && self.character(id).skill.is_some()
     }
-
-    /// BasicSkill.ReduceSp 2A52138, of which the operator can hear and which it can refuse. Returns whether it
-    /// has been paid for.
-    fn pay(&mut self, id: InstanceId) -> bool {
-        let sp = self.unit(id).sp.value().raw_value();
-        let cost = self
-            .skill(id)
-            .expect("only a skill is paid for")
-            .config
-            .cost;
-        let paid = self.change_own_sp(id, -Fp::from(cost), false);
-        if paid {
-            let uid = self.instance_uid(id);
-            self.record(Event::Skill { uid, sp });
-        }
-        paid
+    pub(crate) fn skill(&self, id: InstanceId) -> &Skill {
+        self.character(id).skill.as_ref().expect("selected skill")
     }
-
-    /// ReplacementSkill._RecoverSp 2A705EC and CastSkill._RecoverSp 2A62E94: a cast that has lost its target
-    /// gives back what the skill of `id` costs, which no flag stops.
-    pub(super) fn refund_skill(&mut self, id: InstanceId) {
-        let cost = self.skill(id).expect("its cast has ended").config.cost;
-        self.change_own_sp(id, Fp::from(cost), true);
+    pub(crate) fn skill_mut(&mut self, id: InstanceId) -> &mut Skill {
+        self.character_mut(id)
+            .skill
+            .as_mut()
+            .expect("selected skill")
     }
-
-    /// A modifier of its own SP.
-    fn change_own_sp(&mut self, id: InstanceId, change: Fp, force: bool) -> bool {
-        let own = ObjectPtr::new(self, id);
-        self.apply_modifier(id, &mut Modifier::sp(change, Some(own), own), force)
+    pub(crate) fn main_skill(&self, id: InstanceId) -> AbilityRef {
+        self.skill(id).ability(self.unit(id))
     }
-
-    /// BasicSkill.IsAvailable 2A50878, for an operator that is on the field.
-    fn skill_available(&mut self, id: InstanceId) -> bool {
-        let unit = self.unit(id);
-        // ownerNotInAbnormalState 2A4DEF0.
-        let (able, sp) = (unit.can_use_ability(), unit.sp.value());
-        able && self.skill(id).is_some_and(|skill| skill.charged(sp))
+    pub(crate) fn skill_trigger(&self, id: InstanceId) -> Option<crate::engine::TriggerRef> {
+        self.skill(id)
+            .trigger
+            .map(|t| self.unit(id).triggers[t.0].clone())
     }
-
-    /// ReplacementSkill.DoCast 2A70078 and ApplyModification 2A70188: the skill of `id`, if it can be paid for,
-    /// puts its attack `by` in place of the one of the mode. Returns whether it does.
-    pub(crate) fn replace_attack(&mut self, id: InstanceId, by: Replacement) -> bool {
-        let paid = self.pay(id);
-        if paid {
-            let unit = self.unit(id);
-            let ability = unit.parts[by.ability.0].clone();
-            let trigger = by.trigger.map(|t| unit.triggers[t.0].clone());
-            self.register_replacement(id, Replaced { ability, trigger });
-            self.cast_succeeds(id);
-        }
-        paid
-    }
-
-    /// BasicSkill.OnCastSucceed 2A5271C, the last step of a cast: it has been paid for and, if it replaces an
-    /// attack, is registered (2A4EECC-2A4EEF4).
-    fn cast_succeeds(&mut self, id: InstanceId) {
-        let skill = self.skill(id).expect("it has been cast");
-        if !skill.config.recovers_during_effect {
-            self.stop_sp(id, true);
-        }
-    }
-
-    /// BasicSkill.UpdateSpRecovery 2A58F3C, at the end of each update of the operator, so after its SP have
-    /// recovered (2A52CC4), and when its attack goes back (2A6F1B8).
-    fn update_recovery(&mut self, id: InstanceId) {
-        let c = self.character(id);
-        let skill = c.skill.as_ref().expect("whoever asks has one");
-        if !skill.config.recovers_during_effect {
-            let affects = self.affecting(&skill.ability(&c.unit));
-            self.stop_sp(id, affects);
-        }
-    }
-
-    /// BasicSkill.Tick 2A56FA8, which ends the update of an operator, in BORN and in STUN too.
-    pub(crate) fn tick_skill(&mut self, id: InstanceId) {
-        if self.character(id).skill.is_none() {
-            return;
-        }
-        self.update_recovery(id);
-        let Some(skill) = &self.character(id).skill else {
-            return;
-        };
-        match &skill.cast {
-            // CastSkill.OnTick 2A53534.
-            Casting::Buff {
-                automatic: true, ..
-            } => {
-                self.use_skill(id);
+    pub(crate) fn skill_event(&mut self, id: InstanceId, event: SkillEvent) {
+        let owner = ObjectPtr::new(self, id);
+        for i in 0..self.skill(id).behaviours.len() {
+            self.skill(id).behaviours[i]
+                .0
+                .clone()
+                .event(self, id, i, event);
+            if owner.lock(self).is_none() {
+                break;
             }
-            Casting::Buff { .. } | Casting::Strike { .. } => {}
-            &Casting::Attack(by) => self.tick_attack_skill(id, by),
         }
     }
-
-    /// NextAttackOrCombatSkill.DoTick 2A6F26C: a skill with a trigger does not wait for an attack.
-    /// The trigger searches in each update without a cast of the skill, whether it is charged or not.
-    fn tick_attack_skill(&mut self, id: InstanceId, by: Replacement) {
-        let Some(trigger) = by.trigger else {
-            return;
-        };
-        if self.ability(&self.unit(id).parts[by.ability.0]).cast.active {
-            return;
-        }
-        let trigger = self.unit(id).triggers[trigger.0].clone();
-        let found = self.search_trigger(&trigger, false);
-        // A replacement that waits for its attack is not paid for again (2A7014C).
-        let waits = self.unit(id).replacement.is_some();
-        if found && !waits && self.skill_available(id) {
-            self.replace_attack(id, by);
-        }
-    }
-
     pub(crate) fn init_skill_ability(&mut self, id: InstanceId) {
-        let Some(skill) = self.character(id).skill.clone() else {
+        if !self.has_skill(id) {
             return;
-        };
-        let a = skill.ability(self.unit(id));
-        let t = match skill.cast {
-            Casting::Attack(by) => by.trigger,
-            Casting::Strike { trigger, .. } => trigger,
-            Casting::Buff { .. } => None,
-        };
-        if let Some(t) = t {
-            let t = self.unit(id).triggers[t.0].clone();
+        }
+        self.unit_mut(id).attack_hooks.skill = Some(Arc::new(SkillHook));
+        self.skill_event(id, SkillEvent::Init);
+        let a = self.main_skill(id);
+        let owner = ObjectPtr::new(self, id);
+        self.ability_mut(&a).on_start = Some(Arc::new(move |b, a| {
+            if let Some(id) = owner
+                .lock(b)
+                .filter(|&id| b.has_skill(id) && b.main_skill(id) == *a)
+            {
+                b.skill_start(id);
+            }
+        }));
+        self.ability_mut(&a).on_finish = Some(Arc::new(move |b, a, reason, _| {
+            if let Some(id) = owner
+                .lock(b)
+                .filter(|&id| b.has_skill(id) && b.main_skill(id) == *a)
+            {
+                b.skill_cast_end(id, a, reason);
+            }
+        }));
+        self.skill_event(id, SkillEvent::Assign);
+        self.skill_event(id, SkillEvent::Postprocess);
+        if let Some(t) = self.skill_trigger(id) {
             self.reset_trigger(&t, &self.targeting(&a));
         }
-        if let Casting::Attack(by) = skill.cast {
-            self.unit_mut(id).attack_hooks.skill = Some(Arc::new(by));
-        } else {
-            self.attach_ability(&a, id, self.unit(id).dummy);
+        self.skill_mut(id).state.count = 0;
+        self.skill(id).class.clone().init(self, id);
+        self.skill_event(id, SkillEvent::OnInit);
+        if self.unit(id).dummy {
+            self.skill_event(id, SkillEvent::Dummy);
         }
     }
-
-    /// CastSkill.UseSkill 2A63028, by an operation (26DD0A0, 2B5FE18) or by itself. Returns whether that
-    /// is done with; if not, nothing has changed. An aimed one that finds no target has still been in
-    /// SKILL and ended the attack, but it casts and costs nothing.
-    pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
-        // 26DD1C8, 2A53308, 2A53820.
-        if !self.alive(id) || !self.skill_available(id) {
-            return false;
+    pub(crate) fn attach_main_skill(&mut self, id: InstanceId) {
+        let a = self.main_skill(id);
+        self.attach_ability(&a, id, self.unit(id).dummy);
+    }
+    pub(crate) fn skill_born(&mut self, id: InstanceId) {
+        if !self.has_skill(id) {
+            return;
         }
-        let c = self.character(id);
-        let skill = c.skill.as_ref().expect("it is available");
-        let ability = skill.ability(&c.unit);
-        // 2688E94.
-        if !self.ready(&ability) {
-            return false;
+        if self.used_up(id) {
+            self.register_sp_stop(id, true);
         }
-        let enters = match &skill.cast {
-            &Casting::Buff { enters, .. } | &Casting::Strike { enters, .. } => enters,
-            Casting::Attack(_) => unreachable!("a replacement casts by itself"),
+        for key in self.skill(id).extra.clone() {
+            let a = self.unit(id).parts[key.0].clone();
+            self.attach_ability(&a, id, false);
+        }
+        self.skill_event(id, SkillEvent::Born);
+        self.skill(id).class.clone().born(self, id);
+    }
+    pub(crate) fn skill_located(&mut self, id: InstanceId) {
+        if self.has_skill(id) {
+            self.skill(id).class.clone().locate(self, id);
+        }
+    }
+    pub(crate) fn used_up(&self, id: InstanceId) -> bool {
+        let s = self.skill(id);
+        let count = if s.fields.global {
+            self.skill_count(id)
+        } else {
+            s.state.count
         };
-        if enters {
-            self.request_state(id, Character::SKILL);
+        s.state.maximum >= 0 && count >= s.state.maximum
+    }
+    fn register_sp_stop(&mut self, id: InstanceId, on: bool) {
+        if self.skill(id).config.recovers_during_effect {
+            self.give_flags(id, crate::entity::Provider::Skill, &[], on);
+        } else {
+            self.stop_sp(id, on);
+        }
+    }
+    pub(crate) fn update_recovery(&mut self, id: InstanceId) {
+        if !self.skill(id).config.recovers_during_effect && !self.used_up(id) {
+            self.register_sp_stop(id, self.skill_affecting(id));
+        }
+    }
+    pub(crate) fn update_sp_data(&mut self, id: InstanceId, config: Recovery, only_cost: bool) {
+        self.skill_mut(id).config = config;
+        let unit = self.unit_mut(id);
+        let period = if unit.has(Flag::SpRecoverStopped) {
+            Fp::from(0)
+        } else {
+            unit.sp_period()
+        };
+        unit.sp.update(config, only_cost, period);
+    }
+    /// BasicSkill.ReduceSp 2A52138; the minimum affects the gate, not the debit.
+    pub(crate) fn pay(&mut self, id: InstanceId) -> bool {
+        let s = self.skill(id);
+        let cost = s.config.cost;
+        if cost == 0 || s.fields.free || s.state.free {
             return true;
         }
-        self.cast_skill(id)
-    }
-
-    /// SkillState._DoStartSkill 2B74818, as the operator enters SKILL. A cast that fails ends the state.
-    pub(crate) fn start_skill(&mut self, id: InstanceId) {
-        if !self.cast_skill(id) {
-            self.request_state(id, StateMachine::DEFAULT);
+        let sp = self.unit(id).sp.value().raw_value();
+        if !self.change_own_sp(id, -Fp::from(cost), false) {
+            return false;
         }
-    }
-
-    /// CastSkill.DoCast 2A627E8, for a skill that is available. Returns whether it has been cast.
-    fn cast_skill(&mut self, id: InstanceId) -> bool {
-        let c = self.character(id);
-        let skill = c.skill.as_ref().expect("it is available");
-        let ability = skill.ability(&c.unit);
-        let owner = ObjectPtr::new(self, id);
-        let finish: crate::entity::Finished = Arc::new(move |b, _, reason, _| {
-            let Some(id) = owner.lock(b) else { return };
-            if reason == FinishReason::TargetDead {
-                b.refund_skill(id);
-            }
-            if reason != FinishReason::Interrupted && b.character(id).state() == Character::SKILL {
-                b.request_state(id, StateMachine::DEFAULT);
-            }
+        self.record(Event::Skill {
+            uid: self.instance_uid(id),
+            sp,
         });
-        let cast = if let Casting::Strike {
-            enters: true,
-            trigger,
-            searches,
-            needs,
-        } = skill.cast
-        {
-            let input = trigger.and_then(|trigger| {
-                if searches {
-                    // Due or not (2A62A7C, 2B47114).
-                    let t = self.unit(id).triggers[trigger.0].clone();
-                    self.search_trigger(&t, true);
-                    self.trigger_target(&t)
-                } else {
-                    self.trigger_target(&self.unit(id).triggers[trigger.0])
-                }
-            });
-            if needs && input.is_none() {
-                // 2A62CD4-D44.
-                return false;
-            }
-            self.cast_on(&ability, input, Some(finish), false)
-        } else {
-            self.cast_direct(&ability, Some(finish), false)
-        };
-        if cast {
-            // It has been cast, whether or not it can be paid for (2A62D64).
-            self.pay(id);
-            self.cast_succeeds(id);
+        true
+    }
+    fn change_own_sp(&mut self, id: InstanceId, change: Fp, force: bool) -> bool {
+        let own = ObjectPtr::new(self, id);
+        let mut modifier = Modifier::sp(change, Some(own), own);
+        if force && change > Fp::from(0) {
+            modifier.flags |= 4;
         }
-        cast
+        self.apply_modifier(id, &mut modifier, force)
     }
-
-    /// BasicSkill.OnOwnerFinish 2A511D4.
-    pub(crate) fn finish_skill(&mut self, id: InstanceId) {
-        self.stop_skill(id);
-        self.stop_sp(id, false);
-    }
-
-    /// Ends the cast, if one still runs. The effect goes on (`_stopAffectOnInterrupt` is 0).
-    pub(crate) fn stop_skill(&mut self, id: InstanceId) {
-        if let Some(key) = self.unit(id).combat.strike {
-            self.interrupt_ability(&self.unit(id).parts[key.0].clone());
-        }
-    }
-
-    /// Nodes.InterruptCharacterSkill 31D7F24 without any of its flags: while the skill has an effect,
-    /// its ability loses that at once.
-    pub(crate) fn interrupt_skill(&mut self, id: InstanceId) {
-        let c = self.character(id);
-        let Some(skill) = &c.skill else {
-            return;
-        };
-        let ability = skill.ability(&c.unit);
-        if self.affecting(&ability) {
-            self.stop_affect(&ability);
-        }
-    }
-
-    /// Nodes.ClearCharacterSp 3330C8C: it loses the SP that it has, and the first point takes a whole period.
     pub(crate) fn clear_sp(&mut self, id: InstanceId, force: bool) {
         self.change_own_sp(id, -self.unit(id).sp.value(), force);
         self.unit_mut(id).sp.restart();
     }
-}
-
-impl AttackHook for Replacement {
-    fn before(&self, b: &mut BattleController, id: InstanceId, _: Channel, a: &AbilityRef) -> bool {
-        if a != &b.unit(id).parts[self.ability.0] && b.skill_available(id) {
-            let ready = self.trigger.is_none_or(|t| {
-                let t = b.unit(id).triggers[t.0].clone();
-                b.search_trigger(&t, true)
-                    && (!b.trigger(&t).class.aims() || b.trigger_target(&t).is_some())
-            });
-            if ready {
-                b.replace_attack(id, *self);
+    pub(crate) fn enough(&self, id: InstanceId) -> bool {
+        let s = self.skill(id);
+        if s.fields.skip_sp && self.character(id).state() == Character::SKILL {
+            return true;
+        }
+        let cost = if s.state.minimum >= 0 {
+            s.state.minimum
+        } else if s.fields.free || s.state.free {
+            0
+        } else {
+            s.config.cost
+        };
+        Fp::from(cost).at_most(self.unit(id).sp.value())
+    }
+    fn has_irresistible_status(&self, id: InstanceId) -> bool {
+        let buffs = &self.unit(id).buffs;
+        buffs.listed().any(|uid| {
+            buffs.is_enabled(uid)
+                && !buffs.resistable(uid)
+                && [Flag::Stunned, Flag::Frozen, Flag::Doze, Flag::Levitate]
+                    .iter()
+                    .any(|&f| buffs.masks(uid).has(f))
+        })
+    }
+    /// 2B6BB90. The abnormal-state check only removes resistable effects once a next attack has a target.
+    pub(crate) fn ensure_abnormal_skill(&mut self, id: InstanceId) {
+        let u = self.unit(id);
+        if !u.has(Flag::SkillActivableInAbnormal)
+            || u.has(Flag::ForceDisarmed)
+            || !self.has_skill(id)
+            || !self.skill(id).class.next_attack()
+            || !self.skill_available(id)
+            || self.has_irresistible_status(id)
+        {
+            return;
+        }
+        let ready = |kind| self.channel(id, kind).is_some_and(|a| self.ready(&a));
+        let attack = ready(Channel::Attack);
+        let combat = ready(Channel::Combat);
+        if !attack && !combat {
+            return;
+        }
+        let found = match self.skill_trigger(id) {
+            Some(t) => self.search_trigger(&t, true),
+            None => {
+                attack
+                    && self
+                        .attack_trigger(id)
+                        .is_some_and(|t| self.search_trigger(&t, true))
+                    || combat && self.combat_target(id).is_some()
             }
+        };
+        if found {
+            self.remove_resistable_buffs(id);
+        }
+    }
+    pub(crate) fn skill_owner_ready(&self, id: InstanceId) -> bool {
+        let u = self.unit(id);
+        !u.has(Flag::SkillNotActivatable)
+            && !u.has(Flag::Silenced)
+            && (self.skill(id).fields.abnormal
+                || u.has(Flag::SkillActivableInAbnormal)
+                || u.can_use_ability() && !u.has(Flag::Levitate))
+    }
+    pub(crate) fn basic_available(&self, id: InstanceId) -> bool {
+        let s = self.skill(id);
+        s.kind != SkillType::Passive
+            && self.enough(id)
+            && self.skill_owner_ready(id)
+            && s.fields
+                .validator
+                .as_ref()
+                .is_none_or(|v| self.validator_takes(v, id, id))
+    }
+    pub(crate) fn cast_available(&self, id: InstanceId) -> bool {
+        !self.used_up(id) && self.ready(&self.main_skill(id)) && self.basic_available(id)
+    }
+    pub(crate) fn skill_available(&self, id: InstanceId) -> bool {
+        self.has_skill(id) && self.skill(id).class.available(self, id)
+    }
+    pub(crate) fn progress_action(
+        &mut self,
+        id: InstanceId,
+        action: crate::entity::ProgressAction,
+    ) -> bool {
+        for i in 0..self.skill(id).behaviours.len() {
+            if let Some(result) = self.skill(id).behaviours[i]
+                .0
+                .clone()
+                .progress(self, id, i, action)
+            {
+                return result;
+            }
+        }
+        false
+    }
+    pub(crate) fn skill_affecting(&self, id: InstanceId) -> bool {
+        let s = self.skill(id);
+        s.state.locked_progress.map_or_else(
+            || s.state.attached || self.affecting(&self.main_skill(id)),
+            |v| v.above(Fp::from(0)),
+        )
+    }
+    pub(crate) fn skill_progress(&self, id: InstanceId) -> Fp {
+        let s = self.skill(id);
+        if let Some(v) = s
+            .state
+            .locked_progress
+            .or_else(|| s.class.progress(self, id))
+        {
+            return v;
+        }
+        if s.fields.progress_sp && self.unit(id).sp.max > 0 {
+            return self.unit(id).sp.value() / Fp::from(self.unit(id).sp.max);
+        }
+        Fp::from(1) - self.ability(&self.main_skill(id)).cooldown.progress()
+    }
+    pub(crate) fn force_overload(&mut self, id: InstanceId) -> bool {
+        if !self.has_skill(id) {
+            return false;
+        }
+        let s = self.skill(id);
+        if !s.fields.overload
+            || s.state.overloaded
+            || !self.skill_affecting(id)
+            || s.state.locked_progress.is_some()
+            || s.fields.progress_sp
+        {
+            return false;
+        }
+        let half = Fp::from_float(0.5);
+        if !self.skill_progress(id).at_most(half) {
+            let a = self.main_skill(id);
+            let timer = &mut self.ability_mut(&a).cooldown;
+            timer.remaining = timer.period * half;
         }
         true
     }
-    fn after(
-        &self,
-        b: &mut BattleController,
-        id: InstanceId,
-        a: &AbilityRef,
-        reason: FinishReason,
-    ) {
-        let own = b.unit(id).parts[self.ability.0].clone();
-        if a == &own {
-            if reason == FinishReason::TargetDead {
-                b.refund_skill(id);
-            }
-            b.unregister_replacement(id, a);
-            b.update_recovery(id);
+    /// 2A52CC4: recovery precedes deferred end, silence and overload, never folded into end.
+    pub(crate) fn tick_skill(&mut self, id: InstanceId, dt: Fp) {
+        if !self.has_skill(id) {
+            return;
         }
-        b.ability_mut(&own).cooldown.make_ready();
+        let owner = ObjectPtr::new(self, id);
+        self.update_recovery(id);
+        if self.skill(id).state.waiting_end && !self.skill_affecting(id) {
+            self.skill_end(id);
+        }
+        if self.skill(id).fields.silenced && self.unit(id).has(Flag::Silenced) {
+            self.stop_skill(id);
+        }
+        if self.skill(id).fields.overload
+            && !self.skill(id).state.overloaded
+            && self.skill_affecting(id)
+        {
+            let half = Fp::from_float(0.5);
+            let remaining = self.skill_progress(id);
+            if remaining <= half && (remaining / half).above(Fp::from(0)) {
+                self.skill_mut(id).state.overloaded = true;
+                self.on_overload(&self.main_skill(id));
+            }
+        }
+        if owner.lock(self).is_none() {
+            return;
+        }
+        self.skill(id).class.clone().tick(self, id, dt);
+        if owner.lock(self).is_some() {
+            self.skill_event(id, SkillEvent::Tick(dt));
+        }
+    }
+    pub(crate) fn automatic_skill(&mut self, id: InstanceId) -> bool {
+        if !self.alive(id) || !self.skill_available(id) {
+            return false;
+        }
+        if self
+            .skill_trigger(id)
+            .is_some_and(|t| !self.search_trigger(&t, false))
+        {
+            return false;
+        }
+        !self.skill(id).state.chanting && self.skill(id).class.clone().use_skill(self, id)
+    }
+    pub(crate) fn use_auto_skill_to_target(
+        &mut self,
+        id: InstanceId,
+        target: Option<InstanceId>,
+    ) -> bool {
+        if !self.skill_available(id)
+            || self.skill(id).kind != SkillType::Auto
+            || self.skill(id).state.pending.is_some()
+            || target.is_none() && !self.allows_no_target(&self.main_skill(id))
+        {
+            return false;
+        }
+        self.skill_mut(id).state.pending = Some(target.map(|t| ObjectPtr::new(self, t)));
+        let ok = self.skill(id).class.clone().use_skill(self, id);
+        if !ok {
+            self.skill_mut(id).state.pending = None;
+        }
+        ok
+    }
+    pub(super) fn use_skill(&mut self, id: InstanceId) -> bool {
+        self.op_trig_skill(id, false, false)
+    }
+    pub(crate) fn op_trig_skill(&mut self, id: InstanceId, remote: bool, retrigger: bool) -> bool {
+        if !self.alive(id) || !self.has_skill(id) {
+            return false;
+        }
+        let s = self.skill(id);
+        if s.fields.hidden || remote && s.state.manual_only || !remote && s.fields.remote {
+            return false;
+        }
+        if retrigger {
+            return s.class.clone().retrigger(self, id);
+        }
+        if !(s.kind == SkillType::Manual && self.skill_available(id)
+            || s.class.discardable(self, id))
+        {
+            return false;
+        }
+        if !remote
+            && s.state.chanting
+            && !s
+                .behaviours
+                .iter()
+                .any(|(c, _)| c.chant(&s.board).is_some_and(|(_, stop)| stop))
+        {
+            return false;
+        }
+        s.class.clone().use_skill(self, id)
+    }
+    /// CastSkill.UseSkill 2A63028: success here can mean a state request only.
+    pub(crate) fn begin_skill(&mut self, id: InstanceId) -> bool {
+        let s = self.skill(id);
+        if self.character(id).state() == Character::BORN && !s.fields.during_born {
+            return false;
+        }
+        if !s.fields.switch {
+            return self.cast_skill(id, false);
+        }
+        if s.state.chanting {
+            self.request_state(id, StateMachine::DEFAULT);
+            return true;
+        }
+        if self.unit(id).has(Flag::SkillActivableInAbnormal) && !self.has_irresistible_status(id) {
+            self.remove_resistable_buffs(id);
+        }
+        self.request_state(id, Character::SKILL);
+        self.emit(UnitEvent::SkillUsed, id, Arg::Nothing);
+        true
+    }
+    pub(crate) fn start_skill(&mut self, id: InstanceId) {
+        if !self.has_skill(id) {
+            self.request_state(id, StateMachine::DEFAULT);
+            return;
+        }
+        self.skill_mut(id).state.escape = None;
+        let s = self.skill(id);
+        if s.state.wait.is_some() {
+            return;
+        }
+        let a = self.main_skill(id);
+        let chant = s.behaviours.iter().find_map(|(c, _)| c.chant(&s.board));
+        let key = s
+            .fields
+            .begin_down
+            .as_ref()
+            .filter(|_| self.looks_down(&a))
+            .or(s.fields.begin.as_ref())
+            .cloned();
+        let valid = s
+            .fields
+            .begin_validator
+            .as_ref()
+            .is_none_or(|v| self.validator_takes(v, id, id));
+        let stop = s.fields.force_front;
+        let check = s.fields.precheck;
+        if valid
+            && (key.is_some() || chant.is_some())
+            && self.skill_available(id)
+            && (!check
+                || self
+                    .skill_trigger(id)
+                    .is_none_or(|t| self.search_trigger(&t, false)))
+        {
+            if stop {
+                self.face_front(id);
+            }
+            self.skill_event(id, SkillEvent::BeforeAnimation);
+            if self.skill(id).fields.early_voice {
+                self.emit(BattleEvent::SkillBeginVoice, id, Arg::Nothing);
+            }
+            let time = if let Some((time, _)) = chant {
+                self.skill_mut(id).state.chanting = true;
+                time
+            } else if let Some((k, (time, speed))) =
+                key.and_then(|k| self.clip_time(id, &k).map(|t| (k, t)))
+            {
+                self.play_ability_clip(&a, &k, speed);
+                Fp::from_float(time)
+            } else {
+                Fp::from(0)
+            };
+            let owner = ObjectPtr::new(self, id);
+            let mut first = true;
+            let routine = Routine::new(move |b| {
+                if std::mem::take(&mut first) {
+                    return Step::Child(wait_for_fixed_seconds_fp(time));
+                }
+                if let Some(id) = owner
+                    .lock(b)
+                    .filter(|&id| b.has_skill(id) && b.character(id).state() == Character::SKILL)
+                {
+                    b.skill_mut(id).state.wait = None;
+                    b.skill_mut(id).state.chanting = false;
+                    b.continue_skill(id);
+                }
+                Step::Done
+            });
+            let token = self.start_battle_coroutine(None, routine);
+            self.skill_mut(id).state.wait = Some(token);
+        } else {
+            self.continue_skill(id);
+        }
+    }
+    fn continue_skill(&mut self, id: InstanceId) {
+        let a = self.main_skill(id);
+        if self.skill(id).fields.like_attack {
+            self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
+            for hook in self.unit(id).attack_hooks.talents.clone() {
+                if !hook.before(self, id, Channel::Attack, &a) {
+                    self.request_state(id, StateMachine::DEFAULT);
+                    return;
+                }
+            }
+        }
+        let escape = if self.skill(id).fields.escape {
+            self.escape_time(&a)
+        } else {
+            Fp::from(0)
+        };
+        self.skill_mut(id).state.escape = Some(escape);
+        if !self.cast_skill(id, true) {
+            self.after_skill(id, &a, FinishReason::Interrupted);
+            self.request_state(id, StateMachine::DEFAULT);
+        } else if self.ability(&a).cast.active {
+            self.reset_cooldown(&a, true);
+        }
+    }
+    fn after_skill(&mut self, id: InstanceId, a: &AbilityRef, r: FinishReason) {
+        if self.skill(id).fields.like_attack {
+            for hook in self.unit(id).attack_hooks.talents.clone() {
+                hook.after(self, id, a, r);
+            }
+        }
+    }
+    pub(crate) fn skill_once(&self, id: InstanceId, state: bool) -> Option<Finished> {
+        if !state {
+            return None;
+        }
+        let owner = ObjectPtr::new(self, id);
+        let escape = self.skill(id).state.escape.unwrap_or_default();
+        Some(Arc::new(move |b, a, r, _| {
+            let Some(id) = owner.lock(b) else { return };
+            b.after_skill(id, a, r);
+            if b.character(id).state() != Character::SKILL || r == FinishReason::Interrupted {
+                return;
+            }
+            if escape.above(Fp::from(0)) {
+                b.skill_mut(id).state.escape = Some(escape);
+            } else {
+                b.request_state(id, StateMachine::DEFAULT);
+            }
+        }))
+    }
+    pub(crate) fn tick_skill_state(&mut self, id: InstanceId, dt: Fp) {
+        let a = self.main_skill(id);
+        if !self.unit(id).can_use_ability() && !self.skill(id).class.protected(self, id) {
+            self.skill_mut(id).state.pending = None;
+            self.skill_event(id, SkillEvent::Failed);
+            self.request_state(id, StateMachine::DEFAULT);
+            return;
+        }
+        if let Some(left) = self
+            .skill(id)
+            .state
+            .escape
+            .filter(|t| !self.ability(&a).cast.active && t.above(Fp::from(0)))
+        {
+            self.skill_mut(id).state.escape = Some(left - dt);
+            if (left - dt).at_most(Fp::from(0)) {
+                self.request_state(id, StateMachine::DEFAULT);
+            }
+        }
+    }
+    pub(crate) fn cast_skill(&mut self, id: InstanceId, state: bool) -> bool {
+        if !self.skill_available(id) {
+            return false;
+        }
+        if !self.skill(id).class.clone().do_cast(self, id, state) {
+            self.skill_event(id, SkillEvent::Failed);
+            return false;
+        }
+        self.cast_succeeds(id);
+        true
+    }
+    /// 2A62980. An explicit empty/stale request never falls back to the trigger's target.
+    pub(crate) fn cast_main(
+        &mut self,
+        id: InstanceId,
+        state: bool,
+        cost_flags: Option<u32>,
+    ) -> bool {
+        if !self.alive(id) || !self.enough(id) {
+            return false;
+        }
+        let request = self.skill_mut(id).state.pending.take();
+        let a = self.main_skill(id);
+        let trigger = self.skill_trigger(id);
+        if let Some(t) = trigger
+            .as_ref()
+            .filter(|_| self.skill(id).fields.force_search)
+        {
+            self.search_trigger(t, true);
+        }
+        let target = if let Some(ptr) = request {
+            let found = ptr.and_then(|p| p.lock(self));
+            if found.is_none() && !self.allows_no_target(&a) {
+                return false;
+            }
+            found
+        } else if let Some(t) = trigger {
+            let found = self.trigger_target(&t);
+            let fields = &self.skill(id).fields;
+            if found.is_none() && (fields.precheck || !fields.no_target) {
+                return false;
+            }
+            found
+        } else {
+            None
+        };
+        if let Some(flags) = cost_flags {
+            if !self.pay(id) {
+                return false;
+            }
+            let cost = self.skill(id).board.int("cost").unwrap_or(0).max(0);
+            if cost != 0 {
+                self.modify_cost_with(Some(id), -cost, flags);
+            }
+        }
+        let once = self.skill_once(id, state);
+        let cast = if let Some(target) = target {
+            self.cast_on(&a, Some(target), once, false)
+        } else {
+            self.cast_direct(&a, once, false)
+        };
+        if cast && cost_flags.is_none() {
+            self.pay(id);
+        }
+        cast
+    }
+    pub(crate) fn skill_start(&mut self, id: InstanceId) {
+        let s = &mut self.skill_mut(id).state;
+        s.waiting_end = false;
+        s.overloaded = false;
+        s.reported = false;
+        if self.unit(id).has(Flag::SkillActivableInAbnormal) {
+            self.remove_resistable_buffs(id);
+        }
+        self.notify_ability(&self.main_skill(id), BuffEvent::SkillStart);
+        self.emit(UnitEvent::SkillStart, id, Arg::Nothing);
+        self.skill_event(id, SkillEvent::Start);
+        if self.skill(id).fields.early_end {
+            let owner = ObjectPtr::new(self, id);
+            let l: Listener = Arc::new(move |b, _| {
+                if let Some(id) = owner.lock(b) {
+                    b.notify_skill_end(id);
+                }
+            });
+            self.unit_mut(id)
+                .events
+                .listen(UnitEvent::AttackFinished, true, &l);
+            self.skill_mut(id).state.early = Some(l);
+        }
+    }
+    pub(crate) fn cast_succeeds(&mut self, id: InstanceId) {
+        if !self.skill(id).config.recovers_during_effect {
+            self.register_sp_stop(id, true);
+        }
+        self.skill_mut(id).state.count += 1;
+        self.count_skill(id);
+        if self.used_up(id) {
+            self.register_sp_stop(id, true);
+            self.unit_mut(id).sp.retime(Fp::from(0));
+        }
+        self.skill_event(id, SkillEvent::Succeed);
+        self.notify_ability(&self.main_skill(id), BuffEvent::SkillCastSucceed);
+        self.emit(BattleEvent::SkillCastSucceed, id, Arg::Nothing);
+        if std::mem::take(&mut self.skill_mut(id).state.retrigger_pending) {
+            self.skill(id).class.clone().retrigger(self, id);
+        }
+    }
+    fn skill_cast_end(&mut self, id: InstanceId, a: &AbilityRef, r: FinishReason) {
+        if self.skill_affecting(id) {
+            self.skill_mut(id).state.waiting_end = true;
+        } else {
+            self.skill_end(id);
+        }
+        let s = self.skill(id);
+        let refund = s.fields.refund
+            && r == FinishReason::TargetDead
+            && self.at_precast(a)
+            && (!s.class.next_attack()
+                || self.has_replacement(id, crate::entity::Registrant::Skill));
+        let reset = s.fields.reset;
+        if refund {
+            self.refund_skill(id);
+        }
+        if reset {
+            self.reset_cooldown(a, false);
+        }
+    }
+    pub(super) fn refund_skill(&mut self, id: InstanceId) {
+        let cost = self.skill(id).config.cost;
+        if cost != 0 {
+            self.change_own_sp(id, Fp::from(cost), true);
+        }
+    }
+    fn notify_skill_end(&mut self, id: InstanceId) {
+        self.skill_mut(id).state.reported = true;
+        self.notify_ability(&self.main_skill(id), BuffEvent::SkillFinish);
+        self.emit(UnitEvent::SkillEnd, id, Arg::Nothing);
+    }
+    pub(crate) fn skill_end(&mut self, id: InstanceId) {
+        let s = &mut self.skill_mut(id).state;
+        s.waiting_end = false;
+        s.overloaded = false;
+        if let Some(l) = s.early.take() {
+            self.unit_mut(id)
+                .events
+                .forget(UnitEvent::AttackFinished, &l);
+        }
+        if !self.skill(id).state.reported {
+            self.notify_skill_end(id);
+        }
+        self.skill_event(id, SkillEvent::End);
+    }
+    pub(crate) fn finish_skill(&mut self, id: InstanceId) {
+        if !self.has_skill(id) {
+            return;
+        }
+        self.stop_skill(id);
+        self.skill(id).class.clone().finish(self, id);
+        let a = self.main_skill(id);
+        self.detach_ability(&a);
+        self.skill_mut(id).state.waiting_end = false;
+        self.register_sp_stop(id, false);
+        self.skill_event(id, SkillEvent::Leave);
+        self.ability_mut(&a).on_start = None;
+        self.ability_mut(&a).on_finish = None;
+    }
+    pub(crate) fn stop_skill(&mut self, id: InstanceId) {
+        if !self.has_skill(id) {
+            return;
+        }
+        if let Some(token) = self.skill_mut(id).state.wait.take() {
+            self.stop_battle_coroutine(token);
+        }
+        self.skill_mut(id).state.chanting = false;
+        let a = self.main_skill(id);
+        self.interrupt_ability(&a);
+        if self.skill(id).fields.stop_on_interrupt {
+            self.stop_affect(&a);
+        }
+    }
+    pub(crate) fn interrupt_skill(&mut self, id: InstanceId) {
+        if self.has_skill(id) {
+            self.interrupt_ability(&self.main_skill(id));
+        }
+    }
+    pub(crate) fn discard_skill(&mut self, id: InstanceId, refresh: bool) {
+        for data in self.skill(id).discard.clone() {
+            let board = self.skill(id).board.clone();
+            self.new_buff(id, Some(id), &AbilityBuff { data, board });
+        }
+        let a = self.main_skill(id);
+        self.stop_affect(&a);
+        self.reset_cooldown(&a, false);
+        if refresh {
+            self.finish_buffs(id);
+        }
+    }
+    pub(crate) fn update_skill_selector(
+        &mut self,
+        id: InstanceId,
+        key: &str,
+        value: BlackboardValue,
+    ) {
+        let a = self.main_skill(id);
+        self.assign_ability_board(&a, key, value);
+        self.update_selector(&a);
     }
 }

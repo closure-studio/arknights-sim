@@ -1194,7 +1194,7 @@ fn the_ended_buffs_finish_after_the_walk_over_the_buffs_of_the_attacker() {
         .talents
         .iter()
         .filter(|t| t.mode == Some(0))
-        .flat_map(|t| &t.abilities)
+        .flat_map(|t| &t.ability)
         .find(|k| !op.combat.abilities[k.0].meta.passive.is_empty())
         .unwrap();
     let scale = passive("scale", BuffEvent::CalculateDamage, vec![atk_scale(2.)]);

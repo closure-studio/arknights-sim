@@ -73,8 +73,22 @@ pub struct Talent {
     pub(in crate::stage) skills: Vec<i32>,
     /// `_applyTalentScale`: the `talent_scale` of the selected skill multiplies its numbers.
     pub(in crate::stage) scaled: bool,
-    /// The first set switch that joins its board with the selected skill's in another way.
-    pub(in crate::stage) skill_switch: Option<&'static str>,
+    pub(in crate::stage) scale_keys: Option<Vec<String>>,
+    pub(in crate::stage) scale_modes: Vec<i32>,
+    pub(in crate::stage) numbers: bool,
+    pub(in crate::stage) strings: bool,
+    pub(in crate::stage) influence: bool,
+    pub(in crate::stage) raw: bool,
+    pub(in crate::stage) borrow_range: bool,
+    pub(in crate::stage) write_range: bool,
+    pub(in crate::stage) override_parent: bool,
+    pub(in crate::stage) override_default: bool,
+    pub(in crate::stage) cross_mode: bool,
+    pub(in crate::stage) explicit_key: bool,
+    pub(in crate::stage) object: String,
+    pub(in crate::stage) parent: Vec<usize>,
+    pub(in crate::stage) order: Vec<usize>,
+    pub(in crate::stage) attack_index: Option<ModeIndices>,
 }
 
 /// What a unit prefab configures by reference.
@@ -83,6 +97,9 @@ pub(in crate::stage) struct Graph {
     pub abilities: Vec<UnitAbility>,
     /// In hierarchy order, which is the order of assignment.
     pub talents: Vec<Talent>,
+    pub direction: Vec<usize>,
+    pub bodies: Vec<Vec<usize>>,
+    pub flow: Vec<super::flow::Formula>,
 }
 
 enum SelectorSource {
@@ -131,11 +148,6 @@ pub(super) fn is_range(class: &str) -> bool {
     class.strip_prefix("Torappu.Battle.").is_some_and(|n| {
         n.contains("Range") && !n.contains("Selector") && !n.starts_with("Abilities.")
     })
-}
-
-/// Whether the class is a part of what finds targets: a trigger, a selector or a range.
-pub(super) fn finds(class: &str) -> bool {
-    selector_source(class).is_some() || is_selector(class) || is_range(class)
 }
 
 impl<'a> Slot<'a, '_> {
@@ -201,20 +213,21 @@ impl<'a> Slot<'a, '_> {
 }
 
 /// The modes that an index and its extra ones name.
-pub(super) struct ModeIndices {
-    index: i32,
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::stage) struct ModeIndices {
+    pub(in crate::stage) index: i32,
     extra: Vec<i32>,
 }
 
 impl ModeIndices {
-    pub fn read(d: &Slot<'_, '_>, index: &'static str, extra: &'static str) -> Result<Self> {
+    pub(super) fn read(d: &Slot<'_, '_>, index: &'static str, extra: &'static str) -> Result<Self> {
         Ok(Self {
             index: d.get(index)?.typed("int")?.int()?,
             extra: integers(&d.get(extra)?)?,
         })
     }
 
-    pub fn attack(d: &Slot<'_, '_>) -> Result<Self> {
+    pub(super) fn attack(d: &Slot<'_, '_>) -> Result<Self> {
         let extra = "_extraAttackBlackboardModeIndices";
         Self::read(d, "_attackBlackboardModeIndex", extra)
     }
@@ -230,7 +243,7 @@ impl ModeIndices {
     }
 }
 
-fn integers(slot: &Slot<'_, '_>) -> Result<Vec<i32>> {
+pub(super) fn integers(slot: &Slot<'_, '_>) -> Result<Vec<i32>> {
     slot.elements()?.map(|n| n.typed("int")?.int()).collect()
 }
 
@@ -264,6 +277,22 @@ pub(super) fn lone_talent(h: &Hierarchy<'_>) -> Result<Option<(Talent, i32)>> {
     found.map(read).transpose()
 }
 
+pub(super) fn sub_talents(h: &Hierarchy<'_>) -> Result<Vec<Talent>> {
+    h.components
+        .values()
+        .filter(|c| c.name.ends_with(".ConstrainedTalent"))
+        .map(|c| {
+            let ability = h
+                .components
+                .values()
+                .find(|a| a.owner == c.owner && is_ability(a))
+                .map(Ability::read)
+                .transpose()?;
+            talent(h, c, &[], ability.map(Arc::new))
+        })
+        .collect()
+}
+
 fn talent(
     h: &Hierarchy<'_>,
     c: &Component<'_>,
@@ -279,30 +308,32 @@ fn talent(
     let mut attack_modes = Vec::new();
     let mut default_mode = None;
     let mut scaled = false;
-    let mut skill_switch = None;
+    let mut attack_index = None;
+    let mut scale_keys = None;
+    let mut scale_modes = Vec::new();
+    let flag = |name| -> Result<bool> { Ok(d.declares(name) && d.flag(name)? != 0) };
     // Exactly the Talent subclasses override GenerateAttackBlackboard; the base returns null.
     if d.declares("_attackBlackboardModeIndex") {
         let attack = ModeIndices::attack(d)?;
         attack_modes = (0..owners.len())
             .filter(|&i| mode.is_none_or(|m| m == i) && attack.feeds(i))
             .collect();
+        attack_index = Some(attack);
         let index = d.get("_defaultModeIndex")?.typed("int")?.int()?;
         let index = usize::try_from(index).ok().filter(|_| mode.is_none());
-        default_mode = index.filter(|&index| index < owners.len());
+        default_mode = index.filter(|&index| owners.is_empty() || index < owners.len());
         // BasicTalent._CreateBlackboard (2A77F20) reads the skill's board.
         scaled = d.flag("_applyTalentScale")? != 0;
-        for (name, applies) in [
-            // Those that keep a key or a mode out of the scale (2A78C5C, 2A86A78).
-            ("_scaleCertainKeyFlag", scaled),
-            ("_scaleCertainMode", scaled),
-            ("_applyBlackboardBySkill", true),
-            ("_applyStrBlackboardBySkill", true),
-            // Character._PreprocessTalents (2B6C2C8) adds root talents to it.
-            ("_influenceSkillBlackboard", mode.is_none()),
-        ] {
-            if d.flag(name)? != 0 && applies {
-                skill_switch.get_or_insert(name);
-            }
+        if flag("_scaleCertainKeyFlag")? {
+            scale_keys = Some(
+                d.get("_scaleCertainKeyList")?
+                    .elements()?
+                    .map(|s| s.field.string().map(str::to_owned))
+                    .collect::<Result<_>>()?,
+            );
+        }
+        if flag("_scaleCertainMode")? {
+            scale_modes = integers(&d.get("_scaleModeIndices")?)?;
         }
     }
     Ok(Talent {
@@ -320,8 +351,32 @@ fn talent(
         default_mode,
         skills: integers(&d.get("_checkValidBySkillIndex")?)?,
         scaled,
-        skill_switch,
+        scale_keys,
+        scale_modes,
+        attack_index,
+        numbers: flag("_applyBlackboardBySkill")?,
+        strings: flag("_applyStrBlackboardBySkill")?,
+        influence: flag("_influenceSkillBlackboard")?,
+        raw: flag("_fromRawDataToSkill")?,
+        borrow_range: flag("_applyTalentRange")?,
+        write_range: flag("_writeRangeIdToProjectileBlackboard")?,
+        override_parent: flag("_overwriteParentRangeId")?,
+        override_default: flag("_overrideDefaultRangeId")?,
+        cross_mode: flag("_affectWhenNotRootTalent")?,
+        explicit_key: !name.is_empty(),
+        object: h.nodes[c.owner].name.into(),
+        order: path(h, c.owner),
+        parent: h.nodes[c.owner]
+            .parent
+            .map(|i| path(h, i))
+            .unwrap_or_default(),
     })
+}
+
+fn path(h: &Hierarchy<'_>, node: usize) -> Vec<usize> {
+    let mut path: Vec<_> = h.chain(node).collect();
+    path.reverse();
+    path
 }
 
 /// The root unit's modes in list order, and its talents.
@@ -346,7 +401,7 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
     };
     let list = unit.data.get("_modes")?;
     let mut owners = Vec::new();
-    let modes = list
+    let modes: Vec<UnitMode> = list
         .elements()?
         .map(|slot| {
             let mode = slot
@@ -396,7 +451,33 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
             talent(h, c, &owners, ability)
         })
         .collect::<Result<_>>()?;
+    let direction = h
+        .nodes
+        .iter()
+        .position(|n| n.name == "Direction")
+        .map(|i| path(h, i))
+        .unwrap_or_else(|| path(h, 0));
+    let bodies = modes
+        .iter()
+        .zip(&owners)
+        .map(|(mode, &owner)| {
+            let c = &h.components[&h.ids[&mode.path_id]];
+            let body = c
+                .data
+                .get("_bodyTransform")
+                .and_then(|s| s.target(&h.ids))?;
+            Ok(path(
+                h,
+                body.and_then(|k| h.components.get(&k))
+                    .map_or(owner, |c| c.owner),
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let flow = super::flow::read(h, unit)?;
     Ok(Graph {
+        direction,
+        bodies,
+        flow,
         modes,
         abilities: others,
         talents,

@@ -95,16 +95,34 @@ impl crate::entity::Combat {
         mode: Option<usize>,
         dummy: bool,
         passives: Vec<crate::entity::AbilityBuff>,
-    ) -> crate::stage::ActiveTalent {
-        let abilities = passives
-            .into_iter()
-            .map(|buff| self.passive(buff))
+    ) -> crate::entity::TalentSpec {
+        let mut passives = passives.into_iter();
+        let key = self.passive(passives.next().expect("one passive"));
+        let meta = Arc::make_mut(&mut self.abilities[key.0].meta);
+        meta.passive = meta
+            .passive
+            .iter()
+            .cloned()
+            .chain(passives.map(|b| b.data))
             .collect();
-        crate::stage::ActiveTalent {
-            mode,
-            dummy,
-            abilities,
-        }
+        talent(key, mode, dummy)
+    }
+}
+pub(super) fn talent(
+    key: ComponentKey,
+    mode: Option<usize>,
+    dummy: bool,
+) -> crate::entity::TalentSpec {
+    let data = assignment();
+    crate::entity::TalentSpec {
+        class: Arc::new(crate::parts::talent::Ordinary),
+        ability: Some(key),
+        mode,
+        dummy,
+        trigger: None,
+        grants: vec![],
+        raw: data.board.clone(),
+        data,
     }
 }
 impl crate::entity::ModeSpec {
@@ -743,6 +761,8 @@ fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remaind
     b.register_replacement(
         id,
         Replaced {
+            by: crate::entity::Registrant::Talent(0),
+            cancel_on_miss: false,
             ability: other.clone(),
             trigger: None,
         },
@@ -770,6 +790,8 @@ impl AttackHook for SwitchAttack {
         b.register_replacement(
             id,
             Replaced {
+                by: crate::entity::Registrant::Talent(1),
+                cancel_on_miss: false,
                 ability: self.next.clone(),
                 trigger: None,
             },

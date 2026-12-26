@@ -72,8 +72,7 @@ fn a_mode_has_the_range_of_the_talent_below_it() {
     assert_eq!(ranges(&flag(json!(0.5))), (own, String::new()));
     let (none, error) = ranges(&flag(json!(0)));
     assert_eq!(none, [None, None, None]);
-    let rule = "rangeId: require none, or talent_override_rangeid_flag";
-    assert!(error.contains(rule), "{error}");
+    assert!(error.is_empty(), "{error}");
 
     // The range that a skill gives the mode comes first, if it has one.
     let skill = "skchr_kazema_2";

@@ -29,7 +29,6 @@ pub(crate) struct Count {
     triggered: bool,
 }
 impl Count {
-    #[cfg_attr(not(test), expect(dead_code, reason = "T10 skill reset"))]
     pub fn reset(&mut self) {
         self.ready_to_reset = false;
         self.used = 0;

@@ -39,10 +39,6 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
     fn period(&self) -> u32 {
         0
     }
-    /// Whether what it finds is a target, which an attack needs.
-    fn aims(&self) -> bool {
-        true
-    }
     /// Whether its selector finds tiles instead of units.
     fn finds_tiles(&self) -> bool {
         false
