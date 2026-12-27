@@ -131,7 +131,10 @@ pub(in crate::parts) fn emit(
         &events,
         Data("require an event of a projectile"),
     );
-    let actions = node.get("_actions").and_then(|field| list(field, site));
+    let caches = node.bool("_cacheAtkToActions")?;
+    let actions = node
+        .get("_actions")
+        .and_then(|field| list(field, &mut site.nested(caches)));
     let mut buffs = Vec::new();
     let given = node.get("_buffDataList")?;
     if !given.value.is_null() {
@@ -171,7 +174,7 @@ pub(in crate::parts) fn emit(
         event: event?,
         actions: actions?,
         more_actions: !flag("_overwriteActions")?,
-        caches: flag("_cacheAtkToActions")?,
+        caches,
         buffs,
         more_buffs: !flag("_overwriteBuffs")?,
         board: extra.then_some(!own_board),

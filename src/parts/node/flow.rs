@@ -86,6 +86,8 @@ pub(in crate::parts) fn if_else(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
+    // 32E3624 runs the selected branch without preprocessing it.
+    let site = &mut site.nested(false);
     let condition = node.get("_conditionNode").and_then(|condition| {
         if condition.value.is_null() {
             return Ok(Vec::new());

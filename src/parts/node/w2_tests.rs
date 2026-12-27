@@ -59,7 +59,10 @@ fn parent(b: &BattleController, id: InstanceId) -> Snapshot {
     s
 }
 
-fn templates(names: &[&str], board: &Blackboard) -> BTreeMap<String, super::BuffTemplate> {
+fn templates(
+    names: &[&str],
+    board: &Blackboard,
+) -> Result<BTreeMap<String, super::BuffTemplate>, crate::read::LoadError> {
     const FILE: &str = "data/battle/buff_template_data.json";
     static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
     Log::load(|log| {
@@ -82,7 +85,6 @@ fn templates(names: &[&str], board: &Blackboard) -> BTreeMap<String, super::Buff
         }
         Ok(t.read)
     })
-    .unwrap()
 }
 
 fn load(
@@ -90,7 +92,7 @@ fn load(
     event: BuffEvent,
     board: &Blackboard,
 ) -> (BattleController, InstanceId, InstanceId, ActionList) {
-    let loaded = templates(names, board);
+    let loaded = templates(names, board).unwrap();
     let list = loaded[names[0]].lists[&event].clone();
     let (b, from, to) = edited_neighbours(|run| run.templates.extend(loaded));
     (b, from, to, list)
@@ -160,6 +162,148 @@ fn asbest_checks_normal_and_magical_independently() {
         );
         s.modifier.attack_type = attack;
         assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(passes));
+    }
+}
+
+fn slow_from(b: &mut BattleController, source: InstanceId, target: InstanceId) -> Snapshot {
+    let key = "sluggish[inf]";
+    let slow = Log::load(|log| {
+        BuffTable::new(Path::new("data")).entry(
+            User {
+                log,
+                file: Path::new("data/buff_table.json"),
+                path: key,
+            },
+            key,
+            &Blackboard::default(),
+            |_, _| {},
+        )
+    })
+    .unwrap();
+    let mut s = b.snapshot();
+    s.source = Some(source);
+    s.target = Some(target);
+    s.buff = Some(
+        b.create_buff((target, s.source), &slow, Blackboard::default(), None, None)
+            .unwrap(),
+    );
+    s
+}
+
+#[test]
+fn boundary_nearl_branches_use_live_damage_not_a_projectile_cache() {
+    let board = Blackboard::default();
+    let (mut b, from, _, list) = load(
+        &["nearl2_s_3[damage]", "empty"],
+        BuffEvent::BuffStart,
+        &board,
+    );
+    let to = first_enemy(&mut b);
+    let mut s = slow_from(&mut b, from, to);
+    let h = b.boards.insert(board);
+    for (blocker, kind) in [
+        (ObjectPtr::NULL, DamageType::Physical),
+        (ObjectPtr::new(&b, from), DamageType::Pure),
+    ] {
+        let mut b = b.clone();
+        b.enemy_mut(to).blocker = blocker;
+        let info = AttackInfo::new(b.unit(from).atk(), kind, Fp::from(1));
+        let expected = b.unit(to).calculate(&info, Some(b.unit(from)));
+        let before = b.unit(to).max_hp();
+        b.unit_mut(to).hp = before;
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        assert_eq!(before - b.unit(to).hp, expected);
+    }
+}
+
+#[test]
+fn boundary_only_direct_preprocessed_hits_need_a_cache() {
+    use crate::stage::{AssetKind, prefab::shipped::Shipped};
+    let shipped = Shipped::open();
+    let carrier = shipped
+        .ability(AssetKind::Enemy, "enemy_1067_snslime_2", "BslimeTalent_1")
+        .err()
+        .unwrap();
+    for (why, field) in [
+        (carrier, "_projectileActions.SerializedState[0].$type"),
+        (
+            shipped.projectile("projectile_chr_rosmon_s1").unwrap_err(),
+            "_actions.SerializedState[3].$type",
+        ),
+    ] {
+        let reason =
+            format!("{field}: require AdvancedApplyDamage without projectile preprocessing");
+        assert!(why.to_string().contains(&reason), "{why}");
+    }
+    for key in [
+        "projectile_chr_ines_guard_back",
+        "projectile_enemy_shchmr_fire_damage",
+        "projectile_enemy_shchmr_fire",
+    ] {
+        shipped.projectile(key).unwrap();
+    }
+}
+
+#[test]
+fn boundary_ayer_spell_hits_without_projectile_preprocessing() {
+    use crate::stage::{AssetKind, prefab::shipped::Shipped};
+    let ability = Shipped::open()
+        .ability(
+            AssetKind::Skill,
+            "skchr_ayer_2",
+            "AnimatedActionToTargetAbility",
+        )
+        .unwrap();
+    let spell = ability
+        .specs
+        .last()
+        .unwrap()
+        .class
+        .concrete()
+        .downcast_ref::<crate::parts::ability::action::ToTarget>()
+        .unwrap();
+    let (mut b, from, to) = edited_neighbours(|_| {});
+    b.remove_buff_by_key(to, "moeshd_t_1[aura]");
+    let board = b.boards.insert(skill("skchr_ayer_2"));
+    let mut s = b.snapshot();
+    s.source = Some(from);
+    s.target = Some(to);
+    let before = b.unit(to).hp;
+    assert!(b.run_actions(&spell.actions, Some(&board), FROM_ABILITY, &mut s));
+    assert!(b.unit(to).hp < before);
+}
+
+#[test]
+fn boundary_ulika_turns_the_givers_range_with_the_owner_and_excludes_the_owner() {
+    let board = talent("char_4091_ulika", 0, 0).attack();
+    let (mut b, owner, source, list) =
+        load(&["ulika_t_1[stun]", "empty"], BuffEvent::BuffStart, &board);
+    let mut s = slow_from(&mut b, source, owner);
+    let h = b.boards.insert(board);
+    for (dir, hit) in [(2, false), (0, true)] {
+        let mut b = b.clone();
+        b.set_direction(owner, dir);
+        assert!(list.node(0).execute(&mut b, Some(&h), BUFF, &mut s));
+        assert!(!b.unit(owner).stunned());
+        assert_eq!(b.unit(source).stunned(), hit);
+    }
+    b.finish_me(source, crate::engine::Reason::Withdraw);
+    assert!(!list.node(0).execute(&mut b, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn boundary_akkord_reads_the_range_and_child_aoe_before_the_effect() {
+    let board = skill("skchr_akkord_2").attack();
+    let loaded = templates(&["akkord_s_2[aoe]", "akkord_s_2[aoe_damage]"], &board);
+    if LEVEL_INPUTS.effects.is_some() {
+        loaded.unwrap();
+    } else {
+        let why = loaded.err().unwrap();
+        assert_eq!(why.failures().len(), 1, "{why}");
+        assert!(
+            why.to_string().contains("akkord_skill_02_range_01"),
+            "{why}"
+        );
     }
 }
 
@@ -304,14 +448,18 @@ fn medic2_uses_a_fixed_heal_unless_heal_free() {
     }
 }
 
-#[test]
-fn phatom_counts_board_applications_and_zero_still_succeeds() {
-    let board = Log::load(|log| {
+fn skill(key: &str) -> Blackboard {
+    Log::load(|log| {
         let file = Path::new("data/excel/skill_table.json");
-        let row = Table::new(file.into()).get(log, "skchr_phatom_2")?.unwrap();
+        let row = Table::new(file.into()).get(log, key)?.unwrap();
         Blackboard::read(&Field::root(log, file, &row["levels"][0]["blackboard"]))
     })
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn phatom_counts_board_applications_and_zero_still_succeeds() {
+    let board = skill("skchr_phatom_2");
     let (mut b, id, _, list) = load(
         &["phatom_s_2", "phatom_s_2[atk]", "switch_mode_after_attack"],
         BuffEvent::BuffStart,
@@ -440,7 +588,7 @@ fn muwork_marks_the_giver_only_when_attack_finds_a_recipient() {
     run.initial = run.cap;
     let board = Blackboard::default();
     let key = "muwork_withdraw";
-    let loaded = templates(&[key, "muwork_target[get_mark]", "empty"], &board);
+    let loaded = templates(&[key, "muwork_target[get_mark]", "empty"], &board).unwrap();
     let list = loaded[key].lists[&BuffEvent::BuffStart].clone();
     run.templates.extend(loaded);
     let mut b = BattleController::new(0);
