@@ -493,7 +493,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             own,
         )
     }
-    fn actions(&mut self) -> Checked<ActionList> {
+    fn actions(&mut self, name: &'static str) -> Checked<ActionList> {
         let Sources {
             board,
             user,
@@ -503,7 +503,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         actions(
             self.f,
             &self.c.data,
-            "_actions",
+            name,
             board,
             user,
             templates.as_deref_mut(),

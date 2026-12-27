@@ -39,8 +39,8 @@ pub(crate) trait AbilityRow: Fields {
         timed: bool,
     );
     fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
-    /// Its `_actions`.
-    fn actions(&mut self) -> Result<ActionList>;
+    /// The ActionArray in the field `name`.
+    fn actions(&mut self, name: &'static str) -> Result<ActionList>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
     /// The projectile `key`, which the field `name` has.
     fn projectile(&mut self, name: &'static str, key: &str) -> Result<Arc<ProjectileData>>;
@@ -364,7 +364,7 @@ fn tile_action(r: &mut Row<'_>) -> Result<tile::Action> {
     r.ignore(Unused::Native, &["_useDynamicAttackType"]);
     Ok(tile::Action {
         base: r.animated()?,
-        actions: r.actions()?,
+        actions: r.actions("_actions")?,
     })
 }
 pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
@@ -652,6 +652,15 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
+}
+pub(in crate::parts) fn carrier(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    r.passive(buffs);
+    Ok(Arc::new(passive::Carrier {
+        actions: r.actions("_projectileActions")?,
+        buffs: r.buffs("_projectileBuffs")?,
+        ignored: r.numbers("_ignoredProjectileEvents")?,
+    }))
 }
 pub(in crate::parts) fn attachment(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
@@ -1062,20 +1071,20 @@ pub(in crate::parts) fn ranged_heal(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn to_owner(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::ToOwner {
         base: r.animated()?,
-        actions: r.actions()?,
+        actions: r.actions("_actions")?,
     }))
 }
 pub(in crate::parts) fn to_target(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::ToTarget {
         base: r.animated()?,
-        actions: r.actions()?,
+        actions: r.actions("_actions")?,
         attack: r.attack_type()?,
         dynamic: r.truth("_useDynamicAttackType")?,
     }))
 }
 pub(in crate::parts) fn taken_damage(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(passive::TakenDamage {
-        actions: r.actions()?,
+        actions: r.actions("_actions")?,
         buffs: r.buffs("_buffs")?,
         include_self: r.truth("_alwaysIncludeSelf")?,
     }))
@@ -1178,13 +1187,27 @@ pub(in crate::parts) fn casting_fixed(r: &mut Row<'_>) -> Result<Behaviour> {
 pub(in crate::parts) fn owner_actions(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(run::ActionToOwner {
         event: r.event("_runActionOnEvent")?,
-        actions: r.actions()?,
+        actions: r.actions("_actions")?,
         once: r.truth("_onlyRunOnce")?,
     }))
 }
 pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(scale::TraitAttack {
         default: r.real("_defaultValue")?,
+        overwrite: r.truth("_overwrite")?,
+    }))
+}
+pub(in crate::parts) fn trait_heal(r: &mut Row<'_>) -> Result<Behaviour> {
+    let node = r.truth("_applyEPScaleForEPHealNode")?;
+    let kind = match (r.truth("_usedToEPHeal")?, node) {
+        (false, _) => scale::HealKind::Hp,
+        (true, false) => scale::HealKind::Element,
+        (true, true) => scale::HealKind::ElementNode,
+    };
+    Ok(Arc::new(scale::TraitHeal {
+        default: r.real("_defaultValue")?,
+        default_element: r.real("_defaultEPHealRatioValue")?,
+        kind,
         overwrite: r.truth("_overwrite")?,
     }))
 }

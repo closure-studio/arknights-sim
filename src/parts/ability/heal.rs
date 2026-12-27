@@ -21,8 +21,9 @@ pub(crate) struct Heal {
     pub scale_ep: bool,
     pub force_cached: bool,
 }
+/// m_healNode and m_elementHealNode, and m_elementHealScale.
 #[derive(Clone, Default)]
-struct Healing(Option<HitList<HealNode>>);
+struct Healing(Option<HitList<HealNode>>, Fp);
 impl Heal {
     fn node(&self, b: &mut BattleController, scale: Fp) -> HealNode {
         HealNode {
@@ -80,18 +81,21 @@ impl AbilityClass for Heal {
         let board = Some(&b.ability(a).board);
         let scale = b.fp(board, "heal_scale", 1.);
         let ep = self.ep.then(|| b.fp(board, "ep_heal_ratio", 1.));
-        let main = self.node(b, scale);
-        let element = ep.map(|ratio| ElementHit {
-            kind: None,
-            continuous: self.continuous,
-            state: b.make_hit(if self.scale_ep {
+        let ep = ep.map(|ratio| {
+            if self.scale_ep {
                 merge_scale(scale, ratio)
             } else {
                 ratio
-            }),
+            }
         });
-        b.ability_mut(a).own.get_mut::<Healing>().0 =
-            Some(HitList::new(scale, None, main, element));
+        let main = self.node(b, scale);
+        let element = ep.map(|scale| ElementHit {
+            kind: None,
+            continuous: self.continuous,
+            state: b.make_hit(scale),
+        });
+        let list = HitList::new(scale, None, main, element);
+        *b.ability_mut(a).own.get_mut() = Healing(Some(list), ep.unwrap_or_default());
     }
     /// ApplyHealScale 303DD74. It counts from the scale that its data gave.
     fn scale_shot(
@@ -126,6 +130,34 @@ impl AbilityClass for Heal {
                 .actions
                 .clone(),
         )
+    }
+}
+/// What a behaviour scales is the node itself, so a projectile in flight sees the change.
+impl BattleController {
+    /// ApplyHealScale 303DD74
+    pub(crate) fn scale_heal(&mut self, a: &AbilityRef, x: Fp, overwrite: bool) {
+        if let Some(Healing(Some(list), _)) = self.ability(a).own.find() {
+            let (node, scale) = (list.main.state.clone(), list.scale(x, overwrite));
+            self.hit_states.get_mut(&node).scale = scale;
+        }
+    }
+    /// ApplyElementHealScale 303DED4
+    pub(crate) fn scale_element_heal(&mut self, a: &AbilityRef, x: Fp, overwrite: bool) {
+        let from = self.ability(a).own.find().map(|own: &Healing| own.1);
+        let from = from.unwrap_or_default();
+        self.change_element_heal(a, |_| if overwrite { x } else { merge_scale(from, x) });
+    }
+    /// ApplyElementHealScaleForElementHealNode 303E854 goes on from what the node has.
+    pub(crate) fn scale_element_heal_on(&mut self, a: &AbilityRef, x: Fp) {
+        self.change_element_heal(a, |scale| merge_scale(scale, x));
+    }
+    fn change_element_heal(&mut self, a: &AbilityRef, change: impl FnOnce(Fp) -> Fp) {
+        let own = self.ability(a).own.find();
+        let list = own.and_then(|own: &Healing| own.0.as_ref());
+        if let Some(node) = list.and_then(|list| list.element.clone()) {
+            let state = self.hit_states.get_mut(&node.state);
+            state.scale = change(state.scale);
+        }
     }
 }
 #[derive(Debug)]

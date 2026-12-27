@@ -57,3 +57,52 @@ impl BehaviourClass for TraitAttack {
         b.scale_attack(a, b.behaviour::<Factor>(a, i).0, self.overwrite);
     }
 }
+/// UpdateHealScaleByTraitData
+#[derive(Debug)]
+pub(crate) struct TraitHeal {
+    pub default: f32,
+    pub default_element: f32,
+    pub kind: HealKind,
+    pub overwrite: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HealKind {
+    Hp,
+    Element,
+    /// `_applyEPScaleForEPHealNode`: each cast scales what the one before it has left.
+    ElementNode,
+}
+/// m_healScale and m_epHealScale
+#[derive(Clone, Copy, Default)]
+struct Heals(Fp, Fp);
+impl BehaviourClass for TraitHeal {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Heals::default())
+    }
+    /// 3150A78: only a trait with a board changes the scale of the element.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let board = b.unit(b.ability_owner(a)).trait_board.clone();
+        let read = |key, default| {
+            let value = board.as_ref().and_then(|board| board.number(key));
+            Fp::from_float(value.unwrap_or(default))
+        };
+        let scales = (
+            read("heal_scale", self.default),
+            read("ep_heal_ratio", self.default_element),
+        );
+        let own = b.behaviour_mut::<Heals>(a, i);
+        own.0 = scales.0;
+        if board.is_some() {
+            own.1 = scales.1;
+        }
+    }
+    /// 3150C50
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let Heals(hp, element) = *b.behaviour(a, i);
+        match self.kind {
+            HealKind::Hp => b.scale_heal(a, hp, self.overwrite),
+            HealKind::Element => b.scale_element_heal(a, element, self.overwrite),
+            HealKind::ElementNode => b.scale_element_heal_on(a, element),
+        }
+    }
+}

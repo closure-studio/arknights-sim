@@ -1,11 +1,13 @@
 //! Shipped abilities on a unit of a battle, with what stands beside them in their prefabs.
-use crate::engine::{Arg, By};
+use crate::engine::projectile::{Launch, Origin};
+use crate::engine::{Arg, BattleEvent, By, Listener};
 use crate::engine::{
     Attribute, BattleController, Blackboard, BlackboardValue, Fp, InstanceId, Modifier, ObjectPtr,
     RangeOptions, Reason, UnitEvent, context::AttackInfo, edited_neighbours,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, Assignment, BuffTemplate, Character as Operator, DamageType, Family,
+    AbilityEvent, AbilityRef, Assignment, BuffTemplate, Character as Operator, DamageType, Element,
+    Family, MountKind, ProjectileEvent,
 };
 use crate::parts::NODES;
 use crate::parts::buff::BuffTable;
@@ -18,7 +20,7 @@ use crate::trace::{Event, Record};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
 
@@ -58,6 +60,21 @@ fn attach(
 ) -> AbilityRef {
     attach_of(&SHIPPED, b, id, from, board)
 }
+fn data(board: &[(&str, f32)]) -> Assignment {
+    let mut own = Blackboard::default();
+    for &(key, value) in board {
+        own.put(key, BlackboardValue::Number(value));
+    }
+    Assignment {
+        family: Family::General,
+        signal: None,
+        board: Arc::new(own),
+        range: RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+    }
+}
 fn attach_of(
     shipped: &Shipped,
     b: &mut BattleController,
@@ -73,20 +90,7 @@ fn attach_of(
     // The object of a skill is only on during the skill.
     specs.iter_mut().for_each(|spec| spec.active = true);
     let a = b.make_abilities(id, &specs).pop().unwrap();
-    let mut own = Blackboard::default();
-    for &(key, value) in board {
-        own.put(key, BlackboardValue::Number(value));
-    }
-    let data = Assignment {
-        family: Family::General,
-        signal: None,
-        board: Arc::new(own),
-        range: RangeOptions {
-            id: None,
-            radius: -1.,
-        },
-    };
-    b.give_ability(&a, id, &data);
+    b.give_ability(&a, id, &data(board));
     b.attach_ability(&a, id, false);
     a
 }
@@ -347,14 +351,8 @@ fn a_toggle_that_turns_only_once_gives_its_buffs_no_second_time() {
         assert_eq!(buffs(&b, id, "ftrtal_t[rage]"), on, "{ratio}");
     }
     // Its next life is a new one (30A5784).
-    let data = Assignment {
-        family: Family::General,
-        signal: None,
-        board: Arc::default(),
-        range: b.ability(&a).range.clone(),
-    };
     b.detach_ability(&a);
-    b.give_ability(&a, id, &data);
+    b.give_ability(&a, id, &data(&[]));
     b.attach_ability(&a, id, false);
     assert_eq!(buffs(&b, id, "ftrtal_t[rage]"), 1);
 }
@@ -510,4 +508,108 @@ fn a_random_aura_settles_its_first_batch_once() {
     assert_eq!([own, next].map(|id| has(&early, id)), [0; 2]);
     frames(&mut early, 2);
     assert_eq!(has(&early, next), 0);
+}
+
+/// 3150A78 and 3150C50: char_4019_ncdeer heals 0.75 of its ATK without a value in the trait. A scale counts from the
+/// board of the heal (303DD74, 303DED4), so a second cast changes nothing more. The heal of char_1016_agoat2 is for
+/// the elements and takes 0.5. With `_applyEPScaleForEPHealNode`, as char_4041_chnut has it, a cast counts from what
+/// the last one has left (303E854), until the data come again.
+#[test]
+fn a_heal_takes_its_scale_from_the_trait() {
+    const SCALE: &str = "UpdateHealScaleByTraitData";
+    let ncdeer = (Character, "char_4019_ncdeer", "Heal");
+    let elements = |node: i32| {
+        let mut own = Shipped::open();
+        for (class, field, value) in [
+            ("Heal", "_applyEPHeal", json!(1)),
+            ("Heal", "_applyHealScaleToEPHealScale", json!(1)),
+            (SCALE, "_usedToEPHeal", json!(1)),
+            (SCALE, "_defaultEPHealRatioValue", json!("3f000000")),
+            (SCALE, "_applyEPScaleForEPHealNode", json!(node)),
+        ] {
+            own.set(ncdeer.0, ncdeer.1, (class, field), value);
+        }
+        own
+    };
+    let (element, node) = (elements(0), elements(1));
+    for (shipped, own_trait, gains) in [
+        (&*SHIPPED, None, [(0.75, 0.); 2]),
+        (&*SHIPPED, Some(("heal_scale", 0.5)), [(0.5, 0.); 2]),
+        (&element, Some(("ep_heal_ratio", 0.25)), [(1., 0.125); 2]),
+        (&element, Some(("other", 1.)), [(1., 0.25); 2]),
+        // Without a board in the trait nothing sets the scale of the element.
+        (&element, None, [(1., 0.); 2]),
+        (&node, Some(("other", 1.)), [(1., 0.25), (1., 0.125)]),
+    ] {
+        let (mut b, id, target) = two();
+        b.unit_mut(id).trait_board = own_trait.map(|(key, value)| {
+            let mut board = Blackboard::default();
+            board.put(key, BlackboardValue::Number(value));
+            Arc::new(board)
+        });
+        let board = [("heal_scale", 1.), ("ep_heal_ratio", 0.5), ("duration", 1.)];
+        let a = attach_of(shipped, &mut b, id, ncdeer, &board);
+        for (cast_of, (hp, element)) in gains.into_iter().chain([gains[0]]).enumerate() {
+            if cast_of == 2 {
+                b.give_ability(&a, id, &data(&board));
+            }
+            let one = Fp::from(1);
+            b.unit_mut(target).hp = one;
+            b.unit_mut(target).ep.set(Element::Fire, one);
+            cast(&mut b, &a, target);
+            b.emit(UnitEvent::Attack, id, Arg::Nothing);
+            frames(&mut b, 1);
+            let (atk, unit) = (b.unit(id).atk(), b.unit(target));
+            let gained = (unit.hp - one, unit.ep.left(Element::Fire) - one);
+            let expected = (atk * Fp::from_float(hp), atk * Fp::from_float(element));
+            assert_eq!(gained, expected, "{own_trait:?} {cast_of}");
+            b.interrupt_ability(&a);
+        }
+    }
+}
+
+/// 30BF6B0: enemy_2131_dyfire has its buff as long as the ability is attached.
+/// 30BF578: enemy_1105_tyokai gains a token as its projectile hits, reaches its target or hits a tile (0 to 2), but
+/// not at any other event nor at those of `_ignoredProjectileEvents`. Its own buff needs CheckAbnormalFlag, which no
+/// part reads yet, so the test alone launches the projectile.
+#[test]
+fn the_projectiles_of_a_passive_carry_its_actions() {
+    const CLASS: &str = "BslimeTalent_1";
+    let (mut b, _, id) = both();
+    let dyfire = attach(&mut b, id, (Enemy, "enemy_2131_dyfire", CLASS), &[]);
+    assert_eq!(buffs(&b, id, "enemy_dyfire_t_boom"), 1);
+    b.detach_ability(&dyfire);
+    assert_eq!(buffs(&b, id, "enemy_dyfire_t_boom"), 0);
+
+    let tyokai = (Enemy, "enemy_1105_tyokai", CLASS);
+    assert!(SHIPPED.ability(tyokai.0, tyokai.1, CLASS).is_err());
+    let shot = SHIPPED.projectile("projectile_enemy_tyokai").unwrap();
+    for (ignored, gains) in [(json!([]), [1, 1, 1]), (json!([0, 1]), [0, 0, 1])] {
+        let mut own = Shipped::open();
+        own.set(tyokai.0, tyokai.1, (CLASS, "_buffs"), json!([]));
+        let field = (CLASS, "_ignoredProjectileEvents");
+        own.set(tyokai.0, tyokai.1, field, ignored);
+        let (mut b, target, id) = both();
+        let a = attach_of(&own, &mut b, id, tyokai, &[]);
+        let board = b.ability(&a).board.clone();
+        let key = BlackboardValue::String("token".into());
+        b.boards.get_mut(&board).put("token_key", key);
+        let seen = Arc::new(Mutex::new(0));
+        let count = seen.clone();
+        let hears: Listener = Arc::new(move |_, _| *count.lock().unwrap() += 1);
+        b.events
+            .listen(BattleEvent::PredefinedLocation, false, &hears);
+        let me = b.launch(Launch {
+            data: &shot,
+            from: Origin::Ability(a),
+            start: b.aim_at(id, MountKind::HIT),
+            target: b.aim_at(target, MountKind::HIT),
+        });
+        let gained = ProjectileEvent::ALL.map(|event| {
+            b.run_shot_actions(me, event, Some(target));
+            std::mem::take(&mut *seen.lock().unwrap())
+        });
+        assert_eq!(gained[..3], gains);
+        assert_eq!(gained[3..], [0; 4]);
+    }
 }
