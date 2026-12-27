@@ -29,6 +29,8 @@ pub(super) mod skill;
 pub(super) mod summon;
 pub(super) mod unit;
 #[cfg(test)]
+mod w1_tests;
+#[cfg(test)]
 mod w2_tests;
 
 use super::registry::find;

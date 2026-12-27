@@ -393,6 +393,8 @@ nodes! {
     ("CheckFilterTag",super::node::condition::tag),
     ("CheckTargetProfession",super::node::condition::profession),
     ("FilterByBlackboardValue",super::node::condition::board),
+    ("FilterByTargetSpRatio",super::node::condition::sp_ratio),
+    ("AssignCurSpToBB",super::node::calculation::sp),
     ("FilterByTargetHpRatio",super::node::condition::hp),
     ("FilterDeathReason",super::node::condition::death),
     ("PlayAudio",super::node::condition::audio),

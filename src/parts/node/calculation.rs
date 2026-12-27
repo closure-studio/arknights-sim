@@ -11,6 +11,7 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Op {
     Heal,
     Scale(Option<String>),
+    Sp(Target, String, bool),
     Assign {
         key: String,
         shared: bool,
@@ -50,6 +51,23 @@ pub(in crate::parts) fn heal(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 pub(in crate::parts) fn scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Scale(o.word("_scaleKey")?)))
+}
+pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let ratio = o.bool("_isRatio")?;
+    for key in [
+        "_useProgressToFull",
+        "_useProgressToReady",
+        "_useProgressLayer",
+    ] {
+        if o.bool(key)? && !ratio {
+            return Err(o.reject(key, Data("SP recovery timer progress is unavailable")));
+        }
+    }
+    Ok(Box::new(Op::Sp(
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+        ratio,
+    )))
 }
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let shared = one_of(
@@ -114,6 +132,19 @@ impl ActionNode for Op {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 31A32D4: ratio takes precedence over every progress option.
+            Self::Sp(who, key, ratio) => {
+                let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let value = if *ratio {
+                    b.sp_ratio(id)
+                } else {
+                    b.unit(id).sp.value()
+                };
+                b.write(src, key, Value::Number(value.as_float()));
+                true
+            }
             Self::Heal => s.modifier.is_heal(),
             Self::Scale(key) => {
                 let m = &mut s.modifier;

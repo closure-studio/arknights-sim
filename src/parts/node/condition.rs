@@ -25,6 +25,7 @@ enum Condition {
     Tag(Target, Option<String>, String),
     Profession(Target, i32, Option<String>),
     Hp(Target, Comparison, Threshold),
+    SpRatio(Target, Comparison, f32),
     Board {
         who: Target,
         buff: Option<String>,
@@ -146,6 +147,22 @@ pub(in crate::parts) fn profession(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     )))
 }
 
+impl BattleController {
+    // Entity.get_spRatio 27B32A4: all charges, without the recovery timer.
+    pub(crate) fn sp_ratio(&self, id: crate::engine::InstanceId) -> Fp {
+        let sp = &self.unit(id).sp;
+        (sp.value() / Fp::from(sp.max)).clamp(Fp::from(0), Fp::from(1))
+    }
+}
+
+pub(in crate::parts) fn sp_ratio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::SpRatio(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.float("_spRatio")?,
+    )))
+}
+
 pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let threshold = if o.bool("_useSourceHpRatio")? {
         o.ignore(Unused::Native, &["_blackboardPrefix", "_value"]);
@@ -250,6 +267,10 @@ impl ActionNode for Condition {
                         !names.is_empty() && names.contains(&b.character_data(id).sub_profession)
                     })
             }),
+            // 32D2CD4
+            Self::SpRatio(who, compare, fallback) => b
+                .action_target(s, *who)
+                .is_some_and(|id| compare.test(b.sp_ratio(id), b.fp(board, "sp_ratio", *fallback))),
             // 32D26C4, 27B2FE4.
             Self::Hp(who, compare, threshold) => {
                 let ratio = |who| {
