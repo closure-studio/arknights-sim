@@ -373,6 +373,35 @@ struct EnemyOptions {
     visible: bool,
 }
 
+pub(super) fn enemy_matches(
+    b: &BattleController,
+    id: InstanceId,
+    levels: i32,
+    motion: i32,
+    way: i32,
+    none: bool,
+) -> bool {
+    if !b.is_enemy(id) {
+        return false;
+    }
+    let enemy = b.enemy(id);
+    levels & (1 << enemy.level_type) != 0
+        && motion & if b.on_ground(id) { 1 } else { 2 } != 0
+        && (none && enemy.way == 0 || i32::from(enemy.way) & way != 0)
+}
+
+/// Trap.CheckHasFilterTag 2BC2E98 adds its own tags to the character rule.
+pub(super) fn has_tag(b: &BattleController, id: InstanceId, tag: &String) -> bool {
+    if b.is_enemy(id) {
+        b.enemy(id).tags.contains(tag)
+    } else {
+        b.character_data(id)
+            .token
+            .as_ref()
+            .is_some_and(|t| t.filter_tags.contains(tag))
+    }
+}
+
 pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f)?;
     for key in [
@@ -510,14 +539,11 @@ impl SelectorClass for Plain {
         // 2ABA9E0 removes non-enemies and filters before the ordinary sort and limit.
         if let Some(o) = &self.1 {
             found.retain(|&id| {
-                if !battle.is_enemy(id) {
+                if !enemy_matches(battle, id, o.levels, o.motion, o.way, o.none) {
                     return false;
                 }
                 let enemy = battle.enemy(id);
-                o.levels & (1 << enemy.level_type) != 0
-                    && o.motion & if battle.on_ground(id) { 1 } else { 2 } != 0
-                    && (o.none && enemy.way == 0 || i32::from(enemy.way) & o.way != 0)
-                    && o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
+                o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
                     && o.tag.as_ref().is_none_or(|tag| enemy.tags.contains(tag))
                     && (!o.visible || enemy.state() != Some(crate::entity::EnemyState::Disappear))
                     && o.buff.as_ref().is_none_or(|(k, exclude)| {
@@ -531,6 +557,61 @@ impl SelectorClass for Plain {
             });
         }
         self.0.post_filter(battle, own, found);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ValidatorFilter {
+    pub base: Arc<dyn SelectorClass>,
+    pub settings: Vec<(crate::engine::Validator, bool, bool)>,
+}
+impl SelectorClass for ValidatorFilter {
+    fn can_exclude(&self) -> bool {
+        true
+    }
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.base.read_board(board)
+    }
+    fn ignores_hit_range(&self) -> bool {
+        self.base.ignores_hit_range()
+    }
+    fn takes_camouflaged(&self) -> bool {
+        self.base.takes_camouflaged()
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        self.base.post_filter(b, s, found);
+    }
+    /// 2B20370: Reset, not a later SetData, initializes the nested validators.
+    fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        let empty = Blackboard::default();
+        let board = b
+            .selector(s)
+            .ability
+            .as_ref()
+            .map_or(&empty, |a| b.board(Some(&b.ability(a).board)));
+        let mut checks = crate::engine::Checks::new();
+        for (v, _, _) in &self.settings {
+            v.set_data(board, &mut checks);
+        }
+        let own = &mut b.selector_mut(s).own;
+        *own = Default::default();
+        own.add(checks);
+    }
+    /// 2B20690: side bypass and expected result belong to each entry separately.
+    fn validates(&self, b: &mut BattleController, s: &SelectorRef, id: InstanceId) -> bool {
+        if !b.common_validates(s, id) {
+            return false;
+        }
+        let owner = b.selector(s).owner.lock(b);
+        let bind = |b: &BattleController, options| {
+            Some(crate::engine::TargetOptions::bind(options, b, owner?))
+        };
+        let mut checks = std::mem::take(b.selector_mut(s).own.get_mut::<crate::engine::Checks>());
+        let ok = self.settings.iter().all(|(v, expected, ignore)| {
+            b.checks_take(v, &mut checks, &bind, owner, id, *ignore) == *expected
+        });
+        *b.selector_mut(s).own.get_mut() = checks;
+        ok
     }
 }
 
@@ -670,18 +751,7 @@ impl Preference {
         match self {
             Self::Flyer => !battle.on_ground(id),
             Self::Way(way) => battle.all_apply_way(id) & way != 0,
-            // Trap.CheckHasFilterTag 2BC2E98 adds its own tags to the character rule.
-            Self::Tagged(tag) => {
-                if battle.is_enemy(id) {
-                    battle.enemy(id).tags.contains(tag)
-                } else {
-                    battle
-                        .character_data(id)
-                        .token
-                        .as_ref()
-                        .is_some_and(|t| t.filter_tags.contains(tag))
-                }
-            }
+            Self::Tagged(tag) => has_tag(battle, id, tag),
             Self::Buffed {
                 key,
                 sourced,

@@ -148,7 +148,36 @@ fn read_selector(
     let read = find(SELECTORS, name).ok_or_else(|| f.reject(name, Scope("not registered")))?;
     awakes(f, h, component.owner);
     let d = &component.data;
-    let class = read(&mut Raw(f, d))?;
+    let mut class = read(&mut Raw(f, d))?;
+    if d.declares("_validatorFilterSettings") {
+        let field = "_validatorFilterSettings";
+        let missing = |_| f.reject(field, Data("require a list of validator settings"));
+        let list = d.get(field).map_err(missing)?;
+        let mut settings = Vec::new();
+        for (i, item) in list.elements().map_err(missing)?.enumerate() {
+            let at = f.below(&format!("{field}[{i}]."));
+            let component = ability::reference(&at, h, &item, "validator")?
+                .and_then(|k| h.components.get(&k))
+                .ok_or_else(|| at.reject("validator", Data("require a local validator")))?;
+            let validator = ability::read_validator(
+                &at.below("validator."),
+                h,
+                component,
+                None,
+                &mut Vec::new(),
+            )?;
+            let mut raw = Raw(&at, &item);
+            settings.push((
+                validator,
+                raw.truth("isMatched")?,
+                raw.truth("ignoreTargetSide")?,
+            ));
+        }
+        class = Arc::new(crate::parts::target::selector::ValidatorFilter {
+            base: class,
+            settings,
+        });
+    }
     let mut children = Vec::new();
     for field in ["_rangeSelectorsList", "_selectorGroup"]
         .into_iter()

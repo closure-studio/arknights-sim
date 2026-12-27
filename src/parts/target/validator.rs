@@ -103,6 +103,83 @@ pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(Plain))
 }
 
+/// 2B4F054: these are filter tags, not the profession or group tags of an operator.
+#[derive(Debug)]
+struct Tags {
+    tags: Vec<String>,
+    all: bool,
+    unset: bool,
+}
+impl ValidatorClass for Tags {
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        let has = |tag: &String| super::selector::has_tag(b, id, tag);
+        let matched = if self.all {
+            self.tags.iter().all(has)
+        } else {
+            self.tags.iter().any(has)
+        };
+        matched != self.unset
+    }
+}
+pub(in crate::parts) fn filter_tag(f: &mut dyn Fields) -> Result<Validator> {
+    let tags = Tags {
+        tags: f.words("_tags")?,
+        all: f.truth("_isAnd")?,
+        unset: f.truth("_isUnset")?,
+    };
+    options(f, Arc::new(tags))
+}
+
+/// 2B53AFC: test the current root, not every tile overlapped by a collider.
+impl ValidatorClass for super::tile::Options {
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.root_tile(id).is_some_and(|at| self.accepts(b, at))
+    }
+}
+pub(in crate::parts) fn root_tile(f: &mut dyn Fields) -> Result<Validator> {
+    let mut tile = None;
+    f.below("_tileOptions", &mut |raw| {
+        tile = Some(super::tile::Options::read(raw)?);
+        Ok(())
+    })?;
+    options(f, Arc::new(tile.expect("tile options read")))
+}
+
+#[derive(Debug)]
+struct Enemy {
+    levels: i32,
+    motion: i32,
+    way: i32,
+    none: bool,
+    blocked: bool,
+}
+pub(in crate::parts) fn enemy(f: &mut dyn Fields) -> Result<Validator> {
+    let filter = Enemy {
+        levels: f.mask(
+            "_enemyLevelMask",
+            &[("NORMAL", 1), ("ELITE", 2), ("BOSS", 4)],
+        )?,
+        motion: f.mask("_motionMask", super::options::MOTIONS)?,
+        way: f.mask("_applyWay", &[("MELEE", 1), ("RANGED", 2)])?,
+        none: f.truth("_allowNoneApplyWay")?,
+        blocked: f.truth("_checkIsBlockedByOwner")?,
+    };
+    options(f, Arc::new(filter))
+}
+impl ValidatorClass for Enemy {
+    /// 2B4C09C: both motion and blocker are live at validation time.
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        super::selector::enemy_matches(b, id, self.levels, self.motion, self.way, self.none)
+            && (!self.blocked || owner.is_some() && b.blocker(id) == owner)
+    }
+}
+
 #[derive(Debug)]
 struct CharacterFilter {
     build: i32,
