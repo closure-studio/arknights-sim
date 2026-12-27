@@ -585,6 +585,18 @@ impl AbilityRow for Row<'_, '_, '_> {
             within: None,
         };
         let prefabs = self.sources.prefabs;
+        // 2E9F0C4: each jump of a chain also scales the element damage (3018424), for which Scaling has no field.
+        let chains =
+            |own: &str| own.contains("\"Torappu.Battle.Projectiles.ChainLightningHitBehaviour\"");
+        if self.c.data.declares("_elementDamageType")
+            && prefabs
+                .asset_record(AssetKind::Projectile, key)
+                .is_some_and(chains)
+        {
+            self.c
+                .data
+                .flags(self.f, Abilities, &[("_elementDamageType", 0)]);
+        }
         prefabs.projectile(&self.f.below(&format!("{name} ")), key, by)
     }
     fn trigger(&mut self, name: &'static str) -> Checked<Option<TriggerId>> {
