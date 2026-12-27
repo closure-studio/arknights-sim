@@ -453,9 +453,10 @@ fn module_parts_use_the_ability_registry_then_check_their_templates() {
     let (table, templates) = (read(MODULE_LEVELS), read(TEMPLATES));
     for (name, field) in [
         ("bubble", ""),
+        ("toddi", ""),
         (
-            "toddi",
-            "addOrOverrideTalentDataBundle.candidates[0] template toddi_e_002[atk].eventToActions.ON_CALCULATE_DAMAGE[0].$type",
+            "nightm",
+            "addOrOverrideTalentDataBundle.candidates[0] template v035_common_addsp.eventToActions.ON_CALCULATE_DAMAGE[0]._conditionNode.$type",
         ),
         ("tuye", ""),
     ] {

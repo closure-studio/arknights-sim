@@ -396,13 +396,18 @@ fn exported_operators_load_or_name_the_missing_dependency() {
             &[
                 "",
                 "talents[0].candidates[2] template tuye_tal[atk_scale_up]",
-                "tuye_talent_01_end",
+                "skchr_tuye_1 level 7 template tuye_s_1[shield]",
                 "BuffTriggerEventCounter",
             ],
         ),
         (
             "char_4016_kazema",
-            &["", "", "", "token_10022_kazema_shadow.mountPoints"],
+            &[
+                "",
+                "",
+                "",
+                "playerInstId: require the original player slot for a linked token uid",
+            ],
         ),
     ];
     let mut differences = Vec::new();

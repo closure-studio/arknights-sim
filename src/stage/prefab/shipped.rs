@@ -818,6 +818,16 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
     ];
+    // Isolate the missing hit behaviour from the ray's unsupported camera-facing box.
+    let ray = "projectile_enemy_sfsui_s3_ray";
+    let why = own.projectile(ray).unwrap_err();
+    assert!(why.to_string().contains("._freezeRotationXY"), "{why}");
+    own.set(
+        SHOT,
+        ray,
+        ("HarpoonMovement", "_freezeRotationXY"),
+        json!(1),
+    );
     let mut left = entries;
     for key in keys.into_iter().chain(LATER.iter().map(|r| r.0)) {
         let later = LATER.iter().find(|(own, _)| *own == key);
