@@ -2,8 +2,10 @@
 use super::{ABILITY, MODE, Site, one_of, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{Arg, BattleController, BattleEvent, Forces, Reason};
-use crate::entity::{BattleSide, parse_direction};
+use crate::engine::{
+    Arg, BattleController, BattleEvent, Forces, Fp, Reason, UnitEvent, ability::Channel,
+};
+use crate::entity::{AbilityRef, BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
 use crate::read::Rule::{Abilities, Data};
 use crate::read::{Object, Result, Unused};
@@ -173,34 +175,57 @@ impl ActionNode for SwitchMode {
 }
 
 #[derive(Debug)]
-struct CountTargets {
+enum Selection {
+    Count { floor: f32, key: String },
+    Cast { check: bool, fail_empty: bool },
+}
+
+#[derive(Debug)]
+struct WithSelector {
     from: ActionTargetType,
     at: ActionTargetType,
     name: String,
     exclude: Option<ActionTargetType>,
-    floor: f32,
-    key: String,
+    action: Selection,
 }
 pub(in crate::parts) fn count_targets(
     v: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
+    let action = Selection::Count {
+        floor: v.float("_floorTargetCnt")?,
+        key: v.string("_floorTargetCntKey")?.into(),
+    };
+    with_selector(v, action)
+}
+
+pub(in crate::parts) fn trigger_selected(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let action = Selection::Cast {
+        check: v.bool("_checkCanUseAbilityFlag")?,
+        fail_empty: v.bool("_returnFalseIfNoTarget")?,
+    };
+    with_selector(v, action)
+}
+
+fn with_selector(v: &mut Object<'_>, action: Selection) -> Result<Box<dyn ActionNode>> {
     let exclude = if v.bool("_excludeTarget")? {
         Some(target(v, "_excludeTargetType")?)
     } else {
         v.ignore(Unused::Native, &["_excludeTargetType"]);
         None
     };
-    Ok(Box::new(CountTargets {
+    Ok(Box::new(WithSelector {
         from: target(v, "_sourceType")?,
         at: target(v, "_targetType")?,
         name: v.string("_abilityName")?.into(),
         exclude,
-        floor: v.float("_floorTargetCnt")?,
-        key: v.string("_floorTargetCntKey")?.into(),
+        action,
     }))
 }
-impl ActionNode for CountTargets {
+impl ActionNode for WithSelector {
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -216,18 +241,31 @@ impl ActionNode for CountTargets {
         else {
             return false;
         };
+        if matches!(self.action, Selection::Cast { check: true, .. }) && !b.unit(from).can_attack()
+        {
+            return false;
+        }
         let bb = b.board(board);
-        let name = bb.text("ability_name").unwrap_or(&self.name);
+        let name = bb.text(ABILITY).unwrap_or(&self.name);
         if name.is_empty() {
             return false;
         }
-        let Some(selector) = b
-            .named_ability(from, name)
-            .and_then(|a| b.ability_selector(&a))
-        else {
+        let Some(ability) = b.named_ability(from, name) else {
             return false;
         };
-        let floor = bb.number(&self.key).unwrap_or(self.floor);
+        let Some(selector) = b.ability_selector(&ability) else {
+            return matches!(
+                self.action,
+                Selection::Cast {
+                    fail_empty: false,
+                    ..
+                }
+            );
+        };
+        let minimum = match &self.action {
+            Selection::Count { key, floor } => Some(bb.number(key).unwrap_or(*floor)),
+            Selection::Cast { .. } => None,
+        };
         if let Some(exclude) = self.exclude {
             if !b.selector(&selector).class.can_exclude() {
                 return false;
@@ -242,13 +280,29 @@ impl ActionNode for CountTargets {
             .ability
             .as_ref()
             .and_then(|a| b.input_target(a));
-        let count = b
+        let found = b
             .find_targets_at(&selector, (x, y), input)
-            .map_or(0, |v| v.len());
+            .unwrap_or_default();
+        let enough = if let Some(minimum) = minimum {
+            found.len() as f32 >= minimum
+        } else {
+            // 330355C: the exclusion spans every attempt; refused casts still count.
+            let any = !found.is_empty();
+            for id in found {
+                b.cast_on(&ability, Some(id), None, true);
+            }
+            any || matches!(
+                self.action,
+                Selection::Cast {
+                    fail_empty: false,
+                    ..
+                }
+            )
+        };
         if self.exclude.is_some() {
             b.clear_excluded(&selector);
         }
-        count as f32 >= floor
+        enough
     }
 }
 
@@ -365,6 +419,274 @@ impl ActionNode for ModifyRange {
             let options = options.clone();
             b.update_range_options(&r, &options);
             b.range_changed(to);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+enum Lookup {
+    Named { name: String, load: bool },
+    Current,
+    Skill,
+}
+
+impl Lookup {
+    fn named(n: &mut Object<'_>, load: &'static str) -> Result<Self> {
+        Ok(Self::Named {
+            name: n.string("_abilityName")?.into(),
+            load: n.bool(load)?,
+        })
+    }
+}
+
+#[derive(Debug)]
+enum Period {
+    Reset,
+    Fixed(Fp),
+    Original,
+    Board {
+        own: bool,
+        key: String,
+        default: f32,
+    },
+}
+
+#[derive(Debug)]
+enum Command {
+    Cooldown {
+        period: Period,
+        wait: bool,
+        keep: bool,
+    },
+    Interrupt {
+        event: bool,
+        stop: bool,
+    },
+}
+
+#[derive(Debug)]
+struct OnAbility {
+    owner: ActionTargetType,
+    lookup: Lookup,
+    command: Command,
+}
+
+pub(in crate::parts) fn cooldown(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let owner = target(n, "_ownerType")?;
+    let lookup = if n.bool("_useSkillAbility")? {
+        n.ignore(
+            Unused::Native,
+            &["_abilityName", "_loadAbilityFromBlackboard"],
+        );
+        Lookup::Skill
+    } else {
+        Lookup::named(n, "_loadAbilityFromBlackboard")?
+    };
+    let (period, keep) = if n.bool("_useNewPeriod")? {
+        let period = if n.bool("_loadFromBlackboard")? {
+            n.ignore(Unused::Native, &["_useOriginalCooldown"]);
+            Period::Board {
+                own: n.bool("_useAbilityBlackboard")?,
+                key: super::optional_key(n, "_coolDownKey")?.unwrap_or_else(|| "cooldown".into()),
+                default: n.float("_newPeriod")?,
+            }
+        } else {
+            n.ignore(Unused::Native, &["_useAbilityBlackboard", "_coolDownKey"]);
+            if n.bool("_useOriginalCooldown")? {
+                n.ignore(Unused::Native, &["_newPeriod"]);
+                Period::Original
+            } else {
+                Period::Fixed(Fp::from_float(n.float("_newPeriod")?))
+            }
+        };
+        (period, n.bool("_keepPassedTime")?)
+    } else {
+        n.ignore(
+            Unused::Native,
+            &[
+                "_useAbilityBlackboard",
+                "_coolDownKey",
+                "_loadFromBlackboard",
+                "_useOriginalCooldown",
+                "_newPeriod",
+                "_keepPassedTime",
+            ],
+        );
+        (Period::Reset, false)
+    };
+    Ok(Box::new(OnAbility {
+        owner,
+        lookup,
+        command: Command::Cooldown {
+            period,
+            wait: n.bool("_waitFirstPeriod")?,
+            keep,
+        },
+    }))
+}
+
+pub(in crate::parts) fn interrupt(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let owner = target(n, "_ownerType")?;
+    let lookup = if n.bool("_useCurrentAbility")? {
+        n.ignore(
+            Unused::Native,
+            &[
+                "_abilityName",
+                "_loadFromBlackboard",
+                "_useBlackboardCardUidAsOwner",
+            ],
+        );
+        Lookup::Current
+    } else {
+        if n.bool("_useBlackboardCardUidAsOwner")? {
+            return Err(n.reject(
+                "_useBlackboardCardUidAsOwner",
+                Abilities("require a direct ability owner"),
+            ));
+        }
+        Lookup::named(n, "_loadFromBlackboard")?
+    };
+    let event = n.bool("_emitAttackFinishOnly")?;
+    let stop = if event {
+        n.ignore(Unused::Native, &["_stopAffect"]);
+        false
+    } else {
+        n.bool("_stopAffect")?
+    };
+    Ok(Box::new(OnAbility {
+        owner,
+        lookup,
+        command: Command::Interrupt { event, stop },
+    }))
+}
+
+fn parent_ability(b: &BattleController, s: &Snapshot) -> Option<AbilityRef> {
+    b.buff_ability(s.buff?)?.lock(b).cloned()
+}
+
+impl ActionNode for OnAbility {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.owner) else {
+            return false;
+        };
+        let ability = match &self.lookup {
+            Lookup::Named { name, load } => {
+                let name = if *load {
+                    b.board(board).text(ABILITY).unwrap_or(name)
+                } else {
+                    name
+                };
+                b.named_ability(id, name)
+            }
+            Lookup::Skill => b.has_skill(id).then(|| b.main_skill(id)),
+            Lookup::Current => parent_ability(b, s),
+        };
+        let Some(a) = ability else {
+            // 32FEFFC branches to success for a buff with no associated ability.
+            return matches!(self.lookup, Lookup::Current) && s.buff.is_some();
+        };
+        match &self.command {
+            // 332BCC0: only UpdateCooldown consults the new period and elapsed-time flag.
+            Command::Cooldown { period, wait, keep } => {
+                let new = match period {
+                    Period::Reset => {
+                        b.reset_cooldown(&a, *wait);
+                        return true;
+                    }
+                    Period::Fixed(period) => *period,
+                    Period::Original => b.cooldown(&a),
+                    Period::Board { own, key, default } => {
+                        let board = if *own {
+                            Some(&b.ability(&a).board)
+                        } else {
+                            board
+                        };
+                        b.fp(board, key, *default)
+                    }
+                };
+                b.update_cooldown(&a, new, *wait, *keep);
+            }
+            // 32FF028: Entity.Event 20, not the end of the skill.
+            Command::Interrupt { event: true, .. } => {
+                b.emit(UnitEvent::AttackFinished, id, Arg::Ability(a))
+            }
+            Command::Interrupt { stop: true, .. } => b.stop_affect(&a),
+            Command::Interrupt { .. } => return b.interrupt_ability(&a),
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct InterruptEnemy {
+    from: ActionTargetType,
+    reset: bool,
+    check: bool,
+}
+
+pub(in crate::parts) fn interrupt_enemy(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(InterruptEnemy {
+        from: target(n, "_enemyFrom")?,
+        reset: n.bool("_resetCooldown")?,
+        check: n.bool("_checkBuffAbility")?,
+    }))
+}
+
+impl ActionNode for InterruptEnemy {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31D7944 / 2B7E690: callbacks may replace either wrapper's last ability.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.from).filter(|&id| b.is_enemy(id)) else {
+            return false;
+        };
+        let only = if self.check {
+            parent_ability(b, s)
+        } else {
+            None
+        };
+        for channel in [Channel::Combat, Channel::Attack] {
+            let slot = channel as usize;
+            let Some(a) = b.enemy(id).last_abilities[slot].clone() else {
+                continue;
+            };
+            if only.as_ref().is_some_and(|own| *own != a) {
+                continue;
+            }
+            b.interrupt_ability(&a);
+            if self.reset {
+                if let Some(last) = b.enemy(id).last_abilities[slot].clone() {
+                    b.reset_cooldown(&last, false);
+                }
+            }
         }
         true
     }

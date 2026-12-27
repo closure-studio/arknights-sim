@@ -83,6 +83,20 @@ impl AbilityClass for ActiveBuff {
     fn cooldown(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         b.ability(a).own.get::<Granted>().lifetime
     }
+    // 303B8CC: _enableUpdateCooldown also changes the lifetime read by the next reset.
+    fn update_cooldown(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        period: Fp,
+        wait: bool,
+        keep: bool,
+    ) {
+        self.base.update_cooldown(b, a, period, wait, keep);
+        if self.duration {
+            b.ability_mut(a).own.get_mut::<Granted>().lifetime = period;
+        }
+    }
     fn affecting(&self, b: &BattleController, a: &AbilityRef) -> bool {
         self.base.affecting(b, a) || !b.ability(a).cooldown.ready()
     }

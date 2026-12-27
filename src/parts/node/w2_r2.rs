@@ -24,6 +24,7 @@ fn talent(character: &str, candidate: usize) -> Blackboard {
     .unwrap()
 }
 
+mod abilities;
 mod grants;
 mod hits;
 
