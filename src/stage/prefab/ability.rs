@@ -176,16 +176,7 @@ pub(super) fn actions(
     user: User<'_>,
     templates: Option<&mut Templates<'_>>,
 ) -> Checked<ActionList> {
-    // BslimeTalent_1 preprocesses its projectile list before returning it (30BF68C).
-    component_actions(
-        f,
-        data,
-        name,
-        board,
-        user,
-        templates,
-        name == "_projectileActions",
-    )
+    component_actions(f, data, name, board, user, templates, false)
 }
 
 pub(super) fn component_actions(
@@ -373,10 +364,20 @@ impl Components {
                 passive: Arc::default(),
                 range: None,
             };
-            match read(&mut neighbour) {
+            let read = read(&mut neighbour);
+            let children = neighbour.children;
+            match read {
                 Ok(v) => {
                     part.data.close(&path);
                     behaviours.push(v);
+                    // A group takes every child of an ability for its own.
+                    let rule = Abilities("require an ability without children of its own");
+                    path.check(
+                        children.is_empty() || row.children.is_empty(),
+                        "_abilities",
+                        rule,
+                    );
+                    row.children.extend(children);
                 }
                 Err(e) => errors = Some(e),
             }
@@ -506,7 +507,13 @@ impl AbilityRow for Row<'_, '_, '_> {
             self.c.data.value(name);
             buffs
         } else {
-            read = talent::buffs(self.f, self.c, name, talent::anywhere)?;
+            read = if name == "_uniqueBuff" {
+                let missing = |_| self.f.reject(name, Data("require BuffData"));
+                let own = self.c.data.get(name).map_err(missing)?;
+                vec![super::request(self.f, &own, talent::anywhere)?]
+            } else {
+                talent::buffs(self.f, self.c, name, talent::anywhere)?
+            };
             &read
         };
         let own = class(self.c) == Some("AnimatedActionToOwnerAbility")
@@ -553,13 +560,17 @@ impl AbilityRow for Row<'_, '_, '_> {
             ref mut templates,
             ..
         } = *self.sources;
-        actions(
+        // BslimeTalent_1 and RangedAttackWithExtraActions preprocess the list for their projectile (30BF68C, 3036D90).
+        let preprocess =
+            name == "_projectileActions" || class(self.c) == Some("RangedAttackWithExtraActions");
+        component_actions(
             self.f,
             &self.c.data,
             name,
             board,
             user,
             templates.as_deref_mut(),
+            preprocess,
         )
     }
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
@@ -574,6 +585,18 @@ impl AbilityRow for Row<'_, '_, '_> {
             within: None,
         };
         let prefabs = self.sources.prefabs;
+        // 2E9F0C4: each jump of a chain also scales the element damage (3018424), for which Scaling has no field.
+        let chains =
+            |own: &str| own.contains("\"Torappu.Battle.Projectiles.ChainLightningHitBehaviour\"");
+        if self.c.data.declares("_elementDamageType")
+            && prefabs
+                .asset_record(AssetKind::Projectile, key)
+                .is_some_and(chains)
+        {
+            self.c
+                .data
+                .flags(self.f, Abilities, &[("_elementDamageType", 0)]);
+        }
         prefabs.projectile(&self.f.below(&format!("{name} ")), key, by)
     }
     fn trigger(&mut self, name: &'static str) -> Checked<Option<TriggerId>> {
@@ -670,9 +693,8 @@ impl AbilityRow for Row<'_, '_, '_> {
     fn passive(&mut self, buffs: BuffList) {
         self.passive = buffs;
     }
-    fn target_range(&mut self) -> Checked<crate::entity::RangeId> {
+    fn target_range(&mut self, key: &'static str) -> Checked<crate::entity::RangeId> {
         let h = self.sources.hierarchy;
-        let key = "_targetRange";
         let component = reference(self.f, h, &self.c.data, key)?
             .and_then(|k| h.components.get(&k))
             .filter(|c| super::modes::is_range(c.name))
@@ -736,7 +758,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             )?;
             self.children.push((key, trigger));
         }
-        if self.children.is_empty() {
+        if self.children.is_empty() && class(self.c) != Some("ExtraAbilities") {
             return Err(self
                 .f
                 .reject(name, Abilities("require at least one child ability")));

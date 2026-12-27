@@ -5,7 +5,7 @@ use super::*;
 type From<'a> = (AssetKind, &'a str, &'a str);
 
 /// The shipped data with an ability that takes whom it is cast on, wherever that is.
-fn direct(from: From<'_>) -> Shipped {
+pub(super) fn direct(from: From<'_>) -> Shipped {
     let fields = [
         ("_selector", json!([0, 0])),
         ("_alwaysIncludeTarget", json!(1)),
@@ -13,7 +13,7 @@ fn direct(from: From<'_>) -> Shipped {
     changed(from, from.2, &fields)
 }
 /// A cast on this target up to its hit, after whatever cast still runs.
-fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+pub(super) fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
     b.interrupt_ability(a);
     cast(b, a, target);
     let id = b.ability_owner(a);
@@ -215,7 +215,20 @@ fn a_shot_in_flight_keeps_the_scale_of_its_cast() {
         assert_scale(&mut b, &a, target, start, scale);
     }
 }
-/// It shoots at the farthest enemy, which nobody else reaches.
+/// The one that is farthest from `id`. Among the enemies that is one which nobody else reaches.
+pub(super) fn farthest<const N: usize>(
+    b: &BattleController,
+    id: InstanceId,
+    units: [InstanceId; N],
+) -> InstanceId {
+    let (x, y) = b.ability_position(id);
+    let far = |&unit: &InstanceId| {
+        let (u, v) = b.ability_position(unit);
+        (u - x).hypot(v - y)
+    };
+    let last = units.into_iter().max_by(|a, b| far(a).total_cmp(&far(b)));
+    last.unwrap()
+}
 fn platnm(each: i32) -> (BattleController, AbilityRef, InstanceId) {
     let mut own = direct(PLATNM);
     own.set(
@@ -226,13 +239,7 @@ fn platnm(each: i32) -> (BattleController, AbilityRef, InstanceId) {
     );
     let (mut b, _, enemies) = crowd();
     let id = b.operators().next().unwrap().0;
-    let (x, y) = b.ability_position(id);
-    let far = |&target: &InstanceId| {
-        let (u, v) = b.ability_position(target);
-        (u - x).hypot(v - y)
-    };
-    let target = enemies.into_iter().max_by(|a, b| far(a).total_cmp(&far(b)));
-    let target = target.unwrap();
+    let target = farthest(&b, id, enemies);
     let board = [
         ("min_delta", 1.),
         ("max_delta", 2.5),

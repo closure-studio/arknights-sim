@@ -1,0 +1,280 @@
+//! Abilities that keep looking for a target, bring others or add actions to their projectile, and checkers that listen
+//! or search.
+use super::casts::{direct, farthest, strike};
+use super::checks::changed;
+use super::*;
+use crate::engine::{Buff, Flag};
+use serde_json::Value;
+
+/// Gives the unit a buff with this flag until it is removed.
+fn flag(b: &mut BattleController, id: InstanceId, flag: Flag) -> crate::engine::BuffId {
+    let own = Buff {
+        key: format!("test_{flag:?}"),
+        lifetime: None,
+        modifiers: Vec::new(),
+        flags: vec![flag],
+    };
+    b.add_buff(id, None, own).unwrap().unwrap()
+}
+/// The two operators, the one nearer to `id` first.
+fn by_distance(b: &BattleController, id: InstanceId, mut two: [InstanceId; 2]) -> [InstanceId; 2] {
+    if farthest(b, id, two) == two[0] {
+        two.reverse();
+    }
+    two
+}
+/// BuffData as the prefabs have them, without attributes, flags or nodes.
+fn plain(key: &str) -> Value {
+    let row = concat!(
+        r#"[[[],[],[],[],[],[]],"KEY",0,0,0,0,0,0,0,0,2,"empty",0,"",0,1,0,0,-1,0,"",0,0,"","#,
+        r#"2,0,"","","00000000",0,0,"bf800000",1,"bf800000",-1,[],0,[],0]"#
+    );
+    serde_json::from_str(&row.replace("KEY", key)).unwrap()
+}
+
+const UNIQUE: &str = "GloballUniqueBuffAbility";
+/// 3091184: from its cast on enemy_5054_dqxi marks the nearest operator that it can target, and takes the mark from the
+/// last one. Without any, the last one keeps it, unless `_removeBuffsIfNoValidTarget` is set.
+#[test]
+fn a_unique_buff_follows_the_first_target() {
+    let dqxi = (Enemy, "enemy_5054_dqxi", UNIQUE);
+    let clears = changed(dqxi, UNIQUE, &[("_removeBuffsIfNoValidTarget", json!(1))]);
+    for (shipped, stays) in [(&*SHIPPED, 1), (&clears, 0)] {
+        let (mut b, one, other) = two();
+        let id = b.enemies().next().unwrap().0;
+        let [near, far] = by_distance(&b, id, [one, other]);
+        let a = attach_of(shipped, &mut b, id, dqxi, &[]);
+        let marks = |b: &BattleController| [near, far].map(|id| buffs(b, id, "enemy_xi_mark[a]"));
+        pass(&mut b, &a, 2);
+        assert_eq!(marks(&b), [0, 0], "it has not been cast");
+        cast(&mut b, &a, near);
+        pass(&mut b, &a, 2);
+        assert_eq!(marks(&b), [1, 0]);
+        flag(&mut b, near, Flag::TargetFree);
+        pass(&mut b, &a, 1);
+        assert_eq!(marks(&b), [0, 1]);
+        flag(&mut b, far, Flag::TargetFree);
+        pass(&mut b, &a, 1);
+        assert_eq!(marks(&b), [0, stays]);
+        b.detach_ability(&a);
+        assert_eq!(marks(&b), [0, 0]);
+    }
+}
+/// 3090DFC: only with `_interruptible` an interruption takes the buff and ends the search.
+#[test]
+fn a_unique_buff_ends_with_an_interruption_only_if_it_may() {
+    let dqxi = (Enemy, "enemy_5054_dqxi", UNIQUE);
+    let cut = changed(dqxi, UNIQUE, &[("_interruptible", json!(1))]);
+    for (shipped, stays) in [(&*SHIPPED, 1), (&cut, 0)] {
+        let (mut b, one, other) = two();
+        let id = b.enemies().next().unwrap().0;
+        let [near, _] = by_distance(&b, id, [one, other]);
+        let a = attach_of(shipped, &mut b, id, dqxi, &[]);
+        cast(&mut b, &a, near);
+        pass(&mut b, &a, 2);
+        assert_eq!(buffs(&b, near, "enemy_xi_mark[a]"), 1);
+        b.interrupt_ability(&a);
+        for _ in 0..2 {
+            assert_eq!(buffs(&b, near, "enemy_xi_mark[a]"), stays);
+            pass(&mut b, &a, 2);
+        }
+    }
+}
+
+const ACTIONS: &str = "RangedAttackWithExtraActions";
+/// 3036BCC: a shot of sktok_bgsnow_2 hits three times as it reaches its target, once by itself and twice by `_actions`.
+/// Those wait for `_actionEvent`, and `_overwriteAbilityActions` leaves out the hit of the shot itself.
+#[test]
+fn a_shot_can_bring_more_actions() {
+    let bow = (Skill, "sktok_bgsnow_2", ACTIONS);
+    let mut own = direct(bow);
+    for (event, alone, hits) in [(0, 0, 3), (5, 0, 1), (0, 1, 2), (5, 1, 0)] {
+        own.set(bow.0, bow.1, (ACTIONS, "_actionEvent"), json!(event));
+        own.set(
+            bow.0,
+            bow.1,
+            (ACTIONS, "_overwriteAbilityActions"),
+            json!(alone),
+        );
+        let (mut b, _, enemies) = crowd();
+        let id = b.operators().next().unwrap().0;
+        let target = farthest(&b, id, enemies);
+        // It lives through all of them.
+        let a = attach_of(&own, &mut b, id, bow, &[("atk_scale", 0.1)]);
+        let start = b.trace().unwrap().len();
+        strike(&mut b, &a, target);
+        frames(&mut b, 60);
+        let (from, to) = (b.instance_uid(id), b.instance_uid(target));
+        let rows = b.trace().unwrap()[start..].iter();
+        let hit = |row: &&Record| matches!(row.event, Event::Damage { uid, source, .. } if (uid, source) == (to, from));
+        assert_eq!(rows.filter(hit).count(), hits, "{event} {alone}");
+    }
+}
+
+const EXTRA: &str = "ExtraAbilities";
+/// 3142200 and 31423CC: the passive of skchr_svash2_2 is there as long as the attack beside it is attached, and has its
+/// board.
+#[test]
+fn extra_abilities_come_and_go_with_their_host() {
+    let svash = (Skill, "skchr_svash2_2", "MeleeAttack");
+    let mut own = Shipped::open();
+    // The nodes of these three buffs have nothing to do with it.
+    own.set(svash.0, svash.1, (svash.2, "_activeBuffs"), json!([]));
+    own.set(
+        svash.0,
+        svash.1,
+        ("BuffDuringCastingFixed", "_buffs"),
+        json!([]),
+    );
+    let mut extra = plain("extra");
+    extra[0][5] = json!([[1, 0, "00000000", 1, 0]]);
+    own.set(
+        svash.0,
+        svash.1,
+        ("PassiveBuffAbility", "_buffs"),
+        json!([extra]),
+    );
+    for on in [1, 0] {
+        if on == 0 {
+            own.set(svash.0, svash.1, (EXTRA, "_abilities"), json!([]));
+        }
+        let (mut b, id, _) = two();
+        let before = b.unit(id).atk();
+        let a = attach_of(&own, &mut b, id, svash, &[("atk", 50.)]);
+        assert_eq!(buffs(&b, id, "extra"), on);
+        assert_eq!(b.unit(id).atk() > before, on == 1);
+        b.detach_ability(&a);
+        assert_eq!(buffs(&b, id, "extra"), 0);
+        assert_eq!(b.unit(id).atk(), before);
+    }
+}
+
+/// 3097BF0 and 3097DE0: char_4015_spuria has a buff while it is stunned, from the very change of the flag on.
+/// `_disableWhenAbnormalFlag` asks for the opposite.
+#[test]
+fn a_toggle_follows_the_flags_of_its_owner() {
+    let class = "AbnormalFlagsToggleChecker";
+    let spuria = (Character, "char_4015_spuria", TOGGLE);
+    let without = changed(spuria, class, &[("_disableWhenAbnormalFlag", json!(1))]);
+    for (shipped, on) in [(&*SHIPPED, 1), (&without, 0)] {
+        let (mut b, id, _) = two();
+        let a = attach_of(shipped, &mut b, id, spuria, &[]);
+        let has = |b: &BattleController| buffs(b, id, "spuria_s_2[no_effect]");
+        assert_eq!(has(&b), 1 - on);
+        flag(&mut b, id, Flag::Silenced);
+        assert_eq!(has(&b), 1 - on, "only a stun counts");
+        let stun = flag(&mut b, id, Flag::Stunned);
+        assert_eq!(has(&b), on);
+        b.remove_buff(stun);
+        assert_eq!(has(&b), 1 - on);
+        b.detach_ability(&a);
+        flag(&mut b, id, Flag::Stunned);
+        assert_eq!(has(&b), 0);
+    }
+}
+
+/// 30A1268: char_348_ceylon has more ATK as long as the map has the tag that it asks for, which each tick finds out.
+#[test]
+fn a_toggle_follows_the_tags_of_the_map() {
+    let ceylon = (Character, "char_348_ceylon", TOGGLE);
+    for tagged in [false, true] {
+        let (mut b, id, _) = two();
+        b.set_map_tag("main_11", true);
+        if tagged {
+            b.set_map_tag("water", true);
+        }
+        let before = b.unit(id).atk();
+        let a = attach(&mut b, id, ceylon, &[("atk", 0.5)]);
+        assert_eq!(b.unit(id).atk() > before, tagged);
+        for on in [!tagged, tagged] {
+            // The tags are counted.
+            b.set_map_tag("water", on);
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!(buffs(&b, id, "celyon_t_1[map]"), usize::from(on));
+            assert_eq!(b.unit(id).atk() > before, on);
+        }
+    }
+}
+
+/// 30A248C and 30A2800: enemy_1288_duskls asks for `cnt` tiles within `range_radius`, at first and in each tick. The
+/// filter of its selector (8) takes reed alone and is not registered, so here it takes them all.
+#[test]
+fn a_toggle_searches_a_range_for_tiles() {
+    let duskls = (Enemy, "enemy_1288_duskls", TOGGLE);
+    let mut own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
+    let why = own.ability(duskls.0, duskls.1, duskls.2).err().unwrap();
+    assert!(why.to_string().contains("_filterType"), "{why}");
+    own.set(
+        duskls.0,
+        duskls.1,
+        ("TileSelector", "_filterType"),
+        json!(0),
+    );
+    let count = |radius: f32, least: f32| {
+        // An operator, unlike an enemy, is in the middle of its tile.
+        let (mut b, id, _) = two();
+        let board = [
+            ("range_radius", radius),
+            ("range_scale", 2.),
+            ("cnt", least),
+        ];
+        let a = attach_of(&own, &mut b, id, duskls, &board);
+        let first = buffs(&b, id, "ep_damage");
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(buffs(&b, id, "ep_damage"), first);
+        b.detach_ability(&a);
+        assert_eq!(buffs(&b, id, "ep_damage"), 0);
+        first
+    };
+    // `range_scale` doubles the radius: only its own tile, or at least the four beside it as well.
+    assert_eq!(
+        [count(0.05, 1.), count(0.05, 2.), count(0.6, 2.)],
+        [1, 0, 1]
+    );
+}
+
+/// 2E9F0C4 and 3018424: every jump of a chain scales the element damage too, which nothing here does yet.
+#[test]
+fn a_chain_with_element_damage_is_refused() {
+    let refuses = |kind, key| {
+        let why = SHIPPED.ability(kind, key, "RangedAttack").err();
+        why.is_some_and(|why| why.to_string().contains("_elementDamageType"))
+    };
+    assert!(refuses(Enemy, "enemy_1225_dkmage"));
+    assert!(!refuses(Character, "char_306_leizi"));
+}
+
+#[test]
+fn an_extra_part_refuses_what_it_does_not_read() {
+    let dqxi = (Enemy, "enemy_5054_dqxi", UNIQUE);
+    let bow = (Skill, "sktok_bgsnow_2", ACTIONS);
+    let svash = (Skill, "skchr_svash2_2", "MeleeAttack");
+    let spuria = (Character, "char_4015_spuria", TOGGLE);
+    let flags = "AbnormalFlagsToggleChecker";
+    // One copy of the data for all of them.
+    let mut own = Shipped::open();
+    for (from, class, field, value) in [
+        (dqxi, UNIQUE, "_useTileSelectorForSearchCharacter", json!(1)),
+        (bow, ACTIONS, "_actionEvent", json!(7)),
+        (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
+        (spuria, flags, "_abnormalCombos", json!([0])),
+        (spuria, flags, "_abnormalFlags", json!([46])),
+    ] {
+        own.set(from.0, from.1, (class, field), value);
+        let why = own.ability(from.0, from.1, from.2).err().unwrap();
+        assert!(why.to_string().contains(field), "{field}: {why}");
+    }
+    // Its group has children of its own. They and the extra one need parts that are not registered, so here the group
+    // has the extra one alone, without its selector and buffs.
+    let (kind, key, class) = (Skill, "sktok_gractrl", "AbilityParallelGroup");
+    let child = "AnimatedActionToTargetAbility";
+    own.set(kind, key, (child, "_selector"), json!([0, 0]));
+    own.set(kind, key, (child, "_activeBuffs"), json!([]));
+    let extra = json!([[0, 1853139918657962986_i64]]);
+    own.set(kind, key, (class, "_abilities"), extra);
+    let why = own.ability(kind, key, class).err().unwrap();
+    assert!(
+        why.to_string().contains("without children of its own"),
+        "{why}"
+    );
+}

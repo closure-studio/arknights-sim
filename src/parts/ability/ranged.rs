@@ -191,6 +191,42 @@ impl Shooting {
     }
 }
 
+/// RangedAttackWithExtraActions
+#[derive(Debug)]
+pub(crate) struct WithActions {
+    pub base: Ranged<Plain>,
+    /// `_actionEvent`, of the projectile.
+    pub event: u8,
+    pub actions: ActionList,
+    /// `_overwriteAbilityActions`
+    pub alone: bool,
+}
+impl AbilityClass for WithActions {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    /// 3036BCC
+    fn shot_actions(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        event: u8,
+    ) -> Option<ActionList> {
+        let own = (event == 0 && !self.alone).then(|| b.basic_actions(a));
+        let more = (event == self.event).then_some(&self.actions);
+        let actions = match (own.flatten(), more) {
+            (Some(own), Some(more)) => own.joined(more),
+            (own, more) => own.or_else(|| more.cloned())?,
+        };
+        b.prepare_shot(a, &actions);
+        Some(actions)
+    }
+    /// 3036DF0
+    fn purpose(&self, b: &BattleController, a: &AbilityRef) -> u8 {
+        self.base.purpose(b, a) | self.actions.purpose()
+    }
+}
+
 /// WaitForNextEvent 306EB98 for the end of the animation.
 fn next_anim_end(b: &mut BattleController, a: &AbilityRef, limit: Fp) -> Routine {
     let (me, owner) = (a.clone(), b.ability(a).owner);

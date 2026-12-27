@@ -24,6 +24,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 mod casts;
 mod checks;
+mod extras;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
 

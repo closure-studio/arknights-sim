@@ -15,4 +15,5 @@ mod tests;
 pub(crate) mod tile;
 pub(crate) mod toggle;
 pub(crate) mod trace;
+pub(crate) mod unique;
 pub(crate) mod wrapper;
