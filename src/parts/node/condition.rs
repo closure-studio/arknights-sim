@@ -29,6 +29,8 @@ enum Condition {
         same: bool,
     },
     Side(Target, BattleSide),
+    Height(Target, bool, bool),
+    TileKey(Target, Vec<String>, bool),
     EnemyHud(Target),
     Disappeared(Target),
     Moving(Target),
@@ -156,6 +158,32 @@ pub(in crate::parts) fn side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
             &super::unit::SIDES,
             Data("require one side"),
         )?,
+    )))
+}
+
+pub(in crate::parts) fn height(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Height(
+        target(o, "_targetType")?,
+        one_of(
+            o,
+            "_heightType",
+            &[("HIGHLAND", true), ("LOWLAND", false)],
+            Data("require a tile height"),
+        )?,
+        o.bool("_isUnset")?,
+    )))
+}
+
+pub(in crate::parts) fn tile_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let keys = crate::read::every(
+        o.get("_tileKey")?
+            .items()?
+            .map(|k| k.string().map(str::to_owned)),
+    )?;
+    Ok(Box::new(Condition::TileKey(
+        target(o, "_targetType")?,
+        keys,
+        o.bool("_isExclude")?,
     )))
 }
 
@@ -444,6 +472,7 @@ fn hp_ratio(b: &BattleController, s: &Snapshot, who: Target) -> Option<Fp> {
 impl ActionNode for Condition {
     fn allowed_source(&self) -> SourceType {
         match self {
+            Self::Height(..) => BUFF | crate::engine::action::FROM_ABILITY,
             Self::SkillIndex(..) | Self::HasSp(..) | Self::AttackState(..) => BUFF,
             _ => ALL,
         }
@@ -508,6 +537,15 @@ impl ActionNode for Condition {
             Self::Side(who, side) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.unit(id).side == *side),
+            // 32F8234 / 32F7C6C: a missing root fails even the inverted tests.
+            Self::Height(who, high, unset) => b
+                .operator(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .is_some_and(|at| (b.tile(at).highland == *high) != *unset),
+            Self::TileKey(who, keys, exclude) => b
+                .action_target(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .is_some_and(|at| keys.iter().any(|k| k == &*b.tile(at).key) != *exclude),
             // 334D2B0 / 2B8B0DC: only hudPluginMask (2B79EF8) reads the flag.
             Self::EnemyHud(who) => b.action_target(s, *who).is_some_and(|id| b.is_enemy(id)),
             // 32F2B2C, 32F44AC: both read the flag, not the current FSM state.

@@ -8,6 +8,112 @@ use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Fields, Object, Result, Unused};
 
 #[derive(Debug)]
+enum Root {
+    Characters {
+        keys: Vec<String>,
+        all: bool,
+    },
+    Other {
+        enemies: Vec<String>,
+        tiles: Vec<String>,
+        top: bool,
+    },
+}
+
+#[derive(Debug)]
+struct OnRoot(ActionTargetType, Root);
+
+pub(in crate::parts) fn root(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let who = target(o, "_targetType")?;
+    let test = if o.bool("_hasCharacter")? {
+        o.ignore(
+            Unused::Native,
+            &[
+                "_hasCertainEnemy",
+                "_enemyKeys",
+                "_checkTileKey",
+                "_tileKeys",
+                "_checkTargetTopBuiltInTile",
+            ],
+        );
+        Root::Characters {
+            keys: o.words("_characterKeys")?,
+            all: o.bool("_checkAllCharactersOnTile")?,
+        }
+    } else {
+        o.ignore(
+            Unused::Native,
+            &["_characterKeys", "_checkAllCharactersOnTile"],
+        );
+        let mut keys = |check, name| {
+            if o.bool(check)? {
+                let list = o.words(name)?;
+                if list.is_empty() {
+                    return Err(o.reject(name, Data("require keys for the enabled tile check")));
+                }
+                Ok(list)
+            } else {
+                o.ignore(Unused::Native, &[name]);
+                Ok(Vec::new())
+            }
+        };
+        Root::Other {
+            enemies: keys("_hasCertainEnemy", "_enemyKeys")?,
+            tiles: keys("_checkTileKey", "_tileKeys")?,
+            top: o.bool("_checkTargetTopBuiltInTile")?,
+        }
+    };
+    Ok(Box::new(OnRoot(who, test)))
+}
+
+impl ActionNode for OnRoot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32F8B2C / 29897F0: GetCharacter takes the first valid slot. No alive check.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.0) else {
+            return false;
+        };
+        let Some(at) = b.root_tile(id) else {
+            return false;
+        };
+        match &self.1 {
+            Root::Characters { keys, all } => {
+                let matches = |c| keys.is_empty() || keys.iter().any(|k| k == b.unit_key(c));
+                if *all {
+                    b.occupants(at).any(matches)
+                } else {
+                    b.bottom(at).is_some_and(matches)
+                }
+            }
+            Root::Other {
+                enemies,
+                tiles,
+                top,
+            } => {
+                !enemies.is_empty()
+                    && b.enemies_on(at)
+                        .iter()
+                        .any(|&e| enemies.iter().any(|k| k == b.unit_key(e)))
+                    || tiles.iter().any(|k| k == &*b.tile(at).key)
+                    || *top && b.bottom(at) == Some(id)
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 enum Area {
     Circle(f32),
     Attack,
