@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_218_cuttle_SkeletonData","pathID":1765485251635956713},
+"skeletonJSON":{"name":"char_218_cuttle.skel","pathID":-465682628892735930},
+"hash":"cThtJdGsGST6qROGZ4GFBv9KCGQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f333333","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40aaaaab",[]],
+["Skill2_Begin","3f2aaaab",[]],
+["Skill2_End","3f2aaaab",[]],
+["Skill2_Idle","402aaaab",[]],
+["Skill2_Loop","3fd55555",[["3f333333","OnAttack"]]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

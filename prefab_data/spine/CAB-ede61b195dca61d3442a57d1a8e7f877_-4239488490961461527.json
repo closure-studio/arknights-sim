@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1160_hvyslr_2_SkeletonData","pathID":-4239488490961461527},
+"skeletonJSON":{"name":"enemy_1160_hvyslr_2.skel","pathID":-7725560531553031957},
+"hash":"tQmf9swVKQb+nUHFBYTjyJTkqRQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb33333",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

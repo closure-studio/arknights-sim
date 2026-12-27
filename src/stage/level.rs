@@ -838,7 +838,7 @@ impl Stage {
                 if enemies.position(key).is_some() {
                     return Err(log.refuse(
                         file,
-                        format!("envsystems/{}: {key}", env.key),
+                        format!("envsystem/{}: {key}", env.key),
                         Levels("require the enemy action controller"),
                     ));
                 }
@@ -947,7 +947,7 @@ fn read_tile(
     let key = tile.string("tileKey");
     let class = key.and_then(|name| {
         let missing = [(String::new(), Some(Data("require a tile prefab")))];
-        let class = prefabs.tile(name).map_or(Err(&missing[..]), |class| {
+        let class = prefabs.tile(log, name)?.map_or(Err(&missing[..]), |class| {
             class.as_ref().map_err(Vec::as_slice)
         });
         class.map_err(|broken| tile.broken(&format!("tileKey {name}"), broken))

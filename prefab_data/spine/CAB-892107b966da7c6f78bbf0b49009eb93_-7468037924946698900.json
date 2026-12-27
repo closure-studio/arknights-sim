@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_2003_rockman_SkeletonData","pathID":-7468037924946698900},
+"skeletonJSON":{"name":"enemy_2003_rockman.skel","pathID":7404136159575055285},
+"hash":"SiQiiEk3dLTAvfm1fPwclKNNQGM",
+"version":"3.8.99",
+"animations":[
+["Attack","40a55555",[["40311111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f955555",[]],
+["Idle","404ccccd",[]],
+["Move","40000000",[]],
+["Skill","40155555",[["3f888889","OnAttack"]]]
+]
+}

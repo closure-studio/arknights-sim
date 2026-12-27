@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"trap_624_xb2mtr_SkeletonData","pathID":-7266355157447778354},
+"skeletonJSON":{"name":"trap_624_xb2mtr.skel","pathID":2204568560257687855},
+"hash":"1bIRgGnUmD6yKlICOgLeE0DFwTY",
+"version":"3.8.99",
+"animations":[
+["Attack","3fe66666",[]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Leave","40200000",[]],
+["Special","400ccccd",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

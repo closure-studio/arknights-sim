@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1033_handax_SkeletonData","pathID":1744759946697372275},
+"skeletonJSON":{"name":"enemy_1033_handax.skel","pathID":3037755436312304217},
+"hash":"4pwyBn4HltDyDqLDZq3p1k68a3g",
+"version":"3.8.99",
+"animations":[
+["Attack","3ff33333",[["3f6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f888889",[]]
+]
+}

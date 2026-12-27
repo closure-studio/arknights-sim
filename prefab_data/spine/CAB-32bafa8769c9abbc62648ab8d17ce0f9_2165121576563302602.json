@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1099_nbkght_SkeletonData","pathID":2165121576563302602},
+"skeletonJSON":{"name":"enemy_1099_nbkght.skel","pathID":3111193720431613983},
+"hash":"Yk6binDh1YebtXrrG6+a46smqL8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f555555",[]]
+]
+}

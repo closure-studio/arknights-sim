@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_4048_mubarn_SkeletonData","pathID":919440277450950596},
+"skeletonJSON":{"name":"enemy_4048_mubarn.skel","pathID":4252211280749275048},
+"hash":"hBNDP+mrNappROSL1JVnSPqNSJc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f6eeeef",[]],
+["Start","3f800000",[]]
+]
+}

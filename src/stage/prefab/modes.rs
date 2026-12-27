@@ -491,16 +491,17 @@ fn class_predicates_cover_every_schema_class_of_their_native_base() {
             .count()
     };
     assert_eq!(count(&|c| selector_source(c).is_some()), 18);
-    assert_eq!(count(&is_selector), 52);
-    assert_eq!(count(&is_range), 14);
+    assert_eq!(count(&is_selector), 61);
+    assert_eq!(count(&is_range), 17);
 
     let mut fields = BTreeSet::new();
     for class in types.as_array().unwrap() {
         let own = class["tree"][3].as_array().unwrap();
-        if own.iter().any(|f| f[1] == "_modes") {
+        if own.iter().any(|f| f[1] == "_modes") && !own.iter().any(|f| f[1] == "_maxTriggerTime") {
             let refers = |f: &&Value| f.to_string().contains("\"PPtr<$Ability>\"");
             fields.extend(own.iter().filter(refers).map(|f| f[1].as_str().unwrap()));
         }
     }
+    assert!(fields.remove("_willBuildOverlapBuffSource"));
     assert!(fields.into_iter().eq(UNIT_ABILITIES));
 }

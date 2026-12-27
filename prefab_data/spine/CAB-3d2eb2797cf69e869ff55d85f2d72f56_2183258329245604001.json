@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_6005_llstone_SkeletonData","pathID":2183258329245604001},
+"skeletonJSON":{"name":"enemy_6005_llstone.skel","pathID":-8404726640377607479},
+"hash":"YduVFNF3YMb1uES9XMnbZj2ySl0",
+"version":"3.8.99",
+"animations":[
+["Attack","4019999a",[["3f955555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","40200000",[]],
+["Skill_1","3fb33333",[["3e99999a","OnAttack"]]]
+]
+}

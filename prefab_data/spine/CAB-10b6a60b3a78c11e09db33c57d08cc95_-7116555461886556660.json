@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1221_dzomg_SkeletonData","pathID":-7116555461886556660},
+"skeletonJSON":{"name":"enemy_1221_dzomg.skel","pathID":5910958963563102699},
+"hash":"8UfVDftjAVmuC34R0e74gyOrtA0",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f333333","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

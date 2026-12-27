@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2111_dyyrz2_SkeletonData","pathID":-740716837837148718},
+"skeletonJSON":{"name":"enemy_2111_dyyrz2.skel","pathID":-7566467608826577677},
+"hash":"hU/ySB+cYMYM2RcV25U+yQnNp24",
+"version":"3.8.99",
+"animations":[
+["A_Default","00000000",[]],
+["A_Idle","00000000",[]],
+["A_Start","3fd55555",[]],
+["B_Attack","3fe22222",[["3f3bbbbc","OnAttack"]]],
+["B_Default","00000000",[]],
+["B_Die","3f800000",[]],
+["B_Idle","402aaaab",[]],
+["B_Move","40800000",[]]
+]
+}

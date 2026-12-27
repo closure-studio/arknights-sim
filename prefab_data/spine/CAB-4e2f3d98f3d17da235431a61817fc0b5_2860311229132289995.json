@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_469_indigo_SkeletonData","pathID":2860311229132289995},
+"skeletonJSON":{"name":"char_469_indigo.skel","pathID":-5906649372429257645},
+"hash":"G67dHK82y0OzVpYv4SLoJkk+OPE",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f555555","OnAttack"]]],
+["Attack_Charge","3feaaaab",[["3f955555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f955555",[]],
+["Idle","402aaaab",[]],
+["Skill_Begin","3eaaaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3f800000",[]],
+["Start","3f800000",[["3f19999a","OnStart"]]]
+]
+}

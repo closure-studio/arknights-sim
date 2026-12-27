@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_101_sora_SkeletonData","pathID":7346577533520988590},
+"skeletonJSON":{"name":"char_101_sora.skel","pathID":2838738105108798172},
+"hash":"cUQFvfjOG+LXMeJmWXB7QJ4pGVY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","412a2222",[["3eddddde","beat"],["3f666666","beat"],["3faaaaab","beat"],["3fe22222","beat"],["400eeeef","beat"],["402aaaab","beat"],["40466666","beat"],["40622222","beat"],["40800000","beat"],["408dddde","beat"],["409bbbbc","beat"],["40aaaaab","beat"],["40b88889","beat"],["40c66666","beat"],["40d44444","beat"],["40e22222","beat"],["40f11111","beat"],["40feeeef","beat"],["41066666","beat"],["410dddde","beat"],["4114cccd","beat"],["411c4444","beat"],["41233333","beat"],["412a2222","beat"]]],
+["Start","405dddde",[["00000000","beat"],["3eddddde","beat"],["3f5dddde","beat"],["3fa66666","beat"],["3fddddde","beat"],["400aaaab","beat"],["40266666","beat"],["40422222","beat"],["405dddde","beat"]]],
+["Stun","3f800000",[]]
+]
+}

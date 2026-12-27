@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_759_skzwyx_SkeletonData","pathID":-8856776824933753390},
+"skeletonJSON":{"name":"trap_759_skzwyx.skel","pathID":3507385030051350495},
+"hash":"/T4pm1tKv1VfYFcffaqTv3/dozg",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40155555",[["3faeeeef","OnAttack"]]],
+["Idle","409ccccd",[]]
+]
+}

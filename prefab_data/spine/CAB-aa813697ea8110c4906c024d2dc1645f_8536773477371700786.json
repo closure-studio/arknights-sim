@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_514_rdfend_SkeletonData","pathID":8536773477371700786},
+"skeletonJSON":{"name":"char_514_rdfend.skel","pathID":2833632667213986181},
+"hash":"tauB205W0MvgWm38hYPLbBs5qo4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

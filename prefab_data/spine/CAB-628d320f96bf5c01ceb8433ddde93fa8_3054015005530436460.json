@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_600_cpione_SkeletonData","pathID":3054015005530436460},
+"skeletonJSON":{"name":"char_600_cpione.skel","pathID":-2301973752496183240},
+"hash":"97shtUAZi6Lbi8Asxjuj+hKNios",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

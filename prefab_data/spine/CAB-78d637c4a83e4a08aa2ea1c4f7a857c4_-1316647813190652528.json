@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1309_mhboar_SkeletonData","pathID":-1316647813190652528},
+"skeletonJSON":{"name":"enemy_1309_mhboar.skel","pathID":4053752933920290880},
+"hash":"bRXIBMZl0ka69CdotysAl83IhDk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f4ccccd",[["3e6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3ecccccd",[]]
+]
+}

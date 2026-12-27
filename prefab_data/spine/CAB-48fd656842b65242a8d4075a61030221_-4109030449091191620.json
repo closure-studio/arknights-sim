@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4009_irene_SkeletonData","pathID":-4109030449091191620},
+"skeletonJSON":{"name":"char_4009_irene.skel","pathID":-4459133033827335622},
+"hash":"/S+It/eK0WbW1goKIvBw/j2MLt0",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3eeeeeef","OnAttack"],["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40c00000",[]],
+["Skill_1","3fa66666",[["3ebbbbbc","OnAttack"],["3f2aaaab","OnAttack"]]],
+["Skill_2","3f800000",[["3e888889","OnAttack"]]],
+["Skill_3_Attack","40755555",[["3eaaaaab","OnAttack"],["3f5dddde","OnAttack"],["3fb33333","OnAttack"],["3ff77777","OnAttack"],["401dddde","OnAttack"],["40400000","OnAttack"],["40422222","OnPlayAudio"],["40666666","OnPlayAudio"]]],
+["Skill_3_Start","3e888889",[["3e088889","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

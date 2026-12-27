@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_195_glassb_SkeletonData","pathID":8568848363754956844},
+"skeletonJSON":{"name":"char_195_glassb.skel","pathID":-8085363329367047686},
+"hash":"ch8eUmCJ2GcVe5hBJGc8rWbgVEg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Skill_End","3ebbbbbc",[]],
+["Skill_Loop","3faaaaab",[["3e2aaaab","OnAttack"]]],
+["Skill_Start","3ebbbbbc",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

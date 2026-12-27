@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_10164_tjgxb_SkeletonData","pathID":8835932498841581133},
+"skeletonJSON":{"name":"enemy_10164_tjgxb.skel","pathID":-296635409589592212},
+"hash":"mMJsxheLxkWoR1pwg78hX14eWa8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die_A","3f800000",[]],
+["Die_B","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f888889",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

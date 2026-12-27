@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_1525_lhswer_SkeletonData","pathID":3565082326214980460},
+"skeletonJSON":{"name":"trap_1525_lhswer","pathID":3567820797970335518},
+"hash":"BriXcYIvD06T5QR6WkMHtGVdoic",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3faaa993",[]],
+["Skill","3f5de00d",[["3e6ee632","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

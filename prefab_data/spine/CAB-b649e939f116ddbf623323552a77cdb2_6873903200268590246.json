@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_489_serum_SkeletonData","pathID":6873903200268590246},
+"skeletonJSON":{"name":"char_489_serum.skel","pathID":-8777645015472592336},
+"hash":"uYTC9flMxs69C+1rWE0L3conn6M",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa22222",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Begin","3e888889",[]],
+["Skill_End","3e888889",[]],
+["Skill_Idle","3faaaaab",[]],
+["Skill_Loop","3f9dddde",[["3f3bbbbc","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

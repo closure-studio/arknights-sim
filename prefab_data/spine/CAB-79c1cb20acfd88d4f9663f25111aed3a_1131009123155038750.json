@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_10213_klbm_SkeletonData","pathID":1131009123155038750},
+"skeletonJSON":{"name":"enemy_10213_klbm.skel","pathID":8642833024071924835},
+"hash":"JAI+u+AOd2LlsShOM9wkCSriEuc",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die1","3f800000",[]],
+["Die2","3f800000",[]],
+["Idle1","40555555",[]],
+["Idle2","3fd55555",[]],
+["Move","3faaaaab",[]],
+["Revive","3f000000",[]]
+]
+}

@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4199_makiri_SkeletonData","pathID":3899782991000590628},
+"skeletonJSON":{"name":"char_4199_makiri.skel","pathID":-3331353876872169190},
+"hash":"LNOMMj2bB0I6eCEZbiaUinpUJoI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40666666",[]],
+["Skill_Begin","3f111111",[]],
+["Skill_End","3e4ccccd",[]],
+["Skill_Idle","3f99999a",[]],
+["Skill_Loop","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

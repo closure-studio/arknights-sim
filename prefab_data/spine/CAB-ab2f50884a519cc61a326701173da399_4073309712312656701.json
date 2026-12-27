@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_117_myrrh_SkeletonData","pathID":4073309712312656701},
+"skeletonJSON":{"name":"char_117_myrrh.skel","pathID":3478197638370574255},
+"hash":"PJ5EpeuMnRgzcgny2tRzqfGDmC8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

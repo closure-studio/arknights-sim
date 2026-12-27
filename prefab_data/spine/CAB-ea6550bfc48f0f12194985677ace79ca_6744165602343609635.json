@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_2072_skdny2_SkeletonData","pathID":6744165602343609635},
+"skeletonJSON":{"name":"enemy_2072_skdny2.skel","pathID":5683794751909966763},
+"hash":"8X56s88me0Vh8CC1rH0KFNzDmVY",
+"version":"3.8.99",
+"animations":[
+["Attack","40400000",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40b55555",[]],
+["Idle","40800000",[]],
+["Move","402aaaab",[]]
+]
+}

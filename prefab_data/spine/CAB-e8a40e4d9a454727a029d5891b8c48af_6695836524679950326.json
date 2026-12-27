@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_10070_ftkbtt_SkeletonData","pathID":6695836524679950326},
+"skeletonJSON":{"name":"enemy_10070_ftkbtt.skel","pathID":1314903813027876906},
+"hash":"f+BE0PtevcMw3l0JmQ4zXXFWqvw",
+"version":"3.8.99",
+"animations":[
+["A_Default","00000000",[]],
+["A_Die","3f800000",[]],
+["A_Idle","3faaaaab",[]],
+["A_Move","3f777777",[]],
+["Attack","3fbbbbbc",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f99999a",[]]
+]
+}

@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1341_bthtms_SkeletonData","pathID":4521399791319103661},
+"skeletonJSON":{"name":"enemy_1341_bthtms.skel","pathID":6266652921101272289},
+"hash":"C7HIe+sBUw6low6UPex6vCiXjEg",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f333333","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","40000000",[]],
+["Start","3f800000",[]]
+]
+}

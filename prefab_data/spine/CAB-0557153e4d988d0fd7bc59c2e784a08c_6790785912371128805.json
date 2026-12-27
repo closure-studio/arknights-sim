@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_10140_xdbird_SkeletonData","pathID":6790785912371128805},
+"skeletonJSON":{"name":"enemy_10140_xdbird.skel","pathID":2761271789969393269},
+"hash":"Z+TujtEE0VMwB93TsUG0SH6z7HI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Die_2","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Idle_2","3faaaaab",[]],
+["Landing","3e99999a",[]],
+["Move","3f800000",[]],
+["Takeoff","3f800000",[]]
+]
+}

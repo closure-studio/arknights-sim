@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1325_cbgpro_2_SkeletonData","pathID":6522256163288932964},
+"skeletonJSON":{"name":"enemy_1325_cbgpro_2.skel","pathID":451428093264993784},
+"hash":"0uCbIeekKzrLMsRGAgAMj61odcc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f4ccccd",[]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4013_kjera_SkeletonData","pathID":-4171293576135086276},
+"skeletonJSON":{"name":"char_4013_kjera.skel","pathID":-3460957792074255609},
+"hash":"gJ0iZQmsGyP8SG2ynVXDD9XQbGw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f5dddde",[]],
+["Idle","40800000",[]],
+["Skill_Begin","3f000000",[]],
+["Skill_End","3f000000",[]],
+["Skill_Idle","40800000",[]],
+["Skill_Loop","3f555555",[["3ebbbbbc","OnAttack"]]],
+["Start","3f800000",[["3ebbbbbc","OnStart"]]]
+]
+}

@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"trap_631_xb2ach_SkeletonData","pathID":-3565329265279219827},
+"skeletonJSON":{"name":"trap_631_xb2ach.skel","pathID":-8532145994901293722},
+"hash":"mF9xpLd9BXZrfMHLUM7rHODU8bg",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[]],
+["Default","00000000",[]],
+["Die","40000000",[]],
+["Idle","40800000",[]],
+["Special","40400000",[]],
+["Start","40000000",[]]
+]
+}

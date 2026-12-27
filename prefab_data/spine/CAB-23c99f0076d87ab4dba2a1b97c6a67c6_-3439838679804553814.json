@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_411_tomimi_SkeletonData","pathID":-3439838679804553814},
+"skeletonJSON":{"name":"char_411_tomimi.skel","pathID":3751356078513789275},
+"hash":"qxYqNXaeWHZ7g2jQbUUmiBGpw90",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","41000000",[]],
+["Skill_2_Loop","40400000",[["3f2aaaab","OnAttack"]]],
+["Skill_Idle","41000000",[]],
+["Skill_Loop","3f4ccccd",[["3ecccccd","OnAttack"]]],
+["Start","3f800000",[["3ebbbbbc","OnStart"]]]
+]
+}

@@ -416,14 +416,11 @@ fn every_unread_field_is_one_of_an_object_with_its_mark() {
         );
         below.for_each(|node| collect(node, objects));
     }
-    for path in [
-        "prefab_data/schema.json",
-        "tests/deploy_prefabs/schema.json",
-    ] {
-        let types = Log::default().json(Path::new(path)).unwrap();
-        for ty in types.as_array().unwrap() {
-            collect(&ty["tree"], &mut objects);
-        }
+    let types = Log::default()
+        .json(Path::new("prefab_data/schema.json"))
+        .unwrap();
+    for ty in types.as_array().unwrap() {
+        collect(&ty["tree"], &mut objects);
     }
     for (mark, _, names) in UNREAD {
         for name in *names {

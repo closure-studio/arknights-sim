@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_187_arcgacha_SkeletonData","pathID":-5212040311804522563},
+"skeletonJSON":{"name":"trap_187_arcgacha.skel","pathID":-3118832232715184450},
+"hash":"wHBBWdXYhy2Ny9hurUzAsGjkAXw",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","00000000",[]],
+["Skill","3f19999a",[["3e4ccccd","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

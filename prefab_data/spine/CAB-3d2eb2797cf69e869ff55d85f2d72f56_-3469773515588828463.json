@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_6007_mtslm_SkeletonData","pathID":-3469773515588828463},
+"skeletonJSON":{"name":"enemy_6007_mtslm.skel","pathID":-3431688305471301504},
+"hash":"A7F+5g0brpq431owYRjTYoApr+I",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f666666","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Skill_1","3f800000",[["3f111111","OnAttack"]]]
+]
+}

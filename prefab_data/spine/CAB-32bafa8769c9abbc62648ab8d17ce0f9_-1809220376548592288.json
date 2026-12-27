@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1078_sotisc_SkeletonData","pathID":-1809220376548592288},
+"skeletonJSON":{"name":"enemy_1078_sotisc.skel","pathID":-1111499087832563940},
+"hash":"0EefcbKlWmlDO72yAFvnUfc0/NE",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f4ccccd",[]]
+]
+}

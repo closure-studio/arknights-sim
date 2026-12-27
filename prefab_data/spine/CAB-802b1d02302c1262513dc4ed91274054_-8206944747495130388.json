@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_261_sddrag_SkeletonData","pathID":-8206944747495130388},
+"skeletonJSON":{"name":"char_261_sddrag.skel","pathID":-1789419043157231588},
+"hash":"rezQCOlw7XE0F523WRfT3wRBP2Q",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3e2aaaab",[]],
+["Attack_End","3e2aaaab",[]],
+["Attack_Loop","3f444444",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

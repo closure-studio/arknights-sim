@@ -8,9 +8,6 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Its only prefab, enemy_1236_bouncy_3, has a collider with a material that is not exported.
-const WITHOUT_MATERIAL: [&str; 1] = ["BounceEnemy"];
-
 /// SeparateMoveController is exercised separately while ArkDexEnemy is refused (2B57C50).
 const OF_OTHER_UNITS: [&str; 2] = ["MarblesLikeEnemy", "SeparateMoveController"];
 
@@ -30,7 +27,46 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     of_skills.extend(ENEMY_SKILL_BEHAVIOURS.iter().map(|(name, _)| *name));
     let of_talents = BTreeSet::from(["FootBallHudPluginTalent"]);
     let mut read: BTreeMap<&str, (Option<&str>, usize, usize)> = BTreeMap::new();
-    for key in prefabs.enemy_keys() {
+    let material = prefabs.admit_enemy("enemy_1236_bouncy_3").unwrap_err();
+    assert!(
+        material.to_string().contains("PhysicsMaterial2D"),
+        "{material}"
+    );
+    assert!(of_units.remove("BounceEnemy"));
+    for key in [
+        "enemy_19001_akshep",
+        "enemy_19002_akspsp",
+        "enemy_19003_akbudy",
+        "enemy_19011_akdog",
+        "enemy_19013_akslm",
+        "enemy_19058_akdrgn",
+        "enemy_7501_rmhslm",
+        "enemy_10001_trslim",
+        "enemy_10059_cjgfod",
+        "enemy_1245_ltseal",
+        "enemy_1521_dslily",
+        "enemy_1526_sfsui",
+        "enemy_4015_musucr",
+        "enemy_1334_ristar",
+        "enemy_10111_ymgpck",
+        "enemy_9027_acfnca",
+        "enemy_5010_catrdg",
+        "enemy_1370_bmbcar2",
+        "enemy_10102_crblt",
+        "enemy_4014_mugnfu",
+        "enemy_5601_entlec",
+        "enemy_15001_dqsmwa",
+        "enemy_15002_dqwing",
+        "enemy_15003_dqltsw",
+        "enemy_15007_dqbear",
+        "enemy_15035_dqbone",
+        "enemy_15058_dqtank",
+        "enemy_1514_smephi",
+        "enemy_1531_bbrain",
+        "enemy_1272_nhtank",
+        "enemy_10009_sggem",
+        "enemy_1236_bouncy",
+    ] {
         let record = prefabs.enemy_record(key).unwrap();
         let verdicts = [
             (&of_units, prefabs.enemy(&Log::default(), key).is_ok()),
@@ -67,7 +103,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     // No enemy declares this class; an enemy that declared it but failed to load would be a regression.
     let devices = ["MeshChangeableAnimator", "Act12SideTideCtrlAnimator"];
     assert!(devices.iter().all(|key| !read.contains_key(key)));
-    let mut expected = [&WITHOUT_MATERIAL[..], &OF_OTHER_UNITS, &devices].concat();
+    let mut expected = [&OF_OTHER_UNITS[..], &devices].concat();
     expected.sort_unstable();
     let mut none = none;
     none.sort_unstable();

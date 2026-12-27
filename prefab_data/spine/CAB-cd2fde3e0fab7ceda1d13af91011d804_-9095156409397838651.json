@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_127_estell_SkeletonData","pathID":-9095156409397838651},
+"skeletonJSON":{"name":"char_127_estell.skel","pathID":-709432644312734578},
+"hash":"cKebMlRlKduclAjpnG2GVUTa214",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

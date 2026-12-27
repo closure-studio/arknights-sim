@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"token_10028_vigil_wolf_SkeletonData","pathID":-3269116080881810158},
+"skeletonJSON":{"name":"token_10028_vigil_wolf.skel","pathID":-7177665332538612464},
+"hash":"ogat9YqBGvNR035SiqHfe9WecI4",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa22222",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle_1","40000000",[]],
+["Idle_2","00000000",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]],
+["Stun","40044444",[]]
+]
+}

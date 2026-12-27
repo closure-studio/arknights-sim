@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_7054_xbsmi_SkeletonData","pathID":7492404531614405155},
+"skeletonJSON":{"name":"enemy_7054_xbsmi.skel","pathID":7781428231201521829},
+"hash":"/B8/+RMRPVIawpMaHy8D92aiyuw",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3faaaaab",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

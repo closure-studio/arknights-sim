@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10086_hltigr_2_SkeletonData","pathID":693494747841435901},
+"skeletonJSON":{"name":"enemy_10086_hltigr_2.skel","pathID":1959715745309648171},
+"hash":"kjwaXPjgEUYxeSeG1JZ6IRc1ePs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f911111",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fc00000",[]],
+["Move","3f888889",[]]
+]
+}

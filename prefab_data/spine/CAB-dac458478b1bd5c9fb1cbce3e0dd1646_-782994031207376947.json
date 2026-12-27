@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_290_vigna_SkeletonData","pathID":-782994031207376947},
+"skeletonJSON":{"name":"char_290_vigna.skel","pathID":-4135695970734592170},
+"hash":"CduCGIqOh1CFCvk3cwcuJB2RKeo",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

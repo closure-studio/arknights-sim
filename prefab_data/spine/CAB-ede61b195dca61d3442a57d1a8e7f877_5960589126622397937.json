@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1137_plasm_SkeletonData","pathID":5960589126622397937},
+"skeletonJSON":{"name":"enemy_1137_plasm.skel","pathID":-513156237721070951},
+"hash":"QkpCZ3k5Obz649G99je5nN13flQ",
+"version":"3.8.99",
+"animations":[
+["Attack","402aaaab",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Move","3f800000",[]],
+["Start","3f800000",[["3f2aaaab","OnStart"]]]
+]
+}

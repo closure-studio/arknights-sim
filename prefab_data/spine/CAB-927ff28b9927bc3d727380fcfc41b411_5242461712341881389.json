@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_10027_vtsk_SkeletonData","pathID":5242461712341881389},
+"skeletonJSON":{"name":"enemy_10027_vtsk.skel","pathID":-378316696371021511},
+"hash":"a7OayKk40KLJiosZvcxD1zZVQvY",
+"version":"3.8.99",
+"animations":[
+["Attack_A","40000000",[["3f911111","OnAttack"]]],
+["Attack_B","40000000",[["3f911111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Skill_1","40c11111",[["3f844444","OnAttack"],["3f844444","OnPlayAudio"],["3fc88889","OnPlayAudio"],["40066666","OnPlayAudio"],["40288889","OnPlayAudio"],["404aaaab","OnPlayAudio"],["406ccccd","OnPlayAudio"],["40877777","OnPlayAudio"],["4099999a","OnPlayAudio"]]],
+["Skill_2","409eeeef",[["40000000","OnPlayAudio"],["40422222","OnAttack"]]],
+["Start","3faaaaab",[["3e99999a","OnStart"]]]
+]
+}

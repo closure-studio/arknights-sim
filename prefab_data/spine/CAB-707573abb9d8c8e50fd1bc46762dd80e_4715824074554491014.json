@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_1518_dusk_SkeletonData","pathID":4715824074554491014},
+"skeletonJSON":{"name":"enemy_1518_dusk.skel","pathID":4973389058487855810},
+"hash":"BErTTt/lGaG9WcaNFTY3kyN2rcQ",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","41000000",[]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1201_sfzhi_2_SkeletonData","pathID":4920262363252818460},
+"skeletonJSON":{"name":"enemy_1201_sfzhi_2.skel","pathID":2611870837857663228},
+"hash":"jhPvn0LetR+McQyhxHl9sZcH00c",
+"version":"3.8.99",
+"animations":[
+["Attack","3faeeeef",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f888889",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

@@ -1,19 +1,12 @@
 //! Numeric witnesses from the selected export. No script is synthesized for an exported class.
-use super::shipped::{CARD_QUERIES, CARD_TALENTS, DEVICE_ROOTS, NO_CARD_RECORD, Shipped};
+use super::shipped::{CARD_QUERIES, CARD_TALENTS, DEVICE_ROOTS, Shipped};
 use super::*;
 use crate::engine::{Blackboard, BlackboardValue};
 use crate::parts::{SELECTORS, TALENTS, VALIDATORS, find};
 use serde_json::json;
 
 fn record<T>(key: &str, read: impl Fn(&Path, &Hierarchy<'_>) -> T) -> T {
-    let mut result = None;
-    Shipped::scan(
-        Path::new("tests/prefab_data"),
-        Some(key),
-        &[],
-        |file, _, h| result = Some(read(file, h)),
-    );
-    result.unwrap_or_else(|| panic!("missing shipped {key}"))
+    Shipped::sample(key, &[], |file, _, h| read(file, h))
 }
 #[test]
 fn exported_card_triggers_and_tagged_selector() {
@@ -82,7 +75,7 @@ fn exported_device_classes_read_their_virtual_policy() {
                     (
                         !matches!(name, "Token" | "PropLikeStaticBlockToken"),
                         name == "RallyPoint",
-                        name == "SandboxResTrap"
+                        matches!(name, "SandboxResTrap" | "SandboxV3ResTrap")
                     ),
                     "{name}"
                 );
@@ -114,7 +107,8 @@ fn exported_deck_talents_and_link_queries() {
                     let part = TalentPrefab::read(f, h, &t)?;
                     assert_eq!(
                         part.class.deck_modifier().is_some(),
-                        name.starts_with("Deck")
+                        name.starts_with("Deck") && name != "DeckTakeExtraEnemyTalent",
+                        "{name}"
                     );
                     Ok(format!("{:?}", part.class))
                 } else if find(SELECTORS, name).is_some() {
@@ -140,29 +134,7 @@ fn exported_deck_talents_and_link_queries() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 #[test]
-fn no_serialized_script_is_claimed_for_a_constructed_part() {
-    let p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
-    for &(name, why) in NO_CARD_RECORD {
-        assert!(
-            !p.schema.keys().any(|key| common::short(key) == name),
-            "{name}: update {why}"
-        );
-    }
-    for name in ["PropLikeTrap", "SandboxV3ResTrap"] {
-        let read = UNITS.iter().find(|r| common::short(r.0) == name).unwrap().2;
-        let class = record("token/token_10000_silent_healrb", |_, h| {
-            let trap = h
-                .components
-                .values()
-                .find(|c| common::short(c.name) == "Trap")
-                .unwrap();
-            Faults::read(|f| read(&mut Raw(f, &trap.data))).unwrap()
-        });
-        assert_eq!(
-            class.token_data().unwrap().resource,
-            name == "SandboxV3ResTrap"
-        );
-    }
+fn card_modifiers_and_shipped_extra_enemy_keys() {
     for (name, fields) in [
         ("DeckTalentToModifyRespawnMaxMultiplier", json!({})),
         (
@@ -180,12 +152,17 @@ fn no_serialized_script_is_claimed_for_a_constructed_part() {
         .unwrap();
     }
     // GetEnemyDbRefListFromTalentData 2BF9DC8.
-    let class = Log::load(|log| {
-        let fields = json!({});
-        let mut raw = Field::root(log, Path::new("test"), &fields).object()?;
-        find(TALENTS, "DeckTakeExtraEnemyTalent").unwrap()(&mut raw, &mut Vec::new())
+    let class = record("character/char_4010_etlchi", |_, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| common::short(c.name) == "DeckTakeExtraEnemyTalent")
+            .unwrap();
+        let t = modes::talent(h, c, &[], None).unwrap();
+        Faults::read(|f| TalentPrefab::read(f, h, &t))
+            .unwrap()
+            .class
     });
-    let class = class.unwrap();
     let mut board = Blackboard::default();
     assert!(class.extra_enemies(&board).is_empty());
     let keys = BlackboardValue::String("enemy_a|enemy_b".into());
@@ -194,16 +171,7 @@ fn no_serialized_script_is_claimed_for_a_constructed_part() {
 }
 #[test]
 fn inline_tile_condition_reads_the_complete_mask() {
-    use crate::parts::tile::BUILD_CONDITIONS;
-    let rows = super::shipped::BUILD_GATES;
-    assert!(
-        rows.iter()
-            .map(|r| r.0)
-            .eq(BUILD_CONDITIONS.iter().map(|r| r.0))
-    );
-    let root = rows[0].1.split_once('/').unwrap().1;
-    let p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
-    let deployment = p.deployment(root);
+    let deployment = super::shipped::LEVEL_INPUTS.deployment("trap_494_xbasky");
     let [gate] = deployment.conditions.as_slice() else {
         panic!("expected one build condition")
     };

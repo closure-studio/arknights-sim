@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_458_rfrost_SkeletonData","pathID":7134833663874213842},
+"skeletonJSON":{"name":"char_458_rfrost.skel","pathID":-6701958068135819893},
+"hash":"TyJQwcWW1abFh2F01I+6EEbxTE8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f2aaaab",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill","3eeeeeef",[["3d088889","OnAttack"],["3d088889","OnPlayAudio"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

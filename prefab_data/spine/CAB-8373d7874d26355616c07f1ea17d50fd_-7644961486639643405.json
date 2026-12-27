@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4071_peper_SkeletonData","pathID":-7644961486639643405},
+"skeletonJSON":{"name":"char_4071_peper.skel","pathID":-4480530334014469674},
+"hash":"AOzzeXPFgvt/iZjPOgQnIg6PolE",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill_2_Begin","3e888889",[]],
+["Skill_2_End","3e888889",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3f955555",[["3e888889","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

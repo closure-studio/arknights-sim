@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_10034_cnvsax_SkeletonData","pathID":-3610720649141554908},
+"skeletonJSON":{"name":"enemy_10034_cnvsax.skel","pathID":6809111210463932247},
+"hash":"LEldhPU8HjrntI1DEYbfNxU2ngA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die_1","3f800000",[]],
+["Die_2","3f800000",[]],
+["Idle","40c00000",[]],
+["Move","3faaaaab",[]],
+["Skill_Begin","3e2aaaab",[]],
+["Skill_End","3e2aaaab",[]],
+["Skill_Loop","3f800000",[]]
+]
+}

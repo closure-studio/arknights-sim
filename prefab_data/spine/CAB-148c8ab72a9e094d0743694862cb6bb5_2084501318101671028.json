@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_7008_wrkwrk_SkeletonData","pathID":2084501318101671028},
+"skeletonJSON":{"name":"enemy_7008_wrkwrk.skel","pathID":7566499994488894232},
+"hash":"x8QXCeNukfhE6ndV/tRW7qagKNc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f2aaaab",[]],
+["Move","3f2aaaab",[["00000000","OnAttack"]]]
+]
+}

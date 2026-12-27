@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_513_apionr_SkeletonData","pathID":210934280374264892},
+"skeletonJSON":{"name":"char_513_apionr.skel","pathID":-280492392578751198},
+"hash":"z0fTON7x1VXP2O+CbyeouZWspgM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3fc88889",[["3ecccccd","OnAttack"],["3f111111","OnAttack"],["3f3bbbbc","OnAttack"],["3f666666","OnAttack"],["3f888889","OnAttack"],["3f9dddde","OnAttack"],["3fb33333","OnAttack"],["3fc88889","OnAttack"]]],
+["Skill_2","3f19999a",[]],
+["Skill_End","3e6eeeef",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_120_rdblock_SkeletonData","pathID":8477849146486630972},
+"skeletonJSON":{"name":"trap_120_rdblock.skel","pathID":-8238818616679329598},
+"hash":"cCAuH00cH1Gb41tC/nY4ny+Aazg",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3e99999a",[]],
+["Start","3eeeeeef",[]]
+]
+}

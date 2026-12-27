@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_345_folnic_SkeletonData","pathID":-1505818358723732294},
+"skeletonJSON":{"name":"char_345_folnic.skel","pathID":-674808024224454581},
+"hash":"C+eviuc5kcEMpjzUuRGgjC+HLIM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f555555",[["3e6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3f9dddde",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

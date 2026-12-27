@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_10123_uareap_2_SkeletonData","pathID":-6878806820882476308},
+"skeletonJSON":{"name":"enemy_10123_uareap_2.skel","pathID":-5275240886569647613},
+"hash":"Ki02jdbVe3rjbqotA+sHSlz05w8",
+"version":"3.8.99",
+"animations":[
+["F_Attack","40000000",[["3f3bbbbc","OnAttack"]]],
+["F_Combat","40000000",[["3f3bbbbc","OnAttack"]]],
+["F_Default","00000000",[]],
+["F_Die","3f800000",[]],
+["F_Idle","40000000",[]],
+["F_Move","40000000",[]],
+["F_Skill","400eeeef",[["3f555555","OnAttack"]]]
+]
+}

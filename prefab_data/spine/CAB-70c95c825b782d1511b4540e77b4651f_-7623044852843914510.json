@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_258_podego_SkeletonData","pathID":-7623044852843914510},
+"skeletonJSON":{"name":"char_258_podego.skel","pathID":7666891676889739462},
+"hash":"cixpj26eLfcicM0RfGhL0NTl7v0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3f8ccccd",[["3f333333","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

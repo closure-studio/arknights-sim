@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_8013_mcnrsh_SkeletonData","pathID":-7238700769300633257},
+"skeletonJSON":{"name":"enemy_8013_mcnrsh.skel","pathID":8356153281436555488},
+"hash":"QLCem+6EUW82WZBFkmkZF/Yc/Wc",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f2aaaab",[]],
+["Move_Begin","3e2aaaab",[]],
+["Move_End","3e2aaaab",[]]
+]
+}

@@ -126,7 +126,13 @@ fn a_belt_carries_over_the_edge_of_its_tile() {
 #[test]
 fn a_flier_that_is_bound_to_the_ground_over_a_hole_falls() {
     let (mut b, id) = hound();
-    let hole = DATA.1.tile("tile_hole").unwrap().as_ref().unwrap();
+    let hole = DATA
+        .1
+        .tile(&crate::read::Log::default(), "tile_hole")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     pave(&mut b, at(3, 2), Arc::clone(&hole.class));
     b.change_path(id, MotionMode::Fly);
     advance_until(&mut b, |b| b.root_tile(id) == Some(at(3, 2)));
@@ -773,7 +779,7 @@ fn a_giant_boss_blocks_the_tiles_beneath_it() {
             (&*token.character, token.level, token.skill),
             ("trap_055_tileblock", 0, -1)
         );
-        // Its prefab is not exported, so another unit has its row.
+        // Isolate placement from the token's combat graph (2BA3C18).
         let mut data = run.squad[0].clone();
         data.member = token;
         run.squad.push(data);

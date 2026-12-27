@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_510_amedic_SkeletonData","pathID":-1272691482104594615},
+"skeletonJSON":{"name":"char_510_amedic.skel","pathID":-3019383567219261531},
+"hash":"c/Alf5izNjAnF+01l1sIli4RjtA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

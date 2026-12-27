@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_197_muulwr_SkeletonData","pathID":8221964820933546641},
+"skeletonJSON":{"name":"trap_197_muulwr.skel","pathID":305415569068663708},
+"hash":"u3Ji6GN00RNwPU7d2bpS1/QB9Qc",
+"version":"3.8.99",
+"animations":[
+["Attcak","3fa22222",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3eeeeeef",[]],
+["Idle","3faaaaab",[]],
+["Start","3f555555",[["3e088889","OnStart"]]]
+]
+}

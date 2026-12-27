@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10051_cjmag_SkeletonData","pathID":3010341727605750908},
+"skeletonJSON":{"name":"enemy_10051_cjmag.skel","pathID":-4779329401967850308},
+"hash":"lTqJL9BdHEYkmMh7QMobRzvUP2c",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Move","3f800000",[]],
+["Skill","3f800000",[["3eaaaaab","OnAttack"]]]
+]
+}

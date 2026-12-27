@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1393_dhele_2_SkeletonData","pathID":-8848347228121871857},
+"skeletonJSON":{"name":"enemy_1393_dhele_2.skel","pathID":-5033840059320762847},
+"hash":"wkm4k+EEFW9xsls51FaQs6gywls",
+"version":"3.8.99",
+"animations":[
+["Attack","4059999a",[["3f555555","OnPlayAudio"],["40288889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f955555",[]],
+["Idle","40155555",[]],
+["Move","40155555",[]]
+]
+}

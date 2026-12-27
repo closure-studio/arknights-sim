@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_1590_muama_SkeletonData","pathID":-343429640876940174},
+"skeletonJSON":{"name":"enemy_1590_muama.skel","pathID":-2244188146942870290},
+"hash":"Yz+4gH9+DcUeq4q9/aZkMctOMqM",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fcccccd",[]],
+["Idle","3fc44444",[]],
+["Move","40000000",[]],
+["Skill_Begin","3f800000",[]],
+["Skill_End","40000000",[["3f222222","OnAttack"]]],
+["Skill_Loop","3fc00000",[]],
+["Start","3fc00000",[]]
+]
+}

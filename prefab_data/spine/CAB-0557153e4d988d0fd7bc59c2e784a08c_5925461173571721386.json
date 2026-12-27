@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_9008_acbunn_SkeletonData","pathID":5925461173571721386},
+"skeletonJSON":{"name":"enemy_9008_acbunn.skel","pathID":440445317396503094},
+"hash":"L2+jli0P//aPyK6YjfmTrT2hh+Y",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3fc00000",[["3f088889","OnAttack"]]],
+["Attack_B","3fc00000",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die_A","3f800000",[]],
+["Die_B","3f800000",[]],
+["Idle_A","40000000",[]],
+["Idle_B","3fc00000",[]],
+["Move_A","3f800000",[]],
+["Move_B","3f800000",[]]
+]
+}

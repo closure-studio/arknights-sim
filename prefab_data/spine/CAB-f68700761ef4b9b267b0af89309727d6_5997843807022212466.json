@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_041_fcanon_SkeletonData","pathID":5997843807022212466},
+"skeletonJSON":{"name":"trap_041_fcanon.skel","pathID":3239407121339842136},
+"hash":"yxZXLyeBTFGOZMbfy8iZGzFazV0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f5dddde",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f19999a",[]],
+["Idle","3faaaaab",[]],
+["Start","3faaaaab",[]]
+]
+}

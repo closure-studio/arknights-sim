@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"trap_340_dctnode_SkeletonData","pathID":2796047435912146360},
+"skeletonJSON":{"name":"trap_340_dctnode.skel","pathID":-7104455504154521244},
+"hash":"sLXoVaC/+gIl4W3nLhOohTLiZ5M",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40000000",[]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_468_tpriest_SkeletonData","pathID":-5073917124864343355},
+"skeletonJSON":{"name":"trap_468_tpriest.skel","pathID":-6222831352057041879},
+"hash":"8Ke1rkDIDIFgeQFxtJLbKNf4h40",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","40400000",[]],
+["Special","3fc00000",[]]
+]
+}

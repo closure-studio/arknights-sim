@@ -44,7 +44,7 @@ fn wiring_cooperation_loss_and_revive_are_side_specific() {
     use crate::engine::battle::{ability_tests, side_tests::start};
     use crate::{
         parts::mode::Cooperation,
-        read::{Field, Log},
+        read::Log,
         stage::effects::{Effects, Input},
     };
     let input = ability_tests::input(&[
@@ -59,19 +59,16 @@ fn wiring_cooperation_loss_and_revive_are_side_specific() {
     r.squad[1].side = c;
     let mut b = start(r);
     b.mode_state.add(Cooperation::default());
-    let path =
-        std::path::Path::new("tests/level_inputs/globalbuffs/cooperate_common_global_buff.json");
     let mut effects = Effects::default();
     Log::load(|log| {
-        let v = log.json(path)?;
-        effects.component(
+        effects.load(
+            log,
             &DATA.0,
             &DATA.1,
             Input {
                 key: "cooperate_common_global_buff".into(),
                 ..Default::default()
             },
-            Field::root(log, path, &v).object()?,
         )
     })
     .unwrap();

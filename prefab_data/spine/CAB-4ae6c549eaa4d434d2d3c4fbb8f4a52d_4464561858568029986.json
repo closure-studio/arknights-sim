@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_18005_lhwand_SkeletonData","pathID":4464561858568029986},
+"skeletonJSON":{"name":"enemy_18005_lhwand.skel","pathID":9124184094689360386},
+"hash":"c8QJGUsiINXW0f3OEysUPhpyxUo",
+"version":"3.8.99",
+"animations":[
+["Attack","3fddddde",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]],
+["Skill","3fddddde",[["3eeeeeef","OnAttack"]]]
+]
+}

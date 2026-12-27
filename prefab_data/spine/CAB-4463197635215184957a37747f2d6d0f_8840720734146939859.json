@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1039_breakr_SkeletonData","pathID":8840720734146939859},
+"skeletonJSON":{"name":"enemy_1039_breakr.skel","pathID":-4031141290867158750},
+"hash":"iIwLsUBqJuHzb0TLyJbTQyfmJgg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f6eeeef",[]]
+]
+}

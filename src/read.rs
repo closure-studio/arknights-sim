@@ -624,18 +624,7 @@ impl Fields for Object<'_> {
         every(list.items()?.map(member))
     }
     fn mask(&mut self, name: &'static str, names: &[(&str, i32)]) -> Result<i32> {
-        let field = self.get(name)?;
-        let Some(text) = field.value.as_str() else {
-            let bits = field.int()?;
-            return known_bits(bits, names).ok_or_else(|| field.reject(MASK));
-        };
-        let bit = |part| names.iter().find(|(known, _)| *known == part);
-        let bits = text
-            .split(", ")
-            .map(|part| bit(part).map(|&(_, bits)| bits));
-        let bits: Option<Vec<_>> = bits.collect();
-        let bits = bits.ok_or_else(|| field.reject(MASK))?;
-        Ok(bits.into_iter().fold(0, |all, one| all | one))
+        self.get(name)?.mask(names)
     }
     fn below(&mut self, name: &'static str, read: Reader<'_>) -> Result<()> {
         let mut below = self.get(name)?.object()?;
@@ -748,6 +737,27 @@ impl<'a> Field<'a> {
     }
 
     /// The number of a member of an enum, by its name or by itself.
+    fn mask(&self, names: &[(&str, i32)]) -> Result<i32> {
+        let Some(text) = self.value.as_str() else {
+            return known_bits(self.int()?, names).ok_or_else(|| self.reject(MASK));
+        };
+        text.split(", ").try_fold(0, |bits, part| {
+            let (_, bit) = names
+                .iter()
+                .find(|(known, _)| *known == part)
+                .ok_or_else(|| self.reject(MASK))?;
+            Ok(bits | bit)
+        })
+    }
+
+    pub fn masks(&self, names: &[(&str, i32)]) -> Result<i32> {
+        if self.value.is_null() {
+            return Ok(0);
+        }
+        self.indexed()?
+            .try_fold(0, |bits, field| Ok(bits | field.mask(names)?))
+    }
+
     fn member(&self, names: &[(&str, i32)], rule: Rule) -> Result<i32> {
         let known = if let Some(name) = self.value.as_str() {
             let same = |(known, _): &&(&str, i32)| known.eq_ignore_ascii_case(name);

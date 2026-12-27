@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_708_cdshield_SkeletonData","pathID":-1974417331120163675},
+"skeletonJSON":{"name":"trap_708_cdshield.skel","pathID":6476044533785483372},
+"hash":"OYt3gFSxmi7wDeBNAaJPNjunNNU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f19999a",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3ecccccd",[]],
+["Idle","3eaaaaab",[]],
+["Start","3ecccccd",[]]
+]
+}

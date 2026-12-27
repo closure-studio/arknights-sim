@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_9018_actrpa_SkeletonData","pathID":1796544499198047052},
+"skeletonJSON":{"name":"enemy_9018_actrpa.skel","pathID":-5539067227709412874},
+"hash":"HKwS6QROvDIJR+ev+ZiP13zAahc",
+"version":"3.8.99",
+"animations":[
+["Attack","401bbbbc",[["3f911111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","402aaaab",[]],
+["Skill_a","3faaaaab",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_181_flower_SkeletonData","pathID":-1094968447396801312},
+"skeletonJSON":{"name":"char_181_flower.skel","pathID":-222780330232645152},
+"hash":"D4b989WfVuAkYBbTfehhw0RY42s",
+"version":"3.8.99",
+"animations":[
+["Attack","40400000",[["3f800000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

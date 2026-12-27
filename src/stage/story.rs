@@ -472,7 +472,16 @@ pub(super) fn read_opera(
     f: Field<'_>,
     effects: &mut super::effects::Effects,
 ) -> Result<Vec<Opera>> {
-    let (path, value) = p.level_asset(f.log, "opera", f.string()?)?;
+    let key = f.string()?;
+    f.require(
+        !key.is_empty() && !key.contains(['/', '\\', '\0']) && !matches!(key, "." | ".."),
+        Data("require one asset key"),
+    )?;
+    let path = p
+        .manifest
+        .with_file_name("opera")
+        .join(format!("{}.json", key.to_lowercase()));
+    let value = f.log.json(&path)?;
     let mut o = Field::root(f.log, &path, &value).object()?;
     let list = every(o.get("_commands")?.indexed()?.map(|entry| {
         let mut item = entry.object()?;

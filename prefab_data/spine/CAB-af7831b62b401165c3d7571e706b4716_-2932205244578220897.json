@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1049_eagent_SkeletonData","pathID":-2932205244578220897},
+"skeletonJSON":{"name":"enemy_1049_eagent.skel","pathID":-9138867497131686318},
+"hash":"VwGos/zhD2W2zXaDPxarOSXOiaA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f5dddde",[]]
+]
+}

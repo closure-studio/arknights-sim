@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_4188_confes_SkeletonData","pathID":6355166444756634098},
+"skeletonJSON":{"name":"char_4188_confes.skel","pathID":5227658172441569396},
+"hash":"KxHuoXf7odQ6QIREwA8yqdjaMl0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3e6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

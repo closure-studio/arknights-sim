@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_487_bobb_SkeletonData","pathID":-3350374043590063750},
+"skeletonJSON":{"name":"char_487_bobb.skel","pathID":5697098715056873757},
+"hash":"sxxy9MPFaEJGQOxnUgYGZs5PnOQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill_1","3fcccccd",[["3ebbbbbc","OnAttack"]]],
+["Skill_2_Begin","3f99999a",[["3f000000","OnAttack"]]],
+["Skill_2_End","3f2aaaab",[]],
+["Skill_2_Idle","3fd55555",[]],
+["Start","3f800000",[["3f000000","OnStart"]]]
+]
+}

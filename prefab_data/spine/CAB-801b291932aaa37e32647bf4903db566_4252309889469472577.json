@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_9040_accrit_SkeletonData","pathID":4252309889469472577},
+"skeletonJSON":{"name":"enemy_9040_accrit.skel","pathID":4994306641403763217},
+"hash":"Glp726iNmAbyHLYBbxotw4OZcVw",
+"version":"3.8.99",
+"animations":[
+["Attack_A","40666666",[["3f844444","OnAttack"]]],
+["Attack_B","40666666",[["3f844444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_325_bison_SkeletonData","pathID":3838058992787693705},
+"skeletonJSON":{"name":"char_325_bison.skel","pathID":-8171314230328203896},
+"hash":"pP9YMtsrgPVVmb43nEQVvThYQb8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3f2aaaab",[]],
+["Skill_Begin","3e088889",[]],
+["Skill_End","3e088889",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

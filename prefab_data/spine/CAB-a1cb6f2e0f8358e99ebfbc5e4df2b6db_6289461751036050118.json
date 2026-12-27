@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_385_finlpp_SkeletonData","pathID":6289461751036050118},
+"skeletonJSON":{"name":"char_385_finlpp.skel","pathID":7604033131706583908},
+"hash":"yK2AmPgZXwABFjEBtKXRMG/5Ir0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f6eeeef",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fa66666",[["3f111111","OnAttack"]]],
+["Skill_2_End","3e99999a",[]],
+["Skill_2_Loop","3eaaaaab",[]],
+["Skill_2_Start","3e99999a",[["3e99999a","OnAttack"]]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

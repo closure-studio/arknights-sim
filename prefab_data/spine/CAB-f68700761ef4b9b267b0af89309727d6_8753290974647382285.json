@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10018_robrta_mach_SkeletonData","pathID":8753290974647382285},
+"skeletonJSON":{"name":"token_10018_robrta_mach.skel","pathID":-4544069166805209571},
+"hash":"wvJlRKJpicxiLkReX/Drua73S/o",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["End","3f2aaaab",[]],
+["Idle","3e888889",[["00000000","OnAttack"]]],
+["Start","3eaaaaab",[["3e2aaaab","OnStart"]]]
+]
+}

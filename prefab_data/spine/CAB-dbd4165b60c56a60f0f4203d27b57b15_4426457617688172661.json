@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10094_crstf_SkeletonData","pathID":4426457617688172661},
+"skeletonJSON":{"name":"enemy_10094_crstf.skel","pathID":-4657226626908338110},
+"hash":"xbAnCSOg8WWeD8gAv6t0qEk48Sg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f4ccccd",[]]
+]
+}

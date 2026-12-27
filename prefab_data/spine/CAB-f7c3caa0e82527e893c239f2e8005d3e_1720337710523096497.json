@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1108_uterer_2_SkeletonData","pathID":1720337710523096497},
+"skeletonJSON":{"name":"enemy_1108_uterer_2.skel","pathID":-5818476971283968329},
+"hash":"FZCy+k8YerPrYzxTcjgW/1q2d7E",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Move_Begin","3eaaaaab",[]],
+["Move_End","3eaaaaab",[]],
+["Move_Loop","3f19999a",[]]
+]
+}

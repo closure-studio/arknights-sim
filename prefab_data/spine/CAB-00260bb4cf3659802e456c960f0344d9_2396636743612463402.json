@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4023_rfalcn_SkeletonData","pathID":2396636743612463402},
+"skeletonJSON":{"name":"char_4023_rfalcn.skel","pathID":-3680555401285031084},
+"hash":"U0nuB01iEjxg102VTp/43SWFOp8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill_2_Begin","3e2aaaab",[]],
+["Skill_2_End","3e2aaaab",[]],
+["Skill_2_Idle","40800000",[]],
+["Skill_2_Loop","3f888889",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

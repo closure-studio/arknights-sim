@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10067_ftsjc_2_SkeletonData","pathID":7079239765963314980},
+"skeletonJSON":{"name":"enemy_10067_ftsjc_2.skel","pathID":512441379153560518},
+"hash":"Pqpbaw47W0uLaoSlvs5y/njd8o8",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_423_blemsh_SkeletonData","pathID":-6947972103390299622},
+"skeletonJSON":{"name":"char_423_blemsh.skel","pathID":857755861811351218},
+"hash":"dBKnWt02dNJYaGb/8rX/zGPYdu4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Skill_1","3f99999a",[["3f000000","OnAttack"]]],
+["Skill_2","3f800000",[["3f000000","OnAttack"]]],
+["Skill_3","3f99999a",[["3f111111","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

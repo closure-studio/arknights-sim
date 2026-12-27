@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_1256_lyacpa_SkeletonData","pathID":5445478552273576196},
+"skeletonJSON":{"name":"enemy_1256_lyacpa.skel","pathID":-2130101905221916672},
+"hash":"4hW+gk8JNOwMMIFoY+FvrSquOiA",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f555555","OnAttack"]]],
+["Attack_2","40000000",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Die_1","3f800000",[]],
+["Die_2","3f955555",[]],
+["Idle","402aaaab",[]],
+["Move","402aaaab",[]],
+["Sleep","00000000",[]],
+["Start","3fd55555",[["00000000","OnStart"]]]
+]
+}

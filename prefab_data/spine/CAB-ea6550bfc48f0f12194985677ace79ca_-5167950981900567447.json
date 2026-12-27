@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_4013_mubufn_SkeletonData","pathID":-5167950981900567447},
+"skeletonJSON":{"name":"enemy_4013_mubufn.skel","pathID":5565598004090998729},
+"hash":"77BQBZnybFgq9HKb9Njew+/4DPs",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40555555",[]],
+["Idle2","3fd55555",[]],
+["Move","3fb33333",[]],
+["Move2","3f2aaaab",[]]
+]
+}

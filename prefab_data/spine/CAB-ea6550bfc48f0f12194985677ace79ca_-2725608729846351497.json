@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_4010_mubsbl_2_SkeletonData","pathID":-2725608729846351497},
+"skeletonJSON":{"name":"enemy_4010_mubsbl_2.skel","pathID":-3748010125932078437},
+"hash":"TaLQ55zQu/x3jWH1GwUek+DE6Ro",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]]
+]
+}

@@ -1253,7 +1253,13 @@ fn an_area_by_its_radius_finds_the_same_with_and_without_the_tree() {
 #[test]
 fn a_hole_takes_who_walks_onto_it() {
     let (mut b, id) = hound();
-    let hole = DATA.1.tile("tile_hole").unwrap().as_ref().unwrap();
+    let hole = DATA
+        .1
+        .tile(&crate::read::Log::default(), "tile_hole")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     b.running_game().stage.map.tile_mut(at(3, 2)).class = Arc::clone(&hole.class);
     let life = b.game().unwrap().life_point();
     let log = Log::default();

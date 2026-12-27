@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_452_xbcage_SkeletonData","pathID":7520127289570940336},
+"skeletonJSON":{"name":"trap_452_xbcage.skel","pathID":1427006907614218825},
+"hash":"R9jVc3Vub4t7wTtNpjV7X0NWRLE",
+"version":"3.8.99",
+"animations":[
+["Capture","3f800000",[]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[]]
+]
+}

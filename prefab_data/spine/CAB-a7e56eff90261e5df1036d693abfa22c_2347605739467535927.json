@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_606_csuppo_SkeletonData","pathID":2347605739467535927},
+"skeletonJSON":{"name":"char_606_csuppo.skel","pathID":-7645599890886860720},
+"hash":"Z2QBV3C0rVckv+e7sbY7Ndq0p+k",
+"version":"3.8.99",
+"animations":[
+["Attack","3f844444",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_109_fmout_SkeletonData","pathID":2337193268314544732},
+"skeletonJSON":{"name":"char_109_fmout.skel","pathID":-4186272049243176296},
+"hash":"OMCdlECuxXpM3nHd7PFUXK6sxgs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3fcccccd",[]],
+["Start","3f8ccccd",[["3f3bbbbc","OnStart"]]]
+]
+}

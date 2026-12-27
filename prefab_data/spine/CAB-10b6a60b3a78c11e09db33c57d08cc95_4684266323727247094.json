@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_1200_msfjin_SkeletonData","pathID":4684266323727247094},
+"skeletonJSON":{"name":"enemy_1200_msfjin.skel","pathID":-3685540336823621015},
+"hash":"k8uicUd80riZX90csqBz6AJuwvU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

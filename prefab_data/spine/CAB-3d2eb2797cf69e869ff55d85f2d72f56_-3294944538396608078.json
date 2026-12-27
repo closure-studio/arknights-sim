@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_5506_arcgo_SkeletonData","pathID":-3294944538396608078},
+"skeletonJSON":{"name":"enemy_5506_arcgo.skel","pathID":-4190287459149679784},
+"hash":"NBu4sG0EaqM/3PlVjEyLDgfOdy8",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Default2","00000000",[]],
+["Default3","00000000",[]],
+["Idle","3f800000",[]],
+["Idle2","3f800000",[]],
+["Idle3","3f800000",[]],
+["Start","3eaaaaab",[["3e2aaaab","OnStart"]]],
+["Start2","3eaaaaab",[["3e2aaaab","OnStart"]]],
+["Start3","3eaaaaab",[["3e2aaaab","OnStart"]]]
+]
+}

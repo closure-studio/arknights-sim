@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_248_mgllan_SkeletonData","pathID":-6376049852938247044},
+"skeletonJSON":{"name":"char_248_mgllan.skel","pathID":7150920193467590222},
+"hash":"GyCAHD6xyZ3sX+uCxUBO95NUpeE",
+"version":"3.8.99",
+"animations":[
+["Attack","3f8ccccd",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3f800000",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

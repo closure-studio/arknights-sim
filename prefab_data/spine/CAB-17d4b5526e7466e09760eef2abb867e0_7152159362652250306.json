@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10208_mucow_2_SkeletonData","pathID":7152159362652250306},
+"skeletonJSON":{"name":"enemy_10208_mucow_2.skel","pathID":2140194569824756446},
+"hash":"3jj12plHqW0q8G0hUnoSOcpq98A",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

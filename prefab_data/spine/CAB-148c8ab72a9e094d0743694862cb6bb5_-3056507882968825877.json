@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_7022_gatgod_SkeletonData","pathID":-3056507882968825877},
+"skeletonJSON":{"name":"enemy_7022_gatgod.skel","pathID":-4850714090826461468},
+"hash":"BLPbQb4cU2I/SPziy+yJ3A6bhhk",
+"version":"3.8.99",
+"animations":[
+["Attack","40155555",[["3f444444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","40000000",[]],
+["Move","3fc00000",[]]
+]
+}

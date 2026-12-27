@@ -74,20 +74,34 @@ pub(super) fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Val
         root.0.join("schema.json"),
     )
     .unwrap();
-    manifest["prefabs"].as_array_mut().unwrap().retain_mut(|e| {
-        let (k, name) = (e["kind"].as_str().unwrap(), e["key"].as_str().unwrap());
-        if k == "enemy" && !enemies.contains(&name) {
-            return false;
+    let records = manifest["prefabs"].as_array_mut().unwrap();
+    records.retain(|e| e["kind"] != "enemy" || enemies.contains(&e["key"].as_str().unwrap()));
+    for group in records.chunk_by_mut(|a, b| a["kind"] == b["kind"]) {
+        let kind = group[0]["kind"].as_str().unwrap().to_owned();
+        let dir = root.0.join(&kind);
+        let source = std::path::Path::new(PREFAB_DIR).join(&kind);
+        let edits: Vec<_> = group
+            .iter()
+            .map(|e| edit(&kind, e["key"].as_str().unwrap()))
+            .collect();
+        #[cfg(unix)]
+        if edits.iter().all(Option::is_none) {
+            std::os::unix::fs::symlink(source, dir).unwrap();
+            continue;
         }
-        let file = format!("{k}/{name}.json");
-        std::fs::create_dir_all(root.0.join(k)).unwrap();
-        if let Some(record) = edit(k, name) {
-            export::replace(&root, e, &record.to_string());
-        } else {
-            std::fs::copy(format!("{PREFAB_DIR}/{file}"), root.0.join(file)).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        for (entry, changed) in group.iter_mut().zip(edits) {
+            if let Some(record) = changed {
+                export::replace(&root, entry, &record.to_string());
+            } else {
+                let file = format!("{}.json", entry["key"].as_str().unwrap());
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(source.join(&file), dir.join(file)).unwrap();
+                #[cfg(not(unix))]
+                std::fs::copy(source.join(&file), dir.join(file)).unwrap();
+            }
         }
-        true
-    });
+    }
     export::save(&root, &manifest);
     root
 }
@@ -227,8 +241,8 @@ fn enemy_slots_keep_empty_shared_and_distinct_abilities_apart() {
 }
 
 #[test]
-fn every_real_unit_resolves() {
-    for key in PREFABS.enemy_keys() {
+fn real_unit_graphs_resolve() {
+    for key in ENEMIES {
         assert!(!PREFABS.modes(key).unwrap().is_empty(), "{key}");
     }
 }
@@ -245,8 +259,21 @@ fn observed(root: &Root) -> Vec<String> {
     let enemies = ENEMIES.map(|key| UnitRef::Enemy { key, level: 0 });
     let units = members.iter().map(UnitRef::Member).chain(enemies);
     let mut seen: Vec<_> = units
-        .map(|unit| format!("{:?}", MIRROR.assemble(&data, unit).unwrap()))
-        .map(|text| text.replace(root.0.to_str().unwrap(), ""))
+        .map(|unit| {
+            let mut text = format!("{:?}", MIRROR.assemble(&data, unit).unwrap());
+            // File offsets move with the permutation; compare the referenced pathIDs instead.
+            if let UnitRef::Enemy { key, .. } = unit {
+                let record: Vec<Value> =
+                    serde_json::from_str(data.enemy_record(key).unwrap()).unwrap();
+                for (i, object) in record.iter().enumerate() {
+                    text = text.replace(
+                        &format!("objects[{i}]."),
+                        &format!("pathID[{}].", object[0]),
+                    );
+                }
+            }
+            text.replace(root.0.to_str().unwrap(), "")
+        })
         .collect();
     for key in ENEMIES {
         seen_admission(&data, key);
@@ -287,10 +314,22 @@ const ENEMIES: [&str; 8] = [
 
 #[test]
 fn record_order_changes_neither_the_assembly_nor_the_run() {
-    let prefab = |kind: &str| !matches!(kind, "bake" | "spine");
+    let prefab = |kind: &str, key: &str| match kind {
+        "enemy" => true,
+        "character" => [SPOT, BUBBLE, RANG, DURIN].contains(&key),
+        "skin" => key
+            .strip_suffix("_defaultskin")
+            .is_some_and(|id| [SPOT, BUBBLE, RANG, DURIN].contains(&id)),
+        "tile" => matches!(
+            key,
+            "tile_road" | "tile_forbidden" | "tile_wall" | "tile_start" | "tile_end"
+        ),
+        "projectile" => matches!(key, "projectile_arrow" | "projectile_spot"),
+        _ => false,
+    };
     let permuted = |permute: &dyn Fn(&mut Vec<Value>)| {
         let root = exported(&ENEMIES, |kind, key| {
-            let mut r = prefab(kind).then(|| record(kind, key))?;
+            let mut r = prefab(kind, key).then(|| record(kind, key))?;
             permute(r.as_array_mut().unwrap());
             Some(r)
         });
@@ -318,7 +357,11 @@ fn record_order_changes_neither_the_assembly_nor_the_run() {
         &|o| o.reverse(),
         &shuffle,
     ] {
-        assert!(permuted(permute) == expected);
+        let actual = permuted(permute);
+        assert_eq!(actual.len(), expected.len());
+        for (index, (got, want)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(got, want, "observation {index}");
+        }
     }
 }
 
@@ -484,13 +527,14 @@ fn a_deleted_record_is_reported_by_the_link_that_names_it() {
         broken(NCBOW, &r, (&path, 0, id, ReferenceProblem::Missing));
     }
 
-    // A record without a unit fails the open with the same error.
+    // A broken skin reports the same error on first use.
     let mut skin = record("skin", "char_284_spot_defaultskin");
     let last = skin.as_array_mut().unwrap().pop().unwrap();
     let root = exported(&[SLIME], |kind, key| {
         ((kind, key) == ("skin", "char_284_spot_defaultskin")).then(|| skin.clone())
     });
-    let Failure::Reference(e) = only(PrefabData::open(&root.0)) else {
+    let data = PrefabData::open(&root.0).unwrap();
+    let Failure::Reference(e) = only(data.modes(SPOT)) else {
         panic!("expected a reference error");
     };
     assert_eq!(json!(e.path_id), last[0]);

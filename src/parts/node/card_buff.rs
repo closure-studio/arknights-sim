@@ -66,14 +66,8 @@ pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     use crate::parts::target::options::{PROFESSIONS, RARITIES};
     use crate::read::Fields;
     let mask = v.mask("_rarity", RARITIES)?;
-    let group = Fields::members(
-        v,
-        "_profession",
-        PROFESSIONS,
-        Data("require ProfessionCategory entries"),
-    )?
-    .into_iter()
-    .fold(0, |all, p| all | p);
+    // 31CBD38 ORs the flags, including composite entries such as TOKEN, TRAP.
+    let group = v.get("_profession")?.masks(PROFESSIONS)?;
     read(v, false, Some((mask, group)))
 }
 pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {

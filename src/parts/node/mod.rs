@@ -388,11 +388,16 @@ pub(crate) fn node_name(name: &str) -> &str {
 
 /// The node of a class that the table of the classes has.
 fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    // 3377498 checks for null before dispatching get_allowedSource.
+    field.require(
+        !field.value.is_null(),
+        Data("null action has no allowed source"),
+    )?;
     let mut node = field.object()?;
     let class = node.get("$type")?;
     let short = node_name(class.string()?);
     let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
-    let read = read(&mut node, site);
+    let read = read(&mut node, site)?;
     node.close();
-    read
+    Ok(read)
 }

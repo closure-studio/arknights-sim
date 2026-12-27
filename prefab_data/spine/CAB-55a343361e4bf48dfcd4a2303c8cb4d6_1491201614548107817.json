@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1261_dursho_SkeletonData","pathID":1491201614548107817},
+"skeletonJSON":{"name":"enemy_1261_dursho.skel","pathID":7565040181741775287},
+"hash":"alpw1hQbpDNRx0bHIV30shZ8aS0",
+"version":"3.8.84",
+"animations":[
+["Attack","3faaaaab",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fcccccd",[]],
+["Idle","3eaaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

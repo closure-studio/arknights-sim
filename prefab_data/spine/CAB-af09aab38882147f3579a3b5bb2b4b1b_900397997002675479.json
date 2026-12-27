@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_243_waaifu_SkeletonData","pathID":900397997002675479},
+"skeletonJSON":{"name":"char_243_waaifu.skel","pathID":1997835263602007681},
+"hash":"Gc0ve/QOGa89bEJqsQ8QBZsNFtI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]],
+["Start_2","3f800000",[["3e2aaaab","OnStart"],["3eeeeeef","OnAttack"]]]
+]
+}

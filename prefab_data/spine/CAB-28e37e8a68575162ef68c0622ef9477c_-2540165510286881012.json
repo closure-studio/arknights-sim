@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_1331_cbsisy_2_SkeletonData","pathID":-2540165510286881012},
+"skeletonJSON":{"name":"enemy_1331_cbsisy_2.skel","pathID":1071385069188422012},
+"hash":"kgqu90ypJ/eQ4+gT0OKvqQu9jP0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f000000",[["3e4ccccd","OnAttack"]]],
+["Move","3f800000",[["3e4ccccd","OnAttack"],["3f333333","OnAttack"]]]
+]
+}

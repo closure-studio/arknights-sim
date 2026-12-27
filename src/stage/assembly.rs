@@ -265,7 +265,7 @@ impl<'a> AssignmentPlan<'a> {
         let all = mounts(prefabs, graph, log, &m.character, parts);
         // 2B6D318 looks up each mounted component; unused candidate keys have no consumer.
         let row = p.skill.as_ref();
-        let skill = row.and_then(|s| prefabs.skill(s.prefab_key.as_deref()?));
+        let skill = row.and_then(|s| prefabs.skill(log, s.prefab_key.as_deref()?));
         let mut external = Blackboard::default();
         for t in &all {
             let Some(c) = p.keyed(&t.key) else { continue };
@@ -439,7 +439,7 @@ impl<'a> Assembly<'a> {
             };
             let resolve = |request: &_| buffs.resolve(user, request);
             let (resolved, preview) =
-                Faults::read(|f| super::skill::ResolvedSkill::read(f, prefabs, s, &resolve))
+                Faults::read(|f| super::skill::ResolvedSkill::read(f, &log, prefabs, s, &resolve))
                     .map_err(|why| prefabs.broken(&log, &m.character, &path, &why))
                     .ok()?;
             plan.selected = Some(resolved);

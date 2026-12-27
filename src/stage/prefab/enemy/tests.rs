@@ -107,7 +107,7 @@ fn a_body_has_the_mode_and_the_radius_of_its_prefab() {
             .continuous
     };
     assert_eq!([mode(0), mode(1)], [false, true]);
-    let radius = |key: &str| PREFABS.fighters[key].radius;
+    let radius = |key: &str| PREFABS.fighter(key).radius;
     assert_eq!((radius("enemy_10072_mpprhd"), radius(SABER)), (0., 0.1));
 }
 

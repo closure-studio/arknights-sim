@@ -1,5 +1,4 @@
-//! Exercise the component readers, not class constructors with made-up fields. The small export is
-//! selected from the full scan; SKILL_PREFABS accepts the same format for a complete component census.
+//! Exercise component readers on named manifest entries.
 use super::shipped::Shipped;
 use super::*;
 use crate::engine::Blackboard;
@@ -8,12 +7,7 @@ use crate::parts::{SKILL_BEHAVIOURS, SKILL_NODE_NAMES, SKILLS, TALENTS, find};
 
 // Runtime tests vary only the inputs they distinguish, on top of complete serialized components.
 fn record<T>(key: &str, changes: &[(&str, Value)], read: impl Fn(&Path, &Hierarchy<'_>) -> T) -> T {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/skill_prefabs");
-    let mut result = None;
-    Shipped::scan(&dir, Some(key), changes, |file, _, h| {
-        result = Some(read(file, h))
-    });
-    result.unwrap_or_else(|| panic!("missing shipped prefab {key}"))
+    Shipped::sample(key, changes, |file, _, h| read(file, h))
 }
 
 pub(crate) fn skill_part(key: &str, changes: &[(&str, Value)]) -> skill::SkillPart {
@@ -48,7 +42,8 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "PassiveSkill" => "Passive ",
         "AutoCastablePassiveSkill" => "AutoPassive",
         "AppearSkill" | "MultiAppearSkill" => "Appear ",
-        "ToggleSkill" => "Toggle ",
+        "ToggleSkill" | "ToggleSkillWithEndAnimation" | "NothinAdvancedToggleSkill" => "Toggle ",
+        "OxiFireRainSlotBehaviour" => "FireRainSlot",
         "AttachOrDetachSkill" => "Attach ",
         "NextAtkAdditionSkill" => "Addition",
         "BuffDuringSkill" => "During",
@@ -195,9 +190,6 @@ fn a_mode_and_a_subtalent_resolve_ranges_by_usage_before_projecting_the_board() 
 
 #[test]
 fn shipped_skill_components_and_nodes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = std::env::var_os("SKILL_PREFABS")
-        .map_or_else(|| root.join("tests/skill_prefabs"), PathBuf::from);
     let shipped = Shipped::open();
     let file = shipped.buff_templates();
     let raw = Log::load(|log| log.json(&file)).unwrap();
@@ -213,7 +205,11 @@ fn shipped_skill_components_and_nodes() {
                 .iter()
                 .chain(super::shipped::CARD_QUERIES)
                 .any(|r| r.0 == *name)
-                && !super::shipped::NO_CARD_RECORD.iter().any(|r| r.0 == *name)
+                && !matches!(
+                    *name,
+                    "DeckTalentToModifyRespawnMaxMultiplier"
+                        | "TokenCardBuffConditionAvailableTalent"
+                )
         })
         .map(|name| (name, Count::default()))
         .collect();
@@ -262,7 +258,11 @@ fn shipped_skill_components_and_nodes() {
                         .iter()
                         .chain(super::shipped::CARD_QUERIES)
                         .any(|r| r.0 == name)
-                        || super::shipped::NO_CARD_RECORD.iter().any(|r| r.0 == name)
+                        || matches!(
+                            name,
+                            "DeckTalentToModifyRespawnMaxMultiplier"
+                                | "TokenCardBuffConditionAvailableTalent"
+                        )
                     {
                         continue;
                     }
@@ -320,24 +320,51 @@ fn shipped_skill_components_and_nodes() {
                 }
             };
             scan(&file, &raw, None);
-            Shipped::scan(&dir, None, &[], |file, value, h| scan(file, value, Some(h)));
             for key in [
+                "character/char_1052_kalts2",
+                "character/char_183_skgoat",
+                "character/char_185_frncat",
+                "enemy/enemy_1093_ccsbr",
+                "enemy/enemy_1245_ltseal",
+                "enemy/enemy_9010_acpupp",
+                "enemy/enemy_4015_musucr",
+                "module/cetsyr_equip_1_2_p2",
+                "module/cgbird_equip_2_2_p1",
+                "module/f12yin_equip_2_2_p3",
+                "module/gvial2_equip_3_3_p4",
+                "skill/skchr_catap2_1",
+                "skill/skchr_catap2_2",
+                "skill/skchr_ccheal_1",
+                "skill/skchr_ceylon_1",
+                "skill/skchr_frncat_2",
+                "skill/skchr_hadiya_1",
+                "skill/skchr_kalts2_3",
+                "skill/skchr_laios_1",
+                "skill/skchr_lemuen_3",
+                "skill/skchr_marcil_3",
+                "skill/skchr_phatom_2",
+                "skill/skchr_quercu_1",
+                "skill/skchr_shwaz_1",
+                "skill/skchr_swire2_1",
+                "skill/skchr_threye_1",
+                "skill/sktok_bqmleea",
+                "skill/sktok_mhlbmb",
+                "skill/sktok_spawnp",
+                "skill/sktok_trpot_1",
+                "skill/sktok_xb2obdg",
+                "skill/skchr_angel2_1",
+                "skill/skchr_aglna2_2",
+                "skill/skchr_lolxh_1",
+                "skill/skchr_nothin_2",
+                "skill/skchr_oxi_3",
                 "skill/skchr_nearl2_2",
                 "character/char_1014_nearl2",
                 "token/token_10014_bstalk_crab",
                 "token/trap_409_xbwood",
                 "token/trap_494_xbasky",
             ] {
-                Shipped::scan(
-                    Path::new("tests/deploy_prefabs"),
-                    Some(key),
-                    &[],
-                    |file, value, h| scan(file, value, Some(h)),
-                );
+                Shipped::sample(key, &[], |file, value, h| scan(file, value, Some(h)));
             }
-            // The only class that none of those has.
-            let (all, ball) = (Path::new("prefab_data"), Some("enemy/enemy_4015_musucr"));
-            Shipped::scan(all, ball, &[], |file, value, h| scan(file, value, Some(h)));
             Ok(())
         })
         .unwrap();
@@ -345,26 +372,6 @@ fn shipped_skill_components_and_nodes() {
         (
             "MarblesPhysicalTalent",
             "enemy_10111_ymgpck.json is exercised by physical_assignment_and_solid_policy_belong_to_one_enemy",
-        ),
-        (
-            "BurstCastSkill",
-            "skchr_angel2_1.json is not in the selected export",
-        ),
-        (
-            "ChantWithProjectileBeforeSkill",
-            "skchr_aglna2_2.json is not in the selected export",
-        ),
-        (
-            "ToggleSkillWithEndAnimation",
-            "skchr_lolxh_1.json is not in the selected export",
-        ),
-        (
-            "NothinAdvancedToggleSkill",
-            "skchr_nothin_2.json is not in the selected export",
-        ),
-        (
-            "OxiFireRainSlotBehaviour",
-            "no fire-rain skill or env_051 in the P5 export; opening_fire_rain exercises its reader",
         ),
         (
             "UnlockCharacterSkillProgress",

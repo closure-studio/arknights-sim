@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_476_mscskt_SkeletonData","pathID":-1786414826082589724},
+"skeletonJSON":{"name":"trap_476_mscskt.skel","pathID":-3431539766256594730},
+"hash":"9Qa4ImvZ50mtWlNoIb4ubh52pNg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f5dddde",[]],
+["Default","00000000",[]],
+["Idle","00000000",[]]
+]
+}

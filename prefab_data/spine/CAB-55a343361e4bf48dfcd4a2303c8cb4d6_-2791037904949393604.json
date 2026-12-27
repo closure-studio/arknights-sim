@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1266_nhapos_SkeletonData","pathID":-2791037904949393604},
+"skeletonJSON":{"name":"enemy_1266_nhapos.skel","pathID":-39308657575658905},
+"hash":"/JmFagVjj3gPoTKfhL5MldLHJec",
+"version":"3.8.99",
+"animations":[
+["Attack","40200000",[["3f777777","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","40622222",[]],
+["Move","40000000",[]],
+["Start","3fc44444",[]]
+]
+}

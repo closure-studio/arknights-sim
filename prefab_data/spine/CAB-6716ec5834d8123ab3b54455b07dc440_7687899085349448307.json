@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_4143_sensi_SkeletonData","pathID":7687899085349448307},
+"skeletonJSON":{"name":"char_4143_sensi.skel","pathID":8977060219239659815},
+"hash":"fOjl+HmX9oqRNjhDwOhjnwoaM5I",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Skill_1","40400000",[["40266666","OnAttack"]]],
+["Skill_2","41200000",[["4114cccd","OnAttack"]]],
+["Start","3f800000",[["3dcccccd","OnStart"]]]
+]
+}

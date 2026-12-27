@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_434_klmantc_SkeletonData","pathID":-8292043838681797315},
+"skeletonJSON":{"name":"trap_434_klmantc.skel","pathID":-3104980317949449152},
+"hash":"Hu3l5OODCAsCHywuUjBfrW9+1lE",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40d55555",[]],
+["Idle","40800000",[]]
+]
+}

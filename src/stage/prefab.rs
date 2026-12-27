@@ -12,11 +12,48 @@ use crate::read::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-struct TileRecord {
+struct Record {
+    file: PathBuf,
+    bundle: Option<String>,
+    digest: String,
+    index: usize,
+    loaded: OnceLock<std::result::Result<Box<Loaded>, read::LoadError>>,
+}
+
+struct Loaded {
     text: String,
-    verdict: Judged<tile::Definition>,
+    value: Value,
+    part: Part,
+}
+
+enum Part {
+    Unit(Box<FighterData>),
+    Tile(Box<Judged<tile::Definition>>),
+    Skill(Box<SkillPrefab>),
+    Module(Box<Judged<ModulePart>>),
+    Scripts(Vec<Script>),
+    Raw,
+}
+
+pub(crate) struct Script {
+    pub name: String,
+    pub fields: Value,
+}
+
+impl Script {
+    pub fn object<'a>(&'a self, log: &'a Log, file: &'a Path) -> Checked<read::Object<'a>> {
+        let mut field = Field::root(log, file, &self.fields);
+        field.path.clone_from(&self.name);
+        let mut o = field.object()?;
+        o.serialized();
+        o.ignore(
+            Unused::Native,
+            &["m_GameObject", "m_Enabled", "m_Script", "m_Name"],
+        );
+        Ok(o)
+    }
 }
 
 /// A record that is not what its schema says stops its own reading. Whoever opens it reports that, and
@@ -27,157 +64,91 @@ type Checked<T> = read::Result<T>;
 /// What a run reads in a record, or everything in it that no run executes.
 pub(in crate::stage) type Judged<T> = std::result::Result<T, Vec<Broken>>;
 
-/// Record kinds that `open` verifies (digest, JSON, and for prefab kinds the hierarchy) but does not admit.
+/// The directories and kinds in the export manifest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AssetKind {
     Bake,
     Character,
+    DynamicAbility,
+    Enemy,
+    EnvSystem,
+    GlobalBuff,
+    Module,
     Projectile,
     Skill,
     Skin,
     Spine,
-}
-
-/// `Prefab` records carry a GameObject hierarchy checked against the schema; `Data` records are decoded values.
-#[derive(Clone, Copy)]
-enum RecordKind {
-    Enemy,
     Tile,
-    Prefab(AssetKind),
-    /// A part of an operator module: a trait or a talent.
-    Dynamic,
-    Module,
-    Data(AssetKind),
+    Token,
 }
 
-const KINDS: [(&str, RecordKind); 11] = [
-    ("dynamic", RecordKind::Dynamic),
-    ("bake", RecordKind::Data(AssetKind::Bake)),
-    ("character", RecordKind::Prefab(AssetKind::Character)),
-    ("token", RecordKind::Prefab(AssetKind::Character)),
-    ("enemy", RecordKind::Enemy),
-    ("module", RecordKind::Module),
-    ("projectile", RecordKind::Prefab(AssetKind::Projectile)),
-    ("skill", RecordKind::Prefab(AssetKind::Skill)),
-    ("skin", RecordKind::Prefab(AssetKind::Skin)),
-    ("spine", RecordKind::Data(AssetKind::Spine)),
-    ("tile", RecordKind::Tile),
+const KINDS: [(&str, AssetKind); 13] = [
+    ("bake", AssetKind::Bake),
+    ("character", AssetKind::Character),
+    ("dynamicability", AssetKind::DynamicAbility),
+    ("enemy", AssetKind::Enemy),
+    ("envsystem", AssetKind::EnvSystem),
+    ("globalbuff", AssetKind::GlobalBuff),
+    ("module", AssetKind::Module),
+    ("projectile", AssetKind::Projectile),
+    ("skill", AssetKind::Skill),
+    ("skin", AssetKind::Skin),
+    ("spine", AssetKind::Spine),
+    ("tile", AssetKind::Tile),
+    ("token", AssetKind::Token),
 ];
-const KIND_NAMES: &str =
-    "bake, character, dynamic, enemy, module, projectile, skill, skin, spine, tile or token";
+const KIND_NAMES: &str = "bake, character, dynamicability, enemy, envsystem, globalbuff, module, projectile, skill, skin, spine, tile or token";
 
 pub struct PrefabData {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
     schema: BTreeMap<String, Type>,
-    pub(super) dynamics: BTreeMap<String, String>,
-    module_records: BTreeMap<String, String>,
-    fighters: BTreeMap<String, FighterData>,
-    modules: BTreeMap<String, Judged<ModulePart>>,
     pub(crate) manifest: PathBuf,
-    enemies: BTreeMap<String, String>,
-    tiles: BTreeMap<String, TileRecord>,
-    assets: BTreeMap<(AssetKind, String), String>,
-    skills: BTreeMap<String, SkillPrefab>,
+    records: BTreeMap<AssetKind, BTreeMap<String, Record>>,
+    externals: BTreeMap<String, Vec<String>>,
+    local: BTreeMap<String, BTreeMap<i64, String>>,
 }
 
-/// The manifest names external files by CAB, but local files only by their bundle.
-#[derive(Default)]
-struct Spines<'a> {
-    externals: BTreeMap<&'a str, Vec<&'a str>>,
-    local: BTreeMap<(&'a str, i64), &'a str>,
-    records: BTreeMap<(&'a str, i64), (PathBuf, Value)>,
-}
-
-impl<'a> Spines<'a> {
-    fn bundles(&mut self, bundles: Field<'a>) -> Checked<()> {
-        every(bundles.indexed()?.map(|entry| {
-            let mut entry = entry.object()?;
-            let name = entry.get("name")?;
-            let externals = entry.get("externals")?;
-            let files = every(externals.indexed()?.map(|file| file.string()))?;
-            entry.close();
-            if self.externals.insert(name.string()?, files).is_some() {
-                return Err(name.shape("unique bundle name"));
-            }
-            Ok(())
-        }))?;
-        Ok(())
-    }
-
-    fn insert(
-        &mut self,
-        key: &'a str,
-        bundle: Option<&'a str>,
-        file: PathBuf,
-        value: Value,
-    ) -> Result<()> {
-        // An unrelated or unreadable record is not a resource for any PPtr.
-        let Some((cab, path)) = key.split_once('_') else {
-            return Ok(());
-        };
-        let Some(id) = value["skeletonDataAsset"]["pathID"].as_i64() else {
-            return Ok(());
-        };
-        if id == 0 || path != id.to_string() || !cab.starts_with("CAB-") {
-            return Ok(());
-        }
-        let previous = bundle.and_then(|bundle| self.local.insert((bundle, id), cab));
-        if previous.is_some() {
-            return Err(shape(
-                &file,
-                "skeletonDataAsset.pathID".into(),
-                "unique pathID in its bundle",
-            ));
-        }
-        self.records.insert((cab, id), (file, value));
-        Ok(())
-    }
-
-    fn get(&self, bundle: &str, file: i32, id: i64) -> Option<&(PathBuf, Value)> {
-        let cab = if file == 0 {
-            *self.local.get(&(bundle, id))?
-        } else {
-            let index = usize::try_from(file).ok()? - 1;
-            let external = self.externals.get(bundle)?.get(index)?;
-            let (cab, name) = external.strip_prefix("archive:/")?.split_once('/')?;
-            (cab == name).then_some(cab)?
-        };
-        self.records.get(&(cab, id))
-    }
-}
-
-fn checked(log: &Log, file: &Path, digest: Field<'_>) -> Checked<(String, Value)> {
+fn checked(
+    log: &Log,
+    file: &Path,
+    manifest: &Path,
+    path: String,
+    digest: &str,
+) -> Checked<(String, Value)> {
     let text = log.text(file)?;
     let hash = text.bytes().fold(0xcbf29ce484222325, |state, byte| {
         (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
-    if digest.string()? != format!("{hash:016x}") {
-        return Err(digest.shape("matching FNV-1a64 as 16 lowercase hex digits"));
+    if digest != format!("{hash:016x}") {
+        return Err(log.shape(
+            manifest,
+            path,
+            "matching FNV-1a64 as 16 lowercase hex digits",
+        ));
     }
     let value = log.parse(file, text.as_bytes())?;
     Ok((text, value))
 }
 
-type Entry<'a, K = RecordKind> = (&'a str, K, &'a str, Option<&'a str>, Field<'a>);
+type Entry<'a> = (&'a str, AssetKind, &'a str, Option<&'a str>, Field<'a>);
 
-fn entry<'a, K>(
-    item: Field<'a>,
-    last: (&str, &str),
-    parse: impl FnOnce(&str) -> Option<K>,
-) -> Checked<Entry<'a, K>> {
+fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     let mut item = item.object()?;
     let field = item.get("kind")?;
     let kind = field.string()?;
-    let parsed = parse(kind).ok_or_else(|| field.shape(KIND_NAMES))?;
+    let &(_, parsed) = KINDS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .ok_or_else(|| field.shape(KIND_NAMES))?;
 
     let name = item.get("key")?;
     let key = name.string()?;
     if key.is_empty()
-        || key.contains(['/', '\\', ':'])
-        || key.contains(char::is_whitespace)
-        || key.contains(char::is_control)
+        || !key.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_alphanumeric() || b"_-".contains(&b) || i > 0 && b".[]& ".contains(&b)
+        })
     {
-        return Err(name.shape("nonempty prefab key without separators, controls or whitespace"));
+        return Err(name.shape("a prefab key matching the exporter"));
     }
     if (kind, key) <= last {
         return Err(name.shape("strictly increasing (kind, key)"));
@@ -300,125 +271,124 @@ impl PrefabData {
     }
 
     fn read(log: &Log, dir: &Path) -> Checked<Self> {
-        let mut data = Self {
-            effects: crate::parts::effect::Index::open(log, dir)?,
-            schema: BTreeMap::new(),
-            dynamics: BTreeMap::new(),
-            module_records: BTreeMap::new(),
-            manifest: dir.join("manifest.json"),
-            enemies: BTreeMap::new(),
-            tiles: BTreeMap::new(),
-            assets: BTreeMap::new(),
-            skills: BTreeMap::new(),
-            fighters: BTreeMap::new(),
-            modules: BTreeMap::new(),
-        };
-        let manifest = data.manifest.clone();
+        let manifest = dir.join("manifest.json");
         let value = log.json(&manifest)?;
-        let mut spines = Spines::default();
-        let mut graphics = Vec::new();
-        let root = Field::root(log, &manifest, &value);
-        let parse = |name: &str| KINDS.iter().find(|(k, _)| *k == name).map(|&(_, k)| k);
-        data.schema = Self::records(
-            dir,
-            root,
-            &mut spines,
-            parse,
-            |entry, file, schema, spines| {
-                let (_, kind, key, bundle, _) = entry;
-                let owner = match kind {
-                    RecordKind::Enemy => Some(key),
-                    RecordKind::Prefab(AssetKind::Character) if entry.0 == "token" => Some(key),
-                    RecordKind::Prefab(AssetKind::Skin) => {
-                        Some(key.strip_suffix("_defaultskin").unwrap_or(key))
-                    }
-                    _ => None,
-                };
-                if let Some(pair) = owner.zip(bundle) {
-                    graphics.push(pair);
-                }
-                data.record(entry, file, schema, spines)
-            },
-        )?;
-        for (key, _) in &graphics {
-            let Some(skin) = data.fighters.get(*key).and_then(|f| f.trap_skin.clone()) else {
-                continue;
-            };
-            if let Some((_, skin_bundle)) = graphics.iter().find(|(k, _)| *k == skin) {
-                let mut fighter = data.fighters.remove(*key).unwrap();
-                let text = data.asset_record(AssetKind::Skin, &skin).unwrap();
-                data.with_hierarchy(log, text, |h| {
-                    fighter.graphic(h, false);
-                    Ok(())
-                })?;
-                fighter.bind_skeletons(skin_bundle, &spines);
-                data.fighters.insert((*key).to_owned(), fighter);
-            }
-        }
-        for (key, bundle) in graphics {
-            if let Some(fighter) = data.fighters.get_mut(key).filter(|f| f.trap_skin.is_none()) {
-                fighter.bind_skeletons(bundle, &spines);
-            }
-        }
-        Ok(data)
-    }
-
-    /// Check the export once; a component scan need not admit the enclosing unit as a fighter.
-    fn records<'a, K>(
-        dir: &Path,
-        root: Field<'a>,
-        spines: &mut Spines<'a>,
-        parse: impl Fn(&str) -> Option<K>,
-        mut visit: impl FnMut(
-            Entry<'a, K>,
-            PathBuf,
-            &BTreeMap<String, Type>,
-            &mut Spines<'a>,
-        ) -> Checked<()>,
-    ) -> Checked<BTreeMap<String, Type>> {
-        let log = root.log;
-        let mut m = root.object()?;
+        let mut m = Field::root(log, &manifest, &value).object()?;
         let format = m.get("format")?;
         if format.string()? != "arknights-sim-prefab-data 1" {
             return Err(format.shape("arknights-sim-prefab-data 1"));
         }
         let schema_file = dir.join("schema.json");
-        let (_, types) = checked(log, &schema_file, m.get("schema")?)?;
-        let schema = schema(Field::root(log, &schema_file, &types))?;
-        let bundles = m.optional("bundles").map(|b| spines.bundles(b)).transpose();
+        let digest = m.get("schema")?;
+        let (_, types) = checked(
+            log,
+            &schema_file,
+            &manifest,
+            digest.path.clone(),
+            digest.string()?,
+        )?;
+        let schema = schema(log, &schema_file, types)?;
+        let mut externals = BTreeMap::new();
+        if let Some(bundles) = m.optional("bundles") {
+            for b in bundles.indexed()? {
+                let mut b = b.object()?;
+                let name = b.get("name")?;
+                let files = every(
+                    b.get("externals")?
+                        .indexed()?
+                        .map(|file| file.string().map(str::to_owned)),
+                )?;
+                b.close();
+                if externals.insert(name.string()?.to_owned(), files).is_some() {
+                    return Err(name.shape("unique bundle name"));
+                }
+            }
+        }
         let entries = m.get("prefabs")?.indexed()?;
         m.leave(&["resource", "source", "unread", "absent"]);
         m.close();
         let mut last = ("", "");
-        every(entries.map(|item| {
-            let entry = entry(item, last, &parse)?;
-            let (name, _, key, _, _) = entry;
+        let mut records = BTreeMap::<_, BTreeMap<String, Record>>::new();
+        let mut local = BTreeMap::<_, BTreeMap<i64, String>>::new();
+        every(entries.enumerate().map(|(index, item)| {
+            let (name, kind, key, bundle, digest) = entry(item, last)?;
             last = (name, key);
             let file = dir.join(name).join(format!("{key}.json"));
-            visit(entry, file, &schema, spines)
+            if kind == AssetKind::Spine {
+                let pair = key.split_once('_').and_then(|(cab, id)| {
+                    Some((cab.strip_prefix("CAB-")?, id.parse::<i64>().ok()?))
+                });
+                if let Some((bundle, (_, id))) = bundle.zip(pair) {
+                    let ids = local.entry(bundle.to_owned()).or_default();
+                    if ids.insert(id, key.to_owned()).is_some() {
+                        return Err(log.shape(
+                            &file,
+                            "skeletonDataAsset.pathID".into(),
+                            "unique pathID in its bundle",
+                        ));
+                    }
+                }
+            }
+            let record = Record {
+                file,
+                bundle: bundle.map(str::to_owned),
+                index,
+                digest: digest.string()?.to_owned(),
+                loaded: OnceLock::new(),
+            };
+            records.entry(kind).or_default().insert(key.into(), record);
+            Ok(())
         }))?;
-        bundles?;
-        Ok(schema)
+        Ok(Self {
+            manifest,
+            schema,
+            records,
+            externals,
+            local,
+            effects: crate::parts::effect::Index::open(log, dir)?,
+        })
     }
 
-    fn record<'a>(
-        &mut self,
-        (_, kind, key, bundle, digest): Entry<'a>,
-        file: PathBuf,
-        schema: &BTreeMap<String, Type>,
-        spines: &mut Spines<'a>,
-    ) -> Checked<()> {
-        let log = digest.log;
-        let (text, value) = checked(log, &file, digest)?;
+    fn entry(&self, kind: AssetKind, key: &str) -> Option<&Record> {
+        self.records.get(&kind)?.get(key)
+    }
+
+    fn load(&self, log: &Log, kind: AssetKind, key: &str) -> Checked<Option<&Loaded>> {
+        let Some(record) = self.entry(kind, key) else {
+            return Ok(None);
+        };
+        let loaded = record.loaded.get_or_init(|| {
+            Log::load(|log| {
+                let path = format!("prefabs[{}].fnv1a64", record.index);
+                let (text, value) =
+                    checked(log, &record.file, &self.manifest, path, &record.digest)?;
+                let part = self.decode(log, kind, key, record, &value)?;
+                Ok(Box::new(Loaded { text, value, part }))
+            })
+        });
+        loaded
+            .as_deref()
+            .map(Some)
+            .map_err(|e| log.report_all(e.failures().iter().cloned()))
+    }
+
+    fn decode(
+        &self,
+        log: &Log,
+        kind: AssetKind,
+        key: &str,
+        record: &Record,
+        value: &Value,
+    ) -> Checked<Part> {
+        use AssetKind::*;
+        let file = &record.file;
+        if matches!(kind, Bake | Spine) {
+            return Ok(Part::Raw);
+        }
         let seen = Seen::default();
         let h = || -> Result<_> {
-            let h = hierarchy(&file, &value, schema, &seen)?;
-            // The talent/skill catalogue checks component headers before any squad exists.
-            // Combat uses a separate Seen, so these reads cannot mask a missing runtime read.
-            if matches!(
-                kind,
-                RecordKind::Prefab(AssetKind::Character | AssetKind::Skill) | RecordKind::Module
-            ) {
+            let h = hierarchy(file, value, &self.schema, &seen)?;
+            if matches!(kind, Character | Token | Skill | Module) {
                 for c in h.components.values() {
                     let d = &c.data;
                     if c.name.ends_with(".BlockedToggleChecker") {
@@ -445,113 +415,103 @@ impl PrefabData {
             Ok(h)
         };
         let fail = |failure| log.report(failure);
-        match kind {
-            RecordKind::Enemy => {
-                self.record_unit(key, &file, h(), false).map_err(fail)?;
-                self.enemies.insert(key.into(), text);
-            }
-            RecordKind::Tile => {
-                let verdict = tile::read(key, &h().map_err(fail)?);
-                self.tiles.insert(key.into(), TileRecord { text, verdict });
-            }
-            RecordKind::Prefab(asset) => {
-                let h = if asset == AssetKind::Character {
-                    self.record_unit(key, &file, h(), true).map_err(fail)?
-                } else {
-                    Some(h().map_err(fail)?)
-                };
-                if let Some(h) = h {
-                    let read = self.record_prefab(asset, key, &file, &h);
-                    read.map_err(fail)?;
+        if matches!(kind, Enemy | Character | Token) {
+            let mut fighter = Box::<FighterData>::default();
+            match h().and_then(|h| Ok((modes::resolve(file, &h)?, h))) {
+                Ok((graph, h)) => {
+                    let skin = format!("{key}_defaultskin");
+                    let bake = match kind {
+                        Character => skin.clone(),
+                        Token => format!("{key}_default"),
+                        _ => key.to_owned(),
+                    };
+                    if let Some(data) = self.load(log, Bake, &bake)? {
+                        fighter
+                            .animations
+                            .bake(&self.entry(Bake, &bake).unwrap().file, &data.value);
+                    }
+                    fighter.unit(&h, &graph, kind != Enemy);
+                    fighter.graph = Some(Ok(graph));
+                    let mut bundle = record.bundle.as_deref();
+                    let skin = fighter
+                        .trap_skin
+                        .as_deref()
+                        .or((kind == Character).then_some(skin.as_str()));
+                    if let Some(skin) = skin {
+                        if let Some(data) = self.load(log, Skin, skin)? {
+                            let source = self.entry(Skin, skin).unwrap();
+                            bundle = source.bundle.as_deref();
+                            let h = hierarchy(&source.file, &data.value, &self.schema, &seen)
+                                .map_err(fail)?;
+                            fighter.graphic(&h, kind == Character);
+                        }
+                    }
+                    if let Some(bundle) = bundle {
+                        fighter.bind_skeletons(log, bundle, self)?;
+                    }
                 }
-                self.assets.insert((asset, key.into()), text);
+                Err(Failure::Reference(e)) => fighter.graph = Some(Err(e)),
+                Err(e) => return Err(fail(e)),
             }
-            RecordKind::Dynamic => {
-                h().map_err(fail)?;
-                self.dynamics.insert(key.into(), text);
-            }
-            RecordKind::Module => {
-                let part = h().and_then(|h| ModulePart::read(&h)).map_err(fail)?;
-                self.module_records.insert(key.into(), text);
-                self.modules.insert(key.into(), part);
-            }
-            RecordKind::Data(asset) => {
-                if asset == AssetKind::Bake {
-                    let unit = key
-                        .strip_suffix("_defaultskin")
-                        .or_else(|| key.strip_suffix("_default"))
-                        .unwrap_or(key);
-                    self.fighter(unit).animations.bake(&file, &value);
-                } else {
-                    spines.insert(key, bundle, file, value).map_err(fail)?;
-                }
-                self.assets.insert((asset, key.into()), text);
-            }
+            return Ok(Part::Unit(fighter));
         }
-        Ok(())
+        let h = h().map_err(fail)?;
+        Ok(match kind {
+            EnvSystem | GlobalBuff => {
+                let mut scripts = Vec::new();
+                for c in h.components.values().filter(|c| c.name != "Transform") {
+                    let name = common::short(c.name).to_owned();
+                    if !c.mono || (kind == GlobalBuff && (c.owner != 0 || !scripts.is_empty())) {
+                        return Err(Field::root(log, file, value).unregistered(&name));
+                    }
+                    let fields = Self::fields(c.data.node, c.data.field.value);
+                    scripts.push(Script { name, fields });
+                }
+                Part::Scripts(scripts)
+            }
+            Tile => Part::Tile(Box::new(tile::read(key, &h))),
+            Skill => Part::Skill(Box::new(SkillPrefab::read(file, &h).map_err(fail)?)),
+            Module => Part::Module(Box::new(ModulePart::read(&h).map_err(fail)?)),
+            _ => Part::Raw,
+        })
     }
 
-    /// A broken reference anywhere in a unit's record, hierarchy links included, stays with the
-    /// unit: every query about it reports the reference, and `None` is returned. Any other error
-    /// fails the open, as does a broken reference in a record without a unit.
-    fn record_unit<'a>(
-        &mut self,
-        key: &str,
-        file: &Path,
-        h: Result<Hierarchy<'a>>,
-        character: bool,
-    ) -> Result<Option<Hierarchy<'a>>> {
-        let (unit, h) = match h.and_then(|h| Ok((modes::resolve(file, &h)?, h))) {
-            Ok((graph, h)) => {
-                let fighter = self.fighter(key);
-                fighter.unit(&h, &graph, character);
-                (Ok(graph), Some(h))
-            }
-            Err(Failure::Reference(e)) => (Err(e), None),
-            Err(e) => return Err(e),
+    fn unit_kind(&self, key: &str) -> Option<AssetKind> {
+        [AssetKind::Character, AssetKind::Token, AssetKind::Enemy]
+            .into_iter()
+            .find(|kind| self.entry(*kind, key).is_some())
+    }
+
+    fn unit(&self, log: &Log, key: &str) -> Checked<Option<&FighterData>> {
+        let Some(kind) = self.unit_kind(key) else {
+            return Ok(None);
         };
-        self.fighter(key).graph = Some(unit);
-        Ok(h)
+        match &self.load(log, kind, key)?.unwrap().part {
+            Part::Unit(unit) => Ok(Some(unit)),
+            _ => unreachable!(),
+        }
     }
 
-    fn fighter(&mut self, key: &str) -> &mut FighterData {
-        self.fighters.entry(key.into()).or_default()
-    }
-
-    fn record_prefab(
-        &mut self,
-        asset: AssetKind,
-        key: &str,
-        file: &Path,
-        h: &Hierarchy<'_>,
-    ) -> Result<()> {
-        if asset == AssetKind::Skill {
-            let skill = SkillPrefab::read(file, h)?;
-            self.skills.insert(key.into(), skill);
-        }
-        if asset == AssetKind::Skin {
-            if let Some(key) = key.strip_suffix("_defaultskin") {
-                self.fighter(key).graphic(h, true);
-            }
-        }
-        Ok(())
+    fn fighter(&self, key: &str) -> &FighterData {
+        self.unit(&Log::default(), key)
+            .expect("checked unit")
+            .expect("resolved unit")
     }
 
     /// Whether a run can deploy the operator `id`, whatever its modes.
     fn check_operator(&self, log: &Log, id: &str) -> Checked<()> {
         let skin = format!("{id}_defaultskin");
         let known = |fighter: &FighterData| fighter.class.is_some();
-        if self.fighters.get(id).is_some_and(|f| f.local_graphic) {
+        let fighter = self.unit(log, id)?;
+        if fighter.is_some_and(|f| f.local_graphic) {
             self.check_unit(log, id)?;
             return self.missing_skeletons(log, id).map_or(Ok(()), Err);
         }
-        if !self.fighters.get(id).is_some_and(known)
-            || self.asset_record(AssetKind::Skin, &skin).is_none()
-        {
+        if !fighter.is_some_and(known) || self.entry(AssetKind::Skin, &skin).is_none() {
             let rule = "require a registered character prefab and default skin";
             return Err(log.refuse(&self.manifest, id, Cards(rule)));
         }
-        if self.fighters[id].has_faces() {
+        if fighter.unwrap().has_faces() {
             Ok(())
         } else {
             Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
@@ -562,7 +522,11 @@ impl PrefabData {
     }
 
     pub fn enemy_keys(&self) -> impl Iterator<Item = &str> {
-        self.enemies.keys().map(String::as_str)
+        self.records
+            .get(&AssetKind::Enemy)
+            .into_iter()
+            .flat_map(|rows| rows.keys())
+            .map(String::as_str)
     }
 
     pub(super) fn manifest(&self) -> &Path {
@@ -581,7 +545,7 @@ impl PrefabData {
     }
 
     pub(super) fn graph(&self, log: &Log, key: &str) -> Checked<&Graph> {
-        match self.fighters.get(key).and_then(|f| f.graph.as_ref()) {
+        match self.unit(log, key)?.and_then(|f| f.graph.as_ref()) {
             Some(Ok(graph)) => Ok(graph),
             Some(Err(e)) => Err(log.report(Failure::Reference(e.clone()))),
             None => {
@@ -591,20 +555,30 @@ impl PrefabData {
         }
     }
 
-    pub(super) fn skill(&self, key: &str) -> Option<&SkillPrefab> {
-        self.skills.get(key)
+    pub(super) fn skill(&self, log: &Log, key: &str) -> Option<&SkillPrefab> {
+        let Part::Skill(skill) = &self.load(log, AssetKind::Skill, key).ok()??.part else {
+            unreachable!()
+        };
+        Some(skill)
+    }
+
+    fn module(&self, log: &Log, key: &str) -> Checked<Option<&Judged<ModulePart>>> {
+        Ok(self.load(log, AssetKind::Module, key)?.map(|record| {
+            let Part::Module(part) = &record.part else {
+                unreachable!()
+            };
+            part.as_ref()
+        }))
     }
 
     /// What the prefab says of the talents of an operator, in the order of `Graph::talents`.
     pub(super) fn talents(&self, character: &str) -> &[Judged<TalentPrefab>] {
-        let fighter = self.fighters.get(character);
-        fighter.map_or(&[], |fighter| &fighter.talents)
+        &self.fighter(character).talents
     }
 
     /// What the prefab says of the skills of an enemy, in the order of `Graph::enemy_skills`.
     pub(super) fn enemy_skills(&self, key: &str) -> &[Judged<EnemySkillPrefab>] {
-        let fighter = self.fighters.get(key);
-        fighter.map_or(&[], |fighter| &fighter.enemy_skills)
+        &self.fighter(key).enemy_skills
     }
 
     /// The part of a module by its `resKey`.
@@ -612,7 +586,7 @@ impl PrefabData {
         let PartPrefab {
             file, path, key, ..
         } = part;
-        match self.modules.get(key) {
+        match self.module(log, key)? {
             Some(Ok(part)) => Ok(part),
             Some(Err(broken)) => Err(log.broken(file, &format!("{path} {key} "), broken)),
             None => Err(log.refuse(file, path, Data("require this module prefab"))),
@@ -620,7 +594,7 @@ impl PrefabData {
     }
 
     pub(super) fn talent_prefab(&self, key: &str, d: &Talent) -> Option<&Judged<TalentPrefab>> {
-        let fighter = self.fighters.get(key)?;
+        let fighter = self.unit(&Log::default(), key).ok()??;
         let graph = fighter.graph.as_ref()?.as_ref().ok()?;
         let i = graph.talents.iter().position(|t| std::ptr::eq(t, d))?;
         fighter.talents.get(i)
@@ -630,7 +604,7 @@ impl PrefabData {
         key: &str,
         d: &Talent,
     ) -> Option<&dyn crate::entity::TalentClass> {
-        if let Some(Ok(ModulePart::Talent(part))) = self.modules.get(key) {
+        if let Some(Ok(ModulePart::Talent(part))) = self.module(&Log::default(), key).ok()? {
             return Some(part.1.class.as_ref());
         }
         self.talent_prefab(key, d)?
@@ -642,19 +616,23 @@ impl PrefabData {
     /// The records of whatever a member can launch a projectile from.
     pub(super) fn launchers<'a>(
         &'a self,
+        log: &'a Log,
         character: &'a str,
         parameters: &'a MemberParameters,
         parts: &'a PartPrefabs,
-    ) -> impl Iterator<Item = &'a str> {
-        let skill = parameters.skill.as_ref();
-        let skill = skill.and_then(|skill| skill.prefab_key.as_deref());
-        let skill = skill.and_then(|key| self.asset_record(AssetKind::Skill, key));
+    ) -> impl Iterator<Item = &'a Value> {
+        let skill = parameters
+            .skill
+            .as_ref()
+            .and_then(|skill| skill.prefab_key.as_deref());
+        let skill = skill.and_then(|key| self.value(log, AssetKind::Skill, key).ok().flatten());
         let parts = parts.talents.iter().chain(&parts.trait_ability);
-        let parts = parts.filter_map(|part| self.module_records.get(&part.key));
-        let own = self.asset_record(AssetKind::Character, character);
-        own.into_iter()
-            .chain(skill)
-            .chain(parts.map(String::as_str))
+        let parts =
+            parts.filter_map(|part| self.value(log, AssetKind::Module, &part.key).ok().flatten());
+        let own = self
+            .unit_kind(character)
+            .and_then(|kind| self.value(log, kind, character).ok().flatten());
+        own.into_iter().chain(skill).chain(parts)
     }
 
     /// The talent that this part of the module of a member adds.
@@ -678,13 +656,18 @@ impl PrefabData {
         character: &str,
         parameters: &'a MemberParameters,
     ) -> impl Iterator<Item = &'a str> {
-        let known = self.fighters.get(character).into_iter().flat_map(|f| {
-            f.graph
-                .iter()
-                .flatten()
-                .flat_map(|g| &g.talents)
-                .zip(&f.talents)
-        });
+        let known = self
+            .unit(&Log::default(), character)
+            .ok()
+            .flatten()
+            .into_iter()
+            .flat_map(|f| {
+                f.graph
+                    .iter()
+                    .flatten()
+                    .flat_map(|g| &g.talents)
+                    .zip(&f.talents)
+            });
         known.flat_map(|(own, talent)| {
             let talent = talent.as_ref().ok().zip(parameters.keyed(&own.key));
             talent.map_or(Vec::new(), |(talent, row)| {
@@ -694,58 +677,117 @@ impl PrefabData {
     }
 
     pub fn enemy_record(&self, key: &str) -> Option<&str> {
-        self.enemies.get(key).map(String::as_str)
+        self.asset_record(AssetKind::Enemy, key)
     }
 
     pub fn tile_record(&self, key: &str) -> Option<&str> {
-        self.tiles.get(key).map(|r| r.text.as_str())
+        self.asset_record(AssetKind::Tile, key)
     }
 
-    /// What `record` holds, by the names of the fields.
-    pub(super) fn named(&self, record: &str) -> Value {
-        fn named(node: &Value, value: &Value) -> Value {
-            let fields = node[3].as_array().map_or(&[][..], Vec::as_slice);
-            match value {
-                Value::Array(items) if fields.first().is_some_and(|own| own[0] == "Array") => {
-                    let item = |item| named(&fields[0][3][1], item);
-                    items.iter().map(item).collect()
-                }
-                Value::Array(items) => {
-                    let names = fields
-                        .iter()
-                        .filter_map(|own| Some((own, own[1].as_str()?)));
-                    let pair = |((own, name), item): ((&Value, &str), _)| {
-                        (name.to_owned(), named(own, item))
-                    };
-                    Value::Object(names.zip(items).map(pair).collect())
-                }
-                _ => value.clone(),
+    fn fields(node: &Value, value: &Value) -> Value {
+        let fields = node[3].as_array().map_or(&[][..], Vec::as_slice);
+        match value {
+            Value::String(s) if node[0] == "float" => u32::from_str_radix(s, 16)
+                .ok()
+                .filter(|_| s.len() == 8)
+                .map(|bits| Value::from(f32::from_bits(bits)))
+                .unwrap_or_else(|| value.clone()),
+            Value::Array(items) if fields.first().is_some_and(|own| own[0] == "Array") => {
+                let item = |item| Self::fields(&fields[0][3][1], item);
+                items.iter().map(item).collect()
             }
+            Value::Array(items) => {
+                let names = fields
+                    .iter()
+                    .filter_map(|own| Some((own, own[1].as_str()?)));
+                let pair = |((own, name), item): ((&Value, &str), _)| {
+                    (name.to_owned(), Self::fields(own, item))
+                };
+                Value::Object(names.zip(items).map(pair).collect())
+            }
+            _ => value.clone(),
         }
-        let record: Value = serde_json::from_str(record).expect("opening the data has read it");
+    }
+
+    pub(crate) fn scripts(
+        &self,
+        log: &Log,
+        kind: AssetKind,
+        key: &str,
+    ) -> Checked<(&Path, &[Script])> {
+        let key = key.to_lowercase();
+        let name = KINDS.iter().find(|(_, k)| *k == kind).unwrap().0;
+        let Some(record) = self.load(log, kind, &key)? else {
+            return Err(log.refuse(
+                &self.manifest,
+                format!("{name}/{key}"),
+                Data("require this level prefab"),
+            ));
+        };
+        let file = &self.entry(kind, &key).unwrap().file;
+        match &record.part {
+            Part::Scripts(scripts) if !scripts.is_empty() => Ok((file, scripts)),
+            _ => Err(log.refuse(file, key, Data("require a level component"))),
+        }
+    }
+
+    pub(super) fn dynamic_record(&self, log: &Log, key: &str) -> Checked<&Value> {
+        self.value(log, AssetKind::DynamicAbility, key)?
+            .ok_or_else(|| {
+                log.refuse(
+                    &self.manifest,
+                    format!("dynamicability/{key}"),
+                    Rule::Levels("require a dynamic ability prefab"),
+                )
+            })
+    }
+
+    pub(super) fn named(&self, record: &Value) -> Value {
         let objects = record.as_array().into_iter().flatten();
         let object = |object: &Value| {
             let class = self.schema.get(object[1].as_str()?)?;
-            Some(named(&class.tree, &object[2]))
+            Some(Self::fields(&class.tree, &object[2]))
         };
         objects.filter_map(object).collect()
     }
 
-    pub fn asset_record(&self, kind: AssetKind, key: &str) -> Option<&str> {
-        self.assets.get(&(kind, key.into())).map(String::as_str)
+    pub(super) fn contains(&self, kind: AssetKind, key: &str) -> bool {
+        self.entry(kind, key).is_some()
     }
 
-    pub(crate) fn tile(&self, key: &str) -> Option<&Judged<tile::Definition>> {
-        self.tiles.get(key).map(|r| &r.verdict)
+    pub(super) fn value(&self, log: &Log, kind: AssetKind, key: &str) -> Checked<Option<&Value>> {
+        Ok(self.load(log, kind, key)?.map(|r| &r.value))
+    }
+
+    /// Distinguish an unlisted key from an unreadable or damaged record.
+    pub fn record(
+        &self,
+        kind: AssetKind,
+        key: &str,
+    ) -> std::result::Result<Option<&str>, read::LoadError> {
+        Log::load(|log| Ok(self.load(log, kind, key)?.map(|r| r.text.as_str())))
+    }
+
+    pub fn asset_record(&self, kind: AssetKind, key: &str) -> Option<&str> {
+        self.record(kind, key).ok().flatten()
+    }
+
+    pub(crate) fn tile(&self, log: &Log, key: &str) -> Checked<Option<&Judged<tile::Definition>>> {
+        Ok(self.load(log, AssetKind::Tile, key)?.map(|r| {
+            let Part::Tile(tile) = &r.part else {
+                unreachable!()
+            };
+            tile.as_ref()
+        }))
     }
 
     pub(crate) fn enemy(&self, log: &Log, key: &str) -> Checked<&EnemyPrefab> {
-        if !self.enemies.contains_key(key) {
+        if !self.contains(AssetKind::Enemy, key) {
             let rule = Enemies("SPAWN requires an enemy prefab");
             return Err(log.refuse(&self.manifest, format!("enemy {key}"), rule));
         }
         self.graph(log, key)?;
-        let own = self.fighters[key].enemy.as_ref();
+        let own = self.fighter(key).enemy.as_ref();
         let own = own.expect("a resolved enemy is read");
         own.as_ref()
             .map_err(|broken| self.broken(log, key, "", broken))
@@ -757,10 +799,15 @@ struct Type {
     tree: Value,
 }
 
-fn schema(root: Field<'_>) -> Checked<BTreeMap<String, Type>> {
+fn schema(log: &Log, file: &Path, mut value: Value) -> Checked<BTreeMap<String, Type>> {
     let mut types = BTreeMap::new();
-    for item in root.items()? {
-        let mut o = item.object()?;
+    let items = value
+        .as_array_mut()
+        .ok_or_else(|| log.shape(file, String::new(), "array"))?;
+    for item in items {
+        let mut field = Field::root(log, file, item);
+        field.path.push_str("[]");
+        let mut o = field.object()?;
         let key = o.get("type")?;
         let name = key.string()?;
         if name.is_empty()
@@ -771,14 +818,14 @@ fn schema(root: Field<'_>) -> Checked<BTreeMap<String, Type>> {
             return Err(key.shape("strictly increasing nonempty type key"));
         }
         let mono = o.get("class")?.string()? == "MonoBehaviour";
-        let tree = o.get("tree")?.value;
+        o.get("tree")?;
         o.leave(&["script", "assembly"]);
         o.close();
         types.insert(
             name.to_owned(),
             Type {
                 mono,
-                tree: tree.clone(),
+                tree: item["tree"].take(),
             },
         );
     }
@@ -1447,24 +1494,21 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
         .convert(&log, &m, &tables.character_file, Conversion::default())
         .unwrap();
     let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-    let mut last = prefabs
-        .fighters
-        .remove("char_284_spot")
-        .unwrap()
-        .graph
-        .unwrap()
-        .unwrap()
-        .talents
-        .remove(0);
-    let graph = prefabs
-        .fighters
-        .get_mut(&m.character)
-        .unwrap()
-        .graph
-        .as_mut()
-        .unwrap()
-        .as_mut()
-        .unwrap();
+    fn test_graph<'a>(data: &'a mut PrefabData, key: &str) -> &'a mut Graph {
+        data.graph(&Log::default(), key).unwrap();
+        let record = data
+            .records
+            .get_mut(&AssetKind::Character)
+            .unwrap()
+            .get_mut(key)
+            .unwrap();
+        let Part::Unit(unit) = &mut record.loaded.get_mut().unwrap().as_mut().unwrap().part else {
+            unreachable!()
+        };
+        unit.graph.as_mut().unwrap().as_mut().unwrap()
+    }
+    let mut last = test_graph(&mut prefabs, "char_284_spot").talents.remove(0);
+    let graph = test_graph(&mut prefabs, &m.character);
     let first = &mut graph.talents[0];
     first.object.clone_from(&row.prefabs.talents[0].original);
     first.parent = vec![0];
@@ -1524,11 +1568,11 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
 #[test]
 fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
     let data = PrefabData::open(Path::new("prefab_data")).unwrap();
-    // Two different external file indices point to the same skeleton, without a bake.
+    // Two external file indices point to the same skeleton.
     for key in ["enemy_5056_yrnorm", "enemy_5068_iznsbr"] {
-        let clips = &data.fighters[key].animations;
+        let clips = &data.fighter(key).animations;
         assert_eq!(clips.duration("Attack"), Some(1.), "{key}");
-        assert_eq!(clips.attack("Attack"), None, "{key}");
+        assert_eq!(clips.attack("Attack"), Some(0.4), "{key}");
     }
     for (key, duration, event) in [
         ("enemy_1037_lunsbr", 0x3f800000, 0x3ecccccd),
@@ -1537,7 +1581,7 @@ fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
         ("enemy_1044_zomstr", 0x3fc44444, 0x3f5dddde),
         ("enemy_1061_zomshd", 0x3f800000, 0x3eeeeeef),
     ] {
-        let clips = &data.fighters[key].animations;
+        let clips = &data.fighter(key).animations;
         assert_eq!(
             clips.duration("Attack").map(f32::to_bits),
             Some(duration),
@@ -1557,7 +1601,7 @@ fn real_enemy_prefabs_decode_initial_side_and_class() {
     let dir = Path::new("prefab_data");
     let file = dir.join("schema.json");
     let types = log.json(&file).unwrap();
-    let schema = schema(Field::root(log, &file, &types)).unwrap();
+    let schema = schema(log, &file, types).unwrap();
     let thing = |mode, accepts, sp| {
         format!("PropLikeEnemy {{ mode: {mode}, accepts: {accepts}, has_sp: {sp} }}")
     };

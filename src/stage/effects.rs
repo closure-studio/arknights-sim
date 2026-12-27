@@ -117,23 +117,6 @@ impl Input {
         })
     }
 }
-impl PrefabData {
-    /// A named reference must never escape its resource directory, even when the file is absent.
-    pub(super) fn level_asset(
-        &self,
-        log: &Log,
-        kind: &str,
-        key: &str,
-    ) -> Result<(std::path::PathBuf, serde_json::Value)> {
-        let root = self.manifest.with_file_name(kind);
-        if key.is_empty() || key.contains(['/', '\\', '\0']) || matches!(key, "." | "..") {
-            return Err(log.refuse(&root, key, Data("require one asset key")));
-        }
-        let file = root.join(format!("{}.json", key.to_lowercase()));
-        let json = log.json(&file)?;
-        Ok((file, json))
-    }
-}
 impl Effects {
     pub(super) fn terrain(
         &mut self,
@@ -182,13 +165,7 @@ impl Effects {
         key: &str,
     ) -> Result<()> {
         if !self.env.iter().any(|e| e.key == key) && !self.on_demand.contains_key(key) {
-            let (file, json) = p.level_asset(log, "envsystems", key)?;
-            let env = Env::read(
-                (data, p, self),
-                Field::root(log, &file, &json),
-                key,
-                Blackboard::default(),
-            )?;
+            let env = Env::read((data, p, self), log, key, Blackboard::default())?;
             self.on_demand.insert(key.into(), Arc::new(env));
         }
         Ok(())
@@ -201,33 +178,31 @@ impl Effects {
         key: &str,
         input: Blackboard,
     ) -> Result<()> {
-        let (file, json) = p.level_asset(log, "envsystems", key)?;
-        let env = Env::read((data, p, self), Field::root(log, &file, &json), key, input)?;
+        let env = Env::read((data, p, self), log, key, input)?;
         self.env.push(Arc::new(env));
         Ok(())
     }
-    pub(super) fn load(
+    pub(crate) fn load(
         &mut self,
         log: &Log,
         data: &GameData,
         p: &PrefabData,
         input: Input,
     ) -> Result<()> {
-        let (file, json) = p.level_asset(log, "globalbuffs", &input.key)?;
-        self.component(data, p, input, Field::root(log, &file, &json).object()?)
+        let (file, scripts) = p.scripts(log, super::AssetKind::GlobalBuff, &input.key)?;
+        let script = &scripts[0];
+        self.component(data, p, input, &script.name, script.object(log, file)?)
     }
     pub(crate) fn component(
         &mut self,
         data: &GameData,
         p: &PrefabData,
         input: Input,
+        name: &str,
         mut o: Object<'_>,
     ) -> Result<()> {
-        o.serialized();
-        let class = o.get("$type")?;
-        let name = class.string()?.rsplit('.').next().unwrap();
         let class = crate::parts::find(crate::parts::registry::GLOBAL_BUFFS, name)
-            .ok_or_else(|| class.unregistered(name))?(&mut o)?;
+            .ok_or_else(|| o.field.unregistered(name))?(&mut o)?;
         let user = User {
             log: o.field.log,
             file: o.field.file,

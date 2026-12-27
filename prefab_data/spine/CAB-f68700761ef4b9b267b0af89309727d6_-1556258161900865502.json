@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10031_swire2_gdtrap_SkeletonData","pathID":-1556258161900865502},
+"skeletonJSON":{"name":"token_10031_swire2_gdtrap.skel","pathID":3182154072968936913},
+"hash":"Mh9/qach5RSyHz3vRnhIE1r0VRQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3e4ccccd",[["3e4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3eeeeeef",[]],
+["Idle","40000000",[]],
+["Start","3f2aaaab",[["3e2aaaab","OnStart"]]]
+]
+}

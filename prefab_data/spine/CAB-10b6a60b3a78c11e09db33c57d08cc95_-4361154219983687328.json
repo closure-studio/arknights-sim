@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1217_rescar_2_SkeletonData","pathID":-4361154219983687328},
+"skeletonJSON":{"name":"enemy_1217_rescar_2.skel","pathID":-8832941939619149465},
+"hash":"ZRleI/triM4rxs5aFOhE124l2I4",
+"version":"3.8.99",
+"animations":[
+["Attack01","3f911111",[["3f111111","OnAttack"]]],
+["Attack02","3f6eeeef",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f6eeeef",[]],
+["Idle","3f800000",[]],
+["Move","3f2aaaab",[]],
+["Skill","3f911111",[["3eddddde","OnAttack"]]]
+]
+}

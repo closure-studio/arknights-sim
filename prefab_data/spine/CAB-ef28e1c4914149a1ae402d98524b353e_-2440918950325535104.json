@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_2136_shcolo_SkeletonData","pathID":-2440918950325535104},
+"skeletonJSON":{"name":"enemy_2136_shcolo.skel","pathID":-4121740575891073353},
+"hash":"p0e6XTHAoPbFdWZGp1oU4rXXjfw",
+"version":"3.8.99",
+"animations":[
+["Attack","40955555",[["401dddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40200000",[]],
+["Idle","40000000",[]],
+["Move","40377777",[]]
+]
+}

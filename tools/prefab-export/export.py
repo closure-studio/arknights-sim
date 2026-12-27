@@ -39,16 +39,22 @@ PREFIXES = {
     'skill': 'dyn/battle/prefabs/[uc]skills/',
     'module': 'dyn/battle/prefabs/[uc]equips/',
     'projectile': 'dyn/battle/prefabs/[uc]projectiles/',
+    'globalbuff': 'dyn/battle/prefabs/[uc]globalbuffs/',
+    'envsystem': 'dyn/battle/prefabs/[uc]envsystems/',
+    'dynamicability': 'dyn/battle/prefabs/[uc]dynamicabilities/',
     'bake': 'dyn/gamedata/bakemuzzledata/',
 }
+TRAP_SKINS = 'dyn/battle/prefabs/skins/trap/'
 # The records of a step may select projectiles and skeletons of the later ones.
-STEPS = (('enemy', 'tile', 'character', 'token'), ('skin',), ('skill', 'module'), ('projectile',), ('bake',))
-KEY = re.compile(r'[\w-][\w.-]*', re.ASCII)
+STEPS = (('enemy', 'tile', 'character', 'token', 'globalbuff', 'envsystem', 'dynamicability'), ('skin',),
+         ('skill', 'module'), ('projectile',), ('bake',))
+KEY = re.compile(r'[\w-][\w.\[\]& -]*', re.ASCII)
 EXTERNAL = re.compile(r'archive:/(CAB-[0-9a-f]{32})/\1|Library/unity default resources')
 PROJECTILE_FIELD = re.compile(r'\w*[pP]rojec\w*Keys?')  # also FakeProjectileConfig.logicProjecitleKey (sic)
 SKELETON = 'Spine.Unity.SkeletonAnimation'
 SKELETON_DATA = 'Spine.Unity.SkeletonDataAsset'
 INTEGERS = {'SInt16', 'UInt16', 'UInt8', 'int', 'unsigned int', 'SInt64'}
+INF = float('inf')
 NULL = {'m_FileID': 0, 'm_PathID': 0}
 
 
@@ -144,7 +150,8 @@ def encode(node, value, path, refs):
     t = node.m_Type
     if t == 'float':
         bits = struct.pack('>f', value)
-        if bits[0] & 0x7f == 0x7f and bits[1] & 0x80:
+        # An infinite slope is how an AnimationCurve holds a value until the next key.
+        if bits[0] & 0x7f == 0x7f and bits[1] & 0x80 and not (value in (INF, -INF) and path.endswith(('inSlope', 'outSlope'))):
             raise ValueError(f'{path}: non-finite float')
         return bits.hex()
     if t in INTEGERS or t in ('bool', 'string'):
@@ -262,20 +269,35 @@ def chosen(path):
             raise ValueError(f'{path.name}: expected kind/key, got {line!r}')
         prefix = PREFIXES[kind]
         if kind == 'skin' and key.startswith('skin_'):
-            prefix = 'dyn/battle/prefabs/skins/trap/'
+            prefix = TRAP_SKINS
         asset = f'character/{key}.bytes' if kind == 'bake' else f'{key}.prefab'
         out[prefix + asset] = kind, key
     return out
 
 
+def everything(paths):
+    """The same for every asset of these kinds, except the skins that change only the looks (named like epoque#4)."""
+    out = {}
+    for path in paths:
+        for kind, prefix in (*PREFIXES.items(), ('skin', TRAP_SKINS)):
+            if path.startswith(prefix) and '#' not in path:
+                key = path[len(prefix):].rpartition('.')[0]
+                # skins/character/<operator>/<skin>, bakemuzzledata/{character,enemy}/<key>
+                out[path] = kind, key.replace('/', '_') if kind == 'skin' else key.rpartition('/')[2]
+    if len(set(out.values())) != len(out):
+        raise ValueError('two assets have the same record key')
+    return out
+
+
 class Export:
-    def __init__(self, bundles, records=None):
+    def __init__(self, bundles, records=None, whole=False):
         self.bundles = bundles
         self.index = bundles.index
         self.scripts = bundles.scripts()
         self.only = records is not None
-        self.wanted = chosen(records) if self.only else selection()
-        for kind in () if self.only else ('enemy', 'tile'):
+        self.whole = whole
+        self.wanted = everything(self.index.holder) if whole else chosen(records) if self.only else selection()
+        for kind in () if self.only or whole else ('enemy', 'tile'):
             prefix = PREFIXES[kind]
             for path in filter(lambda p: p.startswith(prefix), self.index.holder):
                 self.wanted[path] = kind, path[len(prefix):].removesuffix('.prefab')
@@ -377,8 +399,8 @@ class Export:
         self.unread.append({'bundle': b.name, 'pathID': pid, 'file': None, 'type': b.types[pid], 'reason': reason})
 
     def prefab(self, b, kind, key, rows, owner):
-        inside = set(rows)
-        selects = not self.only and (kind not in ('enemy', 'tile') or key in self.enemies)
+        inside, container = set(rows), owner[rows[0]]
+        selects = not self.only and not self.whole and (kind not in ('enemy', 'tile') or key in self.enemies)
         projectiles = set()
         encoded = []
         for pid in rows:
@@ -387,15 +409,16 @@ class Export:
             refs = []
             encoded.append(dumps([pid, name, encode(b.objects[pid].serialized_type.node, tree, f'{pid} {name}', refs)]))
             for path, file, target in refs:
-                # A target outside every hierarchy is in unread or the source of a bake or spine record.
-                known = target == 0 or target in inside or target in b.objects and target not in owner
+                # A target outside every hierarchy is in unread or the source of a bake or spine record; one inside
+                # another hierarchy must be a record too.
+                known = target == 0 or target in inside or target in b.objects and owner.get(target, container) in self.wanted
                 if not known if file == 0 else target == 0 or not 1 <= file <= len(b.externals):
                     raise ValueError(f'{path}: PPtr [{file},{target}] is neither null, local nor external')
             if tree.get('m_Script') == NULL:
                 self.skip(b, pid, 'null-script')
             if selects:
                 strings(tree, self.strings, projectiles)
-            if name == SKELETON and (selects or kind in ('token', 'skin')):
+            if name == SKELETON and (selects or self.whole or kind in ('token', 'skin')):
                 ref = tree['skeletonDataAsset']
                 self.skeletons.setdefault((b.linked_cab(ref), ref['m_PathID']), set()).add(f'{kind}/{key}')
         self.projectiles |= projectiles
@@ -451,9 +474,10 @@ class Export:
             raise ValueError('skeletonDataModifiers: expected none, which would change the loaded data')
         source = local(asset['skeletonJSON'])
         name = b.trees[source]['m_Name']
-        if b.types[source] != 'TextAsset' or '.skel' not in name.lower():  # the test of GetSkeletonData
-            raise ValueError(f'skeletonJSON {name!r}: expected a binary .skel TextAsset')
-        parsed = skel.parse(text(b.trees[source]))
+        if b.types[source] != 'TextAsset':
+            raise ValueError(f'skeletonJSON {name!r}: expected a TextAsset')
+        binary = '.skel' in name.lower()  # the test of GetSkeletonData
+        parsed = (skel.parse if binary else skel.parse_json)(text(b.trees[source]))
         names = [a for a, _, _ in parsed['animations']]
         if len(names) != len(set(names)):
             raise ValueError('duplicate animation name')
@@ -469,14 +493,16 @@ class Export:
     def check(self):
         """Fails on whatever was selected and not read; only a missing skeleton leaves a usable directory."""
         absent = {self.origin(cab) for cab, _ in self.skeletons if cab not in self.cabs}
-        problems = sorted(f'{name}: not in the APK nor in the pulled files' for name in self.bundles.missing.keys() - absent)
-        problems += sorted(f'{kind} {key}: selected, but no bundle has it' for kind, key in self.wanted.values()
-                           if (kind, key) not in self.records)
+        problems = []
+        if not self.whole:  # main names the missing bundles
+            problems += sorted(f'{name}: not in the APK nor in the pulled files' for name in self.bundles.missing.keys() - absent)
+            problems += sorted(f'{kind} {key}: selected, but no bundle has it' for kind, key in self.wanted.values()
+                               if (kind, key) not in self.records)
         problems += sorted(f'{cab} {pid}: read too early for {sorted(users)}'
                            for (cab, pid), users in self.skeletons.items() if cab in self.cabs)
         prefix = PREFIXES['projectile']
         named = {s for s in self.strings if f'{prefix}{s}.prefab' in self.index.holder}
-        if named != self.projectiles:
+        if named != self.projectiles and not self.whole:
             problems.append(f'projectiles that only a field name or only a string selects: {sorted(named ^ self.projectiles)}')
         if problems:
             raise ValueError('\n'.join(problems))
@@ -516,13 +542,15 @@ def main():
     cli.add_argument('apk', type=Path)
     cli.add_argument('pulled', type=Path, help='files pulled from Bundles/ of the device, under their own names')
     cli.add_argument('out', type=Path, help='a new directory')
-    cli.add_argument('--records', type=Path, help='only these records, as kind/key lines')
+    some = cli.add_mutually_exclusive_group()
+    some.add_argument('--records', type=Path, help='only these records, as kind/key lines')
+    some.add_argument('--all', action='store_true', help='every battle prefab, bake and skeleton, with default skins only')
     args = cli.parse_args()
     if args.out.exists():
         raise SystemExit(f'{args.out}: expected a new path')
     check_environment()
     bundles = Bundles(args.apk, args.pulled)
-    export = Export(bundles, args.records)
+    export = Export(bundles, args.records, args.all)
     try:
         export.run()
         export.check()

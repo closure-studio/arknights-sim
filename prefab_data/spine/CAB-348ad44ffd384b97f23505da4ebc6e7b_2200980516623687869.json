@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_508_aguard_SkeletonData","pathID":2200980516623687869},
+"skeletonJSON":{"name":"char_508_aguard.skel","pathID":-2371198492573286752},
+"hash":"d9Lkmtkqx0Ep6UBw1nwOGFGBf4Y",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

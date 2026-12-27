@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4130_luton_SkeletonData","pathID":7430460416085324871},
+"skeletonJSON":{"name":"char_4130_luton.skel","pathID":2830664700780810243},
+"hash":"t726WWt1sTRpgddXk+gALdnq2Sk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Skill_Begin","3f000000",[]],
+["Skill_End","3e2aaaab",[]],
+["Skill_Loop","3faaaaab",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

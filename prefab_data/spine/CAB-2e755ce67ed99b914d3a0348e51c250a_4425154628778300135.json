@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1596_agbmal_SkeletonData","pathID":4425154628778300135},
+"skeletonJSON":{"name":"enemy_1596_agbmal.skel","pathID":5306349091202584145},
+"hash":"CLshOx1ADPKwvllFE3gekj86gH0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f2aaaab",[]],
+["Skill","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

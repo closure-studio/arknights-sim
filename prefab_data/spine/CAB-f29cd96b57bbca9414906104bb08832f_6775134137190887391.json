@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_491_humus_SkeletonData","pathID":6775134137190887391},
+"skeletonJSON":{"name":"char_491_humus.skel","pathID":2189422067393179025},
+"hash":"QL79uMcNIBBRgU0BxNwmHpXmj18",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","40000000",[]],
+["Skill_2_Loop","3fa66666",[["3ebbbbbc","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

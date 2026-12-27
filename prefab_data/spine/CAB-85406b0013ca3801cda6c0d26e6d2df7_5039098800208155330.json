@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_472_pasngr_SkeletonData","pathID":5039098800208155330},
+"skeletonJSON":{"name":"char_472_pasngr.skel","pathID":6738207678748407750},
+"hash":"eSwdExWJ7cPKAZ1lRPhBwXNUxcg",
+"version":"3.8.99",
+"animations":[
+["Attack","40155555",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41555555",[]],
+["Skill2","3faaaaab",[["3dcccccd","OnAttack"]]],
+["Skill3","3f800000",[["3e888889","OnAttack"]]],
+["Skill2_Begin","3d088889",[]],
+["Skill2_End","3d088889",[]],
+["Skill2_Idle","402aaaab",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

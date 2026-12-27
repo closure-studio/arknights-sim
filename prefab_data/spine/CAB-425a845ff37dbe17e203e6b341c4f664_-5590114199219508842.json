@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"token_10059_nasti_nstdef_SkeletonData","pathID":-5590114199219508842},
+"skeletonJSON":{"name":"token_10059_nasti_nstdef.skel","pathID":-856971425136859362},
+"hash":"BkC5MeHeyqN/+I9hq2CAHsYjglY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Begin","3f2aaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3faaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

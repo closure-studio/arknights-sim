@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_457_blitz_SkeletonData","pathID":-3933021361981127480},
+"skeletonJSON":{"name":"char_457_blitz.skel","pathID":-6257852133517712044},
+"hash":"LtlKX9xiBbIkBvAHcllf+OsctNA",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3eaaaaab",[]],
+["Attack_End","3eaaaaab",[]],
+["Attack_Loop","3f99999a",[["3d088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Skill_01","3f800000",[["3eaaaaab","OnAttack"]]],
+["Skill_02","3f800000",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

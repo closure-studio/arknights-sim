@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_484_robrta_SkeletonData","pathID":-5242126966292361395},
+"skeletonJSON":{"name":"char_484_robrta.skel","pathID":-7675713909599712678},
+"hash":"dYunROYozzU33++Vq2hLG+Jl1zc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc44444",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40aaaaab",[]],
+["Skill2_Begin","3e2aaaab",[]],
+["Skill2_End","3f2aaaab",[]],
+["Skill2_Loop","409aaaab",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

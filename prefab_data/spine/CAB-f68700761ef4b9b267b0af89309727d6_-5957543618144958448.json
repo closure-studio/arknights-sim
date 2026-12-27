@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_077_rmtarmn_SkeletonData","pathID":-5957543618144958448},
+"skeletonJSON":{"name":"trap_077_rmtarmn.skel","pathID":-1493622908236420855},
+"hash":"igXo2QDvEMLsZVCD3trQ95DbrxI",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die_1","3f800000",[]],
+["Start","3fd55555",[["00000000","OnStart"]]]
+]
+}

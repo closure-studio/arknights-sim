@@ -106,7 +106,7 @@ fn load(m: Member) -> Result<Run, String> {
 }
 
 #[test]
-fn silverash_reports_parameters_but_does_not_load() {
+fn silverash_reports_parameters_and_loads() {
     let p = parameters(&MIRROR, &silverash(2)).unwrap();
     let skill = p.skill.unwrap();
     assert_eq!(skill.duration, 30.);
@@ -141,11 +141,7 @@ fn silverash_reports_parameters_but_does_not_load() {
             candidate: 0
         }
     );
-    let error = load(silverash(2)).err().unwrap();
-    assert!(
-        error.contains("char_172_svrash: require an enemy or character prefab"),
-        "{error}"
-    );
+    load(silverash(2)).unwrap();
 }
 
 #[test]

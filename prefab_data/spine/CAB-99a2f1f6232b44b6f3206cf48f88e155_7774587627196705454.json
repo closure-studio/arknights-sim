@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1223_dmech_2_SkeletonData","pathID":7774587627196705454},
+"skeletonJSON":{"name":"enemy_1223_dmech_2.skel","pathID":8120791259264822666},
+"hash":"larIdc0WJo2pn51FM3gV1joUAzg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3faaaaab",[]],
+["Idle","402aaaab",[]],
+["Move","40000000",[]],
+["Skill_End","3f2aaaab",[]],
+["Skill_Loop","402aaaab",[]],
+["Skill_Start","3f2aaaab",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_603_csnipe_SkeletonData","pathID":8433211306669499992},
+"skeletonJSON":{"name":"char_603_csnipe.skel","pathID":-2878524777417912012},
+"hash":"RWfgsW1ZEDdAfEBdQq/ZvA5O3M8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

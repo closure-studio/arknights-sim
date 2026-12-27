@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_253_boxnma_SkeletonData","pathID":1002151481217594575},
+"skeletonJSON":{"name":"trap_253_boxnma.skel","pathID":2476368219331956943},
+"hash":"vgULrkWqnmn/V002irJYSCjzeYI",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Hit","3f333333",[["3d888889","OnAttack"]]],
+["Idle","3f2aaaab",[]]
+]
+}

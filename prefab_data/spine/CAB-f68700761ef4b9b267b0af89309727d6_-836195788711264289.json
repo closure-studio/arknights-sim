@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_086_larva_SkeletonData","pathID":-836195788711264289},
+"skeletonJSON":{"name":"trap_086_larva.skel","pathID":5539893118917385237},
+"hash":"E1OApEFi3v/hMd9srOHFYnyALYw",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default_A","00000000",[]],
+["Die_A","3fd55555",[]],
+["Idle_A","40000000",[]]
+]
+}

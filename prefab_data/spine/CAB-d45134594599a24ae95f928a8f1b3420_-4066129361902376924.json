@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_626_xb2tex_SkeletonData","pathID":-4066129361902376924},
+"skeletonJSON":{"name":"trap_626_xb2tex.skel","pathID":-210414121346739891},
+"hash":"a3P9DUMJPiYSVLBYh0kMYLWc5vM",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3fe22222",[]],
+["Relax","3ecccccd",[]],
+["Special","3fa22222",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

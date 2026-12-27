@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2016_csphtm_SkeletonData","pathID":3790551903369575012},
+"skeletonJSON":{"name":"enemy_2016_csphtm.skel","pathID":3915760910617587256},
+"hash":"4+PGJmDZtDp7ljRmc/TP0A6h0Tg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40155555",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]],
+["Skill_2","3fe66666",[["3f000000","OnAttack"]]],
+["Skill_1_Appear","3e6eeeef",[]],
+["Skill_1_Disapear","3eaaaaab",[]]
+]
+}

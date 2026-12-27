@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1065_snwolf_SkeletonData","pathID":8752293363836383326},
+"skeletonJSON":{"name":"enemy_1065_snwolf.skel","pathID":2901893671264186951},
+"hash":"L+nlD8LWlkTOyiJCKzH0vwOq+rs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Run_Loop","3f088889",[]]
+]
+}

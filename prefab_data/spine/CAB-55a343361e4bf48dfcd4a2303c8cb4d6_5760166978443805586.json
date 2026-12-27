@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1278_sgbow_SkeletonData","pathID":5760166978443805586},
+"skeletonJSON":{"name":"enemy_1278_sgbow.skel","pathID":7703170635935052010},
+"hash":"rt5LBitMEXLZX1R0B8MRwgCa460",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd11111",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f6eeeef",[]]
+]
+}

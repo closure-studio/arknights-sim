@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_18002_lhbetl_SkeletonData","pathID":6445238148757576073},
+"skeletonJSON":{"name":"enemy_18002_lhbetl.skel","pathID":6305239330965516090},
+"hash":"DFoLeyxBBz0T15zwet9ltSa31j4",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40c44444",[]],
+["Move","3f4ccccd",[]]
+]
+}

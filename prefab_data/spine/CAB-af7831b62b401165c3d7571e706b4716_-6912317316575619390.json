@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1058_traink_SkeletonData","pathID":-6912317316575619390},
+"skeletonJSON":{"name":"enemy_1058_traink.skel","pathID":-6109981707036996670},
+"hash":"yXphGWmjweXKvoFKsqhuzFmYNYM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f4ccccd",[]]
+]
+}

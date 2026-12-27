@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"trap_138_winstone_SkeletonData","pathID":1672041410627343112},
+"skeletonJSON":{"name":"trap_138_winstone.skel","pathID":-1577460794581081665},
+"hash":"5ZtRBj8M0nrvBwY7wPEpfhUKOI0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Start","3faaaaab",[["3f222222","OnAttack"]]]
+]
+}

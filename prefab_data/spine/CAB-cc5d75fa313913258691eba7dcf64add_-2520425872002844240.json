@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_343_tknogi_SkeletonData","pathID":-2520425872002844240},
+"skeletonJSON":{"name":"char_343_tknogi.skel","pathID":4745993998647286842},
+"hash":"6J5Qxjcy9TUOgzC+aLQ9wpNZXgo",
+"version":"3.8.99",
+"animations":[
+["Attack","3fbbbbbc",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f844444",[]],
+["Idle","40555555",[]],
+["Skill_1","3fc44444",[["3f19999a","OnAttack"]]],
+["Skill_2_End","3e99999a",[]],
+["Skill_2_Loop","3f2aaaab",[]],
+["Skill_2_Start","3f111111",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

@@ -65,6 +65,7 @@ pub(super) struct ResolvedSkill<'a> {
 impl<'a> ResolvedSkill<'a> {
     pub(super) fn read(
         f: &Faults<'_>,
+        log: &crate::read::Log,
         prefabs: &'a PrefabData,
         s: &SkillParameters,
         data: Resolve<'_>,
@@ -72,7 +73,7 @@ impl<'a> ResolvedSkill<'a> {
         let key = s.prefab_key.as_deref().unwrap_or("null");
         let path = format!("prefab {key}");
         let prefab = prefabs
-            .skill(key)
+            .skill(log, key)
             .ok_or_else(|| f.reject(&path, Data("require this skill prefab")))?;
         let part = prefab
             .part

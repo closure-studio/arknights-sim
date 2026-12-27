@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_197_poca_SkeletonData","pathID":-5825700617409145857},
+"skeletonJSON":{"name":"char_197_poca.skel","pathID":-3874316810572496243},
+"hash":"dSvEAV+A51W+ljtEVfmCKeDqXQA",
+"version":"3.8.99",
+"animations":[
+["Attack","402aaaab",[["3f088889","OnAttack"],["3faaaaab","OnPlayAudio"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Skill_Begin","3f444444",[["3f111111","OnAttack"]]],
+["Skill_End","3f6eeeef",[["3e2aaaab","OnPlayAudio"]]],
+["Skill_Loop","3f2aaaab",[]],
+["Start","3f800000",[]]
+]
+}

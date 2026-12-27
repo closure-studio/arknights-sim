@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_6028_cosgia_SkeletonData","pathID":8642442936988235273},
+"skeletonJSON":{"name":"enemy_6028_cosgia.skel","pathID":-131128682383873957},
+"hash":"GFbeK8wMlm65e4RPmyx/ZWFX+PI",
+"version":"3.8.99",
+"animations":[
+["Attack","40311111",[["3fe22222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Start","3fc88889",[]]
+]
+}

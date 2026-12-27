@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_196_sunbr_SkeletonData","pathID":4033749079432150098},
+"skeletonJSON":{"name":"char_196_sunbr.skel","pathID":-4527209396546873933},
+"hash":"VM1IFWpAi8a8DkjgBFKA9ABrYWI",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3faaaaab",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

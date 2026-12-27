@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_148_nearl_SkeletonData","pathID":7829661596232050024},
+"skeletonJSON":{"name":"char_148_nearl.skel","pathID":-8638540889568225251},
+"hash":"h5j8JK78GGxz0JPJj7Sa0sIgWrk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

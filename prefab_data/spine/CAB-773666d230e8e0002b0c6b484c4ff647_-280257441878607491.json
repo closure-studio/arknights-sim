@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_4232_hbound_SkeletonData","pathID":-280257441878607491},
+"skeletonJSON":{"name":"char_4232_hbound.skel","pathID":526174265265561024},
+"hash":"9Ae/VxUkKaMvR7/KjsYDWGBq+cA",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3faaaaab",[["3eddddde","OnAttack"]]],
+["Skill_2","3faaaaab",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

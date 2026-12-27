@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1149_dsbow_2_SkeletonData","pathID":-1624151751268139190},
+"skeletonJSON":{"name":"enemy_1149_dsbow_2.skel","pathID":9036961881138476448},
+"hash":"Tycieh0O47xFKzyjwn/OIYSQ3GY",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Attack_Down","3faaaaab",[["3f000000","OnAttack"]]],
+["Attack_Up","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fa22222",[]],
+["Idle","40c00000",[]],
+["Move","3f800000",[]]
+]
+}

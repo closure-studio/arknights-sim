@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1409_bdguad_SkeletonData","pathID":5635961037176963177},
+"skeletonJSON":{"name":"enemy_1409_bdguad.skel","pathID":5236876691415360564},
+"hash":"o37326SUCrd4VnL6fwe3/MwrKAI",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fd55555",[]],
+["Move","3faaaaab",[]],
+["Skill_1","40422222",[["3feeeeef","OnAttack"],["40022222","OnAttack"],["400eeeef","OnAttack"]]],
+["Skill_1_Down","40422222",[["3feeeeef","OnAttack"],["40022222","OnAttack"],["400eeeef","OnAttack"]]],
+["Skill_1_Up","40422222",[["3feeeeef","OnAttack"],["40022222","OnAttack"],["400eeeef","OnAttack"]]]
+]
+}

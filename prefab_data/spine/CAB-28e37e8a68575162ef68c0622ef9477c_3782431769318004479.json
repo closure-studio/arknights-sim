@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1337_bhrknf_2_SkeletonData","pathID":3782431769318004479},
+"skeletonJSON":{"name":"enemy_1337_bhrknf_2.skel","pathID":-4831758744189742817},
+"hash":"79OS6WNpdmnufQs5lMxSXuT+m7c",
+"version":"3.8.99",
+"animations":[
+["Attack_1","3fbbbbbc",[["3f000000","OnAttack"]]],
+["Attack_2","3f955555",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f6eeeef",[]],
+["Start","3f800000",[]]
+]
+}

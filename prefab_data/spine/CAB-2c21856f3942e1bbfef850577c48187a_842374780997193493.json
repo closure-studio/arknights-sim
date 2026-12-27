@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_271_spikes_SkeletonData","pathID":842374780997193493},
+"skeletonJSON":{"name":"char_271_spikes.skel","pathID":-5714396429065707958},
+"hash":"cbayzYwhwm15Iij9vmyABIvfbY8",
+"version":"3.8.99",
+"animations":[
+["Attack_01","3faaaaab",[["3f111111","OnAttack"]]],
+["Combat","3faaaaab",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f4ccccd",[]],
+["Idle","40800000",[]],
+["Skill_01","3faaaaab",[["3f111111","OnAttack"],["3f555555","OnAttack"]]],
+["Skill_02","3faaaaab",[["3f111111","OnAttack"]]],
+["Start","3f555555",[["3e6eeeef","OnStart"]]]
+]
+}

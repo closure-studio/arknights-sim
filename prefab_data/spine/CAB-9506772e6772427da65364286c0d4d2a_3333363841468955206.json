@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_108_silent_SkeletonData","pathID":3333363841468955206},
+"skeletonJSON":{"name":"char_108_silent.skel","pathID":2752817485479462112},
+"hash":"KM6uUrgUY+vKFjqpQlK7OwXJsvQ",
+"version":"3.8.99",
+"animations":[
+["Attack","40355555",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

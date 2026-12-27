@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_190_arcsum3_SkeletonData","pathID":465758444347194957},
+"skeletonJSON":{"name":"trap_190_arcsum3.skel","pathID":2453657545629950219},
+"hash":"YLxUZ1OV47u8SDQ0uZ3MBHBMtMI",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","00000000",[]],
+["Skill","3f800000",[["3e6eeeef","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

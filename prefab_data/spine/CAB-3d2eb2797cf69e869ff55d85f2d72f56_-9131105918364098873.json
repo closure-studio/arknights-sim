@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_6019_escort_SkeletonData","pathID":-9131105918364098873},
+"skeletonJSON":{"name":"enemy_6019_escort.skel","pathID":3015706869610059084},
+"hash":"A44CYiw2e7l2AdAoVv6NRcUHUh8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f4ccccd",[["3e4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f19999a",[]],
+["Idle","3f800000",[]],
+["Move","3f3bbbbc",[]]
+]
+}

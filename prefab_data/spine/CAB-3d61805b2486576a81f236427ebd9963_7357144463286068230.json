@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_195_arcpw_SkeletonData","pathID":7357144463286068230},
+"skeletonJSON":{"name":"trap_195_arcpw.skel","pathID":-5099406976897134895},
+"hash":"hXK97n9N5N59ZBIlzb9vAKLDjWk",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f000000",[]],
+["Start","3f222222",[]]
+]
+}

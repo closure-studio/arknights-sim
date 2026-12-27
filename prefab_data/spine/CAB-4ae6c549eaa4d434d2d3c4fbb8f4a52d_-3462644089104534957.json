@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_10109_mjcgst_2_SkeletonData","pathID":-3462644089104534957},
+"skeletonJSON":{"name":"enemy_10109_mjcgst_2.skel","pathID":9000437835731838642},
+"hash":"uQDjhSiSLh/i99RGKC4eqQ/T7t4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Idle_2","40000000",[]],
+["Move","3faaaaab",[]],
+["Move_2","3faaaaab",[]],
+["Start","3f800000",[]]
+]
+}

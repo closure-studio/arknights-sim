@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1301_ymcnon_SkeletonData","pathID":1595492678832508912},
+"skeletonJSON":{"name":"enemy_1301_ymcnon.skel","pathID":8317340164492837469},
+"hash":"Mshe2oerLPr49uq8Jeh8nU+d1yg",
+"version":"3.8.99",
+"animations":[
+["Attack","40088889",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f888889",[]],
+["Move","3f888889",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

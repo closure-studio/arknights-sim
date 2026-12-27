@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_1354_eghost_SkeletonData","pathID":8896984313673433235},
+"skeletonJSON":{"name":"enemy_1354_eghost.skel","pathID":-5458949159427720834},
+"hash":"UMq0ozp1bM5GH4nVpTf80OvAcFs",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f4ccccd",[]]
+]
+}

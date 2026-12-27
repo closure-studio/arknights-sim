@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_9020_actrpc_SkeletonData","pathID":-3110473506625452463},
+"skeletonJSON":{"name":"enemy_9020_actrpc.skel","pathID":3803521672559324881},
+"hash":"h1SWoTwG/pizghGhIQdllW5vNf0",
+"version":"3.8.99",
+"animations":[
+["Attack","401bbbbc",[["3f911111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","402aaaab",[]],
+["Skill_a","3faaaaab",[]],
+["Skill_c","40deeeef",[["3f844444","OnAttack"],["3fc44444","OnAttack"],["40022222","OnAttack"],["40222222","OnAttack"],["40422222","OnAttack"],["40622222","OnAttack"],["40811111","OnAttack"],["40911111","OnAttack"],["40a11111","OnAttack"],["40b11111","OnAttack"]]]
+]
+}

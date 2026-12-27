@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_183_skgoat_SkeletonData","pathID":7486917703218144391},
+"skeletonJSON":{"name":"char_183_skgoat.skel","pathID":5333895614836837389},
+"hash":"LIrZe3H6iOcfJGDjB5VFYlgenzA",
+"version":"3.8.99",
+"animations":[
+["Attack","3ff33333",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill_Begin","3eaaaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3e4ccccd",[["00000000","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

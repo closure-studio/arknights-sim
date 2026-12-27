@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_614_acsupo_SkeletonData","pathID":4013482719044826797},
+"skeletonJSON":{"name":"char_614_acsupo.skel","pathID":-6528165238815077393},
+"hash":"igh6/KDug2BObCF8scPFZO8XIZQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f666666",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3dcccccd","OnStart"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_9006_actoxi_SkeletonData","pathID":8960260738231155906},
+"skeletonJSON":{"name":"enemy_9006_actoxi.skel","pathID":-2690650202656090863},
+"hash":"b/dy0JsJGsTCg/PSAV50e6BaS78",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40088889",[]]
+]
+}

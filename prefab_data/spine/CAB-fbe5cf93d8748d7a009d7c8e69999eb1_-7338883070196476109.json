@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_1366_dcolle_2_SkeletonData","pathID":-7338883070196476109},
+"skeletonJSON":{"name":"enemy_1366_dcolle_2.skel","pathID":1862665299955420207},
+"hash":"5Vt2bGdzCGH19rW6rJgMGhprmcQ",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f800000",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_4015_musucr_SkeletonData","pathID":-5150704410147772929},
+"skeletonJSON":{"name":"enemy_4015_musucr.skel","pathID":1777581306430678541},
+"hash":"mgYysEw6l/8+j//q4Ogjz48ve80",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Move","3f800000",[]],
+["Move2","3f800000",[]]
+]
+}

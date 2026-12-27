@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_7015_xbcrab2_SkeletonData","pathID":6309728073947181920},
+"skeletonJSON":{"name":"enemy_7015_xbcrab2.skel","pathID":-7474624521882312109},
+"hash":"jxRS8Cl2HzWnjuSy6XKrfQJDAAE",
+"version":"3.8.99",
+"animations":[
+["Attack","40400000",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40555555",[]],
+["Move","3f800000",[]]
+]
+}

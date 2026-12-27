@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_4014_mugnfu_2_SkeletonData","pathID":-5240388325003916720},
+"skeletonJSON":{"name":"enemy_4014_mugnfu_2.skel","pathID":2412140230933249881},
+"hash":"byf7LqFCpJv+sVrkmzScpdQqPks",
+"version":"3.8.99",
+"animations":[
+["Attack","3fe22222",[["3fa22222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3e2aaaab",[]],
+["Die2","3e2aaaab",[]],
+["Idle","40000000",[]],
+["Idle2","3f800000",[]],
+["Move","3f99999a",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_031_sleep_SkeletonData","pathID":-343458661351539869},
+"skeletonJSON":{"name":"trap_031_sleep.skel","pathID":3365547968174840811},
+"hash":"yTkJnApQk0uPiie+eFKtrJ3nW1c",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3e6eeeef",[]],
+["Idle","00000000",[]],
+["Start","3f000000",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_433_sandsdr_SkeletonData","pathID":-5450942135083735644},
+"skeletonJSON":{"name":"trap_433_sandsdr.skel","pathID":8447985962936484687},
+"hash":"g7TQASsbwm0qOjUhhfz9LhBeKYk",
+"version":"3.8.99",
+"animations":[
+["Attack","40155555",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40800000",[]],
+["Idle","40c00000",[]]
+]
+}

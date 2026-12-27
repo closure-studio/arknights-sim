@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_132_toolinvert_SkeletonData","pathID":2770542487568402269},
+"skeletonJSON":{"name":"trap_132_toolinvert.skel","pathID":3594351802670095961},
+"hash":"9fJFqGC6zymgz+xEjEeUq1VMRko",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3eaaaaab",[["3d088889","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

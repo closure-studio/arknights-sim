@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1168_dumage_2_SkeletonData","pathID":5122937693231328099},
+"skeletonJSON":{"name":"enemy_1168_dumage_2.skel","pathID":-1983965795663975762},
+"hash":"mGS2NMTS1jCDL2ZQSTURP7co86s",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f5dddde",[]],
+["Idle","40000000",[]],
+["Move","3f800000",[]]
+]
+}

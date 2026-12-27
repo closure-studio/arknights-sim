@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"token_10026_bgsnow_subbow_SkeletonData","pathID":3842321205490353352},
+"skeletonJSON":{"name":"token_10026_bgsnow_subbow.skel","pathID":-2702055236803355643},
+"hash":"eqCbZee3Rl0ApfJSh72Eqjk2NTg",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3d888889","OnAttack"]]],
+["Attack_Down","3fcccccd",[["3d888889","OnAttack"]]],
+["Default","00000000",[]],
+["Default_Down","00000000",[]],
+["Idle","3eaaaaab",[]],
+["Idle_Down","3eaaaaab",[]],
+["Start","3f2aaaab",[["3e2aaaab","OnStart"]]],
+["Start_Down","3f2aaaab",[["3e2aaaab","OnStart"]]]
+]
+}

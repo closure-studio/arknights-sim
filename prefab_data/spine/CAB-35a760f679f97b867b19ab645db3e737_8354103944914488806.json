@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_4093_frston_SkeletonData","pathID":8354103944914488806},
+"skeletonJSON":{"name":"char_4093_frston.skel","pathID":7589484371849200340},
+"hash":"9HPWKQChcZpZSro9r+jqoApiOCg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f088889",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

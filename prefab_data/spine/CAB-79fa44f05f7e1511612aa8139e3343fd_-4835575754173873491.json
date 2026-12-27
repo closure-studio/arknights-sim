@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1395_dhxts_2_SkeletonData","pathID":-4835575754173873491},
+"skeletonJSON":{"name":"enemy_1395_dhxts_2.skel","pathID":-2725293645167311360},
+"hash":"Lki/ajhq8ankhm0ssm6ZMhVJ1RU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f8ccccd",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]]
+]
+}

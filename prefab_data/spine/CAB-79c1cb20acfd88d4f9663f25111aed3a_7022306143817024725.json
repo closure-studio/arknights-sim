@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_10191_pppgst_4_SkeletonData","pathID":7022306143817024725},
+"skeletonJSON":{"name":"enemy_10191_pppgst_4.skel","pathID":2338431921133028999},
+"hash":"7upLIU+vwSJTfr5oe4ZvQl1ol1Q",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f2aaaab",[]]
+]
+}

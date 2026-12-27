@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_502_nblade_SkeletonData","pathID":-1516706096465126981},
+"skeletonJSON":{"name":"char_502_nblade.skel","pathID":5548369933074672186},
+"hash":"w2RsaDspmpS40ut0LJJl5ndXxXg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

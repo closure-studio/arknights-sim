@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_441_xbmgbird_SkeletonData","pathID":617198941514851766},
+"skeletonJSON":{"name":"trap_441_xbmgbird.skel","pathID":7721892090193050623},
+"hash":"ES+5KZS0R39LexbR5+x3vxnLZIg",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","400aaaab",[["3f666666","OnAttack"]]],
+["Idle","40daaaab",[]]
+]
+}

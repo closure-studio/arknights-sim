@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_302_glaze_SkeletonData","pathID":-8846035732678999762},
+"skeletonJSON":{"name":"char_302_glaze.skel","pathID":-4580991439300439699},
+"hash":"wy2cEIDRS0jFCgG6hVL9xBLcQuA",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f19999a","OnAttack"]]],
+["Attack_Down","3faaaaab",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Skill","3fd11111",[["3f666666","OnAttack"]]],
+["Skill_Down","3fd11111",[["3f666666","OnAttack"]]],
+["Start","3f800000",[["3f111111","OnStart"]]]
+]
+}

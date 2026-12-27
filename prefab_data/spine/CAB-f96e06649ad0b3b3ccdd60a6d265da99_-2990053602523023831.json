@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_308_swire_SkeletonData","pathID":-2990053602523023831},
+"skeletonJSON":{"name":"char_308_swire.skel","pathID":8121735745366393732},
+"hash":"tudHzrKicQzbYVramGmTvXIEyXw",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f333333","OnAttack"]]],
+["Attack_Up","3faaaaab",[["3f333333","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

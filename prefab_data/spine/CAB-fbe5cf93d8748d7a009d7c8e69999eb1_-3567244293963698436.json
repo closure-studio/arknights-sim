@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1358_esheld_2_SkeletonData","pathID":-3567244293963698436},
+"skeletonJSON":{"name":"enemy_1358_esheld_2.skel","pathID":5153016015281270737},
+"hash":"dHEMcmXA6EkYkXCtdyaHpdLh0pg",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]]
+]
+}

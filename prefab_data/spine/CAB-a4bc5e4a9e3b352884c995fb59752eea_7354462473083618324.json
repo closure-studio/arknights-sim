@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_194_leto_SkeletonData","pathID":7354462473083618324},
+"skeletonJSON":{"name":"char_194_leto.skel","pathID":4158029453432431383},
+"hash":"AQmJzvFskN2JIZCbnT+S0fIjvOU",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3eaaaaab","OnAttack"]]],
+["Combat","3fa66666",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_2","3fa66666",[["3eeeeeef","OnAttack"]]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

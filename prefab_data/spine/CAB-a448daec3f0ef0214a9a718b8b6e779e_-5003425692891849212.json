@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_505_rcast_SkeletonData","pathID":-5003425692891849212},
+"skeletonJSON":{"name":"char_505_rcast.skel","pathID":1333571609090268501},
+"hash":"muibfBD0NHrERgqDqxhWeXDpUxQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f844444",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

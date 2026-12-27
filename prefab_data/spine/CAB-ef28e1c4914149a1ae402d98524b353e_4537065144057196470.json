@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_10133_pycrol_2_SkeletonData","pathID":4537065144057196470},
+"skeletonJSON":{"name":"enemy_10133_pycrol_2.skel","pathID":-7004613273428213454},
+"hash":"t7m+1CMIZA+Zwr6iP54Pe985xNI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f911111",[["3e088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]],
+["Riding","40000000",[]],
+["Riding_End","3f800000",[]]
+]
+}

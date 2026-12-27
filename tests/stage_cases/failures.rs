@@ -104,7 +104,7 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
             format!("{START}/0"),
             json!(null),
             BadData,
-            format!("{heal}.ON_BUFF_START[0]: expected object"),
+            format!("{heal}.ON_BUFF_START[0]: null action has no allowed source"),
         ),
         // The report names who will bring it.
         (

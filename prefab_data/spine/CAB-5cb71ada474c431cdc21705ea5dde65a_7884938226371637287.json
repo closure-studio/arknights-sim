@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_393_toledo_SkeletonData","pathID":7884938226371637287},
+"skeletonJSON":{"name":"char_393_toledo.skel","pathID":-1404129059707220892},
+"hash":"ycgzoax8eyv0+2ZcjVhRSfWFQTY",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fc44444",[["3f19999a","OnAttack"]]],
+["Skill_2_Begin","3f088889",[]],
+["Skill_2_End","3f088889",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3fc44444",[["3f19999a","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

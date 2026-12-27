@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_7009_mtmoun_SkeletonData","pathID":6824508886434941604},
+"skeletonJSON":{"name":"enemy_7009_mtmoun.skel","pathID":2741530267717585922},
+"hash":"Au/UkGzq0P4+9OLHBLq9zN7N5As",
+"version":"3.8.99",
+"animations":[
+["Attack01","40488889",[["3f444444","OnAttack"]]],
+["Attack02","400aaaab",[["3f6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","401bbbbc",[]],
+["Idle","3fd55555",[]],
+["Move","402aaaab",[]]
+]
+}

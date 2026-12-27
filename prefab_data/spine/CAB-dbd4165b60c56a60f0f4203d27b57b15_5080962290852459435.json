@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10101_crgun_SkeletonData","pathID":5080962290852459435},
+"skeletonJSON":{"name":"enemy_10101_crgun.skel","pathID":9144588620419560670},
+"hash":"NyHV0SUxFsomet+T/D+wjiPPeDk",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f3bbbbc","OnAttack"]]],
+["Attack_b","40966666",[["40266666","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3fd55555",[]]
+]
+}

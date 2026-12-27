@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1186_bldbld_SkeletonData","pathID":-5490850646365982941},
+"skeletonJSON":{"name":"enemy_1186_bldbld.skel","pathID":-8906614634756186692},
+"hash":"OJto9SxVD0cVTaJSUgvHKhe2EMQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","40800000",[]],
+["Move","3f800000",[]]
+]
+}

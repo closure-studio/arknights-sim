@@ -663,7 +663,6 @@ fn parallel_extends_children_before_its_own_range() {
     let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
     let mut searches = Searches::clone(&b.unit(id).searches);
     let key = crate::stage::prefab::shipped::shipped_selector(
-        "tests/prefab_data",
         "enemy/enemy_10003_trwlpl",
         -1100245627121295810,
         &mut searches,

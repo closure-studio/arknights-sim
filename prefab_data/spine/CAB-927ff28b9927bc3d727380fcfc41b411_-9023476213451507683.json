@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10005_trsmsb_2_SkeletonData","pathID":-9023476213451507683},
+"skeletonJSON":{"name":"enemy_10005_trsmsb_2.skel","pathID":-7972926908424345605},
+"hash":"IeBzjJACccRLDRyIJR4pCt39O+w",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move1","3f99999a",[]],
+["Move2","3f4ccccd",[]]
+]
+}

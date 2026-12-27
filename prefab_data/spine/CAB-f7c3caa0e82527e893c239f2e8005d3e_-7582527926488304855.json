@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1128_spmage_2_SkeletonData","pathID":-7582527926488304855},
+"skeletonJSON":{"name":"enemy_1128_spmage_2.skel","pathID":-1896749451062108232},
+"hash":"jVgwVXm71Hp+IaOLszmjwB0jTwM",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3faaaaab",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Skill","404aaaab",[["40088889","OnAttack"]]]
+]
+}

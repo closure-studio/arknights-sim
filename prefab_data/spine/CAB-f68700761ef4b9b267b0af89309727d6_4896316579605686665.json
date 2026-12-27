@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10032_jesca2_jckshd_SkeletonData","pathID":4896316579605686665},
+"skeletonJSON":{"name":"token_10032_jesca2_jckshd.skel","pathID":845452701767503091},
+"hash":"Z6Q8Y82vtlXM9U/wUfvRAk/Jg28",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[]]
+]
+}

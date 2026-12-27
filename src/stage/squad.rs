@@ -663,7 +663,7 @@ pub(super) fn fighters(
     for (m, row, side, ..) in &mut rows {
         let Ok(row) = row else { continue };
         if let Some(&(_, prof)) = PROFESSIONS.iter().find(|(k, _)| *k == row.profession) {
-            let Some(build) = prefabs.build_mask(&m.character) else {
+            let Some(build) = prefabs.build_mask(log, &m.character) else {
                 continue;
             };
             let filter = super::rune::CharacterFilter {
@@ -718,12 +718,18 @@ pub(super) fn fighters(
         .iter()
         .filter_map(|(m, row, ..)| Some((m, row.as_ref().ok()?)));
     let requests = std::iter::empty();
-    let launchers =
-        known.flat_map(|(m, row)| prefabs.launchers(&m.character, &row.parameters, &row.prefabs));
-    let foes = enemies
-        .iter()
-        .filter_map(|own| prefabs.enemy_record(&own.prefab_key));
-    let launchers = launchers.chain(foes);
+    let launchers = known
+        .flat_map(|(m, row)| prefabs.launchers(log, &m.character, &row.parameters, &row.prefabs));
+    let foes = enemies.iter().filter_map(|own| {
+        prefabs
+            .value(log, super::AssetKind::Enemy, &own.prefab_key)
+            .ok()
+            .flatten()
+    });
+    let dynamics = rules
+        .dynamic_inputs()
+        .filter_map(|(key, _)| prefabs.dynamic_record(log, key).ok());
+    let launchers = launchers.chain(foes).chain(dynamics);
     let own = rows.iter().filter_map(|(_, row, ..)| row.as_ref().ok());
     let assigned = rows
         .iter()
@@ -739,6 +745,7 @@ pub(super) fn fighters(
         });
     let boards = own.flat_map(|row| row.parameters.boards()).chain(assigned);
     let boards = boards.chain(enemies.iter().flat_map(|own| own.data.parameters.boards()));
+    let boards = boards.chain(rules.dynamic_inputs().map(|(_, board)| board));
     let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
     let table = log.json(&data.root.join("excel/range_table.json"));
     let favor_file = data.root.join("excel/favor_table.json");
@@ -1203,18 +1210,13 @@ mod tests {
     #[test]
     fn complete_deployment_records() {
         let data = GameData::open(Path::new("data")).unwrap();
-        let dir = Path::new("tests/deploy_prefabs");
+        let dir = Path::new("prefab_data");
         let prefabs = PrefabData::open(dir).unwrap();
         let mut errors = Vec::new();
         for (key, skill, pair, refusal) in [
             ("token_10002_kalts_mon3tr", 0, None, None),
-            (
-                "token_10014_bstalk_crab",
-                0,
-                None,
-                Some("effect_index.json"),
-            ),
-            ("trap_001_crate", -1, None, Some("skin_crate_wild")),
+            ("token_10014_bstalk_crab", 0, None, Some("_mixSettings")),
+            ("trap_001_crate", -1, None, Some("LogExtraBattleInfo")),
             ("trap_207_mufrwl", -1, None, Some("ON_STAGE_END")),
             ("token_10000_silent_healrb", 1, None, None),
             (
@@ -1241,19 +1243,19 @@ mod tests {
                 "char_003_kalts",
                 0,
                 Some("token_10002_kalts_mon3tr"),
-                Some("BakeMuzzleData"),
+                Some("BslimeTalent_1"),
             ),
             (
                 "char_108_silent",
                 1,
                 Some("token_10000_silent_healrb"),
-                Some("BakeMuzzleData"),
+                Some("InstantActionToOwnerAbility"),
             ),
             (
                 "char_249_mlyss",
                 0,
                 Some("token_10030_mlyss_wtrman"),
-                Some("BakeMuzzleData"),
+                Some("FinishTokenBuffsById"),
             ),
         ] {
             let operator = pair.is_some();
@@ -1349,24 +1351,25 @@ mod tests {
                 }
                 (Err(why), Some(expected)) => {
                     let message = why.to_string();
-                    let mut lines = message.lines();
-                    let first = lines.next().unwrap();
-                    let accepted = first.contains(expected)
-                        && !message.contains("expected known field")
-                        && (!operator || {
-                            let extra = match key {
-                                "char_003_kalts" => Some("BslimeTalent_1"),
-                                "char_249_mlyss" => Some("effect_index.json"),
-                                _ => None,
-                            };
-                            lines.next().is_some_and(|s| s.contains("default skin"))
-                                && match (extra, lines.next()) {
-                                    (Some(part), Some(s)) => s.contains(part),
-                                    (None, None) => true,
-                                    _ => false,
-                                }
-                                && lines.next().is_none()
-                        });
+                    let accepted = if operator {
+                        let blockers: &[&str] = match key {
+                            "char_003_kalts" => &["Dice", expected],
+                            "char_249_mlyss" => &[
+                                expected,
+                                "CreateBuffToToken",
+                                "IfConditions",
+                                "effect_index.json",
+                            ],
+                            _ => &[expected],
+                        };
+                        blockers.iter().all(|blocker| message.contains(blocker))
+                            && message
+                                .lines()
+                                .all(|line| blockers.iter().any(|blocker| line.contains(blocker)))
+                    } else {
+                        message.lines().next().unwrap().contains(expected)
+                            && !message.contains("expected known field")
+                    };
                     if !accepted {
                         errors.push(format!("{key}: {message}"));
                     }

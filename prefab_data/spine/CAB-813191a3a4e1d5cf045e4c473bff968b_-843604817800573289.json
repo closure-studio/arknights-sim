@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_145_prove_SkeletonData","pathID":-843604817800573289},
+"skeletonJSON":{"name":"char_145_prove.skel","pathID":-7050691859177394659},
+"hash":"6c7V/TM8Kb4MGMt3FIqmaPKdtbY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

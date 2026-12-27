@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1286_dumcy_SkeletonData","pathID":-939907170432508160},
+"skeletonJSON":{"name":"enemy_1286_dumcy.skel","pathID":1937412088899655560},
+"hash":"Ll2s3LHBrrP3kk/LDWYs4H4PK1k",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f6eeeef",[]]
+]
+}

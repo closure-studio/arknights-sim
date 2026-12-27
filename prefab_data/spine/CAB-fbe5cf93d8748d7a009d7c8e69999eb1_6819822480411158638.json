@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1364_spnaxe_SkeletonData","pathID":6819822480411158638},
+"skeletonJSON":{"name":"enemy_1364_spnaxe.skel","pathID":-2413238940151604978},
+"hash":"yWf6YSIVHBuXNwRFsYA8x9YfXlo",
+"version":"3.8.99",
+"animations":[
+["Attack","400aaaab",[["3f555555","OnAttack"]]],
+["Attack_2","3fd55555",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Move","40000000",[]]
+]
+}

@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_172_trbox_SkeletonData","pathID":1239326215315437090},
+"skeletonJSON":{"name":"trap_172_trbox.skel","pathID":3001215162146112184},
+"hash":"iIJGsPK6V6LCY3XICfUI+6A14OA",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3e2aaaab",[]],
+["Start1","3f800000",[["3ebbbbbc","OnAttack"]]]
+]
+}

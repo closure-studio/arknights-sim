@@ -42,7 +42,9 @@ pub fn duplicate_root_component(record: &mut Value, index: usize) {
 pub fn replace(root: &Root, entry: &mut Value, text: &str) {
     let kind = entry["kind"].as_str().unwrap();
     let key = entry["key"].as_str().unwrap();
-    fs::write(root.0.join(format!("{kind}/{key}.json")), text).unwrap();
+    let path = root.0.join(format!("{kind}/{key}.json"));
+    assert!(!root.0.join(kind).is_symlink() && !path.is_symlink());
+    fs::write(path, text).unwrap();
     entry["fnv1a64"] = json!(format!("{:016x}", fnv1a64(text.as_bytes())));
 }
 

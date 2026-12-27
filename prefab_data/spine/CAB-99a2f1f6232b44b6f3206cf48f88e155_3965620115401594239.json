@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1249_lysdb_SkeletonData","pathID":3965620115401594239},
+"skeletonJSON":{"name":"enemy_1249_lysdb.skel","pathID":-7817569694051459717},
+"hash":"6aI7odg+8xxwg/LSaHZUBoK2hco",
+"version":"3.8.99",
+"animations":[
+["Attack","3f3bbbbc",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f333333",[]],
+["Idle","3faaaaab",[]],
+["Move","3f888889",[]]
+]
+}

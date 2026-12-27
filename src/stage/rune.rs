@@ -913,12 +913,8 @@ impl Rules {
             let value = b.int("value").unwrap_or(0);
             let key = b.text("key").unwrap_or("");
             match r.kind {
-                Dynamic(_) if !key.is_empty() && !p.dynamics.contains_key(key) => {
-                    return Err(log.refuse(
-                        &p.manifest,
-                        format!("dynamicabilities/{key}"),
-                        Levels("require a dynamic ability prefab"),
-                    ));
+                Dynamic(_) if !key.is_empty() => {
+                    p.dynamic_record(log, key)?;
                 }
                 Cost => self.initial = self.initial.wrapping_add(b.int("cost").unwrap_or(value)),
                 Period => self.period *= b.number("scale").unwrap_or(1.),
@@ -1214,6 +1210,16 @@ impl Rules {
         }
         finish_groups(&mut d.panel, groups);
     }
+    pub(super) fn dynamic_inputs(&self) -> impl Iterator<Item = (&str, &Board)> {
+        self.list
+            .iter()
+            .filter(|r| matches!(r.kind, Dynamic(_)))
+            .filter_map(|r| {
+                let board = &r.selector.board;
+                Some((board.text("key").filter(|k| !k.is_empty())?, board))
+            })
+    }
+
     pub(super) fn dynamic_boards<'a>(
         &'a self,
         unit: std::result::Result<&CharacterData, &EnemyEntry>,

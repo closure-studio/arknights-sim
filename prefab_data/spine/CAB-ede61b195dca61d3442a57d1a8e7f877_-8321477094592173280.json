@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1135_redman_2_SkeletonData","pathID":-8321477094592173280},
+"skeletonJSON":{"name":"enemy_1135_redman_2.skel","pathID":6262713860210151510},
+"hash":"W1EqNaEOB9HZ4ZRc+4fN7U/uhfE",
+"version":"3.8.99",
+"animations":[
+["C_Attack","40155555",[["3fb77777","OnAttack"]]],
+["C_Combat","40000000",[["3f4ccccd","OnAttack"]]],
+["C_Default","00000000",[]],
+["C_Die","3f5dddde",[]],
+["C_Idle","40800000",[]],
+["C_Move","3f888889",[]]
+]
+}

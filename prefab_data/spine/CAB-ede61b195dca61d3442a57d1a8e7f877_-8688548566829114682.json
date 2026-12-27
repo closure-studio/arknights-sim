@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1150_dsjely_SkeletonData","pathID":-8688548566829114682},
+"skeletonJSON":{"name":"enemy_1150_dsjely.skel","pathID":-1917474397307516886},
+"hash":"E7fALjPBmqBcuArI83SSuXdWBCs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Attack_Down","3f800000",[["3ecccccd","OnAttack"]]],
+["Attack_Up","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f99999a",[]],
+["Idle","40000000",[]],
+["Move","3f800000",[]]
+]
+}

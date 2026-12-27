@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_215_mantic_SkeletonData","pathID":-6630426291654018901},
+"skeletonJSON":{"name":"char_215_mantic.skel","pathID":8258572868000795086},
+"hash":"4coYaw2GG90ULWd0BkksukfoxJg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

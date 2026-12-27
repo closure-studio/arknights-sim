@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4100_caper_SkeletonData","pathID":-7997775651268328830},
+"skeletonJSON":{"name":"char_4100_caper.skel","pathID":7826459130768975472},
+"hash":"/xqZ2hgAk0YSQ6/eTvJ4tfEhWRs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40aaaaab",[]],
+["Skill_Begin","3e888889",[]],
+["Skill_End","3e2aaaab",[]],
+["Skill_Idle","3f800000",[]],
+["Skill_Loop","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","Onstart"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_610_acfend_SkeletonData","pathID":575519474947770232},
+"skeletonJSON":{"name":"char_610_acfend.skel","pathID":6995065919862135264},
+"hash":"ILvy6SEysEC+W4yNCiX+DrMpDMA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

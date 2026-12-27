@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10128_fearpj_SkeletonData","pathID":1947839725371766383},
+"skeletonJSON":{"name":"enemy_10128_fearpj.skel","pathID":-7311787182373414072},
+"hash":"VWGA2G15lCNoGersfOh1Nn/cRB0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f088889",[]],
+["Default","00000000",[]],
+["Die","3f088889",[]],
+["Die_2","00000000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f800000",[]]
+]
+}

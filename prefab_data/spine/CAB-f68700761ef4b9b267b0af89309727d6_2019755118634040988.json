@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10024_ebnhlz_rcube_SkeletonData","pathID":2019755118634040988},
+"skeletonJSON":{"name":"token_10024_ebnhlz_rcube.skel","pathID":2349227159407653046},
+"hash":"1H+32edc3rJ8nFx2XgDpdivNILk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f6eeeef",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3e2aaaab",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

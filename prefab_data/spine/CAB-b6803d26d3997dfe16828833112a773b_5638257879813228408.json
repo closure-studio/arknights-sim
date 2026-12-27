@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_2028_syevil_SkeletonData","pathID":5638257879813228408},
+"skeletonJSON":{"name":"enemy_2028_syevil.skel","pathID":-5211943928677878568},
+"hash":"n/vqdOroL9KzSd5Fee4OVoJFGSk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fb33333",[]],
+["Die_Idle","3f8ccccd",[]],
+["Die_Loop","3faaaaab",[]],
+["Idle","3faaaaab",[]],
+["Move","3f800000",[]]
+]
+}

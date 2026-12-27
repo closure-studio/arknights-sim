@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_236_hlnpcs_SkeletonData","pathID":-4024668419657193800},
+"skeletonJSON":{"name":"trap_236_hlnpcs.skel","pathID":-3219929030630869347},
+"hash":"rjpIuOzs++C5bHX7bqT1wPIKHgA",
+"version":"3.8.99",
+"animations":[
+["F_Attack","3f800000",[["3e99999a","OnAttack"]]],
+["F_Default","00000000",[]],
+["F_Die","3f800000",[]],
+["F_Idle","3f800000",[]],
+["F_Sleep","3fd55555",[]]
+]
+}

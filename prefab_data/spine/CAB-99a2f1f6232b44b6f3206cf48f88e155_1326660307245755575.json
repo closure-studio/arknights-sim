@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1233_dsshtr_SkeletonData","pathID":1326660307245755575},
+"skeletonJSON":{"name":"enemy_1233_dsshtr.skel","pathID":6634091741113939441},
+"hash":"S7shTOFaI016VCg4isqymZAtFsg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]]
+]
+}

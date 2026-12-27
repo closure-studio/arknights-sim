@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_4033_muftic_SkeletonData","pathID":-8023451511831619051},
+"skeletonJSON":{"name":"enemy_4033_muftic.skel","pathID":2640267245533111853},
+"hash":"hwb+JdwUrSwrA3TNukw+4l1xdUw",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]],
+["Move2","3f800000",[]]
+]
+}

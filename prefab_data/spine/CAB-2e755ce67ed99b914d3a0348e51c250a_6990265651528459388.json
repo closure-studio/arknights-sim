@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_2149_shorsm_SkeletonData","pathID":6990265651528459388},
+"skeletonJSON":{"name":"enemy_2149_shorsm.skel","pathID":-5690779650578070460},
+"hash":"8PcPhp6jRBn5mvGh0gnc/lFFSF4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]]
+]
+}

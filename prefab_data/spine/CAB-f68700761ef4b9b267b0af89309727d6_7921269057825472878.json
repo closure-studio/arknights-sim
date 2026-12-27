@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"trap_068_badbox_SkeletonData","pathID":7921269057825472878},
+"skeletonJSON":{"name":"trap_068_badbox.skel","pathID":5203600061864622049},
+"hash":"5+ca9C2zhJmvugcwNBiFlqA7f60",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","00000000",[]]
+]
+}

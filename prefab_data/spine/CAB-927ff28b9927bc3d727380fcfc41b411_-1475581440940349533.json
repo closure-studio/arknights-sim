@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10021_vtcar_SkeletonData","pathID":-1475581440940349533},
+"skeletonJSON":{"name":"enemy_10021_vtcar.skel","pathID":3132844567978440161},
+"hash":"/3SWliCYNz8WHKgnrKGzdEmIYtk",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3fd55555",[]],
+["Move","3fd55555",[]],
+["Revive_Begin","3f800000",[]],
+["Revive_End","3f8ccccd",[]],
+["Revive_Loop","3fd55555",[]]
+]
+}
