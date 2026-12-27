@@ -287,6 +287,7 @@ impl Shipped {
                     user,
                     templates: Some(templates),
                     clips: None,
+                    skill: None,
                 };
                 let mut own = h.components.iter().filter(|(_, c)| short(c.name) == class);
                 let (&index, _) = own.next().unwrap_or_else(|| panic!("{key} {class}"));
@@ -926,7 +927,7 @@ fn a_new_part_is_built_by_its_row_alone() {
 fn missing(why: &Failure) -> &str {
     match why {
         Failure::Unregistered { class, .. } => class,
-        Failure::Refused { path, rule, .. } if rule.text().contains("P6") => {
+        Failure::Refused { path, rule, .. } if rule.text() == "not registered" => {
             path.rsplit([' ', '.']).next().unwrap()
         }
         other => panic!("{other:?}"),
@@ -1091,9 +1092,10 @@ pub(crate) fn marbles_talent() -> Arc<dyn crate::entity::TalentClass> {
             let c = &h.components[&h.ids[&2250848747983318025]];
             class = Some(
                 Faults::read(|f| {
-                    crate::parts::find(crate::parts::TALENTS, short(c.name)).unwrap()(&mut Raw(
-                        f, &c.data,
-                    ))
+                    crate::parts::find(crate::parts::TALENTS, short(c.name)).unwrap()(
+                        &mut Raw(f, &c.data),
+                        &mut Vec::new(),
+                    )
                 })
                 .unwrap(),
             );

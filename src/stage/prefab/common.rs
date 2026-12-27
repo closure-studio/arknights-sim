@@ -15,8 +15,12 @@ pub(super) fn subtree<'h, 'a>(
         .filter(move |c| h.chain(c.owner).any(|p| p == owner))
 }
 
-pub(super) fn requests(f: &Faults<'_>, c: &Component<'_>) -> Checked<Vec<Request>> {
-    let mut found = Vec::new();
+pub(super) fn requests(
+    f: &Faults<'_>,
+    c: &Component<'_>,
+    found: &mut Vec<Request>,
+    mut save: impl FnMut(&'static str, std::ops::Range<usize>),
+) -> Checked<()> {
     if short(c.name) == "Svash2DeckAuraBehaviour" {
         found.extend(talent::buffs(f, c, "_deckBuffs", talent::anywhere)?);
     }
@@ -37,44 +41,12 @@ pub(super) fn requests(f: &Faults<'_>, c: &Component<'_>) -> Checked<Vec<Request
                 .iter()
                 .any(|field| field[1] == key && field[3][0][3][1][0] == "BuffData")
         }) {
+            let start = found.len();
             found.extend(talent::buffs(f, c, key, talent::anywhere)?);
+            save(key, start..found.len());
         }
     }
-    Ok(found)
-}
-
-pub(in crate::stage) struct ActivePrefab {
-    pub animations: Vec<String>,
-    requests: Vec<Request>,
-}
-
-impl ActivePrefab {
-    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
-        self.requests.iter()
-    }
-
-    pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Self> {
-        let mut animations = Vec::new();
-        let mut found = Vec::new();
-        for part in subtree(h, c.owner) {
-            found.extend(requests(f, part)?);
-            if !modes::is_ability(part) {
-                continue;
-            }
-            if let Some(key) = part
-                .data
-                .value("_animKey")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                animations.push(key.to_owned());
-            }
-        }
-        Ok(Self {
-            animations,
-            requests: found,
-        })
-    }
+    Ok(())
 }
 
 /// PhysicsMaterial2D of a collider. Without one it has the default of the settings (570094).

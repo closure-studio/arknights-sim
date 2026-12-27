@@ -478,6 +478,8 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
         let error = popukar(&prefabs).unwrap_err();
         let expected = if path == common("templateKey") {
             format!("{POPUKAR}._commonAbilities template other: require a template of this name")
+        } else if field.ends_with("_postFilter") || field.ends_with("PassiveBuffAbility") {
+            format!("{POPUKAR}.{field}: not registered")
         } else {
             format!("{POPUKAR}.{field}: require")
         };
@@ -486,9 +488,9 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
     popukar(&PREFABS).unwrap();
 }
 
-/// STUN and DEAD turn her to the front, so her back must not have what they play.
+/// The presence of a second track does not force Die to use it.
 #[test]
-fn a_die_clip_on_the_back_of_an_operator_is_refused() {
+fn a_back_mount_does_not_forbid_the_front_death_clip() {
     let skin = "char_281_popka_defaultskin";
     let mut bake = record("bake", skin);
     let points = bake["mountPoints"].as_array_mut().unwrap();
@@ -502,9 +504,7 @@ fn a_die_clip_on_the_back_of_an_operator_is_refused() {
     die[0] = json!("Back");
     points.push(die);
     let (_root, prefabs) = edited(&[SLIME, SABER], "bake", skin, &bake);
-    let error = popukar(&prefabs).unwrap_err();
-    let rule = "Die: require a clip that only the front of an operator has";
-    assert!(error.contains(rule), "{error}");
+    popukar(&prefabs).unwrap();
 }
 
 fn popukar(prefabs: &PrefabData) -> Result<(), String> {

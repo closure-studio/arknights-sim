@@ -33,7 +33,7 @@ fn told(rows: &[(u32, u32, &str)]) -> Vec<(u32, (u32, String))> {
 }
 
 #[test]
-fn both_operators_load_as_they_are() {
+fn both_operators_deploy_at_each_unlocked_skill_level() {
     for (character, skill, levels) in [(CEMENT, BLAST, 6), (TODDIFONS, SWITCH, 7)] {
         let (_root, data) = lane(skill, |_, _| {});
         let input = input(&[(
@@ -42,9 +42,13 @@ fn both_operators_load_as_they_are() {
             if skill == BLAST { (1, 4) } else { (2, 1) },
             1,
         )]);
-        Run::load(&data, ID, &PREFABS, &input).unwrap();
         for level in 1..=levels {
-            load_with(&data, &PREFABS, input.clone(), level, [(300, 2)]).unwrap();
+            let run = load_with(&data, &PREFABS, input.clone(), level, [(300, 2)]).unwrap();
+            let mut battle = replay::recorded(Arc::new(run), 0);
+            replay::advance_to(&mut battle, 150);
+            let (_, deployed) = battle.operators().next().unwrap();
+            assert_eq!(deployed.character, character);
+            assert_eq!(deployed.skill_level, level);
         }
     }
 }

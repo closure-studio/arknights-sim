@@ -7,8 +7,7 @@ use super::prefab::{ModulePart, TalentPrefab};
 use super::squad::Loader;
 use crate::engine::{Blackboard, RangeOptions};
 use crate::entity::{
-    Assignment, BehaviourData, Combat, ComponentKey, Family, Recovery, Skill, SkillState,
-    TalentSpec,
+    Assignment, BehaviourData, Combat, ComponentKey, Family, Skill, SkillState, TalentSpec,
 };
 use crate::parts::node::{Subject, Templates, User};
 use crate::read::{Result, Rule::Data, every};
@@ -56,10 +55,7 @@ impl Talents {
             };
             Ok((t, prefab))
         }))?;
-        let selected = parameters.skill.as_ref().and_then(|s| {
-            let key = s.prefab_key.as_deref()?;
-            Some((s, key, prefabs.skill(key)?.part.as_ref().ok()?))
-        });
+        let selected = parameters.skill.as_ref().zip(plan.selected.as_ref());
         let mut combat = prefabs.combat(
             log,
             &m.character,
@@ -70,7 +66,10 @@ impl Talents {
         )?;
         combat.default_mode = plan.default_mode;
         let mut result = Self::default();
-        if let Some((s, key, part)) = selected {
+        if let Some((s, resolved)) = selected {
+            let key = s.prefab_key.as_deref().expect("resolved skill");
+            let prefab = resolved.prefab;
+            let part = prefab.part.as_ref().expect("resolved skill");
             let board = Arc::new(plan.skill.clone());
             let path = format!("squad[{}].{}.{}", m.card, m.character, s.board.source);
             let user = User {
@@ -120,8 +119,7 @@ impl Talents {
                 .as_ref()
                 .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
             let mut load = |range: std::ops::Range<usize>| {
-                every(part.requests[range].iter().map(|request| {
-                    let data = templates.buffs.resolve(user, request)?;
+                every(resolved.buffs[range].iter().cloned().map(|data| {
                     if let Some(name) = data.template.as_deref() {
                         templates.read(
                             &[(name, Subject { own: true })],
@@ -154,7 +152,6 @@ impl Talents {
                     templates.projectile(key, &board, user)?;
                 }
             }
-            let prefab = prefabs.skill(key).expect("selected skill");
             for sub in &prefab.sub {
                 let Some(row) = parameters.keyed(&sub.key) else {
                     continue;
@@ -182,7 +179,6 @@ impl Talents {
                 )?);
             }
             let fields = part.fields.clone();
-            let config = Recovery::from_data(&s.sp, &s.board.blackboard, fields.recover);
             let mut ranges = plan.ranges.clone();
             for id in &mut ranges.fallback {
                 *id = reach(id.as_deref(), -1.)?.id.map(|v| v.to_string());
@@ -200,7 +196,7 @@ impl Talents {
                 fields,
                 kind: s.skill_type,
                 duration_type: s.duration_type,
-                config,
+                config: resolved.recovery,
                 board,
                 trigger,
                 extra,
@@ -235,7 +231,7 @@ impl Talents {
         }
         let own = graph.abilities.iter().find(|a| a.field == "_traitAbility");
         let source = if let Some(part) = &parts.trait_ability {
-            if !matches!(prefabs.module_part(log, part)?, ModulePart::Trait(_)) {
+            if !matches!(prefabs.module_part(log, part)?, ModulePart::Trait) {
                 return Err(log.refuse(&part.file, &part.path, Data("require a trait")));
             }
             Some((&part.key, None))

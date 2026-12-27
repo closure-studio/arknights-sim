@@ -139,12 +139,6 @@ impl UnitClass for CharacterClass {
 
     fn enter_state(&self, battle: &mut BattleController, id: InstanceId, last: i32) {
         let state = battle.character(id).state();
-        // What the state plays takes the place of the clip of an attack by one without events, which loading
-        // checks (`FighterData::check_replacements`). ATTACK plays nothing before its cast, and SKILL nothing
-        // at all (2B74160), so there the clip of a cast that plays no end animation goes on.
-        if state != Character::SKILL {
-            battle.unit_mut(id).playback = None;
-        }
         match state {
             // 2B70D78. Missing Born calls the continuation synchronously, unlike a short clip.
             Character::BORN => {
@@ -160,7 +154,10 @@ impl UnitClass for CharacterClass {
                 }
             }
             // 2B712A4.
-            Character::IDLE => battle.try_face_idle(id),
+            Character::IDLE => {
+                battle.try_face_idle(id);
+                battle.play_state_clip(id, "Idle", false);
+            }
             // 2B733B8.
             Character::ATTACK => battle.enter_attack(id, last),
             // 2B71710: combat takes the blockee directly, even without an attack trigger.
@@ -174,9 +171,11 @@ impl UnitClass for CharacterClass {
             // 2B74160.
             Character::SKILL => battle.start_skill(id),
             Character::REBORN => battle.enter_reborn(id),
-            // 2B74A40. Only the front has the clip, which loading checks.
+            // 2B74B28–B88: a missing Stun key selects Die.
             Character::STUN => {
-                battle.show_front(id);
+                if battle.play_state_clip(id, "Stun", false).is_none() {
+                    battle.play_state_clip(id, "Die", false);
+                }
                 battle.emit(
                     UnitEvent::Stunned(battle.unit(id).stunned()),
                     id,

@@ -172,7 +172,7 @@ fn no_serialized_script_is_claimed_for_a_constructed_part() {
     ] {
         Log::load(|log| {
             let mut raw = Field::root(log, Path::new(name), &fields).object()?;
-            let class = find(TALENTS, name).unwrap()(&mut raw)?;
+            let class = find(TALENTS, name).unwrap()(&mut raw, &mut Vec::new())?;
             assert_eq!(class.deck_modifier().is_some(), name.starts_with("Deck"));
             raw.close();
             Ok(())
@@ -183,7 +183,7 @@ fn no_serialized_script_is_claimed_for_a_constructed_part() {
     let class = Log::load(|log| {
         let fields = json!({});
         let mut raw = Field::root(log, Path::new("test"), &fields).object()?;
-        find(TALENTS, "DeckTakeExtraEnemyTalent").unwrap()(&mut raw)
+        find(TALENTS, "DeckTakeExtraEnemyTalent").unwrap()(&mut raw, &mut Vec::new())
     });
     let class = class.unwrap();
     let mut board = Blackboard::default();

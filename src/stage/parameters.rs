@@ -1185,14 +1185,9 @@ fn rank_additions(ranks: &Field<'_>, m: &Member) -> Result<Additions> {
         };
         extra.immunes |= bits("abnormalImmunes", &flags)?;
         extra.combo_immunes |= bits("abnormalComboImmunes", &combos)?;
-        for name in ["abnormalFlags", "abnormalAntis", "abnormalCombos"] {
-            attributes.verify(
-                name,
-                super::enemy::is_empty,
-                |empty| empty,
-                Skills("require no flags"),
-            );
-        }
+        bits("abnormalFlags", &flags)?;
+        bits("abnormalAntis", &flags)?;
+        bits("abnormalCombos", &combos)?;
         let modifiers = attributes.get("attributeModifiers");
         attributes.close();
         every(modifiers?.indexed()?.map(addition))
@@ -1226,7 +1221,8 @@ fn addition(modifier: Field<'_>) -> Result<Change> {
             .ok_or_else(|| f.reject(Data("require a FormulaItemType (0..3)")))
     });
     for name in ["loadFromBlackboard", "fetchBaseValueFromSourceEntity"] {
-        modifier.verify(name, Field::bool, |value| !value, Skills("require false"));
+        // 3B358A8: rank modifiers consume the serialized value, never a runtime source.
+        modifier.get(name)?.bool()?;
     }
     let value = modifier.get("value").and_then(|value| fp_value(&value));
     modifier.close();

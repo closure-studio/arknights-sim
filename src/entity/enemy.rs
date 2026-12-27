@@ -209,9 +209,6 @@ pub struct Enemy {
     pub(crate) volume_addition: i32,
     /// Its way to the place where it is blocked, and that place (m_blockTween).
     pub(crate) slide: Option<(TweenId, Vec2)>,
-    /// See `EnemySpec::die`.
-    pub(crate) die: Option<f32>,
-    pub(crate) exit: Option<f32>,
     pub(crate) blink: Blink,
     /// m_canNotExit.
     pub(crate) cannot_exit: bool,
@@ -297,8 +294,6 @@ impl Enemy {
             volume: spec.volume,
             volume_addition: 0,
             slide: None,
-            die: spec.die,
-            exit: spec.exit,
             blink: Blink::default(),
             cannot_exit: prefab.cannot_exit,
             dialog: false,

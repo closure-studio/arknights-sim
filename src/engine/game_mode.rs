@@ -263,11 +263,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         vec![]
     }
     fn schedule_parts(&self) -> (&'static str, &'static str, &'static [&'static str]) {
-        (
-            "DefaultSchedulerPreprocessor",
-            "DefaultWaveHandler",
-            &["DialogController"],
-        )
+        crate::parts::schedule::DEFAULT_PARTS
     }
     fn preprocessor(&self, b: &mut BattleController) -> Preprocess {
         b.stage().schedule.pre

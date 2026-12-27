@@ -833,7 +833,7 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
         Run::load(&data, ID, &prefabs, &bait(STEWARD)).map_err(|e| e.to_string())
     };
     let error = load(1).err().unwrap();
-    let field = format!("{STEWARD}._modes[1]._attackTrigger.selector._postFilter: require");
+    let field = format!("{STEWARD}._modes[1]._attackTrigger.selector._postFilter: not registered");
     assert!(error.contains("squad[1].default mode 1: "), "{error}");
     assert!(error.contains(&field), "{error}");
     for index in [-1, 2] {
@@ -1158,7 +1158,7 @@ fn a_heal_uses_the_secondary_selector_of_its_mode() {
         (1, None),
         (
             99,
-            Some("_attackTrigger.selector._secondaryFilter: require"),
+            Some("_attackTrigger.selector._secondaryFilter: not registered"),
         ),
     ] {
         let (_export, prefabs) = load(preference);

@@ -30,8 +30,8 @@ pub(crate) trait AbilityRow: Fields {
     /// Fields that a run executes with one number only.
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
     fn seconds(&self, name: &'static str) -> Result<Fp>;
-    /// Whether the skeleton has this clip, if it is known.
-    fn has_clip(&self, key: &str) -> bool;
+    fn animation_key(&self) -> Result<Arc<str>>;
+    fn animation_keys(&mut self, keys: &[Arc<str>], ends: &[Arc<str>], timed: bool);
     fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
     /// Its `_actions`.
     fn actions(&mut self) -> Result<ActionList>;
@@ -159,19 +159,20 @@ impl Row<'_> {
             _ => Face::Keep,
         };
         let keys: [Arc<str>; 3] = [
-            self.text("_animKey")?.into(),
+            self.animation_key()?,
             self.text("_downAnimKey")?.into(),
             self.text("_upAnimKey")?.into(),
         ];
-        if base.event || matches!(clock, Clock::Animation) {
-            for (key, field) in keys.iter().zip(["_animKey", "_downAnimKey", "_upAnimKey"]) {
-                self.check(
-                    key.is_empty() || self.has_clip(key),
-                    field,
-                    Abilities("require a clip of the unit's own skeleton for timing"),
-                );
-            }
-        }
+        let ends = [
+            self.text("_endAnimKey")?.into(),
+            self.text("_downEndAnimKey")?.into(),
+            self.text("_upEndAnimKey")?.into(),
+        ];
+        self.animation_keys(
+            &keys,
+            &ends,
+            base.event || matches!(clock, Clock::Animation),
+        );
         Ok(Animated {
             force_face: self.truth("_forceFaceToDirection")?,
             first_down: self.truth("_checkFaceToFirstCastTargetDownAttack")?,
@@ -181,11 +182,7 @@ impl Row<'_> {
             clock,
             face,
             keys,
-            ends: [
-                self.text("_endAnimKey")?.into(),
-                self.text("_downEndAnimKey")?.into(),
-                self.text("_upEndAnimKey")?.into(),
-            ],
+            ends,
             period: self.real("_cooldown")?,
             delay: self.real("_preDelay")?,
             escape: self.seconds("_escapeTime")?,
@@ -1042,10 +1039,28 @@ pub(in crate::parts) fn no_pre(r: &mut Row<'_>) -> Result<Behaviour> {
         "_maxAnimScale",
         Data("require finite positive scale"),
     );
+    let [first, next]: [Arc<str>; 2] =
+        [r.text("_animWithPre")?.into(), r.text("_animNoPre")?.into()];
+    let end = r.text("_endAnim")?.into();
+    r.check(
+        !first.is_empty(),
+        "_animWithPre",
+        Abilities("require an animation key"),
+    );
+    r.check(
+        !next.is_empty(),
+        "_animNoPre",
+        Abilities("require an animation key"),
+    );
+    r.animation_keys(
+        &[first.clone(), next.clone()],
+        std::slice::from_ref(&end),
+        true,
+    );
     Ok(Arc::new(animation::NoPre {
-        first: r.text("_animWithPre")?.into(),
-        next: r.text("_animNoPre")?.into(),
-        end: r.text("_endAnim")?.into(),
+        first,
+        next,
+        end,
         cap,
     }))
 }

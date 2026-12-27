@@ -68,7 +68,6 @@ pub struct PrefabData {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
     schema: BTreeMap<String, Type>,
     module_records: BTreeMap<String, String>,
-    units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
     modules: BTreeMap<String, Judged<ModulePart>>,
     pub(crate) manifest: PathBuf,
@@ -273,7 +272,6 @@ pub(super) mod tile;
 mod unread;
 pub(in crate::stage) use combat::Beside;
 use combat::FighterData;
-pub(in crate::stage) use common::ActivePrefab;
 pub(crate) use enemy::{BlockCondition, EnemyPrefab};
 
 impl EnemyPrefab {
@@ -291,7 +289,7 @@ pub use modes::{Ability, Selector, Talent, Trigger, UnitAbility, UnitMode};
 pub(in crate::stage) use modes::{EnemySkillPart, Graph};
 pub(crate) use projectile::Launcher;
 pub(in crate::stage) use skill::SkillPrefab;
-pub(in crate::stage) use talent::{ModulePart, TalentPrefab, TraitPrefab};
+pub(in crate::stage) use talent::{ModulePart, TalentPrefab};
 use unread::Seen;
 impl PrefabData {
     pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
@@ -308,7 +306,6 @@ impl PrefabData {
             tiles: BTreeMap::new(),
             assets: BTreeMap::new(),
             skills: BTreeMap::new(),
-            units: BTreeMap::new(),
             fighters: BTreeMap::new(),
             modules: BTreeMap::new(),
         };
@@ -505,7 +502,7 @@ impl PrefabData {
             Err(Failure::Reference(e)) => (Err(e), None),
             Err(e) => return Err(e),
         };
-        self.units.insert(key.into(), unit);
+        self.fighter(key).graph = Some(unit);
         Ok(h)
     }
 
@@ -576,7 +573,7 @@ impl PrefabData {
     }
 
     pub(super) fn graph(&self, log: &Log, key: &str) -> Checked<&Graph> {
-        match self.units.get(key) {
+        match self.fighters.get(key).and_then(|f| f.graph.as_ref()) {
             Some(Ok(graph)) => Ok(graph),
             Some(Err(e)) => Err(log.report(Failure::Reference(e.clone()))),
             None => {
@@ -602,12 +599,6 @@ impl PrefabData {
         fighter.map_or(&[], |fighter| &fighter.enemy_skills)
     }
 
-    /// The `_traitAbility` of an operator.
-    pub(super) fn own_trait(&self, character: &str) -> Option<&TraitPrefab> {
-        let fighter = self.fighters.get(character);
-        fighter.map(|fighter| &fighter.own_trait)
-    }
-
     /// The part of a module by its `resKey`.
     pub(super) fn module_part(&self, log: &Log, part: &PartPrefab) -> Checked<&ModulePart> {
         let PartPrefab {
@@ -621,9 +612,10 @@ impl PrefabData {
     }
 
     pub(super) fn talent_prefab(&self, key: &str, d: &Talent) -> Option<&Judged<TalentPrefab>> {
-        let graph = self.units.get(key)?.as_ref().ok()?;
+        let fighter = self.fighters.get(key)?;
+        let graph = fighter.graph.as_ref()?.as_ref().ok()?;
         let i = graph.talents.iter().position(|t| std::ptr::eq(t, d))?;
-        self.talents(key).get(i)
+        fighter.talents.get(i)
     }
     pub(super) fn talent_class(
         &self,
@@ -668,45 +660,8 @@ impl PrefabData {
         };
         match self.module_part(log, part)? {
             ModulePart::Talent(talent) => Ok(Some((&talent.0, &talent.1))),
-            ModulePart::Trait(_) => {
-                Err(log.refuse(&part.file, &part.path, Data("require a talent")))
-            }
+            ModulePart::Trait => Err(log.refuse(&part.file, &part.path, Data("require a talent"))),
         }
-    }
-
-    /// Every buff that the abilities of `character` name, its trait, the talents that
-    /// these `parameters` unlock, their skill and these `parts` of its module.
-    pub(super) fn requests<'a>(
-        &'a self,
-        character: &str,
-        parameters: &MemberParameters,
-        parts: &PartPrefabs,
-    ) -> impl Iterator<Item = &'a Request> {
-        let known = self
-            .units
-            .get(character)
-            .and_then(|unit| unit.as_ref().ok());
-        let known = known.into_iter().flat_map(|graph| &graph.talents);
-        let known = known.zip(self.talents(character));
-        let active = known.filter(|(known, _)| parameters.keyed(&known.key).is_some());
-        let talents = active.flat_map(|(_, talent)| talent);
-        let talents = talents.flat_map(TalentPrefab::buffs);
-        let parts = parts.talents.iter().chain(&parts.trait_ability);
-        let parts = parts.filter_map(|part| self.modules.get(&part.key)?.as_ref().ok());
-        let own_trait = self.own_trait(character).into_iter();
-        let own_trait = own_trait.flat_map(TraitPrefab::buffs);
-        let commons = self.fighters.get(character).into_iter();
-        let commons = commons.flat_map(|f| {
-            f.actives
-                .iter()
-                .flat_map(ActivePrefab::buffs)
-                .chain(&f.overlap_buffs)
-        });
-        let buffs = talents.chain(own_trait).chain(commons);
-        let skill = parameters.skill.as_ref();
-        let skill = skill.and_then(|skill| self.skill(skill.prefab_key.as_deref()?));
-        let buffs = buffs.chain(parts.flat_map(ModulePart::buffs));
-        buffs.chain(skill.into_iter().flat_map(SkillPrefab::buffs))
     }
 
     /// The enemies that the talents of `character` with these `parameters` bring into a level.
@@ -715,11 +670,13 @@ impl PrefabData {
         character: &str,
         parameters: &'a MemberParameters,
     ) -> impl Iterator<Item = &'a str> {
-        let known = self.units.get(character);
-        let known = known.and_then(|unit| unit.as_ref().ok()).into_iter();
-        let known = known
-            .flat_map(|graph| &graph.talents)
-            .zip(self.talents(character));
+        let known = self.fighters.get(character).into_iter().flat_map(|f| {
+            f.graph
+                .iter()
+                .flatten()
+                .flat_map(|g| &g.talents)
+                .zip(&f.talents)
+        });
         known.flat_map(|(own, talent)| {
             let talent = talent.as_ref().ok().zip(parameters.keyed(&own.key));
             talent.map_or(Vec::new(), |(talent, row)| {
@@ -1483,15 +1440,20 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
         .unwrap();
     let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
     let mut last = prefabs
-        .units
+        .fighters
         .remove("char_284_spot")
+        .unwrap()
+        .graph
         .unwrap()
         .unwrap()
         .talents
         .remove(0);
     let graph = prefabs
-        .units
+        .fighters
         .get_mut(&m.character)
+        .unwrap()
+        .graph
+        .as_mut()
         .unwrap()
         .as_mut()
         .unwrap();
@@ -1556,9 +1518,9 @@ fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
     let data = PrefabData::open(Path::new("prefab_data")).unwrap();
     // Two different external file indices point to the same skeleton, without a bake.
     for key in ["enemy_5056_yrnorm", "enemy_5068_iznsbr"] {
-        let (clip, _) = data.fighters[key].animations.plays("Attack").unwrap();
-        assert_eq!(clip.duration, Some(1.), "{key}");
-        assert_eq!(clip.event, None, "{key}");
+        let clips = &data.fighters[key].animations;
+        assert_eq!(clips.duration("Attack"), Some(1.), "{key}");
+        assert_eq!(clips.attack("Attack"), None, "{key}");
     }
     for (key, duration, event) in [
         ("enemy_1037_lunsbr", 0x3f800000, 0x3ecccccd),
@@ -1567,9 +1529,17 @@ fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
         ("enemy_1044_zomstr", 0x3fc44444, 0x3f5dddde),
         ("enemy_1061_zomshd", 0x3f800000, 0x3eeeeeef),
     ] {
-        let (clip, _) = data.fighters[key].animations.plays("Attack").unwrap();
-        assert_eq!(clip.duration.map(f32::to_bits), Some(duration), "{key}");
-        assert_eq!(clip.event.map(f32::to_bits), Some(event), "{key}");
+        let clips = &data.fighters[key].animations;
+        assert_eq!(
+            clips.duration("Attack").map(f32::to_bits),
+            Some(duration),
+            "{key}"
+        );
+        assert_eq!(
+            clips.attack("Attack").map(f32::to_bits),
+            Some(event),
+            "{key}"
+        );
     }
 }
 

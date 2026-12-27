@@ -67,6 +67,7 @@ pub(super) struct Mounted<'a> {
 pub(super) struct AssignmentPlan<'a> {
     pub talents: Vec<Mounted<'a>>,
     pub skill: Blackboard,
+    pub selected: Option<super::skill::ResolvedSkill<'a>>,
     pub skill_range: Option<String>,
     pub radius: f32,
     pub default_mode: usize,
@@ -437,9 +438,12 @@ impl<'a> Assembly<'a> {
                 path: &format!("{}.{}", m.character, s.board.source),
             };
             let resolve = |request: &_| buffs.resolve(user, request);
-            Faults::read(|f| SkillConfig::read(f, prefabs, s, &resolve))
-                .map_err(|why| prefabs.broken(&log, &m.character, &path, &why))
-                .ok()
+            let (resolved, preview) =
+                Faults::read(|f| super::skill::ResolvedSkill::read(f, prefabs, s, &resolve))
+                    .map_err(|why| prefabs.broken(&log, &m.character, &path, &why))
+                    .ok()?;
+            plan.selected = Some(resolved);
+            Some(preview)
         });
         let mut unit = Self::new(
             prefabs,
@@ -492,8 +496,9 @@ impl<'a> Assembly<'a> {
             };
             let skill = member
                 .and_then(|p| p.skill.as_ref())
-                .and_then(|s| Some((s, prefabs.skill(s.prefab_key.as_deref()?)?)));
-            for (i, definition) in graph.modes.iter().enumerate() {
+                .zip(plan.selected.as_ref().map(|s| s.prefab));
+            let checked = prefabs.check_modes(key, graph, member.is_some());
+            for (i, (definition, unsupported)) in graph.modes.iter().zip(checked).enumerate() {
                 let mut boards: Vec<_> = attack_boards(&plan.talents, i).collect();
                 if let Some((s, _)) = skill.filter(|(_, d)| d.feeds(i)) {
                     boards.push(Board {
@@ -516,7 +521,7 @@ impl<'a> Assembly<'a> {
                     attack: definition.attack.as_ref().map(slot),
                     general: definition.general.iter().map(slot).collect(),
                     range_id,
-                    unsupported: prefabs.check_mode(key, i, member.is_some()).err(),
+                    unsupported,
                 });
             }
             for t in &plan.talents {

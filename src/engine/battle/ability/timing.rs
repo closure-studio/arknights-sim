@@ -114,7 +114,7 @@ struct Times {
 }
 
 /// GetConvertedAnimSlowDown 2BF79B0. The coefficient on the missing fraction is exactly one.
-fn anim_slow_down(b: &BattleController, id: InstanceId) -> f32 {
+pub(crate) fn anim_slow_down(b: &BattleController, id: InstanceId) -> f32 {
     b.unit(id)
         .get(crate::entity::Attribute::SlowDown)
         .clamp(Fp::from_float(0.03), Fp::from(4))

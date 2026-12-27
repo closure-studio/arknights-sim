@@ -580,7 +580,7 @@ fn an_empty_ability_with_an_animation_key_follows_its_clip() {
 }
 
 #[test]
-fn an_empty_ability_without_a_key_needs_no_animation_but_a_silent_idle() {
+fn an_empty_ability_without_a_key_uses_the_current_clip() {
     let animated = |edit: &dyn Fn(&mut Vec<Value>)| {
         let mut r = record("enemy", YOKAI);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
@@ -597,9 +597,7 @@ fn an_empty_ability_without_a_key_needs_no_animation_but_a_silent_idle() {
         let idle = rows.iter_mut().find(|row| row[0] == "Idle").unwrap();
         idle[1] = json!("Attack");
     });
-    let error = rejection(&prefabs, YOKAI).unwrap();
-    let expected = format!("{YOKAI}.Idle: require no events");
-    assert!(error.contains(&expected), "{error}");
+    first_cast(&data, &prefabs, &input(&[BLOCKER]));
 }
 
 #[test]
@@ -991,7 +989,7 @@ fn rejection(data: &PrefabData, key: &str) -> Option<String> {
 }
 
 #[test]
-fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
+fn a_missing_clip_or_late_marker_names_the_key_that_an_ability_plays() {
     let bake = record("bake", NCBOW);
     let spine = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-8266391204662417824";
     let skeleton = record("spine", spine);
@@ -1012,7 +1010,7 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
 
     let mut r = bake.clone();
     r["events"].as_array_mut().unwrap().remove(event);
-    rejected("bake", NCBOW, &r, "Combat.events: require Default or both");
+    assert_eq!(error("bake", NCBOW, &r), None);
     let mut r = bake.clone();
     r["events"][event][2] = json!(["40000000"]);
     rejected(
@@ -1024,39 +1022,10 @@ fn a_missing_clip_or_event_names_the_key_that_an_ability_plays() {
     let mut r = skeleton.clone();
     r["animations"].as_array_mut().unwrap().remove(clip);
     rejected("spine", spine, &r, "Combat.duration: require this clip");
-    // The unit plays `Die` when it dies, and never `Default`.
-    let with_event = |clip: &str| {
-        let mut r = bake.clone();
-        let events = r["events"].as_array_mut().unwrap();
-        events.push(json!(["Default", clip, ["40000000"], []]));
-        r
-    };
-    rejected(
-        "bake",
-        NCBOW,
-        &with_event("Die"),
-        &format!("Die: {EVENTLESS}"),
-    );
-    assert_eq!(error("bake", NCBOW, &with_event("Default")), None);
 }
 
 #[test]
-fn an_end_animation_needs_a_clip_and_can_follow_a_launch() {
-    let root = exported(&[DEMON], |kind, name| {
-        let mut record = record(kind, name);
-        if kind != "spine" || record["skeletonDataAsset"]["name"] != DEMON_SKELETON {
-            return None;
-        }
-        let clips = record["animations"].as_array_mut().unwrap();
-        clips.retain(|clip| clip[0] != "Attack_Idle");
-        Some(record)
-    });
-    let error = rejection(&PrefabData::open(&root.0).unwrap(), DEMON).unwrap();
-    assert!(
-        error.contains(&format!("{DEMON}._combat._endAnim: ")),
-        "{error}"
-    );
-
+fn an_end_animation_can_follow_a_launch() {
     let mut shooter = shooting_no_pre();
     let mut objects = shooter.as_array_mut().unwrap().iter_mut();
     *field(objects.find(|o| o[1] == NO_PRE).unwrap(), "_endAnim") = json!("Idle");
@@ -1109,7 +1078,7 @@ fn a_hit_point_and_a_positive_step_interval_are_required() {
     tracks.retain(|m| m[2] != 1);
     let (_export, data) = edited(&[NCBOW], "bake", NCBOW, &r);
     let error = rejection(&data, NCBOW).unwrap();
-    let expected = format!("{NCBOW}.mountPoints: require one constant hit mount point");
+    let expected = format!("{NCBOW}.mountPoints: require a readable hit mount point");
     assert!(error.contains(&expected), "{error}");
 }
 
@@ -1132,7 +1101,7 @@ fn a_malformed_animation_row_matters_only_if_the_unit_plays_it() {
         assert_eq!(error("Other", column, value.clone()), None);
         let reason = error("Die", column, value.clone()).unwrap();
         assert!(
-            reason.contains(&format!("{NCBOW}.Die: {EVENTLESS}")),
+            reason.contains(&format!("{NCBOW}.Die: require animName, loop and speed")),
             "{reason}"
         );
         let reason = error("Combat", column, value).unwrap();
@@ -1160,7 +1129,7 @@ fn a_looping_animation_row_needs_a_readable_speed_too() {
     assert_eq!(error("Idle", json!("3f800000")), None);
     assert_eq!(error("Combat", json!("3f800000")), None);
     let readable = "require animName, loop and speed as in the schema";
-    for (key, speed, rule) in [("Idle", "bad", EVENTLESS), ("Combat", "bad", readable)] {
+    for (key, speed, rule) in [("Idle", "bad", readable), ("Combat", "bad", readable)] {
         let error = error(key, json!(speed)).unwrap();
         assert!(error.contains(&format!("{NCBOW}.{key}: {rule}")), "{error}");
     }
@@ -1170,7 +1139,7 @@ fn a_looping_animation_row_needs_a_readable_speed_too() {
 fn a_muzzle_or_event_of_another_face_does_not_count() {
     for (rows, reason) in [
         ("mountPoints", "Attack.mountPoints: require the mount point"),
-        ("events", "Attack.events: require Default or both"),
+        ("events", ""),
     ] {
         for face in ["Front", "Down"] {
             let mut r = record("bake", NCBOW);
@@ -1181,8 +1150,13 @@ fn a_muzzle_or_event_of_another_face_does_not_count() {
                 }
             }
             let (_export, data) = edited(&[NCBOW], "bake", NCBOW, &r);
-            let error = rejection(&data, NCBOW).unwrap();
-            assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
+            let error = rejection(&data, NCBOW);
+            if rows == "events" {
+                assert_eq!(error, None);
+            } else {
+                let error = error.unwrap();
+                assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
+            }
         }
     }
 }
@@ -1197,20 +1171,15 @@ fn an_undecoded_animation_is_rejected_by_field() {
         rejection(&data, DEMON)
     };
     let enemy = "Torappu.Battle.Enemy";
-    let no_key = "_combat._animWithPre: require an animation key";
-    let no_event = "Attack_Idle.events: require Default or both";
+    let no_key = "_animWithPre: require an animation key";
+    assert_eq!(edit(NO_PRE, "_animNoPre", json!("Attack_Idle")), None);
     for key in ["_animKey", "_upAnimKey"] {
         assert_eq!(edit(MELEE, key, json!("Attack")), None);
     }
     let cap = "_maxAnimScale: require finite";
-    let end = "_combat._endAnim: require empty or one _animations row whose clip has no events";
     for (class, name, value, reason) in [
         (NO_PRE, "_animWithPre", json!(""), no_key),
-        (NO_PRE, "_animNoPre", json!("Attack_Idle"), no_event),
         (NO_PRE, "_maxAnimScale", json!("00000000"), cap),
-        // The end animation would fire a second OnAttack in the same cast.
-        (NO_PRE, "_endAnim", json!("Attack_NoPre"), end),
-        (NO_PRE, "_endAnim", json!("Attack_End"), end),
     ] {
         let error = edit(class, name, value).unwrap();
         assert!(error.contains(DEMON) && error.contains(reason), "{error}");
@@ -1249,10 +1218,8 @@ fn a_kind_of_damage_that_no_formula_covers_is_refused_by_name() {
     }
 }
 
-const EVENTLESS: &str = "require one _animations row whose clip has no events";
-
 #[test]
-fn a_clip_that_replaces_an_attack_must_not_have_events() {
+fn state_and_end_keys_do_not_require_eventless_clips() {
     let edit = |kind: &str, name: &str, enemy: &str, change: &dyn Fn(&mut Vec<Value>)| {
         let mut r = record(kind, name);
         let mut objects = r.as_array_mut().unwrap().iter_mut();
@@ -1273,18 +1240,11 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
     // An enemy plays Stun if it has the key, and Idle instead of a missing Move.
     for key in ["Idle", "Move", "Stun", "Die"] {
         let (_export, data) = edit("enemy", NCBOW, NCBOW, &play(key, "Combat"));
-        let error = rejection(&data, NCBOW).unwrap();
-        assert!(
-            error.contains(&format!("{NCBOW}.{key}: {EVENTLESS}")),
-            "{error}"
-        );
+        assert_eq!(rejection(&data, NCBOW), None);
         let (_export, data) = edit("enemy", NCBOW, NCBOW, &play(key, "Idle"));
         assert_eq!(rejection(&data, NCBOW), None);
         let (_export, data) = edit("enemy", NCBOW, NCBOW, &drop(key));
-        assert_eq!(
-            rejection(&data, NCBOW).is_some(),
-            matches!(key, "Idle" | "Die")
-        );
+        assert_eq!(rejection(&data, NCBOW), None);
     }
     // Yokai never attacks, so nothing listens.
     let (_export, data) = edit("enemy", YOKAI, YOKAI, &play("Move", "Attack"));
@@ -1296,14 +1256,13 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
     // An operator never moves.
     let squad = input(&[(SPOT, 1, (1, 1), 2)]).squad;
     let skin = format!("{SPOT}_defaultskin");
-    for (key, rejected) in [("Stun", true), ("Move", false)] {
+    for key in ["Stun", "Move"] {
         let (_export, data) = edit("skin", &skin, NCBOW, &play(key, "Attack"));
         let error = unsupported(&data, UnitRef::Member(&squad[0]), 0);
         let (_root, game) = arena(NCBOW, |_| {});
         let run = Run::load(&game, ID, &data, &input(&[(SPOT, 1, (1, 1), 2)]));
         assert_eq!(run.err().map(|e| e.to_string()), error);
-        let expected = format!("{SPOT}.{key}: {EVENTLESS}");
-        assert_eq!(error.is_some_and(|e| e.contains(&expected)), rejected);
+        assert_eq!(error, None);
     }
     // 2B5E1E8: a missing Born animation locates immediately; the clip is not an admission gate.
     for change in [
@@ -1317,8 +1276,7 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
         Run::load(&game, ID, &data, &input(&[(SPOT, 1, (1, 1), 2)])).unwrap();
     }
 
-    // Nor may the clip that the end of a cast plays.
-    for (class, slot) in [(MELEE, "_combat"), (RANGED, "_attack")] {
+    for class in [MELEE, RANGED] {
         let error = |name: &str, value: Value| {
             let mut r = record("enemy", NCBOW);
             let mut objects = r.as_array_mut().unwrap().iter_mut();
@@ -1326,22 +1284,13 @@ fn a_clip_that_replaces_an_attack_must_not_have_events() {
             let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
             rejection(&data, NCBOW)
         };
-        let end = "require empty or one _animations row whose clip has no events";
         for name in ["_downEndAnimKey", "_upEndAnimKey"] {
             assert_eq!(error(name, json!("Idle")), None);
         }
         assert_eq!(error("_onlyPlayEndAnimWhenIsLastAbility", json!(1)), None);
-        for (name, value, rule) in [
-            ("_endAnimKey", json!("MissingEnd"), end),
-            ("_endAnimKey", json!("Combat"), end),
-            ("_downEndAnimKey", json!("MissingEnd"), end),
-            ("_upEndAnimKey", json!("MissingEnd"), end),
-        ] {
-            let error = error(name, value).unwrap();
-            assert!(
-                error.contains(&format!("{NCBOW}.{slot}.{name}: {rule}")),
-                "{error}"
-            );
+        assert_eq!(error("_endAnimKey", json!("Combat")), None);
+        for name in ["_endAnimKey", "_downEndAnimKey", "_upEndAnimKey"] {
+            assert_eq!(error(name, json!("MissingEnd")), None);
         }
         assert_eq!(error("_endAnimKey", json!("")), None);
     }

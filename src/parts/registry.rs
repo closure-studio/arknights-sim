@@ -68,7 +68,85 @@ pub(crate) const PLUGINS: &[(&str, Factory<dyn WavePlugin>)] =
 
 use super::enemy::skill as enemy;
 use super::node::{card as card_node, card_buff, effect, live, schedule, summon};
-use super::{card, controller, skill, talent};
+use super::{card, checkpoint as cp, controller, schedule as action, skill, talent, tile as build};
+use crate::entity::card::{CardClass, Policy};
+use crate::stage::route::CheckpointData;
+use card::modifier as pass;
+use std::sync::Arc;
+
+// 2784C7C: deck constructors are not serialized components.
+pub(super) const CARDS: &[(&str, CardClass)] = &[
+    (
+        "CharacterCard",
+        CardClass {
+            policy: |_| Policy::Unique,
+            price: card::operator_price,
+        },
+    ),
+    (
+        "TokenCard",
+        CardClass {
+            policy: |token| token.unwrap().policy,
+            price: |card, _, _, _| card.snapshot.int(crate::entity::Attribute::Cost),
+        },
+    ),
+];
+pub(super) const CARD_MODIFIERS: &[(&str, [Option<pass::Pass>; 3])] = &[
+    ("RuntimeCostModifier", [Some(pass::cost), None, None]),
+    (
+        "RuntimeRespawnTimeModifier",
+        [
+            Some(pass::period),
+            Some(pass::scale_period),
+            Some(pass::bound_period),
+        ],
+    ),
+    (
+        "RemainingRespawnTimeModifier",
+        [Some(pass::remaining), Some(pass::scale_remaining), None],
+    ),
+    ("MiscSettingModifier", [Some(pass::settings), None, None]),
+];
+pub(crate) const BUILD_CONDITIONS: &[(&str, build::Reader)] = &[
+    ("FilterByTileOption", build::tile_option),
+    ("FilterByTileEnemy", build::no_enemies),
+    ("FilterByTileBlackboard", build::board),
+    ("OverlapCharacterCondition", build::overlap),
+    ("CloseToAdvancedMaskTile", build::adjacent),
+    ("MlyssWtrmanCondition", |_| Some(Arc::new(build::Water))),
+    ("Kalts2TokenBuildCondition", |_| {
+        Some(Arc::new(build::LinkedToken))
+    }),
+];
+pub(super) const CHECKPOINTS: &[(i32, &dyn cp::CheckpointClass)] = &[
+    (0, &cp::Move),
+    (1, &cp::WaitForSeconds),
+    (2, &cp::WaitForPlayTime),
+    (3, &cp::WaitForSchedule { fragment: true }),
+    (4, &cp::WaitForSchedule { fragment: false }),
+    (5, &cp::Disappear),
+    (CheckpointData::APPEAR_AT_POS, &cp::AppearAtPos),
+    (7, &cp::Alert),
+    (8, &cp::PatrolMove),
+    (9, &cp::WaitBossWave),
+    (10, &cp::MapOffsetMove),
+];
+// 2A2E364: ActionType.EMPTY (13) has no executor.
+pub(crate) const EXECUTORS: &[crate::engine::scheduler::Execute] = &[
+    action::spawn,
+    action::preview,
+    action::story,
+    action::story,
+    action::music,
+    action::info,
+    action::activate,
+    action::opera,
+    action::trigger,
+    action::parse,
+    action::withdraw,
+    action::dialog,
+    action::show,
+];
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("CastSkill", skill::cast),
@@ -125,7 +203,16 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
     ),
     ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
 ];
-pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
+macro_rules! talents {
+    ($(($name:literal, $read:path $(,)?),)*) => {
+        pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
+            $(($name, |d, _| $read(d)),)*
+            ("RebornTalent", talent::reborn),
+            ("ManualTriggerRebornTalent", talent::manual),
+        ];
+    };
+}
+talents! {
     ("Talent", talent::ordinary),
     ("MarblesPhysicalTalent", talent::physical),
     // 2A827A4 retains a HUD reference; 2A7D920 changes only the card avatar.
@@ -158,9 +245,7 @@ pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("FootBallHudPluginTalent", super::unit::bar),
     ("ProbAdditionNextAtkTalent", talent::addition),
     ("ProbReplaceNextAtkTalent", talent::replace),
-    ("RebornTalent", talent::reborn),
-    ("ManualTriggerRebornTalent", talent::manual),
-];
+}
 
 // The shipped-component test needs the skill names, not a second dispatch table.
 macro_rules! nodes {
@@ -390,8 +475,16 @@ nodes! {
     ("VertifyTarget", verify_target),
 }
 
-/// `Torappu.Battle.<class>` of a range. The others come with P6.
-pub(crate) const RANGES: &[(&str, RangeReader)] = &[
+// Reference resolution precedes construction; a typed PPtr to an unregistered component is not null.
+macro_rules! category {
+    ($table:ident, $reader:ty, $accepts:ident, [$(($key:literal, $read:path $(,)?),)*] unbound [$($known:literal,)*]) => {
+        pub(crate) const $table: &[(&str, $reader)] = &[$(($key, $read),)*];
+        pub(crate) fn $accepts(class: &str) -> bool {
+            matches!(class.strip_prefix("Torappu.Battle."), Some($($key |)* $($known)|*))
+        }
+    };
+}
+category! {RANGES, RangeReader, is_range, [
     ("DminonS3Range", range::dminon),
     ("AphrisRange", range::aphris),
     ("DemetrGridPositionRange", range::demetr),
@@ -404,10 +497,11 @@ pub(crate) const RANGES: &[(&str, RangeReader)] = &[
     ("GridPositionRange", range::grid),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
-];
+] unbound [
+    "ArcCircleRange", "CrossTileRange", "CrossTileRangeWithDist", "HollowInfiniteLineRange", "InfiniteLineRange",
+]}
 
-/// `Torappu.Battle.<class>` of the selectors.
-pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
+category! {SELECTORS, SelectorReader, is_selector, [
     ("AdvancedProjectileSelector", selector::of_projectiles),
     ("TokenOrHostSelector", selector::related),
     ("AdvancedSelectorTokenOrHost", selector::advanced_related),
@@ -446,22 +540,57 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
     ("TileSelector", tile::tiles),
-];
+] unbound [
+    "AdvancedSelectorInSandbox", "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorWithAbnormalFlag",
+    "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithExCludeWhenSucceeded", "AdvancedSelectorWithID",
+    "AdvancedSelectorWithNoObstacleToTarget", "AdvancedSelectorWithNoVisionBehind",
+    "AdvancedSelectorWithTagAndBuffKeyAndSecondarySort", "AdvancedSelectorWithTagAndBuffKeyIgnoredHitRange",
+    "AdvancedSelectorWithTagAndBuffWithinHpRatio", "AdvancedSelectorWithTileHeightType", "AdvancedSelectorWithTrapSheltr",
+    "AdvancedSelectorWithValidatorFilter", "ArkDexAdvancedSelector", "ArkDexAdvancedSelectorWithEnemyOptions",
+    "AutoChessAdvancedSelector", "BlockedSelector", "BuffKeyInGlobalRangeOrAdvancedSelector", "CertainSideSelector",
+    "EmpgrdTalentSelector", "EmptyRangeSelector", "EnemyBlockerOrAdvancedSelector", "EnemyOnlyBlockedSelector",
+    "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "RandomSelector", "SecondaryFilterExAdvancedSelector",
+    "SelfSelectorInCertainCondition", "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
+    "TargetRootTileSelector", "Tiles.RootTileSelector", "Tiles.RouteNextCheckPointTileSelector",
+]}
 
 /// `Torappu.Battle.<class>` of the triggers.
-pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
-    ("CardWithProperCountTrigger", trigger::count),
-    ("GainCardTrigger", trigger::gain),
-    ("DeckCardAddBuffTrigger", trigger::deck_buff),
-    ("LevelBranchTrigger", trigger::branch),
-    ("HpRatioTrigger", trigger::hp_ratio),
-    ("AlwaysTrigger", trigger::always),
-    ("GroupTrigger", trigger::group),
-    ("NeverTrigger", trigger::never),
-    ("RangedSelectorTrigger", trigger::ranged),
-    ("SelectorOrAlwaysTrigger", trigger::selects_or_always),
-    ("SelectorTrigger", trigger::selects),
-    ("TileTrigger", trigger::tiles),
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SelectorSource {
+    None,
+    Owner,
+    Override,
+}
+use SelectorSource::{None as NoSelector, Override, Owner};
+// 2B49758/2B45BA8: the reference graph must retain even triggers without a constructor.
+pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = &[
+    (
+        "CardWithProperCountTrigger",
+        (NoSelector, Some(trigger::count)),
+    ),
+    ("GainCardTrigger", (NoSelector, Some(trigger::gain))),
+    (
+        "DeckCardAddBuffTrigger",
+        (NoSelector, Some(trigger::deck_buff)),
+    ),
+    ("LevelBranchTrigger", (NoSelector, Some(trigger::branch))),
+    ("HpRatioTrigger", (NoSelector, Some(trigger::hp_ratio))),
+    ("AlwaysTrigger", (NoSelector, Some(trigger::always))),
+    ("GroupTrigger", (Override, Some(trigger::group))),
+    ("NeverTrigger", (NoSelector, Some(trigger::never))),
+    ("RangedSelectorTrigger", (Owner, Some(trigger::ranged))),
+    (
+        "SelectorOrAlwaysTrigger",
+        (Owner, Some(trigger::selects_or_always)),
+    ),
+    ("SelectorTrigger", (Owner, Some(trigger::selects))),
+    ("TileTrigger", (NoSelector, Some(trigger::tiles))),
+    ("BuffTrigger", (NoSelector, None)),
+    ("EntityOnRouteTrigger", (Owner, None)),
+    ("SelectorTriggerWithCertainCondition", (Owner, None)),
+    ("LegionDangerLevelUpgradeTrigger", (NoSelector, None)),
+    ("LegionFindLibraryCardTrigger", (NoSelector, None)),
+    ("TileTriggerWithCertainCondition", (NoSelector, None)),
 ];
 
 /// `Torappu.Battle.<class>` of the validators.
@@ -635,8 +764,18 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("TriggerAudioSignalBehaviour", Shown),
 ];
 
-/// By the number of the TileSelector.FilterType.
-static TILE_FILTERS: [TileFilter; 2] = [
+pub(super) const SECONDARY: &[(i32, selector::PreferenceReader)] = &[
+    (0, |_, _, _, _| selector::Preference::Flyer),
+    (1, |_, _, _, _| selector::Preference::Way(selector::RANGED)),
+    (2, |tag, _, _, _| selector::Preference::Tagged(tag)),
+    (3, |_, key, sourced, without| selector::Preference::Buffed {
+        key,
+        sourced,
+        without,
+    }),
+    (5, |_, _, _, _| selector::Preference::Way(selector::MELEE)),
+];
+static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 0,
         shorten: tile::all,
@@ -652,8 +791,7 @@ pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {
     TILE_FILTERS.iter().find(|filter| filter.number == number)
 }
 
-/// By the number of the FilterType, `_postFilter` of a selector. The others come with P6.
-pub(crate) static SORTS: [Sort; 11] = [
+static SORTS: &[Sort] = &[
     kind(0, sort::all),
     kind(2, sort::hp_ratio_asc),
     kind(3, sort::hp_ratio_not_full_asc),

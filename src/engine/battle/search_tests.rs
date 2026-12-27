@@ -247,7 +247,7 @@ pub(super) fn trigger(
         fields[name] = value.clone();
     }
     let data = TriggerData {
-        class: part(&fields, find(TRIGGERS, class).unwrap()),
+        class: part(&fields, find(TRIGGERS, class).unwrap().1.unwrap()),
         selector,
         children,
     };

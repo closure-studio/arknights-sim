@@ -1,7 +1,6 @@
 use super::ability::{Components, Sources};
-use super::animation::{Animations, ClipData};
+use super::animation::Animations;
 use super::common::short;
-use super::talent::TraitPrefab;
 use super::*;
 use crate::engine::{Blackboard, Fp, RangeOptions};
 use crate::entity::card::{Deployment, Overlap, TokenData};
@@ -40,10 +39,7 @@ pub(super) struct FighterData {
     pub(super) talents: Vec<Judged<TalentPrefab>>,
     /// One for each skill of the graph.
     pub(super) enemy_skills: Vec<Judged<EnemySkillPrefab>>,
-    /// Those of them that a node of a buff casts, each group before its children.
-    pub(super) actives: Vec<ActivePrefab>,
-    /// Its `_traitAbility`.
-    pub(super) own_trait: TraitPrefab,
+    pub(super) graph: Option<std::result::Result<Graph, ReferenceError>>,
     graphic: Option<Graphic>,
     holder_tilt: Option<(f32, f32)>,
     facing: Option<Judged<Facing>>,
@@ -220,12 +216,6 @@ pub(in crate::stage) struct Beside {
     pub path_id: i64,
     pub path: String,
     pub data: Assignment,
-}
-
-const IDLE: &str = "require no ability outside _combat and _attack; a run would not execute it";
-
-fn idle(field: &str, ability: &Ability) -> String {
-    format!("{field} {} [0,{}]", ability.class, ability.path_id)
 }
 
 const ANIMATORS: [&str; 3] = [
@@ -408,10 +398,15 @@ impl FighterData {
             f.check(!graph.modes.is_empty(), "_modes", rule);
             let class = this.enemy.as_ref().and_then(|own| own.as_ref().ok());
             let asked = class.map_or(&[][..], |own| own.class.refers());
-            for ability in &graph.abilities {
-                // `Loader::enemy` requires the talent or the skill of one that the class asks itself.
-                if !asked.contains(&&*ability.field) {
-                    let _ = this.beside_modes(f, h, ability, character);
+            for UnitAbility { field, ability } in &graph.abilities {
+                let bound = field.starts_with("_commonAbilities")
+                    || asked.contains(&field.as_str())
+                    || character && field == "_traitAbility";
+                if !bound {
+                    f.reject(
+                        &format!("{field} {} [0,{}]", ability.class, ability.path_id),
+                        Abilities("require a unit class that binds this ability"),
+                    );
                 }
             }
         });
@@ -441,32 +436,6 @@ impl FighterData {
             Ok(())
         });
         self.invalid.extend(checked.err().unwrap_or_default());
-    }
-
-    /// Reads an ability outside the modes.
-    fn beside_modes(
-        &mut self,
-        f: &Faults<'_>,
-        h: &Hierarchy<'_>,
-        UnitAbility { field, ability }: &UnitAbility,
-        character: bool,
-    ) -> Checked<()> {
-        let component = &h.components[&h.ids[&ability.path_id]];
-        let common = character && field.starts_with("_commonAbilities");
-        let below = &f.below(&format!("{field}."));
-        if common {
-            self.actives.push(ActivePrefab::read(below, h, component)?);
-        } else if character && field == "_traitAbility" {
-            let below = &f.below(&format!("{} ", idle(field, ability)));
-            self.own_trait = TraitPrefab::read(below, h, component)?;
-        } else if field.starts_with("_commonAbilities")
-            && super::ability::registered(&ability.class)
-        {
-            // Its component reader handles the effect and validator fields when binding the graph.
-        } else {
-            f.reject(&idle(field, ability), Abilities(IDLE));
-        }
-        Ok(())
     }
 
     fn body(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<()> {
@@ -770,6 +739,7 @@ fn read_mode(
 ) -> Checked<ModeSpec> {
     let h = src.hierarchy;
     let own = &h.components[&h.ids[&mode.path_id]].data;
+    parts.in_mode = true;
     let mut read = |slot: &str, a: &Arc<Ability>| {
         parts.read(&f.below(&format!("{slot}.")), src, h.ids[&a.path_id])
     };
@@ -781,6 +751,7 @@ fn read_mode(
             .enumerate()
             .map(|(i, a)| read(&format!("_generalAbilities[{i}]"), a)),
     );
+    parts.in_mode = false;
     let trigger = mode
         .trigger
         .as_ref()
@@ -988,8 +959,8 @@ impl PrefabData {
             self.reject(log, key, "Graphic", rule)
         });
         let mounts = f.animations.fixed;
-        let hit = mounts[usize::from(MountKind::HIT.0)].ok_or_else(|| {
-            let rule = Projectiles("require one constant hit mount point in the bake record");
+        let hit = f.animations.has_hit().then_some(()).ok_or_else(|| {
+            let rule = Projectiles("require a readable hit mount point in the bake record");
             self.bake_error(log, key, "mountPoints", rule)
         });
         let graphic = graphic?;
@@ -1017,148 +988,115 @@ impl PrefabData {
         log: &Log,
         key: &str,
         h: &Hierarchy<'_>,
-        modes: &[UnitMode],
+        parts: &mut Components,
+        mode: &UnitMode,
+        hooks: &[crate::entity::AnimationHook],
     ) -> Checked<()> {
         let fighter = &self.fighters[key];
         let clips = &fighter.animations;
-        if modes
-            .last()
-            .is_some_and(|mode| mode.attack.is_some() || mode.combat.is_some())
-        {
+        let end = fighter
+            .enemy
+            .iter()
+            .flatten()
+            .any(|e| e.specific_dead || e.specific_exit);
+        if end || mode.attack.is_some() || mode.combat.is_some() {
             if let Some(missing) = self.missing_skeletons(log, key) {
                 return Err(missing);
             }
         }
         self.judge(log, key, "", |f| {
-            let mut used = BTreeSet::new();
-            used.extend(fighter.actives.iter().flat_map(|a|a.animations.iter().cloned()));
-            for (i, mode) in modes.iter().enumerate() {
-                let current = i + 1 == modes.len();
-                let own = &h.components[&h.ids[&mode.path_id]].data;
-                let Some(hook) = Hook::read(f, h, own) else { continue };
-                let play = |key: &str| hook.0.iter().filter(|h|h.when.is_none()).flat_map(|h|&h.pairs).find(|p| p[0] == key).map_or_else(|| key.to_owned(), |p| p[1].clone());
-                let mut animated = false;
-                for (slot, a) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
-                    let Some(a) = a else { continue };
-                    let c = &h.components[&h.ids[&a.path_id]];
-                    let no_pre = h.components.values().find(|p| p.owner == c.owner && short(p.name) == "NoPreOneshotAnimation");
-                    let mut keys = Vec::new();
-                    let own = &f.below(&format!("{slot}."));
-                    let (data, starts, ends): (_, &[_], &[_]) = match no_pre {
-                        Some(p) => (&p.data, &["_animWithPre", "_animNoPre"], &["_endAnim"]),
-                        None => (&c.data, &["_animKey", "_downAnimKey", "_upAnimKey"], &["_endAnimKey", "_downEndAnimKey", "_upEndAnimKey"]),
-                    };
-                    for &field in starts {
-                        let Some(name) = data.value(field).and_then(Value::as_str) else { continue };
-                        if name.is_empty() {
-                            if current && no_pre.is_some() { own.reject(field, Abilities("require an animation key")); }
-                        } else { keys.push(play(name)); }
+            let play = |key: &str| {
+                hooks
+                    .iter()
+                    .filter(|h| h.when.is_none())
+                    .flat_map(|h| &h.pairs)
+                    .find(|p| p[0] == key)
+                    .map_or_else(|| key.to_owned(), |p| p[1].clone())
+            };
+            let used = &mut parts.played;
+            used.extend(animation::STATES.map(play));
+            for names in parts.animations.values() {
+                used.extend(names.iter().map(|(key, _)| play(key)));
+            }
+            for a in [&mode.combat, &mode.attack].into_iter().flatten() {
+                let c = &h.components[&h.ids[&a.path_id]];
+                let Some(keys) = parts.animations.get(&c.id) else {
+                    continue;
+                };
+                for (key, timed) in keys {
+                    let name = play(key);
+                    if *timed {
+                        clips.check(f, &name, &shot_mounts(&c.data));
                     }
-                    for &field in ends {
-                        if let Some(name) = data.value(field).and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                            let name = play(name);
-                            if current { clips.check_end(own, field, &name); }
-                            used.insert(name);
-                        }
-                    }
-                    animated |= !keys.is_empty();
-                    if current {
-                        let waits = c.data.is("_waitForAttackEvent", 1);
-                        for name in &keys {
-                            if waits { clips.check(f, name); }
-                            if waits || c.data.is("_timeMode", 1) {
-                                let clip = clips.plays(name).map(|p| p.0);
-                                f.check(clip.and_then(|clip| clip.duration).is_some(), &format!("{name}.duration"), Data("require this clip in the skeleton"));
-                                for kind in shot_mounts(&c.data) {
-                                    f.check(clip.is_some_and(|clip| clips.places(clip, kind)), &format!("{name}.mountPoints"), Data("require the mount point of its projectile per face in the bake record"));
-                                }
-                            }
-                        }
-                    }
-                    used.extend(keys);
                 }
-                let states = animation::STATES.map(play);
-                if current {
-                    if animated {
-                        clips.check_replacements(f, fighter.class.is_some(), |name| states[animation::STATES.iter().position(|&s| s == name).unwrap()].as_str());
-                    } else { clips.check_idle(f, &play("Idle")); }
-                }
-                used.extend(states);
             }
             clips.check_mixes(f, used.iter().map(String::as_str));
             Ok(())
         })
     }
 
-    /// Stage admission checks components; an assembly additionally needs their playback resources.
-    pub(in crate::stage) fn check_combat(
-        &self,
-        log: &Log,
-        key: &str,
-        mode: usize,
-        resources: bool,
-    ) -> Checked<()> {
-        let graph = self.graph(log, key)?;
-        self.check_unit(log, key)?;
-        let def = &graph.modes[mode];
-        let text = self
-            .enemy_record(key)
-            .or_else(|| self.asset_record(AssetKind::Character, key))
-            .unwrap();
-        self.with_hierarchy(log, text, |h| {
-            let mut searches = Searches::default();
-            let mut parts = Components::default();
-            let clips = if resources {
-                let (clips, ..) = self.stand(log, key)?;
-                self.check_clips(log, key, h, &graph.modes[..=mode])?;
-                Some(clips)
-            } else {
-                None
-            };
-            let board = Blackboard::default();
-            let mut src = Sources {
-                hierarchy: h,
-                searches: &mut searches,
-                prefabs: self,
-                board: &board,
-                user: User {
-                    log,
-                    file: &self.manifest,
-                    path: key,
-                },
-                templates: None,
-                clips: clips.as_ref(),
-            };
-            self.judge(log, key, &format!("_modes[{mode}]."), |f| {
-                read_mode(
-                    f,
-                    &mut parts,
-                    &mut src,
-                    def,
-                    RangeOptions {
-                        id: None,
-                        radius: -1.,
-                    },
-                )
-                .map(|_| ())
-            })
-        })
-    }
-
-    pub(in crate::stage) fn check_mode(
+    pub(in crate::stage) fn check_modes(
         &self,
         key: &str,
-        mode: usize,
+        graph: &Graph,
         character: bool,
-    ) -> std::result::Result<(), LoadError> {
+    ) -> Vec<Option<LoadError>> {
         Log::load(|log| {
             if character {
                 self.check_operator(log, key)?;
             } else {
                 self.enemy(log, key)?;
             }
-            self.check_combat(log, key, mode, true)
+            self.check_unit(log, key)?;
+            let text = self
+                .enemy_record(key)
+                .or_else(|| self.asset_record(AssetKind::Character, key))
+                .unwrap();
+            let (clips, ..) = self.stand(log, key)?;
+            self.with_hierarchy(log, text, |h| {
+                let mut searches = Searches::default();
+                let mut parts = Components::unit(h, graph);
+                let board = Blackboard::default();
+                Ok(graph
+                    .modes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, def)| {
+                        Log::load(|log| {
+                            let mut src = Sources {
+                                hierarchy: h,
+                                searches: &mut searches,
+                                prefabs: self,
+                                board: &board,
+                                user: User {
+                                    log,
+                                    file: &self.manifest,
+                                    path: key,
+                                },
+                                templates: None,
+                                clips: Some(&clips),
+                                skill: None,
+                            };
+                            let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
+                                read_mode(
+                                    f,
+                                    &mut parts,
+                                    &mut src,
+                                    def,
+                                    RangeOptions {
+                                        id: None,
+                                        radius: -1.,
+                                    },
+                                )
+                            })?;
+                            self.check_clips(log, key, h, &mut parts, def, &spec.animations)
+                        })
+                        .err()
+                    })
+                    .collect())
+            })
         })
+        .unwrap_or_else(|e| vec![Some(e); graph.modes.len()])
     }
 
     pub(super) fn with_hierarchy<T>(
@@ -1197,7 +1135,7 @@ impl PrefabData {
         };
         self.with_hierarchy(log, text.expect("resolved unit"), |h| {
             let mut searches = Searches::default();
-            let mut parts = Components::default();
+            let mut parts = Components::unit(h, graph);
             let mut modes = Vec::new();
             for (i, def) in graph.modes.iter().enumerate() {
                 let (board, range) = options(i);
@@ -1214,11 +1152,13 @@ impl PrefabData {
                         },
                         templates: templates.as_deref_mut(),
                         clips: Some(&clips),
+                        skill: None,
                     };
-                    self.check_clips(log, key, h, &graph.modes[..=i])?;
-                    self.judge(log, key, &format!("_modes[{i}]."), |f| {
+                    let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
                         read_mode(f, &mut parts, &mut src, def, range.clone())
-                    })
+                    })?;
+                    self.check_clips(log, key, h, &mut parts, def, &spec.animations)?;
+                    Ok(spec)
                 };
                 let mode = if i == 0 {
                     read(log)?
@@ -1263,6 +1203,7 @@ impl PrefabData {
                     },
                     templates: templates.as_deref_mut(),
                     clips: Some(&clips),
+                    skill: None,
                 };
                 let index = h.ids[&own.ability.path_id];
                 commons.push(self.judge(log, key, &own.field, |f| parts.read(f, &mut src, index))?);
@@ -1286,6 +1227,7 @@ impl PrefabData {
                     },
                     templates: templates.as_deref_mut(),
                     clips: Some(&clips),
+                    skill: None,
                 };
                 let index = h.ids[&path_id];
                 let field = format!("{} ", path.trim_start_matches(key));
@@ -1377,6 +1319,7 @@ impl PrefabData {
                 user,
                 templates: Some(templates),
                 clips: Some(&combat.clips),
+                skill: self.skill(key).and_then(|s| s.part.as_ref().ok()),
             };
             let result = Faults::read(|f| {
                 let class = short(h.components[&root].name);
@@ -1423,39 +1366,5 @@ impl PrefabData {
     pub(in crate::stage) fn missing_animation(&self, log: &Log, key: &str) {
         self.missing_skeletons(log, key);
         self.missing_bake(log, key);
-    }
-
-    fn played(&self, log: &Log, key: &str, animation: &str) -> Checked<&ClipData> {
-        let plays = self.fighters[key].animations.plays(animation);
-        let plays = plays.filter(|&(_, plain)| plain);
-        let rule = Abilities("require one _animations row without loop at speed 1");
-        let missing = || self.reject(log, key, animation, rule);
-        plays.map(|(clip, _)| clip).ok_or_else(missing)
-    }
-
-    /// How long the clip of an enemy with a switch for that end runs, by which it then stays an object: Die
-    /// with `_useSpecificDeadAnim` and ReachExit with `_useSpecificReachExitAnim`. `None` without the
-    /// animation, which leaves the delay alone (2B93024, 2B93E48).
-    pub(in crate::stage) fn end_time(
-        &self,
-        log: &Log,
-        key: &str,
-        animation: &str,
-    ) -> Checked<Option<f32>> {
-        if !self.fighters[key].animations.has(animation) {
-            return Ok(None);
-        }
-        let clip = self.played(log, key, animation)?;
-        self.duration(log, key, animation, clip).map(Some)
-    }
-
-    fn duration(&self, log: &Log, key: &str, animation: &str, clip: &ClipData) -> Checked<f32> {
-        clip.duration.ok_or_else(|| {
-            let missing = self.missing_skeletons(log, key);
-            missing.unwrap_or_else(|| {
-                let rule = "require this clip in the unit's own SkeletonDataAsset";
-                self.reject(log, key, &format!("{animation}.duration"), Abilities(rule))
-            })
-        })
     }
 }

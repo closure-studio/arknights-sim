@@ -5,7 +5,7 @@ pub(crate) mod modifier;
 use crate::engine::{
     BattleController as B, Blackboard, BlackboardValue as Value, CardRef, Fp, ObjectPtr,
 };
-use crate::entity::card::{Card, CardClass, Policy, TokenData};
+use crate::entity::card::{Card, CardClass, TokenData};
 use crate::entity::{
     AbilityBuff, TalentClass, TalentSpec,
     card::{CardBuff, Grant, Lifetime},
@@ -17,23 +17,7 @@ use crate::read::{
 };
 use std::sync::Arc;
 
-// Deck creates these classes directly (2784C7C); neither is a serialized MonoBehaviour.
-pub(crate) const CARDS: &[(&str, CardClass)] = &[
-    (
-        "CharacterCard",
-        CardClass {
-            policy: |_| Policy::Unique,
-            price: operator_price,
-        },
-    ),
-    (
-        "TokenCard",
-        CardClass {
-            policy: |token| token.unwrap().policy,
-            price: |card, _, _, _| card.snapshot.int(crate::entity::Attribute::Cost),
-        },
-    ),
-];
+use super::registry::CARDS;
 pub(crate) fn class(token: Option<&TokenData>) -> CardClass {
     let name = if token.is_some() {
         "TokenCard"
@@ -43,7 +27,12 @@ pub(crate) fn class(token: Option<&TokenData>) -> CardClass {
     super::find(CARDS, name).unwrap()
 }
 /// 278CB78: exchange raw cost before either floor and do not touch the refund base.
-fn operator_price(card: &Card, step: Fp, cap: Fp, overridden: Option<(i32, i32)>) -> i32 {
+pub(super) fn operator_price(
+    card: &Card,
+    step: Fp,
+    cap: Fp,
+    overridden: Option<(i32, i32)>,
+) -> i32 {
     let raw = match overridden {
         Some((price, min)) if min > 0 => price.max(min),
         Some((price, _)) => price,

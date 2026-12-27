@@ -57,6 +57,30 @@ pub(super) fn lets_out(battle: &BattleController, id: InstanceId, next: i32) -> 
     }
 }
 
+// PlayMoveAnim 2B82258; get_moveSpdTotalScale divides the current value by the raw one (2B7D5C4).
+fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
+    let slow = crate::engine::ability::anim_slow_down(b, id);
+    if hanging || b.clip_time(id, "Move").is_none() {
+        b.play_at_speed(id, "Idle", slow);
+        return;
+    }
+    let enemy = b.enemy(id);
+    let mut speed = slow;
+    if !enemy.prefab.keep_move_scale {
+        let attr = crate::entity::Attribute::MoveSpeed;
+        speed *= if enemy.prefab.scale_by_speed {
+            enemy.speed(b.stage())
+        } else {
+            (enemy.unit.get(attr) / enemy.unit.attributes.raw.get(attr)).as_float()
+        };
+        let [min, max] = enemy.prefab.move_scale;
+        if !crate::math::is_zero((min, max)) {
+            speed = speed.max(min).min(max);
+        }
+    }
+    b.play_at_speed(id, "Move", speed);
+}
+
 pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
     let Some(state) = battle.enemy(id).state() else {
         return;
@@ -94,6 +118,10 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             } else {
                 enemy.hanging
             };
+            if state == EnemyState::Move {
+                let hanging = enemy.hanging;
+                play_move(battle, id, hanging);
+            }
         }
         // 2B9260C.
         EnemyState::Attack => {
@@ -109,14 +137,21 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         EnemyState::Combat => {
             if battle.opponent(id).is_none() {
                 battle.request_state(id, StateMachine::DEFAULT);
-            } else if let Some(pick) = battle.pick_combat(id) {
-                battle.next_combat(id, &pick, true);
             } else {
-                battle.enemy_mut(id).casted[1] = None;
+                battle.play_state_clip(id, "Idle", false);
+                if let Some(pick) = battle.pick_combat(id) {
+                    battle.next_combat(id, &pick, true);
+                } else {
+                    battle.enemy_mut(id).casted[1] = None;
+                }
             }
         }
-        // 2B954E4 only shows it.
-        EnemyState::Stun => {}
+        // 2B95590: no Stun clip means Stop.
+        EnemyState::Stun => {
+            if battle.play_state_clip(id, "Stun", false).is_none() {
+                battle.unit_mut(id).playback = None;
+            }
+        }
         // 2B95894.
         EnemyState::Palsy => {
             if battle.unit(id).has(Flag::Palsying) {
@@ -151,9 +186,19 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B92F24.
         EnemyState::Dead => {
             battle.release_block(id);
-            // 2B93104.
-            let enemy = battle.enemy_mut(id);
-            enemy.unit.recycle_delay = enemy.die.unwrap_or(enemy.unit.recycle_delay);
+            // 2B93020–104: the selected face and active hook determine the recycle delay.
+            if let Some((time, _)) = battle.clip_time(id, "Die") {
+                let specific = battle.enemy(id).prefab.specific_dead;
+                let speed = if specific {
+                    1.
+                } else {
+                    time / battle.unit(id).recycle_delay
+                };
+                battle.play_at_speed(id, "Die", speed);
+                if specific {
+                    battle.unit_mut(id).recycle_delay = time;
+                }
+            }
             let uid = battle.instance_uid(id);
             battle.record(crate::trace::Event::Die { uid });
         }
@@ -164,9 +209,20 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             let to = battle.cursor(main).direction_after_exit(battle.stage());
             let enemy = battle.enemy_mut(id);
             enemy.cont_dir = to;
-            // 2B93E48-EB8.
-            let shown = enemy.exit.map(|time| time * 1.8);
-            enemy.unit.recycle_delay = shown.unwrap_or(enemy.unit.recycle_delay);
+            // 2B93E44–3EBC: the delay uses the unscaled clip, not its playback time.
+            let clip = enemy
+                .prefab
+                .specific_exit
+                .then(|| battle.clip_time(id, "ReachExit"))
+                .flatten();
+            if let Some((time, _)) = clip {
+                battle.play_at_speed(id, "ReachExit", 1.1);
+                battle.unit_mut(id).recycle_delay = time * 1.8;
+            } else if crate::math::is_zero(to) {
+                battle.play_state_clip(id, "Idle", false);
+            } else {
+                play_move(battle, id, false);
+            }
         }
         // 2B98A14.
         EnemyState::FallDown => {

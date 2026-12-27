@@ -250,8 +250,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
     })?;
     let (limited, most) = (f.truth("_limitTargetNum"), f.whole("_maxNum"));
     let filter = f.whole("_filterType").and_then(|number| {
-        let rule = "require 0 or 7: the other kinds come with P6";
-        tile_filters(number).ok_or_else(|| f.reject("_filterType", Scope(rule)))
+        tile_filters(number).ok_or_else(|| f.reject("_filterType", Scope("not registered")))
     });
     let blacklist = f.truth("_ignoreBlackList");
     let excludes_own = f.truth("_excludeOwnerRootTile");

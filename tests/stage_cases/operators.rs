@@ -718,7 +718,12 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
     ] {
         let error = refused(key, class, name, &value);
         let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));
-        let expected = format!("{key}._modes[0]._attackTrigger.selector.{name}: require ");
+        let why = if matches!(name, "_postFilter" | "_secondaryFilter") {
+            "not registered"
+        } else {
+            "require "
+        };
+        let expected = format!("{key}._modes[0]._attackTrigger.selector.{name}: {why}");
         assert!(error.contains(&expected), "{error}");
     }
     for (key, class, name, value) in [
@@ -769,7 +774,7 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
         let named = format!("Torappu.Battle.{other}");
         let error = refusal(RANG, RANG, |r| component(r, class)[1] = json!(named)).unwrap();
         let expected = format!("{RANG}._modes[0]._attackTrigger.{place}");
-        let why = "comes with P6";
+        let why = "not registered";
         assert!(error.contains(&expected) && error.contains(why), "{error}");
     }
     // A second selector searches again for the cast.
@@ -877,12 +882,7 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         ),
         (HEAL, "_escapeTime", json!("bf800000"), seconds),
         (HEAL, "_escapeTime", json!("7fc00000"), seconds),
-        (
-            ADVANCED,
-            "_postFilter",
-            json!(9),
-            "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14, 27, 34 and 64 come before P6",
-        ),
+        (ADVANCED, "_postFilter", json!(9), "not registered"),
     ] {
         let error = why(class, name, &value);
         let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));

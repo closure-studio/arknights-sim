@@ -139,7 +139,7 @@ fn a_shipped_multiple_shot_launches_what_its_fields_name() {
     let found = launches(&own, "skchr_kroos_1", quiet);
     assert_eq!(keys(&found), named(&[("projectile_crossbow", 2); 2]));
     // `_additionalProjectile` for each after the first, and `_hookTheLastProjectile` before that for the last.
-    // A list of P6 is empty, and a buff that only sounds is away.
+    // The trigger has no active list; the sound-only buff has already ended.
     silence(&mut own, "projectile_chr_yukari_s1_final");
     own.drop(AssetKind::Skill, "skchr_yukari_1", "BuffToOwner");
     let found = launches(&own, "skchr_yukari_1", quiet);
@@ -149,7 +149,7 @@ fn a_shipped_multiple_shot_launches_what_its_fields_name() {
         named(&[(each, 2), (each, 2), (each, 2), (last, 2)])
     );
     // `_additionalProjectiles` one by one, each from its place in `_mountPointGroup`. Those of the prefab need a
-    // movement of P6, and no bake record has its mount points, so others stand for them.
+    // movement without baked mount points, so others stand for them.
     let all = [
         "projectile_crossbow",
         "projectile_angel",

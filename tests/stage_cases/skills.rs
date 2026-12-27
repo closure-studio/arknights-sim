@@ -569,14 +569,18 @@ fn secondary_skills_are_checked_by_their_ability_graph() {
 
 /// ReplacementSkillFixed (2A70DBC, 2A70E90) registers ahead otherwise. It has one field more.
 #[test]
-fn fixed_replacement_with_tick_disabled_loads_by_class() {
+fn fixed_replacement_with_tick_disabled_keeps_the_attack_projection() {
     let class = "Torappu.Battle.ReplacementSkillFixed";
     let mut r = record("skill", SHOT);
     let skill = component(&mut r, REPLACE);
     skill[1] = json!(class);
     skill[2].as_array_mut().unwrap().push(json!(0));
     let (_root, prefabs) = edited(&[SLIME, SABER], "skill", SHOT, &r);
-    load(&MIRROR, &prefabs, &member(STEWARD, 0, 0, 1)).unwrap();
+    let m = member(STEWARD, 0, 0, 1);
+    let fixed = assemble(&MIRROR, &prefabs, &m).skill.unwrap();
+    assert!(matches!(fixed.cast, SkillCast::Attack { .. }));
+    assert_eq!(fixed, assemble(&MIRROR, &PREFABS, &m).skill.unwrap());
+    load(&MIRROR, &prefabs, &m).unwrap();
 }
 
 /// Converting a squad throws for a locked skill (2BD89CC-9C40).

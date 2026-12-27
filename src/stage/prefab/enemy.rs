@@ -26,6 +26,9 @@ pub(crate) struct EnemyPrefab {
     pub refers: Vec<Option<i64>>,
     /// `_idleWhenBorn`: it plays that before its first step.
     pub idle_born: bool,
+    pub keep_move_scale: bool,
+    pub scale_by_speed: bool,
+    pub move_scale: [f32; 2],
     /// `_canNotExit`.
     pub cannot_exit: bool,
     /// `_alwaysCheckCurrentPoint`.
@@ -338,6 +341,19 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         delay: real("_delayToBorn")?,
         only_on_start: truth("_onlyDelayToBornOnTileStart")?,
         idle_born: truth("_idleWhenBorn")?,
+        keep_move_scale: truth("_keepMoveAnimScale")?,
+        scale_by_speed: truth("_scaleMoveBySpeed")?,
+        move_scale: unit
+            .data
+            .get("_scaleMoveAnimationRange")
+            .and_then(|v| v.vector(["x", "y"]))
+            .map_err(|_| {
+                f.reject(
+                    "_scaleMoveAnimationRange",
+                    Data("require a pair of numbers"),
+                )
+            })?
+            .map(f32::from_bits),
         cannot_exit: truth("_canNotExit")?,
         always_check: truth("_alwaysCheckCurrentPoint")?,
         specific_dead: truth("_useSpecificDeadAnim")?,

@@ -29,6 +29,7 @@ pub(crate) struct SkillPart {
     pub(in crate::stage) tiles: Vec<(usize, search::SelectorPrefab)>,
     pub behaviours: Vec<(Arc<dyn SkillBehaviour>, Range<usize>)>,
     pub requests: Vec<Request>,
+    pub(super) by_field: BTreeMap<(i64, &'static str), Range<usize>>,
     pub discard: Range<usize>,
     pub preview_buff: Option<usize>,
     pub scale: Option<&'static str>,
@@ -52,9 +53,6 @@ impl SkillPrefab {
             part: Faults::read(|f| read(f, h, skill)),
         })
     }
-    pub(super) fn buffs(&self) -> impl Iterator<Item = &Request> {
-        self.part.iter().flat_map(|p| &p.requests)
-    }
     pub(in crate::stage) fn feeds(&self, mode: usize) -> bool {
         self.attack.feeds(mode)
     }
@@ -69,7 +67,7 @@ pub(super) fn behaviour(
     use crate::parts::skill::BehaviourReader::*;
     let path = f.below(&format!("{}.", short(c.name)));
     let mut raw = Raw(&path, &c.data);
-    requests.extend(common::requests(&path, c)?);
+    common::requests(&path, c, requests, |_, _| {})?;
     let part = match reader {
         Plain(read) => read(&mut raw)?,
         Singles(read, keys) => {
@@ -288,6 +286,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let mut behaviours = Vec::new();
     let mut requests = Vec::new();
     let mut preview_buff = None;
+    let mut by_field = BTreeMap::new();
     let mut discard = 0..0;
     for c in h.components.values() {
         let start = requests.len();
@@ -317,7 +316,9 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             behaviours.push((part, start..requests.len()));
             continue;
         }
-        requests.extend(common::requests(f, c)?);
+        common::requests(f, c, &mut requests, |field, range| {
+            by_field.insert((c.id, field), range);
+        })?;
         if c.id == skill.id {
             if c.data.declares("_buffWhenDiscardWithBullet") {
                 requests.extend(talent::buffs(
@@ -349,6 +350,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         tiles,
         behaviours,
         requests,
+        by_field,
         discard,
         preview_buff,
         scale,

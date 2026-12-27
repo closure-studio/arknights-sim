@@ -209,7 +209,7 @@ impl BuildCondition for Adjacent {
     }
 }
 #[derive(Debug)]
-struct Water;
+pub(super) struct Water;
 impl BuildCondition for Water {
     fn allows(
         &self,
@@ -225,7 +225,7 @@ impl BuildCondition for Water {
     }
 }
 #[derive(Debug)]
-struct LinkedToken;
+pub(super) struct LinkedToken;
 impl BuildCondition for LinkedToken {
     fn allows(
         &self,
@@ -241,37 +241,33 @@ impl BuildCondition for LinkedToken {
         })
     }
 }
-type Reader = fn(&Value) -> Option<Condition>;
-pub(crate) const BUILD_CONDITIONS: &[(&str, Reader)] = &[
-    ("FilterByTileOption", tile_option),
-    ("FilterByTileEnemy", |v| {
-        Some(Arc::new(NoEnemies(strings(
-            v,
-            "_checkNotContainsId",
-            "_enemyIds",
-        )?)))
-    }),
-    ("FilterByTileBlackboard", |v| {
-        Some(Arc::new(Board(
-            v["_blackboardKey"].as_str()?.into(),
-            v["_value"].as_str()?.into(),
-        )))
-    }),
-    ("OverlapCharacterCondition", |v| {
-        Some(Arc::new(Overlap {
-            exclude_host: v["_checkOverlapHost"].as_bool()?,
-            excluded: strings(v, "_checkExcludeBuffKey", "_excludeBuffKeys")?,
-        }))
-    }),
-    ("CloseToAdvancedMaskTile", |v| {
-        Some(Arc::new(Adjacent(
-            v["_rangeId"].as_str()?.into(),
-            mask(&v["_mask"], ADVANCED)?,
-        )))
-    }),
-    ("MlyssWtrmanCondition", |_| Some(Arc::new(Water))),
-    ("Kalts2TokenBuildCondition", |_| Some(Arc::new(LinkedToken))),
-];
+pub(super) type Reader = fn(&Value) -> Option<Condition>;
+pub(crate) use super::registry::BUILD_CONDITIONS;
+pub(super) fn no_enemies(v: &Value) -> Option<Condition> {
+    Some(Arc::new(NoEnemies(strings(
+        v,
+        "_checkNotContainsId",
+        "_enemyIds",
+    )?)))
+}
+pub(super) fn board(v: &Value) -> Option<Condition> {
+    Some(Arc::new(Board(
+        v["_blackboardKey"].as_str()?.into(),
+        v["_value"].as_str()?.into(),
+    )))
+}
+pub(super) fn overlap(v: &Value) -> Option<Condition> {
+    Some(Arc::new(Overlap {
+        exclude_host: v["_checkOverlapHost"].as_bool()?,
+        excluded: strings(v, "_checkExcludeBuffKey", "_excludeBuffKeys")?,
+    }))
+}
+pub(super) fn adjacent(v: &Value) -> Option<Condition> {
+    Some(Arc::new(Adjacent(
+        v["_rangeId"].as_str()?.into(),
+        mask(&v["_mask"], ADVANCED)?,
+    )))
+}
 fn strings(v: &Value, check: &str, key: &str) -> Option<Vec<String>> {
     if !v[check].as_bool()? {
         return Some(Vec::new());
@@ -312,7 +308,7 @@ fn mask(value: &Value, names: &[(&str, i32)]) -> Option<i32> {
     })
 }
 /// FilterByTileOption 2BF3160–31DC asks for every bit, unlike the ordinary type intersection.
-fn tile_option(v: &Value) -> Option<Condition> {
+pub(super) fn tile_option(v: &Value) -> Option<Condition> {
     let read = |flag: &str, field: &str, names: &[(&str, i32)]| -> Option<Option<i32>> {
         if !v[flag].as_bool()? {
             return Some(None);

@@ -579,13 +579,20 @@ fn a_unit_that_never_attacks_needs_no_attack_clip() {
     );
     assert!(!events().any(|e| matches!(e, Event::Cast { uid, .. } if yokai.contains(uid))));
 
-    // A unit whose slot does attack still needs its events.
+    // A clip with no markers is distinct from a missing skeleton.
     let mut bake = record("bake", SLIME);
     bake["events"] = json!([]);
     let (_root, data) = edited(&YOKAI_ENEMIES, "bake", SLIME, &bake);
-    let error = Run::load(&MIRROR, YOKAI_STAGE, &data, &input);
-    let error = error.err().unwrap().to_string();
-    assert!(error.contains("Attack.events"), "{error}");
+    let run = Run::load(&MIRROR, YOKAI_STAGE, &data, &input).unwrap();
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, 2900);
+    assert!(
+        battle
+            .trace()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(&r.event, Event::Spawn {prefab_key,..} if prefab_key == SLIME))
+    );
 }
 
 #[test]
@@ -749,7 +756,7 @@ fn talent_switches_in_the_prefab_decide_who_takes_part() {
 }
 
 #[test]
-fn common_general_and_trait_slots_use_the_same_registered_ability() {
+fn common_general_and_trait_slots_keep_their_component_and_skip_nulls() {
     let m = squad(SPOT, GROUND, 30);
     let original = record("character", SPOT);
     let heal = original.as_array().unwrap().iter();
@@ -768,6 +775,25 @@ fn common_general_and_trait_slots_use_the_same_registered_ability() {
     *field(unit.unwrap(), "_traitAbility") = heal.clone();
     for record in [&general, &common, &own] {
         let (_root, data) = edited(&[SLIME, SABER], "character", SPOT, record);
+        let unit = MIRROR
+            .assemble(&data, UnitRef::Member(&m.squad[0]))
+            .unwrap();
+        let id = heal[1].as_i64().unwrap();
+        if record == &general {
+            let abilities = &unit.modes[0].definition.general;
+            assert_eq!(
+                abilities.iter().map(|a| a.path_id).collect::<Vec<_>>(),
+                [id]
+            );
+        } else {
+            let slot = if record == &common {
+                "_commonAbilities[1]"
+            } else {
+                "_traitAbility"
+            };
+            let bound = unit.abilities.iter().find(|a| a.field == slot).unwrap();
+            assert_eq!(bound.ability.path_id, id);
+        }
         Run::load(&MIRROR, ID, &data, &m).unwrap();
     }
     let mut null = original;

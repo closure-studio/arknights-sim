@@ -143,9 +143,6 @@ impl UnitClass for EnemyClass {
     }
 
     fn enter_state(&self, battle: &mut BattleController, id: InstanceId, last: i32) {
-        // What the state plays takes the place of the clip of an attack by one without events, which loading
-        // checks (`FighterData::check_replacements`).
-        battle.unit_mut(id).playback = None;
         state::enter(battle, id, last);
     }
 

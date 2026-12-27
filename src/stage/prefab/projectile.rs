@@ -90,7 +90,7 @@ fn read(
     let own = own.ok_or_else(|| f.reject("class", Data("require a Projectile on the root")))?;
     let name = short(own.name);
     let class = find(PROJECTILES, name);
-    let class = class.ok_or_else(|| f.reject(name, Projectiles("require another class: P6")))?;
+    let class = class.ok_or_else(|| f.reject(name, Projectiles("not registered")))?;
     let path = f.below(&format!("{name}."));
     let children = own
         .data
@@ -107,7 +107,7 @@ fn read(
     for c in h.components.values().filter(|c| c.id != own.id) {
         let Some(part) = part(c) else {
             if !read_elsewhere(c.name) {
-                let rule = Projectiles("require another part: P6");
+                let rule = Projectiles("not registered");
                 broken = Some(f.reject(short(c.name), rule));
             }
             continue;

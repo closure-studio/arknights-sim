@@ -8,7 +8,8 @@ use crate::read::{Fields, Result, Rule::Skills, Unused};
 use std::sync::Arc;
 
 type Class = Arc<dyn TalentClass>;
-pub(crate) type Reader = fn(&mut dyn Fields) -> Result<Class>;
+type Grants = Vec<Vec<super::buff::Request>>;
+pub(crate) type Reader = fn(&mut dyn Fields, &mut Grants) -> Result<Class>;
 #[derive(Debug)]
 struct Physical;
 pub(super) fn physical(_: &mut dyn Fields) -> Result<Class> {
@@ -243,13 +244,23 @@ struct Grant {
     base: RebornData,
     extra: Vec<(RebornData, String, bool)>,
 }
-pub(super) fn reborn(d: &mut dyn Fields) -> Result<Class> {
-    grant(d, false)
+pub(super) fn reborn(d: &mut dyn Fields, grants: &mut Grants) -> Result<Class> {
+    grant(d, false, grants)
 }
-pub(super) fn manual(d: &mut dyn Fields) -> Result<Class> {
-    grant(d, true)
+pub(super) fn manual(d: &mut dyn Fields, grants: &mut Grants) -> Result<Class> {
+    grant(d, true, grants)
 }
-fn grant(d: &mut dyn Fields, manual: bool) -> Result<Class> {
+fn grant(d: &mut dyn Fields, manual: bool, grants: &mut Grants) -> Result<Class> {
+    let mut buffs = |v: &mut dyn Fields, name| {
+        let mut row = Vec::new();
+        v.each(name, &mut |b| {
+            row.push(super::buff::request(b, |_, _| {})?);
+            Ok(())
+        })?;
+        grants.push(row);
+        Ok(())
+    };
+    buffs(d, "_buffs")?;
     let limit = d.whole("_maxRespawnCnt")?;
     let requires = d.word("_validWhenContainsBuff")?;
     let ability = d.word("_abilityName")?;
@@ -291,7 +302,7 @@ fn grant(d: &mut dyn Fields, manual: bool) -> Result<Class> {
             v.word("durationKey")?.unwrap_or_default(),
             v.truth("useMinHpRatio")?,
         ));
-        Ok(())
+        buffs(v, "buffs")
     })?;
     Ok(Arc::new(Grant {
         manual,

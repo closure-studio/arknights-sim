@@ -409,7 +409,11 @@ fn what_no_battle_executes_is_refused_by_its_field() {
     let (_root, data) = field_of(|_, row| marking(row));
     let name = "_secondaryFilter";
     let (_export, prefabs) = mark_by_a_shot(|s| *field(s, name) = json!(4));
-    refused(&data, &prefabs, &format!("RangedAttack._selector.{name}"));
+    let error = load(&data, &prefabs, []).err().unwrap();
+    assert!(
+        error.contains(&format!("RangedAttack._selector.{name}: not registered")),
+        "{error}"
+    );
 }
 
 const CEMENT: &str = "char_464_cement";
@@ -730,7 +734,7 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
         if name == "_faceToTarget" {
             refused(&prefabs, "MeleeAttack._faceToTarget: require 0 or 1");
         } else if class == blocked {
-            refused(&prefabs, &format!("{skill} {path}{name}: require"));
+            refused(&prefabs, &format!("{skill} {path}{name}: not registered"));
         } else {
             cement((&data, &prefabs), 1, []).unwrap();
         }

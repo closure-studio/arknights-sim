@@ -166,7 +166,8 @@ fn a_unit_stays_an_object_for_its_own_delay() {
     let stays = |delay: f32| {
         let (mut b, id) = hound();
         advance_until(&mut b, |b| b.enemy(id).state() == Some(EnemyState::Move));
-        b.enemy_mut(id).die = Some(delay);
+        Arc::make_mut(&mut b.enemy_mut(id).prefab).specific_dead = false;
+        b.unit_mut(id).recycle_delay = delay;
         let uid = b.instance_uid(id);
         b.finish_me(id, Reason::HpZero);
         let from = b.fixed_frame_cnt();

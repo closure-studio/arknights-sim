@@ -348,6 +348,7 @@ fn shipped_component_readers() {
                 },
                 templates: Some(&mut templates),
                 clips: None,
+                skill: None,
             };
             let mut graph = Components::default();
             Faults::read(|f| {
@@ -364,6 +365,7 @@ fn shipped_component_readers() {
                 } else {
                     let mut row = Row {
                         c,
+                        ability: c.id,
                         f,
                         sources: &mut src,
                         graph: &mut graph,

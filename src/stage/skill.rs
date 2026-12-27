@@ -56,13 +56,19 @@ pub struct BuffCast {
 
 pub(super) type Resolve<'a> = &'a dyn Fn(&Request) -> Result<Arc<BuffData>>;
 
-impl SkillConfig {
+pub(super) struct ResolvedSkill<'a> {
+    pub prefab: &'a super::prefab::SkillPrefab,
+    pub recovery: Recovery,
+    pub buffs: Vec<Arc<BuffData>>,
+}
+
+impl<'a> ResolvedSkill<'a> {
     pub(super) fn read(
         f: &Faults<'_>,
-        prefabs: &PrefabData,
+        prefabs: &'a PrefabData,
         s: &SkillParameters,
         data: Resolve<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, SkillConfig)> {
         let key = s.prefab_key.as_deref().unwrap_or("null");
         let path = format!("prefab {key}");
         let prefab = prefabs
@@ -86,7 +92,7 @@ impl SkillConfig {
             initial: recovery.initial,
             source,
             increment: Fp::from_float(s.sp.increment),
-            recovers_during_effect: part.fields.recover,
+            recovers_during_effect: recovery.recovers_during_effect,
         };
         let mut buffs = Vec::new();
         for req in &part.requests {
@@ -117,7 +123,14 @@ impl SkillConfig {
         } else {
             SkillCast::Component { prefab: key.into() }
         };
-        Ok(Self { sp, cast })
+        Ok((
+            Self {
+                prefab,
+                recovery,
+                buffs,
+            },
+            SkillConfig { sp, cast },
+        ))
     }
 }
 

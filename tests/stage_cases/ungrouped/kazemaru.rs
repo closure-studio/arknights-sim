@@ -267,7 +267,8 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
         edit(component(&mut r, "Torappu.Battle.CharacterAnimator"));
         modes("skin", &name, &r)
     };
-    let expect = |found: Vec<Option<String>>, wanted: [Option<&str>; 2]| {
+    #[track_caller]
+    fn expect(found: Vec<Option<String>>, wanted: [Option<&str>; 2]) {
         for (found, wanted) in found.iter().zip(wanted) {
             let same = match (found, wanted) {
                 (Some(error), Some(field)) => error.contains(&format!("{KAZEMARU}.{field}")),
@@ -275,7 +276,7 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
             };
             assert!(same, "{found:?} {wanted:?}");
         }
-    };
+    }
     expect(skin(&|_| {}), [None, None]);
     let without = |key: &'static str| {
         move |animator: &mut Value| {
@@ -283,19 +284,8 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
             rows.retain(|row| row[0] != key);
         }
     };
-    let eventless = |key| {
-        format!(
-            "{key}: {}",
-            "require one _animations row whose clip has no events"
-        )
-    };
-    for key in ["Idle", "Die"] {
-        let (idle, hooked) = (eventless(key), format!("{key}_B"));
-        expect(skin(&without(key)), [Some(&idle), None]);
-        expect(
-            skin(&without(Box::leak(hooked.into()))),
-            [None, Some(&idle)],
-        );
+    for key in ["Idle", "Die", "Idle_B", "Die_B"] {
+        expect(skin(&without(key)), [None, None]);
     }
     // What two clips do to each other counts where both play. The second mode follows the first.
     let mixed = |from: &'static str, to: &'static str| {
@@ -325,7 +315,7 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
     ]);
     expect(hooker(pairs, first), [None, None]);
     let last = json!([["Idle", "None"], ["Idle", "Idle_B"]]);
-    expect(hooker(pairs, last), [None, Some(&eventless("Idle"))]);
+    expect(hooker(pairs, last), [None, None]);
     expect(hooker(pairs, json!([["Attack_B", "Attack"]])), [None, None]);
     expect(
         hooker(pairs, json!([["Attack_B", "None"]])),

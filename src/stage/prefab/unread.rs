@@ -148,10 +148,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
             "_disableRenderLocateRange",
             "_hideBulletSpModes",
             "_hideShadowOnReset",
-            // The speed at which the Move clip plays, which has no event (2B82258).
-            "_keepMoveAnimScale",
-            "_scaleMoveAnimationRange",
-            "_scaleMoveBySpeed",
             "_showSpAsBulletMode",
         ],
     ),

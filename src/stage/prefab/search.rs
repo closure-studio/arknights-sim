@@ -78,10 +78,9 @@ pub(super) fn any_trigger(
 ) -> Checked<TriggerPrefab> {
     let component = &h.components[&h.ids[&path_id]];
     let name = short(component.name);
-    let read = find(TRIGGERS, name).ok_or_else(|| {
-        let rule = "require another trigger: this one comes with P6";
-        f.reject(name, Scope(rule))
-    })?;
+    let read = find(TRIGGERS, name)
+        .and_then(|row| row.1)
+        .ok_or_else(|| f.reject(name, Scope("not registered")))?;
     // It searches on below the object of a mode that is off, once it has awoken.
     awakes(f, h, component.owner);
     let d = &component.data;
@@ -143,10 +142,7 @@ fn read_selector(
     let component =
         component.ok_or_else(|| f.reject("class", Data("require a selector of this prefab")))?;
     let name = short(component.name);
-    let read = find(SELECTORS, name).ok_or_else(|| {
-        let rule = "require another selector: this one comes with P6";
-        f.reject(name, Scope(rule))
-    })?;
+    let read = find(SELECTORS, name).ok_or_else(|| f.reject(name, Scope("not registered")))?;
     awakes(f, h, component.owner);
     let d = &component.data;
     let class = read(&mut Raw(f, d))?;
@@ -265,10 +261,7 @@ fn read_range(
     let owner = range.owner;
     let class = short(range.name);
     let own = &f.below(&format!("{class}."));
-    let read = find(RANGES, class).ok_or_else(|| {
-        let rule = "require another range: this one comes with P6";
-        f.reject(class, Scope(rule))
-    })?;
+    let read = find(RANGES, class).ok_or_else(|| f.reject(class, Scope("not registered")))?;
     let d = &range.data;
     let reads_board = d.on(own, Scope, "_useBlackboardRangeId");
     // EntityLocateRange.FetchColliders 2AA6068 takes those of the object itself alone.

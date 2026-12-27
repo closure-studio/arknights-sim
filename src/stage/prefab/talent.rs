@@ -1,4 +1,4 @@
-use super::common::{short, subtree};
+use super::common::short;
 use super::modes::{is_ability, lone_talent};
 use super::*;
 use crate::entity::BuffData;
@@ -10,11 +10,10 @@ pub(in crate::stage) struct TalentPrefab {
     pub trigger: Option<search::TriggerPrefab>,
     pub grants: Vec<Vec<Request>>,
     pub class: Arc<dyn crate::entity::TalentClass>,
-    requests: Vec<Request>,
 }
 
 pub(in crate::stage) enum ModulePart {
-    Trait(TraitPrefab),
+    Trait,
     Talent(Box<(Talent, TalentPrefab)>),
 }
 
@@ -29,33 +28,9 @@ impl ModulePart {
             .values()
             .find(|c| c.owner == 0 && is_ability(c));
         Ok(Faults::read(|f| {
-            let a = root.ok_or_else(|| f.reject("root", Data("require an ability or talent")))?;
-            TraitPrefab::read(f, h, a).map(Self::Trait)
+            root.ok_or_else(|| f.reject("root", Data("require an ability or talent")))?;
+            Ok(Self::Trait)
         }))
-    }
-    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
-        let (requests, grants) = match self {
-            Self::Trait(t) => (&t.requests, &[][..]),
-            Self::Talent(t) => (&t.1.requests, t.1.grants.as_slice()),
-        };
-        requests.iter().chain(grants.iter().flatten())
-    }
-}
-
-#[derive(Default)]
-pub(in crate::stage) struct TraitPrefab {
-    requests: Vec<Request>,
-}
-impl TraitPrefab {
-    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
-        self.requests.iter()
-    }
-    pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, a: &Component<'_>) -> Checked<Self> {
-        let mut requests = Vec::new();
-        for c in subtree(h, a.owner) {
-            requests.extend(common::requests(f, c)?);
-        }
-        Ok(Self { requests })
     }
 }
 
@@ -84,22 +59,16 @@ pub(super) fn buffs(
 }
 
 impl TalentPrefab {
-    pub fn buffs(&self) -> impl Iterator<Item = &Request> {
-        self.requests.iter().chain(self.grants.iter().flatten())
-    }
     pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, talent: &Talent) -> Checked<Self> {
         let component = &h.components[&h.ids[&talent.path_id]];
         let d = &component.data;
         let read = crate::parts::find(crate::parts::TALENTS, short(&talent.class))
             .ok_or_else(|| f.reject(&talent.class, Skills("no registered talent component")))?;
         let own = f.below(&format!("{}.", short(component.name)));
-        let class = read(&mut Raw(&own, d))?;
+        let mut grants = Vec::new();
+        let class = read(&mut Raw(&own, d), &mut grants)?;
         // Only a Talent attaches buffs, and has the switch.
         let dummy = d.declares("_attachInDummy") && Raw(&own, d).truth("_attachInDummy")?;
-        let mut requests = Vec::new();
-        for part in subtree(h, component.owner) {
-            requests.extend(common::requests(f, part)?);
-        }
         let trigger = if d.declares("_trigger") {
             let t = d
                 .get("_trigger")
@@ -110,28 +79,13 @@ impl TalentPrefab {
         } else {
             None
         };
-        let mut grants = Vec::new();
         if d.declares("_deckBuffs") {
             grants.push(buffs(f, component, "_deckBuffs", anywhere)?);
-        }
-        if d.declares("_extraRebornDataPresets") {
-            grants.push(buffs(f, component, "_buffs", anywhere)?);
-            let bad = || own.reject("_extraRebornDataPresets", Data("require preset buff lists"));
-            let presets = d.get("_extraRebornDataPresets").map_err(|_| bad())?;
-            for (i, preset) in presets.elements().map_err(|_| bad())?.enumerate() {
-                let path = own.below(&format!("_extraRebornDataPresets[{i}].buffs"));
-                let buffs = preset.get("buffs").map_err(|_| bad())?;
-                let list = buffs.elements().map_err(|_| bad())?;
-                grants.push(every(list.enumerate().map(|(j, b)| {
-                    request(&path.below(&format!("[{j}].")), &b, anywhere)
-                }))?);
-            }
         }
         d.close(&own);
         Ok(Self {
             dummy,
             class,
-            requests,
             trigger,
             grants,
         })

@@ -2,35 +2,23 @@
 use crate::engine::Fp;
 use crate::entity::card::{Card, CardBuff};
 
-struct Times {
+pub(in crate::parts) struct Times {
     period: Fp,
     remaining: Fp,
     coefficient: Fp,
 }
 
-type Pass = fn(&CardBuff, &mut Card, &mut Times);
-// Slot order is cost, period, remaining time, misc. An empty step does not visit the board.
-const CARD_MODIFIERS: &[(&str, [Option<Pass>; 3])] = &[
-    ("RuntimeCostModifier", [Some(cost), None, None]),
-    (
-        "RuntimeRespawnTimeModifier",
-        [Some(period), Some(scale_period), Some(bound_period)],
-    ),
-    (
-        "RemainingRespawnTimeModifier",
-        [Some(remaining), Some(scale_remaining), None],
-    ),
-    ("MiscSettingModifier", [Some(settings), None, None]),
-];
+pub(in crate::parts) type Pass = fn(&CardBuff, &mut Card, &mut Times);
+use crate::parts::registry::CARD_MODIFIERS;
 
-fn cost(item: &CardBuff, card: &mut Card, _: &mut Times) {
+pub(in crate::parts) fn cost(item: &CardBuff, card: &mut Card, _: &mut Times) {
     let b = &item.board;
     card.delta += b.int("value").unwrap_or(0);
     card.scale = card.scale * Fp::from_float(b.number("cost_scale").unwrap_or(1.));
     card.cap_offset =
         card.cap_offset + Fp::from_float(b.number("multiplier_max_offset").unwrap_or(0.));
 }
-fn period(item: &CardBuff, card: &mut Card, t: &mut Times) {
+pub(in crate::parts) fn period(item: &CardBuff, card: &mut Card, t: &mut Times) {
     let b = &item.board;
     card.add_count &= !b.has("not_add_respawn_cost_cnt");
     card.disabled |= b.has("respawn_disabled");
@@ -44,7 +32,7 @@ fn period(item: &CardBuff, card: &mut Card, t: &mut Times) {
         t.period = t.period + value;
     }
 }
-fn scale_period(item: &CardBuff, _: &mut Card, t: &mut Times) {
+pub(in crate::parts) fn scale_period(item: &CardBuff, _: &mut Card, t: &mut Times) {
     if !item.ratio {
         return;
     }
@@ -57,14 +45,14 @@ fn scale_period(item: &CardBuff, _: &mut Card, t: &mut Times) {
             };
     }
 }
-fn bound_period(item: &CardBuff, _: &mut Card, t: &mut Times) {
+pub(in crate::parts) fn bound_period(item: &CardBuff, _: &mut Card, t: &mut Times) {
     let b = &item.board;
     if let Some(max) = b.number("max_respawn_time").filter(|&n| n >= 0.) {
         let min = b.number("min_respawn_time").unwrap_or(0.);
         t.period = Fp::from_float(t.period.as_float().max(min).min(max));
     }
 }
-fn remaining(item: &CardBuff, _: &mut Card, t: &mut Times) {
+pub(in crate::parts) fn remaining(item: &CardBuff, _: &mut Card, t: &mut Times) {
     let b = &item.board;
     if !item.ratio {
         t.remaining =
@@ -72,7 +60,7 @@ fn remaining(item: &CardBuff, _: &mut Card, t: &mut Times) {
     }
     t.coefficient = t.coefficient + Fp::from_float(b.number("respawn_time_max_mult").unwrap_or(0.));
 }
-fn scale_remaining(item: &CardBuff, _: &mut Card, t: &mut Times) {
+pub(in crate::parts) fn scale_remaining(item: &CardBuff, _: &mut Card, t: &mut Times) {
     if !item.ratio {
         return;
     }
@@ -80,7 +68,7 @@ fn scale_remaining(item: &CardBuff, _: &mut Card, t: &mut Times) {
         t.remaining = t.remaining * Fp::from_float(value);
     }
 }
-fn settings(item: &CardBuff, card: &mut Card, _: &mut Times) {
+pub(in crate::parts) fn settings(item: &CardBuff, card: &mut Card, _: &mut Times) {
     let on = |key| item.board.truth(key) == Some(true);
     let bits = |key| item.board.int(key).unwrap_or(0);
     card.ignore_limit |= on("dont_occupy_max_deploy_cnt");

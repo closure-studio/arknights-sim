@@ -26,8 +26,7 @@ fn load(prefabs: &PrefabData, member: Member) -> Result<Run, String> {
 
 /// `every_build_of_matoimaru_and_plume_loads_with_its_buffs` has those of Matoimaru.
 #[test]
-fn every_build_of_hibiscus_and_cardigan_loads() {
-    let mut builds = 0;
+fn heal_builds_project_the_unlocked_skill_and_its_cost() {
     for id in [HIBISCUS, CARDIGAN] {
         for (phase, top, ranks) in [(0, 40, 4), (1, 55, 7)] {
             for level in [1, top] {
@@ -37,14 +36,19 @@ fn every_build_of_hibiscus_and_cardigan_loads() {
                         let mut member = member(id, phase, skill, rank);
                         (member.level, member.potential) = (level, potential);
                         let what = format!("{member:?}");
+                        let unit = MIRROR
+                            .assemble(&PREFABS, arknights_sim::stage::UnitRef::Member(&member))
+                            .unwrap();
+                        assert_eq!(unit.skill.is_some(), skill >= 0, "{what}");
+                        if let Some(config) = unit.skill {
+                            assert!(config.sp.cost > 0, "{what}");
+                        }
                         load(&PREFABS, member).unwrap_or_else(|e| panic!("{what}: {e}"));
-                        builds += 1;
                     }
                 }
             }
         }
     }
-    assert_eq!(builds, 2 * 2 * 6 * (5 + 8));
 }
 
 /// State entry, payment and HP: `a_heal_of_oneself_follows_the_payment_at_once_and_lasts_a_period`.

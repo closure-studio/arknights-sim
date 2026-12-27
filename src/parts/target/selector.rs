@@ -17,8 +17,8 @@ use std::sync::Arc;
 pub(in crate::parts) mod linked;
 
 /// Of SourceApplyWay.
-const MELEE: u8 = 1;
-const RANGED: u8 = 1 << 1;
+pub(in crate::parts) const MELEE: u8 = 1;
+pub(in crate::parts) const RANGED: u8 = 1 << 1;
 
 /// Reads the fields of its class.
 pub(crate) type SelectorReader = fn(&mut dyn Fields) -> Result<Arc<dyn SelectorClass>>;
@@ -53,9 +53,7 @@ impl Advanced {
         let ignores_hit_range = f.truth("_ignoreHitRange");
         let takes_camouflaged = f.truth("_forceIgnoreCamouflage");
         let sort = f.whole("_postFilter").and_then(|number| {
-            let rule =
-                "require another kind of sort: only 0, 2, 3, 4, 6, 8, 11, 14, 27, 34 and 64 come before P6";
-            sorts(number.into()).ok_or_else(|| f.reject("_postFilter", Scope(rule)))
+            sorts(number.into()).ok_or_else(|| f.reject("_postFilter", Scope("not registered")))
         });
         let taunt_last = f.truth("_sortByTauntAtLast");
         let excludes_owner = f.truth("_excludeOwner");
@@ -622,8 +620,9 @@ struct Preferring {
 }
 
 /// `_secondaryFilter`.
+pub(in crate::parts) type PreferenceReader = fn(String, String, bool, bool) -> Preference;
 #[derive(Debug)]
-enum Preference {
+pub(in crate::parts) enum Preference {
     /// changeableMotionMode is FLY.
     Flyer,
     /// Its applyWay has this SourceApplyWay.
@@ -651,21 +650,17 @@ fn read_preference(f: &mut dyn Fields) -> Result<Preferring> {
             Scope("require an empty string: this check of the enemies on a tile comes with P6");
         return Err(f.reject("_excludeEnemyInRootTileAtFirst", rule));
     }
-    let first = match f.whole("_secondaryFilter")? {
-        0 => Preference::Flyer,
-        1 => Preference::Way(RANGED),
-        2 => Preference::Tagged(tag?.unwrap_or_default()),
-        3 => Preference::Buffed {
-            key: key?.unwrap_or_default(),
-            sourced: sourced?,
-            without: without?,
-        },
-        5 => Preference::Way(MELEE),
-        _ => {
-            let rule = Scope("require 0, 1, 2, 3 or 5: the pairs of buffs come with P6");
-            return Err(f.reject("_secondaryFilter", rule));
-        }
-    };
+    let number = f.whole("_secondaryFilter")?;
+    let (_, read) = crate::parts::registry::SECONDARY
+        .iter()
+        .find(|row| row.0 == number)
+        .ok_or_else(|| f.reject("_secondaryFilter", Scope("not registered")))?;
+    let first = read(
+        tag?.unwrap_or_default(),
+        key?.unwrap_or_default(),
+        sourced?,
+        without?,
+    );
     Ok(Preferring { base: base?, first })
 }
 

@@ -113,54 +113,11 @@ pub(in crate::stage) struct Graph {
     pub flow: Vec<super::flow::Formula>,
 }
 
-enum SelectorSource {
-    None,
-    /// SelectorTrigger.Awake (2B49758) takes the selector on its own GameObject.
-    Owner,
-    /// GroupTrigger.get_selector (2B45BA8).
-    Override,
-}
+use crate::parts::{SelectorSource, TRIGGERS, find};
+pub(super) use crate::parts::{is_range, is_selector};
 
-/// The 18 TargetTrigger subclasses in schema.json; `None` for any other class.
 fn selector_source(class: &str) -> Option<SelectorSource> {
-    Some(match class.strip_prefix("Torappu.Battle.")? {
-        "SelectorTrigger"
-        | "EntityOnRouteTrigger"
-        | "RangedSelectorTrigger"
-        | "SelectorOrAlwaysTrigger"
-        | "SelectorTriggerWithCertainCondition" => SelectorSource::Owner,
-        "GroupTrigger" => SelectorSource::Override,
-        "AlwaysTrigger"
-        | "BuffTrigger"
-        | "CardWithProperCountTrigger"
-        | "DeckCardAddBuffTrigger"
-        | "GainCardTrigger"
-        | "HpRatioTrigger"
-        | "LegionDangerLevelUpgradeTrigger"
-        | "LegionFindLibraryCardTrigger"
-        | "LevelBranchTrigger"
-        | "NeverTrigger"
-        | "TileTrigger"
-        | "TileTriggerWithCertainCondition" => SelectorSource::None,
-        _ => return None,
-    })
-}
-
-/// Matches exactly the 52 TargetSelector subclasses in schema.json.
-pub(super) fn is_selector(class: &str) -> bool {
-    class
-        .strip_prefix("Torappu.Battle.")
-        .is_some_and(|n| n.contains("Selector") && !n.starts_with("Abilities."))
-        && selector_source(class).is_none()
-}
-
-/// Range references belong to the battle namespace, not to the behaviours and validators using them.
-pub(super) fn is_range(class: &str) -> bool {
-    class.strip_prefix("Torappu.Battle.").is_some_and(|name| {
-        !name.contains('.')
-            && !name.contains("Selector")
-            && (name.ends_with("Range") || name == "CrossTileRangeWithDist")
-    })
+    Some(find(TRIGGERS, class.strip_prefix("Torappu.Battle.")?)?.0)
 }
 
 impl<'a> Slot<'a, '_> {

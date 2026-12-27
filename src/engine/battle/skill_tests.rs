@@ -244,7 +244,9 @@ fn a_clip_without_an_end_animation_runs_on_through_a_skill() {
             !ends
         );
         run_to(&mut b, 594);
-        assert!(b.unit(id).playback.is_none());
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert!(play.by.is_none());
+        assert!(Arc::ptr_eq(&play.clip, &b.unit(id).clips.0["Idle"]));
     }
 }
 

@@ -226,10 +226,6 @@ impl Loader<'_> {
         for (place, mode) in std::mem::take(&mut templates.modes) {
             executes(log, &combat, mode, &place, file)?;
         }
-        let end = |own: bool, animation| match own {
-            true => prefabs.end_time(log, key, animation),
-            false => Ok(None),
-        };
         let volume = data.block_volume.filter(|&v| v >= 0);
         // _GenerateSpData 2B86B80.
         let sp = data.sp.as_ref();
@@ -238,8 +234,6 @@ impl Loader<'_> {
             side: prefab.side,
             panel: panel(data.attributes),
             volume: volume.unwrap_or(prefab.volume),
-            die: end(prefab.specific_dead, "Die")?,
-            exit: end(prefab.specific_exit, "ReachExit")?,
             sp: sp.map(|sp| Recovery::from_data(sp, &Default::default(), false)),
             talents,
             combat,

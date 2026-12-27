@@ -577,7 +577,7 @@ pub(super) fn card_talent(name: &str, fields: serde_json::Value) -> crate::entit
     };
     let class = Log::load(|log| {
         let mut raw = Field::root(log, std::path::Path::new(name), &fields).object()?;
-        let class = find(TALENTS, name).unwrap()(&mut raw)?;
+        let class = find(TALENTS, name).unwrap()(&mut raw, &mut Vec::new())?;
         raw.close();
         Ok(class)
     })

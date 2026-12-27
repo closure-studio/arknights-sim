@@ -1,11 +1,15 @@
 //! The scheduler looks up a class or an action number. No special mode in the queue.
-use crate::engine::scheduler::{
-    self, ActionRef, Done, Execute, Sid, WaveHandler, WavePlugin, WaveRef,
-};
+use crate::engine::scheduler::{self, ActionRef, Done, Sid, WaveHandler, WavePlugin, WaveRef};
 use crate::engine::{
     Arg, BattleController as B, BattleEvent, Routine, Step, wait_for_fixed_seconds,
 };
 use crate::stage::schedule::Wave;
+
+pub(crate) const DEFAULT_PARTS: (&str, &str, &[&str]) = (
+    "DefaultSchedulerPreprocessor",
+    "DefaultWaveHandler",
+    &["DialogController"],
+);
 
 pub(super) struct BossRush;
 // 273C898 stores wave indices, not ordinal numbers among boss waves.
@@ -201,11 +205,7 @@ fn plugin_dialog(s: Sid, before: bool) -> Routine {
         Step::Done
     })
 }
-/// Scheduler._InitActionExecutors 2A2E364, indexed by ActionType. EMPTY (13) has no entry.
-pub(crate) const EXECUTORS: &[Execute] = &[
-    spawn, preview, story, story, music, info, activate, opera, trigger, parse, withdraw, dialog,
-    show,
-];
+pub(crate) use super::registry::EXECUTORS;
 
 fn once(
     effect: impl Fn(&mut B)
@@ -230,13 +230,13 @@ fn complete(b: &mut B, a: &ActionRef, done: &Option<Done>) {
         done(b, a.clone());
     }
 }
-fn spawn(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn spawn(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         b.spawn_action(s, &a);
         complete(b, &a, &done);
     })
 }
-fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         if !b.create_preview(s, &a, done.clone()) {
             eprintln!(
@@ -247,14 +247,14 @@ fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
         }
     })
 }
-fn story(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn story(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         if !b.start_story(&a, done.clone()) {
             complete(b, &a, &done);
         }
     })
 }
-fn music(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn music(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         b.mode
             .clone()
@@ -262,7 +262,7 @@ fn music(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
         complete(b, &a, &done);
     })
 }
-fn info(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn info(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         let key = b
             .action_data(&a)
@@ -281,37 +281,37 @@ fn info(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
         complete(b, &a, &done);
     })
 }
-fn activate(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn activate(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         let key = b.action_data(&a).key.clone().expect("preset alias");
         b.activate_predefined(&key, "deck_default_hidden");
         complete(b, &a, &done);
     })
 }
-fn withdraw(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn withdraw(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         let key = b.action_data(&a).key.clone().expect("preset alias");
         b.predefined(Some(&key), false);
         complete(b, &a, &done);
     })
 }
-fn show(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn show(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         b.reveal_cards(None, "deck_default_hidden");
         complete(b, &a, &done);
     })
 }
-fn parse(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn parse(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| b.mode.clone().parse_battle_events(b, &a, done.clone()))
 }
-fn opera(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn opera(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         b.play_opera(&a);
         complete(b, &a, &done);
     })
 }
 /// 2A3F668: wait for the global flag, not for this particular signal's completion.
-fn dialog(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn dialog(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     let mut phase = 0;
     Routine::new(move |b| {
         if phase == 0 {
@@ -342,7 +342,7 @@ fn dialog(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     })
 }
 /// 2A406F0. A malformed choice resumes after logging; a missing ability is not a missing instance.
-fn trigger(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
+pub(super) fn trigger(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     #[derive(Clone)]
     enum Next {
         Begin,

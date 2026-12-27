@@ -395,6 +395,41 @@ fn a_once_callback_may_recast_after_the_standing_callback() {
 }
 
 #[test]
+fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
+    use crate::entity::{Animation, Graphic, Marker, MountKind, MountTrack, Timeline, Track};
+    let (mut b, id) = owner();
+    let aim = b.aim_at(id, MountKind::HIT);
+    let timeline = Arc::new(Timeline {
+        duration: 1.,
+        markers: vec![(0.25, Marker::Start), (0.75, Marker::End)].into(),
+    });
+    for (name, y) in [("first", 1.), ("next", 4.)] {
+        let track = Arc::new(Track::new(1, vec![[0., y, 0.], [0., y + 1., 0.]]));
+        let mount = MountTrack {
+            graphic: Graphic::upright([1.; 3]),
+            faces: vec![track.clone(), track],
+        };
+        let clip = Animation {
+            faces: [Some(timeline.clone()), Some(timeline.clone()), None],
+            mounts: [(MountKind::HIT, Arc::new(mount))].into(),
+            speed: 2.,
+            looping: false,
+        };
+        Arc::make_mut(&mut b.unit_mut(id).clips)
+            .0
+            .insert(name.into(), Arc::new(clip));
+    }
+    assert_eq!(b.play_at_speed(id, "first", 1.), Some(0.5));
+    let first = b.aim_point(&aim).unwrap();
+    b.tick_animation(id, 1. / 30.);
+    let later = b.aim_point(&aim).unwrap();
+    assert!(later[1] > first[1]);
+    b.play_at_speed(id, "next", 1.);
+    assert!(b.aim_point(&aim).unwrap()[1] > later[1]);
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().elapsed, 0.);
+}
+
+#[test]
 fn face_changes_sync_progress_and_the_first_live_hook_wins() {
     use crate::entity::{Animation, AnimationHook, Marker, Timeline};
     #[derive(Debug)]

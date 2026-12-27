@@ -195,9 +195,6 @@ pub(crate) struct EnemySpec {
     pub panel: Panel,
     pub combat: Combat,
     pub volume: i32,
-    /// See [`PrefabData::end_time`].
-    pub die: Option<f32>,
-    pub exit: Option<f32>,
     pub sp: Option<Recovery>,
     pub talents: Vec<TalentSpec>,
 }
@@ -687,9 +684,7 @@ pub(super) fn fighters(
     let known = rows
         .iter()
         .filter_map(|(m, row, ..)| Some((m, row.as_ref().ok()?)));
-    let requests = known
-        .clone()
-        .flat_map(|(m, row)| prefabs.requests(&m.character, &row.parameters, &row.prefabs));
+    let requests = std::iter::empty();
     let launchers =
         known.flat_map(|(m, row)| prefabs.launchers(&m.character, &row.parameters, &row.prefabs));
     let foes = enemies

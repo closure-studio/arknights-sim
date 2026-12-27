@@ -102,20 +102,7 @@ pub(crate) trait CheckpointClass: Debug + Send + Sync + UnwindSafe + RefUnwindSa
     }
 }
 
-/// 3 and 4 wait for the clocks of the waves, 9 for the mode BossRush.
-const CHECKPOINTS: &[(i32, &dyn CheckpointClass)] = &[
-    (0, &Move),
-    (1, &WaitForSeconds),
-    (2, &WaitForPlayTime),
-    (3, &WaitForSchedule { fragment: true }),
-    (4, &WaitForSchedule { fragment: false }),
-    (9, &WaitBossWave),
-    (5, &Disappear),
-    (CheckpointData::APPEAR_AT_POS, &AppearAtPos),
-    (7, &Alert),
-    (8, &PatrolMove),
-    (10, &MapOffsetMove),
-];
+use super::registry::CHECKPOINTS;
 
 pub(crate) fn class(kind: i32) -> Option<&'static dyn CheckpointClass> {
     let own = CHECKPOINTS.iter().find(|(known, _)| *known == kind);
@@ -124,7 +111,7 @@ pub(crate) fn class(kind: i32) -> Option<&'static dyn CheckpointClass> {
 
 /// MoveCheckpoint (2977824).
 #[derive(Debug)]
-struct Move;
+pub(super) struct Move;
 
 /// GetNextDirection 2977DB8: `end` is added to the place of the last node.
 fn heads(here: &Here<'_>, end: Vec2) -> Vec2 {
@@ -183,7 +170,7 @@ impl CheckpointClass for Move {
 
 /// PatrolMoveCheckpoint (297787C).
 #[derive(Debug)]
-struct PatrolMove;
+pub(super) struct PatrolMove;
 
 impl CheckpointClass for PatrolMove {
     fn moves(&self) -> bool {
@@ -242,7 +229,7 @@ impl CheckpointClass for PatrolMove {
 
 /// MapOffsetMoveCheckpoint (2977A08).
 #[derive(Debug)]
-struct MapOffsetMove;
+pub(super) struct MapOffsetMove;
 
 impl MapOffsetMove {
     fn end(point: &Point) -> Vec2 {
@@ -276,7 +263,7 @@ impl CheckpointClass for MapOffsetMove {
 
 /// WaitForSecondsCheckpoint (2977868).
 #[derive(Debug)]
-struct WaitForSeconds;
+pub(super) struct WaitForSeconds;
 
 impl CheckpointClass for WaitForSeconds {
     fn begin(&self, battle: &mut BattleController, at: At, index: usize) {
@@ -294,7 +281,7 @@ impl CheckpointClass for WaitForSeconds {
 
 /// WaitForPlayTimeCheckpoint (297786C).
 #[derive(Debug)]
-struct WaitForPlayTime;
+pub(super) struct WaitForPlayTime;
 
 impl CheckpointClass for WaitForPlayTime {
     fn reached(&self, here: &Here<'_>) -> bool {
@@ -304,8 +291,8 @@ impl CheckpointClass for WaitForPlayTime {
 
 /// Wait for fragment/wave time (2979234/2979104), not the live scheduler's current epoch.
 #[derive(Debug)]
-struct WaitForSchedule {
-    fragment: bool,
+pub(super) struct WaitForSchedule {
+    pub(super) fragment: bool,
 }
 impl CheckpointClass for WaitForSchedule {
     fn reached(&self, here: &Here<'_>) -> bool {
@@ -320,7 +307,7 @@ impl CheckpointClass for WaitForSchedule {
 }
 /// WaitBossrushWaveCheckPoint.OnBegin 29795D4, get_isReached 297952C.
 #[derive(Debug)]
-struct WaitBossWave;
+pub(super) struct WaitBossWave;
 impl CheckpointClass for WaitBossWave {
     fn begin(&self, b: &mut BattleController, at: At, index: usize) {
         let mode = b.mode.clone();
@@ -351,7 +338,7 @@ impl CheckpointClass for WaitBossWave {
 
 /// DisappearCheckpoint (2977860).
 #[derive(Debug)]
-struct Disappear;
+pub(super) struct Disappear;
 
 impl CheckpointClass for Disappear {
     fn disappears(&self) -> bool {
@@ -370,7 +357,7 @@ impl CheckpointClass for Disappear {
 
 /// AppearAtPosCheckpoint (2977864).
 #[derive(Debug)]
-struct AppearAtPos;
+pub(super) struct AppearAtPos;
 
 impl CheckpointClass for AppearAtPos {
     fn placed(&self) -> bool {
@@ -398,7 +385,7 @@ impl CheckpointClass for AppearAtPos {
 
 /// AlertCheckpoint (2977878), which only shows a sign.
 #[derive(Debug)]
-struct Alert;
+pub(super) struct Alert;
 
 impl CheckpointClass for Alert {
     fn reached(&self, _: &Here<'_>) -> bool {

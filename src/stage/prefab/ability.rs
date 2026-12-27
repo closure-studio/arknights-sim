@@ -29,11 +29,16 @@ pub(super) struct Sources<'a, 't> {
     pub user: User<'a>,
     pub templates: Option<&'a mut Templates<'t>>,
     pub clips: Option<&'a Clips>,
+    pub skill: Option<&'a skill::SkillPart>,
 }
 #[derive(Default)]
 pub(super) struct Components {
     pub specs: Vec<AbilitySpec>,
     pub keys: BTreeMap<usize, ComponentKey>,
+    pub animations: BTreeMap<i64, Vec<(Arc<str>, bool)>>,
+    pub in_mode: bool,
+    pub played: BTreeSet<String>,
+    common_keys: BTreeMap<i64, Arc<str>>,
     visiting: BTreeSet<usize>,
 }
 struct Row<'r, 'a, 't> {
@@ -41,10 +46,12 @@ struct Row<'r, 'a, 't> {
     c: &'r Component<'a>,
     sources: &'r mut Sources<'a, 't>,
     graph: &'r mut Components,
+    ability: i64,
     children: Vec<(ComponentKey, Option<TriggerId>)>,
     passive: BuffList,
     range: Option<RangeId>,
 }
+#[cfg(test)]
 pub(in crate::stage) fn registered(name: &str) -> bool {
     let Some(name) = name.strip_prefix("Torappu.Battle.Abilities.") else {
         return matches!(
@@ -209,6 +216,29 @@ pub(super) fn validator(
     read_validator(&own, h, v, Some(user), &mut Vec::new()).map(Some)
 }
 impl Components {
+    // 2BCADEC: a common ability and its children can play before any mode switch.
+    pub(super) fn unit(h: &Hierarchy<'_>, graph: &Graph) -> Self {
+        let mut parts = Self::default();
+        let roots: BTreeSet<_> = graph
+            .abilities
+            .iter()
+            .filter(|a| a.field.starts_with("_commonAbilities"))
+            .map(|a| h.components[&h.ids[&a.ability.path_id]].owner)
+            .collect();
+        if !roots.is_empty() {
+            for c in h.components.values().filter(|c| modes::is_ability(c)) {
+                if h.chain(c.owner).any(|p| roots.contains(&p)) {
+                    if let Some(key) = c.data.value("_animKey").and_then(Value::as_str) {
+                        if !key.is_empty() {
+                            parts.played.insert(key.to_owned());
+                        }
+                        parts.common_keys.insert(c.id, key.into());
+                    }
+                }
+            }
+        }
+        parts
+    }
     pub(super) fn from_specs(specs: Vec<AbilitySpec>) -> Self {
         Self {
             specs,
@@ -256,6 +286,7 @@ impl Components {
             f,
             sources: s,
             graph: self,
+            ability: c.id,
             children: Vec::new(),
             passive: Arc::default(),
             range: None,
@@ -309,6 +340,7 @@ impl Components {
                 f: &path,
                 sources: row.sources,
                 graph: row.graph,
+                ability: c.id,
                 children: Vec::new(),
                 passive: Arc::default(),
                 range: None,
@@ -380,12 +412,53 @@ impl AbilityRow for Row<'_, '_, '_> {
     fn seconds(&self, name: &'static str) -> Checked<Fp> {
         self.c.data.seconds(self.f, name)
     }
-    fn has_clip(&self, key: &str) -> bool {
-        let clips = self.sources.clips;
-        clips.is_none_or(|clips| clips.0.contains_key(key))
+    fn animation_key(&self) -> Checked<Arc<str>> {
+        if let Some(key) = self.graph.common_keys.get(&self.c.id) {
+            return Ok(key.clone());
+        }
+        Ok(self.raw().word("_animKey")?.unwrap_or_default().into())
+    }
+    fn animation_keys(&mut self, keys: &[Arc<str>], ends: &[Arc<str>], timed: bool) {
+        let Some(clips) = self.sources.clips else {
+            return;
+        };
+        if self.graph.in_mode {
+            let names = keys
+                .iter()
+                .map(|k| (k, timed))
+                .chain(ends.iter().map(|k| (k, false)));
+            let names = names
+                .filter(|(k, _)| !k.is_empty())
+                .map(|(key, timed)| (key.clone(), timed));
+            self.graph.animations.insert(self.ability, names.collect());
+        } else if timed {
+            let fields: &[_] = if keys.len() == 2 {
+                &["_animWithPre", "_animNoPre"]
+            } else {
+                &["_animKey", "_downAnimKey", "_upAnimKey"]
+            };
+            for (key, field) in keys.iter().zip(fields) {
+                self.f.check(
+                    key.is_empty() || clips.0.contains_key(key),
+                    field,
+                    Abilities("require a clip of the unit's own skeleton for timing"),
+                );
+            }
+        }
     }
     fn buffs(&mut self, name: &'static str) -> Checked<BuffList> {
-        let buffs = talent::buffs(self.f, self.c, name, talent::anywhere)?;
+        let cached = self.sources.skill.and_then(|skill| {
+            let range = skill.by_field.get(&(self.c.id, name))?;
+            Some(&skill.requests[range.clone()])
+        });
+        let read;
+        let buffs = if let Some(buffs) = cached {
+            self.c.data.value(name);
+            buffs
+        } else {
+            read = talent::buffs(self.f, self.c, name, talent::anywhere)?;
+            &read
+        };
         let own = class(self.c) == Some("AnimatedActionToOwnerAbility")
             || matches!(
                 name,
@@ -408,7 +481,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         resolved(
             self.f,
             name,
-            &buffs,
+            buffs,
             board,
             user,
             templates.as_deref_mut(),
@@ -512,6 +585,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             f: &f,
             sources: self.sources,
             graph: self.graph,
+            ability: self.ability,
             children: Vec::new(),
             passive: Arc::default(),
             range: None,

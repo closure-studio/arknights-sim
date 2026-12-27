@@ -185,8 +185,6 @@ fn a_rank_is_refused_by_the_path_of_what_the_tables_do_not_contain() {
         ("attributeType", json!(999)),
         ("attributeType", json!(-1)),
         ("formulaItem", json!(4)),
-        ("loadFromBlackboard", json!(true)),
-        ("fetchBaseValueFromSourceEntity", json!(true)),
     ] {
         let mut cut = FIXTURE.clone();
         modifier(&mut cut, 2)[field] = value;
@@ -200,8 +198,13 @@ fn a_rank_is_refused_by_the_path_of_what_the_tables_do_not_contain() {
     let mut cut = FIXTURE.clone();
     let attributes = &mut cut[CHARS][CROISSANT]["potentialRanks"][2]["buff"]["attributes"];
     attributes["abnormalFlags"] = json!([0]);
-    let path = format!("{ranks}.buff.attributes.abnormalFlags");
-    rejected(&cut, &croissant(3, None), &path);
+    let m = croissant(3, None);
+    let actual = panel(&FIXTURE, &m);
+    assert_eq!(panel(&cut, &m), actual);
+    for key in ["loadFromBlackboard", "fetchBaseValueFromSourceEntity"] {
+        modifier(&mut cut, 2)[key] = json!(true);
+        assert_eq!(panel(&cut, &m), actual);
+    }
     rejected(&FIXTURE, &croissant(6, None), "squad[1].potential");
 }
 
