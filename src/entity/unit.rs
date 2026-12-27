@@ -85,7 +85,7 @@ pub(crate) struct ModeSpec {
     pub display: Option<crate::entity::SelectorId>,
     pub extra_display: Vec<crate::entity::SelectorId>,
     pub generals: Vec<ComponentKey>,
-    pub animations: Arc<[(Arc<str>, Arc<str>)]>,
+    pub animations: Arc<[super::AnimationHook]>,
     pub data: Assignment,
 }
 /// Why a run cannot execute a mode.
@@ -596,6 +596,13 @@ impl Unit {
         self.body.as_ref().map_or(0., |body| body.radius)
     }
     /// What its animator shows of it.
+    pub fn animation_face(&self) -> usize {
+        if self.clips.1.is_some() && parse_direction(self.face_to, 0.25) == 2 {
+            2
+        } else {
+            usize::from(self.back)
+        }
+    }
     pub fn pose(&self) -> Pose {
         let turn = self.turn.map(|(turn, _)| turn);
         let shown = turn.and_then(|turn| turn.from);

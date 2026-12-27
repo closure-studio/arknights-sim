@@ -95,11 +95,31 @@ impl BattleController {
             },
         );
     }
+    pub(crate) fn transport_position(&mut self, id: InstanceId) -> (RouteRef, usize, Vec2, Vec2) {
+        let cursor = self.cursor(self.main_cursor(id));
+        let route = cursor.route.clone();
+        let mut index = cursor.index;
+        let mut pos = self.enemy(id).map_position();
+        if self.unit(id).disappeared {
+            let at = self.move_cursor(id);
+            let c = self.cursor_mut(at);
+            let mut i = c.index;
+            while let Some(p) = c.points.get(i) {
+                if p.data.kind == crate::stage::route::CheckpointData::APPEAR_AT_POS {
+                    index = i;
+                    pos = c.target(i);
+                    break;
+                }
+                let next = c.peek(i);
+                if next <= i {
+                    break;
+                }
+                i = next;
+            }
+        }
+        (route, index, pos, self.unit(id).face_to)
+    }
     /// TransportInternal 2B83B00: onto another way, at its point `index`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "P6 Transport, the node that calls it")
-    )]
     pub(crate) fn transport(
         &mut self,
         id: InstanceId,
@@ -193,7 +213,10 @@ impl BattleController {
     }
     /// _ResetPhysicsStatus 2B89E44.
     pub(crate) fn reset_physics(&mut self, id: InstanceId) {
-        self.enemy_mut(id).forced = Default::default();
+        let only = self.only_unbalanced(id);
+        let enemy = self.enemy_mut(id);
+        enemy.only_unbalanced = only;
+        enemy.forced = Default::default();
     }
 
     /// UnbalanceState._UpdateFriction 2B98500. Whether it still slides, or must for a while.

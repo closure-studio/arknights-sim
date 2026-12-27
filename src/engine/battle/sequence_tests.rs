@@ -112,7 +112,7 @@ pub(super) fn fixture_clips(combat: &mut crate::entity::Combat) {
         combat.clips.0.insert(
             key.clone(),
             Arc::new(Animation {
-                faces: [Some(t.clone()), Some(t)],
+                faces: [Some(t.clone()), Some(t), None],
                 mounts: Default::default(),
                 speed: 1.,
                 looping: false,

@@ -7,8 +7,7 @@ use crate::math::{Vec2, is_zero, norm};
 pub(crate) struct Preview {
     pub cursor: Cursor,
     pub position: Vec2,
-    action: ActionRef,
-    done: Option<Done>,
+    completion: Option<(ActionRef, Done)>,
     ending: bool,
 }
 impl B {
@@ -18,6 +17,17 @@ impl B {
         let Some(route) = self.action_route(a) else {
             return false;
         };
+        self.spawn_preview(s, route, done.map(|finish| (a.clone(), finish)), None);
+        true
+    }
+    pub(crate) fn spawn_preview(
+        &mut self,
+        s: Sid,
+        route: crate::stage::route::RouteRef,
+        completion: Option<(ActionRef, Done)>,
+        from: Option<crate::stage::GridPosition>,
+    ) {
+        let old = from.map(|p| self.routes_mut().set_start(&route, p));
         let id = self.allocate(PlayerSide::Default, None);
         self.record(Event::Allocate {
             uid: self.instance_uid(id),
@@ -27,7 +37,7 @@ impl B {
         let mut cursor = Cursor::new(
             self.stage(),
             Self::direction_cursor(),
-            route,
+            route.clone(),
             (0., 0.),
             CursorOptions {
                 moves_only: true,
@@ -43,8 +53,7 @@ impl B {
             Preview {
                 cursor,
                 position,
-                action: a.clone(),
-                done,
+                completion,
                 ending: false,
             },
         );
@@ -54,7 +63,12 @@ impl B {
         });
         self.born(id, |_, _| {});
         self.emit(BattleEvent::PreviewCreated, id, Arg::Nothing);
-        true
+        // 335EA58: synchronous listeners still see the temporary start.
+        if let Some(old) = old {
+            self.routes_mut().set_start(&route, old);
+            let data = self.stage().routes.get(&route).data.clone();
+            self.preview_mut(id).cursor.data = data;
+        }
     }
     /// 2C04CB4–2C05170. Reaching the destination starts a pool wait, not a queue wait.
     pub(in crate::engine) fn tick_preview(&mut self, id: I, dt: Fp) {
@@ -76,8 +90,8 @@ impl B {
                     let Some(id) = object.lock(b) else {
                         return;
                     };
-                    if let Some(done) = b.preview_mut(id).done.take() {
-                        done(b, b.route_preview(id).action.clone());
+                    if let Some((action, done)) = b.preview_mut(id).completion.take() {
+                        done(b, action);
                     }
                     b.recycle_preview(id);
                 },

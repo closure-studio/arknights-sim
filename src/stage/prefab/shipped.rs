@@ -791,17 +791,18 @@ pub(crate) fn pope_reborn(
 }
 
 pub(crate) fn faust_branch_trigger(searches: &mut Searches) -> crate::entity::TriggerId {
+    shipped_trigger("enemy/enemy_1508_faust", 1557583414780387690, searches)
+}
+pub(crate) fn shipped_trigger(
+    key: &str,
+    path: i64,
+    searches: &mut Searches,
+) -> crate::entity::TriggerId {
     let mut read = None;
-    Shipped::scan(
-        Path::new("prefab_data"),
-        Some("enemy/enemy_1508_faust"),
-        &[],
-        |_, _, h| {
-            let trigger =
-                Faults::read(|f| super::search::any_trigger(f, h, 1557583414780387690)).unwrap();
-            read = Some(trigger.set_up(searches));
-        },
-    );
+    Shipped::scan(Path::new("prefab_data"), Some(key), &[], |_, _, h| {
+        let trigger = Faults::read(|f| super::search::any_trigger(f, h, path)).unwrap();
+        read = Some(trigger.set_up(searches));
+    });
     read.unwrap()
 }
 
@@ -1080,6 +1081,26 @@ pub(crate) fn character_filter(changes: &[(&str, Value)]) -> crate::engine::Vali
     );
     validator.unwrap()
 }
+pub(crate) fn marbles_talent() -> Arc<dyn crate::entity::TalentClass> {
+    let mut class = None;
+    Shipped::scan(
+        Path::new("prefab_data"),
+        Some("enemy/enemy_10111_ymgpck"),
+        &[],
+        |_, _, h| {
+            let c = &h.components[&h.ids[&2250848747983318025]];
+            class = Some(
+                Faults::read(|f| {
+                    crate::parts::find(crate::parts::TALENTS, short(c.name)).unwrap()(&mut Raw(
+                        f, &c.data,
+                    ))
+                })
+                .unwrap(),
+            );
+        },
+    );
+    class.unwrap()
+}
 pub(crate) fn enemy_class(key: &str) -> Arc<dyn crate::engine::UnitClass> {
     let mut class = None;
     Shipped::scan(Path::new("prefab_data"), Some(key), &[], |_, _, h| {
@@ -1088,6 +1109,26 @@ pub(crate) fn enemy_class(key: &str) -> Arc<dyn crate::engine::UnitClass> {
             _ => None,
         });
     });
+    class.unwrap()
+}
+pub(crate) fn stack_selector() -> Arc<dyn crate::engine::SelectorClass> {
+    let mut class = None;
+    Shipped::scan(
+        Path::new("prefab_data"),
+        Some("enemy/enemy_10193_ubhh"),
+        &[("_keepMinistAsCnt", json!(1))],
+        |_, _, h| {
+            let c = &h.components[&h.ids[&7450134683177979873]];
+            class = Some(
+                Faults::read(|f| {
+                    crate::parts::find(crate::parts::SELECTORS, short(c.name)).unwrap()(&mut Raw(
+                        f, &c.data,
+                    ))
+                })
+                .unwrap(),
+            );
+        },
+    );
     class.unwrap()
 }
 pub(crate) fn shipped_selector(

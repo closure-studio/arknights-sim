@@ -81,12 +81,15 @@ impl BattleController {
                 b.skill_start(id);
             }
         }));
-        self.ability_mut(&a).on_finish = Some(Arc::new(move |b, a, reason, _| {
+        self.ability_mut(&a).on_finish = Some(Arc::new(move |b, a, reason, reset| {
             if let Some(id) = owner
                 .lock(b)
                 .filter(|&id| b.has_skill(id) && b.main_skill(id) == *a)
             {
-                b.skill_cast_end(id, a, reason);
+                b.skill(id)
+                    .class
+                    .clone()
+                    .cast_finish(b, id, a, reason, reset);
             }
         }));
         let fields = self.skill(id).fields.clone();
@@ -409,7 +412,7 @@ impl BattleController {
             return false;
         }
         let s = self.skill(id);
-        if remote && (s.fields.hidden || s.state.manual_only) || !remote && s.fields.remote {
+        if !remote && s.fields.remote == Some(true) {
             return false;
         }
         if retrigger {
@@ -425,7 +428,9 @@ impl BattleController {
         if !(available && s.kind == SkillType::Manual || s.class.discardable(self, id) || suspend) {
             return false;
         }
-        if !remote && (s.state.chanting() && !suspend || !s.class.clickable(self, id)) {
+        if !s.class.can_trigger(self, id, remote)
+            || !remote && (s.state.chanting() && !suspend || !s.class.clickable(self, id))
+        {
             return false;
         }
         s.class.clone().use_skill(self, id)
@@ -464,7 +469,8 @@ impl BattleController {
         let chant = s
             .behaviours
             .iter()
-            .find_map(|(c, _)| c.chant().map(|_| c.clone()));
+            .enumerate()
+            .find_map(|(i, (c, _))| c.chant().map(|_| (i, c.clone())));
         let key = s.class.begin_key(self, id);
         let fields = s.fields.clone();
         let valid = fields
@@ -489,7 +495,7 @@ impl BattleController {
             if self.skill(id).fields.early_voice {
                 self.emit(BattleEvent::SkillBeginVoice, id, Arg::Nothing);
             }
-            let mut steps = if let Some(part) = &chant {
+            let mut steps = if let Some((_, part)) = &chant {
                 let steps = part.chant().unwrap().sequence(self, id);
                 if steps.is_empty() {
                     return;
@@ -499,14 +505,22 @@ impl BattleController {
             } else if let Some((k, (time, speed))) =
                 key.and_then(|k| self.clip_time(id, &k).map(|t| (k, t)))
             {
-                vec![(Some(k), speed, Fp::from_float(time))]
+                vec![(0, Some(k), speed, Fp::from_float(time))]
             } else {
-                vec![(None, 1., Fp::from(0))]
+                vec![(0, None, 1., Fp::from(0))]
             }
             .into_iter();
             let owner = ObjectPtr::new(self, id);
             let routine = Routine::new(move |b| {
-                if let Some((clip, speed, time)) = steps.next() {
+                if let Some((stage, clip, speed, time)) = steps.next() {
+                    if let Some((i, part)) = &chant {
+                        return Step::Child(part.chant().unwrap().wait_stage(
+                            b,
+                            id,
+                            *i,
+                            (stage, clip, speed, time),
+                        ));
+                    }
                     if let Some(k) = clip {
                         b.play_ability_clip(&a, &k, speed);
                     }
@@ -705,7 +719,7 @@ impl BattleController {
         self.notify_ability(&self.main_skill(id), BuffEvent::SkillCastSucceed);
         self.emit(BattleEvent::SkillCastSucceed, id, Arg::Nothing);
     }
-    fn skill_cast_end(&mut self, id: InstanceId, a: &AbilityRef, r: FinishReason) {
+    pub(crate) fn skill_cast_end(&mut self, id: InstanceId, a: &AbilityRef, r: FinishReason) {
         if self.skill_affecting(id) {
             self.skill_mut(id).state.waiting_end = true;
         } else {

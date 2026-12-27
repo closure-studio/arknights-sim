@@ -76,6 +76,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("CastSkillWithCost", skill::cost),
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
+    ("BurstCastSkill", skill::burst),
     ("CastSkillWithSuspendable", skill::suspend),
     ("AutoCastablePassiveSkill", skill::auto_passive),
     ("PassiveSkill", skill::passive),
@@ -111,10 +112,22 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
             ],
         ),
     ),
+    (
+        "ChantWithProjectileBeforeSkill",
+        Stages(
+            skill::projectile_chant,
+            [
+                "_buffsWhenStartChant",
+                "_buffsWhenMainChantEnd",
+                "_buffsWhenExtraChantEnd",
+            ],
+        ),
+    ),
     ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
 ];
 pub(crate) const TALENTS: &[(&str, talent::Reader)] = &[
     ("Talent", talent::ordinary),
+    ("MarblesPhysicalTalent", talent::physical),
     // 2A827A4 retains a HUD reference; 2A7D920 changes only the card avatar.
     ("RallyPointRebornTalent", talent::ordinary),
     ("DeckTalentToModifyCardData", card::avatar),
@@ -185,6 +198,7 @@ nodes! {
         "TriggerAutoSkill" => auto,
         "TriggerNightmareWake" => wake,
         "TriggerSkill" => trigger,
+        "TriggerTokenSkill" => token,
         "UnlockCharacterSkillProgress" => unlock,
         "UpdateCharSkillSelectorByBlackboard" => selector,
     }
@@ -264,6 +278,14 @@ nodes! {
     ("Act38SideTryGetRouteAndCacheOrigin",super::node::enemy::swap),
     ("TryRemoveRuntimeRoute",super::node::enemy::remove),
     ("InterruptEnemyCombat",super::node::enemy::interrupt),
+    ("AddHeightOffsetToSpine",super::node::enemy::height),
+    ("AdjustEnemyHeightToRootTile",super::node::enemy::root_height),
+    ("AddEnemyBlockVolume",super::node::enemy::volume),
+    ("Transport",super::node::enemy::transport),
+    ("TriggerEnemySkill",super::node::enemy::skill),
+    ("CreatePreviewCursor",super::node::enemy::preview),
+    ("EnemyChangeRouteToStartTile",|v,_|super::node::enemy::nearest(v,true)),
+    ("EnemyChangeRouteToEndTile",|v,_|super::node::enemy::nearest(v,false)),
     ("ChangeMotionMode",super::node::enemy::motion),
     ("SetEnemyPathCostProfile",super::node::enemy::profile),
     ("CheckBlocked", check_blocked),
@@ -404,6 +426,7 @@ pub(crate) const SELECTORS: &[(&str, SelectorReader)] = &[
     ),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorWithBuffStackcount", selector::stack_count),
     ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     (
@@ -431,6 +454,7 @@ pub(crate) const TRIGGERS: &[(&str, TriggerReader)] = &[
     ("GainCardTrigger", trigger::gain),
     ("DeckCardAddBuffTrigger", trigger::deck_buff),
     ("LevelBranchTrigger", trigger::branch),
+    ("HpRatioTrigger", trigger::hp_ratio),
     ("AlwaysTrigger", trigger::always),
     ("GroupTrigger", trigger::group),
     ("NeverTrigger", trigger::never),
@@ -462,6 +486,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilityParallelGroup", Ability(ability::parallel)),
     ("AbilityRandomGroup", Ability(ability::random)),
     ("AbilitySelectableGroup", Ability(ability::selectable)),
+    ("BurstAttackGroup", Ability(ability::burst)),
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveBuffAbility", Buff(ability::active)),
     (
@@ -542,9 +567,11 @@ pub(crate) const STILL_ANIMATORS: &[(&str, Still)] = &[
     ("EmptyAnimator", Still::Empty),
     ("MeshAnimator", Still::Mesh),
     ("MeshChangeableAnimator", Still::Mesh),
+    ("Act12SideTideCtrlAnimator", Still::Scene),
 ];
 #[derive(Clone, Copy)]
 pub(crate) enum Still {
+    Scene,
     Empty,
     Mesh,
 }

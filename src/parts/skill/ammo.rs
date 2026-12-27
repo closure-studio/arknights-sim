@@ -12,13 +12,22 @@ struct Ammo {
     raw: bool,
     mode: i32,
     extra: bool,
+    burst_on_overload: Option<bool>,
+}
+pub(in crate::parts) fn burst(d: &mut dyn Fields) -> Result<Class> {
+    let overload = d.truth("_burstOnOverload")?;
+    read(d, Some(overload))
 }
 pub(in crate::parts) fn ammo(d: &mut dyn Fields) -> Result<Class> {
+    read(d, None)
+}
+fn read(d: &mut dyn Fields, burst_on_overload: Option<bool>) -> Result<Class> {
     d.ignore(
         Unused::Battle,
         &["_hideProgressOnAffect", "_checkBulletProgressValid"],
     );
     Ok(Arc::new(Ammo {
+        burst_on_overload,
         finish: d.truth("_finishSkillWithProgress")?,
         discard: d.truth("_canDiscardRemainingCount")?,
         main: d.truth("_fetchFromMainAttack")?,
@@ -38,6 +47,70 @@ fn counter(b: &Battle, a: &AbilityRef) -> Option<(AbilityRef, usize)> {
         .find_map(|(child, _)| counter(b, child))
 }
 impl Ammo {
+    fn burst(&self, b: &mut Battle, id: Id, overload: bool) -> Option<bool> {
+        if (overload && !b.skill(id).state.overloaded)
+            || !self.progress(b, id).is_some_and(|p| p.above(Fp::from(0)))
+        {
+            return None;
+        }
+        let mode = b.unit(id).mode as i32;
+        let mut attack = b.skill(id).state.ammo.as_ref()?.group.clone();
+        if attack.is_none()
+            && (mode == self.mode || b.skill(id).fields.counter_modes.contains(&mode))
+        {
+            attack = b
+                .channel(id, Channel::Attack)
+                .filter(|a| crate::parts::ability::group::has_burst(b, a));
+            b.skill_mut(id).state.ammo.as_mut()?.group = attack.clone();
+        }
+        if b.attack_trigger(id)
+            .is_some_and(|t| b.search_trigger(&t, true))
+        {
+            let Some(a) = attack.as_ref() else {
+                return Some(false);
+            };
+            // 2A612F4: switching state may itself start the group, so arm the callback first.
+            let owner = crate::engine::ObjectPtr::new(b, id);
+            let done: crate::entity::Finished = Arc::new(move |b, _, _, _| {
+                let Some(id) = owner.lock(b).filter(|&id| b.has_skill(id)) else {
+                    return;
+                };
+                if b.skill(id)
+                    .class
+                    .progress(b, id)
+                    .is_some_and(|p| !p.near(Fp::from(0)))
+                {
+                    b.skill_mut(id).state.ammo.as_mut().unwrap().bursting = false;
+                }
+            });
+            if !crate::parts::ability::group::arm_burst(b, a, done) {
+                return Some(false);
+            }
+            if b.character(id).state() == Character::IDLE
+                && !b.unit(id).stunned()
+                && !b.unit(id).has(Flag::Frozen)
+                && b.combat_target(id).is_none()
+                && b.search_attack(id)
+            {
+                b.request_state(id, Character::ATTACK);
+            }
+            let active = b.character(id).state() == Character::ATTACK;
+            b.skill_mut(id).state.ammo.as_mut().unwrap().bursting = active;
+            if active && !b.ability(a).cast.active {
+                b.cast_direct(a, None, true);
+            }
+            // 2A68020: a discard ability returns directly without consuming the remaining bullets.
+            return Some(b.skill(id).state.ammo.as_ref()?.bursting);
+        }
+        let source = attack
+            .as_ref()
+            .map(|a| crate::entity::AbilityPtr::new(b, a));
+        for data in b.skill(id).discard.clone() {
+            let board = b.skill(id).board.clone();
+            b.new_buff(id, Some(id), &AbilityBuff { data, board }, source.as_ref());
+        }
+        None
+    }
     fn fetch(&self, b: &mut Battle, id: Id) {
         let fields = &b.skill(id).fields;
         let unit = b.unit(id);
@@ -113,8 +186,19 @@ impl SkillClass for Ammo {
     fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
     }
+    fn cast_finish(&self, b: &mut Battle, id: Id, a: &AbilityRef, r: FinishReason, _: bool) {
+        b.skill_cast_end(id, a, r);
+        // 2A61044: even when the effect continues, unlock only after the base callback.
+        if self.burst_on_overload.is_some() {
+            b.skill_mut(id).state.ammo.as_mut().unwrap().bursting = false;
+        }
+    }
+    fn before(&self, b: &mut Battle, id: Id, _: Channel, _: &AbilityRef) -> bool {
+        !b.skill(id).state.ammo.as_ref().is_some_and(|v| v.bursting)
+    }
     fn discardable(&self, b: &Battle, id: Id) -> bool {
         self.discard
+            && !b.skill(id).state.ammo.as_ref().is_some_and(|v| v.bursting)
             && b.skill_affecting(id)
             && self.progress(b, id).is_some()
             && b.unit(id).can_use_ability()
@@ -135,7 +219,13 @@ impl SkillClass for Ammo {
             return false;
         }
         ammo.discards += 1;
-        for (_, a, i) in ammo.sources.clone() {
+        if let Some(result) = self
+            .burst_on_overload
+            .and_then(|overload| self.burst(b, id, overload))
+        {
+            return result;
+        }
+        for (_, a, i) in b.skill(id).state.ammo.as_ref().unwrap().sources.clone() {
             let count = b.behaviour_mut::<Count>(&a, i);
             count.ignore_until_cast = true;
             count.discard(false);

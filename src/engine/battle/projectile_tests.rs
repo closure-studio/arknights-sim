@@ -256,9 +256,9 @@ fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     // She stands almost edge-on.
     let pose = b.unit(id).pose();
     let still = Pose { turn: None, ..pose };
-    let beside = |pose| (muzzle.point(0.5, pose)[0]).abs();
+    let beside = |pose| (muzzle.point(0.5, pose, false)[0]).abs();
     assert!(beside(still) > 0.16 && beside(pose) < 0.01);
-    let expected = muzzle.point(0.5, pose)[0] + root;
+    let expected = muzzle.point(0.5, pose, false)[0] + root;
     let shot = fire(&mut b, &slot, &arrow("test", 1., 5.), target);
     assert!((b.shot(shot).position[0] - expected).abs() < 2e-4);
     // 57-refs battle 0: the slime 155 turns at F3332 under the arrow 166, whose aim it does not

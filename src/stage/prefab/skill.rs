@@ -26,6 +26,7 @@ pub(crate) struct SkillPart {
     pub main: i64,
     pub extra: Vec<i64>,
     pub retrigger: Option<i64>,
+    pub(in crate::stage) tiles: Vec<(usize, search::SelectorPrefab)>,
     pub behaviours: Vec<(Arc<dyn SkillBehaviour>, Range<usize>)>,
     pub requests: Vec<Request>,
     pub discard: Range<usize>,
@@ -87,6 +88,15 @@ pub(super) fn behaviour(
             for (end, key) in ends.iter_mut().zip(keys) {
                 requests.extend(talent::buffs(f, c, key, talent::anywhere)?);
                 *end = requests.len() - start;
+            }
+            if c.data.declares("_tileSelector") {
+                c.data.value("_tileSelector");
+                requests.extend(talent::buffs(
+                    f,
+                    c,
+                    "_buffOnAfterEndAnim",
+                    talent::anywhere,
+                )?);
             }
             read(&mut raw, ends)?
         }
@@ -194,7 +204,10 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         force_search: flag("_useTriggerInManualMode")?,
         no_target: flag("_allowNoTarget")?,
         like_attack: flag("_shouldCastLikeAttack")?,
-        remote: flag("_isRemoteControlled")?,
+        remote: d
+            .declares("_isRemoteControlled")
+            .then(|| raw.truth("_isRemoteControlled"))
+            .transpose()?,
         skip_sp: flag("_skipSpCheckInSkillState")?,
         protect: flag("_uninterruptibleOnAbilityPredelay")?,
         reset: flag("_resetAbilityCooldownWhenCastEnd")?,
@@ -271,6 +284,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             ));
         }
     }
+    let mut tiles = Vec::new();
     let mut behaviours = Vec::new();
     let mut requests = Vec::new();
     let mut preview_buff = None;
@@ -280,11 +294,39 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         let class_name = short(c.name);
         if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
             let part = behaviour(f, c, reader, &mut requests)?;
+            if part.chant().is_some_and(|chant| chant.shot.is_some()) {
+                let tile = c
+                    .data
+                    .get("_tileSelector")
+                    .and_then(|v| v.target(&h.ids))
+                    .map_err(|_| {
+                        own.reject("_tileSelector", Data("require local selector or null"))
+                    })?;
+                if let Some(k) = tile {
+                    tiles.push((
+                        behaviours.len(),
+                        search::selector(
+                            &own.below("_tileSelector."),
+                            h,
+                            Some(h.components[&k].id),
+                            true,
+                        )?,
+                    ));
+                }
+            }
             behaviours.push((part, start..requests.len()));
             continue;
         }
         requests.extend(common::requests(f, c)?);
         if c.id == skill.id {
+            if c.data.declares("_buffWhenDiscardWithBullet") {
+                requests.extend(talent::buffs(
+                    f,
+                    c,
+                    "_buffWhenDiscardWithBullet",
+                    talent::anywhere,
+                )?);
+            }
             discard = start..requests.len();
         }
         if ability::preview(c).0 && requests.len() > start {
@@ -304,6 +346,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         main: main.id,
         extra,
         retrigger,
+        tiles,
         behaviours,
         requests,
         discard,

@@ -46,8 +46,9 @@ pub(crate) struct Given {
 }
 
 /// A selector in a battle. Whoever resets it last has bound it, as all share the one.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Selector {
+    pub own: crate::entity::States,
     pub class: Arc<dyn SelectorClass>,
     pub ability: Option<crate::entity::AbilityRef>,
     pub owner: ObjectPtr,
@@ -74,6 +75,9 @@ pub(crate) struct Selector {
 pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// SetData (slot 22) with the board of its ability.
     fn read_board(&self, board: &Blackboard) -> Given;
+    fn set_data(&self, _: &mut crate::entity::States, board: &Blackboard) -> Given {
+        self.read_board(board)
+    }
     /// The end of its Reset, once it has its options and its range.
     fn bound(&self, _: &mut BattleController, _: &SelectorRef) {}
     fn can_exclude(&self) -> bool {
@@ -198,6 +202,7 @@ impl BattleController {
     ) -> SelectorRef {
         let given = data.class.read_board(&Blackboard::default());
         self.selectors.insert(Selector {
+            own: Default::default(),
             class: data.class,
             owner,
             object: 0,
@@ -299,7 +304,7 @@ impl BattleController {
             self.read_selector_board(&child, board);
         }
         let own = self.selectors.get_mut(selector);
-        own.given = own.class.read_board(board);
+        own.given = own.class.set_data(&mut own.own, board);
     }
 
     /// SetData and then Reset (2AB6C78, 2B15048), for an ability of its unit. `extra` is the trigger that
@@ -313,7 +318,7 @@ impl BattleController {
         self.read_selector_board(selector, &ability.board);
         self.bind_selector(selector, ability, extra);
     }
-    fn bind_selector(
+    pub(crate) fn bind_selector(
         &mut self,
         selector: &SelectorRef,
         ability: &Targeting,

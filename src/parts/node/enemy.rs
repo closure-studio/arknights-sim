@@ -20,6 +20,21 @@ enum Action {
     Interrupt,
     Profile(u8, bool),
     Motion(Option<i32>),
+    Height {
+        key: String,
+        offset: f32,
+        set: bool,
+        instant: bool,
+    },
+    RootHeight(bool),
+    Volume(i32, bool),
+    Transport(ActionTargetType, bool),
+    Nearest {
+        start: bool,
+        independent: bool,
+    },
+    Preview(bool),
+    Skill(Trigger),
 }
 pub(in crate::parts) fn grid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
@@ -88,9 +103,87 @@ pub(in crate::parts) fn motion(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         Action::Motion(mode),
     )))
 }
+#[derive(Debug)]
+struct Trigger {
+    name: String,
+    active: bool,
+    ready: bool,
+    to: ActionTargetType,
+    interrupt: bool,
+    unless_expected: bool,
+    assign: bool,
+    find: bool,
+    clear: bool,
+    direct: bool,
+}
+pub(in crate::parts) fn skill(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_ownerType")?,
+        Action::Skill(Trigger {
+            name: v.string("_skillName")?.into(),
+            active: v.bool("_checkSkillActive")?,
+            ready: v.bool("_checkSkillReady")?,
+            to: target(v, "_targetType")?,
+            interrupt: v.bool("_interruptCurAbility")?,
+            unless_expected: v.bool("_interruptCurAbilityUnlessItIsExpectedAbility")?,
+            assign: v.bool("_assignCombatAbility")?,
+            find: v.bool("_forceFindTargetBySkillSelector")?,
+            clear: v.bool("_clearPalsyingBuffBeforeTrigger")?,
+            direct: v.bool("_tryCastDirectlyWhenNoTarget")?,
+        }),
+    )))
+}
+pub(in crate::parts) fn height(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::Height {
+            key: v.string("_blackboardKey")?.into(),
+            offset: v.float("_offset")?,
+            set: v.bool("isSet")?,
+            instant: v.bool("_instant")?,
+        },
+    )))
+}
+pub(in crate::parts) fn root_height(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::RootHeight(v.bool("_instant")?),
+    )))
+}
+pub(in crate::parts) fn volume(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::Volume(v.int("_additionVolume")?, v.bool("_isMinus")?),
+    )))
+}
+pub(in crate::parts) fn transport(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::Transport(target(v, "_sourceType")?, v.bool("_isBidirectional")?),
+    )))
+}
+pub(in crate::parts) fn nearest(v: &mut Object<'_>, start: bool) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::Nearest {
+            start,
+            independent: start && v.bool("_useIndependentRoute")?,
+        },
+    )))
+}
+pub(in crate::parts) fn preview(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::Preview(v.bool("_targetAsStart")?),
+    )))
+}
 impl ActionNode for Command {
     fn allowed_source(&self) -> SourceType {
-        ALL
+        if matches!(self.1, Action::Nearest { .. }) {
+            crate::engine::action::BUFF
+        } else {
+            ALL
+        }
     }
     fn execute(
         &self,
@@ -121,6 +214,120 @@ impl ActionNode for Command {
                 b.change_motion(id, mode);
             }
             _ if !b.is_enemy(id) => return false,
+            Action::Height {
+                key,
+                offset,
+                set,
+                instant,
+            } => {
+                let delta = bb.number(key).unwrap_or(*offset);
+                let z = if *set {
+                    delta
+                } else {
+                    b.enemy(id).height.target - delta
+                };
+                b.set_height_offset(id, z, *instant);
+            }
+            Action::RootHeight(instant) => {
+                let Some(tile) = b.root_tile(id) else {
+                    return false;
+                };
+                let t = b.map().tile(tile);
+                let z = -b.enemy(id).prefab.height
+                    - (t.height + t.rise + t.overlap_height.unwrap_or(0.));
+                b.set_height_offset(id, z, *instant);
+            }
+            Action::Volume(value, minus) => {
+                let n = bb.int("block_volume").unwrap_or(*value);
+                let delta = if *minus { n.wrapping_neg() } else { n };
+                b.set_volume_addition(id, b.enemy(id).volume_addition.wrapping_add(delta));
+            }
+            Action::Preview(from) => {
+                let cursor = b.move_cursor(id);
+                let route = b.cursor(cursor).route.clone();
+                b.spawn_preview(
+                    crate::engine::scheduler::MAIN,
+                    route,
+                    None,
+                    from.then(|| b.grid(id)),
+                );
+            }
+            Action::Nearest { start, independent } => {
+                let Some((end, _)) =
+                    b.nearest_endpoint(b.grid(id), *start, b.enemy(id).data.motion, true)
+                else {
+                    return false;
+                };
+                if *independent {
+                    let route = &b.cursor(b.main_cursor(id)).route;
+                    let copy = (*b.stage().routes.get(route).data).clone();
+                    let fresh = b.generate_route(copy);
+                    b.reassign_route(id, fresh, 0);
+                }
+                b.reconstruct_route(id, end, Vec::new());
+            }
+            Action::Transport(source, both) => {
+                let Some(other) = b
+                    .action_target(s, *source)
+                    .filter(|&u| b.is_enemy(u) && b.alive(u))
+                else {
+                    return false;
+                };
+                if !b.alive(id) {
+                    return false;
+                }
+                let (route, index, pos, face) = b.transport_position(id);
+                if *both {
+                    let (back, i, p, d) = b.transport_position(other);
+                    b.transport(other, (route, index), pos, face);
+                    b.transport(id, (back, i), p, d);
+                } else {
+                    if b.unit(id).disappeared {
+                        b.transport(id, (route.clone(), index), pos, face);
+                        b.set_disappeared(id, false);
+                    }
+                    b.transport(other, (route, index), pos, face);
+                }
+                if b.unit(id).disappeared {
+                    b.set_disappeared(id, false);
+                }
+                if b.unit(other).disappeared {
+                    b.set_disappeared(other, false);
+                }
+            }
+            Action::Skill(t) => {
+                let name = bb.text("skill_name").unwrap_or(&t.name);
+                let Some(i) = b
+                    .find_enemy_skill(id, name, t.active)
+                    .filter(|_| !name.is_empty())
+                else {
+                    return false;
+                };
+                if t.ready && !b.enemy_skill_available(id, i) {
+                    return false;
+                }
+                let ability = b.enemy(id).skills[i].ability.clone();
+                let target = if let Some(sel) = b.ability_selector(&ability).filter(|_| t.find) {
+                    b.find_targets(&sel).and_then(|v| v.first().copied())
+                } else {
+                    b.action_target(s, t.to)
+                };
+                if target.is_none() && !t.direct {
+                    return false;
+                }
+                if t.clear {
+                    b.remove_flagged_buffs(id, crate::engine::Flag::Palsying);
+                }
+                if let Some(last) = b
+                    .unit(id)
+                    .last_attack
+                    .clone()
+                    .filter(|a| t.interrupt || t.unless_expected && a != &ability)
+                {
+                    b.interrupt_ability(&last);
+                }
+                return b.trigger_enemy_skill(id, i, target, t.assign);
+            }
             Action::Move(row, col, max, key) => {
                 let Some(at) = grid(row, col) else {
                     return false;

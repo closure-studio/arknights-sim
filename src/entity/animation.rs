@@ -19,7 +19,7 @@ pub(crate) struct Timeline {
 
 #[derive(Clone)]
 pub(crate) struct Animation {
-    pub faces: [Option<Arc<Timeline>>; 2],
+    pub faces: [Option<Arc<Timeline>>; 3],
     /// The mount points whose track the bake record has for every face.
     pub mounts: BTreeMap<MountKind, Arc<MountTrack>>,
     pub speed: f32,
@@ -27,12 +27,37 @@ pub(crate) struct Animation {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Clips(pub BTreeMap<Arc<str>, Arc<Animation>>);
+pub(crate) struct AnimationHook {
+    pub when: Option<(String, i32)>,
+    pub pairs: Vec<[String; 2]>,
+}
+#[derive(Clone, Default)]
+pub(crate) struct Clips(pub BTreeMap<Arc<str>, Arc<Animation>>, pub Option<bool>);
 impl Clips {
-    /// A hook replaces a key once; the replacement is not looked up in the hook again (26F2320).
-    pub fn resolve(&self, key: &str, pairs: &[(Arc<str>, Arc<str>)]) -> Option<&Arc<Animation>> {
-        let pair = pairs.iter().find(|(from, _)| **from == *key);
-        self.0.get(pair.map_or(key, |(_, to)| to.as_ref()))
+    /// 26F0A58: the first valid hook wins even if it leaves the key alone.
+    pub fn resolve(
+        &self,
+        key: &str,
+        hooks: &[AnimationHook],
+        level: impl Fn(&str) -> Option<i32>,
+    ) -> Option<&Arc<Animation>> {
+        let active = hooks
+            .iter()
+            .find(|h| h.when.as_ref().is_none_or(|(k, n)| level(k) == Some(*n)));
+        let pair = active.and_then(|h| h.pairs.iter().find(|p| p[0] == key));
+        self.0.get(pair.map_or(key, |p| p[1].as_str()))
+    }
+}
+impl Animation {
+    pub fn face(&self, index: usize, three: Option<bool>) -> Option<usize> {
+        if self.faces[index].is_some() {
+            return Some(index);
+        }
+        match three {
+            None => self.faces[0].as_ref().map(|_| 0),
+            Some(true) => [2, 0, 1].into_iter().find(|&i| self.faces[i].is_some()),
+            Some(false) => None,
+        }
     }
 }
 

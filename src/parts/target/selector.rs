@@ -422,6 +422,70 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
     Ok(Arc::new(Plain(base, Some(options))))
 }
 
+#[derive(Debug)]
+struct StackCount {
+    base: Advanced,
+    key: String,
+    count: i32,
+    minimum: bool,
+    missing: bool,
+    source: bool,
+    op: super::Comparison,
+}
+#[derive(Clone)]
+pub(crate) struct Count(pub i32);
+pub(in crate::parts) fn stack_count(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(StackCount {
+        base: Advanced::read(f)?,
+        key: f.word("_buffKey")?.unwrap_or_default(),
+        count: f.whole("_buffStackcount")?,
+        minimum: f.truth("_keepMinistAsCnt")?,
+        missing: f.truth("notCheckContainsBuff")?,
+        source: f.truth("_checkBuffSource")?,
+        op: super::Comparison::read(f, "_compareType")?,
+    }))
+}
+impl SelectorClass for StackCount {
+    fn can_exclude(&self) -> bool {
+        true
+    }
+    fn ignores_hit_range(&self) -> bool {
+        self.base.ignores_hit_range
+    }
+    fn takes_camouflaged(&self) -> bool {
+        self.base.takes_camouflaged
+    }
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.base.given(board)
+    }
+    fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        let state = &mut b.selector_mut(s).own;
+        *state = Default::default();
+        state.add(Count(self.count));
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        if !self.key.is_empty() {
+            let by = if self.source {
+                By::Only(b.selector(s).owner.lock(b))
+            } else {
+                By::Anyone
+            };
+            let stack = |b: &BattleController, id| b.stack_of(id, &self.key, by, false);
+            // 2AB9FF0 compares against an unsigned maximum before the ordinary filter.
+            if self.minimum {
+                let min = found.iter().map(|&id| stack(b, id)).min().unwrap_or(-1);
+                b.selector_mut(s).own.get_mut::<Count>().0 = min;
+            }
+            let count = b.selector(s).own.get::<Count>().0;
+            found.retain(|&id| {
+                (self.missing || b.enabled_buffs(id, &self.key, By::Anyone).next().is_some())
+                    && self.op.test(Fp::from(stack(b, id)), Fp::from(count))
+            });
+        }
+        self.base.post_filter(b, s, found);
+    }
+}
+
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, None)))
 }
@@ -1139,10 +1203,18 @@ impl SelectorClass for Parallel {
                 combine(&mut out, next, i != 0 && self.all);
             }
         }
+        self.post_filter_tiles(b, s, &mut out);
+        out
+    }
+    fn post_filter_tiles(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        out: &mut Vec<crate::stage::GridPosition>,
+    ) {
         if !self.resize {
             out.truncate(b.selector(s).given.most);
         }
-        out
     }
 }
 fn group_limit(f: &mut dyn Fields) -> Result<Option<(String, i32)>> {

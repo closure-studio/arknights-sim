@@ -119,6 +119,7 @@ steps! {
         reborn_state() -> i32 = |_: &BattleController, _| -1;
         /// isGiantBoss of an enemy (slot 220).
         is_giant_boss() -> bool = |_: &BattleController, _| false;
+        only_unbalanced() -> bool = |_:&BattleController,_|true;
         /// canNotExit of an enemy (slot 215).
         cannot_exit() -> bool = |battle: &BattleController, id| battle.enemy(id).cannot_exit;
         /// hasTargetInRange of an enemy that follows others (IUseEnemyTrace), which nobody then keeps away from.
@@ -193,6 +194,7 @@ steps! {
         init_enemy(route: RouteRef) = BattleController::common_init_enemy;
         /// BObject.OnBorn (slot 32) runs through bear_unit.
         bear_enemy() = |battle: &mut BattleController, id| battle.born(id, BattleController::bear_unit);
+        assign_material(material:crate::entity::Material) = |_:&mut BattleController,_,_|();
         /// KnockBack of an enemy (slot 233).
         knock_back(direction: Vec2, force: f32, turns: bool) = BattleController::common_knock_back;
         /// BeginPull of an enemy (slot 234). Whether `source` pulls it now.

@@ -21,8 +21,23 @@ impl BattleController {
         if !forced && (unit.fixed || !unit.can_move()) {
             return;
         }
+        let old = unit.animation_face();
         unit.face_to = to;
         self.face_changed(id, to, forced, idle);
+        let unit = self.unit_mut(id);
+        let index = unit.animation_face();
+        if unit.clips.1.is_none() || index == old {
+            return;
+        }
+        let Some(p) = &mut unit.playback else {
+            return;
+        };
+        if let Some(face) = p.clip.faces[index].clone() {
+            // 26B4424: the synchronized track keeps relative progress, not the old frame index.
+            p.elapsed = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
+            p.next = face.markers.partition_point(|(t, _)| *t < p.elapsed);
+            p.face = face;
+        }
     }
 
     /// Its graphic turns.

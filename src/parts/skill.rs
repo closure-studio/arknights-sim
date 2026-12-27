@@ -10,7 +10,7 @@ use crate::entity::{
 mod ammo;
 use crate::read::{Fields, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;
-pub(super) use ammo::{AmmoChange, ammo};
+pub(super) use ammo::{AmmoChange, ammo, burst};
 use std::sync::Arc;
 
 type Class = Arc<dyn SkillClass>;
@@ -994,4 +994,4 @@ impl SkillBehaviour for Progress {
 }
 
 mod chant;
-pub(super) use chant::chant;
+pub(super) use chant::{chant, projectile_chant};

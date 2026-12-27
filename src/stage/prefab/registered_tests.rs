@@ -56,6 +56,9 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "SkillProgressHooker" => "Progress ",
         "SkillSubTalents" => "SubTalents",
         "ModifySpDataAfterSkillCast" => "ModifySp ",
+        "MarblesPhysicalTalent" => "Physical",
+        "BurstCastSkill" => "Ammo ",
+        "ChantWithProjectileBeforeSkill" => "Chant ",
         "ChantBeforeSkill" => "Chant ",
         "Talent" | "ConstrainedTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
@@ -339,6 +342,18 @@ fn shipped_skill_components_and_nodes() {
         })
         .unwrap();
     let absent = [
+        (
+            "MarblesPhysicalTalent",
+            "enemy_10111_ymgpck.json is exercised by physical_assignment_and_solid_policy_belong_to_one_enemy",
+        ),
+        (
+            "BurstCastSkill",
+            "skchr_angel2_1.json is not in the selected export",
+        ),
+        (
+            "ChantWithProjectileBeforeSkill",
+            "skchr_aglna2_2.json is not in the selected export",
+        ),
         (
             "ToggleSkillWithEndAnimation",
             "skchr_lolxh_1.json is not in the selected export",

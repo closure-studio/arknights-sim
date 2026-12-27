@@ -26,7 +26,7 @@ mod target;
 mod unit;
 pub use ability::DamageType;
 pub(crate) use ability::*;
-pub(crate) use animation::{Animation, Clips, Marker, Playback, Timeline};
+pub(crate) use animation::{Animation, AnimationHook, Clips, Marker, Playback, Timeline};
 pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, Terms};
 pub use attributes::{Attribute, Panel};
 pub(crate) use block::{BlockManager, Blockee};

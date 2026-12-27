@@ -41,6 +41,13 @@ pub(crate) struct Heights {
 }
 
 impl Height {
+    pub fn offset(&mut self, target: f32, root: Option<f32>) {
+        self.target = target;
+        if let Some(root) = root {
+            self.current = target;
+            self.root = root;
+        }
+    }
     /// OnInit 2BA15B0.
     pub fn new(own: f32, spine: bool) -> Self {
         Self {

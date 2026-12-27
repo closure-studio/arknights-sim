@@ -161,6 +161,7 @@ pub struct Enemy {
     /// How high it is, which is z of its place.
     pub(crate) high: f32,
     /// What forces move, with the material that its collider has now.
+    pub(crate) only_unbalanced: bool,
     pub(crate) body: BodySpec,
     pub(crate) options: crate::engine::scheduler::Options,
     pub(crate) snapshot: crate::engine::scheduler::Snapshot,
@@ -266,6 +267,7 @@ impl Enemy {
             steering: Steering::new(&prefab.controller),
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
+            only_unbalanced: true,
             body: prefab.body,
             options: Default::default(),
             snapshot: Default::default(),
@@ -409,10 +411,10 @@ impl Enemy {
         (self.unit.get(Attribute::MoveSpeed) * stage.move_multiplier).as_float()
     }
 
-    /// Its solid collider while that is enabled, which is in UNBALANCE alone (2B89FE8, 2B97988).
+    /// 2B89FD4: only the default policy disables the solid outside UNBALANCE.
     pub(crate) fn solid(&self) -> Option<&Solid> {
         let solid = self.body.solid.as_ref();
-        solid.filter(|_| self.state() == Some(EnemyState::Unbalance))
+        solid.filter(|_| !self.only_unbalanced || self.state() == Some(EnemyState::Unbalance))
     }
 
     /// The body in Physics2D.Simulate, whose world-space round trip the next MOVE reads before any
@@ -426,7 +428,9 @@ impl Enemy {
     ) -> Vec<ObstacleKey> {
         let anchor = map.anchor();
         let mut world = (self.position.0 + anchor.0, self.position.1 + anchor.1);
-        if self.body.dynamic && self.state() == Some(EnemyState::Unbalance) {
+        if self.body.dynamic
+            && (!self.only_unbalanced || self.state() == Some(EnemyState::Unbalance))
+        {
             let own = &mut self.forced;
             let force = std::mem::take(&mut own.force);
             let body = &self.body;

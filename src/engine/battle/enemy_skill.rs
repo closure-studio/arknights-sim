@@ -26,13 +26,6 @@ impl BattleController {
 
     /// Enemy.TryFindFirstEnabledEnemySkill 2B8C2E4: the first one of the name `key`, or of those that are on if it
     /// `asks` for that. Without that it is TryGetFirstAttachedSkill 2B9EC1C too.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P6 TriggerEnemySkill, which finds its skill by it"
-        )
-    )]
     pub(crate) fn find_enemy_skill(&self, id: InstanceId, key: &str, asks: bool) -> Option<usize> {
         self.enemy(id)
             .skills
@@ -562,10 +555,6 @@ impl BattleController {
 
     /// Enemy.TriggerEnemySkill 2B7FA98: the skill `i` at once in the state that it is for, else as the enemy enters
     /// its attack, which has only been asked for then. `assign` is whether the combat waits for its end.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "P6 TriggerEnemySkill, the node that calls it")
-    )]
     pub(crate) fn trigger_enemy_skill(
         &mut self,
         id: InstanceId,

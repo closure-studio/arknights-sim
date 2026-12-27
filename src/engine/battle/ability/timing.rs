@@ -419,13 +419,15 @@ impl BattleController {
     }
     fn animation(&self, id: InstanceId, key: &str) -> Option<&Arc<Animation>> {
         let unit = self.unit(id);
-        unit.clips.resolve(key, &unit.modes[unit.mode].animations)
+        unit.clips
+            .resolve(key, &unit.modes[unit.mode].animations, |k| {
+                self.mode.animation_level(self, k)
+            })
     }
     pub(crate) fn clip_time(&self, id: InstanceId, key: &str) -> Option<(f32, f32)> {
         let clip = self.animation(id, key)?;
-        let face = clip.faces[usize::from(self.unit(id).back)]
-            .as_ref()
-            .or(clip.faces[0].as_ref())?;
+        let unit = self.unit(id);
+        let face = clip.faces[clip.face(unit.animation_face(), unit.clips.1)?].as_ref()?;
         Some((face.duration / clip.speed, clip.speed))
     }
     pub(crate) fn play_state_clip(
@@ -451,11 +453,20 @@ impl BattleController {
         let Some(clip) = self.animation(id, key).cloned() else {
             return;
         };
-        // A front-only clip turns its owner before the first event (27B64AC).
-        if clip.faces[1].is_none() && clip.faces[0].is_some() {
+        let unit = self.unit(id);
+        let Some(index) = clip.face(unit.animation_face(), unit.clips.1) else {
+            return;
+        };
+        if unit.clips.1.is_some() {
+            if index != unit.animation_face() {
+                let sign = if unit.left { -1. } else { 1. };
+                let to = [(sign, 0.), (0., 1.), (0., -1.)][index];
+                self.face_to(id, to, true, false);
+            }
+        } else if clip.faces[1].is_none() {
             self.show_front(id);
         }
-        let Some(face) = clip.faces[usize::from(self.unit(id).back)].clone() else {
+        let Some(face) = clip.faces[self.unit(id).animation_face()].clone() else {
             return;
         };
         self.unit_mut(id).playback = Some(Playback {

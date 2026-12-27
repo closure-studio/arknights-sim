@@ -819,7 +819,13 @@ pub(in crate::parts) fn first_succeed(r: &mut Row<'_>) -> Result<Class> {
         r,
     )
 }
+pub(in crate::parts) fn burst(r: &mut Row<'_>) -> Result<Class> {
+    selection(r, true)
+}
 pub(in crate::parts) fn selectable(r: &mut Row<'_>) -> Result<Class> {
+    selection(r, false)
+}
+fn selection(r: &mut Row<'_>, burst: bool) -> Result<Class> {
     let slots = r.add_children("_abilityConfigs")?;
     let escape = r.truth("_useSubAbilityEscapeTime")?;
     let index = r.whole("_escapeTimeAbilityIndex")?;
@@ -832,6 +838,14 @@ pub(in crate::parts) fn selectable(r: &mut Row<'_>) -> Result<Class> {
         group::Selectable {
             slots,
             index: r.group_period()?,
+            burst: if burst {
+                Some((
+                    r.add_children("_burstAttack")?.pop().unwrap(),
+                    r.buffs("_buffBeforeBurstAttackToOwner")?,
+                ))
+            } else {
+                None
+            },
             sequential: r.truth("_selectAbilitySequentially")?,
             first_changed: r.truth("_firstAttackIfAbilityChanged")?,
             follow: r.truth("_updateCooldownBySubAbilityCooldownDuringCasting")?,

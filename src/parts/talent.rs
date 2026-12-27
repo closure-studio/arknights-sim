@@ -10,6 +10,24 @@ use std::sync::Arc;
 type Class = Arc<dyn TalentClass>;
 pub(crate) type Reader = fn(&mut dyn Fields) -> Result<Class>;
 #[derive(Debug)]
+struct Physical;
+pub(super) fn physical(_: &mut dyn Fields) -> Result<Class> {
+    Ok(Arc::new(Physical))
+}
+impl TalentClass for Physical {
+    fn assign(&self, b: &mut Battle, id: Id, i: usize) {
+        let t = &mut b.unit_mut(id).talents[i];
+        let board = &t.spec.data.board;
+        let material = crate::entity::Material {
+            friction: board.number("friction_factor").unwrap_or(0.2),
+            bounce: board.number("restitution_factor").unwrap_or(1.),
+        };
+        t.own.add(material);
+        b.assign_material(id, material);
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Ordinary;
 impl TalentClass for Ordinary {}
 /// SandboxHudPluginTalent 2A908AC/2A90BE0 only registers the HUD plugin.

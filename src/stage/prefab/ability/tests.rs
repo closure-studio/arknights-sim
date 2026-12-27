@@ -55,17 +55,19 @@ fn shipped_component_readers() {
         // `shipped.rs` loads those of projectiles.
         .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
         .collect();
+    // No char_1041_angel2.json here; burst_discard_uses_one_child_and_unlocks_after_the_main_callback constructs the group.
     for name in [
         "GameTagToggleChecker",
         "MapTagToggleChecker",
         "RoguelikeModeLifePointToggleChecker",
+        "BurstAttackGroup",
     ] {
         assert!(
             [&p, &deployed, &shipped].iter().all(|asset| !asset
                 .schema
                 .keys()
                 .any(|k| k.rsplit('.').next() == Some(name))),
-            "add a shipped checker fixture for {name}"
+            "add a shipped component fixture for {name}"
         );
         assert!(names.remove(name));
     }

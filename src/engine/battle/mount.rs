@@ -41,7 +41,8 @@ impl BattleController {
         }
         let unit = self.unit(id);
         let pose = unit.pose();
-        let moving = |track: &MountTrack, elapsed| track.point(elapsed, pose);
+        let moving =
+            |track: &MountTrack, elapsed| track.point(elapsed, pose, unit.animation_face() == 2);
         let playback = unit.playback.as_ref();
         let playing = playback.and_then(|play| {
             let track = play.clip.mounts.get(&kind)?;

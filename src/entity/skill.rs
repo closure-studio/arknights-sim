@@ -39,6 +39,19 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
             .or(fields.begin.as_ref())
             .cloned()
     }
+    fn can_trigger(&self, b: &BattleController, id: InstanceId, remote: bool) -> bool {
+        !remote || !b.skill(id).state.manual_only
+    }
+    fn cast_finish(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        a: &AbilityRef,
+        r: FinishReason,
+        _reset: bool,
+    ) {
+        b.skill_cast_end(id, a, r);
+    }
     fn clickable(&self, _: &BattleController, _: InstanceId) -> bool {
         true
     }
@@ -97,7 +110,7 @@ pub(crate) struct SkillFields {
     pub force_search: bool,
     pub no_target: bool,
     pub like_attack: bool,
-    pub remote: bool,
+    pub remote: Option<bool>,
     pub skip_sp: bool,
     pub protect: bool,
     pub reset: bool,
@@ -165,7 +178,16 @@ pub(crate) trait SkillBehaviour: Debug + Send + Sync + UnwindSafe + RefUnwindSaf
 }
 
 #[derive(Debug)]
+pub(crate) struct ChantShot {
+    pub key: Option<String>,
+    pub mount: super::MountKind,
+    pub gate: bool,
+    pub after: Option<String>,
+    pub interrupt: bool,
+}
+#[derive(Debug)]
 pub(crate) struct Chant {
+    pub shot: Option<ChantShot>,
     pub clips: [Option<String>; 3],
     pub suspend: [bool; 2],
     pub finish: bool,
@@ -174,6 +196,8 @@ pub(crate) struct Chant {
 
 #[derive(Default, Clone)]
 pub(crate) struct BehaviourData {
+    pub tiles: Option<super::SelectorId>,
+    pub own: super::States,
     pub buffs: Vec<Arc<BuffData>>,
     pub armed: bool,
     pub given: Vec<BuffId>,
@@ -186,6 +210,8 @@ pub(crate) struct Ammunition {
     // First is the latched main source. The rest are looked up by mode for individual adjustments.
     pub sources: Vec<(usize, AbilityRef, usize)>,
     pub changes: Vec<(BuffId, i32, f32)>,
+    pub group: Option<AbilityRef>,
+    pub bursting: bool,
     pub discards: i32,
 }
 
@@ -206,6 +232,7 @@ pub(crate) struct SkillState {
     pub escape: Option<Fp>,
     pub wait: Option<crate::engine::CoroutineId>,
     pub reported: bool,
+    pub chant_flow: bool,
     pub chant: [Option<crate::engine::PeriodicTimer>; 2],
     pub toggled: bool,
     pub beginning: bool,
@@ -220,7 +247,7 @@ pub(crate) struct SkillState {
 
 impl SkillState {
     pub fn chanting(&self) -> bool {
-        self.chant.iter().any(Option::is_some)
+        self.chant_flow || self.chant.iter().any(Option::is_some)
     }
 }
 

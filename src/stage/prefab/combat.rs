@@ -61,27 +61,50 @@ struct Skeleton {
 /// The keys that the `_animatorHooker` of a mode replaces while the mode is current (2BC4B08), each with
 /// what the unit plays in its place, once for each request (26F2320-98). It is empty without one.
 #[derive(Default)]
-struct Hook(Vec<[String; 2]>);
+struct Hook(Vec<crate::entity::AnimationHook>);
 impl Hook {
     fn read(f: &Faults<'_>, h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> Option<Self> {
         let id = mode.value("_animatorHooker")?[1].as_i64()?;
         if id == 0 {
             return Some(Self::default());
         }
-        let hooker = h.components.get(h.ids.get(&id)?);
-        let hooker = hooker.filter(|c| c.name == "Torappu.Battle.SimpleUnitAnimatorHooker");
-        let hooker = &hooker?.data;
-        let unset = ["_excludeAnimKeys", "_disableSwitchSettings"];
-        if !unset.iter().all(|name| hooker.empty(name)) {
-            return None;
+        let c = h.components.get(h.ids.get(&id)?)?;
+        let simple = |c: &Component<'_>, when| {
+            if c.name != "Torappu.Battle.SimpleUnitAnimatorHooker" {
+                return None;
+            }
+            let hooker = &c.data;
+            if !hooker.empty("_excludeAnimKeys") || !hooker.empty("_disableSwitchSettings") {
+                return None;
+            }
+            let text = |pair: &Slot<'_, '_>, name| Some(pair.value(name)?.as_str()?.to_owned());
+            let pairs = hooker
+                .get("_replaceAnimPairs")
+                .ok()?
+                .elements()
+                .ok()?
+                .map(|p| Some([text(&p, "fromAnimKey")?, text(&p, "toAnimKey")?]))
+                .collect::<Option<_>>()?;
+            hooker.close(&f.below("SimpleUnitAnimatorHooker."));
+            Some(crate::entity::AnimationHook { when, pairs })
+        };
+        if c.name != "Torappu.Battle.ToggleableAnimatorHooker" {
+            return Some(Self(vec![simple(c, None)?]));
         }
-        let pairs = hooker.get("_replaceAnimPairs").ok()?;
-        let text = |pair: &Slot<'_, '_>, name| Some(pair.value(name)?.as_str()?.to_owned());
-        let pairs = pairs.elements().ok()?;
-        let pairs = pairs.map(|p| Some([text(&p, "fromAnimKey")?, text(&p, "toAnimKey")?]));
-        let pairs = pairs.collect::<Option<_>>()?;
-        hooker.close(&f.below("SimpleUnitAnimatorHooker."));
-        Some(Self(pairs))
+        let mut hooks = Vec::new();
+        for p in c.data.get("_checkerHookerPairs").ok()?.elements().ok()? {
+            let linked = |name| h.components.get(&p.get(name).ok()?.target(&h.ids).ok()??);
+            let condition = linked("toggleableHookerChecker")?;
+            if short(condition.name) != "Act38SideToggleableHookerChecker" {
+                return None;
+            }
+            let mut r = Raw(f, &condition.data);
+            let when = (r.word("_eventSystemKey").ok()??, r.whole("_level").ok()?);
+            condition.data.close(f);
+            hooks.push(simple(linked("hooker")?, Some(when))?);
+        }
+        c.data.close(f);
+        Some(Self(hooks))
     }
 }
 impl Slot<'_, '_> {
@@ -205,9 +228,10 @@ fn idle(field: &str, ability: &Ability) -> String {
     format!("{field} {} [0,{}]", ability.class, ability.path_id)
 }
 
-const ANIMATORS: [&str; 2] = [
+const ANIMATORS: [&str; 3] = [
     "Torappu.Battle.SingleSpineAnimator",
     "Torappu.Battle.CharacterAnimator",
+    "Torappu.Battle.ThreeFaceAnimator",
 ];
 
 /// How the animator of a unit faces.
@@ -642,27 +666,48 @@ impl FighterData {
     }
 
     pub(super) fn has_faces(&self) -> bool {
-        let [a, b] = self.skeletons.as_slice() else {
-            return false;
+        let required = if self.animations.three.is_some() {
+            3
+        } else {
+            2
         };
-        a.asset != b.asset && [a, b].iter().all(|s| s.file == 0 && s.loaded)
+        self.skeletons.len() == required
+            && self.skeletons.iter().enumerate().all(|(i, s)| {
+                s.file == 0 && s.loaded && self.skeletons[..i].iter().all(|p| p.asset != s.asset)
+            })
     }
 
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
         let one = |c: &Component<'_>, field| c.data.bits(field).ok() == Some(1f32.to_bits());
-        for c in h.components.values() {
+        let three = turning(h).filter(|c| c.name == ANIMATORS[2]);
+        let order = three.map(|c| {
+            ["_front", "_back", "_down"].map(|key| {
+                c.data
+                    .get(key)
+                    .ok()?
+                    .get("skeleton")
+                    .ok()?
+                    .target(&h.ids)
+                    .ok()?
+            })
+        });
+        let mut skeletons = Vec::new();
+        for (&idx, c) in &h.components {
             if let Kind::Skeleton(file, asset) = c.kind {
                 let record = if skin { "defaultskin " } else { "" };
                 let path = format!(
                     "{record}SkeletonAnimation [0,{}].skeletonDataAsset [{file},{asset}]",
                     c.id
                 );
-                self.skeletons.push(Skeleton {
-                    path,
-                    file,
-                    asset,
-                    loaded: false,
-                });
+                skeletons.push((
+                    idx,
+                    Skeleton {
+                        path,
+                        file,
+                        asset,
+                        loaded: false,
+                    },
+                ));
             }
             if ANIMATORS.contains(&c.name) {
                 let scale = "_spineScale";
@@ -674,6 +719,12 @@ impl FighterData {
                         Ok(points) => self.animations.fixed = points.map(|p| p.map(|v| [v; 2])),
                         Err(_) => return,
                     }
+                }
+                if c.name == ANIMATORS[2] {
+                    let Ok(rules) = super::animation::Three::read(&mut Raw(f, &c.data)) else {
+                        return;
+                    };
+                    self.animations.three = Some(rules);
                 }
                 let rows = self.animations.animator(&c.data);
                 f.check(rows.is_ok(), "_animations", Data("require an array"));
@@ -694,6 +745,17 @@ impl FighterData {
                 c.data.close(own);
             }
         }
+        if let Some(order) = order {
+            f.check(
+                order
+                    .iter()
+                    .all(|k| skeletons.iter().any(|(i, _)| Some(*i) == *k)),
+                "_down",
+                Data("require three local skeletons"),
+            );
+            skeletons.sort_by_key(|(i, _)| order.iter().position(|k| *k == Some(*i)));
+        }
+        self.skeletons.extend(skeletons.into_iter().map(|(_, s)| s));
         let switcher = switcher(h).filter(|_| skin);
         let rests = switcher.is_none_or(|c| rests(h.nodes[c.owner].rotation));
         f.check(rests, "FaceSwitcher.m_LocalRotation", RESTS);
@@ -759,14 +821,10 @@ fn read_mode(
     let hook = Hook::read(f, h, own).ok_or_else(|| {
         f.reject(
             "_animatorHooker",
-            Abilities("require null or a SimpleUnitAnimatorHooker with supported switch settings"),
+            Abilities("require null or a SimpleUnitAnimatorHooker or ToggleableAnimatorHooker with supported switch settings"),
         )
     })?;
-    let animations = hook
-        .0
-        .into_iter()
-        .map(|[a, b]| (Arc::from(a), Arc::from(b)))
-        .collect();
+    let animations = hook.0.into();
     for key in [
         "_combat",
         "_attack",
@@ -978,7 +1036,7 @@ impl PrefabData {
                 let current = i + 1 == modes.len();
                 let own = &h.components[&h.ids[&mode.path_id]].data;
                 let Some(hook) = Hook::read(f, h, own) else { continue };
-                let play = |key: &str| hook.0.iter().find(|p| p[0] == key).map_or_else(|| key.to_owned(), |p| p[1].clone());
+                let play = |key: &str| hook.0.iter().filter(|h|h.when.is_none()).flat_map(|h|&h.pairs).find(|p| p[0] == key).map_or_else(|| key.to_owned(), |p| p[1].clone());
                 let mut animated = false;
                 for (slot, a) in [("_combat", &mode.combat), ("_attack", &mode.attack)] {
                     let Some(a) = a else { continue };
