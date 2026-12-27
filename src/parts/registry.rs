@@ -834,10 +834,12 @@ static SORTS: &[Sort] = &[
     kind(4, sort::hatred_des),
     kind(6, sort::hatred_des_fly_first),
     kind(8, sort::def_des),
+    kind(9, sort::def_asc),
     kind(11, sort::dist_to_source_asc),
     kind(14, sort::random),
     kind(27, sort::mass_des),
     kind(34, sort::newest),
+    kind(56, sort::nearest_blocker),
     kind(64, sort::linked_hp),
 ];
 
