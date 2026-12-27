@@ -60,7 +60,7 @@
 | `0x27A9F3C` | 方法在 `libil2cpp.so` 里的 RVA。不带 `0x` 的七八位十六进制数是指令地址 |
 | cs 682524 | `dump/cs/il2cpp.cs` 的行号 |
 
-SO 是 `/root/closure-hook/dump/libil2cpp.so`（`57bac222`）。结论来自静态分析、游戏数据和已有的采集，逐条依据在 `.agent-tools/p5fw/evidence/`（不入库）。没有上设备确认的，见[“未核实的内容”](#40-未核实的内容)。
+SO 是 `/root/closure-hook/dump/libil2cpp.so`（`57bac222`）。结论来自静态分析、游戏数据和已有的采集，逐条依据在 `.agent-tools/archive/p5fw/evidence/`（不入库）。没有上设备确认的，见[“未核实的内容”](#40-未核实的内容)。
 
 ## 1. 一帧怎样走
 
