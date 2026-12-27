@@ -13,6 +13,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 mod attributes;
 mod boards;
+mod sight;
 mod skills;
 mod tiles;
 mod units;

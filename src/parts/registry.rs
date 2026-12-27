@@ -43,6 +43,7 @@ pub(crate) const GLOBAL_BUFFS: &[(&str, super::global::Reader)] = &[
 ];
 use super::env;
 pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
+    ("Mainline12SightManager", env::sight_manager),
     ("Mainline15PrtsManager", env::prts),
     ("TileMarkManager", env::marks),
     ("FeverSystemManager", env::fever),
@@ -51,6 +52,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("UnitBornFinishManager", env::births),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
+    ("EnvTileInfoMaker", env::maker),
     ("EnvToEmitBranch", env::branch),
     ("EnvActionToGlobal", env::global_actions),
     ("EnvActionToTile", env::tile_actions),
@@ -424,6 +426,7 @@ nodes! {
     ("FilterByTargetAttribute",super::node::condition::attribute),
     ("CheckHeightTypeOfCharacterRootTile",super::node::condition::height),
     ("CheckCurrentTileKey",super::node::condition::tile_key),
+    ("CheckTargetRootTileInfoMask",super::node::condition::tile_info),
     ("CheckTargetRootTile",super::node::query::root),
     ("CheckHasEnemyInRange",super::node::query::in_range),
     ("FilterByTargetSpRatio",super::node::condition::sp_ratio),
