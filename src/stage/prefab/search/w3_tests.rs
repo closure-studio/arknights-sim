@@ -294,6 +294,77 @@ fn w3_names_are_substrings_and_rest_filters_only_unblocked_targets() {
 }
 
 #[test]
+fn w3_invalid_parameters_name_the_shipped_field() {
+    for (key, path, field, bad) in [
+        (
+            "character/char_4212_nasti",
+            7178361417577509207,
+            "_motionMask",
+            json!(4),
+        ),
+        (
+            "character/char_4009_irene",
+            1236067826693205315,
+            "_isAnd",
+            json!(2),
+        ),
+        (
+            "character/char_212_ansel",
+            -7984748191914207913,
+            "_postFilter",
+            json!(999),
+        ),
+        (
+            "character/char_4039_horn",
+            -6715448339084035197,
+            "_maxTargetNum",
+            json!(1.5),
+        ),
+        (
+            "skill/skchr_bldsk_2",
+            5932946623601271549,
+            "_excludeSelf",
+            json!(2),
+        ),
+        (
+            "character/char_271_spikes",
+            3821245705451242135,
+            "_hasPriorAbnormalFlag",
+            json!(2),
+        ),
+        (
+            "enemy/enemy_1505_frstar",
+            7712880139332712172,
+            "_extraFilterTypeList",
+            json!([2]),
+        ),
+        (
+            "projectile/projectile_leizi",
+            -7247933102297145595,
+            "_maxTargetModifier",
+            json!([0, 861001998431592197i64]),
+        ),
+    ] {
+        Shipped::sample(key, &[(field, bad)], |_, _, h| {
+            let component = &h.components[&h.ids[&path]];
+            let errors = Faults::read(|f| {
+                if component.name.ends_with("Validator") {
+                    super::ability::read_validator(f, h, component, None, &mut Vec::new())?;
+                } else {
+                    super::selector(f, h, Some(path), component.name.ends_with("TileSelector"))?;
+                }
+                Ok(())
+            })
+            .unwrap_err();
+            assert!(
+                errors.iter().any(|(name, _)| name == field),
+                "{key}: {errors:?}"
+            );
+        });
+    }
+}
+
+#[test]
 fn w3_dangling_selector_settings_report_the_entry() {
     let key = "enemy/enemy_10016_sggint";
     Shipped::sample(
