@@ -1,11 +1,12 @@
-use super::{Site, flag, target};
+use super::{Site, find, flag, one_of, target};
 use crate::engine::{
-    BattleController, Flag,
+    BattleController, By, EnemyState, Flag, Fp, Reason,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::FLAGS;
-use crate::read::{Fields, Object, Result, Rule::Data};
+use crate::parts::target::{Comparison, options::PROFESSIONS};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,28 @@ enum Condition {
     Dice(String),
     Flag(Target, Flag, bool),
     AnyFlag(Target, Vec<i32>),
+    Immune(Target, Flag, bool),
+    Audio(Target, bool),
+    Death(Target, Option<Reason>),
+    Unbalanced(Target),
+    Tag(Target, Option<String>, String),
+    Profession(Target, i32, Option<String>),
+    Hp(Target, Comparison, Threshold),
+    Board {
+        who: Target,
+        buff: Option<String>,
+        key: String,
+        indirect: Option<String>,
+        other: Option<String>,
+        default: Fp,
+        compare: Comparison,
+    },
+}
+
+#[derive(Debug)]
+enum Threshold {
+    Source(Target),
+    Board(String, f32),
 }
 
 pub(in crate::parts) fn dice(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -40,6 +63,124 @@ pub(in crate::parts) fn flags(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         target(o, "_targetType")?,
         o.members("_abnormalFlags", &names, Data("require abnormal flags"))?,
     )))
+}
+
+pub(in crate::parts) fn immune(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Immune(
+        target(o, "_targetType")?,
+        flag(o)?,
+        o.bool("_isUnset")?,
+    )))
+}
+
+pub(in crate::parts) fn audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Audio(
+        target(o, "_target")?,
+        o.word("_audioSignal")?.is_some(),
+    )))
+}
+
+pub(in crate::parts) fn death(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use Reason::*;
+    // Entity.FinishReason (cs 490796), not the reason an ability ended.
+    let reason = one_of(
+        o,
+        "_finishReason",
+        &[
+            ("NONE", None),
+            ("REACH_EXIT", Some(ReachExit)),
+            ("HP_ZERO", Some(HpZero)),
+            ("FALLDOWN", Some(Falldown)),
+            ("WITHDRAW", Some(Withdraw)),
+            ("DEADLIKE_WITHDRAW", Some(DeadlikeWithdraw)),
+            ("SILENT_WITHDRAW", Some(SilentWithdraw)),
+            ("OTHER", Some(Other)),
+            ("HP_ZERO_WITH_NO_SOURCE", Some(HpZeroWithNoSource)),
+            ("REPLACED", Some(Replaced)),
+            ("RESPAWN_SELF", Some(RespawnSelf)),
+            ("MOVE_LIKE_RESPAWN_SELF", Some(MoveLikeRespawnSelf)),
+            ("MOVE_LIKE_RESPAWN_EXTERNAL", Some(MoveLikeRespawnExternal)),
+        ],
+        Data("require an Entity.FinishReason"),
+    )?;
+    Ok(Box::new(Condition::Death(target(o, "_source")?, reason)))
+}
+
+pub(in crate::parts) fn unbalanced(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Unbalanced(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn tag(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Tag(
+        target(o, "_targetType")?,
+        o.word("_bbKey")?,
+        o.word("_filterTag")?.unwrap_or_default(),
+    )))
+}
+
+pub(in crate::parts) fn profession(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    if o.bool("_readProfessionFromBlackboard")? {
+        return Err(o.reject(
+            "_readProfessionFromBlackboard",
+            Data("require a literal profession mask"),
+        ));
+    }
+    // Serialized projectile actions also use comma-separated names without spaces (32D9F40).
+    let mut mask = 0;
+    for group in o.words("_profession")? {
+        for name in group.split(',') {
+            mask |= find(PROFESSIONS, name.trim())
+                .ok_or_else(|| o.reject("_profession", Data("require a ProfessionCategory")))?;
+        }
+    }
+    let sub = if o.bool("_checkSubProfession")? {
+        Some(o.word("_subProfessions")?.unwrap_or_default())
+    } else {
+        o.ignore(Unused::Native, &["_subProfessions"]);
+        None
+    };
+    Ok(Box::new(Condition::Profession(
+        target(o, "_targetType")?,
+        mask,
+        sub,
+    )))
+}
+
+pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let threshold = if o.bool("_useSourceHpRatio")? {
+        o.ignore(Unused::Native, &["_blackboardPrefix", "_value"]);
+        Threshold::Source(target(o, "_sourceType")?)
+    } else {
+        o.ignore(Unused::Native, &["_sourceType"]);
+        let prefix = o
+            .word("_blackboardPrefix")?
+            .unwrap_or_default()
+            .to_lowercase();
+        Threshold::Board(format!("{prefix}hp_ratio"), o.float("_value")?)
+    };
+    Ok(Box::new(Condition::Hp(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        threshold,
+    )))
+}
+
+pub(in crate::parts) fn board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let buff = if o.bool("_anotherBuff")? {
+        Some(o.word("_buffKey")?.unwrap_or_default())
+    } else {
+        o.ignore(Unused::Native, &["_buffKey"]);
+        None
+    };
+    Ok(Box::new(Condition::Board {
+        who: target(o, "_targetType")?,
+        buff,
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        indirect: o.word("_blackboardKeyFromBb")?,
+        other: o.word("_anotherKeyToCompare")?,
+        default: Fp::from(o.int("_valueToCompare")?),
+        compare: Comparison::read(o, "_condType")?,
+    }))
 }
 
 impl ActionNode for Condition {
@@ -68,6 +209,97 @@ impl ActionNode for Condition {
                     .iter()
                     .any(|&i| b.unit(id).has(FLAGS[i as usize].flag))
             }),
+            // 32CEF9C, 27005B8.
+            Self::Immune(who, flag, unset) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.unit(id).attributes.flags.immune(*flag) != *unset),
+            // 3333128: camera culling inside PlayAudioAtPos (26E3B50) cannot change success.
+            Self::Audio(who, signal) => b.action_target(s, *who).is_some() && *signal,
+            // 32F50D4.
+            Self::Death(who, reason) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.unit(id).finish_reason == *reason),
+            // 32F28D8, 2B7ACDC: the current state, not a pending push.
+            Self::Unbalanced(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_enemy(id) && b.enemy(id).state() == Some(EnemyState::Unbalance)
+            }),
+            // 32E1E50: enemy and trap filter tags (2B7F9D0, 2BC2E98), not group tags.
+            Self::Tag(who, key, fallback) => b.action_target(s, *who).is_some_and(|id| {
+                let tag = key
+                    .as_ref()
+                    .and_then(|k| b.board(board).text(k))
+                    .unwrap_or(fallback);
+                if tag.is_empty() {
+                    return false;
+                }
+                let matches = |name: &String| name == tag;
+                if b.is_enemy(id) {
+                    b.enemy(id).tags.iter().any(matches)
+                } else {
+                    b.character_data(id)
+                        .token
+                        .as_ref()
+                        .is_some_and(|t| t.filter_tags.iter().any(matches))
+                }
+            }),
+            // 32DA060, 2BF7BE0.
+            Self::Profession(who, mask, sub) => b.operator(s, *who).is_some_and(|id| {
+                b.profession(id) & !mask == 0
+                    && sub.as_ref().is_none_or(|fallback| {
+                        let names = b.board(board).text("sub_profession").unwrap_or(fallback);
+                        !names.is_empty() && names.contains(&b.character_data(id).sub_profession)
+                    })
+            }),
+            // 32D26C4, 27B2FE4.
+            Self::Hp(who, compare, threshold) => {
+                let ratio = |who| {
+                    let u = b.unit(b.action_target(s, who)?);
+                    Some((u.hp / u.max_hp()).clamp(Fp::from(0), Fp::from(1)))
+                };
+                let Some(lhs) = ratio(*who) else {
+                    return false;
+                };
+                match threshold {
+                    Threshold::Source(source) => {
+                        ratio(*source).is_some_and(|rhs| compare.test(lhs, rhs))
+                    }
+                    Threshold::Board(key, default) => compare.test(lhs, b.fp(board, key, *default)),
+                }
+            }
+            // 32D48EC, 32D4B50: resolve the key before changing boards, then read both sides there.
+            Self::Board {
+                who,
+                buff,
+                key,
+                indirect,
+                other,
+                default,
+                compare,
+            } => {
+                let key = board
+                    .zip(indirect.as_ref())
+                    .and_then(|(h, k)| b.board(Some(h)).text(k))
+                    .unwrap_or(key);
+                let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let board = match buff {
+                    Some(name) => b
+                        .enabled_buffs(id, name, By::Anyone)
+                        .next()
+                        .and_then(|own| b.unit(id).buffs.board(own.uid)),
+                    None => board,
+                };
+                let Some(h) = board else {
+                    return false;
+                };
+                let rhs = other
+                    .as_ref()
+                    .and_then(|k| b.board(Some(h)).number(k))
+                    .map(Fp::from_float)
+                    .unwrap_or(*default);
+                compare.test(b.fp(Some(h), key, 0.), rhs)
+            }
         }
     }
 }

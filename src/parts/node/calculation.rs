@@ -19,6 +19,13 @@ enum Op {
         text: bool,
         value: f32,
     },
+    Modify {
+        key: String,
+        from: Option<String>,
+        value: f32,
+        add: bool,
+        check: bool,
+    },
     Calculate(Box<Calculation>),
 }
 #[derive(Debug)]
@@ -64,6 +71,15 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         copy: o.word("_copyFromKey")?,
         text: o.bool("_assignString")?,
         value: o.float("_value")?,
+    }))
+}
+pub(in crate::parts) fn modify(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Modify {
+        key: o.word("_blackboardKeys")?.unwrap_or_default(),
+        from: o.word("_fromBlackboardKeys")?,
+        value: o.float("_value")?,
+        add: o.bool("_addBasedOriginValue")?,
+        check: o.bool("_checkFromBlackboardValue")?,
     }))
 }
 pub(in crate::parts) fn calculate(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -157,6 +173,29 @@ impl ActionNode for Op {
                     Value::Number(copy.as_ref().and_then(|k| bb.number(k)).unwrap_or(*value))
                 };
                 b.write(Some(&h), &key, v);
+                true
+            }
+            // 3337EB4: ContainsKey accepts text, TryGetFP does not. Only a copied FP can be added.
+            Self::Modify {
+                key,
+                from,
+                value,
+                add,
+                check,
+            } => {
+                if key.is_empty() || src.is_none() {
+                    return false;
+                }
+                let bb = b.board(src);
+                if *check && !from.as_ref().is_some_and(|k| bb.has(k)) {
+                    return false;
+                }
+                let number = match from.as_ref().and_then(|k| bb.number(k)).map(Fp::from_float) {
+                    Some(n) if *add => (n + b.fp(src, key, 0.)).as_float(),
+                    Some(n) => n.as_float(),
+                    None => *value,
+                };
+                b.write(src, key, Value::Number(number));
                 true
             }
             Self::Calculate(c) => {
