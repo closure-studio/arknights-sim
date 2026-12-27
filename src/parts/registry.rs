@@ -861,8 +861,16 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::all,
     },
     TileFilter {
+        number: 2,
+        shorten: tile::without_character,
+    },
+    TileFilter {
         number: 7,
         shorten: tile::enemy_then_nearest,
+    },
+    TileFilter {
+        number: 8,
+        shorten: tile::preferred,
     },
 ];
 

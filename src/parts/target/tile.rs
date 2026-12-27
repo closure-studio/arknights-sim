@@ -19,6 +19,66 @@ const BLACKLIST: [&str; 4] = ["tile_start", "tile_end", "tile_telin", "tile_telo
 /// ALL: it leaves the tiles as they are (2B2EA14).
 pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut Vec<GridPosition>) {}
 
+#[derive(Debug)]
+struct CharacterFilter {
+    all: bool,
+    exclude_camouflaged: bool,
+    keys: Vec<String>,
+    random: bool,
+}
+
+/// _DoFilter 2B2FD24 and _CheckCharacter 2B3BCA8. An enemy on the tile is not its Character.
+pub(in crate::parts) fn without_character(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let filter = selector.own.get::<Arc<CharacterFilter>>();
+    tiles.retain(|&at| {
+        !b.bottom(at).is_some_and(|id| {
+            filter.all
+                || selector.options.as_ref().is_some_and(|o| o.verify(b, id))
+                    && !(filter.exclude_camouflaged && b.is_camouflaged(id))
+        })
+    });
+}
+
+/// 2B2FC7C, 2B31950, 2B327C0. Both branches shuffle before testing the preferred keys.
+pub(in crate::parts) fn preferred(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    without_character(b, s, tiles);
+    let count = tiles.len();
+    b.random_imp().shuffle(tiles, count);
+    let selector = b.selector(s);
+    let filter = selector.own.get::<Arc<CharacterFilter>>();
+    let most = selector.given.most.min(count);
+    if filter.random {
+        tiles.retain(|&at| filter.keys.iter().any(|k| k == &*b.tile(at).key));
+        let count = tiles.len();
+        b.random_imp().shuffle(tiles, count);
+        tiles.truncate(most);
+    } else {
+        let mut matched = 0;
+        for key in &filter.keys {
+            for i in 0..count {
+                if matched == most {
+                    break;
+                }
+                let at = tiles[i];
+                if key == &*b.tile(at).key || b.bottom(at).is_some_and(|id| b.unit_key(id) == key) {
+                    tiles.swap(matched, i);
+                    matched += 1;
+                }
+            }
+        }
+        tiles.truncate(matched);
+    }
+}
+
 /// 2B306B4–2B34E88. The nearest pass also runs with an empty first slice.
 pub(in crate::parts) fn enemy_then_nearest(
     b: &mut BattleController,
@@ -225,7 +285,8 @@ struct Tiles {
     filter: &'static TileFilter,
     targets: Option<Arc<OptionsData>>,
     check_hit: bool,
-    /// Unless `_ignoreBlackList`.
+    characters: Option<Arc<CharacterFilter>>,
+    /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
     excludes_own: bool,
     /// `_alwaysRandomInTheEnd`.
@@ -287,14 +348,44 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
     }
     let most = most?;
     let filter = filter?;
-    // 2B3B3A4: the sort is off and the only admitted filters are ALL and 7.
+    let (keys, random, all) = if filter.number == 8 {
+        let random = f.truth("_randomBeforeShrink")?;
+        if random {
+            f.ignore(Unused::Native, &["_tileSortType"]);
+        } else if f.whole("_tileSortType")? != 0 {
+            return Err(f.reject("_tileSortType", Scope("require unsorted tile preferences")));
+        }
+        (
+            f.words("_tileOrTokenIdListPreferred")?,
+            random,
+            f.truth("_excludeAllCharacter")?,
+        )
+    } else {
+        f.ignore(
+            Unused::Native,
+            &[
+                "_tileOrTokenIdListPreferred",
+                "_tileSortType",
+                "_excludeAllCharacter",
+                "_randomBeforeShrink",
+            ],
+        );
+        (Vec::new(), false, false)
+    };
+    let characters = if matches!(filter.number, 2 | 8) {
+        Some(Arc::new(CharacterFilter {
+            all,
+            keys,
+            random,
+            exclude_camouflaged: f.truth("_excludeCamouflagCharacter")?,
+        }))
+    } else {
+        f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
+        None
+    };
     f.ignore(
         Unused::Native,
         &[
-            "_tileOrTokenIdListPreferred",
-            "_tileSortType",
-            "_excludeAllCharacter",
-            "_randomBeforeShrink",
             "_fixedDistance",
             "_blackboardKey",
             "_chrBuffKey",
@@ -304,12 +395,11 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
             "_enemyKeys",
             "_filterBlackboardKey",
             "_blackboardKeys",
-            "_excludeCamouflagCharacter",
             "_ownerRespawnSelfBuildCheckParams",
             "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
         ],
     );
-    let (targets, check_hit) = if filter.number == 7 {
+    let (targets, check_hit) = if filter.number == 7 || characters.is_some() && !all {
         if f.truth("_needProfessionMask")? {
             return Err(f.reject(
                 "_needProfessionMask",
@@ -359,7 +449,8 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
         options: options.expect("it has been read"),
         most: if limited? { most } else { MOST },
         filter,
-        blacklist: !blacklist?,
+        characters,
+        blacklist: blacklist?,
         excludes_own: excludes_own?,
         shuffles: shuffles?,
         ignores_hit_range: ignores_hit_range?,
@@ -384,6 +475,12 @@ impl SelectorClass for Tiles {
         }
     }
     fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        if let Some(filter) = &self.characters {
+            let state = &mut b.selector_mut(s).own;
+            if state.find::<Arc<CharacterFilter>>().is_none() {
+                state.add(filter.clone());
+            }
+        }
         if self.cover.is_none() || b.selector(s).listening {
             return;
         }
