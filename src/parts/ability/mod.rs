@@ -10,6 +10,9 @@ pub(crate) mod passive;
 pub(crate) mod projectile_aura;
 pub(crate) mod ranged;
 pub(crate) mod read;
+#[cfg(test)]
+mod tests;
 pub(crate) mod tile;
 pub(crate) mod toggle;
 pub(crate) mod trace;
+pub(crate) mod wrapper;

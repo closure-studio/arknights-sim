@@ -62,7 +62,7 @@ fn jobs_mut<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Jobs {
 fn child(b: &BattleController, a: &AbilityRef, i: usize) -> AbilityRef {
     b.ability(a).children[i].0.clone()
 }
-fn children(b: &BattleController, a: &AbilityRef) -> Vec<AbilityRef> {
+pub(super) fn children(b: &BattleController, a: &AbilityRef) -> Vec<AbilityRef> {
     b.ability(a)
         .children
         .iter()

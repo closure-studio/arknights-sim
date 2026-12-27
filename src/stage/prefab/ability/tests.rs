@@ -117,6 +117,13 @@ fn shipped_component_readers() {
             "sktok_beewax",
             6927881506065636496,
         ),
+        ("ActionToOwner", "enemy_10075_mpwrj", -2470850090434906687),
+        ("BuffDuringCasting", "skchr_pinecn_1", 5273609396462033418),
+        (
+            "BuffDuringCastingFixed",
+            "enemy_2090_skzjbc",
+            1714448674687758424,
+        ),
         (
             "SharedCharacterRangeBehaviour",
             "char_4228_closur",
@@ -143,9 +150,39 @@ fn shipped_component_readers() {
             9037433966920397808,
         ),
         (
+            "ActiveAbilityWrapper",
+            "char_4000_jnight",
+            -4874057349638984718,
+        ),
+        (
+            "ToggleableOnlyOncePassiveBuffAbility",
+            "enemy_1503_talula",
+            -6202890692967067911,
+        ),
+        (
+            "AdjacentAllyToggleChecker",
+            "char_478_kirara",
+            -4570588822173718340,
+        ),
+        (
+            "AdvancedCompoundToggleChecker",
+            "enemy_1009_lurker",
+            1915533585889569724,
+        ),
+        (
+            "HpRatioToggleChecker",
+            "enemy_1025_reveng",
+            3385435100866962057,
+        ),
+        (
             "ThreePartChannelingAnimation",
             "enemy_10002_trtrsl",
             -4303995148391469397,
+        ),
+        (
+            "ThreePartOneshotAnimation",
+            "char_208_melan",
+            8163500864054691301,
         ),
         (
             "AnimatedActionToTargetAbility",
@@ -200,6 +237,7 @@ fn shipped_component_readers() {
             "enemy_10196_ubba",
             8672848280956713094,
         ),
+        ("RandomAuraAbility", "char_103_angel", -442373514342659821),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");

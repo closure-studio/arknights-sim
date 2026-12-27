@@ -40,7 +40,7 @@ pub(in crate::parts) fn linked_hp(
 }
 
 /// Entity.hpRatio 27B2FE4.
-pub(super) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
+pub(in crate::parts) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
     let unit = battle.unit(id);
     (unit.hp / unit.max_hp()).clamp(Fp::from(0), Fp::from(1))
 }

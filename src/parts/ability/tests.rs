@@ -1,0 +1,513 @@
+//! Shipped abilities on a unit of a battle, with what stands beside them in their prefabs.
+use crate::engine::{Arg, By};
+use crate::engine::{
+    Attribute, BattleController, Blackboard, BlackboardValue, Fp, InstanceId, Modifier, ObjectPtr,
+    RangeOptions, Reason, UnitEvent, context::AttackInfo, edited_neighbours,
+};
+use crate::entity::{
+    AbilityEvent, AbilityRef, Assignment, BuffTemplate, Character as Operator, DamageType, Family,
+};
+use crate::parts::NODES;
+use crate::parts::buff::BuffTable;
+use crate::parts::node::{Subject, Templates, User};
+use crate::read::Log;
+use crate::stage::AssetKind::{self, Character, DynamicAbility, Enemy, Module, Skill};
+use crate::stage::PrefabData;
+use crate::stage::prefab::shipped::Shipped;
+use crate::trace::{Event, Record};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
+
+static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
+
+/// What the buffs of these tests do, for the battle of others.
+static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (data, file) = (
+        root.join("data"),
+        Path::new("battle/buff_template_data.json"),
+    );
+    let raw = serde_json::from_slice(&std::fs::read(data.join(file)).unwrap()).unwrap();
+    let prefabs = PrefabData::open(&root.join("prefab_data")).unwrap();
+    let (buffs, breaks) = (BuffTable::new(&data), BTreeMap::new());
+    let mut all = Templates::new(NODES, &raw, (&buffs, &breaks), (&data, &prefabs));
+    let log = Log::default();
+    let user = User {
+        log: &log,
+        file,
+        path: "",
+    };
+    let own = Subject { own: true };
+    let failed = ["empty", "fartth_t_1", "switch_mode_restart_fsm"].map(|name| {
+        all.read(&[(name, own)], &Blackboard::default(), user)
+            .is_err()
+    });
+    let read = all.read;
+    assert_eq!(failed, [false; 3], "{:?}", log.failures());
+    read
+});
+
+/// The first ability `class` of a prefab, attached to the unit `id` with this board.
+fn attach(
+    b: &mut BattleController,
+    id: InstanceId,
+    from: (AssetKind, &str, &str),
+    board: &[(&str, f32)],
+) -> AbilityRef {
+    attach_of(&SHIPPED, b, id, from, board)
+}
+fn attach_of(
+    shipped: &Shipped,
+    b: &mut BattleController,
+    id: InstanceId,
+    (kind, key, class): (AssetKind, &str, &str),
+    board: &[(&str, f32)],
+) -> AbilityRef {
+    let found = shipped.ability(kind, key, class);
+    let found = found.unwrap_or_else(|e| panic!("{key} {class}: {e}"));
+    b.unit_mut(id).searches = Arc::new(found.searches);
+    b.set_up_searches(id);
+    let mut specs = found.specs;
+    // The object of a skill is only on during the skill.
+    specs.iter_mut().for_each(|spec| spec.active = true);
+    let a = b.make_abilities(id, &specs).pop().unwrap();
+    let mut own = Blackboard::default();
+    for &(key, value) in board {
+        own.put(key, BlackboardValue::Number(value));
+    }
+    let data = Assignment {
+        family: Family::General,
+        signal: None,
+        board: Arc::new(own),
+        range: RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+    };
+    b.give_ability(&a, id, &data);
+    b.attach_ability(&a, id, false);
+    a
+}
+/// How many buffs with this key act on the unit.
+fn buffs(b: &BattleController, id: InstanceId, key: &str) -> usize {
+    b.enabled_buffs(id, key, By::Anyone).count()
+}
+/// Two operators, one next to the other.
+fn two() -> (BattleController, InstanceId, InstanceId) {
+    edited_neighbours(|run| run.templates.extend(KNOWN.clone()))
+}
+/// An operator and an enemy of the same battle.
+fn both() -> (BattleController, InstanceId, InstanceId) {
+    let (b, operator, _) = two();
+    let enemy = b.enemies().next().unwrap().0;
+    (b, operator, enemy)
+}
+/// A cast on this target, without waiting for the cooldown.
+fn cast(b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+    b.ability_mut(a).cooldown.make_ready();
+    assert!(b.cast_on(a, Some(target), None, false));
+}
+fn frames(b: &mut BattleController, count: u32) {
+    for _ in 0..count {
+        b.on_tick(|_, _| {});
+    }
+}
+
+/// 3118ED4, 31190AC and 31191F4, 3119448, 31195F8.
+#[test]
+fn casting_buffs_last_from_the_start_of_a_cast_to_its_finish() {
+    let pinecn = (Skill, "skchr_pinecn_1", "MeleeAttack");
+    let skzjbc = (Enemy, "enemy_2090_skzjbc", "EmptyAnimatedAbility");
+    for (from, key, pierces, stays, casts) in [
+        (pinecn, "pinecn_s_1", 250, 1, 0),
+        (skzjbc, "skzjbc_during_skill", 0, 0, 2),
+    ] {
+        let (mut b, id, target) = both();
+        let board = [("def_penetrate_fixed", 250.), ("duration", 5.)];
+        let a = attach(&mut b, id, from, &board);
+        let state = |b: &BattleController| {
+            let pierce = b.unit(id).get(Attribute::DefPenetrateFixed);
+            (buffs(b, id, key), pierce)
+        };
+        let (on, off) = ((1, Fp::from(pierces)), (0, Fp::from(0)));
+        assert_eq!(state(&b), off, "{key}");
+        // On before the predelay already. A new cast replaces the buff of the running one.
+        cast(&mut b, &a, target);
+        assert_eq!(state(&b), on, "{key}");
+        for _ in 0..casts {
+            assert!(b.cast_at(&a, (0., 0.), None, false));
+            assert_eq!(state(&b), on, "{key}");
+        }
+        b.interrupt_ability(&a);
+        assert_eq!(state(&b), off, "{key}");
+        // With `_interruptAbilityOnDetach` 0 a detach discards the cast without finishing it.
+        assert!(!b.ability(&a).meta.interrupt_on_detach);
+        cast(&mut b, &a, target);
+        b.detach_ability(&a);
+        assert_eq!(buffs(&b, id, key), stays, "{key}");
+    }
+}
+
+/// 31101BC: enemy_10075_mpwrj kills itself at SPELL_END (5), which a cast that is cut before its hit never reaches.
+#[test]
+fn actions_to_the_owner_wait_for_their_event() {
+    for (cut, alive) in [(false, false), (true, true)] {
+        let (mut b, target, id) = both();
+        let boom = (Enemy, "enemy_10075_mpwrj", "MeleeAttack");
+        let a = attach(&mut b, id, boom, &[("duration", 2.)]);
+        assert!(b.cast_on(&a, Some(target), None, false));
+        if cut {
+            b.interrupt_ability(&a);
+        }
+        for _ in 0..90 {
+            if !b.alive(id) {
+                break;
+            }
+            b.emit(UnitEvent::Attack, id, Arg::Nothing);
+            frames(&mut b, 1);
+        }
+        assert_eq!(b.alive(id), alive);
+    }
+}
+
+/// skchr_siege_2 gains its `cost` at CAST_START (2) and has `_onlyRunOnce`, which counts within one cast (3110154).
+#[test]
+fn actions_that_run_once_come_back_with_the_next_cast() {
+    let (mut b, id, target) = both();
+    let from = (Skill, "skchr_siege_2", "MeleeAttack");
+    let a = attach(&mut b, id, from, &[("cost", 5.), ("duration", 1.)]);
+    let start = b.trace().unwrap().len();
+    let gains = |b: &BattleController| -> Vec<i32> {
+        let rows = b.trace().unwrap()[start..].iter();
+        let gain = |row: &Record| match row.event {
+            Event::CostMod { delta, .. } => Some(delta),
+            _ => None,
+        };
+        rows.filter_map(gain).collect()
+    };
+    cast(&mut b, &a, target);
+    assert_eq!(gains(&b), [5]);
+    b.ability_event(&a, AbilityEvent::CastStart);
+    assert_eq!(gains(&b), [5]);
+    b.interrupt_ability(&a);
+    cast(&mut b, &a, target);
+    assert_eq!(gains(&b), [5, 5]);
+}
+
+const TOGGLE: &str = "ToggleablePassiveBuffAbility";
+
+/// Frames in which the ability ticks too, as it is none of the unit's own.
+fn pass(b: &mut BattleController, a: &AbilityRef, count: u32) {
+    for _ in 0..count {
+        frames(b, 1);
+        b.tick_ability(a, b.delta_play_time_fp());
+    }
+}
+/// `source` heals `target`, or hurts it by a negative `value`.
+fn change_hp(b: &mut BattleController, source: InstanceId, target: InstanceId, value: i32) {
+    let (by, to) = (Some(ObjectPtr::new(b, source)), ObjectPtr::new(b, target));
+    let mut modifier = Modifier::heal(Fp::from(value.abs()), by, to);
+    if value < 0 {
+        let info = AttackInfo::new(Fp::from(-value), DamageType::Pure, Fp::from(1));
+        modifier = Modifier::damage(Fp::from(-value), &info, by, to);
+    }
+    b.apply_modifier(target, &mut modifier, true);
+}
+
+/// 309B334 and 309AA64: enemy_1009_lurker hides. A hit that it deals shows it, and another one before the end of
+/// `delay` puts the end off. While it is blocked, every frame does.
+#[test]
+fn a_compound_toggle_comes_back_a_delay_after_the_last_thing_that_turned_it_off() {
+    let (mut b, target, id) = both();
+    let lurker = (Enemy, "enemy_1009_lurker", TOGGLE);
+    let a = attach(&mut b, id, lurker, &[("delay", 1.)]);
+    let hidden = |b: &BattleController| buffs(b, id, "talent_1") == 1;
+    pass(&mut b, &a, 5);
+    assert!(hidden(&b));
+    change_hp(&mut b, target, id, -1);
+    assert!(hidden(&b), "only what it deals counts");
+    change_hp(&mut b, id, target, -1);
+    assert!(!hidden(&b));
+    pass(&mut b, &a, 20);
+    change_hp(&mut b, id, target, -1);
+    pass(&mut b, &a, 29);
+    assert!(!hidden(&b));
+    pass(&mut b, &a, 2);
+    assert!(hidden(&b));
+
+    b.enemy_mut(id).blocker = ObjectPtr::new(&b, target);
+    b.tick_ability(&a, b.delta_play_time_fp());
+    assert!(!hidden(&b));
+    b.enemy_mut(id).blocker = ObjectPtr::NULL;
+    pass(&mut b, &a, 29);
+    assert!(!hidden(&b));
+    pass(&mut b, &a, 2);
+    assert!(hidden(&b));
+    b.detach_ability(&a);
+    change_hp(&mut b, id, target, -1);
+    assert!(!hidden(&b));
+}
+
+/// 309B420 asks isHeal of what it deals, for which char_402_tuye alone asks: here enemy_1009_lurker does. 309B668 asks
+/// isDamage and a realDelta of what it takes. char_430_fartth starts off (`_isInitToggled` 0).
+#[test]
+fn a_compound_toggle_tells_what_its_owner_deals_or_takes_apart() {
+    const CHECKER: &str = "AdvancedCompoundToggleChecker";
+    let lurker = (Enemy, "enemy_1009_lurker", TOGGLE);
+    let mut healer = Shipped::open();
+    for (field, value) in [("_disableWhenAttack", 0), ("_disableWhenOutputHeal", 1)] {
+        healer.set(lurker.0, lurker.1, (CHECKER, field), json!(value));
+    }
+    let fartth = (Character, "char_430_fartth", TOGGLE);
+    for (shipped, from, key, starts, deals) in [
+        (&healer, lurker, "talent_1", 1, true),
+        (&*SHIPPED, fartth, "fartth_t_1", 0, false),
+    ] {
+        let (mut b, id, enemy) = both();
+        let a = attach_of(shipped, &mut b, id, from, &[("delay", 0.5)]);
+        assert_eq!(buffs(&b, id, key), starts, "{key}");
+        pass(&mut b, &a, 16);
+        assert_eq!(buffs(&b, id, key), 1, "{key}");
+        let (source, stays, ends) = if deals { (id, -1, 1) } else { (enemy, 1, -1) };
+        change_hp(&mut b, source, id, stays);
+        assert_eq!(buffs(&b, id, key), 1, "{key}");
+        change_hp(&mut b, source, id, ends);
+        assert_eq!(buffs(&b, id, key), 0, "{key}");
+    }
+}
+
+/// char_293_thorns gives up its recovery in the states ATTACK and COMBAT (2B5D9D8, 2B5DA64).
+#[test]
+fn a_compound_toggle_is_off_while_its_owner_attacks() {
+    let (mut b, id, _) = both();
+    let thorns = (Character, "char_293_thorns", TOGGLE);
+    let a = attach(&mut b, id, thorns, &[("delay", 0.1)]);
+    let mut seen = [0; 2];
+    for _ in 0..600 {
+        pass(&mut b, &a, 1);
+        let state = b.unit(id).machine.current();
+        let attacks = [Operator::ATTACK, Operator::COMBAT].contains(&state);
+        if attacks {
+            assert_eq!(buffs(&b, id, "thorns_t_2"), 0);
+        }
+        seen[usize::from(attacks)] += buffs(&b, id, "thorns_t_2");
+        seen[1] += usize::from(attacks);
+    }
+    assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
+}
+
+/// 30A0A8C and 30A0CB4: enemy_1025_reveng is strong from half its HP down. enemy_1264_durgrd starts off
+/// (`_setInitialToggle`), turns on below full HP and never off again.
+#[test]
+fn an_hp_ratio_toggle_follows_its_bounds_or_changes_once() {
+    let reveng = (Enemy, "enemy_1025_reveng", TOGGLE);
+    let durgrd = (Enemy, "enemy_1264_durgrd", TOGGLE);
+    for (from, key, ratios) in [
+        (
+            reveng,
+            "reveng_t_atkup",
+            [(1., 0), (0.51, 0), (0.5, 1), (0.51, 0)],
+        ),
+        (
+            durgrd,
+            "enemy_durgrd_t",
+            [(1., 0), (0.99, 1), (1., 1), (0.5, 1)],
+        ),
+    ] {
+        let (mut b, _, id) = both();
+        let rage = [
+            ("attack_speed", 100.),
+            ("move_speed", 1.),
+            ("duration", 30.),
+        ];
+        let a = attach(&mut b, id, from, &rage);
+        for (ratio, on) in ratios {
+            b.unit_mut(id).hp = b.unit(id).max_hp() * Fp::from_float(ratio);
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!(buffs(&b, id, key), on, "{key} {ratio}");
+        }
+    }
+}
+
+/// 30A58FC: enemy_1503_talula rages once below half its HP. The plain toggle would rage again.
+#[test]
+fn a_toggle_that_turns_only_once_gives_its_buffs_no_second_time() {
+    let (mut b, _, id) = both();
+    let talula = (
+        Enemy,
+        "enemy_1503_talula",
+        "ToggleableOnlyOncePassiveBuffAbility",
+    );
+    let a = attach(&mut b, id, talula, &[]);
+    for (ratio, on) in [(1., 0), (0.5, 1), (1., 0), (0.5, 0)] {
+        b.unit_mut(id).hp = b.unit(id).max_hp() * Fp::from_float(ratio);
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(buffs(&b, id, "ftrtal_t[rage]"), on, "{ratio}");
+    }
+    // Its next life is a new one (30A5784).
+    let data = Assignment {
+        family: Family::General,
+        signal: None,
+        board: Arc::default(),
+        range: b.ability(&a).range.clone(),
+    };
+    b.detach_ability(&a);
+    b.give_ability(&a, id, &data);
+    b.attach_ability(&a, id, false);
+    assert_eq!(buffs(&b, id, "ftrtal_t[rage]"), 1);
+}
+
+/// 3098CAC, on an operator with one next to it who then leaves: 3098FF8 answers in the same frame.
+#[test]
+fn a_neighbour_toggle_changes_as_one_leaves() {
+    let kirara = (Character, "char_478_kirara", TOGGLE);
+    let crosly = (Module, "crosly_equip_2_1_p1", TOGGLE);
+    let alone = (DynamicAbility, "atkup[noallyinrange]", TOGGLE);
+    let mut grounded = Shipped::open();
+    for field in ["_needBuildableType", "_buildableType"] {
+        let field = ("AdjacentAllyToggleChecker", field);
+        grounded.set(alone.0, alone.1, field, json!(1));
+    }
+    for (shipped, from, key, second, beside, after) in [
+        // All others are two or more away, along the longer axis.
+        (&*SHIPPED, kirara, "kirara_t_2", false, 0, 1),
+        // None is within one step (`_reverseToggle`).
+        (&*SHIPPED, crosly, "crosly_e_003_tr", false, 0, 1),
+        // None is on the tiles of x-5.
+        (&*SHIPPED, alone, "[g]attack_speed_up", false, 0, 1),
+        // None of them can stand on the ground, as swire_equip_1_2_p1 asks: the first one can, but not the second.
+        (&grounded, alone, "[g]attack_speed_up", true, 0, 1),
+        (&grounded, alone, "[g]attack_speed_up", false, 1, 1),
+    ] {
+        let (mut b, first, other) = two();
+        let (id, leaves) = if second {
+            (other, first)
+        } else {
+            (first, other)
+        };
+        attach_of(shipped, &mut b, id, from, &[]);
+        assert_eq!(buffs(&b, id, key), beside, "{key} {second}");
+        b.finish_me(leaves, Reason::Withdraw);
+        assert_eq!(buffs(&b, id, key), after, "{key} {second}");
+    }
+}
+
+/// 306D6E4, 306D884 and 306CF58: the global aura of char_286_cast3 is there for the `duration` of a cast, or until
+/// it is cut. With `_isInfinity` (306D4CC) only the latter ends it.
+#[test]
+fn a_wrapped_ability_is_attached_while_the_cast_lasts() {
+    const WRAPPER: &str = "ActiveAbilityWrapper";
+    let cast3 = (Character, "char_286_cast3", WRAPPER);
+    let mut endless = Shipped::open();
+    endless.set(cast3.0, cast3.1, (WRAPPER, "_isInfinity"), json!(1));
+    for (shipped, stays) in [(&*SHIPPED, 0), (&endless, 1)] {
+        let (mut b, id, _) = both();
+        let on = |b: &BattleController| buffs(b, id, "guard1_t_1");
+        let a = attach_of(shipped, &mut b, id, cast3, &[("duration", 1.)]);
+        pass(&mut b, &a, 5);
+        assert_eq!(on(&b), 0);
+        assert!(b.cast_at(&a, (0., 0.), None, false));
+        pass(&mut b, &a, 28);
+        assert_eq!(on(&b), 1);
+        pass(&mut b, &a, 4);
+        assert_eq!(on(&b), stays);
+        b.interrupt_ability(&a);
+        assert!(b.cast_at(&a, (0., 0.), None, false));
+        pass(&mut b, &a, 2);
+        assert_eq!(on(&b), 1);
+        b.interrupt_ability(&a);
+        assert_eq!(on(&b), 0);
+    }
+}
+
+/// The aura of char_103_angel on one of four enemies: `_maxNum` 1 beside the owner, which it includes.
+const ANGEL: (AssetKind, &str, &str) = (Character, "char_103_angel", "RandomAuraAbility");
+fn crowd() -> (BattleController, AbilityRef, [InstanceId; 4]) {
+    let (mut b, ..) = both();
+    let alive = |b: &BattleController| -> Vec<_> {
+        let all = b.enemies().map(|(id, _)| id);
+        all.filter(|&id| b.alive(id)).collect()
+    };
+    for _ in 0..3000 {
+        if alive(&b).len() >= 4 {
+            break;
+        }
+        frames(&mut b, 1);
+    }
+    let all: [_; 4] = alive(&b)[..4].try_into().unwrap();
+    let a = attach(&mut b, all[0], ANGEL, &[("atk", 0.08), ("max_hp", 0.13)]);
+    // The test alone says who enters.
+    b.unwatch_range(&a);
+    (b, a, all)
+}
+
+/// 30834D8 and 3083094: the owner has it at once. Those of the first frame wait for the next one, whichever way they
+/// come in, and the draw of randomImp among them takes one. Whoever comes after it finds no room, and nor does it
+/// make any that the chosen one leaves.
+#[test]
+fn a_random_aura_draws_among_those_that_entered_first() {
+    let has = |b: &BattleController, id| buffs(b, id, "angel_t_2");
+    let mut drawn = Vec::new();
+    for draws in 0..6 {
+        let (mut b, a, [own, mut rest @ ..]) = crowd();
+        assert_eq!(has(&b, own), 1);
+        for _ in 0..draws {
+            b.random_imp().next();
+        }
+        rest.sort_by_key(|&id| b.instance_uid(id));
+        let mut order = rest;
+        b.clone().random_imp().shuffle(&mut order, 3);
+        for turned in [false, true] {
+            let mut b = b.clone();
+            if turned {
+                rest.reverse();
+            }
+            rest.iter().for_each(|&id| b.contact(&a, id, true));
+            assert_eq!(rest.map(|id| has(&b, id)), [0; 3]);
+            frames(&mut b, 1);
+            assert_eq!(
+                rest.map(|id| has(&b, id)),
+                rest.map(|id| usize::from(id == order[0]))
+            );
+            b.contact(&a, order[0], false);
+            for id in order {
+                b.contact(&a, id, true);
+                assert_eq!(has(&b, id), 0);
+            }
+            assert_eq!(has(&b, own), 1);
+        }
+        drawn.push(rest.iter().position(|&id| id == order[0]));
+    }
+    drawn.dedup();
+    assert!(drawn.len() > 1, "{drawn:?}");
+}
+
+/// The first batch is over even if nobody of it is left: the next one has the room at once. A detach settles a batch
+/// that still waits (3082F84) and then takes all back.
+#[test]
+fn a_random_aura_settles_its_first_batch_once() {
+    let has = |b: &BattleController, id| buffs(b, id, "angel_t_2");
+    let (mut b, a, [own, gone, next, last]) = crowd();
+    let mut early = b.clone();
+    b.contact(&a, gone, true);
+    b.finish_me(gone, Reason::Withdraw);
+    frames(&mut b, 1);
+    b.contact(&a, next, true);
+    b.contact(&a, last, true);
+    assert_eq!([next, last].map(|id| has(&b, id)), [1, 0]);
+    b.detach_ability(&a);
+    assert_eq!([own, next].map(|id| has(&b, id)), [0; 2]);
+
+    early.contact(&a, next, true);
+    let from = early.trace().unwrap().len();
+    early.detach_ability(&a);
+    let rows = early.trace().unwrap()[from..].iter();
+    let given =
+        rows.filter(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "angel_t_2"));
+    assert_eq!(given.count(), 1);
+    assert_eq!([own, next].map(|id| has(&early, id)), [0; 2]);
+    frames(&mut early, 2);
+    assert_eq!(has(&early, next), 0);
+}

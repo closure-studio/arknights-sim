@@ -3,7 +3,7 @@
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
-    action, attack, aura, buff, group, heal, passive, projectile_aura, tile, toggle, trace,
+    action, attack, aura, buff, group, heal, passive, projectile_aura, tile, toggle, trace, wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -14,8 +14,8 @@ use crate::entity::{
     AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, SelectorId, TargetSource,
     TargetTiming, TriggerId,
 };
-use crate::parts::behaviour::{animation, buff as hook, counter, scale};
-use crate::parts::checker::{Blocked, Checker};
+use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale};
+use crate::parts::checker::{self, Blocked, Checker};
 use crate::read::Rule::{self, Abilities, Data};
 use crate::read::{Fields, Reader, Result, Topic, Unused, every};
 use std::sync::Arc;
@@ -31,7 +31,13 @@ pub(crate) trait AbilityRow: Fields {
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
     fn seconds(&self, name: &'static str) -> Result<Fp>;
     fn animation_key(&self) -> Result<Arc<str>>;
-    fn animation_keys(&mut self, keys: &[Arc<str>], ends: &[Arc<str>], timed: bool);
+    /// The clips it plays, each with its field, and the ones after them that need no timing.
+    fn animation_keys(
+        &mut self,
+        keys: &[(&'static str, &Arc<str>)],
+        ends: &[Arc<str>],
+        timed: bool,
+    );
     fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
     /// Its `_actions`.
     fn actions(&mut self) -> Result<ActionList>;
@@ -163,13 +169,18 @@ impl Row<'_> {
             self.text("_downAnimKey")?.into(),
             self.text("_upAnimKey")?.into(),
         ];
+        let [key, down, up] = &keys;
         let ends = [
             self.text("_endAnimKey")?.into(),
             self.text("_downEndAnimKey")?.into(),
             self.text("_upEndAnimKey")?.into(),
         ];
         self.animation_keys(
-            &keys,
+            &[
+                ("_animKey", key),
+                ("_downAnimKey", down),
+                ("_upAnimKey", up),
+            ],
             &ends,
             base.event || matches!(clock, Clock::Animation),
         );
@@ -583,6 +594,18 @@ pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
         escape: Fp::from_float(r.real("_escapeTime")?),
     }))
 }
+pub(in crate::parts) fn wrapper(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_wrappedAbilities")?;
+    // It would replace the lifetime (306D1D0).
+    r.flags(Abilities, &[("_enableUpdateCooldown", 0)]);
+    let key = r.text("_durationKey")?;
+    let key = if key.is_empty() { "duration" } else { &key };
+    Ok(Arc::new(wrapper::Wrapper {
+        base: r.easy()?,
+        duration: (!r.truth("_isInfinity")?).then_some(key.into()),
+        pre: Fp::from_float(r.real("_preDelay")?),
+    }))
+}
 pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
     let mut random = (0., 0.);
     r.below("_traceRandomOffset", &mut |v| {
@@ -648,16 +671,22 @@ pub(in crate::parts) fn attachment(r: &mut Row<'_>) -> Result<Class> {
     }))
 }
 pub(in crate::parts) fn toggle(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(switch(r)?))
+}
+pub(in crate::parts) fn toggle_once(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(toggle::Once(switch(r)?)))
+}
+fn switch(r: &mut Row<'_>) -> Result<toggle::Toggle> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
     let checker = r.checker("_checker");
-    Ok(Arc::new(toggle::Toggle {
+    Ok(toggle::Toggle {
         checker: checker?,
         inverse: r.truth("_isInverseToggle")?,
         off_on_detach: r.truth("_setToggleFalseOnDetached")?,
         unmanaged: r.buffs("_unmanagedBuffsWhenToggleOn")?,
         off: r.buffs("_buffsWhenToggleOff")?,
-    }))
+    })
 }
 fn grants(r: &mut Row<'_>) -> Result<aura::Grants> {
     let buffs = r.buffs("_passiveBuffs")?;
@@ -680,15 +709,15 @@ fn grants(r: &mut Row<'_>) -> Result<aura::Grants> {
         remove: r.truth("_removeBuffWhenAbilityDetached")?,
     })
 }
-fn contact(r: &mut Row<'_>, real_check: bool) -> Result<Class> {
+fn contact(r: &mut Row<'_>, real_check: bool) -> Result<aura::Aura> {
     r.range()?;
-    Ok(Arc::new(aura::Aura {
+    Ok(aura::Aura {
         grants: grants(r)?,
         real_check,
         leave: r.truth("_removeBuffWhenTargetLeave")?,
         once: r.truth("_onlyAddBuffOnceForEachTarget")?,
         fake_death: r.truth("_ignoreOwnerFakeDeath")?,
-    }))
+    })
 }
 pub(in crate::parts) fn projectiles(r: &mut Row<'_>) -> Result<Class> {
     r.range()?;
@@ -934,18 +963,55 @@ pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
             .then_some(r.whole("_recoverCountLimit")?),
     }))
 }
+fn bundle(r: &mut Row<'_>, key: &'static str, middle: &'static str) -> Result<[Arc<str>; 3]> {
+    let mut names = Vec::new();
+    r.below(key, &mut |f| {
+        for field in ["beginAnim", middle, "endAnim"] {
+            names.push(f.word(field)?.unwrap_or_default().into());
+        }
+        Ok(())
+    })?;
+    Ok(names.try_into().expect("one for each of the three"))
+}
+pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
+    // It would retime the clip that is playing (3116640).
+    r.flags(Abilities, &[("_fixAnimWhenCooldownSlow", 0)]);
+    let default: [Arc<str>; 3] = [
+        r.text("_beginAnim")?.into(),
+        r.text("_oneshotAnim")?.into(),
+        r.text("_endAnim")?.into(),
+    ];
+    let down = bundle(r, "_down", "oneshotAnim")?;
+    let down = r.truth("_overrideDownAnimation")?.then_some(down);
+    let [begin, middle, end] = &default;
+    let mut keys = vec![
+        ("_beginAnim", begin),
+        ("_oneshotAnim", middle),
+        ("_endAnim", end),
+    ];
+    if let Some([begin, middle, end]) = &down {
+        keys.extend([
+            ("_down.beginAnim", begin),
+            ("_down.oneshotAnim", middle),
+            ("_down.endAnim", end),
+        ]);
+    }
+    r.animation_keys(&keys, &[], true);
+    let (least, most) = (r.real("_minAnimScale")?, r.real("_maxAnimScale")?);
+    let rule = Data("require a scale other than zero");
+    r.check(most != 0., "_maxAnimScale", rule);
+    Ok(Arc::new(animation::Oneshot {
+        default,
+        down,
+        face: r.truth("_faceToTarget")?,
+        least,
+        most,
+        first_only: r.truth("_onlyPlayBeginAnimWhenFirstAttack")?,
+    }))
+}
 pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
-    let mut bundle = |key| -> Result<[Arc<str>; 3]> {
-        let mut names = Vec::new();
-        r.below(key, &mut |f| {
-            for field in ["beginAnim", "loopAnim", "endAnim"] {
-                names.push(f.word(field)?.unwrap_or_default().into());
-            }
-            Ok(())
-        })?;
-        Ok(names.try_into().expect("one for each of the three"))
-    };
-    let (default, down, up) = (bundle("_default")?, bundle("_down")?, bundle("_up")?);
+    let [default, down, up] = ["_default", "_down", "_up"].map(|key| bundle(r, key, "loopAnim"));
+    let (default, down, up) = (default?, down?, up?);
     r.flags(Abilities, &[("_earlyFinishEndIdleAnimation", 0)]);
     Ok(Arc::new(animation::Channeling {
         default,
@@ -1015,10 +1081,16 @@ pub(in crate::parts) fn taken_damage(r: &mut Row<'_>) -> Result<Class> {
     }))
 }
 pub(in crate::parts) fn contacts(r: &mut Row<'_>) -> Result<Class> {
-    contact(r, false)
+    Ok(Arc::new(contact(r, false)?))
 }
 pub(in crate::parts) fn real_check(r: &mut Row<'_>) -> Result<Class> {
-    contact(r, true)
+    Ok(Arc::new(contact(r, true)?))
+}
+pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(aura::Random {
+        aura: contact(r, false)?,
+        most: r.whole("_maxNum")?,
+    }))
 }
 pub(in crate::parts) fn eliminate(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(projectile_aura::Eliminate(r.animated()?)))
@@ -1053,7 +1125,7 @@ pub(in crate::parts) fn no_pre(r: &mut Row<'_>) -> Result<Behaviour> {
         Abilities("require an animation key"),
     );
     r.animation_keys(
-        &[first.clone(), next.clone()],
+        &[("_animWithPre", &first), ("_animNoPre", &next)],
         std::slice::from_ref(&end),
         true,
     );
@@ -1093,6 +1165,23 @@ pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {
         force: r.truth("_forceFinishBuffOnCastEnd")?,
     }))
 }
+fn while_casting(r: &mut Row<'_>, detach: bool) -> Result<Behaviour> {
+    let buffs = r.buffs("_buffs")?;
+    Ok(Arc::new(hook::WhileCasting { buffs, detach }))
+}
+pub(in crate::parts) fn casting(r: &mut Row<'_>) -> Result<Behaviour> {
+    while_casting(r, false)
+}
+pub(in crate::parts) fn casting_fixed(r: &mut Row<'_>) -> Result<Behaviour> {
+    while_casting(r, true)
+}
+pub(in crate::parts) fn owner_actions(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(run::ActionToOwner {
+        event: r.event("_runActionOnEvent")?,
+        actions: r.actions()?,
+        once: r.truth("_onlyRunOnce")?,
+    }))
+}
 pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(scale::TraitAttack {
         default: r.real("_defaultValue")?,
@@ -1115,5 +1204,78 @@ pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         max: r.whole("_blockMaxCnt")?,
         use_min: r.truth("_useBlockAsMin")?,
         buffs: r.buffs("_buffsToBlockee")?,
+    }))
+}
+pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(checker::Compound {
+        initial: r.truth("_isInitToggled")?,
+        delay: r.real("_restoreDelay")?,
+        attack: r.truth("_disableWhenAttack")?,
+        heal: r.truth("_disableWhenOutputHeal")?,
+        damaged: r.truth("_disableWhenTakeDamage")?,
+        applied: r.truth("_disableWhenAppliedModifier")?,
+        only_damage: r.truth("_disableWhenAppliedDamageModifier")?,
+        blocked: r.truth("_disableWhenBlocked")?,
+        attack_state: r.truth("_disableWhenInAttackState")?,
+        combat_state: r.truth("_disableWhenInCombatState")?,
+        moving: r.truth("_disableWhenMoving")?,
+        reborn: r.truth("_disableDuringReborn")?,
+    }))
+}
+pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let initial = r.truth("_initialToggle")?;
+    Ok(Arc::new(checker::HpRatio {
+        min: r.real("_minHpRatio")?,
+        max: r.real("_maxHpRatio")?,
+        board_min: r.truth("_loadMinHpRatioFromBlackboard")?,
+        below_max: r.truth("_useLTForMax")?,
+        delay: r.real("_restoreDelay")?,
+        once: r.truth("_toggleOnce")?,
+        initial: r.truth("_setInitialToggle")?.then_some(initial),
+    }))
+}
+pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let steps = [
+        [r.whole("_minManhattan")?, r.whole("_maxManhattan")?],
+        [
+            r.whole("_minSquareDistance")?,
+            r.whole("_maxSquareDistance")?,
+        ],
+    ];
+    let range = r.text("_rangeId")?.into();
+    let reach = match r.whole("_distanceType")? {
+        kind @ (0 | 1) => {
+            let [min, max] = steps[kind as usize];
+            let square = kind == 1;
+            checker::Reach::Steps { square, min, max }
+        }
+        2 => checker::Reach::Range(range),
+        _ => return Err(r.reject("_distanceType", Data("require a distance from 0 to 2"))),
+    };
+    let all = match r.whole("_checkType")? {
+        kind @ (0 | 1) => kind == 1,
+        _ => return Err(r.reject("_checkType", Data("require at least one or all"))),
+    };
+    let (professions, buildable) = (r.whole("_professionMask")?, r.whole("_buildableType")?);
+    let by_place = r.truth("_needBuildableType")?;
+    let kind = match (r.truth("_needProfessionMask")?, by_place) {
+        (true, _) => checker::Kind::Professions(professions),
+        (_, true) => checker::Kind::Buildable(buildable),
+        _ => checker::Kind::Any,
+    };
+    let side = r.whole("_checkSide")?;
+    let side = if r.truth("_forceCheckSide")? {
+        let side = crate::entity::BattleSide::from_mask(side);
+        Some(side.ok_or_else(|| r.reject("_checkSide", Data("require one side")))?)
+    } else {
+        None
+    };
+    Ok(Arc::new(checker::Adjacent {
+        kind,
+        reach,
+        all,
+        tags: r.words("_tags")?,
+        side,
+        reverse: r.truth("_reverseToggle")?,
     }))
 }

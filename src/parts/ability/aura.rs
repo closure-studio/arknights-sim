@@ -1,11 +1,13 @@
-//! Contact auras recheck failures. Global auras instead subscribe to the unit table.
+//! Contact auras recheck failures, a random one draws whom it affects. Global auras instead subscribe to the unit
+//! table.
 use super::passive::Passive;
 use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffId, Fp, InstanceId, Listener, ObjectPtr, OptionsData,
-    PeriodicTimer, TargetOptions, UnitEvent, Validator,
+    Arg, BattleController, BattleEvent, BuffId, CoroutineId, Fp, InstanceId, Listener, ObjectPtr,
+    OptionsData, PeriodicTimer, TargetOptions, UnitEvent, Validator,
 };
 use crate::entity::{AbilityRef, Assignment, States};
+use crate::sort::legacy_sort;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,10 +43,11 @@ fn take(b: &mut BattleController, a: &AbilityRef, p: ObjectPtr, remove: bool) {
     }
 }
 impl Grants {
-    fn grant(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+    /// Whether it counts as one more of the affected (DealTargetTouched 3070E9C).
+    fn grant(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> bool {
         let p = ObjectPtr::new(b, target);
         if contains(b, a, p) || self.own == SelfOption::Exclude && b.ability(a).owner == p {
-            return;
+            return false;
         }
         b.ability_mut(a)
             .own
@@ -65,6 +68,7 @@ impl Grants {
                 break;
             }
         }
+        true
     }
     fn clear(&self, b: &mut BattleController, a: &AbilityRef, reborn: bool, by_key: bool) {
         let given = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Recipients>().0);
@@ -133,7 +137,11 @@ impl Aura {
             }
             seen.push(ptr);
         }
-        self.grants.grant(b, a, target);
+        if b.ability(a).own.find::<Batch>().is_some() {
+            self.grants.draw(b, a, target);
+        } else {
+            self.grants.grant(b, a, target);
+        }
         true
     }
 }
@@ -247,6 +255,104 @@ impl AbilityClass for Aura {
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         b.unwatch_range(a);
         Passive.detach(b, a);
+    }
+}
+
+/// RandomAuraAbility: it affects only so many, whoever leaves again. Those of the first frame with any wait for the
+/// next one, which draws among them; a later one comes in at once while there is room.
+#[derive(Debug)]
+pub(crate) struct Random {
+    pub aura: Aura,
+    pub most: i32,
+}
+#[derive(Clone)]
+struct Batch {
+    most: i32,
+    affected: i32,
+    /// m_waitForFirstBatch and m_isDuringFirstBatch.
+    awaited: bool,
+    first: bool,
+    waiting: Vec<ObjectPtr>,
+    run: CoroutineId,
+}
+fn batch<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Batch {
+    b.ability_mut(a).own.get_mut()
+}
+impl Grants {
+    /// 30834D8. An owner that is included does not count.
+    fn draw(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+        let ptr = ObjectPtr::new(b, target);
+        if self.own == SelfOption::Include && b.ability(a).owner == ptr {
+            self.grant(b, a, target);
+            return;
+        }
+        let state = batch(b, a);
+        if state.affected >= state.most {
+            return;
+        }
+        if !state.first {
+            let more = i32::from(self.grant(b, a, target));
+            batch(b, a).affected += more;
+            return;
+        }
+        state.waiting.push(ptr);
+        if std::mem::take(&mut state.awaited) {
+            let (me, grants) = (a.clone(), self.clone());
+            let host = b.ability(a).host;
+            let run = b.invoke_next_fixed_frame(Some(host), move |b| grants.settle(b, &me));
+            batch(b, a).run = run;
+        }
+    }
+    /// 3083094: the sort by UID takes the order in which they came out of the draw.
+    fn settle(&self, b: &mut BattleController, a: &AbilityRef) {
+        let state = batch(b, a);
+        (state.awaited, state.first, state.run) = (false, false, CoroutineId::NULL);
+        let mut waiting = std::mem::take(&mut state.waiting);
+        legacy_sort(&mut waiting, |l, r| {
+            l.instance_uid(b).cmp(&r.instance_uid(b))
+        });
+        let count = waiting.len();
+        b.random_imp().shuffle(&mut waiting, count);
+        for ptr in waiting {
+            let state = batch(b, a);
+            if state.affected >= state.most {
+                break;
+            }
+            if let Some(id) = ptr.lock(b) {
+                let more = i32::from(self.grant(b, a, id));
+                batch(b, a).affected += more;
+            }
+        }
+    }
+}
+impl AbilityClass for Random {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.aura)
+    }
+    fn init_state(&self, state: &mut States) {
+        self.aura.init_state(state);
+        state.add(Batch {
+            most: self.most,
+            affected: 0,
+            awaited: false,
+            first: false,
+            waiting: Vec::new(),
+            run: CoroutineId::NULL,
+        });
+    }
+    /// 3082F08, before anybody is in the range.
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
+        let state = batch(b, a);
+        (state.affected, state.awaited, state.first) = (0, true, true);
+        self.aura.attach(b, a, owner, dummy);
+    }
+    /// 3082F84: those that still wait get theirs before all lose them (3070838).
+    fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
+        let run = std::mem::replace(&mut batch(b, a).run, CoroutineId::NULL);
+        b.stop_battle_coroutine(run);
+        b.clear_passives(a);
+        self.aura.grants.settle(b, a);
+        self.aura.detach(b, a);
     }
 }
 
