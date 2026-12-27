@@ -484,6 +484,25 @@ impl Table {
     }
 }
 
+/// A whole file, read when something first asks for it. Everyone who asks is told why it cannot be read.
+pub(crate) struct Whole {
+    pub file: PathBuf,
+    value: OnceLock<std::result::Result<Value, LoadError>>,
+}
+
+impl Whole {
+    pub fn new(file: PathBuf) -> Self {
+        let value = OnceLock::new();
+        Self { file, value }
+    }
+
+    pub fn get(&self, log: &Log) -> Result<&Value> {
+        let read = || Log::load(|log| log.json(&self.file));
+        let report = |error: &LoadError| log.report_all(error.failures().iter().cloned());
+        self.value.get_or_init(read).as_ref().map_err(report)
+    }
+}
+
 pub(crate) type Dict = Map<String, Value>;
 
 pub(crate) fn shape(file: &Path, path: String, expected: &'static str) -> Failure {

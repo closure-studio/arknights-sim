@@ -9,7 +9,7 @@ use crate::slots::{BAIT, NCBOW, arena, fight};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, whole_export};
 use arknights_sim::engine::{BattleController, PlayerSide};
 use arknights_sim::stage::{
-    GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
+    Failure, GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
 };
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
@@ -346,6 +346,33 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
         .err()
         .unwrap();
     assert!(error.contains("prefab"), "{error}");
+}
+
+/// Only an operator for high ground needs the height of it.
+#[test]
+fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs_it() {
+    let summary = "map_camera_views/summary.json";
+    let load = |data: &GameData, id| {
+        let input = input(&[id], &[]);
+        Run::load(data, ID, &PREFABS, &input).map(|_| ())
+    };
+    let root = Root::write(&FIXTURE);
+    let data = GameData::open(&root.0).unwrap();
+    load(&data, RANG).unwrap();
+    for table in ["excel/range_table.json", "excel/favor_table.json", summary] {
+        std::fs::remove_file(root.0.join(table)).unwrap();
+    }
+    load(&data, RANG).unwrap();
+
+    let root = Root::write(&FIXTURE);
+    let file = root.0.join(summary);
+    std::fs::remove_file(&file).unwrap();
+    let data = GameData::open(&root.0).unwrap();
+    for _ in 0..2 {
+        load(&data, BUBBLE).unwrap();
+        let failure = common::only(load(&data, RANG));
+        assert!(matches!(failure, Failure::Read { path, .. } if path == file));
+    }
 }
 
 /// Without a skill at level 1 of phase 0, without one fully developed, then with each skill at level 7:

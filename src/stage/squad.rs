@@ -747,15 +747,14 @@ pub(super) fn fighters(
     let boards = boards.chain(enemies.iter().flat_map(|own| own.data.parameters.boards()));
     let boards = boards.chain(rules.dynamic_inputs().map(|(_, board)| board));
     let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
-    let table = log.json(&data.root.join("excel/range_table.json"));
-    let favor_file = data.root.join("excel/favor_table.json");
-    let favor = log.json(&favor_file);
+    let table = data.ranges.get(log);
+    let favor = data.favor.get(log);
     let phase = |data: Field<'_>| data.object()?.get("battlePhase")?.int();
     let battle_phases = favor.and_then(|favor| {
-        let mut favor = Field::root(log, &favor_file, &favor).object()?;
+        let mut favor = Field::root(log, &data.favor.file, favor).object()?;
         keyframes(&favor.get("favorFrames")?, phase)
     });
-    let (raw, ranges) = (raw?, ranges(&table?));
+    let (raw, ranges) = (raw?, ranges(table?));
     let mut loader = Loader {
         log,
         file,
@@ -887,11 +886,14 @@ fn request(log: &Log, op: &Operation, stage: Result<&Stage>, file: &Path) -> Res
 
 /// The height of the highland of a level, which only an operator there needs.
 fn highland(log: &Log, data: &GameData, level_id: &str) -> Result<f32> {
-    let path = data.root.join("map_camera_views/summary.json");
-    let summary = log.json(&path)?;
+    let summary = data.cameras.get(log)?;
     let highland = Field {
         path: format!("{level_id}._debug.highlandHeight"),
-        ..Field::root(log, &path, &summary[level_id]["_debug"]["highlandHeight"])
+        ..Field::root(
+            log,
+            &data.cameras.file,
+            &summary[level_id]["_debug"]["highlandHeight"],
+        )
     };
     let height = highland.float()?;
     highland.check(height >= 0., Data("require nonnegative highland height"));
