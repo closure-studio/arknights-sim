@@ -342,12 +342,12 @@ struct Group {
 }
 
 pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
-    let types = &[("ALL", 0), ("AT_LEAST_ONE", 1)];
+    let types = &[("AT_LEAST_ONE", 0), ("ALL", 1)];
     let kind = f.member("_checkType", types, Data("require a CheckType"));
     let resets = f.truth("_resetTriggers");
     Ok(Arc::new(Group {
         real: f.truth("_useRealCheckTargetIn")?,
-        all: kind? == 0,
+        all: kind? == 1,
         resets: resets?,
     }))
 }
