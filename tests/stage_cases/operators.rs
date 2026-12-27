@@ -545,7 +545,15 @@ fn unblocked_attack_stops_movement_until_the_cast_finishes() {
 }
 
 fn combat_export() -> (Root, Value) {
-    let root = exported(&[common::SABER, common::SLIME], |_, _| None);
+    let root = exported(&[common::SABER, common::SLIME], |kind, key| {
+        matches!(
+            (kind, key),
+            ("enemy" | "bake", common::SABER)
+                | ("character", RANG)
+                | ("projectile", "projectile_arrow")
+        )
+        .then(|| record(kind, key))
+    });
     let manifest = read(root.0.join("manifest.json").to_str().unwrap());
     (root, manifest)
 }

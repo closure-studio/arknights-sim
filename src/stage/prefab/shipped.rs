@@ -1,5 +1,4 @@
-//! What comes out of whole prefabs as they are shipped, `tests/prefab_data`, by the readers that a stage uses. One
-//! part that nobody builds and nobody calls a mere show fails here.
+//! Shipped components read by the stage readers.
 use super::ability::{Components, Sources};
 use super::common::short;
 use super::projectile::Launcher;
@@ -16,8 +15,10 @@ use std::collections::BTreeSet;
 
 pub(crate) fn prohibit(p: &PrefabData) -> crate::parts::ability::passive::Prohibit {
     let file = Path::new("prefab_data/enemy/enemy_8017_vcblva.json");
-    let record = p.enemy_record("enemy_8017_vcblva").unwrap();
     Log::load(|log| {
+        let record = p
+            .value(log, AssetKind::Enemy, "enemy_8017_vcblva")?
+            .unwrap();
         p.with_hierarchy(log, record, |h| {
             let c = h
                 .components
@@ -34,34 +35,33 @@ pub(crate) fn prohibit(p: &PrefabData) -> crate::parts::ability::passive::Prohib
 pub(crate) fn season(p: &PrefabData) -> Arc<dyn crate::parts::tile::TileClass> {
     let file = Path::new("prefab_data/tile/tile_puddle.json");
     Log::load(|log| {
-        p.with_hierarchy(log, p.tile_record("tile_puddle").unwrap(), |h| {
-            let c = h
-                .components
-                .values()
-                .find(|c| short(c.name) == "SandboxSeasonCheckerWithBlackboard")
-                .unwrap();
-            let read = crate::parts::find(crate::parts::tile::BEHAVIOURS, c.name).unwrap();
-            Faults::read(|f| {
-                let part = read(&mut Raw(f, &c.data))?;
-                c.data.close(f);
-                Ok(part)
-            })
-            .map_err(|why| log.broken(file, "", &why))
-        })
+        p.with_hierarchy(
+            log,
+            p.value(log, AssetKind::Tile, "tile_puddle")?.unwrap(),
+            |h| {
+                let c = h
+                    .components
+                    .values()
+                    .find(|c| short(c.name) == "SandboxSeasonCheckerWithBlackboard")
+                    .unwrap();
+                let read = crate::parts::find(crate::parts::tile::BEHAVIOURS, c.name).unwrap();
+                Faults::read(|f| {
+                    let part = read(&mut Raw(f, &c.data))?;
+                    c.data.close(f);
+                    Ok(part)
+                })
+                .map_err(|why| log.broken(file, "", &why))
+            },
+        )
     })
     .unwrap()
 }
 
-// Keep the constructed level components outside the export and its checksummed manifest.
-pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> = std::sync::LazyLock::new(|| {
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
-    p.manifest = "tests/level_inputs/manifest.json".into();
-    p
-});
+pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> =
+    std::sync::LazyLock::new(|| PrefabData::open(Path::new("prefab_data")).unwrap());
 #[test]
-fn wiring_missing_device_uses_the_token_record_reader_before_placement() {
+fn wiring_device_uses_the_token_record_reader_before_placement() {
     use crate::stage::{preset::Presets, rune::Rules};
-    let mut p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
     let file = Path::new("data/levels/obt/main/level_main_05-09.json");
     let load = |p: &PrefabData| {
         let members = GameData::open(Path::new("data")).unwrap();
@@ -72,27 +72,7 @@ fn wiring_missing_device_uses_the_token_record_reader_before_placement() {
         })
     };
     let key = "trap_007_ballis";
-    assert!(load(&p).err().unwrap().to_string().contains(key));
-    // Use one existing device record under the missing key. This is not a ballista skill or skin.
-    let schema = std::mem::take(&mut p.schema);
-    let token = Path::new("tests/prefab_data/token/trap_001_crate.json");
-    Log::load(|log| {
-        p.record(
-            (
-                "token",
-                RecordKind::Prefab(AssetKind::Character),
-                key,
-                None,
-                Field::root(log, token, &json!("7853c5ff5cd5628b")),
-            ),
-            token.into(),
-            &schema,
-            &mut Spines::default(),
-        )
-    })
-    .unwrap();
-    p.schema = schema;
-    let placed = load(&p).unwrap().placed;
+    let placed = load(&LEVEL_INPUTS).unwrap().placed;
     assert_eq!(placed.len(), 4);
     let first = &placed[0];
     assert_eq!(
@@ -105,14 +85,79 @@ fn wiring_missing_device_uses_the_token_record_reader_before_placement() {
     );
 }
 
+#[test]
+fn global_components_use_serialized_masks_boards_and_events() {
+    use crate::stage::effects::{Effects, Input};
+    let shipped = Shipped::open();
+    let load = |key: &str| {
+        Log::load(|log| {
+            let mut effects = Effects::default();
+            let input = Input {
+                key: key.into(),
+                ..Default::default()
+            };
+            effects.load(log, &shipped.data, &shipped.prefabs, input)?;
+            Ok(effects)
+        })
+    };
+    for key in [
+        "rogue_5_modify_cost[token&trap]",
+        "sandbox_v3_relic_global_buff_id4",
+        "act27side_enemy_global_buff",
+    ] {
+        let effects = load(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        assert_eq!(effects.globals.len(), 1);
+    }
+    let bad = load("act1vautochess_aceffect_band_1").err().unwrap();
+    assert!(
+        bad.to_string().contains("ON_BUFF_START[0]: null action"),
+        "{bad}"
+    );
+}
+
+#[test]
+fn dynamic_ability_resolves_its_own_components_and_templates() {
+    let shipped = Shipped::open();
+    let p = &shipped.prefabs;
+    let key = "act2multi_resistance_in_range";
+    let mut board = Blackboard::default();
+    board.put("key", BlackboardValue::String(key.into()));
+    let record = Log::load(|log| p.dynamic_record(log, key)).unwrap();
+    let row = shipped
+        .reads(&[record], &board, |_, user, templates| {
+            let mut combat = p.combat(
+                user.log,
+                "enemy_1002_nsabr",
+                false,
+                |_| {
+                    (
+                        Arc::default(),
+                        crate::engine::RangeOptions {
+                            id: None,
+                            radius: -1.,
+                        },
+                    )
+                },
+                None,
+                vec![],
+            )?;
+            p.dynamic(user, &board, false, &mut combat, templates)
+        })
+        .unwrap();
+    assert_eq!(&*row.name, key);
+    assert!(row.root.0 < row.graph.len());
+}
+
 pub(crate) fn late_opera() -> Vec<crate::stage::story::Opera> {
     use crate::stage::{effects::Effects, story::read_opera};
     let file = Path::new("operaConfig");
     let data = GameData::open(Path::new("data")).unwrap();
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    p.manifest = "tests/level_inputs/manifest.json".into();
     Log::load(|log| {
         read_opera(
             &data,
-            &LEVEL_INPUTS,
+            &p,
             Field::root(log, file, &json!("late")),
             &mut Effects::default(),
         )
@@ -139,59 +184,37 @@ impl Shipped {
     pub(crate) fn open() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         Self {
-            prefabs: PrefabData::open(&root.join("tests/prefab_data")).unwrap(),
+            prefabs: PrefabData::open(&root.join("prefab_data")).unwrap(),
             data: GameData::open(&root.join("data")).unwrap(),
         }
     }
-    /// Visit raw components before unit admission, including token and dynamic records in a full export.
-    pub(super) fn scan(
-        dir: &Path,
-        key: Option<&str>,
+    pub(super) fn sample<T>(
+        key: &str,
         changes: &[(&str, Value)],
-        mut visit: impl FnMut(&Path, &Value, &Hierarchy<'_>),
-    ) {
-        let selected = key.map(|key| dir.join(format!("{key}.json")));
-        Log::load(|log| {
-            let manifest = dir.join("manifest.json");
-            let value = log.json(&manifest)?;
-            let root = Field::root(log, &manifest, &value);
-            let component = |kind: &str| {
-                let whole = matches!(
-                    kind,
-                    "character" | "enemy" | "module" | "skill" | "token" | "dynamic" | "projectile"
-                );
-                // Beside the one that is asked for there may be records of any kind.
-                (whole || selected.is_some()).then_some(())
-            };
-            PrefabData::records(
-                dir,
-                root,
-                &mut Spines::default(),
-                component,
-                |entry, file, schema, _| {
-                    if selected.as_ref().is_some_and(|own| *own != file) {
-                        return Ok(());
-                    }
-                    let (_, mut record) = checked(log, &file, entry.4)?;
-                    for (field, value) in changes {
-                        set_field(
-                            schema,
-                            record.as_array_mut().unwrap(),
-                            None,
-                            field,
-                            value.clone(),
-                        );
-                    }
-                    let seen = Seen::default();
-                    let h =
-                        hierarchy(&file, &record, schema, &seen).map_err(|why| log.report(why))?;
-                    visit(&file, &record, &h);
-                    Ok(())
-                },
-            )?;
-            Ok(())
-        })
-        .unwrap();
+        visit: impl FnOnce(&Path, &Value, &Hierarchy<'_>) -> T,
+    ) -> T {
+        let (name, key) = key.split_once('/').unwrap();
+        let kind = KINDS.iter().find(|r| r.0 == name).unwrap().1;
+        let p = &*LEVEL_INPUTS;
+        let file = &p.entry(kind, key).unwrap().file;
+        let mut record = p
+            .load(&Log::default(), kind, key)
+            .unwrap()
+            .unwrap()
+            .value
+            .clone();
+        for (field, value) in changes {
+            set_field(
+                &p.schema,
+                record.as_array_mut().unwrap(),
+                None,
+                field,
+                value.clone(),
+            );
+        }
+        let seen = Seen::default();
+        let h = hierarchy(file, &record, &p.schema, &seen).unwrap();
+        visit(file, &record, &h)
     }
 
     pub(super) fn buff_templates(&self) -> PathBuf {
@@ -200,20 +223,38 @@ impl Shipped {
 
     /// The record of an asset, or of a module, whatever `kind` is then.
     fn text(&self, kind: AssetKind, key: &str) -> &str {
-        let module = self.prefabs.module_records.get(key).map(String::as_str);
-        module
-            .or_else(|| self.prefabs.asset_record(kind, key))
+        let kind = if self.prefabs.contains(AssetKind::Module, key) {
+            AssetKind::Module
+        } else {
+            kind
+        };
+        self.prefabs.record(kind, key).unwrap().unwrap()
+    }
+    fn replace(&mut self, kind: AssetKind, key: &str, text: String) {
+        let kind = if self.prefabs.contains(AssetKind::Module, key) {
+            AssetKind::Module
+        } else {
+            kind
+        };
+        let row = self
+            .prefabs
+            .records
+            .get_mut(&kind)
             .unwrap()
+            .get_mut(key)
+            .unwrap();
+        let value = serde_json::from_str(&text).unwrap();
+        row.loaded = OnceLock::from(Ok(Box::new(Loaded {
+            text,
+            value,
+            part: Part::Raw,
+        })));
     }
     /// Its record, after this `change`. Each object is `[id, class, fields]`.
     fn change(&mut self, kind: AssetKind, key: &str, change: impl FnOnce(&Self, &mut Vec<Value>)) {
         let mut record: Vec<Value> = serde_json::from_str(self.text(kind, key)).unwrap();
         change(self, &mut record);
-        let text = serde_json::to_string(&record).unwrap();
-        match self.prefabs.module_records.get_mut(key) {
-            Some(own) => *own = text,
-            None => drop(self.prefabs.assets.insert((kind, key.into()), text)),
-        }
+        self.replace(kind, key, serde_json::to_string(&record).unwrap());
     }
     /// The `field` of the first component `class` has this value.
     pub(crate) fn set(
@@ -239,17 +280,8 @@ impl Shipped {
             }
         });
     }
-    // 29F0E18: no additional serialized fields beyond SimpleProjectile.
-    pub(crate) fn extra_projectile(&mut self) -> Arc<ProjectileData> {
-        let key = "projectile_crossbow";
-        let old = "Torappu.Battle.SimpleProjectile";
-        let new = "Torappu.Battle.Thorn2ExtraProjectile";
-        let schema = self.prefabs.schema.remove(old).unwrap();
-        self.prefabs.schema.insert(new.into(), schema);
-        self.change(SHOT, key, |_, record| {
-            record.iter_mut().find(|r| r[1] == old).unwrap()[1] = json!(new)
-        });
-        self.projectile(key).unwrap()
+    pub(crate) fn extra_projectile(&self) -> Arc<ProjectileData> {
+        self.projectile("projectile_chr_thorn2_e003_s1").unwrap()
     }
     /// Reads as a member does whose board names the projectile `key`.
     pub(crate) fn projectile(
@@ -275,10 +307,19 @@ impl Shipped {
         key: &str,
         class: &str,
     ) -> std::result::Result<ShippedAbility, LoadError> {
-        let text = self.text(kind, key);
+        let kind = if self.prefabs.contains(AssetKind::Module, key) {
+            AssetKind::Module
+        } else {
+            kind
+        };
+        let record = self
+            .prefabs
+            .value(&Log::default(), kind, key)
+            .unwrap()
+            .unwrap();
         let board = Blackboard::default();
-        self.reads(&[text], &board, |f, user, templates| {
-            self.prefabs.with_hierarchy(user.log, text, |h| {
+        self.reads(&[record], &board, |f, user, templates| {
+            self.prefabs.with_hierarchy(user.log, record, |h| {
                 let mut searches = Searches::default();
                 let mut src = Sources {
                     hierarchy: h,
@@ -301,7 +342,7 @@ impl Shipped {
     }
     pub(super) fn reads<T>(
         &self,
-        launchers: &[&str],
+        launchers: &[&Value],
         board: &Blackboard,
         read: impl FnOnce(&Faults<'_>, User<'_>, &mut Templates<'_>) -> Checked<T>,
     ) -> std::result::Result<T, LoadError> {
@@ -310,7 +351,7 @@ impl Shipped {
     fn reads_with<T>(
         &self,
         mut requests: Vec<Request>,
-        launchers: &[&str],
+        launchers: &[&Value],
         board: &Blackboard,
         read: impl FnOnce(&Faults<'_>, User<'_>, &mut Templates<'_>) -> Checked<T>,
     ) -> std::result::Result<T, LoadError> {
@@ -405,71 +446,13 @@ fn built(part: &dyn std::fmt::Debug) -> String {
         None => word(&text),
     }
 }
-/// Components absent from both exported schemas are exercised in card_tests and deck_tests.
-pub(super) const NO_CARD_RECORD: &[(&str, &str)] = &[
-    ("Thorn2CardTalent", "not exported: char_1039_thorn2"),
-    ("PropLikeTrap", "not exported: token root"),
-    ("SandboxV3ResTrap", "not exported: token root"),
-    (
-        "DeckTalentToModifyRespawnMaxMultiplier",
-        "not exported: character or module talent",
-    ),
+pub(super) const CARD_TALENTS: &[(&str, &str, &str)] = &[
+    ("Thorn2CardTalent", "character/char_1039_thorn2", "Thorn"),
     (
         "DeckTakeExtraEnemyTalent",
-        "not exported: character or module talent",
+        "character/char_4010_etlchi",
+        "ExtraEnemies",
     ),
-    (
-        "TokenCardBuffConditionAvailableTalent",
-        "not exported: token talent",
-    ),
-    ("CharacterCard", "not exported: constructed by Deck"),
-    ("TokenCard", "not exported: constructed by Deck"),
-    (
-        "RuntimeCostModifier",
-        "not exported: created from a card buff board",
-    ),
-    (
-        "RuntimeRespawnTimeModifier",
-        "not exported: created from a card buff board",
-    ),
-    (
-        "RemainingRespawnTimeModifier",
-        "not exported: created from a card buff board",
-    ),
-    (
-        "MiscSettingModifier",
-        "not exported: created from a card buff board",
-    ),
-];
-/// These are nested in BuildCondition.SerializedState, not components in the schema.
-pub(super) const BUILD_GATES: &[(&str, &str)] = &[
-    ("FilterByTileOption", "token/trap_494_xbasky"),
-    (
-        "FilterByTileEnemy",
-        "not exported: inline token build condition",
-    ),
-    (
-        "FilterByTileBlackboard",
-        "not exported: inline token build condition",
-    ),
-    (
-        "OverlapCharacterCondition",
-        "not exported: inline token build condition",
-    ),
-    (
-        "CloseToAdvancedMaskTile",
-        "not exported: inline token build condition",
-    ),
-    (
-        "MlyssWtrmanCondition",
-        "not exported: inline token build condition",
-    ),
-    (
-        "Kalts2TokenBuildCondition",
-        "not exported: inline token build condition",
-    ),
-];
-pub(super) const CARD_TALENTS: &[(&str, &str, &str)] = &[
     (
         "DeckTalentToAddMaxCost",
         "character/char_102_texas",
@@ -574,9 +557,13 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
         "token/token_10055_phatm2_mndclv",
     ),
     ("SandboxResTrap", "token/trap_409_xbwood"),
+    ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 23] = [
+const BUILT: [(&str, &str); 26] = [
+    ("Thorn2ExtraProjectile", "Extra"),
+    ("ProjectileTileMarkBehaviour", "Target"),
+    ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
@@ -800,7 +787,7 @@ pub(crate) fn shipped_trigger(
     searches: &mut Searches,
 ) -> crate::entity::TriggerId {
     let mut read = None;
-    Shipped::scan(Path::new("prefab_data"), Some(key), &[], |_, _, h| {
+    Shipped::sample(key, &[], |_, _, h| {
         let trigger = Faults::read(|f| super::search::any_trigger(f, h, path)).unwrap();
         read = Some(trigger.set_up(searches));
     });
@@ -812,34 +799,42 @@ pub(crate) fn shipped_trigger(
 fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
-    // No enemy projectile in this small export. The shipped crgun component is read separately.
-    // No corresponding CAB/schema in this export. Adding one must promote the row to BUILT.
-    let unavailable = [
-        "Thorn2ExtraProjectile",
-        "ProjectileTileMarkBehaviour",
-        "EnvTileMarkInRangeBehaviour",
-    ];
     let mut own = Shipped::open();
-    for name in unavailable {
-        assert!(
-            !own.prefabs.schema.keys().any(|k| short(k) == name),
-            "add a shipped projectile fixture for {name}"
-        );
-    }
-    let known = |name: &&str| {
-        *name != NEW
-            && *name != "SummonEnemyBehaviour"
-            && !PULLS.contains(name)
-            && !unavailable.contains(name)
-    };
+    let known =
+        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
-    let keys = own.prefabs.assets.keys().filter(|(kind, _)| *kind == SHOT);
-    let keys: Vec<_> = keys.map(|(_, key)| key.clone()).collect();
+    let keys = [
+        "projectile_angel",
+        "projectile_chr_archet_s1",
+        "projectile_chr_archet_s1_2",
+        "projectile_chr_archet_s2",
+        "projectile_chr_bobb_s2",
+        "projectile_chr_chyue_s_3",
+        "projectile_chr_cqbw_s3",
+        "projectile_chr_lemuen_s3_attack",
+        "projectile_chr_lumen_s1",
+        "projectile_chr_rosmon_after_shock",
+        "projectile_chr_thorn2_s3",
+        "projectile_chr_yukari_s1",
+        "projectile_crossbow",
+        "projectile_enemy_catapt",
+        "projectile_enemy_csbln",
+        "projectile_enemy_dmech_charge",
+        "projectile_enemy_hymhr_2",
+        "projectile_frstar_s1",
+        "projectile_rdrepair",
+        "projectile_toolgun",
+        "projectile_trap_acarm076",
+        "projectile_yuki_s2",
+        "projectile_chr_thorn2_e003_s1",
+        "projectile_enemy_dyyysg_fish",
+        "projectile_enemy_fthlgj_burn",
+    ];
     let mut left = entries;
-    for key in &keys {
-        let later = LATER.iter().find(|(own, _)| own == key);
+    for key in keys.into_iter().chain(LATER.iter().map(|r| r.0)) {
+        let later = LATER.iter().find(|(own, _)| *own == key);
         if let Some((_, names)) = later {
             let why = own.projectile(key).unwrap_err();
             let mut found: Vec<_> = why.failures().iter().map(missing).collect();
@@ -861,11 +856,22 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         };
         let record: Vec<Value> = serde_json::from_str(own.record(key)).unwrap();
         let root = &record[0][0];
+        let projectile = record
+            .iter()
+            .find(|r| r[1].as_str().unwrap().ends_with("Projectile"))
+            .unwrap();
+        let node = &own.prefabs.schema[projectile[1].as_str().unwrap()].tree;
+        let fields = PrefabData::fields(node, &projectile[2]);
+        let children = fields["_containsChildrenBehaviours"] == 1;
         let mut expected = Vec::new();
-        for object in record.iter().filter(|part| part[2][0][1] == *root) {
+        for object in record
+            .iter()
+            .filter(|part| children || part[2][0][1] == *root)
+        {
             let class = object[1].as_str().unwrap();
             let name = short(class);
-            let is_part = class.starts_with("Torappu.Battle.Projectiles.");
+            let is_part = class.starts_with("Torappu.Battle.Projectiles.")
+                || name == "ProjectileTileMarkBehaviour";
             if is_part || name.ends_with("Projectile") {
                 let entry = BUILT.iter().find(|(own, _)| *own == name);
                 let (_, becomes) = entry.unwrap_or_else(|| panic!("{key}: {name}"));
@@ -912,7 +918,7 @@ fn a_new_part_is_built_by_its_row_alone() {
         });
     };
     let mut other = Shipped::open();
-    other.prefabs.assets = own.prefabs.assets.clone();
+    other.replace(SHOT, key, own.record(key).to_owned());
     rename(&mut own, NEW);
     assert_eq!(format!("{:?}", own.projectile(key).unwrap().parts), before);
     rename(&mut other, "Unregistered");
@@ -1067,44 +1073,34 @@ fn an_area_by_its_radius_comes_out_of_shipped_data() {
 
 pub(crate) fn character_filter(changes: &[(&str, Value)]) -> crate::engine::Validator {
     let mut validator = None;
-    Shipped::scan(
-        Path::new("prefab_data"),
-        Some("enemy/enemy_10028_vtswd"),
-        changes,
-        |_, _, h| {
-            let id = -2194919829962096393_i64;
-            let c = &h.components[&h.ids[&id]];
-            validator = Some(
-                Faults::read(|f| ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap(),
-            );
-        },
-    );
+    Shipped::sample("enemy/enemy_10028_vtswd", changes, |_, _, h| {
+        let id = -2194919829962096393_i64;
+        let c = &h.components[&h.ids[&id]];
+        validator = Some(
+            Faults::read(|f| ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap(),
+        );
+    });
     validator.unwrap()
 }
 pub(crate) fn marbles_talent() -> Arc<dyn crate::entity::TalentClass> {
     let mut class = None;
-    Shipped::scan(
-        Path::new("prefab_data"),
-        Some("enemy/enemy_10111_ymgpck"),
-        &[],
-        |_, _, h| {
-            let c = &h.components[&h.ids[&2250848747983318025]];
-            class = Some(
-                Faults::read(|f| {
-                    crate::parts::find(crate::parts::TALENTS, short(c.name)).unwrap()(
-                        &mut Raw(f, &c.data),
-                        &mut Vec::new(),
-                    )
-                })
-                .unwrap(),
-            );
-        },
-    );
+    Shipped::sample("enemy/enemy_10111_ymgpck", &[], |_, _, h| {
+        let c = &h.components[&h.ids[&2250848747983318025]];
+        class = Some(
+            Faults::read(|f| {
+                crate::parts::find(crate::parts::TALENTS, short(c.name)).unwrap()(
+                    &mut Raw(f, &c.data),
+                    &mut Vec::new(),
+                )
+            })
+            .unwrap(),
+        );
+    });
     class.unwrap()
 }
 pub(crate) fn enemy_class(key: &str) -> Arc<dyn crate::engine::UnitClass> {
     let mut class = None;
-    Shipped::scan(Path::new("prefab_data"), Some(key), &[], |_, _, h| {
+    Shipped::sample(key, &[], |_, _, h| {
         class = h.components.values().find_map(|c| match &c.kind {
             Kind::Enemy(unit) if c.owner == 0 => Some(unit.class.as_ref().unwrap().clone()),
             _ => None,
@@ -1114,9 +1110,8 @@ pub(crate) fn enemy_class(key: &str) -> Arc<dyn crate::engine::UnitClass> {
 }
 pub(crate) fn stack_selector() -> Arc<dyn crate::engine::SelectorClass> {
     let mut class = None;
-    Shipped::scan(
-        Path::new("prefab_data"),
-        Some("enemy/enemy_10193_ubhh"),
+    Shipped::sample(
+        "enemy/enemy_10193_ubhh",
         &[("_keepMinistAsCnt", json!(1))],
         |_, _, h| {
             let c = &h.components[&h.ids[&7450134683177979873]];
@@ -1133,13 +1128,12 @@ pub(crate) fn stack_selector() -> Arc<dyn crate::engine::SelectorClass> {
     class.unwrap()
 }
 pub(crate) fn shipped_selector(
-    root: &str,
     key: &str,
     id: i64,
     searches: &mut crate::entity::Searches,
 ) -> crate::entity::SelectorId {
     let mut slot = None;
-    Shipped::scan(Path::new(root), Some(key), &[], |_, _, h| {
+    Shipped::sample(key, &[], |_, _, h| {
         slot = Some(
             Faults::read(|f| Ok(search::selector(f, h, Some(id), false)?.set_up(searches)))
                 .unwrap(),
@@ -1376,7 +1370,7 @@ fn a_reference_to_another_class_or_to_itself_is_refused_with_its_path() {
     ] {
         let mut own = Shipped::open();
         let text = own.record(first).to_owned();
-        own.prefabs.assets.insert((SHOT, second.into()), text);
+        own.replace(SHOT, second, text);
         own.set(SHOT, first, (hits, "_projectileKey"), json!(next));
         own.set(SHOT, second, (hits, "_projectileKey"), json!(first));
         let (path, rule) = refused(own.projectile(first));

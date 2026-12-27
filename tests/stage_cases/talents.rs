@@ -413,7 +413,8 @@ fn first_target(data: &GameData, prefabs: &PrefabData, character: &str, phase: u
 #[test]
 fn steward_aims_at_the_highest_def_once_his_talent_is_unlocked() {
     let enemies = [SLIME, SHIELD];
-    let prefabs = PrefabData::open(&exported(&enemies, |_, _| None).0).unwrap();
+    let export = exported(&enemies, |_, _| None);
+    let prefabs = PrefabData::open(&export.0).unwrap();
     let (_root, data) = pair(SLIME, SHIELD);
     let target = |phase| first_target(&data, &prefabs, STEWARD, phase);
     assert_eq!([target(0), target(1)], [SLIME, SHIELD]);
@@ -433,7 +434,8 @@ fn a_talent_of_another_skill_still_names_the_default_mode() {
 
 #[test]
 fn adnachiel_aims_at_ranged_enemies_once_his_talent_is_unlocked() {
-    let prefabs = PrefabData::open(&exported(&[NCBOW, YOKAI], |_, _| None).0).unwrap();
+    let export = exported(&[NCBOW, YOKAI], |_, _| None);
+    let prefabs = PrefabData::open(&export.0).unwrap();
     let (_root, data) = pair(NCBOW, YOKAI);
     let target = |phase| first_target(&data, &prefabs, ADNACHIEL, phase);
     assert_eq!([target(0), target(1)], [YOKAI, NCBOW]);
@@ -714,7 +716,7 @@ fn talent_board_and_range_fields_do_not_bypass_ability_validation() {
         ("_buffs.0.buffKey", json!("")),
         ("_buffs.0.triggerLifeType", json!(3)),
         ("_buffs.0.overrideType", json!(5)),
-        ("_buffs.0.blackboard", json!([["", "3f800000", ""]])),
+        ("_buffs.0.blackboard", json!([[null, "3f800000", ""]])),
     ] {
         let edit = |r: &mut Value| *nested(component(r, PASSIVE), path) = value.clone();
         let named = path.replace(".0.", "[0].");

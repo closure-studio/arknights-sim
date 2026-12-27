@@ -10,6 +10,8 @@ struct Thorn {
 }
 pub(in crate::parts) fn thorn(f: &mut dyn Fields) -> Result<Class> {
     use crate::stage::map::MotionMode;
+    // CardHoldTalent exposes this only to the card UI (2A790AC, 2A7F100).
+    f.ignore(Unused::Battle, &["_cardEffectPluginName"]);
     let motion = match f.whole("_motion")? {
         0 => MotionMode::Walk,
         1 => MotionMode::Fly,

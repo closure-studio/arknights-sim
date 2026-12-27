@@ -336,7 +336,7 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
     let log = Log::default();
     let file = std::path::Path::new("prefab_data/schema.json");
     let raw = log.json(file).unwrap();
-    let types = schema(Field::root(&log, file, &raw)).unwrap();
+    let types = schema(&log, file, raw).unwrap();
     let file = std::path::Path::new("prefab_data/enemy/enemy_7028_xbscp.json");
     let mut record = log.json(file).unwrap();
     record[90][2][7] = serde_json::json!(["3f000000", "bf800000"]);

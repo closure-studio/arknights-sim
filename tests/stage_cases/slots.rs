@@ -903,6 +903,11 @@ fn a_face_that_cannot_be_turned_is_rejected_by_name() {
 /// The demon with one 15 s clip whose event is at 9 s, and `cap` as the behaviour's cap.
 fn slow_demon(cap: f32) -> (Root, PrefabData) {
     let root = exported(&[DEMON], |kind, name| {
+        if !(matches!(kind, "enemy" | "bake") && name == DEMON
+            || kind == "spine" && name.ends_with("_-2186287270104982945"))
+        {
+            return None;
+        }
         let mut record = record(kind, name);
         match (kind, name) {
             ("enemy", DEMON) => {

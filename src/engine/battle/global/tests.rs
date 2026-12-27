@@ -4,7 +4,7 @@ use crate::engine::battle::{
     side_tests::{DATA, advance_until, start},
 };
 use crate::engine::{Blackboard, BlackboardValue as Value, GameMode, PlayerSide};
-use crate::read::{Field, Log};
+use crate::read::Log;
 use crate::stage::{
     BattleInput, Run, StoryState,
     effects::{self, Effects},
@@ -13,7 +13,7 @@ use crate::stage::{
 use serde_json::json;
 use std::path::Path;
 
-const G: &str = "act6bossrush_build_char_in_range";
+const G: &str = "respawn_time_mul";
 const STAGE: &str = "main_00-01";
 fn run(runes: &[serde_json::Value]) -> Run {
     let mut player = ability_tests::input(&[("char_284_spot", 300, (2, 2), 1)]);
@@ -38,9 +38,10 @@ fn rune(k: &str) -> serde_json::Value {
 fn wiring_source_and_verifier_have_different_runtime_switches() {
     let file = Path::new("data/excel/activity_table.json");
     let table = Log::load(|log| log.json(file)).unwrap();
-    let team = &table["activity"]["BOSS_RUSH"]["act6bossrush"]["teamDataMap"]["act6bossrush_team02"]
-        ["runeData"]["runes"][0];
-    let mut b = start(run(&[team.clone(), rune("env_gbuff_new")]));
+    let mut team = table["activity"]["BOSS_RUSH"]["act6bossrush"]["teamDataMap"]["act6bossrush_team02"]
+        ["runeData"]["runes"][0].clone();
+    team["blackboard"][0]["valueStr"] = json!(G);
+    let mut b = start(run(&[team, rune("env_gbuff_new")]));
     let card = b.hand(PlayerSide::Default).next().unwrap();
     // The real row excludes Spot. Only the ordinary source grants a card and locks its switch.
     assert_eq!(b.card(card).grants.len(), 1);
@@ -70,7 +71,10 @@ impl GameMode for Legion {
 #[test]
 fn wiring_legion_uses_out_of_hand_only_on_exit() {
     use crate::entity::card::CardState;
-    let r = Arc::new(run(&[rune("env_gbuff_new")]));
+    let mut r = run(&[rune("env_gbuff_new")]);
+    let effects = Arc::make_mut(&mut r.stage.effects);
+    Arc::get_mut(&mut effects.globals[0]).unwrap().deck[0].off_hand = true;
+    let r = Arc::new(r);
     for (mut b, delta) in [
         (B::new(0), 0),
         (B::with_game_mode(Arc::new(Legion), 0, 0), 1),
@@ -88,15 +92,10 @@ fn wiring_legion_uses_out_of_hand_only_on_exit() {
     }
 }
 
-// Vary the component of the single constructed file; keep the same production buff resolution.
 fn definition(b: &mut B, kind: &str) -> Arc<Global> {
-    let path = Path::new("tests/level_inputs/globalbuffs/act6bossrush_build_char_in_range.json");
     let mut effects = Effects::default();
     Log::load(|log| {
-        let mut v = log.json(path)?;
         if kind == "DynamicGlobalBuff" {
-            let path = Path::new("tests/level_inputs/globalbuffs/legion_mode_enemy_boost.json");
-            v = log.json(path)?;
             let mut board = Blackboard::default();
             for (k, x) in [
                 ("init_stack_cnt", 1.),
@@ -113,31 +112,29 @@ fn definition(b: &mut B, kind: &str) -> Arc<Global> {
                 board: Some(board),
                 ..Default::default()
             };
-            return effects.component(
-                &DATA.0,
-                &DATA.1,
-                input,
-                Field::root(log, path, &v).object()?,
-            );
+            return effects.load(log, &DATA.0, &DATA.1, input);
         }
-        v["$type"] = json!(kind);
+        let key = "character_not_withdrawable";
+        let (path, scripts) = DATA
+            .1
+            .scripts(log, crate::stage::AssetKind::GlobalBuff, key)?;
+        let mut v = scripts[0].fields.clone();
         v["_options"]["targetSide"] = json!("ENEMY");
         v["_options"]["ignoreTargetFree"] = json!(true);
-        v["_deckBuffs"] = json!([]);
+        v["_options"]["enableAdvancedOptions"] = json!(true);
         let mut board = Blackboard::default();
         board.put("add_times", Value::Number(1.));
         board.put("power", Value::Number(3.));
         let input = effects::Input {
-            key: G.into(),
+            key: key.into(),
             board: Some(board),
             ..Default::default()
         };
-        effects.component(
-            &DATA.0,
-            &DATA.1,
-            input,
-            Field::root(log, path, &v).object()?,
-        )
+        let script = crate::stage::prefab::Script {
+            name: kind.into(),
+            fields: v,
+        };
+        effects.component(&DATA.0, &DATA.1, input, kind, script.object(log, path)?)
     })
     .unwrap();
     Arc::make_mut(&mut b.running_game().run)

@@ -384,8 +384,11 @@ pub(crate) fn data_pairs(d: &mut dyn Fields, field: &'static str) -> Result<Blac
         Ok(())
     })?;
     let entries = entries.into_iter().map(|(key, text, number)| {
-        let key = key.filter(|key| key.is_ascii());
-        let key = key.ok_or_else(|| d.reject(field, Data("require ASCII keys")))?;
+        // Blackboard.AddRange (43500D8) also copies the empty key of a serialized DataPair.
+        let key = key.unwrap_or_default();
+        if !key.is_ascii() {
+            return Err(d.reject(field, Data("require ASCII keys")));
+        }
         let value = text.map_or(BlackboardValue::Number(number), BlackboardValue::String);
         Ok((key, value))
     });

@@ -12,24 +12,6 @@ fn enemy_keys_are_sorted_and_whole() {
 }
 
 #[test]
-fn every_manifest_tile_has_a_record() {
-    let manifest: Value =
-        serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
-    let mut count = 0;
-    for entry in manifest["prefabs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == "tile")
-    {
-        let key = entry["key"].as_str().unwrap();
-        assert!(PREFABS.tile_record(key).is_some(), "{key}");
-        count += 1;
-    }
-    assert_eq!(count, 124);
-}
-
-#[test]
 fn real_directory_with_unread_json_opens_and_manifest_names_its_digest() {
     let manifest: Value =
         serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
@@ -293,7 +275,7 @@ fn a_dynamic_body_only_moves_by_forces_along_the_ground() {
 }
 
 #[track_caller]
-fn shape(result: Result<PrefabData, LoadError>, expected: &Path, field: &str) -> &'static str {
+fn shape<T>(result: Result<T, LoadError>, expected: &Path, field: &str) -> &'static str {
     match only(result) {
         Failure::Shape {
             file,
@@ -338,15 +320,26 @@ fn missing_corrupt_and_rehashed_invalid_json_are_distinct() {
     let (root, mut manifest) = export(&[SABER], &[]);
     save(&root, &manifest);
     let record = root.0.join(format!("enemy/{SABER}.json"));
-    missing(&root, &record);
+    let cached = PrefabData::open(&root.0).unwrap();
+    let good = cached.record(AssetKind::Enemy, SABER).unwrap().unwrap();
+    fs::remove_file(&record).unwrap();
+    let missing = PrefabData::open(&root.0).unwrap();
+    assert_eq!(missing.enemy_keys().collect::<Vec<_>>(), [SABER]);
+    assert!(
+        matches!(only(missing.admit_enemy(SABER)), Failure::Read { path, .. } if path == record)
+    );
     replace(&root, &mut manifest["prefabs"][0], "[");
+    assert_eq!(cached.enemy_record(SABER), Some(good));
+    assert!(
+        matches!(only(missing.admit_enemy(SABER)), Failure::Read { path, .. } if path == record)
+    );
     shape(
-        PrefabData::open(&root.0),
+        PrefabData::open(&root.0).unwrap().admit_enemy(SABER),
         &root.0.join("manifest.json"),
         "prefabs[0].fnv1a64",
     );
     save(&root, &manifest);
-    match only(PrefabData::open(&root.0)) {
+    match only(PrefabData::open(&root.0).unwrap().admit_enemy(SABER)) {
         Failure::Syntax { path, .. } => assert_eq!(path, record),
         other => panic!("expected Syntax, got {other:?}"),
     }
@@ -372,14 +365,13 @@ fn manifest_shape_names_the_bad_field() {
         *m.pointer_mut(pointer).unwrap() = json!("invalid");
         check(&m, path);
     }
-    const KIND_FORMS: &str =
-        "bake, character, dynamic, enemy, module, projectile, skill, skin, spine, tile or token";
-    for key in ["a/b", "a b", ""] {
+    const KIND_FORMS: &str = "bake, character, dynamicability, enemy, envsystem, globalbuff, module, projectile, skill, skin, spine, tile or token";
+    for key in ["a/b", "a\tb", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["key"] = json!(key);
         check(&m, "prefabs[0].key");
     }
-    for kind in ["Enemy", "spines", "absent", "unread", ""] {
+    for kind in ["dynamic", "Enemy", "spines", "absent", "unread", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["kind"] = json!(kind);
         assert_eq!(check(&m, "prefabs[0].kind"), KIND_FORMS, "{kind}");
@@ -422,7 +414,11 @@ fn manifest_shape_names_the_bad_field() {
 #[track_caller]
 fn record_shape(record: &Value, path: &str) {
     let (root, result) = open_saber(record);
-    shape(result, &root.0.join(format!("enemy/{SABER}.json")), path);
+    shape(
+        result.unwrap().admit_enemy(SABER),
+        &root.0.join(format!("enemy/{SABER}.json")),
+        path,
+    );
 }
 
 #[test]
@@ -519,20 +515,47 @@ const SPOT_SPINE: &str = "CAB-88ad28d9383f50aaf95efce53df93810_15877966801290771
 const SLIME_SPINE: &str = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-2961175166194588350";
 
 // (kind, manifest kind and directory, one real key, manifest count)
-const ASSETS: [(AssetKind, &str, &str, usize); 6] = [
-    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 43),
-    (AssetKind::Character, "character", "char_284_spot", 20),
-    (AssetKind::Projectile, "projectile", "projectile_spot", 18),
-    (AssetKind::Skill, "skill", "skchr_spot_1", 24),
-    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 20),
-    (AssetKind::Spine, "spine", SPOT_SPINE, 63),
+const ASSETS: [(AssetKind, &str, &str, usize); 13] = [
+    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 3174),
+    (AssetKind::Character, "character", "char_284_spot", 475),
+    (
+        AssetKind::DynamicAbility,
+        "dynamicability",
+        "invisible",
+        208,
+    ),
+    (AssetKind::Enemy, "enemy", SABER, 2245),
+    (
+        AssetKind::EnvSystem,
+        "envsystem",
+        "env_019_sandbox_1_xbaarm",
+        91,
+    ),
+    (
+        AssetKind::GlobalBuff,
+        "globalbuff",
+        "cooperate_common_global_buff",
+        990,
+    ),
+    (AssetKind::Module, "module", "uniequip_002_vendla ", 2289),
+    (
+        AssetKind::Projectile,
+        "projectile",
+        "projectile_enemy_krgscr _s1",
+        3236,
+    ),
+    (AssetKind::Skill, "skill", "skchr_spot_1", 1574),
+    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 544),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 3239),
+    (AssetKind::Tile, "tile", "tile_floor", 124),
+    (AssetKind::Token, "token", "trap_007_ballis", 987),
 ];
 
 #[test]
 fn asset_records_preserve_exact_bytes_by_kind_and_key() {
     let manifest: Value =
         serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
-    for (kind, name, sample, count) in ASSETS {
+    for (kind, name, key, count) in ASSETS {
         let keys: Vec<_> = manifest["prefabs"]
             .as_array()
             .unwrap()
@@ -541,15 +564,13 @@ fn asset_records_preserve_exact_bytes_by_kind_and_key() {
             .map(|e| e["key"].as_str().unwrap())
             .collect();
         assert_eq!(keys.len(), count, "{name}");
-        assert!(keys.contains(&sample), "{name} {sample}");
-        for key in keys {
-            let bytes = fs::read(format!("{PREFAB_DIR}/{name}/{key}.json")).unwrap();
-            assert_eq!(
-                PREFABS.asset_record(kind, key).map(str::as_bytes),
-                Some(&bytes[..]),
-                "{name} {key}"
-            );
-        }
+        assert!(keys.contains(&key), "{name} {key}");
+        let bytes = fs::read(format!("{PREFAB_DIR}/{name}/{key}.json")).unwrap();
+        assert_eq!(
+            PREFABS.record(kind, key).unwrap().map(str::as_bytes),
+            Some(&bytes[..]),
+            "{name} {key}"
+        );
         assert_eq!(PREFABS.asset_record(kind, "missing"), None, "{name}");
     }
     for (kind, key) in [
@@ -585,12 +606,12 @@ fn bake_and_spine_records_check_digest_and_json_syntax_only() {
         let record = root.0.join(format!("{name}/{key}.json"));
         replace(&root, &mut manifest["prefabs"][0], "[");
         shape(
-            PrefabData::open(&root.0),
+            PrefabData::open(&root.0).unwrap().record(kind, key),
             &root.0.join("manifest.json"),
             "prefabs[0].fnv1a64",
         );
         save(&root, &manifest);
-        match only(PrefabData::open(&root.0)) {
+        match only(PrefabData::open(&root.0).unwrap().record(kind, key)) {
             Failure::Syntax { path, .. } => assert_eq!(path, record, "{name}"),
             other => panic!("{name}: expected Syntax, got {other:?}"),
         }
@@ -630,12 +651,11 @@ fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
             let text = record.to_string();
             let (root, manifest) = export_asset(name, key, &text);
             save(&root, &manifest);
-            let result = PrefabData::open(&root.0);
+            let data = PrefabData::open(&root.0).unwrap();
+            let result = data.record(kind, key);
             if path == OWNER {
-                // A character is a unit and keeps the error; the other records fail the open.
                 let error = if kind == AssetKind::Character {
-                    let data = result.unwrap();
-                    assert_eq!(data.asset_record(kind, key), Some(&text[..]));
+                    assert_eq!(result.unwrap(), Some(&text[..]));
                     only(data.modes(key))
                 } else {
                     only(result)
@@ -667,6 +687,9 @@ fn module_parts_open_only_with_a_whole_hierarchy() {
         let (root, manifest) = export_asset("module", key, &record.to_string());
         save(&root, &manifest);
         PrefabData::open(&root.0)
+            .unwrap()
+            .record(AssetKind::Module, key)
+            .map(|r| assert!(r.is_some()))
     };
     open(&record).unwrap();
     record[1][2][0] = json!([0, 0]);

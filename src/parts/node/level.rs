@@ -235,7 +235,13 @@ pub(in crate::parts) fn trigger_env(
         site.t.environments.insert(key.clone());
     }
     let event = o.truth("_triggerWithEvent")?;
-    let name = o.string("_eventName")?.to_owned();
+    // 334E940 bypasses the event name on a direct trigger.
+    let name = if event {
+        o.string("_eventName")?.to_owned()
+    } else {
+        o.ignore(crate::read::Unused::Native, &["_eventName"]);
+        String::new()
+    };
     Ok(Box::new(Node::Env {
         key,
         load,

@@ -15,7 +15,7 @@ pub(super) fn templates<'a>(
     data: &GameData,
     requests: impl Iterator<Item = &'a Request>,
     prefabs: &PrefabData,
-    launchers: impl Iterator<Item = &'a str>,
+    launchers: impl Iterator<Item = &'a Value>,
     boards: impl Iterator<Item = &'a Blackboard>,
 ) -> Result<BTreeMap<String, Value>> {
     let mut found = BTreeMap::new();
@@ -72,8 +72,8 @@ struct Shots<'p> {
 impl Shots<'_> {
     /// Adds the projectile `key`, if there is one.
     fn add(&mut self, key: &str) {
-        let known = self.prefabs.asset_record(AssetKind::Projectile, key);
-        if known.is_some() && self.keys.iter().all(|own| own != key) {
+        let known = self.prefabs.contains(AssetKind::Projectile, key);
+        if known && self.keys.iter().all(|own| own != key) {
             self.keys.push(key.to_owned());
         }
     }
@@ -94,7 +94,7 @@ impl Shots<'_> {
     /// Adds the templates of the buffs of the new ones to `names`, and what they launch in turn.
     fn look_into(&mut self, log: &Log, data: &GameData, names: &mut Vec<String>) -> Result<()> {
         while let Some(key) = self.keys.get(self.next) {
-            let record = self.prefabs.asset_record(AssetKind::Projectile, key);
+            let record = self.prefabs.value(log, AssetKind::Projectile, key)?;
             let record = self
                 .prefabs
                 .named(record.expect("only such keys are added"));

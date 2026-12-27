@@ -625,13 +625,37 @@ impl FighterData {
     }
 
     // Clip lookup uses the face's SkeletonDataAsset (26B24FC, 26B2510), not the unit name.
-    pub(super) fn bind_skeletons(&mut self, bundle: &str, spines: &Spines<'_>) {
+    pub(super) fn bind_skeletons(
+        &mut self,
+        log: &Log,
+        bundle: &str,
+        data: &PrefabData,
+    ) -> Checked<()> {
         for (i, face) in self.skeletons.iter_mut().enumerate() {
-            if let Some((file, data)) = spines.get(bundle, face.file, face.asset) {
-                self.animations.spine(i, file, data);
+            let id = face.asset;
+            let key = if face.file == 0 {
+                data.local.get(bundle).and_then(|ids| ids.get(&id)).cloned()
+            } else {
+                let index = usize::try_from(face.file)
+                    .ok()
+                    .and_then(|i| i.checked_sub(1));
+                index.and_then(|i| {
+                    let external = data.externals.get(bundle)?.get(i)?;
+                    let (cab, name) = external.strip_prefix("archive:/")?.split_once('/')?;
+                    (cab == name).then(|| format!("{cab}_{id}"))
+                })
+            };
+            let Some(key) = key else { continue };
+            let Some(spine) = data.load(log, AssetKind::Spine, &key)? else {
+                continue;
+            };
+            if id != 0 && spine.value["skeletonDataAsset"]["pathID"].as_i64() == Some(id) {
+                let file = &data.entry(AssetKind::Spine, &key).unwrap().file;
+                self.animations.spine(i, file, &spine.value);
                 face.loaded = true;
             }
         }
+        Ok(())
     }
 
     pub(super) fn has_faces(&self) -> bool {
@@ -862,7 +886,7 @@ fn read_mode(
 impl PrefabData {
     /// Whether all is known that no mode of the unit `key` can do without.
     pub(in crate::stage) fn check_unit(&self, log: &Log, key: &str) -> Checked<()> {
-        match &*self.fighters[key].invalid {
+        match &*self.fighter(key).invalid {
             [] => Ok(()),
             broken => Err(self.broken(log, key, "", broken)),
         }
@@ -871,7 +895,7 @@ impl PrefabData {
         &self,
         key: &str,
     ) -> std::collections::BTreeMap<String, crate::entity::card::ShotPair> {
-        self.fighters[key].replacements.clone()
+        self.fighter(key).replacements.clone()
     }
     pub(in crate::stage) fn overlap_buffs(
         &self,
@@ -880,7 +904,7 @@ impl PrefabData {
         user: User<'_>,
         templates: &mut Templates<'_>,
     ) -> Checked<crate::engine::ability::BuffList> {
-        let buffs = &self.fighters[key].overlap_buffs;
+        let buffs = &self.fighter(key).overlap_buffs;
         if buffs.is_empty() {
             return Ok(Arc::default());
         }
@@ -897,11 +921,11 @@ impl PrefabData {
         })
         .map_err(|why| user.log.broken(user.file, user.path, &why))
     }
-    pub(in crate::stage) fn build_mask(&self, key: &str) -> Option<i32> {
-        Some(self.fighters.get(key)?.deployment.buildable)
+    pub(in crate::stage) fn build_mask(&self, log: &Log, key: &str) -> Option<i32> {
+        Some(self.unit(log, key).ok()??.deployment.buildable)
     }
     pub(in crate::stage) fn deployment(&self, key: &str) -> Deployment {
-        self.fighters[key].deployment.clone()
+        self.fighter(key).deployment.clone()
     }
     pub(in crate::stage) fn token(&self, key: &str) -> Option<TokenData> {
         self.class(key).token_data().cloned()
@@ -909,17 +933,17 @@ impl PrefabData {
 
     /// `_blockMode` and `_ignoreBlockMode` of an operator.
     pub(in crate::stage) fn block(&self, key: &str) -> (MotionMode, bool) {
-        self.fighters[key].block
+        self.fighter(key).block
     }
 
     /// The class of an operator.
     pub(in crate::stage) fn class(&self, key: &str) -> Arc<dyn UnitClass> {
-        let class = &self.fighters[key].class;
+        let class = &self.fighter(key).class;
         Arc::clone(class.as_ref().expect("an operator has a basic prefab"))
     }
     /// The share of its price that an operator which [`Self::combat`] accepts gives back.
     pub(in crate::stage) fn refund(&self, key: &str) -> f32 {
-        self.fighters[key].refund
+        self.fighter(key).refund
     }
 
     pub(in crate::stage) fn reject(
@@ -955,7 +979,7 @@ impl PrefabData {
 
     /// What it plays, how it can be hit, and whether it starts facing left.
     fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, bool)> {
-        let f = &self.fighters[key];
+        let f = self.fighter(key);
         let there = f.graphic.is_some() || f.animations.still();
         let graphic = there.then(|| f.graphic.clone()).ok_or_else(|| {
             let rule = Abilities("require this node, or FaceSwitcher in the skin");
@@ -995,7 +1019,7 @@ impl PrefabData {
         mode: &UnitMode,
         hooks: &[crate::entity::AnimationHook],
     ) -> Checked<()> {
-        let fighter = &self.fighters[key];
+        let fighter = self.fighter(key);
         let clips = &fighter.animations;
         let end = fighter
             .enemy
@@ -1051,12 +1075,9 @@ impl PrefabData {
                 self.enemy(log, key)?;
             }
             self.check_unit(log, key)?;
-            let text = self
-                .enemy_record(key)
-                .or_else(|| self.asset_record(AssetKind::Character, key))
-                .unwrap();
+            let record = self.value(log, self.unit_kind(key).unwrap(), key)?.unwrap();
             let (clips, ..) = self.stand(log, key)?;
-            self.with_hierarchy(log, text, |h| {
+            self.with_hierarchy(log, record, |h| {
                 let mut searches = Searches::default();
                 let mut parts = Components::unit(h, graph);
                 let board = Blackboard::default();
@@ -1105,14 +1126,11 @@ impl PrefabData {
     pub(super) fn with_hierarchy<T>(
         &self,
         log: &Log,
-        text: &str,
+        value: &Value,
         read: impl FnOnce(&Hierarchy<'_>) -> Checked<T>,
     ) -> Checked<T> {
-        // Reuse the digest-checked record, never reopen the file during assembly.
-        let value = serde_json::from_str(text).expect("validated prefab JSON");
         let seen = Seen::default();
-        let h =
-            hierarchy(&self.manifest, &value, &self.schema, &seen).map_err(|e| log.report(e))?;
+        let h = hierarchy(&self.manifest, value, &self.schema, &seen).map_err(|e| log.report(e))?;
         read(&h)
     }
 
@@ -1131,12 +1149,8 @@ impl PrefabData {
         }
         self.check_unit(log, key)?;
         let (clips, body, left) = self.stand(log, key)?;
-        let text = if character {
-            self.asset_record(AssetKind::Character, key)
-        } else {
-            self.enemy_record(key)
-        };
-        self.with_hierarchy(log, text.expect("resolved unit"), |h| {
+        let record = self.value(log, self.unit_kind(key).unwrap(), key)?.unwrap();
+        self.with_hierarchy(log, record, |h| {
             let mut searches = Searches::default();
             let mut parts = Components::unit(h, graph);
             let mut modes = Vec::new();
@@ -1273,7 +1287,7 @@ impl PrefabData {
                 clips,
                 body,
                 left,
-                clears_shots: self.fighters[key].clears_shots,
+                clears_shots: self.fighter(key).clears_shots,
             })
         })
     }
@@ -1288,7 +1302,7 @@ impl PrefabData {
         templates: &mut Templates<'_>,
     ) -> Checked<crate::entity::card::DynamicAbility> {
         let key = board.text("key").unwrap();
-        let text = &self.dynamics[key];
+        let record = self.dynamic_record(user.log, key)?;
         let data = Assignment {
             family: Family::General,
             signal: None,
@@ -1299,7 +1313,7 @@ impl PrefabData {
             },
         };
         let mut parts = Components::default();
-        let root = self.with_hierarchy(user.log, text, |h| {
+        let root = self.with_hierarchy(user.log, record, |h| {
             let root = h
                 .components
                 .iter()
@@ -1342,15 +1356,23 @@ impl PrefabData {
         combat: &mut Combat,
         templates: &mut Templates<'_>,
     ) -> Checked<ComponentKey> {
-        let text = self
-            .asset_record(AssetKind::Character, key)
-            .or_else(|| self.asset_record(AssetKind::Skill, key))
-            .or_else(|| self.module_records.get(key).map(String::as_str))
+        let kind = [
+            AssetKind::Character,
+            AssetKind::Token,
+            AssetKind::Skill,
+            AssetKind::Module,
+        ]
+        .into_iter()
+        .find(|&kind| self.contains(kind, key));
+        let record = kind
+            .map(|kind| self.value(user.log, kind, key))
+            .transpose()?
+            .flatten()
             .ok_or_else(|| {
                 user.log
                     .refuse(user.file, user.path, Data("require an ability prefab"))
             })?;
-        let part = self.with_hierarchy(user.log, text, |h| {
+        let part = self.with_hierarchy(user.log, record, |h| {
             let root = match path {
                 Some(id) => h
                     .ids
@@ -1376,7 +1398,7 @@ impl PrefabData {
                 user,
                 templates: Some(templates),
                 clips: Some(&combat.clips),
-                skill: self.skill(key).and_then(|s| s.part.as_ref().ok()),
+                skill: self.skill(user.log, key).and_then(|s| s.part.as_ref().ok()),
             };
             let result = Faults::read(|f| {
                 let class = short(h.components[&root].name);
@@ -1395,13 +1417,13 @@ impl PrefabData {
     }
 
     fn missing_bake(&self, log: &Log, key: &str) -> Option<Reported> {
-        if let Some(skin) = &self.fighters[key].trap_skin {
-            if self.asset_record(AssetKind::Skin, skin).is_none() {
+        if let Some(skin) = &self.fighter(key).trap_skin {
+            if !self.contains(AssetKind::Skin, skin) {
                 return Some(self.reject(log, key, skin, Data("require this trap skin")));
             }
         }
         let rule = Data("require this bake record");
-        let missing = self.fighters[key].animations.faces.is_none();
+        let missing = self.fighter(key).animations.faces.is_none();
         missing.then(|| self.reject(log, key, "BakeMuzzleData", rule))
     }
 
@@ -1414,7 +1436,7 @@ impl PrefabData {
     /// Reports the SkeletonDataAssets that the unit or its default skin refers to without a record.
     pub(super) fn missing_skeletons(&self, log: &Log, key: &str) -> Option<Reported> {
         let rule = Data("require this SkeletonDataAsset");
-        let skeletons = self.fighters[key].skeletons.iter();
+        let skeletons = self.fighter(key).skeletons.iter();
         let missing = skeletons.filter(|s| !s.loaded);
         missing.fold(None, |_, s| Some(self.reject(log, key, &s.path, rule)))
     }

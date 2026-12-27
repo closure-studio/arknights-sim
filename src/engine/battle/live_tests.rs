@@ -259,7 +259,7 @@ fn run_inputs_select_plate_or_board() {
     let name = "RoguelikeModeLifePointToggleChecker";
     let check = Log::load(|log| {
         let v = json!({"_minLifePoint":2,"_maxLifePoint":3,"_checkLifePointEqualMax":false});
-        let mut o = Field::root(log, Path::new("globalbuffs"), &v).object()?;
+        let mut o = Field::root(log, Path::new(name), &v).object()?;
         assert!(crate::parts::find(crate::parts::CHECKERS, name).is_some());
         let checker = crate::parts::checker::rogue(&mut o)?;
         o.close();
@@ -274,7 +274,7 @@ fn run_inputs_select_plate_or_board() {
 }
 
 static INDEXED: LazyLock<PrefabData> = LazyLock::new(|| {
-    let mut p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
     let turn = json!({"$type":"EffectRandomRotate","_ignoreOwnerValid":true,"_rotateAlongXAxis":true,"_minRotateAngleAlongXAxis":0,"_maxRotateAngleAlongXAxis":1,"_rotateAlongYAxis":false,"_rotateAlongZAxis":false});
     let group = json!({"$type":"EmitterRandomGroup","_dontCheckOwner":true,"_useMainEffectPos":false,"_selfExcluded":true,"_effectPickFrom":["spin","enemy_vtsk_skill_01_range_01"]});
     let v = json!({"effects":{(FX):[group],"enemy_vtsk_skill_01_range_01":[turn.clone()],"spin":[turn.clone()],"turn":[turn],"fail":null,"common_empty":[]},"replace":{(super::ability_tests::SPOT):{"original":"turn"}},"whitelist":{(super::ability_tests::SPOT):[FX,"spin","enemy_vtsk_skill_01_range_01"]}});
@@ -517,7 +517,13 @@ fn duplicate_checker_veto_has_no_listener() {
 #[test]
 fn height_belongs_to_one_cell() {
     let mut r = load("main_00-01", &[]);
-    let tile = DATA.1.tile("tile_stairs").unwrap().as_ref().unwrap();
+    let tile = DATA
+        .1
+        .tile(&Log::default(), "tile_stairs")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     assert_eq!(tile.behaviours.len(), 1);
     for g in [G, H] {
         r.stage.map.tile_mut(g).behaviours = tile.behaviours.clone();
@@ -608,7 +614,13 @@ fn trigger_limit_and_mode_refresh() {
     let mut copy = b.clone();
     assert!(!b.trigger_tile(G) && !copy.trigger_tile(G));
     assert!(copy.trigger_tile(H));
-    let def = DATA.1.tile("tile_toxic").unwrap().as_ref().unwrap();
+    let def = DATA
+        .1
+        .tile(&Log::default(), "tile_toxic")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     let grants = def.grants.as_ref().unwrap();
     let (mut b, id) = owner();
     let mut terrain = crate::stage::effects::Terrain {

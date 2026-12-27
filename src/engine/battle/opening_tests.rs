@@ -126,30 +126,21 @@ fn opening_shipped_max_cost_is_distinct_from_the_card_ceiling() {
     .err()
     .unwrap()
     .to_string();
-    assert!(
-        error.contains("envsystems/env_005_mainline12_sightsystem.json"),
-        "{error}"
-    );
-    assert!(
-        error.contains("globalbuffs/cooperate_enemy_side_shared.json"),
-        "{error}"
-    );
+    assert!(error.contains("EnvTileInfoMaker"), "{error}");
+    assert!(error.contains("IsCharacterOrTokenOrTrap"), "{error}");
 }
 
 #[test]
-fn opening_shipped_dynamic_ability_needs_its_own_asset() {
+fn opening_shipped_dynamic_ability_binds_from_the_manifest() {
     let input = Input::default();
     let state = StoryState::cleared(STAGE);
     let file = std::path::Path::new("data/levels/activities/act10mini/level_act10mini_05.json");
     let data = crate::read::Log::load(|log| log.json(file)).unwrap();
-    let error = open(BattleInput {
+    open(BattleInput {
         runes: data["runes"].as_array().unwrap(),
         ..BattleInput::replay(&input, &state)
     })
-    .err()
-    .unwrap()
-    .to_string();
-    assert!(error.contains("dynamicabilities/invisible"), "{error}");
+    .unwrap();
 }
 
 #[test]
@@ -229,9 +220,9 @@ fn opening_global_factory_charges_by_key_and_withdraws_by_alias() {
         stage::effects,
     };
     use serde_json::json;
-    let file = std::path::Path::new("globalbuffs/test.json");
-    let mut def = json!({"$type":"Torappu.Battle.GlobalBuff","_options":super::node_tests::options(),"_sourceType":0,"_deckBuffs":[],"_buffs":[{"loadFromDB":true,"buffKey":"sluggish[inf]","blackboard":[]}]});
-    let read = |def: &serde_json::Value| {
+    let file = std::path::Path::new("GlobalBuff");
+    let def = json!({"_options":super::node_tests::options(),"_sourceType":0,"_deckBuffs":[],"_buffs":[{"loadFromDB":true,"buffKey":"sluggish[inf]","blackboard":[]}]});
+    let read = |class: &str| {
         Log::load(|log| {
             let mut effects = effects::Effects::default();
             let mut board = Blackboard::default();
@@ -248,12 +239,13 @@ fn opening_global_factory_charges_by_key_and_withdraws_by_alias() {
                 &DATA.0,
                 &DATA.1,
                 input,
-                Field::root(log, file, def).object()?,
+                class,
+                Field::root(log, file, &def).object()?,
             )?;
             Ok(effects)
         })
     };
-    let mut effects = read(&def).unwrap();
+    let mut effects = read("GlobalBuff").unwrap();
     let data = effects.globals.remove(0);
     let (mut b, spot) = super::buff_tests::crowd();
     Arc::make_mut(&mut b.running_game().run)
@@ -277,33 +269,25 @@ fn opening_global_factory_charges_by_key_and_withdraws_by_alias() {
         &[act("RemoveGlobalBuffByAlias", json!({})).says("alias", "mud")]
     ));
     assert_eq!(count(&b), 0);
-    def["$type"] = json!("StrifeModeGlobalBuff");
     assert!(
-        read(&def)
+        read("StrifeModeGlobalBuff")
             .err()
             .unwrap()
             .to_string()
             .contains("StrifeModeGlobalBuff")
     );
-    def["$type"] = json!("Unknown");
-    assert!(read(&def).is_err());
+    assert!(read("Unknown").is_err());
 }
 
 fn shipped_env(key: &str) -> crate::parts::env::Env {
-    use crate::{
-        parts::env::Env,
-        read::{Field, Log},
-    };
-    let file = std::path::Path::new("tests/level_inputs/envsystems").join(format!("{key}.json"));
-    Log::load(|log| {
-        let v = log.json(&file)?;
-        Env::read(
+    crate::read::Log::load(|log| {
+        crate::parts::env::Env::read(
             (
                 &DATA.0,
                 &DATA.1,
                 &mut crate::stage::effects::Effects::default(),
             ),
-            Field::root(log, &file, &v),
+            log,
             key,
             Blackboard::default(),
         )
@@ -428,7 +412,13 @@ fn opening_pause_reasons_and_win_override_belong_to_one_battle() {
 
 #[test]
 fn opening_shipped_reed_reads_three_timers_and_three_grant_lists() {
-    let tile = DATA.1.tile("tile_reed").unwrap().as_ref().unwrap();
+    let tile = DATA
+        .1
+        .tile(&crate::read::Log::default(), "tile_reed")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     let grants = tile.grants.as_ref().unwrap();
     assert!(tile.class.ticking());
     assert_eq!(
@@ -443,16 +433,22 @@ fn wiring_dialogue_executes_the_supplied_action_array() {
     let mut state = StoryState::cleared(STAGE);
     let mut args = Blackboard::default();
     args.put("key", Value::String("event".into()));
-    let file = std::path::Path::new("tests/level_inputs/envsystems/env_019_sandbox_1_xbaarm.json");
-    let raw = crate::read::Log::load(|log| log.json(file)).unwrap();
+    let (_, scripts) = crate::read::Log::load(|log| {
+        DATA.1.scripts(
+            log,
+            crate::stage::AssetKind::EnvSystem,
+            "env_019_sandbox_1_xbaarm",
+        )
+    })
+    .unwrap();
+    let raw = &scripts
+        .iter()
+        .find(|c| c.name == "EnvActionToGlobal")
+        .unwrap()
+        .fields;
     state.action_commands.insert(
         "event".into(),
-        serde_json::from_str(
-            raw["components"][1]["_actions"]["SerializedState"]
-                .as_str()
-                .unwrap(),
-        )
-        .unwrap(),
+        serde_json::from_str(raw["_actions"]["SerializedState"].as_str().unwrap()).unwrap(),
     );
     state.action_board.put("multiplier", Value::Number(7.));
     state.playback.insert(

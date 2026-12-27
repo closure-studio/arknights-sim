@@ -75,7 +75,7 @@ const ZOMSBR_GAP: &str = "SkeletonAnimation [0,-7520472027467777466].skeletonDat
                           [4,5324220112008395432]: require this SkeletonDataAsset";
 
 /// The real export, limited to some enemies, without the spine records `spines`.
-fn without_spines(enemies: &[&str], spines: &[&str]) -> PrefabData {
+fn without_spines(enemies: &[&str], spines: &[&str]) -> (Root, PrefabData) {
     let root = exported(enemies, |_, _| None);
     let mut manifest = read(root.0.join("manifest.json").to_str().unwrap());
     let records = manifest["prefabs"].as_array_mut().unwrap();
@@ -83,7 +83,8 @@ fn without_spines(enemies: &[&str], spines: &[&str]) -> PrefabData {
     records.retain(|e| e["kind"] != "spine" || !spines.contains(&e["key"].as_str().unwrap()));
     assert_eq!(before - records.len(), spines.len());
     save(&root, &manifest);
-    PrefabData::open(&root.0).unwrap()
+    let data = PrefabData::open(&root.0).unwrap();
+    (root, data)
 }
 
 fn load(data: &GameData, m: &Member) -> Result<Run, String> {
@@ -238,28 +239,20 @@ fn enemy_slots_keep_their_references() {
 }
 
 #[test]
-fn silverash_names_both_missing_prefabs() {
+fn silverash_binds_the_character_and_third_skill() {
     let m = Member {
         character: SILVERASH.into(),
         skill: 2,
         ..spot(2, 90, 10)
     };
     let unit = assemble(&MIRROR, &m);
-    assert!(unit.modes.is_empty() && unit.talents.is_empty());
+    assert!(!unit.modes.is_empty() && !unit.talents.is_empty());
     let Parameters::Member(p) = &unit.parameters else {
         panic!("Silverash is a member");
     };
     let board = &p.skill.as_ref().unwrap().board.blackboard;
     assert_eq!(board.number("attack@max_target"), Some(6.));
-    let [unit, skill] = &unit.unresolved[..] else {
-        panic!("{:?}", unit.unresolved);
-    };
-    let (unit, skill) = (unit.to_string(), skill.to_string());
-    assert!(unit.contains("char_172_svrash: require") && unit.contains("prefab"));
-    assert!(
-        skill.contains("skchr_svrash_3 level 10 prefab skchr_svrash_3: require this skill prefab"),
-        "{skill}"
-    );
+    assert!(unit.skill.is_some(), "{:?}", unit.unresolved);
 }
 
 /// The export with these fields of Spot's skill component.
@@ -354,12 +347,15 @@ fn the_skill_prefab_decides_whether_the_duration_joins_the_attack_entries() {
 
 #[test]
 fn abilities_outside_the_slots_are_listed() {
-    const BAKE: &str = "BakeMuzzleData: require this bake record";
     // A general ability in its mode, which receives the mode's board.
     let unit = enemy("enemy_1515_bsnake");
     let mode = unit.modes.iter().find(|m| !m.general.is_empty()).unwrap();
     assert_eq!(mode.general.len(), mode.definition.general.len());
-    assert!(unit.modes.iter().all(|m| m.unsupported.is_some()));
+    assert!(unit.modes.iter().all(|m| {
+        m.unsupported
+            .as_ref()
+            .is_none_or(|e| !e.to_string().contains("BakeMuzzleData"))
+    }));
 
     // Common abilities of the unit.
     let unit = enemy("enemy_10193_ubhh");
@@ -368,35 +364,31 @@ fn abilities_outside_the_slots_are_listed() {
     let first = &unit.abilities[0];
     assert_eq!(first.field, "_commonAbilities[0]");
     assert!(first.ability.path_id != 0);
-    // Only its resources are missing.
-    for mode in &unit.modes {
-        let error = mode.unsupported.as_ref().unwrap().to_string();
-        assert!(error.contains(BAKE), "{error}");
-    }
+    assert!(unit.modes[0].unsupported.is_none());
+    let error = unit.modes[1].unsupported.as_ref().unwrap().to_string();
+    assert!(error.contains("SimpleTraceTargetAbility"), "{error}");
 
     // A null entry is no ability.
     let unit = enemy("enemy_1032_katar");
     assert!(unit.modes[0].general.is_empty() && unit.abilities.is_empty());
-    let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
-    assert!(error.contains(BAKE), "{error}");
+    assert!(
+        unit.modes[0].unsupported.is_none(),
+        "{:?}",
+        unit.modes[0].unsupported
+    );
 }
 
 #[test]
 fn a_mode_a_squad_run_cannot_execute_says_why() {
-    let cut = without_spines(&[ZOMSBR], &[ZOMSBR_SPINE]);
-    for (prefabs, key, reason) in [
-        (
-            &*PREFABS,
-            "enemy_1031_mrogue",
-            "BakeMuzzleData: require this bake record",
-        ),
-        (&cut, ZOMSBR, ZOMSBR_GAP),
-    ] {
-        let unit = enemy_of(prefabs, key);
-        let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
-        assert!(error.contains(key) && error.contains(reason), "{error}");
-    }
+    let (_root, cut) = without_spines(&[ZOMSBR], &[ZOMSBR_SPINE]);
+    let unit = enemy_of(&cut, ZOMSBR);
+    let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
+    assert!(
+        error.contains(ZOMSBR) && error.contains(ZOMSBR_GAP),
+        "{error}"
+    );
     for key in [
+        "enemy_1031_mrogue",
         SLIME,
         "enemy_1003_ncbow_2",
         "enemy_1010_demon",
@@ -445,17 +437,14 @@ fn a_skeleton_path_id_does_not_resolve_in_another_bundle() {
 #[test]
 fn missing_animation_resources_are_named_where_they_are_referred_to() {
     const SHIELD: &str = "enemy_1006_shield";
-    // Refers to the skeleton of SHIELD and has no bake record.
+    // Refers to the skeleton of SHIELD.
     const DQIELD: &str = "enemy_5034_dqield";
     const KATAR: &str = "enemy_1032_katar";
-    let bake = "BakeMuzzleData: require this bake record";
-    let katar = "SkeletonAnimation [0,-697433300932670858].skeletonDataAsset \
-                 [4,-6436028352690039733]: require this SkeletonDataAsset";
     let shield = "SkeletonAnimation [0,-5165637122825260044].skeletonDataAsset \
                   [4,7129946451283936015]: require this SkeletonDataAsset";
     let dqield = "SkeletonAnimation [0,-8569138616746719119].skeletonDataAsset \
                   [7,7129946451283936015]: require this SkeletonDataAsset";
-    let cut = without_spines(
+    let (_root, cut) = without_spines(
         &[SLIME, ZOMSBR, SHIELD, DQIELD],
         &[
             ZOMSBR_SPINE,
@@ -466,12 +455,12 @@ fn missing_animation_resources_are_named_where_they_are_referred_to() {
         (&*PREFABS, SLIME, vec![]),
         (&PREFABS, ZOMSBR, vec![]),
         (&PREFABS, SHIELD, vec![]),
-        (&PREFABS, DQIELD, vec![bake]),
-        (&PREFABS, KATAR, vec![katar, bake]),
+        (&PREFABS, DQIELD, vec![]),
+        (&PREFABS, KATAR, vec![]),
         (&cut, SLIME, vec![]),
         (&cut, ZOMSBR, vec![ZOMSBR_GAP]),
         (&cut, SHIELD, vec![shield]),
-        (&cut, DQIELD, vec![dqield, bake]),
+        (&cut, DQIELD, vec![dqield]),
     ] {
         let gaps = enemy_of(prefabs, key).unresolved;
         assert_eq!(gaps.len(), expected.len(), "{gaps:?}");

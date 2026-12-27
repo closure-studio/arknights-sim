@@ -54,20 +54,12 @@ fn wiring_shipped_environment_reuse_invalidates_the_old_handle() {
 fn wiring_shipped_environment_runs_global_actions_on_the_system_board() {
     let mut r = level();
     let key = "env_019_sandbox_1_xbaarm";
-    let file = std::path::Path::new("tests/level_inputs/envsystems/env_019_sandbox_1_xbaarm.json");
     let effects = Arc::make_mut(&mut r.stage.effects);
     let mut bb = Blackboard::default();
     bb.put("multiplier", crate::engine::BlackboardValue::Number(3.));
-    let env = crate::read::Log::load(|log| {
-        let v = log.json(file)?;
-        Env::read(
-            (&DATA.0, &LEVEL_INPUTS, effects),
-            crate::read::Field::root(log, file, &v),
-            key,
-            bb,
-        )
-    })
-    .unwrap();
+    let env =
+        crate::read::Log::load(|log| Env::read((&DATA.0, &LEVEL_INPUTS, effects), log, key, bb))
+            .unwrap();
     effects.env.push(Arc::new(env));
     let mut b = start(r);
     let channel = b.global_board(2);

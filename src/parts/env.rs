@@ -34,20 +34,24 @@ pub(crate) struct Env {
 impl Env {
     pub(crate) fn read(
         (data, p, effects): (&GameData, &PrefabData, &mut Effects),
-        f: Field<'_>,
+        log: &crate::read::Log,
         key: &str,
         input: Blackboard,
     ) -> Result<Self> {
-        let mut root = f.object()?;
-        let side = BattleSide::from_mask(root.int("_sideType")?)
-            .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?;
+        let (file, scripts) = p.scripts(log, crate::stage::AssetKind::EnvSystem, key)?;
+        let system = scripts
+            .iter()
+            .position(|c| c.name == "GlobalEnvSystem")
+            .ok_or_else(|| {
+                Field::root(log, file, &scripts[0].fields).unregistered(&scripts[0].name)
+            })?;
+        let mut root = scripts[system].object(log, file)?;
         let defaults = board(root.get("_blackboard")?)?;
         let mut life = root.get("_lifeTimeSetting")?.object()?;
         life.ignore(Unused::Native, &["allowAutoLoad"]);
         let release = life.get("autoReleaseBehaviour")?;
         release.require(
-            release.value.is_null()
-                || release.value["m_PathID"] == 0 && release.value["m_FileID"] == 0,
+            release.value["m_PathID"] == 0 && release.value["m_FileID"] == 0,
             Data("require null auto release behaviour"),
         )?;
         life.close();
@@ -61,24 +65,24 @@ impl Env {
         };
         let mut managers = vec![];
         let mut executors = vec![];
-        for f in root.get("components")?.indexed()? {
-            let mut item = f.object()?;
-            item.serialized();
-            let ty = item.get("$type")?;
-            let class = ty.string()?.rsplit('.').next().unwrap();
-            if VISUAL_ENV.contains(&class) {
+        for (i, script) in scripts.iter().enumerate() {
+            let class = script.name.as_str();
+            if i == system || VISUAL_ENV.contains(&class) {
                 continue;
             }
+            let mut item = script.object(log, file)?;
             if let Some(read) = super::find(ENV_EXECUTORS, class) {
                 let allow = item.truth("_allowNotAliveTarget")?;
                 executors.push((allow, read(&mut item, &mut load)?));
             } else if let Some(read) = super::find(ENV_MANAGERS, class) {
                 managers.push(read(&mut item, &mut load)?);
             } else {
-                return Err(ty.unregistered(class));
+                return Err(item.field.unregistered(class));
             }
             item.close();
         }
+        let side = BattleSide::from_mask(root.int("_sideType")?)
+            .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?;
         root.close();
         Ok(Self {
             key: key.into(),

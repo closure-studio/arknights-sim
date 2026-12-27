@@ -54,9 +54,10 @@ impl PrefabData {
             return Err(f.reject(key, Data("require no projectile that launches itself")));
         }
         let missing = || f.reject(key, Projectiles("require the prefab of this projectile"));
-        let text = self.asset_record(AssetKind::Projectile, key);
-        let text = text.ok_or_else(missing)?;
-        self.with_hierarchy(by.user.log, text, |h| {
+        let record = self
+            .value(by.user.log, AssetKind::Projectile, key)?
+            .ok_or_else(missing)?;
+        self.with_hierarchy(by.user.log, record, |h| {
             read(&f.below(&format!("{key} ")), h, key, self, by)
         })
     }
@@ -64,7 +65,11 @@ impl PrefabData {
 
 /// The registered part that a component is.
 fn part(c: &Component<'_>) -> Option<ShotPart> {
-    find(PROJECTILE_PARTS, c.name.strip_prefix(PARTS)?)
+    let name = match c.name {
+        "Torappu.Battle.ProjectileTileMarkBehaviour" => "ProjectileTileMarkBehaviour",
+        name => name.strip_prefix(PARTS)?,
+    };
+    find(PROJECTILE_PARTS, name)
 }
 const PARTS: &str = "Torappu.Battle.Projectiles.";
 /// Whether the part that refers to it reads it, or nothing that decides the battle does.

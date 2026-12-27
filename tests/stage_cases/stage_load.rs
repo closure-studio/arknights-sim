@@ -94,10 +94,8 @@ fn each(
 }
 
 #[test]
-fn shipped_visual_map_effects_leave_only_the_missing_skadi_prefab() {
-    let error = Stage::load(&MIRROR, "a001_03", &PREFABS).err().unwrap();
-    assert_eq!(error.failures().len(), 1, "{error}");
-    assert!(error.to_string().contains("char_263_skadi"), "{error}");
+fn shipped_visual_map_effects_and_skadi_load() {
+    Stage::load(&MIRROR, "a001_03", &PREFABS).unwrap();
 }
 #[test]
 fn shipped_base_buff_tiles_load_a001_04() {
@@ -142,10 +140,9 @@ fn battle_stage_info_uses_row_difficulty_but_not_navigation_flags() {
 }
 
 #[test]
-fn a_shipped_environment_needs_its_asset_not_an_empty_normal_mask() {
+fn a_shipped_environment_loads_without_the_optional_enemy_pack() {
     // 2E3D84C: 15 includes NORMAL. The unselected optional pack is not injected.
-    let error = Stage::load(&MIRROR, "main_15-03", &PREFABS).err().unwrap();
-    assert!(error.failures().iter().any(|e|matches!(e,Failure::Read{path,..} if path.ends_with("envsystems/env_v060_mainline15_prtsctrl.json"))),"{error}");
+    Stage::load(&MIRROR, "main_15-03", &PREFABS).unwrap();
 }
 
 #[test]
@@ -671,7 +668,7 @@ fn enemies_have_distinct_ids_and_may_share_a_prefab() {
 #[test]
 fn spawn_requires_an_admitted_prefab() {
     // Enemy._ignoreBlockMode in schema order.
-    let data = edited(SABER, |r| r[2][2][49] = json!(1));
+    let (_root, data) = edited(SABER, |r| r[2][2][49] = json!(1));
     let manifest = format!("{}/manifest.json", common::PREFAB_DIR);
     let error = Root::write(&CUT).load(&data).err().unwrap().to_string();
     let expected = "manifest.json: enemy_1002_nsabr._ignoreBlockMode: ";
@@ -687,7 +684,7 @@ fn spawn_requires_an_admitted_prefab() {
 const FORBIDDEN: &str = "mapData.tiles[].tileKey tile_forbidden";
 const PLAIN: &str = "require a single known tile with zero heights";
 
-fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
+fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> (Root, PrefabData) {
     let (root, mut manifest) = export(
         &[SABER, SLIME, DEMON],
         &[
@@ -715,13 +712,14 @@ fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
     assert_ne!(before, changed, "{key}");
     replace(&root, entry, &changed);
     save(&root, &manifest);
-    PrefabData::open(&root.0).unwrap()
+    let data = PrefabData::open(&root.0).unwrap();
+    (root, data)
 }
 
 #[test]
 fn plain_tile_accepts_a_key_override_and_forced_collider_but_not_height_changes() {
     for (slot, value) in [(4, json!("tile_floor")), (7, json!(1))] {
-        let data = edited("tile_forbidden", |r| r[2][2][slot] = value);
+        let (_root, data) = edited("tile_forbidden", |r| r[2][2][slot] = value);
         Root::write(&CUT).load(&data).unwrap();
     }
     for (slot, bad) in [
@@ -729,12 +727,12 @@ fn plain_tile_accepts_a_key_override_and_forced_collider_but_not_height_changes(
         (5, json!("80000000")),
         (6, json!("3f800000")),
     ] {
-        let data = edited("tile_forbidden", |r| r[2][2][slot] = bad);
+        let (_root, data) = edited("tile_forbidden", |r| r[2][2][slot] = bad);
         assert_eq!(refusal(&CUT, &data, LEVEL, FORBIDDEN), Ok(PLAIN));
     }
-    let extra = edited("tile_forbidden", |r| duplicate_root_component(r, 2));
+    let (_root, extra) = edited("tile_forbidden", |r| duplicate_root_component(r, 2));
     assert_eq!(refusal(&CUT, &extra, LEVEL, FORBIDDEN), Ok(PLAIN));
-    let data = edited("tile_forbidden", |r| {
+    let (_root, data) = edited("tile_forbidden", |r| {
         let mut child: Value =
             serde_json::from_str(PREFABS.tile_record("tile_floor").unwrap()).unwrap();
         child[0][2][0].as_array_mut().unwrap().truncate(1);
@@ -1148,7 +1146,5 @@ fn only_selected_presets_require_their_fields_and_prefabs() {
             );
         }
     }
-    let error = Stage::load(&MIRROR, "main_05-09", &PREFABS).err().unwrap();
-    let expected = "trap_007_ballis: require an enemy or character prefab";
-    assert!(error.to_string().contains(expected), "{error}");
+    Stage::load(&MIRROR, "main_05-09", &PREFABS).unwrap();
 }

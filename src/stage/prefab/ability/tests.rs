@@ -1,48 +1,14 @@
-//! One pinned load per registered reader. Only replace collaborators outside this export.
-use super::super::{Seen, Type, hierarchy};
+//! One pinned load per registered reader.
+use super::super::{Seen, hierarchy};
 use super::*;
 use crate::read::Log;
 use crate::stage::{GameData, PrefabData};
 use serde_json::json;
 use std::path::Path;
 
-// These script types do not occur in the offline schema. Use the same serialized
-// field layouts as their exported siblings, not a second reader or a pre-built Rust part.
-fn extra_scripts(p: &mut PrefabData) {
-    let fields = |class: &str| p.schema[class].tree[3].clone();
-    let mut damage = p.schema["Torappu.Battle.EmptyAbility"].tree.clone();
-    let mut scale = p.schema["Torappu.Battle.Abilities.BuffAfterAffecting"]
-        .tree
-        .clone();
-    let mut actions = fields("Torappu.Battle.Abilities.AnimatedActionToOwnerAbility")[40].clone();
-    actions[1] = json!("_actions");
-    let buffs = scale[3][4].clone();
-    damage[3].as_array_mut().unwrap().extend([
-        actions,
-        buffs,
-        json!(["UInt8", "_alwaysIncludeSelf", 0, []]),
-    ]);
-    let fields = scale[3].as_array_mut().unwrap();
-    fields.truncate(4);
-    fields.extend([
-        json!(["float", "_defaultValue", 0, []]),
-        json!(["UInt8", "_overwrite", 0, []]),
-    ]);
-    for (name, tree) in [
-        ("TriggerWhenTakenDamageAbility", damage),
-        ("UpdateAtkScaleByTraitData", scale),
-    ] {
-        let ty = format!("Torappu.Battle.Abilities.{name}");
-        assert!(p.schema.insert(ty, Type { mono: true, tree }).is_none());
-    }
-}
-
 #[test]
 fn shipped_component_readers() {
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
-    extra_scripts(&mut p);
-    let deployed = PrefabData::open(Path::new("tests/deploy_prefabs")).unwrap();
-    let shipped = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
+    let p = &PrefabData::open(Path::new("prefab_data")).unwrap();
     let data = GameData::open(Path::new("data")).unwrap();
     let raw =
         serde_json::from_slice(&std::fs::read("data/battle/buff_template_data.json").unwrap())
@@ -55,24 +21,24 @@ fn shipped_component_readers() {
         // `shipped.rs` loads those of projectiles.
         .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
         .collect();
-    // No char_1041_angel2.json here; burst_discard_uses_one_child_and_unlocks_after_the_main_callback constructs the group.
-    for name in [
-        "GameTagToggleChecker",
-        "MapTagToggleChecker",
-        "RoguelikeModeLifePointToggleChecker",
-        "BurstAttackGroup",
-    ] {
-        assert!(
-            [&p, &deployed, &shipped].iter().all(|asset| !asset
-                .schema
-                .keys()
-                .any(|k| k.rsplit('.').next() == Some(name))),
-            "add a shipped component fixture for {name}"
-        );
-        assert!(names.remove(name));
-    }
     let mut failures = Vec::new();
     for (name, key, id) in [
+        (
+            "GameTagToggleChecker",
+            "aglina_equip_3_1_p1",
+            8133734303724385429,
+        ),
+        (
+            "MapTagToggleChecker",
+            "chen2_equip_2_2_p1",
+            7184687133709424611,
+        ),
+        (
+            "RoguelikeModeLifePointToggleChecker",
+            "rogue_2_attack_speed_up[life_point]",
+            164623443379256591,
+        ),
+        ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "AttachListenerToTileAbility",
             "enemy_1579_nstmom",
@@ -127,8 +93,8 @@ fn shipped_component_readers() {
         ("EmptyAbility", "char_4016_kazema", 2737766979915450470),
         (
             "TriggerWhenTakenDamageAbility",
-            "char_4016_kazema",
-            2737766979915450470,
+            "liskam_equip_1_2_p2",
+            1620906848124363946,
         ),
         (
             "AbilitySequenceGroup",
@@ -158,8 +124,8 @@ fn shipped_component_readers() {
         ),
         (
             "UpdateAtkScaleByTraitData",
-            "char_4016_kazema",
-            -5354781700799494042,
+            "skchr_thorns_2",
+            -5750127901344956280,
         ),
         (
             "AbilityParallelGroup",
@@ -246,23 +212,14 @@ fn shipped_component_readers() {
             "skill"
         } else if character {
             "character"
+        } else if key.starts_with("rogue_") {
+            "dynamicability"
         } else {
             "enemy"
         };
-        let (base, p) = if matches!(
-            name,
-            "EmptyActiveAbility" | "ProhibitBuildInRangeAbility" | "Svash2DeckAuraBehaviour"
-        ) {
-            ("tests/deploy_prefabs", &deployed)
-        } else if matches!(
-            name,
-            "SetAtkScaleAsHostBasedFixed" | "SharedCharacterRangeBehaviour"
-        ) {
-            ("tests/prefab_data", &shipped)
-        } else {
-            ("prefab_data", &p)
-        };
-        let file = Path::new(base).join(dir).join(format!("{key}.json"));
+        let file = Path::new("prefab_data")
+            .join(dir)
+            .join(format!("{key}.json"));
         let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         match name {
             // Every pyczog tile action references the P6 ForceSetToTilePosition node.
@@ -274,30 +231,6 @@ fn shipped_component_readers() {
                     .find(|r| r[0] == id)
                     .unwrap()[2][55][0] = json!("[]")
             }
-            // No projectile_enemy_mhrors_fire_tile record in the local export.
-            "ProjectileToTileAbility" => {
-                record
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .find(|r| r[0] == id)
-                    .unwrap()[2][55] = json!("projectile_arrow")
-            }
-            "TriggerWhenTakenDamageAbility" => {
-                record[60][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                record[60][2].as_array_mut().unwrap().extend([
-                    json!(["[]", []]),
-                    json!([]),
-                    json!(1),
-                ]);
-            }
-            "UpdateAtkScaleByTraitData" => {
-                record[78][1] = json!(format!("Torappu.Battle.Abilities.{name}"));
-                record[78][2][4] = json!("3f4ccccd");
-                record[78][2][5] = json!(0);
-            }
-            // A projectile that is not exported; P6 selector, BuffTrigger and IfConditions in the grant.
-            "MultiRangedAttack" => record[27][2][47] = json!("projectile_arrow"),
             "AbilityFirstSucceedGroup" => {
                 for child in [51, 60] {
                     record[child][2][4] = json!([0, 0]);
@@ -395,7 +328,26 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if name == "ProhibitBuildInRangeAbility" {
+        if matches!(name, "BurstAttackGroup" | "TriggerWhenTakenDamageAbility") {
+            let expected = if name == "BurstAttackGroup" {
+                &[
+                    "AssignAmmoSkillRemainingCountToBB",
+                    "Torappu.Battle.Abilities.BehaviourLink",
+                ][..]
+            } else {
+                &["Dice"][..]
+            };
+            let refusal = result.unwrap_err();
+            let classes = refusal
+                .failures()
+                .iter()
+                .map(|e| match e {
+                    crate::read::Failure::Unregistered { class, .. } => class.as_str(),
+                    _ => panic!("{e}"),
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(classes, expected);
+        } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(
                 refusal

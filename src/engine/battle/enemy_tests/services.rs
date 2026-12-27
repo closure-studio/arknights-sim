@@ -22,7 +22,7 @@ fn host_and_token_selectors_follow_the_live_uid() {
         ),
     ] {
         let mut searches = (*b.unit(from).searches).clone();
-        let slot = shipped_selector("prefab_data", key, path, &mut searches);
+        let slot = shipped_selector(key, path, &mut searches);
         b.unit_mut(from).searches = Arc::new(searches);
         b.set_up_searches(from);
         let s = b.unit(from).selectors[slot.0].clone();
