@@ -2775,7 +2775,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 复活 | T10 做状态、参数、计时和两个入口，连同强制写生命和写生命的开关 `skipReborn` | T14 | 入口要问天赋，参数也来自天赋，放在 T6 只会留下没有人调的空函数。T10 已接：空名单时持久的 Buff 留下，只听 T 100 的那个照样听到（`0x2BCE714`；`enemy_1589_pppdth`）；补间的时长和延迟（`0x2B9C464`–`0x2B9C5A8`；复活 5 秒、比例 0.5 的先等 2.5 秒）；单位公开“是不是在复活状态”，补间写回正数之后 `alive` 和它同时为真（问它的零件：`0x32F4ACC`、`0x307F6FC`、`0x3076798`、`0x309AC10`、`0x303A86C`，随各自的任务）。强制重装模式（T8）、敌人技能和阻挡（T12）、等波次（T13）、重加全局 Buff（T14）均已接；是否可加载仍取决于实际天赋、技能与资源 |
 | 等波次、等片段的检查点（3、4），赶场的检查点（9），不计总数的敌人，出生延迟 | `parts/checkpoint.rs` 的 `CHECKPOINTS`、`scheduler/{queue,ledger}.rs` | T12、T13、T14 | 3、4 读出生时的调度快照；9 从 `bosswave` 的原波次下标取目标，把仍运行的敌人放回目标波次的回收名单（`0x29795D4`、`0x2D32D84`）。主表不再过滤非零延迟和不计总数的敌人 |
 | 状态、写门和手动推进 | `engine/frame.rs` | T13、T14 | 首推在状态 1，进入 2 后允许写；放弃可无结果，执行结算可先有结果。普通固定步同时受外部、严重错误和演出暂停约束；手动许可与模式回调分开（`0x26F06A8`、`0x26D40B4`） |
-| 初始化之前装上的 Buff（`attach_talents`、`mount`） | T4 已换成运行时的容器：当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6（已改） | 装天赋时干员还不在对象表里，启用时的 24 找不到宿主，所以模板里有 24 或 25 的天赋继续拒绝，到 T6 解除；天赋的 Buff 带反制的也拒绝到 T6：它要结束的 Buff 这时没有办法收尾。初始化末尾写生命也在 T6 |
+| 初始化之前装上的 Buff（`attach_talents`、`mount`） | 当场入列、入组、启用、登记修正，单位第一次更新时才开始，那时发 0、36、45 | T6、B7 | 同组天赋在部署帧先发旧项 24、新项 24、旧项 25，下一帧才各发 0。见 `talent_competition_enables_and_disables_before_either_start`（690、691 帧） |
 | `add_buff` 里攻速和结束动画的组合限制 | T4 已删同键和时长的限制 | T8（已改） | 攻击时间变化通知已装上的能力，已经开始的施放保留当时的时长 |
 | Buff 记住的所属能力、来源弹道 | T9 给 Buff 存了所属能力（`EmitProjectile` 从它取，`CreateBuff` 传给派生的 Buff）；来源弹道还没有存 | 所属能力 T9（已改）；来源弹道 P6 | 读它的只有 `CreateBuff._inherateSourceProjectileFromParentBuff`（为真的拒绝）、`AssignBBFromProjectile`、`CheckDistanceToProjectileCenter`、特效钩子和一个自走棋的辅助函数，随第一个加上（`0x273D284`） |
 | 治疗附带的有限时长 Buff，黑板里没有时长键 | 创建时传入能力黑板 | T8（已改） | `0x268CBD8`–`FC`、`0x273F790`–`7BC` |
@@ -2785,7 +2785,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 节点的宿主选项 `_finishHostBuff`、`_useSourceHost`、`_checkTargetHost`、`_checkSourceHost` | 执行节点时按选项取关联者 | T11（已改） | `fetch_host` 按对方记录的关联号查本人（`0x2B6171C`）；取攻另有活表和卡片快照两条路径 |
 | 强制收尾 `ForceRefreshFinishedBuffs` `0x27506F4` | `CastSkillWithSuspendable` 调用 `finish_buffs` | T10（已改） | `0x2A69190`，经 `0x27B8528`。见 `suspend_gate_checks_the_current_cast_number` |
 | 事件 110（`0x2BC63C4`） | `TriggerNightmareWake` 发给目标的 Buff | T10（已改） | `0x31C0A6C`。单位上的“待醒”记号（`0x2BC63AC`）只有血条读（`0x2B6F7F8`、`0x2B7A08C`、`0x347682C`、`0x3476E24`），不建 |
-| Buff 的 `triggerable` 标志 | T4 没有建 | P6 | 只有节点 `CheckTriggerableBuffsByKeys` 读，随它加上 |
+| Buff 的 `triggerable` 标志 | `CheckTriggerable` 直接读当前 Buff（`0x31BDD3C`、`0x31BDDD8`） | T15A | 最后一次触发要在执行动作前公布假值；按键查其他 Buff 不能验证这个顺序 |
 | 存下 Buff 的属性快照 `m_runtimeAttributesSnapshot`（`0x273DA28`） | T5 只接取快照时的那次读取，和 EXTEND 时把新黑板写进旧黑板（`0x274CB10`） | P6 | 只有节点 `ApplyCacheAtkDamageFromBuff`（`0x3223000`）和 `ApplyCacheAtkDamageByBuffBlackBoardCnt`（`0x32233D4`）读，随它们加上 |
 | `loadFromDB` 为真的 Buff | 按键取 `buff_table.json` 的表项，再合入请求的黑板（`0x2BFBE64`）；没有表项的拒绝 | T5 与 T8 之间（已改） | 内容要用到的零件仍各按自己的任务拒绝。这张表的黑板项没有字符串时不写 `valueStr`，与其他 excel 表相同 |
 | 元素爆发表 `ep_breakbuff_table.json` | 已读入，内容按键从 `buff_table.json` 取；节点 `ApplyFixedElementDamage` 加载时准备表中各元素的爆发 Buff，执行时才选元素 | T8（已改） | 随包的五种爆发都用到节点 `IsCharacterOrTokenOrTrap` 和 `IfTargetSide`，完整表仍需这些 P6 零件 |
@@ -2797,8 +2797,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 修正的原始来源 | T5 建了字段和目标类型 `MODIFIER_ORIGINAL_SOURCE`，没有东西写它，所以总是空 | P6 | 只有节点 `NoSourceDamage` 写（`0x32249F0`），随它加上 |
 | Buff 的护盾标志 `hasShield` 和伤害类型（`0x2740F2C`：事件 10 的列表里第一个 `_showShieldUI` 为真的 `BlockDamage`） | T5 读 `BlockDamage`，但不记这一项 | P6 | 除了血条，只有节点 `FilterByShieldValue` 读（`0x32D1B0C`，经 `0x2775EC0`、`0x27763DC`），随它加上 |
 | 节点 `ModifyAttributeRawDataByEntity`（`0x321B5A0`） | `parts/node/change.rs::copy_raw` 先取整份面板再依次调用 `overwrite_raw` | T11（已改） | 目标和来源都要是干员类，随包数据里只有召唤物和陷阱用；`_useCardSnapshot` 从牌组里取来源的卡片属性（`0x321B8C4`–`B970`） |
-| 战斗中改技能的技力消耗 `Entity.UpdateSpData`（`0x27BB924`）：写上限（`0x27BBA18`），控制器再写花费（`0x27C61C0`）；`onlyUpdateSpCost` 为假时还换回复方式和增量，能回复技力的按已过的时间重开计时器，不能的让它失效（`0x27C61E8`–`0x27C6290`） | T5 的花费和上限只在装上技能时写 | T10 | 第一个调用者是节点 `ModifySpData`（`0x31D6C3C`），11 个模板用。它改主技能数据里的 `spCost`（按键取值，或乘比例后向上取整），可以先把旧值写进黑板，`_updateSkillSpCostMin` 还改最低技力（`0x31D707C`）。例：`tmoris_s1_ally` 先把花费改成 0，放完一次再改回 |
-| 花费用的技能给费用变化带的标志 0x20000、0x40000（`0x2A72778`、`0x2A65A90`） | T5 的 `modify_cost` 没有这些开关，见[“费用、部署位、生命点”](#费用部署位生命点) | T10 | 随这两种技能加参数。不带标志，`catap2_equip_002[skill_atk]` 就不叠层 |
+| 战斗中改技能的技力消耗 `Entity.UpdateSpData`（`0x27BB924`）：写上限（`0x27BBA18`），控制器再写花费（`0x27C61C0`）；`onlyUpdateSpCost` 为假时还换回复方式和增量，能回复技力的按已过的时间重开计时器，不能的让它失效（`0x27C61E8`–`0x27C6290`） | `skill.rs::update_sp_data` 改花费和上限，不夹当前值；仅改花费时保持旧回复源和时钟 | T10、B7 | 第一个调用者是节点 `ModifySpData`（`0x31D6C3C`），11 个模板用。它改主技能数据里的 `spCost`（按键取值，或乘比例后向上取整），可以先把旧值写进黑板，`_updateSkillSpCostMin` 还改最低技力（`0x31D707C`）。例：`tmoris_s1_ally` 先把花费改成 0，放完一次再改回 |
+| 花费用的技能给费用变化带的标志 0x20000、0x40000（`0x2A72778`、`0x2A65A90`） | `cast_main` 经 `modify_cost_with` 传给修正 | T10、B7 | 两种技能各扣 2 费用，在来源的 `AppliedModifier` 中分别读到 `0x20042` 和 `0x40000`。前者的 `0x20000` 供 `catap2_equip_002[skill_atk]` 判断 |
 | 部署费用的事后增减 `Deck.ApplyDeployCostPostDelta`（`0x2788A3C`）和它的标志 0x200000（`0x2788B50`） | `deploy::post_delta` 分开余额保护、特殊下限与请求量 | T11（已改） | 空成功走牌组部署（`0x2787CDC`）；节点按角色标记一次（`0x31D4D30`），不在普通成功时重复扣款 |
 | 干员带哪一种召唤物：候选天赋的 `tokenKey`，后面的盖过前面的（`0x2BD9B60`）；技能槽的 `overrideTokenKey` 不空就盖过天赋（`0x2BD9B94`）。召唤物按同一名干员的配置再转换一次（`0x2BDA6C8`），属性另加模组的 `tokenAttributeBlackboard` 里按召唤物 ID 取的一块（`0x3B35DD8`–`FC`） | `parameters::convert` 和 `squad` 生成两份数据；`collect` 在装配前收集两边用的黑板 | T11（已改） | 精简回放槽缺少生成配套卡所需的原号时明确拒绝，不从最终卡号倒推 |
 | 格子的类别 `tileTypeDict`（`battle_misc_table.json`）：洞、起点、终点、假高台、复活异常；不在表里的是 DEFAULT（`0x2C07DB4`） | 已读进地图，选格子的 `checkTileTypes` 在用 | T7、T11、T12（已改） | 类别只来自这张表，和地块的类无关。选格子 `0x2B2D55C`（T7）；部署条件 `0x2BF04B8`、`0x2BF31DC`（T11）；传送带能不能把单位推进走不过去的格子，只看是不是洞（`0x29D5928`、`0x29D5AA4`，T12）；节点 `CheckTileTypesMask` `0x32FA9F0`（P6） |
@@ -2830,7 +2830,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 换掉公共步骤的其他单位类 | T6 建了接口和登记表，登记了 `Character`、`Enemy`、`PropLikeEnemy` | 召唤物和装置 T11 已登记：`Token`、`RallyPoint`、`MapDependentTrap`、`PropLikeStaticBlockToken`、`Trap`、`SandboxResTrap`、`BossHudTrap`、`PropLikeTrap`、`SandboxV3ResTrap`、`GiantTrap`；敌人 T12 已登记：`EnemyGiantBoss`、`FootballEnemy`、`EnemyRistar`、`TakeDamageMoveBackEnemy`、`BounceEnemy`、`FollowerEnemy`、`BObjectFollowerEnemy`、`TraceTargetEnemy`、`EnemyLikeNeutral`；只在某个活动里用的 P6 | 每个类是 `parts/unit/` 里的一个实现加 `UNITS` 的一行，不改 `engine` 和 `entity`。没有登记的按类名拒绝 |
 | 单位类的步骤：撤退（`RallyPoint` `0x2BB95D4`）、换类别（`RallyPoint` `0x2BB9218`）、换阵营（`Trap` `0x2BC30D4`）、身体方向变化（`Trap` `0x2BC3170`）、换模式（`Token` `0x2BAD6DC`、`GiantTrap` `0x2BACED0`、`EnemyRistar` `0x2BA4638`、`Enemy` `0x2B882B0`）、击退（`EnemyRistar` `0x2BA4918`、`FootballEnemy` `0x2BA6478`）、归零（`Character` `0x2B69C24`、`Enemy` `0x2B88480`） | `class.rs` 分开 `withdraw`、`switch_category`、`direction_changed`、`mode_changed`、`locate_on_tile` 和出生后的 `locate_unit`；阵营登记在 `lifecycle::switch_side` | 干员、装置 T11；敌人换模式和击退 T12（已改）；归零 T10 | `GiantTrap` 按实际方向逐格登记，离场逐格摘下。改写地块后重算路线，走不通就还原（`0x299A054`）；静态阻挡见 `parts/unit/device.rs` 的 `Cage` |
 | 干员改变方向的全局事件 `ON_CHARACTER_DIR_CHANGE`（`0x2B6FA2C`） | T6 没有发 | 随第一个让干员转向的零件 | 现在干员的方向只在部署时写一次，也没有人听 |
-| 卡片的死亡次数 `SharedData.deathCnt`（`0x2B64B34`） | T6 没有建，目前没有人读 | 随第一个读它的零件 | 只在死亡原因 2、3、5、8 时加一，在“已离场就停”的检查之前，重复请求也会再加 |
+| 卡片的死亡次数 `SharedData.deathCnt`（`0x2B64B34`） | `character.rs` 调 `note_death`；原版 `CheckDeathCnt` 读它（`0x32F212C`） | B7 验证写入，读取节点归零件 | 只在死亡原因 2、3、5、8 时加一，在“已离场就停”的检查之前。坠落收尾重入零生命和撤退，死亡次数是 2，离场原因仍是坠落 |
 | 能力在开始施放时订阅晕眩和冻结事件（`0x2692A80`、`0x2692AA0`） | T6 已由状态发出，在给出或收回自己的标志之前；敌人的晕眩不发（`0x2B954E4`） | T8（已改） | 标准施放的订阅与结束清理在 `ability/cast.rs` |
 | 状态：瘫痪、闪现、浮空、坠落；换阵营时瘫痪溢出的处理 | 敌人有 1–16 全部状态，在 `parts/unit/enemy/state.rs`；进入它们的入口在 `engine/battle/{control,displace}.rs`，去向见[“敌人”](#17-敌人)一章 | T12（已改） | 坠落：被挡的敌人掉下去，次序是 71 → 状态 10 → 复位物理 → 放开阻挡（`0x2B98AA4`、`0x2B98ABC`）→ 原因 3 → 事件 4，在事件 4 里问“有没有被挡”，答没有 |
 | 失衡退出时“撞上高台”（事件 38） | 推动碰上高台和失衡退出都发 | T12（已改） | `an_enemy_that_slides_hears_of_the_tiles_beside_it_by_two_bounds` |
@@ -3010,6 +3010,26 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 **差异反例**：S0 的 `stage/blackboard.rs:63` 会把 `duration` 3 缩成 6（D14）；`stage/assembly.rs:234/244/339` 前插部件（D15），`:180/360` 混用工作板与攻击的原始板（D16）。原 `battle/skill.rs:150` 只在入口判断一次，等待时掉到门槛下仍会施放；现在同一战局克隆后只让一边掉 1 点，该边不施放、不扣费（D59）。D13 的容差比较沿用 T5，不改自然回复的精确上限。
 
 **交接**：T11 传入卡片的 `masterInfos`、预置覆盖和召唤物关系，重给天赋和动态能力数据，保留共享次数、黑板和 `SkillProgressHooker` 的原地重部署数据对（`0x2A5FF40`）。T12 已接敌人技能和阻挡，沿用已有行程采样与复活清零；T13 给等波进度；T14 接全局重挂及玩法标签。未登记的 `BuffTriggerEventCounter` 不是 `AbilityEventCounter`，不能拿后者代替它。构造复活天赋的敌人测试不等于放开完整敌人关卡。
+
+### B7：第 36 章的边界验证
+
+下列编号沿用冻结表，另列 D65。测试名指向对应模块，不把相邻入口的结果当作本入口的证明。
+
+| 条件 | 可观察的结果 | 测试 |
+|---|---|---|
+| D13 | 花费和容量都是 10。差 42,949 个原始单位可施放，差 42,950、42,951 不可；三种情况都积累回复时间，恰满才暂停 | `a_cast_can_be_ready_while_natural_sp_still_accrues` |
+| D15、D16 | 候选次序 1、3、2，按挂入位置授予 1、2、3；去掉模组为 1、3。倍率 2 把天赋的 3 改为 6，攻击收到的仍是 3 | `a_module_grants_between_its_parent_and_the_next_component` |
+| D23–25、Q11 | 体积 0 也要至少 1 个空位。位移还剩两步时，踢出和清空都继续移动，主动脱离在双方通知后停下；清空空表仍通知阻挡者一次 | `a_zero_volume_enemy_still_needs_one_free_slot_to_be_found`、`only_self_release_stops_the_block_slide_after_both_notices`、`a_blocker_lets_go_from_the_last_and_checks_from_the_first` |
+| D26、R24 | 关掉转向，同一路径连续改速度和倍率，步长依次为 `dt`、`2dt`、`3dt` | `movement_reads_the_live_speed_and_stage_multiplier_on_each_step` |
+| D28、Q03 | 地块回调内重入结算，先访问存活单位再停调度器，只改一次状态；普通同帧一漏一死则只发布一次胜利 | `nested_finish_visits_only_live_units_before_stopping_the_driver`、`two_departures_on_one_frame_settle_only_after_the_last_one` |
+| D64、Q04 | 同一个数量 1 的动作，缺字段、假、真分别入名单 0、0、1 次。复活中可只解除本波阻塞，死亡计数只加一次，回收才离开最终名单；坠落不复活 | `a_spawn_can_count_without_ever_blocking_a_wave`、`shipped_scheduler_nodes_and_projectile` |
+| D65、Q02 | 生命原始值 42,949 进入死亡再停机；42,950 原样写回但不可选；42,951 可选。按格范围伤害仍依表序访问死者和生者，只改变生者生命 | `a_unit_with_no_more_than_the_tolerance_left_is_no_target`、`an_area_hits_everyone_in_it` |
+| R07 | 只用组件的键查表（`0x2B6D318`），不反查每个候选。带键特性走天赋表（`0x2B5BD50`、`0x2B6C5B0`），没有接收者就不授予。敌方只给现有组件分发整板或前缀（`0x2B8BCB0`、`0x2B8BD2C`、`0x2B8BDA4`）。缺少实际引用的模组资源仍报错 | `equipment_keys_and_payloads_are_validated_independently`、`a_trait_that_no_run_executes_is_refused_by_its_field`、`an_enemy_projects_only_the_entries_addressed_to_its_components` |
+| Q06、K011 | 第三层只跳过重入的那一个 Buff。无监听时按事件约定收尾；93 的返回值逐层取或，不短路（`0x2BD396C`）；99 在预检前写入目标数 | `a_third_hit_skips_only_the_recursing_buff`、`an_unheard_event_can_still_finish_a_marked_buff`、`overflow_combines_the_replies_but_walks_every_stack`、`the_board_makes_a_loaded_range_larger` |
+| Q08、Q10、R19 | 无延迟弹道返回时已出生，来源离场后仍按旧节点扣 200。普通攻击命中率 1 不抽，0.5 时三目标两段共抽一次，`Dice(1)` 仍抽一次 | `what_a_shot_is_given_outlives_a_new_list_of_its_ability`、`one_accuracy_roll_is_shared_by_every_target_and_spell` |
+| 接线 | 朝向 → 首领通知 → 重选追踪能力 → 脚本。脚本嵌套生成一只，只有原敌在波次和最终名单；弹道生成的跟随者另存弹道指针。按键藏牌与按别名解除指定原因分开 | `a_boss_faces_before_its_notice_and_traces_before_the_script_spawn`、`shipped_scheduler_nodes_and_projectile`、`a_script_hides_by_key_but_the_scheduler_reveals_by_alias` |
+
+这些反例不代替合并后的按键验收。潜能修正的来源字段、额外模式槽、动画片段和挂点等仍有加载限制，不能由上述通过项推出全部拒绝已删除。
 
 ### 每次合并
 

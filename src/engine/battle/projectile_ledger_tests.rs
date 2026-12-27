@@ -760,6 +760,7 @@ fn what_a_shot_is_given_outlives_a_new_list_of_its_ability() {
     let own = owner(&b);
     b.overwrite_raw(own, Attribute::Atk, Fp::from(100), true);
     let id = fire(&mut b, &a, &shot, one);
+    assert!(b.borned(id));
     let list = |b: &BattleController| -> ActionList { b.basic_actions(&a).unwrap() };
     let first = list(&b);
     b.scale_shot(&a, Fp::from(3), OVER);
@@ -768,9 +769,16 @@ fn what_a_shot_is_given_outlives_a_new_list_of_its_ability() {
     let last = kept.len() - 1;
     assert!(Arc::ptr_eq(&kept.shared(last), &first.shared(last)));
     assert!(!Arc::ptr_eq(&kept.shared(last), &second.shared(last)));
-    let hp = b.unit(one).hp;
-    b.hit_with(id, one, false);
-    assert_eq!(hp - b.unit(one).hp, Fp::from(200));
+    for withdraw in [false, true] {
+        let mut b = b.clone();
+        if withdraw {
+            b.finish_me(own, Reason::Withdraw);
+            assert!(!b.alive(own));
+        }
+        let hp = b.unit(one).hp;
+        assert!(b.hit_with(id, one, false));
+        assert_eq!(hp - b.unit(one).hp, Fp::from(200));
+    }
 }
 
 /// From one place to another, with the ability `a`.

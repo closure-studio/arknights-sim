@@ -721,11 +721,27 @@ fn an_area_hits_everyone_in_it() {
     );
     assert_eq!(run(&mut b, None), (vec![], false));
     assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
-    // Until it has left the table a dead one is hit too, which does nothing to it (2AAB6E4, 27A9F3C).
+    // 2AAB6E4 keeps table order even for a dead entry; 27A9F3C leaves its HP untouched.
+    let route = b.stage().routes.level[2].clone().unwrap();
+    let next = b
+        .spawn_with_route(
+            scheduler::MAIN,
+            super::ability_tests::SLIME,
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let center = b.character(spot).tile.center();
+    b.set_position(next, center);
+    b.set_position(enemy, center);
+    let mut second = hit;
+    second.0 = b.instance_uid(next);
     b.finish_me(enemy, Reason::HpZero);
     let left = b.unit(enemy).hp;
-    assert_eq!(run(&mut b, Some(spot)), (vec![hit], true));
+    let before = b.unit(next).hp;
+    assert_eq!(run(&mut b, Some(spot)), (vec![hit, second], true));
     assert_eq!(b.unit(enemy).hp, left);
+    assert_eq!(b.unit(next).hp, before - amount);
 }
 
 /// 322EE34 and 2AAB6E4: a target is in the range by its tile. The old query took whoever's body reached into

@@ -616,6 +616,47 @@ fn a_group_goes_by_the_uid_among_equal_priorities() {
     assert_eq!(on.take(2).collect::<Vec<_>>(), [uid, uid + 1]);
 }
 
+// 2744224 and 2744318 switch the modifiers before either pre-init buff has started.
+#[test]
+fn talent_competition_enables_and_disables_before_either_start() {
+    use super::talent_tests::edited_neighbours;
+    use crate::trace::Event;
+    let own = |add, start, enable, disable| {
+        let effects = [(Attribute::Atk, Operation::Addition, add)];
+        let mut own = pays(
+            "pair",
+            &[
+                (BuffStart, start),
+                (BuffEnable, enable),
+                (BuffDisable, disable),
+            ],
+        )
+        .like(buff("pair", &effects));
+        own.edit().alone = false;
+        own
+    };
+    let (b, _, _) = edited_neighbours(|run| {
+        let op = &mut run.squad[1];
+        let pair = vec![own(10., 11, 12, 13), own(20., 21, 22, 23)];
+        op.talents.push(op.combat.passive_talent(None, true, pair));
+    });
+    let events: Vec<_> = b
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::CostMod { delta, .. } if delta >= 11 && row.frame >= 690 => {
+                Some((row.frame, delta))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [(690, 12), (690, 22), (690, 13), (691, 11), (691, 21)]
+    );
+}
+
 /// 274CB74, 2744224 and 2744318: the one that is to act is enabled before the other one of its group stops.
 /// No event told of either.
 #[test]

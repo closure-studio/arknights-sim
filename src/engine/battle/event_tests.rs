@@ -292,6 +292,51 @@ impl ActionNode for Breaks {
     }
 }
 
+// 2749A8C limits the current list, not the walk or a sibling's first entry.
+#[test]
+fn a_third_hit_skips_only_the_recursing_buff() {
+    use super::modifier_tests::{Log, does};
+    let (mut b, _, id) = neighbours();
+    let log = Log::default();
+    let first = log.clone();
+    does(&mut b, id, BuffEvent::TakeDamage, move |b, _| {
+        first.say("enter".into());
+        b.raise(BuffEvent::TakeDamage, id, Layer::default());
+        first.say("leave".into());
+    });
+    let second = log.clone();
+    does(&mut b, id, BuffEvent::TakeDamage, move |_, _| {
+        second.say("sibling".into())
+    });
+    for _ in 0..2 {
+        b.raise(BuffEvent::TakeDamage, id, Layer::default());
+        assert_eq!(
+            log.take(),
+            "enter enter sibling leave sibling leave sibling"
+        );
+    }
+}
+
+// 274D7E4 still sweeps after an unobserved always-entry, unlike the conditional entry at 275C270.
+#[test]
+fn an_unheard_event_can_still_finish_a_marked_buff() {
+    let (mut b, _, id) = neighbours();
+    let uid = b.put(id, None, pays("ending", &[(BuffEvent::BuffFinish, 7)]));
+    b.mark_finish(BuffId { target: id, uid }, false);
+    for (event, expected) in [
+        (BuffEvent::PalsyOverflow, vec![]),
+        (BuffEvent::OwnerBorn, vec![7]),
+    ] {
+        assert!(!b.unit(id).buffs.hears(event));
+        assert_eq!(
+            costs(&mut b, |b| {
+                b.raise(event, id, Layer::default());
+            }),
+            expected
+        );
+    }
+}
+
 /// The depth of a buff in an event is given back too: twice is the limit of this one.
 #[test]
 fn a_panic_leaves_no_depth_behind() {

@@ -430,19 +430,141 @@ fn the_preview_waits_for_recycle_before_finishing_its_block() {
     advance_until(&mut b, |b| b.scheduler(MAIN).blocking == 0);
     assert_eq!(b.scheduler(MAIN).serial, 0);
 }
-/// 5B6792C does not use ActionData.ctor's defaults. Both explicit false and a missing
-/// managed field have the same decoded value. The latter is not present in the shipped level set.
+// 5B6792C reads the serialized bit, not the constructor default at 4435C14.
 #[test]
 fn a_spawn_can_count_without_ever_blocking_a_wave() {
-    let mut a = spawn();
-    a.managed_by_scheduler = false;
-    let mut b = start(one(a), DriverMode);
-    tick(&mut b);
-    let id = b.enemies().next().unwrap().0;
-    assert!(b.scheduler(MAIN).wave_enemies.is_empty());
-    assert!(b.scheduler(MAIN).final_enemies.is_empty());
-    b.reach_exit(id, false);
-    assert_eq!(b.scheduler(MAIN).counts.finished, 1);
+    let file = Path::new("data/levels/obt/main/level_main_00-01.json");
+    let log = Log::default();
+    let level = log.json(file).unwrap();
+    let row = &level["waves"][0]["fragments"][1]["actions"][1];
+    for (flag, expected) in [(None, 0), (Some(false), 0), (Some(true), 1)] {
+        let mut input = row.clone();
+        if let Some(flag) = flag {
+            input["managedByScheduler"] = flag.into();
+        } else {
+            input
+                .as_object_mut()
+                .unwrap()
+                .remove("managedByScheduler")
+                .unwrap();
+        }
+        let a = read_action(Field::root(&log, file, &input)).unwrap();
+        assert_eq!(a.count, 1);
+        let mut b = start(one(a), DriverMode);
+        advance_until(&mut b, |b| b.enemies().next().is_some());
+        let id = b.enemies().next().unwrap().0;
+        let sc = b.scheduler(MAIN);
+        assert_eq!(sc.wave_enemies, vec![id; expected]);
+        assert_eq!(sc.final_enemies, vec![id; expected]);
+        b.reach_exit(id, false);
+        assert_eq!(b.scheduler(MAIN).counts.finished, 1);
+    }
+}
+
+// 26D345C reads the result again at each module, but emits the original argument.
+#[test]
+fn nested_finish_visits_only_live_units_before_stopping_the_driver() {
+    use crate::engine::battle::finish::ModuleEvent;
+    use crate::stage::GridPosition;
+    use GameResult::{Lose, Win};
+    static ORDER: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    struct Nested;
+    impl GameMode for Nested {
+        fn on_game_over(&self, _: &mut B, result: &mut GameResult) {
+            ORDER
+                .lock()
+                .unwrap()
+                .push(if *result == Win { "win" } else { "lose" });
+        }
+        fn tile_event(&self, b: &mut B, p: GridPosition, event: ModuleEvent) {
+            let ModuleEvent::Over(result) = event else {
+                return;
+            };
+            if p.row == 0 && p.col == 0 {
+                ORDER.lock().unwrap().push("tile");
+                if result == Win {
+                    b.finish_game(Lose, true, None);
+                }
+            }
+        }
+        fn game_over_animation(&self, b: &mut B, id: I) {
+            assert_eq!(b.scheduler(MAIN).wave_enemies, [id]);
+            ORDER
+                .lock()
+                .unwrap()
+                .push(if b.scheduler(MAIN).handle.is_some() {
+                    "live"
+                } else {
+                    "again"
+                });
+        }
+    }
+    let mut b = start(
+        one(Action {
+            count: 2,
+            ..spawn()
+        }),
+        Nested,
+    );
+    advance_until(&mut b, |b| b.scheduler(MAIN).wave_enemies.len() == 2);
+    let gone = b.scheduler(MAIN).wave_enemies[0];
+    b.finish_me(gone, Reason::HpZero);
+    assert!(b.tables().all().contains(&gone));
+    b.add_module(|b, event| {
+        assert!(matches!(event, ModuleEvent::Over(Lose)));
+        assert!(b.scheduler(MAIN).handle.is_none());
+        assert!(b.scheduler(MAIN).state == State::NotStarted);
+        ORDER.lock().unwrap().push("module");
+    });
+    for event in [BattleEvent::StateChanged, BattleEvent::GameOver] {
+        let listener: Listener = Arc::new(|b, (_, arg)| {
+            assert!(!b.is_playing());
+            ORDER.lock().unwrap().push(match arg {
+                Arg::GameResult(Some(Lose)) => "lost",
+                Arg::GameResult(Some(Win)) => "won",
+                Arg::State(_) => "state",
+                _ => panic!(),
+            });
+        });
+        b.events.listen(event, false, &listener);
+    }
+    b.finish_game(Win, true, None);
+    assert_eq!(
+        *ORDER.lock().unwrap(),
+        [
+            "win", "tile", "lose", "tile", "live", "module", "state", "lost", "again", "module",
+            "won"
+        ]
+    );
+}
+
+#[test]
+fn two_departures_on_one_frame_settle_only_after_the_last_one() {
+    let mut b = start(
+        one(Action {
+            count: 2,
+            ..spawn()
+        }),
+        crate::engine::DefaultGameMode,
+    );
+    advance_until(&mut b, |b| b.scheduler(MAIN).wave_enemies.len() == 2);
+    let ids = b.scheduler(MAIN).wave_enemies.clone();
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let seen = ends.clone();
+    let listener: Listener = Arc::new(move |b, _| {
+        let c = b.scheduler(MAIN).counts;
+        seen.lock()
+            .unwrap()
+            .push((b.game().unwrap().result(), c.finished, c.killed, c.missed));
+    });
+    b.events.listen(BattleEvent::GameOver, false, &listener);
+    let frame = b.fixed_frame_cnt();
+    b.reach_exit(ids[0], false);
+    assert!(b.is_playing());
+    b.finish_me(ids[1], Reason::HpZero);
+    assert_eq!(b.fixed_frame_cnt(), frame);
+    advance_until(&mut b, |b| !b.is_playing());
+    assert_eq!(*ends.lock().unwrap(), [(Some(GameResult::Win), 2, 1, 1)]);
 }
 
 #[test]

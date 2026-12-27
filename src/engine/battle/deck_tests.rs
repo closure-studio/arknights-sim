@@ -560,6 +560,57 @@ fn queued_draw_keeps_the_running_timer_and_consumes_one_at_a_time() {
     }
 }
 
+// 2788E54 removes just the requested reason on the first alias, not a second card.
+#[test]
+fn a_script_hides_by_key_but_the_scheduler_reveals_by_alias() {
+    use crate::stage::script::{Action, Graph, Header, Op};
+    let mut run = two();
+    run.squad[1].alias = "reserve".into();
+    let actions = [
+        Op::Hide("char_503_rang".into()),
+        Op::Withdraw("char_284_spot".into()),
+    ];
+    run.stage.scripts = vec![Arc::new(Graph {
+        headers: vec![Header {
+            event: "hide".into(),
+            next: 0,
+            enemy: false,
+            sender: None,
+            number: None,
+            ptr: None,
+        }],
+        actions: actions
+            .into_iter()
+            .zip(0..)
+            .map(|(op, i)| {
+                (
+                    i,
+                    Action {
+                        op,
+                        output: None,
+                        next: i + 1,
+                    },
+                )
+            })
+            .collect(),
+        getters: Default::default(),
+        values: Default::default(),
+    })];
+    let mut b = start(run);
+    let spot = deploy(&mut b, 1, ROAD);
+    let reserve = b.find_card(LOCAL, 2).unwrap();
+    b.card_mut(reserve).reasons.insert("other".into());
+    b.level_event("hide", spot, None);
+    assert!(b.bottom(ROAD).is_none());
+    assert_eq!(b.card(reserve).reasons.len(), 2);
+    assert!(!b.activate_predefined("char_503_rang", "deck_default_hidden"));
+    assert!(b.activate_predefined("reserve", "deck_default_hidden"));
+    assert_eq!(b.card(reserve).reasons.len(), 1);
+    assert!(b.activate_predefined("reserve", "other"));
+    assert!(b.card(reserve).reasons.is_empty());
+    assert!(!b.activate_predefined("reserve", "other"));
+}
+
 #[test]
 fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
     let mut r = two();

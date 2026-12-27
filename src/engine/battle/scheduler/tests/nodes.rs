@@ -149,6 +149,19 @@ fn shipped_scheduler_nodes_and_projectile() {
             _ => BUFF,
         };
         let apply = |b: &mut B| b.run_actions(&list, Some(&board), source, &mut snap.clone());
+        if name == "ReleaseEnemyFromCurrentWave" {
+            use crate::engine::battle::reborn_tests::grant;
+            grant(&mut b, id, false);
+            let mut fall = b.clone();
+            let tile = fall.enemy(id).registered.unwrap();
+            assert!(fall.fall_down(id, tile, fall.enemy(id).motion()));
+            assert!(!fall.is_reborning(id));
+            assert_eq!(fall.unit(id).finish_reason, Some(Reason::Falldown));
+            assert_eq!(fall.scheduler(MAIN).counts.finished, 1);
+            b.suicide(id, false, false);
+            assert!(b.is_reborning(id));
+            assert_eq!(b.scheduler(MAIN).wave_enemies, [id]);
+        }
         let result = apply(&mut b);
         assert_eq!(result, name != "WinGame", "{name} {template}");
         let sc = b.scheduler(MAIN);
@@ -191,7 +204,20 @@ fn shipped_scheduler_nodes_and_projectile() {
             // The wrong class stops the loop after the first birth (2A34164).
             "SummonTrackingEnemyWithFixedDirection" => assert_eq!(sc.serial, 2),
             "FinishCurrentWave" | "ReleaseEnemyFromCurrentWave" => {
-                assert!(sc.wave_enemies.is_empty() && sc.final_enemies == [id])
+                assert!(sc.wave_enemies.is_empty() && sc.final_enemies == [id]);
+                assert_eq!((sc.counts.finished, sc.counts.killed), (0, 0));
+                if name == "ReleaseEnemyFromCurrentWave" {
+                    b.tick_reborn(id, Fp::from(2));
+                    assert!(b.alive(id));
+                    b.suicide(id, false, false);
+                    let sc = b.scheduler(MAIN);
+                    assert_eq!(sc.final_enemies, [id]);
+                    assert_eq!((sc.counts.finished, sc.counts.killed), (1, 1));
+                    b.recycle_unit(id);
+                    let sc = b.scheduler(MAIN);
+                    assert!(sc.final_enemies.is_empty());
+                    assert_eq!((sc.counts.finished, sc.counts.killed), (1, 1));
+                }
             }
             "TrackEnemyInLaterWave" => {
                 let sc = b.scheduler_mut(MAIN);
@@ -267,6 +293,8 @@ fn shipped_scheduler_nodes_and_projectile() {
     let mut b = start(r, DriverMode);
     let id = host(&mut b);
     let projectile = shot(&mut b, id, true);
+    assert_eq!(b.scheduler(MAIN).serial, 2);
+    assert_eq!(b.enemies().count(), 2);
     let (other, e) = b.enemies().find(|(who, _)| *who != id).unwrap();
     assert_eq!(e.host_uid, b.instance_uid(id));
     assert_eq!(
