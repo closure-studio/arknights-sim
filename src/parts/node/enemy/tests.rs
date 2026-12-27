@@ -1,4 +1,4 @@
-use crate::engine::{BattleController, BlackboardValue, Buff, action::BUFF, scheduler::MAIN};
+use crate::engine::{BattleController, BlackboardValue, Buff, Fp, action::BUFF, scheduler::MAIN};
 use crate::stage::prefab::shipped::scheduler_nodes;
 use crate::stage::{GameData, PrefabData, Run};
 use std::path::Path;
@@ -7,21 +7,25 @@ use std::path::Path;
 fn a_null_skill_name_is_supplied_by_the_executing_board() {
     let data = GameData::open(Path::new("data")).unwrap();
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-    let mut run = Run::load(&data, "main_05-10", &prefabs, &Default::default()).unwrap();
+    let mut run = Run::load(&data, "wk_melee_6", &prefabs, &Default::default()).unwrap();
     let actions = scheduler_nodes(
         &[("TriggerEnemySkill", "trigger_enemy_skill_when_buff_finish")],
         &mut run,
     );
     let mut b = BattleController::new(0);
     b.start_game(run.into());
-    let route = b.stage().routes.level[16].clone().unwrap();
+    let route = b.stage().routes.level[17].clone().unwrap();
     let id = b
-        .spawn_with_route(MAIN, "enemy_1508_faust", route, &Default::default())
+        .spawn_with_route(MAIN, "enemy_1045_hammer", route, &Default::default())
         .unwrap();
     for _ in 0..2 {
         b.on_tick(|_, _| {});
     }
-    let skill = b.find_enemy_skill(id, "CriticalHit", true).unwrap();
+    // 27AA5F8: runtime lookup uses the prefab object's spelling, not the database row's.
+    let name = b.enemy(id).skills[0].spec.key.to_string();
+    let skill = b.find_enemy_skill(id, &name, true).unwrap();
+    let cost = b.enemy(id).skills[skill].spec.cost;
+    assert!(b.change_own_sp(id, Fp::from(cost), false));
     let board = b.ability(&b.enemy(id).skills[skill].ability).board.clone();
     let mut snapshot = b.snapshot();
     snapshot.buff = b
@@ -38,11 +42,8 @@ fn a_null_skill_name_is_supplied_by_the_executing_board() {
         .unwrap();
     let node = actions[0].node(0);
     assert!(!node.execute(&mut b, Some(&board), BUFF, &mut snapshot));
-    b.write(
-        Some(&board),
-        "skill_name",
-        BlackboardValue::String("CriticalHit".into()),
-    );
+    assert_eq!(b.enemy(id).skills[skill].used, 0);
+    b.write(Some(&board), "skill_name", BlackboardValue::String(name));
     assert!(node.execute(&mut b, Some(&board), BUFF, &mut snapshot));
     assert_eq!(b.enemy(id).skills[skill].used, 1);
 }

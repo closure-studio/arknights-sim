@@ -1034,8 +1034,7 @@ impl PrefabData {
         key: &str,
         h: &Hierarchy<'_>,
         parts: &mut Components,
-        mode: &UnitMode,
-        hooks: &[crate::entity::AnimationHook],
+        mode: &ModeSpec,
     ) -> Checked<()> {
         let fighter = self.fighter(key);
         let clips = &fighter.animations;
@@ -1050,18 +1049,25 @@ impl PrefabData {
             }
         }
         self.judge(log, key, "", |f| {
-            let hook = hooks.iter().find(|h| h.when.is_none());
+            let hook = mode.animations.iter().find(|h| h.when.is_none());
             let play = |key: &str| hook.map_or(Some(key), |h| h.key(key)).map(str::to_owned);
             let used = &mut parts.played;
             used.extend(animation::STATES.into_iter().filter_map(play));
             for names in parts.animations.values() {
                 used.extend(names.iter().filter_map(|(key, _)| play(key)));
             }
-            for a in [&mode.combat, &mode.attack].into_iter().flatten() {
-                let c = &h.components[&h.ids[&a.path_id]];
-                let Some(keys) = parts.animations.get(&c.id) else {
+            let mut pending: Vec<_> = mode.attack.into_iter().chain(mode.combat).collect();
+            let mut seen = BTreeSet::new();
+            while let Some(ComponentKey(index)) = pending.pop() {
+                if !seen.insert(index) {
+                    continue;
+                }
+                let ability = &parts.specs[index];
+                pending.extend(ability.children.iter().rev().map(|&(child, _)| child));
+                let Some(keys) = parts.animations.get(&ability.path) else {
                     continue;
                 };
+                let c = &h.components[&h.ids[&ability.path]];
                 for (key, timed) in keys {
                     let Some(name) = play(key) else { continue };
                     if *timed {
@@ -1125,7 +1131,7 @@ impl PrefabData {
                                     },
                                 )
                             })?;
-                            self.check_clips(log, key, h, &mut parts, def, &spec.animations)
+                            self.check_clips(log, key, h, &mut parts, &spec)
                         })
                         .err()
                     })
@@ -1186,7 +1192,7 @@ impl PrefabData {
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
                         read_mode(f, &mut parts, &mut src, def, range.clone())
                     })?;
-                    self.check_clips(log, key, h, &mut parts, def, &spec.animations)?;
+                    self.check_clips(log, key, h, &mut parts, &spec)?;
                     Ok(spec)
                 };
                 let mode = if i == 0 {

@@ -251,15 +251,17 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         ));
     }
     let mut referenced = std::collections::BTreeSet::new();
-    for c in h
-        .components
-        .values()
-        .filter(|c| is_ability(c) && c.data.declares("_abilities"))
-    {
-        let entries = c.data.get("_abilities").map_err(|_| invalid())?;
-        for entry in entries.elements().map_err(|_| invalid())? {
-            if let Some(k) = entry.target(&h.ids).map_err(|_| invalid())? {
-                referenced.insert(k);
+    for c in h.components.values().filter(|c| is_ability(c)) {
+        for field in ["_abilities", "_wrappedAbilities"] {
+            if !c.data.declares(field) {
+                continue;
+            }
+            let invalid = || own.reject(field, Data("require local abilities"));
+            let entries = c.data.get(field).map_err(|_| invalid())?;
+            for entry in entries.elements().map_err(|_| invalid())? {
+                if let Some(k) = entry.target(&h.ids).map_err(|_| invalid())? {
+                    referenced.insert(k);
+                }
             }
         }
     }

@@ -1,7 +1,7 @@
 use crate::engine::{
     Attribute, BattleController, Buff, Fp, InstanceId, RangeOptions, SelectorRef, edited_neighbours,
 };
-use crate::entity::{Assignment, Family, Searches, Targeting};
+use crate::entity::{AbilityRef, Assignment, Family, Searches, Targeting};
 use crate::stage::AssetKind;
 use crate::stage::prefab::shipped::{Shipped, shipped_selector, shipped_trigger};
 
@@ -86,12 +86,15 @@ fn mark(b: &mut BattleController, id: InstanceId, key: &str) {
     .unwrap();
 }
 
-#[test]
-fn global_dy_buff_checks_the_enabled_marker_again() {
-    let aura = Shipped::open()
-        .ability(AssetKind::Enemy, "enemy_2114_dylbgg", "GlobalAuraAbility")
+fn global_aura(
+    b: &mut BattleController,
+    owner: InstanceId,
+    shipped: &Shipped,
+    key: &str,
+) -> AbilityRef {
+    let aura = shipped
+        .ability(AssetKind::Enemy, key, "GlobalAuraAbility")
         .unwrap();
-    let (mut b, owner, target) = edited_neighbours(|_| {});
     let a = b.make_abilities(owner, &aura.specs).pop().unwrap();
     b.give_ability(
         &a,
@@ -106,6 +109,31 @@ fn global_dy_buff_checks_the_enabled_marker_again() {
             },
         },
     );
+    a
+}
+
+#[test]
+fn single_id_accepts_only_the_named_unit() {
+    let (mut b, first, second) = edited_neighbours(|_| {});
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let mut shipped = Shipped::open();
+    let key = "enemy_1513_dekght";
+    shipped.set(
+        AssetKind::Enemy,
+        key,
+        ("SingleIdTargetValidator", "_targetId"),
+        serde_json::json!(b.unit_key(second)),
+    );
+    let a = global_aura(&mut b, owner, &shipped, key);
+    let (check, mut state) = b.ability(&a).validators[0].clone();
+    assert!(check.check(&mut b, &mut state, Some(owner), second));
+    assert!(!check.check(&mut b, &mut state, Some(owner), first));
+}
+
+#[test]
+fn global_dy_buff_checks_the_enabled_marker_again() {
+    let (mut b, owner, target) = edited_neighbours(|_| {});
+    let a = global_aura(&mut b, owner, &Shipped::open(), "enemy_2114_dylbgg");
     let (check, mut state) = b.ability(&a).validators[0].clone();
     let key = "dy_group_flag_buff";
     mark(&mut b, target, key);
