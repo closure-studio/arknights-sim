@@ -4,6 +4,9 @@ use super::casts::{direct, farthest, strike};
 use super::checks::changed;
 use super::*;
 use crate::engine::{Buff, Flag};
+use crate::read::Log;
+use crate::stage::effects::Terrain;
+use crate::stage::{GridPosition, PrefabData};
 use serde_json::Value;
 
 /// Gives the unit a buff with this flag until it is removed.
@@ -230,41 +233,55 @@ fn a_toggle_follows_the_tags_of_the_map() {
     }
 }
 
-/// 30A248C and 30A2800: enemy_1288_duskls asks for `cnt` tiles within `range_radius`, at first and in each tick. The
-/// filter of its selector (8) takes reed alone and is not registered, so here it takes them all.
+/// 30A248C and 30A2800: enemy_1288_duskls asks for `cnt` tiles of burning reed (mode 1) within `range_radius`, at first
+/// and in each tick.
 #[test]
 fn a_toggle_searches_a_range_for_tiles() {
     let duskls = (Enemy, "enemy_1288_duskls", TOGGLE);
-    let mut own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
-    let why = own.ability(duskls.0, duskls.1, duskls.2).err().unwrap();
-    assert!(why.to_string().contains("_filterType"), "{why}");
-    own.set(
-        duskls.0,
-        duskls.1,
-        ("TileSelector", "_filterType"),
-        json!(0),
-    );
-    let count = |radius: f32, least: f32| {
+    // The nodes of its buff have nothing to do with it.
+    let own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let reed = prefabs.tile(&Log::default(), "tile_reed").unwrap().unwrap();
+    let grants = reed.as_ref().unwrap().grants.as_ref().unwrap();
+    // It stands on reed, beside which there is one more.
+    for (key, mode, radius, least, on) in [
+        ("tile_reed", 1, 0.05, 1., 1),
+        ("tile_reed", 1, 0.05, 2., 0),
+        ("tile_reed", 1, 0.6, 2., 1),
+        ("tile_reed", 1, 0.6, 3., 0),
+        ("tile_reed", 2, 0.6, 1., 0),
+        ("tile_road", 1, 0.6, 1., 0),
+    ] {
         // An operator, unlike an enemy, is in the middle of its tile.
         let (mut b, id, _) = two();
+        let at = b.root_tile(id).unwrap();
+        for col in [at.col - 1, at.col] {
+            let at = GridPosition { col, ..at };
+            let tile = b.tile_mut(at);
+            (tile.key, tile.conditions) = (key.into(), 1);
+            tile.terrain = Some(Arc::new(Terrain {
+                options: grants.options.clone(),
+                side: grants.side,
+                clear: grants.clear,
+                enemy_switch: grants.enemy_switch,
+                mode: 0,
+                groups: vec![Vec::new(); 4],
+            }));
+            assert!(b.switch_tile(at, mode));
+        }
         let board = [
             ("range_radius", radius),
             ("range_scale", 2.),
             ("cnt", least),
         ];
         let a = attach_of(&own, &mut b, id, duskls, &board);
-        let first = buffs(&b, id, "ep_damage");
+        let has = |b: &BattleController| buffs(b, id, "ep_damage");
+        assert_eq!(has(&b), on, "{key} {mode} {radius} {least}");
         b.tick_ability(&a, b.delta_play_time_fp());
-        assert_eq!(buffs(&b, id, "ep_damage"), first);
+        assert_eq!(has(&b), on, "{key} {mode} {radius} {least}");
         b.detach_ability(&a);
-        assert_eq!(buffs(&b, id, "ep_damage"), 0);
-        first
-    };
-    // `range_scale` doubles the radius: only its own tile, or at least the four beside it as well.
-    assert_eq!(
-        [count(0.05, 1.), count(0.05, 2.), count(0.6, 2.)],
-        [1, 0, 1]
-    );
+        assert_eq!(has(&b), 0);
+    }
 }
 
 /// 2E9F0C4 and 3018424: every jump of a chain scales the element damage too, which nothing here does yet.

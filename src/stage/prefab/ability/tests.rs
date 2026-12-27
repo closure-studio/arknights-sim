@@ -356,8 +356,6 @@ fn shipped_component_readers() {
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
             }
-            // Every shipped one asks for kinds of tiles by their key (8).
-            "RangeTileToggleChecker" => record[52][2][5] = json!(0),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.
             "TraceTargetAbility" => {
                 record[160][2][7] = json!(4);
