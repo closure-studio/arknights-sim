@@ -188,6 +188,101 @@ pub(in crate::engine) fn captured_battle(trace: &str) -> BattleController {
     battle
 }
 
+// R1 c2 through the interruption at F1035 (0x30661AC).
+const RANDOM_GROUP: &str = "stage main_02-10
+run seed=78182649 counter=237
+member 2147483813 char_102_texas 2 80 0 5 0 7
+member 2147483820 char_1028_texas2 2 90 0 5 0 7
+member 2147483821 char_274_astesi 2 80 0 5 1 7 uniequip_002_astesi 1
+member 2147483822 char_478_kirara 2 80 0 5 0 7
+member 2147483823 char_158_milu 2 80 0 5 0 7
+member 2147483824 char_332_archet 2 90 0 5 0 7
+member 2147483825 char_298_susuro 2 70 0 5 0 7
+member 2147483826 char_103_angel 2 90 0 5 0 7
+member 2147483827 char_264_f12yin 2 90 0 5 2 7
+op 3ffffff0 0 2147483813 2 4 0
+op 415ffff2 0 2147483827 2 6 1
+op 4209fff7 2 2147483827 2 6 0
+";
+
+fn talent_draws(b: &BattleController) -> impl DoubleEndedIterator<Item = (u32, u32, u32)> + '_ {
+    b.trace().unwrap().iter().filter_map(|r| match &r.event {
+        Event::Draw {
+            index,
+            value,
+            consumer,
+        } if consumer == "talent" => Some((r.frame, *index, *value)),
+        _ => None,
+    })
+}
+
+#[test]
+fn random_group_keeps_duplicate_weights_but_excludes_every_copy_of_the_last_pick() {
+    let mut b = captured_battle(RANDOM_GROUP);
+    super::skill_tests::run_to(&mut b, 701);
+    assert_eq!(
+        talent_draws(&b).collect::<Vec<_>>(),
+        [
+            (488, 0, 1049624946),
+            (513, 2, 1061212173),
+            (538, 4, 1032827630),
+            (701, 5, 1065119773),
+        ]
+    );
+}
+
+#[test]
+fn random_group_remembers_the_previous_child_across_engagements() {
+    use crate::engine::ability::Channel::Attack;
+    let mut b = captured_battle(RANDOM_GROUP);
+    super::skill_tests::run_to(&mut b, 1035);
+    let id = b
+        .operators()
+        .find(|&(id, _)| b.instance_uid(id) == 245)
+        .unwrap()
+        .0;
+    // Isolate c2's six talent rolls without group casts, then reattach the normal attack.
+    for _ in 0..6 {
+        assert!(b.before_channel(id, Attack));
+    }
+    assert!(b.switch_ability_mode(id, 0, true, false, false));
+    let group = b.channel(id, Attack).unwrap();
+    let trigger = b.attack_trigger(id).unwrap();
+    for pick in [0, 1] {
+        b.reset_cooldown(&group, false);
+        assert!(b.search_trigger(&trigger, true));
+        assert!(b.start_channel(id, Attack, true));
+        assert!(b.ability(&b.ability(&group).children[pick].0).cast.active);
+        b.interrupt_channel(id, Attack);
+    }
+    assert!(b.before_channel(id, Attack));
+    // The next talent roll in c2 (F2120, seq 88556).
+    let (_, index, value) = talent_draws(&b).next_back().unwrap();
+    assert_eq!((index, value), (31, 1058673309));
+}
+
+#[test]
+fn random_group_keeps_the_unready_pick_without_retrying() {
+    let mut b = captured_battle(RANDOM_GROUP);
+    super::skill_tests::run_to(&mut b, 537);
+    let id = b
+        .operators()
+        .find(|&(id, _)| b.instance_uid(id) == 245)
+        .unwrap()
+        .0;
+    let group = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let second = b.ability(&group).children[1].0.clone();
+    b.reset_cooldown(&second, true);
+    let before = b.random_imp().drawn;
+    assert!(!b.cast_direct(&group, None, true));
+    assert_eq!(b.random_imp().drawn, before);
+    // The failed attempt selected B, leaving both A entries for the next pick.
+    b.cast_direct(&group, None, true);
+    assert_eq!(b.random_imp().drawn, before + 1);
+}
+
 #[test]
 fn arrow_tracks_the_recycled_graphic_holder() {
     // 41-p51-b.2: UID 504 tracks the recycled wteeth 485.
