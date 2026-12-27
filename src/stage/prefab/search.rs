@@ -10,6 +10,9 @@ use crate::parts::target::range::Colliders;
 use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
 use crate::read::Rule::Scope;
 
+#[cfg(test)]
+mod w3_tests;
+
 /// A selector of a prefab with the range beside it.
 #[derive(Clone)]
 pub(in crate::stage) struct SelectorPrefab {
