@@ -188,7 +188,7 @@ pub(in crate::engine) fn captured_battle(trace: &str) -> BattleController {
     battle
 }
 
-// R1 c2 through the interruption at F1035 (0x30661AC).
+// R1 c2 through the first activation of skill 3.
 const RANDOM_GROUP: &str = "stage main_02-10
 run seed=78182649 counter=237
 member 2147483813 char_102_texas 2 80 0 5 0 7
@@ -229,6 +229,42 @@ fn random_group_keeps_duplicate_weights_but_excludes_every_copy_of_the_last_pick
             (701, 5, 1065119773),
         ]
     );
+}
+
+#[test]
+fn switching_mode_restarts_the_skill_and_queues_idle_after_the_exit_clip() {
+    use super::skill_tests::run_to;
+    let mut b = captured_battle(RANDOM_GROUP);
+    run_to(&mut b, 1039);
+    let id = b
+        .operators()
+        .find(|&(id, _)| b.instance_uid(id) == 245)
+        .unwrap()
+        .0;
+    assert_eq!(b.unit(id).mode_index(), 2);
+    let states: Vec<_> = b
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::CharState { uid: 245, from, to } if r.frame == 1039 => Some((from, to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [(4, -1), (-1, 4), (4, 1)]);
+    let name = |b: &BattleController| b.unit(id).playback.as_ref().unwrap().face.name.clone();
+    run_to(&mut b, 1849);
+    assert_eq!(&*name(&b), "Skill_3_Idle");
+    run_to(&mut b, 1850);
+    assert_eq!(b.unit(id).mode_index(), 0);
+    assert_eq!(&*name(&b), "Skill_3_End");
+    let mut interrupted = b.clone();
+    interrupted.play_at_speed(id, "Attack_1", 1.);
+    interrupted.tick_animation(id, 0.2);
+    assert_eq!(&*name(&interrupted), "Attack_A");
+    b.tick_animation(id, 0.2);
+    assert_eq!(&*name(&b), "Idle");
+    assert!(b.unit(id).playback.as_ref().unwrap().elapsed > 0.);
 }
 
 #[test]

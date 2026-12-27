@@ -16,8 +16,18 @@ impl BattleController {
     }
     /// Unit.OnSwitchMode 2BCEE24 with `restartFSM`: the state of the unit `id` starts again.
     pub(crate) fn restart_state(&mut self, id: InstanceId) {
-        let state = self.unit(id).machine.current();
+        let unit = self.unit(id);
+        let state = unit.machine.current();
+        // Restarting the FSM does not stop Spine: the new idle can mix from the old one.
+        let source = unit
+            .playback
+            .as_ref()
+            .filter(|_| state == StateMachine::DEFAULT && !unit.clips.2.is_empty())
+            .cloned();
         self.stop_state(id);
+        if source.is_some() {
+            self.unit_mut(id).playback = source;
+        }
         self.start_state(id, state);
     }
     /// StateMachine.Start 462C190.

@@ -253,7 +253,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
     ),
     ("_spineScale", Native, &["_flyHitOffset"]), // Only an operator in the air has it, and none is (26A6F60).
     ("animKey", Native, &["ignoreMissing"]),
-    ("mixAnimName", Native, &["mixAnimName"]), // No unit plays a pair that asks for it (26BBA24).
     (
         "skeletonDataAsset",
         Battle,

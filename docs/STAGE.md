@@ -151,7 +151,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 文件 | SHA-256 |
 |---|---|
-| `prefab_data/manifest.json` | `4d1347b2ad6e1db42a5721a743c8bd690b3de3d60aa320fad988ce6b2e5786a6` |
+| `prefab_data/manifest.json` | `4b0cf83ae1a93e926270f80ff419a3ed3f6b08d97f53680926c3e69f0c631520` |
 | `bundles.txt` | `9323cb2a790290d460e2666f33e4fbffd749e04b3b665e110394db2874636df3` |
 | `enemies.txt` | `e8192e586d6ffb8228e09a9dbdd98ae399d4889c0ec32e91c8c3dc2d32d10b40` |
 | `operators.txt` | `0540453f45ed28f6b4127bdeac61406ca8400ef050402af21c6e90f311e3ea73` |
@@ -168,7 +168,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 文件 | 内容 |
 |---|---|
-| `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。下表列全 13 种目录；键中可有空格，包含尾空格（如 `module/uniequip_002_vendla .json`），不能修剪。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、bundle、referencedBy）。Rust 读取 format、schema、prefabs 和解析骨骼引用所需的 bundles，其余按名忽略。 |
+| `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。下表列全 13 种目录；键中可有空格，包含尾空格（如 `module/uniequip_002_vendla .json`），不能修剪。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、bundle、referencedBy）。Rust 还读取可选的 `zeroMixBundles`：含干员自定义过渡，且所导出骨架的 `defaultMix` 和逐对 `duration` 均为零的包名。旧清单无此字段时不启用下述过渡队列。 |
 | `schema.json` | 939 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为安装包 MonoScript 中的 `命名空间.类名`，其中没有的写 `md4:<32 位十六进制>`。 |
 | `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：导出器写出的首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树；读取器不依赖行的位置。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
 | `character/`、`token/`、`skin/` | 干员 475、召唤物和装置 987、皮肤 544。编码同敌人记录，目录和键共同决定身份。只改外观且名带 `#` 的皮肤不在本次范围。 |
@@ -674,7 +674,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **动画事件。** 动画归单位（`Unit::playback`），一次性监听归能力（`Cast::attack_listener`），两者都不随施放协程结束。
 
-- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此运行时要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），否则按键名拒绝。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。只有这个单位在运行中两个片段都会播放时才拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun，各取该模式的钩子替换后的键）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可运行的单位全部满足。
+- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此运行时要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），否则按键名拒绝。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。当干员两个朝向的本地骨架均无交叉淡化时，支持指定来源、插播一次再接循环片段的过渡。中间和目标片段须键名相同、两面完整且无战斗事件。挂点先读中间片段，时间达到片长时带余量转入目标（2704554）；转面时直接进入目标（26B177C），另播则取消排队。其余未支持的组合仍在两端都可能播放时拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun，各取该模式的钩子替换后的键）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可运行的单位全部满足。
 
   | 时机 | 播放的键 |
   |---|---|

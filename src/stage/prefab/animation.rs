@@ -42,6 +42,7 @@ pub(super) struct Animations {
     rows: BTreeMap<String, Option<Row>>,
     clips: BTreeMap<String, [Face; 3]>,
     mixes: Vec<Mix>,
+    pub(super) zero_mix_faces: usize,
     pub(super) local_spine: bool,
     pub(super) faces: Option<&'static [&'static str]>,
     pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
@@ -105,6 +106,33 @@ fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
 pub(super) const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
 
 impl Animations {
+    /// Set a one-shot, then queue a loop (26BBA48–26BBAC8). AddAnimation subtracts the
+    /// Spine crossfade from the delay (93FB380), so require zero on both skeletons.
+    fn transition<'a>(&self, mix: &'a Mix) -> Option<[&'a str; 3]> {
+        let [Some(from), Some(to)] = &mix.pair else {
+            return None;
+        };
+        let via = mix.between.as_deref()?;
+        if self.zero_mix_faces != 2 || self.face_count() != 2 || from.is_empty() {
+            return None;
+        }
+        for (key, looping) in [(via, false), (to.as_str(), true)] {
+            let row = self.rows.get(key)?.as_ref()?;
+            if key.is_empty() || row.name != key || row.looping != looping {
+                return None;
+            }
+            for face in &self.clips.get(key)?[..2] {
+                face.duration?;
+                if face.invalid.is_some()
+                    || !face.events.is_empty()
+                    || face.mounts.values().any(Option::is_none)
+                {
+                    return None;
+                }
+            }
+        }
+        Some([from, to, via])
+    }
     pub(super) fn check_mixes<'a>(&self, f: &Faults<'_>, keys: impl Iterator<Item = &'a str>) {
         let name = |key| {
             let row = self.rows.get(key)?;
@@ -126,6 +154,7 @@ impl Animations {
         };
         let mixed = self.mixes.iter().any(|mix| {
             mix.pair.iter().all(plays)
+                && self.transition(mix).is_none()
                 && !(self.local_spine
                     && mix.between.as_ref().is_some_and(silent)
                     && mix.pair[1].as_ref().is_some_and(silent))
@@ -272,6 +301,11 @@ impl Animations {
                 .map_or_else(Default::default, |v| crate::entity::Faces::Three {
                     fallback: v.fallback,
                 }),
+            self.mixes
+                .iter()
+                .filter_map(|m| self.transition(m))
+                .map(|pair| pair.map(str::to_owned))
+                .collect(),
         );
         for (key, row) in &self.rows {
             let Some(row) = row else { continue };

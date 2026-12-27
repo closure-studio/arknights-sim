@@ -19,6 +19,7 @@ struct Record {
     /// The one that lists it, at `index`.
     manifest: Arc<Path>,
     bundle: Option<Arc<str>>,
+    zero_mix: bool,
     digest: Arc<str>,
     index: usize,
     loaded: OnceLock<std::result::Result<Box<Loaded>, read::LoadError>>,
@@ -31,6 +32,7 @@ impl Record {
             file: Arc::clone(&self.file),
             manifest: Arc::clone(&self.manifest),
             bundle: self.bundle.clone(),
+            zero_mix: self.zero_mix,
             digest: Arc::clone(&self.digest),
             index: self.index,
             loaded: OnceLock::new(),
@@ -351,6 +353,16 @@ impl PrefabData {
                 }
             }
         }
+        // Older exports cannot certify the delay used by Spine's AddAnimation.
+        let mut zero_mix = BTreeSet::new();
+        if let Some(bundles) = m.optional("zeroMixBundles") {
+            for field in bundles.indexed()? {
+                let name = field.string()?;
+                if !externals.contains_key(name) || !zero_mix.insert(name) {
+                    return Err(field.shape("a unique bundle from bundles"));
+                }
+            }
+        }
         let entries = m.get("prefabs")?.indexed()?;
         m.leave(&["resource", "source", "unread", "absent"]);
         m.close();
@@ -381,6 +393,7 @@ impl PrefabData {
                 file: file.into(),
                 manifest: Arc::clone(&listed),
                 bundle: bundle.map(Arc::from),
+                zero_mix: bundle.is_some_and(|name| zero_mix.contains(name)),
                 index,
                 digest: digest.string()?.into(),
                 loaded: OnceLock::new(),
