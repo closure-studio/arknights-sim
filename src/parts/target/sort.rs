@@ -78,6 +78,27 @@ pub(in crate::parts) fn hatred_des(
     by_hatred(battle, id, Fp::from(0))
 }
 
+/// NOT_STUNNED_HATRED_DES 2B04BDC. Entity.isStunned includes both stun flags.
+pub(in crate::parts) fn not_stunned(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    if b.unit(id).stunned() {
+        return None;
+    }
+    by_hatred(b, id, Fp::default())
+}
+
+/// BLOCK_COUNT_DES 2B06990: capacity, not the number currently blocked.
+pub(in crate::parts) fn block_count(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, -Fp::from(b.block_cnt(id)))
+}
+
 /// HATRED_DES_FLY_FIRST 2B05058.
 pub(in crate::parts) fn hatred_des_fly_first(
     battle: &mut BattleController,
