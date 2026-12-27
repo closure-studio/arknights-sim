@@ -63,6 +63,8 @@ class Check:
                 asset = self.bundles[kind, key], record[member]['pathID']
                 expect(asset not in self.assets, f'{kind}/{key}: its {member} is also in unread.json')
                 self.assets.add(asset)
+            if kind not in ('bake', 'spine'):  # a prefab may refer to an object of another record
+                self.assets.update((self.bundles[kind, key], pid) for pid, _, _ in record)
         for (kind, key), record in records.items():
             where = f'{kind}/{key}'
             if kind == 'bake':
@@ -74,7 +76,11 @@ class Check:
                 self.prefab(record, where, self.bundles[kind, key])
         for (kind, key), record in records.items():
             if kind == 'bake':
-                owner = ('skin' if ('skin', key) in records else 'enemy'), key
+                owner = next((o for o in (('skin', key), ('enemy', key), ('token', key.removesuffix('_default')))
+                              if o in records), None)
+                if owner is None:  # --all without the bundle of the skin
+                    self.n['bakes without owner'] += 1
+                    continue
                 self.events(record, records[owner], self.bundles[owner], f'bake/{key}')
 
     def load(self, name, digest=None):
@@ -135,14 +141,19 @@ class Check:
             return obj[2][names.index(name)] if name in names else []
 
         # The bake leaves out a clip that no row of the animator names, for nothing can play it.
-        rows = [row for o in objects for row in field(o, '_animations')]
-        playable = {name for key, name, *_ in rows} | {key for key, *_ in rows}
+        multi = [f for o in objects if o[1] == 'Torappu.Battle.MultiSpineAnimator' for f in field(o, '_faces')]
+        shared = [row for o in objects for row in field(o, '_animations')]
         skeletons = {o[0]: field(o, 'skeletonDataAsset') for o in objects if o[1] == 'Spine.Unity.SkeletonAnimation'}
-        animators = [o for o in objects if o[1] == 'Torappu.Battle.CharacterAnimator']
-        faces = {'Front': field(animators[0], '_front')[0][1], 'Back': field(animators[0], '_back')[0][1]} if animators \
-            else {'Default': pid for pid in skeletons}
+        animators = [o for o in objects if o[1] in ('Torappu.Battle.CharacterAnimator', 'Torappu.Battle.ThreeFaceAnimator')]
+        sides = [(name, field(animators[0], f'_{name.lower()}')) for name in ('Front', 'Back', 'Down')] if animators else ()
+        faces = {name: side[0][1] for name, side in sides if side} or {str(i): f[0][1] for i, f in enumerate(multi)} \
+            or {'Default': pid for pid in skeletons}
         expect(sorted(faces) == [f['face'] for f in bake['faces']], f'{where}: expected the faces {sorted(faces)}')
         for face, animation in faces.items():
+            playable = {name for _, name, *_ in (multi[int(face)][1] if multi else shared)}
+            if face in ('Back', 'Down') and field(animators[0], '_enableFaceAnimNameReplace'):
+                renamed = {row[0]: row[1 if face == 'Back' else 2] for row in field(animators[0], '_faceAnimNameReplaces')}
+                playable = {renamed.get(name, name) for name in playable}
             file, pid = skeletons[animation]
             if file:
                 cab = self.externals[bundle][file - 1].split('/')[1]

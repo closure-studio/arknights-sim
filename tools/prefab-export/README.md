@@ -32,6 +32,10 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 /tmp/prefab-venv/bin/python tools/prefab-export/export.py <安装包> <拉取目录> <新目录> --records tests/prefab_records.txt
 ```
 
+要全部战斗资源时加 `--all`：所有敌人、干员、召唤物和装置、技能、模组、弹道、地块、全局 Buff、环境系统、动态能力，以及它们的烘焙和骨架，不看两份名单。只改外观的皮肤（名字带 `#`）不导。缺包时照常导出其余记录，缺的包列为 `to pull`。约 6 分钟，输出约 210 MB。
+
+`globalbuff`、`envsystem`、`dynamicability` 三类目前只有导出和检查，`src/stage/prefab.rs` 还不能读取。
+
 ## 补齐缺失的包
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。
@@ -43,6 +47,8 @@ remote=/sdcard/Android/data/com.hypergryph.arknights/files/Bundles
 mkdir -p "<拉取目录>/$(dirname "<包名>")"
 adb -s <设备> pull "$remote/<包名>" "<拉取目录>/<包名>"
 ```
+
+要拉的包多时，先在测试服务器上 `adb pull` 到临时目录，再用多条 `rsync` 并行取回；直接经隧道 `adb pull` 很慢，单条连接约 0.5 MB/s，12 条约 2.7 MB/s。
 
 设备上有些包的文件名不带哈希，例如 `enm_art_3.ef56cc.ab` 存为 `enm_art_3.ab`。这时去掉哈希再拉取，保留设备上的文件名即可。
 

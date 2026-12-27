@@ -4,6 +4,7 @@ Follows spine-csharp 3.8 SkeletonBinary.ReadSkeletonData/ReadAnimation. Everythi
 read only to advance the cursor; the parse must end exactly at the last byte. Floats stay raw big-endian binary32 bit
 patterns (8 lower hex digits); duration is Math.Max over each timeline's last frame time, as ReadAnimation computes it.
 """
+import json
 import struct
 
 # AttachmentType order of spine-csharp 3.8.
@@ -334,3 +335,20 @@ def parse(data):
     if r.p != len(data):
         raise ValueError(f'skel: parse ended at {r.p}, file has {len(data)} bytes')
     return {**head, 'animations': animations}
+
+
+def parse_json(data):
+    """The same from a JSON skeleton, as SkeletonJson.ReadAnimation computes it: a timeline is a list of frames, and a
+    frame at 0 has no time."""
+    root = json.loads(data)
+    bits = lambda frame: struct.unpack('>I', struct.pack('>f', frame.get('time', 0)))[0]
+
+    def ends(value):
+        if isinstance(value, dict):
+            return [end for v in value.values() for end in ends(v)]
+        return [bits(value[-1])] if value else []
+
+    # The bits of floats that are not negative sort like the floats.
+    animations = [(name, max(ends(a), default=0), [(bits(e), e['name']) for e in a.get('events', ())])
+                  for name, a in root['animations'].items()]
+    return {'hash': root['skeleton']['hash'], 'version': root['skeleton']['spine'], 'animations': animations}
