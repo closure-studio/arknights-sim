@@ -81,6 +81,40 @@ fn a_unique_buff_ends_with_an_interruption_only_if_it_may() {
     }
 }
 
+/// 307DD48: the global aura of enemy_1319_wdfmpm first leaves its unit and takes its own buff (268A260), then those that
+/// it has given. It still listens then, but knows whom it has (307E788), so nobody gets one again.
+#[test]
+fn a_global_aura_leaves_its_unit_before_it_clears_the_others() {
+    let (mut b, _, id) = both();
+    let detecting = Buff {
+        key: "unit_mainline12[detecting]".into(),
+        lifetime: None,
+        modifiers: Vec::new(),
+        flags: Vec::new(),
+    };
+    b.add_buff(id, None, detecting).unwrap().unwrap();
+    let start = b.trace().unwrap().len();
+    let wolf = (Enemy, "enemy_1319_wdfmpm", "GlobalAuraAbility");
+    let a = attach(&mut b, id, wolf, &[]);
+    // The buff that it gives is a flag. As that goes, the unit is born once more.
+    let born: Listener =
+        Arc::new(|b, (unit, _)| b.emit(BattleEvent::UnitBorn, unit.unwrap(), Arg::Nothing));
+    let events = &mut b.unit_mut(id).events;
+    events.listen(UnitEvent::AbnormalFlagDirty, false, &born);
+    b.detach_ability(&a);
+    let (mut keys, mut off) = (BTreeMap::new(), Vec::new());
+    for row in &b.trace().unwrap()[start..] {
+        match &row.event {
+            Event::BuffOn { buff, key, .. } => drop(keys.insert(*buff, key.as_str())),
+            Event::BuffOff { buff, .. } => off.push(keys[buff]),
+            _ => {}
+        }
+    }
+    let given = "enemy_wdfmpm[blockFree]";
+    assert_eq!(off, ["enemy_wdfmpm[fx]", given]);
+    assert_eq!(buffs(&b, id, given), 0);
+}
+
 const ACTIONS: &str = "RangedAttackWithExtraActions";
 /// 3036BCC: a shot of sktok_bgsnow_2 hits three times as it reaches its target, once by itself and twice by `_actions`.
 /// Those wait for `_actionEvent`, and `_overwriteAbilityActions` leaves out the hit of the shot itself.

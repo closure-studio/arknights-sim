@@ -74,13 +74,12 @@ impl Grants {
         }
         true
     }
+    /// 307E114: it knows them until all have been asked (307E788).
     fn clear(&self, b: &mut BattleController, a: &AbilityRef, reborn: bool, by_key: bool) {
-        let given = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Recipients>().0);
-        if !self.remove {
-            return;
-        }
-        for (ptr, buffs) in given {
-            let Some(id) = ptr.lock(b) else {
+        let given = recipients(b, a).iter().map(|(ptr, _)| *ptr);
+        for ptr in given.filter(|_| self.remove).collect::<Vec<_>>() {
+            let own = recipients(b, a).iter().find(|(target, _)| *target == ptr);
+            let Some((id, (_, buffs))) = ptr.lock(b).zip(own.cloned()) else {
                 continue;
             };
             if !(b.alive_or_dying(id) || reborn && b.alive_or_reborn(id)) {
@@ -96,6 +95,7 @@ impl Grants {
                 }
             }
         }
+        b.ability_mut(a).own.get_mut::<Recipients>().0.clear();
     }
 }
 
@@ -495,11 +495,12 @@ impl AbilityClass for GlobalAura {
             self.refresh(b, a);
         }
     }
+    /// 307DD48
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
+        Passive.detach(b, a);
+        self.grants.clear(b, a, self.include_reborn, self.by_key);
         for (event, cb) in std::mem::take(&mut b.ability_mut(a).own.get_mut::<Watching>().events) {
             b.events.forget(event, &cb);
         }
-        self.grants.clear(b, a, self.include_reborn, self.by_key);
-        Passive.detach(b, a);
     }
 }
