@@ -8,6 +8,8 @@ use crate::engine::{
 use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::{GridPosition, map::MotionMode};
 
+mod blink;
+pub(in crate::parts) use blink::read as blink;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +40,7 @@ enum Action {
     },
     Preview(bool),
     Skill(Trigger),
+    Blink(blink::Blink),
 }
 pub(in crate::parts) fn grid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
@@ -218,6 +221,7 @@ impl ActionNode for Command {
                 b.change_motion(id, mode);
             }
             _ if !b.is_enemy(id) => return false,
+            Action::Blink(blink) => return blink.execute(b, id, board),
             Action::Height {
                 key,
                 offset,

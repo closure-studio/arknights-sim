@@ -401,6 +401,7 @@ nodes! {
     ("AdjustEnemyHeightToRootTile",super::node::enemy::root_height),
     ("AddEnemyBlockVolume",super::node::enemy::volume),
     ("Transport",super::node::enemy::transport),
+    ("BlinkNode",super::node::enemy::blink),
     ("TriggerEnemySkill",super::node::enemy::skill),
     ("CreatePreviewCursor",super::node::enemy::preview),
     ("EnemyChangeRouteToStartTile",|v,_|super::node::enemy::nearest(v,true)),

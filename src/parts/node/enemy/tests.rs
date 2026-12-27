@@ -46,3 +46,70 @@ fn a_null_skill_name_is_supplied_by_the_executing_board() {
     assert!(node.execute(&mut b, Some(&board), BUFF, &mut snapshot));
     assert_eq!(b.enemy(id).skills[skill].used, 1);
 }
+
+#[test]
+fn a_shipped_blink_moves_the_source_and_rejects_an_invalid_destination() {
+    let mut actions = Vec::new();
+    let (mut b, op, _) = crate::engine::edited_neighbours(|run| {
+        actions = scheduler_nodes(
+            &[
+                ("BlinkNode", "enemy_wltele_s_blink"),
+                ("BlinkNode", "enemy_misery_s_retreat"),
+                ("BlinkNode", "enemy_tjgly_dive"),
+                ("BlinkNode", "enemy_cliff_blink"),
+            ],
+            run,
+        );
+    });
+    let route = b.stage().routes.level[1].clone().unwrap();
+    let id = b
+        .spawn_with_route(MAIN, "enemy_1000_gopro_2", route, &Default::default())
+        .unwrap();
+    let start = b.enemy(id).map_position();
+    let destination = b
+        .all_tiles()
+        .find(|&tile| tile != b.grid(id) && b.map().passable(tile, b.enemy(id).path))
+        .unwrap();
+    let board = b.global_board(0);
+    let mut snapshot = b.snapshot();
+    snapshot.source = Some(id);
+    snapshot.target = Some(op);
+    let mut blink = |b: &mut BattleController, index: usize| {
+        actions[index]
+            .node(0)
+            .execute(b, Some(&board), BUFF, &mut snapshot)
+    };
+    assert!(!blink(&mut b, 3));
+    b.write(
+        Some(&board),
+        "row",
+        BlackboardValue::Number(destination.row as f32),
+    );
+    b.write(Some(&board), "col", BlackboardValue::Number(-1.));
+    assert!(!blink(&mut b, 0));
+    assert_eq!(b.enemy(id).map_position(), start);
+    b.write(Some(&board), "dist", BlackboardValue::Number(1.5));
+    assert!(blink(&mut b, 3));
+    assert_eq!(b.enemy(id).map_position(), (start.0 + 1.5, start.1));
+    b.write(
+        Some(&board),
+        "col",
+        BlackboardValue::Number(destination.col as f32),
+    );
+    assert!(blink(&mut b, 0));
+    assert_eq!(b.enemy(id).map_position(), destination.center());
+    assert!(!blink(&mut b, 1));
+    let location = format!("{},{}", destination.row, destination.col);
+    b.write(
+        Some(&board),
+        "location",
+        BlackboardValue::String(location.clone()),
+    );
+    assert!(!blink(&mut b, 2));
+    b.write(
+        Some(&board),
+        "location",
+        BlackboardValue::String(format!("({location})")),
+    );
+    assert!(blink(&mut b, 2));
+}
