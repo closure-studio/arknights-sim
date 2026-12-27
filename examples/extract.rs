@@ -416,23 +416,24 @@ fn is_spawn_return(row: &Row) -> bool {
         && row.0.get(8) == Some(&json!(0))
 }
 
-fn read_run(path: &Path, first: usize, stages: &[&str]) -> Result<Vec<Battle>> {
+fn read_run(reader: impl BufRead, first: usize, stages: &[&str]) -> Result<Vec<Result<Battle>>> {
     let mut battles: Vec<_> = stages
         .iter()
-        .map(|&stage| Battle {
-            stage: stage.into(),
-            rows: HashMap::new(),
-            spawn_returns: Vec::new(),
-            ticks: 0,
-            buffs: 0,
-            result: None,
+        .map(|&stage| {
+            Ok(Battle {
+                stage: stage.into(),
+                rows: HashMap::new(),
+                spawn_returns: Vec::new(),
+                ticks: 0,
+                buffs: 0,
+                result: None,
+            })
         })
         .collect();
     let mut buffs = 0;
     let mut seq = 0;
-    let mut spawn_out: Option<Row> = None;
-    let file = fs::File::open(path)?;
-    for (n, line) in BufReader::new(file).lines().enumerate() {
+    let mut spawn_out: Option<(usize, Row)> = None;
+    for (n, line) in reader.lines().enumerate() {
         let fields: Vec<Value> = serde_json::from_str(&line?)
             .map_err(|e| format!("line {}: expected a JSON array: {e}", n + 1))?;
         if let Some(Value::String(tag)) = fields.first() {
@@ -445,8 +446,11 @@ fn read_run(path: &Path, first: usize, stages: &[&str]) -> Result<Vec<Battle>> {
                 let Some(slot) = listed.and_then(|i| battles.get_mut(i)) else {
                     continue;
                 };
-                if slot.result.replace(fields).is_some() {
-                    return Err(format!("line {}: second result of one battle", n + 1).into());
+                if slot
+                    .as_mut()
+                    .is_ok_and(|b| b.result.replace(fields).is_some())
+                {
+                    *slot = Err(format!("line {}: second result of one battle", n + 1).into());
                 }
             }
             continue;
@@ -468,31 +472,40 @@ fn read_run(path: &Path, first: usize, stages: &[&str]) -> Result<Vec<Battle>> {
             buffs = row.num(5)?;
         }
         let listed = row.num::<usize>(1)?.checked_sub(first);
-        let Some(battle) = listed.and_then(|i| battles.get_mut(i)) else {
+        if let Some((i, before)) = spawn_out.take() {
+            if let Err(e) = spawn_return(&before, &row) {
+                battles[i] = Err(e);
+            }
+            if listed == Some(i) {
+                if let Ok(battle) = &mut battles[i] {
+                    battle.spawn_returns.push(row);
+                }
+                continue;
+            }
+        }
+        let Some(i) = listed.filter(|&i| i < battles.len()) else {
             continue;
         };
-        if let Some(before) = spawn_out.take() {
-            spawn_return(&before, &row)?;
-            battle.spawn_returns.push(row);
+        let Ok(battle) = &mut battles[i] else {
+            continue;
+        };
+        let kind = row.kind();
+        if is_spawn_return(&row) {
+            battles[i] = Err(row.error("_DoSpawn resume without a preceding spawnOut"));
             continue;
         }
-        row.check(
-            !is_spawn_return(&row),
-            "_DoSpawn resume without a preceding spawnOut",
-        )?;
-        let kind = row.kind();
         if kind == "tick" {
-            row.check(
-                row.slice(5..7)? == json!([1, 1]),
-                "manual depth and deterministic must both be 1",
-            )?;
+            if row.0.get(5..7) != Some(&[json!(1), json!(1)][..]) {
+                battles[i] = Err(row.error("manual depth and deterministic must both be 1"));
+                continue;
+            }
             battle.ticks += 1;
         }
         if kind == "StartGame" {
             battle.buffs = buffs;
         }
         if kind == "spawnOut" {
-            spawn_out = Some(Row(row.0.clone()));
+            spawn_out = Some((i, Row(row.0.clone())));
         }
         let Some(kind) = KINDS
             .iter()
@@ -507,8 +520,8 @@ fn read_run(path: &Path, first: usize, stages: &[&str]) -> Result<Vec<Battle>> {
         }
         battle.rows.entry(kind).or_default().push(row);
     }
-    if let Some(before) = spawn_out {
-        return Err(before.error("spawnOut is the last row"));
+    if let Some((i, before)) = spawn_out {
+        battles[i] = Err(before.error("spawnOut is the last row"));
     }
     Ok(battles)
 }
@@ -717,7 +730,8 @@ fn unit_event(
             let uid = row.num(5)?;
             let time = row.str(9)?.parse()?;
             match (row.num::<u8>(7)?, row.num::<u8>(8)?) {
-                (0, 0) => Event::Fly {
+                // OnTick (29E6F8C) can reach its target before stopping and recycling.
+                (0, 0 | 1) => Event::Fly {
                     uid,
                     time,
                     position: row.words(6)?,
@@ -928,6 +942,8 @@ struct SkillCast<'a> {
     paid: bool,
     /// Of the buff that it put on its unit.
     lifetime: Option<i64>,
+    instant: bool,
+    appeared: bool,
 }
 
 /// What casts within the skill cast of a group after its ActiveBuffAbility, in this order.
@@ -973,6 +989,8 @@ impl<'a> UnitSkill<'a> {
             group: Vec::new(),
             paid: false,
             lifetime: None,
+            instant: false,
+            appeared: false,
         };
         row.check(
             self.cast.replace(cast).is_none(),
@@ -1101,13 +1119,17 @@ impl<'a> UnitSkill<'a> {
             [ran, ran + step].contains(&left)
         };
         row.check(
-            skill.lifetime.is_some_and(own),
+            skill.lifetime.is_some_and(own)
+                || skill.lifetime.is_none() && skill.instant && left == 0 && updates == 1,
             format_args!("ability {ability} of uid {uid} ends without the add54 row of its buff"),
         )
     }
 
     fn buff(&mut self, row: &Row, uid: u32, source: u32) -> Result<()> {
-        let cast = self.cast.as_mut().filter(|cast| cast.paid && source == uid);
+        let cast = self
+            .cast
+            .as_mut()
+            .filter(|cast| (cast.paid || cast.appeared) && source == uid);
         let Some(cast) = cast.filter(|cast| cast.slot.frame() == row.frame()) else {
             return Ok(());
         };
@@ -1241,12 +1263,14 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let kinds = [
         "castSlot",
         "cast",
+        "state",
         "effect",
         "castEnd",
         "abilityIn",
         "sp52",
         "damage",
         "add54",
+        "buff56",
         "replace55",
         "node57",
         "return57",
@@ -1280,6 +1304,12 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     units.entry(uid).or_default().cast_slot(row, uid, ability)?;
                 }
             }
+            // AppearSkill grants a buff on leaving the born state, without paying SP.
+            "state" if row.slice(6..8)? == json!([7, 1]) => {
+                if let Some(cast) = &mut units.entry(row.num(5)?).or_default().cast {
+                    cast.appeared = cast.buffs && cast.slot.at() == row.at();
+                }
+            }
             "cast" => {
                 let (ability, uid) = (row.num(5)?, row.num(7)?);
                 let unit = units.entry(uid).or_default();
@@ -1307,6 +1337,15 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 let digits = row.str(6)?.trim_start_matches("0x");
                 let sp = &mut units.entry(row.num(5)?).or_default().sp;
                 *sp = [sp[1], i64::from_str_radix(digits, 16)?];
+            }
+            // 303C144: a zero-lifetime grant ends during OnStart, before add54 can observe it.
+            "buff56" if row.str(5)? == "OnStart" && row.str(13)? == "0" => {
+                let uid = row.num(7)?;
+                if row.num::<u32>(8)? == uid {
+                    if let Some(cast) = &mut units.entry(uid).or_default().cast {
+                        cast.instant |= cast.paid && cast.slot.frame() == row.frame();
+                    }
+                }
             }
             "add54" => {
                 let (uid, source) = (row.num(6)?, row.num(13)?);
@@ -1376,12 +1415,37 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let expected = b.buffs + buff;
         Err::<(), _>(by.error(format_args!("buff {native}, expected {expected}")))
     };
+    // A grant rejected by stacking can finish inside OnStart even with a positive lifetime.
+    let added = b
+        .rows("add54")
+        .iter()
+        .map(|r| r.num::<u32>(5))
+        .collect::<Result<HashSet<_>>>()?;
+    let mut finished = HashMap::new();
+    for r in b.rows("buff56") {
+        if r.str(5)? == "OnFinish" {
+            finished.insert(r.num::<u32>(6)?, r);
+        }
+    }
     for row in merged(b, &["add54", "mark54", "node56", "buff56"], in_battle) {
         let late = starting.first().filter(|(_, by)| by.at() != row.at());
         late.map_or(Ok(()), missing)?;
         let place = match row.kind() {
             "node56" if row.str(5)? == "Knockback" => 8,
-            "buff56" if row.str(5)? == "OnStart" && row.str(13)? == "0" => 6,
+            "buff56" if row.str(5)? == "OnStart" => {
+                let id = row.num::<u32>(6)?;
+                if row.str(13)? != "0"
+                    && (added.contains(&id)
+                        || !finished.get(&id).is_some_and(|end| {
+                            end.at() == row.at()
+                                && end.seq() > row.seq()
+                                && row.0[7..13] == *end.0.get(7..13).unwrap_or_default()
+                        }))
+                {
+                    continue;
+                }
+                6
+            }
             "node56" | "buff56" => continue,
             _ => 5,
         };
@@ -1441,6 +1505,8 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let consumer = match row.get(10)?.get(0).and_then(Value::as_str) {
             // The call in Nodes.Evade.Execute (31D8D70).
             Some("Dice:52268476") => "evade",
+            // ProbAdditionNextAtkTalent and ProbReplaceNextAtkTalent (2A81934, 2A822F8).
+            Some("Dice:44570936" | "Dice:44573436") => "talent",
             _ => return Err(row.error("a draw for something that the simulator does not have")),
         };
         let index = records.len() as u32;
@@ -1872,11 +1938,14 @@ fn extract(dir: &Path, selection: Option<(usize, &[&str])>) -> Result<Vec<(Strin
         (0, listed.as_slice())
     };
     let path = dir.join("probe/events.jsonl");
-    let battles = read_run(&path, first, stages).map_err(|e| format!("{}: {e}", path.display()))?;
+    let reader = BufReader::new(fs::File::open(&path)?);
+    let battles =
+        read_run(reader, first, stages).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut files = Vec::new();
-    for (i, battle) in (first..).zip(&battles) {
-        let name = format!("{run}.{i}.{}.trace", battle.stage);
-        match render(battle, &manifest["cases"][i], &queue[i]) {
+    for (offset, battle) in battles.into_iter().enumerate() {
+        let i = first + offset;
+        let name = format!("{run}.{i}.{}.trace", stages[offset]);
+        match battle.and_then(|b| render(&b, &manifest["cases"][i], &queue[i])) {
             Ok(text) => files.push((name, text)),
             Err(e) if selection.is_none() => eprintln!("{name}: {e}"),
             Err(e) => return Err(format!("{name}: {e}").into()),
@@ -1979,6 +2048,31 @@ mod tests {
         assert!(battle.battle_window(&start, &finish).is_err());
         battle.rows.remove("tickEnd");
         assert!(battle.battle_window(&start, &finish).is_err());
+    }
+
+    #[test]
+    fn a_bad_spawn_rejects_only_its_battle_but_a_sequence_gap_rejects_the_run() {
+        let rows = br#"[1,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
+[2,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[12,13,0,44,0,31,31,0,0]]
+[3,1,1,7,"tick",1,1]"#;
+        let battles = read_run(&rows[..], 0, &["a", "b"]).unwrap();
+        assert!(
+            battles[0]
+                .as_ref()
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("counts - spawnOut")
+        );
+        assert_eq!(battles[1].as_ref().unwrap().ticks, 1);
+        assert!(
+            read_run(
+                &rows[rows.iter().position(|&b| b == b'\n').unwrap() + 1..],
+                0,
+                &["a", "b"]
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2210,6 +2304,38 @@ mod tests {
     fn refused(rows: &[&str], expected: &str) {
         let error = projected(1500, rows).unwrap_err().to_string();
         assert!(error.contains(expected), "{expected}\n{error}");
+    }
+
+    #[test]
+    fn an_instant_skill_needs_a_same_frame_grant_to_its_own_caster() {
+        let instant = r#"[46370,0,965,7,"buff56","OnStart",1,14,14,14,0,"charge_cost","charge_cost","0","0"]"#;
+        let end = r#"[46454,0,966,7,"castEnd",18,14,0,0,"0",1,"0"]"#;
+        let mut rows = SKILL[..6].to_vec();
+        rows[4] = instant;
+        rows[5] = end;
+        assert_eq!(
+            projected(966, &rows).unwrap(),
+            "F 965\n5 skill 14 171798691840\nF 966\n7 cast_end 14 0 0 0\n"
+        );
+        for other in [
+            instant.replace("14,14,14", "14,15,14"),
+            instant.replace("965", "966"),
+        ] {
+            let mut changed = rows.clone();
+            changed[4] = &other;
+            refused(&changed, "ends without the add54");
+        }
+    }
+
+    #[test]
+    fn a_rejected_grant_with_lifetime_needs_the_matching_finish() {
+        let rows = [
+            r#"[3182,0,831,3,"buff56","OnStart",1,22,23,23,0,"bluep_t_1","bluep_t_1","13314398208"]"#,
+            r#"[3185,0,831,3,"mark54",1,"13314398208"]"#,
+            r#"[3186,0,831,3,"buff56","OnFinish",1,22,23,23,0,"bluep_t_1","bluep_t_1","13314398208"]"#,
+        ];
+        assert_eq!(projected(831, &rows).unwrap(), "F 831\n");
+        refused(&rows[..2], "without add54");
     }
 
     #[test]
