@@ -679,6 +679,24 @@ fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
 }
 
 #[test]
+fn a_skill_record_can_be_a_root_talent_without_a_castable_skill() {
+    let key = "sktok_tooltree";
+    let kind = AssetKind::Skill;
+    let mut record = asset(kind, key);
+    let talent = record.as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(talent[1], "Torappu.Battle.Talent");
+    record[0][2][0].as_array_mut().unwrap().pop();
+    let (root, manifest) = export_asset("skill", key, &record.to_string());
+    save(&root, &manifest);
+    let opened = PrefabData::open(&root.0).unwrap();
+    shape(
+        opened.record(kind, key),
+        &root.0.join(format!("skill/{key}.json")),
+        "objects[0]",
+    );
+}
+
+#[test]
 fn module_parts_open_only_with_a_whole_hierarchy() {
     let key = "ghost_equip_1_2_p1";
     let text = fs::read_to_string(format!("{PREFAB_DIR}/module/{key}.json")).unwrap();

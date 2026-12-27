@@ -529,6 +529,19 @@ impl PrefabData {
                 Part::Scripts(scripts)
             }
             Tile => Part::Tile(Box::new(tile::read(key, &h))),
+            // Some skill assets are standalone talents, not castable skills.
+            Skill
+                if h.nodes.len() == 1
+                    && !h
+                        .components
+                        .values()
+                        .any(|c| c.data.declares("_maxTriggerTime"))
+                    && modes::lone_talent(&h)
+                        .map_err(fail)?
+                        .is_some_and(|t| t.ability.is_some()) =>
+            {
+                Part::Raw
+            }
             Skill => Part::Skill(Box::new(SkillPrefab::read(file, &h).map_err(fail)?)),
             Module => Part::Module(Box::new(ModulePart::read(&h).map_err(fail)?)),
             _ => Part::Raw,
@@ -615,10 +628,11 @@ impl PrefabData {
     }
 
     pub(super) fn skill(&self, log: &Log, key: &str) -> Option<&SkillPrefab> {
-        let Part::Skill(skill) = &self.load(log, AssetKind::Skill, key).ok()??.part else {
-            unreachable!()
-        };
-        Some(skill)
+        match &self.load(log, AssetKind::Skill, key).ok()??.part {
+            Part::Skill(skill) => Some(skill),
+            Part::Raw => None,
+            _ => unreachable!(),
+        }
     }
 
     fn module(&self, log: &Log, key: &str) -> Checked<Option<&Judged<ModulePart>>> {
