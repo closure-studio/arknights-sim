@@ -1,9 +1,11 @@
 use super::modifier::{MASK, MASKS, attack_type, damage_fields, way, within};
 use super::{Site, one_of, optional_key, target};
-use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
+use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType as Target, AttackInfo, Snapshot};
-use crate::engine::{BattleController, BlackboardValue, Fp, Modifier, ObjectPtr};
-use crate::entity::{Attribute, DamageType};
+use crate::engine::{
+    BattleController, BlackboardValue, Fp, Modifier, ObjectPtr, OptionsData, TargetOptions,
+};
+use crate::entity::{Attribute, BUFF_ATTACK, BattleSide, DamageType};
 use crate::read::{Object, Result, Rule::Data, Unused};
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -83,6 +85,13 @@ enum Base {
         attribute: Attribute,
         scale: String,
     },
+    CurrentHp {
+        target: Target,
+        ceil: bool,
+        floor: Option<String>,
+        hears: bool,
+        custom: Option<String>,
+    },
     MaxHp {
         target: Target,
         from_source: bool,
@@ -138,6 +147,33 @@ pub(in crate::parts) fn max_hp(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
             target: target(n, "_targetType")?,
             from_source: n.bool("_getMaxHpFromTarget")?,
             no_source: n.bool("_noSourceDamage")?,
+        },
+    }))
+}
+
+/// DamageViaCurHpRatio.Execute 3226840.
+pub(in crate::parts) fn current_hp(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let (kind, attack) = damage_fields(n)?;
+    let floor = if n.bool("_damageNoLessThanValueBasedOnSourceAtk")? {
+        Some(n.string("_atkScaleKey")?.into())
+    } else {
+        n.ignore(Unused::Native, &["_atkScaleKey"]);
+        None
+    };
+    Ok(Box::new(Damage {
+        kind,
+        attack,
+        way: way(n, "_applyWay")?,
+        ignore_sp: n.bool("_ignoreForSp")?,
+        flags: flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?
+            | flag(n, "_isUndeadable", Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME)?,
+        times: None,
+        base: Base::CurrentHp {
+            target: target(n, "_targetType")?,
+            ceil: n.bool("_ceilingDamageToInt")?,
+            floor,
+            hears: n.bool("_triggerOnCalculateDamage")?,
+            custom: optional_key(n, "_modifierKey")?,
         },
     }))
 }
@@ -209,6 +245,25 @@ impl ActionNode for Damage {
                 }
                 (source, id, atk, b.fp(board, scale, 0.))
             }
+            Base::CurrentHp {
+                target,
+                ceil,
+                floor,
+                ..
+            } => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let mut atk = value("hp_ratio") * b.unit(id).hp;
+                // FP.Ceiling 99EE840, before the optional attack floor.
+                if *ceil && atk.raw_value() as u32 != 0 {
+                    atk = Fp::from(atk.as_int()) + Fp::from(1);
+                }
+                if let (Some(key), Some(by)) = (floor, s.source) {
+                    atk = atk.max(b.unit(by).atk() * b.fp(board, key, 0.));
+                }
+                (s.source, id, atk, Fp::from(1))
+            }
             &Base::MaxHp {
                 target,
                 from_source,
@@ -229,7 +284,14 @@ impl ActionNode for Damage {
             }
         };
         let info = AttackInfo::new(atk, self.kind, scale);
-        let mut hit = b.damage_by_atk(source, target, info, false);
+        let hears = matches!(self.base, Base::CurrentHp { hears: true, .. });
+        let mut hit = b.damage_by_atk(source, target, info, hears);
+        if let Base::CurrentHp {
+            custom: Some(key), ..
+        } = &self.base
+        {
+            hit.add_key(key);
+        }
         hit.attack_type = self.attack;
         hit.apply_way = self.way;
         hit.ignore_for_sp = self.ignore_sp;
@@ -257,6 +319,421 @@ impl ActionNode for Damage {
                 .map(|id| ObjectPtr::new(b, id));
         }
         b.apply_modifier(target, &mut hit, false)
+    }
+}
+
+#[derive(Debug)]
+struct CopyHealth {
+    source: Target,
+    target: Target,
+    ratio: bool,
+    flags: u32,
+}
+
+pub(in crate::parts) fn copy_health(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(CopyHealth {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        ratio: n.bool("_copyByRatio")?,
+        flags: flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?,
+    }))
+}
+
+impl ActionNode for CopyHealth {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    // 321AC84 subtracts the missing health, even if the recipient was already hurt.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(by), Some(to)) = (
+            b.action_target(s, self.source),
+            b.action_target(s, self.target),
+        ) else {
+            return false;
+        };
+        let unit = b.unit(by);
+        let lost = if self.ratio {
+            b.unit(to).max_hp() * (Fp::from(1) - unit.hp / unit.max_hp())
+        } else {
+            unit.max_hp() - unit.hp
+        };
+        let info = AttackInfo::new(lost, DamageType::Pure, Fp::from(1));
+        let mut hit = b.damage_by_atk(None, to, info, false);
+        hit.attack_type = BUFF_ATTACK;
+        hit.flags |= self.flags;
+        b.apply_modifier(to, &mut hit, false);
+        true
+    }
+}
+
+#[derive(Debug)]
+struct Side {
+    source: Target,
+    target: Target,
+    mask: u8,
+}
+
+fn side_mask(n: &mut Object<'_>) -> Result<u8> {
+    one_of(
+        n,
+        "_sideMask",
+        crate::parts::target::options::SIDES,
+        Data("require a SideType"),
+    )
+    .map(|m| m as u8)
+}
+
+pub(in crate::parts) fn side(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Side {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        mask: side_mask(n)?,
+    }))
+}
+
+impl ActionNode for Side {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32E32E8 doesn't require a damage modifier.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(by), Some(to)) = (
+            b.action_target(s, self.source),
+            b.action_target(s, self.target),
+        ) else {
+            return false;
+        };
+        b.unit(by).side.convert(self.mask) & b.unit(to).side.bit() != 0
+    }
+}
+
+#[derive(Debug)]
+struct Inverse {
+    source: Target,
+    mask: u8,
+    kind: DamageType,
+    attack: u8,
+    has_source: bool,
+    skip: bool,
+    fixed: Option<String>,
+    flags: u32,
+    filter: bool,
+}
+
+pub(in crate::parts) fn inverse(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    if optional_key(n, "_damageTypeKey")?.is_some() {
+        return Err(n.reject(
+            "_damageTypeKey",
+            Data("require a static inverse damage type"),
+        ));
+    }
+    let (kind, attack) = damage_fields(n)?;
+    let fixed = if n.bool("_fixValue")? {
+        Some(n.string("_damageValueKey")?.into())
+    } else {
+        n.ignore(Unused::Native, &["_damageValueKey"]);
+        None
+    };
+    Ok(Box::new(Inverse {
+        source: target(n, "_sourceType")?,
+        mask: side_mask(n)?,
+        kind,
+        attack,
+        has_source: n.bool("_hasSource")?,
+        skip: n.bool("_skipSourceEvent")?,
+        fixed,
+        flags: flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?,
+        filter: n.bool("_filterModifierCancelled")?,
+    }))
+}
+
+impl ActionNode for Inverse {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        1
+    }
+    // 3227F18 tests the reflector's side relative to the original attacker.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let m = &s.modifier;
+        if !m.is_damage()
+            || self.filter && m.is_cancelled()
+            || b.action_target(s, Target::ModifierTarget).is_none()
+        {
+            return false;
+        }
+        let (Some(to), Some(by)) = (m.source(b), b.action_target(s, self.source)) else {
+            return false;
+        };
+        if b.unit(to).side.convert(self.mask) & b.unit(by).side.bit() == 0 {
+            return false;
+        }
+        let atk = match &self.fixed {
+            Some(key) => b.fp(board, key, 0.),
+            None if self.has_source => b.unit(by).atk(),
+            None => m.value(),
+        };
+        let info = AttackInfo::new(atk, self.kind, b.fp(board, "atk_scale", 1.));
+        let mut hit = if self.has_source && !self.skip && self.fixed.is_none() {
+            super::hit::by_source(b, by, to, info)
+        } else {
+            b.damage_by_atk(self.has_source.then_some(by), to, info, false)
+        };
+        hit.attack_type = self.attack;
+        hit.apply_way = m.apply_way;
+        hit.flags |= self.flags;
+        b.apply_modifier(to, &mut hit, false)
+    }
+}
+
+#[derive(Debug)]
+struct Vampire {
+    filter: bool,
+    fixed: bool,
+}
+
+pub(in crate::parts) fn vampire(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Vampire {
+        filter: n.bool("_filterModifierCancelled")?,
+        fixed: one_of(
+            n,
+            "_healType",
+            &[("DAMAGE_SCALE", false), ("FIXED", true)],
+            Data("require DAMAGE_SCALE or FIXED"),
+        )?,
+    }))
+}
+
+impl ActionNode for Vampire {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        2
+    }
+    // 325F7F4 heals from value, not the HP change, and ignores refusal.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if self.filter && s.modifier.is_cancelled() {
+            return false;
+        }
+        if !s.modifier.is_damage() {
+            return true;
+        }
+        let amount = if self.fixed {
+            b.fp(board, "value", 0.)
+        } else {
+            s.modifier.value() * b.fp(board, "heal_scale", 0.)
+        };
+        if !amount.at_most(Fp::default()) {
+            let Some(id) = s.source else { return false };
+            let ptr = ObjectPtr::new(b, id);
+            let mut heal = Modifier::heal(amount, Some(ptr), ptr);
+            b.apply_modifier(id, &mut heal, false);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct AdvancedHeal {
+    source: Target,
+    target: Target,
+    scale: String,
+    dynamic: bool,
+    threshold: bool,
+    merge: Option<String>,
+    custom: String,
+    input: bool,
+    force: bool,
+}
+
+pub(in crate::parts) fn advanced_heal(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let dynamic = n.bool("_useDynamicVar")?;
+    if !dynamic && site.preprocess {
+        return Err(n.reject(
+            "_useDynamicVar",
+            Data("projectile heals require dynamic attack without a node cache"),
+        ));
+    }
+    Ok(Box::new(AdvancedHeal {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        scale: n.string("_healScaleKey")?.into(),
+        dynamic,
+        threshold: n.bool("_scaleUpIfUnderHpRatio")?,
+        merge: optional_key(n, "_scaleUpByBlackboardKey")?,
+        custom: n.string("_customModifierKey")?.into(),
+        input: n.bool("_useInputTargetAsHealTarget")?,
+        force: n.bool("_ignoreHealFree")?,
+    }))
+}
+
+impl ActionNode for AdvancedHeal {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        2
+    }
+    // 325E534: test HP on the input, then choose the actual recipient independently.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        let mut scale = b.fp(board, &self.scale, 1.);
+        if self.threshold
+            && crate::parts::target::sort::hp_ratio(b, id).at_most(b.fp(board, "hp_ratio", 1.))
+        {
+            scale = b.fp(board, "heal_scale_2", 1.);
+        }
+        if let Some(key) = &self.merge {
+            scale = crate::parts::ability::hit::merge_scale(b.fp(board, key, 1.), scale);
+        }
+        let source = b.action_target(s, self.source);
+        let atk = if self.dynamic {
+            b.fp(board, "dynamic", 0.)
+        } else if let Some(by) = source {
+            b.unit(by).atk()
+        } else {
+            return false;
+        };
+        let info = AttackInfo::new(atk, DamageType::Heal, scale);
+        let amount = b.unit(id).calculate(&info, None);
+        let Some(to) = (if self.input { Some(id) } else { s.target }) else {
+            return false;
+        };
+        let mut heal = Modifier::heal(
+            amount,
+            source.map(|by| ObjectPtr::new(b, by)),
+            ObjectPtr::new(b, to),
+        );
+        heal.add_key(&self.custom);
+        super::modifier::add_keys(&mut heal, None, b, board);
+        b.apply_modifier(to, &mut heal, self.force)
+    }
+}
+
+#[derive(Debug)]
+struct AoeHeal {
+    source: Target,
+    target: Target,
+    side: BattleSide,
+    area: super::modifier::Area,
+    options: std::sync::Arc<OptionsData>,
+    exclude: bool,
+    scale: String,
+    force: bool,
+}
+
+pub(in crate::parts) fn aoe_heal(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    if n.bool("_createEffect")? {
+        return Err(n.reject(
+            "_createEffect",
+            Data("require a heal without an unindexed effect"),
+        ));
+    }
+    n.ignore(Unused::Native, &["_healEffectKey"]);
+    if n.bool("_useAttackRange")? {
+        return Err(n.reject("_useAttackRange", Data("require a named healing range")));
+    }
+    let sides = &[("ALLY", BattleSide::Ally), ("ENEMY", BattleSide::Enemy)];
+    Ok(Box::new(AoeHeal {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        side: one_of(n, "_sourceSideType", sides, Data("require ALLY or ENEMY"))?,
+        area: super::modifier::Area::Range(optional_key(n, "_rangeId")?),
+        options: super::flow::options(n)?,
+        exclude: n.bool("_excludeTarget")?,
+        scale: n.string("_healScale")?.into(),
+        force: n.bool("_ignoreHealFree")?,
+    }))
+}
+
+impl ActionNode for AoeHeal {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 325EC30 and 325F678: the configured side binds the search, not the live source's side.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(anchor) = b.action_target(s, self.target) else {
+            return false;
+        };
+        let source = b.action_target(s, self.source);
+        let ptr = source.map(|by| ObjectPtr::new(b, by));
+        let options = TargetOptions::bind_from(
+            self.options.clone(),
+            b,
+            self.side,
+            ptr.unwrap_or(ObjectPtr::NULL),
+        );
+        let scale = b.fp(board, &self.scale, 1.);
+        let mut found = self
+            .area
+            .find(b, board, anchor, &options)
+            .unwrap_or_default();
+        if let Some(by) = source {
+            found.retain(|&id| b.unit(by).map_layer == b.unit(id).map_layer);
+        }
+        for id in found {
+            if self.exclude && id == anchor {
+                continue;
+            }
+            let (atk, target) = match source {
+                Some(by) => (b.unit(by).atk(), id),
+                None => {
+                    let Some(to) = s.target else { return false };
+                    (Fp::from(-1), to)
+                }
+            };
+            let info = AttackInfo::new(atk, DamageType::Heal, scale);
+            let amount = b.unit(target).calculate(&info, None);
+            let mut heal = Modifier::heal(amount, ptr, ObjectPtr::new(b, id));
+            b.apply_modifier(id, &mut heal, self.force);
+        }
+        true
     }
 }
 

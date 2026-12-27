@@ -31,6 +31,8 @@ pub(super) mod unit;
 #[cfg(test)]
 mod w1_tests;
 #[cfg(test)]
+mod w2_r2;
+#[cfg(test)]
 mod w2_tests;
 #[cfg(test)]
 mod w3_tests;

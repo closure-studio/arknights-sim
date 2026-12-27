@@ -3,7 +3,7 @@ use super::{Site, Subject, User, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, Blackboard, BlackboardValue, By, Fp};
+use crate::engine::{BattleController, Blackboard, BlackboardValue, BuffId, By, Fp};
 use crate::entity::{ATTRIBUTES, Attribute, BuffData, COMBOS, Operation, Terms};
 use crate::parts::buff::{OPERATIONS, check, request};
 use crate::read::Rule::Data;
@@ -304,6 +304,59 @@ pub(super) fn attribute(n: &mut Object<'_>) -> Result<Attribute> {
         .ok_or_else(|| field.reject(Data("require an attribute")))
 }
 
+// 27426CC replaces all four terms, unlike the single-slot overload 274327C.
+fn replace_terms(b: &mut BattleController, own: BuffId, attr: Attribute, op: Operation, value: Fp) {
+    b.update_terms(own, attr, |terms| {
+        *terms = Terms::default();
+        *terms.of(op) = value;
+    });
+}
+
+#[derive(Debug)]
+struct ByBoard {
+    target: ActionTargetType,
+    attribute: Attribute,
+    operation: Operation,
+    key: Option<String>,
+}
+
+pub(in crate::parts) fn by_board(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(ByBoard {
+        target: target(n, "_targetType")?,
+        attribute: attribute(n)?,
+        operation: super::one_of(
+            n,
+            "_formulaType",
+            &OPERATIONS,
+            Data("require a FormulaItemType"),
+        )?,
+        key: super::optional_key(n, "_valueKey")?,
+    }))
+}
+
+impl ActionNode for ByBoard {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    // 321A8E0: the target only gates the write to the running buff.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(own), Some(_), Some(key)) = (s.buff, b.action_target(s, self.target), &self.key)
+        else {
+            return false;
+        };
+        let value = b.fp(board, key, 0.);
+        replace_terms(b, own, self.attribute, self.operation, value);
+        true
+    }
+}
+
 /// AttributeModifierWithCertainBuffCount.Execute 31BE674.
 #[derive(Debug)]
 struct ByCount {
@@ -374,10 +427,7 @@ impl ActionNode for ByCount {
         let count = if self.min_one && count == 0 { 1 } else { count };
         let value =
             (Fp::from(count) / max).clamp(Fp::default(), Fp::from(1)) * Fp::from_float(base);
-        b.update_terms(own, self.attribute, |terms| {
-            *terms = Terms::default();
-            *terms.of(self.operation) = value;
-        });
+        replace_terms(b, own, self.attribute, self.operation, value);
         if let (Some(board), Some(key)) = (board, &self.output) {
             b.write(Some(board), key, BlackboardValue::Number(value.as_float()));
         }
@@ -403,7 +453,7 @@ struct CreateBuff {
 
 #[derive(Debug)]
 struct Count {
-    board: bool,
+    key: Option<String>,
     count: i32,
     peeling: i32,
 }
@@ -423,7 +473,7 @@ pub(in crate::parts) fn multiple(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let owner = target(n, "_buffOwner")?;
     let mut pair = n.get("_buffPair")?.object()?;
     let count = Count {
-        board: pair.bool("useBlackboard")?,
+        key: pair.bool("useBlackboard")?.then(|| "times".into()),
         count: pair.int("count")?,
         peeling: pair.int("peeling")?,
     };
@@ -439,6 +489,85 @@ pub(in crate::parts) fn multiple(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         count: Some(count),
         fail_if_not_added: false,
     }))
+}
+
+/// 31BC568 tests the request before AddBuff resolves a database entry.
+pub(in crate::parts) fn stacked(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let owner = target(n, "_buffOwner")?;
+    let count = Count {
+        key: super::optional_key(n, "_stackCntKey")?,
+        count: n.int("_stackCnt")?,
+        peeling: 0,
+    };
+    let buff = n.get("_buff")?;
+    let mut raw = buff.clone().object()?;
+    let kind = crate::read::Fields::member(
+        &mut raw,
+        "overrideType",
+        crate::parts::buff::OVERRIDE_TYPE,
+        Data("require an OverrideType"),
+    )?;
+    let disabled = n.bool("_isDisableOverrideBuff")? && raw.bool("disableOverride")?;
+    Ok(Box::new(CreateBuff {
+        owner,
+        source: None,
+        inherit_shot: false,
+        derived: derived(n)?,
+        data: new_buff(n, buff.object()?, owner, site)?,
+        count: (kind == 1 || disabled).then_some(count),
+        fail_if_not_added: false,
+    }))
+}
+
+#[derive(Debug)]
+struct Random(Vec<CreateBuff>);
+
+pub(in crate::parts) fn random(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if n.bool("_buffWithWeight")? {
+        return Err(n.reject(
+            "_buffWithWeight",
+            Data("weighted pairs retain mutable weights between draws"),
+        ));
+    }
+    let derived = derived(n)?;
+    let pairs = every(n.get("_datas")?.indexed()?.map(|field| {
+        let mut pair = field.object()?;
+        pair.ignore(Unused::Native, &["weight", "weightKey"]);
+        let owner = target(&mut pair, "buffOwner")?;
+        let buff = pair.get("buff")?.object()?;
+        let data = new_buff(&pair, buff, owner, site)?;
+        pair.close();
+        Ok(CreateBuff {
+            owner,
+            source: None,
+            derived,
+            inherit_shot: false,
+            data,
+            count: None,
+            fail_if_not_added: false,
+        })
+    }))?;
+    Ok(Box::new(Random(pairs)))
+}
+
+impl ActionNode for Random {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    // 31B2BE4: choose before resolving the owner, never retry a refused grant.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        me: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(pick) = b.random_imp().uniform(&self.0) else {
+            return false;
+        };
+        pick.execute(b, me, board, source, s)
+    }
 }
 
 /// CreateBuffById.Execute 31B44B8, Entity.AddBuffById 27B7B64.
@@ -552,11 +681,11 @@ impl ActionNode for CreateBuff {
         };
         let source = self.source.unwrap_or(ActionTargetType::BuffSource);
         let times = self.count.as_ref().map_or(1, |count| {
-            let base = if count.board {
-                battle.board(board).int("times").unwrap_or(count.count)
-            } else {
-                count.count
-            };
+            let base = count
+                .key
+                .as_ref()
+                .and_then(|key| battle.board(board).int(key))
+                .unwrap_or(count.count);
             base.wrapping_add(count.peeling)
         });
         // 31B410C: one copy before the loop, even if a child re-enters the parent.
