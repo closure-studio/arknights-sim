@@ -1,10 +1,10 @@
 use super::{Site, find, flag, one_of, target};
 use crate::engine::{
-    BattleController, By, EnemyState, Flag, Fp, Reason,
+    BattleController, By, EnemyState, Flag, Fp, PlayerSide, Reason,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::entity::FLAGS;
+use crate::entity::{BattleSide, FLAGS};
 use crate::parts::target::{Comparison, options::PROFESSIONS};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 
@@ -21,6 +21,20 @@ enum Condition {
     Immune(Target, Flag, bool),
     Audio(Target, bool),
     Death(Target, Option<Reason>),
+    PlayerSide {
+        who: Target,
+        source: Target,
+        layer: bool,
+        mine: bool,
+        same: bool,
+    },
+    Side(Target, BattleSide),
+    EnemyHud(Target),
+    Disappeared(Target),
+    Moving(Target),
+    Alive(Target),
+    CanAttack(Target),
+    Character(Target),
     Unbalanced(Target),
     Tag(Target, Option<String>, String),
     Profession(Target, i32, Option<String>),
@@ -112,6 +126,57 @@ pub(in crate::parts) fn death(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         Data("require an Entity.FinishReason"),
     )?;
     Ok(Box::new(Condition::Death(target(o, "_source")?, reason)))
+}
+
+pub(in crate::parts) fn player_side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::PlayerSide {
+        who: target(o, "_target")?,
+        source: target(o, "_source")?,
+        layer: o.bool("filterMapLayer")?,
+        mine: o.bool("filterTargetPlayerSide")?,
+        same: o.bool("filterSourcePlayerSide")?,
+    }))
+}
+
+pub(in crate::parts) fn side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Side(
+        target(o, "_targetType")?,
+        one_of(
+            o,
+            "_sideMask",
+            &super::unit::SIDES,
+            Data("require one side"),
+        )?,
+    )))
+}
+
+pub(in crate::parts) fn sp_ui(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_isShow")?;
+    Ok(Box::new(Condition::EnemyHud(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn entity_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Disappeared(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn unit_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Disappeared(target(o, "_ownerType")?)))
+}
+
+pub(in crate::parts) fn moving(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Moving(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn alive(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Alive(target(o, "_ownerType")?)))
+}
+
+pub(in crate::parts) fn can_attack(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::CanAttack(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn character(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Character(target(o, "_targetType")?)))
 }
 
 pub(in crate::parts) fn unbalanced(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -281,6 +346,55 @@ impl ActionNode for Condition {
             Self::Death(who, reason) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.unit(id).finish_reason == *reason),
+            // 3279FD4, 27AEDF4, 2B5C514: isMine is always true for an enemy.
+            Self::PlayerSide {
+                who,
+                source,
+                layer,
+                mine,
+                same,
+            } => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let current = b.game().unwrap().run.current;
+                if current == PlayerSide::Default {
+                    return true;
+                }
+                let side = b.unit(id).player_side;
+                (!layer
+                    || b.root_tile(id)
+                        .is_some_and(|g| b.mode.player_side_on_map(b, id, g) == current))
+                    && (!mine || b.is_enemy(id) || side == PlayerSide::Default || side == current)
+                    && (!same
+                        || b.action_target(s, *source)
+                            .is_none_or(|other| b.unit(other).player_side == side))
+            }
+            // 32E5048: absolute equality, not a relative target mask.
+            Self::Side(who, side) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.unit(id).side == *side),
+            // 334D2B0 / 2B8B0DC: only hudPluginMask (2B79EF8) reads the flag.
+            Self::EnemyHud(who) => b.action_target(s, *who).is_some_and(|id| b.is_enemy(id)),
+            // 32F2B2C, 32F44AC: both read the flag, not the current FSM state.
+            Self::Disappeared(who) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some_and(|u| u.disappeared),
+            // 32E3A7C
+            Self::Moving(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && b.moves_by_itself(id)),
+            // 32F3A98
+            Self::Alive(who) => b.action_target(s, *who).is_some_and(|id| b.alive(id)),
+            // 32F1868
+            Self::CanAttack(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.unit(id).can_attack()),
+            // 32DABFC / 2BF925C / 2BF7BE0: profession subset, not merely a Character cast.
+            Self::Character(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_character(id) && b.profession(id) & !639 == 0),
             // 32F28D8, 2B7ACDC: the current state, not a pending push.
             Self::Unbalanced(who) => b.action_target(s, *who).is_some_and(|id| {
                 b.is_enemy(id) && b.enemy(id).state() == Some(EnemyState::Unbalance)

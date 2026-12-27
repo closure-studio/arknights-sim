@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 mod boards;
+mod units;
 
 const FILE: &str = "data/battle/buff_template_data.json";
 
@@ -58,6 +59,29 @@ fn owner() -> (Battle, InstanceId, Snapshot) {
     s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
     assert!(s.buff.is_some());
     (b, id, s)
+}
+
+fn gate(template: &str, name: &str, field: &str) -> ActionList {
+    let raw = row(template, name);
+    rejects(raw.clone(), field, json!("UNSUPPORTED"));
+    load(&[raw, row("enemy_dqwlpl_on_eat", "AssignValueToBB")]).unwrap()
+}
+
+fn passes(b: &mut Battle, s: &mut Snapshot, list: &ActionList, expected: bool) {
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    assert_eq!(b.run_actions(list, h, BUFF, s), expected);
+    assert_eq!(b.board(h).int("one"), expected.then_some(1));
+}
+
+fn moving_enemy(b: &mut Battle) -> InstanceId {
+    loop {
+        if let Some((id, _)) = b.enemies().find(|(id, _)| b.moves_by_itself(*id)) {
+            return id;
+        }
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    }
 }
 
 fn buff_board(b: &Battle, s: &Snapshot) -> crate::engine::BoardRef {

@@ -827,7 +827,7 @@ impl ActionNode for EnemyFallDown {
 /// The entry that SwitchSide reads (334B27C).
 const SIDE: &str = "value";
 /// Of SideType (cs 1022279), those that a unit can be on.
-const SIDES: [(&str, BattleSide); 3] = [
+pub(super) const SIDES: [(&str, BattleSide); 3] = [
     ("ALLY", BattleSide::Ally),
     ("ENEMY", BattleSide::Enemy),
     ("NEUTRAL", BattleSide::Neutral),
