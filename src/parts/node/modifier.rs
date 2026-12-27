@@ -16,7 +16,7 @@ use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
 
 /// DamageTypeMask (cs 426162).
-const MASKS: [(&str, u32); 9] = [
+pub(super) const MASKS: [(&str, u32); 9] = [
     ("NONE", 0),
     ("PHYSICAL", 2),
     ("MAGICAL", 4),
@@ -27,10 +27,10 @@ const MASKS: [(&str, u32); 9] = [
     ("ELEMENT", 32),
     ("ANY_ATTACK", 46),
 ];
-const MASK: &str = "require a member of DamageTypeMask";
+pub(super) const MASK: &str = "require a member of DamageTypeMask";
 
 /// Whether the DamageType of a modifier is in `mask`.
-fn within(mask: u32, damage: Option<DamageType>) -> bool {
+pub(super) fn within(mask: u32, damage: Option<DamageType>) -> bool {
     mask & DamageType::mask(damage) != 0
 }
 
@@ -893,10 +893,10 @@ impl ActionNode for CachedDamage {
     }
 }
 
-fn damage_fields(node: &mut Object<'_>) -> Result<(DamageType, u8)> {
-    let attack = one_of(
+pub(super) fn attack_type(node: &mut Object<'_>, name: &str) -> Result<u8> {
+    one_of(
         node,
-        "_attackType",
+        name,
         &[
             ("NONE", 0),
             ("NORMAL", NORMAL),
@@ -905,13 +905,18 @@ fn damage_fields(node: &mut Object<'_>) -> Result<(DamageType, u8)> {
             ("ADDITION", ADDITION),
         ],
         Data("require a SourceAttackType"),
-    )?;
+    )
+}
+
+pub(super) fn damage_fields(node: &mut Object<'_>) -> Result<(DamageType, u8)> {
+    let attack = attack_type(node, "_attackType")?;
     let kinds = &[
         ("PHYSICAL", DamageType::Physical),
         ("MAGICAL", DamageType::Arts),
         ("PURE", DamageType::Pure),
+        ("ELEMENT", DamageType::Element),
     ];
-    let rule = Data("require PHYSICAL, MAGICAL or PURE");
+    let rule = Data("require PHYSICAL, MAGICAL, PURE or ELEMENT");
     Ok((one_of(node, "_damageType", kinds, rule)?, attack))
 }
 
