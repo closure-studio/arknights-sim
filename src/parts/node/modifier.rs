@@ -15,6 +15,100 @@ use crate::read::Rule::{Abilities, Data, Projectiles};
 use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
 
+type Node = Result<Box<dyn ActionNode>>;
+
+#[derive(Debug)]
+enum OnModifier {
+    Ensure(Option<String>),
+    Cancel(CancelReason),
+    HpFloor,
+}
+
+pub(in crate::parts) fn ensure(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::Ensure(optional_key(n, "_key")?)))
+}
+
+pub(in crate::parts) fn cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use CancelReason::*;
+    let reason = one_of(
+        n,
+        "_reason",
+        &[
+            ("NONE", None),
+            ("UNHURTABLE", Unhurtable),
+            ("MISS", Miss),
+            ("BLOCKED", Blocked),
+            ("BLOCKED_WITH_DAMAGE_NUMBER", BlockedWithDamageNumber),
+            ("INTERRUPT", Interrupt),
+            ("HIT_FAILED", HitFailed),
+            ("MINUS_HEALTH", MinusHealth),
+        ],
+        Data("require a CancelReason"),
+    )?;
+    Ok(Box::new(OnModifier::Cancel(reason)))
+}
+
+pub(in crate::parts) fn hp_floor(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::HpFloor))
+}
+
+impl ActionNode for OnModifier {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let m = &mut s.modifier;
+        match self {
+            // 3278BC0: the next node still runs if cancellation was ignored.
+            Self::Cancel(reason) => {
+                m.cancel(*reason);
+            }
+            // 32769B0: the attack belongs to the modifier, not the buff.
+            Self::Ensure(key) => {
+                if m.is_cancelled() {
+                    return false;
+                }
+                let Some(source) = m.source(b) else {
+                    return false;
+                };
+                let default = if m.is_damage() {
+                    "atk_scale"
+                } else if m.is_heal() {
+                    "heal_scale"
+                } else {
+                    return false;
+                };
+                let scale = b.fp(board, key.as_deref().unwrap_or(default), 1.);
+                m.set_value(m.value().max(b.unit(source).atk() * scale));
+            }
+            // 3277AB0: the HP floor alone can change an immutable value.
+            Self::HpFloor => {
+                if m.is_cancelled() {
+                    return false;
+                }
+                let Some(target) = s.target else { return false };
+                let u = b.unit(target);
+                let floor = u.max_hp() * b.fp(board, "min_hp_ratio", 0.);
+                if u.hp - m.value() >= floor {
+                    return false;
+                }
+                let flags = m.flags;
+                m.flags &= !Modifier::IS_NOT_CHANGEABLE_VALUE_MODIFIER;
+                m.set_value((u.hp - floor).max(Fp::default()));
+                m.flags = flags;
+            }
+        }
+        true
+    }
+}
+
 /// DamageTypeMask (cs 426162).
 pub(super) const MASKS: [(&str, u32); 9] = [
     ("NONE", 0),
