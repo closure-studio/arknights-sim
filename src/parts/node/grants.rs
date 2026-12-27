@@ -1,11 +1,16 @@
 //! Buff grants whose recipient list is fixed before the first nested OnBuffStart.
 use super::buff::{derived, new_buff};
-use super::{Site, target};
+use super::flow::options;
+use super::modifier::Area;
+use super::{Site, optional_key, require, target, wants};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType as Target, Snapshot};
-use crate::engine::{BattleController, Blackboard, BuffId, InstanceId};
+use crate::engine::{
+    BattleController, Blackboard, BlackboardValue, BuffId, InstanceId, OptionsData, TargetOptions,
+};
 use crate::entity::{AbilityPtr, BuffData};
-use crate::read::{Object, Result};
+use crate::read::Rule::Abilities;
+use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -27,18 +32,12 @@ impl Grant {
         &self,
         b: &mut BattleController,
         to: InstanceId,
-        source: Option<InstanceId>,
-        board: &Blackboard,
+        source: InstanceId,
+        board: Blackboard,
         ability: Option<&AbilityPtr>,
         parent: Option<BuffId>,
     ) {
-        let child = b.create_buff(
-            (to, source),
-            &self.data,
-            self.data.join(board),
-            ability,
-            None,
-        );
+        let child = b.create_buff((to, Some(source)), &self.data, board, ability, None);
         if let (Some(child), Some(parent), Some(ends)) = (child, parent, self.ends) {
             b.derive(child, parent, ends);
         }
@@ -84,11 +83,264 @@ impl ActionNode for Blockees {
         if targets.is_empty() {
             return false;
         }
-        let copy = b.board(board).clone();
+        let copy = self.grant.data.join(b.board(board));
         for id in targets {
             let ability = s.ability.as_ref().map(|a| AbilityPtr::new(b, a));
             self.grant
-                .give(b, id, Some(owner), &copy, ability.as_ref(), s.buff);
+                .give(b, id, owner, copy.clone(), ability.as_ref(), s.buff);
+        }
+        true
+    }
+}
+
+/// CreateBuffUseAbilitySelector.Execute 31C142C.
+#[derive(Debug)]
+struct Selected {
+    source: Target,
+    anchor: Target,
+    from: Option<Target>,
+    name: String,
+    exclude: Option<Target>,
+    giver: Option<Target>,
+    fail_empty: bool,
+    count: bool,
+    grant: Grant,
+}
+
+pub(in crate::parts) fn selected(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    // Both AddBuff calls dereference snapshot.buff (31C1A0C, 31C1B70).
+    if site.names.is_empty() {
+        return Err(n.reject("$type", Abilities("require a parent buff")));
+    }
+    let mut switched = |on, name| {
+        if n.bool(on)? {
+            target(n, name).map(Some)
+        } else {
+            n.ignore(Unused::Native, &[name]);
+            Ok(None)
+        }
+    };
+    Ok(Box::new(Selected {
+        from: switched("_useAbilityFromTarget", "_abilityFromTargetType")?,
+        exclude: switched("_excludeTarget", "_excludeTargetType")?,
+        giver: switched("_overrideBuffSourceType", "_buffSourceType")?,
+        source: target(n, "_sourceType")?,
+        anchor: target(n, "_targetType")?,
+        name: optional_key(n, "_abilityName")?.unwrap_or_default(),
+        fail_empty: n.bool("_actionFailedIfNoTarget")?,
+        count: n.bool("_assignTargetCntToBB")?,
+        grant: Grant::read(n, site)?,
+    }))
+}
+
+impl ActionNode for Selected {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let get = |t| b.action_target(s, t);
+        let (Some(source), Some(anchor), Some(parent)) =
+            (get(self.source), get(self.anchor), s.buff)
+        else {
+            return false;
+        };
+        let Some(from) = get(self.from.unwrap_or(self.source)) else {
+            return false;
+        };
+        let giver = self.giver.and_then(get).unwrap_or(source);
+        let name = b.board(board).text("ability_name").unwrap_or(&self.name);
+        if name.is_empty() {
+            return false;
+        }
+        let Some(ability) = b.named_ability(from, name) else {
+            return false;
+        };
+        let Some(selector) = b.ability_selector(&ability) else {
+            return true;
+        };
+        if let Some(exclude) = self.exclude {
+            if !b.selector(&selector).class.can_exclude() {
+                return false;
+            }
+            if let Some(id) = get(exclude) {
+                b.exclude_target(&selector, id);
+            }
+        }
+        let [x, y, _] = b.root_position(anchor);
+        let input = b
+            .selector(&selector)
+            .ability
+            .as_ref()
+            .and_then(|a| b.input_target(a));
+        let found = b
+            .find_targets_at(&selector, (x, y), input)
+            .unwrap_or_default();
+        // 31C1D54: the failure exit bypasses ClearExcludeTarget.
+        if self.fail_empty && found.is_empty() {
+            return false;
+        }
+        let mut copy = b.board(board).clone();
+        if self.count {
+            copy.put("cnt", BlackboardValue::Number(found.len() as f32));
+        }
+        for id in found {
+            let ability = b.buff_ability(parent);
+            self.grant.give(
+                b,
+                id,
+                giver,
+                self.grant.data.join(&copy),
+                ability.as_ref(),
+                s.buff,
+            );
+        }
+        if self.exclude.is_some() {
+            b.clear_excluded(&selector);
+        }
+        true
+    }
+}
+
+/// CreateBuffInRange.Execute 31B5A94, _DoAddBuffToTargets 31B80F4.
+#[derive(Debug)]
+struct InRange {
+    anchor: Target,
+    area: Area,
+    options: Arc<OptionsData>,
+    exclude: bool,
+    grants: Vec<Grant>,
+}
+
+pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    // 31B5EFC: a missing source needs TargetOptions.Init(NONE), not the anchor's side.
+    if site.names.is_empty() || target(n, "_sourceType")? != Target::BuffOwner {
+        return Err(n.reject(
+            "_sourceType",
+            Abilities("require BUFF_OWNER in a buff template; other sources can expire"),
+        ));
+    }
+    require(
+        n,
+        Abilities,
+        wants! {
+            "_useHostAsSource": "false", "_useCentainSide": "false",
+            "_randomTarget": "false", "_excludeCurAtkTarget": "false",
+            "_alwaysIncudeCurAtkTarget": "false", "_alwaysIncludeSourceBlocker": "false",
+            "_filterByBuildableType": "false", "_filterTargets": "false", "_limitMaxTarget": "false",
+        },
+    );
+    n.ignore(
+        Unused::Native,
+        &[
+            "_side",
+            "_allowedBuildableType",
+            "_filterByTags",
+            "_allowFilterTags",
+            "_filterType",
+            "_maxTargetKey",
+            "_removeExcludeTargetBeforeShrink",
+            "_rangeModeIndex",
+            "_rangeTargetSideType",
+            "_useTargetRangeInsteadOfSource",
+        ],
+    );
+    let area = if n.bool("_useRadius")? {
+        n.ignore(
+            Unused::Native,
+            &[
+                "_useRangeToShow",
+                "_useGlobalRange",
+                "_useAttackRange",
+                "_useCurrentModeRange",
+                "_checkGiantTrapAllLocateTiles",
+                "_rangeId",
+            ],
+        );
+        Area::Radius(n.float("_radius")?, false)
+    } else {
+        n.ignore(Unused::Native, &["_radius"]);
+        require(n, Abilities, wants! { "_useRangeToShow": "false" });
+        if n.bool("_useGlobalRange")? {
+            n.ignore(
+                Unused::Native,
+                &[
+                    "_useAttackRange",
+                    "_useCurrentModeRange",
+                    "_checkGiantTrapAllLocateTiles",
+                    "_rangeId",
+                ],
+            );
+            Area::Global
+        } else {
+            require(
+                n,
+                Abilities,
+                wants! { "_useAttackRange": "false", "_useCurrentModeRange": "false", "_checkGiantTrapAllLocateTiles": "false" },
+            );
+            Area::Range(optional_key(n, "_rangeId")?)
+        }
+    };
+    let ends = derived(n)?;
+    let buffs = n.get("_buffs")?;
+    let grants = if buffs.value.is_null() {
+        Vec::new()
+    } else {
+        every(buffs.indexed()?.map(|buff| {
+            Ok(Grant {
+                data: new_buff(n, buff.object()?, None, site)?,
+                ends,
+            })
+        }))?
+    };
+    Ok(Box::new(InRange {
+        anchor: target(n, "_targetType")?,
+        options: options(n)?,
+        exclude: n.bool("_excludeTarget")?,
+        area,
+        grants,
+    }))
+}
+
+impl ActionNode for InRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(parent), Some(anchor)) = (s.buff, b.action_target(s, self.anchor)) else {
+            return false;
+        };
+        let source = parent.target;
+        let options = TargetOptions::bind(self.options.clone(), b, source);
+        let Some(mut found) = self.area.find(b, board, anchor, &options) else {
+            return false;
+        };
+        // 31B9698, 31B9744: circle and box alone check the source layer during the search.
+        if !matches!(self.area, Area::Global) {
+            found.retain(|&id| b.unit(id).map_layer == b.unit(source).map_layer);
+        }
+        for id in found {
+            if self.exclude && id == anchor {
+                continue;
+            }
+            for grant in &self.grants {
+                let copy = grant.data.join(b.board(board));
+                let ability = b.buff_ability(parent);
+                grant.give(b, id, source, copy, ability.as_ref(), s.buff);
+            }
         }
         true
     }

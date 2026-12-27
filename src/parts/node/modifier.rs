@@ -711,9 +711,10 @@ impl ActionNode for ModifySp {
     }
 }
 
-/// Whom [`AoeDamage`] looks for around its target (322E9F8).
+/// Area searches used by AOEDamage (322E9F8) and CreateBuffInRange (31B5F50).
 #[derive(Debug)]
-enum Area {
+pub(super) enum Area {
+    Global,
     /// The board's `range_radius` or this one, by where they stand, through the dynamic trees if so.
     Radius(f32, bool),
     /// On the tiles of the board's `range_id` or this one, which turns with the target (322EDBC).
@@ -993,28 +994,40 @@ pub(in crate::parts) fn aoe_damage(
     }))
 }
 
-impl AoeDamage {
-    fn find(
+impl Area {
+    pub(super) fn find(
         &self,
         battle: &BattleController,
         board: Option<&BoardRef>,
         around: InstanceId,
         options: &TargetOptions,
-    ) -> Vec<InstanceId> {
-        match &self.area {
+    ) -> Option<Vec<InstanceId>> {
+        let board = battle.board(board);
+        Some(match self {
+            // FindTargetsFromAllUnits_DISPOSE 2AAC154, in side and then table order.
+            Area::Global => options
+                .sides()
+                .flat_map(|side| battle.tables().of_side(side))
+                .copied()
+                .filter(|&id| options.verify_any_side(battle, id))
+                .collect(),
             &Area::Radius(radius, tree) => {
-                let radius = battle.board(board).number("range_radius").unwrap_or(radius);
+                let radius = board.number("range_radius").unwrap_or(radius);
                 battle.find_in_circle(battle.root_position(around), radius, tree, options)
             }
             Area::Range(own) => {
-                let own = own.as_deref().unwrap_or_default();
-                let range = battle.board(board).text("range_id").unwrap_or(own);
+                let range = board
+                    .text("range_id")
+                    .or(own.as_deref())
+                    .filter(|id| !id.is_empty())?;
                 let (at, direction) = (battle.grid(around), battle.unit(around).direction);
                 battle.find_on_tiles(range, at, direction, options)
             }
-        }
+        })
     }
+}
 
+impl AoeDamage {
     /// _GetModifier 322F464.
     fn hit(
         &self,
@@ -1073,7 +1086,10 @@ impl ActionNode for AoeDamage {
             return true;
         };
         let options = TargetOptions::bind(Arc::clone(&self.options), battle, sees);
-        let mut found = self.find(battle, board, around, &options);
+        let mut found = self
+            .area
+            .find(battle, board, around, &options)
+            .unwrap_or_default();
         // 322F5CC and 2BF8654 read the attack of the source, which throws without one.
         if source.is_none() && self.damage_key.is_none() && !found.is_empty() {
             return false;

@@ -23,8 +23,9 @@ fn talent(character: &str, index: usize, candidate: usize) -> Blackboard {
     .unwrap()
 }
 
+static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+
 fn enemy(key: &str, talent: &str) -> Blackboard {
-    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
     let row = DATA
         .assemble(&LEVEL_INPUTS, UnitRef::Enemy { key, level: 0 })
         .unwrap();
@@ -58,14 +59,10 @@ fn parent(b: &BattleController, id: InstanceId) -> Snapshot {
     s
 }
 
-fn load(
-    names: &[&str],
-    event: BuffEvent,
-    board: &Blackboard,
-) -> (BattleController, InstanceId, InstanceId, ActionList) {
+fn templates(names: &[&str], board: &Blackboard) -> BTreeMap<String, super::BuffTemplate> {
     const FILE: &str = "data/battle/buff_template_data.json";
     static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
-    let loaded = Log::load(|log| {
+    Log::load(|log| {
         let root = Path::new("data");
         let mut raw = BTreeMap::new();
         for &name in names {
@@ -85,7 +82,15 @@ fn load(
         }
         Ok(t.read)
     })
-    .unwrap();
+    .unwrap()
+}
+
+fn load(
+    names: &[&str],
+    event: BuffEvent,
+    board: &Blackboard,
+) -> (BattleController, InstanceId, InstanceId, ActionList) {
+    let loaded = templates(names, board);
     let list = loaded[names[0]].lists[&event].clone();
     let (b, from, to) = edited_neighbours(|run| run.templates.extend(loaded));
     (b, from, to, list)
@@ -384,6 +389,86 @@ fn first_enemy(b: &mut BattleController) -> InstanceId {
         b.on_tick(|_, _| {});
     }
     b.enemies().next().unwrap().0
+}
+
+#[test]
+fn myrtle_grants_one_block_only_in_front_and_ends_the_grant() {
+    let board = equipment("uniequip_002_myrtle");
+    let (mut b, id, other, list) = load(
+        &["myrtle_trait_e[trigger]", "empty"],
+        BuffEvent::BuffTrigger,
+        &board,
+    );
+    let mut s = parent(&b, id);
+    let extra = board.int("block_cnt").unwrap();
+    let h = b.boards.insert(board);
+    let (own, base) = (b.block_cnt(id), b.block_cnt(other));
+    for (direction, expected) in [(2, base), (0, base + extra), (0, base + extra)] {
+        b.set_direction(id, direction);
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        assert_eq!(b.block_cnt(id), own);
+        assert_eq!(b.block_cnt(other), expected);
+    }
+    b.end_derived(s.buff.unwrap(), true);
+    assert_eq!(b.block_cnt(other), base);
+}
+
+#[test]
+fn muwork_marks_the_giver_only_when_attack_finds_a_recipient() {
+    use crate::stage::{GridPosition, Input, Member, Operation, Run};
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_281_popka".into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: -1,
+            skill_level: 0,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: (1_f32 / 30.).to_bits(),
+            op: 0,
+            card: 1,
+            tile: GridPosition { row: 3, col: 5 },
+            direction: 3,
+        }],
+    };
+    let mut run = Run::load(&DATA, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+    run.initial = run.cap;
+    let board = Blackboard::default();
+    let key = "muwork_withdraw";
+    let loaded = templates(&[key, "muwork_target[get_mark]", "empty"], &board);
+    let list = loaded[key].lists[&BuffEvent::BuffStart].clone();
+    run.templates.extend(loaded);
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    while b.fixed_frame_cnt() < 30 {
+        b.on_tick(|_, _| {});
+    }
+    let id = b.operators().next().unwrap().0;
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.target = Some(id);
+    s.buff = Some(
+        b.enabled_buffs(id, "popka_common_effect_1", By::Anyone)
+            .next()
+            .unwrap(),
+    );
+    let h = b.boards.insert(board);
+    let marked = |b: &BattleController| {
+        b.enabled_buffs(id, "muwork_target[mark]", By::Only(Some(id)))
+            .next()
+            .is_some()
+    };
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    assert!(!marked(&b));
+    let enemy = first_enemy(&mut b);
+    b.hold(id, &[enemy]);
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    assert!(marked(&b));
 }
 
 #[test]
