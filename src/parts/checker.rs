@@ -1,5 +1,5 @@
 //! The checker owns its subscriptions. Neither a cast nor a change of the toggle owns them.
-use crate::engine::ability::BuffList;
+use crate::engine::ability::{BuffList, Channel};
 use crate::engine::{
     Arg, BattleController, BattleEvent, BuffId, By, Flag, Fp, InstanceId, Listener, Modifier,
     ObjectPtr, PeriodicTicker, RangeOptions, UnitEvent, turned_up,
@@ -373,6 +373,51 @@ impl HpRatio {
             } else {
                 ratio.at_most(max)
             }
+    }
+}
+/// SpRatioToggleChecker (30A48B8)
+#[derive(Debug)]
+pub(crate) struct SpRatio {
+    pub min: f32,
+    pub max: f32,
+    pub delay: Fp,
+    /// `_waitForAttackFinished`
+    pub waits: bool,
+}
+impl Checker for SpRatio {
+    fn init(&self, state: &mut States) {
+        state.add(Ratio::default());
+    }
+    /// 30A476C
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let board = b.board(Some(&b.ability(a).board));
+        let max = board.number("sp_ratio").unwrap_or(self.max);
+        let state = Ratio {
+            bounds: [self.min, max].map(Fp::from_float),
+            delay: board.number("delay").map_or(self.delay, Fp::from_float),
+            changed: false,
+        };
+        *b.ability_mut(a).own.get_mut() = state;
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let Some(id) = b.ability(a).owner.lock(b).filter(|&id| b.alive(id)) else {
+            return false;
+        };
+        let (ratio, [min, max]) = (b.sp_ratio(id), b.ability(a).own.get::<Ratio>().bounds);
+        let affects = |kind| b.channel(id, kind).is_some_and(|own| b.affecting(&own));
+        // MathUtil.Between 99EA308
+        ratio > min - Fp::EN5
+            && ratio.at_most(max)
+            && !(self.waits && (affects(Channel::Attack) || affects(Channel::Combat)))
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// 30A4CF0
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        Some(self.initial(b, a))
+    }
+    fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        b.ability(a).own.get::<Ratio>().delay
     }
 }
 /// AdjacentAllyToggleChecker (309888C)

@@ -871,6 +871,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("AdjacentAllyToggleChecker", ability::adjacent),
     ("AdvancedCompoundToggleChecker", ability::compound),
     ("HpRatioToggleChecker", ability::hp_ratio),
+    ("SpRatioToggleChecker", ability::sp_ratio),
     ("RoguelikeModeLifePointToggleChecker", |r| {
         super::checker::rogue(r)
     }),

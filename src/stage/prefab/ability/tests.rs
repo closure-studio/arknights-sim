@@ -306,6 +306,11 @@ fn shipped_component_readers() {
             "enemy_1288_duskls",
             3491081106900890868,
         ),
+        (
+            "SpRatioToggleChecker",
+            "char_422_aurora",
+            -7649740056849518887,
+        ),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");

@@ -3,6 +3,7 @@
 use super::casts::{direct, farthest, strike};
 use super::checks::changed;
 use super::*;
+use crate::engine::ability::Channel;
 use crate::engine::{Buff, Flag};
 use crate::read::Log;
 use crate::stage::effects::Terrain;
@@ -284,6 +285,60 @@ fn a_toggle_searches_a_range_for_tiles() {
     }
 }
 
+/// 30A48B8: char_422_aurora has its buff as long as its SP are at most `sp_ratio` of the whole, without which
+/// `_maxSpRatio` holds.
+#[test]
+fn a_toggle_follows_the_sp_of_its_owner() {
+    let aurora = (Character, "char_422_aurora", TOGGLE);
+    for (board, on) in [(&[("sp_ratio", 0.5)][..], [1, 1, 0, 0]), (&[][..], [1; 4])] {
+        let (mut b, id, _) = two();
+        b.unit_mut(id).sp.max = 10;
+        let a = attach(&mut b, id, aurora, board);
+        for (sp, on) in [0, 5, 6, 10].into_iter().zip(on) {
+            b.unit_mut(id).sp.set(Fp::from(sp));
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!(buffs(&b, id, "aurora_t_1"), on, "{sp}");
+        }
+    }
+}
+/// With `_waitForAttackFinished` skchr_blkkgt_1 also asks for the end of an attack.
+#[test]
+fn a_toggle_can_wait_for_the_end_of_an_attack() {
+    let blkkgt = (Skill, "skchr_blkkgt_1", TOGGLE);
+    let class = "SpRatioToggleChecker";
+    // The nodes of its own buff have nothing to do with it.
+    let fields = [
+        ("_buffs", json!([plain("full")])),
+        ("_unmanagedBuffsWhenToggleOn", json!([])),
+    ];
+    let mut own = changed(blkkgt, TOGGLE, &fields);
+    for waits in [1, 0] {
+        own.set(
+            blkkgt.0,
+            blkkgt.1,
+            (class, "_waitForAttackFinished"),
+            json!(waits),
+        );
+        let (mut b, id, _) = two();
+        b.unit_mut(id).sp.max = 10;
+        b.unit_mut(id).sp.set(Fp::from(10));
+        for kind in [Channel::Attack, Channel::Combat] {
+            b.interrupt_channel(id, kind);
+        }
+        let a = attach_of(&own, &mut b, id, blkkgt, &[]);
+        assert_eq!(buffs(&b, id, "full"), 1);
+        let attack = b.channel(id, Channel::Attack).unwrap();
+        for (attacks, on) in [(true, 1 - waits), (false, 1)] {
+            b.ability_mut(&attack).cast.active = attacks;
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!(buffs(&b, id, "full"), on, "{waits} {attacks}");
+        }
+        b.unit_mut(id).sp.set(Fp::from(9));
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(buffs(&b, id, "full"), 0);
+    }
+}
+
 /// 2E9F0C4 and 3018424: every jump of a chain scales the element damage too, which nothing here does yet.
 #[test]
 fn a_chain_with_element_damage_is_refused() {
@@ -302,6 +357,7 @@ fn an_extra_part_refuses_what_it_does_not_read() {
     let svash = (Skill, "skchr_svash2_2", "MeleeAttack");
     let spuria = (Character, "char_4015_spuria", TOGGLE);
     let flags = "AbnormalFlagsToggleChecker";
+    let aurora = (Character, "char_422_aurora", TOGGLE);
     // One copy of the data for all of them.
     let mut own = Shipped::open();
     for (from, class, field, value) in [
@@ -310,6 +366,12 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
         (spuria, flags, "_abnormalCombos", json!([0])),
         (spuria, flags, "_abnormalFlags", json!([46])),
+        (
+            aurora,
+            "SpRatioToggleChecker",
+            "_maxSpRatio",
+            json!("7f800000"),
+        ),
     ] {
         own.set(from.0, from.1, (class, field), value);
         let why = own.ability(from.0, from.1, from.2).err().unwrap();

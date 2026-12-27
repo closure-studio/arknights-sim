@@ -1287,6 +1287,16 @@ pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         initial: r.truth("_setInitialToggle")?.then_some(initial),
     }))
 }
+pub(in crate::parts) fn sp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
+    r.check_fp_override("sp_ratio")?;
+    Ok(Arc::new(checker::SpRatio {
+        min: r.fp_number("_minSpRatio")?,
+        max: r.fp_number("_maxSpRatio")?,
+        delay: r.seconds("_restoreDelay")?,
+        waits: r.truth("_waitForAttackFinished")?,
+    }))
+}
 pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     let steps = [
         [r.whole("_minManhattan")?, r.whole("_maxManhattan")?],
