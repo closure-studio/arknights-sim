@@ -199,13 +199,16 @@ impl B {
         }
     }
     pub(in crate::engine) fn terrain_crossing(&mut self, g: Grid, id: Id, entered: bool) {
+        self.crossing_listeners(g, id, entered);
+        self.grant_tile(g, id, entered, false);
+    }
+    pub(super) fn crossing_listeners(&mut self, g: Grid, id: Id, entered: bool) {
         self.tile_parts(g, |p, b| p.crossing(b, g, id, entered));
         for h in self.tile_listeners(g).to_vec().iter().rev() {
             if self.listens(g, h) {
                 h.crossing(self, g, id, entered);
             }
         }
-        self.grant_tile(g, id, entered, false);
     }
     pub(crate) fn grant_tile(&mut self, g: Grid, id: Id, entered: bool, switch: bool) {
         let Some(def) = self.tile(g).terrain.clone() else {
@@ -240,6 +243,11 @@ impl B {
             }
             return;
         }
+        // 2987F9C checks alive on base enemy entry; dynamic entry (298D528) checks only the options.
+        let base = !switch && (!self.is_enemy(id) || self.alive(id));
+        if !base && def.groups.len() == 1 {
+            return;
+        }
         let mode = cell.current;
         if let Some(i) = index {
             if !switch {
@@ -254,7 +262,7 @@ impl B {
         }
         let board = Arc::new(self.tile(g).board.clone());
         for i in [0, mode.saturating_add(1)] {
-            if switch && i == 0 {
+            if !base && i == 0 {
                 continue;
             }
             for data in def.groups.get(i).into_iter().flatten() {

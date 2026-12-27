@@ -15,7 +15,7 @@ pub(crate) struct Definition {
 }
 pub(crate) struct Grants {
     pub options: Arc<OptionsData>,
-    pub side: BattleSide,
+    pub side: Option<BattleSide>,
     pub clear: bool,
     pub mode: usize,
     pub groups: Vec<Vec<Request>>,
@@ -28,11 +28,15 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
         options = Some(crate::parts::target::options::target_options(fields)?);
         Ok(())
     })?;
+    // BuffTile.Init 29868B0 passes a SideType, not a SideTypeIndex.
     let side = match row.whole("_sourceSide")? {
-        0 => BattleSide::Ally,
-        1 => BattleSide::Enemy,
-        2 => BattleSide::Neutral,
-        _ => return Err(f.reject("_sourceSide", Data("require battle side 0..2"))),
+        0 => None,
+        mask => Some(BattleSide::from_mask(mask).ok_or_else(|| {
+            f.reject(
+                "_sourceSide",
+                Data("require NONE or one side bit (1, 2, 4)"),
+            )
+        })?),
     };
     let clear = row.truth("_clearBuffsWhenLeft")?;
     let mut groups = vec![talent::buffs(f, base, "_buffs", talent::anywhere)?];
@@ -186,4 +190,25 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             grants,
         })
     })
+}
+
+#[test]
+fn buff_tile_source_accepts_only_none_or_a_single_side_bit() {
+    for mask in [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8] {
+        super::shipped::Shipped::sample(
+            "tile/tile_healing",
+            &[("_sourceSide", mask.into())],
+            |_, _, h| match read("tile_healing", h) {
+                Ok(_) => assert!(matches!(mask, 0 | 1 | 2 | 4), "{mask}"),
+                Err(errors) => {
+                    assert!(!matches!(mask, 0 | 1 | 2 | 4), "{mask}: {errors:?}");
+                    assert!(
+                        errors
+                            .iter()
+                            .any(|(field, _)| field.ends_with("_sourceSide"))
+                    );
+                }
+            },
+        );
+    }
 }

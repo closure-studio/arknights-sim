@@ -409,10 +409,8 @@ impl BattleController {
         }
     }
     /// Entity.Init 27BCA6C from 27BD0B8 on, of the unit that has just been placed: only after its talents and
-    /// before its birth it gets its HP, and then, each by itself, its elements (27BD0E8-194). The rows of
-    /// Entity.Init and Entity.OnBorn follow, both with the panel without its buffs (Attributes.m_rawData),
-    /// beside the HP that the unit has with them.
-    pub(super) fn init(&mut self, id: InstanceId, dummy: bool, preset: Option<String>) {
+    /// before its birth it gets its HP, and then, each by itself, its elements (27BD0E8-194).
+    pub(super) fn init(&mut self, id: InstanceId, dummy: bool) {
         self.set_up_searches(id);
         self.init_abilities(id, dummy);
         self.init_unit(id, dummy);
@@ -428,19 +426,9 @@ impl BattleController {
         if self.trace().is_none() {
             return;
         }
-        let uid = self.instance_uid(id);
-        let slots = Box::new(self.unit(id).attributes.raw);
         self.record(Event::Init {
-            uid,
-            slots: slots.clone(),
-        });
-        if let Some(character) = preset {
-            self.record(Event::Preset { uid, character });
-        }
-        self.record(Event::Panel {
-            uid,
-            hp: self.unit(id).hp.raw_value(),
-            slots,
+            uid: self.instance_uid(id),
+            slots: Box::new(self.unit(id).attributes.raw),
         });
     }
 

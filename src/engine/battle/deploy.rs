@@ -701,10 +701,7 @@ impl BattleController {
         id
     }
     fn init_build(&mut self, id: Id, b: Build) {
-        let preset = self
-            .trace()
-            .map(|_| self.character_data(id).member.character.clone());
-        self.init(id, b.dummy, preset);
+        self.init(id, b.dummy);
         if !b.dummy {
             if let Some(c) = self.card_of(id) {
                 self.assign_card_data(id, c);
@@ -767,6 +764,8 @@ impl BattleController {
     }
     fn register_on(&mut self, at: Grid, id: Id) {
         self.mode.clone().tile_change(self, id, at, true);
+        // 29989D0: entry precedes overlap callbacks and insertion into the build slots.
+        self.route_crossing(at, id, true);
         let ptr = ObjectPtr::new(self, id);
         let key = (at.row, at.col);
         let old = self
@@ -803,8 +802,6 @@ impl BattleController {
             .or_default()
             .insert(index, ptr);
         self.character_mut(id).occupied.push(at);
-        self.route_crossing(at, id, true);
-        self.tile_changed(at, id, true);
     }
     pub(crate) fn leave_character_tiles(&mut self, id: Id) {
         let ptr = ObjectPtr::new(self, id);
@@ -825,7 +822,6 @@ impl BattleController {
             if let Some(v) = self.running_game().slots.get_mut(&(at.row, at.col)) {
                 v.retain(|p| *p != ptr);
             }
-            self.tile_changed(at, id, false);
         }
     }
     pub(crate) fn common_locate_on_tile(&mut self, id: Id, manual: bool, free: bool) -> bool {
@@ -874,6 +870,12 @@ impl BattleController {
         let at = ch.tile;
         if (at.row, at.col) != (0, 0) && self.tile(at).conditions == 16 {
             return;
+        }
+        if self.trace().is_some() {
+            self.record(Event::Preset {
+                uid: self.instance_uid(id),
+                character: self.character_data(id).member.character.clone(),
+            });
         }
         self.born(id, Self::bear_unit);
     }

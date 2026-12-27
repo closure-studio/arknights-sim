@@ -658,6 +658,119 @@ fn blocked_rewrite_rolls_back_but_batch_defers_routes() {
     assert!(stage.routes.all_reachable(&stage.map, true, false));
 }
 #[test]
+fn healing_tile_grants_only_on_allied_entry_before_birth() {
+    use super::{
+        ability_tests::SPOT,
+        side_tests::{advance_until, events},
+    };
+    use crate::trace::Event;
+    let mut b = start(load("main_02-10", &[(SPOT, 420, (2, 6), 1)]));
+    advance_until(&mut b, |b| b.fixed_frame_cnt() >= 421);
+    let at = Grid { row: 6, col: 7 };
+    assert_eq!(&*b.tile(at).key, "tile_healing");
+    let enemy = b.enemies_on(at)[0];
+    let id = b.bottom(Grid { row: 2, col: 6 }).unwrap();
+    let grants: Vec<_> = events(&b)
+        .filter_map(|row| match row {
+            Event::BuffOn {
+                uid, source, key, ..
+            } if key == "tile_healing" => Some((*uid, *source)),
+            _ => None,
+        })
+        .collect();
+    let uid = b.instance_uid(id);
+    assert_eq!(grants, [(uid, uid)], "enemy {}", b.instance_uid(enemy));
+    {
+        let mut birth = events(&b)
+            .skip_while(|row| !matches!(row, Event::Init { uid: own, .. } if *own == uid));
+        assert!(matches!(birth.nth(1), Some(Event::BuffOn { key, .. }) if key == "tile_healing"));
+        assert!(matches!(birth.next(), Some(Event::Preset { .. })));
+        assert!(matches!(birth.next(), Some(Event::Panel { .. })));
+        assert!(matches!(birth.next(), Some(Event::Deploy { .. })));
+    }
+    b.leave_character_tiles(id);
+    assert_eq!(
+        b.enabled_buffs(id, "tile_healing", crate::engine::By::Anyone)
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn enemy_tile_entry_and_born_listeners_straddle_the_panel_and_foot() {
+    use super::{
+        buff_tests::buff,
+        options_tests::asks,
+        side_tests::{advance_until, events},
+    };
+    use crate::{entity::BattleSide, stage::effects::Terrain, trace::Event};
+    let mut run = load("main_01-01", &[]);
+    let at = Grid { row: 3, col: 0 };
+    run.stage.map.tile_mut(at).terrain = Some(Arc::new(Terrain {
+        side: Some(BattleSide::Ally),
+        options: asks(2, (true, true)),
+        clear: true,
+        mode: 0,
+        groups: vec![vec![super::ability_component_tests::grant("road", 5)]],
+        enemy_switch: false,
+    }));
+    for later in [true, false] {
+        let mut b = B::new(0);
+        b.set_remote(super::Remote {
+            delay_tile_update: later,
+            ..Default::default()
+        });
+        b.record_trace();
+        b.start_game(Arc::new(run.clone()));
+        let born: Listener = Arc::new(|b, (who, _)| {
+            b.add_buff(who.unwrap(), None, buff("born", &[])).unwrap();
+        });
+        b.events.listen(BattleEvent::UnitBorn, false, &born);
+        advance_until(&mut b, |b| !b.enemies_on(at).is_empty());
+        let uid = b.instance_uid(b.enemies_on(at)[0]);
+        let order: Vec<_> = events(&b)
+            .filter_map(|e| match e {
+                Event::Init { uid: own, .. } if *own == uid => Some("init"),
+                Event::Panel { uid: own, .. } if *own == uid => Some("panel"),
+                Event::Foot { uid: own, .. } if *own == uid => Some("foot"),
+                Event::BuffOn { uid: own, key, .. } if *own == uid => Some(key.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut expected = vec!["init", "panel", "born", "foot"];
+        if later {
+            expected.push("road");
+        }
+        assert_eq!(order, expected);
+    }
+}
+
+#[test]
+fn tile_none_keeps_literal_sides_and_skips_source_checks() {
+    use crate::engine::{Flag, TargetOptions};
+    let def = DATA
+        .1
+        .tile(&Log::default(), "tile_poison")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    let grants = def.grants.as_ref().unwrap();
+    let (mut b, id) = owner();
+    b.add_buff(
+        id,
+        None,
+        super::buff_tests::flagged("free", Flag::AllyTargetFree),
+    )
+    .unwrap();
+    let options =
+        TargetOptions::bind_from(grants.options.clone(), &b, grants.side, ObjectPtr::NULL);
+    assert!(options.verify(&b, id));
+    b.unit_mut(id).side = crate::entity::BattleSide::Enemy;
+    assert!(!options.verify(&b, id));
+}
+
+#[test]
 fn trigger_limit_and_mode_refresh() {
     let mut r = load("main_00-01", &[]);
     let toggle=Log::load(|log|{

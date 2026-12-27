@@ -394,8 +394,7 @@ impl BattleController {
         enemy.unit.side = side;
         let offset = enemy.set_out(&data, anchor, drawn);
         enemy.unit.block = BlockManager::new(enemy.prefab.blocks, data.mode, false);
-        let (foot, locate) = (enemy.foot_offset(), enemy.prefab.locate.clone());
-        if let Some(locate) = locate {
+        if let Some(locate) = enemy.prefab.locate.clone() {
             let range = self.make_range(locate, ObjectPtr::new(self, id));
             let options = RangeOptions {
                 id: None,
@@ -404,13 +403,20 @@ impl BattleController {
             self.reset_range(&range, &options, &Default::default());
             self.enemy_mut(id).locate = Some(range);
         }
-        self.init(id, false, None);
+        self.init(id, false);
+        self.start_route(id, route, offset);
+        self.init_current_tile(id);
+    }
+
+    /// Enemy.OnBorn 2B87550: MoveController.OnStart follows OnLocate.
+    pub(crate) fn start_enemy_movement(&mut self, id: InstanceId) {
+        let anchor = self.map().anchor();
+        self.enemy_mut(id).begin_moving(anchor);
+        let foot = self.enemy(id).foot_offset();
         self.record(Event::Foot {
             uid: self.instance_uid(id),
             offset: (foot.0.to_bits(), foot.1.to_bits()),
         });
-        self.start_route(id, route, offset);
-        self.init_current_tile(id);
     }
 
     /// The first cursor of an enemy, along the route by which it comes.

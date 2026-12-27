@@ -83,6 +83,52 @@ fn wiring_rogue_token_positions_use_one_important_permutation() {
     assert_eq!(b.random_imp().next(), expected.next());
 }
 #[test]
+fn tile_entry_replaces_the_old_grant_before_overlap_and_birth() {
+    use super::super::{
+        ability_component_tests::grant, buff_tests::keys, modifier_tests::does,
+        options_tests::asks, side_tests::events,
+    };
+    use crate::{engine::BuffEvent, stage::effects::Terrain, trace::Event};
+    let mut run = two();
+    for unit in &mut run.squad {
+        unit.deployment.try_overlap = true;
+    }
+    run.stage.map.tile_mut(ROAD).terrain = Some(Arc::new(Terrain {
+        options: asks(1, (true, true)),
+        side: Some(BattleSide::Ally),
+        clear: true,
+        mode: 0,
+        groups: vec![vec![grant("road", 5)]],
+        enemy_switch: false,
+    }));
+    let mut b = start(run);
+    let old = deploy(&mut b, 1, ROAD);
+    assert!(keys(&b, old).contains(&"road"));
+    does(&mut b, old, BuffEvent::OwnerOverlapped, move |b, s| {
+        let new = s.target.unwrap();
+        assert!(!keys(b, old).contains(&"road"));
+        assert!(keys(b, new).contains(&"road"));
+        assert!(!b.borned(new));
+        assert!(!b.occupants(ROAD).any(|id| id == new));
+        b.overwrite_raw(new, Attribute::Atk, Fp::from(77), true);
+    });
+    let new = b
+        .create_runtime_instance(
+            1,
+            ROAD,
+            1,
+            LOCAL,
+            Direct {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let own = b.instance_uid(new);
+    assert!(events(&b).any(|e| matches!(e, Event::Panel { uid, slots, .. } if *uid == own && slots.int(Attribute::Atk) == 77)));
+}
+
+#[test]
 fn opening_tile_buff_suppression_is_per_token() {
     use super::super::{
         buff_tests::{buff, keys},
@@ -97,7 +143,7 @@ fn opening_tile_buff_suppression_is_per_token() {
         let grant = Arc::new(BuffData::from(buff("road", &[])));
         run.stage.map.tile_mut(ROAD).terrain = Some(Arc::new(Terrain {
             options: asks(7, (true, true)),
-            side: BattleSide::Ally,
+            side: Some(BattleSide::Ally),
             clear: true,
             mode: 0,
             groups: vec![vec![grant]],

@@ -67,7 +67,18 @@ impl B {
         }
     }
     pub(super) fn route_crossing(&mut self, g: Grid, id: InstanceId, on: bool) {
-        self.terrain_crossing(g, id, on);
+        if self.is_enemy(id) {
+            self.terrain_crossing(g, id, on);
+        } else {
+            let old = self.bottom(g);
+            self.crossing_listeners(g, id, on);
+            self.tile_changed(g, id, on);
+            // BuffTile.OnCharacterEnter 2987140 clears the old slot before testing the new one.
+            if let Some(old) = old.filter(|_| on) {
+                self.grant_tile(g, old, false, false);
+            }
+            self.grant_tile(g, id, on, false);
+        }
         if self.environments.live.contains(&(g.row, g.col))
             && (self.is_enemy(id)
                 || self.character(id).category == crate::engine::OptionsData::DEFAULT)

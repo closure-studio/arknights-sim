@@ -160,6 +160,14 @@ impl BattleController {
     /// Its state machine starts, then Entity.OnBorn (27BFE2C-48), what its common abilities give (2BCFA84),
     /// BattleController.OnUnitBorn 26E6870 and the buffs again (2BCFAC4).
     pub(crate) fn common_born(&mut self, id: InstanceId) {
+        // Entity.OnBorn 27BFD78 samples again after tile entry, before the state machine starts.
+        if self.trace().is_some() {
+            self.record(Event::Panel {
+                uid: self.instance_uid(id),
+                hp: self.unit(id).hp.raw_value(),
+                slots: Box::new(self.unit(id).attributes.raw),
+            });
+        }
         self.start_state(id, self.first_state(id));
         self.emit(UnitEvent::Born, id, Arg::Nothing);
         self.raise(BuffEvent::OwnerBorn, id, Layer::default());

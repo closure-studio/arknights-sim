@@ -53,7 +53,7 @@ pub(crate) struct TargetOptions {
     /// m_targetSideMask.
     sides: u8,
     /// m_sourceSide.
-    from: BattleSide,
+    from: Option<BattleSide>,
     source: ObjectPtr,
     /// SourceSnapshot.sourceMotionMode.
     walks: bool,
@@ -65,17 +65,18 @@ impl TargetOptions {
         let from = battle.unit(source).side;
         Self::bind_from(data, battle, from, ObjectPtr::new(battle, source))
     }
-    /// That for a projectile, which has a side of its own and whose source can be gone.
+    /// 2BF76A8: with NONE the target mask is absolute, even when there is no source object on either path.
     pub fn bind_from(
         data: Arc<OptionsData>,
         battle: &BattleController,
-        from: BattleSide,
+        from: impl Into<Option<BattleSide>>,
         source: ObjectPtr,
     ) -> Self {
+        let from = from.into();
         Self {
             sides: match data.any_side {
                 true => BattleSide::ALL,
-                false => from.convert(data.side),
+                false => from.map_or(data.side, |side| side.convert(data.side)),
             },
             from,
             source,
@@ -150,25 +151,28 @@ impl TargetOptions {
         if data.excluded_buffs.iter().any(has) || data.unit_types.is_some_and(|t| t & kind == 0) {
             return false;
         }
-        let same = unit.side == self.from;
-        let hidden = |spared| {
-            unit.is_target_free(spared)
-                || !data.ignore_motion
-                    && battle.is_motion_target_free(id, spared, self.source_walks(battle))
-        };
-        let free = match (data.ignore_target_free, data.only_some) {
-            (false, _) => !same && hidden(Spared::NONE),
-            // It asks its own side too (2B256D0).
-            (true, true) => hidden(data.spared),
-            (true, false) => false,
-        };
-        let lacks = |flag: Option<Flag>| flag.is_some_and(|flag| !unit.has(flag));
-        if free
-            || !data.ignore_ally_free && same && unit.has(Flag::AllyTargetFree)
-            || data.excluded_flag.is_some_and(|flag| unit.has(flag))
-            || lacks(data.contained_flag)
-        {
-            return false;
+        // 2B25638 skips only the source-dependent checks for NONE.
+        if let Some(from) = self.from {
+            let same = unit.side == from;
+            let hidden = |spared| {
+                unit.is_target_free(spared)
+                    || !data.ignore_motion
+                        && battle.is_motion_target_free(id, spared, self.source_walks(battle))
+            };
+            let free = match (data.ignore_target_free, data.only_some) {
+                (false, _) => !same && hidden(Spared::NONE),
+                // It asks its own side too (2B256D0).
+                (true, true) => hidden(data.spared),
+                (true, false) => false,
+            };
+            let lacks = |flag: Option<Flag>| flag.is_some_and(|flag| !unit.has(flag));
+            if free
+                || !data.ignore_ally_free && same && unit.has(Flag::AllyTargetFree)
+                || data.excluded_flag.is_some_and(|flag| unit.has(flag))
+                || lacks(data.contained_flag)
+            {
+                return false;
+            }
         }
         // 2B257AC-5830.
         let heals = data.purpose & OptionsData::HEAL != 0 && !data.ignore_heal_free;

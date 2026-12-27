@@ -18,7 +18,7 @@ pub(crate) use crate::parts::env::{Env, FIRE_RAIN};
 
 pub(crate) struct Terrain {
     pub options: Arc<OptionsData>,
-    pub side: BattleSide,
+    pub side: Option<BattleSide>,
     pub clear: bool,
     pub mode: usize,
     pub groups: Vec<Vec<Arc<BuffData>>>,

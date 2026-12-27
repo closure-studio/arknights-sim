@@ -98,8 +98,7 @@ impl UnitClass for EnemyClass {
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         battle.common_born(id);
         battle.locate_unit(id);
-        let anchor = battle.map().anchor();
-        battle.enemy_mut(id).begin_moving(anchor);
+        battle.start_enemy_movement(id);
         battle.init_enemy_face(id);
         if battle.enemy(id).level_type == 2 {
             battle.emit(BattleEvent::BossEnter, id, Arg::Nothing);
