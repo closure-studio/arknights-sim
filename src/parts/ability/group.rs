@@ -850,8 +850,13 @@ impl Random {
                 Some(jobs_mut(b, a).pool.remove(i))
             }
             Draw::Different => {
+                // 30663C0: exclude every alias of the previous ability, not its slot.
+                let children = &b.ability(a).children;
                 let candidates = (0..n)
-                    .filter(|&i| Some(i) != job.selected)
+                    .filter(|&i| {
+                        job.selected
+                            .is_none_or(|last| children[i].0 != children[last].0)
+                    })
                     .collect::<Vec<_>>();
                 b.random_imp().uniform(&candidates).copied()
             }

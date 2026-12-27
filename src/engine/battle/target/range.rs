@@ -651,10 +651,7 @@ impl BattleController {
         'shapes: for shape in shapes {
             // The layers of the sides (2A99F94).
             let touched = self
-                .tables()
-                .all()
-                .iter()
-                .copied()
+                .active_unit_bodies()
                 .filter(|&id| options.admits(self.unit(id).side) && touches(self, shape, id));
             let mut touched: Vec<_> = touched.collect();
             // Whoever does not pass has taken a place too. Which ones Unity leaves out beyond the last is not
@@ -662,8 +659,12 @@ impl BattleController {
             touched.sort_by_key(|&id| self.instance_uid(id));
             touched.truncate(MOST);
             for id in touched {
-                // One that did not pass is asked again for another collider.
-                if self.alive(id) && !found.contains(&id) && takes(self, id) {
+                // 2A9A504–53C: validity and life are checked after overlap, not before the cap.
+                if self.instance_uid(id) != 0
+                    && self.alive(id)
+                    && !found.contains(&id)
+                    && takes(self, id)
+                {
                     found.push(id);
                     if found.len() == MOST {
                         break 'shapes;

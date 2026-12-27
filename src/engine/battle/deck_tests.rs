@@ -759,6 +759,16 @@ fn wiring_visible_preset_numbers_are_live_before_the_recording_anchor() {
     let n = b.global_counter();
     assert_eq!(b.character(id).card_uid, 1);
     assert_eq!(n, 6);
+    let around = super::search_tests::Finder::circle(0.1, json!({"_targetSide": "ALLY"}));
+    let mut copy = b.clone();
+    assert!(copy.predefined(Some("spot"), false));
+    assert!(copy.active_unit_bodies().next().is_none());
+    assert_eq!(around.found(&b, id), [id]);
+    assert!(copy.predefined(Some("spot"), true));
+    assert_eq!(copy.bottom(ROAD), Some(id));
+    assert_ne!(copy.instance_uid(id), b.instance_uid(id));
+    assert_eq!(copy.active_unit_bodies().collect::<Vec<_>>(), [id]);
+    assert_eq!(around.found(&copy, id), [id]);
     let mut c = BattleController::with_game_mode(Arc::new(Preprocess), 0, 0);
     assert_eq!(c.start_recording_at(r, n + 10), Err(n));
     assert_eq!(c.instance_uid(c.bottom(ROAD).unwrap()), b.instance_uid(id));
