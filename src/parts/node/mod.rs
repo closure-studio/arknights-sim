@@ -7,6 +7,7 @@ pub(super) mod card_buff;
 pub(super) mod change;
 pub(super) mod deck;
 pub(super) mod element;
+pub(super) mod enemy;
 pub(super) mod finish;
 pub(crate) mod flow;
 pub(crate) mod hit;

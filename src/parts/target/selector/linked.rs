@@ -10,6 +10,42 @@ use std::sync::Arc;
 
 type Class = Result<Arc<dyn SelectorClass>>;
 #[derive(Debug)]
+enum Family {
+    Host,
+    Tokens,
+}
+pub(in crate::parts) fn host(_: &mut dyn Fields) -> Class {
+    Ok(Arc::new(Family::Host))
+}
+pub(in crate::parts) fn tokens(_: &mut dyn Fields) -> Class {
+    Ok(Arc::new(Family::Tokens))
+}
+impl SelectorClass for Family {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        super::group_given(&None, board)
+    }
+    fn find_targets(&self, b: &mut B, s: &SelectorRef, _: Vec2) -> Option<Vec<Id>> {
+        let owner = b.selector(s).owner.lock(b)?;
+        Some(match self {
+            Self::Host => b.hosts_of(owner),
+            Self::Tokens => b.enemies_of(owner),
+        })
+    }
+    // 2AFF8C8/2B00A00 check a valid enemy, not whether the candidate is alive.
+    fn contains_target(&self, b: &B, s: &Selector, target: Id) -> bool {
+        let Some(owner) = s.owner.lock(b) else {
+            return false;
+        };
+        if !b.is_enemy(target) || b.instance_uid(target) == 0 {
+            return false;
+        }
+        match self {
+            Self::Host => b.is_enemy(owner) && b.enemy(owner).host_uid == b.instance_uid(target),
+            Self::Tokens => b.enemy(target).host_uid == b.instance_uid(owner),
+        }
+    }
+}
+#[derive(Debug)]
 struct Linked(Advanced, Query);
 #[derive(Debug)]
 enum Query {
@@ -62,6 +98,9 @@ fn append(found: &mut Vec<Id>, ids: impl IntoIterator<Item = Id>) {
     }
 }
 impl SelectorClass for Linked {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.0.given(board)
     }
@@ -201,6 +240,9 @@ impl Borrowed {
     }
 }
 impl SelectorClass for Borrowed {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.read_board(board)
     }

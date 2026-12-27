@@ -675,6 +675,9 @@ impl BattleController {
                 post_cost_handled: false,
                 occupied: vec![],
                 refund: d.refund,
+                allow_refund: true,
+                motion: Default::default(),
+                idle_locks: Default::default(),
                 raise_refund_cap: false,
                 category: d.token.as_ref().map_or(1, |t| t.category),
                 build_condition: d.deployment.clone(),
@@ -1057,7 +1060,7 @@ impl BattleController {
         if !self.unfinished(id) || !force && !self.withdrawable(id) {
             return false;
         }
-        if !self.character_data(id).is_token() {
+        if self.character(id).allow_refund && !self.character_data(id).is_token() {
             self.refund(id);
         }
         self.finish_me(

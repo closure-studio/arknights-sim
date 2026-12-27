@@ -129,7 +129,7 @@ pub(crate) struct Action {
     pub valid: bool,
     pub not_count_in_total: bool,
     pub use_extra_route: bool,
-    pub extra_meta: Option<crate::engine::heap::Handle<crate::engine::Blackboard>>,
+    pub extra_meta: Option<crate::engine::heap::Handle<Box<dyn crate::entity::PartState>>>,
 }
 
 /// The constructor 4435C14. The reader below overwrites even absent serialized fields (5B6792C).

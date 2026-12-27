@@ -1,12 +1,12 @@
 //! Nodes that make buffs and end them.
-use super::{Site, Subject, User, require, target, wants};
-use crate::engine::BattleController;
+use super::{Site, Subject, User, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::entity::{AbilityBuff, BuffData};
+use crate::engine::{BattleController, BlackboardValue, Fp};
+use crate::entity::{Attribute, BuffData, COMBOS, Terms};
 use crate::parts::buff::{check, request};
-use crate::read::Rule::{Data, Projectiles};
+use crate::read::Rule::Data;
 use crate::read::{Field, Object, Result, Unused, every};
 use std::sync::Arc;
 
@@ -143,6 +143,157 @@ impl ActionNode for ClearAllBuffs {
     }
 }
 
+type Node = Result<Box<dyn ActionNode>>;
+
+#[derive(Debug)]
+struct AssignFromShot(String, String, bool);
+pub(in crate::parts) fn from_shot(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    v.ignore(Unused::Native, &["_targetType"]);
+    Ok(Box::new(AssignFromShot(
+        v.string("_blackboardKey")?.into(),
+        v.string("_targetBlackboardKey")?.into(),
+        v.bool("_useSnapshotProjectile")?,
+    )))
+}
+impl ActionNode for AssignFromShot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if self.0.is_empty() || self.1.is_empty() {
+            return false;
+        }
+        let id = if self.2 {
+            s.projectile
+        } else {
+            s.buff
+                .and_then(|buff| b.buff_projectile(buff))
+                .and_then(|p| p.lock(b))
+        };
+        let Some(id) = id else {
+            return false;
+        };
+        let value = b.fp(Some(&b.shot(id).payload.board), &self.0, 0.);
+        b.write(board, &self.1, BlackboardValue::Number(value.as_float()));
+        true
+    }
+}
+
+#[derive(Debug)]
+struct CheckTriggerable;
+pub(in crate::parts) fn triggerable(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(CheckTriggerable))
+}
+impl ActionNode for CheckTriggerable {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        s.buff
+            .and_then(|f| b.any_unit(f.target)?.buffs.state(f.uid))
+            .is_some_and(|f| f.triggerable)
+    }
+}
+
+#[derive(Debug)]
+struct Combo {
+    target: ActionTargetType,
+    mask: u64,
+    unset: bool,
+    strict: Option<bool>,
+}
+pub(in crate::parts) fn combo(v: &mut Object<'_>, immune: bool) -> Node {
+    let field = v.get("_abnormalCombo")?;
+    let key = field.string()?;
+    let index = COMBOS
+        .iter()
+        .position(|(name, _)| *name == key)
+        .ok_or_else(|| field.reject(Data("require an AbnormalCombo")))?;
+    Ok(Box::new(Combo {
+        target: target(v, "_targetType")?,
+        mask: 1 << index,
+        unset: v.bool("_isUnset")?,
+        strict: (!immune).then(|| v.bool("_strictCombo")).transpose()?,
+    }))
+}
+impl ActionNode for Combo {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        let flags = &b.unit(id).attributes.flags;
+        self.unset
+            != match self.strict {
+                Some(strict) => flags.combo(self.mask, strict),
+                None => flags.combo_immune(self.mask),
+            }
+    }
+}
+
+#[derive(Debug)]
+struct AtkToHpRecovery(ActionTargetType);
+pub(in crate::parts) fn recovery(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let from = if v.bool("_getAtkFromTarget")? {
+        v.ignore(Unused::Native, &["_getAtkTargetType"]);
+        ActionTargetType::Target
+    } else {
+        target(v, "_getAtkTargetType")?
+    };
+    Ok(Box::new(AtkToHpRecovery(from)))
+}
+impl ActionNode for AtkToHpRecovery {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(f), Some(id)) = (s.buff, b.action_target(s, self.0)) else {
+            return false;
+        };
+        let ratio = b.fp(board, "atk_to_hp_recovery_ratio", 0.);
+        if ratio.above(Fp::default()) {
+            let addition = b.unit(id).atk() * ratio;
+            b.update_terms(f, Attribute::HpRecovery, |terms| {
+                *terms = Terms {
+                    addition,
+                    ..Terms::default()
+                }
+            });
+        }
+        true
+    }
+}
+
 /// CreateBuff 31B13F0.
 #[derive(Debug)]
 struct CreateBuff {
@@ -153,6 +304,7 @@ struct CreateBuff {
     /// `_finishDerivedBuffIfParentFinish` of one with `_isDerivedBuff`, which ends with the one that
     /// runs the node.
     derived: Option<bool>,
+    inherit_shot: bool,
     data: Arc<BuffData>,
 }
 
@@ -166,8 +318,7 @@ pub(in crate::parts) fn create_buff(
         true => Some(special?),
         false => None,
     };
-    let wants = wants! { "_inherateSourceProjectileFromParentBuff": "false" };
-    require(node, Projectiles, wants);
+    let inherit_shot = node.bool("_inherateSourceProjectileFromParentBuff")?;
     node.ignore(Unused::Battle, &["_hookEffectKeyFromSourceProjectile"]);
     let owner = owner?;
     let derived = node.bool("_isDerivedBuff");
@@ -177,6 +328,7 @@ pub(in crate::parts) fn create_buff(
     Ok(Box::new(CreateBuff {
         owner,
         source,
+        inherit_shot,
         derived: if derived? { Some(ends?) } else { None },
         data,
     }))
@@ -200,12 +352,13 @@ impl ActionNode for CreateBuff {
         let source = self.source.unwrap_or(ActionTargetType::BuffSource);
         let source = battle.action_target(snapshot, source);
         // 31B15B4: with a copy of the board as it is now.
-        let given = AbilityBuff {
-            data: Arc::clone(&self.data),
-            board: battle.board(board).clone().into(),
-        };
+        let copy = self.data.join(battle.board(board));
         let ability = snapshot.buff.and_then(|buff| battle.buff_ability(buff));
-        let new = battle.new_buff(owner, source, &given, ability.as_ref());
+        let shot = snapshot
+            .buff
+            .filter(|_| self.inherit_shot)
+            .and_then(|buff| battle.buff_projectile(buff));
+        let new = battle.create_buff((owner, source), &self.data, copy, ability.as_ref(), shot);
         if let (Some(new), Some(parent), Some(ends)) = (new, snapshot.buff, self.derived) {
             battle.derive(new, parent, ends);
         }

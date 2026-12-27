@@ -99,14 +99,14 @@ impl BattleController {
     }
     /// Whether Entity.changeableMotionMode is WALK, as that of an operator is.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {
-        !self.is_enemy(id) || self.enemy(id).motion() == MotionMode::Walk
+        if self.is_enemy(id) {
+            self.enemy(id).motion() == MotionMode::Walk
+        } else {
+            self.character(id).motion == MotionMode::Walk
+        }
     }
     /// EnemyHostSelector 2AFF4F4: among the living enemies on the side of the enemies, whom the enemy `id` belongs to
     /// (hostUid).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "P6 EnemyHostSelector and its two kin")
-    )]
     pub(crate) fn hosts_of(&self, id: InstanceId) -> Vec<InstanceId> {
         let host = self.is_enemy(id).then(|| self.enemy(id).host_uid);
         let side = self.tables().of_side(BattleSide::Enemy).iter().copied();
@@ -116,10 +116,6 @@ impl BattleController {
     }
     /// EnemyTokenSelector 2B004DC and 2B0069C: the living enemies that belong to `id`, those on the side of the enemies
     /// before those on the side of the operators.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "P6 EnemyTokenSelector and its four kin")
-    )]
     pub(crate) fn enemies_of(&self, id: InstanceId) -> Vec<InstanceId> {
         let uid = self.instance_uid(id);
         let sides = [BattleSide::Enemy, BattleSide::Ally];
@@ -135,7 +131,7 @@ impl BattleController {
     }
     /// Entity.hatred: that of an enemy is computed anew (2B7A124), an operator's was with its last change
     /// (2B5AC0C).
-    pub(crate) fn hatred(&self, id: InstanceId) -> Fp {
+    pub(super) fn common_hatred(&self, id: InstanceId) -> Fp {
         if self.is_enemy(id) {
             self.enemy_hatred(id)
         } else {

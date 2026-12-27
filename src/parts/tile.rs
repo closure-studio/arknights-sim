@@ -258,7 +258,8 @@ fn strings(v: &Value, check: &str, key: &str) -> Option<Vec<String>> {
         .map(|s| Some(s.as_str()?.to_owned()))
         .collect()
 }
-const ADVANCED: &[(&str, i32)] = &[
+pub(super) const ADVANCED: &[(&str, i32)] = &[
+    ("NONE", 0),
     ("DEFAULT", 1),
     ("DEEP_SEA", 2),
     ("TIDE_SEA", 4),

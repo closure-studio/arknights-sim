@@ -45,6 +45,9 @@ macro_rules! steps {
             fn actions(&self) -> Option<&'static str> {
                 None
             }
+            fn mode_radius(&self, mode:usize, board:&crate::engine::Blackboard, default:f32)->f32 {
+                self.base().map_or(default,|base|base.mode_radius(mode,board,default))
+            }
             fn follows_object(&self) -> bool { false }
             /// Whether it is a FootballEnemy.
             fn is_football(&self) -> bool {
@@ -120,6 +123,7 @@ steps! {
         cannot_exit() -> bool = |battle: &BattleController, id| battle.enemy(id).cannot_exit;
         /// hasTargetInRange of an enemy that follows others (IUseEnemyTrace), which nobody then keeps away from.
         follows_in_range() -> bool = |_: &BattleController, _| false;
+        hatred() -> Fp = BattleController::common_hatred;
         /// velocity of an enemy (slot 223).
         velocity() -> Vec2 = |battle: &BattleController, id| battle.enemy(id).steering.velocity;
         /// _sideTypeIndex of an enemy (slot 222): on which side it comes.
@@ -183,9 +187,11 @@ steps! {
         reach_exit(switches: bool) = BattleController::common_reach_exit;
         /// OnDisappearChanged 27C0758.
         disappear_changed(on: bool) = BattleController::common_disappear_changed;
-        /// Init of an enemy (slot 232) that is to come along `route`.
+        /// Spawn v232 dispatches before Init v237, including on a pooled allocation.
+        start_enemy(route:RouteRef, options:crate::engine::scheduler::Options) = BattleController::common_start_enemy;
+        assign_dynamic(rows:&[crate::entity::card::DynamicAbility]) = BattleController::common_assign_dynamic;
         init_enemy(route: RouteRef) = BattleController::common_init_enemy;
-        /// Born of an enemy (slot 237).
+        /// BObject.OnBorn (slot 32) runs through bear_unit.
         bear_enemy() = |battle: &mut BattleController, id| battle.born(id, BattleController::bear_unit);
         /// KnockBack of an enemy (slot 233).
         knock_back(direction: Vec2, force: f32, turns: bool) = BattleController::common_knock_back;

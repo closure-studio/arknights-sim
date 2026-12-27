@@ -161,6 +161,11 @@ impl ActionNode for Respawn {
             ignore_advanced: self.ignore_advanced,
             ..Spawn::default()
         };
+        // 2B60F70: a card refreshes the supplemental masks before even a failed placement.
+        let q = &b.card(c).condition;
+        let bits = (q.buildable, q.advanced);
+        let live = &mut b.character_mut(id).build_condition;
+        (live.buildable, live.advanced) = bits;
         let in_place = !b.check_facing(c, destination, dir, check, self.ignore_type);
         if in_place && (!self.in_place || !self.force_place && at != destination) {
             return false;

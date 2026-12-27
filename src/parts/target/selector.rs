@@ -227,6 +227,9 @@ pub(in crate::parts) fn advanced_related(f: &mut dyn Fields) -> Result<Arc<dyn S
     read_related(f, Some(base))
 }
 impl SelectorClass for Related {
+    fn can_exclude(&self) -> bool {
+        self.advanced.is_some()
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.advanced.as_ref().map_or(
             Given {
@@ -297,6 +300,9 @@ pub(in crate::parts) fn tagged(f: &mut dyn Fields) -> Result<Arc<dyn SelectorCla
     }))
 }
 impl SelectorClass for Tagged {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.given(board)
     }
@@ -421,6 +427,9 @@ pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorC
 }
 
 impl SelectorClass for Plain {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.0.given(board)
     }
@@ -484,6 +493,9 @@ pub(in crate::parts) fn blocked_or_advanced(f: &mut dyn Fields) -> Result<Arc<dy
 }
 
 impl SelectorClass for Blocked {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.given(board)
     }
@@ -629,6 +641,9 @@ impl Preference {
 }
 
 impl SelectorClass for Preferring {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.given(board)
     }
@@ -753,6 +768,9 @@ pub(in crate::parts) fn within_hp_ratio_of_board(
 }
 
 impl SelectorClass for WithinHpRatio {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         let on = |bound: &Option<Bound>| bound.as_ref().map(|bound| bound.on(board));
         Given {
@@ -818,6 +836,9 @@ pub(in crate::parts) fn latest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorCla
     }))
 }
 impl SelectorClass for Latest {
+    fn can_exclude(&self) -> bool {
+        true
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.given(board)
     }
@@ -997,28 +1018,159 @@ struct Group {
     selectable: bool,
     distinct: bool,
 }
-pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+#[derive(Debug)]
+struct Parallel {
+    limit: Option<(String, i32)>,
+    again: bool,
+    all: bool,
+    resize: bool,
+    order: bool,
+    taunt: bool,
+    sort: &'static Sort,
+    excluded: Vec<String>,
+}
+pub(in crate::parts) fn parallel(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let number = f.whole("_postFilter")?;
+    let sort = sorts(number.into())
+        .ok_or_else(|| f.reject("_postFilter", Scope("require a registered FilterType")))?;
+    let excluded = f.words("_excludedIds")?;
+    f.ignore(crate::read::Unused::Native, &["_ignoreTargetFree"]);
+    Ok(Arc::new(Parallel {
+        limit: group_limit(f)?,
+        again: f.truth("_fixParentReset")?,
+        all: f.truth("_passOnlyIfSatisfyAll")?,
+        resize: f.truth("_onlyResizeWhenFilter")?,
+        order: f.truth("_sortAsSelectorOrder")?,
+        taunt: f.truth("_sortByTauntAtLast")?,
+        sort,
+        excluded: if f.truth("_excludedIdAtLast")? {
+            excluded
+        } else {
+            Vec::new()
+        },
+    }))
+}
+fn combine<T: PartialEq>(out: &mut Vec<T>, next: Vec<T>, intersection: bool) {
+    if intersection {
+        out.retain(|v| next.contains(v));
+    } else {
+        for item in next {
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
+    }
+}
+impl SelectorClass for Parallel {
+    fn finds_units(&self) -> bool {
+        true
+    }
+    fn finds_tiles(&self) -> bool {
+        true
+    }
+    fn read_board(&self, board: &Blackboard) -> Given {
+        group_given(&self.limit, board)
+    }
+    fn reset_parent(&self) -> (bool, bool) {
+        (true, self.again)
+    }
+    fn extend(&self, b: &mut BattleController, s: &SelectorRef, amount: Fp) {
+        for child in b.selector(s).children.clone() {
+            b.extend_selector(&child, amount);
+        }
+        b.extend_own_range(s, amount);
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let mut out = Vec::new();
+        let input = b.selector(s).input;
+        for (i, c) in b.selector(s).children.clone().iter().enumerate() {
+            let next = b.find_targets_at(c, at, input).unwrap_or_default();
+            combine(&mut out, next, i != 0 && self.all);
+        }
+        self.post_filter(b, s, &mut out);
+        Some(out)
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        if !self.excluded.is_empty() {
+            found.retain(|&id| {
+                let key = if b.is_enemy(id) {
+                    b.enemy(id).prefab_key()
+                } else {
+                    &b.character_data(id).member.character
+                };
+                !self.excluded.iter().any(|k| k == key)
+            });
+        }
+        let own = b.selector(s);
+        let most = own.given.most;
+        if !self.resize {
+            found.truncate(most);
+        }
+        if self.order {
+            return;
+        }
+        let Some(by) = b.selector_owner(own) else {
+            found.clear();
+            return;
+        };
+        if self.taunt {
+            b.rank(found, self.sort, &by, MOST as usize);
+            found.sort_by_key(|&id| -b.unit(id).taunt());
+            found.truncate(most);
+        } else {
+            b.rank(found, self.sort, &by, most);
+        }
+    }
+    fn tiles(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Vec<crate::stage::GridPosition> {
+        let mut out = Vec::new();
+        for (i, c) in b.selector(s).children.clone().iter().enumerate() {
+            let next = b.find_tiles_at(c, at);
+            if !next.is_empty() {
+                combine(&mut out, next, i != 0 && self.all);
+            }
+        }
+        if !self.resize {
+            out.truncate(b.selector(s).given.most);
+        }
+        out
+    }
+}
+fn group_limit(f: &mut dyn Fields) -> Result<Option<(String, i32)>> {
     let limited = f.truth("_limitTargetNum")?;
     let key = f.word("_maxNumBlackboardKey")?.unwrap_or_default();
-    let limit = limited.then_some((key, f.whole("_maxNum")?));
+    Ok(limited.then_some((key, f.whole("_maxNum")?)))
+}
+fn group_given(limit: &Option<(String, i32)>, board: &Blackboard) -> Given {
+    let most = limit
+        .as_ref()
+        .map_or(128, |(key, n)| board.int(key).unwrap_or(*n))
+        .max(0) as usize;
+    Given {
+        most,
+        options: None,
+        ratios: (None, None),
+    }
+}
+pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Group {
-        limit,
+        limit: group_limit(f)?,
         selectable: f.truth("_selectable")?,
         distinct: f.truth("_distinctTargets")?,
     }))
 }
 impl SelectorClass for Group {
     fn read_board(&self, board: &Blackboard) -> Given {
-        let most = self
-            .limit
-            .as_ref()
-            .map_or(128, |(key, n)| board.int(key).unwrap_or(*n))
-            .max(0) as usize;
-        Given {
-            most,
-            options: None,
-            ratios: (None, None),
-        }
+        group_given(&self.limit, board)
     }
     fn find_targets(
         &self,

@@ -160,11 +160,7 @@ impl UnitClass for CharacterClass {
                 }
             }
             // 2B712A4.
-            Character::IDLE if battle.unit(id).block.list.is_empty() => {
-                // 2B71340, 2B67C44.
-                let to = battle.character(id).deployment();
-                battle.face_to(id, to, false, true);
-            }
+            Character::IDLE => battle.try_face_idle(id),
             // 2B733B8.
             Character::ATTACK => battle.enter_attack(id, last),
             // 2B71710: combat takes the blockee directly, even without an attack trigger.
@@ -373,6 +369,13 @@ impl UnitClass for CharacterClass {
         }
     }
 
+    fn direction_changed(&self, battle: &mut BattleController, id: InstanceId) {
+        battle.emit(
+            crate::engine::BattleEvent::CharacterDirectionChanged,
+            id,
+            Arg::Nothing,
+        );
+    }
     /// Its graphic has a front and a back (CharacterAnimator.OnFaceChanged 26A5E8C).
     fn face_changed(
         &self,

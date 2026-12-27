@@ -9,8 +9,132 @@ use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
-/// What is on the object of a range and below it, around that object, its own ones first
-/// (GetComponentsInChildren, 2AB1124).
+#[derive(Debug)]
+struct Dminon(bool);
+pub(in crate::parts) fn dminon(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Dminon(f.truth("_includeAnchorItself")?)))
+}
+impl Dminon {
+    fn add(
+        &self,
+        b: &mut BattleController,
+        r: &crate::engine::RangeRef,
+        id: InstanceId,
+        at: GridPosition,
+        key: &str,
+    ) -> bool {
+        let mut tiles = b.grid_range(r).grids.to_vec();
+        let initial = tiles.len();
+        let mut add = |tile| {
+            if b.on_map(tile) && !tiles.contains(&tile) {
+                tiles.push(tile);
+            }
+        };
+        if self.0 {
+            add(at);
+        }
+        if !key.is_empty() && b.game().unwrap().run.ranges.contains_key(key) {
+            for tile in b.footprint(key, at, b.unit(id).direction) {
+                add(tile);
+            }
+        }
+        if tiles.len() == initial {
+            return false;
+        }
+        b.range_mut(r).grids = tiles.into();
+        true
+    }
+    fn rebuild(b: &mut BattleController, r: &crate::engine::RangeRef, id: InstanceId) {
+        let origin = b.grid(id);
+        let range = b.grid_range(r);
+        let dir = b.range_direction(range);
+        let offsets = range
+            .grids
+            .iter()
+            .map(|g| {
+                let (x, y) = crate::engine::turned_up(
+                    ((g.col - origin.col) as f32, (g.row - origin.row) as f32),
+                    dir,
+                );
+                GridPosition {
+                    row: y as i32,
+                    col: x as i32,
+                }
+            })
+            .collect();
+        b.range_mut(r).shapes = crate::engine::RangeRow::new(offsets).boxes.to_vec();
+    }
+}
+impl RangeClass for Dminon {
+    fn init(&self, r: &mut Range, opts: &RangeOptions, _: &RangeTable) {
+        r.loaded = opts.id.clone();
+        r.grids = Arc::default();
+    }
+    fn initialized(&self, b: &mut BattleController, r: &crate::engine::RangeRef, id: InstanceId) {
+        use crate::engine::{BattleEvent::CharacterDirectionChanged, Listener, UnitEvent};
+        if !b.is_character(id) {
+            return;
+        }
+        if let Some(key) = b.grid_range(r).loaded.clone().filter(|k| !k.is_empty()) {
+            self.add(b, r, id, b.grid(id), &key);
+        }
+        Self::rebuild(b, r, id);
+        if b.grid_range(r).listening || b.unit(id).dummy {
+            return;
+        }
+        b.range_mut(r).listening = true;
+        let live = r.clone();
+        let change: Listener = Arc::new(move |b, (who, _)| {
+            if who == Some(id) {
+                Self::rebuild(b, &live, id);
+                b.range_changed(id);
+            }
+        });
+        b.events.listen(CharacterDirectionChanged, false, &change);
+        let live = r.clone();
+        let finish: Listener = Arc::new(move |b, _| {
+            b.events.forget(CharacterDirectionChanged, &change);
+            b.range_mut(&live).listening = false;
+        });
+        b.unit_mut(id)
+            .events
+            .listen(UnitEvent::Finish, true, &finish);
+    }
+    fn use_origin(&self) -> bool {
+        false
+    }
+    fn update_options(
+        &self,
+        b: &mut BattleController,
+        r: &crate::engine::RangeRef,
+        _: &RangeOptions,
+    ) {
+        if let Some(id) = b.grid_range(r).owner.lock(b) {
+            Self::rebuild(b, r, id);
+        }
+    }
+    fn add_pattern(
+        &self,
+        b: &mut BattleController,
+        r: &crate::engine::RangeRef,
+        at: GridPosition,
+        key: &str,
+    ) -> bool {
+        let Some(id) = b.grid_range(r).owner.lock(b) else {
+            return false;
+        };
+        if self.add(b, r, id, at, key) {
+            Self::rebuild(b, r, id);
+            b.range_changed(id);
+        }
+        true
+    }
+    fn find_tiles(&self, _: &BattleController, r: &Range, _: Vec2) -> Vec<GridPosition> {
+        r.grids.to_vec()
+    }
+}
+
+/// The classes of ranges use the colliders of their own object first.
 #[derive(Debug, Default)]
 pub(crate) struct Colliders {
     pub validators: [Option<crate::engine::Validator>; 2],

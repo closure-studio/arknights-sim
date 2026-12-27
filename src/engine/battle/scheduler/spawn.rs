@@ -1,5 +1,5 @@
 use super::{ActionRef, B, EnemyItem, I, Sid};
-use crate::engine::{Blackboard, Enemy, heap::Handle};
+use crate::engine::{Enemy, heap::Handle};
 use crate::entity::TalentInstance;
 use crate::stage::route::RouteRef;
 use crate::trace::Event;
@@ -13,7 +13,7 @@ pub(crate) struct Options {
     pub serial: u32,
     pub summon: bool,
     pub hidden_group: Option<Arc<str>>,
-    pub extra_meta: Option<Handle<Blackboard>>,
+    pub extra_meta: Option<Handle<Box<dyn crate::entity::PartState>>>,
     pub action: Option<ActionRef>,
     pub valid_count: Option<i32>,
 }
@@ -189,18 +189,20 @@ impl B {
         if harmless {
             Arc::make_mut(&mut enemy.data).life_reduction = 0;
         }
-        // Spawn 2B7E9B4: what it is told before Init.
-        enemy.options = options;
         enemy.unit.map_layer = snapshot.layer;
         self.place_enemy(id, enemy);
+        self.start_enemy(id, route, options);
+        Some(id)
+    }
+    pub(crate) fn common_start_enemy(&mut self, id: I, route: RouteRef, options: Options) {
+        self.enemy_mut(id).options = options;
         let mode = self.stage().routes.get(&route).data.mode;
         self.init_enemy(id, route);
-        let motion = item.entry.data.motion;
+        let motion = self.enemy(id).data.motion;
         if mode != motion {
             self.change_path(id, motion);
         }
         self.bear_enemy(id);
-        Some(id)
     }
     pub(crate) fn spawn_error(&mut self, key: &str) {
         // 26D8940: the alert requests an exit, not a synchronous loss.

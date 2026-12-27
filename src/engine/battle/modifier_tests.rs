@@ -665,6 +665,51 @@ fn a_hit_that_ignores_its_misses_is_not_evaded() {
 }
 
 /// It takes everything that is no heal, with no number.
+#[test]
+fn shields_sum_dynamic_by_source_not_damage_mask() {
+    use super::node_tests::{run, shipped_act, with};
+    let (mut b, a, id) = neighbours();
+    let shield = |key, value, mask| {
+        with(
+            buff(key, &[]),
+            &[(
+                BuffEvent::TakeDamage,
+                vec![
+                    block().but("_showShieldUI", json!(false)),
+                    block()
+                        .but("_damageMask", json!(mask))
+                        .with("dynamic", value),
+                    block(),
+                ],
+            )],
+        )
+    };
+    let first = b.put(id, Some(id), shield("one", 7., "MAGICAL"));
+    b.put(id, Some(a), shield("two", 11., "PHYSICAL"));
+    assert_eq!(b.unit(id).buffs.state(first).unwrap().shield_mask, Some(4));
+    let filter = shipped_act("mcnist_t_2", "FilterByShieldValue")
+        .but("_condType", json!("EQUALS"))
+        .but("_filterHostOrToken", json!(false))
+        .but("_shieldValue", json!(7.));
+    assert!(run(&mut b, id, first, std::slice::from_ref(&filter)));
+    let mut fork = b.clone();
+    fork.end_buff(id, first);
+    assert!(run(
+        &mut fork,
+        id,
+        first,
+        &[filter.clone().but("_shieldValue", json!(0.))]
+    ));
+    assert!(run(
+        &mut b,
+        id,
+        first,
+        &[filter
+            .but("_enableFilterSource", json!(false))
+            .but("_shieldValue", json!(18.))]
+    ));
+}
+
 fn block() -> Act {
     let fields = json!({
         "_filterDamageType": false,

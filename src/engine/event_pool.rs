@@ -86,6 +86,7 @@ pub(crate) enum BattleEvent {
     EnemyReachedExit,
     EnemyRecycled,
     CharacterLocate,
+    CharacterDirectionChanged,
     BeforeApplyingModifier,
     ApplyingModifier,
     AppliedModifier,

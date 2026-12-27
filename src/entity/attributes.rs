@@ -155,6 +155,29 @@ pub(crate) struct Terms {
     pub final_scaler: Fp,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AttributeSnapshot([Fp; 9]);
+
+impl AttributeSnapshot {
+    const FIELDS: [Attribute; 9] = [
+        Attribute::MaxHp,
+        Attribute::Atk,
+        Attribute::Def,
+        Attribute::Res,
+        Attribute::Cost,
+        Attribute::BlockCnt,
+        Attribute::AttackSpeed,
+        Attribute::BaseAttackTime,
+        Attribute::RespawnTime,
+    ];
+    pub fn get(&self, attr: Attribute) -> Option<Fp> {
+        Self::FIELDS
+            .iter()
+            .position(|&a| a == attr)
+            .map(|i| self.0[i])
+    }
+}
+
 impl Terms {
     pub fn of(&mut self, operation: Operation) -> &mut Fp {
         match operation {
@@ -242,22 +265,14 @@ impl Attributes {
     pub fn get(&self, attribute: Attribute, buffs: &Buffs) -> Fp {
         *self.now[attribute as usize].get_or_init(|| self.calculate(attribute, buffs))
     }
-    /// RuntimeAttributesSnapshot.TakeSnapshot 2A172AC reads these nine, which are not dirty any more. What it
-    /// keeps of them comes with P6.
-    pub fn take_snapshot(&self, buffs: &Buffs) {
-        for attribute in [
-            Attribute::MaxHp,
-            Attribute::Atk,
-            Attribute::Def,
-            Attribute::Res,
-            Attribute::Cost,
-            Attribute::BlockCnt,
-            Attribute::AttackSpeed,
-            Attribute::BaseAttackTime,
-            Attribute::RespawnTime,
-        ] {
-            self.get(attribute, buffs);
-        }
+    pub fn take_snapshot(&self, buffs: &Buffs) -> AttributeSnapshot {
+        AttributeSnapshot(AttributeSnapshot::FIELDS.map(|attribute| {
+            let value = self.get(attribute, buffs);
+            match attribute {
+                Attribute::Cost | Attribute::BlockCnt | Attribute::RespawnTime => value.round(),
+                _ => value,
+            }
+        }))
     }
     /// The value that was read last, whether it is dirty or not.
     pub fn cached(&self, attribute: Attribute) -> Fp {

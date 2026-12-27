@@ -48,6 +48,10 @@ pub(crate) struct BuffState {
     source: Option<ObjectPtr>,
     /// Of which ability it is (273E264).
     ability: Option<AbilityPtr>,
+    pub projectile: Option<ObjectPtr>,
+    pub saved: super::attributes::AttributeSnapshot,
+    pub shield_mask: Option<u32>,
+    pub triggerable: bool,
     pub data: Arc<BuffData>,
     /// Buff.blackboard, which is its own from its creation on.
     board: BoardRef,
@@ -111,6 +115,7 @@ pub(crate) struct BuffState {
 pub(crate) struct Given {
     pub source: Option<ObjectPtr>,
     pub ability: Option<AbilityPtr>,
+    pub projectile: Option<ObjectPtr>,
     pub group: Option<String>,
     /// Whether its unit is an enemy with a mass level of 4 or more, which is off the ground or bound to it for
     /// half the time (_ModifyLifeTimeFinally 273FF20).
@@ -149,6 +154,13 @@ impl BuffState {
             uid,
             source: given.source,
             ability: given.ability,
+            projectile: given.projectile,
+            saved: Default::default(),
+            shield_mask: template
+                .lists
+                .get(&BuffEvent::TakeDamage)
+                .and_then(|list| list.nodes().find_map(|n| n.shield_mask())),
+            triggerable: triggers > 0,
             data: Arc::clone(data),
             board: own,
             lists: Lists::clone(&template.lists),
@@ -310,6 +322,14 @@ impl Buffs {
     /// (274E838).
     pub fn mapped(&self, uid: u32) -> bool {
         self.uids.contains(&uid)
+    }
+    pub fn state(&self, uid: u32) -> Option<&BuffState> {
+        self.objects.get(&uid)
+    }
+    pub fn save_attributes(&mut self, uid: u32, snapshot: super::attributes::AttributeSnapshot) {
+        if let Some(buff) = self.objects.get_mut(&uid) {
+            buff.saved = snapshot;
+        }
     }
     pub fn source(&self, uid: u32) -> Option<ObjectPtr> {
         self.objects.get(&uid)?.source
@@ -738,17 +758,26 @@ impl Buffs {
     /// this way, whatever its stack, until that changes (27402D0-7C). It is taken as it is, a scaler as a
     /// factor (2742680). Nothing happens if it adds as much already (27434A8). Returns whether its unit has
     /// anything to update, which it has not while the buff does not act (274254C).
-    pub fn set_term(&mut self, uid: u32, new: AttributeModifier) -> bool {
+    pub fn update_terms(
+        &mut self,
+        uid: u32,
+        attr: Attribute,
+        update: impl FnOnce(&mut Terms),
+    ) -> bool {
         let Some(buff) = self.objects.get_mut(&uid) else {
             return false;
         };
-        let mut terms = buff.terms.get(&new.attribute).copied().unwrap_or_default();
-        let own = terms.of(new.operation);
-        if own.near(new.value) {
+        let old = buff.terms.get(&attr).copied().unwrap_or_default();
+        let mut terms = old;
+        update(&mut terms);
+        if old.addition.near(terms.addition)
+            && old.multiplier.near(terms.multiplier)
+            && old.final_addition.near(terms.final_addition)
+            && old.final_scaler.near(terms.final_scaler)
+        {
             return false;
         }
-        *own = new.value;
-        buff.terms.insert(new.attribute, terms);
+        buff.terms.insert(attr, terms);
         buff.enabled
     }
     /// ClearInvalidElementsIfNotLoop 274BE3C.
@@ -806,6 +835,13 @@ impl Buffs {
         if let Some(buff) = self.objects.get_mut(&uid) {
             buff.timer.make_ready();
         }
+    }
+    pub fn begin_trigger(&mut self, uid: u32) -> bool {
+        let Some(buff) = self.objects.get_mut(&uid).filter(|b| b.enabled) else {
+            return false;
+        };
+        buff.triggerable = buff.triggers > 1;
+        true
     }
     /// It has triggered (27418CC).
     pub fn triggered(&mut self, uid: u32) {

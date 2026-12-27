@@ -455,6 +455,8 @@ pub(super) struct CharacterRow<'a> {
     pub token_key: Option<String>,
     pub sub_profession: &'a str,
     pub(super) profession: &'a str,
+    pub(super) position: i32,
+    pub(super) rarity: u8,
     pub(super) range_id: Option<&'a str>,
     pub(super) frames: KeyFrames<Frame>,
     pub(super) favor: Option<KeyFrames<Frame>>,
@@ -638,7 +640,11 @@ impl MemberTables {
         row.leave(&["skills"]); // Read with the skill that the member brings.
         row.ignore(Unused::Battle, CHARACTER_SHOWN);
         // The validators and card filters that ask for them (2B4B988, 2B4BA34, 31CFAF4, 31CBDC0).
-        row.ignore(Unused::P6, &["position", "rarity"]);
+        let position = row.mask("position", crate::parts::target::options::BUILDABLE)?;
+        let rarity = row.int("rarity")?;
+        if !(0..6).contains(&rarity) {
+            return Err(row.reject("rarity", Data("require a RarityRank from 0 to 5")));
+        }
         row.close();
         let own = phase.map(|(mut phase, _)| {
             let range = phase.get("rangeId").and_then(|id| id.nullable_string());
@@ -753,6 +759,8 @@ impl MemberTables {
             token_key,
             sub_profession,
             profession: profession?,
+            position,
+            rarity: rarity as u8,
             range_id: range_id?,
             frames,
             favor: favor?,

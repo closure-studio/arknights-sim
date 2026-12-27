@@ -79,6 +79,32 @@ fn automatic_attach_waits_until_the_tick_after_expiry() {
 }
 
 #[test]
+fn end_toggle_locks_local_click_until_entry_or_interrupt() {
+    use crate::parts::{SKILLS, find};
+    for (name, advanced) in [
+        ("ToggleSkillWithEndAnimation", false),
+        ("NothinAdvancedToggleSkill", true),
+    ] {
+        let (mut b, id) = charged();
+        let data = json!({"_endAnim":"Idle","_switchToMode":0,"_switchToModeDown":false,"_downMode":0,"_restartFSM":false,"_useAbilityHandleToggle":true});
+        let class = super::search_tests::part(&data, find(SKILLS, name).unwrap());
+        b.skill_mut(id).class = class.clone();
+        b.skill_mut(id).state.toggled = true;
+        assert_eq!(class.begin_key(&b, id).as_deref(), Some("Idle"));
+        assert_eq!(class.can_cast_check(&b, id), !advanced);
+        assert!(b.op_trig_skill(id, false, false));
+        assert!(b.skill(id).state.beginning);
+        let mut fork = b.clone();
+        assert!(!b.op_trig_skill(id, false, false));
+        fork.interrupt_skill(id);
+        assert!(!fork.skill(id).state.beginning);
+        assert!(b.skill(id).state.beginning);
+        super::side_tests::advance_until(&mut b, |b| !b.skill(id).state.beginning);
+        assert!(!b.skill(id).state.toggled);
+    }
+}
+
+#[test]
 fn toggle_attachment_alone_does_not_stop_recovery() {
     let (mut b, id) = charged();
     let class = skill_part("sktok_spawnp", &[("_useAbilityHandleToggle", json!(1))]).class;

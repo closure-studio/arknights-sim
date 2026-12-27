@@ -151,6 +151,10 @@ pub struct Enemy {
     pub(crate) tracer: Option<AbilityRef>,
     /// By [`Slot`].
     pub(crate) cursors: [Option<Cursor>; 5],
+    pub(crate) original_end: GridPosition,
+    pub(crate) cached_route: Option<crate::stage::route::RouteRef>,
+    pub(crate) cached_index: Option<usize>,
+    pub(crate) combat_interrupted: bool,
     pub(crate) steering: Steering,
     pub(crate) height: Height,
     /// How high it is, which is z of its place.
@@ -252,6 +256,10 @@ impl Enemy {
             cont_dir: (0., 0.),
             tracer: None,
             cursors: Default::default(),
+            original_end: GridPosition { row: 0, col: 0 },
+            cached_route: None,
+            cached_index: None,
+            combat_interrupted: false,
             steering: Steering::new(&prefab.controller),
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
@@ -312,6 +320,7 @@ impl Enemy {
         );
         let start = route.start.center();
         self.place((start.0 + offset.0, start.1 + offset.1));
+        self.original_end = route.end;
         (self.path, self.motion) = (route.mode, route.mode);
         self.begin_moving(anchor);
         offset

@@ -55,6 +55,16 @@ impl BattleController {
         let side = if self.unit(id).left { -0.5 } else { 0.5 };
         self.face_to(id, (side, -1.), forced, false);
     }
+    pub(crate) fn try_face_idle(&mut self, id: InstanceId) {
+        let ch = self.character(id);
+        if ch.idle_locks.is_empty()
+            && ch.unit.block.list.is_empty()
+            && self.clip_time(id, "Idle").is_some()
+        {
+            self.face_to(id, ch.deployment(), false, true);
+        }
+    }
+
     pub(crate) fn face_direction(&mut self, id: InstanceId, forced: bool) {
         let to = DIRECTIONS[usize::from(self.unit(id).direction)];
         self.face_to(id, to, forced, false);

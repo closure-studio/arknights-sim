@@ -34,6 +34,18 @@ pub(super) const UNIT_TYPES: &[(&str, i32)] = &[
     ("TOKEN", 4),
     ("ALL", 7),
 ];
+pub(crate) const BUILDABLE: &[(&str, i32)] =
+    &[("NONE", 0), ("MELEE", 1), ("RANGED", 2), ("ALL", 3)];
+pub(crate) const RARITIES: &[(&str, i32)] = &[
+    ("NONE", 0),
+    ("TIER_1", 1),
+    ("TIER_2", 2),
+    ("TIER_3", 4),
+    ("TIER_4", 8),
+    ("TIER_5", 16),
+    ("TIER_6", 32),
+    ("ALL", 63),
+];
 pub(crate) const PROFESSIONS: &[(&str, i32)] = &[
     ("NONE", 0),
     ("WARRIOR", 1),

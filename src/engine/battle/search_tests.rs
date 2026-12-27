@@ -596,6 +596,126 @@ fn a_range_loads_the_boxes_that_its_ability_names() {
 }
 
 #[test]
+fn parallel_extends_children_before_its_own_range() {
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let mut searches = Searches::clone(&b.unit(id).searches);
+    let key = crate::stage::prefab::shipped::shipped_selector(
+        "tests/prefab_data",
+        "enemy/enemy_10003_trwlpl",
+        -1100245627121295810,
+        &mut searches,
+    );
+    let (_, opts) = Finder::circle(2., json!({})).add(&mut searches);
+    b.unit_mut(id).searches = Arc::new(searches);
+    b.set_up_searches(id);
+    let s = b.unit(id).selectors[key.0].clone();
+    b.reset_selector(&s, &opts, None);
+    assert_eq!(b.selector(&s).children.len(), 3);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let l: crate::engine::Listener = Arc::new(move |_, (who, _)| seen.lock().unwrap().push(who));
+    b.events
+        .listen(crate::engine::BattleEvent::RangeChanged, false, &l);
+    let mut fork = b.clone();
+    fork.extend_selector(&s, Fp::from(1));
+    assert_eq!(*calls.lock().unwrap(), [Some(id); 4]);
+    let class = tiles(json!({}), json!({"_ignoreHitRange":true})).class;
+    let left = Finder::new(class.clone(), square((0., 0.5), (0.9, 1.9))).give(&mut b, id);
+    let right = Finder::new(class, square((0., 1.5), (0.9, 1.9))).give(&mut b, id);
+    b.selector_mut(&s).children = vec![left, right];
+    b.selector_mut(&s).range = None;
+    b.selector_mut(&s).given.most = 3;
+    assert_eq!(b.find_tiles(&s), [tile(3, 5), tile(4, 5), tile(5, 5)]);
+}
+
+#[test]
+fn selector_excludes_until_the_explicit_clear() {
+    use super::ability_component_tests::{basic, install, spec};
+    use super::node_tests::{run, shipped_act};
+    let (mut b, id, [one, two]) = field([(5., 4.), (5., 3.5)]);
+    let mut searches = Searches::clone(&b.unit(id).searches);
+    let (key, _) = Finder::circle(2., json!({"_maxNum":2})).add(&mut searches);
+    b.unit_mut(id).searches = Arc::new(searches);
+    b.set_up_searches(id);
+    let mut data = spec(basic());
+    data.selector = Some(key);
+    let a = install(&mut b, id, data);
+    let s = b.ability_selector(&a).unwrap();
+    b.exclude_target(&s, one);
+    b.exclude_target(&s, one);
+    let mut fork = b.clone();
+    assert_eq!(fork.find_targets(&s).unwrap(), [two]);
+    let check = shipped_act(
+        "halfIdle_lhgras_function",
+        "HalfIdleCheckHasCertainTargetUseAbilitySelector",
+    )
+    .says("ability_name", "ability")
+    .with("cnt", 2.);
+    assert!(!run(&mut fork, id, 0, &[check]));
+    assert_eq!(fork.find_targets(&s).unwrap().len(), 2);
+    assert_eq!(b.find_targets(&s).unwrap(), [two]);
+}
+
+#[test]
+fn direction_rebuilds_world_grids_only_for_the_owner() {
+    let (mut b, id, [other, ..]) = field([(5., 4.), (5., 3.5)]);
+    let mut finder = Finder::all("DminonS3Range", json!({"_includeAnchorItself":true}));
+    finder.options.id = Some("0-1".into());
+    let a = finder.give(&mut b, id);
+    let r = b.selector(&a).range.clone().unwrap();
+    let before = b.find_tiles_in_range(&r, (5., 3.));
+    assert!(!before.is_empty());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let records = seen.clone();
+    let l: crate::engine::Listener =
+        Arc::new(move |b, (who, _)| records.lock().unwrap().push(b.unit(who.unwrap()).direction));
+    b.events.listen(
+        crate::engine::BattleEvent::CharacterDirectionChanged,
+        false,
+        &l,
+    );
+    b.set_direction(id, 1);
+    b.set_direction(id, 1);
+    b.set_direction(other, 1);
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(b.find_tiles_in_range(&r, (5., 3.)), before);
+    b.events
+        .forget(crate::engine::BattleEvent::CharacterDirectionChanged, &l);
+    b.set_direction(id, 2);
+    assert_eq!(*seen.lock().unwrap(), [1]);
+    assert!(b.grid_range(&r).listening);
+    b.finish_me(id, Reason::Withdraw);
+    assert!(!b.grid_range(&r).listening);
+}
+
+#[test]
+fn option_refresh_and_grid_expansion_are_instance_local() {
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let finder = Finder::all("DminonS3Range", json!({"_includeAnchorItself":true}));
+    let s = finder.give(&mut b, id);
+    let r = b.selector(&s).range.clone().unwrap();
+    let mut fork = b.clone();
+    fork.range_mut(&r).origin = Some(round(1.));
+    assert!(fork.add_range_pattern(&r, tile(3, 7), ""));
+    assert!(fork.add_range_pattern(&r, tile(3, 7), ""));
+    fork.update_range_options(&r, &finder.options);
+    assert_eq!(fork.find_tiles_in_range(&r, (5., 3.)), [tile(3, 7)]);
+    assert!(fork.point_in_range(&r, (7., 3.), true));
+    assert!(b.find_tiles_in_range(&r, (5., 3.)).is_empty());
+    let s = Finder::circle(1., json!({})).give(&mut b, id);
+    let r = b.selector(&s).range.clone().unwrap();
+    b.update_range_options(
+        &r,
+        &RangeOptions {
+            id: None,
+            radius: 2.,
+        },
+    );
+    assert!(!b.point_in_range(&r, (6.5, 3.), true));
+    assert!(b.point_in_range(&r, (6.5, 3.), false));
+}
+
+#[test]
 fn group_passes_input_and_verifies_only_the_filtered_head() {
     let (mut b, owner, [first, second]) = field([(5., 4.), (5., 3.5)]);
     let mut searches = Searches::clone(&b.unit(owner).searches);

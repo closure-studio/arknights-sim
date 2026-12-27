@@ -315,16 +315,20 @@ impl Flags {
         self.has_beside(flag, Spared::NONE)
     }
     /// GetAbnormalFlagWithImmune 2700D20: it must hold without the flag, and again without the combinations.
+    pub fn combo_immune(&self, mask: u64) -> bool {
+        self.combo_immunes.any(mask)
+    }
+    pub fn combo(&self, mask: u64, strict: bool) -> bool {
+        let has = |bit| self.combos.any(bit) && !self.combo_immune(bit);
+        has(mask) || !strict && mask == SLEEPING && has(1 << 3)
+    }
     pub fn has_beside(&self, flag: Flag, spared: Spared) -> bool {
         let own = flag.bit();
         let combos = |spared: u64| {
             let mut combos = COMBOS.iter().enumerate();
             combos.any(|(number, (_, brings))| {
                 let combo = 1 << number;
-                brings & own != 0
-                    && spared & combo == 0
-                    && self.combos.any(combo)
-                    && !self.combo_immunes.any(combo)
+                brings & own != 0 && spared & combo == 0 && self.combo(combo, true)
             })
         };
         let alone = self.flags.any(own) && !self.immunes.any(own);

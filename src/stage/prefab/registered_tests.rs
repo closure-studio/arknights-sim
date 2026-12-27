@@ -338,10 +338,20 @@ fn shipped_skill_components_and_nodes() {
             Ok(())
         })
         .unwrap();
-    let absent = [(
-        "UnlockCharacterSkillProgress",
-        "no instance in the exported action arrays or buff templates",
-    )];
+    let absent = [
+        (
+            "ToggleSkillWithEndAnimation",
+            "skchr_lolxh_1.json is not in the selected export",
+        ),
+        (
+            "NothinAdvancedToggleSkill",
+            "skchr_nothin_2.json is not in the selected export",
+        ),
+        (
+            "UnlockCharacterSkillProgress",
+            "no instance in the exported action arrays or buff templates",
+        ),
+    ];
     for (name, row) in totals {
         eprintln!("class {name} {} {:?}", row.loaded, row.refused);
         if row.loaded == 0

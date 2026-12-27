@@ -99,6 +99,18 @@ impl Deck {
     }
 }
 impl Card {
+    pub fn reset_respawn(&mut self, wait: bool) {
+        self.timer_period = Fp::from(
+            self.snapshot
+                .int(crate::entity::Attribute::RespawnTime)
+                .max(0),
+        );
+        self.remaining = Some(if wait {
+            self.timer_period
+        } else {
+            Fp::default()
+        });
+    }
     pub fn restart(&mut self) {
         self.timer_period = self.period;
         self.remaining = Some(self.period);
@@ -234,7 +246,7 @@ impl BattleController {
         }
         self.find_card(c.side, uid)
     }
-    pub(super) fn transition(&mut self, c: CardRef, to: State) {
+    pub(crate) fn transition(&mut self, c: CardRef, to: State) {
         let from = self.card(c).state;
         if from == to {
             return;
@@ -258,16 +270,7 @@ impl BattleController {
             assert_eq!(talents.len(), self.unit(id).talents.len());
             self.assign_talents(id, self.unit(id).dummy, Some(talents));
         }
-        if self.unit(id).dummy {
-            return;
-        }
-        self.remove_dynamic(id, |_, _, _| true);
-        for row in &rows.dynamics {
-            self.register_dynamic(id, row.name.clone(), &row.data, row.at_root, |b, _| {
-                let parts = b.make_abilities(id, &row.graph);
-                Some(parts[row.root.0].clone())
-            });
-        }
+        self.assign_dynamic(id, &rows.dynamics);
     }
     /// MakeDummy (279B320/B92C). Both passes use real pool handles. The trace starts after load.
     fn preview(&mut self, c: CardRef, first: bool, modifiers: &mut Vec<(CardRef, TalentSpec)>) {
@@ -428,9 +431,12 @@ impl BattleController {
         crate::sort::legacy_sort(&mut order, |a, b| key(*a).cmp(&key(*b)));
         self.running_game().player_mut(side).deck.order = order;
     }
-    pub(crate) fn card_board(&mut self, c: CardRef) -> &mut crate::engine::Blackboard {
+    pub(crate) fn card_shared(&mut self, c: CardRef) -> &mut super::player::SharedData {
         let data = self.card(c).data;
-        &mut self.running_game().players.shared[data].board
+        &mut self.running_game().players.shared[data]
+    }
+    pub(crate) fn card_board(&mut self, c: CardRef) -> &mut crate::engine::Blackboard {
+        &mut self.card_shared(c).board
     }
     pub(crate) fn override_prices(
         &mut self,

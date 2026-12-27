@@ -11,8 +11,8 @@ use std::path::Path;
 /// Its only prefab, enemy_1236_bouncy_3, has a collider with a material that is not exported.
 const WITHOUT_MATERIAL: [&str; 1] = ["BounceEnemy"];
 
-/// The move controller that only TeamSideEnemy and ArkDexEnemy have, classes of P6.
-const OF_OTHER_UNITS: [&str; 1] = ["SeparateMoveController"];
+/// The movement controller of the race is separate from the unit's spawn and dynamic assignment.
+const OF_OTHER_UNITS: [&str; 1] = ["RacingEnemy"];
 
 /// Every class of the tables that only enemies use is read from a shipped prefab, with all that its unit has at
 /// its root. The abilities and the nodes beside it are another question, which `GameData::load_enemy` answers.

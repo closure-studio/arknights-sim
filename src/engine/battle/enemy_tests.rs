@@ -30,6 +30,8 @@ use crate::stage::route::{CheckpointData, RouteData};
 use serde_json::json;
 use std::sync::Arc;
 
+mod services;
+
 const HOUND: &str = "enemy_1000_gopro_2";
 const RIGHT: Vec2 = (1., 0.);
 

@@ -310,6 +310,9 @@ impl BattleController {
 
     /// OnProjectileBorn 29EB028.
     fn shot_born(&mut self, id: InstanceId) {
+        self.shot(id).data.class.clone().born(self, id);
+    }
+    pub(crate) fn common_shot_born(&mut self, id: InstanceId) {
         self.born(id, |battle, id| {
             battle.run_shot_actions(id, ProjectileEvent::Born, None);
             if let Some(source) = battle

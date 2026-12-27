@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default)]
 pub(crate) struct SharedData {
     pub board: Blackboard,
+    // 29F1130: a projectile keeps this object even if the card replaces the slot.
+    pub extra: Option<crate::engine::heap::Handle<Box<dyn crate::entity::PartState>>>,
     pub skill_count: i32,
     pub build_count: i32,
     pub death_count: i32,

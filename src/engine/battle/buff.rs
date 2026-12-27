@@ -90,12 +90,13 @@ impl BattleController {
         group: Option<String>,
         data: &Arc<BuffData>,
         board: crate::engine::Blackboard,
-        ability: Option<&AbilityPtr>,
+        (ability, projectile): (Option<&AbilityPtr>, Option<ObjectPtr>),
     ) -> BuffState {
         let run = Arc::clone(&self.running_game().run);
         let given = Given {
             source: source.map(|id| ObjectPtr::new(self, id)),
             ability: ability.cloned(),
+            projectile,
             group,
             heavy: self.is_enemy(target) && self.unit(target).mass_level() >= 4,
             slows: data.is_resistable() && data.template.as_ref() != Some(&run.stage.slowing),
@@ -112,10 +113,10 @@ impl BattleController {
         let board = (self.boards.get(&copy), copy.clone());
         let source = source.and_then(|id| self.any_unit(id));
         let has = |attribute| Some(source?.get(attribute));
-        let new = BuffState::reset(uid, given, data, board, has, template);
+        let mut new = BuffState::reset(uid, given, data, board, has, template);
         // 274070C, before it is among the buffs of its unit.
         if let Some(source) = source {
-            source.attributes.take_snapshot(&source.buffs);
+            new.saved = source.attributes.take_snapshot(&source.buffs);
         }
         new
     }
@@ -186,7 +187,15 @@ impl BattleController {
         ability: Option<&AbilityPtr>,
     ) -> Option<BuffId> {
         let board = data.join_boards(self.boards.get(board), extra.map(|b| self.boards.get(b)));
-        self.create_buff((target, source), data, board, ability)
+        self.create_buff((target, source), data, board, ability, None)
+    }
+
+    pub(crate) fn buff_projectile(&self, BuffId { target, uid }: BuffId) -> Option<ObjectPtr> {
+        self.any_unit(target)?
+            .buffs
+            .state(uid)?
+            .projectile
+            .filter(|p| p.lock(self).is_some())
     }
 
     /// The ability of a buff, which can be gone by now.
@@ -202,14 +211,15 @@ impl BattleController {
         ability: Option<&AbilityPtr>,
     ) -> Option<BuffId> {
         let board = given.data.join(&given.board);
-        self.create_buff((target, source), &given.data, board, ability)
+        self.create_buff((target, source), &given.data, board, ability, None)
     }
-    fn create_buff(
+    pub(crate) fn create_buff(
         &mut self,
         (target, source): (InstanceId, Option<InstanceId>),
         data: &Arc<BuffData>,
         board: crate::engine::Blackboard,
         ability: Option<&AbilityPtr>,
+        projectile: Option<ObjectPtr>,
     ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
@@ -225,7 +235,7 @@ impl BattleController {
         let operator = source.filter(|&id| !self.is_enemy(id));
         let card = operator.map(|id| self.character(id).card_uid);
         let group = self.unit_mut(target).buffs.group_key(data, card);
-        let next = self.reset_buff((target, source), group, data, board, ability);
+        let next = self.reset_buff((target, source), group, data, board, (ability, projectile));
         if data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
             return None;
         }
@@ -276,9 +286,8 @@ impl BattleController {
         match joined {
             Joined::Stacks(uid) => self.restack_buff(BuffId { target, uid }),
             Joined::Assigns(first) => {
-                let unit = self.unit(target);
-                self.take_snapshot(&unit.buffs, first, (target, &unit.attributes));
-                let buffs = std::mem::take(&mut self.unit_mut(target).buffs);
+                let mut buffs = std::mem::take(&mut self.unit_mut(target).buffs);
+                self.take_snapshot(&mut buffs, first, (target, &self.unit(target).attributes));
                 self.assign_board(&buffs, uid, first);
                 self.unit_mut(target).buffs = buffs;
             }
@@ -469,6 +478,9 @@ impl BattleController {
 
     /// Buff.OnTrigger 2741800.
     pub(super) fn trigger_buff(&mut self, buff: BuffId) {
+        if !self.unit_mut(buff.target).buffs.begin_trigger(buff.uid) {
+            return;
+        }
         self.run_buff(BuffEvent::BuffTrigger, buff);
         self.emit_buff(UnitEvent::BuffTrigger, buff);
         self.unit_mut(buff.target).buffs.triggered(buff.uid);
