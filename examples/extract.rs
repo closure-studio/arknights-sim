@@ -1,6 +1,7 @@
 //! Rewrites the reference directory from the accepted native probe runs.
 //!
 //! usage: extract <raw root> <reference dir>
+//!        extract --batch <run dir> <new trace dir>
 //!
 //! `<raw root>/<run>/probe/events.jsonl` holds one JSON array per line. Control rows start
 //! with a string tag; numbered rows are `[seq, battle, frame, phase, kind, payload...]`, with
@@ -343,7 +344,7 @@ impl Row {
 }
 
 struct Battle {
-    stage: &'static str,
+    stage: String,
     rows: HashMap<&'static str, Vec<Row>>,
     spawn_returns: Vec<Row>,
     ticks: usize,
@@ -415,11 +416,11 @@ fn is_spawn_return(row: &Row) -> bool {
         && row.0.get(8) == Some(&json!(0))
 }
 
-fn read_run(path: &Path, first: usize, stages: &'static [&'static str]) -> Result<Vec<Battle>> {
+fn read_run(path: &Path, first: usize, stages: &[&str]) -> Result<Vec<Battle>> {
     let mut battles: Vec<_> = stages
         .iter()
         .map(|&stage| Battle {
-            stage,
+            stage: stage.into(),
             rows: HashMap::new(),
             spawn_returns: Vec::new(),
             ticks: 0,
@@ -667,7 +668,7 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
     )?;
     Ok((
         Header {
-            stage_id: b.stage.into(),
+            stage_id: b.stage.clone(),
             seed,
             counter,
             input,
@@ -1832,34 +1833,81 @@ fn rewrite(dir: &Path, files: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
+fn render(battle: &Battle, case: &Value, task: &Value) -> Result<String> {
+    if case["stageId"] != battle.stage || task["stage_id"] != battle.stage {
+        return Err("input stage mismatch".into());
+    }
+    let trace = project(battle, inputs(case, task)?)?;
+    let text = trace.to_string();
+    if Trace::parse(&text)? != trace {
+        return Err("the written trace parses differently".into());
+    }
+    Ok(text)
+}
+
+fn extract(dir: &Path, selection: Option<(usize, &[&str])>) -> Result<Vec<(String, String)>> {
+    let run = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid run name")?;
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
+    let queue: Value = serde_json::from_slice(&fs::read(dir.join("queue.json"))?)?;
+    let listed;
+    let (first, stages) = if let Some(selected) = selection {
+        selected
+    } else {
+        let cases = manifest["cases"].as_array().ok_or("missing cases")?;
+        if cases.is_empty() || queue.as_array().map(Vec::len) != Some(cases.len()) {
+            return Err("expected one queue entry per case".into());
+        }
+        listed = cases
+            .iter()
+            .map(|case| {
+                case["stageId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && !s.contains(['/', '\\']))
+                    .ok_or("invalid stage id")
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        (0, listed.as_slice())
+    };
+    let path = dir.join("probe/events.jsonl");
+    let battles = read_run(&path, first, stages).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut files = Vec::new();
+    for (i, battle) in (first..).zip(&battles) {
+        let name = format!("{run}.{i}.{}.trace", battle.stage);
+        match render(battle, &manifest["cases"][i], &queue[i]) {
+            Ok(text) => files.push((name, text)),
+            Err(e) if selection.is_none() => eprintln!("{name}: {e}"),
+            Err(e) => return Err(format!("{name}: {e}").into()),
+        }
+    }
+    Ok(files)
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [mode, run, out] = args.as_slice() {
+        if mode == "--batch" {
+            let files = extract(Path::new(run), None)?;
+            if files.is_empty() {
+                return Err("no complete battles".into());
+            }
+            fs::create_dir(out)?;
+            for (name, text) in files {
+                fs::write(Path::new(out).join(name), text)?;
+            }
+            return Ok(());
+        }
+    }
     let [root, out] = args.as_slice() else {
-        return Err("usage: extract <raw root> <reference dir>".into());
+        return Err(
+            "usage: extract <raw root> <reference dir> | --batch <run dir> <new trace dir>".into(),
+        );
     };
     let mut files = Vec::new();
     for &(run, first, stages) in RUNS {
-        let dir = Path::new(root).join(run);
-        let manifest: Value = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
-        let queue: Value = serde_json::from_slice(&fs::read(dir.join("queue.json"))?)?;
-        let path = Path::new(root).join(run).join("probe/events.jsonl");
-        let battles =
-            read_run(&path, first, stages).map_err(|e| format!("{}: {e}", path.display()))?;
-        for (i, battle) in (first..).zip(&battles) {
-            let context = |e: Box<dyn Error>| format!("{run} battle {i} {}: {e}", battle.stage);
-            let case = &manifest["cases"][i];
-            if case["stageId"] != battle.stage || queue[i]["stage_id"] != battle.stage {
-                return Err(context("input stage mismatch".into()).into());
-            }
-            let input = inputs(case, &queue[i]).map_err(context)?;
-            let trace = project(battle, input).map_err(context)?;
-            let text = trace.to_string();
-            // The grammar owner must read back exactly what it wrote.
-            if Trace::parse(&text).map_err(|e| context(e.into()))? != trace {
-                return Err(context("the written trace parses differently".into()).into());
-            }
-            files.push((format!("{run}.{i}.{}.trace", battle.stage), text));
-        }
+        files.extend(extract(&Path::new(root).join(run), Some((first, stages)))?);
     }
     let out = Path::new(out);
     let (reordered, files): (Vec<_>, _) = files
@@ -1903,7 +1951,7 @@ mod tests {
         );
         let finish = row(json!([2, 0, 1, 3, "FinishGame"]));
         let mut battle = Battle {
-            stage: "test",
+            stage: "test".into(),
             rows: HashMap::from([
                 (
                     "animEvent",
@@ -1948,7 +1996,7 @@ mod tests {
     #[test]
     fn enemy_allocation_must_match_created_uid_not_just_count() {
         let battle = Battle {
-            stage: "test",
+            stage: "test".into(),
             rows: HashMap::from([
                 (
                     "routeIndex",
@@ -2004,7 +2052,7 @@ mod tests {
 [9000004,0,{frame},"outside","end"]"#
         );
         let mut battle = Battle {
-            stage: "test",
+            stage: "test".into(),
             rows: HashMap::new(),
             spawn_returns: vec![],
             ticks: frame,
@@ -2702,7 +2750,7 @@ mod tests {
         let records = |add: &str| {
             let parsed = |row| vec![Row(serde_json::from_str(row).unwrap())];
             let battle = Battle {
-                stage: "test",
+                stage: "test".into(),
                 rows: HashMap::from([("add54", parsed(add)), ("mark54", parsed(mark))]),
                 spawn_returns: vec![],
                 ticks: 0,
