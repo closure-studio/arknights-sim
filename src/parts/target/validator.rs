@@ -1,7 +1,7 @@
 //! The classes of validator that a run executes (appendix B of P5_BATTLE_FRAMEWORK.md).
 use super::options::target_options;
 use crate::engine::{
-    BattleController, Blackboard, Fp, InstanceId, ObjectPtr, Validator, ValidatorClass,
+    BattleController, Blackboard, By, Fp, InstanceId, ObjectPtr, Validator, ValidatorClass,
 };
 use crate::entity::States;
 use crate::read::{Fields, Result};
@@ -27,6 +27,59 @@ fn options(f: &mut dyn Fields, class: Arc<dyn ValidatorClass>) -> Result<Validat
         children: Vec::new(),
         options: Arc::new(options.expect("it has been read")),
     })
+}
+
+#[derive(Debug)]
+struct FilterBuff {
+    keys: Vec<String>,
+    exclude: bool,
+    from_owner: bool,
+    host: bool,
+}
+
+pub(in crate::parts) fn filter_buff(f: &mut dyn Fields) -> Result<Validator> {
+    let filter = FilterBuff {
+        keys: f.words("_buffs")?,
+        exclude: f.truth("_excludeKey")?,
+        from_owner: f.truth("_filterBuffSource")?,
+        host: f.truth("_hostAsTarget")?,
+    };
+    options(f, Arc::new(filter))
+}
+
+impl ValidatorClass for FilterBuff {
+    /// 2B4E36C: options test the original candidate; only the key lookup is inverted.
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let target = if !self.host {
+            Some(id)
+        } else if b.is_enemy(id) {
+            // Enemy.FetchHost 2B7FE50 searches both sides, including valid units without HP.
+            let uid = b.enemy(id).host_uid;
+            b.tables()
+                .all()
+                .iter()
+                .copied()
+                .find(|&unit| uid != 0 && b.instance_uid(unit) == uid)
+        } else {
+            b.fetch_host(id)
+        };
+        let Some(target) = target else { return false };
+        let by = if self.from_owner {
+            By::Only(owner)
+        } else {
+            By::Anyone
+        };
+        self.keys
+            .iter()
+            .any(|key| b.enabled_buffs(target, key, by).next().is_some())
+            != self.exclude
+    }
 }
 
 /// 2B4DFF8: the absent manager is a hard failure, outside the inversion.
