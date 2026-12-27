@@ -996,6 +996,33 @@ fn only_self_release_stops_the_block_slide_after_both_notices() {
     }
 }
 
+/// The rows of AddBlockee 2BB1FD4 and RemoveBlockee 2BB2630 are those of their return, after what their
+/// listeners did, with the volume that is left then (120-r1c0.3, seq 128475-128490).
+#[test]
+fn the_buffs_of_a_block_come_before_its_row() {
+    let (mut b, spot, id) = fight(|_, _| {});
+    b.release_from_blocker(id);
+    does(&mut b, spot, BuffEvent::OwnerBlockeeChanged, move |b, _| {
+        b.add_buff(spot, None, buff("heard", &[])).unwrap();
+    });
+    let from = b.trace().unwrap().len();
+    b.search_blockee_at_once(spot);
+    b.release_from_blocker(id);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows: Vec<_> = rows
+        .filter_map(|r| match &r.event {
+            Event::BuffOn { key, .. } => Some((key.as_str(), 0)),
+            Event::Block { volume, .. } => Some(("block", *volume)),
+            Event::Unblock { volume, .. } => Some(("unblock", *volume)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [("heard", 0), ("block", 1), ("heard", 0), ("unblock", 0)]
+    );
+}
+
 /// 2BB2630, 2B67FC4, 2BB2ACC, 2B8097C: whoever is let go of is told of it, listed or not; a check goes from the
 /// first and a release from the last; and the end of an older way forgets the newer one.
 #[test]
