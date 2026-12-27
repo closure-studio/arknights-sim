@@ -1239,12 +1239,7 @@ mod tests {
                 None,
                 Some("CharSearchBlockeeImmediate"),
             ),
-            (
-                "char_003_kalts",
-                0,
-                Some("token_10002_kalts_mon3tr"),
-                Some("BslimeTalent_1"),
-            ),
+            ("char_003_kalts", 0, Some("token_10002_kalts_mon3tr"), None),
             (
                 "char_108_silent",
                 1,

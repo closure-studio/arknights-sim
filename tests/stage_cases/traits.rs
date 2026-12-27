@@ -438,10 +438,7 @@ fn module_parts_use_the_ability_registry_then_check_their_templates() {
             "toddi",
             "addOrOverrideTalentDataBundle.candidates[0] template toddi_e_002[atk].eventToActions.ON_CALCULATE_DAMAGE[0].$type",
         ),
-        (
-            "tuye",
-            "overrideTraitDataBundle.candidates[0] template heal_scale_up[hpratio][LE].eventToActions.ON_OUTPUT_MODIFIER[1].$type",
-        ),
+        ("tuye", ""),
     ] {
         for level in 1..=3 {
             let mut cut = FIXTURE.clone();

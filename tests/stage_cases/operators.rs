@@ -373,7 +373,15 @@ fn exported_operators_load_or_name_the_missing_dependency() {
         ("char_209_ardign", &[""; 3]),
         (PLUME, &[""; 3]),
         ("char_211_adnach", &[""; 3]),
-        ("char_363_toddi", &["", "", "", "skchr_toddi_2"]),
+        (
+            "char_363_toddi",
+            &[
+                "",
+                "talents[0].candidates[2] template filtertag_enhance",
+                "talents[0].candidates[2] template filtertag_enhance",
+                "skchr_toddi_2",
+            ],
+        ),
         (
             "char_464_cement",
             &[
@@ -387,7 +395,7 @@ fn exported_operators_load_or_name_the_missing_dependency() {
             "char_402_tuye",
             &[
                 "",
-                "AdvancedCompoundToggleChecker",
+                "talents[0].candidates[2] template tuye_tal[atk_scale_up]",
                 "SetAttributeAsDynamicVar",
                 "BuffTriggerEventCounter",
             ],
