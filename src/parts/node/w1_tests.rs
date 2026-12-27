@@ -11,6 +11,8 @@ use crate::stage::prefab::shipped::{LEVEL_INPUTS, pick};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod boards;
+
 const FILE: &str = "data/battle/buff_template_data.json";
 
 fn row(key: &str, name: &str) -> Value {
@@ -56,6 +58,22 @@ fn owner() -> (Battle, InstanceId, Snapshot) {
     s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
     assert!(s.buff.is_some());
     (b, id, s)
+}
+
+fn buff_board(b: &Battle, s: &Snapshot) -> crate::engine::BoardRef {
+    let buff = s.buff.unwrap();
+    b.unit(buff.target).buffs.board(buff.uid).unwrap().clone()
+}
+
+fn extra(b: &mut Battle, id: InstanceId, key: &str) -> crate::engine::BoardRef {
+    let buff = crate::engine::Buff {
+        key: key.into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let own = b.add_buff(id, Some(id), buff).unwrap().unwrap();
+    b.unit(id).buffs.board(own.uid).unwrap().clone()
 }
 
 #[test]

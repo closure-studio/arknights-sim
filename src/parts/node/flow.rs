@@ -76,8 +76,8 @@ impl ActionNode for IfNot {
 /// IfElse 32E3520.
 #[derive(Debug)]
 struct IfElse {
-    /// One node, or none, without which neither branch runs (32E35A4).
     condition: ActionList,
+    and: bool,
     then: ActionList,
     otherwise: ActionList,
 }
@@ -94,10 +94,31 @@ pub(in crate::parts) fn if_else(
         }
         Ok(vec![super::node(condition, site)?])
     });
+    let condition = condition.map(ActionList::new);
+    branches(node, site, condition, false)
+}
+
+pub(in crate::parts) fn if_conditions(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let site = &mut site.nested(false);
+    let condition = node.get("_conditionsNode").and_then(|v| list(v, site));
+    let and = node.bool("_isAnd")?;
+    branches(node, site, condition, and)
+}
+
+fn branches(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+    condition: Result<ActionList>,
+    and: bool,
+) -> Result<Box<dyn ActionNode>> {
     let mut branch = |name| list(node.get(name)?, site);
     let (then, otherwise) = (branch("_succeedNodes"), branch("_failNodes"));
     Ok(Box::new(IfElse {
-        condition: ActionList::new(condition?),
+        condition: condition?,
+        and,
         then: then?,
         otherwise: otherwise?,
     }))
@@ -118,10 +139,17 @@ impl ActionNode for IfElse {
         if self.condition.is_empty() {
             return false;
         }
-        let holds = self
-            .condition
-            .node(0)
-            .execute(battle, board, source, snapshot);
+        // 32E2F9C: conditions execute directly, sharing writes and the snapshot.
+        let mut holds = false;
+        for i in 0..self.condition.len() {
+            holds = self
+                .condition
+                .node(i)
+                .execute(battle, board, source, snapshot);
+            if holds != self.and {
+                break;
+            }
+        }
         let branch = if holds { &self.then } else { &self.otherwise };
         battle.run_actions(branch, board, source, snapshot)
     }

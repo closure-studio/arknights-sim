@@ -1,6 +1,6 @@
 //! Nodes that ask for the buffs of a unit, and those that write what they find.
 use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, target};
-use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
+use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, BuffId, By};
 use crate::read::Rule::{Data, Projectiles};
@@ -421,6 +421,151 @@ impl AssignBuffBlackboard {
 
 fn board_of(battle: &BattleController, own: BuffId) -> Option<BoardRef> {
     battle.unit(own.target).buffs.board(own.uid).cloned()
+}
+
+#[derive(Debug)]
+struct FromOthers {
+    target: ActionTargetType,
+    source: Option<ActionTargetType>,
+    buff: String,
+    key: String,
+    to: String,
+}
+
+pub(in crate::parts) fn from_others(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(FromOthers {
+        target: target(o, "_targetType")?,
+        source: source(o, "_filterBuffSource", "_sourceType")?,
+        buff: o.word("_buffKey")?.unwrap_or_default(),
+        key: o.word("_valueKey")?.unwrap_or_default(),
+        to: o.word("_blackboardKey")?.unwrap_or_default(),
+    }))
+}
+
+impl ActionNode for FromOthers {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 319BAE0 / 435253C: the first pair of either type, not the first numeric value.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if self.buff.is_empty() || self.key.is_empty() || self.to.is_empty() {
+            return false;
+        }
+        let Some((id, by)) = b
+            .action_target(s, self.target)
+            .zip(known(b, s, self.source))
+        else {
+            return false;
+        };
+        let Some(from) = b
+            .enabled_buffs(id, &self.buff, by)
+            .next()
+            .and_then(|own| board_of(b, own))
+        else {
+            return false;
+        };
+        if let Some(to) = s.buff.and_then(|own| board_of(b, own)) {
+            let value = b
+                .board(Some(&from))
+                .entries()
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&self.key))
+                .map_or(BlackboardValue::Number(0.), |(_, v)| v.clone());
+            b.write(Some(&to), &self.to, value);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct AddBoard {
+    target: ActionTargetType,
+    buff: String,
+    key: String,
+    addition: f32,
+    delta: Option<String>,
+    max: Option<String>,
+    current_delta: bool,
+    current_max: bool,
+    minus: bool,
+    same_source: bool,
+}
+
+pub(in crate::parts) fn add_board(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(AddBoard {
+        target: target(o, "_targetType")?,
+        buff: o.word("_buffKey")?.unwrap_or_default(),
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        addition: o.float("_addition")?,
+        delta: o.word("_additionKey")?,
+        max: o.word("_maxValueKey")?,
+        current_delta: o.bool("_useCurBuffBBWhenDoAddition")?,
+        current_max: o.bool("_useCurBuffBBWhenCheckMaxValue")?,
+        minus: o.bool("_isMinus")?,
+        same_source: o.bool("_checkBuffSource")?,
+    }))
+}
+
+impl ActionNode for AddBoard {
+    fn allowed_source(&self) -> SourceType {
+        if self.same_source { BUFF } else { ALL }
+    }
+    // 3199ED0: unlike FromOthers a missing giver falls back to the unfiltered first buff.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        if self.buff.is_empty() || self.key.is_empty() {
+            return false;
+        }
+        let by = if self.same_source {
+            b.action_target(s, ActionTargetType::BuffSource)
+                .map_or(By::Anyone, |id| By::Only(Some(id)))
+        } else {
+            By::Anyone
+        };
+        let Some(to) = b
+            .enabled_buffs(id, &self.buff, by)
+            .next()
+            .and_then(|own| board_of(b, own))
+        else {
+            return false;
+        };
+        let read =
+            |current: bool, key: &str| b.board(if current { board } else { Some(&to) }).number(key);
+        let old = read(false, &self.key).unwrap_or(0.);
+        let delta = self
+            .delta
+            .as_ref()
+            .and_then(|k| read(self.current_delta, k))
+            .unwrap_or(self.addition);
+        let mut sum = old + if self.minus { -delta } else { delta };
+        if let Some(k) = &self.max {
+            sum = sum.min(read(self.current_max, k).unwrap_or(0.));
+        }
+        b.write(Some(&to), &self.key, BlackboardValue::Number(sum));
+        true
+    }
 }
 
 impl ActionNode for AssignBuffBlackboard {

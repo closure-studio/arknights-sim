@@ -12,6 +12,15 @@ enum Op {
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
+    Add {
+        key: String,
+        indirect: Option<String>,
+        addition: i32,
+        delta: Option<String>,
+        float: bool,
+        output: Option<String>,
+        max: Option<String>,
+    },
     Assign {
         key: String,
         shared: bool,
@@ -51,6 +60,17 @@ pub(in crate::parts) fn heal(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 pub(in crate::parts) fn scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Scale(o.word("_scaleKey")?)))
+}
+pub(in crate::parts) fn add(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Add {
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        indirect: o.word("_blackboardKeyFromBb")?,
+        addition: o.int("_addition")?,
+        delta: o.word("_additionKey")?,
+        float: o.bool("_isFloat")?,
+        output: o.word("_outputKey")?,
+        max: o.word("_maxKey")?,
+    }))
 }
 pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let ratio = o.bool("_isRatio")?;
@@ -132,6 +152,42 @@ impl ActionNode for Op {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 319FD98 / 319FFE0: integer mode floors both inputs before addition.
+            Self::Add {
+                key,
+                indirect,
+                addition,
+                delta,
+                float,
+                output,
+                max,
+            } => {
+                let Some(h) = src else { return false };
+                let bb = b.board(Some(h));
+                let key = indirect.as_ref().and_then(|k| bb.text(k)).unwrap_or(key);
+                if key.is_empty() {
+                    return false;
+                }
+                let value = if *float {
+                    let by = delta
+                        .as_ref()
+                        .and_then(|k| bb.number(k))
+                        .unwrap_or(*addition as f32);
+                    let sum = bb.number(key).unwrap_or(0.) + by;
+                    max.as_ref()
+                        .and_then(|k| bb.number(k))
+                        .map_or(sum, |cap| sum.min(cap))
+                } else {
+                    let by = delta.as_ref().and_then(|k| bb.int(k)).unwrap_or(*addition);
+                    let sum = bb.int(key).unwrap_or(0).wrapping_add(by);
+                    max.as_ref()
+                        .and_then(|k| bb.int(k))
+                        .map_or(sum, |cap| sum.min(cap)) as f32
+                };
+                let to = output.as_deref().unwrap_or(key).to_owned();
+                b.write(src, &to, Value::Number(value));
+                true
+            }
             // 31A32D4: ratio takes precedence over every progress option.
             Self::Sp(who, key, ratio) => {
                 let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {

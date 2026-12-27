@@ -26,8 +26,15 @@ enum Condition {
     Profession(Target, i32, Option<String>),
     Hp(Target, Comparison, Threshold),
     SpRatio(Target, Comparison, f32),
+    Zero(String),
+    Text {
+        key: String,
+        other: Option<String>,
+        literal: Option<String>,
+        buff: Option<String>,
+    },
     Board {
-        who: Target,
+        who: Option<Target>,
         buff: Option<String>,
         key: String,
         indirect: Option<String>,
@@ -182,6 +189,33 @@ pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     )))
 }
 
+pub(in crate::parts) fn zero(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(Unused::Battle, &["_noVarShowWarning"]);
+    Ok(Box::new(Condition::Zero(o.string("_var")?.into())))
+}
+
+pub(in crate::parts) fn text(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let buff = if o.bool("_useBuffBlackboard")? {
+        Some(o.word("_buffKey")?.unwrap_or_default())
+    } else {
+        o.ignore(Unused::Native, &["_buffKey"]);
+        None
+    };
+    Ok(Box::new(Condition::Text {
+        key: o.string("_var")?.into(),
+        other: o.word("_compareBBKey")?,
+        literal: o
+            .get("_compareValue")?
+            .nullable_string()?
+            .map(str::to_owned),
+        buff,
+    }))
+}
+
+pub(in crate::parts) fn execute_board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    board_check(o, None, None, None)
+}
+
 pub(in crate::parts) fn board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let buff = if o.bool("_anotherBuff")? {
         Some(o.word("_buffKey")?.unwrap_or_default())
@@ -189,11 +223,22 @@ pub(in crate::parts) fn board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         o.ignore(Unused::Native, &["_buffKey"]);
         None
     };
+    let who = target(o, "_targetType")?;
+    let indirect = o.word("_blackboardKeyFromBb")?;
+    board_check(o, Some(who), buff, indirect)
+}
+
+fn board_check(
+    o: &mut Object<'_>,
+    who: Option<Target>,
+    buff: Option<String>,
+    indirect: Option<String>,
+) -> Node {
     Ok(Box::new(Condition::Board {
-        who: target(o, "_targetType")?,
+        who,
         buff,
         key: o.word("_blackboardKey")?.unwrap_or_default(),
-        indirect: o.word("_blackboardKeyFromBb")?,
+        indirect,
         other: o.word("_anotherKeyToCompare")?,
         default: Fp::from(o.int("_valueToCompare")?),
         compare: Comparison::read(o, "_condType")?,
@@ -287,6 +332,31 @@ impl ActionNode for Condition {
                     Threshold::Board(key, default) => compare.test(lhs, b.fp(board, key, *default)),
                 }
             }
+            // 3196988 / 99E9F3C
+            Self::Zero(key) => b.fp(board, key, 0.).near(Fp::from(0)),
+            // 3197298: both strings come from the selected board. A null literal isn't "".
+            Self::Text {
+                key,
+                other,
+                literal,
+                buff,
+            } => {
+                let selected = match buff {
+                    None => board,
+                    Some(name) => s.buff.filter(|_| !name.is_empty()).and_then(|own| {
+                        b.enabled_buffs(own.target, name, By::Anyone)
+                            .next()
+                            .and_then(|first| b.unit(first.target).buffs.board(first.uid))
+                    }),
+                };
+                let Some(h) = selected else { return false };
+                let bb = b.board(Some(h));
+                let rhs = other
+                    .as_ref()
+                    .and_then(|k| bb.text(k))
+                    .or(literal.as_deref());
+                Some(bb.text(key).unwrap_or_default()) == rhs
+            }
             // 32D48EC, 32D4B50: resolve the key before changing boards, then read both sides there.
             Self::Board {
                 who,
@@ -301,15 +371,21 @@ impl ActionNode for Condition {
                     .zip(indirect.as_ref())
                     .and_then(|(h, k)| b.board(Some(h)).text(k))
                     .unwrap_or(key);
-                let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
-                    return false;
-                };
-                let board = match buff {
-                    Some(name) => b
-                        .enabled_buffs(id, name, By::Anyone)
-                        .next()
-                        .and_then(|own| b.unit(id).buffs.board(own.uid)),
+                // 319DED8 has no target gate or buff lookup.
+                let board = match who {
                     None => board,
+                    Some(who) => {
+                        let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
+                            return false;
+                        };
+                        match buff {
+                            Some(name) => b
+                                .enabled_buffs(id, name, By::Anyone)
+                                .next()
+                                .and_then(|own| b.unit(id).buffs.board(own.uid)),
+                            None => board,
+                        }
+                    }
                 };
                 let Some(h) = board else {
                     return false;
