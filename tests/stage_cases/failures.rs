@@ -309,8 +309,7 @@ fn one_cause_is_reported_once_for_each_user() {
 #[test]
 fn an_event_that_nothing_brings_does_not_hide_its_nodes() {
     let mut cut = FIXTURE.clone();
-    let node =
-        json!([{ "$type": "Torappu.Battle.Action.Nodes+AdvancedApplyDamage, Assembly-CSharp" }]);
+    let node = json!([{ "$type": "Torappu.Battle.Action.Nodes+Unregistered, Assembly-CSharp" }]);
     let list = "/gyuki_e_muso[heal]/eventToActions/ON_STAGE_END";
     set(&mut cut, TEMPLATES, list, node);
     let list = format!(
@@ -318,7 +317,7 @@ fn an_event_that_nothing_brings_does_not_hide_its_nodes() {
     );
     let expected = [
         format!("{list}: nothing brings the event ON_STAGE_END yet (cooperate mode)"),
-        format!("{list}[0].$type: no part is registered for AdvancedApplyDamage"),
+        format!("{list}[0].$type: no part is registered for Unregistered"),
     ];
     let expected = expected.map(|text| (MissingPart, text));
     assert_eq!(told(&cut, &PREFABS, &with_module(1)), expected);

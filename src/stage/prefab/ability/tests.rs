@@ -355,7 +355,6 @@ fn shipped_component_readers() {
             assert!(
                 refusal.lines().all(|line| [
                     "AssignRootTileToBB",
-                    "FilterByBlackboardValue",
                     "AssignValueToBB",
                     "SetBuildableHighLightUpdaterDirty"
                 ]

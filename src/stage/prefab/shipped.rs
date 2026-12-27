@@ -586,29 +586,23 @@ const BUILT: [(&str, &str); 25] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 18] = [
+const LATER: [(&str, &[&str]); 15] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
-    ("projectile_amgoat_s2", &["AdvancedApplyDamage"]),
     ("projectile_chr_chen2_s2", &["SelectorForceHitBehaviour"]),
-    ("projectile_chr_ines_guard_back", &["AdvancedApplyDamage"]),
-    ("projectile_chr_lemuen_s2", &["FixedValueDamage"]),
+    (
+        "projectile_chr_ines_guard_back",
+        &["AdvancedApplyDamage.$type"],
+    ),
     ("projectile_chr_lemuen_s3", &["RootTileSelector"]),
     (
         "projectile_chr_rosmon_s1",
-        &["AdvancedApplyDamage", "IsBlackboardZero"],
+        &["AdvancedApplyDamage.$type", "IsBlackboardZero"],
     ),
-    (
-        "projectile_chr_veen_s3",
-        &[
-            "AssignAttributeToBB",
-            "FilterByBlackboardValue",
-            "FixedValueDamage",
-        ],
-    ),
+    ("projectile_chr_veen_s3", &["AssignAttributeToBB"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
@@ -616,7 +610,7 @@ const LATER: [(&str, &[&str]); 18] = [
     (
         "projectile_chr_yukari_s1_final",
         &[
-            "AdvancedApplyDamage",
+            "AdvancedApplyDamage.$type",
             "CheckUnitAlive",
             "CreateBuffAllowAll",
         ],
@@ -631,12 +625,14 @@ const LATER: [(&str, &[&str]); 18] = [
         "projectile_enemy_sfsui_s3_ray",
         &["HarpoonMovement", "LaserHitBehaviour"],
     ),
-    ("projectile_enemy_shchmr_fire", &["AdvancedApplyDamage"]),
+    (
+        "projectile_enemy_shchmr_fire",
+        &["AdvancedApplyDamage.$type"],
+    ),
     (
         "projectile_enemy_shchmr_fire_damage",
-        &["AdvancedApplyDamage"],
+        &["AdvancedApplyDamage.$type"],
     ),
-    ("projectile_portlexi", &["FixedValueDamage"]),
 ];
 
 /// No shipped projectile pulls anybody: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
@@ -801,6 +797,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
     let keys = [
+        "projectile_amgoat_s2",
+        "projectile_chr_lemuen_s2",
+        "projectile_portlexi",
         "projectile_angel",
         "projectile_chr_archet_s1",
         "projectile_chr_archet_s1_2",
@@ -927,6 +926,13 @@ fn a_new_part_is_built_by_its_row_alone() {
 fn missing(why: &Failure) -> &str {
     match why {
         Failure::Unregistered { class, .. } => class,
+        Failure::Refused { path, rule, .. }
+            if path.ends_with(".$type")
+                && rule.text()
+                    == "require a direct buff action with no projectile preprocessing" =>
+        {
+            "AdvancedApplyDamage.$type"
+        }
         Failure::Refused { path, rule, .. } if rule.text() == "not registered" => {
             path.rsplit([' ', '.']).next().unwrap()
         }
@@ -1275,16 +1281,12 @@ fn shipped_card_and_deployment_nodes() {
     let file = own.buff_templates();
     let raw = Log::load(|log| log.json(&file)).unwrap();
     let board = Blackboard::default();
-    let requests = rows
-        .iter()
-        .map(|(_, key)| wanted(key))
-        .chain([wanted("empty")])
-        .collect();
+    let requests = rows.iter().map(|(_, key)| wanted(key)).collect();
     own.reads_with(requests, &[], &board, |_, user, templates| {
         let mut errors = Vec::new();
         for (name, key) in rows {
             let node = pick(&raw[key], name).unwrap_or_else(|| panic!("{key} {name}"));
-            let mut one = Value::Array(vec![node.clone()]);
+            let one = Value::Array(vec![node.clone()]);
             let mut load = |one: &Value| {
                 Log::load(|log| {
                     templates.ability_actions(
@@ -1298,14 +1300,6 @@ fn shipped_card_and_deployment_nodes() {
                     )
                 })
             };
-            if name == "Svash2LRCardPositionSwap" {
-                let why = load(&one).unwrap_err();
-                assert_eq!(
-                    why.failures().iter().map(missing).collect::<Vec<_>>(),
-                    ["FilterByBlackboardValue"]
-                );
-                one[0]["_deckBuff"]["buff"]["templateKey"] = json!("empty");
-            }
             if let Err(why) = load(&one) {
                 errors.push((name, why));
             }
