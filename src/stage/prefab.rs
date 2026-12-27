@@ -1452,6 +1452,103 @@ fn hierarchy<'a>(
     })
 }
 
+// 2FDB1E4 appends under a parent, not at the end of the component walk.
+#[test]
+fn a_module_grants_between_its_parent_and_the_next_component() {
+    use super::assembly::Assembly;
+    use super::parameters::{Conversion, MemberTables};
+    use crate::engine::BlackboardValue::Number;
+    use crate::parts::buff::BuffTable;
+    let log = Log::default();
+    let data = Path::new("data");
+    let tables = MemberTables::open(&log, data).unwrap();
+    let m = super::Member {
+        character: "char_143_ghost".into(),
+        card: 1,
+        phase: 2,
+        level: 50,
+        potential: 0,
+        favor: 0,
+        skill: 0,
+        skill_level: 1,
+        module: Some(super::Module {
+            id: "uniequip_002_ghost".into(),
+            level: 2,
+        }),
+    };
+    let row = tables
+        .convert(&log, &m, &tables.character_file, Conversion::default())
+        .unwrap();
+    let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut last = prefabs
+        .units
+        .remove("char_284_spot")
+        .unwrap()
+        .unwrap()
+        .talents
+        .remove(0);
+    let graph = prefabs
+        .units
+        .get_mut(&m.character)
+        .unwrap()
+        .as_mut()
+        .unwrap();
+    let first = &mut graph.talents[0];
+    first.object.clone_from(&row.prefabs.talents[0].original);
+    first.parent = vec![0];
+    first.order = vec![0, 0];
+    first.scaled = true;
+    first.scale_keys = Some(vec!["x".into(), "attack@x".into()]);
+    first.attack_index = Some(modes::ModeIndices {
+        index: 0,
+        extra: vec![],
+    });
+    last.key = "3".into();
+    last.order = vec![1, 0];
+    graph.talents.push(last);
+    let mut p = row.parameters;
+    let mut third = p.talents[0].clone();
+    third.prefab_key = Some("3".into());
+    p.talents.insert(1, third);
+    for (c, n) in p.talents.iter_mut().zip([1., 3., 2.]) {
+        c.board.blackboard.put("order", Number(n));
+    }
+    let first = &mut p.talents[0].board.blackboard;
+    first.put("x", Number(3.));
+    first.put("attack@x", Number(3.));
+    let buffs = BuffTable::new(data);
+    for (parts, expected) in [(0, &[1., 3.][..]), (1, &[1., 2., 3.][..])] {
+        let mut p = p.clone();
+        if parts == 0 {
+            p.talents.pop();
+        }
+        for scale in [1., 2.] {
+            p.skill
+                .as_mut()
+                .unwrap()
+                .board
+                .blackboard
+                .put("talent_scale", Number(scale));
+            let (_, plan) = Assembly::member(
+                &prefabs,
+                &buffs,
+                &m,
+                p.clone(),
+                &row.prefabs.talents[..parts],
+            );
+            let grants: Vec<_> = plan
+                .talents
+                .iter()
+                .map(|t| t.working.number("order").unwrap())
+                .collect();
+            assert_eq!(grants, expected);
+            // 2A87044 projects attack@ from the original board, not the scaled talent copy.
+            assert_eq!(plan.talents[0].working.number("x"), Some(3. * scale));
+            assert_eq!(plan.mode_boards[0].number("x"), Some(3.));
+        }
+    }
+}
+
 #[test]
 fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
     let data = PrefabData::open(Path::new("prefab_data")).unwrap();

@@ -218,13 +218,6 @@ fn same(one: &str, other: &str) -> bool {
     one.eq_ignore_ascii_case(other)
 }
 
-/// The key an entry has for `talent`, or `None` if it is not addressed to it.
-pub(crate) fn addressed<'a>(key: &'a str, talent: &str) -> Option<&'a str> {
-    let (head, rest) = key.split_at_checked(talent.len())?;
-    let rest = rest.strip_prefix('.')?;
-    head.eq_ignore_ascii_case(talent).then_some(rest)
-}
-
 fn entries(field: &Field<'_>) -> Result<Blackboard> {
     let mut hidden = Vec::new();
     let mut skipped = 0;

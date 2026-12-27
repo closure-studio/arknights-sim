@@ -7,6 +7,7 @@ use crate::engine::{BuffEvent, BuffId, InstanceId, Modifier, ObjectPtr};
 
 /// What an event leaves for whoever has raised it.
 pub(crate) struct Raised {
+    pub heard: bool,
     pub modifier: Modifier,
     pub atk_info: AttackInfo,
     /// The first buff of the walk at whose turn the attempt to leave no HP is cancelled (276BB90-A0).
@@ -20,12 +21,13 @@ impl BattleController {
     /// also if there was none.
     pub(crate) fn raise(&mut self, event: BuffEvent, owner: InstanceId, given: Layer) -> Raised {
         let row = event.row();
+        let heard = !row.entry.asks || self.unit(owner).buffs.hears(event);
         let mut raised = Raised {
+            heard,
             modifier: given.modifier.clone(),
             atk_info: given.atk_info,
             consumer: None,
         };
-        let heard = !row.entry.asks || self.unit(owner).buffs.hears(event);
         if heard {
             let push = |top: &mut Layer| {
                 for field in row.pushes {

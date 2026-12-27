@@ -551,9 +551,26 @@ fn equipment_keys_and_payloads_are_validated_independently() {
             "FilterGroupTagTargetValidator._tags",
         ),
     ] {
+        let matches_talent = name == "_overwriteTalentKey" && value == "1";
         let mut r = record("module", PART);
         *nested(component(&mut r, class), name) = value;
         let (_export, prefabs) = edited(&[SABER, SLIME], "module", PART, &r);
+        if name == "_overwriteTalentKey" {
+            // 2B6D318 uses the key of the component, even if another component already used it.
+            let mut b = start(&FIXTURE, &input, &prefabs);
+            replay::advance_to(&mut b, 2);
+            let mut keys = vec!["ghost_t_1"];
+            if matches_talent {
+                keys.push(AURA);
+            }
+            keys.push(TRAIT);
+            let expected: Vec<_> = keys
+                .iter()
+                .map(|key| (1, format!("{key} on 1 by 1")))
+                .collect();
+            assert_eq!(story(&b), expected);
+            continue;
+        }
         let error = operators::run(&FIXTURE, &input, &prefabs).err();
         if name == "_forceTick" {
             assert!(
@@ -573,10 +590,6 @@ fn equipment_keys_and_payloads_are_validated_independently() {
             continue;
         }
         let error = error.unwrap_or_else(|| panic!("{name} accepted"));
-        if name == "_overwriteTalentKey" {
-            assert!(error.contains("prefabKey 2"), "{error}");
-            continue;
-        }
         assert!(
             error.contains(name.rsplit('.').next().unwrap()),
             "{refused}\n{error}"

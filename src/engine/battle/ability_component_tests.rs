@@ -278,6 +278,46 @@ fn probe() -> Arc<Probe> {
     })
 }
 
+// 3113858 ties the jobs and subscriptions to each component, not to the shared class.
+#[test]
+fn two_channeling_components_stop_and_resubscribe_independently() {
+    use crate::parts::behaviour::animation::Channeling;
+    let (mut b, id) = owner();
+    let part = Arc::new(Channeling {
+        default: Default::default(),
+        down: None,
+        up: None,
+        front: false,
+        face_default: false,
+        wait_finish: true,
+        attack_finish: false,
+        finish_delay: None,
+        anim_end: false,
+        skip_on_recovery: false,
+        first_only: false,
+        end_delay: None,
+        idle: false,
+    });
+    let mut s = spec(animated());
+    s.behaviours = vec![part.clone(), part];
+    let a = install(&mut b, id, s);
+    let [first, second] = [0, 1].map(|i| b.ability(&a).behaviours[i].host);
+    let running = |b: &BattleController| [first, second].map(|h| b.host_running(h));
+    for _ in 0..2 {
+        assert!(b.cast_direct(&a, None, false));
+        assert_eq!(running(&b), [true, true]);
+        b.stop_all_battle_coroutines(first);
+        assert_eq!(running(&b), [false, true]);
+        b.emit(UnitEvent::Stunned(true), id, Arg::Nothing);
+        assert_eq!(running(&b), [false, false]);
+        b.emit(UnitEvent::Stunned(false), id, Arg::Nothing);
+        assert_eq!(running(&b), [true, true]);
+        assert!(b.interrupt_ability(&a));
+        b.emit(UnitEvent::Stunned(false), id, Arg::Nothing);
+        assert_eq!(running(&b), [false, false]);
+    }
+}
+
 #[test]
 fn direct_overwrite_drops_the_old_callback_and_the_first_frame_skips_every_hook() {
     // D37/D53: attack.rs:354 used a global host; entity/ability.rs:459 skipped only the timer.
@@ -505,6 +545,51 @@ fn two_flying_shots_keep_the_last_cache_on_the_retired_node() {
     b.overwrite_raw(id, Attribute::Atk, Fp::from(11), true);
     run_for(&mut b, 5);
     assert_eq!(hp - b.unit(id).hp, Fp::from(2 * 5 * 2));
+}
+
+// 30194E0 rolls once per cast, before all three targets and both spells.
+#[test]
+fn one_accuracy_roll_is_shared_by_every_target_and_spell() {
+    let (b, id) = super::buff_tests::crowd();
+    let draws = |b: &mut BattleController| {
+        [
+            b.random_imp().drawn,
+            b.random_trivial().drawn,
+            b.map_random().drawn,
+        ]
+    };
+    let targets: [InstanceId; 3] = b.blocked_by(id).try_into().unwrap();
+    for (rate, rolls) in [(1., 0), (0.5, 1)] {
+        let mut b = b.clone();
+        let a = install(
+            &mut b,
+            id,
+            spec(attack::MeleeAttack {
+                base: basic(),
+                input_first: false,
+            }),
+        );
+        b.overwrite_raw(id, Attribute::HitratePhysical, Fp::from_float(rate), true);
+        let [main, trivial, map] = draws(&mut b);
+        assert!(b.cast_direct(&a, None, false));
+        assert_eq!(draws(&mut b), [main + rolls, trivial, map]);
+        let missed = b.ability(&a).missed;
+        b.ability_mut(&a).cast.targets = targets.map(|t| ObjectPtr::new(&b, t)).to_vec();
+        for _ in 0..2 {
+            let before = targets.map(|t| b.unit(t).hp);
+            assert!(b.spell(&a));
+            for (t, hp) in targets.into_iter().zip(before) {
+                assert_eq!(b.unit(t).hp < hp, !missed);
+            }
+            assert_eq!(draws(&mut b), [main + rolls, trivial, map]);
+        }
+        assert!(b.dice(1., "test"));
+        assert_eq!(b.random_trivial().uniform(&[7]), Some(&7));
+        assert_eq!(draws(&mut b), [main + rolls + 1, trivial, map]);
+        assert_eq!(b.random_trivial().uniform_with_weight(&[1.]), Some(0));
+        assert_eq!(b.map_random().uniform_with_weight(&[1.]), Some(0));
+        assert_eq!(draws(&mut b), [main + rolls + 1, trivial + 1, map + 1]);
+    }
 }
 
 #[test]

@@ -213,20 +213,18 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
 
-    // With a key the candidate is a talent, and with a range the ability needs one.
+    // 2B5BD50 and 2B6C5B0 route a keyed trait through talent lookup, not the trait ability.
     let candidate = "/uniequip_002_gyuki/phases/0/parts/0/overrideTraitDataBundle/candidates/0";
-    for (name, refused) in [("prefabKey", "prefabKey 2"), ("rangeId", "rangeId")] {
+    for (name, expected) in [
+        ("prefabKey", &["gyuki_t_1"][..]),
+        ("rangeId", &["gyuki_t_1", MUSO][..]),
+    ] {
         let mut cut = FIXTURE.clone();
         *cut[MODULE_LEVELS]
             .pointer_mut(&format!("{candidate}/{name}"))
             .unwrap() = json!("2");
-        if name == "rangeId" {
-            operators::run(&cut, &with_module(1), &PREFABS).unwrap();
-            continue;
-        }
-        let error = refusal(&cut, &with_module(1), &PREFABS);
-        let expected = format!("overrideTraitDataBundle.candidates[0] {refused}: require");
-        assert!(error.contains(&expected), "{expected}\n{error}");
+        let b = play(&cut, &with_module(1), 2);
+        assert_eq!(started(&b), expected, "{name}");
     }
 }
 

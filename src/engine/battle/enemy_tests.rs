@@ -588,6 +588,20 @@ fn an_enemy_shuns_a_hole_and_starts_at_once_without_steering() {
     assert_eq!((first(&b, false), first(&b, true)), (0.03125, 0.015_625));
 }
 
+// 29D3C70 samples both multipliers again on the next step, not just at spawn.
+#[test]
+fn movement_reads_the_live_speed_and_stage_multiplier_on_each_step() {
+    let (mut b, id) = hound();
+    b.running_game().stage.steering = false;
+    for (speed, scale, expected) in [(1, 1., 1.), (2, 1., 2.), (2, 1.5, 3.)] {
+        b.unit_mut(id)
+            .overwrite(Attribute::MoveSpeed, Fp::from(speed));
+        b.running_game().stage.move_multiplier = Fp::from_float(scale);
+        let dt = 0.0625;
+        assert_eq!(b.move_delta(id, RIGHT, dt), (expected * dt, 0.));
+    }
+}
+
 /// 2B86D84 and TransportInternal 2B83B00: another cursor begins its first point and only takes over the number,
 /// so that nothing is left of the time that the old one still had to wait.
 #[test]
@@ -748,8 +762,20 @@ fn what_leads_an_enemy_away_is_a_way_of_its_own() {
     assert_eq!(ends(&b, Slot::Attract), at(3, 2));
 }
 
-/// 2B97158, 2B95894, 2B8E020, 2BD338C: one that comes down asks for a stun but not for a palsy, which waits for
-/// the state after that. A lower limit tells of each stack that is too much.
+// 2771FF8 returns false without listeners; 27721FC returns true after the walk.
+#[test]
+fn overflow_combines_the_replies_but_walks_every_stack() {
+    let (mut b, id) = hound();
+    let added = b.stage().palsy.0 + 2;
+    assert!(!b.overflow_palsy(id, added));
+    let log = Log::default();
+    watch(&mut b, id, &log, &[BuffEvent::PalsyOverflow]);
+    assert!(!b.overflow_palsy(id, added - 2));
+    assert!(b.overflow_palsy(id, added));
+    assert_eq!(log.take(), "PalsyOverflow PalsyOverflow");
+}
+
+// 2B97158 checks stun on landing, but 2B95894 leaves palsy to the next state.
 #[test]
 fn a_palsied_enemy_that_comes_down_first_walks() {
     let (mut b, id) = hound();
@@ -904,6 +930,65 @@ fn a_blocker_is_asked_for_its_buffs_and_apart_from_that_for_its_reach() {
     assert!(b.blockable(spot, id) && !b.takes_blocker(spot, id));
 }
 
+// 2BB14B0 stops before considering a candidate even when its volume would fit.
+#[test]
+fn a_zero_volume_enemy_still_needs_one_free_slot_to_be_found() {
+    let (mut b, spot, id) = fight(|_, _| {});
+    b.release_from_blocker(id);
+    b.enemy_mut(id).volume = 0;
+    assert_eq!(b.enemy(id).block_volume(), 0);
+    for capacity in [0, 1] {
+        b.unit_mut(spot)
+            .overwrite(Attribute::BlockCnt, Fp::from(capacity));
+        b.search_blockee_at_once(spot);
+        assert_eq!(b.blocker(id), (capacity == 1).then_some(spot));
+    }
+}
+
+// 2B89CD4 stops the slide after both notices; 2BB24D0 and 2BB2ACC do not stop it.
+#[test]
+fn only_self_release_stops_the_block_slide_after_both_notices() {
+    let (mut b, spot, id) = fight(|_, _| {});
+    b.release_from_blocker(id);
+    let (x, y) = b.character(spot).tile.center();
+    b.set_position(id, (x + 0.1, y));
+    b.add_blockee(spot, id);
+    let log = Log::default();
+    for (who, name) in [(id, "enemy"), (spot, "owner")] {
+        let log = log.clone();
+        does(&mut b, who, BuffEvent::OwnerBlockeeChanged, move |b, _| {
+            assert!(b.enemy(id).slide.is_some());
+            log.say(name.into());
+        });
+    }
+    let target = b.enemy(id).slide.unwrap().1;
+    b.tick_tweens(Fp::from_float(0.1));
+    let dt = Fp::from_float(0.05);
+    let before = b.enemy(id).map_position();
+    assert_ne!(before, target);
+    for how in ["kick", "clear", "self"] {
+        let mut b = b.clone();
+        match how {
+            "kick" => {
+                b.unit_mut(spot).overwrite(Attribute::BlockCnt, Fp::from(0));
+                b.limit_blockees(spot);
+            }
+            "clear" => b.clear_blockees(spot),
+            _ => b.release_from_blocker(id),
+        }
+        assert_eq!(log.take(), "enemy owner");
+        assert_eq!(b.blocker(id), None);
+        assert!(b.blocked_by(spot).is_empty());
+        assert_eq!(b.enemy(id).slide.is_some(), how != "self");
+        b.tick_tweens(dt);
+        assert_eq!(b.enemy(id).map_position() == before, how == "self");
+        b.tick_tweens(dt);
+        assert!(b.enemy(id).slide.is_none());
+        let end = if how == "self" { before } else { target };
+        assert_eq!(place(&b, id), (round4(end.0), round4(end.1)));
+    }
+}
+
 /// 2BB2630, 2B67FC4, 2BB2ACC, 2B8097C: whoever is let go of is told of it, listed or not; a check goes from the
 /// first and a release from the last; and the end of an older way forgets the newer one.
 #[test]
@@ -938,6 +1023,9 @@ fn a_blocker_lets_go_from_the_last_and_checks_from_the_first() {
     let mut mode = b.clone();
     mode.change_block_mode(spot, Some(MotionMode::Fly));
     assert_eq!(log.take(), "c b a spot mode");
+    assert!(mode.blocked_by(spot).is_empty());
+    mode.clear_blockees(spot);
+    assert_eq!(log.take(), "spot");
     // None can be blocked by one who blocks already, so a check in the air leaves none.
     let mut air = b.clone();
     air.unit_mut(spot).block.mode = MotionMode::Fly;

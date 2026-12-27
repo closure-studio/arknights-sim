@@ -3,11 +3,10 @@ use super::enemy::EnemyParameters;
 use super::parameters::{Board, CandidateParameters, MemberParameters, PartPrefab, Source};
 use super::prefab::{Ability, EnemySkillPart, Graph, PrefabData, Talent, UnitAbility, UnitMode};
 use super::{GameData, Member, SkillConfig};
-use crate::engine::blackboard::addressed;
 use crate::engine::{Blackboard, BlackboardValue, Fp};
 use crate::parts::buff::BuffTable;
 use crate::parts::node::User;
-use crate::read::Rule::{Enemies, Skills};
+use crate::read::Rule::Enemies;
 use crate::read::{Failure, Faults, LoadError, Log};
 use std::sync::Arc;
 
@@ -263,20 +262,7 @@ impl<'a> AssignmentPlan<'a> {
         parts: &[PartPrefab],
     ) {
         let all = mounts(prefabs, graph, log, &m.character, parts);
-        for c in p.talents.iter().chain(&p.trait_candidate) {
-            if let Some(key) = c
-                .prefab_key
-                .as_deref()
-                .filter(|k| !k.is_empty() && *k != "#" && !all.iter().any(|t| t.key == *k))
-            {
-                prefabs.reject(
-                    log,
-                    &m.character,
-                    &format!("{} prefabKey {key}", c.board.source),
-                    Skills("require a talent component with this key"),
-                );
-            }
-        }
+        // 2B6D318 looks up each mounted component; unused candidate keys have no consumer.
         let row = p.skill.as_ref();
         let skill = row.and_then(|s| prefabs.skill(s.prefab_key.as_deref()?));
         let mut external = Blackboard::default();
@@ -471,20 +457,6 @@ impl<'a> Assembly<'a> {
         let log = Log::default();
         let mut plan = AssignmentPlan::default();
         if let Ok(graph) = prefabs.graph(&log, &key) {
-            for (entry, _) in p.talent.blackboard.entries() {
-                if !graph
-                    .talents
-                    .iter()
-                    .any(|t| t.key.is_empty() || addressed(entry, &t.key).is_some())
-                {
-                    prefabs.reject(
-                        &log,
-                        &key,
-                        &format!("{} key {entry}", p.talent.source),
-                        Enemies("require a talent component that receives this entry"),
-                    );
-                }
-            }
             for s in &p.skills {
                 let same = |own: &EnemySkillPart| own.key.eq_ignore_ascii_case(&s.prefab_key);
                 if !graph.enemy_skills.iter().any(same) {

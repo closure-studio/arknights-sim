@@ -483,29 +483,24 @@ fn missing_animation_resources_are_named_where_they_are_referred_to() {
 }
 
 #[test]
-fn an_enemy_talent_entry_without_a_receiver_is_unresolved() {
-    let unit = |key, level| MIRROR.assemble(&PREFABS, UnitRef::Enemy { key, level });
-    let gaps = |key, level| -> Vec<String> {
-        let gaps = unit(key, level).unwrap().unresolved;
-        let gaps = gaps.iter().map(|e| e.to_string());
-        gaps.filter(|e| e.contains("talentBlackboard")).collect()
-    };
-    let [gap] = &gaps("enemy_15035_dqbone", 0)[..] else {
-        panic!("one entry has no talent key");
-    };
-    let expected = "talentBlackboard [Database(0)] key rarity: require a talent component";
-    assert!(gap.contains(expected), "{gap}");
-    // A key without a component of that name.
-    let gap = gaps("enemy_1042_frostd", 0).join("\n");
-    assert!(gap.contains("key defup.range_radius: require"), "{gap}");
-    // Matching ignores case, and a disabled component still is the receiver.
-    for key in ["enemy_1515_bsnake", "enemy_8018_etouch_1"] {
-        assert_eq!(gaps(key, 0), [""; 0]);
+fn an_enemy_projects_only_the_entries_addressed_to_its_components() {
+    for (key, ignored) in [
+        ("enemy_15035_dqbone", "rarity"),
+        ("enemy_1042_frostd", "range_radius"),
+    ] {
+        let unit = enemy(key);
+        assert!(
+            unit.talents
+                .iter()
+                .flat_map(|t| &t.received)
+                .all(|p| p.key != ignored)
+        );
     }
 }
 
 #[test]
-fn a_selected_talent_without_a_component_is_unresolved() {
+fn a_selected_talent_without_a_component_grants_nothing() {
+    assert_eq!(assemble(&MIRROR, &spot(1, 1, 0)).talents.len(), 1);
     let mut cut = FIXTURE.clone();
     for c in cut[CHARS][SPOT]["talents"][0]["candidates"]
         .as_array_mut()
@@ -516,11 +511,7 @@ fn a_selected_talent_without_a_component_is_unresolved() {
     with_data(&cut, |data| {
         let unit = assemble(data, &spot(1, 1, 0));
         assert!(unit.talents.is_empty());
-        let error = unit.unresolved[0].to_string();
-        assert!(
-            error.contains("talents[0].candidates[0] prefabKey 9: require"),
-            "{error}"
-        );
+        assert!(unit.unresolved.is_empty(), "{:?}", unit.unresolved);
     });
 }
 

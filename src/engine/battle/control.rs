@@ -222,12 +222,17 @@ impl BattleController {
         }
     }
     /// _TryOverflow 2BD3888, before `added` more come. Its effect is for the eye.
-    pub fn overflow_palsy(&mut self, id: InstanceId, added: i32) {
+    pub fn overflow_palsy(&mut self, id: InstanceId, added: i32) -> bool {
         let count = self.unit(id).buffs.group_stack(PALSY);
+        let mut heard = false;
         for _ in self.most_palsy(id)..count + added {
-            self.raise(BuffEvent::PalsyOverflow, id, Layer::default());
+            // 2BD396C combines replies without skipping any later overflow.
+            heard |= self
+                .raise(BuffEvent::PalsyOverflow, id, Layer::default())
+                .heard;
         }
         let most = self.most_palsy(id);
         self.unit_mut(id).buffs.set_most(PALSY, most, true);
+        heard
     }
 }

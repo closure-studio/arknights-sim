@@ -118,6 +118,8 @@ fn only_the_first_reason_counts() {
     let told = costs(&mut b, |b| b.finish_me(croissant, Reason::Falldown));
     assert_eq!(told, [3, 4, 50]);
     let unit = b.any_unit(croissant).unwrap();
+    // 2B64B34 counts both death requests before the first-reason gate, but not withdrawal.
+    assert_eq!(b.shared(croissant).death_count, 2);
     assert_eq!(unit.finish_reason, Some(Reason::Falldown));
 
     let (mut b, id) = hound();

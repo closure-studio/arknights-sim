@@ -632,13 +632,38 @@ fn an_operator_turns_left_or_right_as_the_direction_to_its_target_says() {
 
 #[test]
 fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
-    let mut battle = start(load("main_00-01", &[(SPOT, 160, (2, 2), 1)]));
-    advance_until(&mut battle, |b| find(b, SLIME).is_some());
-    let id = find(&battle, SLIME).unwrap();
-    // Entity.alive asks for GT (27AEF5C, 99E95BC); a hit leaves 42,950 (27BDA70).
-    for (left, alive) in [(42_950, false), (42_951, true)] {
-        battle.unit_mut(id).hp = Fp::from_raw(left);
-        assert_eq!(battle.alive(id), alive);
+    use super::{modifier::HpSwitches, push_tests::held, search_tests::Finder};
+    let (b, spot, id) = held();
+    let selector = Finder::circle(2., serde_json::json!({}));
+    // 27BDA70 accepts equality but 27AEF5C uses strict GT for targeting.
+    for (raw, written, dead, target) in [
+        (42_949, 0, true, false),
+        (42_950, 42_950, false, false),
+        (42_951, 42_951, false, true),
+    ] {
+        let mut b = b.clone();
+        let from = b.trace().unwrap().len();
+        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default(), &mut |_, _| {});
+        assert_eq!(b.unit(id).hp.raw_value(), written);
+        let changes: Vec<_> = b.trace().unwrap()[from..]
+            .iter()
+            .filter_map(|row| match row.event {
+                crate::trace::Event::EnemyState { uid, to, .. } if uid == b.instance_uid(id) => {
+                    Some(to)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            if dead {
+                vec![EnemyState::Dead as i32, -1]
+            } else {
+                vec![]
+            }
+        );
+        assert_eq!(b.unfinished(id), !dead);
+        assert_eq!(selector.found(&b, spot).contains(&id), target);
     }
 }
 

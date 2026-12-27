@@ -49,6 +49,7 @@ fn pair() -> Input {
     input.operations.push(Operation {
         stamp: (2f32 / 30.).to_bits(),
         card: 2,
+        tile: arknights_sim::stage::GridPosition { row: 2, col: 6 },
         ..first
     });
     input
@@ -56,6 +57,19 @@ fn pair() -> Input {
 
 #[test]
 fn a_failure_names_its_kind_its_place_and_its_user() {
+    let run = crate::operators::run(&FIXTURE, &pair(), &PREFABS).unwrap();
+    let mut battle = crate::common::replay::recorded(std::sync::Arc::new(run), 0);
+    crate::common::replay::advance_to(&mut battle, 3);
+    let starts: Vec<_> = battle
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|row| match &row.event {
+            arknights_sim::trace::Event::BuffOn { key, .. } => Some(key.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, ["gyuki_t_1", "gyuki_e_muso", "falco_tr_1"]);
     let class = |name: &str| {
         json!(format!(
             "Torappu.Battle.Action.Nodes+{name}, Assembly-CSharp"
