@@ -251,7 +251,14 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         ));
     }
     let mut referenced = std::collections::BTreeSet::new();
-    for c in h.components.values().filter(|c| is_ability(c)) {
+    // 3142200: ExtraAbilities is a behaviour beside the ability that owns its children.
+    for c in h.components.values().filter(|c| {
+        is_ability(c)
+            || c.name == "Torappu.Battle.Abilities.ExtraAbilities"
+                && h.components
+                    .values()
+                    .any(|a| a.owner == c.owner && is_ability(a))
+    }) {
         for field in ["_abilities", "_wrappedAbilities"] {
             if !c.data.declares(field) {
                 continue;
@@ -355,4 +362,32 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         preview_buff,
         scale,
     })
+}
+
+/// 3142200: the behaviour owns these children, not the skill's _extraAbilities.
+#[test]
+fn skill_extra_abilities_require_their_child_references() {
+    for (key, child) in [
+        (
+            "skill/skchr_svash2_2",
+            "Torappu.Battle.Abilities.PassiveBuffAbility",
+        ),
+        ("skill/skchr_renatu_2", "Torappu.Battle.EmptyAbility"),
+    ] {
+        let load = |changes: &[(&str, Value)]| {
+            super::shipped::Shipped::sample(key, changes, |file, _, h| {
+                SkillPrefab::read(file, h).unwrap().part
+            })
+        };
+        let why = load(&[("_abilities", serde_json::json!([]))])
+            .err()
+            .unwrap();
+        let orphan = format!("CastSkill._abilities.{child}");
+        assert!(
+            why.iter().any(|(path, _)| *path == orphan),
+            "{key}: {why:?}"
+        );
+        let part = load(&[]).unwrap_or_else(|e| panic!("{key}: {e:?}"));
+        assert!(part.extra.is_empty());
+    }
 }

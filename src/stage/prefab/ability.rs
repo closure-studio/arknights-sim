@@ -441,12 +441,12 @@ impl AbilityRow for Row<'_, '_, '_> {
     fn seconds(&self, name: &'static str) -> Checked<Fp> {
         self.c.data.seconds(self.f, name)
     }
-    fn check_fp_override(&self, key: &'static str) -> Checked<()> {
+    fn check_fp_override_if(&self, key: &str, used: fn(f32) -> bool) -> Checked<()> {
         let mut board = self.sources.board;
         if board.entries().is_empty() {
             return Ok(());
         }
-        // A checker sees the board projected for its ability, not its own component.
+        // Checkers and behaviours see their host ability's projected board.
         let h = self.sources.hierarchy;
         let ability = &h.components[&h.ids[&self.ability]];
         let meta = ability
@@ -461,7 +461,10 @@ impl AbilityRow for Row<'_, '_, '_> {
             projected = board.project(&prefix);
             board = &projected;
         }
-        crate::parts::buff::number(self.f, board, key, 0.).map(|_| ())
+        if board.number(key).is_some_and(used) {
+            crate::parts::buff::number(self.f, board, key, 0.)?;
+        }
+        Ok(())
     }
     fn animation_key(&self) -> Checked<Arc<str>> {
         if let Some(key) = self.graph.common_keys.get(&self.c.id) {
