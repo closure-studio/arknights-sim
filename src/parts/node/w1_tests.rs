@@ -29,7 +29,10 @@ fn row(key: &str, name: &str) -> Value {
 }
 
 fn load(nodes: &[Value]) -> Result<ActionList, LoadError> {
-    let file = Path::new(FILE);
+    load_from(Path::new(FILE), nodes)
+}
+
+fn load_from(file: &Path, nodes: &[Value]) -> Result<ActionList, LoadError> {
     let root = Path::new("data");
     let buffs = BuffTable::new(root);
     let raw = BTreeMap::new();

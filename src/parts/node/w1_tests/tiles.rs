@@ -83,7 +83,7 @@ fn looking_up_a_system_neither_loads_nor_caches_it() {
     let node = row("enemy_act29side[buff_creator]", "CheckContainsEnvSystem");
     rejects(node.clone(), "_envSysKey", json!(7));
     let key = node["_envSysKey"].as_str().unwrap().to_owned();
-    let list = load(&[node]).unwrap();
+    let list = load(&[node, row("enemy_dqwlpl_on_eat", "AssignValueToBB")]).unwrap();
     let def = Arc::new(Env {
         key: key.clone(),
         side: BattleSide::Neutral,

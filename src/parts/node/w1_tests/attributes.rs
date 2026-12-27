@@ -88,6 +88,9 @@ fn blocked_count_is_not_volume_or_block_capacity() {
     let count = load(&[count]).unwrap();
     let board = buff_board(&b, &s);
     let h = Some(&board);
+    let (x, y) = b.grid(id).center();
+    b.set_position(enemy, (x + 0.1, y));
+    assert!(b.takes_blocker(id, enemy));
     b.add_blockee(id, enemy);
     assert_eq!(b.unit(id).block.total, 2);
     assert!(b.run_actions(&count, h, BUFF, &mut s));
@@ -105,7 +108,8 @@ fn enemy_search_rechecks_tiles_radius_and_excluded_buffs_before_reporting_the_co
     let (mut b, id, mut s) = owner();
     let enemy = moving_enemy(&mut b);
     let (x, y) = b.grid(id).center();
-    for other in b.tables().of_type(true).to_vec() {
+    let enemies = b.tables().of_type(true).to_vec();
+    for other in enemies {
         b.set_position(other, (x + 3., y));
     }
     let board = buff_board(&b, &s);

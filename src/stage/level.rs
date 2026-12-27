@@ -945,6 +945,12 @@ fn options(f: Field<'_>, rules: &mut Rules) -> Result<Options> {
     })
 }
 
+// TileData.ctor 4437478 initializes DEFAULT before any explicit mask is read.
+fn advanced_buildable_mask(tile: &mut Object<'_>) -> Result<i32> {
+    tile.optional("advancedBuildableMask")
+        .map_or(Ok(1), |f| f.int())
+}
+
 fn read_tile(
     t: Field<'_>,
     prefabs: &PrefabData,
@@ -990,8 +996,7 @@ fn read_tile(
         )?;
         Ok(height == 1)
     });
-    let conditions = tile.optional("advancedBuildableMask");
-    let conditions = conditions.map_or(Ok(0), |f| f.int());
+    let conditions = advanced_buildable_mask(&mut tile);
     let buildable = tile.optional("buildableType");
     let buildable = buildable.map_or(Ok(0), |f| f.int());
     tile.close();
@@ -1268,6 +1273,44 @@ fn shipped_scheduler_checkpoints_select_their_classes() {
         assert_eq!(point.kind, kind);
         assert!(crate::parts::checkpoint::class(kind).is_some());
     }
+}
+
+#[test]
+fn burning_reed_defaults_the_build_mask_only_when_omitted() {
+    let file = Path::new("data/levels/activities/act22side/level_act22side_06.json");
+    let level = Log::load(|log| log.json(file)).unwrap();
+    // Read before terrain grants: buff_reed_flaming[ally] requires ApplyElementDamage.
+    let mut tile = level["mapData"]["tiles"][36].clone();
+    assert_eq!(tile["tileKey"], "tile_reed");
+    assert!(tile.get("advancedBuildableMask").is_none());
+    let mask = |tile: &Value| {
+        Log::load(|log| advanced_buildable_mask(&mut Field::root(log, file, tile).object()?))
+            .unwrap()
+    };
+    let default = mask(&tile);
+    tile["advancedBuildableMask"] = 0.into();
+    assert_eq!((default, mask(&tile)), (1, 0));
+}
+
+#[test]
+fn napkgt_starts_on_a_tile_with_the_default_build_mask() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let file = Path::new("data/levels/obt/roguelike/ro2/level_rogue2_t-5.json");
+    let (map, start) = Log::load(|log| {
+        let level = log.json(file)?;
+        let start = grid(Field::root(log, file, &level["routes"][3]["startPosition"]))?;
+        let map = tile_map(
+            Field::root(log, file, &level["mapData"]),
+            &crate::stage::prefab::shipped::LEVEL_INPUTS,
+            &data,
+            &mut Default::default(),
+        )?;
+        Ok((map, start))
+    })
+    .unwrap();
+    let tile = map.tile(start);
+    assert_eq!(&*tile.key, "tile_start");
+    assert_eq!(tile.conditions, 1);
 }
 
 /// 2C07F10: DEFAULT is a bit of every tile, also of one that `tileTypeDict` names.
