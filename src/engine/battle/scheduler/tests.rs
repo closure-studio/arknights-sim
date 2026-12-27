@@ -495,6 +495,50 @@ fn a_harmless_combination_is_not_a_valid_kill_on_exit() {
 }
 
 #[test]
+fn wiring_boss_checkpoint_uses_shipped_wave_indices_and_restores_once() {
+    use crate::{
+        entity::cursor::{At, Slot},
+        parts::checkpoint::Point,
+    };
+    let file = Path::new("data/levels/activities/act6bossrush/level_bossrush6_02.json");
+    let waves = Log::load(|log| {
+        let json = log.json(file)?;
+        crate::stage::schedule::waves(Field::root(log, file, &json["waves"]))
+    })
+    .unwrap();
+    let mut r = one(spawn());
+    r.stage.schedule = crate::stage::schedule::definitions(5).unwrap();
+    let mut b = B::new(0);
+    b.start_game(Arc::new(r));
+    tick(&mut b);
+    let id = b.enemies().next().unwrap().0;
+    let mut input = waves.clone();
+    (b.stage().schedule.pre)(&mut b, &mut input, None);
+    let mode = b.mode.clone();
+    assert_eq!(mode.boss_waves(&b), Some((1, &[0, 3, 6][..])));
+    let at = At {
+        id,
+        slot: Slot::Main,
+    };
+    let mut point = b.cursor(at).points[0].data;
+    point.kind = 9;
+    point.time = 1.;
+    b.cursor_mut(at).points[0] = Point::new(point);
+    let class = b.cursor(at).points[0].class;
+    class.begin(&mut b, at, 0);
+    assert!(!b.scheduler(MAIN).wave_enemies.contains(&id));
+    assert!(!class.reached(&b.here(at, 0)));
+    for (n, wave) in waves.into_iter().enumerate().take(4).skip(1) {
+        let w = b.make_wave(wave);
+        b.scheduler_mut(MAIN).completed_waves = n as i32;
+        mode.on_wave_will_start(&mut b, &w);
+        assert_eq!(b.scheduler(MAIN).wave_enemies.contains(&id), n == 3);
+        assert_eq!(class.reached(&b.here(at, 0)), n == 3);
+    }
+    assert!(b.scheduler(MAIN).boss.recycle.is_empty());
+}
+
+#[test]
 fn waiting_and_boss_checkpoints_observe_frozen_epochs_and_live_progress() {
     use crate::{
         entity::cursor::{At, Slot},

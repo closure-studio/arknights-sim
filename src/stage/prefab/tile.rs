@@ -1,31 +1,191 @@
 //! What the prefab of a tile says of it.
 use super::common::short;
 use super::*;
+use crate::engine::OptionsData;
 use crate::read::Rule::Levels;
 
-pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Arc<dyn TileClass>> {
-    Faults::read(|f| {
-        let mut others = h.components.values().filter(|c| c.name != "Transform");
-        let base = others.next().and_then(|c| match &c.kind {
-            Kind::Tile {
-                class,
-                key: k,
-                height: 0,
-                offset: 0,
-                forced_collider: 0,
-            } if *k == key => Some((c, Arc::clone(class))),
-            _ => None,
-        });
-        let base = base.filter(|_| h.nodes.len() == 1 && others.next().is_none());
-        let (base, class) = base.ok_or_else(|| {
-            let rule =
-                "require a single known tile with matching key, zero heights and no forced collider";
-            f.reject("", Levels(rule))
+pub(crate) struct Definition {
+    pub class: Arc<dyn TileClass>,
+    pub inject: bool,
+    pub grants: Option<Grants>,
+}
+pub(crate) struct Grants {
+    pub options: Arc<OptionsData>,
+    pub side: BattleSide,
+    pub clear: bool,
+    pub update: bool,
+    pub reed: Option<[String; 3]>,
+    pub mode: usize,
+    pub groups: Vec<Vec<Request>>,
+    pub enemy_switch: bool,
+}
+fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
+    let mut row = Raw(f, &base.data);
+    let mut options = None;
+    row.below("_targetOptions", &mut |fields| {
+        options = Some(crate::parts::target::options::target_options(fields)?);
+        Ok(())
+    })?;
+    let side = match row.whole("_sourceSide")? {
+        0 => BattleSide::Ally,
+        1 => BattleSide::Enemy,
+        2 => BattleSide::Neutral,
+        _ => return Err(f.reject("_sourceSide", Data("require battle side 0..2"))),
+    };
+    let clear = row.truth("_clearBuffsWhenLeft")?;
+    let mut groups = vec![talent::buffs(f, base, "_buffs", talent::anywhere)?];
+    let mut mode = 0;
+    let mut enemy_switch = false;
+    if base.data.declares("_dynamicBuffs") {
+        mode = row.whole("_modeIndex")? as usize;
+        row.each("_dynamicBuffs", &mut |m| {
+            let mut list = vec![];
+            m.each("buffs", &mut |v| {
+                list.push(crate::parts::buff::request(v, talent::anywhere)?);
+                Ok(())
+            })?;
+            m.ignore(Unused::Battle, &["effects"]);
+            groups.push(list);
+            Ok(())
         })?;
+        if mode >= groups.len() - 1 {
+            return Err(f.reject("_modeIndex", Data("require an existing dynamic mode")));
+        }
+        enemy_switch = row.truth("_applyToEnemyWhenSwitchMode")?;
+        row.ignore(
+            Unused::Battle,
+            &[
+                "_dontClearEffectOnCharacterEnter",
+                "_updateEffectOnCharacterLeave",
+            ],
+        );
+        base.data.flags(
+            f,
+            Levels,
+            &[("_isObstacleLike", 0), ("_pathCostCategory", 0)],
+        );
+    }
+    let reed = if base.name == "ReedTile" {
+        if groups.len() != 4 {
+            return Err(f.reject("_dynamicBuffs", Data("require three reed modes")));
+        }
+        row.ignore(Unused::Battle, &["_igniteEffectGroup"]);
+        let mut key = |s| row.word(s).map(Option::unwrap_or_default);
+        Some([
+            key("_igniteDurationKey")?,
+            key("_extinctDurationKey")?,
+            key("_coolDownDurationKey")?,
+        ])
+    } else {
+        None
+    };
+    Ok(Grants {
+        options: Arc::new(options.unwrap()),
+        side,
+        clear,
+        update: base.name.ends_with("UpdateableBuffTile"),
+        reed,
+        mode,
+        groups,
+        enemy_switch,
+    })
+}
+pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
+    Faults::read(|f| {
+        let invalid = || {
+            f.reject("",Levels("require a single known tile with matching key, zero heights and no forced collider"))
+        };
+        let mut bases = h
+            .components
+            .values()
+            .filter(|c| matches!(c.kind, Kind::Tile { .. }));
+        let base = bases
+            .next()
+            .filter(|_| bases.next().is_none())
+            .ok_or_else(invalid)?;
+        let Kind::Tile {
+            class,
+            key: k,
+            height: 0,
+            offset: 0,
+            forced_collider: 0,
+        } = &base.kind
+        else {
+            return Err(invalid());
+        };
+        if *k != key
+            || base.name != "ReedTile"
+                && (h.nodes.len() != 1
+                    || h.components
+                        .values()
+                        .filter(|c| c.name != "Transform")
+                        .count()
+                        != 1)
+        {
+            return Err(invalid());
+        }
         let own = &f.below(&format!(" {}.", short(base.name)));
-        // Everyone is on the same layer (2994848).
+        let mut range = None;
+        if base.name == "ReedTile" {
+            range = Some(
+                base.data
+                    .get("_reedRange")
+                    .and_then(|v| v.pointer())
+                    .map_err(|_| own.reject("_reedRange", Data("require a local reed range")))?
+                    .1,
+            );
+        }
+        for c in h
+            .components
+            .values()
+            .filter(|c| c.name != "Transform" && c.id != base.id)
+        {
+            if Some(c.id) == range
+                && c.name == "Torappu.Battle.ConstBoxRange"
+                && c.data
+                    .get("_rangeId")
+                    .and_then(|v| v.field.string())
+                    .is_ok_and(|s| s == "x-5")
+            {
+                c.data.flags(
+                    own,
+                    Levels,
+                    &[("_useBlackboardRangeId", 0), ("_extendable", 0)],
+                );
+                c.data.close(own);
+                continue;
+            }
+            if range.is_some() && c.name == "Torappu.Battle.RunActionsForTile" {
+                // The exported reed reports its final mode. Do not mask other actions in the same list.
+                for name in ["_actionsOnGameStart", "_actionsOnGameOver"] {
+                    let bad = || own.reject(name, Levels("require only tile logging actions"));
+                    let slot = c.data.get(name).map_err(|_| bad())?;
+                    let body = slot.field.value[0].as_str().ok_or_else(bad)?;
+                    let actions: Option<Vec<Value>> =
+                        serde_json::from_str(body).map_err(|_| bad())?;
+                    if actions.iter().flatten().any(|a| {
+                        a["$type"] != "Torappu.Battle.Action.Nodes+LogExtraBattleInfoForTile"
+                    }) {
+                        return Err(bad());
+                    }
+                }
+                c.data.close(own);
+                continue;
+            }
+            return Err(own.reject(c.name, Levels("require a registered tile behaviour")));
+        }
         base.data.flags(own, Levels, &[("_mapLayer", 0)]);
+        let inject = Raw(own, &base.data).truth("_injectEnvDmgFlagToBlackboard")?;
+        let grants = base
+            .data
+            .declares("_targetOptions")
+            .then(|| grants(own, base))
+            .transpose()?;
         base.data.close(own);
-        Ok(class)
+        Ok(Definition {
+            class: class.clone(),
+            inject,
+            grants,
+        })
     })
 }

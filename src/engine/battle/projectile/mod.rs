@@ -15,7 +15,22 @@ use crate::engine::{InstanceId, ObjectPtr};
 use crate::entity::{PartRef, ProjectileData};
 use std::sync::Arc;
 
+pub(crate) type ShotCallback = crate::engine::tween::Callback<InstanceId>;
 impl BattleController {
+    /// 29EA570: append, including a callback identical to an earlier one.
+    pub(crate) fn register_shot_callback(
+        &mut self,
+        id: InstanceId,
+        event: crate::entity::ProjectileEvent,
+        callback: ShotCallback,
+    ) {
+        self.shot_mut(id).callbacks[event as usize].push(callback);
+    }
+    /// 29E6370: Trigger is synchronous, not a queued contact.
+    pub(crate) fn trigger_shot(&mut self, id: InstanceId) {
+        self.run_shot_actions(id, crate::entity::ProjectileEvent::Trigger, None);
+        self.each_part(id, |b, part, me| part.triggered(b, me));
+    }
     /// Of the run, for a node that names it by its key. Loading has read every one that a board of the data
     /// names, so any other key has no prefab.
     pub(crate) fn projectile_data(&self, key: &str) -> Option<Arc<ProjectileData>> {

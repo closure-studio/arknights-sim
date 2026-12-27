@@ -7,6 +7,88 @@ use crate::engine::{
 };
 use crate::stage::schedule::Wave;
 
+pub(super) struct BossRush;
+// 273C898 stores wave indices, not ordinal numbers among boss waves.
+pub(super) fn boss_groups(b: &mut B, waves: &[Wave]) {
+    let starts = waves
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.advanced_wave_tag.as_deref() == Some("bosswave"))
+        .map(|(i, _)| i as i32)
+        .collect();
+    b.scheduler_mut(scheduler::MAIN).boss = scheduler::BossWaves {
+        starts,
+        current: 1,
+        ..Default::default()
+    };
+}
+impl crate::engine::GameMode for BossRush {
+    fn kind(&self) -> i32 {
+        5
+    }
+    fn schedule_parts(&self) -> (&'static str, &'static str, &'static [&'static str]) {
+        (
+            "BossRushSchedulerPreprocessor",
+            "BossrushGameModeWaveHandler",
+            &["DialogController"],
+        )
+    }
+    fn boss_waves<'a>(&'a self, b: &'a B) -> Option<(i32, &'a [i32])> {
+        let state = &b.scheduler(scheduler::MAIN).boss;
+        (!state.starts.is_empty()).then_some((state.current, &state.starts))
+    }
+    fn track_boss_recycle(&self, b: &mut B, id: crate::engine::InstanceId, wave: i32) {
+        let ptr = crate::engine::ObjectPtr::new(b, id);
+        b.scheduler_mut(scheduler::MAIN)
+            .boss
+            .recycle
+            .entry(wave)
+            .or_default()
+            .push(ptr);
+    }
+    fn on_wave_will_start(&self, b: &mut B, w: &WaveRef) {
+        let tag = b.wave_data(w).advanced_wave_tag.clone();
+        let sc = b.scheduler_mut(scheduler::MAIN);
+        let wave = sc.completed_waves;
+        if tag.as_deref() == Some("bosswave") {
+            sc.boss.current = sc.boss.starts.partition_point(|&start| start <= wave) as i32;
+            sc.boss.bonus = false;
+            let units = b.tables().all().to_vec();
+            for id in units {
+                b.raise(
+                    crate::engine::BuffEvent::BossWaveWillStart,
+                    id,
+                    Default::default(),
+                );
+            }
+        } else if tag.as_deref() == Some("bonuswave") {
+            sc.boss.bonus = true;
+        }
+        // 2D32D84: an allocation may have finished or the slot may have changed owner.
+        if let Some(rows) = b.scheduler_mut(scheduler::MAIN).boss.recycle.remove(&wave) {
+            for ptr in rows {
+                if let Some(id) = ptr.lock(b).filter(|&id| b.unit(id).machine.is_running()) {
+                    b.scheduler_mut(scheduler::MAIN).wave_enemies.push(id);
+                }
+            }
+        }
+    }
+}
+impl WaveHandler for BossRush {
+    fn skipping(&self, b: &B, s: Sid) -> bool {
+        b.scheduler(s).boss.bonus || b.scheduler(s).skipping
+    }
+    fn before(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine {
+        DefaultWaves.before(b, s, w)
+    }
+    fn after(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine {
+        DefaultWaves.after(b, s, w)
+    }
+    fn execute(&self, b: &mut B, s: Sid) -> Routine {
+        DefaultWaves.execute(b, s)
+    }
+}
+
 pub(super) struct DefaultWaves;
 impl WaveHandler for DefaultWaves {
     fn skipping(&self, b: &B, s: Sid) -> bool {
@@ -107,12 +189,12 @@ fn plugin_dialog(s: Sid, before: bool) -> Routine {
         if b.is_replay() {
             return Step::Done;
         }
-        if mode.dialog_playing(b) {
+        if b.dialog_playing() {
             return Step::Yield;
         }
         if !started && mode.start_wave_dialog(b, s, before) {
             started = true;
-            if mode.dialog_playing(b) {
+            if b.dialog_playing() {
                 return Step::Yield;
             }
         }
@@ -167,7 +249,7 @@ fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 }
 fn story(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
-        if !b.mode.clone().start_story(b, &a, done.clone()) {
+        if !b.start_story(&a, done.clone()) {
             complete(b, &a, &done);
         }
     })
@@ -224,7 +306,7 @@ fn parse(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 }
 fn opera(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
-        b.mode.clone().play_opera(b, &a);
+        b.play_opera(&a);
         complete(b, &a, &done);
     })
 }
@@ -232,23 +314,24 @@ fn opera(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 fn dialog(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     let mut phase = 0;
     Routine::new(move |b| {
-        let mode = b.mode.clone();
         if phase == 0 {
             if b.is_replay() {
                 phase = 3;
                 return Step::Yield;
             }
-            mode.enqueue_dialog(b, &a);
+            if let Some(key) = b.action_data(&a).key.clone() {
+                b.queue_dialog(key, None, 0.);
+            }
             phase = 1;
         }
         if phase == 1 {
-            if !mode.dialog_playing(b) {
+            if !b.dialog_playing() {
                 return Step::Yield;
             }
             phase = 2;
         }
         if phase == 2 {
-            if mode.dialog_playing(b) {
+            if b.dialog_playing() {
                 return Step::Yield;
             }
             phase = 3;

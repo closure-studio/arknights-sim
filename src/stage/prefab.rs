@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 struct TileRecord {
     text: String,
-    verdict: Judged<Arc<dyn TileClass>>,
+    verdict: Judged<tile::Definition>,
 }
 
 /// A record that is not what its schema says stops its own reading. Whoever opens it reports that, and
@@ -70,7 +70,7 @@ pub struct PrefabData {
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
     modules: BTreeMap<String, Judged<ModulePart>>,
-    manifest: PathBuf,
+    pub(super) manifest: PathBuf,
     enemies: BTreeMap<String, String>,
     tiles: BTreeMap<String, TileRecord>,
     assets: BTreeMap<(AssetKind, String), String>,
@@ -268,7 +268,7 @@ mod search;
 pub(crate) mod shipped;
 mod skill;
 mod talent;
-mod tile;
+pub(super) mod tile;
 mod unread;
 pub(in crate::stage) use combat::Beside;
 use combat::FighterData;
@@ -768,7 +768,7 @@ impl PrefabData {
         self.assets.get(&(kind, key.into())).map(String::as_str)
     }
 
-    pub(crate) fn tile(&self, key: &str) -> Option<&Judged<Arc<dyn TileClass>>> {
+    pub(crate) fn tile(&self, key: &str) -> Option<&Judged<tile::Definition>> {
         self.tiles.get(key).map(|r| &r.verdict)
     }
 

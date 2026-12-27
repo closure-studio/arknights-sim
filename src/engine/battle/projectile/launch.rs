@@ -43,7 +43,9 @@ impl BattleController {
                 .cloned()
         });
         let Some(pair) = pair else {
-            return self.make_shot(shot, false, None);
+            let id = self.make_shot(shot, false, None);
+            self.track_chain_shot(id);
+            return id;
         };
         let logic = self
             .projectile_data(&pair.logic)
@@ -169,6 +171,7 @@ impl BattleController {
         self.place_projectile(
             id,
             Projectile {
+                callbacks: Default::default(),
                 ranges: Vec::new(),
                 only_graphic,
                 logic: ObjectPtr::NULL,

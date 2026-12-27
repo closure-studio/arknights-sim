@@ -280,7 +280,11 @@ impl BattleController {
         event: ProjectileEvent,
         target: Option<InstanceId>,
     ) {
-        let target = target.or_else(|| self.shot_target(id));
+        let target = target.or_else(|| {
+            (event != ProjectileEvent::Trigger)
+                .then(|| self.shot_target(id))
+                .flatten()
+        });
         let target = target.map(|target| ObjectPtr::new(self, target));
         self.run_shot_list(id, event, |top| top.target = target);
     }
@@ -303,7 +307,7 @@ impl BattleController {
             return;
         }
         let list = |battle: &Self| battle.shot(id).payload.actions[event as usize].clone();
-        if list(self).is_empty() {
+        if list(self).is_empty() && self.shot(id).callbacks[event as usize].is_empty() {
             return;
         }
         let shot = self.shot(id);
@@ -342,6 +346,10 @@ impl BattleController {
                 }
             },
         );
+        // 29ED4AC/29EF610: look up the delegate only after popping the action context.
+        for callback in self.shot(id).callbacks[event as usize].clone() {
+            callback(self, id);
+        }
     }
 }
 

@@ -763,6 +763,29 @@ fn clear(b: &mut Battle, id: Id, i: usize) {
     }
 }
 #[derive(Debug)]
+struct FireRainSlot;
+pub(super) fn fire_rain(_: &mut dyn Fields) -> Result<Behaviour> {
+    Ok(Arc::new(FireRainSlot))
+}
+impl SkillBehaviour for FireRainSlot {
+    fn environment(&self) -> Option<&'static str> {
+        Some(crate::stage::effects::FIRE_RAIN)
+    }
+    // 2A5EFDC, 2A5F254: a failed second cast must not release a still active skill.
+    fn event(&self, b: &mut Battle, id: Id, _: usize, event: SkillEvent) {
+        match event {
+            SkillEvent::Start => b.fire_rain_slot(id, true),
+            SkillEvent::Assign | SkillEvent::End | SkillEvent::Leave => b.fire_rain_slot(id, false),
+            SkillEvent::Failed
+                if !b.ability(&b.main_skill(id)).cast.active && !b.skill_affecting(id) =>
+            {
+                b.fire_rain_slot(id, false)
+            }
+            _ => {}
+        }
+    }
+}
+#[derive(Debug)]
 struct During;
 #[derive(Debug)]
 struct After;

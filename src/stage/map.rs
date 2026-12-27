@@ -4,7 +4,7 @@ use crate::math::{Vec2, nds, round_int};
 use crate::parts::tile::TileClass;
 use std::sync::Arc;
 
-pub(super) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+pub(crate) const FOUR: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 pub(crate) const EIGHT: [(i32, i32); 8] = [
     FOUR[0],
@@ -48,6 +48,8 @@ impl GridPosition {
 
 #[derive(Clone)]
 pub(crate) struct Tile {
+    pub(crate) board: super::Blackboard,
+    pub(crate) terrain: Option<Arc<super::effects::Terrain>>,
     pub(crate) key: Arc<str>,
     pub(crate) class: Arc<dyn TileClass>,
     pub(crate) passable: u8,
@@ -253,6 +255,8 @@ impl TileMap {
     /// One of roads alone.
     pub(crate) fn open(height: usize, width: usize) -> Self {
         let tile = Tile {
+            board: Default::default(),
+            terrain: None,
             key: "tile_road".into(),
             class: Arc::new(crate::parts::tile::Plain),
             passable: 3,

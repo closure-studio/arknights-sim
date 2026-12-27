@@ -30,12 +30,14 @@ awk '
 
 ## 如何开局
 
-[src/trace.rs](../src/trace.rs) 的 `trace::replay` 是完整调用路径。运行输入为 `stageId`、战斗种子、`StartGame` 计数器、阵容与原始操作。难度和类型来自关卡行，不由调用方指定。同一关卡文件不唯一确定关卡行。加载阶段消耗 UID 的队员、衍生物和临时敌人不重建。
+[src/trace.rs](../src/trace.rs) 的 `trace::replay` 是完整调用路径。参考头提供 `stageId`、战斗种子、`StartGame` 计数器、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load` 和回放沿用固定输入：默认模式 0、难度 1、组 0、无外来符文包、自动回放。内部 `Run::load_with` 接收 `BattleInput` 与 `StoryState`，三者都未公开。选关行只定位数据，不能代替本局输入。预览和临时敌人照常分配；回放对齐开始处的计数器，不反推一个加载前的计数。
+
+**播放输入。** `BattleInput.story` 指向 `StoryState`。`playback` 按剧情键或对话信号给出 `Vec<(u32, String, Blackboard)>`，依次是从本次开播起算的固定帧偏移、命令名和参数板。第 0 帧可立即执行，同一帧保持输入顺序。最后必须有 `end`，例如 `[(2, "end", 空板)]` 表示播放到第 2 帧。缺结束、倒序、结束后还有命令或命令未登记都会拒绝。动作 2、3 的条件通过、非回放动作 11 和非回放波前后信号缺少所需记录时，加载报 `playback.<键>`；条件不通过不要求记录。动作 7 的演出另读 `opera/<key>.json`，`duration` 解锁不取消未到时的节点。
 
 | 接口 | 约定 |
 |---|---|
 | `arknights_sim::stage` | `GameData::open` 读取数据根，`PrefabData::open` 读取预制体数据目录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`GameData::assemble(&prefabs, UnitRef)` 返回一个单位的参数、模式和缺失资源，见「单位装配」；`PrefabData::modes(key)` 只返回模式引用。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
-| `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器，`with_game_mode(mode, seed, counter)` 用给定的 `GameMode`。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
+| `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆各有自己的关卡副本（地块会被改写），局内状态、回收计数、敌人和已有轨迹各自复制。 |
 | 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
 
@@ -43,7 +45,7 @@ awk '
 
 **只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的玩家归属均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
 
-**约定而非录像事实。** 账号已通过所有关卡（PASS 或 COMPLETE）。这不是输入或轨迹头字段。下述合法 STORY 的 `Condition.Check` 因状态超过 1 返回假，不调用 `AVG.StartStory`，动作只占一次恢复。找不到剧情行时，客户端传入 `allowMissing=true`，账号是否通关都要播放，加载时拒绝。两条路径都会让出一次，不能从耗时反推播放与否（RVA `0x46218C8`、`0x2A3F3D0`、`0x414F12C`、`0x2A3F444–0x2A3F4A8`）。
+**约定而非录像事实。** 旧入口的进度为 0、玩家等级为 1、本关状态为 3，没有旗标；并不假定所有关卡都已通过。`Story::allows` 根据剧情行判断是否播放。没有剧情行时 `allowMissing=true`，仍须播放。真正播放时要有按固定帧排序的命令和明确的 `end`，缺少时按 `playback.<key>` 报错。播放和跳过都可能让出一次，不能从耗时推断播放与否（`0x46218C8`、`0x2A3F3D0`、`0x414F12C`）。
 
 **忽略热更新。** 模拟的是未打热补丁的 2.8.01，绝不打开 `[uc]lua/` 下的文件。若 `[uc]lua/hotfixes/` 的模块改了模拟路径，例如修改 `Enemy.Spawn`，变的是客户端，模拟器不变，也不会报警。
 
@@ -60,7 +62,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 范围 | 结果与依据 |
 |---|---|
 | 关卡行 | 3,720 行，3,378 行有关卡文件。基线的 18 行（MAIN 14，DAILY 4，`tests/baseline/stages.txt`）都能加载；敌人和路线接通之后能加载的更多，数量以合并提交上的普查为准。 |
-| 支持集外 | 其余各行在加载时被拒，普查列出各行的全部原因。其中 273 行有未分类的可选成员（共 12 个成员名），报 `Unread`。 |
+| 支持集外 | 按本局可达的文件、组件、字段和外部输入报错。关卡元数据的旧分类数量不代表当前拒绝数。 |
 | 预制体 | 2,245 个敌人键中，基线的 129 个（`tests/baseline/enemies.txt`）都准入。准入只说本体能读，不等于支持一关。 |
 | 剧情 | 有文件的行合计 613 个 STORY，478 个无对应行，44 个符合下述形式。 |
 
@@ -82,17 +84,17 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 打开一个对象，就逐名处理其成员。**读取**把有类型的值交给加载器；**限定**要求中性值或指定常量；**按名忽略**不看成员的值，并注明是原版不读、不影响战斗，还是由哪个任务来读（`Unused`）。未选择的字典行、未生效符文的正文不展开。只有 `EnemyData`（数据库 `enemyData`、关卡 `overwrittenData`）及其 `attributes` 放行无值的未知成员：`null` 或含 `m_defined: false` 的对象。已识别的定义包装读 `m_defined`，为真才读 `m_value`，否则忽略后者（`src/read.rs` 的 `Object::close_enemy`；`src/stage/parameters.rs` 的 `defined`）。
 
-下表只列 Stage 加载时按名忽略项。Run 另读部署地块的 buildableType；advancedBuildableMask 由 Stage 读取，部署时判断，见「时序」。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数除 `EnemyRow::read` 在 `src/stage/parameters.rs` 外，均见 `src/stage/level.rs`）。
+下表列出 Stage 按名忽略的主要字段。`buildableType`、`advancedBuildableMask` 和格板由 Stage 读取，部署时判断。分类依据是字段用途和取值调查，不是对所有原生读取者的穷举证明（函数除 `EnemyRow::read` 在 `src/stage/parameters.rs` 外，均见 `src/stage/level.rs`）。
 
 | 对象 | 按名忽略 |
 |---|---|
 | 关卡表顶层（`GameData::open`） | mapThemes、tileInfo、forceOpenTable、timelyStageDropInfo、overrideDropInfo、overrideUnlockInfo、timelyTable、stageValidInfo、stageFogInfo、diffGroupTable、storyStageShowGroup、specialBattleFinishStageData、recordRewardData、apProtectZoneInfo、antiSpoilerDict、storylines、storylineStorySets、storylineTags、storylineConst、cgGalleryDisplays、cgGalleryGroups、cgGalleryCgs、sixStarRuneData、sixStarMilestoneInfo、sixStarCompatibleInfo、conditionalDropInfo |
 | 关卡行（`GameData::read_level`） | unlockCondition、zoneId、code、name、description、hardStagedId、sixStarStageId、dangerLevel、dangerPoint、loadingPicId、canPractice、apCost、apFailReturn、etItemId、etCost、etFailReturn、etButtonStyle、apProtectTimes、diamondOnceDrop、practiceTicketCost、dailyStageDifficulty、expGain、goldGain、loseExpGain、loseGoldGain、passFavor、completeFavor、slProgress、displayMainItem、hilightMark、bossMark、appearanceStyle、stageDropInfo、levelMapId、canMultipleBattle、startButtonOverrideId、mainStageId、sixStarDisplayRewardList |
 | `battle_misc_table`（`misc`） | effectBlacklist、particleEffectManagerConfigs；`miscConfig` 忽略 palsyOverflowEffect、defaultDozeAnimPlaybackSpeed、defaultDozeAnim、AUTOCHESS；prdBaseProbs 等 P6 |
-| 关卡根、`options`（`level_rules`、`options`） | 根的 levelId、bgmEvent、environmentSe；选项的 characterLimit、initialCost、maxCost、costIncreaseTime |
-| 地块、波次和片段（`tile_map`、`waves`） | 地块的 buildableType；波次和片段的 name |
+| 关卡根、`options` | 根的 levelId、environmentSe；选项的 displayRestTime 只供显示，enemyTauntLevelPow、deployCostPostDelta、deployCostPostDeltaMinCost 不从文件取值 |
+| 波次和片段 | name |
 | 动作（`action`） | isValid、actionId、randomType、refreshType；非 SPAWN 的 count、interval、autoPreviewRoute、autoDisplayEnemyInfo；除 SPAWN 和预览外的 routeIndex |
-| 剧情行（`GameData::story`） | id、needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
+| 剧情行（`GameData::story`） | needCommit、videoResource、trigger、setProgress、setFlags、completedRewards |
 | `EnemyData`（`EnemyRow::read`） | name、description、numOfExtraDrops |
 | `attributes`（`EnemyRow::read`） | spRecoveryPerSec。12 个免疫成员（`IMMUNITIES`，`src/entity/flags.rs`）为真时各记一次永久的免疫计数，见「免疫」 |
 
@@ -102,9 +104,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 干员行、它的阶段、关键帧、天赋和特性、技能槽、专精，以及模组的两张表，读完都收尾：没有读过、也没有按名忽略的成员报 `Unread`。国家、组织和小队取 `mainPower` 和 `subPower` 中的，行里的同名三项只供界面（`0x2BD9188`–`B8`，随包数据中两处相同）。`characterPrefabKey` 须为空或干员自己的 ID（`0x2BD9068`）。原版在战斗里读、规则还没有的：`position`、`rarity`（P6，校验器和卡牌筛选），`overrideTokenKey`、`tokenKey`、`tokenAttributeBlackboard`（T11，召唤物）。
 
-**关卡行的可选成员。** 63 个成员名中已分类 51 个，其中 38 个按名忽略（经济 18、解锁与导航 9、展示 11）。`sixStarStageId` 用于导航（RVA `0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，加入任一成员都照常加载（[tests/stage_cases/stage_load.rs](../tests/stage_cases/stage_load.rs) 的 `ignored_fields_accept_any_value`）。成员齐全但取值不支持的 45 行报 `Refused`：`runes[].difficultyMask` 43 行、`options.maxPlayTime` 和 `optionalRunes` 各 1 行。
-
-其余 12 个可选成员只出现在已因 `stageType`、`difficulty` 或 `levelId` 被拒的 273 行中：sixStarBaseDesc、advancedRuneIdList1、advancedRuneIdList2、canUseCharm、canUseFirework、canUseTech、canUseTrapTool、canUseBattlePerformance、useSpecialSizeMapPreview、battleFinishLoadingPicId、extraCondition、extraInfo。
+**关卡行的可选成员。** `sixStarStageId` 用于导航（`0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，也不根据下列选关、功能入口和展示字段自动选择符文包或玩法：sixStarBaseDesc、advancedRuneIdList1、advancedRuneIdList2、canUseCharm、canUseFirework、canUseTech、canUseTrapTool、canUseBattlePerformance、useSpecialSizeMapPreview、battleFinishLoadingPicId、extraCondition、extraInfo。未分类的字段仍报 `Unread`。
 
 ### 逐项加载条件
 
@@ -113,32 +113,29 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 关卡侧字段 | 通过条件 |
 |---|---|
 | `stages[<id>]` | 存在，`stageId` 等于键。`levelId` 非空引用，为 `levels` 下的相对路径；小写后对应 `levels/<levelId>.json`，不在忽略大小写的 `levelScenePairs` 中（重定向 RVA `0x2A10AD0` → `0x2BFE1A4`）。 |
-| `stageType`、`difficulty`、`diffGroup` | 类型 MAIN、SUB 或 DAILY；难度 NORMAL，组 NONE。 |
-| 关卡行限定 | `isStoryOnly`、`isPredefined`、`isHardPredefined`、`isSkillSelectablePredefined`、`isStagePatch` 均为假；`performanceStageFlag=NORMAL_STAGE`，`maxSlot=-1`，`canBattleReplay=true`。 |
-| 关卡表其余索引 | `spNormalStageIdFor4StarList`、`actCustomStageDatas`、`stageStartConds` 均不含本 ID；`runeStageGroups` 为空字典。 |
-| 脚本表 | `levelScriptDataLevelDict` 不含小写 `levelId` 最后一段；`levelScriptDataEnemyDict` 不含任何要出场的敌人的 ID 或解析出的预制体键。`levelScriptDataGameModeDict`、`levelScriptDataCharacterDict` 为空字典，`levelScriptDataMiscList` 为空数组。 |
+| 关卡行与选关索引 | 检查字段类型，不按 `stageType`、`difficulty`、`diffGroup`、`maxSlot`、回放许可或导航名单筛关。`isSkillSelectablePredefined` 参与注入。由 `input.mode` 选择默认 0 或 BossRush 5 的调度定义；后者须有 `bosswave`。其余已知模式按 `input.mode` 拒绝，枚举外的号取默认。 |
+| 脚本索引 | 按阵容角色、敌人关内键、运行 `levelId` 末段、模式、符文指定的 misc 条目收集。按键只加载一次 `levelscripts/formal/<key>.json`，检查节点类型、编号和引用。每次加入运行实例重新登记当时全部头，不能把重复的登记合并。 |
 
-| 关卡文件（`src/stage/level.rs` 的 `options`、`level_rules`、`tile_map`） | 通过条件 |
+| 关卡文件（`src/stage/level.rs`、`rune.rs`、`preset.rs`） | 通过条件 |
 |---|---|
-| `options` | `maxLifePoint` 为整数且 ≥ 1；`moveMultiplier`、`steeringEnabled` 照读。`maxPlayTime` 可缺省或 ≤ 0，`configBlackBoard` 可缺省或为 `null`。 |
-| `options` 可缺省的数值和开关 | functionDisableMask、enemyTauntLevelPow 为 0；isTrainingLevel、isHardTrainingLevel、isPredefinedCardsSelectable、displayRestTime 为假；reachableCheckIgnoreStartTile 照读。 |
-| `randomSeed`、`runes` | 种子为非负整数。符文为 `null`、空数组或每项 `difficultyMask` 的第 0 位（NORMAL）均为 0。 |
-| 可缺省或为 `null` 的根成员 | 也可为 `[]`：globalBuffs、excludeCharIdList、tilesDisallowToLocate。也可为 `{}`：optionalRunes、runtimeData。`extraRoutes`、`branches` 可缺省或为 `null`，有内容就照读。也可为 `""`：mapId、cameraPlugin。operaConfig 只接受缺省或 `null`。 |
-| `predefines`、`hardPredefines` | 可缺省或为 `null`，否则 characterInsts、tokenInsts、characterCards、tokenCards 四个数组均为空。不为空时报数组路径和首个单位的 `inst.characterKey`，如 `predefines.tokenInsts trap_007_ballis`（`main_05-09`）。 |
-| `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。tags、effects、layerRects 可缺省、为 `null` 或 `[]`。`blockEdges` 照读：每条边写明格子、方向和挡住的移动方式，见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 18 章。 |
-| `mapData.tiles[]` | `tileKey` 通过下述地块检查；blackboard 只认 `tile_blockable`（`0x2994AA8`），别的键按名拒绝；effects 为 `null`，playerSideMask 为 0 或缺省，passableMask 为 0 至 3，heightType 为 0（低地）或 1（高地）。 |
+| `options` | 初始生命至少 1。读人数、费用、回费、移动、转向、训练、可选卡、功能禁用位与配置板。`maxPlayTime` 交给实际管理器；默认模式没有通用倒计时。 |
+| `randomSeed`、`runes` | 负种子缺原始 `Environment.TickCount`。外来包、CrisisV2、关卡依次读，只有关卡按难度掩码过滤。`optionalRunes` 不自动选择。权重抽格和 `level_shuffle_deck_cost` 缺 `UnityEngine.Random` 时按键拒绝。 |
+| 根成员 | `globalBuffs`、符文追加的环境、`operaConfig` 分别解析预制体目录的 `globalbuffs/<key>.json`、`envsystems/<key>.json`、`opera/<key>.json`，缺件报文件。花瓶管理器另需摆放返回的非负 `input.vase_enemy_count`。`tilesDisallowToLocate` 交给部署。`excludeCharIdList`、`runtimeData`、`mapId` 和 `cameraPlugin` 仍须空。 |
+| `predefines`、`hardPredefines` | 预置卡与地上实例分开。四星难度且 `isHardTrainingLevel` 时才用 hard 表的角色卡；其余三组从普通表取。按所选行读别名、隐藏、位置、朝向、技能、模组和覆盖板，缺失预制体报实际键。 |
+| `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。tags 是静态地图标签。effects、layerRects 须空。`blockEdges` 写明格子、方向和挡住的移动方式，见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 18 章。 |
+| `mapData.tiles[]` | `tileKey` 解析为已登记的地块。每格保留自己的黑板，`tile_blockable` 控制近战阻挡，`tile_bind` 连接同名格组。effects 为 `null`，playerSideMask 为 0–255，passableMask 为 0–3，heightType 为 0 或 1。 |
 
 | 波次、分支与动作（[src/stage/schedule.rs](../src/stage/schedule.rs)、`GameData::story`） | 通过条件 |
 |---|---|
 | `waves[]`、`branches{}.phases[]` | 可以有空波、空片段。两级延迟、`maxTimeWaitingForNextWave`、advancedWaveTag 照读。分支动作不能带 randomSpawnGroupKey：原版在那里用 `UnityEngine.Random`，抽值无法确定。 |
-| 动作 | `actionType` 在 `src/parts/schedule.rs` 中有执行器，或是空槽 EMPTY（13）。播放剧情、对话、操作教程、预置和战斗事件的几种等 T14，按名拒绝。成员都可缺省，`managedByScheduler` 缺省为假。文件里的 notCountInTotal、useExtraRoute、extraMeta、isValid、actionId 原版会改写，不读。 |
+| 动作 | `actionType` 在 `src/parts/schedule.rs` 中有执行器，或是空槽 EMPTY（13）。剧情、对话、教程、预置和模式事件分别交给播放输入、部署或模式的执行器。`managedByScheduler` 缺省为假。 |
 | SPAWN | 主波次有键时，须是关卡里的敌人，routeIndex 须指向 `routes[]` 中的步行或飞行路线。空键占位、预览、分支的键和 `extraRoutes[]` 下标不做这项检查。随机组预处理由模式选用，先抽完所有组，再逐片段删落选项、同包项和所有空键项。 |
-| STORY | 主波和分支都允许通关后不播放的剧情。即使 `blockFragment` 为真也在分派当帧扣回阻塞数（`main_00-06`，`0x2A3F3D8`）。key 必须命中剧情行，disabled 为假，repeatable 为真。condition 的 minProgress、maxProgress、minPlayerLevel 依次为 0、−1、1；requiredFlags、excludedFlags 为空数组；requiredStages 只有本 stageId 一项，minState 为 0，maxState 为 1。 |
+| STORY、教程 | `disabled` 或非重复且已有记录时跳过；其余按进度、玩家等级、旗标和逐关闭区间判断。没有状态时再查 ActFun。需要播放但缺观察输入时拒绝。跳过剧情时在分派当帧扣回片段阻塞数（`main_00-06`，`0x2A3F3D8`）。 |
 
 | 路线和敌人（`src/stage/level.rs` 的 `route`、`checkpoint`；`src/stage/enemy/`） | 通过条件 |
 |---|---|
 | SPAWN 所用 `routes[]` | startPosition、endPosition 和有位置的检查点（0、6、8、10）在图内。allowDiagonalMove、三个 visitEvery 开关、spawnOffset、spawnRandomRange 照读，走不通不是加载错误。 |
-| `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0 至 10。3、4 在玩家固定时间首次达到出生快照中的片段、波次起点加等待时长时放行（`main_00-03` 的 15、25 秒和 `main_00-11` 第三波的两个 30 秒）；9 的查询与回收跟踪已接，波次表等 T14 的 BossRush 模式。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
+| `checkpoints[]` | 可无检查点，也可以等待开头。种类登记在 [src/parts/checkpoint.rs](../src/parts/checkpoint.rs) 的 `CHECKPOINTS`：0 至 10。3、4 在玩家固定时间首次达到出生快照中的片段、波次起点加等待时长时放行（`main_00-03` 的 15、25 秒和 `main_00-11` 第三波的两个 30 秒）；9 在 BossRush 中从 `advancedWaveTag == "bosswave"` 的原下标表取目标；进入时释放当前波，目标波开始时只把分配号未变、仍运行的敌人重新加入该波名单。time、reachOffset、reachDistance、randomizeReachOffset 照读。 |
 | 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过；它自带整行数据，后来版本才有的成员可以不写。引用和自带的由同一个函数 `enemy_rows` 列出，装配和参数查询共用。分支和召唤可以用其中任何一个，所以没有动作提到的也要能加载。等级取所求等级以内的各行依次叠加，遇到第一个更高的就停（`0x442F898`）。 |
 | 每个敌人的数据 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义则拒绝（`0x442F7D4`）。`notCountInTotal` 排除总数和受管名单，`_delayToBorn` 和 `_onlyDelayToBornOnTileStart` 决定建队时的出生补偿。 |
 | `enemy_database.enemies[]` | key 唯一。lifePointReduce 为非负整数，levelType 为普通（0）、精英（1）、首领（2）或未定义（算普通；首领的元素上限加 1000，`0x26860A8`）。motion、moveSpeed、skills、talentBlackboard、spData、viewRadius 照读。 |
@@ -226,6 +223,12 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 ## 从开局到终局
 
 **回放覆盖的机制**是上述条件下的加载、SPFA 路线表、调度队列与原生排序、等待、Map 抖动出怪、BORN → MOVE、WALK 和 FLY 路线上的转向与避障、四位小数舍入和物理回写、新取与复用时的脚点、MOVE 和 WAIT_FOR_SECONDS 检查点、无检查点路线、出口与生命、失败、延迟回收、波次放行、多波衔接、最终轮询与胜利。移动只涉及参考局实际生成的预制体。下文区分记录能比的结果、从指令得出的规则和从样本拟合的计算。
+
+### 装配和帧内服务
+
+`BattleController::assemble` 先建本局的格子、环境、关卡图与全局 Buff，再建牌组、调度器和对话状态。预置落位期间立即改写格子，批末统一重算路线。后续写入单独更新。帧步骤 7、8、9 分别更新地图、并行脚本和主脚本，14 更新对话，16、17 更新全局 Buff 和环境。脚本调用先同步执行，等候时才挂起；关卡图的 `total_score` 与环境计时分开。
+
+本局七个全局黑板通道独立，地图的运行标签在 LEVEL 通道计数。地块、角色共享数据和环境各有自己的板。全局 Buff 先按目标判定再按键计次，按实例撤销；复活和类别变化先撤再试授。魔法回路按对象累计进入和离开，固定恢复时净值为正发 48、为负发 49，零不发。
 
 ### 地图和路线
 
@@ -1077,7 +1080,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **敌人技能的入口。** 敌人技能不走干员技能的入口，运行按名拒绝 `skills` 和 `spData`。两者付费的先后不同：`CastSkill` 在能力接受施放后才扣 SP（2A628D8–2DA8），替换普攻的技能先扣 SP 再登记（2A6EFD8）；`EnemySkill.CastToTarget` 先由 `TryReduceSp` 扣 SP，扣成才施放能力，能力拒绝时这里不退还（27AC04C–164、27AC230–2F0）。扣费前的条件不满足则不扣。56-b 第 2 局 seq 468879–887 只见到施放成功，施放失败仍扣 SP 只有静态依据。
 
-**预置装置。** 关卡的预置单位没有卡牌，也没有卡组下标，运行按数组和首个单位的键拒绝。以下是两种装置在客户端中的权限，依据为 82-p55s 的两局回放和静态代码：
+**预置装置。** 地上实例本身不是手牌；角色卡与装置卡另行注入。启动跳过隐藏实例，脚本按别名激活或撤下。以下是两种装置在客户端中的权限，依据为 82-p55s 的两局回放和静态代码：
 
 | 项目 | `trap_025_prison`（`act15d0_02`，第 0 局） | `trap_013_blower`（`act13d5_01`，第 1 局） |
 |---|---|---|

@@ -195,6 +195,7 @@ pub(crate) struct Routes {
     pub(crate) runtime_extra: BTreeMap<(i32, i32), RouteRef>,
     /// m_batchDirtyMask, by MotionMask.
     dirty: u8,
+    pub(crate) batching: bool,
 }
 
 impl Routes {
@@ -255,6 +256,19 @@ impl Routes {
 
 impl Routes {
     /// AccumulateDirtyRoutes (29691FC).
+    /// 2968C68: enableBattleBatchTileUpdate is set in the measured client.
+    pub(crate) fn begin_batch(&mut self) {
+        self.dirty = 0;
+        self.batching = true;
+    }
+    pub(crate) fn end_batch(&mut self, map: &TileMap, update: bool) {
+        self.batching = false;
+        if update {
+            self.update_dirty(map);
+        } else {
+            self.dirty = 0;
+        }
+    }
     pub(crate) fn dirty(&mut self, mask: u8) {
         self.dirty |= mask;
     }
@@ -647,6 +661,32 @@ mod tests {
         let first = node(RouteMap::Checkpoint(0), at(0, 0));
         assert_eq!((first.distance, first.to_final), (1, 7));
         assert_eq!(first.turn, (0., 0.));
+    }
+
+    // 2968C68 and 26F08xx: both writes change the cells now and share a single pending walk rebuild.
+    #[test]
+    fn opening_route_batch_defers_and_combines_preset_changes() {
+        let mut map = TileMap::open(1, 4);
+        let mut routes = Routes::default();
+        let walk = routes.generate(&map, RouteData::new(MotionMode::Walk, at(0, 0), at(0, 3)));
+        routes.level = vec![Some(walk)];
+        routes.begin_batch();
+        for col in [1, 2] {
+            map.tile_mut(at(0, col)).cost = 1000;
+            routes.dirty(MotionMode::Walk.bit());
+            assert!(routes.all_reachable(&map, true, false));
+        }
+        assert_eq!(routes.dirty, MotionMode::Walk.bit());
+        routes.end_batch(&map, true);
+        assert_eq!(routes.dirty, 0);
+        assert!(!routes.batching);
+        assert!(!routes.all_reachable(&map, true, false));
+        for col in [1, 2] {
+            map.tile_mut(at(0, col)).cost = 1;
+            routes.dirty(MotionMode::Walk.bit());
+            routes.update_dirty(&map);
+            assert_eq!(routes.all_reachable(&map, true, false), col == 2);
+        }
     }
 
     #[test]

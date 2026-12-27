@@ -55,13 +55,8 @@ fn token_fields(d: &mut dyn Fields) -> Result<Token> {
     };
     // Of the panel that tells of a tile (isFunctional 29942C8).
     d.ignore(Unused::Battle, &["_hideTileOptions"]);
-    if d.truth("_tokenCanBeOverlapDontAddTileBuff")? {
-        return Err(d.reject(
-            "_tokenCanBeOverlapDontAddTileBuff",
-            crate::read::Rule::Cards("require false until tile buff suppression (T14)"),
-        ));
-    }
     let data = TokenData {
+        no_tile_buff: d.truth("_tokenCanBeOverlapDontAddTileBuff")?,
         policy,
         side,
         infinite: d.truth("_isInfinity")?,

@@ -1,9 +1,8 @@
 //! The enemies of a level by the keys that its actions use.
 use super::EnemyData;
 use super::data::{EnemyLayers, EnemyRow};
-use crate::read::Rule::{Data, Levels};
+use crate::read::Rule::Data;
 use crate::read::{Field, LoadError, Log, Result, every};
-use crate::stage::level::SCRIPTS;
 use crate::stage::parameters::EnemyLayer;
 use crate::stage::prefab::EnemyPrefab;
 use crate::stage::squad::fighters;
@@ -62,13 +61,6 @@ impl GameData {
     ) -> Result<EnemyEntry> {
         let data = layers.merge(id)?;
         let prefab_key: Arc<str> = data.parameters.prefab_key.as_str().into();
-        if [id, &*prefab_key]
-            .iter()
-            .any(|key| self.enemy_scripts.contains(*key))
-        {
-            let rule = Levels("require enemy id and prefab key without scripts");
-            log.refuse(&self.root.join(SCRIPTS), "levelScriptDataEnemyDict", rule);
-        }
         let prefab = prefabs.enemy(log, &prefab_key)?;
         Ok(EnemyEntry {
             level_key: id.into(),

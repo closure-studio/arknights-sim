@@ -1,0 +1,486 @@
+//! The seven independent global boards (27365CC). A channel is an index, not its mask.
+use super::{Site, one_of};
+use crate::engine::{
+    BattleController as B, BlackboardValue as Value, Fp,
+    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    context::Snapshot,
+};
+use crate::read::{Fields, Object, Result, Rule::Data};
+
+pub(crate) const CHANNELS: &[(&str, usize)] = &[
+    ("CHARACTER", 0),
+    ("ENEMY", 1),
+    ("LEVEL", 2),
+    ("ROGUELIKE", 3),
+    ("AUTOCHESS", 4),
+    ("COOPERATE", 5),
+    ("SANDBOXV3", 6),
+    ("E_NUM", 7),
+];
+#[derive(Debug)]
+enum Op {
+    Put {
+        default: Value,
+        from: Option<String>,
+        overwrite: bool,
+    },
+    Remove,
+    Copy {
+        into: String,
+        text: bool,
+    },
+    Compare {
+        cond: [bool; 3],
+        value: f32,
+        from: Option<String>,
+    },
+}
+#[derive(Debug)]
+enum Fever {
+    Add,
+    Start(super::ActionTargetType),
+    Full,
+    Active,
+}
+#[derive(Debug)]
+enum Node {
+    Fever(String, Fever),
+    Board {
+        ch: usize,
+        key: String,
+        from: Option<String>,
+        op: Op,
+    },
+    Port(super::ActionTargetType, String, bool),
+    Circuit(Option<(super::ActionTargetType, bool)>),
+    FireRain,
+    RemoveAlias,
+    Mode(i32),
+    MapTags(Vec<String>),
+    SetTag(String, bool),
+    Env {
+        key: String,
+        target: super::ActionTargetType,
+        load: bool,
+        event: Option<String>,
+        pass: bool,
+        result: bool,
+    },
+    Signal(bool, bool),
+    Grade(
+        crate::engine::context::ActionTargetType,
+        bool,
+        bool,
+        bool,
+        bool,
+        String,
+    ),
+}
+fn board(o: &mut Object<'_>, op: Op) -> Result<Box<dyn ActionNode>> {
+    let (key, from) = match op {
+        Op::Copy { .. } => ("_globalblackboardKey", Some("_globalBbKeyFormBb")),
+        Op::Remove => ("_blackboardKey", None),
+        _ => ("_blackboardKey", Some("_bbKeyFormBb")),
+    };
+    let key = o.word(key)?.unwrap_or_default();
+    let from = from.map(|k| o.word(k)).transpose()?.flatten();
+    let ch = one_of(o, "_channel", CHANNELS, Data("require a BlackboardChannel"))?;
+    Ok(Box::new(Node::Board { ch, key, from, op }))
+}
+pub(in crate::parts) fn add(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let text = o.bool("_addString")?;
+    let value = o.float("_value")?;
+    let string = o.word("_valueStr")?.unwrap_or_default();
+    let op = Op::Put {
+        default: if text {
+            Value::String(string)
+        } else {
+            Value::Number(value)
+        },
+        from: o.word("_valueBlackboardKey")?,
+        overwrite: o.bool("_overwrite")?,
+    };
+    board(o, op)
+}
+pub(in crate::parts) fn remove(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    board(o, Op::Remove)
+}
+pub(in crate::parts) fn copy(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let op = Op::Copy {
+        into: o.word("_blackboardKey")?.unwrap_or_default(),
+        text: o.bool("_assignString")?,
+    };
+    board(o, op)
+}
+pub(in crate::parts) fn compare(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let op = Op::Compare {
+        cond: one_of(
+            o,
+            "_condType",
+            &crate::parts::COMPARE,
+            Data("require a comparison"),
+        )?,
+        value: o.float("_valueToCompare")?,
+        from: o.word("_valueKey")?,
+    };
+    board(o, op)
+}
+pub(in crate::parts) fn port(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Port(
+        super::target(o, "_sourceType")?,
+        o.string("_envSystemKey")?.into(),
+        false,
+    )))
+}
+pub(in crate::parts) fn ship(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Port(
+        super::target(o, "_sourceType")?,
+        o.string("_envSystemKey")?.into(),
+        true,
+    )))
+}
+pub(in crate::parts) fn register(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Circuit(Some((
+        super::target(o, "_targetType")?,
+        true,
+    )))))
+}
+pub(in crate::parts) fn unregister(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Circuit(Some((
+        super::target(o, "_targetType")?,
+        false,
+    )))))
+}
+pub(in crate::parts) fn refresh(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Circuit(None)))
+}
+fn fever(o: &mut Object<'_>, site: &mut Site<'_, '_>, op: Fever) -> Result<Box<dyn ActionNode>> {
+    let key = o.string("_feverKey")?.to_owned();
+    site.t.environments.insert(key.clone());
+    Ok(Box::new(Node::Fever(key, op)))
+}
+pub(in crate::parts) fn add_fever(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    fever(o, site, Fever::Add)
+}
+pub(in crate::parts) fn start_fever(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let source = super::target(o, "_sourceType")?;
+    fever(o, site, Fever::Start(source))
+}
+pub(in crate::parts) fn in_fever(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    fever(o, site, Fever::Active)
+}
+pub(in crate::parts) fn full_fever(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    fever(o, site, Fever::Full)
+}
+pub(in crate::parts) fn fire_rain(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::FireRain))
+}
+pub(in crate::parts) fn alias(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::RemoveAlias))
+}
+pub(in crate::parts) fn mode(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Mode(
+        o.number("_gameModeType", crate::stage::rune::MODES)?,
+    )))
+}
+pub(in crate::parts) fn tags(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::MapTags(o.words("_mapTags")?)))
+}
+pub(in crate::parts) fn set_tag(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::SetTag(
+        o.word("_tag")?.unwrap_or_default(),
+        o.bool("_isSet")?,
+    )))
+}
+pub(in crate::parts) fn trigger_env(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let key = o.string("_envKey")?.to_owned();
+    let load = o.truth("_tryRuntimeLoad")?;
+    if load {
+        site.t.environments.insert(key.clone());
+    }
+    let event = o.truth("_triggerWithEvent")?;
+    let name = o.string("_eventName")?.to_owned();
+    Ok(Box::new(Node::Env {
+        key,
+        load,
+        target: super::target(o, "_target")?,
+        event: event.then_some(name),
+        pass: o.truth("_triggerWithBlackboard")?,
+        result: o.truth("_readResultFromBlackboard")?,
+    }))
+}
+pub(in crate::parts) fn signal(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Signal(
+        o.bool("_isAppearDialog")?,
+        o.bool("_doNotCheckSource")?,
+    )))
+}
+pub(in crate::parts) fn grade(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::Grade(
+        super::target(o, "_targetType")?,
+        o.bool("_isAllyGainGrade")?,
+        o.bool("_isEnemyGainGrade")?,
+        o.bool("_isCollideGainGrade")?,
+        o.bool("_isFallDownGainGrade")?,
+        o.word("_hitCountKey")?.unwrap_or_default(),
+    )))
+}
+impl ActionNode for Node {
+    fn allowed_source(&self) -> SourceType {
+        if matches!(self, Self::FireRain) {
+            crate::engine::action::BUFF
+        } else {
+            ALL
+        }
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        src: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let empty = crate::engine::Blackboard::default();
+        let local = src.map(|v| b.board(Some(v))).unwrap_or(&empty);
+        let (ch, key, from, op) = match self {
+            Self::Grade(target, ally, enemy, collide, fall, key) => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                if *ally && b.is_character(id) {
+                    b.level_event("touch_character", id, None);
+                } else if *enemy && b.is_enemy(id) {
+                    if *collide {
+                        b.level_event("collide_enemy", id, Some(local.int(key).unwrap_or(1)));
+                    } else if *fall {
+                        b.level_event("enemy_falldown", id, None);
+                    }
+                }
+                return true;
+            }
+            Self::Fever(key, op) => {
+                let by = Fp::from_float(local.number("cnt").unwrap_or(0.));
+                b.ensure_environment(key);
+                return match op {
+                    Fever::Add => s
+                        .buff
+                        .is_some_and(|p| b.change_fever(key, p.target, Some(by))),
+                    Fever::Start(from) => b
+                        .action_target(s, *from)
+                        .is_some_and(|id| b.change_fever(key, id, None)),
+                    Fever::Full => b.fever(key).is_some_and(|f| f.0),
+                    Fever::Active => b.fever(key).is_some_and(|f| f.1),
+                };
+            }
+            Self::FireRain => return s.buff.is_some_and(|buff| b.has_fire_rain_slot(buff.target)),
+            Self::Mode(mode) => return b.mode.kind() == *mode,
+            Self::MapTags(tags) => return b.contains_map_tag(tags),
+            Self::SetTag(tag, set) => {
+                if tag.is_empty() {
+                    return false;
+                }
+                b.set_map_tag(tag, *set);
+                return true;
+            }
+            Self::Port(source, key, spawn) => {
+                return b
+                    .action_target(s, *source)
+                    .is_some_and(|id| b.port_ship(key, id, *spawn));
+            }
+            Self::Circuit(route) => {
+                if let Some((target, on)) = route {
+                    let Some(id) = b.action_target(s, *target).filter(|&id| !b.is_enemy(id)) else {
+                        return false;
+                    };
+                    b.set_circuit(id, *on);
+                } else {
+                    b.refresh_circuits();
+                }
+                return true;
+            }
+            Self::RemoveAlias => {
+                if let Some(alias) = local.text("alias").map(str::to_owned) {
+                    b.remove_globals_by_alias(&alias);
+                }
+                return true;
+            }
+            Self::Env {
+                key,
+                target,
+                load,
+                event,
+                pass,
+                result,
+            } => {
+                if *load {
+                    b.ensure_environment_with(key, src);
+                }
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                if b.env_board(key).is_none() {
+                    return false;
+                }
+                let board = src.filter(|_| *pass && event.is_some());
+                b.trigger_unit_env(key, event.as_deref(), id, board);
+                return !*result
+                    || board.is_none_or(|v| b.board(Some(v)).number("value").unwrap_or(1.) > 0.);
+            }
+            Self::Signal(appear, optional) => {
+                let key = if *appear {
+                    "dialogue_config_signal_key_appear"
+                } else {
+                    "dialogue_config_signal_key"
+                };
+                let Some(signal) = local
+                    .text(key)
+                    .filter(|s| !s.is_empty())
+                    .map(std::sync::Arc::from)
+                else {
+                    return false;
+                };
+                let delay = local.number("delay").unwrap_or(0.);
+                let source = if *optional {
+                    None
+                } else {
+                    let Some(id) = s.source.filter(|id| b.alive(*id)) else {
+                        return false;
+                    };
+                    Some(crate::engine::ObjectPtr::new(b, id))
+                };
+                b.queue_dialog(signal, source, if *optional { delay } else { 0. });
+                return true;
+            }
+            Self::Board { ch, key, from, op } => (*ch, key, from, op),
+        };
+        let key = from
+            .as_deref()
+            .and_then(|k| local.text(k))
+            .unwrap_or(key)
+            .to_owned();
+        if ch == 7 || key.is_empty() {
+            return false;
+        }
+        let global = b.global_board(ch);
+        let local = src.map(|v| b.board(Some(v))).unwrap_or(&empty);
+        let value = b.board(Some(&global)).number(&key).unwrap_or(0.);
+        match op {
+            Op::Remove => b.remove_board_key(&global, &key),
+            Op::Put {
+                default,
+                from,
+                overwrite,
+            } => {
+                let new = match default {
+                    Value::String(v) => Value::String(
+                        from.as_deref()
+                            .and_then(|k| local.text(k))
+                            .unwrap_or(v)
+                            .to_owned(),
+                    ),
+                    Value::Number(v) => Value::Number(
+                        from.as_deref().and_then(|k| local.number(k)).unwrap_or(*v)
+                            + if *overwrite { 0. } else { value },
+                    ),
+                };
+                b.write(Some(&global), &key, new);
+            }
+            Op::Copy { into, text } => {
+                if into.is_empty() {
+                    return false;
+                }
+                if *text {
+                    if let Some(s) = b.board(Some(&global)).text(&key) {
+                        b.write(src, into, Value::String(s.to_owned()));
+                    }
+                } else {
+                    b.write(src, into, Value::Number(Fp::from_float(value).as_float()));
+                }
+            }
+            Op::Compare {
+                cond,
+                value: default,
+                from,
+            } => {
+                let rhs = Fp::from_float(
+                    from.as_deref()
+                        .and_then(|k| local.number(k))
+                        .unwrap_or(*default),
+                );
+                let lhs = Fp::from_float(value);
+                return cond[if lhs.below(rhs) {
+                    0
+                } else if lhs.above(rhs) {
+                    2
+                } else {
+                    1
+                }];
+            }
+        }
+        true
+    }
+}

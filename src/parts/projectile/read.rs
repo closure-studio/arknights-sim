@@ -503,6 +503,28 @@ pub(in crate::parts) fn scaled(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
     };
     r.hits(kind)
 }
+pub(in crate::parts) fn stone(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let root = r.truth("_checkTargetRootTile")?;
+    let explode = [
+        r.search("_explodeSelector", false)?,
+        r.search("_extraExplodeSelector", false)?,
+        r.search("_combineExplodeSelector", false)?,
+    ];
+    r.ignore(Unused::Battle, &["_triggeredEffect"]);
+    r.selects(selector::Stone { root, explode }, false)
+}
+pub(crate) fn tile_mark(r: &mut (impl Fields + ?Sized)) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(selector::Marker::Target(r.whole("_mask")?)))
+}
+pub(in crate::parts) fn area_mark(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(selector::Marker::Area {
+        env: r.text("_envSystemKey")?,
+        range: r.range("_rangeToLoad")?,
+        key: r.text("_rangeId")?,
+        time: r.text("_timeBlackboardKey")?,
+        value: r.whole("_valueToMark")?,
+    }))
+}
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }
@@ -717,7 +739,7 @@ fn read_aura(r: &mut Row<'_>) -> Result<AuraHit> {
 pub(in crate::parts) fn adds(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let event = r.whole("_ev")? as usize;
     let event = ProjectileEvent::ALL.get(event).copied();
-    let rule = Projectiles("require an event before ON_PROJECTILE_TRIGGER (6): T14");
+    let rule = Projectiles("require a projectile event 0..6");
     let event = r.known("_ev", event, rule);
     let actions = r.actions();
     Ok(Arc::new(Adds {

@@ -86,7 +86,10 @@ fn countdown_keeps_the_last_raw_remainder() {
 // 270BCC8, 2B608AC: a live request retains an instance pointer rather than a slot.
 #[test]
 fn live_spawn_and_withdraw_are_consumed_once() {
-    let mut b = start(two());
+    // 26D2C48: live and replay are explicit, even with no operations.
+    let mut run = two();
+    run.stage.rules.replay = false;
+    let mut b = start(run);
     let c = b.find_card(LOCAL, 2).unwrap();
     assert!(b.player_op_spawn(2, WALL, 2));
     assert!(b.operators().next().is_none());
@@ -224,6 +227,7 @@ pub(super) fn linked(policy: crate::entity::card::Policy) -> Run {
     let d = &mut r.squad[1];
     d.linked = 1;
     d.token = Some(TokenData {
+        no_tile_buff: false,
         policy,
         side: BattleSide::Ally,
         infinite: false,

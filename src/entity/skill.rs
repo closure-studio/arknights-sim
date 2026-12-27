@@ -143,6 +143,9 @@ pub(crate) enum ProgressAction {
 }
 
 pub(crate) trait SkillBehaviour: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn environment(&self) -> Option<&'static str> {
+        None
+    }
     fn owns_subtalents(&self) -> bool {
         false
     }

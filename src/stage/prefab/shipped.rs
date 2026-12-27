@@ -14,6 +14,73 @@ use crate::stage::{GameData, collect};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+// Keep the constructed level components outside the export and its checksummed manifest.
+pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> = std::sync::LazyLock::new(|| {
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    p.manifest = "tests/level_inputs/manifest.json".into();
+    p
+});
+#[test]
+fn wiring_missing_device_uses_the_token_record_reader_before_placement() {
+    use crate::stage::{preset::Presets, rune::Rules};
+    let mut p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
+    let file = Path::new("data/levels/obt/main/level_main_05-09.json");
+    let load = |p: &PrefabData| {
+        Log::load(|log| {
+            let v = log.json(file)?;
+            let mut row = Field::root(log, file, &v).object()?;
+            Presets::read(&mut row, &Rules::default(), p)
+        })
+    };
+    let key = "trap_007_ballis";
+    assert!(load(&p).err().unwrap().to_string().contains(key));
+    // Use one existing device record under the missing key. This is not a ballista skill or skin.
+    let schema = std::mem::take(&mut p.schema);
+    let token = Path::new("tests/prefab_data/token/trap_001_crate.json");
+    Log::load(|log| {
+        p.record(
+            (
+                "token",
+                RecordKind::Prefab(AssetKind::Character),
+                key,
+                None,
+                Field::root(log, token, &json!("7853c5ff5cd5628b")),
+            ),
+            token.into(),
+            &schema,
+            &mut Spines::default(),
+        )
+    })
+    .unwrap();
+    p.schema = schema;
+    let placed = load(&p).unwrap().placed;
+    assert_eq!(placed.len(), 4);
+    let first = &placed[0];
+    assert_eq!(
+        (first.alias.as_str(), first.member.level, first.member.skill),
+        (key, 6, 0)
+    );
+    assert_eq!(
+        first.placed.as_ref().unwrap().tile,
+        crate::stage::GridPosition { row: 2, col: 7 }
+    );
+}
+
+pub(crate) fn late_opera() -> Vec<crate::stage::story::Opera> {
+    use crate::stage::{effects::Effects, story::read_opera};
+    let file = Path::new("operaConfig");
+    let data = GameData::open(Path::new("data")).unwrap();
+    Log::load(|log| {
+        read_opera(
+            &data,
+            &LEVEL_INPUTS,
+            Field::root(log, file, &json!("late")),
+            &mut Effects::default(),
+        )
+    })
+    .unwrap()
+}
+
 pub(crate) struct Shipped {
     prefabs: PrefabData,
     data: GameData,
@@ -706,16 +773,29 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
     // No enemy projectile in this small export. The shipped crgun component is read separately.
+    // No corresponding CAB/schema in this export. Adding one must promote the row to BUILT.
+    let unavailable = [
+        "Thorn2ExtraProjectile",
+        "WangStoneHitBehaviour",
+        "ProjectileTileMarkBehaviour",
+        "EnvTileMarkInRangeBehaviour",
+    ];
+    let mut own = Shipped::open();
+    for name in unavailable {
+        assert!(
+            !own.prefabs.schema.keys().any(|k| short(k) == name),
+            "add a shipped projectile fixture for {name}"
+        );
+    }
     let known = |name: &&str| {
-        !matches!(
-            *name,
-            NEW | "SummonEnemyBehaviour" | "Thorn2ExtraProjectile"
-        ) && !PULLS.contains(name)
+        *name != NEW
+            && *name != "SummonEnemyBehaviour"
+            && !PULLS.contains(name)
+            && !unavailable.contains(name)
     };
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
-    let mut own = Shipped::open();
     let keys = own.prefabs.assets.keys().filter(|(kind, _)| *kind == SHOT);
     let keys: Vec<_> = keys.map(|(_, key)| key.clone()).collect();
     let mut left = entries;

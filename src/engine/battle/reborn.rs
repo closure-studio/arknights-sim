@@ -128,6 +128,9 @@ impl BattleController {
             self.reset_enemy_skills(id);
         }
         self.start_state(id, 0);
+        if self.is_enemy(id) {
+            self.retry_globals(id, false);
+        }
     }
     fn complete_reborn(&mut self, id: InstanceId, data: &RebornData) {
         self.emit(UnitEvent::RebornEnd, id, Arg::Nothing);

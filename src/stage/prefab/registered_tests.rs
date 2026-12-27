@@ -348,6 +348,10 @@ fn shipped_skill_components_and_nodes() {
             "skchr_nothin_2.json is not in the selected export",
         ),
         (
+            "OxiFireRainSlotBehaviour",
+            "no fire-rain skill or env_051 in the P5 export; opening_fire_rain exercises its reader",
+        ),
+        (
             "UnlockCharacterSkillProgress",
             "no instance in the exported action arrays or buff templates",
         ),

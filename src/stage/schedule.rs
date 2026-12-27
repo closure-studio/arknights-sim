@@ -1,5 +1,4 @@
 //! LevelData.WaveData, FragmentData and ActionData. Objects created by the scheduler are not deserialized.
-use super::GameData;
 use crate::engine::{
     GameMode,
     scheduler::{Execute, Preprocess, WaveHandler, WavePlugin},
@@ -8,7 +7,7 @@ use crate::parts::{HANDLERS, MODES, PLUGINS, PREPROCESSORS, find, schedule::EXEC
 use crate::read::Log;
 use crate::read::{
     Field, Object, Result,
-    Rule::{Levels, Waves},
+    Rule::{Data, Waves},
     Unused, every,
 };
 use std::collections::BTreeMap;
@@ -23,15 +22,20 @@ pub(crate) struct Definitions {
     pub plugins: Vec<Arc<dyn WavePlugin>>,
     pub executors: &'static [Execute],
 }
-pub(super) fn definitions() -> Definitions {
-    let (_, make) = MODES.iter().find(|r| r.0 == 0).expect("default game mode");
-    Definitions {
-        mode: make(),
-        pre: find(PREPROCESSORS, "DefaultSchedulerPreprocessor").unwrap(),
-        handler: find(HANDLERS, "DefaultWaveHandler").unwrap(),
-        plugins: vec![find(PLUGINS, "DialogController").unwrap()()],
+pub(crate) fn definitions(number: i32) -> Option<Definitions> {
+    let (_, make) = MODES.iter().find(|r| r.0 == number)?;
+    let mode = make();
+    let (pre, handler, plugins) = mode.schedule_parts();
+    Some(Definitions {
+        mode,
+        pre: find(PREPROCESSORS, pre)?,
+        handler: find(HANDLERS, handler)?,
+        plugins: plugins
+            .iter()
+            .map(|name| Some(find(PLUGINS, name)?()))
+            .collect::<Option<_>>()?,
         executors: EXECUTORS,
-    }
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -230,18 +234,13 @@ pub(crate) fn read_action(f: Field<'_>) -> Result<Action> {
 
 pub(crate) type Branches = BTreeMap<Arc<str>, Vec<Fragment>>;
 
-pub(super) fn branches(f: Option<Field<'_>>, data: &GameData, id: &str) -> Result<Branches> {
+pub(super) fn branches(f: Option<Field<'_>>) -> Result<Branches> {
     let Some(table) = f.filter(|v| !v.value.is_null()) else {
         return Ok(Branches::new());
     };
     let rows = every(table.members()?.map(|(key, row)| {
         let mut branch = row.object()?;
-        let phases = every(
-            branch
-                .get("phases")?
-                .items()?
-                .map(|p| fragment(p, data, id, true)),
-        )?;
+        let phases = every(branch.get("phases")?.items()?.map(|p| fragment(p, true)))?;
         branch.close();
         // 44361CC uses Unity's global stream, not either seeded battle stream.
         if phases
@@ -262,12 +261,11 @@ pub(super) fn branches(f: Option<Field<'_>>, data: &GameData, id: &str) -> Resul
 
 #[test]
 fn a_branch_with_unseeded_random_groups_is_refused_by_name() {
-    let data = GameData::open(Path::new("data")).unwrap();
     let path = Path::new("data/levels/obt/roguelike/ro5/level_rogue5_b-9-c.json");
     let result = Log::load(|log| {
         let level = log.json(path)?;
         let f = Field::root(log, path, &level["branches"]);
-        branches(Some(f), &data, "rogue5_b-9-c")
+        branches(Some(f))
     });
     let error = result.unwrap_err().to_string();
     assert!(
@@ -276,12 +274,7 @@ fn a_branch_with_unseeded_random_groups_is_refused_by_name() {
     );
 }
 
-pub(super) fn fragment(
-    row: Field<'_>,
-    data: &GameData,
-    stage_id: &str,
-    branch: bool,
-) -> Result<Fragment> {
+fn fragment(row: Field<'_>, branch: bool) -> Result<Fragment> {
     let mut row = row.object()?;
     let delay = time(&mut row, "preDelay");
     if branch {
@@ -299,7 +292,7 @@ pub(super) fn fragment(
     let actions = row.get("actions").and_then(|f| {
         every(f.items()?.map(|field| {
             let a = read_action(field.clone())?;
-            let mut raw = field.object()?;
+            let raw = field.object()?;
             let kind = a.action_type;
             // EMPTY is an intentional hole, not an unregistered component (2A37348).
             if kind != 13 && EXECUTORS.get(kind as usize).is_none() {
@@ -308,36 +301,11 @@ pub(super) fn fragment(
                     Waves("require a registered level action executor"),
                 ));
             }
-            match kind {
-                2 => data.story(raw.get("key")?, stage_id)?,
-                3 => {
-                    return Err(raw.reject(
-                        "actionType",
-                        Levels("require the story playback completion source (T14)"),
-                    ));
-                }
-                7 => {
-                    return Err(
-                        raw.reject("actionType", Levels("require the opera controller (T14)"))
-                    );
-                }
-                11 => {
-                    return Err(
-                        raw.reject("actionType", Levels("require the dialogue player (T14)"))
-                    );
-                }
-                6 | 8 | 10 | 12 => {
-                    return Err(raw.reject(
-                        "actionType",
-                        Levels("require predefined units and cards (T14)"),
-                    ));
-                }
-                9 => {
-                    return Err(
-                        raw.reject("actionType", Levels("require the battle event mode (T14)"))
-                    );
-                }
-                _ => {}
+            if matches!(kind, 2 | 3 | 11) && a.key.as_deref().is_none_or(str::is_empty) {
+                return Err(raw.reject("key", Data("require a playback key")));
+            }
+            if matches!(kind, 6 | 10) && a.key.is_none() {
+                return Err(raw.reject("key", Data("require a preset alias")));
             }
             Ok(a)
         }))
@@ -349,7 +317,7 @@ pub(super) fn fragment(
     })
 }
 
-pub(super) fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec<Wave>> {
+pub(crate) fn waves(f: Field<'_>) -> Result<Vec<Wave>> {
     every(f.items()?.map(|row| {
         let mut row = row.object()?;
         let pre = time(&mut row, "preDelay");
@@ -359,7 +327,7 @@ pub(super) fn waves(f: Field<'_>, data: &GameData, stage_id: &str) -> Result<Vec
         row.ignore(Unused::Battle, &["name"]);
         let fragments = row
             .get("fragments")
-            .and_then(|f| every(f.items()?.map(|q| fragment(q, data, stage_id, false))));
+            .and_then(|f| every(f.items()?.map(|q| fragment(q, false))));
         row.close();
         Ok(Wave {
             pre_delay: pre?,

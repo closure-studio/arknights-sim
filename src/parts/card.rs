@@ -57,6 +57,7 @@ fn operator_price(card: &Card, step: Fp, cap: Fp, overridden: Option<(i32, i32)>
 type Class = Arc<dyn TalentClass>;
 #[derive(Debug, Default)]
 pub(crate) struct Selector {
+    map_tags: Vec<String>,
     categories: i32,
     group: Option<String>,
     branch: Option<String>,
@@ -80,9 +81,7 @@ impl Selector {
             s.state = v.truth("excludeHiddenByCardState")?;
             s.in_hand = v.truth("excludeNotInHand")?;
             s.overrides = v.truth("enableOverride")?;
-            if !v.words("mapTags")?.is_empty() {
-                return Err(v.reject("mapTags", Cards("require map tags (T14)")));
-            }
+            s.map_tags = v.words("mapTags")?;
             Ok(())
         })?;
         Ok(s)
@@ -94,6 +93,9 @@ impl Selector {
             return false;
         }
         if self.state && b.hidden_by_state(target) {
+            return false;
+        }
+        if !self.map_tags.is_empty() && !b.contains_map_tag(&self.map_tags) {
             return false;
         }
         if source == Some(target) && self.except {
@@ -143,6 +145,8 @@ impl Targets {
 }
 #[derive(Debug)]
 struct BuffRow {
+    in_hand: bool,
+    off_hand: bool,
     next: bool,
     ignore_special: bool,
     on_switch: bool,
@@ -159,14 +163,12 @@ fn read_buffs(d: &mut (impl Fields + ?Sized)) -> Result<Vec<BuffRow>> {
             Unused::Battle,
             &["cardAnimWhenDeckbuffAdd", "showToastWhenAffect"],
         );
-        if v.whole("cardEffectType")? != 0 || v.truth("affectOutOfHand")? {
-            return Err(v.reject(
-                "cardEffectType",
-                Cards("require no out-of-hand or durance effect"),
-            ));
+        if v.whole("cardEffectType")? != 0 {
+            return Err(v.reject("cardEffectType", Cards("require no durance effect")));
         }
-        v.ignore(Unused::P6, &["affectInHand"]); // Legion only (2DA4A88).
         list.push(BuffRow {
+            in_hand: v.truth("affectInHand")?,
+            off_hand: v.truth("affectOutOfHand")?,
             next: life == 1,
             ignore_special: v.truth("ignoreSpecialBuild")?,
             on_switch: !v.truth("wontSpawnWhenRallyPointSwitch")?,
@@ -406,6 +408,8 @@ impl crate::entity::card::DeckModifier for Talent {
                 ignore_special: row.ignore_special,
                 on_switch: row.on_switch,
                 next: row.next,
+                in_hand: row.in_hand,
+                off_hand: row.off_hand,
             });
         }
     }

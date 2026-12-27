@@ -127,7 +127,9 @@ impl BattleController {
 
     /// 26EE304–3E0: the mode, not the driver, owns the decision to call OnTick.
     pub(crate) fn fixed_update(&mut self, paused: bool, always_move: bool) {
-        if self.is_playing() && (always_move || !paused && !self.critical_pause()) {
+        if self.is_playing()
+            && (always_move || !(paused || self.critical_pause() || self.presentation_paused()))
+        {
             self.mode.clone().tick(self, |b| b.step_frame(|_, _| {}));
         }
     }
@@ -178,17 +180,13 @@ impl BattleController {
             }),
             // Without a game nobody plays.
             FrameStep::Cost | FrameStep::Decks | FrameStep::Operations => {}
-            // Loading refuses all that would be in the tables of these.
-            FrameStep::GameInfo
-            | FrameStep::Ui
-            | FrameStep::Map
-            | FrameStep::ParallelScripts
-            | FrameStep::MainScripts
-            | FrameStep::AntiCheat
-            | FrameStep::Dialog
-            | FrameStep::GlobalBuffs
-            | FrameStep::Environment
-            | FrameStep::Poses => {}
+            FrameStep::Map => self.tick_tiles(dt),
+            FrameStep::ParallelScripts => self.tick_scripts(true, dt),
+            FrameStep::MainScripts => self.tick_scripts(false, dt),
+            FrameStep::Dialog => self.tick_dialog(dt),
+            FrameStep::GlobalBuffs => self.tick_globals(dt),
+            FrameStep::Environment => self.tick_environment(dt),
+            FrameStep::GameInfo | FrameStep::Ui | FrameStep::AntiCheat | FrameStep::Poses => {}
         }
     }
 }
