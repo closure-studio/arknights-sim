@@ -8,6 +8,9 @@ use crate::engine::{
 use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::{GridPosition, map::MotionMode};
 
+#[cfg(test)]
+mod tests;
+
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
 struct Command(ActionTargetType, Action);
@@ -120,7 +123,8 @@ pub(in crate::parts) fn skill(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
     Ok(Box::new(Command(
         target(v, "_ownerType")?,
         Action::Skill(Trigger {
-            name: v.string("_skillName")?.into(),
+            // 33686D4: skill_name can supply the entire name when the serialized default is null.
+            name: super::optional_key(v, "_skillName")?.unwrap_or_default(),
             active: v.bool("_checkSkillActive")?,
             ready: v.bool("_checkSkillReady")?,
             to: target(v, "_targetType")?,
@@ -292,10 +296,10 @@ impl ActionNode for Command {
             }
             Action::Skill(t) => {
                 let name = bb.text("skill_name").unwrap_or(&t.name);
-                let Some(i) = b
-                    .find_enemy_skill(id, name, t.active)
-                    .filter(|_| !name.is_empty())
-                else {
+                if name.is_empty() {
+                    return false;
+                }
+                let Some(i) = b.find_enemy_skill(id, name, t.active) else {
                     return false;
                 };
                 if t.ready && !b.enemy_skill_available(id, i) {
