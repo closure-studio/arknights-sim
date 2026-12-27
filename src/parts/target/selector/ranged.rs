@@ -34,6 +34,7 @@ pub(in crate::parts) fn empty(_: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
 pub(in crate::parts) fn blocked(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let mut options = basic_options(3, (true, true), 7);
     options.advanced = true;
+    options.ignore_target_free = true; // BlockedSelector.get_ignoreTargetFree 2AF87FC.
     let most = f.whole("_maxTargetNum")?;
     Ok(Arc::new(Blocked {
         options: Arc::new(options),
@@ -103,7 +104,6 @@ struct Random {
 pub(in crate::parts) fn random(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let mut options = range_options(f)?;
     let data = Arc::make_mut(&mut options);
-    data.advanced = true;
     data.ignore_heal_free = f.truth("_ignoreHealFree")?;
     let mask = f.mask("_professionMask", PROFESSIONS)?;
     if f.truth("_needProfessionMask")? {
@@ -151,10 +151,8 @@ struct Chained {
     repeat: bool,
 }
 pub(in crate::parts) fn chained(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    let mut options = range_options(f)?;
-    Arc::make_mut(&mut options).advanced = true;
     Ok(Arc::new(Chained {
-        options,
+        options: range_options(f)?,
         count: f.whole("_maxTarget")?,
         prefix: f.truth("_useChainPrefix")?,
         exclude: f.truth("_excludeOwner")?,

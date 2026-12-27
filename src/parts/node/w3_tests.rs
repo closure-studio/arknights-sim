@@ -67,6 +67,8 @@ fn parrot_changes_motion_and_reenters_its_tile_after_release() {
     });
     let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
     b.release_from_blocker(id);
+    b.set_position(id, b.ability_position(op));
+    assert!(b.takes_blocker(op, id));
     b.add_blockee(op, id);
     assert_eq!(b.blocker(id), Some(op));
     let mut s = b.snapshot();

@@ -197,6 +197,10 @@ fn w3_ansel_rolls_even_when_empty_and_bldsk_appends_self_after_shuffle() {
 #[test]
 fn w3_hidden_limits_keep_their_own_geometry_and_chain_history_is_local() {
     let (mut b, a, c) = edited_neighbours(|_| {});
+    while !b.unit(c).located {
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    }
     let s = selector(
         &mut b,
         a,
@@ -226,12 +230,20 @@ fn w3_hidden_limits_keep_their_own_geometry_and_chain_history_is_local() {
     }
 }
 
-#[test]
-fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
+fn blocked_pair() -> (BattleController, InstanceId, InstanceId) {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let id = enemy(&b);
     b.release_from_blocker(id);
+    b.set_position(id, b.ability_position(owner));
+    assert!(b.takes_blocker(owner, id));
     b.add_blockee(owner, id);
+    assert_eq!(b.blocker(id), Some(owner));
+    (b, owner, id)
+}
+
+#[test]
+fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
+    let (mut b, owner, id) = blocked_pair();
     let s = selector(
         &mut b,
         owner,
@@ -264,6 +276,23 @@ fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
 }
 
 #[test]
+fn w3_blocked_search_accepts_an_invisible_but_not_an_invincible_blocker() {
+    let (mut b, blocker, id) = blocked_pair();
+    let s = selector(
+        &mut b,
+        id,
+        "enemy/enemy_1557_trcerb",
+        -1436714187351270437,
+        &[],
+    );
+    assert_eq!(b.find_targets(&s).unwrap(), [blocker]);
+    mark(&mut b, blocker, "invisible", vec![Flag::Invisible]);
+    assert_eq!(b.find_targets(&s).unwrap(), [blocker]);
+    mark(&mut b, blocker, "invincible", vec![Flag::Invincible]);
+    assert!(b.find_targets(&s).unwrap().is_empty());
+}
+
+#[test]
 fn w3_names_are_substrings_and_rest_filters_only_unblocked_targets() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let id = enemy(&b);
@@ -291,6 +320,40 @@ fn w3_names_are_substrings_and_rest_filters_only_unblocked_targets() {
     assert!(pick(&mut b, &s, &[id]).is_empty());
     b.hold(owner, &[id]);
     assert_eq!(b.find_targets(&s).unwrap(), [id]);
+}
+
+#[test]
+fn w3_archetto_skips_invisible_targets_in_range() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    let at = b.ability_position(id);
+    let s = selector(
+        &mut b,
+        owner,
+        "projectile/projectile_chr_archet_s1",
+        8541221419317917970,
+        &[],
+    );
+    assert_eq!(b.find_targets_at(&s, at, None).unwrap(), [id]);
+    mark(&mut b, id, "invisible", vec![Flag::Invisible]);
+    assert!(!b.find_targets_at(&s, at, None).unwrap().contains(&id));
+}
+
+#[test]
+fn w3_input_only_respects_the_prefabs_ignore_target_free() {
+    for (key, path, ignores) in [
+        ("enemy/enemy_1523_mandra", 2381605633716693809, false),
+        ("enemy/enemy_6005_llstone", 3490540531585362667, true),
+    ] {
+        let (mut b, target, _) = edited_neighbours(|_| {});
+        let owner = enemy(&b);
+        let at = b.ability_position(target);
+        let s = selector(&mut b, owner, key, path, &[]);
+        assert_eq!(b.find_targets_at(&s, at, Some(target)).unwrap(), [target]);
+        mark(&mut b, target, "invisible", vec![Flag::Invisible]);
+        let found = b.find_targets_at(&s, at, Some(target)).unwrap();
+        assert_eq!(found.contains(&target), ignores, "{key}");
+    }
 }
 
 #[test]

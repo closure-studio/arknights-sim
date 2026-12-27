@@ -1183,7 +1183,7 @@ impl SelectorClass for Latest {
     }
 }
 
-/// The options that a RangeSelector itself serializes.
+/// RangeSelector.Reset 2B15048 uses AdvancedOptions (2B18718) even for a plain range selector.
 fn range_options(f: &mut dyn Fields) -> Result<Arc<OptionsData>> {
     use super::options::{CATEGORIES, SIDES, motion};
     let mut options = basic_options(
@@ -1191,6 +1191,7 @@ fn range_options(f: &mut dyn Fields) -> Result<Arc<OptionsData>> {
         motion(f, "_targetMotion")?,
         f.mask("_targetCategory", CATEGORIES)?,
     );
+    options.advanced = true;
     options.ignore_target_free = f.truth("_ignoreTargetFree")?;
     Ok(Arc::new(options))
 }
