@@ -232,7 +232,7 @@ fn a_strike_that_no_battle_executes_is_refused_by_its_field() {
             1,
             selector,
             "_postFilter".into(),
-            json!(9),
+            json!(999),
             "RangedAttack._selector._postFilter",
         ),
         (
@@ -436,7 +436,7 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
         (
             blocked,
             "_postFilter".to_owned(),
-            json!(9),
+            json!(999),
             // Its attack has the same one.
             "_modes[0]._attack._selector._postFilter".to_owned(),
         ),

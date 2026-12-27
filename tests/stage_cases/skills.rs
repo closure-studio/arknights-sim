@@ -441,7 +441,7 @@ fn replacement_validates_the_trigger_separately_from_skill_type() {
             MEND,
             selector,
             "_postFilter",
-            json!(9),
+            json!(999),
             "ReplacementSkill._trigger.selector._postFilter",
         ),
         (

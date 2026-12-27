@@ -828,7 +828,7 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
         let mut r = record("character", STEWARD);
         *field(component(&mut r, TALENT), "_defaultModeIndex") = json!(index);
         let selector = object(&mut r, TALENT_SELECTOR);
-        *field(selector, "_postFilter") = json!(9);
+        *field(selector, "_postFilter") = json!(999);
         let (_export, prefabs) = edited(&[NCBOW], "character", STEWARD, &r);
         Run::load(&data, ID, &prefabs, &bait(STEWARD)).map_err(|e| e.to_string())
     };

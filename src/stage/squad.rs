@@ -1353,7 +1353,6 @@ mod tests {
                     let message = why.to_string();
                     let accepted = if operator {
                         let blockers: &[&str] = match key {
-                            "char_003_kalts" => &["Dice", expected],
                             "char_249_mlyss" => &[
                                 expected,
                                 "CreateBuffToToken",

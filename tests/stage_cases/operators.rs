@@ -714,7 +714,7 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
         })
     };
     for (key, class, name, value) in [
-        (NCBOW, ADVANCED, "_postFilter", json!(9)),
+        (NCBOW, ADVANCED, "_postFilter", json!(999)),
         (NCBOW, ADVANCED, "_abilityInputTargetAsSortSource", json!(2)),
         (RANG, SECONDARY, "_secondaryFilter", json!(99)),
         (
@@ -890,7 +890,7 @@ fn a_heal_field_without_a_model_is_refused_by_name() {
         ),
         (HEAL, "_escapeTime", json!("bf800000"), seconds),
         (HEAL, "_escapeTime", json!("7fc00000"), seconds),
-        (ADVANCED, "_postFilter", json!(9), "not registered"),
+        (ADVANCED, "_postFilter", json!(999), "not registered"),
     ] {
         let error = why(class, name, &value);
         let error = error.unwrap_or_else(|| panic!("{class}.{name} is not checked"));

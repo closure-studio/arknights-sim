@@ -328,15 +328,11 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if matches!(name, "BurstAttackGroup" | "TriggerWhenTakenDamageAbility") {
-            let expected = if name == "BurstAttackGroup" {
-                &[
-                    "AssignAmmoSkillRemainingCountToBB",
-                    "Torappu.Battle.Abilities.BehaviourLink",
-                ][..]
-            } else {
-                &["Dice"][..]
-            };
+        if name == "BurstAttackGroup" {
+            let expected = [
+                "AssignAmmoSkillRemainingCountToBB",
+                "Torappu.Battle.Abilities.BehaviourLink",
+            ];
             let refusal = result.unwrap_err();
             let classes = refusal
                 .failures()
