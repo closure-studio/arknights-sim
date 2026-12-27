@@ -4,7 +4,10 @@ use crate::engine::{
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::read::{Fields, Object, Result, Rule::Data};
+use crate::read::{
+    Fields, Object, Result,
+    Rule::{Data, Projectiles},
+};
 
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
@@ -25,7 +28,6 @@ enum Op {
     },
     Assign {
         key: String,
-        shared: bool,
         uid: Option<Target>,
         copy: Option<String>,
         text: bool,
@@ -117,12 +119,17 @@ pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     )))
 }
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    let shared = one_of(
-        o,
-        "_blackboardSource",
-        &[("CURRENT", false), ("PROJECTILE_SHARED", true)],
-        Data("require an action blackboard source"),
-    )?;
+    // 315CE3C / 29E3498: the volley board is distinct from the projectile's own board.
+    let source = o.get("_blackboardSource")?;
+    match source.string()? {
+        "CURRENT" => {}
+        "PROJECTILE_SHARED" => {
+            return Err(source.reject(Projectiles(
+                "PROJECTILE_SHARED requires a blackboard shared by the volley",
+            )));
+        }
+        _ => return Err(source.reject(Data("require an action blackboard source"))),
+    }
     let uid = one_of(
         o,
         "_keySource",
@@ -131,7 +138,6 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     )?;
     Ok(Box::new(Op::Assign {
         key: o.word("_blackboardKey")?.unwrap_or_default(),
-        shared,
         uid: uid.then_some(target(o, "_keyTargetType")?),
         copy: o.word("_copyFromKey")?,
         text: o.bool("_assignString")?,
@@ -272,20 +278,14 @@ impl ActionNode for Op {
             }
             Self::Assign {
                 key,
-                shared,
                 uid,
                 copy,
                 text,
                 value,
             } => {
-                let h = if *shared {
-                    s.projectile.map(|id| b.shot(id).payload.board.clone())
-                } else {
-                    src.cloned()
-                };
-                let Some(h) = h else {
+                if src.is_none() {
                     return false;
-                };
+                }
                 let key = if let Some(t) = uid {
                     let Some(id) = b
                         .action_target(s, *t)
@@ -301,7 +301,7 @@ impl ActionNode for Op {
                 if key.is_empty() {
                     return false;
                 }
-                let bb = b.board(Some(&h));
+                let bb = b.board(src);
                 let v = if *text {
                     Value::String(
                         copy.as_ref()
@@ -312,7 +312,7 @@ impl ActionNode for Op {
                 } else {
                     Value::Number(copy.as_ref().and_then(|k| bb.number(k)).unwrap_or(*value))
                 };
-                b.write(Some(&h), &key, v);
+                b.write(src, &key, v);
                 true
             }
             // 3337EB4: ContainsKey accepts text, TryGetFP does not. Only a copied FP can be added.

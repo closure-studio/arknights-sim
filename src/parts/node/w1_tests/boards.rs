@@ -64,6 +64,38 @@ fn conditions_short_circuit_writes_and_return_the_branch_result() {
 }
 
 #[test]
+fn heatwave_rejects_the_volley_board_but_not_current_assignments() {
+    let (mut b, id, mut s) = owner();
+    let uid = b.instance_uid(id).to_string();
+    for suffix in ["", "_logic"] {
+        let file = Path::new("prefab_data/projectile")
+            .join(format!("projectile_chr_oxi_s_3_heatwave{suffix}.json"));
+        let raw = Log::load(|log| log.json(&file)).unwrap();
+        let actions: Value = serde_json::from_str(raw[7][2][5][0].as_str().unwrap()).unwrap();
+        // The enclosing ForEachTargetInRange is itself unregistered.
+        let then = &actions[1]["_perTargetActions"][0]["_succeedNodes"];
+        let mut mark = then[2].clone();
+        assert_eq!(mark["_blackboardSource"], "PROJECTILE_SHARED");
+        let err = load_from(&file, std::slice::from_ref(&mark))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(file.to_str().unwrap())
+                && err.contains("_blackboardSource")
+                && err.contains("PROJECTILE_SHARED"),
+            "{err}"
+        );
+        mark["_blackboardSource"] = json!("CURRENT");
+        let list = load_from(&file, &[then[0]["_failNodes"][0].clone(), mark]).unwrap();
+        let board = b.boards.insert(Blackboard::default());
+        let h = Some(&board);
+        assert!(b.run_actions(&list, h, crate::engine::action::FROM_PROJECTILE, &mut s));
+        assert_eq!(b.board(h).int(&uid), Some(1));
+        assert_eq!(b.board(h).number("heatwave_resolved_atk_scale"), Some(1.));
+    }
+}
+
+#[test]
 fn execution_board_filters_observe_changes_without_a_target() {
     let (mut b, _, _) = owner();
     let mut s = b.snapshot();
