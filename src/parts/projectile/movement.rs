@@ -478,6 +478,69 @@ impl Call<'_> {
     }
 }
 
+/// HarpoonMovement 2EE2258, 2EE2428. Its own speed changes, not its time scale.
+#[derive(Debug)]
+pub(crate) struct Harpoon {
+    pub speed: f32,
+    pub acceleration: f32,
+    pub stay: bool,
+}
+impl Moving for Harpoon {
+    fn adjustable(&self) -> bool {
+        false
+    }
+    fn state(&self, own: &mut States) {
+        own.add(self.speed);
+    }
+    fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
+        c.set_up(b, start, target);
+        *b.shot_part_mut(c.me) = self.speed;
+        let at = c.trace_point(b);
+        let own = c.own_mut(b);
+        own.target = at;
+        own.direction = normalized(difference(at, own.origin)).0;
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        c.turn(b);
+        let dt = dt.as_float();
+        *b.shot_part_mut::<f32>(c.me) += self.acceleration * dt;
+        let target = c.trace_point(b);
+        if c.own(b).reached {
+            if c.target(b).is_some() {
+                c.place(b, target);
+            }
+            return;
+        }
+        let here = c.position(b);
+        let delta = difference(target, here);
+        let (direction, distance) = normalized(delta);
+        let own = c.own_mut(b);
+        own.target = target;
+        own.direction = direction;
+        let limit = Fp::from_float(c.flight.only_in_time);
+        let time = b.shot(c.me.projectile).time;
+        let speed = b.shot_part_mut::<f32>(c.me);
+        if limit > Fp::default() && time < limit {
+            *speed = distance / (limit - time).as_float();
+        }
+        let step = dt * *speed;
+        let [x, y, z] = delta;
+        let next = if z * z + (x * x + y * y) <= step * step {
+            target
+        } else {
+            std::array::from_fn(|i| here[i] + *speed * (dt * direction[i]))
+        };
+        c.place(b, next);
+        // 2EE296C: reach can synchronously hit and attach a lasso before the stop decision.
+        if c.reaches(b) && !self.stay {
+            let shot = b.shot(c.me.projectile);
+            if !shot.stopped && shot.count == 0 {
+                c.stop(b);
+            }
+        }
+    }
+}
+
 /// `_moveType` of AdvancedMovement. Those from FUNC_WAVE on compute their way from a curve and are missing parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MoveType {

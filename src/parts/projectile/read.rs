@@ -405,6 +405,31 @@ pub(in crate::parts) fn lasso(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass
     }))
 }
 
+pub(in crate::parts) fn harpoon(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(
+        Projectiles,
+        &[
+            ("_keepUpdateDirection", 0),
+            ("_independentUpdateAfterReached", 0),
+            ("_extendToLenth", 0),
+        ],
+    );
+    r.ignore(Unused::Native, &["_keepUpdateTargetpos", "_extendLenth"]);
+    let kind = super::movement::Harpoon {
+        speed: r.real("_speed")?,
+        acceleration: r.real("_acceleration")?,
+        stay: r.truth("_stayWhenReached")?,
+    };
+    r.movement(kind)
+}
+
+/// 2ED4EBC, 2ED50BC: RandomUtil.RandomVector3 drives the visual child, not either battle stream.
+pub(in crate::parts) fn random_body(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(Projectiles, &[("_moveType", 1)]);
+    r.vector("_randomRange", &["x", "y", "z"])?;
+    advanced(r)
+}
+
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
     r.movement(kind)
@@ -512,6 +537,31 @@ pub(in crate::parts) fn area_mark(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
         value: r.whole("_valueToMark")?,
     }))
 }
+pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(
+        Projectiles,
+        &[
+            ("_onlyCheckHitWhenReachTarget", 1),
+            ("_onlyCheckHitWhenStop", 0),
+            ("_selectTargetOnce", 0),
+            ("_finishIfNoTarget", 0),
+        ],
+    );
+    r.unset(
+        Projectiles,
+        &["_rangeToLoad", "_freeJumpValidator", "_atkScaleUpValidator"],
+    );
+    r.ignore(
+        Unused::Battle,
+        &["_playChainEffectAndAudioAfterSelectTarget"],
+    );
+    let chain = selector::Chain {
+        factor: r.real("_atkScale")?,
+        prefix: r.truth("_useChainPrefix")?,
+    };
+    r.selects(chain, false)
+}
+
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }

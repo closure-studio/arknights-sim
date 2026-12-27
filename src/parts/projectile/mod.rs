@@ -10,6 +10,8 @@ pub(crate) mod movement;
 pub(crate) mod pull;
 pub(crate) mod read;
 pub(crate) mod selector;
+#[cfg(test)]
+mod w3_tests;
 
 /// A part that only shows or sounds. It has its place and its UID among the others.
 #[derive(Debug)]

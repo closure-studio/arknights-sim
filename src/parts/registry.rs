@@ -831,6 +831,14 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
+    (
+        "AdvancedMovementWithRandomBodyOffset",
+        Acts(projectile::random_body),
+    ),
+    ("HarpoonMovement", Acts(projectile::harpoon)),
+    ("ChainLightningHitBehaviour", Acts(projectile::chain)),
+    // 2E9D4A8, 2E9D2DC: the line is owned by the display part, not a second hit.
+    ("ChainLightningEffectBehaviour", Shown),
     ("AttachToTarget", Acts(projectile::attach)),
     ("AuraHitBehaviour", Shaped(projectile::aura)),
     (

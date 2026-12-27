@@ -1,0 +1,178 @@
+use crate::engine::{
+    Blackboard, BlackboardValue, FIXED_DELTA_TIME_FP, Fp, ObjectPtr, RangeOptions,
+    edited_neighbours,
+    projectile::{Launch, Origin},
+    scheduler::MAIN,
+};
+use crate::entity::{Aim, Assignment, Family};
+use crate::stage::{AssetKind, prefab::shipped::Shipped};
+use serde_json::json;
+
+#[test]
+fn dmage_arrives_after_the_step_and_its_first_hit_keeps_the_link() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_dmage";
+    let data = shipped.projectile(key).unwrap();
+    let (b, owner, target) = edited_neighbours(|_| {});
+    let attack = b.unit(owner).modes[b.unit(owner).mode]
+        .attack
+        .clone()
+        .unwrap();
+    for (distance, reaches) in [(0.38, true), (0.48, false)] {
+        let mut b = b.clone();
+        let [x, y, z] = b.root_position(target);
+        let shot = b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack.clone()),
+            start: Aim::Fixed([x - distance, y, z]),
+            target: Aim::Unit(ObjectPtr::new(&b, target)),
+        });
+        assert!(!b.shot(shot).adjustable);
+        b.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+        assert_eq!(b.shot(shot).reached, reaches);
+        assert_eq!(b.shot(shot).count, i32::from(reaches));
+        assert!(!b.shot(shot).stopped);
+    }
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        ("HarpoonMovement", "_extendToLenth"),
+        json!(1),
+    );
+    assert!(
+        shipped
+            .projectile(key)
+            .unwrap_err()
+            .to_string()
+            .contains("_extendToLenth")
+    );
+}
+
+#[test]
+fn visual_body_offsets_and_sprite_rotation_leave_the_flight_alone() {
+    let mut shipped = Shipped::open();
+    let (b, owner, _) = edited_neighbours(|_| {});
+    let attack = b.unit(owner).modes[b.unit(owner).mode]
+        .attack
+        .clone()
+        .unwrap();
+    let fly = |shipped: &Shipped, key: &str| {
+        let data = shipped.projectile(key).unwrap();
+        let mut b = b.clone();
+        let mut random = b.random_imp().clone();
+        let shot = b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack.clone()),
+            start: Aim::Fixed([0.; 3]),
+            target: Aim::Fixed([5., 0., 0.]),
+        });
+        b.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+        assert_eq!(b.random_imp().next(), random.next());
+        assert!(b.shot(shot).position[0] > 0.);
+        (b.shot(shot).position, b.shot(shot).parts.len())
+    };
+    let key = "projectile_chr_acdrop_s2";
+    let before = fly(&shipped, key);
+    let class = "AdvancedMovementWithRandomBodyOffset";
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        (class, "_randomRange"),
+        json!(["00000000", "00000000", "00000000"]),
+    );
+    assert_eq!(fly(&shipped, key), before);
+    shipped.set(AssetKind::Projectile, key, (class, "_moveType"), json!(2));
+    assert!(
+        shipped
+            .projectile(key)
+            .unwrap_err()
+            .to_string()
+            .contains("_moveType")
+    );
+    let key = "projectile_yuki_dart";
+    let before = fly(&shipped, key);
+    shipped.drop(AssetKind::Projectile, key, "TweenRotate");
+    assert_eq!(fly(&shipped, key), before);
+}
+
+#[test]
+fn leizi_reaches_once_and_scales_each_hit_before_damage() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_leizi";
+    let attack = shipped
+        .ability(AssetKind::Character, "char_306_leizi", "RangedAttack")
+        .unwrap();
+    let (mut b, _, owner) = edited_neighbours(|_| {});
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let next = b
+        .spawn_with_route(MAIN, "enemy_1000_gopro_2", route, &Default::default())
+        .unwrap();
+    b.set_position(first, (2., 1.));
+    b.set_position(next, (3., 1.));
+    b.unit_mut(owner).searches = attack.searches.into();
+    b.set_up_searches(owner);
+    let a = b.make_abilities(owner, &attack.specs).pop().unwrap();
+    let mut board = Blackboard::default();
+    let prefix = &b.ability(&a).meta.prefix;
+    board.put(&format!("{prefix}max_target"), BlackboardValue::Number(2.));
+    b.give_ability(
+        &a,
+        owner,
+        &Assignment {
+            family: Family::General,
+            signal: None,
+            board: board.into(),
+            range: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+        },
+    );
+    let hit = |shipped: &Shipped, rate: Option<f32>| {
+        let data = shipped.projectile(key).unwrap();
+        let mut b = b.clone();
+        if let Some(rate) = rate {
+            let board = b.ability(&a).board.clone();
+            b.write(
+                Some(&board),
+                "chain.atk_scale",
+                BlackboardValue::Number(rate),
+            );
+        }
+        let at = b.root_position(first);
+        let shot = b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(a.clone()),
+            start: Aim::Fixed(at),
+            target: Aim::Unit(ObjectPtr::new(&b, first)),
+        });
+        let hp = b.unit(next).hp;
+        b.reach(shot);
+        b.reach(shot);
+        assert_eq!(b.shot(shot).count, 2);
+        assert!(b.was_hit(shot, first) && b.was_hit(shot, next));
+        assert_eq!(
+            b.hit_state(&b.damage_node(&a).unwrap()).scale,
+            Fp::from_float(rate.unwrap_or(0.85))
+        );
+        (hp - b.unit(next).hp, b.shot(shot).parts.len())
+    };
+    let (loss, parts) = hit(&shipped, None);
+    assert!(loss > Fp::default() && hit(&shipped, Some(1.)).0 > loss);
+    shipped.drop(AssetKind::Projectile, key, "ChainLightningEffectBehaviour");
+    assert_eq!(hit(&shipped, None), (loss, parts - 1));
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        ("ChainLightningHitBehaviour", "_selectTargetOnce"),
+        json!(1),
+    );
+    assert!(
+        shipped
+            .projectile(key)
+            .unwrap_err()
+            .to_string()
+            .contains("_selectTargetOnce")
+    );
+}

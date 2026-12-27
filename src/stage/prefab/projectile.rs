@@ -109,7 +109,30 @@ fn read(
     let body = body.ok().flatten().map_or(0, |body| body.owner);
     let ranges = Default::default();
     let mut parts: Vec<Arc<dyn ProjectilePart>> = Vec::new();
+    let visual = |node| {
+        node != 0
+            && !h.components.values().any(|c| {
+                (c.name.ends_with("Collider2D") || modes::is_range(c.name))
+                    && h.chain(c.owner).any(|p| p == node)
+            })
+    };
     for c in h.components.values().filter(|c| c.id != own.id) {
+        // 3E78CD0–3E78F14: TweenRotate animates its Transform; it is not a Projectile.Behaviour.
+        if c.name == "Torappu.TweenRotate" {
+            f.check(
+                visual(c.owner),
+                "TweenRotate.m_GameObject",
+                Projectiles("require a visual child without collision geometry"),
+            );
+            continue;
+        }
+        if c.name == "Torappu.Battle.Projectiles.AdvancedMovementWithRandomBodyOffset" {
+            path.check(
+                visual(body),
+                "_bodyTransform",
+                Projectiles("require a separate visual body without collision geometry"),
+            );
+        }
         let Some(part) = part(c) else {
             if !read_elsewhere(c.name) {
                 let rule = Projectiles("not registered");
