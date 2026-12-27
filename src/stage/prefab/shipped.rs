@@ -565,7 +565,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 25] = [
+const BUILT: [(&str, &str); 26] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -578,6 +578,7 @@ const BUILT: [(&str, &str); 25] = [
     ("RespawnProjectileAuraBehaviour", "Respawn"),
     ("BounceHitBehaviour", "Selected/Bounce"),
     ("BouncedAdvancedMovement", "Movement/Bounced"),
+    ("ChainLightningEffectBehaviour", "Shown"),
     ("EffectBehaviour", "Shown"),
     ("HarpoonRenderer", "Shown"),
     ("HitBehaviour", "Hits/Plain"),

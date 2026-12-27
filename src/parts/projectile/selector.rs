@@ -125,6 +125,44 @@ pub(crate) trait Choosing:
         }
     }
 }
+/// ChainLightningHitBehaviour 2E9E228: the per-jump factor is sampled once per flight.
+#[derive(Debug)]
+pub(crate) struct Chain {
+    pub factor: f32,
+    pub prefix: bool,
+}
+impl Choosing for Chain {
+    fn state(&self, own: &mut States) {
+        own.add(Fp::default());
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef) {
+        let key = if self.prefix {
+            "chain.atk_scale"
+        } else {
+            "atk_scale"
+        };
+        let board = &b.shot(me.projectile).payload.board;
+        *b.shot_part_mut(me) = b.fp(Some(board), key, self.factor);
+    }
+    /// 2E9E90C, 2E9ED50: update damage before each hit, with no flight between hops.
+    fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
+        let targets = Selects::find(b, me, at);
+        let factor = *b.shot_part::<Fp>(me);
+        let mut scale = Fp::from(1);
+        for (i, target) in targets.into_iter().enumerate() {
+            if i != 0 {
+                scale = crate::parts::ability::hit::merge_scale(scale, factor);
+            }
+            let how = crate::engine::projectile::Scaling {
+                overwrite: false,
+                once: false,
+            };
+            b.scale_damage(me.projectile, scale, how);
+            own.deal(b, me, target, false);
+        }
+    }
+}
+
 /// SelectorHitBehaviour itself.
 #[derive(Debug)]
 pub(crate) struct Plain;
