@@ -398,6 +398,26 @@ fn a_passive_can_change_its_buff_with_each_attach() {
     }
 }
 
+/// 2E9F0C4 also scales elemental damage. Leizi has no other unsupported chain options.
+#[test]
+fn leizi_chain_requires_no_element_damage() {
+    let mut own = Shipped::open();
+    let key = "char_306_leizi";
+    let class = "RangedAttack";
+    own.ability(Character, key, class).unwrap();
+    own.set(
+        Character,
+        key,
+        (class, "_elementDamageType"),
+        json!(Element::Dark as i32),
+    );
+    let why = own.ability(Character, key, class).err().unwrap();
+    assert!(
+        why.to_string().contains("_elementDamageType: require 0"),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_part_refuses_what_it_does_not_read() {
     let fmout = (Character, "char_109_fmout", ONE_OF);
