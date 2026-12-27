@@ -1276,6 +1276,140 @@ impl SelectorClass for Group {
     }
 }
 
+/// SelfSelectorInCertainCondition 2B1B1B0.
+#[derive(Debug)]
+struct ConditionalSelf {
+    max_hp: Option<f32>,
+    buffs: Vec<String>,
+    require: Option<bool>,
+    stacks: Option<(super::Comparison, i32, Option<String>)>,
+    exit: Option<(super::Comparison, String)>,
+}
+
+pub(in crate::parts) fn conditional_self(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    use crate::read::Unused;
+    let max_hp = f
+        .truth("_checkHpRatioCondition")?
+        .then_some(f.real("_maxRatio")?);
+    let absent = f.truth("_checkNotContainBuffs")?;
+    let present = f.truth("_checkContainBuffs")?;
+    let require = (absent || present).then_some(!absent);
+    let buffs = f.words("_buffKeys")?;
+    let stacks = if f.truth("_checkBuffStackCount")? {
+        let count = u32::try_from(f.wide("_buffStackCount")?).map_err(|_| {
+            f.reject(
+                "_buffStackCount",
+                crate::read::Rule::Data("require an unsigned count"),
+            )
+        })?;
+        let compare = super::Comparison::read(f, "_buffStackCountCompareType")?;
+        let from_board = f.truth("_buffStackCountFromBB")?;
+        let key = f.word("_buffStackCountBBKey")?.filter(|_| from_board);
+        Some((compare, count as i32, key))
+    } else {
+        f.ignore(
+            Unused::Native,
+            &[
+                "_buffStackCount",
+                "_buffStackCountCompareType",
+                "_buffStackCountFromBB",
+                "_buffStackCountBBKey",
+            ],
+        );
+        None
+    };
+    let exit = if f.truth("_checkDistToExit")? {
+        Some((
+            super::Comparison::read(f, "_distToExitCompareType")?,
+            f.word("_distToExitBBKey")?.unwrap_or_default(),
+        ))
+    } else {
+        f.ignore(
+            Unused::Native,
+            &["_distToExitCompareType", "_distToExitBBKey"],
+        );
+        None
+    };
+    Ok(Arc::new(ConditionalSelf {
+        max_hp,
+        buffs,
+        require,
+        stacks,
+        exit,
+    }))
+}
+
+impl SelectorClass for ConditionalSelf {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        let max = self
+            .max_hp
+            .map(|hp| Fp::from_float(board.number("max_hp_ratio").unwrap_or(hp)));
+        Given {
+            ratios: (None, max),
+            ..Itself.read_board(board)
+        }
+    }
+
+    /// 2B1B5F0: a new assignment replaces both thresholds, not the live counts.
+    fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
+        *state = Default::default();
+        if let Some((_, count, key)) = &self.stacks {
+            state.add(key.as_ref().and_then(|k| board.int(k)).unwrap_or(*count));
+        }
+        if let Some((_, key)) = &self.exit {
+            state.add(Fp::from_float(board.number(key).unwrap_or_default()));
+        }
+        self.read_board(board)
+    }
+
+    /// 2B1B050, 2B1B794: the bound owner pointer also guards against a recycled enemy.
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        own: &SelectorRef,
+        _: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let s = b.selector(own);
+        let passes = |&id: &InstanceId| {
+            if !b.alive(id)
+                || s.given
+                    .ratios
+                    .1
+                    .is_some_and(|max| !hp_ratio(b, id).below(max))
+            {
+                return false;
+            }
+            for key in &self.buffs {
+                if self.require.is_some_and(|required| {
+                    b.enabled_buffs(id, key, By::Anyone).next().is_some() != required
+                }) {
+                    return false;
+                }
+                if let Some((compare, ..)) = &self.stacks {
+                    let count = b.stack_of(id, key, By::Anyone, false);
+                    if !compare.test(Fp::from(count), Fp::from(*s.own.get::<i32>())) {
+                        return false;
+                    }
+                }
+            }
+            if let Some((compare, _)) = &self.exit {
+                if !b.is_enemy(id) {
+                    return false;
+                }
+                let at = b.move_cursor(id);
+                let distance = if b.has_cursor(at) {
+                    b.cursor(at).estimate(b.stage(), b.enemy(id).map_position())
+                } else {
+                    0.
+                };
+                return compare.test(Fp::from_float(distance), *s.own.get::<Fp>());
+            }
+            true
+        };
+        Some(s.owner.lock(b).filter(passes).into_iter().collect())
+    }
+}
+
 /// SelfSelector: its own unit, without a range.
 #[derive(Debug)]
 struct Itself;

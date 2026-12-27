@@ -1,6 +1,9 @@
-use crate::engine::{Attribute, BattleController, Fp, InstanceId, SelectorRef, edited_neighbours};
-use crate::entity::Searches;
-use crate::stage::prefab::shipped::shipped_selector;
+use crate::engine::{
+    Attribute, BattleController, Buff, Fp, InstanceId, RangeOptions, SelectorRef, edited_neighbours,
+};
+use crate::entity::{Assignment, Family, Searches, Targeting};
+use crate::stage::AssetKind;
+use crate::stage::prefab::shipped::{Shipped, shipped_selector, shipped_trigger};
 
 fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -> SelectorRef {
     let mut searches = Searches::default();
@@ -66,4 +69,98 @@ fn mugnfu_approaches_the_nearest_character_with_block_capacity() {
     assert_eq!(pick(&mut b), [far]);
     b.unit_mut(far).overwrite(Attribute::BlockCnt, Fp::from(0));
     assert!(pick(&mut b).is_empty());
+}
+
+fn mark(b: &mut BattleController, id: InstanceId, key: &str) {
+    b.add_buff(
+        id,
+        Some(id),
+        Buff {
+            key: key.into(),
+            flags: vec![],
+            modifiers: vec![],
+            lifetime: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+}
+
+#[test]
+fn global_dy_buff_checks_the_enabled_marker_again() {
+    let aura = Shipped::open()
+        .ability(AssetKind::Enemy, "enemy_2114_dylbgg", "GlobalAuraAbility")
+        .unwrap();
+    let (mut b, owner, target) = edited_neighbours(|_| {});
+    let a = b.make_abilities(owner, &aura.specs).pop().unwrap();
+    b.give_ability(
+        &a,
+        owner,
+        &Assignment {
+            family: Family::Talent,
+            signal: None,
+            board: Default::default(),
+            range: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+        },
+    );
+    let (check, mut state) = b.ability(&a).validators[0].clone();
+    let key = "dy_group_flag_buff";
+    mark(&mut b, target, key);
+    assert!(check.check(&mut b, &mut state, Some(owner), target));
+    b.remove_buff_by_key(target, key);
+    assert!(!check.check(&mut b, &mut state, Some(owner), target));
+}
+
+#[test]
+fn courage_checks_the_owner_again_only_when_searching() {
+    let (mut b, ..) = edited_neighbours(|_| {});
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let mut searches = Searches::default();
+    let slot = shipped_trigger(
+        "enemy/enemy_8014_mcnelp",
+        3819176028057969680,
+        &mut searches,
+    );
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let trigger = b.unit(owner).triggers[slot.0].clone();
+    let targeting = Targeting {
+        ability: None,
+        board: Default::default(),
+        purpose: 0,
+        range: RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+    };
+    b.reset_trigger(&trigger, &targeting);
+    assert!(b.search_trigger(&trigger, false));
+    assert_eq!(b.trigger_target(&trigger), Some(owner));
+    let key = "enemy_mcnelp[blocked]";
+    mark(&mut b, owner, key);
+    assert!(!b.search_trigger(&trigger, false));
+    assert_eq!(b.trigger_target(&trigger), Some(owner));
+    assert!(!b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), None);
+    b.remove_buff_by_key(owner, key);
+    assert!(b.search_trigger(&trigger, true));
+}
+
+#[test]
+fn the_self_hp_gate_excludes_equality() {
+    let (mut b, ..) = edited_neighbours(|_| {});
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_10001_trslim",
+        -6831074158333763599,
+    );
+    b.unit_mut(owner).hp = b.unit(owner).max_hp() / Fp::from(2);
+    assert!(b.find_targets(&s).unwrap().is_empty());
+    b.unit_mut(owner).hp = b.unit(owner).hp - Fp::from(1);
+    assert_eq!(b.find_targets(&s).unwrap(), [owner]);
 }

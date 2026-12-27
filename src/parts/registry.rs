@@ -577,6 +577,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("LatestDeployedAllyAttackRangeSelector", selector::latest),
     ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
+    ("SelfSelectorInCertainCondition", selector::conditional_self),
     ("TileSelector", tile::tiles),
 ] unbound [
     "AdvancedSelectorInSandbox", "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorWithAbnormalFlag",
@@ -588,7 +589,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "AutoChessAdvancedSelector", "BlockedSelector", "BuffKeyInGlobalRangeOrAdvancedSelector", "CertainSideSelector",
     "EmpgrdTalentSelector", "EmptyRangeSelector", "EnemyBlockerOrAdvancedSelector", "EnemyOnlyBlockedSelector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "RandomSelector", "SecondaryFilterExAdvancedSelector",
-    "SelfSelectorInCertainCondition", "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
+    "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
     "TargetRootTileSelector", "Tiles.RootTileSelector", "Tiles.RouteNextCheckPointTileSelector",
 ]}
 
@@ -633,6 +634,7 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
 
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
+    ("FilterBuffTargetValidator", validator::filter_buff),
     ("FilterGroupTagTargetValidator", validator::group_tag),
     ("FilterTargetUnitModeValidator", validator::mode),
     ("MultiTargetValidator", validator::multi),
