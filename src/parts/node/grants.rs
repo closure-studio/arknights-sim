@@ -223,7 +223,7 @@ struct InRange {
 #[derive(Debug)]
 enum Search {
     Area(Area),
-    Attack { use_anchor: bool },
+    Attack,
 }
 
 pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
@@ -290,9 +290,13 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             );
             if n.bool("_useAttackRange")? {
                 n.ignore(Unused::Native, &["_useCurrentModeRange", "_rangeId"]);
-                Search::Attack {
-                    use_anchor: n.bool("_useTargetRangeInsteadOfSource")?,
-                }
+                // The target variant has a separate Character check (31B66F8).
+                require(
+                    n,
+                    Abilities,
+                    wants! { "_useTargetRangeInsteadOfSource": "false" },
+                );
+                Search::Attack
             } else {
                 require(n, Abilities, wants! { "_useCurrentModeRange": "false" });
                 Search::Area(Area::Range(optional_key(n, "_rangeId")?))
@@ -305,7 +309,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     // Only a source-owned attack range fails before searching if the giver has expired (31B7700).
     if !matches!(
         (source, &area),
-        (Target::BuffOwner, _) | (Target::BuffSource, Search::Attack { use_anchor: false })
+        (Target::BuffOwner, _) | (Target::BuffSource, Search::Attack)
     ) {
         return Err(n.reject(
             "_sourceType",
@@ -360,10 +364,9 @@ impl ActionNode for InRange {
                 };
                 found
             }
-            Search::Attack { use_anchor } => {
+            Search::Attack => {
                 // 31B7600–7818: only the range ID comes from the attack, not the origin or facing.
-                let provider = if *use_anchor { anchor } else { source };
-                let Some(attack) = b.channel(provider, Channel::Attack) else {
+                let Some(attack) = b.channel(source, Channel::Attack) else {
                     return false;
                 };
                 let Some(id) = b

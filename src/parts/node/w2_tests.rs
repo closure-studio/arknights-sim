@@ -292,6 +292,19 @@ fn boundary_ulika_turns_the_givers_range_with_the_owner_and_excludes_the_owner()
 }
 
 #[test]
+fn boundary_the_target_range_needs_a_character_provider() {
+    let keys = [
+        "rogue_5_extra_aoe_damage[skill_start]",
+        "rogue_5_extra_aoe_damage[damage]",
+    ];
+    let why = templates(&keys, &Blackboard::default())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(why.contains("._useTargetRangeInsteadOfSource"), "{why}");
+}
+
+#[test]
 fn boundary_akkord_reads_the_range_and_child_aoe_before_the_effect() {
     let board = skill("skchr_akkord_2").attack();
     let loaded = templates(&["akkord_s_2[aoe]", "akkord_s_2[aoe_damage]"], &board);
