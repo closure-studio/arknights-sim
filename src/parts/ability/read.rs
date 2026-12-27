@@ -12,7 +12,7 @@ use crate::engine::ability::{
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    ATTRIBUTES, AbilityEvent, DamageType, ELEMENTS, FLAGS, MountKind, ProjectileData,
+    ATTRIBUTES, AbilityEvent, COMBOS, DamageType, ELEMENTS, FLAGS, MountKind, ProjectileData,
     ProjectileEvent, SelectorId, TargetSource, TargetTiming, TriggerId,
 };
 use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale, variable};
@@ -1511,9 +1511,15 @@ pub(in crate::parts) fn has_flag(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     let alone = r.numbers(field)?.is_empty();
     r.check(alone, field, Abilities("require flags alone"));
     let field = "_abnormalFlags";
+    // 3097620 also hears of the combinations, for which the unit has no event (27C3F1C).
+    let combined = COMBOS.iter().fold(0, |bits, (_, own)| bits | own);
     let flags = r.numbers(field)?.into_iter().map(|number| {
         let row = usize::try_from(number).ok().and_then(|i| FLAGS.get(i));
         let row = row.ok_or_else(|| r.reject(field, Data("require members of AbnormalFlag")))?;
+        if row.flag.bit() & combined != 0 {
+            let rule = "require flags that no AbnormalCombo brings, as that has no event";
+            return Err(r.reject(field, Abilities(rule)));
+        }
         Ok(row.flag)
     });
     Ok(Arc::new(checker::HasFlag {

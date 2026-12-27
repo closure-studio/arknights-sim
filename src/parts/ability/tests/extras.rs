@@ -424,6 +424,8 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         (dqxi, UNIQUE, "_useTileSelectorForSearchCharacter", json!(1)),
         (mage, ACTIONS, "_actionEvent", json!(7)),
         (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
+        // A combination brings it without an event of the unit.
+        (spuria, flags, "_abnormalFlags", json!([3])),
         (spuria, flags, "_abnormalFlags", json!([46])),
         (spuria, flags, "_abnormalCombos", json!([0])),
         (
@@ -466,6 +468,8 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         ((Skill, "sktok_fcanon", ACTIONS), area),
         ((Skill, "sktok_fxdtwr_1", ACTIONS), area),
         ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
+        // Its flag 19 comes with sleep alone.
+        ((Enemy, "enemy_1529_dsdevr", TOGGLE), &["_abnormalFlags"]),
         (
             (Enemy, "enemy_1288_duskls", TOGGLE),
             &["ApplyElementDamage"],
