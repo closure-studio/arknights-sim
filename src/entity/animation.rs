@@ -61,7 +61,12 @@ pub(crate) enum Faces {
     },
 }
 #[derive(Clone, Default)]
-pub(crate) struct Clips(pub BTreeMap<Arc<str>, Arc<Animation>>, pub Faces);
+pub(crate) struct Clips(
+    pub BTreeMap<Arc<str>, Arc<Animation>>,
+    pub Faces,
+    /// [source name, target name, intermediate clip key], in animator order.
+    pub Vec<[String; 3]>,
+);
 impl Clips {
     pub fn three(&self) -> bool {
         matches!(self.1, Faces::Three { .. })
@@ -115,8 +120,20 @@ pub(crate) struct Playback {
     pub speed: f32,
     pub elapsed: f32,
     pub next: usize,
+    pub queued: Option<Arc<Animation>>,
 }
 impl Playback {
+    pub fn start_queued(&mut self, index: usize, elapsed: f32) {
+        let Some(clip) = self.queued.take() else {
+            return;
+        };
+        self.face = clip.faces[index]
+            .clone()
+            .expect("queued loops have both faces");
+        self.clip = clip;
+        self.elapsed = elapsed;
+        self.next = 0;
+    }
     /// AnimationEvent.Update (27044B8): equality is not a crossing. Consume one at a time because a
     /// callback can replace the animation, even with another occurrence of the very same clip.
     pub fn next_marker(&mut self) -> Option<Marker> {

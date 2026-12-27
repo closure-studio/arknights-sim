@@ -37,6 +37,7 @@ class Check:
         self.root = root
         self.n = Counter()
         manifest = self.load('manifest.json')
+        zero_mix = manifest.pop('zeroMixBundles', [])
         expect(list(manifest) == MANIFEST, f'manifest.json: expected the members {MANIFEST}')
         schema = self.load('schema.json', manifest['schema'])
         expect(increasing([s['type'] for s in schema]), 'schema.json: types strictly increasing')
@@ -45,6 +46,8 @@ class Check:
         self.trees = {s['type']: s['tree'] for s in schema}
         self.externals = {b['name']: b['externals'] for b in manifest['bundles']}
         expect(increasing(list(self.externals)), 'manifest.json: bundles strictly increasing')
+        expect(isinstance(zero_mix, list) and all(isinstance(b, str) and b in self.externals for b in zero_mix)
+               and increasing(zero_mix), 'manifest.json: expected sorted unique zeroMixBundles from bundles')
         self.bundles = {(p['kind'], p['key']): p['bundle'] for p in manifest['prefabs']}
         expect(increasing([(p['kind'], p['key']) for p in manifest['prefabs']]), 'manifest.json: prefabs strictly increasing')
         files = {'manifest.json', 'schema.json', 'unread.json', *(f'{kind}/{key}.json' for kind, key in self.bundles)}

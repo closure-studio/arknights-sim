@@ -1384,7 +1384,7 @@ fn a_trigger_can_ask_for_more_keep_its_target_and_search_more_often() {
 #[test]
 fn a_group_of_triggers_asks_no_further_than_it_must() {
     let (b, operator, [first, _]) = field([(5., 4.), (5., 4.)]);
-    let search = |kind: &str, children: [&str; 3]| {
+    let search = |kind: Value, children: [&str; 3]| {
         let mut b = b.clone();
         let mut own = Vec::new();
         let group = triggers(&mut b, operator, |searches| {
@@ -1416,24 +1416,33 @@ fn a_group_of_triggers_asks_no_further_than_it_must() {
     };
     let (yes, no, always) = ("SelectorTrigger", "NeverTrigger", "AlwaysTrigger");
     let target = Some(first);
-    assert_eq!(search("ALL", [yes, yes, yes]), (true, target, [true; 3]));
     assert_eq!(
-        search("ALL", [yes, always, no]),
+        search(json!("ALL"), [yes, yes, yes]),
+        (true, target, [true; 3])
+    );
+    assert_eq!(
+        search(json!("ALL"), [yes, always, no]),
         (false, None, [true, false, false])
     );
-    assert_eq!(search("ALL", [no, yes, yes]), (false, None, [false; 3]));
     assert_eq!(
-        search("AT_LEAST_ONE", [no, yes, yes]),
+        search(json!("ALL"), [no, yes, yes]),
+        (false, None, [false; 3])
+    );
+    assert_eq!(
+        search(json!("AT_LEAST_ONE"), [no, yes, yes]),
         (true, target, [false, true, false])
     );
     assert_eq!(
-        search("AT_LEAST_ONE", [always, yes, yes]),
+        search(json!("AT_LEAST_ONE"), [always, yes, yes]),
         (true, None, [false; 3])
     );
     assert_eq!(
-        search("AT_LEAST_ONE", [no, no, no]),
+        search(json!("AT_LEAST_ONE"), [no, no, no]),
         (false, None, [false; 3])
     );
+    // The prefabs have the numbers of CheckType.
+    assert!(search(json!(0), [no, yes, yes]).0);
+    assert!(!search(json!(1), [no, yes, yes]).0);
 }
 
 /// 2ABA9E0 filters before the ordinary limit. Only the ranged trigger can waive its own hidden check.

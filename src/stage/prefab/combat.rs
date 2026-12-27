@@ -668,8 +668,11 @@ impl FighterData {
                 continue;
             };
             if id != 0 && spine.value["skeletonDataAsset"]["pathID"].as_i64() == Some(id) {
-                let file = &data.entry(AssetKind::Spine, &key).unwrap().file;
-                self.animations.spine(i, file, &spine.value);
+                let record = data.entry(AssetKind::Spine, &key).unwrap();
+                self.animations.spine(i, &record.file, &spine.value);
+                if face.file == 0 && record.zero_mix {
+                    self.animations.zero_mix_faces += 1;
+                }
                 face.loaded = true;
             }
         }

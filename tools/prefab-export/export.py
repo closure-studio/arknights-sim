@@ -308,6 +308,7 @@ class Export:
         self.externals = {}  # bundle -> its external files
         self.cabs = {}  # CAB -> bundle
         self.skeletons = {}  # (CAB, pathID) -> the records that refer to a SkeletonDataAsset not read yet
+        self.custom_mixes, self.crossfades = set(), set()
         self.strings, self.projectiles = set(), set()
         self.parsed = Counter()
 
@@ -418,6 +419,8 @@ class Export:
                 self.skip(b, pid, 'null-script')
             if selects:
                 strings(tree, self.strings, projectiles)
+            if kind == 'skin' and name == 'Torappu.Battle.CharacterAnimator' and tree['_mixSettings']:
+                self.custom_mixes.add(b.name)
             if name == SKELETON and (selects or self.whole or kind in ('token', 'skin')):
                 ref = tree['skeletonDataAsset']
                 self.skeletons.setdefault((b.linked_cab(ref), ref['m_PathID']), set()).add(f'{kind}/{key}')
@@ -472,6 +475,8 @@ class Export:
             raise ValueError(f'expected a {SKELETON_DATA}, got {b.types[pid]}')
         if asset['skeletonDataModifiers']:
             raise ValueError('skeletonDataModifiers: expected none, which would change the loaded data')
+        if asset['defaultMix'] or any(asset['duration']):
+            self.crossfades.add(b.name)
         source = local(asset['skeletonJSON'])
         name = b.trees[source]['m_Name']
         if b.types[source] != 'TextAsset':
@@ -523,6 +528,7 @@ class Export:
             ('source', dumps(dict(sorted(source.items())))),
             ('schema', dumps(fnv1a64(schema))),
             ('bundles', lines(dumps({'name': name, 'externals': e}) for name, e in sorted(self.externals.items()))),
+            ('zeroMixBundles', dumps(sorted(self.custom_mixes - self.crossfades))),
             ('unread', dumps(fnv1a64(unread))),
             ('absent', lines(absent)),
             ('prefabs', lines(dumps({'kind': kind, 'key': key, 'bundle': name, 'fnv1a64': fnv1a64(data)})

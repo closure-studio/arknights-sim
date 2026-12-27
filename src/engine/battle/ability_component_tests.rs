@@ -1443,7 +1443,7 @@ fn loop_group_increments_before_picking_and_selectable_does_not_fall_through() {
         false
     ));
     assert!(b.ability(&parts[0]).cast.active);
-    assert!(!b.at_precast(a));
+    assert!(b.at_precast(a));
     b.attack_time_changed(a, Fp::from(10));
     assert_eq!(b.cooldown(a), Fp::from(2));
     b.finish_cast(&parts[0], FinishReason::TargetDead, true);
@@ -1619,9 +1619,60 @@ fn first_succeed_tries_the_next_ready_child_when_the_first_has_no_target() {
     assert!(b.ready(&parts[0]));
     assert!(b.affecting(&parts[1]));
     assert_eq!(b.cooldown(a), Fp::from(3));
-    assert!(!b.at_precast(a));
+    assert!(b.at_precast(a));
     b.interrupt_ability(a);
     assert!(b.ready(&parts[1]));
+}
+
+/// 268ABBC, 268E3C4: a group that has no rule of its own is before its spell as long as it lasts, so the loss
+/// of the target makes it ready before its owner hears of it.
+#[test]
+fn a_group_that_loses_its_target_is_ready_when_its_owner_hears_of_it() {
+    fn over(plan: impl group::Plan) -> AbilitySpec {
+        let mut parent = spec(group::Group {
+            plan: Arc::new(plan),
+            speed: false,
+            after_attach: false,
+            clear: true,
+            interrupt: true,
+            escape: false,
+        });
+        parent.children = vec![(ComponentKey(0), None)];
+        parent
+    }
+    let random = |draw| over(group::Random { index: 0, draw });
+    let first = group::FirstSucceed {
+        index: 0,
+        follow: true,
+    };
+    for parent in [
+        random(group::Draw::Loop),
+        random(group::Draw::Different),
+        over(first),
+    ] {
+        for (reason, ready) in [
+            (FinishReason::TargetDead, true),
+            (FinishReason::Normal, false),
+        ] {
+            let (mut b, id) = owner();
+            let parts = b.make_abilities(id, &[spec(animated()), parent.clone()]);
+            let a = &parts[1];
+            b.give_ability(a, id, &assignment());
+            b.attach_ability(a, id, false);
+            let heard = Arc::new(Mutex::new(None));
+            let own = heard.clone();
+            assert!(b.cast_direct(
+                a,
+                Some(Arc::new(
+                    move |b, a, _, _| *own.lock().unwrap() = Some(b.ready(a))
+                )),
+                false
+            ));
+            assert!(!b.ready(a));
+            b.finish_cast(&parts[0], reason, false);
+            assert_eq!(*heard.lock().unwrap(), Some(ready), "{parent:?} {reason:?}");
+        }
+    }
 }
 
 #[test]

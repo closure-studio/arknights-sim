@@ -32,6 +32,11 @@ impl BattleController {
         let Some(p) = &mut unit.playback else {
             return;
         };
+        // _TryGotoMixTarget 26B177C: a turn skips the rest of the transition.
+        if p.queued.is_some() {
+            p.start_queued(index, 0.);
+            return;
+        }
         if let Some(face) = p.clip.faces[index]
             .clone()
             .filter(|f| !std::sync::Arc::ptr_eq(f, &p.face))

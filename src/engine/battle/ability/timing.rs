@@ -465,11 +465,28 @@ impl BattleController {
         } else if clip.faces[1].is_none() {
             self.show_front(id);
         }
-        let Some(face) = clip.faces[self.unit(id).animation_face()].clone() else {
+        let unit = self.unit(id);
+        let index = unit.animation_face();
+        let Some(face) = clip.faces[index].clone() else {
             return false;
+        };
+        let transition = unit.playback.as_ref().and_then(|current| {
+            unit.clips.2.iter().find(|[from, to, _]| {
+                from == current.face.name.as_ref() && to == face.name.as_ref()
+            })
+        });
+        let (clip, face, queued) = if let Some([_, _, via]) = transition {
+            let middle = unit.clips.0[via.as_str()].clone();
+            let face = middle.faces[index]
+                .clone()
+                .expect("transition has both faces");
+            (middle, face, Some(clip))
+        } else {
+            (clip, face, None)
         };
         self.unit_mut(id).playback = Some(Playback {
             by,
+            queued,
             clip,
             face,
             speed,
@@ -479,10 +496,16 @@ impl BattleController {
         true
     }
     pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
-        let Some(play) = &mut self.unit_mut(id).playback else {
+        let unit = self.unit_mut(id);
+        let index = unit.animation_face();
+        let Some(play) = &mut unit.playback else {
             return;
         };
         play.elapsed += dt * play.speed;
+        // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.
+        if play.queued.is_some() && play.elapsed >= play.face.duration {
+            play.start_queued(index, play.elapsed - play.face.duration);
+        }
         while let Some(play) = &mut self.unit_mut(id).playback {
             let Some(marker) = play.next_marker() else {
                 break;
