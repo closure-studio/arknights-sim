@@ -655,6 +655,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySelectableGroup", Ability(ability::selectable)),
     ("BurstAttackGroup", Ability(ability::burst)),
     ("AbilitySequenceGroup", Ability(ability::sequence)),
+    ("ActiveAbilityWrapper", Ability(ability::wrapper)),
     ("ActiveBuffAbility", Buff(ability::active)),
     (
         "AnimatedActionCastOnTileAbility",
@@ -667,6 +668,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AnimatedActionToTargetAbility", Ability(ability::to_target)),
     ("AuraAbility", Ability(ability::contacts)),
     ("AuraAbilityRealCheck", Ability(ability::real_check)),
+    ("RandomAuraAbility", Ability(ability::random_aura)),
     ("EliminateProjectileAbility", Ability(ability::eliminate)),
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
@@ -688,6 +690,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     ("RangedHeal", Scaled(ability::ranged_heal, "heal_scale")),
+    (
+        "ToggleableOnlyOncePassiveBuffAbility",
+        Ability(ability::toggle_once),
+    ),
     ("ToggleablePassiveBuffAbility", Ability(ability::toggle)),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
@@ -701,7 +707,10 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("Svash2DeckAuraBehaviour", card::managed::aura),
     ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("AbilityEventCounter", ability::counter),
+    ("ActionToOwner", ability::owner_actions),
     ("BuffAfterAffecting", ability::after_affecting),
+    ("BuffDuringCasting", ability::casting),
+    ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),
     ("BuffToOwnerDuringAbility", ability::during),
     ("NoPreOneshotAnimation", ability::no_pre),
@@ -709,6 +718,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
     ("SetAtkScaleAsHostBasedFixed", ability::host_scale),
     ("ThreePartChannelingAnimation", ability::channeling),
+    ("ThreePartOneshotAnimation", ability::oneshot),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
 ];
 
@@ -744,6 +754,9 @@ pub(crate) enum Still {
 }
 
 pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
+    ("AdjacentAllyToggleChecker", ability::adjacent),
+    ("AdvancedCompoundToggleChecker", ability::compound),
+    ("HpRatioToggleChecker", ability::hp_ratio),
     ("RoguelikeModeLifePointToggleChecker", |r| {
         super::checker::rogue(r)
     }),

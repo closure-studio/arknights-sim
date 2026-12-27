@@ -2,6 +2,7 @@ mod assembly;
 mod auras;
 mod buffs;
 mod capacity;
+mod casting;
 mod common;
 mod enemy;
 mod failures;

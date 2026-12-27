@@ -1,7 +1,7 @@
 //! Buff behaviours share the ability board but not their armed flags or grant IDs.
 use crate::engine::ability::{BehaviourClass, BuffList};
 use crate::engine::{BattleController, BuffId, Fp};
-use crate::entity::{AbilityEvent, AbilityRef, PartState};
+use crate::entity::{AbilityEvent, AbilityRef, FinishReason, PartState};
 
 fn grant(b: &mut BattleController, a: &AbilityRef, buffs: &BuffList) {
     if let Some(owner) = b.ability(a).owner.lock(b) {
@@ -129,19 +129,28 @@ struct Owned {
     added: bool,
     buffs: Vec<BuffId>,
 }
+/// Each is known as soon as it is there: what its start sets off can already take it back.
+fn give_owned(b: &mut BattleController, a: &AbilityRef, i: usize, buffs: &BuffList) {
+    if let Some(id) = b.ability(a).owner.lock(b) {
+        for data in buffs.iter() {
+            if let Some(buff) = b.give_ability_buff(a, id, data) {
+                b.behaviour_mut::<Owned>(a, i).buffs.push(buff);
+            }
+        }
+    }
+}
+fn take_owned(b: &mut BattleController, a: &AbilityRef, i: usize) {
+    for buff in std::mem::take(b.behaviour_mut::<Owned>(a, i)).buffs {
+        b.remove_buff(buff);
+    }
+}
 impl BehaviourClass for During {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Owned::default())
     }
     fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
         if event == self.start && !b.behaviour::<Owned>(a, i).added {
-            if let Some(id) = b.ability(a).owner.lock(b) {
-                for data in self.buffs.iter() {
-                    if let Some(buff) = b.give_ability_buff(a, id, data) {
-                        b.behaviour_mut::<Owned>(a, i).buffs.push(buff);
-                    }
-                }
-            }
+            give_owned(b, a, i, &self.buffs);
             // 311B134: an unsuccessful grant still consumes this start.
             b.behaviour_mut::<Owned>(a, i).added = true;
         }
@@ -149,9 +158,32 @@ impl BehaviourClass for During {
             || event == AbilityEvent::Detached
             || self.force && event == AbilityEvent::CastEnd
         {
-            for buff in std::mem::take(b.behaviour_mut::<Owned>(a, i)).buffs {
-                b.remove_buff(buff);
-            }
+            take_owned(b, a, i);
+        }
+    }
+}
+/// BuffDuringCasting (3118ED4, 31190AC) and BuffDuringCastingFixed (31191F4, 3119448). A cast that starts anew
+/// replaces those of the last one.
+#[derive(Debug)]
+pub(crate) struct WhileCasting {
+    pub buffs: BuffList,
+    /// 31195F8: whether a detach ends them too, which can discard a cast without finishing it.
+    pub detach: bool,
+}
+impl BehaviourClass for WhileCasting {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Owned::default())
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        take_owned(b, a, i);
+        give_owned(b, a, i, &self.buffs);
+    }
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: FinishReason) {
+        take_owned(b, a, i);
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if self.detach && event == AbilityEvent::Detached {
+            take_owned(b, a, i);
         }
     }
 }

@@ -1,7 +1,13 @@
 //! The checker owns its subscriptions. Neither a cast nor a change of the toggle owns them.
 use crate::engine::ability::BuffList;
-use crate::engine::{BattleController, BattleEvent, BuffId, Fp, Listener, ObjectPtr, UnitEvent};
-use crate::entity::{AbilityRef, States};
+use crate::engine::{
+    Arg, BattleController, BattleEvent, BuffId, Fp, InstanceId, Listener, Modifier, ObjectPtr,
+    UnitEvent, turned_up,
+};
+use crate::entity::{AbilityRef, BattleSide, Character, States};
+use crate::parts::ability::toggle;
+use crate::parts::target::sort::hp_ratio;
+use crate::stage::GridPosition;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -194,5 +200,306 @@ impl Checker for Blocked {
     }
     fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
         Some(self.initial(b, a))
+    }
+}
+
+/// AdvancedCompoundToggleChecker (309A4D8)
+#[derive(Debug)]
+pub(crate) struct Compound {
+    pub initial: bool,
+    pub delay: f32,
+    /// What turns it off when its owner deals or takes it.
+    pub attack: bool,
+    pub heal: bool,
+    pub damaged: bool,
+    pub applied: bool,
+    pub only_damage: bool,
+    /// What keeps it off as long as it lasts.
+    pub blocked: bool,
+    pub attack_state: bool,
+    pub combat_state: bool,
+    pub moving: bool,
+    pub reborn: bool,
+}
+#[derive(Clone, Default)]
+struct Compounded {
+    delay: f32,
+    listeners: Vec<(UnitEvent, Listener)>,
+}
+impl Checker for Compound {
+    fn init(&self, state: &mut States) {
+        state.add(Compounded::default());
+    }
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let delay = b.board(Some(&b.ability(a).board)).number("delay");
+        let state = b.ability_mut(a).own.get_mut::<Compounded>();
+        state.delay = delay.unwrap_or(self.delay);
+    }
+    fn initial(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.initial
+    }
+    /// 309A58C. The handlers 309B334, 309B420, 309B57C and 309B668 put off the return even when it is off.
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let owner = b.ability_owner(a);
+        let any = |_: &Modifier| true;
+        let dealt = |m: &Modifier| m.is_damage() && m.real_delta != Fp::from(0);
+        let applied = if self.only_damage { dealt } else { any };
+        let rules: [(bool, UnitEvent, fn(&Modifier) -> bool); 4] = [
+            (self.attack, UnitEvent::OutputDamage, any),
+            (self.heal, UnitEvent::OutputModifier, Modifier::is_heal),
+            (self.damaged, UnitEvent::TakeDamage, any),
+            (self.applied, UnitEvent::AppliedModifier, applied),
+        ];
+        for (_, event, counts) in rules.into_iter().filter(|rule| rule.0) {
+            let me = a.clone();
+            let listener: Listener = Arc::new(move |b, (_, arg)| {
+                let owner = b.ability(&me).owner.lock(b);
+                let counts = matches!(&arg, Arg::Modifier(m) if counts(m));
+                if counts && owner.is_some_and(|id| b.alive(id)) {
+                    toggle::turn(b, &me, false);
+                }
+            });
+            b.unit_mut(owner).events.listen(event, false, &listener);
+            let state = b.ability_mut(a).own.get_mut::<Compounded>();
+            state.listeners.push((event, listener));
+        }
+    }
+    /// 309A7C4
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let state = b.ability_mut(a).own.get_mut::<Compounded>();
+        let listeners = std::mem::take(&mut state.listeners);
+        if let Some(id) = b.ability(a).owner.lock(b) {
+            for (event, listener) in listeners {
+                b.unit_mut(id).events.forget(event, &listener);
+            }
+        }
+    }
+    /// 309AA64
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        let id = b.ability(a).owner.lock(b)?;
+        if self.reborn && b.is_reborning(id) {
+            if toggle::toggled(b, a) {
+                toggle::turn(b, a, false);
+            }
+            return None;
+        }
+        // The states ATTACK and COMBAT of an enemy have the same numbers (2B7AE50, 2B7AEDC).
+        let state = b.unit(id).machine.current();
+        if self.blocked && b.in_combat(id)
+            || self.attack_state && state == Character::ATTACK
+            || self.combat_state && state == Character::COMBAT
+            || self.moving && b.is_enemy(id) && b.moves_by_itself(id)
+        {
+            toggle::turn(b, a, false);
+        } else if !toggle::toggled(b, a) && toggle::due(b, a) {
+            toggle::turn(b, a, true);
+        }
+        None
+    }
+    fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        Fp::from_float(b.ability(a).own.get::<Compounded>().delay)
+    }
+}
+/// HpRatioToggleChecker (30A08F4)
+#[derive(Debug)]
+pub(crate) struct HpRatio {
+    pub min: f32,
+    pub max: f32,
+    /// Whether the entry `hp_ratio` of the board is the lower bound.
+    pub board_min: bool,
+    pub below_max: bool,
+    pub delay: f32,
+    pub once: bool,
+    pub initial: Option<bool>,
+}
+#[derive(Clone, Default)]
+struct Ratio {
+    bounds: [Fp; 2],
+    delay: f32,
+    changed: bool,
+}
+impl Checker for HpRatio {
+    fn init(&self, state: &mut States) {
+        state.add(Ratio::default());
+    }
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let board = b.board(Some(&b.ability(a).board));
+        let mut bounds = [self.min, self.max];
+        if let Some(ratio) = board.number("hp_ratio") {
+            bounds[usize::from(!self.board_min)] = ratio;
+        }
+        let state = Ratio {
+            bounds: bounds.map(Fp::from_float),
+            delay: board.number("delay").unwrap_or(self.delay),
+            changed: false,
+        };
+        *b.ability_mut(a).own.get_mut() = state;
+    }
+    /// 30A0A0C, 30A0A8C
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.initial.unwrap_or_else(|| self.holds(b, a))
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// 30A0CB4
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        let holds = self.holds(b, a);
+        if !self.once {
+            return Some(holds);
+        }
+        let on = toggle::toggled(b, a);
+        let state = b.ability_mut(a).own.get_mut::<Ratio>();
+        if state.changed || on == holds {
+            return None;
+        }
+        state.changed = true;
+        Some(!on)
+    }
+    fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        Fp::from_float(b.ability(a).own.get::<Ratio>().delay)
+    }
+}
+impl HpRatio {
+    fn holds(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let Some(id) = b.ability(a).owner.lock(b).filter(|&id| b.alive(id)) else {
+            return false;
+        };
+        let (ratio, [min, max]) = (hp_ratio(b, id), b.ability(a).own.get::<Ratio>().bounds);
+        !ratio.below(min)
+            && if self.below_max {
+                ratio.below(max)
+            } else {
+                ratio.at_most(max)
+            }
+    }
+}
+/// AdjacentAllyToggleChecker (309888C)
+#[derive(Clone, Debug)]
+pub(crate) struct Adjacent {
+    pub kind: Kind,
+    pub reach: Reach,
+    /// Whether all of the kind must be within reach, however they are tagged, and not only one.
+    pub all: bool,
+    pub tags: Vec<String>,
+    /// Whose units it looks at, if not those of its owner's side.
+    pub side: Option<BattleSide>,
+    pub reverse: bool,
+}
+#[derive(Clone, Debug)]
+pub(crate) enum Kind {
+    Any,
+    Professions(i32),
+    Buildable(i32),
+}
+#[derive(Clone, Debug)]
+pub(crate) enum Reach {
+    /// Between two distances, of which a negative one does not count; `square` takes the longer axis.
+    Steps { square: bool, min: i32, max: i32 },
+    /// The tiles of a row of range_table.json.
+    Range(Arc<str>),
+}
+#[derive(Clone, Default)]
+struct Neighbours(Option<Listener>);
+impl Checker for Adjacent {
+    fn init(&self, state: &mut States) {
+        state.add(Neighbours::default());
+    }
+    fn load(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// 3098C2C
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.holds(b, b.ability_owner(a)) ^ self.reverse
+    }
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let (class, me) = (self.clone(), a.clone());
+        // 3098FF8
+        let listener: Listener = Arc::new(move |b, (unit, _)| {
+            let (Some(owner), Some(unit)) = (b.ability(&me).owner.lock(b), unit) else {
+                return;
+            };
+            let side = b.unit(unit).side;
+            if side == b.unit(owner).side || class.side == Some(side) {
+                let on = class.holds(b, owner) ^ class.reverse;
+                toggle::set(b, &me, on, false);
+            }
+        });
+        for event in Self::EVENTS {
+            b.events.listen(event, false, &listener);
+        }
+        b.ability_mut(a).own.get_mut::<Neighbours>().0 = Some(listener);
+    }
+    /// 3098A5C
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        if let Some(listener) = b.ability_mut(a).own.get_mut::<Neighbours>().0.take() {
+            for event in Self::EVENTS {
+                b.events.forget(event, &listener);
+            }
+        }
+    }
+    fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
+        None
+    }
+}
+impl Adjacent {
+    const EVENTS: [BattleEvent; 3] = [
+        BattleEvent::UnitBorn,
+        BattleEvent::RallypointReborn,
+        BattleEvent::UnitFinish,
+    ];
+    /// 3098CAC
+    fn holds(&self, b: &BattleController, owner: InstanceId) -> bool {
+        let side = self.side.unwrap_or(b.unit(owner).side);
+        let mut others = b.tables().of_side(side).iter().copied();
+        let counts = |&id: &InstanceId| id != owner && b.alive(id) && self.is_kind(b, id);
+        if self.all {
+            others.filter(counts).all(|id| self.reaches(b, owner, id))
+        } else {
+            others.any(|id| counts(&id) && self.reaches(b, owner, id) && self.is_tagged(b, id))
+        }
+    }
+    /// 3099184
+    fn is_kind(&self, b: &BattleController, id: InstanceId) -> bool {
+        match self.kind {
+            Kind::Any => true,
+            Kind::Professions(mask) => b.is_character(id) && b.profession(id) & !mask == 0,
+            Kind::Buildable(mask) => {
+                b.is_character(id) && b.character(id).build_condition.buildable & mask > 0
+            }
+        }
+    }
+    /// 30993AC
+    fn reaches(&self, b: &BattleController, owner: InstanceId, id: InstanceId) -> bool {
+        let (from, to) = (b.grid(owner), b.grid(id));
+        match &self.reach {
+            &Reach::Steps { square, min, max } => {
+                let (x, y) = ((to.col - from.col).abs(), (to.row - from.row).abs());
+                let steps = if square { x.max(y) } else { x + y };
+                steps >= min && (max < 0 || steps <= max)
+            }
+            // LitePhysicsUtil.CheckOverlapInBox 2AAC368, CheckContainsPosition 2AABC50
+            Reach::Range(key) => {
+                let Some(range) = b.game().and_then(|game| game.run.ranges.get(&**key)) else {
+                    return false;
+                };
+                let direction = b.unit(owner).direction;
+                let holds = |to: GridPosition| {
+                    let to = ((to.col - from.col) as f32, (to.row - from.row) as f32);
+                    let (col, row) = turned_up(to, direction);
+                    let (row, col) = (row as i32, col as i32);
+                    range.tiles.contains(&GridPosition { row, col })
+                };
+                let giant = b.is_enemy(id) && b.is_giant_boss(id);
+                holds(to) || giant && b.enemy(id).sub_tiles.iter().any(|&tile| holds(tile))
+            }
+        }
+    }
+    /// 3099674: Enemy.CheckHasFilterTag 2B7F9D0, Trap.CheckHasFilterTag 2BC2E98.
+    fn is_tagged(&self, b: &BattleController, id: InstanceId) -> bool {
+        let own = if b.is_enemy(id) {
+            &*b.enemy(id).tags
+        } else {
+            let token = b.character_data(id).token.as_ref();
+            token.map_or(&[][..], |token| &token.filter_tags)
+        };
+        self.tags.iter().all(|tag| own.contains(tag))
     }
 }

@@ -19,6 +19,19 @@ impl AbilityClass for EmptyAbility {
     }
 }
 
+/// The owner is the target and the source of these actions.
+pub(in crate::parts) fn run_on_owner(b: &mut BattleController, a: &AbilityRef, list: &ActionList) {
+    let owner = b.ability(a).owner;
+    b.within(
+        |top| {
+            top.ability = Some(a.clone());
+            top.target = Some(owner);
+            top.source = Some(owner);
+        },
+        |b| b.run_ability_actions(a, list),
+    );
+}
+
 #[derive(Debug)]
 pub(crate) struct ToOwner {
     pub base: Animated,
@@ -36,15 +49,7 @@ impl AbilityClass for ToOwner {
         if !self.base.spell_start(b, a) {
             return false;
         }
-        let owner = b.ability(a).owner;
-        b.within(
-            |top| {
-                top.ability = Some(a.clone());
-                top.target = Some(owner);
-                top.source = Some(owner);
-            },
-            |b| b.run_ability_actions(a, &self.actions),
-        );
+        run_on_owner(b, a, &self.actions);
         true
     }
 }

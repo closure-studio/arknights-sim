@@ -418,28 +418,28 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(self.raw().word("_animKey")?.unwrap_or_default().into())
     }
-    fn animation_keys(&mut self, keys: &[Arc<str>], ends: &[Arc<str>], timed: bool) {
+    fn animation_keys(
+        &mut self,
+        keys: &[(&'static str, &Arc<str>)],
+        ends: &[Arc<str>],
+        timed: bool,
+    ) {
         let Some(clips) = self.sources.clips else {
             return;
         };
         if self.graph.in_mode {
             let names = keys
                 .iter()
-                .map(|k| (k, timed))
+                .map(|(_, k)| (*k, timed))
                 .chain(ends.iter().map(|k| (k, false)));
             let names = names
                 .filter(|(k, _)| !k.is_empty())
                 .map(|(key, timed)| (key.clone(), timed));
             self.graph.animations.insert(self.ability, names.collect());
         } else if timed {
-            let fields: &[_] = if keys.len() == 2 {
-                &["_animWithPre", "_animNoPre"]
-            } else {
-                &["_animKey", "_downAnimKey", "_upAnimKey"]
-            };
-            for (key, field) in keys.iter().zip(fields) {
+            for (field, key) in keys {
                 self.f.check(
-                    key.is_empty() || clips.0.contains_key(key),
+                    key.is_empty() || clips.0.contains_key(*key),
                     field,
                     Abilities("require a clip of the unit's own skeleton for timing"),
                 );
@@ -470,7 +470,12 @@ impl AbilityRow for Row<'_, '_, '_> {
             || name == "_buffs"
                 && !matches!(
                     class(self.c),
-                    Some("AuraAbility" | "GlobalAuraAbility" | "AuraAbilityRealCheck")
+                    Some(
+                        "AuraAbility"
+                            | "GlobalAuraAbility"
+                            | "AuraAbilityRealCheck"
+                            | "RandomAuraAbility"
+                    )
                 );
         let Sources {
             board,

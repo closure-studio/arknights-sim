@@ -1,10 +1,12 @@
 //! ThreePartChannelingAnimation runs on the behaviour's own coroutine host (3113858).
 use crate::engine::ability::BehaviourClass;
 use crate::engine::{
-    Arg, BattleController, Listener, Routine, Step, UnitEvent, wait_for_fixed_seconds,
+    Arg, BattleController, CoroutineId, Listener, Routine, Step, UnitEvent, wait_for_fixed_seconds,
     wait_while_for_fixed_seconds,
 };
-use crate::entity::{AbilityEvent, AbilityRef, FinishReason, PartState, SpeedTiming};
+use crate::entity::{
+    AbilityEvent, AbilityRef, FinishReason, PartState, SpeedTiming, parse_direction,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -270,6 +272,112 @@ impl BehaviourClass for Channeling {
             for (event, cb) in listeners {
                 b.unit_mut(id).events.forget(event, &cb);
             }
+        }
+    }
+}
+
+/// ThreePartOneshotAnimation (3115FA0): three clips that share one cooldown at one speed.
+#[derive(Clone, Debug)]
+pub(crate) struct Oneshot {
+    pub default: Bundle,
+    pub down: Option<Bundle>,
+    pub face: bool,
+    pub least: f32,
+    pub most: f32,
+    pub first_only: bool,
+}
+#[derive(Clone)]
+struct Parts {
+    speed: f32,
+    begin: bool,
+    end: bool,
+    run: CoroutineId,
+}
+impl Oneshot {
+    /// 3116410, 31169E4
+    fn keys(&self, b: &BattleController, a: &AbilityRef) -> &Bundle {
+        let unit = b.unit(b.ability_owner(a));
+        let direction = if self.face {
+            parse_direction(unit.face_to, 0.)
+        } else {
+            unit.direction
+        };
+        let down = self.down.as_ref().filter(|_| direction == 2);
+        down.unwrap_or(&self.default)
+    }
+    /// 311612C
+    fn clear(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let run = std::mem::replace(&mut b.behaviour_mut::<Parts>(a, i).run, CoroutineId::NULL);
+        b.stop_battle_coroutine(run);
+    }
+}
+impl BehaviourClass for Oneshot {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Parts {
+            speed: 0.,
+            begin: false,
+            end: false,
+            run: CoroutineId::NULL,
+        })
+    }
+    /// 3116640, 311675C. The playing clip keeps its speed.
+    fn speed(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        _: SpeedTiming,
+    ) -> Option<f32> {
+        let id = b.ability_owner(a);
+        let [begin, oneshot, end] = self.keys(b, a);
+        let begin = (!self.first_only || b.ability(a).cast.first)
+            .then(|| b.clip_time(id, begin))
+            .flatten();
+        let end = b.clip_time(id, end);
+        let (length, rate) = b.clip_time(id, oneshot).unwrap_or((0., 1.));
+        let ends = begin.map_or(0., |clip| clip.0) + end.map_or(0., |clip| clip.0);
+        let mut scale = b.cooldown(a).as_float() / (ends + length);
+        if self.least >= 0. {
+            scale = scale.max(self.least);
+        }
+        if self.most >= 0. {
+            scale = scale.min(self.most);
+        }
+        let (begin, end, speed) = (begin.is_some(), end.is_some(), 1. / scale);
+        let state = b.behaviour_mut::<Parts>(a, i);
+        (state.begin, state.end, state.speed) = (begin, end, speed);
+        Some(rate * speed)
+    }
+    /// 3116238, 3116B50
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let id = b.ability_owner(a);
+        if self.face {
+            let target = b.input_target(a).map(|id| b.ability_position(id));
+            b.face_point(id, target.unwrap_or(b.ability(a).cast.point), false);
+        }
+        let (me, keys) = (a.clone(), self.keys(b, a).clone());
+        let mut parts = 0..3;
+        let run = Routine::new(move |b| {
+            for part in parts.by_ref() {
+                let state = b.behaviour::<Parts>(&me, i);
+                let (speed, plays) = (state.speed, [state.begin, true, state.end][part]);
+                let clip = b.clip_time(id, &keys[part]).filter(|_| plays);
+                if let Some((seconds, rate)) = clip {
+                    b.play_ability_clip(&me, &keys[part], speed * rate);
+                    return Step::Child(wait_for_fixed_seconds(seconds / speed));
+                }
+            }
+            Step::Done
+        });
+        let run = b.start_battle_coroutine(Some(b.ability(a).behaviours[i].host), run);
+        b.behaviour_mut::<Parts>(a, i).run = run;
+    }
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: FinishReason) {
+        Self::clear(b, a, i);
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Detached {
+            Self::clear(b, a, i);
         }
     }
 }
