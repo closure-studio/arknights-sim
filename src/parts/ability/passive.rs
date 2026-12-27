@@ -15,6 +15,35 @@ impl AbilityClass for Passive {
         Fp::from(0)
     }
 }
+/// BslimeTalent_1: a passive of which the projectiles that its buffs emit carry actions and buffs.
+#[derive(Debug)]
+pub(crate) struct Carrier {
+    pub actions: ActionList,
+    pub buffs: BuffList,
+    pub ignored: Vec<i32>,
+}
+impl AbilityClass for Carrier {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    /// 30BF718
+    fn active_buffs(&self, _: &BattleController, _: &AbilityRef) -> BuffList {
+        self.buffs.clone()
+    }
+    /// 30BF578: those of ON_HIT_OBJECT, ON_REACHED_TARGET and ON_HIT_TILE (0 to 2) are the same.
+    fn shot_actions(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        event: u8,
+    ) -> Option<ActionList> {
+        if event > 2 || self.ignored.contains(&event.into()) {
+            return None;
+        }
+        b.prepare_shot(a, &self.actions);
+        Some(self.actions.clone())
+    }
+}
 #[derive(Debug)]
 pub(crate) struct Prohibit(pub Vec<crate::stage::GridPosition>);
 struct BlockEmpty;

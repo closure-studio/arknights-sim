@@ -135,6 +135,11 @@ fn shipped_component_readers() {
             -5750127901344956280,
         ),
         (
+            "UpdateHealScaleByTraitData",
+            "char_1031_slent2",
+            -3239012351186993272,
+        ),
+        (
             "AbilityParallelGroup",
             "char_464_cement",
             -1816065454453034000,
@@ -238,6 +243,7 @@ fn shipped_component_readers() {
             8672848280956713094,
         ),
         ("RandomAuraAbility", "char_103_angel", -442373514342659821),
+        ("BslimeTalent_1", "enemy_2131_dyfire", 2563095530150503421),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");

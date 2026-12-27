@@ -682,6 +682,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilityParallelGroup", Ability(ability::parallel)),
     ("AbilityRandomGroup", Ability(ability::random)),
     ("AbilitySelectableGroup", Ability(ability::selectable)),
+    ("BslimeTalent_1", Ability(ability::carrier)),
     ("BurstAttackGroup", Ability(ability::burst)),
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveAbilityWrapper", Ability(ability::wrapper)),
@@ -749,6 +750,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("ThreePartChannelingAnimation", ability::channeling),
     ("ThreePartOneshotAnimation", ability::oneshot),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
+    ("UpdateHealScaleByTraitData", ability::trait_heal),
 ];
 
 /// `Torappu.Battle.Abilities.<class>` of the checkers of a toggle.
