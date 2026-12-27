@@ -3,9 +3,9 @@ use super::{Site, Subject, User, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, BlackboardValue, Fp};
-use crate::entity::{Attribute, BuffData, COMBOS, Terms};
-use crate::parts::buff::{check, request};
+use crate::engine::{BattleController, Blackboard, BlackboardValue, By, Fp};
+use crate::entity::{ATTRIBUTES, Attribute, BuffData, COMBOS, Operation, Terms};
+use crate::parts::buff::{OPERATIONS, check, request};
 use crate::read::Rule::Data;
 use crate::read::{Field, Object, Result, Unused, every};
 use std::sync::Arc;
@@ -294,6 +294,97 @@ impl ActionNode for AtkToHpRecovery {
     }
 }
 
+pub(super) fn attribute(n: &mut Object<'_>) -> Result<Attribute> {
+    let field = n.get("_attributeType")?;
+    let name = field.string()?;
+    ATTRIBUTES
+        .iter()
+        .find(|row| row.name.eq_ignore_ascii_case(name))
+        .map(|row| row.attribute)
+        .ok_or_else(|| field.reject(Data("require an attribute")))
+}
+
+/// AttributeModifierWithCertainBuffCount.Execute 31BE674.
+#[derive(Debug)]
+struct ByCount {
+    target: ActionTargetType,
+    attribute: Attribute,
+    operation: Operation,
+    key: Option<String>,
+    max: i32,
+    min_one: bool,
+    output: Option<String>,
+}
+
+pub(in crate::parts) fn by_count(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let output = if n.bool("_writeModifyValueToBB")? {
+        super::optional_key(n, "_writeToBBKey")?
+    } else {
+        n.ignore(Unused::Native, &["_writeToBBKey"]);
+        None
+    };
+    Ok(Box::new(ByCount {
+        target: target(n, "_targetType")?,
+        attribute: attribute(n)?,
+        operation: super::one_of(
+            n,
+            "_formulaType",
+            &OPERATIONS,
+            Data("require a FormulaItemType"),
+        )?,
+        key: super::optional_key(n, "_buffKey")?,
+        max: n.int("_maxCnt")?,
+        min_one: n.bool("_useOneAsMinCnt")?,
+        output,
+    }))
+}
+impl ActionNode for ByCount {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        me: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(own) = s.buff else { return false };
+        let id = b.action_target(s, self.target);
+        let Some(bb) = b.unit(own.target).buffs.board(own.uid) else {
+            return false;
+        };
+        let bb = b.board(Some(bb));
+        let max = bb.int("max_stack_cnt");
+        let base = bb.number(self.attribute.row().name);
+        // 31BE788 stores the last limit on the template node, not on its individual buff.
+        let slot = me.value(b, Fp::from(self.max));
+        if let Some(max) = max {
+            *slot = Fp::from(max);
+        }
+        let max = *slot;
+        let (Some(id), Some(key), Some(base)) = (id, &self.key, base) else {
+            return false;
+        };
+        if max < Fp::from(1) {
+            return false;
+        }
+        let count = b.stack_of(id, key, By::Anyone, false);
+        let count = if self.min_one && count == 0 { 1 } else { count };
+        let value =
+            (Fp::from(count) / max).clamp(Fp::default(), Fp::from(1)) * Fp::from_float(base);
+        b.update_terms(own, self.attribute, |terms| {
+            *terms = Terms::default();
+            *terms.of(self.operation) = value;
+        });
+        if let (Some(board), Some(key)) = (board, &self.output) {
+            b.write(Some(board), key, BlackboardValue::Number(value.as_float()));
+        }
+        true
+    }
+}
+
 /// CreateBuff 31B13F0.
 #[derive(Debug)]
 struct CreateBuff {
@@ -306,6 +397,114 @@ struct CreateBuff {
     derived: Option<bool>,
     inherit_shot: bool,
     data: Arc<BuffData>,
+    count: Option<Count>,
+    fail_if_not_added: bool,
+}
+
+#[derive(Debug)]
+struct Count {
+    board: bool,
+    count: i32,
+    peeling: i32,
+}
+
+pub(super) fn derived(n: &mut Object<'_>) -> Result<Option<bool>> {
+    let enabled = n.bool("_isDerivedBuff")?;
+    if enabled {
+        Ok(Some(n.bool("_finishDerivedBuffIfParentFinish")?))
+    } else {
+        n.ignore(Unused::Native, &["_finishDerivedBuffIfParentFinish"]);
+        Ok(None)
+    }
+}
+
+/// CreateBuffs.Execute 31B3DBC.
+pub(in crate::parts) fn multiple(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let owner = target(n, "_buffOwner")?;
+    let mut pair = n.get("_buffPair")?.object()?;
+    let count = Count {
+        board: pair.bool("useBlackboard")?,
+        count: pair.int("count")?,
+        peeling: pair.int("peeling")?,
+    };
+    let buff = pair.get("buff")?.object()?;
+    let data = new_buff(&pair, buff, owner, site);
+    pair.close();
+    Ok(Box::new(CreateBuff {
+        owner,
+        source: None,
+        inherit_shot: false,
+        derived: derived(n)?,
+        data: data?,
+        count: Some(count),
+        fail_if_not_added: false,
+    }))
+}
+
+/// CreateBuffById.Execute 31B44B8, Entity.AddBuffById 27B7B64.
+pub(in crate::parts) fn by_id(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if n.bool("_loadFromBlackboard")? {
+        return Err(n.reject(
+            "_loadFromBlackboard",
+            Data("require a fixed buff ID; runtime buff_key may select an unloaded template"),
+        ));
+    }
+    let owner = target(n, "_buffOwner")?;
+    let key = n.get("_buffKey")?;
+    let user = User {
+        path: &key.path,
+        ..site.user
+    };
+    let data = site
+        .t
+        .buffs
+        .entry(user, key.string()?, &Blackboard::default(), |_, _| {})?;
+    let board = data.join(site.board);
+    n.judge(|f| check(f, &data, &board))?;
+    let data = created_template(n, data, board, Some(owner), "_buffKey", site)?;
+    Ok(Box::new(CreateBuff {
+        owner,
+        source: None,
+        inherit_shot: false,
+        derived: derived(n)?,
+        data,
+        count: None,
+        fail_if_not_added: n.bool("_failIfNotAdded")?,
+    }))
+}
+
+/// CheckContainsDerviedBuff.Execute 32D75E8; 2744C44/2744D70 test object validity, not enablement.
+#[derive(Debug)]
+struct ContainsDerived(Option<String>);
+
+pub(in crate::parts) fn contains_derived(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(ContainsDerived(super::optional_key(
+        n,
+        "_derviedBuffKey",
+    )?)))
+}
+impl ActionNode for ContainsDerived {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(parent) = s.buff else { return false };
+        let buffs = &b.unit(parent.target).buffs;
+        (0..)
+            .map_while(|i| buffs.derived(parent.uid, i))
+            .any(|child| {
+                b.any_unit(child.target)
+                    .and_then(|u| u.buffs.data(child.uid))
+                    .is_some_and(|data| self.0.as_ref().is_none_or(|key| *key == data.key))
+            })
+    }
 }
 
 pub(in crate::parts) fn create_buff(
@@ -329,6 +528,8 @@ pub(in crate::parts) fn create_buff(
         owner,
         source,
         inherit_shot,
+        count: None,
+        fail_if_not_added: false,
         derived: if derived? { Some(ends?) } else { None },
         data,
     }))
@@ -350,17 +551,38 @@ impl ActionNode for CreateBuff {
             return false;
         };
         let source = self.source.unwrap_or(ActionTargetType::BuffSource);
-        let source = battle.action_target(snapshot, source);
-        // 31B15B4: with a copy of the board as it is now.
-        let copy = self.data.join(battle.board(board));
-        let ability = snapshot.buff.and_then(|buff| battle.buff_ability(buff));
-        let shot = snapshot
-            .buff
-            .filter(|_| self.inherit_shot)
-            .and_then(|buff| battle.buff_projectile(buff));
-        let new = battle.create_buff((owner, source), &self.data, copy, ability.as_ref(), shot);
-        if let (Some(new), Some(parent), Some(ends)) = (new, snapshot.buff, self.derived) {
-            battle.derive(new, parent, ends);
+        let times = self.count.as_ref().map_or(1, |count| {
+            let base = if count.board {
+                battle.board(board).int("times").unwrap_or(count.count)
+            } else {
+                count.count
+            };
+            base.wrapping_add(count.peeling)
+        });
+        // 31B410C: one copy before the loop, even if a child re-enters the parent.
+        let mut copy = self.data.join(battle.board(board));
+        for i in 0..times {
+            let source = battle.action_target(snapshot, source);
+            let ability = snapshot.buff.and_then(|buff| battle.buff_ability(buff));
+            let shot = snapshot
+                .buff
+                .filter(|_| self.inherit_shot)
+                .and_then(|buff| battle.buff_projectile(buff));
+            let given = if i + 1 == times {
+                std::mem::take(&mut copy)
+            } else {
+                copy.clone()
+            };
+            let new =
+                battle.create_buff((owner, source), &self.data, given, ability.as_ref(), shot);
+            if let (Some(new), Some(parent), Some(ends)) = (new, snapshot.buff, self.derived) {
+                battle.derive(new, parent, ends);
+            }
+            if self.fail_if_not_added
+                && new.is_none_or(|f| battle.unit(f.target).buffs.is_finished(f.uid))
+            {
+                return false;
+            }
         }
         true
     }
@@ -370,7 +592,7 @@ impl ActionNode for CreateBuff {
 pub(super) fn new_buff(
     node: &Object<'_>,
     mut new: Object<'_>,
-    owner: ActionTargetType,
+    owner: impl Into<Option<ActionTargetType>>,
     site: &mut Site<'_, '_>,
 ) -> Result<Arc<BuffData>> {
     let user = User {
@@ -388,16 +610,27 @@ pub(super) fn new_buff(
     new.close();
     let (data, board, checked) = data?;
     checked?;
+    created_template(node, data, board, owner.into(), "_buff.templateKey", site)
+}
+
+fn created_template(
+    node: &Object<'_>,
+    data: Arc<BuffData>,
+    board: Blackboard,
+    owner: Option<ActionTargetType>,
+    field: &str,
+    site: &mut Site<'_, '_>,
+) -> Result<Arc<BuffData>> {
     let next = data.template.as_deref().expect("one that is read has it");
     if !site.t.has(next) {
-        let field = format!("_buff.templateKey {next}");
+        let field = format!("{field} {next}");
         return Err(node.reject(&field, Data("require a template of this name")));
     }
     let to = Subject {
         own: site.to.own
             && match owner {
-                ActionTargetType::BuffOwner => true,
-                ActionTargetType::Target => site.event.row().aims == Aims::Owner,
+                Some(ActionTargetType::BuffOwner) => true,
+                Some(ActionTargetType::Target) => site.event.row().aims == Aims::Owner,
                 _ => false,
             },
     };

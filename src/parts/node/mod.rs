@@ -13,6 +13,7 @@ pub(super) mod element;
 pub(super) mod enemy;
 pub(super) mod finish;
 pub(crate) mod flow;
+pub(super) mod grants;
 pub(crate) mod hit;
 pub(crate) mod level;
 pub(super) mod live;
