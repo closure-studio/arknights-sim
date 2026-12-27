@@ -1684,7 +1684,7 @@ pub(super) fn tiles(options: Value, changed: Value) -> Finder {
         "_limitTargetNum": false,
         "_maxNum": 1,
         "_filterType": 0,
-        "_ignoreBlackList": true,
+        "_ignoreBlackList": false,
         "_excludeOwnerRootTile": false,
         "_alwaysRandomInTheEnd": false,
         "_ignoreHitRange": false,
@@ -1792,7 +1792,7 @@ fn a_selector_of_tiles_asks_the_map() {
         those(&b, &|tile| !named(tile))
     );
     assert!(!expected.is_empty());
-    let blacklist = found(&b, tiles(json!({}), json!({ "_ignoreBlackList": false }))).0;
+    let blacklist = found(&b, tiles(json!({}), json!({ "_ignoreBlackList": true }))).0;
     assert_eq!(blacklist, those(&b, &|tile| !named(tile)));
     let own = found(
         &b,
