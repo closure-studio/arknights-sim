@@ -1,11 +1,11 @@
 use super::{BuffTable, Field, Log, Path, Subject, Templates, User};
 use crate::engine::{
     BattleController, Blackboard, BuffEvent, By, Fp, InstanceId, Modifier, ObjectPtr,
-    action::{ActionList, BUFF},
+    action::{ActionList, BUFF, FROM_ABILITY},
     context::{AttackInfo, Snapshot},
     edited_neighbours,
 };
-use crate::entity::{Attribute, BUFF_ATTACK, DamageType, Flag, NORMAL, Provider};
+use crate::entity::{Attribute, BUFF_ATTACK, DamageType, Flag, MELEE, NORMAL, Provider, RANGED};
 use crate::parts::NODES;
 use crate::read::Table;
 use crate::stage::{GameData, Parameters, UnitRef, prefab::shipped::LEVEL_INPUTS};
@@ -80,6 +80,9 @@ fn load(
             path: names[0],
         };
         t.read(&[(names[0], Subject { own: true })], board, user)?;
+        if names.contains(&"empty") && !t.read.contains_key("empty") {
+            t.read(&[("empty", Subject { own: false })], board, user)?;
+        }
         Ok(t.read)
     })
     .unwrap();
@@ -152,6 +155,147 @@ fn asbest_checks_normal_and_magical_independently() {
         );
         s.modifier.attack_type = attack;
         assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(passes));
+    }
+}
+
+#[test]
+fn ccwitch_uses_the_stripped_combat_scale_and_requires_a_live_source() {
+    let bb = enemy("enemy_1096_ccwitch", "combat")
+        .attack()
+        .talent("ccwitch_rage_attack");
+    let (b, from, to, list) = load(&["enemy_ccwitch_t"], BuffEvent::BuffStart, &bb);
+    let mut losses = Vec::new();
+    for board in [Blackboard::default(), bb] {
+        let mut b = b.clone();
+        b.remove_buff_by_key(to, "moeshd_t_1[aura]");
+        let mut s = b.snapshot();
+        s.target = Some(to);
+        let h = b.boards.insert(board);
+        let before = b.unit(to).hp;
+        assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+        assert_eq!(b.unit(to).hp, before);
+        s.source = Some(from);
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        losses.push(before - b.unit(to).hp);
+    }
+    assert!(losses[1] > losses[0]);
+}
+
+#[test]
+fn whitew_addition_reads_the_attacker_not_the_victim() {
+    let board = equipment("uniequip_002_whitew");
+    let (mut b, from, to, list) = load(&["whitew_e_002_tr"], BuffEvent::CalculateDamage, &board);
+    b.remove_buff_by_key(to, "moeshd_t_1[aura]");
+    let scale = Fp::from_float(board.number("atk_scale_m").unwrap());
+    let h = b.boards.insert(board);
+    let mut s = b.snapshot();
+    s.source = Some(from);
+    s.target = Some(to);
+    let info = AttackInfo::new(b.unit(from).atk(), DamageType::Arts, scale);
+    let loss = b.unit(to).calculate(&info, Some(b.unit(from)));
+    assert!(loss > Fp::default());
+    for atk in [b.unit(to).atk(), Fp::default()] {
+        b.unit_mut(to).overwrite(Attribute::Atk, atk);
+        let hp = b.unit(to).hp;
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        assert_eq!(hp - b.unit(to).hp, loss);
+    }
+    s.source = None;
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn thorns_uses_the_ranged_key_only_on_a_ranged_enemy() {
+    let bb = talent("char_293_thorns", 0, 0);
+    let (mut b, from, _, list) = load(&["thorns_t_1", "empty"], BuffEvent::BuffTrigger, &bb);
+    let to = first_enemy(&mut b);
+    let stun = Log::load(|log| {
+        let file = Path::new("data/buff_table.json");
+        BuffTable::new(Path::new("data")).entry(
+            User {
+                log,
+                file,
+                path: "stun",
+            },
+            "stun",
+            &Blackboard::default(),
+            |_, _| {},
+        )
+    })
+    .unwrap();
+    let mut s = b.snapshot();
+    s.source = Some(from);
+    s.target = Some(to);
+    s.buff = Some(
+        b.create_buff(
+            (to, s.source),
+            &stun,
+            talent("char_159_peacok", 0, 0),
+            None,
+            None,
+        )
+        .unwrap(),
+    );
+    let h = b.boards.insert(bb);
+    for (way, key) in [(RANGED, "damage[ranged]"), (MELEE, "damage[normal]")] {
+        let mut b = b.clone();
+        b.enemy_mut(to).way = way;
+        let info = AttackInfo::new(b.fp(Some(&h), key, 0.), DamageType::Arts, Fp::from(1));
+        let loss = b.unit(to).calculate(&info, Some(b.unit(from)));
+        let before = b.unit(to).max_hp();
+        b.unit_mut(to).hp = before;
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        assert_eq!(before - b.unit(to).hp, loss);
+    }
+}
+
+#[test]
+fn medic2_uses_a_fixed_heal_unless_heal_free() {
+    use crate::stage::AssetKind;
+    let character = "char_285_medic2";
+    let bb = talent(character, 0, 0);
+    let record = LEVEL_INPUTS
+        .asset_record(AssetKind::Character, character)
+        .unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(record).unwrap();
+    let serialized = rows
+        .iter()
+        .find(|r| r[1] == "Torappu.Battle.Abilities.AnimatedActionToTargetAbility")
+        .unwrap()[2]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|v| v[0].as_str().filter(|s| s.contains("FixedValueHeal")))
+        .unwrap();
+    let raw = serde_json::from_str(serialized).unwrap();
+    let list = Log::load(|log| {
+        let file = Path::new("prefab_data/character/char_285_medic2.json");
+        let root = Path::new("data");
+        let (table, rows, buffs) = (BTreeMap::new(), BTreeMap::new(), BuffTable::new(root));
+        let mut t = Templates::new(NODES, &table, (&buffs, &rows), (root, &LEVEL_INPUTS));
+        t.ability_actions(
+            Field::root(log, file, &raw),
+            &bb,
+            User {
+                log,
+                file,
+                path: "_actions.SerializedState",
+            },
+        )
+    })
+    .unwrap();
+    let (mut b, from, to) = edited_neighbours(|_| {});
+    let amount = Fp::from_float(bb.number("value").unwrap());
+    let h = b.boards.insert(bb);
+    let mut s = b.snapshot();
+    s.source = Some(from);
+    s.target = Some(to);
+    let max = b.unit(to).max_hp();
+    b.unit_mut(to).hp = max - amount;
+    for free in [true, false] {
+        b.give_flags(to, Provider::Skill, &[Flag::HealFree], free);
+        assert_eq!(b.run_actions(&list, Some(&h), FROM_ABILITY, &mut s), !free);
+        assert_eq!(b.unit(to).hp, if free { max - amount } else { max });
     }
 }
 
@@ -234,6 +378,14 @@ fn cbshld_tests_its_own_children_and_replaces_the_two_terms() {
     assert!(!start.node(0).execute(&mut b, Some(&h), BUFF, &mut s));
 }
 
+fn first_enemy(b: &mut BattleController) -> InstanceId {
+    while b.enemies().next().is_none() {
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    }
+    b.enemies().next().unwrap().0
+}
+
 #[test]
 fn astesi_replaces_the_previous_blockees_weakness_on_release() {
     let board = equipment("uniequip_002_astesi");
@@ -242,11 +394,7 @@ fn astesi_replaces_the_previous_blockees_weakness_on_release() {
         BuffEvent::OwnerBlockeeChanged,
         &board,
     );
-    while b.enemies().next().is_none() {
-        assert!(b.fixed_frame_cnt() < 1500);
-        b.on_tick(|_, _| {});
-    }
-    let enemy = b.enemies().next().unwrap().0;
+    let enemy = first_enemy(&mut b);
     let mut s = parent(&b, id);
     let h = b.boards.insert(board);
     for held in [true, false] {

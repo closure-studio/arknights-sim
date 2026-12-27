@@ -61,6 +61,22 @@ impl ActionNode for Damage {
         b.apply_modifier(target, &mut hit, false)
     }
 }
+/// CalculateDamageBySource 2BF8654 also calculates an unscaled, sourceless reference hit.
+pub(super) fn by_source(
+    b: &mut BattleController,
+    source: InstanceId,
+    target: InstanceId,
+    info: AttackInfo,
+) -> Modifier {
+    let mut bare = AttackInfo {
+        atk_scale: Fp::from(1),
+        ..info
+    };
+    let hit = b.damage_by_atk(Some(source), target, info, true);
+    b.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
+    hit
+}
+
 impl Damage {
     pub(crate) fn calculate(
         &self,
@@ -89,11 +105,10 @@ impl Damage {
                 source = None;
             }
         }
-        let mut hit = b.damage_by_atk(source, target, info, self.cached.is_none());
-        if self.cached.is_none() && source.is_some() {
-            let mut bare = AttackInfo::new(atk, self.kind, Fp::from(1));
-            b.raise_attack(BuffEvent::BeingCalculateDamage, target, target, &mut bare);
-        }
+        let mut hit = match (self.cached, source) {
+            (None, Some(id)) => by_source(b, id, target, info),
+            _ => b.damage_by_atk(source, target, info, false),
+        };
         hit.apply_way = self.way;
         hit.attack_type = if !self.dynamic {
             self.attack
