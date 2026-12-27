@@ -1,9 +1,10 @@
 use crate::engine::{
     Attribute, BattleController as Battle, Blackboard, BlackboardValue, Buff, BuffData, BuffEvent,
-    BuffId, By, DamageType, Flag, Fp, InstanceId, Modifier, ObjectPtr, Reason,
+    BuffId, By, DamageType, EnemyState, Flag, Fp, InstanceId, Modifier, ObjectPtr, Reason,
     action::BUFF,
     context::{AttackInfo, Layer},
     edited_neighbours,
+    scheduler::MAIN,
 };
 use crate::entity::{Masks, Provider};
 use crate::parts::{
@@ -287,32 +288,32 @@ fn the_drone_tag_push_state_and_reason_for_leaving_are_independent() {
     let [drone, pushed, fell] = &nodes[..] else {
         unreachable!()
     };
-    let slime = "enemy_1007_slime";
-    let yokai = "enemy_1005_yokai";
-    let actions = run
-        .stage
-        .waves
-        .iter()
-        .flat_map(|w| &w.fragments)
-        .flat_map(|f| &f.actions);
-    let pair = [slime, yokai].map(|key| {
-        let mut a = actions
-            .clone()
-            .find(|a| a.key.as_deref() == Some(key))
-            .unwrap()
-            .clone();
-        a.pre_delay = 0.;
-        a.count = 1;
-        a
-    });
-    run.stage.waves[0].fragments[0].actions = pair.into();
     let mut b = Battle::new(0);
     b.start_game(Arc::new(run));
-    for _ in 0..60 {
+    let [ground, air] = ["enemy_1007_slime", "enemy_1005_yokai"].map(|key| {
+        let stage = b.stage();
+        let action = stage
+            .waves
+            .iter()
+            .flat_map(|w| &w.fragments)
+            .flat_map(|f| &f.actions)
+            .find(|a| a.key.as_deref() == Some(key))
+            .unwrap();
+        let route = stage.routes.level[action.route_index as usize]
+            .clone()
+            .unwrap();
+        let id = b
+            .spawn_with_route(MAIN, key, route, &Default::default())
+            .unwrap();
+        assert_eq!(b.enemy(id).prefab_key(), key);
+        id
+    });
+    while b.enemy(ground).state() == Some(EnemyState::Born) {
+        assert!(b.fixed_frame_cnt() < 90);
         b.on_tick(|_, _| {});
     }
-    let [ground, air] =
-        [slime, yokai].map(|key| b.enemies().find(|(_, e)| e.prefab_key() == key).unwrap().0);
+    assert!(b.alive(ground) && b.alive(air));
+    assert_eq!(b.enemy(ground).state(), Some(EnemyState::Move));
     let mut s = b.snapshot();
     let h = b.boards.insert(Blackboard::default());
     for (id, tagged) in [(air, true), (ground, false)] {
@@ -321,11 +322,13 @@ fn the_drone_tag_push_state_and_reason_for_leaving_are_independent() {
     }
     assert!(!b.run_actions(pushed, None, BUFF, &mut s));
     b.knock_back(ground, (1., 0.), 450., true);
+    assert_eq!(b.enemy(ground).state(), Some(EnemyState::Unbalance));
     assert!(b.run_actions(pushed, None, BUFF, &mut s));
     s.target = Some(ground);
     for (reason, matches) in [(Reason::HpZero, false), (Reason::Falldown, true)] {
         let mut fork = b.clone();
         fork.finish_me(ground, reason);
+        assert_eq!(fork.unit(ground).finish_reason, Some(reason));
         assert_eq!(fork.run_actions(fell, None, BUFF, &mut s), matches);
     }
 }
