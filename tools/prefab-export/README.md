@@ -40,15 +40,20 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。
 
-从设备只读拉取，只用 `adb pull`，不写设备：
+`pull.py` 把 `--all` 需要的包一次拉齐：先在测试服务器上 `adb pull` 到临时目录，再用 12 条 `rsync` 并行取回，最后删掉临时目录。对设备只读。已有的包跳过，中断后重跑即可；设备上没有或版本不对的列为 `still missing`。拉取目录里的资源清单和索引会换成设备当前的版本。需要本机有 `sshpass` 和 `rsync`，服务器地址和密码从环境变量读取：
+
+```sh
+(set -a; . /root/closure-hook/.env; set +a
+ /tmp/prefab-venv/bin/python tools/prefab-export/pull.py <安装包> <拉取目录>)
+```
+
+只缺几个包时也可以手工拉，只用 `adb pull`，不写设备：
 
 ```sh
 remote=/sdcard/Android/data/com.hypergryph.arknights/files/Bundles
 mkdir -p "<拉取目录>/$(dirname "<包名>")"
 adb -s <设备> pull "$remote/<包名>" "<拉取目录>/<包名>"
 ```
-
-要拉的包多时，先在测试服务器上 `adb pull` 到临时目录，再用多条 `rsync` 并行取回；直接经隧道 `adb pull` 很慢，单条连接约 0.5 MB/s，12 条约 2.7 MB/s。
 
 设备上有些包的文件名不带哈希，例如 `enm_art_3.ef56cc.ab` 存为 `enm_art_3.ab`。这时去掉哈希再拉取，保留设备上的文件名即可。
 
@@ -64,3 +69,4 @@ adb -s <设备> pull "$remote/<包名>" "<拉取目录>/<包名>"
 | `bundles.py` | 资源索引、读包和核对、LZ4 变体、脚本类名 |
 | `bake.py`、`skel.py` | 烘焙 FlatBuffer 和 Spine 3.8 二进制骨架 |
 | `check.py` | 独立检查 |
+| `pull.py` | 经测试服务器从设备拉包 |
