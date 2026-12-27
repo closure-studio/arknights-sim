@@ -166,17 +166,24 @@ impl ActionNode for ElementHit {
         &self,
         b: &mut BattleController,
         _: NodeRef<'_>,
-        _: Option<&BoardRef>,
+        board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
         let Some(id) = s.target else {
             return false;
         };
-        let state = b.hit_state(&self.state);
+        let mut state = b.hit_state(&self.state);
         let Some(atk) = state.attack(s.source.map(|id| b.unit(id).atk())) else {
             return false;
         };
+        // 32616DC: the entry of the board that runs a heal becomes its scale.
+        let ratio = board.filter(|_| self.kind.is_none());
+        let ratio = ratio.and_then(|_| b.board(board).number("ep_heal_ratio"));
+        if let Some(ratio) = ratio {
+            state.scale = Fp::from_float(ratio);
+            b.hit_states.get_mut(&self.state).scale = state.scale;
+        }
         let value = atk * state.scale;
         let mut hit = match self.kind {
             Some(kind) => b.element_damage(b.unit(id).resisted_element(value), kind, s.source, id),

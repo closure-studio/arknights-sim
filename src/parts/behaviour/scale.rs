@@ -79,22 +79,17 @@ impl BehaviourClass for TraitHeal {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Heals::default())
     }
-    /// 3150A78: only a trait with a board changes the scale of the element.
+    /// 3150A78. Without a board in the trait both defaults count (3150C34).
     fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
         let board = b.unit(b.ability_owner(a)).trait_board.clone();
         let read = |key, default| {
             let value = board.as_ref().and_then(|board| board.number(key));
             Fp::from_float(value.unwrap_or(default))
         };
-        let scales = (
+        *b.behaviour_mut(a, i) = Heals(
             read("heal_scale", self.default),
             read("ep_heal_ratio", self.default_element),
         );
-        let own = b.behaviour_mut::<Heals>(a, i);
-        own.0 = scales.0;
-        if board.is_some() {
-            own.1 = scales.1;
-        }
     }
     /// 3150C50
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {

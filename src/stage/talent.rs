@@ -238,14 +238,12 @@ impl Talents {
         } else {
             own.map(|a| (&m.character, Some(a.ability.path_id)))
         };
+        let row = parameters.trait_candidate.as_ref();
         if let Some((key, path)) = source.filter(|_| {
-            parameters
-                .trait_candidate
-                .as_ref()
-                .and_then(|c| c.prefab_key.as_deref())
+            row.and_then(|c| c.prefab_key.as_deref())
                 .is_none_or(str::is_empty)
         }) {
-            let origin = parameters.trait_candidate.as_ref().map_or_else(
+            let origin = row.map_or_else(
                 || format!("squad[{}].{}._traitAbility", m.card, m.character),
                 |c| format!("squad[{}].{}", m.card, c.board.source),
             );
@@ -276,6 +274,9 @@ impl Talents {
                 &mut combat,
                 templates,
             )?);
+        } else if own.is_none() {
+            // 2B5CE00: the row as it is, without what the talents and the flow make of it for a trait ability.
+            combat.trait_board = row.map(|c| Arc::new(c.board.blackboard.clone()));
         }
         Ok((result, combat))
     }
