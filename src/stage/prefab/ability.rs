@@ -516,6 +516,8 @@ impl AbilityRow for Row<'_, '_, '_> {
                     | "_unmanagedBuffsWhenToggleOn"
                     | "_buffsWhenToggleOff"
                     | "_buffBeforeBurstAttackToOwner"
+                    | "_buffsWhenCastOnSameTarget"
+                    | "_buffsWhenSwitchTarget"
             )
             || name == "_buffs"
                 && !matches!(
@@ -525,6 +527,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                             | "GlobalAuraAbility"
                             | "AuraAbilityRealCheck"
                             | "RandomAuraAbility"
+                            | "BuffToCastTargets"
                     )
                 );
         let Sources {

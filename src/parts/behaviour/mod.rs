@@ -4,3 +4,4 @@ pub(crate) mod buff;
 pub(crate) mod counter;
 pub(crate) mod scale;
 pub(crate) mod shared;
+pub(crate) mod variable;

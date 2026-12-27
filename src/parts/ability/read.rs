@@ -11,13 +11,14 @@ use crate::engine::ability::{
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, ProjectileEvent, SelectorId,
-    TargetSource, TargetTiming, TriggerId,
+    ATTRIBUTES, AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, ProjectileEvent,
+    SelectorId, TargetSource, TargetTiming, TriggerId,
 };
-use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale};
+use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale, variable};
 use crate::parts::checker::{self, Blocked, Checker};
 use crate::parts::target::options::{BUILDABLE, PROFESSIONS};
-use crate::read::Rule::{self, Abilities, Data};
+use crate::parts::tile::ADVANCED;
+use crate::read::Rule::{self, Abilities, Data, Scope};
 use crate::read::{Fields, Reader, Result, Topic, Unused, every};
 use std::sync::Arc;
 
@@ -1326,5 +1327,120 @@ pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         tags: r.words("_tags")?,
         side,
         reverse: r.truth("_reverseToggle")?,
+    }))
+}
+pub(in crate::parts) fn one_of(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    if buffs.is_empty() {
+        return Err(r.reject("_buffs", Abilities("require a buff to choose")));
+    }
+    let pick = match r.whole("_selectMethod")? {
+        0 => passive::Pick::Random,
+        1 => passive::Pick::Skill,
+        2 => passive::Pick::InTurn,
+        3 => passive::Pick::NotLast,
+        _ => return Err(r.reject("_selectMethod", Data("require a method from 0 to 3"))),
+    };
+    // 30963D4 reads the key of what is left.
+    if matches!(pick, passive::Pick::NotLast) && buffs.iter().all(|data| data.key == buffs[0].key) {
+        return Err(r.reject("_buffs", Abilities("require buffs with different keys")));
+    }
+    Ok(Arc::new(passive::OneOf { buffs, pick }))
+}
+pub(in crate::parts) fn instant(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(action::Instant(r.actions("_actions")?)))
+}
+pub(in crate::parts) fn rested(r: &mut Row<'_>) -> Result<Behaviour> {
+    let each = r.truth("_createNewNodeEachTime")?;
+    Ok(Arc::new(scale::Rested { each }))
+}
+pub(in crate::parts) fn dynamic_var(r: &mut Row<'_>) -> Result<Behaviour> {
+    let number = r.whole("_attributeType")?;
+    let row = ATTRIBUTES.iter().find(|row| row.attribute as i32 == number);
+    let row = row.ok_or_else(|| r.reject("_attributeType", Data("require an attribute")))?;
+    Ok(Arc::new(variable::DynamicVar {
+        attribute: row.attribute,
+        scale: r.text("_scaleVar")?,
+        duration: r.text("_durationKey")?,
+    }))
+}
+pub(in crate::parts) fn same_target(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(hook::SameTarget {
+        same: r.buffs("_buffsWhenCastOnSameTarget")?,
+        switched: r.buffs("_buffsWhenSwitchTarget")?,
+    }))
+}
+pub(in crate::parts) fn cast_targets(r: &mut Row<'_>) -> Result<Behaviour> {
+    let number = r.whole("_postFilter")?;
+    let sort = crate::parts::sorts(number.into())
+        .ok_or_else(|| r.reject("_postFilter", Scope("require a registered FilterType")))?;
+    let lone = match r.whole("_extraCondition")? {
+        kind @ (0 | 1) => kind == 1,
+        _ => {
+            let rule = Data("require none or exactly one target");
+            return Err(r.reject("_extraCondition", rule));
+        }
+    };
+    let (most, clear) = (
+        r.whole("_maxNum")?,
+        r.truth("_alsoClearBuffWhenCastInterrupted")?,
+    );
+    Ok(Arc::new(hook::ToCastTargets {
+        buffs: r.buffs("_buffs")?,
+        limit: r.truth("_limitTargetNum")?.then_some(most),
+        sort,
+        lone,
+        moves: r.truth("_clearBuffWhenChangeTarget")?.then_some(clear),
+    }))
+}
+pub(in crate::parts) fn root_tile(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let mut mask = 0;
+    r.below("_condition", &mut |f| {
+        mask = f.mask("_toggleOnMask", ADVANCED)?;
+        Ok(())
+    })?;
+    Ok(Arc::new(checker::RootTile(mask)))
+}
+pub(in crate::parts) fn adjacent_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let places = if r.truth("_useRangeId")? {
+        // Every shipped one names its range.
+        r.flags(Abilities, &[("_useAttackRange", 0)]);
+        r.ignore(Unused::Native, &["posList", "_isLocalPosition"]);
+        checker::Places::Range(r.text("_rangeId")?.into())
+    } else {
+        r.ignore(Unused::Native, &["_useAttackRange", "_rangeId"]);
+        let mut list = vec![];
+        r.each("posList", &mut |tile| {
+            let (row, col) = (tile.whole("row")?, tile.whole("col")?);
+            list.push(crate::stage::GridPosition { row, col });
+            Ok(())
+        })?;
+        let turned = r.truth("_isLocalPosition")?;
+        checker::Places::Offsets { list, turned }
+    };
+    let mut wants = None;
+    r.below("_condition", &mut |f| {
+        let highland = match f.whole("heightType")? {
+            kind @ (0 | 1) => kind == 1,
+            _ => return Err(f.reject("heightType", Data("require lowland or highland"))),
+        };
+        wants = Some(checker::TileCondition {
+            highland,
+            buildable: f.mask("_buildableType", BUILDABLE)?,
+            conditions: f.mask("_advancedBuildable", ADVANCED)?,
+            key: f.word("_tileKey")?,
+        });
+        Ok(())
+    })?;
+    Ok(Arc::new(checker::Tiles {
+        places,
+        wants: wants.expect("it has been read"),
+        ticks: r.truth("_useTick")?,
+    }))
+}
+pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(checker::HasBuff {
+        key: r.text("_buffKey")?,
+        exclude: r.truth("_excludeBuff")?,
     }))
 }

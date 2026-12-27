@@ -244,6 +244,47 @@ fn shipped_component_readers() {
         ),
         ("RandomAuraAbility", "char_103_angel", -442373514342659821),
         ("BslimeTalent_1", "enemy_2131_dyfire", 2563095530150503421),
+        (
+            "PassiveOneOfBuffAbility",
+            "char_109_fmout",
+            -496086268710172218,
+        ),
+        (
+            "InstantActionToOwnerAbility",
+            "skchr_silent_2",
+            -7266502531577307392,
+        ),
+        (
+            "SetAttributeAsDynamicVar",
+            "skchr_shining_2",
+            -4832209042401409877,
+        ),
+        (
+            "UpdateAtkScaleByLastCastTime",
+            "char_204_platnm",
+            -253827016050156990,
+        ),
+        ("BuffToCastTargets", "skchr_heyak_1", 4415111132108643985),
+        (
+            "BuffWhenCastOnSameTarget",
+            "enemy_8011_mcndog",
+            6504716919371107986,
+        ),
+        (
+            "RootTileBuildableMaskToggleChecker",
+            "enemy_1181_napkgt_2",
+            2394816669697380884,
+        ),
+        (
+            "AdjacentTileToggleChecker",
+            "char_230_savage",
+            5368702854818462108,
+        ),
+        (
+            "FilterBuffToggleChecker",
+            "enemy_10106_mjcgst",
+            5892870981107375641,
+        ),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");

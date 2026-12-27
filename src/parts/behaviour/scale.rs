@@ -1,5 +1,6 @@
 //! UpdateAtkScaleByTraitData snapshots the trait when data are assigned, not at each cast.
 use crate::engine::ability::BehaviourClass;
+use crate::engine::projectile::Scaling;
 use crate::engine::{BattleController, Fp};
 use crate::entity::{AbilityRef, PartState};
 
@@ -99,5 +100,61 @@ impl BehaviourClass for TraitHeal {
             HealKind::Element => b.scale_element_heal(a, element, self.overwrite),
             HealKind::ElementNode => b.scale_element_heal_on(a, element),
         }
+    }
+}
+/// UpdateAtkScaleByLastCastTime
+#[derive(Debug)]
+pub(crate) struct Rested {
+    /// `_createNewNodeEachTime`: a shot in flight keeps the scale of its own cast.
+    pub each: bool,
+}
+#[derive(Clone, Copy, Default)]
+struct Rest {
+    since: Fp,
+    times: [Fp; 2],
+    scales: [Fp; 2],
+}
+impl BehaviourClass for Rested {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Rest::default())
+    }
+    /// 314E3C4
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let board = Some(&b.ability(a).board);
+        let rest = Rest {
+            since: Fp::from(0),
+            times: ["min_delta", "max_delta"].map(|key| b.fp(board, key, 0.)),
+            scales: ["min_atk_scale", "max_atk_scale"].map(|key| b.fp(board, key, 1.)),
+        };
+        *b.behaviour_mut(a, i) = rest;
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, dt: Fp) {
+        let rest = b.behaviour_mut::<Rest>(a, i);
+        rest.since = rest.since + dt;
+    }
+    /// 314E5C8: only an AbstractBasicAttack has a hit to scale, but every cast counts as the last one.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        if b.damage_node(a).is_some() {
+            let scale = b.behaviour::<Rest>(a, i).scale();
+            if self.each {
+                let (overwrite, once) = (false, false);
+                b.scale_shot(a, scale, Scaling { overwrite, once });
+            } else {
+                b.scale_attack(a, scale, false);
+            }
+        }
+        b.behaviour_mut::<Rest>(a, i).since = Fp::from(0);
+    }
+}
+impl Rest {
+    /// 314E7C0, with MathUtil.InverseLerp 99E9AE0 and TSMath.Lerp 99F1AD8.
+    fn scale(&self) -> Fp {
+        let ([from, to], [low, high]) = (self.times, self.scales);
+        let share = if from == to {
+            Fp::from(0)
+        } else {
+            (self.since - from) / (to - from)
+        };
+        low + share.clamp(Fp::from(0), Fp::from(1)) * (high - low)
     }
 }
