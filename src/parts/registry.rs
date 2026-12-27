@@ -803,6 +803,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Ability(ability::toggle_once),
     ),
     ("ToggleablePassiveBuffAbility", Ability(ability::toggle)),
+    (
+        "ToggleablePassiveAbilityGroup",
+        Ability(ability::toggle_group),
+    ),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
         "TriggerWhenTakenDamageAbility",

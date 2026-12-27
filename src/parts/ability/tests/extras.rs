@@ -339,6 +339,34 @@ fn a_toggle_can_wait_for_the_end_of_an_attack() {
     }
 }
 
+const GROUP: &str = "ToggleablePassiveAbilityGroup";
+/// 30A5C8C and 30A5E28: the aura of char_4195_radian is attached while the map has its tag, with the board of the group.
+/// Without `_setToggleFalseOnDetached` it outlasts the group.
+#[test]
+fn a_toggle_can_attach_other_abilities() {
+    let radian = (Character, "char_4195_radian", GROUP);
+    let stays = changed(radian, GROUP, &[("_setToggleFalseOnDetached", json!(0))]);
+    for (shipped, left) in [(&*SHIPPED, 0), (&stays, 1)] {
+        let (mut b, id, _) = two();
+        let before = b.unit(id).max_hp();
+        let a = attach_of(shipped, &mut b, id, radian, &[("max_hp", 0.5)]);
+        let has = |b: &BattleController| buffs(b, id, "radian_master_1[char_attribute]");
+        let child = b.ability(&a).children[0].0.clone();
+        assert_eq!(b.ability(&child).signal.as_deref(), Some(".0"));
+        assert_eq!((has(&b), b.ability(&child).attached), (0, false));
+        for on in [true, false, true] {
+            b.set_map_tag("rogue_yan", on);
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!((has(&b), b.ability(&child).attached), (usize::from(on), on));
+            assert_eq!(b.unit(id).max_hp() > before, on);
+        }
+        b.detach_ability(&a);
+        assert_eq!(has(&b), left);
+        b.detach_ability(&child);
+        assert_eq!(has(&b), 0);
+    }
+}
+
 /// 2E9F0C4 and 3018424: every jump of a chain scales the element damage too, which nothing here does yet.
 #[test]
 fn a_chain_with_element_damage_is_refused() {
@@ -358,6 +386,7 @@ fn an_extra_part_refuses_what_it_does_not_read() {
     let spuria = (Character, "char_4015_spuria", TOGGLE);
     let flags = "AbnormalFlagsToggleChecker";
     let aurora = (Character, "char_422_aurora", TOGGLE);
+    let radian = (Character, "char_4195_radian", GROUP);
     // One copy of the data for all of them.
     let mut own = Shipped::open();
     for (from, class, field, value) in [
@@ -372,6 +401,7 @@ fn an_extra_part_refuses_what_it_does_not_read() {
             "_maxSpRatio",
             json!("7f800000"),
         ),
+        (radian, GROUP, "_abilities", json!([])),
     ] {
         own.set(from.0, from.1, (class, field), value);
         let why = own.ability(from.0, from.1, from.2).err().unwrap();

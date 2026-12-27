@@ -1,4 +1,6 @@
-//! ToggleablePassiveBuffAbility and ToggleableOnlyOncePassiveBuffAbility. A change to the checker need not change the toggle.
+//! ToggleablePassiveBuffAbility, ToggleableOnlyOncePassiveBuffAbility and ToggleablePassiveAbilityGroup. A change to
+//! the checker need not change the toggle.
+use super::group::children;
 use super::passive::Passive;
 use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::{BattleController, BuffId, Fp, InstanceId};
@@ -28,6 +30,9 @@ enum Turn {
     On,
     Over,
 }
+/// That a toggle is a ToggleablePassiveAbilityGroup.
+#[derive(Clone)]
+struct Grouped;
 fn clear_off(b: &mut BattleController, a: &AbilityRef) {
     for buff in std::mem::take(&mut b.ability_mut(a).own.get_mut::<Switch>().off) {
         b.remove_buff(buff);
@@ -60,8 +65,10 @@ pub(crate) fn set(b: &mut BattleController, a: &AbilityRef, value: bool, force: 
         return false;
     }
     state.on = on;
-    match b.ability(a).own.find::<Turn>().copied() {
+    let own = &b.ability(a).own;
+    match own.find::<Turn>().copied() {
         Some(turn) => change_once(b, a, on, turn),
+        None if own.find::<Grouped>().is_some() => change_children(b, a, on),
         None => change(b, a, on),
     }
     postpone(b, a);
@@ -100,6 +107,16 @@ fn change_once(b: &mut BattleController, a: &AbilityRef, on: bool, turn: Turn) {
         _ => return,
     };
     *b.ability_mut(a).own.get_mut() = next;
+}
+/// OnToggleChanged 30A5E28, in the same order for both.
+fn change_children(b: &mut BattleController, a: &AbilityRef, on: bool) {
+    for child in children(b, a) {
+        if !on {
+            b.detach_ability(&child);
+        } else if let Some(owner) = b.ability(a).owner.lock(b) {
+            b.attach_ability(&child, owner, false);
+        }
+    }
 }
 impl AbilityClass for Toggle {
     fn base(&self) -> Option<&dyn AbilityClass> {
@@ -191,5 +208,36 @@ impl AbilityClass for Once {
     ) {
         self.0.set_data(b, a, id, data);
         *b.ability_mut(a).own.get_mut() = Turn::Waiting;
+    }
+}
+
+/// ToggleablePassiveAbilityGroup. Unless `_setToggleFalseOnDetached` is set, its children outlast it.
+#[derive(Debug)]
+pub(crate) struct Group(pub Toggle);
+impl AbilityClass for Group {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, state: &mut States) {
+        self.0.init_state(state);
+        state.add(Grouped);
+    }
+    /// 30A5C8C
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        id: InstanceId,
+        data: &Assignment,
+    ) {
+        self.0.set_data(b, a, id, data);
+        for (i, child) in children(b, a).iter().enumerate() {
+            let signal = format!("{}.{i}", data.signal.as_deref().unwrap_or(""));
+            let data = Assignment {
+                signal: Some(signal.into()),
+                ..data.clone()
+            };
+            b.give_ability(child, id, &data);
+        }
     }
 }

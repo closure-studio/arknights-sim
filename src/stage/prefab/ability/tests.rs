@@ -311,6 +311,11 @@ fn shipped_component_readers() {
             "char_422_aurora",
             -7649740056849518887,
         ),
+        (
+            "ToggleablePassiveAbilityGroup",
+            "char_4195_radian",
+            -7494231062172046021,
+        ),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");
