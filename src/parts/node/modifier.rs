@@ -969,14 +969,33 @@ struct CachedDamage {
     kind: DamageType,
     way: u8,
     attack: u8,
+    counted: Option<Counted>,
 }
-pub(in crate::parts) fn cached_damage(
-    v: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
-) -> Result<Box<dyn ActionNode>> {
+#[derive(Debug)]
+struct Counted {
+    count: String,
+    max: String,
+    display: bool,
+}
+
+pub(in crate::parts) fn counted_damage(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let counted = Counted {
+        count: v.string("_buffCnt")?.into(),
+        max: v.string("_buffMaxCnt")?.into(),
+        display: v.bool("_forceDisplayDamageNum")?,
+    };
+    cached(v, Some(counted))
+}
+
+pub(in crate::parts) fn cached_damage(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    cached(v, None)
+}
+
+fn cached(v: &mut Object<'_>, counted: Option<Counted>) -> Node {
     v.ignore(Unused::Native, &["_useDynamicAttackType", "_modifierKey"]);
     let (kind, attack) = damage_fields(v)?;
     Ok(Box::new(CachedDamage {
+        counted,
         key: v.string("_damageScaleKey")?.into(),
         kind,
         way: way(v, "_applyWay")?,
@@ -984,6 +1003,9 @@ pub(in crate::parts) fn cached_damage(
     }))
 }
 impl ActionNode for CachedDamage {
+    fn purpose(&self) -> u8 {
+        u8::from(self.counted.is_some())
+    }
     fn allowed_source(&self) -> SourceType {
         BUFF
     }
@@ -1007,12 +1029,21 @@ impl ActionNode for CachedDamage {
         }) else {
             return false;
         };
-        let info = AttackInfo::new(
-            atk.max(Fp::default()),
-            self.kind,
-            b.fp(board, &self.key, 0.),
-        );
-        let mut hit = b.damage_by_atk(None, target, info, false);
+        // 3223220: max is a display threshold, not a cap on the multiplier.
+        let scale = b.fp(board, &self.key, 0.);
+        let (source, scale, display) = if let Some(keys) = &self.counted {
+            let count = b.fp(board, &keys.count, 0.);
+            let max = b.fp(board, &keys.max, 0.);
+            let display = keys.display && max != Fp::default() && count > max - Fp::EN5;
+            (s.source, scale * count, display)
+        } else {
+            (None, scale, false)
+        };
+        let info = AttackInfo::new(atk.max(Fp::default()), self.kind, scale);
+        let mut hit = b.damage_by_atk(source, target, info, false);
+        if display {
+            hit.flags |= 1 << 11; // 3223518
+        }
         hit.attack_type = self.attack;
         hit.apply_way = self.way;
         b.apply_modifier(target, &mut hit, false)

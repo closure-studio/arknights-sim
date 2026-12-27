@@ -7,7 +7,8 @@ use crate::engine::ability::Channel;
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType as Target, Snapshot};
 use crate::engine::{
-    BattleController, Blackboard, BlackboardValue, BuffId, InstanceId, OptionsData, TargetOptions,
+    BattleController, Blackboard, BlackboardValue, BuffId, InstanceId, ObjectPtr, OptionsData,
+    Sort, TargetOptions,
 };
 use crate::entity::{AbilityPtr, BuffData};
 use crate::read::Rule::Abilities;
@@ -316,18 +317,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             Abilities("require BUFF_OWNER or BUFF_SOURCE with its own attack range; cannot bind a missing source side"),
         ));
     }
-    let ends = derived(n)?;
-    let buffs = n.get("_buffs")?;
-    let grants = if buffs.value.is_null() {
-        Vec::new()
-    } else {
-        every(buffs.indexed()?.map(|buff| {
-            Ok(Grant {
-                data: new_buff(n, buff.object()?, None, site)?,
-                ends,
-            })
-        }))?
-    };
+    let grants = grants(n, site)?;
     Ok(Box::new(InRange {
         source,
         anchor: target(n, "_targetType")?,
@@ -336,6 +326,132 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         area,
         grants,
     }))
+}
+
+fn grants(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Vec<Grant>> {
+    let ends = derived(n)?;
+    let buffs = n.get("_buffs")?;
+    if buffs.value.is_null() {
+        return Ok(Vec::new());
+    }
+    every(buffs.indexed()?.map(|buff| {
+        Ok(Grant {
+            data: new_buff(n, buff.object()?, None, site)?,
+            ends,
+        })
+    }))
+}
+
+#[derive(Debug)]
+struct Circle {
+    source: Target,
+    anchor: Target,
+    giver: Option<Target>,
+    area: Area,
+    options: Arc<OptionsData>,
+    exclude: bool,
+    limit: Option<(usize, &'static Sort)>,
+    grants: Vec<Grant>,
+}
+
+pub(in crate::parts) fn circle(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if n.bool("_checkInArcCircle")? {
+        return Err(n.reject(
+            "_checkInArcCircle",
+            Abilities("require a full circle without sectors"),
+        ));
+    }
+    n.ignore(Unused::Native, &["_degreeRanges"]);
+    let limit = if n.bool("_limitCount")? {
+        let count = n.int("_count")?;
+        if count <= 0 {
+            return Err(n.reject("_count", Abilities("require a positive target limit")));
+        }
+        let sorts = &[
+            ("HATRED_DES", 4),
+            ("DIST_TO_SOURCE_ASC", 11),
+            ("RANDOM", 14),
+        ];
+        let sort = super::one_of(
+            n,
+            "_postFilter",
+            sorts,
+            Abilities("require HATRED_DES, DIST_TO_SOURCE_ASC or RANDOM"),
+        )?;
+        Some((
+            count as usize,
+            crate::parts::sorts(sort).expect("registered filter"),
+        ))
+    } else {
+        n.ignore(Unused::Native, &["_count", "_postFilter"]);
+        None
+    };
+    let giver = if n.bool("_useSpecifyBuffSource")? {
+        Some(target(n, "_specifyBuffSource")?)
+    } else {
+        n.ignore(Unused::Native, &["_specifyBuffSource"]);
+        None
+    };
+    Ok(Box::new(Circle {
+        source: target(n, "_sourceType")?,
+        anchor: target(n, "_targetType")?,
+        giver,
+        area: Area::Radius(n.float("_rangeRadius")?, false),
+        options: options(n)?,
+        exclude: n.bool("_excludeTarget")?,
+        limit,
+        grants: grants(n, site)?,
+    }))
+}
+
+impl ActionNode for Circle {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31C82E0 and 31C9074: limit the live, same-layer list before resolving the giver.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(anchor) = b.action_target(s, self.anchor) else {
+            return false;
+        };
+        let source = b.action_target(s, self.source);
+        let options = match source {
+            Some(by) => TargetOptions::bind(self.options.clone(), b, by),
+            None => TargetOptions::bind_from(self.options.clone(), b, None, ObjectPtr::NULL),
+        };
+        let mut found = self
+            .area
+            .find(b, board, anchor, &options)
+            .unwrap_or_default();
+        found.retain(|&id| {
+            b.alive(id)
+                && !(self.exclude && id == anchor)
+                && source.is_none_or(|by| b.unit(by).map_layer == b.unit(id).map_layer)
+        });
+        if let Some((count, sort)) = self.limit {
+            b.rank(&mut found, sort, &b.reference(anchor), count);
+        }
+        let Some(giver) = b.action_target(s, self.giver.unwrap_or(self.source)) else {
+            return false;
+        };
+        for id in found {
+            for grant in &self.grants {
+                if !b.alive(id) {
+                    break;
+                }
+                let copy = grant.data.join(b.board(board));
+                let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+                grant.give(b, id, giver, copy, ability.as_ref(), s.buff);
+            }
+        }
+        true
+    }
 }
 
 impl ActionNode for InRange {

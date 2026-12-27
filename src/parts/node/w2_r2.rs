@@ -25,6 +25,7 @@ fn talent(character: &str, candidate: usize) -> Blackboard {
 }
 
 mod grants;
+mod hits;
 
 fn skill(id: &str) -> Blackboard {
     let file = Path::new("data/excel/skill_table.json");
@@ -36,7 +37,7 @@ fn skill(id: &str) -> Blackboard {
     .unwrap()
 }
 
-fn enemy(key: &str, talent: &str) -> Blackboard {
+fn enemy_data(key: &str) -> crate::stage::EnemyParameters {
     static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
     let row = DATA
         .assemble(&LEVEL_INPUTS, UnitRef::Enemy { key, level: 0 })
@@ -44,7 +45,11 @@ fn enemy(key: &str, talent: &str) -> Blackboard {
     let Parameters::Enemy(data) = row.parameters else {
         unreachable!()
     };
-    data.talent.blackboard.talent(talent)
+    data
+}
+
+fn enemy(key: &str, talent: &str) -> Blackboard {
+    enemy_data(key).talent.blackboard.talent(talent)
 }
 
 fn only(list: &mut Value, i: usize) {

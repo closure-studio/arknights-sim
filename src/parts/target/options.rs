@@ -4,7 +4,7 @@ use crate::entity::{COMBOS, FLAGS, Spared};
 use crate::read::Rule::Data;
 use crate::read::{Fields, Result};
 
-pub(super) const SIDES: &[(&str, i32)] = &[
+pub(in crate::parts) const SIDES: &[(&str, i32)] = &[
     ("NONE", 0),
     ("ALLY", 1),
     ("ENEMY", 2),
