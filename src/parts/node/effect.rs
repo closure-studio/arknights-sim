@@ -39,13 +39,23 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     let prefabs = site.t.prefabs;
     let key = o.string("_effectKey")?;
     let file = prefabs.manifest.with_file_name(FILE);
-    let index = prefabs.effects.clone().ok_or_else(|| {
-        site.user.log.refuse(
-            &file,
-            format!("{}._effectKey ({key})", site.user.path),
-            Data("require effect_index.json"),
-        )
-    })?;
+    let index = prefabs
+        .effects
+        .as_ref()
+        .or_else(|| {
+            // A blackboard key is not known until execution, so it needs the full index.
+            prefabs.action_effects.as_ref().filter(|index| {
+                matches!(at, Where::Unit { .. }) && !key.is_empty() && index.knows(key)
+            })
+        })
+        .cloned()
+        .ok_or_else(|| {
+            site.user.log.refuse(
+                &file,
+                format!("{}._effectKey ({key})", site.user.path),
+                Data("require effect_index.json"),
+            )
+        })?;
     if !key.is_empty() && !index.knows(key) {
         return Err(site.user.log.refuse(
             &file,
@@ -204,4 +214,31 @@ impl ActionNode for Create {
             }
         }
     }
+}
+
+#[test]
+fn a_fixed_action_effect_does_not_replace_the_projectile_index() {
+    use crate::engine::{Buff, action::BUFF, edited_neighbours};
+    use crate::stage::prefab::shipped::{Shipped, scheduler_nodes};
+    let mut list = Vec::new();
+    let (mut battle, id, _) = edited_neighbours(|run| {
+        list = scheduler_nodes(&[("CreateEffect", "akkord_s_2[aoe_damage]")], run);
+    });
+    let action = list[0].node(0);
+    let mut snapshot = battle.snapshot();
+    assert!(!action.execute(&mut battle, None, BUFF, &mut snapshot));
+    snapshot.buff = battle
+        .add_buff(
+            id,
+            Some(id),
+            Buff {
+                key: "empty".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    assert!(action.execute(&mut battle, None, BUFF, &mut snapshot));
+    assert!(Shipped::open().projectile("projectile_angel").is_ok());
 }

@@ -34,7 +34,10 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 要全部战斗资源时加 `--all`：所有敌人、干员、召唤物和装置、技能、模组、弹道、地块、全局 Buff、环境系统、动态能力，以及它们的烘焙和骨架，不看两份名单。只改外观的皮肤（名字带 `#`）不导。缺包时照常导出其余记录，缺的包列为 `to pull`。约 6 分钟，输出约 210 MB。
 
-`globalbuff`、`envsystem`、`dynamicability` 三类目前只有导出和检查，`src/stage/prefab.rs` 还不能读取。
+固定键动作的特效可以单独导出。以下命令使用相同版本的安装包、拉取目录和已有的全量导出，只写新文件 `actions/effect_index.json`，不启用全局弹道索引。缺包、需要随机行为、子特效或皮肤替换的键会报错。已有索引不会被覆盖。
+
+    /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data akkord_skill_02_range_01
+    python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 ## 补齐缺失的包
 

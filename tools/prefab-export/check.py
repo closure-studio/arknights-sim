@@ -48,6 +48,17 @@ class Check:
         self.bundles = {(p['kind'], p['key']): p['bundle'] for p in manifest['prefabs']}
         expect(increasing([(p['kind'], p['key']) for p in manifest['prefabs']]), 'manifest.json: prefabs strictly increasing')
         files = {'manifest.json', 'schema.json', 'unread.json', *(f'{kind}/{key}.json' for kind, key in self.bundles)}
+        actions = 'actions/effect_index.json'
+        if (root / actions).is_file():
+            index = self.load(actions)
+            expect(set(index) == {'effects', 'whitelist'}, f'{actions}: unexpected members')
+            effects = index['effects']
+            expect(effects and all(k and v == [] for k, v in effects.items()), f'{actions}: expected simple effects')
+            for key, names in index['whitelist'].items():
+                unit = any((kind, key) in self.bundles for kind in ('enemy', 'token'))
+                expect(unit and 'common_empty' in effects and isinstance(names, list) and names
+                       and all(isinstance(n, str) and n for n in names), f'{actions}: bad whitelist for {key}')
+            files.add(actions)
         found = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
         expect(found == files, f'files that only the directory or only the manifest has: {sorted(found ^ files)}')
 
