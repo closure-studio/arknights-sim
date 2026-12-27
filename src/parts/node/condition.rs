@@ -31,6 +31,7 @@ enum Condition {
     Side(Target, BattleSide),
     Height(Target, bool, bool),
     TileKey(Target, Vec<String>, bool),
+    TileInfo(Target, i32),
     EnemyHud(Target),
     Disappeared(Target),
     Moving(Target),
@@ -171,6 +172,13 @@ pub(in crate::parts) fn height(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
             Data("require a tile height"),
         )?,
         o.bool("_isUnset")?,
+    )))
+}
+
+pub(in crate::parts) fn tile_info(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::TileInfo(
+        target(o, "_targetType")?,
+        o.mask("_infoMask", crate::parts::env::TILE_INFO)?,
     )))
 }
 
@@ -537,6 +545,15 @@ impl ActionNode for Condition {
             Self::Side(who, side) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.unit(id).side == *side),
+            // 32F9D74 / 299600C: ContainsInfoMask needs every bit; tile_marked tests any bit.
+            Self::TileInfo(who, mask) => b
+                .action_target(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .is_some_and(|at| {
+                    crate::parts::env::TILE_INFO
+                        .iter()
+                        .all(|&(_, bit)| mask & bit == 0 || b.tile_marked(at, bit))
+                }),
             // 32F8234 / 32F7C6C: a missing root fails even the inverted tests.
             Self::Height(who, high, unset) => b
                 .operator(s, *who)

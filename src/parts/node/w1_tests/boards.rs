@@ -99,7 +99,7 @@ fn local_and_other_buff_additions_have_different_missing_caps() {
     b.write(h, "atk_delta", V::Number(0.75));
     b.write(h, "max_atk", V::Number(3.));
     b.write(dest, "curr_value", V::Number(4.));
-    b.write(dest, "count", V::Number(2.));
+    b.write(dest, "stmbot_count", V::Number(2.));
     b.write(dest, "max_value", V::Number(5.));
     assert!(b.run_actions(&list, h, BUFF, &mut s));
     assert_eq!(b.board(h).number("stolen_atk"), Some(3.));

@@ -12,7 +12,9 @@ use crate::stage::{
 };
 use std::sync::Arc;
 mod actions;
+mod sight;
 pub(crate) use actions::{buff_tiles, global_actions, on_tile, tile_actions, unit_actions};
+pub(crate) use sight::{TILE_INFO, maker, sight_manager};
 pub(crate) const FIRE_RAIN: &str = "env_051_oxi_fire_rain_slot";
 
 // 26F0D7C: the manager may disappear or change level between animation requests.
