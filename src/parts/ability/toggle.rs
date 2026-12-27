@@ -232,7 +232,7 @@ impl AbilityClass for Group {
     ) {
         self.0.set_data(b, a, id, data);
         for (i, child) in children(b, a).iter().enumerate() {
-            let signal = format!("{}.{i}", data.signal.as_deref().unwrap_or(""));
+            let signal = format!("{}.{}", data.signal.as_deref().unwrap_or(""), i + 1);
             let data = Assignment {
                 signal: Some(signal.into()),
                 ..data.clone()

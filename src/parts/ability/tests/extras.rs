@@ -340,7 +340,8 @@ fn a_toggle_can_wait_for_the_end_of_an_attack() {
 }
 
 const GROUP: &str = "ToggleablePassiveAbilityGroup";
-/// 30A5C8C and 30A5E28: the aura of char_4195_radian is attached while the map has its tag, with the board of the group.
+/// 30A5C8C and 30A5E28: the aura of char_4195_radian is attached while the map has its tag, with the board of the group. The
+/// signals of the children count from 1 (30A5D94).
 /// Without `_setToggleFalseOnDetached` it outlasts the group.
 #[test]
 fn a_toggle_can_attach_other_abilities() {
@@ -352,7 +353,7 @@ fn a_toggle_can_attach_other_abilities() {
         let a = attach_of(shipped, &mut b, id, radian, &[("max_hp", 0.5)]);
         let has = |b: &BattleController| buffs(b, id, "radian_master_1[char_attribute]");
         let child = b.ability(&a).children[0].0.clone();
-        assert_eq!(b.ability(&child).signal.as_deref(), Some(".0"));
+        assert_eq!(b.ability(&child).signal.as_deref(), Some(".1"));
         assert_eq!((has(&b), b.ability(&child).attached), (0, false));
         for on in [true, false, true] {
             b.set_map_tag("rogue_yan", on);
