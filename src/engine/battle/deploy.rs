@@ -157,52 +157,24 @@ impl BattleController {
     pub(crate) fn exclude_from_tile_reset(&mut self, id: Id, add: bool) {
         self.mode.clone().exclude_from_tile_reset(self, id, add);
     }
-    pub(crate) fn tile_handler(
-        &mut self,
-        at: Grid,
-        handler: &Arc<dyn crate::parts::tile::TileHandler>,
-        add: bool,
-    ) {
-        let map = &mut self.running_game().tile_handlers;
-        let key = (at.row, at.col);
-        if add {
-            let list = map.entry(key).or_default();
-            if !list.iter().any(|h| Arc::ptr_eq(h, handler)) {
-                list.push(handler.clone());
-            }
-        } else if let Some(list) = map.get_mut(&key) {
-            list.retain(|h| !Arc::ptr_eq(h, handler));
-            if list.is_empty() {
-                map.remove(&key);
-            }
-        }
-    }
-    fn tile_changed(&mut self, at: Grid, id: Id, entered: bool) {
-        let key = (at.row, at.col);
-        if let Some(handlers) = self.game().unwrap().tile_handlers.get(&key).cloned() {
-            for h in handlers.into_iter().rev() {
-                if self
-                    .game()
-                    .unwrap()
-                    .tile_handlers
-                    .get(&key)
-                    .is_some_and(|v| v.iter().any(|e| Arc::ptr_eq(e, &h)))
-                {
-                    h.changed(self, at, id, entered);
-                }
-            }
-        }
-    }
     fn extra_checks(&self, at: Grid, source: Option<(Side, u32)>) -> bool {
         self.mode.extra_buildable(self, at, source)
-            && self
-                .game()
-                .unwrap()
-                .tile_handlers
-                .get(&(at.row, at.col))
-                .into_iter()
-                .flatten()
-                .all(|h| h.allows(self, at, source))
+            && self.checkers(at).iter().all(|h| h.allows(self, at, source))
+    }
+    pub(crate) fn located_buildable(&self, at: Grid, id: Id) -> bool {
+        let c = self.character(id);
+        self.check_placement(
+            at,
+            &BuildCheck {
+                data: c.data,
+                side: c.unit.player_side,
+                condition: &c.build_condition,
+                manual: false,
+                ignore_type: false,
+                direction: c.unit.direction,
+            },
+            false,
+        )
     }
     pub(crate) fn extra_buildable(&self, at: Grid, card: Option<CardRef>) -> bool {
         self.extra_checks(at, card.map(|c| (c.side, self.card_data(c).member.card)))
@@ -814,7 +786,7 @@ impl BattleController {
             .is_some_and(|t| t.rewrite)
         {
             for &at in &cells {
-                self.restore_token_tile(at);
+                self.restore_token_tile(id, at);
             }
         }
         for at in cells {
@@ -893,6 +865,7 @@ impl BattleController {
     }
     fn locate_character(&mut self, id: Id, manual: bool, free: bool) -> bool {
         let at = self.character(id).tile;
+        self.tile_parts(at, |p, b| p.before_locate(b, at, id, manual));
         if !self.write_token_tile(id, at, false) {
             self.emit(
                 crate::engine::BattleEvent::BlockAnyRoutes,

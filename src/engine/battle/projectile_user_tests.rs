@@ -391,9 +391,9 @@ pub(super) fn any() -> Check {
 /// 308B830, 314733C.
 #[test]
 fn an_aura_slows_a_projectile_with_a_main_effect_as_long_as_it_is_within() {
-    let shot = |shown| {
+    let shot = |shown: bool| {
         let mut data = made("slow", simple(9.), vec![moves(1.)]);
-        data.base.shown = shown;
+        data.base.main = shown.then(|| "main".into());
         Arc::new(data)
     };
     let far = Aim::Fixed([6., 2., 0.]);
@@ -448,7 +448,7 @@ fn a_projectile_is_eliminated_by_an_aura_or_an_ability_unless_it_cannot_be() {
         (true, false, false),
     ] {
         let mut data = made("slow", simple(9.), vec![moves(0.01)]);
-        data.base.shown = shown;
+        data.base.main = shown.then(|| "main".into());
         let shot = Arc::new(data);
         let (mut b, a, [one, ..]) = field(shot.clone());
         aura(&mut b, any(), ProbEliminate { on_enter });

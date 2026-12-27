@@ -67,7 +67,7 @@ pub(crate) const PLUGINS: &[(&str, Factory<dyn WavePlugin>)] =
     &[("DialogController", || std::sync::Arc::new(Dialog))];
 
 use super::enemy::skill as enemy;
-use super::node::{card as card_node, card_buff, schedule, summon};
+use super::node::{card as card_node, card_buff, effect, live, schedule, summon};
 use super::{card, controller, skill, talent};
 
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
@@ -207,6 +207,17 @@ nodes! {
     ("ReleaseEnemyFromCurrentWave",schedule::release),
     ("MarkEnemyKilledAndUnharmful",schedule::mark),
     ("AddTempLifePoint", add_temp_life_point),
+    ("DicePRD",live::prd),
+    ("CheckCost",live::cost),
+    ("CheckCurrentLevelProgressRatio",live::progress),
+    ("SandboxCheckHasResource",live::resource),
+    ("SandboxIsPlacedItem",live::placed),
+    ("CreateEffect",effect::create),
+    ("CreateTileEffect",effect::tile),
+    ("FinishSpecifiedTileHoldingEffect",effect::finish),
+    ("RewriteTileOptions",live::rewrite),
+    ("SwitchDynamicBuffTileMode",live::switch),
+    ("TriggerTileInRange",live::trigger),
     ("AddGlobalBlackboard",super::node::level::add),
     ("RemoveGlobalBlackboard",super::node::level::remove),
     ("AssignGlobalBlackboardToBlackboard",super::node::level::copy),
@@ -427,6 +438,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "AnimatedActionCastOnTileAbility",
         Ability(ability::tile_actions),
     ),
+    ("AttachListenerToTileAbility", Ability(ability::listen)),
     ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),
@@ -508,6 +520,9 @@ pub(crate) enum Still {
 }
 
 pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
+    ("RoguelikeModeLifePointToggleChecker", |r| {
+        super::checker::rogue(r)
+    }),
     ("BlockedToggleChecker", ability::blocked),
     ("GameTagToggleChecker", |r| ability::game_tag(r)),
     ("MapTagToggleChecker", |r| ability::map_tags(r)),

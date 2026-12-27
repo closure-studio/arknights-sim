@@ -38,6 +38,65 @@ impl Checker for Tags {
     }
 }
 #[derive(Debug)]
+struct RogueLife {
+    min: i32,
+    max: i32,
+    equal: bool,
+}
+pub(crate) fn rogue(
+    r: &mut (impl crate::read::Fields + ?Sized),
+) -> crate::read::Result<Arc<dyn Checker>> {
+    Ok(Arc::new(RogueLife {
+        min: r.whole("_minLifePoint")?,
+        max: r.whole("_maxLifePoint")?,
+        equal: r.truth("_checkLifePointEqualMax")?,
+    }))
+}
+#[derive(Clone, Copy)]
+struct Bounds(i32, i32);
+impl Checker for RogueLife {
+    fn init(&self, own: &mut States) {
+        own.add(Bounds(self.min, self.max));
+    }
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        if !matches!(b.mode.kind(), 1 | 14) {
+            return;
+        }
+        let Some(input) = b.game().unwrap().inputs.rogue else {
+            return;
+        };
+        let bounds = if self.equal {
+            Bounds(input.max_hp, input.max_hp)
+        } else {
+            Bounds(
+                self.min,
+                b.board(Some(&b.ability(a).board))
+                    .int("life_point")
+                    .unwrap_or(self.max),
+            )
+        };
+        *b.ability_mut(a).own.get_mut() = bounds;
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        if !matches!(b.mode.kind(), 1 | 14) {
+            return false;
+        }
+        let game = b.game().unwrap();
+        let Some(input) = game.inputs.rogue else {
+            return false;
+        };
+        // 30A3468 caps the live value by input.hp, not maxHp.
+        let life = game.life_point().min(input.hp);
+        let Bounds(min, max) = *b.ability(a).own.get::<Bounds>();
+        life >= min && (max < 0 || life <= max)
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        matches!(b.mode.kind(), 1 | 14).then(|| self.initial(b, a))
+    }
+}
+#[derive(Debug)]
 pub(crate) struct Blocked {
     pub min: i32,
     pub max: i32,

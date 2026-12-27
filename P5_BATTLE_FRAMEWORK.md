@@ -203,6 +203,8 @@ SO 是 `/root/closure-hook/dump/libil2cpp.so`（`57bac222`）。结论来自静�
 | 洗牌 | 只洗前 k 格，每格一次；全洗时最后一格不抽 |
 | 按权重排序 | 每个候选一次 |
 
+节点 `DicePRD` 不用随机库的连败计数器。把概率乘 100 后按 FP 四舍五入，查本局 `miscConfig.prdBaseProbs`；负下标、空表或无表为 0，超过末尾取最后一项（`0x3285DF0–E78`）。用指定黑板里的字符串或配置键拼成 `prd#键`，在 LEVEL 读写。按基础概率 ×（连败数 + 1）调用 `randomImp.Dice`；失败加一，成功清零。无键、概率接近零或基础概率非正不抽（`0x32860DC–6218`）。
+
 抽取次序由**事件嵌套的次序**决定：节点里的抽取发生在触发它的事件内部。因此不能写成“先算全部命中，再算全部闪避”。
 
 地图种子为负的关卡，以及分支出怪用 Unity 自己的随机（不受种子控制）的关卡，原版每局都不同，只能验证规则，不能要求逐帧相同。
@@ -306,6 +308,15 @@ Buff、能力、弹道、环境系统和地块的效果大多写成**动作列�
 
 列表的返回值给嵌套它的节点用，剧情和对话的命令也用；事件的发起者不看。列表不吞异常：异常会穿过整个列表和后面的 Buff，所以上下文和重入计数要用守卫还原。
 
+### 会影响后继的特效
+
+`CreateEffect` 先取目标，没有就失败；配置键为空才从黑板读 `effect`。来源先换键，普通创建再问目标是否忽略，忽略时改成 `common_empty`。来源持有的重载不查目标忽略。结果是工厂有没有给对象，不是“调用过了”（`0x31D9D40`、`0x31DA174–2A0`、`0x26E0DC0`、`0x26E2490–2520`）。
+
+`parts/effect.rs` 从预制体目录读 `effect_index.json`。`effects` 按键给有序组件数组，`[]` 是成功且不抽，`null` 是已知创建失败；可选的 `replace` 和 `whitelist` 分别按来源、目标键给出。需要工厂结果而缺文件或缺静态条目时，加载即报文件和字段，不以失败或固定抽数代替。P5 不导出此文件。
+
+- `EffectRandomRotate` 按 X、Y、Z 顺序对启用轴各抽一次。`EmitterRandomGroup` 先查主人及空组；包含自己才先掷 `1/(n+1)`，命中就停，否则均匀挑子项并当场递归。两者都走 `randomTrivial`（`0x338C190`、`0x338C6D8–8B8`）。
+- `CreateTileEffect` 用成对行列键，否则用快照格。按**原键**查重，已有时成功且不再创建；只有创建成功又要求持有才登记。`FinishSpecifiedTileHoldingEffect` 按键结束。共享特效另按**替换后的键和持有者**登记，最后一个持有者释放才删除；隐藏只撤画面（`0x32BB684–738`、`0x299B270`、`0x299C798–8D0`、`0x299D054`）。
+
 ### 分支和循环也是普通节点
 
 IfElse、IfConditions、Loop、RandomAction、“对范围内每个单位执行”等节点会再次执行列表。框架只需要给它们三个入口：
@@ -384,6 +395,7 @@ IfElse、IfConditions、Loop、RandomAction、“对范围内每个单位执行�
 | 每个模式的近身、攻击、通用能力 | 该模式的攻击黑板 | 各自一份，初始化时对所有模式一次建好，切换模式不重算 |
 | 单位的公共能力 | 默认模式的攻击黑板 | 各自一份 |
 | 动态能力（模式的和根的） | 登记时配给它的黑板 | 各自一份 |
+| 地块 | `tile_board` 读的就是该格的 `Tile.board`，可写值、换类型、删键（`0x2996164`、`0x299624C`、`0x29963A8`） | 恢复格子选项不换黑板；战局克隆后独立 |
 | 全局 7 个频道 | CHARACTER、ENEMY、LEVEL、ROGUELIKE、AUTOCHESS、COOPERATE、SANDBOXV3（cs 273487） | 全场共享 |
 | 干员卡片 | `shared.blackboard` | 撤退、阵亡、重新部署后仍在 |
 | 一次齐射 | `Projectile.sharedActionBlackboard`（`0x29E3498`），由创建弹道的一方另传 | 同一次齐射共享。节点指明要用它而它不存在时返回假，不回退到自己的黑板 |
@@ -907,6 +919,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 费用、部署位、生命点
 
+按方查询统一走 `Game::player` 和 `remaining`，DEFAULT 先解析到实际玩家。`CheckCost` 取 Buff 来源角色的方，否则用 DEFAULT；按设置比较费用与绝对值，或扣除绝对值后的余额与下限。绝对赋值 `set_side_cost` 复用上限、禁加和满费重置，不发费用修正事件（`0x32D0BC4`、`0x26CEA4C`、`0x2732A30`）。
+
 这些不属于任何单位。费用、回费计时器和它的修正、部署上限、生命点按玩家侧各有一份；“锁住回费”“禁止加费”、原周期和负费倍率全场只有一份。一般的增减先查战斗在进行中，不在就返回假；然后造修正，进全局入口 `BattleController::_ApplyGlobalModifier` `0x26CEF0C`：
 
 1. 游戏模式先处理，可以改写或取消 → 再查一次是否在进行中。
@@ -1068,6 +1082,14 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - **人数**按玩家方记，剩余 = max(0, 上限 − 占用)。只有我方阵营的角色进出单位表时才加减，加减的是当时的占用体积。占不占由字段决定，还受“本次不占”标志影响，不能写成“召唤物不占”。
 - 一格可以有多个单位，按 `overlapPriority` 升序，同值的排在后面；第一个有效的是“这一格的单位”。入格时先通知地块，再通知格内旧单位“被叠放”，最后才插入；离场时先通知，再移除。
 
+### 同一格上的状态和通知
+
+`parts/tile.rs` 的 `TILES`、`BEHAVIOURS` 登记地块和附加组件。定义可共享，`battle/terrain.rs` 的 `Cell` 按坐标保存状态。读图时预处理；建局后逐格初始化，`UpdateTileHeight` 只给本格的基础高度加一次偏移（`0x2EF668C`、`0x2996B14`）。落格前、进出、触发、切换、开战和结束各有入口；只有登记更新的格走每帧回调。移动仍用原来的进出和代价查询。
+
+- `trigger_tile` 先排除高级掩码恰好为 16 的格，再问能否触发；先加次数再调回调（`0x2992D48–DB0`）。`switch_tile` 先改模式，再刷新格上单位；只撤动态组，不撤常驻组。`DynamicBuffTileFixed` 还按目标条件筛，随后才通知切换（`0x298C830`、`0x298CD7C`、`0x298D834`）。
+- 监听与放置检查分两张表，同一引用可以重复加入，移除只删第一项。移除监听即使没找到也发 `ON_TILE_LISTENER_REMOVED`，参数为格子；移除检查器不发。角色变化倒序通知，进出、复活另有回调（`0x29963BC`、`0x299657C–65B8`、`0x29969A8–6A9C`、`0x299A858`）。
+- `AttachListenerToTileAbility` 在施放请求时就按目标或主人的位置选格，不等命中。`ConveyorEnemyTileListener` 按朝向和反转锁定速度，每格只加一次 `conveyor_velocity_x/y`，移除最后一个引用才减。移动时逐监听验目标、累加速度，不另存一份传送带（`0x3042300`、`0x3042A24`、`0x3157E14`、`0x3158DA4`）。
+
 ### 卡片
 
 - **状态**：构造时 NONE(0)，初始化才进 READY（`0x278E6C4`、`0x278E9D0`）。工作态四种：READY、USING、RESPAWNING、QUEUING。余量恰为 0、NONE、USING 都会按状态隐藏，召唤物还要看宿主在场标记（`0x278D244`、`0x279C790`）。“可用”先查隐藏：内部隐藏或卡片状态要求隐藏，任一成立就不可用（`0x278917C–91C4`、`0x278D2D4`）。`SetHidden` 按原因键增删集合，同时写最后一次的布尔值（`0x2789250–54`）。本版实测 `enableBattleDeckHiddenReason` 为真（N2 B0 #19188–19189、B1 #904182–904183），内部隐藏只看集合非空；同键重复隐藏不累加，解除一个键不解除其他键。开关为假才看最后一次的值（`0x278D120–148`、`0x9A0F098–130`）。未隐藏还须处于 READY 或 QUEUING（或获准忽略的 RESPAWNING），未被排除或允许忽略排除，卡片 Buff 没有禁放（`0x278D2DC–354`）。“就绪”还要查费用和模式许可，有限的召唤物卡先查在场上限。
@@ -1122,6 +1144,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - 装置的受击限制同时检查按当前方向反旋转的相对格和初始化、转向时刷新的绝对格。绑定技力的装置按绑定格次序组表，写入时逐人查存活和上限，不共用一个数（`0x2BD3A90`、`0x2BC3048`、`0x2BBAC0C`、`0x2BC2434`）。
 - 召唤物卡余量与在场数、排队数分开。无限的余量和两个上限为 1；有限的在场上限取属性与初始数的较大者，堆叠上限取堆叠属性与在场上限的较大者。生成和收回的回调当时未豁免才增减在场数，收回不等于补充（`0x279D080`、`0x279D628`、`0x279DCC8`）。
 - 宿主的卡收回时，通知关联的召唤物卡、清“宿主在场”，**不因此结束在场的召唤物**。召唤物的离场走共用的归零、撤退、替换入口。
+- `RewriteTileOptions` 从当前选项起改，按要求保留通行和建造字段。通行异或位及步行代价变化决定刷哪些路线；批量改时延后刷新。被拒时恢复原值，只重算这次改过的路线；主动恢复还会重套最上层活装置。改高级掩码是按位加、减，直接写建造类型则同时改恢复点（`0x29860E0`、`0x2986188`、`0x299A000–0CC`、`0x2985590`、`0x299B568`）。
 - 初始阵营、可否撤退、是否永不阻挡、阻挡半径都是预制体字段。
 
 ## 17. 敌人
@@ -1839,7 +1862,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 1. **初始化**：记上表 → 建动作控制器（从能力取 Buff、附加物、各事件的动作）→ 读寿命、命中次数上限、已命中记录的保留时间 → 设追踪目标 → 逐个行为初始化 → 定出生延迟。
 2. **出生延迟**：行为初始化后，按指定黑板键取上限，缺省用组件值，负数夹到 0（`0x29E490C–496C`、`0x29E6108–6144`）。上限 ≤ 1e-5 不抽，否则从 0 到上限抽一次浮点数。Manual 在这里用本局的 `randomTrivial`，按实际调用次序与特效共用，不按弹道重置（`0x29E49C4`，N2 B1 #986373–996633）。结果 ≤ 1e-5 就**当场出生**；否则停用，到时再激活并出生，不重抽、不重新取目标（`0x29E4A84`、`0x29ECB2C`）。出生前也能被停止，照常走停止流程；原版的延时回调不查这发还在不在，见[“未核实的内容”](#40-未核实的内容)。
-3. **出生**：先尝试创建主特效 → 动作 BORN → 通知来源（没有来源或只画特效的跳过）→ 各行为 → 对象通用的出生（`0x29EB0D8–B1EC`）。特效若消耗随机数，必须在这里推进，不能等一批弹道发完再补。
+3. **出生**：先尝试创建主特效 → 动作 BORN → 通知来源（没有来源或只画特效的跳过）→ 各行为 → 对象通用的出生（`0x29EB0D8–B1EC`）。**先前节点**建特效的抽取在延迟之前；**这一发的主特效**在延迟之后、BORN 之前。`EffectBehaviour.Init` 不抽，`OnProjectileBorn` 才建起始特效（`0x2EA4B70`、`0x2EA4E98`）。不能给每发预扣固定抽数。
 4. **每帧**（`0x29E6F8C`）：
    1. 已停止则跳过。
    2. 时间按运动部件的倍率增加。
@@ -2022,6 +2045,11 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 游戏模式
 
+`BattleInput.inputs` 在建 `Run` 时绑定一次。`parts/mode.rs` 保留传入的符文次序、镜头层、肉鸽生命点、烟花和沙盒输入；战局写入时与其他克隆分开，不在查询时重读文件。
+
+- 烟花训练或动物编号为空，读板上的 `side`、`rarity`、`override_key`；否则按 `activity_table.json` 取动物类型和槽位图案，按格子最大曼哈顿距离（至少 1）减一算等级（`0x283A7E4–934`、`0x40ADD08`）。肉鸽与肉鸽对决的生命点检查器以输入 `hp` 限制当前值，满值判断另用 `maxHp`（`0x30A2FB0`、`0x30A344C`）。
+- 沙盒资源节点问目标对象，不问一种资源的键。角色按卡的唯一编号，其他单位按实例编号取背包；总数须为正，查满再比实时阻挡数 × LEVEL 的 `multiplier`。V3 按采集对象的数量和容量判断。放置来源比较原预置的键和初始格，不能从当前所在格或预置标志推断（`0x2FF89BC`、`0x2FF9CDC`、`0x2F0E134`、`0x3000D30`）。
+
 - 由开局参数里的模式编号选择，**不在关卡文件里**，也不能按活动或关卡类型推断。编号 1–26 各有一个实现，0 和越界的用默认模式。
 - **默认模式是通用规则的一部分**，不是空实现。下表“默认”一列就是通用规则。
 - 接口有 92 个方法、23 个属性。影响战斗的按步骤分：
@@ -2094,6 +2122,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 ## 30. 出怪
 
 出怪是一组协程，宿主是调度器。没有“第几帧出什么”的预排表：每段等待各自按帧取整，再一段段累加。
+
+只有**没指明调度器**的入口才取 `current_sid()`。单层用主调度器；多层先取上下文来源所在层，没有有效来源才取镜头层，不取玩家方。驱动按层找子调度器，没找到用主调度器；明确传入的编号不改（`0x26C9FC8–26CA114`、`0x2A42920`）。`CheckCurrentLevelProgressRatio` 读该调度器的完成数除以总数，总数为 0 时为 0；黑板未提供新阈值就沿用本局该节点上一次的值，初始为 1（`0x32D0E50–32D1000`）。
 
 ### 开局准备
 
@@ -2493,7 +2523,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 | 种类 | 含义 | 例子 |
 |---|---|---|
-| 缺零件 | 类没有登记、字段的某个取值还没实现，或本场要用的事件触发点还没接上 | `CreateEffect`，被 `buff[xxx]` 使用；`Dice._usePRD = true` |
+| 缺零件 | 类没有登记、字段的某个取值还没实现，或本场要用的事件触发点还没接上 | `AssignRootTileToBB`，被 `enemy_vcblva_t_tile` 使用 |
 | 数据错误 | 数据本身不成立 | 索引越界、引用不存在、数值不是有限数 |
 | 不在范围 | 整个玩法没有做 | 游戏模式不是普通模式 |
 
@@ -2818,7 +2848,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 同上 | `LevelBranchTrigger`、`FeverValidator` 已接 | T13、T14 已接；特定模式归 P6 | 分支查调度器；狂热只查已有管理器，不能为验证创建系统。`AdvancedSelectorInSandbox`、`Legion…Trigger`、`AutoChessAdvancedSelector` 的模式查询分别归 P6 的 `SandboxGameMode`、`LegionGameMode`、`AutoChessGameMode` |
 | 敌人表的 `viewRadius` | 进入单位参数，`parts/ability/trace.rs` 读 | T12（已改） | 能力 `TraceTargetAbility` 的索敌半径：黑板的 `view_radius`，没有则取它和 `_minTargetSeletorRange` 中大的（`0x3105284`） |
 | 麻痹的层数上限 `miscConfig.palsyLimitedStackCnt`（`0x2BCF7E4`） | 已读，`engine/battle/control.rs` 用 | T12（已改） | 有人限制层数时，`PalsyController` 用它代替默认上限（`0x2BD3198`） |
-| 伪随机的基础概率 `miscConfig.prdBaseProbs`（`0x3285E08`） | 没有读，标成 `Unused::P6` | P6 | 只有节点 `DicePRD` 读 |
+| 伪随机的基础概率 `miscConfig.prdBaseProbs`（`0x3285E08`） | `GameData` → `Run.prd` | T15 S08 已接 | `DicePRD` 读表并在 LEVEL 写连败数，见第 3 章 |
 | 修正的原始值 `originValue` 和附加数据 `extraData` | 不建 | 不做 | 只有界面读：暴击显示（`0x29CF0D0`）和飘字（`0x344F940`）。算原始值的第二次 T 73 照发 |
 | 构造伤害的入口 `ByAtkWithSourceOnCalDmg`（`0x2BF8DEC`）、`ByAtkWithSourceNoOnCalDmg`（`0x2BF8C44`） | `damage_by_atk` 共用计算和构造，开关只控制来源通知 | T8（已改） | `AOEDamage` 读黑板的攻击力时不通知来源，保留目标通知和攻击类别（`0x322F5B8`） |
 | 组合自己的两种查询（`0x270063C`、`0x2700748`） | T5 有计数、组合推出标志的判断，和“假设多一个组合免疫”的查询（`0x2700E24`，不可伤要用） | 随第一个调用者：`isSleeping`、`isIsolate` 只有能力 `DurbusAbility` 读（`0x308A04C`、`0x308A060`），P6；节点 `CheckAbnormalCombo`、`CheckAbnormalCombos` P6 | 目前没有调用者 |
@@ -2860,7 +2890,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 敌人出生（`Enemy.Spawn` `0x2B7E9B4`）：选项和图层 → `Init`（槽 232）→ 换寻路方式 → `Born`（槽 237） | `engine/battle/scheduler/spawn.rs` 的 `spawn_enemy`，动作、分支、召唤和 NPC 都只经过它；两步在 `class.rs` 的 `init_enemy`、`bear_enemy` | T12、T13（已改） | 敌人自带装配数据 `Enemy.spec`，关卡表以外的 NPC 也有。`a_class_replaces_how_its_enemy_is_made_and_born` |
 | 敌人播放对话动画（`DialogState._PlayAnim` `0x2B9DC18`） | `battle/dialog.rs` 的 `playanim` 发 `UnitEvent::DialogAnim`，参数 `Arg::Bundle` | T14 | T12 监听；`an_enemy_stands_for_the_clip_of_its_dialog` |
 | 代价画像的加减 `ask_path_profile`（`0x2B78268`、`0x2B7835C`） | `engine/battle/movement.rs`，按持有者计数 | P6 | 节点 `SetEnemyPathCostProfile`（`0x323D7C0`，随包 7 处）和 `DynamicBuffTile`（`0x298C7C0`）。`a_profile_lasts_as_long_as_somebody_asks_for_it` |
-| 格子的传送带监听 `lay_belt`（`0x2996808`） | `engine/battle/movement.rs` | P6 | `ConveyorEnemyTileListener`（`0x3157FB4`）。`a_belt_carries_by_half_tiles_up_to_what_stops_it`、`a_belt_carries_over_the_edge_of_its_tile` |
+| 格子的传送带监听（`0x2996808`） | `battle/terrain.rs`、`parts/ability/listener.rs`，移动读同一张监听表 | T15 S14、S15 已接 | `ConveyorEnemyTileListener`（`0x3157FB4`）。`a_belt_carries_by_half_tiles_up_to_what_stops_it`、`a_belt_carries_over_the_edge_of_its_tile` |
 | 传送 `transport`（`0x2B83B00`） | `engine/battle/displace.rs` | P6 | 节点 `Transport`（`0x33650A4`）。`another_way_keeps_the_number_of_the_point_but_not_its_time` |
 | 指定施放敌人技能 `trigger_enemy_skill`（`0x2B7FA98`），先按名字找技能 `find_enemy_skill`（`0x2B8C2E4`） | `engine/battle/enemy_skill.rs` | P6 | 节点 `TriggerEnemySkill`（`0x33689F0`、`0x336872C`）。`a_skill_that_is_asked_for_is_cast_in_its_state_or_with_the_next_attack`、`a_skill_is_found_by_its_name_among_those_that_are_on` |
 | 改当前移动方式 `change_motion`（`0x2B8E5EC`、`0x2B8E688`）；阻挡体积的增量 `set_volume_addition`（`0x2B7B684`） | `engine/battle/{movement,block}.rs` | P6 | 节点 `ChangeMotionMode`；节点 `AddEnemyBlockVolume`（`0x32166E4`）。`a_flier_that_is_bound_to_the_ground_over_a_hole_falls`、`an_enemy_that_grows_pushes_the_last_one_out` |
@@ -2873,13 +2903,13 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | `SummonEnemiesFollowBranchRoute`、`SummonEnemiesOnTargetTile`、`ModifyRuntimeRouteUseBranchRoute`、`SummonEnemyOnTargetTileWithRuntimeRoute`、`SummonTrackingEnemyWithFixedDirection` | T13 已登记并执行验证 | T13，移出 P6 | 分支全路生成包含末下标，返回末次结果。投射物没有追踪目标就取自身所在格。定向生成失败或类型不合即停（`0x32ADDCC`、`0x32B34FC`、`0x2A34164`） |
 | `Danmaku.Act3FunProjectileEnemy` | T13 登记具体类，继承定向移动步骤 | P6 | `enemy_5010_catrdg` 的仇恨规则归 P6；抽象基类 `FixedDirectionEnemy` 不是预制体入口 |
 | 调度器模式接线 | `Stage.schedule`、`critical_pause` | T13、T14 已接 | `definitions` 随模式绑定预处理、处理器、插件。默认不抽；BossRush 取 `advancedWaveTag`，按原下标恢复。`RandomGroupSchedulerPreprocessor` 先抽全关，再按下标、同包、空键删除。`Act1VaseManager` 要求摆放结果 `vase_enemy_count`，不以动作数充数；`ArkDexCaptureGameMode` 的计数来源归 P6，复用 `add_total`。严重错误不封手动推进 |
-| 弹道的出生延迟 `_randomDelayToBorn` | 规则和单元测试已有；带延迟的弹道按特效的名字拒绝 | 特效导出之后 | 特效和延迟共用 `randomTrivial`，特效预制体没有导出，不知道它抽几次。随包有 8 种：`heyak_s3`、`logos_t`、`oxi_s_3_heatwave`、`texas2_s3` 和它的剑雨、`sword_rain`、`enemy_bsnake`、`enemy_mcnist_multi` |
+| 弹道的出生延迟 `_randomDelayToBorn` | `prefab/projectile.rs`、`battle/projectile/launch.rs` | T15 S01，待 P6 导出索引 | 有延迟而缺 `effect_index.json` 按文件名拒绝。延迟与主特效的先后见第 27 章 |
 | 弹道朝相机转（`0x2BFEA1C`，两个冻结位都没有） | 碰撞体在身体 y 轴上的圆照常装配，其余按 `_freezeRotationXY` 拒绝 | P6 | 数据里没有相机的朝向 |
 | 预置覆盖和卡号（F54、F55） | `DeckInput::slots`、`Slot::conversion`、`Slot::assignment`、`unique_id`、`predefined` | T14 | 进控制器前按难度、记忆、助战与原槽序注入卡，保留空槽下标；无实例号的分配顺序、阵营位和宿主与召唤物的两次取号不能从手牌排序反推。局内按选定难度另取预置实例，覆盖在建该实例时给，不能污染同角色的牌；先角色后装置，跳过隐藏，排除先于清格（`0x2BDB214`、`0x26DB5B4`、`0x26DB8A4`） |
 | 合作模式阶段结束 `ON_STAGE_END`（事件 74，`0x2D67140`、`0x2D692CC`） | 事件表和模板读取已有，`trap_207_mufrwl` 在此拒绝 | P6 `CooperateGameMode` | 由 `CooperateNormalModeManager`、`CooperateDefenceModeManager` 的阶段切换发出，不用整局结束代替；模板还要 `AssignBuffBlackboardFromOthers` 和 `CheckBlockMode` |
-| 沙盒装置 409、444 | `SandboxCheckHasResource`、`SandboxIsPlacedItem` | P6 `SandboxGameMode` | 分别要 `CheckHasResource` 的对象和是否查满、`battleManager.IsPlacedItem` 的放置来源（`0x32944CC`、`0x3295F68`）。仅有 `resource_stock` 或知道它是预置单位都不足以作答 |
+| 沙盒装置 409、444 | `SandboxCheckHasResource`、`SandboxIsPlacedItem` | T15 S58 已接 | 背包与原预置表由模式提供。后续缺件分别是 `SandboxTransferRes`、`SandboxRefreshPlacedItemState`，不等于整个装置已能上场 |
 | 装置 058、召唤物 10055 | `GloballUniqueBuffAbility` 记上次目标及增益；`CharSearchBlockeeImmediate` 用 `search_blockee_at_once` | P6 | `0x3091184`、`0x30916FC` 是该能力自己的唯一目标，不需要全局唯一表；`0x333D5D8` 已有 T12 的立即索敌入口 |
-| 召唤物 10014、10030 的 `CreateEffect` | 按类名拒绝，缺特效创建结果 | 未定 | `0x31DA174`、`0x31DA23C`、`0x31DA280` 返回 `CreateEffect[HoldBySource]` 是否得到对象，会影响后继节点。不能当成无条件成功的表现动作；在 P6 登记前要明确由谁给创建结果及特效耗用的随机数 |
+| 召唤物 10014、10030 的 `CreateEffect` | `parts/node/effect.rs`、`parts/effect.rs` | T15 S01 已接，缺 `effect_index.json` | 按工厂结果决定后继（`0x31DA174`、`0x31DA23C`、`0x31DA280`），不按类名拒绝，见第 7 章 |
 | 牌组、模式与地图输入（F65） | `stage/squad.rs`、`battle/{deck,env,terrain}.rs` | T14 已接 | `tile_bind`、禁放、批量刷新、格板、回路、`mapTags`、`_tokenCanBeOverlapDontAddTileBuff` 已有消费者。手牌进出与卡属性分开；`affectOutOfHand` 和动态初始板只在实际军团模式 4 生效；库存与掉落要 P6 模式数据 |
 | 卡片与格上能力的使用者 | `parts/card/managed.rs`、`parts/ability/tile.rs`、`parts/node`、`parts/registry.rs` | P6 | `SpawnTokenOnTileAbility`、`SpawnTokenOnTargetTile`、`RechargeTokenByKey`、`SwitchTokenCategory`、`CreateBuffToHost`、`CreateBuffToToken`、`CheckRootTileAdvBuildableMask`、`SetCharacterDontOccupyDeployCntFlag`、`OnlyEffectCardTalent`、`Thorn2CardTalent`、`MoveLikeRespawnByProjectileBehaviour` 各补零件及登记行；不是新增引擎分支。`SpawnTokenOnTileByIDAbility` 已有。`_randomOneDeckCard=true` 用的是 `UnityEngine.Random`（`0x3238A74`），没有该流时按字段拒绝 |
 | 预置单位、`ActivePredifinedInst` | `stage/preset.rs` 取别名，`squad.rs` 传给 `CharacterData.alias` | T11、T13、T14 | 仅空别名用角色键。按登记顺序只查第一张，按指定原因解隐藏，返回操作前是否隐藏（`0x2788E54`、`0x2788FFC`）；与预置实例命中合计须恰为一，沙盒允许零。 |
@@ -2951,6 +2981,24 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | J17 | `wiring_stone_birth`、`wiring_trigger_node`、`wiring_environment_switch`：`bindings.json` 读入令牌连线、船的 `_lhshipBuffs`、格的 `_markSettings`，端口有路才生成船，数值标记与弹道掩码互不影响 | `envsystems/env_043_stone_trigger.json`、`envsystems/env_036_act1vhalfidle_lhhe.json`、`envsystems/env_028_act41side_boss.json`；`HalfIdleGameMode` 的整场输入另需对应关卡和单位 |
 | J20、J22 | `wiring_playback` 验结束帧缺失、乱序和结束后命令；`wiring_opera` 用 `opera/late.json`，第 3 帧解锁，第 4 帧未命中也改参数，第 9 帧节点读新参数 | AVG、对话要 `StoryState.playback`；演出另读 `opera/<key>.json` 的 `duration` 与各节点 `_preDelay` |
 | J24 | `wiring_split` 用 `split.json` 过 `Graph::read`，同步首推、等待 .066 秒、重复事件不重入、结束后可再次触发 | 随包 `level_act44side_sp01.json` 有同帧算分，没有此延迟子图 |
+
+### T15：本局输入、特效和地块接线
+
+下表用例在 `src/engine/battle/live_tests.rs`。模板按键取自 `data/battle/buff_template_data.json`，地块和敌人取自 `prefab_data/`。验证的是登记的零件，不代表它所在的整场活动、整条模板或相邻组件都已支持。
+
+| 项目 | 生产入口和首个使用者 | 验证与边界 |
+|---|---|---|
+| S97 | `parts/mode.rs`、`parts/checker.rs`；`RoguelikeModeLifePointToggleChecker` | `run_inputs_select_plate_or_board`：开局读 `firework_animal_2` 和两个槽；未导出 `dynamicabilities/rogue_2_block_cnt[life_point].json`，检查器用最小字段 |
+| S08 | `parts/node/live.rs`；`act1autochess_bond_eff_indom[lowland]` | `prd_level_board_and_draws`：101 项，连败两次后克隆，命中清零，核下一抽 |
+| S58 | `parts/mode.rs`；`sandbox_wrkwrk`、`sandbox_inherit_status` | `packed_capacity_and_original_position`：库存 1，容量 1 和 2，原预置单独判断 |
+| S93 | `battle/player.rs`、`global_modifier.rs`；`lmlee_tr` 的 `CheckCost` | `side_cost_is_absolute`：4 写 12 得 9，重置计时；禁加时 4 不变，不影响另一方 |
+| S94 | `battle/scheduler.rs`；`enemy_nhapos_t[born]` 的进度节点 | `source_scheduler_precedes_camera`：上下文入栈前后 7、8、7；镜头层由输入给，不新增导出 |
+| S01 | `parts/effect.rs`；`enemy_nhapos_t[born]` 的 `CreateEffect` | `factory_result_gates_successor_and_nested_draws`、`delay_is_between_earlier_effects_and_the_projectiles_main_effect`：构造最小索引过正式读取器；P6 提供文件及其他组件 |
+| S91 | `parts/node/effect.rs`、`battle/terrain.rs`；`enemy_vtsk_skillRange` | `held_key_finishes_independently` 验查重、失败、结束再建；共享持有另由监听能力验证 |
+| S15、S14 | `parts/ability/listener.rs`；`ConveyorEnemyTileListener` | `tile_board_survives_restore_and_forks`、`conveyor_listener_removes_one_and_always_notifies`。缺 `character/char_4235_thumpy.json`，构造监听字段；`shipped_component_readers` 单读 `enemy_1579_nstmom` 的挂载能力 |
+| S16 | `battle/device.rs`；`tile_puddle` 的季节组件和 `ltrock_hit[tile]` | `season_updates_origin_and_rewrite_keeps_pass`、`blocked_rewrite_rolls_back_but_batch_defers_routes`。地块主类 `DynamicBuffTileFixedWithExtraOptions` 另归 P6 |
+| S18、S17 | `parts/tile/live.rs`、`battle/terrain.rs`；`tile_stairs`、`tile_toxic` 和 `ltrock_hit[tile]` | `height_belongs_to_one_cell`、`trigger_limit_and_mode_refresh`；未导出 `tile/ToggleTile.json`，单次触发用构造组件 |
+| S68 | `battle/deploy.rs`、`parts/ability/passive.rs`；`enemy_8017_vcblva` 的 `ProhibitBuildInRangeAbility` | `duplicate_checker_veto_has_no_listener` 读原范围，逐次移除；附带的 `enemy_vcblva_t_tile` 仍缺 `AssignRootTileToBB` 等节点 |
 
 ## 38. 验收
 

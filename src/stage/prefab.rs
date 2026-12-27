@@ -2,7 +2,7 @@ use super::parameters::{MemberParameters, PartPrefab, PartPrefabs};
 use crate::engine::UnitClass;
 use crate::entity::BattleSide;
 use crate::parts::buff::{Place, Request};
-use crate::parts::tile::{TILES, TileClass};
+use crate::parts::tile::TILES;
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
@@ -65,12 +65,13 @@ const KIND_NAMES: &str =
     "bake, character, enemy, module, projectile, skill, skin, spine, tile or token";
 
 pub struct PrefabData {
+    pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
     schema: BTreeMap<String, Type>,
     module_records: BTreeMap<String, String>,
     units: BTreeMap<String, std::result::Result<Graph, ReferenceError>>,
     fighters: BTreeMap<String, FighterData>,
     modules: BTreeMap<String, Judged<ModulePart>>,
-    pub(super) manifest: PathBuf,
+    pub(crate) manifest: PathBuf,
     enemies: BTreeMap<String, String>,
     tiles: BTreeMap<String, TileRecord>,
     assets: BTreeMap<(AssetKind, String), String>,
@@ -299,6 +300,7 @@ impl PrefabData {
 
     fn read(log: &Log, dir: &Path) -> Checked<Self> {
         let mut data = Self {
+            effects: crate::parts::effect::Index::open(log, dir)?,
             schema: BTreeMap::new(),
             module_records: BTreeMap::new(),
             manifest: dir.join("manifest.json"),
@@ -1148,7 +1150,7 @@ pub(super) enum Kind<'a> {
         skeleton: Option<usize>,
     },
     Tile {
-        class: Arc<dyn TileClass>,
+        class: crate::parts::tile::New,
         key: &'a str,
         height: u32,
         offset: u32,
@@ -1242,7 +1244,7 @@ impl<'a> PrefabObject<'a> {
             },
             name => match TILES.iter().find(|(own, _)| *own == name) {
                 Some((_, class)) => Kind::Tile {
-                    class: class(),
+                    class: *class,
                     key: d.get("_tileKey")?.typed("string")?.string()?,
                     height: d.bits("_height")?,
                     offset: d.bits("_locateHeightOffset")?,

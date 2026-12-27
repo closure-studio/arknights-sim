@@ -683,7 +683,7 @@ impl ActionNode for SwitchSide {
             let side = written.and_then(BattleSide::from_mask);
             battle.switch_side(id, side.unwrap_or(self.side));
             if battle.is_enemy(id) && self.mark {
-                battle.mark_enemy_killed(crate::engine::scheduler::MAIN, id, false);
+                battle.mark_enemy_killed(battle.current_sid(), id, false);
                 battle.enemy_mut(id).unharmful = true;
             }
         }

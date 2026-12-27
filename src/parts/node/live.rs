@@ -1,0 +1,405 @@
+use super::{Site, one_of, target};
+use crate::engine::{
+    BattleController as B,
+    BlackboardValue::Number,
+    Fp, PlayerSide,
+    action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, Snapshot},
+};
+use crate::parts::{COMPARE, mode::Sandbox};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused};
+
+#[derive(Debug)]
+enum Live {
+    Prd(String, String, String),
+    Cost(String, bool, [bool; 3]),
+    Progress(Target, String, [bool; 3]),
+    Resource(Target, bool),
+    Placed(Target),
+    Rewrite {
+        owner: bool,
+        old: bool,
+        kill: bool,
+        edit: Option<Edit>,
+    },
+    Switch {
+        owner: bool,
+        reed: bool,
+        result: bool,
+        op: Operation,
+    },
+    Trigger(Target, String, Option<Vec<String>>),
+}
+#[derive(Debug)]
+struct Edit {
+    advanced: Option<i32>,
+    build: Option<i32>,
+    pass: Option<u8>,
+    obstacle: Option<bool>,
+    high: Option<bool>,
+    overlap: Option<f32>,
+}
+#[derive(Debug)]
+enum Operation {
+    Index(i32),
+    Dec(String),
+    Flip,
+}
+
+type Node = Result<Box<dyn ActionNode>>;
+pub(in crate::parts) fn prd(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::Prd(
+        o.string("_probKey")?.into(),
+        o.string("_prdKey")?.into(),
+        o.string("_prdKeyFromBb")?.into(),
+    )))
+}
+pub(in crate::parts) fn cost(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::Cost(
+        o.string("_blackboardKey")?.into(),
+        o.bool("_considerNegativeCost")?,
+        one_of(o, "_compareType", &COMPARE, Data("require CompareType"))?,
+    )))
+}
+pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::Progress(
+        target(o, "_ownerType")?,
+        o.string("_levelProgressKey")?.into(),
+        one_of(o, "_condType", &COMPARE, Data("require CompareType"))?,
+    )))
+}
+pub(in crate::parts) fn resource(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::Resource(
+        target(o, "_target")?,
+        o.bool("_checkFull")?,
+    )))
+}
+pub(in crate::parts) fn placed(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::Placed(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let edit = if o.bool("_restoreTileOptions")? {
+        o.ignore(
+            Unused::Battle,
+            &[
+                "_keepCurrentAdvancedBuildableMask",
+                "_advancedBuildableMask",
+                "_keepCurrentPassableMask",
+                "_passableMask",
+                "_keepCurrentBuildableType",
+                "_buildableType",
+                "_keepCurrentObstacleLike",
+                "_isObstacleLike",
+                "_keepCurrentHeightType",
+                "_heightType",
+                "_keepCurrentOverlapHeight",
+                "_overlapHeight",
+            ],
+        );
+        None
+    } else {
+        macro_rules! field {
+            ($flag:literal, $name:literal, $read:expr) => {
+                if o.bool($flag)? {
+                    o.leave(&[$name]);
+                    None
+                } else {
+                    Some($read)
+                }
+            };
+        }
+        Some(Edit {
+            advanced: field!(
+                "_keepCurrentAdvancedBuildableMask",
+                "_advancedBuildableMask",
+                o.mask("_advancedBuildableMask", crate::parts::tile::ADVANCED)?
+            ),
+            build: field!(
+                "_keepCurrentBuildableType",
+                "_buildableType",
+                o.mask("_buildableType", super::card::BUILDABLE)?
+            ),
+            pass: field!(
+                "_keepCurrentPassableMask",
+                "_passableMask",
+                o.mask(
+                    "_passableMask",
+                    &[("NONE", 0), ("WALK_ONLY", 1), ("FLY_ONLY", 2), ("ALL", 3)]
+                )? as u8
+            ),
+            obstacle: field!(
+                "_keepCurrentObstacleLike",
+                "_isObstacleLike",
+                o.bool("_isObstacleLike")?
+            ),
+            high: field!(
+                "_keepCurrentHeightType",
+                "_heightType",
+                one_of(
+                    o,
+                    "_heightType",
+                    &[("HIGHLAND", true), ("LOWLAND", false)],
+                    Data("require HeightType")
+                )?
+            ),
+            overlap: field!(
+                "_keepCurrentOverlapHeight",
+                "_overlapHeight",
+                o.float("_overlapHeight")?
+            ),
+        })
+    };
+    Ok(Box::new(Live::Rewrite {
+        owner: o.bool("_useOwnerRootTile")?,
+        old: o.bool("_useTargetOldTile")?,
+        kill: o.bool("_killLocatedIfNotBuildable")?,
+        edit,
+    }))
+}
+pub(in crate::parts) fn switch(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let op = match o.string("_operation")? {
+        "INDEX" => Operation::Index(o.int("_modeIndex")?),
+        "DEC_INDEX" => Operation::Dec(o.string("_decBbKey")?.into()),
+        "FLIP_BOOL" => Operation::Flip,
+        _ => return Err(o.reject("_operation", Data("require dynamic tile operation"))),
+    };
+    let reed = o.bool("_specifyTileType")? && o.string("_tileType")? == "REED_TILE";
+    o.leave(&["_modeIndex", "_decBbKey", "_tileType"]);
+    Ok(Box::new(Live::Switch {
+        owner: o.bool("_useOwnerRootTile")?,
+        reed,
+        result: o.bool("_useSwitchResult")?,
+        op,
+    }))
+}
+pub(in crate::parts) fn trigger(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let keys = if o.bool("_isTriggerSpecificTiles")? {
+        Some(o.words("_tileKeys")?)
+    } else {
+        o.leave(&["_tileKeys"]);
+        None
+    };
+    Ok(Box::new(Live::Trigger(
+        target(o, "_sourceType")?,
+        o.string("_rangeId")?.into(),
+        keys,
+    )))
+}
+fn compare(cond: &[bool; 3], lhs: Fp, rhs: Fp) -> bool {
+    cond[if lhs.below(rhs) {
+        0
+    } else if lhs.above(rhs) {
+        2
+    } else {
+        1
+    }]
+}
+fn base(table: &[f32], p: Fp) -> f32 {
+    let index = (p * Fp::from(100)).round().as_int();
+    if index < 0 {
+        return 0.;
+    }
+    table
+        .get(index as usize)
+        .or_else(|| table.last())
+        .copied()
+        .unwrap_or_default()
+}
+impl ActionNode for Live {
+    fn allowed_source(&self) -> SourceType {
+        if matches!(self, Self::Progress(..)) {
+            BUFF
+        } else {
+            ALL
+        }
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        me: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        match self {
+            Self::Prd(prob, literal, from) => {
+                if literal.is_empty() && from.is_empty() {
+                    return false;
+                }
+                let p = b.fp(board, prob, 0.);
+                if p.at_most(Fp::from(0)) {
+                    return false;
+                }
+                let rate = base(&b.game().unwrap().run.prd, p);
+                if rate <= 0. {
+                    return false;
+                }
+                let key = if from.is_empty() {
+                    literal
+                } else {
+                    b.board(board).text(from).unwrap_or(literal)
+                };
+                if key.is_empty() {
+                    return false;
+                }
+                let key = format!("prd#{key}");
+                // 32860DC shares the counter on LEVEL, not RandomExtensions' private PRD map.
+                let level = b.global_board(2);
+                let next = b.board(Some(&level)).int(&key).unwrap_or(0).wrapping_add(1);
+                let hit = b.random_imp().dice(rate * next as f32).hit;
+                b.write(
+                    Some(&level),
+                    &key,
+                    Number(if hit { 0. } else { next as f32 }),
+                );
+                hit
+            }
+            Self::Cost(key, negative, cond) => {
+                let side = b
+                    .action_target(s, Target::BuffSource)
+                    .filter(|&id| b.is_character(id))
+                    .map_or(PlayerSide::Default, |id| b.unit(id).player_side);
+                let p = b.game().unwrap().player(side);
+                let amount = b.fp(board, key, 0.);
+                let amount = amount.max(-amount);
+                if *negative {
+                    compare(cond, Fp::from(p.cost) - amount, Fp::from(p.min_cost))
+                } else {
+                    compare(cond, Fp::from(p.cost), amount)
+                }
+            }
+            Self::Progress(who, key, cond) => {
+                if b.action_target(s, *who).is_none() {
+                    return false;
+                }
+                let input = b.board(board).number(key);
+                let value = me.value(b, Fp::from(1));
+                if let Some(n) = input {
+                    *value = Fp::from_float(n)
+                }
+                let threshold = *value;
+                let scheduler = b.scheduler(b.current_sid());
+                // 32D0F14 counts finishes, unlike the killed ratio of the mode.
+                let ratio = if scheduler.total == 0 {
+                    Fp::from(0)
+                } else {
+                    Fp::from(scheduler.counts.finished) / Fp::from(scheduler.total)
+                };
+                compare(cond, ratio, threshold)
+            }
+            Self::Resource(who, full) => b
+                .action_target(s, *who)
+                .is_some_and(|id| Sandbox::has_resource(b, id, *full)),
+            Self::Placed(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| Sandbox::placed(b, id)),
+            Self::Rewrite {
+                owner,
+                old,
+                kill,
+                edit,
+            } => {
+                let at = if *owner || *old {
+                    b.action_target(s, Target::BuffOwner).and_then(|id| {
+                        if *owner {
+                            b.root_tile(id)
+                        } else if b.is_enemy(id) {
+                            b.enemy(id).old_tile
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    s.tile
+                };
+                let Some(at) = at else { return false };
+                let ok = if let Some(e) = edit {
+                    let mut tile = b.tile(at).clone();
+                    if let Some(mask) = e.advanced {
+                        tile.conditions = mask
+                    }
+                    if let Some(mask) = e.pass {
+                        tile.passable = mask
+                    }
+                    if let Some(build) = e.build {
+                        tile.buildable = build
+                    }
+                    if let Some(high) = e.high {
+                        tile.highland = high
+                    }
+                    if let Some(block) = e.obstacle {
+                        tile.cost = tile.class.move_cost(block)
+                    }
+                    let ok = b.try_tile(at, tile, e.obstacle == Some(true));
+                    if let Some(h) = e.overlap.filter(|_| ok) {
+                        b.tile_mut(at).overlap_height = Some(h)
+                    }
+                    ok
+                } else {
+                    b.restore_tile(at);
+                    true
+                };
+                if let Some(id) = b
+                    .bottom(at)
+                    .filter(|&id| *kill && !b.located_buildable(at, id))
+                {
+                    b.suicide(id, true, true);
+                }
+                ok
+            }
+            Self::Switch {
+                owner,
+                reed,
+                result,
+                op,
+            } => {
+                let at = if *owner {
+                    b.action_target(s, Target::BuffOwner)
+                        .and_then(|id| b.root_tile(id))
+                } else {
+                    s.tile
+                };
+                let Some(at) = at else { return false };
+                let Some(mode) = b.tile_mode(at) else {
+                    return false;
+                };
+                if *reed && b.tile(at).terrain.as_ref().unwrap().reed.is_none() {
+                    return false;
+                }
+                let next = match op {
+                    Operation::Index(n) => *n,
+                    Operation::Flip => (mode as i32 + 1) % 2,
+                    Operation::Dec(key) => (mode as i32)
+                        .wrapping_sub(if key.is_empty() {
+                            1
+                        } else {
+                            b.board(board).int(key).unwrap_or(1)
+                        })
+                        .max(0),
+                };
+                b.switch_tile(at, next as usize) || !result
+            }
+            Self::Trigger(who, range, keys) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let range = board
+                    .and_then(|v| b.board(Some(v)).text("range_id"))
+                    .unwrap_or(range);
+                if !b.game().unwrap().run.ranges.contains_key(range) {
+                    return false;
+                }
+                for g in b.footprint(range, b.grid(id), b.unit(id).direction) {
+                    if b.on_map(g)
+                        && keys
+                            .as_ref()
+                            .is_none_or(|keys| keys.iter().any(|k| k == b.tile(g).key.as_ref()))
+                    {
+                        b.trigger_tile(g);
+                    }
+                }
+                true
+            }
+        }
+    }
+}

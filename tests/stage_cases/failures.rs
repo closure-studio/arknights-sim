@@ -87,9 +87,9 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         (
             TEMPLATES,
             format!("{START}/0/$type"),
-            class("CreateEffect"),
+            class("AssignRootTileToBB"),
             MissingPart,
-            format!("{heal}.ON_BUFF_START[0].$type: no part is registered for CreateEffect"),
+            format!("{heal}.ON_BUFF_START[0].$type: no part is registered for AssignRootTileToBB"),
         ),
         (
             TEMPLATES,

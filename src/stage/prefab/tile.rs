@@ -2,10 +2,12 @@
 use super::common::short;
 use super::*;
 use crate::engine::OptionsData;
+use crate::parts::tile::{BEHAVIOURS, TileClass};
 use crate::read::Rule::Levels;
 
 pub(crate) struct Definition {
     pub class: Arc<dyn TileClass>,
+    pub behaviours: Arc<[Arc<dyn TileClass>]>,
     pub inject: bool,
     pub grants: Option<Grants>,
 }
@@ -113,18 +115,11 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         else {
             return Err(invalid());
         };
-        if *k != key
-            || base.name != "ReedTile"
-                && (h.nodes.len() != 1
-                    || h.components
-                        .values()
-                        .filter(|c| c.name != "Transform")
-                        .count()
-                        != 1)
-        {
+        if *k != key || base.name != "ReedTile" && h.nodes.len() != 1 {
             return Err(invalid());
         }
         let own = &f.below(&format!(" {}.", short(base.name)));
+        let mut behaviours = vec![];
         let mut range = None;
         if base.name == "ReedTile" {
             range = Some(
@@ -172,6 +167,12 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                 c.data.close(own);
                 continue;
             }
+            if let Some(read) = crate::parts::find(BEHAVIOURS, c.name) {
+                let part = &f.below(&format!(" {}.", short(c.name)));
+                behaviours.push(read(&mut Raw(part, &c.data))?);
+                c.data.close(part);
+                continue;
+            }
             return Err(own.reject(c.name, Levels("require a registered tile behaviour")));
         }
         base.data.flags(own, Levels, &[("_mapLayer", 0)]);
@@ -181,9 +182,11 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             .declares("_targetOptions")
             .then(|| grants(own, base))
             .transpose()?;
+        let class = class(&mut Raw(own, &base.data))?;
         base.data.close(own);
         Ok(Definition {
-            class: class.clone(),
+            class,
+            behaviours: behaviours.into(),
             inject,
             grants,
         })

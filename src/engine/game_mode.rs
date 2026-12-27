@@ -1,7 +1,7 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use super::scheduler::{
-    ActionRef, Completed, Done, Input, MAIN, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
+    ActionRef, Completed, Done, Input, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
 };
 use crate::stage::{GridPosition, enemy::EnemyEntry};
 use std::sync::Arc;
@@ -304,7 +304,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         None
     }
     fn complete_progress(&self, b: &BattleController) -> f32 {
-        b.scheduler(MAIN).progress()
+        b.scheduler(b.current_sid()).progress()
     }
     fn kind(&self) -> i32 {
         0

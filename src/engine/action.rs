@@ -103,6 +103,18 @@ pub(crate) struct NodeRef<'a> {
 }
 
 impl NodeRef<'_> {
+    pub(crate) fn value(self, b: &mut BattleController, initial: Fp) -> &mut Fp {
+        let values = &mut b.running_game().node_values;
+        let node = &self.list.0[self.index];
+        let index = values
+            .iter()
+            .position(|(n, _)| Arc::ptr_eq(n, node))
+            .unwrap_or_else(|| {
+                values.push((node.clone(), initial));
+                values.len() - 1
+            });
+        &mut values[index].1
+    }
     /// Runs the node as a condition of another one: nothing asks for its source or its condition.
     pub fn execute(
         self,

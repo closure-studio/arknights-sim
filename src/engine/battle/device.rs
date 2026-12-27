@@ -4,24 +4,104 @@ use crate::engine::{Arg, BattleEvent, HpSwitches, ObjectPtr};
 use crate::stage::{GridPosition as Grid, Tile};
 
 impl BattleController {
-    /// Tile.RewriteOptions 299A100. The passable tiles change at once, and the ways once the batch is over. Another
-    /// cost makes those anew that walk, with the same passable mask too. Returns what has changed.
-    pub(super) fn rewrite_tile(&mut self, at: Grid, tile: Tile) -> u8 {
-        let batching = self.stage().routes.batching;
+    pub(crate) fn tile_mut(&mut self, at: Grid) -> &mut Tile {
+        self.running_game().stage.map.tile_mut(at)
+    }
+    pub(crate) fn advanced_mask(&mut self, at: Grid, mask: i32, add: bool, check_default: bool) {
+        let bits = &mut self.tile_mut(at).conditions;
+        let hidden = *bits == 16;
+        *bits = if add { *bits | mask } else { *bits & !mask };
+        if check_default {
+            *bits = if *bits == 0 || *bits == 1 {
+                1
+            } else {
+                *bits & !1
+            };
+        }
+        if hidden != (*bits == 16) {
+            self.refresh_shared(at);
+        }
+    }
+    pub(crate) fn overwrite_buildable(&mut self, at: Grid, build: i32) {
+        // 2986188: unlike an options rewrite this changes the restore point too.
+        std::sync::Arc::make_mut(&mut self.running_game().run)
+            .stage
+            .map
+            .tile_mut(at)
+            .buildable = build;
+        self.tile_mut(at).buildable = build;
+    }
+    fn rewrite_tile(&mut self, at: Grid, tile: Tile, rollback: Option<u8>) -> u8 {
+        let hidden = self.tile(at).conditions == 16;
         let stage = &mut self.running_game().stage;
         let own = stage.map.tile_mut(at);
-        let changed =
-            (own.passable ^ tile.passable) & 3 | u8::from(own.move_cost(0) != tile.move_cost(0));
-        *own = tile;
+        let changed = rollback.unwrap_or_else(|| {
+            (own.passable ^ tile.passable) & 3 | u8::from(own.move_cost(0) != tile.move_cost(0))
+        });
+        own.passable = tile.passable;
+        own.buildable = tile.buildable;
+        own.conditions = tile.conditions;
+        own.highland = tile.highland;
+        own.cost = tile.cost;
+        if hidden != (tile.conditions == 16) {
+            self.refresh_shared(at);
+        }
+        let stage = &mut self.running_game().stage;
         stage.routes.dirty(changed);
-        if !batching {
+        if !stage.routes.batching {
             stage.routes.update_dirty(&stage.map);
         }
         changed
     }
-    pub(super) fn restore_token_tile(&mut self, at: Grid) {
-        let tile = self.running_game().run.stage.map.tile(at).clone();
-        self.rewrite_tile(at, tile);
+    pub(crate) fn try_tile(&mut self, at: Grid, tile: Tile, allow: bool) -> bool {
+        let changed = self.rewrite_tile(at, tile, None);
+        let stage = self.stage();
+        if changed == 0
+            || stage.routes.batching
+            || allow
+            || stage
+                .routes
+                .all_reachable(&stage.map, true, stage.ignore_start)
+        {
+            return true;
+        }
+        // 299A0B4 rechecks the rejected edit's modes, not a second diff against the origin.
+        let origin = self.game().unwrap().run.stage.map.tile(at).clone();
+        self.rewrite_tile(at, origin, Some(changed));
+        false
+    }
+    pub(crate) fn restore_tile(&mut self, at: Grid) {
+        let origin = self.game().unwrap().run.stage.map.tile(at).clone();
+        self.rewrite_tile(at, origin, None);
+        if let Some(id) = self
+            .occupants(at)
+            .filter(|&id| self.character_data(id).is_token())
+            .last()
+            .filter(|&id| self.alive(id))
+        {
+            self.write_token_tile(id, at, false);
+        }
+    }
+    pub(super) fn restore_token_tile(&mut self, id: Id, at: Grid) {
+        let mut tile = self.game().unwrap().run.stage.map.tile(at).clone();
+        let u = self.unit(id);
+        if let Some(change) = u.combat.modes[u.mode].tile {
+            // 299B568 restores only the fields that the departing token took over.
+            let current = self.tile(at);
+            if change.advanced.is_none() {
+                tile.conditions = current.conditions;
+            }
+            if change.passable.is_none() {
+                tile.passable = current.passable;
+            }
+            if change.buildable.is_none() {
+                tile.buildable = current.buildable;
+            }
+            if change.rewrite_height {
+                self.tile_mut(at).overlap_height = None;
+            }
+        }
+        self.rewrite_tile(at, tile, None);
     }
     /// 29986D4 / 2999F40: on rejection restore the map's original, not the preceding edit.
     pub(super) fn write_token_tile(&mut self, id: Id, at: Grid, switching: bool) -> bool {
@@ -50,21 +130,10 @@ impl BattleController {
             tile.conditions = change.advanced.unwrap_or(tile.conditions);
         }
         tile.highland = change.highland.unwrap_or(tile.highland);
-        tile.overlap_height = change.height.or(tile.overlap_height);
-        let changed = self.rewrite_tile(at, tile);
-        // 299A054-7C.
-        let stage = self.stage();
-        if changed == 0
-            || stage.routes.batching
-            || allow
-            || stage
-                .routes
-                .all_reachable(&stage.map, true, stage.ignore_start)
-        {
-            return true;
+        if let Some(h) = change.height {
+            self.tile_mut(at).overlap_height = Some(h);
         }
-        self.restore_token_tile(at);
-        false
+        self.try_tile(at, tile, allow)
     }
     // 2BAD6DC and 2BACED0: a mode change does not repeat the original placement.
     pub(crate) fn refresh_token_tiles(&mut self, id: Id) {
@@ -194,6 +263,7 @@ impl BattleController {
         }
         self.mode.clone().tile_rally(self, id, true);
         self.retry_globals(id, false);
+        self.tile_reborn(self.grid(id), id);
         self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
         self.restart_main_trigger(id);
         self.grant_deck_buffs(id, true);

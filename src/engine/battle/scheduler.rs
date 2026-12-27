@@ -222,6 +222,25 @@ impl B {
     pub(crate) fn critical_pause(&self) -> bool {
         self.game().is_some_and(|g| g.driver.critical.is_some())
     }
+    pub(crate) fn current_sid(&self) -> Sid {
+        if !self.mode.multi_layer() {
+            return MAIN;
+        }
+        let game = self.game().unwrap();
+        let layer = self
+            .context
+            .0
+            .top
+            .source
+            .and_then(|p| p.lock(self))
+            .map_or(game.inputs.camera_layer, |id| self.unit(id).map_layer);
+        // 2A42920 searches sub-schedulers only, even when the main snapshot has this layer.
+        game.driver
+            .slots
+            .iter()
+            .find(|s| s.index != MAIN && s.snapshot.layer == layer)
+            .map_or(MAIN, |s| s.index)
+    }
     pub(crate) fn scheduler(&self, s: Sid) -> &Scheduler {
         self.game()
             .unwrap()

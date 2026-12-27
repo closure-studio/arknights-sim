@@ -2,7 +2,7 @@
 use super::{Site, one_of, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController as B, GameResult, scheduler::MAIN};
+use crate::engine::{BattleController as B, GameResult};
 use crate::read::{Object, Result, Rule::Data};
 use std::sync::Arc;
 
@@ -189,7 +189,9 @@ impl ActionNode for BranchSpawn {
         };
         // 32A12D4: Survival uses one phase and a shared serial, not one pick per index.
         if self.all && self.branch.is_none() {
-            let Some(ids) = b.spawn_branch_phase(MAIN, &key, Some(&replace), &self.spawn) else {
+            let Some(ids) =
+                b.spawn_branch_phase(b.current_sid(), &key, Some(&replace), &self.spawn)
+            else {
                 return false;
             };
             for &id in &ids {
@@ -199,7 +201,7 @@ impl ActionNode for BranchSpawn {
         }
         let spawn = |b: &mut B, i| {
             let Some(id) = b.spawn_branch_route(
-                MAIN,
+                b.current_sid(),
                 &key,
                 i,
                 crate::engine::scheduler::Pick::Next(true),
@@ -253,21 +255,22 @@ impl ActionNode for Control {
                     return false;
                 }
                 return (cap >= 0 && b.tables().of_type(true).len() >= cap as usize)
-                    || b.start_branch(MAIN, &key, Pick::Next(loops), false);
+                    || b.start_branch(b.current_sid(), &key, Pick::Next(loops), false);
             }
             Random(once, block) => {
                 let Some(key) = b.board(board).text("branch_id").map(str::to_owned) else {
                     return false;
                 };
-                return b.game().is_some() && b.start_branch(MAIN, &key, Pick::Random(once), block);
+                return b.game().is_some()
+                    && b.start_branch(b.current_sid(), &key, Pick::Random(once), block);
             }
-            Skip(skip) => b.scheduler_mut(MAIN).skip_branch = skip,
+            Skip(skip) => b.scheduler_mut(b.current_sid()).skip_branch = skip,
             // 3362538: duplicate the data even for a transient route.
             Route(t, ref key, ref index, cache) => {
                 let Some(id) = enemy(b, t) else { return false };
                 let key = b.board(board).text(key).unwrap_or_default().to_owned();
                 let index = b.board(board).int(index).unwrap_or_default();
-                let Some((r, _)) = b.branch_route(MAIN, &key, index) else {
+                let Some((r, _)) = b.branch_route(b.current_sid(), &key, index) else {
                     b.spawn_error(&key);
                     return false;
                 };
@@ -291,10 +294,10 @@ impl ActionNode for Control {
                 }
                 b.finish_game(GameResult::Win, false, None);
             }
-            Block(ref key, add) => b.scheduler_mut(MAIN).block_finish(key, add),
+            Block(ref key, add) => b.scheduler_mut(b.current_sid()).block_finish(key, add),
             Mark(t) => {
                 if let Some(id) = enemy(b, t) {
-                    b.mark_enemy_killed(MAIN, id, true);
+                    b.mark_enemy_killed(b.current_sid(), id, true);
                     b.enemy_mut(id).unharmful = true;
                 }
             }
@@ -310,12 +313,13 @@ impl ActionNode for Control {
                     return true;
                 }
                 let n = after(b, delta);
+                let sid = b.current_sid();
                 if all || policy == Some(true) {
-                    b.scheduler_mut(MAIN).track_all(n);
+                    b.scheduler_mut(sid).track_all(n);
                 } else if let Some(id) = enemy(b, source).filter(|_| track) {
-                    b.scheduler_mut(MAIN).track_next(id, n);
+                    b.scheduler_mut(sid).track_next(id, n);
                 }
-                let sc = b.scheduler_mut(MAIN);
+                let sc = b.scheduler_mut(sid);
                 sc.finish_current_wave(false);
                 if skip {
                     sc.skip_current_wave();
@@ -329,20 +333,21 @@ impl ActionNode for Control {
                 delta,
             } => {
                 if let Some(id) = enemy(b, source) {
-                    b.scheduler_mut(MAIN).release(id, remove);
+                    let sid = b.current_sid();
+                    b.scheduler_mut(sid).release(id, remove);
                     if next || specific {
                         let n = after(b, delta);
                         if next {
-                            b.scheduler_mut(MAIN).track_next(id, n);
+                            b.scheduler_mut(sid).track_next(id, n);
                         } else {
-                            b.scheduler_mut(MAIN).track_specific(id, n);
+                            b.scheduler_mut(sid).track_specific(id, n);
                         }
                     }
                 }
             }
             Later(t, n) => {
                 if let Some(id) = enemy(b, t) {
-                    b.scheduler_mut(MAIN).track_next(id, n.max(1));
+                    b.scheduler_mut(b.current_sid()).track_next(id, n.max(1));
                 }
             }
         }

@@ -2,10 +2,7 @@
 mod bindings;
 #[cfg(test)]
 mod tests;
-use super::{
-    BattleController as B,
-    scheduler::{MAIN, Pick},
-};
+use super::{BattleController as B, scheduler::Pick};
 use crate::engine::PlayerSide;
 use crate::engine::{
     BattleEvent, Blackboard, BoardRef, Fp, GameResult, InstanceId, Listener, ObjectPtr,
@@ -359,7 +356,7 @@ impl B {
         data.checkpoints.reverse();
         let route = self.generate_route(data);
         let Some(ship) = self.spawn_with_host_route(
-            MAIN,
+            self.current_sid(),
             &enemy,
             route,
             Some(port),
@@ -417,7 +414,7 @@ impl B {
                     .text(&branch.key)
                     .unwrap_or(&branch.default)
                     .to_owned();
-                self.start_branch(MAIN, &key, Pick::Next(branch.loops), false);
+                self.start_branch(self.current_sid(), &key, Pick::Next(branch.loops), false);
             }
         }
     }

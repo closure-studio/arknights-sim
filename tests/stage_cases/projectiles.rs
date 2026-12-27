@@ -144,12 +144,12 @@ fn a_projectile_is_refused_only_by_a_field_that_nobody_executes() {
         (PROJECTILE, "_stopWhenSourceInvalid", json!(1), ""),
         (PROJECTILE, "_alwaysHitTraceTargetInTheEnd", json!(0), ""),
         (PROJECTILE, "_alwaysReachInTheEnd", json!(1), ""),
-        // How often an effect draws from the stream that this delay is from is not known.
+        // 29E49C4 shares the stream with factory draws; the export lacks the index.
         (
             PROJECTILE,
             "_randomDelayToBorn",
             bits(1.),
-            "require how many numbers this effect draws before the birth",
+            "require effect_index.json",
         ),
         (MOVEMENT, "_forceReachedWhenTimeup", json!(0), ""),
         (MOVEMENT, "_awayFromSourceAsDirection", json!(1), ""),

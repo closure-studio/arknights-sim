@@ -27,10 +27,7 @@ fn wiring_split_waits_on_the_child_clock_and_releases_the_header() {
     b.level_event("start", id, None);
     assert_eq!(b.scripts.jobs[0].len(), 1);
 }
-use super::{
-    BattleController as B,
-    scheduler::{MAIN, summon::RouteSpawn},
-};
+use super::{BattleController as B, scheduler::summon::RouteSpawn};
 use crate::engine::{Fp, GameResult, InstanceId, ObjectPtr, PlayerSide};
 use crate::stage::{
     route::RouteData,
@@ -279,7 +276,7 @@ impl B {
                 Op::Spawn(key, from, to, mode) => {
                     if self.on_map(*from) && self.on_map(*to) {
                         self.spawn_array(
-                            MAIN,
+                            self.current_sid(),
                             key,
                             None,
                             RouteData::new(*mode, *from, *to),

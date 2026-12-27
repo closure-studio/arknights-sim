@@ -435,7 +435,7 @@ fn an_eliminated_projectile_ends_with_its_own_list_alone() {
     // Without a main effect nobody can (29E5F7C), unless the prefab says so itself.
     for (own, can) in [(None, false), (Some(true), true)] {
         let mut data = made("other", simple(5.), vec![moves(1.)]);
-        (data.base.shown, data.base.eliminatable) = (false, own);
+        (data.base.main, data.base.eliminatable) = (None, own);
         let id = fire(&mut b, &a, &Arc::new(data), enemy);
         assert_eq!((b.eliminate(id), b.shot(id).stopped), (can, can));
     }

@@ -78,7 +78,7 @@ pub(super) fn base_fields() -> BaseFields {
         delay: 0.,
         delay_key: None,
         keep: -1.,
-        shown: true,
+        main: Some("main".into()),
         fix_left: true,
         reached_event: false,
         eliminatable: None,

@@ -39,7 +39,7 @@ impl Prohibit {
         let old = std::mem::take(b.ability_mut(a).own.get_mut::<ManagedTiles>());
         if let Some(checker) = old.checker {
             for at in old.occupied {
-                b.tile_handler(at, &checker, false);
+                b.build_checker(at, &checker, false);
             }
         }
     }
@@ -64,8 +64,8 @@ impl AbilityClass for Prohibit {
         if b.ability(a).own.get::<ManagedTiles>().root == Some(root) {
             return;
         }
-        Self::clear(b, a);
-        let checker: Arc<dyn crate::parts::tile::TileHandler> = Arc::new(BlockEmpty);
+        let old = std::mem::take(b.ability_mut(a).own.get_mut::<ManagedTiles>());
+        let checker = old.checker.unwrap_or_else(|| Arc::new(BlockEmpty));
         let mut occupied = vec![];
         for g in &self.0 {
             let at = crate::stage::GridPosition {
@@ -73,9 +73,14 @@ impl AbilityClass for Prohibit {
                 col: root.col + g.col,
             };
             if b.on_map(at) && !occupied.contains(&at) {
-                b.tile_handler(at, &checker, true);
                 occupied.push(at);
             }
+        }
+        for &at in old.occupied.iter().rev().filter(|g| !occupied.contains(g)) {
+            b.build_checker(at, &checker, false);
+        }
+        for &at in occupied.iter().filter(|g| !old.occupied.contains(g)) {
+            b.build_checker(at, &checker, true);
         }
         *b.ability_mut(a).own.get_mut() = ManagedTiles {
             root: Some(root),

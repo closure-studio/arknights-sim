@@ -250,7 +250,7 @@ impl BattleController {
             .movement
             .is_some_and(|at| shot.parts[at].class.adjustable() == Some(true));
         let base = &shot.data.base;
-        shot.adjustable = moves && base.adjustable.unwrap_or(base.shown);
+        shot.adjustable = moves && base.adjustable.unwrap_or(base.main.is_some());
         shot.eliminatable = base.eliminatable.unwrap_or(shot.adjustable);
         let (key, most) = (base.delay_key.clone(), base.delay);
         let board = shot.payload.board.clone();
@@ -314,6 +314,17 @@ impl BattleController {
     /// OnProjectileBorn 29EB028.
     fn shot_born(&mut self, id: InstanceId) {
         self.born(id, |battle, id| {
+            // 29E49C4/29EB0D8: the delay has elapsed, but born actions have not run yet.
+            if let Some((main, index)) = battle
+                .shot(id)
+                .data
+                .base
+                .main
+                .clone()
+                .zip(battle.game().unwrap().run.effects.clone())
+            {
+                index.create(battle, &main, battle.shot_source(id), None, false);
+            }
             battle.run_shot_actions(id, ProjectileEvent::Born, None);
             if let Some(source) = battle
                 .shot_source(id)

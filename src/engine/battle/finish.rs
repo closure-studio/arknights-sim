@@ -95,7 +95,13 @@ impl B {
         let mode = self.mode.clone();
         for row in 0..height {
             for col in 0..width {
-                mode.tile_event(self, GridPosition { row, col }, self.current_event(event));
+                let g = GridPosition { row, col };
+                self.tile_parts(g, |part, b| match event {
+                    ModuleEvent::Start => part.start(b, g),
+                    ModuleEvent::Over(_) => part.end(b, g),
+                    _ => unreachable!(),
+                });
+                mode.tile_event(self, g, self.current_event(event));
             }
         }
     }

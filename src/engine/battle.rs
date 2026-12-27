@@ -73,6 +73,8 @@ mod heal_tests;
 mod lifecycle;
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod live_tests;
 mod modifier;
 #[cfg(test)]
 mod modifier_tests;
@@ -204,7 +206,8 @@ pub struct Game {
     attack_ranges: Vec<target::AttackTiles>,
     operations: operation::Operations,
     loading: bool,
-    tile_handlers: crate::parts::tile::Handlers,
+    pub(crate) inputs: Arc<crate::parts::mode::Inputs>,
+    pub(crate) node_values: Vec<(Arc<dyn super::action::ActionNode>, Fp)>,
     slots: std::collections::BTreeMap<(i32, i32), Vec<super::ObjectPtr>>,
     sp_groups: Vec<Vec<super::ObjectPtr>>,
     character_pool: std::collections::BTreeMap<String, Vec<(InstanceId, Kept)>>,
@@ -216,8 +219,6 @@ pub struct Game {
     settlement: finish::Settlement,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
-    /// By their tile.
-    belts: BTreeMap<(i32, i32), Vec<Arc<dyn movement::Belt>>>,
     /// By the key of its prefab, the pooled objects of enemies. The last one to come is the first to go
     /// (49FD008, 49FC54C).
     pooled: BTreeMap<Arc<str>, Vec<Kept>>,
@@ -429,13 +430,13 @@ impl BattleController {
         self.game = Some(Game {
             map_random,
             on_tiles: OnTiles::default(),
-            belts: BTreeMap::new(),
+            inputs: run.inputs.clone(),
             pooled: BTreeMap::new(),
             players: player::Players::new(&run),
             attack_ranges: Vec::new(),
             operations: operation::Operations::new(replay),
             loading: true,
-            tile_handlers: Default::default(),
+            node_values: vec![],
             slots: Default::default(),
             sp_groups: Vec::new(),
             character_pool: Default::default(),

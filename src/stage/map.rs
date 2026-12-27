@@ -52,6 +52,7 @@ pub(crate) struct Tile {
     pub(crate) terrain: Option<Arc<super::effects::Terrain>>,
     pub(crate) key: Arc<str>,
     pub(crate) class: Arc<dyn TileClass>,
+    pub(crate) behaviours: Arc<[Arc<dyn TileClass>]>,
     pub(crate) passable: u8,
     /// m_gotoDirectionalPassableMask by [`MotionMode`]: a bit for each of [`FOUR`] in which one can go on.
     pub(crate) goes: [u8; 2],
@@ -80,7 +81,7 @@ pub(crate) struct Tile {
     pub(crate) trench: bool,
     /// Whether an enemy that waits only at its start waits here (2B7CB28).
     pub(crate) starts: bool,
-    /// m_baseHeight, and how far it has risen (dynamicPositionDelta). The prefab of an admitted one has neither.
+    /// m_baseHeight and dynamicPositionDelta.
     pub(crate) height: f32,
     pub(crate) rise: f32,
 }
@@ -259,6 +260,7 @@ impl TileMap {
             terrain: None,
             key: "tile_road".into(),
             class: Arc::new(crate::parts::tile::Plain),
+            behaviours: Arc::default(),
             passable: 3,
             goes: [15; 2],
             layer: PlayerSide::Default,

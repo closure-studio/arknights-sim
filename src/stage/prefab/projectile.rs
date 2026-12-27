@@ -235,14 +235,23 @@ impl<'a> Row<'_, 'a, '_> {
         );
         let effect = self.raw().word("_mainEffect")?;
         let (delay, delay_key) = (delay?, delay_key?);
-        // The draws of its effects come before that of the delay, from the same numbers, and no effect
-        // is exported.
-        if delay > 0. || delay_key.is_some() {
-            let effect = effect.as_deref().unwrap_or("EffectBehaviour");
-            let rule = "require how many numbers this effect draws before the birth";
-            return Err(self
-                .f
-                .reject(&format!("_randomDelayToBorn {effect}"), Projectiles(rule)));
+        match &self.prefabs.effects {
+            None if delay > 0. || delay_key.is_some() => {
+                let key = effect.as_deref().unwrap_or("EffectBehaviour");
+                return Err(self.f.reject(
+                    &format!("_randomDelayToBorn {key}"),
+                    Projectiles("require effect_index.json"),
+                ));
+            }
+            Some(index) => {
+                if let Some(key) = effect.as_ref().filter(|key| !index.knows(key)) {
+                    return Err(self.f.reject(
+                        &format!("_mainEffect {key}"),
+                        Projectiles("require an entry in effect_index.json"),
+                    ));
+                }
+            }
+            None => {}
         }
         let kind = self.raw().whole("_projectileType")?;
         let rule = Data("require DEFAULT (0) or ALCHEMY_UNIT (1)");
@@ -253,7 +262,7 @@ impl<'a> Row<'_, 'a, '_> {
             delay,
             delay_key: delay_key.map(Into::into),
             keep: self.time("_keepAlreadyHitTime")?,
-            shown: effect.is_some(),
+            main: effect.map(Into::into),
             fix_left: self.raw().truth("_fixDealHitTargetLeft")?,
             reached_event: self.raw().truth("_fireProjectileReachedEvent")?,
             eliminatable: self.outer("_eliminatableStatus")?,
