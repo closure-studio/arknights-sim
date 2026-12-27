@@ -640,15 +640,45 @@ fn parse_record(line: &str) -> Result<(Option<Phase>, Event), &'static str> {
 /// Compares the records pairwise in order. A kind the simulator does not emit yet is an
 /// ordinary difference.
 pub fn compare(expected: &[Record], actual: &[Record]) -> Option<Difference> {
-    (0..expected.len().max(actual.len())).find_map(|i| {
-        let ordinal = i + 1;
-        match (expected.get(i), actual.get(i)) {
-            (Some(e), Some(a)) => e.change(a).map(|change| e.difference(ordinal, change)),
-            (Some(e), None) => Some(e.difference(ordinal, ("record", e.text(), ABSENT.into()))),
-            (None, Some(a)) => Some(a.difference(ordinal, ("record", ABSENT.into(), a.text()))),
-            (None, None) => unreachable!("i is below the longer length"),
+    first_change(expected.iter().enumerate(), actual.iter().enumerate())
+}
+
+fn first_change<'a>(
+    mut expected: impl Iterator<Item = (usize, &'a Record)>,
+    mut actual: impl Iterator<Item = (usize, &'a Record)>,
+) -> Option<Difference> {
+    loop {
+        match (expected.next(), actual.next()) {
+            (Some((i, e)), Some((_, a))) => {
+                if let Some(change) = e.change(a) {
+                    return Some(e.difference(i + 1, change));
+                }
+            }
+            (Some((i, e)), None) => {
+                return Some(e.difference(i + 1, ("record", e.text(), ABSENT.into())));
+            }
+            (None, Some((i, a))) => {
+                return Some(a.difference(i + 1, ("record", ABSENT.into(), a.text())));
+            }
+            (None, None) => return None,
         }
-    })
+    }
+}
+
+// Compare each UID's subsequence independently: one missing event must not shift other units.
+fn unit_differences(expected: &[Record], actual: &[Record]) -> Vec<Difference> {
+    let mut groups = std::collections::BTreeMap::<_, [Vec<_>; 2]>::new();
+    for (side, records) in [expected, actual].into_iter().enumerate() {
+        for (i, record) in records.iter().enumerate() {
+            if let Some(uid) = record.event.uid() {
+                groups.entry(uid).or_default()[side].push((i, record));
+            }
+        }
+    }
+    groups
+        .into_values()
+        .filter_map(|[e, a]| first_change(e.into_iter(), a.into_iter()))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -713,10 +743,37 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
     }
     let actual = battle.trace().expect("recording starts before start_game");
     if let Some(difference) = compare(&reference.records, actual) {
+        for unit in unit_differences(&reference.records, actual) {
+            eprintln!("{stage_id}: first for unit: {unit}");
+        }
         return Err(ReplayError::Difference(difference));
     }
     if !finished(&battle) {
         return Err(ReplayError::Unfinished { frame: end });
     }
     Ok(())
+}
+
+#[test]
+fn first_per_unit_keeps_original_ordinals_without_cascading() {
+    let die = |uid, frame| Record {
+        frame,
+        phase: None,
+        event: Event::Die { uid },
+    };
+    let expected = [die(4, 1), die(2, 2), die(3, 3), die(3, 4)];
+    let actual = [die(2, 2), die(3, 4), die(3, 5), die(5, 6)];
+    assert_eq!(compare(&expected, &actual).unwrap().uid, Some(4));
+    let differences = unit_differences(&expected, &actual);
+    assert_eq!(differences.len(), 3);
+    assert_eq!(
+        differences
+            .iter()
+            .map(|d| (d.uid.unwrap(), d.ordinal))
+            .collect::<Vec<_>>(),
+        [(3, 3), (4, 1), (5, 4)]
+    );
+    assert_eq!(differences[0].field, "frame");
+    assert_eq!(differences[1].actual, ABSENT);
+    assert_eq!(differences[2].expected, ABSENT);
 }
