@@ -276,6 +276,23 @@ fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
 }
 
 #[test]
+fn w3_blocked_search_accepts_an_invisible_but_not_an_invincible_blocker() {
+    let (mut b, blocker, id) = blocked_pair();
+    let s = selector(
+        &mut b,
+        id,
+        "enemy/enemy_1557_trcerb",
+        -1436714187351270437,
+        &[],
+    );
+    assert_eq!(b.find_targets(&s).unwrap(), [blocker]);
+    mark(&mut b, blocker, "invisible", vec![Flag::Invisible]);
+    assert_eq!(b.find_targets(&s).unwrap(), [blocker]);
+    mark(&mut b, blocker, "invincible", vec![Flag::Invincible]);
+    assert!(b.find_targets(&s).unwrap().is_empty());
+}
+
+#[test]
 fn w3_names_are_substrings_and_rest_filters_only_unblocked_targets() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let id = enemy(&b);

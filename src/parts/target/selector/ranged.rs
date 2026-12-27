@@ -34,6 +34,7 @@ pub(in crate::parts) fn empty(_: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
 pub(in crate::parts) fn blocked(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let mut options = basic_options(3, (true, true), 7);
     options.advanced = true;
+    options.ignore_target_free = true; // BlockedSelector.get_ignoreTargetFree 2AF87FC.
     let most = f.whole("_maxTargetNum")?;
     Ok(Arc::new(Blocked {
         options: Arc::new(options),
