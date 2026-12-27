@@ -143,7 +143,57 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     }
     fn on_predefined_character_located(&self, _: &mut BattleController, _: InstanceId) {}
     /// Init (0x26D1524), which may change the seed of the battle before anything reads it.
-    fn init(&self, _random_seed: &mut i32) {}
+    fn init(&self, _: &mut BattleController, _random_seed: &mut i32) {}
+    fn preprocess_level_data(
+        &self,
+        _: &mut std::borrow::Cow<'_, serde_json::Value>,
+        _: &crate::stage::BattleInput<'_>,
+    ) {
+    }
+    fn preprocess_rune_input(&self, _: &mut Vec<serde_json::Value>) {}
+    fn preprocess_rune_data(&self, _: &mut crate::stage::rune::Rules) {}
+    fn postprocess_level_options(&self, _: &mut crate::stage::rune::Rules, _: &mut i32) {}
+    fn postprocess_rune_extra_data(
+        &self,
+        _: &mut crate::stage::rune::Rules,
+        _: &mut crate::stage::effects::Effects,
+    ) {
+    }
+    fn postprocess_map(&self, _: &mut crate::stage::map::TileMap) {}
+    fn preprocess_player_data(&self, _: &mut BattleController) {}
+    fn gather_env_systems(&self, _: &mut BattleController) -> Vec<Arc<crate::stage::effects::Env>> {
+        vec![]
+    }
+    fn gather_global_buffs(
+        &self,
+        _: &mut BattleController,
+    ) -> Vec<Arc<crate::stage::effects::Global>> {
+        vec![]
+    }
+    fn fetch_env_system_meta_data(
+        &self,
+        _: &BattleController,
+        _: &str,
+    ) -> Option<super::Blackboard> {
+        None
+    }
+    fn on_post_init(&self, _: &mut BattleController) {}
+    fn need_preprocess_predefined(&self) -> bool {
+        false
+    }
+    fn global_buff_extra(
+        &self,
+        _: &mut BattleController,
+        _: &crate::stage::effects::Global,
+        _: &mut Option<super::Blackboard>,
+    ) {
+    }
+    fn enable_global_buff_extra_data(&self) -> bool {
+        false
+    }
+    fn hook_max_units(&self) -> usize {
+        512
+    }
 
     /// OnImportantRandomReset (0x26D8330), after `randomImp` has begun anew. It may replace it.
     fn on_important_random_reset(&self, _seed: i32, _random: &mut LegacyRandom) {}
@@ -239,6 +289,9 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn complete_rank(&self, b: &BattleController) -> super::battle::finish::Rank {
         b.default_rank()
     }
+    fn enable_pause(&self, _: &BattleController) -> bool {
+        true
+    }
     fn always_win(&self, _: &BattleController) -> bool {
         false
     }
@@ -332,7 +385,6 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn allocate_enemy(&self, b: &mut BattleController, _: &str) -> Option<InstanceId> {
         Some(b.allocate(PlayerSide::Default, None))
     }
-    fn rune_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
     fn preprocess_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
     fn temporary_tile(
         &self,
@@ -396,7 +448,10 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         false
     }
     /// OnPlayerLifeToZero (0x2D92FF8), at once when no life point is left.
-    fn on_player_life_to_zero(&self, battle: &mut BattleController, _: PlayerSide) {
+    fn on_player_life_to_zero(&self, battle: &mut BattleController, side: PlayerSide) {
+        if crate::parts::mode::life_zero(battle, side) {
+            return;
+        }
         battle.finish_game(GameResult::Lose, false, None);
     }
 
@@ -428,7 +483,7 @@ fn a_game_mode_decides_the_streams_and_which_time_counts_for_the_player() {
     use std::sync::Arc;
     struct Mode;
     impl GameMode for Mode {
-        fn init(&self, random_seed: &mut i32) {
+        fn init(&self, _: &mut BattleController, random_seed: &mut i32) {
             assert_eq!(*random_seed, 5);
             *random_seed = 1;
         }
@@ -441,6 +496,7 @@ fn a_game_mode_decides_the_streams_and_which_time_counts_for_the_player() {
         }
     }
     let mut controller = BattleController::with_game_mode(Arc::new(Mode), 5, 0);
+    controller.reset_streams();
     assert_eq!(controller.random_imp().next(), 1_976_681_210);
     assert_eq!(
         controller.random_trivial().next(),

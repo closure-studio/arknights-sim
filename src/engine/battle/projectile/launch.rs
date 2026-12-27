@@ -44,7 +44,6 @@ impl BattleController {
         });
         let Some(pair) = pair else {
             let id = self.make_shot(shot, false, None);
-            self.track_chain_shot(id);
             return id;
         };
         let logic = self

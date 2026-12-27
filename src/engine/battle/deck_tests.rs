@@ -713,46 +713,15 @@ fn queued_draw_keeps_the_running_timer_and_consumes_one_at_a_time() {
 
 // 2788E54 removes just the requested reason on the first alias, not a second card.
 #[test]
-fn a_script_hides_by_key_but_the_scheduler_reveals_by_alias() {
-    use crate::stage::script::{Action, Graph, Header, Op};
+fn the_scheduler_reveals_by_alias_without_removing_other_reasons() {
     let mut run = two();
     run.squad[1].alias = "reserve".into();
-    let actions = [
-        Op::Hide("char_503_rang".into()),
-        Op::Withdraw("char_284_spot".into()),
-    ];
-    run.stage.scripts = vec![Arc::new(Graph {
-        headers: vec![Header {
-            event: "hide".into(),
-            next: 0,
-            enemy: false,
-            sender: None,
-            number: None,
-            ptr: None,
-        }],
-        actions: actions
-            .into_iter()
-            .zip(0..)
-            .map(|(op, i)| {
-                (
-                    i,
-                    Action {
-                        op,
-                        output: None,
-                        next: i + 1,
-                    },
-                )
-            })
-            .collect(),
-        getters: Default::default(),
-        values: Default::default(),
-    })];
     let mut b = start(run);
-    let spot = deploy(&mut b, 1, ROAD);
     let reserve = b.find_card(LOCAL, 2).unwrap();
     b.card_mut(reserve).reasons.insert("other".into());
-    b.level_event("hide", spot, None);
-    assert!(b.bottom(ROAD).is_none());
+    b.card_mut(reserve)
+        .reasons
+        .insert("deck_default_hidden".into());
     assert_eq!(b.card(reserve).reasons.len(), 2);
     assert!(!b.activate_predefined("char_503_rang", "deck_default_hidden"));
     assert!(b.activate_predefined("reserve", "deck_default_hidden"));
@@ -762,6 +731,34 @@ fn a_script_hides_by_key_but_the_scheduler_reveals_by_alias() {
     assert!(!b.activate_predefined("reserve", "other"));
 }
 
+#[test]
+fn wiring_visible_preset_numbers_are_live_before_the_recording_anchor() {
+    struct Preprocess;
+    impl GameMode for Preprocess {
+        fn need_preprocess_predefined(&self) -> bool {
+            true
+        }
+    }
+    let mut r = two();
+    r.squad[0].preset = true;
+    r.squad[0].member.card = 0;
+    r.squad[0].placed = Some(crate::stage::squad::Placed {
+        alias: "spot".into(),
+        tile: ROAD,
+        direction: 1,
+        hidden: false,
+    });
+    let r = Arc::new(r);
+    let mut b = BattleController::with_game_mode(Arc::new(Preprocess), 0, 0);
+    b.start_game(r.clone());
+    let id = b.bottom(ROAD).unwrap();
+    let n = b.global_counter();
+    assert_eq!(b.character(id).card_uid, 1);
+    assert_eq!(n, 6);
+    let mut c = BattleController::with_game_mode(Arc::new(Preprocess), 0, 0);
+    assert_eq!(c.start_recording_at(r, n + 10), Err(n));
+    assert_eq!(c.instance_uid(c.bottom(ROAD).unwrap()), b.instance_uid(id));
+}
 #[test]
 fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
     let mut r = two();

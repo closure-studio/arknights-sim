@@ -44,6 +44,9 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn trigger(&self, _: &mut BattleController, _: GridPosition, _: i32) {}
     fn start(&self, _: &mut BattleController, _: GridPosition) {}
     fn end(&self, _: &mut BattleController, _: GridPosition) {}
+    fn initial_mode(&self, _: &crate::stage::Tile, mode: usize) -> usize {
+        mode
+    }
     fn ticking(&self) -> bool {
         false
     }
@@ -92,6 +95,7 @@ impl TileClass for Hole {
     }
 }
 
+pub(crate) use live::Fire;
 mod live;
 pub(crate) use live::{BEHAVIOURS, New, TILES};
 

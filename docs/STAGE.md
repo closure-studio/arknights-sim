@@ -30,7 +30,7 @@ awk '
 
 ## 如何开局
 
-[src/trace.rs](../src/trace.rs) 的 `trace::replay` 是完整调用路径。参考头提供 `stageId`、战斗种子、`StartGame` 计数器、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load` 和回放沿用固定输入：默认模式 0、难度 1、组 0、无外来符文包、自动回放。内部 `Run::load_with` 接收 `BattleInput` 与 `StoryState`，三者都未公开。选关行只定位数据，不能代替本局输入。预览和临时敌人照常分配；回放对齐开始处的计数器，不反推一个加载前的计数。
+[src/trace.rs](../src/trace.rs) 的 `trace::replay` 是完整调用路径。参考头提供 `stageId`、战斗种子、`StartGame` 计数器、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load`、`Stage::load` 和回放从关卡行取 `difficulty`、`diffGroup`。`Run::load_with` 的显式 `BattleInput` 优先；它与 `StoryState` 都是内部接口。参考头没有外来符文包，走自动回放。预览、临时敌人、预置临时体和落位都在开始前分配。若已有活编号而计数器不合，回放报告第一条 `Start.counter` 差异，不平移已分配编号。
 
 **播放输入。** `BattleInput.story` 指向 `StoryState`。`playback` 按剧情键或对话信号给出 `Vec<(u32, String, Blackboard)>`，依次是从本次开播起算的固定帧偏移、命令名和参数板。第 0 帧可立即执行，同一帧保持输入顺序。最后必须有 `end`，例如 `[(2, "end", 空板)]` 表示播放到第 2 帧。缺结束、倒序、结束后还有命令或命令未登记都会拒绝。动作 2、3 的条件通过、非回放动作 11 和非回放波前后信号缺少所需记录时，加载报 `playback.<键>`；条件不通过不要求记录。动作 7 的演出另读 `opera/<key>.json`，`duration` 解锁不取消未到时的节点。
 
@@ -113,17 +113,17 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 关卡侧字段 | 通过条件 |
 |---|---|
 | `stages[<id>]` | 存在，`stageId` 等于键。`levelId` 非空引用，为 `levels` 下的相对路径；小写后对应 `levels/<levelId>.json`，不在忽略大小写的 `levelScenePairs` 中（重定向 RVA `0x2A10AD0` → `0x2BFE1A4`）。 |
-| 关卡行与选关索引 | 检查字段类型，不按 `stageType`、`difficulty`、`diffGroup`、`maxSlot`、回放许可或导航名单筛关。`isSkillSelectablePredefined` 参与注入。由 `input.mode` 选择默认 0 或 BossRush 5 的调度定义；后者须有 `bosswave`。其余已知模式按 `input.mode` 拒绝，枚举外的号取默认。 |
+| 关卡行与选关索引 | 难度 `NORMAL/FOUR_STAR/SIX_STAR` 对应 1/2/8，组 `NONE/EASY/NORMAL/TOUGH` 对应 0/1/2/4；先合成难度，再选符文。`isSkillSelectablePredefined` 参与注入。不用 `stageType` 或导航名单筛关。默认 0，BossRush 5 需 `bosswave`；`act1vhalfidle_zone1` 需要 `HALF_IDLE`（19），不按默认模式开局。 |
 | 脚本索引 | 按阵容角色、敌人关内键、运行 `levelId` 末段、模式、符文指定的 misc 条目收集。按键只加载一次 `levelscripts/formal/<key>.json`，检查节点类型、编号和引用。每次加入运行实例重新登记当时全部头，不能把重复的登记合并。 |
 
 | 关卡文件（`src/stage/level.rs`、`rune.rs`、`preset.rs`） | 通过条件 |
 |---|---|
-| `options` | 初始生命至少 1。读人数、费用、回费、移动、转向、训练、可选卡、功能禁用位与配置板。`maxPlayTime` 交给实际管理器；默认模式没有通用倒计时。 |
-| `randomSeed`、`runes` | 负种子缺原始 `Environment.TickCount`。外来包、CrisisV2、关卡依次读，只有关卡按难度掩码过滤。`optionalRunes` 不自动选择。权重抽格和 `level_shuffle_deck_cost` 缺 `UnityEngine.Random` 时按键拒绝。 |
-| 根成员 | `globalBuffs`、符文追加的环境、`operaConfig` 分别解析预制体目录的 `globalbuffs/<key>.json`、`envsystems/<key>.json`、`opera/<key>.json`，缺件报文件。花瓶管理器另需摆放返回的非负 `input.vase_enemy_count`。`tilesDisallowToLocate` 交给部署。`excludeCharIdList`、`runtimeData`、`mapId` 和 `cameraPlugin` 仍须空。 |
-| `predefines`、`hardPredefines` | 预置卡与地上实例分开。四星难度且 `isHardTrainingLevel` 时才用 hard 表的角色卡；其余三组从普通表取。按所选行读别名、隐藏、位置、朝向、技能、模组和覆盖板，缺失预制体报实际键。 |
+| `options` | 初始生命至少 1。读人数、费用、回费、移动、转向、训练、可选卡与配置板。触控禁用位不影响战斗；默认模式没有通用 `maxPlayTime` 倒计时。 |
+| `randomSeed`、`runes` | 负种子缺原始 `Environment.TickCount`。外来包、CrisisV2、关卡依次读，只有关卡按难度掩码过滤。`optionalRunes` 不自动选择。`level_predefine_tokens_random_spawn_on_tile` 按行列取格子权重，在重要随机流上排序一次，按预置顺序排除其他装置所在格。`level_shuffle_deck_cost` 仍缺 `UnityEngine.Random`。动态能力按 `dynamic` 种类查预制体，缺件报 `dynamicabilities/<key>`。 |
+| 根成员 | `globalBuffs`、符文追加的环境、`operaConfig` 分别解析预制体目录的 `globalbuffs/<key>.json`、`envsystems/<key>.json`、`opera/<key>.json`，缺件报文件。`tilesDisallowToLocate` 交给部署。`excludeCharIdList`、`runtimeData`、`mapId` 仍须空；`cameraPlugin` 仅影响画面。 |
+| `predefines`、`hardPredefines` | 预置卡与地上实例分开。四星难度且 `isHardTrainingLevel` 时才用 hard 表的角色卡；其余三组从普通表取。按所选行读别名、隐藏、位置、朝向、技能、模组和覆盖板，缺失预制体报实际键。技能和天赋覆盖只给落位实例；配对装置卡继承宿主卡的别名和隐藏位。先给卡编号，落位时再给宿主编号。没有显式槽位时，仅从带玩家或助战标志的卡号恢复低 20 位槽号。 |
 | `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。tags 是静态地图标签。effects、layerRects 须空。`blockEdges` 写明格子、方向和挡住的移动方式，见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 18 章。 |
-| `mapData.tiles[]` | `tileKey` 解析为已登记的地块。每格保留自己的黑板，`tile_blockable` 控制近战阻挡，`tile_bind` 连接同名格组。effects 为 `null`，playerSideMask 为 0–255，passableMask 为 0–3，heightType 为 0 或 1。 |
+| `mapData.tiles[]` | `tileKey` 解析为已登记的地块。每格保留自己的黑板，`tile_blockable` 控制近战阻挡，`tile_bind` 连接同名格组。格上 effects 只影响画面，playerSideMask 为 0–255，passableMask 为 0–3，heightType 为 0 或 1。 |
 
 | 波次、分支与动作（[src/stage/schedule.rs](../src/stage/schedule.rs)、`GameData::story`） | 通过条件 |
 |---|---|
@@ -185,7 +185,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **天赋组件。** 同一次解析按层级顺序读出全部 BasicTalent 子类组件：键（`_overwriteTalentKey`，空则取节点名，`0x2A777EC`）、所在模式（位于某模式节点之下，`0x2BD5C44`；否则为根天赋）和接收其攻击参数的模式。只有 Talent 及其子类提供攻击参数，`_attackBlackboardModeIndex` 为负时不限模式，否则只限该下标和 `_extraAttackBlackboardModeIndices`（`0x2A87044`）。收集顺序按 `GetComponentsInChildren` 推断，被调函数没有符号。
 
-**地块。** `tile/<键>.json` 只有一个节点，除 Transform 外恰有一个登记在 [src/parts/tile.rs](../src/parts/tile.rs) 的 `TILES` 中的组件（`Tile`、`HoleTile`），其 `_tileKey` 等于所查的键，`_height`、`_locateHeightOffset` 均为 `00000000`，`_forceBoxCollider`、`_mapLayer` 为 0。缺记录报 `require a tile prefab`；其余失败报关卡的 `mapData.tiles[].tileKey`（`src/stage/prefab/tile.rs`）。
+**地块。** `tile/<键>.json` 要有唯一登记的地块主组件，见 [src/parts/tile/live.rs](../src/parts/tile/live.rs)。非空 `_tileKey` 优先于文件键；`_forceBoxCollider` 也能产生墙。允许纯显示的 `EffectHolder`。`TileBlackboard` 在关卡板及格符文之后覆盖同名键；授予地块 Buff 时受者也是来源。芦苇按下、左、右、上检查相邻格，格上有人也会着火。地块选择器可按当前模式和格板键的有无筛选。
 
 ### 敌人预制体
 
@@ -226,7 +226,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 装配和帧内服务
 
-`BattleController::assemble` 先建本局的格子、环境、关卡图与全局 Buff，再建牌组、调度器和对话状态。预置落位期间立即改写格子，批末统一重算路线。后续写入单独更新。帧步骤 7、8、9 分别更新地图、并行脚本和主脚本，14 更新对话，16、17 更新全局 Buff 和环境。脚本调用先同步执行，等候时才挂起；关卡图的 `total_score` 与环境计时分开。
+`BattleController::assemble` 让实际模式初始化并重置随机流，建格子、环境、关卡图、全局 Buff、牌组和调度器，再落位预置单位。预置落位期间立即改写格子，批末统一重算路线。第 7 步更新地图；第 8 步保留并行脚本位置，本版没有对应的头。第 9 步恢复超出指令预算的主脚本。第 14 步更新对话，同帧结束的对话在第 15 步协程轮询后关闭。`executeactionarray` 使用提供的指令表、对话板和来源 8，不按文本猜时长。第 16、17 步更新全局 Buff 和环境，环境动作来源为 16。
 
 本局七个全局黑板通道独立，地图的运行标签在 LEVEL 通道计数。地块、角色共享数据和环境各有自己的板。全局 Buff 先按目标判定再按键计次，按实例撤销；复活和类别变化先撤再试授。魔法回路按对象累计进入和离开，固定恢复时净值为正发 48、为负发 49，零不发。
 
@@ -317,7 +317,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
 | 黑板 | [blackboard.rs](../src/engine/blackboard.rs)。`valueStr` 为空即数值。查找和 `assign` 不分大小写，`assign` 就地替换并采用新键（`0x4350C4C`）。取前缀区分大小写，去掉前缀后键转小写（`0x4352CAC`、`0x4350E5C`）。`attack@` 投影是派生视图，原黑板不变。 |
 
-键为 `null` 的行跳过（`0x4351BA0`，如 `enemy_10101_crgun` 的 `biu`）；空字符串和非可打印 ASCII 键仍拒绝。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
+键为 `null` 的行跳过（`0x4351BA0`，如 `enemy_10101_crgun` 的 `biu`）；空键拒绝，非空键保留原字符（包括换行）。空 `valueStr` 且省略 `value` 时数值为 0。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
 
 **模组。** `Member.module` 为 `None` 或 `Module { id, level }`，`id` 是 `uniEquipId`，`level` 从 1 计。
 
@@ -340,7 +340,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `bubble_equip_1_1_p1`、`bubble_equip_1_2_p1`、`bubble_equip_1_3_p1` | 能力类 ToggleablePassiveBuffAbility |
 | `hmau_equip_1_1_p1`、`hmau_equip_1_2_p1`、`hmau_equip_1_3_p1` | 模板 `damage_resistance[IncludePure]` 的 `ON_TAKE_DAMAGE[0].$type`（受击时的 DamageScale） |
 | `toddi_equip_1_1_p1`、`toddi_equip_1_2_p1`、`toddi_equip_1_3_p1` | 模板 `toddi_e_002[atk]` 的 `ON_CALCULATE_DAMAGE[0].$type` |
-| `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的 `ON_OUTPUT_MODIFIER[0].$type`（IsHeal） |
+| `tuye_equip_1_1_p1`、`tuye_equip_1_2_p1`、`tuye_equip_1_3_p1` | 模板 `heal_scale_up[hpratio][LE]` 的 `ON_OUTPUT_MODIFIER[1].$type`（FilterByTargetHpRatio） |
 
 **单位装配。** `GameData::assemble`（[assembly.rs](../src/stage/assembly.rs)）是唯一入口，接受阵容成员、敌人键加等级，或关卡中的敌人引用，返回参数、按序的模式、启用的天赋组件和 `unresolved`。每个参数带来源；`unresolved` 列出缺失的资源、不支持的设置和没有接收者的参数，各带位置，非空即装配不完整。单位或其默认皮肤引用的 SkeletonDataAsset 没有记录时，按引用它的 SkeletonAnimation 组件逐个列出；单位没有烘焙记录时列出 `BakeMuzzleData`。各模式的 `unsupported` 给出全部不能执行的组件和缺少的资源，只看组件和资源时，它为空与否同运行是否准入该模式一致，与有无干员无关。`unsupported` 只涉及组件和资源，成员的潜能、已解锁天赋和槽位黑板，以及敌人的攻击时间和 `rangeRadius` 由 `Run::load` 判断，因此它为空时仍可能被拒绝。敌人的预制体键取最后定义的 `prefabKey`，未定义时为敌人 id。敌人技能的黑板交给同键 EnemySkill 组件的能力（`0x27AB648`），该组件不解析，逐个列入 `unresolved`。敌人 `talentBlackboard` 的条目若没有以任何天赋组件的键加点开头（不分大小写），也列入 `unresolved`。没有 `prefabKey` 的特性，其黑板经根天赋的 `ProcessTraitBlackboard` 改写后只交给 `_traitAbility`（`0x2B6D520`）；该引用为空则无接收者，不为空则列在 `abilities` 中。
 
@@ -498,7 +498,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | | 一技能，7 级起 | `spData.maxChargeTime` |
 | | 二技能，每一级 | `skchr_cement_2` 的 `Torappu.Battle.CastSkillWithSuspendable` |
 
-**无法读取的键。** 数据库中四条敌人记录带有不可用的黑板键，装配按位置报错：
+**特殊键。** 以下四条敌人记录均可装配；跳过 `null`，换行不裁剪。
 
 | 敌人 | 键 | 客户端 |
 |---|---|---|

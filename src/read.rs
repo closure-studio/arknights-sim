@@ -489,6 +489,7 @@ pub(crate) struct Field<'a, P = String, S = &'a Log> {
 pub(crate) struct Object<'a> {
     pub field: Field<'a>,
     fields: &'a Dict,
+    serialized: bool,
     remaining: Vec<&'a str>,
 }
 
@@ -545,12 +546,25 @@ pub(crate) fn known_bits(bits: i32, names: &[(&str, i32)]) -> Option<i32> {
 }
 
 /// A table also has null for an empty list.
+impl Object<'_> {
+    pub(crate) fn serialized(&mut self) {
+        self.serialized = true;
+    }
+}
 impl Fields for Object<'_> {
     fn reject(&self, name: &'static str, rule: Rule) -> Reported {
         Object::reject(self, name, rule)
     }
     fn truth(&mut self, name: &'static str) -> Result<bool> {
-        self.bool(name)
+        let f = self.get(name)?;
+        if self.serialized {
+            match f.value.as_i64() {
+                Some(0) => return Ok(false),
+                Some(1) => return Ok(true),
+                _ => {}
+            }
+        }
+        f.bool()
     }
     fn wide(&mut self, name: &'static str) -> Result<i64> {
         self.get(name)?.i64()
@@ -625,6 +639,7 @@ impl Fields for Object<'_> {
     }
     fn below(&mut self, name: &'static str, read: Reader<'_>) -> Result<()> {
         let mut below = self.get(name)?.object()?;
+        below.serialized = self.serialized;
         let result = read(&mut below);
         below.close();
         result
@@ -636,6 +651,7 @@ impl Fields for Object<'_> {
         }
         let each = every(list.indexed()?.map(|item| {
             let mut item = item.object()?;
+            item.serialized = self.serialized;
             let result = read(&mut item);
             item.close();
             result
@@ -765,6 +781,7 @@ impl<'a> Field<'a> {
         Ok(Object {
             field: self,
             fields,
+            serialized: false,
             remaining: fields.keys().map(String::as_str).collect(),
         })
     }

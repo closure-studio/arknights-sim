@@ -4,8 +4,31 @@
 mod tests;
 use super::BattleController as B;
 use crate::engine::{BoardRef, BuffId, CardRef, Fp, InstanceId as Id, ObjectPtr, TargetOptions};
+use crate::entity::States;
 use crate::entity::{AbilityBuff, card::Grant};
-use crate::stage::effects::{Global, GlobalKind};
+use crate::stage::effects::Global;
+use std::panic::{RefUnwindSafe, UnwindSafe};
+
+pub(crate) trait GlobalClass: Send + Sync + RefUnwindSafe + UnwindSafe {
+    fn init(&self, _: &mut B, _: &mut Active) {}
+    fn verify(&self, b: &B, g: &Active, id: Id) -> bool {
+        g.ordinary_target(b, id)
+    }
+    fn grant(&self, b: &mut B, uid: u32, id: Id) {
+        b.default_grant(uid, id);
+    }
+    fn revoke(&self, b: &mut B, uid: u32, id: Id, category: bool) {
+        b.default_revoke(uid, id, category);
+    }
+    fn mapped(&self) -> bool {
+        true
+    }
+    fn tick(&self, _: &mut B, _: u32, _: Fp) {}
+    fn removed(&self, b: &mut B, uid: u32) {
+        b.detach_grants(uid);
+    }
+    fn reset(&self, _: &mut B, _: &mut Active) {}
+}
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Default)]
@@ -15,41 +38,24 @@ pub(super) struct Globals {
     disabled: std::collections::BTreeSet<usize>,
 }
 #[derive(Clone)]
-struct Active {
-    uid: u32,
-    data: Arc<Global>,
-    targets: TargetOptions,
-    board: Option<BoardRef>,
-    quota: i32,
+pub(crate) struct Active {
+    pub uid: u32,
+    pub data: Arc<Global>,
+    pub targets: TargetOptions,
+    pub board: Option<BoardRef>,
+    pub grant_board: Option<BoardRef>,
+    pub state: States,
+    pub quota: i32,
     counts: BTreeMap<String, i32>,
-    grants: Vec<(ObjectPtr, Vec<(usize, BuffId)>)>,
-    scaled: Option<BoardRef>,
-    elapsed: Fp,
-    stacks: i32,
+    pub grants: Vec<(ObjectPtr, Vec<(usize, BuffId)>)>,
 }
 impl Active {
-    // 27F3188–1D4: an empty scale list selects every number. Strings are not scaled.
-    fn scale(&self, b: &B) -> crate::engine::Blackboard {
-        let mut scaled = crate::engine::Blackboard::default();
-        if let Some(board) = &self.board {
-            for (k, v) in b.board(Some(board)).entries() {
-                if !self.data.keys.is_empty() && !self.data.keys.contains(k) {
-                    continue;
-                }
-                if let crate::engine::BlackboardValue::Number(n) = v {
-                    scaled.put(
-                        k,
-                        crate::engine::BlackboardValue::Number(n * self.stacks as f32),
-                    );
-                }
-            }
-        }
-        scaled
+    pub fn ordinary_target(&self, b: &B, id: Id) -> bool {
+        self.targets.verify(b, id)
+            && crate::stage::rune::belongs(b.source_side(Some(id)), self.data.players)
     }
     fn accepts(&self, b: &B, id: Id, ignore: bool) -> bool {
-        (ignore
-            || (self.targets.verify(b, id)
-                && crate::stage::rune::belongs(b.source_side(Some(id)), self.data.players)))
+        (ignore || self.data.class.verify(b, self, id))
             && self
                 .data
                 .selector
@@ -117,31 +123,13 @@ impl B {
     /// 27F48EC: the instance owns its board. Only the quota is sampled before any unit is seen.
     pub(crate) fn add_global(&mut self, data: Arc<Global>, retroactive: bool) -> u32 {
         let mut board = data.board.clone();
-        if data.kind == GlobalKind::Dynamic && self.mode.kind() == 4 {
-            board.get_or_insert_default().assign(&data.initial);
+        if self.mode.enable_global_buff_extra_data() {
+            self.mode.clone().global_buff_extra(self, &data, &mut board);
         }
-        let int = |key, absent| board.as_ref().and_then(|b| b.int(key)).unwrap_or(absent);
-        let quota = if data.kind == GlobalKind::Ordinary {
-            int("add_times", -1)
-        } else {
-            -1
-        };
-        let mut stacks = int("init_stack_cnt", 0);
-        let mut elapsed = Fp::from(0);
-        if data.kind == GlobalKind::Dynamic {
-            if let Some(bb) = &board {
-                let interval = bb.number("interval").unwrap_or(-1.);
-                elapsed = Fp::from_float(interval)
-                    - Fp::from_float(bb.number("delay").unwrap_or(interval));
-                if let Some(limit) = bb
-                    .text("danger_level_step_limit")
-                    .and_then(|s| s.split('|').next())
-                    .and_then(|s| s.parse::<i32>().ok())
-                {
-                    stacks = stacks.min(limit);
-                }
-            }
-        }
+        let quota = board
+            .as_ref()
+            .and_then(|b| b.int("add_times"))
+            .unwrap_or(-1);
         let board = board.map(|x| self.boards.insert(x));
         let targets =
             TargetOptions::bind_from(data.options.clone(), self, data.source, ObjectPtr::NULL);
@@ -151,18 +139,15 @@ impl B {
         let mut active = Active {
             uid,
             data,
+            grant_board: board.clone(),
             board,
             targets,
             quota,
             counts: Default::default(),
             grants: vec![],
-            scaled: None,
-            elapsed,
-            stacks,
+            state: States::default(),
         };
-        if active.data.kind == GlobalKind::Dynamic {
-            active.scaled = Some(self.boards.insert(active.scale(self)));
-        }
+        active.data.class.clone().init(self, &mut active);
         self.globals.list.push(active);
         if retroactive {
             let mut n = 0;
@@ -173,14 +158,26 @@ impl B {
         }
         uid
     }
-    fn global(&self, uid: u32) -> Option<&Active> {
+    pub(crate) fn first_global(&self, key: &str) -> Option<u32> {
+        self.globals
+            .list
+            .iter()
+            .find(|g| !key.is_empty() && g.data.key == key)
+            .map(|g| g.uid)
+    }
+    pub(crate) fn global(&self, uid: u32) -> Option<&Active> {
         self.globals.list.iter().find(|g| g.uid == uid)
     }
-    fn global_mut(&mut self, uid: u32) -> Option<&mut Active> {
+    pub(crate) fn global_mut(&mut self, uid: u32) -> Option<&mut Active> {
         self.globals.list.iter_mut().find(|g| g.uid == uid)
     }
-    // 27F6108: charge one round, even when none of the AddBuff calls returns an id.
     fn grant_global(&mut self, uid: u32, id: Id) {
+        if let Some(g) = self.global(uid) {
+            g.data.class.clone().grant(self, uid, id);
+        }
+    }
+    // 27F6108: charge one round, even when none of the AddBuff calls returns an id.
+    pub(crate) fn default_grant(&mut self, uid: u32, id: Id) {
         let Some(g) = self.global(uid) else { return };
         if g.data.buffs.is_empty() || !g.accepts(self, id, false) {
             return;
@@ -190,7 +187,7 @@ impl B {
             return;
         }
         let key = (g.quota > 0).then(|| key.to_owned());
-        let (data, board) = (g.data.clone(), g.scaled.clone().or_else(|| g.board.clone()));
+        let (data, board) = (g.data.clone(), g.grant_board.clone());
         let recipient = ObjectPtr::new(self, id);
         for (index, buff) in data.buffs.iter().enumerate() {
             if recipient.lock(self).is_none() {
@@ -267,10 +264,15 @@ impl B {
     }
     /// 27F671C: a category change skips only the ordinary test, not the extra validator.
     fn revoke_global(&mut self, uid: u32, id: Id, category: bool) {
+        if let Some(g) = self.global(uid) {
+            g.data.class.clone().revoke(self, uid, id, category);
+        }
+    }
+    pub(crate) fn default_revoke(&mut self, uid: u32, id: Id, category: bool) {
         let Some(g) = self.global(uid) else { return };
         let ptr = ObjectPtr::new(self, id);
         let granted = g.grants.iter().find(|(p, _)| *p == ptr);
-        let mapped = g.data.kind == GlobalKind::Ordinary;
+        let mapped = g.data.class.mapped();
         if (if mapped {
             granted.is_none()
         } else {
@@ -329,6 +331,15 @@ impl B {
     }
     pub(crate) fn remove_global(&mut self, uid: u32) {
         let Some(g) = self.global(uid) else { return };
+        let class = g.data.class.clone();
+        class.removed(self, uid);
+        if let Some(at) = self.globals.list.iter().position(|g| g.uid == uid) {
+            let mut old = self.globals.list.remove(at);
+            class.reset(self, &mut old);
+        }
+    }
+    pub(crate) fn detach_grants(&mut self, uid: u32) {
+        let Some(g) = self.global(uid) else { return };
         let n = g.data.buffs.len();
         for (ptr, ids) in g.grants.clone() {
             if ptr.lock(self).is_some_and(|id| self.alive(id)) {
@@ -339,63 +350,12 @@ impl B {
                 }
             }
         }
-        if let Some(at) = self.globals.list.iter().position(|g| g.uid == uid) {
-            self.globals.list.remove(at);
-        }
     }
     pub(in crate::engine) fn tick_globals(&mut self, dt: Fp) {
         let mut i = 0;
         while let Some(g) = self.globals.list.get(i) {
             i += 1;
-            if g.data.kind != GlobalKind::Dynamic {
-                continue;
-            }
-            let Some(board) = g.board.as_ref().map(|h| self.boards.get(h)) else {
-                continue;
-            };
-            if g.stacks >= board.int("max_stack_cnt").unwrap_or(-1)
-                || g.data.pause && self.scheduler(super::scheduler::MAIN).post_delay
-            {
-                continue;
-            }
-            let interval = Fp::from_float(board.number("interval").unwrap_or(-1.));
-            let dt = dt * Fp::from_float(board.number("speed_scale").unwrap_or(1.));
-            let g = &mut self.globals.list[i - 1];
-            g.elapsed = g.elapsed + dt;
-            if g.elapsed < interval {
-                continue;
-            }
-            g.elapsed = g.elapsed - interval;
-            g.stacks = g.stacks.wrapping_add(1);
-            let uid = g.uid;
-            let scaled = g.scaled.clone().unwrap();
-            let data = g.data.clone();
-            let mut grants = std::mem::take(&mut g.grants);
-            let bb = self.global(uid).unwrap().scale(self);
-            *self.boards.get_mut(&scaled) = bb;
-            // _RefreshBuff 27F36CC: mark before reapplying; the index is that of the successful grant.
-            for (p, ids) in grants.drain(..).rev() {
-                for (index, buff) in ids.into_iter().rev() {
-                    if !self.has_buff(buff) {
-                        continue;
-                    }
-                    self.mark_finish(buff, true);
-                    let Some(id) = p.lock(self) else { continue };
-                    let Some(replacement) = self.new_buff_from_boards(
-                        id,
-                        None,
-                        &data.buffs[index],
-                        &scaled,
-                        None,
-                        None,
-                    ) else {
-                        continue;
-                    };
-                    if let Some(g) = self.global_mut(uid) {
-                        g.grants.push((p, vec![(index, replacement)]));
-                    }
-                }
-            }
+            g.data.class.clone().tick(self, g.uid, dt);
         }
     }
 }

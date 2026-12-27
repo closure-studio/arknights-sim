@@ -479,12 +479,14 @@ impl BattleController {
             }
             return true;
         }
+        // 26DB694 draws the host id at placement, after every token card.
+        Arc::make_mut(&mut self.running_game().run).number_preset(index);
+        self.preprocess_instance(index, d.side);
         if self.game().unwrap().run.squad[index].excluded
             || self.mode.clone().exclude_predefined(self, index)
         {
             return true;
         }
-        self.clear_characters(p.tile);
         let Some(id) = self.create_runtime_instance(
             index,
             p.tile,
@@ -517,6 +519,23 @@ impl BattleController {
             }
         }
     }
+    fn preprocess_instance(&mut self, data: usize, side: Side) {
+        if !self.stage().rules.preprocess_placed() && !self.mode.need_preprocess_predefined() {
+            return;
+        }
+        let id = self.build_at(Build {
+            data,
+            side,
+            tile: Grid { row: 0, col: 0 },
+            direction: 3,
+            volume: 0,
+            price: 0,
+            dummy: true,
+            preset: true,
+        });
+        self.mode.clone().preprocess_character_card(self, id);
+        self.release_dummy(id);
+    }
     /// 26DEFF4 / 26DE794 do not draw, charge or borrow an unrelated card.
     pub(crate) fn create_runtime_instance(
         &mut self,
@@ -528,6 +547,9 @@ impl BattleController {
     ) -> Option<Id> {
         if !self.on_map(tile) || direction > 3 {
             return None;
+        }
+        if !options.preset {
+            self.preprocess_instance(data, side);
         }
         let spec = Build {
             data,
@@ -567,6 +589,9 @@ impl BattleController {
             self.unit_mut(id).side = allegiance;
         }
         self.init_build(id, spec);
+        if options.preset {
+            self.clear_characters(tile);
+        }
         if !self.locate_character(id, false, false) {
             self.release_dummy(id);
             return None;
@@ -683,6 +708,8 @@ impl BattleController {
         if !b.dummy {
             if let Some(c) = self.card_of(id) {
                 self.assign_card_data(id, c);
+            } else if let Some(rows) = self.character_data(id).assignment.clone() {
+                self.assign_dynamic(id, &rows.dynamics);
             }
             let shared = &mut self.running_game().players.shared[b.data];
             shared.build_count += 1;

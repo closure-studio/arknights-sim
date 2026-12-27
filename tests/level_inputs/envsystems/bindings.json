@@ -1,9 +1,0 @@
-{
-  "_blackboard": [{"key":"initial", "value":3}],
-  "components": [
-    {"$type":"TileMarkManager", "_markSettings":[{"value":2,"compareType":"GE","statusKey":"marked"}]},
-    {"$type":"WangStoneTriggerManager", "_validStoneId":"char_284_spot", "_triggeredStatus":"explode", "_triggeredEffectShowStatus":"show", "_stoneBuildDelay":1,"_projectileStoneExplodeDelay":2,"_tokenStoneExplodeDelay":3,"_triggeredLineEffectKey":""},
-    {"$type":"LhshipRouteManager", "_enemyLhshipId":"enemy_1007_slime", "_lhshipBuffs":[{"loadFromDB":true,"buffKey":"sluggish[inf]","blackboard":[]}]},
-    {"$type":"EnvToEmitBranch", "_allowNotAliveTarget":false,"_branchSettings":[{"branchIdKey":"branch","defaultBranchId":"pop","envName":"B","isLoop":false}]}
-  ]
-}

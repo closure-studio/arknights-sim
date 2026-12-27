@@ -94,14 +94,34 @@ fn each(
 }
 
 #[test]
-fn battle_input_is_not_inferred_from_navigation_metadata() {
+fn shipped_visual_map_effects_leave_only_the_missing_skadi_prefab() {
+    let error = Stage::load(&MIRROR, "a001_03", &PREFABS).err().unwrap();
+    assert_eq!(error.failures().len(), 1, "{error}");
+    assert!(error.to_string().contains("char_263_skadi"), "{error}");
+}
+#[test]
+fn shipped_base_buff_tiles_load_a001_04() {
+    Stage::load(&MIRROR, "a001_04", &PREFABS).unwrap();
+}
+#[test]
+fn battle_stage_info_uses_row_difficulty_but_not_navigation_flags() {
+    let run =
+        arknights_sim::stage::Run::load(&MIRROR, "main_00-01#f#", &PREFABS, &Default::default())
+            .unwrap();
+    let mut b = arknights_sim::engine::BattleController::new(0);
+    b.start_game(std::sync::Arc::new(run));
+    assert_eq!(b.game().unwrap().life_point(), 1);
+    let err = Stage::load(&MIRROR, "act1halfidle_h01", &PREFABS)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("HALF_IDLE"), "{err}");
     reject_fields(
         STAGES,
         "/stages/main_00-01",
         "stages[main_00-01].",
         &[("stageId", json!("other")), ("levelId", Value::Null)],
     );
-    // 26D125C: battle mode and selected difficulty come from the opening.
+    // 2683E34 copies the difficulty independently of navigation flags.
     load_fields(
         STAGES,
         "/stages/main_00-01",
@@ -196,7 +216,6 @@ fn rejects_unsupported_options_and_level_mechanics() {
             ("runtimeData", json!({"enabled": true})),
             ("excludeCharIdList", json!(["char"])),
             ("mapId", json!("map")),
-            ("cameraPlugin", json!("plugin")),
         ],
     );
     // 2A2D4BC reads these rows. Malformed contents now fail at the row rather than the container.
@@ -250,7 +269,6 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
     for (member, empty, wrong) in [
         ("globalBuffs", json!([]), [json!(""), json!({})]),
         ("branches", json!({}), [json!([]), json!("")]),
-        ("cameraPlugin", json!(""), [json!([]), json!({})]),
         ("mapId", json!(""), [json!([]), json!({})]),
     ] {
         let mut cut = CUT.clone();
@@ -303,6 +321,7 @@ fn rejects_invalid_map_and_tile_fields() {
         "/mapData/tiles/0",
         &[
             ("blackboard", json!([])),
+            ("effects", json!([])),
             ("blackboard", json!([{"key":"other","value":1}])),
         ],
     );
@@ -314,7 +333,6 @@ fn rejects_invalid_map_and_tile_fields() {
         "/mapData/tiles/0",
         "mapData.tiles[].",
         &[
-            ("effects", json!([])),
             ("playerSideMask", json!(256)),
             ("passableMask", json!(4)),
             ("heightType", json!(2)),
@@ -667,8 +685,7 @@ fn spawn_requires_an_admitted_prefab() {
 }
 
 const FORBIDDEN: &str = "mapData.tiles[].tileKey tile_forbidden";
-const PLAIN: &str =
-    "require a single known tile with matching key, zero heights and no forced collider";
+const PLAIN: &str = "require a single known tile with zero heights";
 
 fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
     let (root, mut manifest) = export(
@@ -702,14 +719,15 @@ fn edited(key: &str, edit: impl FnOnce(&mut Value)) -> PrefabData {
 }
 
 #[test]
-fn plain_tile_requires_matching_key_single_node_class_and_zero_heights() {
-    // Tile._tileKey, _height, _locateHeightOffset, _forceBoxCollider in schema order.
+fn plain_tile_accepts_a_key_override_and_forced_collider_but_not_height_changes() {
+    for (slot, value) in [(4, json!("tile_floor")), (7, json!(1))] {
+        let data = edited("tile_forbidden", |r| r[2][2][slot] = value);
+        Root::write(&CUT).load(&data).unwrap();
+    }
     for (slot, bad) in [
-        (4, json!("tile_floor")),
         (5, json!("3f800000")),
         (5, json!("80000000")),
         (6, json!("3f800000")),
-        (7, json!(1)),
     ] {
         let data = edited("tile_forbidden", |r| r[2][2][slot] = bad);
         assert_eq!(refusal(&CUT, &data, LEVEL, FORBIDDEN), Ok(PLAIN));

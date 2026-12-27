@@ -521,6 +521,11 @@ pub(super) struct MemberTables {
 }
 
 impl MemberTables {
+    pub(super) fn skill_count(&self, key: &str) -> usize {
+        self.characters[key]["skills"]
+            .as_array()
+            .map_or(0, Vec::len)
+    }
     pub(super) fn open(log: &Log, data_root: &Path) -> Result<Self> {
         let character_file = data_root.join(CHARACTERS);
         let skill_file = data_root.join(SKILLS);

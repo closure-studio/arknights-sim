@@ -28,6 +28,61 @@ fn device(name: &str, changes: serde_json::Value) -> Run {
 }
 
 #[test]
+fn wiring_rogue_token_positions_use_one_important_permutation() {
+    use super::super::side_tests::DATA;
+    use crate::{
+        read::Log,
+        stage::{BattleInput, Input, StoryState, squad::Placed},
+    };
+    let file =
+        std::path::Path::new("data/levels/obt/roguelike/ro5/dlc1/level_rogue5_1-1_dlc1.json");
+    let level = Log::load(|log| log.json(file)).unwrap();
+    let rule = level["runes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "level_predefine_tokens_random_spawn_on_tile")
+        .unwrap();
+    let mut r = device("Trap", json!({}));
+    let player = Input::default();
+    let state = StoryState::cleared("main_00-01");
+    let mut input = BattleInput::replay(&player, &state);
+    input.runes = std::slice::from_ref(rule);
+    let loaded = Run::load_with(&DATA.0, "main_00-01", &DATA.1, input).unwrap();
+    r.stage.rules = loaded.stage.rules;
+    let mut b = start(r);
+    let mut tiles = [ROAD, WALL];
+    tiles.sort_by_key(|g| (g.row, g.col));
+    for (g, w) in tiles.into_iter().zip([1., 1000.]) {
+        let t = b.tile_mut(g);
+        t.key = "tile_dygmny_1".into();
+        t.board
+            .put("value", crate::engine::BlackboardValue::Number(w));
+    }
+    let mut expected = b.random_imp().clone();
+    let order = expected.sort_by_weight(&[1., 1000.]);
+    let r = Arc::make_mut(&mut b.running_game().run);
+    let mut token = r.squad[1].clone();
+    token.member.character = "trap_225_dysbox".into();
+    token.placed = Some(Placed {
+        tile: ROAD,
+        direction: 1,
+        hidden: true,
+        alias: String::new(),
+    });
+    r.squad[1] = token.clone();
+    token.member.character = "trap_223_dynbox".into();
+    token.placed.as_mut().unwrap().tile = tiles[order[0]];
+    r.squad.push(token);
+    let rules = b.stage().rules.clone();
+    rules.randomize_tokens(&mut b);
+    assert_eq!(
+        b.game().unwrap().run.squad[1].placed.as_ref().unwrap().tile,
+        tiles[order[1]]
+    );
+    assert_eq!(b.random_imp().next(), expected.next());
+}
+#[test]
 fn opening_tile_buff_suppression_is_per_token() {
     use super::super::{
         buff_tests::{buff, keys},
@@ -44,8 +99,6 @@ fn opening_tile_buff_suppression_is_per_token() {
             options: asks(7, (true, true)),
             side: BattleSide::Ally,
             clear: true,
-            update: false,
-            reed: None,
             mode: 0,
             groups: vec![vec![grant]],
             enemy_switch: false,

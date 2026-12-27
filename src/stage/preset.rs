@@ -34,7 +34,13 @@ fn levels(o: &mut Object<'_>, field: &str) -> Result<Vec<(String, i32)>> {
     }))
 }
 impl Preset {
-    fn read(f: Field<'_>, rules: &Rules, instance: bool, token: bool) -> Result<Self> {
+    fn read(
+        f: Field<'_>,
+        rules: &Rules,
+        instance: bool,
+        token: bool,
+        members: &super::parameters::MemberTables,
+    ) -> Result<Self> {
         let mut o = f.clone().object()?;
         let mut row = o.get("inst")?.object()?;
         let character = row.string("characterKey")?.to_owned();
@@ -47,7 +53,14 @@ impl Preset {
             .filter(|k| !k.is_empty())
             .unwrap_or(&character)
             .to_owned();
-        rules.preset(&alias, &character, instance, &mut hidden, &mut skill);
+        rules.preset(
+            &alias,
+            &character,
+            instance,
+            token.then(|| members.skill_count(&character)),
+            &mut hidden,
+            &mut skill,
+        );
         let modules = levels(&mut o, "uniEquipIds")?;
         f.require(
             modules.len() <= 1,
@@ -129,7 +142,12 @@ impl Presets {
             .chain(&self.tokens)
             .chain(&self.placed)
     }
-    pub fn read(level: &mut Object<'_>, rules: &Rules, prefabs: &PrefabData) -> Result<Self> {
+    pub fn read(
+        level: &mut Object<'_>,
+        rules: &Rules,
+        prefabs: &PrefabData,
+        members: &super::parameters::MemberTables,
+    ) -> Result<Self> {
         let mut normal = level
             .optional("predefines")
             .filter(|v| !v.value.is_null())
@@ -150,7 +168,7 @@ impl Presets {
             every(
                 o.get(name)?
                     .indexed()?
-                    .map(|f| Preset::read(f, rules, instance, token)),
+                    .map(|f| Preset::read(f, rules, instance, token, members)),
             )
         };
         let characters = list(
@@ -181,7 +199,8 @@ impl Presets {
             placed: placed?,
         };
         all.placed.extend(devices?);
-        for (key, n) in rules.extra_tokens() {
+        for (key, board) in rules.extra_tokens() {
+            let n = board.int("cnt").unwrap_or(1);
             if let Some(t) = all.tokens.iter_mut().find(|t| t.member.character == key) {
                 t.initial = Some(t.initial.unwrap_or(0).wrapping_add(n));
                 continue;
@@ -192,11 +211,11 @@ impl Presets {
                     character: key.into(),
                     card: 0,
                     phase: 0,
-                    level: 1,
+                    level: board.int("level").unwrap_or(1),
                     favor: 0,
                     potential: 0,
-                    skill: -1,
-                    skill_level: 0,
+                    skill: board.int("skill").unwrap_or(-1),
+                    skill_level: board.int("skill_level").unwrap_or(1),
                     module: None,
                 },
                 alias: key.into(),

@@ -246,6 +246,12 @@ impl UnitClass for CharacterClass {
     }
 
     fn tick_state(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
+        if battle.dialog_target(id)
+            && battle.character(id).state() != Character::BORN
+            && battle.alive(id)
+        {
+            return;
+        }
         let c = battle.character_mut(id);
         let abnormal = c.abnormal_state();
         let next = abnormal.unwrap_or(StateMachine::DEFAULT);

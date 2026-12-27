@@ -1,0 +1,16 @@
+{
+  "_sideType": 1,
+  "_blackboard": [],
+  "_lifeTimeSetting": {
+    "allowAutoLoad": 1,
+    "autoReleaseBehaviour": {
+      "m_FileID": 0,
+      "m_PathID": 0
+    }
+  },
+  "components": [
+    {
+      "$type": "Torappu.Battle.OxiFireRainSlotManager"
+    }
+  ]
+}

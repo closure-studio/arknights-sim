@@ -18,13 +18,13 @@ pub(crate) struct BattleInput<'a> {
     pub runes: &'a [Value],
     pub crisis_v2: &'a [Value],
     pub story: &'a StoryState,
-    // 2814F14: number returned by the vase placement, not the scheduler's spawn count.
-    pub vase_enemy_count: Option<i32>,
     pub auto_replay: bool,
 }
 #[derive(Default, Clone)]
 pub(crate) struct StoryState {
     // Commands are observations on the fixed clock, including the actual completion edge.
+    pub action_commands: BTreeMap<String, Value>,
+    pub action_board: crate::engine::Blackboard,
     pub playback: BTreeMap<String, Vec<(u32, String, crate::engine::Blackboard)>>,
     pub progress: i32,
     pub level: i32,
@@ -47,7 +47,6 @@ impl<'a> BattleInput<'a> {
             diff_group: 0,
             runes: &[],
             crisis_v2: &[],
-            vase_enemy_count: None,
             auto_replay: true,
         }
     }
@@ -175,16 +174,38 @@ use crate::read::{
 pub(crate) enum Command {
     End,
     Pause(bool),
-    Lock(i32, bool),
-    Vase(Option<bool>, Option<bool>),
+    Ui,
+    Actions(String, Option<String>, crate::engine::action::ActionList),
     Cost(i32),
     Sp(String, Fp),
-    Withdraw(String),
+    Withdraw(String, bool, Option<Grid>),
     Trap(String, Grid, u8, bool, i32),
     Enemy(String, Option<String>, Grid, Grid),
-    Move(String, Grid),
-    Position(String, Grid),
-    Animation(String, String, f32, u8),
+    Move(Actor, Grid),
+    Position(Actor, Grid),
+    Animation(Actor, String, f32, u8),
+}
+#[derive(Clone)]
+pub(crate) enum Actor {
+    Alias(String),
+    Enemy(String),
+    Unit(String),
+}
+fn enemy(b: &Board) -> Option<Actor> {
+    alias(b)
+        .map(Actor::Alias)
+        .or_else(|| Some(Actor::Enemy(b.text("enemyId")?.into())))
+}
+fn direction(b: &Board) -> Option<u8> {
+    if let Some(s) = b.text("dir") {
+        return ["UP", "RIGHT", "DOWN", "LEFT"]
+            .iter()
+            .position(|k| s.eq_ignore_ascii_case(k))
+            .map(|n| n as u8);
+    }
+    u8::try_from(b.int("dir").unwrap_or(0))
+        .ok()
+        .filter(|n| *n < 4)
 }
 fn tile(b: &Board) -> Grid {
     Grid {
@@ -204,17 +225,14 @@ const COMMANDS: &[(&str, CommandReader)] = &[
     ("battle.pause", |b| {
         Some(Command::Pause(b.truth("pause").unwrap_or(true)))
     }),
-    ("battle.lockvase", |b| {
-        Some(Command::Vase(
-            b.truth("lockVaseClick"),
-            b.truth("lockCountDown"),
+    ("battle.lockfunction", |_| Some(Command::Ui)),
+    ("battle.unlockfunction", |_| Some(Command::Ui)),
+    ("executeactionarray", |b| {
+        Some(Command::Actions(
+            b.text("key")?.into(),
+            b.text("target").map(Into::into),
+            Default::default(),
         ))
-    }),
-    ("battle.lockfunction", |b| {
-        Some(Command::Lock(b.int("mask")?, true))
-    }),
-    ("battle.unlockfunction", |b| {
-        Some(Command::Lock(b.int("mask")?, false))
     }),
     ("battle.ensuremincost", |b| {
         Some(Command::Cost(b.int("cost").unwrap_or(0)))
@@ -229,7 +247,7 @@ const COMMANDS: &[(&str, CommandReader)] = &[
         Some(Command::Trap(
             actor(b)?,
             tile(b),
-            u8::try_from(b.int("dir")?).ok().filter(|n| *n < 4)?,
+            direction(b)?,
             !b.truth("isChar").unwrap_or(false),
             b.int("skillIndex").unwrap_or(-1),
         ))
@@ -245,25 +263,44 @@ const COMMANDS: &[(&str, CommandReader)] = &[
             },
         ))
     }),
-    ("withdraw", |b| Some(Command::Withdraw(actor(b)?))),
-    ("move", |b| Some(Command::Move(alias(b)?, tile(b)))),
+    ("withdraw", |b| {
+        let row = b.int("row").unwrap_or(-1);
+        let col = b.int("col").unwrap_or(-1);
+        Some(Command::Withdraw(
+            b.text("id")?.into(),
+            b.truth("withoutAnim").unwrap_or(false),
+            (row >= 0 && col >= 0).then_some(Grid { row, col }),
+        ))
+    }),
+    ("move", |b| Some(Command::Move(enemy(b)?, tile(b)))),
     ("setposition", |b| {
-        Some(Command::Position(alias(b)?, tile(b)))
+        Some(Command::Position(enemy(b)?, tile(b)))
     }),
     ("playanim", |b| {
+        let who = enemy(b).or_else(|| {
+            Some(Actor::Unit(
+                b.text("charId").or_else(|| b.text("id"))?.into(),
+            ))
+        })?;
         let speed = b.number("speed").unwrap_or(1.);
-        let dir = b.int("dir").unwrap_or(0);
-        (speed > 0. && (0..4).contains(&dir)).then_some(Command::Animation(
-            alias(b)?,
+        (speed > 0.).then_some(Command::Animation(
+            who,
             b.text("anim")?.into(),
             speed,
-            dir as u8,
+            direction(b)?,
         ))
     }),
 ];
 pub(crate) type Presentation = BTreeMap<String, Vec<(u32, Command)>>;
 impl StoryState {
-    pub(super) fn commands(&self, log: &Log, file: &std::path::Path) -> Result<Presentation> {
+    pub(super) fn commands(
+        &self,
+        log: &Log,
+        file: &std::path::Path,
+        data: &GameData,
+        p: &super::PrefabData,
+        effects: &mut super::effects::Effects,
+    ) -> Result<Presentation> {
         let mut out = Presentation::new();
         for (key, events) in &self.playback {
             let mut rows = Vec::new();
@@ -280,9 +317,24 @@ impl StoryState {
                         )
                     })?
                     .1;
-                let cmd = read(board).ok_or_else(|| {
+                let mut cmd = read(board).ok_or_else(|| {
                     log.refuse(file, &field, Data("require the command's typed parameters"))
                 })?;
+                if let Command::Actions(k, _, list) = &mut cmd {
+                    let value = self.action_commands.get(k).ok_or_else(|| {
+                        log.refuse(
+                            file,
+                            format!("actionCommands.{k}"),
+                            Levels("require the dialogue action array"),
+                        )
+                    })?;
+                    *list = effects.actions(
+                        data,
+                        p,
+                        crate::read::Field::root(log, file, value),
+                        &self.action_board,
+                    )?;
+                }
                 if rows
                     .last()
                     .is_some_and(|(prev, cmd)| prev > at || matches!(cmd, Command::End))
@@ -339,6 +391,20 @@ fn point(o: &mut Object<'_>, k: &str) -> Result<Grid> {
 }
 type BuffReader<'a> = dyn FnMut(&mut Object<'_>) -> Result<crate::entity::AbilityBuff> + 'a;
 type NodeReader = fn(&mut Object<'_>, &mut BuffReader<'_>) -> Result<OperaOp>;
+const VISUAL_OPERA: &[&str] = &[
+    "CameraShake",
+    "MoveCamera",
+    "ColorGrading",
+    "GlobalAudio",
+    "PlayAudio",
+    "PlayEffect",
+    "PlayScreenEffect",
+    "PlayCameraEffect",
+    "PlayMapEffect",
+    "FinishHoldEffectIfExist",
+    "FinishTileHoldEffect",
+    "Act46SideCreateOrCleanMapEffect",
+];
 const OPERA_NODES: &[(&str, NodeReader)] = &[
     ("CreateBuffInArea", |o, buff| {
         Ok(OperaOp::Buff(
@@ -420,6 +486,9 @@ pub(super) fn read_opera(
                     let mut node = x.object()?;
                     let ty = node.get("$type")?;
                     let class = ty.string()?.rsplit('.').next().unwrap();
+                    if VISUAL_OPERA.contains(&class) {
+                        return Ok(None);
+                    }
                     let reader = crate::parts::find(OPERA_NODES, class)
                         .ok_or_else(|| ty.unregistered(class))?;
                     let delay = node.float("_preDelay")?;
@@ -440,14 +509,14 @@ pub(super) fn read_opera(
                         })
                     })?;
                     node.close();
-                    Ok((delay, op))
+                    Ok(Some((delay, op)))
                 }),
         )?;
         item.close();
         Ok(Opera {
             key,
             duration,
-            nodes,
+            nodes: nodes.into_iter().flatten().collect(),
         })
     }));
     o.close();

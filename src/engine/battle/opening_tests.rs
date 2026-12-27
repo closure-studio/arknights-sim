@@ -5,7 +5,10 @@ fn wiring_playback_requires_a_final_ordered_end() {
     for (events, why) in [
         (vec![], "observed completion frame"),
         (vec![(2, "end"), (3, "end")], "ordered commands"),
-        (vec![(3, "battle.lockvase"), (2, "end")], "ordered commands"),
+        (
+            vec![(3, "battle.lockfunction"), (2, "end")],
+            "ordered commands",
+        ),
     ] {
         let mut state = StoryState::cleared(STAGE);
         state.playback.insert(
@@ -22,6 +25,7 @@ fn wiring_playback_requires_a_final_ordered_end() {
 use super::{side_tests::DATA, *};
 use crate::stage::{BattleInput, Blackboard, BlackboardValue as Value, Input, StoryState};
 const STAGE: &str = "main_00-01";
+mod signals;
 const KEY: &str = "obt/tutorial/level/main_00-01";
 fn open(input: BattleInput<'_>) -> Result<Run, crate::stage::LoadError> {
     Run::load_with(&DATA.0, STAGE, &DATA.1, input)
@@ -145,10 +149,7 @@ fn opening_shipped_dynamic_ability_needs_its_own_asset() {
     .err()
     .unwrap()
     .to_string();
-    assert!(
-        error.contains("enemy_dynamic_ability_new:invisible"),
-        "{error}"
-    );
+    assert!(error.contains("dynamicabilities/invisible"), "{error}");
 }
 
 #[test]
@@ -277,60 +278,37 @@ fn opening_global_factory_charges_by_key_and_withdraws_by_alias() {
     ));
     assert_eq!(count(&b), 0);
     def["$type"] = json!("StrifeModeGlobalBuff");
-    let g = read(&def).unwrap().globals.remove(0);
-    let uid = b.add_global(g, true);
-    assert_eq!(count(&b), targets.len());
-    b.remove_global(uid);
-    def["$type"] = json!("DynamicGlobalBuff");
-    def["_initBlackboard"] = json!([]);
-    def["_keysScaleWithTime"] = json!([]);
-    def["_untickInWavePostDelay"] = json!(false);
-    let g = read(&def).unwrap().globals.remove(0);
-    let uid = b.add_global(g, true);
-    b.on_tick(|_, _| {});
-    assert_eq!(count(&b), targets.len());
-    b.remove_global(uid);
+    assert!(
+        read(&def)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("StrifeModeGlobalBuff")
+    );
     def["$type"] = json!("Unknown");
     assert!(read(&def).is_err());
 }
 
-#[test]
-fn opening_env_manager_tracks_only_the_current_chain_projectile() {
-    use super::{
-        projectile_rule_tests::{field, fire_at},
-        projectile_tests::arrow,
-    };
+fn shipped_env(key: &str) -> crate::parts::env::Env {
     use crate::{
-        entity::Aim,
+        parts::env::Env,
         read::{Field, Log},
-        stage::effects::{Effects, Env},
     };
-    use serde_json::json;
-    let def = json!({"_blackboard":[],"components":[{"$type":"Act56SideBattleManagerIter2","_chainLinkProjectileKey":"chain"}]});
-    let env = Log::load(|log| {
+    let file = std::path::Path::new("tests/level_inputs/envsystems").join(format!("{key}.json"));
+    Log::load(|log| {
+        let v = log.json(&file)?;
         Env::read(
-            (&DATA.0, &DATA.1, &mut Effects::default()),
-            Field::root(log, std::path::Path::new("envsystems/chain.json"), &def),
-            "chain",
+            (
+                &DATA.0,
+                &DATA.1,
+                &mut crate::stage::effects::Effects::default(),
+            ),
+            Field::root(log, &file, &v),
+            key,
             Blackboard::default(),
         )
     })
-    .unwrap();
-    let shot = arrow("chain", 1., 3.);
-    let (mut b, a, [enemy, ..]) = field(shot.clone());
-    b.load_environment(&Effects {
-        env: vec![Arc::new(env)],
-        ..Effects::default()
-    });
-    let target = Aim::Unit(crate::engine::ObjectPtr::new(&b, enemy));
-    let old = fire_at(&mut b, &a, &shot, target);
-    let new = fire_at(&mut b, &a, &shot, target);
-    assert!(b.shot(old).stopped);
-    assert!(!b.shot(new).stopped);
-    b.stop_shot(new);
-    assert!(b.shot(new).stopped);
-    b.remove_env("chain");
-    assert!(b.env_board("chain").is_none());
+    .unwrap()
 }
 
 #[test]
@@ -427,57 +405,32 @@ fn opening_dialog_frames_ignore_user_time_until_the_observed_end() {
 }
 
 #[test]
-fn opening_deadline_needs_a_manager_and_its_own_clock_gate() {
-    use crate::{
-        read::{Field, Log},
-        stage::effects::{Effects, Env},
-    };
-    use serde_json::json;
-    let input = Input::default();
-    let state = StoryState::cleared(STAGE);
-    let mut run = open(BattleInput::replay(&input, &state)).unwrap();
-    run.stage.rules.max_time = 0.01;
-    let mut b = BattleController::new(0);
-    b.start_game(Arc::new(run));
-    b.on_tick(|_, _| {});
-    assert!(b.game().unwrap().result().is_none());
-    let read = |ty: &str| {
-        Log::load(|log| {
-            let def = json!({"_blackboard":[],"components":[{"$type":ty}]});
-            Env::read(
-                (&DATA.0, &DATA.1, &mut Effects::default()),
-                Field::root(
-                    log,
-                    std::path::Path::new("envsystems/env_v066_mainline16_ctrl.json"),
-                    &def,
-                ),
-                "clock",
-                Blackboard::default(),
-            )
-        })
-    };
-    assert!(read("Unregistered").is_err());
-    let def = read("Mainline16Manager").unwrap();
-    b.load_environment(&Effects {
-        env: vec![Arc::new(def)],
-        ..Effects::default()
-    });
-    b.on_tick(|_, _| {});
-    assert!(b.game().unwrap().result().is_none());
-    let board = b.env_board("clock").unwrap().clone();
-    b.write(Some(&board), "is_record_time", Value::Number(1.));
-    b.on_tick(|_, _| {});
-    assert!(!b.is_playing());
+fn opening_pause_reasons_and_win_override_belong_to_one_battle() {
+    let (mut b, _) = super::buff_tests::crowd();
+    b.set_speed_level(2);
+    b.set_paused("first", true);
+    b.set_paused("second", true);
+    b.set_paused("second", false);
+    assert!(b.presentation_paused());
+    b.set_paused("first", false);
+    assert!(!b.presentation_paused());
+    b.mark_always_win(true);
+    let mut c = b.clone();
+    c.mark_always_win(false);
+    for (game, result) in [
+        (&mut b, crate::engine::GameResult::Win),
+        (&mut c, crate::engine::GameResult::Lose),
+    ] {
+        game.finish_game(crate::engine::GameResult::Lose, true, None);
+        assert_eq!(game.game().unwrap().result(), Some(result));
+    }
 }
 
 #[test]
 fn opening_shipped_reed_reads_three_timers_and_three_grant_lists() {
     let tile = DATA.1.tile("tile_reed").unwrap().as_ref().unwrap();
     let grants = tile.grants.as_ref().unwrap();
-    assert_eq!(
-        grants.reed.as_ref().unwrap().each_ref().map(String::as_str),
-        ["ignite_duration", "extinct_duration", "cooldown_duration"]
-    );
+    assert!(tile.class.ticking());
     assert_eq!(
         grants.groups.iter().map(Vec::len).collect::<Vec<_>>(),
         [0, 1, 1, 1]
@@ -485,61 +438,47 @@ fn opening_shipped_reed_reads_three_timers_and_three_grant_lists() {
 }
 
 #[test]
-fn opening_vase_keeps_omitted_flags_until_the_real_end() {
-    use crate::{
-        read::{Field, Log},
-        stage::effects::Env,
-    };
+fn wiring_dialogue_executes_the_supplied_action_array() {
     let input = Input::default();
     let mut state = StoryState::cleared(STAGE);
-    state.stages.insert(STAGE.into(), 0);
-    let flag = |name| {
-        let mut b = Blackboard::default();
-        b.put(name, Value::Number(1.));
-        b
-    };
+    let mut args = Blackboard::default();
+    args.put("key", Value::String("event".into()));
+    let file = std::path::Path::new("tests/level_inputs/envsystems/env_019_sandbox_1_xbaarm.json");
+    let raw = crate::read::Log::load(|log| log.json(file)).unwrap();
+    state.action_commands.insert(
+        "event".into(),
+        serde_json::from_str(
+            raw["components"][1]["_actions"]["SerializedState"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    state.action_board.put("multiplier", Value::Number(7.));
     state.playback.insert(
         KEY.into(),
         vec![
-            (0, "Battle.LockVase".into(), flag("lockVaseClick")),
-            (1, "BATTLE.LOCKVASE".into(), flag("lockCountDown")),
-            (2, "end".into(), Blackboard::default()),
+            (0, "executeactionarray".into(), args),
+            (0, "end".into(), Blackboard::default()),
         ],
     );
-    let mut run = open(BattleInput::replay(&input, &state)).unwrap();
-    let env = Log::load(|log| {
-        let def = serde_json::json!({"_blackboard":[],"components":[{"$type":"Act1VaseManager"}]});
-        Env::read(
-            (
-                &DATA.0,
-                &DATA.1,
-                &mut crate::stage::effects::Effects::default(),
-            ),
-            Field::root(
-                log,
-                std::path::Path::new("envsystems/env_042_act1vase.json"),
-                &def,
-            ),
-            "vase",
-            Blackboard::default(),
-        )
-    })
-    .unwrap();
-    Arc::get_mut(&mut run.stage.effects)
-        .unwrap()
-        .env
-        .push(Arc::new(env));
-    let mut b = BattleController::new(0);
-    b.start_game(Arc::new(run));
-    let flags = |b: &BattleController| {
-        ["lockVaseClick", "lockCountDown"].map(|key| b.board(b.env_board("vase")).truth(key))
-    };
-    super::side_tests::advance_until(&mut b, |b| flags(b)[0] == Some(true));
-    assert_eq!(flags(&b), [Some(true), None]);
+    let mut b = super::side_tests::start(open(BattleInput::replay(&input, &state)).unwrap());
+    assert!(b.start_dialog(KEY.into()));
+    let h = b.global_board(2);
+    assert_eq!(b.board(Some(&h)).int("multiplier"), Some(7));
+}
+#[test]
+fn opening_same_frame_dialog_completes_after_the_coroutine_poll() {
+    let input = Input::default();
+    let mut state = StoryState::cleared(STAGE);
+    state
+        .playback
+        .insert(KEY.into(), vec![(0, "end".into(), Blackboard::default())]);
+    let mut b = super::side_tests::start(open(BattleInput::replay(&input, &state)).unwrap());
+    assert!(b.start_dialog(KEY.into()));
+    assert!(b.dialog_playing());
     b.on_tick(|_, _| {});
-    assert_eq!(flags(&b), [Some(true); 2]);
-    b.on_tick(|_, _| {});
-    assert_eq!(flags(&b), [Some(false); 2]);
+    assert!(!b.dialog_playing());
 }
 
 #[test]
@@ -585,11 +524,7 @@ fn opening_fire_rain_creates_on_start_and_promotes_the_next_valid_skill() {
     use crate::{
         entity::SkillEvent,
         parts::{SKILL_BEHAVIOURS, skill::BehaviourReader},
-        read::{Field, Log},
-        stage::{
-            GridPosition,
-            effects::{Env, FIRE_RAIN},
-        },
+        stage::{GridPosition, effects::FIRE_RAIN},
     };
     use serde_json::json;
     let (mut b, first) = super::skill_component_tests::charged();
@@ -605,24 +540,7 @@ fn opening_fire_rain_creates_on_start_and_promotes_the_next_valid_skill() {
             },
         )
         .unwrap();
-    let manager = Log::load(|log| {
-        let def = json!({"_blackboard":[],"components":[{"$type":"OxiFireRainSlotManager"}]});
-        Env::read(
-            (
-                &DATA.0,
-                &DATA.1,
-                &mut crate::stage::effects::Effects::default(),
-            ),
-            Field::root(
-                log,
-                std::path::Path::new("envsystems/env_051_oxi_fire_rain_slot.json"),
-                &def,
-            ),
-            FIRE_RAIN,
-            Blackboard::default(),
-        )
-    })
-    .unwrap();
+    let manager = shipped_env(FIRE_RAIN);
     Arc::make_mut(&mut b.running_game().stage.effects)
         .on_demand
         .insert(FIRE_RAIN.into(), Arc::new(manager));
@@ -660,10 +578,6 @@ fn opening_fever_validator_never_creates_the_manager_even_when_inverted() {
         node_tests::{act, options, run},
         search_tests::part,
     };
-    use crate::{
-        read::{Field, Log},
-        stage::effects::Env,
-    };
     use serde_json::json;
     let (mut b, id) = super::skill_component_tests::charged();
     let key = "env_033_fever";
@@ -676,10 +590,7 @@ fn opening_fever_validator_never_creates_the_manager_even_when_inverted() {
         .class
     };
     let (yes, no) = (test(false), test(true));
-    let manager=Log::load(|log|{
-        let def=json!({"_blackboard":[],"components":[{"$type":"FeverSystemManager","_feverSteps":[],"_feverCharacterJoinEvent":"join","_feverCharacterLeaveEvent":"leave","_feverStartEvent":"start"}]});
-        Env::read((&DATA.0,&DATA.1,&mut crate::stage::effects::Effects::default()),Field::root(log,std::path::Path::new("envsystems/env_033_fever.json"),&def),key,Blackboard::default())
-    }).unwrap();
+    let manager = shipped_env(key);
     Arc::make_mut(&mut b.running_game().stage.effects)
         .on_demand
         .insert(key.into(), Arc::new(manager));
@@ -754,16 +665,6 @@ fn opening_nodes_share_only_the_selected_global_channel() {
     let mode = act("FilterGameMode", json!({"_gameModeType":"DEFAULT"}));
     assert!(run(&mut b, id, 0, &[remove, mode, tag, find]));
     assert_eq!(b.board(Some(&global)).int("sum"), None);
-    for key in [
-        "HalfIdleLhportCheckAbleToSummonShip",
-        "HalfIdlePortTrySummonShip",
-    ] {
-        let check = act(
-            key,
-            json!({"_sourceType":"TARGET","_envSystemKey":"absent"}),
-        );
-        assert!(!run(&mut b, id, 0, &[check]));
-    }
 }
 
 #[test]

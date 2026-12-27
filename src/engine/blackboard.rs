@@ -228,11 +228,7 @@ fn entries(field: &Field<'_>) -> Result<Blackboard> {
             let Some(name) = key.nullable_string()? else {
                 return Ok(None);
             };
-            // The client compares keys by culture, which only agrees with bytes for these.
-            key.require(
-                !name.is_empty() && name.bytes().all(|b| matches!(b, b' '..=b'~')),
-                Data("require a nonempty printable ASCII key"),
-            )?;
+            key.require(!name.is_empty(), Data("require a nonempty key"))?;
             Ok(Some(name))
         });
         if matches!(key, Ok(None)) {
@@ -250,7 +246,9 @@ fn entries(field: &Field<'_>) -> Result<Blackboard> {
                 }
                 Ok(BlackboardValue::String(text.into()))
             }
-            None => Ok(BlackboardValue::Number(pair.float("value")?)),
+            None => Ok(BlackboardValue::Number(
+                pair.optional("value").map_or(Ok(0.), |v| v.float())?,
+            )),
         });
         pair.close();
         let value = value?;

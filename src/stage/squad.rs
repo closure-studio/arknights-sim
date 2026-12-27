@@ -166,6 +166,7 @@ pub struct Run {
     pub(crate) enemies: Vec<EnemySpec>,
     pub(crate) npcs: BTreeMap<String, (EnemyEntry, EnemySpec)>,
     pub(crate) squad: Vec<CharacterData>,
+    card_counter: u32,
     /// The nodes of every buff template that a buff of the battle can name, by `templateKey`.
     pub(crate) templates: BTreeMap<String, BuffTemplate>,
     /// The entries of buff_table.json that the breaks of the elements bring, by key: those of every element that
@@ -190,6 +191,7 @@ pub(super) fn panel(a: Attributes) -> Panel {
 
 #[derive(Clone)]
 pub(crate) struct EnemySpec {
+    pub dynamics: Vec<crate::entity::card::DynamicAbility>,
     pub class: Arc<dyn UnitClass>,
     pub side: crate::entity::BattleSide,
     pub panel: Panel,
@@ -426,6 +428,7 @@ impl Loader<'_> {
 /// templates of every buff that they can give, the buffs of the breaks that they can bring about, and the ranges.
 #[derive(Default)]
 pub(super) struct Fighters {
+    card_counter: u32,
     environments: std::collections::BTreeSet<String>,
     pub squad: Vec<Result<CharacterData>>,
     pub enemies: Vec<Result<EnemySpec>>,
@@ -548,6 +551,7 @@ pub(super) fn fighters(
         let talents: Vec<_> = slot
             .predefined
             .into_iter()
+            .filter(|_| slot.placed.is_some())
             .flat_map(|p| &p.talents)
             .map(|(k, b)| (k.as_str(), b.clone()))
             .collect();
@@ -557,7 +561,10 @@ pub(super) fn fighters(
             ..slot.conversion
         };
         let mut row = data.members.convert(log, &m, file, conversion);
-        if let Some(inst) = slot.player_inst.filter(|_| !slot.npc) {
+        if let Some(inst) = slot
+            .player_inst
+            .filter(|_| !slot.npc && slot.placed.is_none())
+        {
             let token = row
                 .as_ref()
                 .is_ok_and(|r| matches!(r.profession, "TRAP" | "TOKEN"));
@@ -587,7 +594,10 @@ pub(super) fn fighters(
         let paired = if let Some(key) = key {
             let mut token = m.clone();
             token.character = key;
-            if let Some(inst) = slot.player_inst {
+            let inst = slot
+                .player_inst
+                .or_else(|| (m.card & 0xa000_0000 != 0).then_some((m.card & 0x000f_ffff) as i32));
+            if let Some(inst) = inst {
                 token.card = unique_id(&mut counter, inst, side, true, false);
                 if !ids.insert((side, token.card)) {
                     m.reject(
@@ -612,6 +622,8 @@ pub(super) fn fighters(
                 file,
                 super::parameters::Conversion {
                     token: true,
+                    skill: None,
+                    talents: &[],
                     ..conversion
                 },
             );
@@ -635,15 +647,36 @@ pub(super) fn fighters(
         ));
         if let Some((token, row)) = paired {
             rows.push((
-                token, row, side, uid, None, None, *preset, None, None, false,
+                token,
+                row,
+                side,
+                uid,
+                None,
+                None,
+                *preset,
+                None,
+                slot.predefined.filter(|_| slot.placed.is_none()),
+                false,
             ));
         }
     }
-    for (m, row, ..) in &mut rows {
+    for (m, row, side, ..) in &mut rows {
         let Ok(row) = row else { continue };
         if let Some(&(_, prof)) = PROFESSIONS.iter().find(|(k, _)| *k == row.profession) {
-            rules.params(&m.character, prof, &mut row.parameters);
-            if let Some(id) = rules.attack_range(&m.character) {
+            let Some(build) = prefabs.build_mask(&m.character) else {
+                continue;
+            };
+            let filter = super::rune::CharacterFilter {
+                name: &m.character,
+                card: m.card,
+                prof,
+                build,
+                tags: &row.tags,
+                sub: row.sub_profession,
+                side: *side,
+            };
+            rules.params(&filter, &mut row.parameters);
+            if let Some(id) = rules.attack_range(&filter) {
                 row.range_id = Some(id);
             }
         }
@@ -764,11 +797,48 @@ pub(super) fn fighters(
                 data.hidden = p.hidden;
             }
             rules.character(&mut data);
+            for board in rules.dynamic_boards(Ok(&data)) {
+                let user = crate::parts::node::User {
+                    log,
+                    file,
+                    path: &m.character,
+                };
+                let row = prefabs.dynamic(
+                    user,
+                    board,
+                    board.truth("at_root").unwrap_or(false),
+                    &mut data.combat,
+                    &mut loader.templates,
+                )?;
+                Arc::make_mut(data.assignment.get_or_insert_with(Default::default))
+                    .dynamics
+                    .push(row);
+            }
             Ok(data)
         },
     );
     let squad = squad.collect();
-    let enemies = enemies.iter().map(|entry| loader.enemy(entry)).collect();
+    let enemies = enemies
+        .iter()
+        .map(|entry| {
+            let mut spec = loader.enemy(entry)?;
+            for board in rules.dynamic_boards(Err(entry)) {
+                let user = crate::parts::node::User {
+                    log,
+                    file,
+                    path: &entry.level_key,
+                };
+                spec.dynamics.push(prefabs.dynamic(
+                    user,
+                    board,
+                    false,
+                    &mut spec.combat,
+                    &mut loader.templates,
+                )?);
+            }
+            Ok(spec)
+        })
+        .collect();
     let Templates {
         environments,
         read,
@@ -777,6 +847,7 @@ pub(super) fn fighters(
         ..
     } = loader.templates;
     Ok(Fighters {
+        card_counter: counter,
         environments,
         squad,
         enemies,
@@ -821,18 +892,30 @@ fn highland(log: &Log, data: &GameData, level_id: &str) -> Result<f32> {
 }
 
 impl Run {
+    pub(crate) fn number_preset(&mut self, index: usize) {
+        let d = &mut self.squad[index];
+        let linked = d.linked;
+        let card = unique_id(&mut self.card_counter, 0, d.side, d.is_token(), false);
+        d.member.card = card;
+        if linked != 0 {
+            if let Some(token) = self
+                .squad
+                .iter_mut()
+                .find(|t| t.placed.is_none() && t.member.card == linked)
+            {
+                token.linked = card;
+            }
+        }
+    }
     pub fn load(
         data: &GameData,
         id: &str,
         prefabs: &PrefabData,
         input: &Input,
     ) -> std::result::Result<Self, LoadError> {
-        Self::load_with(
-            data,
-            id,
-            prefabs,
-            BattleInput::replay(input, &StoryState::cleared(id)),
-        )
+        let story = StoryState::cleared(id);
+        let opening = Log::load(|log| data.opening(log, id, input, &story))?;
+        Self::load_with(data, id, prefabs, opening)
     }
     pub(crate) fn load_with(
         data: &GameData,
@@ -931,7 +1014,7 @@ impl Run {
                     npc: false,
                     predefined: None,
                     player_inst: full.map(|v| v.0),
-                    assist: full.is_some_and(|v| v.2),
+                    assist: full.map_or(member.card & 0x2000_0000 != 0, |v| v.2),
                     side,
                     conversion,
                     assignment: opening.assignments.get(&member.card).cloned(),
@@ -951,7 +1034,7 @@ impl Run {
                 side: PlayerSide::Default,
                 conversion: super::parameters::Conversion {
                     token: p.token,
-                    skill: p.skill.as_ref(),
+                    skill: p.skill.as_ref().filter(|_| p.placed.is_some()),
                     ..conversion
                 },
                 assignment: None,
@@ -979,7 +1062,11 @@ impl Run {
             character_cards: presets.characters.iter().map(preset).collect(),
             token_cards: presets.tokens.iter().map(preset).collect(),
             instances: presets.placed.iter().map(preset).chain(npcs).collect(),
-            training: rules.training,
+            training: if rules.difficulty == 2 {
+                rules.hard
+            } else {
+                rules.training
+            },
             memory: opening.memory,
             selectable_skills: rules.skills,
             selectable_cards: rules.selectable,
@@ -1097,6 +1184,7 @@ impl Run {
             stage,
             enemies: enemies?,
             npcs,
+            card_counter: fighters.card_counter,
             squad: fighters.squad.into_iter().collect::<Result<_>>()?,
             templates: fighters.templates,
             breaks: fighters.breaks,

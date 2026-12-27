@@ -1,0 +1,62 @@
+{
+  "_sideType": 1,
+  "_blackboard": [],
+  "_lifeTimeSetting": {
+    "allowAutoLoad": 1,
+    "autoReleaseBehaviour": {
+      "m_FileID": 0,
+      "m_PathID": 0
+    }
+  },
+  "components": [
+    {
+      "$type": "Torappu.Battle.FeverSystemManager",
+      "_feverStartEvent": "fever_start",
+      "_feverCharacterJoinEvent": "join",
+      "_feverCharacterLeaveEvent": "leave",
+      "_feverSteps": [
+        {
+          "feverCharacterCount": 5,
+          "feverStepEvent": "fever_full"
+        },
+        {
+          "feverCharacterCount": 1,
+          "feverStepEvent": "fever_mid"
+        },
+        {
+          "feverCharacterCount": 0,
+          "feverStepEvent": "fever_stop"
+        }
+      ]
+    },
+    {
+      "$type": "Torappu.Battle.UnitHudPluginManager",
+      "_pluginName": "HudPlugins/char_fever_prepare_slider",
+      "_characterClassOnly": 1,
+      "_enemyClassOnly": 0,
+      "_filterById": 0,
+      "_entityIds": [],
+      "_filterByGroupTag": 1,
+      "_groupTags": [
+        "mujica"
+      ]
+    },
+    {
+      "$type": "Torappu.Battle.EnvFeverDuckingMusic",
+      "_allowNotAliveTarget": 0,
+      "_mainDucking": {
+        "status": "fever_mid",
+        "bankName": "fever_mid"
+      },
+      "_subDucking": {
+        "status": "fever_full",
+        "bankName": "fever_full"
+      },
+      "_mainStatus": "fever_mid",
+      "_subStatus": "fever_full",
+      "_stopStatus": "fever_stop",
+      "_startStatus": "fever_start",
+      "_maxPlayingTime": 22.0
+    }
+  ]
+}

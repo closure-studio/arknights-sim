@@ -18,6 +18,13 @@ use std::sync::Arc;
 pub(crate) type ShotCallback = crate::engine::tween::Callback<InstanceId>;
 impl BattleController {
     /// 29EA570: append, including a callback identical to an earlier one.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "29EA570: Act56SideChainLinkController belongs to P6"
+        )
+    )]
     pub(crate) fn register_shot_callback(
         &mut self,
         id: InstanceId,
@@ -27,6 +34,10 @@ impl BattleController {
         self.shot_mut(id).callbacks[event as usize].push(callback);
     }
     /// 29E6370: Trigger is synchronous, not a queued contact.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "29E6370: the stone manager belongs to P6")
+    )]
     pub(crate) fn trigger_shot(&mut self, id: InstanceId) {
         self.run_shot_actions(id, crate::entity::ProjectileEvent::Trigger, None);
         self.each_part(id, |b, part, me| part.triggered(b, me));

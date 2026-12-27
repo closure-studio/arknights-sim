@@ -15,6 +15,8 @@ pub(crate) const BUFF: SourceType = 1;
 pub(crate) const FROM_ABILITY: SourceType = 2;
 pub(crate) const FROM_PROJECTILE: SourceType = 4;
 /// Everything that can run a list.
+pub(crate) const FROM_BATTLE_AVG: SourceType = 8;
+pub(crate) const FROM_ENVIRONMENT: SourceType = 16;
 pub(crate) const ALL: SourceType = 63;
 
 /// ActionNode.ExecuteCondition: which result of the node before it lets a node run.

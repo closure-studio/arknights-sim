@@ -2,6 +2,7 @@
 //! of the board of the buff, and says where a run can execute it.
 
 pub(super) mod buff;
+pub(super) mod calculation;
 pub(super) mod card;
 pub(super) mod card_buff;
 pub(super) mod change;
@@ -20,6 +21,7 @@ pub(super) mod projectile;
 pub(super) mod query;
 pub(super) mod respawn;
 pub(super) mod schedule;
+pub(super) mod signals;
 pub(super) mod skill;
 pub(super) mod summon;
 pub(super) mod unit;

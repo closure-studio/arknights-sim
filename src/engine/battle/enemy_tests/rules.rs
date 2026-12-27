@@ -989,35 +989,15 @@ fn tracing_run(targets: bool) -> Run {
 
 // 2B8757C sees the initial face; 2B8762C runs the script after picking the tracer.
 #[test]
-fn a_boss_faces_before_its_notice_and_traces_before_the_script_spawn() {
+fn a_boss_faces_before_its_notice_and_recovers_its_tracer() {
     use crate::engine::BattleEvent;
-    use crate::stage::script::{Action, Graph, Header, Op};
-    for (level, order) in [(1, "born child"), (2, "born boss child boss")] {
+    for (level, order) in [(1, "born"), (2, "born boss")] {
         let mut run = tracing_run(true);
         run.operations.clear();
         let index = template(&run, HOUND);
         let entry = &mut run.stage.enemies.0[index];
         Arc::make_mut(&mut entry.data).level_type = level;
         Arc::make_mut(&mut entry.prefab).born_facing = true;
-        let header = Header {
-            event: "EnemyPtrTest".into(),
-            next: 0,
-            enemy: true,
-            sender: Some(HOUND.into()),
-            number: None,
-            ptr: None,
-        };
-        let action = Action {
-            op: Op::Spawn(HOUND.into(), at(3, 1), at(3, 3), MotionMode::Walk),
-            output: None,
-            next: -1,
-        };
-        run.stage.scripts = vec![Arc::new(Graph {
-            headers: vec![header],
-            actions: [(0, action)].into(),
-            getters: Default::default(),
-            values: Default::default(),
-        })];
         let mut b = start(run);
         let log = Log::default();
         for event in [BattleEvent::UnitBorn, BattleEvent::BossEnter] {
@@ -1035,21 +1015,16 @@ fn a_boss_faces_before_its_notice_and_traces_before_the_script_spawn() {
                     // 2B87610 reselects from attachments even if the cached tracer was lost.
                     assert!(b.enemy_mut(id).tracer.take().is_some());
                     b.unit_mut(id).face_to = (0., -1.);
-                    if let Some((parent, _)) = b.enemies().find(|&(other, _)| other != id) {
-                        assert!(b.enemy(parent).tracer.is_some());
-                        trace.say("child".into());
-                    } else {
-                        trace.say("born".into());
-                    }
+                    trace.say("born".into());
                 }
             });
             b.events.listen(event, false, &listener);
         }
         advance_until(&mut b, |b| find(b, HOUND).is_some());
         assert_eq!(log.take(), order);
-        assert_eq!(b.enemies().count(), 2);
+        assert!(b.enemy(find(&b, HOUND).unwrap()).tracer.is_some());
         let sc = b.scheduler(MAIN);
-        assert_eq!(sc.serial, 2);
+        assert_eq!(sc.serial, 1);
         assert_eq!(sc.wave_enemies.len(), 1);
         assert_eq!(sc.final_enemies, sc.wave_enemies);
     }

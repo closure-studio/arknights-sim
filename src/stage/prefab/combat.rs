@@ -897,6 +897,9 @@ impl PrefabData {
         })
         .map_err(|why| user.log.broken(user.file, user.path, &why))
     }
+    pub(in crate::stage) fn build_mask(&self, key: &str) -> Option<i32> {
+        Some(self.fighters.get(key)?.deployment.buildable)
+    }
     pub(in crate::stage) fn deployment(&self, key: &str) -> Deployment {
         self.fighters[key].deployment.clone()
     }
@@ -1276,6 +1279,60 @@ impl PrefabData {
     }
 
     /// Talent, module and skill prefabs have their own PPtr namespaces.
+    pub(in crate::stage) fn dynamic(
+        &self,
+        user: User<'_>,
+        board: &Blackboard,
+        at_root: bool,
+        combat: &mut Combat,
+        templates: &mut Templates<'_>,
+    ) -> Checked<crate::entity::card::DynamicAbility> {
+        let key = board.text("key").unwrap();
+        let text = &self.dynamics[key];
+        let data = Assignment {
+            family: Family::General,
+            signal: None,
+            board: Arc::new(board.clone()),
+            range: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+        };
+        let mut parts = Components::default();
+        let root = self.with_hierarchy(user.log, text, |h| {
+            let root = h
+                .components
+                .iter()
+                .find(|(_, c)| c.owner == 0 && modes::is_ability(c))
+                .map(|(&i, _)| i)
+                .ok_or_else(|| {
+                    user.log.refuse(
+                        user.file,
+                        user.path,
+                        Data("require the dynamic ability component"),
+                    )
+                })?;
+            let mut src = Sources {
+                hierarchy: h,
+                searches: Arc::make_mut(&mut combat.searches),
+                prefabs: self,
+                board,
+                user,
+                templates: Some(templates),
+                clips: Some(&combat.clips),
+                skill: None,
+            };
+            Faults::read(|f| parts.read(f, &mut src, root))
+                .map_err(|broken| user.log.broken(user.file, user.path, &broken))
+        })?;
+        Ok(crate::entity::card::DynamicAbility {
+            name: key.into(),
+            graph: parts.specs.into(),
+            root,
+            data,
+            at_root,
+        })
+    }
     pub(in crate::stage) fn add_ability(
         &self,
         user: User<'_>,

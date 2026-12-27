@@ -45,11 +45,13 @@ enum RecordKind {
     Tile,
     Prefab(AssetKind),
     /// A part of an operator module: a trait or a talent.
+    Dynamic,
     Module,
     Data(AssetKind),
 }
 
-const KINDS: [(&str, RecordKind); 10] = [
+const KINDS: [(&str, RecordKind); 11] = [
+    ("dynamic", RecordKind::Dynamic),
     ("bake", RecordKind::Data(AssetKind::Bake)),
     ("character", RecordKind::Prefab(AssetKind::Character)),
     ("token", RecordKind::Prefab(AssetKind::Character)),
@@ -62,11 +64,12 @@ const KINDS: [(&str, RecordKind); 10] = [
     ("tile", RecordKind::Tile),
 ];
 const KIND_NAMES: &str =
-    "bake, character, enemy, module, projectile, skill, skin, spine, tile or token";
+    "bake, character, dynamic, enemy, module, projectile, skill, skin, spine, tile or token";
 
 pub struct PrefabData {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
     schema: BTreeMap<String, Type>,
+    pub(super) dynamics: BTreeMap<String, String>,
     module_records: BTreeMap<String, String>,
     fighters: BTreeMap<String, FighterData>,
     modules: BTreeMap<String, Judged<ModulePart>>,
@@ -300,6 +303,7 @@ impl PrefabData {
         let mut data = Self {
             effects: crate::parts::effect::Index::open(log, dir)?,
             schema: BTreeMap::new(),
+            dynamics: BTreeMap::new(),
             module_records: BTreeMap::new(),
             manifest: dir.join("manifest.json"),
             enemies: BTreeMap::new(),
@@ -461,6 +465,10 @@ impl PrefabData {
                     read.map_err(fail)?;
                 }
                 self.assets.insert((asset, key.into()), text);
+            }
+            RecordKind::Dynamic => {
+                h().map_err(fail)?;
+                self.dynamics.insert(key.into(), text);
             }
             RecordKind::Module => {
                 let part = h().and_then(|h| ModulePart::read(&h)).map_err(fail)?;

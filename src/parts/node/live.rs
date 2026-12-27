@@ -363,7 +363,7 @@ impl ActionNode for Live {
                 let Some(mode) = b.tile_mode(at) else {
                     return false;
                 };
-                if *reed && b.tile(at).terrain.as_ref().unwrap().reed.is_none() {
+                if *reed && b.cell(at).find::<crate::parts::tile::Fire>().is_none() {
                     return false;
                 }
                 let next = match op {

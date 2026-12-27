@@ -92,21 +92,79 @@ fn wiring_legion_uses_out_of_hand_only_on_exit() {
 fn definition(b: &mut B, kind: &str) -> Arc<Global> {
     let path = Path::new("tests/level_inputs/globalbuffs/act6bossrush_build_char_in_range.json");
     let mut effects = Effects::default();
-    Log::load(|log|{
-        let mut v=log.json(path)?;
-        v["$type"]=json!(kind);v["_options"]["targetSide"]=json!("ENEMY");v["_options"]["ignoreTargetFree"]=json!(true);v["_deckBuffs"]=json!([]);
-        if kind=="DynamicGlobalBuff"{
-            v["_initBlackboard"]=json!([{"key":"max_stack_cnt","value":2},{"key":"init_stack_cnt","value":1},{"key":"interval","value":1}]);
-            v["_keysScaleWithTime"]=json!([]);v["_untickInWavePostDelay"]=json!(true);
+    Log::load(|log| {
+        let mut v = log.json(path)?;
+        if kind == "DynamicGlobalBuff" {
+            let path = Path::new("tests/level_inputs/globalbuffs/legion_mode_enemy_boost.json");
+            v = log.json(path)?;
+            let mut board = Blackboard::default();
+            for (k, x) in [
+                ("init_stack_cnt", 1.),
+                ("max_stack_cnt", 2.),
+                ("interval", 1.),
+                ("delay", 1.),
+                ("def", 3.),
+            ] {
+                board.put(k, Value::Number(x));
+            }
+            board.put("danger_level_step_limit", Value::String("1|2".into()));
+            let input = effects::Input {
+                key: "legion_mode_enemy_boost".into(),
+                board: Some(board),
+                ..Default::default()
+            };
+            return effects.component(
+                &DATA.0,
+                &DATA.1,
+                input,
+                Field::root(log, path, &v).object()?,
+            );
         }
-        let mut board=Blackboard::default(); board.put("add_times",Value::Number(1.));board.put("power",Value::Number(3.));
-        let input=effects::Input{key:G.into(),board:Some(board),..Default::default()};
-        effects.component(&DATA.0,&DATA.1,input,Field::root(log,path,&v).object()?)
-    }).unwrap();
+        v["$type"] = json!(kind);
+        v["_options"]["targetSide"] = json!("ENEMY");
+        v["_options"]["ignoreTargetFree"] = json!(true);
+        v["_deckBuffs"] = json!([]);
+        let mut board = Blackboard::default();
+        board.put("add_times", Value::Number(1.));
+        board.put("power", Value::Number(3.));
+        let input = effects::Input {
+            key: G.into(),
+            board: Some(board),
+            ..Default::default()
+        };
+        effects.component(
+            &DATA.0,
+            &DATA.1,
+            input,
+            Field::root(log, path, &v).object()?,
+        )
+    })
+    .unwrap();
     Arc::make_mut(&mut b.running_game().run)
         .templates
         .extend(effects.templates);
     effects.globals.remove(0)
+}
+#[test]
+fn wiring_legion_uses_the_shipped_heal_actions() {
+    use crate::engine::{
+        Modifier,
+        action::BUFF,
+        battle::node_tests::{run_as, shipped_act},
+    };
+    let (mut b, id) = buff_tests::crowd();
+    let mut snapshot = b.snapshot();
+    let node = |key| shipped_act("legion_mode_enemy_boost", key);
+    let actions = [
+        node("AssignValueToBB"),
+        node("IsHeal"),
+        node("CalculateBlackboardValueViaParams").with("heal_scale", 0.5),
+        node("ModifierScaleUp"),
+    ];
+    assert!(!run_as(&mut b, &actions, BUFF, &mut snapshot));
+    snapshot.modifier = Modifier::heal(Fp::from(4), None, ObjectPtr::new(&b, id));
+    assert!(run_as(&mut b, &actions, BUFF, &mut snapshot));
+    assert_eq!(snapshot.modifier.value(), Fp::from(6));
 }
 #[test]
 fn wiring_legion_initial_board_caps_and_pauses_dynamic_stacks() {
@@ -116,11 +174,28 @@ fn wiring_legion_initial_board_caps_and_pauses_dynamic_stacks() {
     b.mode = Arc::new(Legion);
     let legion = b.add_global(g, false);
     let power = |b: &B, uid| {
-        b.board(b.global(uid).unwrap().scaled.as_ref())
-            .number("power")
-            .unwrap()
+        let board = b.board(b.global(uid).unwrap().grant_board.as_ref());
+        assert_eq!(board.text("danger_level_step_limit"), Some("1|2"));
+        board.number("def").unwrap()
     };
-    assert_eq!((power(&b, ordinary), power(&b, legion)), (0., 3.));
+    assert!(b.global(ordinary).unwrap().grant_board.is_none());
+    let key = "legion_mode_enemy_boost";
+    assert_eq!(b.first_global(key), Some(ordinary));
+    b.remove_global(ordinary);
+    assert_eq!(b.first_global(key), Some(legion));
+    assert_eq!(power(&b, legion), 3.);
+    b.emit(
+        crate::engine::BattleEvent::WaveWillStart,
+        None,
+        crate::engine::Arg::Delay(0.),
+    );
+    b.tick_globals(Fp::from(1));
+    assert_eq!(power(&b, legion), 3.);
+    b.emit(
+        crate::engine::BattleEvent::WaveWillStart,
+        None,
+        crate::engine::Arg::Delay(0.),
+    );
     for (paused, value) in [(true, 3.), (false, 6.), (false, 6.)] {
         b.scheduler_mut(crate::engine::scheduler::MAIN).post_delay = paused;
         b.tick_globals(Fp::from(1));
@@ -248,15 +323,12 @@ fn wiring_non_deck_source_removes_only_its_uid_and_grants_again() {
 fn wiring_unmapped_revoke_removes_by_key_without_a_grant() {
     let (mut b, spot) = buff_tests::crowd();
     let id = b.unit(spot).block.list[0].enemy;
-    for (kind, kept) in [
-        ("GlobalBuff", true),
-        ("StrifeModeGlobalBuff", false),
-        ("DynamicGlobalBuff", false),
-    ] {
+    for (kind, kept) in [("GlobalBuff", true), ("DynamicGlobalBuff", false)] {
         let g = definition(&mut b, kind);
+        let key = g.buffs[0].key.clone();
         let uid = b.add_global(g, false);
         let other = b
-            .add_buff(id, None, buff_tests::buff("sluggish", &[]))
+            .add_buff(id, None, buff_tests::buff(&key, &[]))
             .unwrap()
             .unwrap();
         b.revoke_global(uid, id, false);

@@ -101,6 +101,9 @@ pub(in crate::parts) fn enemy_then_nearest(
 /// TileSelector.Options, as far as a tile here has what they ask for.
 #[derive(Debug)]
 pub(super) struct Options {
+    mode: Option<i32>,
+    allowed: Option<String>,
+    excluded: Option<String>,
     extra: bool,
     cost: Option<(i32, i32)>,
     /// `buildableType` and `allowNoneBuildableType`, and the same of the passable mask.
@@ -140,21 +143,27 @@ impl Options {
             None
         };
         let extra = f.truth("checkExtraBuildableCheckers")?;
-        for name in ["checkTileMode", "checkTileHidden"] {
-            if f.truth(name)? {
-                return Err(f.reject(name, Levels("require 0: the special tiles come with P6")));
-            }
+        if f.truth("checkTileHidden")? {
+            return Err(f.reject("checkTileHidden", Levels("require a visible-tile selector")));
         }
-        f.ignore(Unused::Native, &["modeIndex"]);
-        for name in ["allowedTileBlackboardKey", "excludeTileBlackboardKey"] {
-            if f.word(name)?.is_some_and(|key| !key.is_empty()) {
-                let rule = Levels("require an empty string: the boards of tiles come with P6");
-                return Err(f.reject(name, rule));
-            }
-        }
+        let mode = if f.truth("checkTileMode")? {
+            Some(f.whole("modeIndex")?)
+        } else {
+            f.ignore(Unused::Native, &["modeIndex"]);
+            None
+        };
+        let allowed = f
+            .word("allowedTileBlackboardKey")?
+            .filter(|k| !k.is_empty());
+        let excluded = f
+            .word("excludeTileBlackboardKey")?
+            .filter(|k| !k.is_empty());
         let (conditions, except) = (conditions?, except?);
         let (height, kinds) = (height?, (kinds?, except_kinds?));
         Ok(Self {
+            mode,
+            allowed,
+            excluded,
             cost,
             extra,
             buildable: (buildable.0?, buildable.1?),
@@ -167,7 +176,13 @@ impl Options {
     }
 
     pub(super) fn accepts(&self, b: &BattleController, at: GridPosition) -> bool {
-        self.verify(b.tile(at)) && (!self.extra || b.extra_buildable(at, None))
+        let tile = b.tile(at);
+        self.mode
+            .is_none_or(|v| b.tile_mode(at) == Some(v as usize))
+            && self.allowed.as_ref().is_none_or(|k| tile.board.has(k))
+            && self.excluded.as_ref().is_none_or(|k| !tile.board.has(k))
+            && self.verify(tile)
+            && (!self.extra || b.extra_buildable(at, None))
     }
     /// Verify 2B2D1E4.
     fn verify(&self, tile: &Tile) -> bool {
