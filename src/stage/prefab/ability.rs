@@ -176,6 +176,27 @@ pub(super) fn actions(
     user: User<'_>,
     templates: Option<&mut Templates<'_>>,
 ) -> Checked<ActionList> {
+    // BslimeTalent_1 preprocesses its projectile list before returning it (30BF68C).
+    component_actions(
+        f,
+        data,
+        name,
+        board,
+        user,
+        templates,
+        name == "_projectileActions",
+    )
+}
+
+pub(super) fn component_actions(
+    f: &Faults<'_>,
+    data: &Slot<'_, '_>,
+    name: &'static str,
+    board: &Blackboard,
+    user: User<'_>,
+    templates: Option<&mut Templates<'_>>,
+    preprocess: bool,
+) -> Checked<ActionList> {
     let missing = |_| f.reject(name, Data("require an ActionArray"));
     let d = data.get(name).map_err(missing)?;
     d.unset(f, Abilities, &["SerializedObjectReferences"]);
@@ -197,7 +218,7 @@ pub(super) fn actions(
     let missing = || f.reject(name, Abilities("require action templates"));
     templates
         .ok_or_else(missing)?
-        .ability_actions(field, board, user)
+        .component_actions(field, board, user, preprocess)
 }
 /// The validator that the field `key` refers to.
 pub(super) fn validator(

@@ -1,5 +1,5 @@
 //! Reads the prefab of a projectile. The registry has a line for each class and part, and `parts` reads them.
-use super::ability::{actions, resolved, validator};
+use super::ability::{component_actions, resolved, validator};
 use super::common::short;
 use super::*;
 use crate::engine::action::ActionList;
@@ -449,13 +449,19 @@ impl ShotRow for Row<'_, '_, '_> {
     fn actions(&mut self) -> Checked<ActionList> {
         let by = &mut *self.by;
         let templates = by.templates.as_deref_mut();
-        actions(
+        // ProjectileActionBehaviour registers only this list with the cache flag (2EB3854).
+        let preprocess = self
+            .c
+            .data
+            .on(self.f, Projectiles, "_preprocessActionsForProjectile")?;
+        component_actions(
             self.f,
             &self.c.data,
             "_actions",
             by.board,
             by.user,
             templates,
+            preprocess,
         )
     }
     fn pull_forces(&self) -> Checked<Forces> {

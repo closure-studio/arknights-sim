@@ -3,6 +3,7 @@ use super::buff::{derived, new_buff};
 use super::flow::options;
 use super::modifier::Area;
 use super::{Site, optional_key, require, target, wants};
+use crate::engine::ability::Channel;
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType as Target, Snapshot};
 use crate::engine::{
@@ -211,21 +212,25 @@ impl ActionNode for Selected {
 /// CreateBuffInRange.Execute 31B5A94, _DoAddBuffToTargets 31B80F4.
 #[derive(Debug)]
 struct InRange {
+    source: Target,
     anchor: Target,
-    area: Area,
+    area: Search,
     options: Arc<OptionsData>,
     exclude: bool,
     grants: Vec<Grant>,
 }
 
+#[derive(Debug)]
+enum Search {
+    Area(Area),
+    Attack { use_anchor: bool },
+}
+
 pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    // 31B5EFC: a missing source needs TargetOptions.Init(NONE), not the anchor's side.
-    if site.names.is_empty() || target(n, "_sourceType")? != Target::BuffOwner {
-        return Err(n.reject(
-            "_sourceType",
-            Abilities("require BUFF_OWNER in a buff template; other sources can expire"),
-        ));
+    if site.names.is_empty() {
+        return Err(n.reject("$type", Abilities("require a parent buff")));
     }
+    let source = target(n, "_sourceType")?;
     require(
         n,
         Abilities,
@@ -248,7 +253,6 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             "_removeExcludeTargetBeforeShrink",
             "_rangeModeIndex",
             "_rangeTargetSideType",
-            "_useTargetRangeInsteadOfSource",
         ],
     );
     let area = if n.bool("_useRadius")? {
@@ -263,7 +267,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
                 "_rangeId",
             ],
         );
-        Area::Radius(n.float("_radius")?, false)
+        Search::Area(Area::Radius(n.float("_radius")?, false))
     } else {
         n.ignore(Unused::Native, &["_radius"]);
         require(n, Abilities, wants! { "_useRangeToShow": "false" });
@@ -277,16 +281,37 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
                     "_rangeId",
                 ],
             );
-            Area::Global
+            Search::Area(Area::Global)
         } else {
             require(
                 n,
                 Abilities,
-                wants! { "_useAttackRange": "false", "_useCurrentModeRange": "false", "_checkGiantTrapAllLocateTiles": "false" },
+                wants! { "_checkGiantTrapAllLocateTiles": "false" },
             );
-            Area::Range(optional_key(n, "_rangeId")?)
+            if n.bool("_useAttackRange")? {
+                n.ignore(Unused::Native, &["_useCurrentModeRange", "_rangeId"]);
+                Search::Attack {
+                    use_anchor: n.bool("_useTargetRangeInsteadOfSource")?,
+                }
+            } else {
+                require(n, Abilities, wants! { "_useCurrentModeRange": "false" });
+                Search::Area(Area::Range(optional_key(n, "_rangeId")?))
+            }
         }
     };
+    if matches!(area, Search::Area(_)) {
+        n.ignore(Unused::Native, &["_useTargetRangeInsteadOfSource"]);
+    }
+    // Only a source-owned attack range fails before searching if the giver has expired (31B7700).
+    if !matches!(
+        (source, &area),
+        (Target::BuffOwner, _) | (Target::BuffSource, Search::Attack { use_anchor: false })
+    ) {
+        return Err(n.reject(
+            "_sourceType",
+            Abilities("require BUFF_OWNER or BUFF_SOURCE with its own attack range; cannot bind a missing source side"),
+        ));
+    }
     let ends = derived(n)?;
     let buffs = n.get("_buffs")?;
     let grants = if buffs.value.is_null() {
@@ -300,6 +325,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         }))?
     };
     Ok(Box::new(InRange {
+        source,
         anchor: target(n, "_targetType")?,
         options: options(n)?,
         exclude: n.bool("_excludeTarget")?,
@@ -323,13 +349,37 @@ impl ActionNode for InRange {
         let (Some(parent), Some(anchor)) = (s.buff, b.action_target(s, self.anchor)) else {
             return false;
         };
-        let source = parent.target;
-        let options = TargetOptions::bind(self.options.clone(), b, source);
-        let Some(mut found) = self.area.find(b, board, anchor, &options) else {
+        let Some(source) = b.action_target(s, self.source) else {
             return false;
         };
+        let options = TargetOptions::bind(self.options.clone(), b, source);
+        let mut found = match &self.area {
+            Search::Area(area) => {
+                let Some(found) = area.find(b, board, anchor, &options) else {
+                    return false;
+                };
+                found
+            }
+            Search::Attack { use_anchor } => {
+                // 31B7600–7818: only the range ID comes from the attack, not the origin or facing.
+                let provider = if *use_anchor { anchor } else { source };
+                let Some(attack) = b.channel(provider, Channel::Attack) else {
+                    return false;
+                };
+                let Some(id) = b
+                    .ability(&attack)
+                    .range
+                    .id
+                    .as_deref()
+                    .filter(|id| !id.is_empty())
+                else {
+                    return false;
+                };
+                b.find_on_tiles(id, b.grid(anchor), b.unit(anchor).direction, &options)
+            }
+        };
         // 31B9698, 31B9744: circle and box alone check the source layer during the search.
-        if !matches!(self.area, Area::Global) {
+        if !matches!(self.area, Search::Area(Area::Global)) {
             found.retain(|&id| b.unit(id).map_layer == b.unit(source).map_layer);
         }
         for id in found {

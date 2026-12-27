@@ -390,15 +390,10 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             Data("require live attack without projectile cache"),
         ));
     }
-    let direct = site.names.last().is_some_and(|(key, _)| {
-        site.t.raw[*key]["eventToActions"][site.event.row().name]
-            .as_array()
-            .is_some_and(|nodes| nodes.iter().any(|v| std::ptr::eq(v, n.field.value)))
-    });
-    if !direct {
+    if site.preprocess {
         return Err(n.reject(
             "$type",
-            Data("require a direct buff action with no projectile preprocessing"),
+            Data("require AdvancedApplyDamage without projectile preprocessing"),
         ));
     }
     n.ignore(
