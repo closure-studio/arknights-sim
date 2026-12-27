@@ -1,13 +1,14 @@
 //! Abilities that keep looking for a target, bring others or add actions to their projectile, and checkers that listen
 //! or search.
-use super::casts::{direct, farthest, strike};
+use super::casts::{farthest, strike};
 use super::checks::changed;
 use super::*;
 use crate::engine::ability::Channel;
 use crate::engine::{Buff, Flag};
 use crate::read::Log;
-use crate::stage::effects::Terrain;
+use crate::stage::AssetKind::Token;
 use crate::stage::GridPosition;
+use crate::stage::effects::Terrain;
 use crate::stage::prefab::shipped::LEVEL_INPUTS;
 use serde_json::Value;
 
@@ -20,6 +21,16 @@ fn flag(b: &mut BattleController, id: InstanceId, flag: Flag) -> crate::engine::
         flags: vec![flag],
     };
     b.add_buff(id, None, own).unwrap().unwrap()
+}
+/// Waits for the end of the deployment, before which nobody can target the unit (27B5118).
+fn deployed(b: &mut BattleController, id: InstanceId) {
+    for _ in 0..60 {
+        if b.unit(id).located {
+            return;
+        }
+        frames(b, 1);
+    }
+    panic!("it is still being deployed");
 }
 /// The two operators, the one nearer to `id` first.
 fn by_distance(b: &BattleController, id: InstanceId, mut two: [InstanceId; 2]) -> [InstanceId; 2] {
@@ -47,6 +58,7 @@ fn a_unique_buff_follows_the_first_target() {
     for (shipped, stays) in [(&*SHIPPED, 1), (&clears, 0)] {
         let (mut b, one, other) = two();
         let id = b.enemies().next().unwrap().0;
+        deployed(&mut b, other);
         let [near, far] = by_distance(&b, id, [one, other]);
         let a = attach_of(shipped, &mut b, id, dqxi, &[]);
         let marks = |b: &BattleController| [near, far].map(|id| buffs(b, id, "enemy_xi_mark[a]"));
@@ -121,32 +133,41 @@ fn a_global_aura_leaves_its_unit_before_it_clears_the_others() {
 }
 
 const ACTIONS: &str = "RangedAttackWithExtraActions";
-/// 3036BCC: a shot of sktok_bgsnow_2 hits three times as it reaches its target, once by itself and twice by `_actions`.
-/// Those wait for `_actionEvent`, and `_overwriteAbilityActions` leaves out the hit of the shot itself.
+/// 3036BCC: a shot of enemy_1128_spmage hits its target, and its `_actions` switch the tile where it ends. Those wait for
+/// `_actionEvent`, and `_overwriteAbilityActions`, which only the edited ones set, leaves out the hit of the shot itself.
 #[test]
 fn a_shot_can_bring_more_actions() {
-    let bow = (Skill, "sktok_bgsnow_2", ACTIONS);
-    let mut own = direct(bow);
-    for (event, alone, hits) in [(0, 0, 3), (5, 0, 1), (0, 1, 2), (5, 1, 0)] {
-        own.set(bow.0, bow.1, (ACTIONS, "_actionEvent"), json!(event));
-        own.set(
-            bow.0,
-            bow.1,
-            (ACTIONS, "_overwriteAbilityActions"),
-            json!(alone),
-        );
-        let (mut b, _, enemies) = crowd();
-        let id = b.operators().next().unwrap().0;
-        let target = farthest(&b, id, enemies);
-        // It lives through all of them.
-        let a = attach_of(&own, &mut b, id, bow, &[("atk_scale", 0.1)]);
+    let mage = (Enemy, "enemy_1128_spmage", ACTIONS);
+    let edited = |event, alone| {
+        let fields = [
+            ("_actionEvent", json!(event)),
+            ("_overwriteAbilityActions", json!(alone)),
+        ];
+        changed(mage, ACTIONS, &fields)
+    };
+    for (shipped, hits, mode) in [
+        (&*SHIPPED, 1, 1),
+        (&edited(5, 0), 1, 0),
+        (&edited(2, 1), 0, 1),
+        (&edited(5, 1), 0, 0),
+    ] {
+        let (mut b, _, target) = two();
+        deployed(&mut b, target);
+        let id = b.enemies().next().unwrap().0;
+        let at = b.root_tile(target).unwrap();
+        let tiles = [at.col, at.col - 1].map(|col| GridPosition { col, ..at });
+        for at in tiles {
+            plant(&mut b, at, "tile_reed");
+        }
+        let a = attach_of(shipped, &mut b, id, mage, &[("atk_scale", 0.1)]);
         let start = b.trace().unwrap().len();
         strike(&mut b, &a, target);
         frames(&mut b, 60);
         let (from, to) = (b.instance_uid(id), b.instance_uid(target));
         let rows = b.trace().unwrap()[start..].iter();
         let hit = |row: &&Record| matches!(row.event, Event::Damage { uid, source, .. } if (uid, source) == (to, from));
-        assert_eq!(rows.filter(hit).count(), hits, "{event} {alone}");
+        assert_eq!(rows.filter(hit).count(), hits, "{hits} {mode}");
+        assert_eq!(tiles.map(|at| b.tile_mode(at)), [Some(mode), Some(0)]);
     }
 }
 
@@ -212,7 +233,8 @@ fn a_toggle_follows_the_flags_of_its_owner() {
     }
 }
 
-/// 30A1268: char_348_ceylon has more ATK as long as the map has the tag that it asks for, which each tick finds out.
+/// 30A1268: char_348_ceylon has more ATK as long as the map has the tag that it asks for, which each tick finds out. The
+/// buff takes only what is addressed to its key (273FB64), as her talent has it.
 #[test]
 fn a_toggle_follows_the_tags_of_the_map() {
     let ceylon = (Character, "char_348_ceylon", TOGGLE);
@@ -223,7 +245,7 @@ fn a_toggle_follows_the_tags_of_the_map() {
             b.set_map_tag("water", true);
         }
         let before = b.unit(id).atk();
-        let a = attach(&mut b, id, ceylon, &[("atk", 0.5)]);
+        let a = attach(&mut b, id, ceylon, &[("celyon_t_1[map].atk", 0.18)]);
         assert_eq!(b.unit(id).atk() > before, tagged);
         for on in [!tagged, tagged] {
             // The tags are counted.
@@ -390,7 +412,7 @@ fn a_chain_with_element_damage_is_refused() {
 #[test]
 fn an_extra_part_refuses_what_it_does_not_read() {
     let dqxi = (Enemy, "enemy_5054_dqxi", UNIQUE);
-    let bow = (Skill, "sktok_bgsnow_2", ACTIONS);
+    let mage = (Enemy, "enemy_1128_spmage", ACTIONS);
     let svash = (Skill, "skchr_svash2_2", "MeleeAttack");
     let spuria = (Character, "char_4015_spuria", TOGGLE);
     let flags = "AbnormalFlagsToggleChecker";
@@ -400,10 +422,10 @@ fn an_extra_part_refuses_what_it_does_not_read() {
     let mut own = Shipped::open();
     for (from, class, field, value) in [
         (dqxi, UNIQUE, "_useTileSelectorForSearchCharacter", json!(1)),
-        (bow, ACTIONS, "_actionEvent", json!(7)),
+        (mage, ACTIONS, "_actionEvent", json!(7)),
         (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
-        (spuria, flags, "_abnormalCombos", json!([0])),
         (spuria, flags, "_abnormalFlags", json!([46])),
+        (spuria, flags, "_abnormalCombos", json!([0])),
         (
             aurora,
             "SpRatioToggleChecker",
@@ -429,4 +451,34 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         why.to_string().contains("without children of its own"),
         "{why}"
     );
+}
+/// What keeps these shipped ones from loading.
+#[test]
+fn an_extra_part_names_what_its_shipped_users_lack() {
+    let bow = &[
+        "_actions.SerializedState[1].$type: require AdvancedApplyDamage without projectile preprocessing",
+        "_actions.SerializedState[3].$type: expected required member",
+    ][..];
+    let area = &["_actions.SerializedState[0]._targetOptions.targetCategory"][..];
+    for ((kind, key, class), reasons) in [
+        ((Skill, "skchr_bgsnow_2", ACTIONS), bow),
+        ((Skill, "sktok_bgsnow_2", ACTIONS), bow),
+        ((Skill, "sktok_fcanon", ACTIONS), area),
+        ((Skill, "sktok_fxdtwr_1", ACTIONS), area),
+        ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
+        (
+            (Enemy, "enemy_1288_duskls", TOGGLE),
+            &["ApplyElementDamage"],
+        ),
+    ] {
+        let why = SHIPPED.ability(kind, key, class).err();
+        let why = why.unwrap_or_else(|| panic!("{key} loads")).to_string();
+        for reason in reasons {
+            assert!(why.contains(reason), "{key} {reason}: {why}");
+        }
+    }
+    for key in ["projectile_fcanon", "projectile_trap_fxdtwr"] {
+        let why = SHIPPED.projectile(key).err().unwrap().to_string();
+        assert!(why.contains("FarthestPointMovement"), "{key}: {why}");
+    }
 }
