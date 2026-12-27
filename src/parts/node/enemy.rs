@@ -322,9 +322,8 @@ impl ActionNode for Command {
                     b.remove_flagged_buffs(id, crate::engine::Flag::Palsying);
                 }
                 if let Some(last) = b
-                    .unit(id)
-                    .last_attack
-                    .clone()
+                    .last_attack_or_combat(id)
+                    .cloned()
                     .filter(|a| t.interrupt || t.unless_expected && a != &ability)
                 {
                     b.interrupt_ability(&last);

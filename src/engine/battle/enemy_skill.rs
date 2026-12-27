@@ -406,6 +406,11 @@ impl BattleController {
         self.cast_pick(id, Channel::Combat, pick, target, Some(done), first)
     }
 
+    /// Enemy.lastAttackOrCombatAbility 2B7D118 selects by current blocking, not the FSM state.
+    pub(crate) fn last_attack_or_combat(&self, id: InstanceId) -> Option<&AbilityRef> {
+        self.enemy(id).last_abilities[usize::from(self.in_combat(id))].as_ref()
+    }
+
     /// What both wrappers do with a pick (2B9291C, 2B9F6EC).
     fn cast_pick(
         &mut self,
@@ -448,7 +453,8 @@ impl BattleController {
             return false;
         }
         if owner.lock(self).is_some() {
-            self.unit_mut(id).last_attack = Some(ability.clone());
+            // 2B92A70 / 2B9F8C4: after CastToTarget succeeds, even when not assigned to the state.
+            self.enemy_mut(id).last_abilities[kind as usize] = Some(ability.clone());
             self.record(Event::Cast {
                 uid: self.instance_uid(id),
                 target: target.map_or(0, |target| self.instance_uid(target)),

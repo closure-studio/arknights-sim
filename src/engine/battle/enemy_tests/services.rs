@@ -219,6 +219,112 @@ fn nearest_routes_use_the_live_grid_and_do_not_change_a_siblings_cursor() {
     assert_eq!(b.cursor(main_of(other)).index, 1);
 }
 #[test]
+fn triggered_skill_uses_the_block_state_not_the_attack_state() {
+    use super::super::{
+        ability_component_tests::basic,
+        projectile_tests::{arrow, shooter},
+        side_tests::events,
+    };
+    use crate::{
+        entity::{BattleSide, TargetSource},
+        trace::Event,
+    };
+    let tile = at(3, 5);
+    let mut run = super::super::side_tests::load(&[(SPOT, tile)], &[(1, 0, 1)], BattleSide::Enemy);
+    let own = template(&run, SLIME);
+    let mut shot = basic();
+    shot.base.source = TargetSource::Input;
+    shot.base.include = true;
+    shot.base.base.event = true;
+    shot.base.only_last = true;
+    shot.base.ends[0] = "Idle".into();
+    teach(&mut run, own, idle(0.), |s| {
+        s.key = "hpRecover".into();
+        s.ranged = true;
+    });
+    teach(
+        &mut run,
+        own,
+        spec(shooter(shot, arrow("windup", 1., 1.))),
+        |s| {
+            s.ranged = true;
+            s.melee = false;
+        },
+    );
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.enemies().count() >= 2 && b.bottom(tile).is_some_and(|id| b.unit(id).located)
+    });
+    let id = find(&b, SLIME).unwrap();
+    let spot = b.bottom(tile).unwrap();
+    let other = b.enemies().find(|&(i, _)| i != id).unwrap().0;
+    let attack = b.enemy(id).skills[1].ability.clone();
+    assert!(b.trigger_enemy_skill(id, 1, Some(spot), false));
+    assert!(b.ability(&attack).cast.predelay && !b.in_combat(id));
+    let aura = shipped_act("enemy_izklst_aura", "TriggerEnemySkill");
+    assert_ne!(
+        b.put(
+            other,
+            Some(id),
+            with(buff("aura", &[]), &[(BuffEvent::OwnerFinish, vec![aura])])
+        ),
+        0
+    );
+    for blocked in [false, true] {
+        let mut b = b.clone();
+        if blocked {
+            b.set_position(id, tile.center());
+            b.add_blockee(spot, id);
+        }
+        assert_eq!(b.in_combat(id), blocked);
+        assert_eq!(state(&b, id), EnemyState::Attack);
+        let mut ending = b.clone();
+        ending.unit_mut(id).playback = None;
+        assert!(ending.interrupt_ability(&attack));
+        b.finish_me(other, Reason::HpZero);
+        assert_eq!(b.enemy(id).skills[0].used, 1);
+        assert_eq!(b.ability(&attack).cast.active, blocked);
+        assert_eq!(ending.unit(id).playback.is_some(), !blocked);
+        b.emit(UnitEvent::Attack, id, crate::engine::Arg::Nothing);
+        run_for(&mut b, 2);
+        assert_eq!(
+            events(&b).any(|e| matches!(e, Event::Launch { key, .. } if key == "windup")),
+            blocked
+        );
+    }
+}
+
+#[test]
+fn triggered_skill_does_not_interrupt_combat_after_release() {
+    let (mut b, spot, id) = fight(|run, own| {
+        teach(run, own, idle(0.), |s| {
+            s.key = "hpRecover".into();
+            s.ranged = true;
+            s.initial = 1000.;
+        });
+    });
+    let combat = b.raw_channel(id, Channel::Combat).unwrap();
+    advance_until(&mut b, |b| b.ability(&combat).cast.active);
+    let uid = b
+        .add_buff(id, Some(id), buff("aura", &[]))
+        .unwrap()
+        .unwrap()
+        .uid;
+    let action = shipped_act("enemy_izklst_aura", "TriggerEnemySkill");
+    b.enemy_mut(id).skills[0].timer.remaining = Fp::default();
+    for released in [false, true] {
+        let mut b = b.clone();
+        if released {
+            b.remove_blockee(spot, id);
+        }
+        assert_eq!(state(&b, id), EnemyState::Combat);
+        assert!(run(&mut b, id, uid, std::slice::from_ref(&action)));
+        assert_eq!(b.ability(&combat).cast.active, released);
+        assert_eq!(b.enemy(id).casted[1], Some(combat.clone()));
+    }
+}
+
+#[test]
 fn enemy_commands_apply_to_the_selected_units() {
     use super::super::node_tests::act;
     let (mut b, [id, other]) = slimes(|_, _| {});

@@ -339,7 +339,6 @@ impl BattleController {
             self.after_channel(id, kind, &a, FinishReason::Interrupted);
             return false;
         }
-        self.unit_mut(id).last_attack = Some(a.clone());
         self.record(Event::Cast {
             uid: self.instance_uid(id),
             target: target.map_or(0, |id| self.instance_uid(id)),

@@ -318,7 +318,7 @@ impl AbilityClass for Animated {
             return;
         };
         let owner = b.unit(id);
-        if self.only_last && b.is_enemy(id) && owner.last_attack.as_ref() != Some(a) {
+        if self.only_last && b.is_enemy(id) && b.last_attack_or_combat(id) != Some(a) {
             return;
         }
         if self.ends[0].is_empty() || !owner.can_use_ability() {

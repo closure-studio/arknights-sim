@@ -193,6 +193,8 @@ pub struct Enemy {
     /// (m_attackAbilityCasted, m_combatAbilityCasted).
     pub(crate) pick: Option<Pick>,
     pub(crate) casted: [Option<AbilityRef>; 2],
+    /// AttackWrapper and CombatWrapper keep successful casts until reset (2B9E2C0, 2B9F204).
+    pub(crate) last_abilities: [Option<AbilityRef>; 2],
     /// `_locateRange` in this battle.
     pub(crate) locate: Option<RangeRef>,
     /// m_currentTile, whose enemies it is one of, and m_currentSubTiles.
@@ -284,6 +286,7 @@ impl Enemy {
             skills: Vec::new(),
             pick: None,
             casted: [None, None],
+            last_abilities: [None, None],
             locate: None,
             registered: None,
             old_tile: None,
