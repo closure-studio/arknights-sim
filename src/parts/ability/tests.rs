@@ -610,7 +610,8 @@ fn a_random_aura_also_draws_for_those_that_have_left() {
 }
 
 /// 30836E4 notes everyone that comes in, 30833F0 gives to each note and 3083400 counts it: with room for two, one that
-/// leaves and comes back before the draw takes both.
+/// leaves and comes back before the draw takes both. The second note replaces the first in the map (3083458), and
+/// leaving takes back only what the map has (3071488, 307107C). The first buff stays, as `disableOverride` lets both act.
 #[test]
 fn a_random_aura_counts_whoever_came_in_twice_as_two() {
     let mut own = Shipped::open();
@@ -630,8 +631,9 @@ fn a_random_aura_counts_whoever_came_in_twice_as_two() {
         assert_eq!(given.count(), 1 + usize::from(twice));
         b.contact(&a, last, true);
         assert_eq!(buffs(&b, last, "angel_t_2"), room);
+        assert_eq!(buffs(&b, back, "angel_t_2"), 1 + usize::from(twice));
         b.contact(&a, back, false);
-        assert_eq!(buffs(&b, back, "angel_t_2"), 0);
+        assert_eq!(buffs(&b, back, "angel_t_2"), usize::from(twice));
     }
 }
 
