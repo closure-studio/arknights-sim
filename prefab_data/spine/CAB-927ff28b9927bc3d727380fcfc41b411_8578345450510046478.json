@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10026_vtzepl_2_SkeletonData","pathID":8578345450510046478},
+"skeletonJSON":{"name":"enemy_10026_vtzepl_2.skel","pathID":-3163718855722098234},
+"hash":"67sylR2wvhrIpBKjf0nkgHdvE20",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]]
+]
+}

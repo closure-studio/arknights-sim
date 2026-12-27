@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1260_durmag_2_SkeletonData","pathID":-6918259716288247714},
+"skeletonJSON":{"name":"enemy_1260_durmag_2.skel","pathID":7824370754481850067},
+"hash":"5CDgX27swQUMlJuUyWPvRfbL/Sw",
+"version":"3.8.84",
+"animations":[
+["Attack","3f666666",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f888889",[]]
+]
+}

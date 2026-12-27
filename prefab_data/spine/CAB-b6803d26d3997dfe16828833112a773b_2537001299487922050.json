@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2018_csdoll_SkeletonData","pathID":2537001299487922050},
+"skeletonJSON":{"name":"enemy_2018_csdoll.skel","pathID":6866326477739727182},
+"hash":"JSZhsZ70jVQi6jrUfD4EHb5pJso",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f800000","OnAttack"]]],
+["Default","40555555",[]],
+["Die","3fe22222",[]],
+["Idle","40555555",[]],
+["Skill_3","40c00000",[["00000000","OnPlayAudio"],["3f333333","OnPlayAudio"],["3f955555","OnPlayAudio"],["3fe66666","OnPlayAudio"],["40688889","OnPlayAudio"],["40811111","OnPlayAudio"],["40a33333","OnPlayAudio"],["40a44444","OnAttack"]]],
+["Skill_1_End","3f000000",[]],
+["Skill_1_Loop","40000000",[]],
+["Skill_1_Start","3f000000",[]]
+]
+}

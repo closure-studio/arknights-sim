@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_4040_mugoal_SkeletonData","pathID":-8208011546760202439},
+"skeletonJSON":{"name":"enemy_4040_mugoal.skel","pathID":-7563092262277952481},
+"hash":"IuzMCOV4OQRoIXv9T7O8Oj4GQ3o",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40000000",[]],
+["Idle","40555555",[]]
+]
+}

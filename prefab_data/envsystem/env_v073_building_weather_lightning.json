@@ -1,0 +1,10 @@
+[
+[6768707323294521097,"GameObject",[[[[0,-6374606853780465911]],[[0,4474136661246678793]],[[0,-4995906263159924983]],[[0,5365160341241141001]],[[0,-3011502296266172663]],[[0,3095315402408990473]],[[0,-810509741501114615]]],0,"env_v073_building_weather_lightning",0,true]],
+[-6374606853780465911,"Transform",[[0,6768707323294521097],["00000000","00000000","00000000","3f800000"],["00000000","00000000","00000000"],["3f800000","3f800000","3f800000"],[],[0,0]]],
+[4474136661246678793,"Torappu.Battle.GlobalEnvSystem",[[0,6768707323294521097],1,[1,-2081027859263501444],"",2,[],[0,[0,0]]]],
+[-4995906263159924983,"Torappu.Battle.LightningManager",[[0,6768707323294521097],1,[1,-1369666209976756241],"","readyToLightning","lightning",[[0,"screen_shengcun_rain_03"]],["{\"_attractPairs\":[{\"id\":\"enemy_7076_xbthrd\",\"rangeId\":null,\"type\":\"GLOBAL_RANGE\",\"pass\":\"FIRST_PASS\",\"priority\":0},{\"id\":\"trap_550_xb2ltr\",\"rangeId\":null,\"type\":\"ATTACK_RANGE\",\"pass\":\"SECOND_PASS\",\"priority\":0},{\"id\":\"trap_614_xb2oltr\",\"rangeId\":null,\"type\":\"GLOBAL_RANGE\",\"pass\":\"FIRST_PASS\",\"priority\":0}],\"$type\":\"Torappu.Battle.RandomThenPostprocessAttractRule\"}",[]]]],
+[5365160341241141001,"Torappu.Battle.EnvEffectToTile",[[0,6768707323294521097],1,[1,-7256276732467693655],"",0,["",[],"map_thunder_ground","lightning","readyToLightning"]]],
+[-3011502296266172663,"Torappu.Battle.EnvEffectToTile",[[0,6768707323294521097],1,[1,-7256276732467693655],"",0,["",[],"map_thunder_hint","readyToLightning","lightning"]]],
+[3095315402408990473,"Torappu.Battle.EnvActionToTile",[[0,6768707323294521097],1,[1,-6216709858564260364],"",0,["lightning"],[],["[{\"_audioSignal\":\"lighting\",\"$type\":\"Torappu.Battle.Action.Nodes+PlayAudioAtTile\"}]",[]]]],
+[-810509741501114615,"Torappu.Battle.EnvAudioSignalToTile",[[0,6768707323294521097],1,[1,-3377328277463017497],"",0,[["lightning","LIGHTING"]]]]
+]

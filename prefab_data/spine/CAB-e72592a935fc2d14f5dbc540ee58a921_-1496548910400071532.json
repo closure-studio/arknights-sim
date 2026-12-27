@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4047_pianst_SkeletonData","pathID":-1496548910400071532},
+"skeletonJSON":{"name":"char_4047_pianst.skel","pathID":927752214976034115},
+"hash":"m8kT/AGwwsEieoajUODBXem8Vu0",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Skill_2_Attack","3fcccccd",[["3eeeeeef","OnAttack"]]],
+["Skill_2_Begin","3e2aaaab",[]],
+["Skill_2_End","3fc88889",[["3f088889","OnAttack"]]],
+["Skill_2_Idle","40000000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

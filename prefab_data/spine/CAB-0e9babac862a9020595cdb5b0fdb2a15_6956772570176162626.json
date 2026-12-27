@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_172_svrash_SkeletonData","pathID":6956772570176162626},
+"skeletonJSON":{"name":"char_172_svrash.skel","pathID":-4102820284508281763},
+"hash":"yK2WKeEbqSc66eg5QudKb5w3a8k",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Combat","3faaaaab",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3faaaaab",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

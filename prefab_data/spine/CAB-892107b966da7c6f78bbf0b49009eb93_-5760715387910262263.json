@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2007_flwitch_SkeletonData","pathID":-5760715387910262263},
+"skeletonJSON":{"name":"enemy_2007_flwitch.skel","pathID":7910795968996207491},
+"hash":"k1u5fna8a9bhypuvKrHSCkJYC94",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fe66666",[]],
+["Idle","40800000",[]],
+["Move","40800000",[]],
+["Reborn","40d33333",[["00000000","OnPlayAudio"],["404ccccd","OnPlayAudio"],["40b88889","OnPlayAudio"]]],
+["Skill_1","3f888889",[["3eddddde","OnAttack"]]],
+["Skill_2","400eeeef",[["3f2aaaab","OnAttack"]]]
+]
+}

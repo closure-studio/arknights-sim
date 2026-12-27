@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_301_cutter_SkeletonData","pathID":-6090930477255167341},
+"skeletonJSON":{"name":"char_301_cutter.skel","pathID":-1967844437359766660},
+"hash":"fNG4WD7yikD8NgvYhCy+Di4uUzw",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f19999a","OnAttack"],["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill_1","3f800000",[["3eeeeeef","OnAttack"]]],
+["Skill_2","3f800000",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

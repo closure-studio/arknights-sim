@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"trap_470_tmantic_SkeletonData","pathID":-6093882575950120843},
+"skeletonJSON":{"name":"trap_470_tmantic.skel","pathID":-1388226716419364793},
+"hash":"tlkyflmxYf24osVQbD1E+BjXIHU",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f222222","OnAttack"]]],
+["Attack2","403dddde",[]],
+["Default","00000000",[]],
+["Die","406aaaab",[]],
+["Die2","4059999a",[]],
+["Idle","40155555",[]],
+["Special_Begin","3f000000",[]],
+["Special_End","3f000000",[]],
+["Special_Loop","40555555",[]]
+]
+}

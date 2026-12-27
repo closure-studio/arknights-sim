@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1136_redace_2_SkeletonData","pathID":-4462790443642900946},
+"skeletonJSON":{"name":"enemy_1136_redace_2.skel","pathID":4269555952081402632},
+"hash":"eCjyfIyuIMYVIWbQYqKfJytdEKQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f555555",[]]
+]
+}

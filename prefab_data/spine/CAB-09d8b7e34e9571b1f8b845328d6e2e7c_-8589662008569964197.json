@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_4173_nowell_SkeletonData","pathID":-8589662008569964197},
+"skeletonJSON":{"name":"char_4173_nowell.skel","pathID":1121345313800560952},
+"hash":"U8OYgusvYn9NFBVJIf6baqTPBVk",
+"version":"3.8.99",
+"animations":[
+["Attack","40400000",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill_2","3faaaaab",[["3f088889","OnAttack"]]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

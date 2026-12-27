@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1318_wdsmgc_2_SkeletonData","pathID":6742067918979984829},
+"skeletonJSON":{"name":"enemy_1318_wdsmgc_2.skel","pathID":4246136180367675970},
+"hash":"ucB8JMc/SkyDkU5FEXce8F6efOI",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]]
+]
+}

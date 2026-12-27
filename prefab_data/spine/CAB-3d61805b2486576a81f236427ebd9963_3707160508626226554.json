@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"trap_472_tfalco_SkeletonData","pathID":3707160508626226554},
+"skeletonJSON":{"name":"trap_472_tfalco.skel","pathID":-8546018257607653657},
+"hash":"EnIQJ7RUthLM63UDlyXYIgkyrg0",
+"version":"3.8.99",
+"animations":[
+["Attack","40a66666",[]],
+["Default","00000000",[]],
+["Die","40400000",[]],
+["Relax","40800000",[]],
+["Skill","3f888889",[["3eaaaaab","OnAttack"]]],
+["Skill_Begin","3f19999a",[]],
+["Skill_End","3f2aaaab",[]]
+]
+}

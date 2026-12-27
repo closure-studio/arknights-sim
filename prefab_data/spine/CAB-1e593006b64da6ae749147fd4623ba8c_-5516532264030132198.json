@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_476_blkngt_SkeletonData","pathID":-5516532264030132198},
+"skeletonJSON":{"name":"char_476_blkngt.skel","pathID":1447154629014224314},
+"hash":"pVzwKNsLFhYFre8SZP0BowSk+wk",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb77777",[["3e888889","OnAttack"],["3f5dddde","OnPlayAudio"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill_1","3f955555",[["3e2aaaab","OnAttack"]]],
+["Skill_2","3f911111",[["3f088889","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

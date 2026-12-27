@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_3004_speople_SkeletonData","pathID":-5545222739114449165},
+"skeletonJSON":{"name":"enemy_3004_speople.skel","pathID":-4982008196471780248},
+"hash":"5VCfvgYn1Bga+cIhkryLhydXZr8",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f6eeeef",[]]
+]
+}

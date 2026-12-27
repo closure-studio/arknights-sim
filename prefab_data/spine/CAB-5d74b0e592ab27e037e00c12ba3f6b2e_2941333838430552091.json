@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4066_highmo_SkeletonData","pathID":2941333838430552091},
+"skeletonJSON":{"name":"char_4066_highmo.skel","pathID":310913564216369362},
+"hash":"NEdcjE9CxdVPyOAnvRXPwefs2lw",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41000000",[]],
+["Skill_1","3fa66666",[["3f000000","OnAttack"]]],
+["Skill_2_Attack","3fa66666",[["3eaaaaab","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3f2aaaab",[]],
+["Skill_2_Idle","40c00000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

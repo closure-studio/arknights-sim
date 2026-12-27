@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"enemy_5064_yrcoin_SkeletonData","pathID":-6116545393481258289},
+"skeletonJSON":{"name":"enemy_5064_yrcoin.skel","pathID":3417088879788190564},
+"hash":"UBGD3RF0KEjZr6J94qR6VWbF/2s",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","402aaaab",[]]
+]
+}

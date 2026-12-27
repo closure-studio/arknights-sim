@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2117_dyyys2_SkeletonData","pathID":-3355892412012721830},
+"skeletonJSON":{"name":"enemy_2117_dyyys2.skel","pathID":4516433533475067330},
+"hash":"Q/HKE9huvNkOuOxtCBlvRRjtHpk",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40555555",[]],
+["Idle","40000000",[]],
+["Skill_1_Bait","3fcccccd",[["3eeeeeef","OnAttack"]]],
+["Skill_2_Fishing_Begin","40155555",[["3ffbbbbc","OnAttack"]]],
+["Skill_2_Fishing_End","40200000",[["3f444444","OnAttack"],["3f444444","OnPlayAudio"]]],
+["Skill_2_Fishing_Loop","40000000",[]]
+]
+}

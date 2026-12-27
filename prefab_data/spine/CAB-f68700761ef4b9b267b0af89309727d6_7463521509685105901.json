@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"token_10020_ling_soul2_SkeletonData","pathID":7463521509685105901},
+"skeletonJSON":{"name":"token_10020_ling_soul2.skel","pathID":8950288556411225478},
+"hash":"mSQnkk0shedgZcbjiQnU5LC1KVY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Skill","3f955555",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]],
+["Stun","3f800000",[]]
+]
+}

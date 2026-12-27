@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4220_kormr_SkeletonData","pathID":2736018856142312822},
+"skeletonJSON":{"name":"char_4220_kormr.skel","pathID":-7276941379626887331},
+"hash":"laz3f+kgsJzXpv3a1vJ+IoWUv0w",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3eeeeeef","OnAttack"],["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","4019999a",[]],
+["Skill_End","3ebbbbbc",[]],
+["Skill_Loop","400ccccd",[["00000000","OnAttack"],["3e99999a","OnAttack"],["3f19999a","OnAttack"],["3f666666","OnAttack"],["3f99999a","OnAttack"],["3fd9999a","OnAttack"]]],
+["Start_1","3f800000",[["3e2aaaab","OnStart"]]],
+["Start_2","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_219_meteo_SkeletonData","pathID":-7496103885642776363},
+"skeletonJSON":{"name":"char_219_meteo.skel","pathID":1498857906762180815},
+"hash":"owSp9sxvcf0JH0GHs/fnuG1lbuk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f777777",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3f777777",[["3e888889","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

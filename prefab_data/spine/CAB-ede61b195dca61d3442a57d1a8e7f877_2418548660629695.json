@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1138_tumor_SkeletonData","pathID":2418548660629695},
+"skeletonJSON":{"name":"enemy_1138_tumor.skel","pathID":2666078394137151702},
+"hash":"GsA/WQ9+QRfAfpdKWQ+Di/Q2s0I",
+"version":"3.8.99",
+"animations":[
+["Attack","402aaaab",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Move","3f800000",[]],
+["Start","3f800000",[["3f2aaaab","OnStart"]]]
+]
+}

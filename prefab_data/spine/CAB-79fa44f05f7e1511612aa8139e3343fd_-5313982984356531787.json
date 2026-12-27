@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1401_pogpro_SkeletonData","pathID":-5313982984356531787},
+"skeletonJSON":{"name":"enemy_1401_pogpro.skel","pathID":-8586103117606936705},
+"hash":"RptVjwkU0v1ahmm168thGQjdJRI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f2aaaab",[]]
+]
+}

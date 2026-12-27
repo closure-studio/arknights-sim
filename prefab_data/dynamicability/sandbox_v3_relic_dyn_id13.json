@@ -1,0 +1,6 @@
+[
+[-9014643135665007809,"GameObject",[[[[0,-7437367928627326145]],[[0,-3331091845830536385]],[[0,2283504745866138431]]],0,"sandbox_v3_relic_dyn_id13",0,true]],
+[-7437367928627326145,"Transform",[[0,-9014643135665007809],["00000000","00000000","00000000","3f800000"],["00000000","00000000","00000000"],["3f800000","3f800000","3f800000"],[],[0,0]]],
+[-3331091845830536385,"Torappu.Battle.Abilities.UnionFindAbility",[[0,-9014643135665007809],1,[1,1848543544529109129],"",[0,0],["sandbox_v3_relic_dyn_id13",""],"",1,1,0,0,[[[[],[],[],[],[],[]],"sandbox_v3_relic[paddy-share-heal]",0,0,0,0,0,0,0,0,2,"sandbox_v3_relic[paddy-share-heal]",0,"",0,1,0,0,-1,0,"",0,0,"",2,0,"duration","","00000000",1,1,"3f800000",0,"bf800000",-1,[],0,[["one","3f800000",""]],0]],[0,2283504745866138431],[],0,["[{\"_targetType\":\"TARGET\",\"_excludeThisBuff\":false,\"_excludeInTriggerAll\":false,\"_buffKeys\":[\"sandbox_v3_relic[paddy-share-heal]\"],\"_forceTrigger\":true,\"_triggerAllBuffs\":false,\"$type\":\"Torappu.Battle.Action.Nodes+TriggerBuffsByKeys\"}]",[]]]],
+[2283504745866138431,"Torappu.Battle.FilterTagTargetValidator",[[0,-9014643135665007809],1,[1,8517714126783431422],"",[7,1,1,0,0,0,0,0,0,0,0,0,0,[],0,0,0,0,0,0,0],0,["SANDBOX_V3_CROP[PADDY]"],0]]
+]

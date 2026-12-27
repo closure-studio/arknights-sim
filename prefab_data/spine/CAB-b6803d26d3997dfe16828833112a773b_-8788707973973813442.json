@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_2064_skzwdd_SkeletonData","pathID":-8788707973973813442},
+"skeletonJSON":{"name":"enemy_2064_skzwdd.skel","pathID":2158780368168034535},
+"hash":"gYTfdUCz0ui3SUz8lN+L78pYXHI",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc88889",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fd55555",[]],
+["Move","3fe66666",[]],
+["Skill","401bbbbc",[["3f2aaaab","OnAttack"],["3fbbbbbc","OnAttack"]]]
+]
+}

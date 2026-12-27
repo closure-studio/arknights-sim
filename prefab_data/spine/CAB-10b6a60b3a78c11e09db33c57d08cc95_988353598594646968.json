@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1203_sfhu_2_SkeletonData","pathID":988353598594646968},
+"skeletonJSON":{"name":"enemy_1203_sfhu_2.skel","pathID":-5279308174401798276},
+"hash":"KnCNNhx/GNQ3GVBfy9SJ3NNLp8g",
+"version":"3.8.99",
+"animations":[
+["C_Attack","3faaaaab",[["3f3bbbbc","OnAttack"]]],
+["C_Default","00000000",[]],
+["C_Die","3f800000",[]],
+["C_Idle","3f2aaaab",[]],
+["C_Move","3f2aaaab",[]]
+]
+}

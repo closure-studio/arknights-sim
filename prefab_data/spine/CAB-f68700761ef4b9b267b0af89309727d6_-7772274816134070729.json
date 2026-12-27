@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10029_slent2_protrb_SkeletonData","pathID":-7772274816134070729},
+"skeletonJSON":{"name":"token_10029_slent2_protrb.skel","pathID":-7927855294996306385},
+"hash":"qitG0DYhsLmv6YLuB3Xp9WlIsb4",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f99999a",[]],
+["Start","3f800000",[["3f111111","Start"]]]
+]
+}

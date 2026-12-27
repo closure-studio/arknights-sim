@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_320_shtlbx_SkeletonData","pathID":-3607696787415754825},
+"skeletonJSON":{"name":"trap_320_shtlbx.skel","pathID":-6901399026055872298},
+"hash":"1wUA9LzVqrreyvLwRXvVDuqMf2o",
+"version":"3.8.99",
+"animations":[
+["Default","3f800000",[]],
+["Die","3f800000",[]],
+["Idle","00000000",[]],
+["SkillDie","3f800000",[]]
+]
+}

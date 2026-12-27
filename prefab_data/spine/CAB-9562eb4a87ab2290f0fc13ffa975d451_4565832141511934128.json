@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_147_shining_SkeletonData","pathID":4565832141511934128},
+"skeletonJSON":{"name":"char_147_shining.skel","pathID":2061986801172276484},
+"hash":"rMC3HDNY08JsILJ018zeiYz7q8o",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

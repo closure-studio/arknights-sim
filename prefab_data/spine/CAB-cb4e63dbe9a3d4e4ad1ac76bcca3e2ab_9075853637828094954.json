@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_617_sharp2_SkeletonData","pathID":9075853637828094954},
+"skeletonJSON":{"name":"char_617_sharp2.skel","pathID":-6303717471204842347},
+"hash":"Nrpvu9umlJJ4To+uuOVGFRSY5NU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Combat","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

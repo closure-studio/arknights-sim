@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_756_cdnest_SkeletonData","pathID":7505694356561607525},
+"skeletonJSON":{"name":"trap_756_cdnest.skel","pathID":1009761680665879699},
+"hash":"BLp/onoyJYLUjbhHbunucjycoiw",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3eaaaaab",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_7083_xbswrd_SkeletonData","pathID":-3107867659819284926},
+"skeletonJSON":{"name":"enemy_7083_xbswrd.skel","pathID":-2334712770492443218},
+"hash":"gsEGjEzD//YZWjG2pBgzExf1a5c",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[]],
+["Default","00000000",[]],
+["Die","3faaaaab",[]],
+["Idle","402aaaab",[]],
+["Move","3f4ccccd",[]],
+["Special","402aaaab",[]],
+["Start","3faaaaab",[]]
+]
+}

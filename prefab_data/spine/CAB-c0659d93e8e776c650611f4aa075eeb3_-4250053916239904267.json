@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_466_qanik_SkeletonData","pathID":-4250053916239904267},
+"skeletonJSON":{"name":"char_466_qanik.skel","pathID":2383632564900317665},
+"hash":"92/FxZIQj2Sesn3aLr5rKIdT5Ko",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill_Begin","3eaaaaab",[["3e4ccccd","OnAttack"]]],
+["Skill_End","3e4ccccd",[["00000000","OnAttack"]]],
+["Skill_Loop","402aaaab",[["00000000","OnAttack"]]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

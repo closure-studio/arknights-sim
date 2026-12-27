@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1424_lrboom_2_SkeletonData","pathID":2140765020657321033},
+"skeletonJSON":{"name":"enemy_1424_lrboom_2.skel","pathID":8445917273646824900},
+"hash":"a4n+XLB6gfe8jz9SxSHPEmMpXC8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f844444",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f888889",[]]
+]
+}

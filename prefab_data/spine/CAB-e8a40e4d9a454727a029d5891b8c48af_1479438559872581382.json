@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_10066_ftxjl_SkeletonData","pathID":1479438559872581382},
+"skeletonJSON":{"name":"enemy_10066_ftxjl.skel","pathID":-6691629026998766861},
+"hash":"VgdyyrxCI2sNJM6OyxVPWtLO+E0",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f19999a","OnAttack"]]],
+["Bigger","3f800000",[]],
+["Crack","3f2aaaab",[]],
+["Default","00000000",[]],
+["Default_Crack","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f2aaaab",[]]
+]
+}

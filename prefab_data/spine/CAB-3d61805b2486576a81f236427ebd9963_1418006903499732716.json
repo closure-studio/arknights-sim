@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"trap_228_mptxs_SkeletonData","pathID":1418006903499732716},
+"skeletonJSON":{"name":"trap_228_mptxs.skel","pathID":6690231417846138156},
+"hash":"EpoA9syHpy7u827rSPvdMpyxFkQ",
+"version":"3.8.99",
+"animations":[
+["C1_Attack","40b00000",[["404eeeef","OnAttack"]]],
+["C1_Default","00000000",[]],
+["C1_Idle","40400000",[]],
+["C1_Move","40000000",[]],
+["C1_Skill_1_Begin","40155555",[]],
+["C1_Skill_1_End","40855555",[["3ff33333","OnAttack"]]],
+["C1_Skill_1_Loop","3f800000",[]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1161_tidmag_SkeletonData","pathID":-1180307233293427410},
+"skeletonJSON":{"name":"enemy_1161_tidmag.skel","pathID":5420779311863384965},
+"hash":"wxhiP+0wd9lXiyFQVoUDWTMXbzQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f955555",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

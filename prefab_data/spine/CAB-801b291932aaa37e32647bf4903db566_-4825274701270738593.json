@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_9035_acspider_SkeletonData","pathID":-4825274701270738593},
+"skeletonJSON":{"name":"enemy_9035_acspider.skel","pathID":7178257057775814714},
+"hash":"6TLj8VaDj7bGOmZH7et198mk6Gc",
+"version":"3.8.99",
+"animations":[
+["Attack","3ff33333",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3faaaaab",[]],
+["Idle","3fd55555",[]],
+["Skill_1","40066666",[["3f844444","OnAttack"]]],
+["Skill_2","3feaaaab",[]]
+]
+}

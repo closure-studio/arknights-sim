@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_7021_xbmoth_SkeletonData","pathID":179281152064091391},
+"skeletonJSON":{"name":"enemy_7021_xbmoth.skel","pathID":-8697206821608635006},
+"hash":"8fZHAY+RnknvduIpeC0ewZWev1A",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]],
+["Skill_Begin","3ecccccd",[]],
+["Skill_End","3e2aaaab",[]],
+["Skill_Loop","3f4ccccd",[]]
+]
+}

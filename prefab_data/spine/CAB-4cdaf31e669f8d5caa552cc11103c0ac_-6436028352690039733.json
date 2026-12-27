@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1032_katar_SkeletonData","pathID":-6436028352690039733},
+"skeletonJSON":{"name":"enemy_1032_katar.skel","pathID":7492792704176024416},
+"hash":"y8YFWd6Xsq2RdZ3Z3mziaIJ2y6k",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f844444",[]],
+["Idle","3f800000",[]],
+["Move","3f6eeeef",[]]
+]
+}

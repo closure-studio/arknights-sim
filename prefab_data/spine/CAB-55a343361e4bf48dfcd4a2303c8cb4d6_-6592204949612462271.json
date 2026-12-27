@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_1265_durcar_SkeletonData","pathID":-6592204949612462271},
+"skeletonJSON":{"name":"enemy_1265_durcar.skel","pathID":-4910291632992400197},
+"hash":"5IUPMK4Dqm4ddTK0LVOJWaUAIsY",
+"version":"3.8.84",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","404ccccd",[]],
+["Move","404ccccd",[]]
+]
+}

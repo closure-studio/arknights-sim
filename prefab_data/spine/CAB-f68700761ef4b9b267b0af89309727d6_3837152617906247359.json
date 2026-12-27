@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10035_wisdel_wward_SkeletonData","pathID":3837152617906247359},
+"skeletonJSON":{"name":"token_10035_wisdel_wward.skel","pathID":2449656024610107757},
+"hash":"rH8UoqSl4Cl9zR9yQb03+fqNAFs",
+"version":"3.8.99",
+"animations":[
+["Attack","40022222",[["3d088889","OnAttack"]]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

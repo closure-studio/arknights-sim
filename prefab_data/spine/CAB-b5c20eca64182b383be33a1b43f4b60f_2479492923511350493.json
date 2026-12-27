@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_416_zumama_SkeletonData","pathID":2479492923511350493},
+"skeletonJSON":{"name":"char_416_zumama.skel","pathID":4244313406178036200},
+"hash":"/DmZpQG/CbAsKVn26p+QDTxdQsc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f955555",[]],
+["Skill","3fcccccd",[["3f222222","OnAttack"],["3f8ccccd","OnPlayAudio"]]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

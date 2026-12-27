@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_257_muulct_SkeletonData","pathID":-4695620046751559382},
+"skeletonJSON":{"name":"trap_257_muulct.skel","pathID":6648745692556465168},
+"hash":"SFeWFUogiAanqdINTlAqN6OuuDw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Start","3f800000",[]]
+]
+}

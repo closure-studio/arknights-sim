@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_8014_mcnelp_SkeletonData","pathID":8748570674705847695},
+"skeletonJSON":{"name":"enemy_8014_mcnelp.skel","pathID":-3576306029415303401},
+"hash":"IucfQDRFgUntw6+PH96kZEHtHTA",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","40000000",[]],
+["Skill","3fd55555",[["3f3bbbbc","OnAttack"]]]
+]
+}

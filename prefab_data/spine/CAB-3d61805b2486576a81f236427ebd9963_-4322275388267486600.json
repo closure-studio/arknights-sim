@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"trap_471_tegmaus_SkeletonData","pathID":-4322275388267486600},
+"skeletonJSON":{"name":"trap_471_tegmaus.skel","pathID":365332920977956875},
+"hash":"/lsiaUzNr8Af0brrw6Sr/7gX8O4",
+"version":"3.8.99",
+"animations":[
+["Attack","40855555",[]],
+["Default","00000000",[]],
+["Die","405dddde",[]],
+["Idle","40000000",[]],
+["Special_Begin","3faaaaab",[]],
+["Special_End","3f800000",[]],
+["Special_Loop","40a66666",[]]
+]
+}

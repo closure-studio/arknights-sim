@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1004_mslime_SkeletonData","pathID":-6088463583083881851},
+"skeletonJSON":{"name":"enemy_1004_mslime.skel","pathID":4254227432731404880},
+"hash":"pLgFW4g/DKB30eal/ZJ+h7VKDsg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","40000000",[]],
+["Move_Begin","3eaaaaab",[]],
+["Move_End","3eaaaaab",[]],
+["Move_Loop","40000000",[]]
+]
+}

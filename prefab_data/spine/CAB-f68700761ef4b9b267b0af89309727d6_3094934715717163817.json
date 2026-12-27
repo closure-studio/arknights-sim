@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"token_10003_cgbird_bird_SkeletonData","pathID":3094934715717163817},
+"skeletonJSON":{"name":"token_10003_cgbird_bird.skel","pathID":-3972811798923166828},
+"hash":"n6JNKHSVEAgD1h8M2YKMDv9T5IU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","00000000",[]],
+["Start","3faaaaab",[]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_1315_wdyjd_2_SkeletonData","pathID":-7192380726234116972},
+"skeletonJSON":{"name":"enemy_1315_wdyjd_2.skel","pathID":-6246299174079435713},
+"hash":"nDFBBNVO/s5EsfmAnBz+VAloEbs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Default_B","00000000",[]],
+["Die_A","3f800000",[]],
+["Die_B","3f800000",[]],
+["Idle_A","3faaaaab",[]],
+["Idle_B","3f800000",[]],
+["Move_A","3f800000",[]],
+["Move_B","3f4ccccd",[]]
+]
+}

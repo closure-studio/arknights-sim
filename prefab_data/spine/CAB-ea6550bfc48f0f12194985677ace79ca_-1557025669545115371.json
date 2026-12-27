@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_3001_upeopl_SkeletonData","pathID":-1557025669545115371},
+"skeletonJSON":{"name":"enemy_3001_upeopl.skel","pathID":-6261190031400597743},
+"hash":"8XAKOCaTMpHBBIDNbR78mzZiEe0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","40baaaab",[]],
+["Move","40b33333",[]]
+]
+}

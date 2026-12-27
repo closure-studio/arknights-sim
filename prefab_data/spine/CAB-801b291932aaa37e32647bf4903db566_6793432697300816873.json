@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_10261_dsjcmd_SkeletonData","pathID":6793432697300816873},
+"skeletonJSON":{"name":"enemy_10261_dsjcmd.skel","pathID":1785456421123075411},
+"hash":"azWGaX/9XRUbqBEzwYcFIEWVQEA",
+"version":"3.8.99",
+"animations":[
+["Attack","3fe66666",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fc00000",[]],
+["Move","3fc00000",[]],
+["Skill_Begin","3fe22222",[["3f222222","OnAttack"]]],
+["Skill_End","3ecccccd",[]],
+["Skill_Loop","40400000",[]]
+]
+}

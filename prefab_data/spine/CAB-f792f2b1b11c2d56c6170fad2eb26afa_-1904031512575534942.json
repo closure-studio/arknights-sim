@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4236_tmslot_SkeletonData","pathID":-1904031512575534942},
+"skeletonJSON":{"name":"char_4236_tmslot.skel","pathID":768969609787296789},
+"hash":"BEbNAPkY9yf1ZHrgecyMJpQcbbw",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_2","3fa66666",[["3f000000","OnAttack"]]],
+["Skill_2_Overload_Begin","3f555555",[]],
+["Skill_2_Overload_End","3f111111",[]],
+["Skill_2_Overload_Loop","3f800000",[]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

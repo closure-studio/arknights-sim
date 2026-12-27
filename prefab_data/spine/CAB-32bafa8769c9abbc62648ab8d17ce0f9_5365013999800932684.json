@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1093_ccsbr_SkeletonData","pathID":5365013999800932684},
+"skeletonJSON":{"name":"enemy_1093_ccsbr.skel","pathID":-8498415417669748478},
+"hash":"7jnx+JCAYvgKUSnSZeShnhgdn3c",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f888889",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]]
+]
+}

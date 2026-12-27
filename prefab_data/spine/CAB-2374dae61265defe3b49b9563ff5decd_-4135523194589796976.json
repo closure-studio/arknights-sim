@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_333_sidero_SkeletonData","pathID":-4135523194589796976},
+"skeletonJSON":{"name":"char_333_sidero.skel","pathID":4374513862924027194},
+"hash":"UUNIhpdhPvsvnQPMwHWZw1REjIg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

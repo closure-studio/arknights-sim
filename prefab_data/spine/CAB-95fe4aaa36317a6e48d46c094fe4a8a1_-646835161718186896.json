@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_1096_acshopup_SkeletonData","pathID":-646835161718186896},
+"skeletonJSON":{"name":"trap_1096_acshopup.skel","pathID":-7190121478923341230},
+"hash":"tChMYTQbfNcJLuTfolz+9Gwcpks",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Interact","40000000",[]]
+]
+}

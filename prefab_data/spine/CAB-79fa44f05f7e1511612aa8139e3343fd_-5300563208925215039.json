@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1406_chghmr_SkeletonData","pathID":-5300563208925215039},
+"skeletonJSON":{"name":"enemy_1406_chghmr.skel","pathID":7677122903828899513},
+"hash":"t4KqNsmaNH4IFVQcDiBUwOhkJa4",
+"version":"3.8.99",
+"animations":[
+["Attack","3fbbbbbc",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fd55555",[]],
+["Move","3faaaaab",[]],
+["Skill","40311111",[["3ff33333","OnAttack"]]]
+]
+}

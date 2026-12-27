@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_7004_xbdeer_SkeletonData","pathID":7403396505253059340},
+"skeletonJSON":{"name":"enemy_7004_xbdeer.skel","pathID":-6144859600809979567},
+"hash":"NjE/TL2kASvQ0uhDCrYnVm04Rdw",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Move","40000000",[]],
+["Run","3eeeeeef",[]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_10103_mjcppp_SkeletonData","pathID":-133518982479345852},
+"skeletonJSON":{"name":"enemy_10103_mjcppp.skel","pathID":761795798064380766},
+"hash":"Ky9k+hwR2GP2Dnk1hS/PwugeMJA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle_A","3f800000",[]],
+["Idle_B","40000000",[]],
+["Move_A","3f2aaaab",[]],
+["Move_B","3faaaaab",[]],
+["Revive","3f2aaaab",[]],
+["Start","3f800000",[]]
+]
+}

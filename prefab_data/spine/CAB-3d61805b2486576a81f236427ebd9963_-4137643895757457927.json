@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_415_trademan_SkeletonData","pathID":-4137643895757457927},
+"skeletonJSON":{"name":"trap_415_trademan.skel","pathID":-4452498303544218909},
+"hash":"HlK375QebEuaOc0y7nP56YicYYo",
+"version":"3.8.99",
+"animations":[
+["Attack","40822222",[]],
+["Default","00000000",[]],
+["Die","40a00000",[]],
+["Idle","40dbbbbc",[]],
+["Special","40a00000",[]]
+]
+}

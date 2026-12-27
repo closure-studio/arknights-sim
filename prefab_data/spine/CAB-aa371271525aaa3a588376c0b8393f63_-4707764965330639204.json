@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1187_krghd_2_SkeletonData","pathID":-4707764965330639204},
+"skeletonJSON":{"name":"enemy_1187_krghd_2.skel","pathID":3828977601485107427},
+"hash":"9nfU8EM2fZHX7Kns4k7P078gAwU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fa22222",[]],
+["Idle","402aaaab",[]],
+["Move","3f088889",[]]
+]
+}

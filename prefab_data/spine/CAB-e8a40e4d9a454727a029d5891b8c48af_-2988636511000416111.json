@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_10083_hlbird_SkeletonData","pathID":-2988636511000416111},
+"skeletonJSON":{"name":"enemy_10083_hlbird.skel","pathID":-8079574577887301807},
+"hash":"u2/Tl3XEHA1NJaQ2lEBqqtHbcBY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f2aaaab",[]],
+["Move","3f2aaaab",[]]
+]
+}

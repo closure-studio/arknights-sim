@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_254_vodfox_SkeletonData","pathID":1188577498278187689},
+"skeletonJSON":{"name":"char_254_vodfox.skel","pathID":4681812524781601390},
+"hash":"SmUwzhjm/5afVHxHv1igwjaGcEw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

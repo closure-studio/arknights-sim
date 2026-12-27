@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10027_ironmn_pile1_SkeletonData","pathID":4294597843355422888},
+"skeletonJSON":{"name":"token_10027_ironmn_pile1.skel","pathID":-499202028044384391},
+"hash":"Fe465cGsQMDoq4SAE/JoRwsim8k",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["End","3f800000",[]],
+["Idle","40333333",[]],
+["Start","3f800000",[["00000000","OnStart"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_4032_muftmg_SkeletonData","pathID":1553536096971745451},
+"skeletonJSON":{"name":"enemy_4032_muftmg.skel","pathID":2330930375896961688},
+"hash":"vK1JgbnN1Q3tyeFC1qdMoRO27es",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Move2","40000000",[]]
+]
+}

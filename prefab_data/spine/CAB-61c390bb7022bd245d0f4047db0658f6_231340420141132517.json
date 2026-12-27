@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_180_amgoat_SkeletonData","pathID":231340420141132517},
+"skeletonJSON":{"name":"char_180_amgoat.skel","pathID":-8540567421745847932},
+"hash":"f2Vkb6ry342afYKTL8MHcAN1CBQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f99999a",[]]
+]
+}

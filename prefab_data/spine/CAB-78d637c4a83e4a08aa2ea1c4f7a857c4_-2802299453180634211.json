@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1291_dusrch_SkeletonData","pathID":-2802299453180634211},
+"skeletonJSON":{"name":"enemy_1291_dusrch.skel","pathID":-8552993491098312374},
+"hash":"woUbhxnsD8VhhjKlRvbm5ypa1GQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f888889",[]],
+["Move","3f888889",[]]
+]
+}

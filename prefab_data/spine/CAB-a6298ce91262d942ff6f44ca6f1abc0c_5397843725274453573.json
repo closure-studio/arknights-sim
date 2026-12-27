@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_306_leizi_SkeletonData","pathID":5397843725274453573},
+"skeletonJSON":{"name":"char_306_leizi.skel","pathID":8449273103386919365},
+"hash":"yVXnCL4Wz+TAEDR2rN0h86icWHA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

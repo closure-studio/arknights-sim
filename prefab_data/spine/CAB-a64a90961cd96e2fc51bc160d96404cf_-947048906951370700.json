@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10067_toledo_tldptm_SkeletonData","pathID":-947048906951370700},
+"skeletonJSON":{"name":"token_10067_toledo_tldptm.skel","pathID":8587037426454013017},
+"hash":"x8adINVubP0zWFOdWQxGx5G3O9Q",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","00000000",[]],
+["Start","3f800000",[]],
+["Stun","00000000",[]]
+]
+}

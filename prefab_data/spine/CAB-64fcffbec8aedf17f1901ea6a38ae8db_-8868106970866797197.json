@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_496_wildmn_SkeletonData","pathID":-8868106970866797197},
+"skeletonJSON":{"name":"char_496_wildmn.skel","pathID":1635231592657326092},
+"hash":"20iU2+I+L4CCMWUp/ttThMp2cxM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill_2","3f99999a",[["3f000000","OnAttack"]]],
+["Skill_1_Begin","3dcccccd",[]],
+["Skill_1_End","3dcccccd",[]],
+["Skill_1_Idle","3f800000",[]],
+["Skill_1_Loop","3f800000",[["3e99999a","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

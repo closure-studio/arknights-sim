@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10020_sgcat_SkeletonData","pathID":7043204301000877813},
+"skeletonJSON":{"name":"enemy_10020_sgcat.skel","pathID":9006733270485419419},
+"hash":"FL5G0Eo3eYIoLBlOI34llCLopFA",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb77777",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3fc00000",[]],
+["Skill","3fcccccd",[["3f000000","OnAttack"],["3f111111","OnAttack"]]]
+]
+}

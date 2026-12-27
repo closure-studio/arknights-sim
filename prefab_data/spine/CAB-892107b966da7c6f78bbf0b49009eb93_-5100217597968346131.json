@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_1564_mpprts_SkeletonData","pathID":-5100217597968346131},
+"skeletonJSON":{"name":"enemy_1564_mpprts.skel","pathID":1659900680202697446},
+"hash":"Q+HYP2pSDvQ69mdJg1Uaa5kDSaM",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40244444",[]],
+["Dizzy_Begin","402aaaab",[]],
+["Dizzy_Die","3f800000",[]],
+["Dizzy_End","3feeeeef",[]],
+["Dizzy_Loop","40d55555",[]],
+["Idle","41155555",[]]
+]
+}

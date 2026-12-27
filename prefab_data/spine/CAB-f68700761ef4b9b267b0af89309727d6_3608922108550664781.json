@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10025_doroth_recttp_SkeletonData","pathID":3608922108550664781},
+"skeletonJSON":{"name":"token_10025_doroth_recttp.skel","pathID":-478131216448481966},
+"hash":"Di7iCN1ILj632tUzy0fbYbFOIn8",
+"version":"3.8.84",
+"animations":[
+["Attack","3eaaaaab",[["3e888889","OnAttack"],["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","3fd55555",[]],
+["Start","3eddddde",[]]
+]
+}

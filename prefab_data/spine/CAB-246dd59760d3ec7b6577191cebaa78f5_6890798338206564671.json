@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_155_tiger_SkeletonData","pathID":6890798338206564671},
+"skeletonJSON":{"name":"char_155_tiger.skel","pathID":-6126445099998608290},
+"hash":"0W9n0wtiqsIM3hAGtiUWK6kX5cs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill","3f800000",[["3f088889","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10015_sgbird_SkeletonData","pathID":-7174305833093879035},
+"skeletonJSON":{"name":"enemy_10015_sgbird.skel","pathID":3927454894875498004},
+"hash":"ZaSALe2Dh6Jnbhqu0Kv/FNXOnqc",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f5dddde",[]],
+["Move","3f2aaaab",[]],
+["Skill","3f800000",[]]
+]
+}

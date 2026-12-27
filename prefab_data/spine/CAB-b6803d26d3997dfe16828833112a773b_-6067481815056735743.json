@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2066_skzlcp_SkeletonData","pathID":-6067481815056735743},
+"skeletonJSON":{"name":"enemy_2066_skzlcp.skel","pathID":2104412703707545566},
+"hash":"7NCS0UoSGEbJHyVhYsVHl/jZ4hk",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Skill_Begin","3f955555",[]],
+["Skill_End","3eddddde",[]],
+["Skill_Loop","41a00000",[]]
+]
+}

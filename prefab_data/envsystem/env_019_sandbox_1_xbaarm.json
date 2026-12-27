@@ -1,0 +1,7 @@
+[
+[4449037751899280210,"GameObject",[[[[0,6936636727292678994]],[[0,-619467478430756014]],[[0,-7115653350401682606]],[[0,8292342972935721810]]],0,"env_019_sandbox_1_xbaarm",0,true]],
+[6936636727292678994,"Transform",[[0,4449037751899280210],["80000000","80000000","80000000","3f800000"],["00000000","00000000","00000000"],["3f800000","3f800000","3f800000"],[],[0,0]]],
+[-619467478430756014,"Torappu.Battle.GlobalEnvSystem",[[0,4449037751899280210],1,[1,-2081027859263501444],"",1,[],[0,[0,0]]]],
+[-7115653350401682606,"Torappu.Battle.EmitGameEventManager",[[0,4449037751899280210],1,[1,-4087241138756364737],"",[[2,"game_start"]]]],
+[8292342972935721810,"Torappu.Battle.EnvActionToGlobal",[[0,4449037751899280210],1,[1,-821718544892648200],"",0,["game_start"],["[{\"_blackboardKey\":\"multiplier\",\"_bbKeyFormBb\":null,\"_channel\":\"LEVEL\",\"_value\":0.0,\"_valueBlackboardKey\":\"multiplier\",\"_addString\":false,\"_valueStr\":null,\"_overwrite\":false,\"$type\":\"Torappu.Battle.Action.Nodes+AddGlobalBlackboard\"}]",[]]]]
+]

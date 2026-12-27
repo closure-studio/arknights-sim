@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1268_nhnrs_SkeletonData","pathID":533820154146559794},
+"skeletonJSON":{"name":"enemy_1268_nhnrs.skel","pathID":-8266262084570503654},
+"hash":"r5dwlVO15dZqAj5b1PntImlg2W8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]],
+["Skill_Begin","3f000000",[]],
+["Skill_End","3f000000",[]],
+["Skill_Loop","3f800000",[["3eaaaaab","OnAttack"]]]
+]
+}

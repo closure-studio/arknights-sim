@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1273_stmgun_SkeletonData","pathID":1989223886905190928},
+"skeletonJSON":{"name":"enemy_1273_stmgun.skel","pathID":-2592166469515578430},
+"hash":"deNUR1mqsCQG2MU3VCFi3HTtCu8",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3d088889","OnAttack"],["3d088889","OnPlayAudio"]]],
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Skill","41200000",[["40811111","OnAttack"],["40811111","OnPlayAudio"],["408bbbbc","OnPlayAudio"],["40966666","OnPlayAudio"],["40a11111","OnPlayAudio"],["40abbbbc","OnPlayAudio"],["40b66666","OnPlayAudio"],["40c11111","OnPlayAudio"],["40cbbbbc","OnPlayAudio"],["40d66666","OnPlayAudio"]]]
+]
+}

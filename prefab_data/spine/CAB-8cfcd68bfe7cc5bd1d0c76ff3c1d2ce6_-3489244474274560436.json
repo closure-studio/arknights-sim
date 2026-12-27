@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_347_jaksel_SkeletonData","pathID":-3489244474274560436},
+"skeletonJSON":{"name":"char_347_jaksel.skel","pathID":-2003096007108411237},
+"hash":"+PJlq4rYSMP05Ptp9rx7lWn4O50",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3f3bbbbc",[["3eaaaaab","OnAttack"]]],
+["Attack_B","3f3bbbbc",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41100000",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Idle","40800000",[]],
+["Skill_Loop","3f2aaaab",[["3eaaaaab","OnAttack"]]],
+["Skill_Start","3eaaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

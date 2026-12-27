@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1209_sfden_2_SkeletonData","pathID":-9007726332142437788},
+"skeletonJSON":{"name":"enemy_1209_sfden_2.skel","pathID":-2082515304086187932},
+"hash":"Pr6uw0PXGdPn567DQDc1Gw3Y9gA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f5dddde",[]],
+["Idle","3fd55555",[]],
+["Move","3fd55555",[]],
+["Skill","3fb33333",[["3f333333","OnAttack"]]]
+]
+}

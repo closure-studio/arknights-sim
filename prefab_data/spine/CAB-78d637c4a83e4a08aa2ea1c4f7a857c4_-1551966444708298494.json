@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1296_ymknif_2_SkeletonData","pathID":-1551966444708298494},
+"skeletonJSON":{"name":"enemy_1296_ymknif_2.skel","pathID":181425293134314304},
+"hash":"WmbQVeV568VVrSNKNx0wKB/k5k0",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f5dddde","OnAttack"]]],
+["Default","40000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]],
+["Start","3f800000",[["3f000000","Start"]]]
+]
+}

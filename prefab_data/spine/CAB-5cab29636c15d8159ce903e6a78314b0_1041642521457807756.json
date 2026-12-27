@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_128_plosis_SkeletonData","pathID":1041642521457807756},
+"skeletonJSON":{"name":"char_128_plosis.skel","pathID":-8842816408075885485},
+"hash":"pPLy3KWbYdmCPr20hu8vSBZfAjw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3ecccccd",[]],
+["Skill_Start","3f333333",[["3f333333","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

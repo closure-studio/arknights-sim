@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_6009_nlkgtbs_SkeletonData","pathID":5429957329435730956},
+"skeletonJSON":{"name":"enemy_6009_nlkgtbs.skel","pathID":-7434903985154547072},
+"hash":"a/wv14UumjKKWdfH3f6Qmlgi8OY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","3fd55555",[]],
+["Move","3fd55555",[]],
+["Skill_1","40800000",[["4079999a","OnAttack"]]],
+["Skill_End_1","40a44444",[]],
+["Skill_End_2","40a44444",[["3e4ccccd","OnAttack"]]],
+["Skill_End_3","40a44444",[]]
+]
+}

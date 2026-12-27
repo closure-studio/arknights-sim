@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10161_mnserv_SkeletonData","pathID":8214542381752333553},
+"skeletonJSON":{"name":"enemy_10161_mnserv.skel","pathID":-7499730514100582109},
+"hash":"Yuh9NVbcw3dCfc/bSTDOTaHogHY",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40866666",[]],
+["Move","3fbbbbbc",[]],
+["Start","3f800000",[]]
+]
+}

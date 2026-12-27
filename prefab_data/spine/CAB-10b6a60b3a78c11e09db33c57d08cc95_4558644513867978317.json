@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1199_sfjin_SkeletonData","pathID":4558644513867978317},
+"skeletonJSON":{"name":"enemy_1199_sfjin.skel","pathID":1127454231830862272},
+"hash":"6pGeV4moA0I1TZWe2dWNBbJULaE",
+"version":"3.8.99",
+"animations":[
+["Attack","3fe66666",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Move","3f888889",[]]
+]
+}

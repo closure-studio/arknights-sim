@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_1415_mmkabi_SkeletonData","pathID":370631728360214166},
+"skeletonJSON":{"name":"enemy_1415_mmkabi.skel","pathID":-5112805031049954377},
+"hash":"hBJxKB9muMkAngO9iPRRJl+KYak",
+"version":"3.8.99",
+"animations":[
+["Attack","40022222",[["3f955555","OnAttack"]]],
+["Default","00000000",[]],
+["Die_1","3f800000",[]],
+["Die_2","3f800000",[]],
+["Idle","3fd55555",[]],
+["Move","3feeeeef",[]],
+["Skill_Begin","3fd11111",[["3f955555","OnPlayAudio"]]],
+["Skill_End","3e2aaaab",[]],
+["Skill_Loop","3f800000",[]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"token_10009_weedy_cannon_SkeletonData","pathID":-2014819301542814843},
+"skeletonJSON":{"name":"token_10009_weedy_cannon.skel","pathID":2534350904682101276},
+"hash":"RqwoeP6Y74q/U9lJAfOdHXNXAVg",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3e2aaaab",[]],
+["Attack_End","3e2aaaab",[]],
+["Attack_Loop","407dddde",[["3d088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","4059999a",[]],
+["Skill","3f5dddde",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnAttack"]]]
+]
+}

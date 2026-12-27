@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1175_dushdo_SkeletonData","pathID":-7967051054561498648},
+"skeletonJSON":{"name":"enemy_1175_dushdo.skel","pathID":3733889407030943928},
+"hash":"Ar8Ea79XeUnkfEX4CScH8VKMxHU",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f800000",[]]
+]
+}

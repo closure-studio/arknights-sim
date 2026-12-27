@@ -1,0 +1,10 @@
+[
+[-6641652620761388320,"GameObject",[[[[0,-1966517070710920480]],[[0,7131333371825203936]],[[0,-8566091148835968288]],[[0,-7912245073199650080]],[[0,-5866824166709810464]],[[0,-6443240292873884960]],[[0,864479095509789408]]],0,"env_028_act41side_boss",0,true]],
+[-1966517070710920480,"Transform",[[0,-6641652620761388320],["80000000","80000000","80000000","3f800000"],["00000000","00000000","00000000"],["3f800000","3f800000","3f800000"],[],[0,0]]],
+[7131333371825203936,"Torappu.Battle.GlobalEnvSystem",[[0,-6641652620761388320],1,[1,-2081027859263501444],"",2,[],[0,[0,0]]]],
+[-8566091148835968288,"Torappu.Battle.TileMarkManager",[[0,-6641652620761388320],1,[1,833141388358161669],"",[[1,3,"tile_need_burn"],[0,4,"tile_burn_finish"]]]],
+[-7912245073199650080,"Torappu.Battle.EnvEnableBuffToTargetsOnTile",[[0,-6641652620761388320],1,[1,-5149827848864653478],"",0,[2,3,1,1,1,0,0,0,0,1,0,35,0,[],0,0,0,0,0,0,0],[[[[],[],[],[],[],[]],"enemy_fthlgj[burn]",0,0,0,0,0,0,0,0,2,"enemy_fthlgj[burn]",0,"",0,1,0,0,-1,0,"",0,0,"",2,0,"","","00000000",2,0,"3f800000",0,"3f000000",-1,[],0,[],0]],"tile_need_burn","tile_burn_finish",3,""]],
+[-5866824166709810464,"Torappu.Battle.EnvEffectToTile",[[0,-6641652620761388320],1,[1,-7256276732467693655],"",0,["",[],"enemy_fthlgj_ground","tile_need_burn","tile_burn_finish"]]],
+[-6443240292873884960,"Torappu.Battle.EnvActionToTile",[[0,-6641652620761388320],1,[1,-6216709858564260364],"",0,["tile_need_burn"],[],["[{\"_useTargetRootTile\":false,\"_useTargetOldTile\":false,\"_targetType\":\"BUFF_OWNER\",\"_blackboardKey\":\"enemy_fthlgj_burn\",\"_addition\":1.0,\"_additionKey\":null,\"$type\":\"Torappu.Battle.Action.Nodes+AddTileBlackboard\"}]",[]]]],
+[864479095509789408,"Torappu.Battle.EnvActionToTile",[[0,-6641652620761388320],1,[1,-6216709858564260364],"",0,["tile_burn_finish"],[],["[{\"_useTargetRootTile\":false,\"_useTargetOldTile\":false,\"_targetType\":\"BUFF_OWNER\",\"_blackboardKey\":\"enemy_fthlgj_burn\",\"_addition\":-1.0,\"_additionKey\":null,\"$type\":\"Torappu.Battle.Action.Nodes+AddTileBlackboard\"}]",[]]]]
+]

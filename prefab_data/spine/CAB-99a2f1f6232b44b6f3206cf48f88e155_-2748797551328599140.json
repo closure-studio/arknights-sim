@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1228_dslime_SkeletonData","pathID":-2748797551328599140},
+"skeletonJSON":{"name":"enemy_1228_dslime.skel","pathID":-2132023331806102999},
+"hash":"PqIwwkhTQTuAZP85NrdBYO9RjHA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f000000",[["3e2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f666666",[]],
+["Idle","3fd55555",[]],
+["Move","3f2aaaab",[]]
+]
+}

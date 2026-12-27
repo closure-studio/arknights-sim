@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_356_broca_SkeletonData","pathID":5087627531596461599},
+"skeletonJSON":{"name":"char_356_broca.skel","pathID":3738449934053385773},
+"hash":"z6eiVVHOoI1vrplXULOz0u9CE6s",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill_Begin","3f800000",[]],
+["Skill_End","3f800000",[]],
+["Skill_Idle","3f800000",[]],
+["Skill_Loop","3f9dddde",[["3eeeeeef","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

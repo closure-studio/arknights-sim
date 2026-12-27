@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_1021_kroos2_SkeletonData","pathID":2674392019215532352},
+"skeletonJSON":{"name":"char_1021_kroos2.skel","pathID":-2337070135183834077},
+"hash":"nBM0JLJptYyv+VOB2JJ+Z1klQrM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_Begin","3eaaaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Idle","402aaaab",[]],
+["Skill_Loop","3f19999a",[["3d088889","OnAttack"],["3dcccccd","OnAttack"]]],
+["Skill_Loop_2","3f19999a",[["3d088889","OnAttack"],["3dcccccd","OnAttack"],["3e2aaaab","OnAttack"],["3e6eeeef","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

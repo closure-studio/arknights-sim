@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10146_nscola_2_SkeletonData","pathID":4585109802142006102},
+"skeletonJSON":{"name":"enemy_10146_nscola_2.skel","pathID":-575991385886875316},
+"hash":"3xpuOlxt7CyBf5p5MfkXc4PjhzM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f9dddde",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","3f800000",[]],
+["Move","3f2aaaab",[]],
+["Start","3f777777",[]]
+]
+}

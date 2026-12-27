@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_113_cqbw_SkeletonData","pathID":-7377051275154066529},
+"skeletonJSON":{"name":"char_113_cqbw.skel","pathID":5835751462415788869},
+"hash":"nsC2aY0iWvkDUwILPkTFnxM0oPQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3fbbbbbc",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3fbbbbbc",[["3ecccccd","OnAttack"]]],
+["Skill_2","40333333",[["3e888889","OnAttack"]]],
+["Skill_3","3ff77777",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]],
+["Stun","3f555555",[]]
+]
+}

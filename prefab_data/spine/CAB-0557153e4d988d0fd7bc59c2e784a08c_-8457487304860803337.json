@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_10141_xdpeng_SkeletonData","pathID":-8457487304860803337},
+"skeletonJSON":{"name":"enemy_10141_xdpeng.skel","pathID":8557414979364688779},
+"hash":"2PBoIhRfpgOnC8kL2jj3YhKb9d8",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Die_2","3f800000",[]],
+["Die_3","3fd55555",[]],
+["Idle","41000000",[]],
+["Idle_2","3f800000",[]],
+["Move","3faaaaab",[]],
+["Move_2","3f2aaaab",[]]
+]
+}

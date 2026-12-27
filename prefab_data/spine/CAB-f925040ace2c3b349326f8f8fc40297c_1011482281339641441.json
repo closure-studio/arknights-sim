@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_103_angel_SkeletonData","pathID":1011482281339641441},
+"skeletonJSON":{"name":"char_103_angel.skel","pathID":-632266267915603734},
+"hash":"/6FkF2MVzizB8ZP8WMafO+n02GQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

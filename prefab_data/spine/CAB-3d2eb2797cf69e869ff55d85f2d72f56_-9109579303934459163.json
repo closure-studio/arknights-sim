@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_5502_arcthf_SkeletonData","pathID":-9109579303934459163},
+"skeletonJSON":{"name":"enemy_5502_arcthf.skel","pathID":-2269028538600670306},
+"hash":"/HX0e8sXQxpIpVRqKUyyMwqDzaw",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f4ccccd",[]],
+["Move2","3f4ccccd",[]],
+["Skill","40400000",[["3eaaaaab","OnAttack"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1023_jmage_SkeletonData","pathID":2996769072482465215},
+"skeletonJSON":{"name":"enemy_1023_jmage.skel","pathID":1107854638382243974},
+"hash":"vXawV+gJ35ErUTXIBTGpNpxpAjo",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","40000000",[]],
+["Move","3f800000",[]]
+]
+}

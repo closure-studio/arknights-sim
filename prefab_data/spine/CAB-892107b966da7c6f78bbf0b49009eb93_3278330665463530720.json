@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_1555_lrking_SkeletonData","pathID":3278330665463530720},
+"skeletonJSON":{"name":"enemy_1555_lrking.skel","pathID":3832796303675700344},
+"hash":"J5C7h86bV9NYKHWFrwajwd07bcM",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3feeeeef",[]],
+["Move","3feeeeef",[]]
+]
+}

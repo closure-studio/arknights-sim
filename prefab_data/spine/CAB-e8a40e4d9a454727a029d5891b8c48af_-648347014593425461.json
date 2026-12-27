@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10064_ftyzss_2_SkeletonData","pathID":-648347014593425461},
+"skeletonJSON":{"name":"enemy_10064_ftyzss_2.skel","pathID":-3521720426565391481},
+"hash":"VJvPNk5PNOB3Svhi1q7xw/QAsHM",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3fd55555",[]],
+["Skill","3f911111",[]]
+]
+}

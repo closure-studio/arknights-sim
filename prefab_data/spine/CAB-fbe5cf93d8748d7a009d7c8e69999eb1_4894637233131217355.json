@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1357_erob_2_SkeletonData","pathID":4894637233131217355},
+"skeletonJSON":{"name":"enemy_1357_erob_2.skel","pathID":8167097356478963865},
+"hash":"MXe3pRI6gQXV2B9hGGvw76JSPYs",
+"version":"3.8.99",
+"animations":[
+["Attack","40333333",[["3faaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]]
+]
+}

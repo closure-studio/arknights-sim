@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_1597_agbbms_SkeletonData","pathID":5887143051161101669},
+"skeletonJSON":{"name":"enemy_1597_agbbms.skel","pathID":-6604434439856171771},
+"hash":"W2gzByV48EJPj6/3XIozP8CV4j4",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40400000",[["3ebbbbbc","OnAttack"]]],
+["Move","40400000",[]]
+]
+}

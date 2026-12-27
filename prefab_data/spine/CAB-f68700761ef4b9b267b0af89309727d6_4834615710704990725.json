@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10056_angel2_target_SkeletonData","pathID":4834615710704990725},
+"skeletonJSON":{"name":"token_10056_angel2_target.skel","pathID":3782457554480900319},
+"hash":"8inQBguCR5mkGRMhY/fJjNssjGU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3d088889",[]],
+["Start","3f800000",[]]
+]
+}

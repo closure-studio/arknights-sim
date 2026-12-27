@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_157_dagda_SkeletonData","pathID":2522428984758367982},
+"skeletonJSON":{"name":"char_157_dagda.skel","pathID":4230481337178504614},
+"hash":"3z40SqN0dQfp9pl/s1I5tkEsMaM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f4ccccd",[["3e2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill1","3f088889",[["3dcccccd","OnAttack"]]],
+["Skill2","3f5dddde",[["3e4ccccd","OnAttack"]]],
+["Skill2_End","3f2aaaab",[]],
+["Skill2_Idle","402aaaab",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

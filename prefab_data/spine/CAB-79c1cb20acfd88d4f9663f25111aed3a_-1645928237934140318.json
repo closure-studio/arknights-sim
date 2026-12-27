@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10256_dsjsld_SkeletonData","pathID":-1645928237934140318},
+"skeletonJSON":{"name":"enemy_10256_dsjsld.skel","pathID":-1833040455948264983},
+"hash":"JscLmMxu95oZp9pPIDiZGFw4QX8",
+"version":"3.8.99",
+"animations":[
+["Attack","4019999a",[["3f911111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f99999a",[]],
+["Move","3faaaaab",[]],
+["Stun","3f99999a",[]]
+]
+}

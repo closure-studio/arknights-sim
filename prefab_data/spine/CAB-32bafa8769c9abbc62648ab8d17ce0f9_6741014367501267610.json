@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1074_dbskar_2_SkeletonData","pathID":6741014367501267610},
+"skeletonJSON":{"name":"enemy_1074_dbskar_2.skel","pathID":-5462280141608105861},
+"hash":"1iUOi2M0/sqak0l6j18yQY2pHoU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fd55555",[]],
+["Move","3fd55555",[]],
+["Skill_Attack","3fcccccd",[["3f555555","OnAttack"]]],
+["Skill_Begin","3f800000",[]],
+["Skill_Idle","3fa22222",[]],
+["Skill_Move","3faaaaab",[]]
+]
+}

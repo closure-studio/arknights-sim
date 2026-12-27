@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10018_sgrobh_SkeletonData","pathID":-4232115752167752203},
+"skeletonJSON":{"name":"enemy_10018_sgrobh.skel","pathID":2339212861963097072},
+"hash":"wG0lP2G0jZUWYea5Zr3mDWja6o4",
+"version":"3.8.99",
+"animations":[
+["Attack1","3fd11111",[["3f800000","OnAttack"]]],
+["Attack2","40200000",[["3f800000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","40400000",[]]
+]
+}

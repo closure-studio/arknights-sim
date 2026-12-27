@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_122_beagle_SkeletonData","pathID":1588277090642930244},
+"skeletonJSON":{"name":"char_122_beagle.skel","pathID":-5949950100908911310},
+"hash":"4Ejk8PVcrlqv3UYjvsdLeBdOu9k",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Attack_Up","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3f800000",[["3eeeeeef","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

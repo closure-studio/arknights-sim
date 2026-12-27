@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_4019_mugold_SkeletonData","pathID":8138477572858802641},
+"skeletonJSON":{"name":"enemy_4019_mugold.skel","pathID":-6763088876245719104},
+"hash":"JJYPMPCVIwOv9PB5MZ9i+UFFdjQ",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40aaaaab",[]],
+["Move","3f800000",[]],
+["Move2","3f800000",[]]
+]
+}

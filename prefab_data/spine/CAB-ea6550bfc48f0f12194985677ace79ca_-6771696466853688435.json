@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_2091_skzgds_SkeletonData","pathID":-6771696466853688435},
+"skeletonJSON":{"name":"enemy_2091_skzgds.skel","pathID":8950231758966471717},
+"hash":"yaz2e1zkfUEldBIGS+v9+9uSEFk",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","400ccccd",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]]
+]
+}

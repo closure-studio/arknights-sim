@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_479_xbbillb_SkeletonData","pathID":6015905596635627252},
+"skeletonJSON":{"name":"trap_479_xbbillb.skel","pathID":-3097538885206263216},
+"hash":"njSPpFI4/R6EDJtnAs7vs/ZSi6s",
+"version":"3.8.99",
+"animations":[
+["Attack","3f9dddde",[]],
+["Default","00000000",[]],
+["Idle","00000000",[]]
+]
+}

@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10089_hlsprt_SkeletonData","pathID":4372545892379164390},
+"skeletonJSON":{"name":"enemy_10089_hlsprt.skel","pathID":7931955670131774995},
+"hash":"3xmWD/pIJ4/tFyFrkxtLgBZvfLQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3f888889",[]],
+["Skill","3fd55555",[["3f555555","OnAttack"]]]
+]
+}

@@ -1,0 +1,24 @@
+{
+"skeletonDataAsset":{"name":"enemy_10045_parrot_2_SkeletonData","pathID":657846784714950654},
+"skeletonJSON":{"name":"enemy_10045_parrot_2.skel","pathID":-6791065235690842560},
+"hash":"FcKKs9nhotivk7Q6qB8V4Sd1MMA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f088889","OnAttack"]]],
+["Default_A","00000000",[]],
+["Default_B","00000000",[]],
+["Die_A","3f800000",[]],
+["Die_B","3f800000",[]],
+["Idle_A","3f800000",[]],
+["Idle_B","3f800000",[]],
+["Land_A","3f800000",[]],
+["Land_B","3f800000",[]],
+["Move_2_A","3f800000",[]],
+["Move_2_B","3f800000",[]],
+["Move_A","3f800000",[]],
+["Move_B","3f800000",[]],
+["Stun","3f800000",[]],
+["Stun_Die","3f800000",[]],
+["Take off","3f800000",[]]
+]
+}

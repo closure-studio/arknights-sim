@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_9025_aclts_SkeletonData","pathID":-6206303869558358464},
+"skeletonJSON":{"name":"enemy_9025_aclts.skel","pathID":-665419300339207679},
+"hash":"gSFYFSe5yZRsxBCTWvHYLj2mMP0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fd55555",[]],
+["Move","3faaaaab",[]]
+]
+}

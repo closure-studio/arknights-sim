@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_2070_skzfbx_SkeletonData","pathID":8514824706268860281},
+"skeletonJSON":{"name":"enemy_2070_skzfbx.skel","pathID":957757759728125869},
+"hash":"05i5nR3sS7HIc92HiAgeYCjS/Pk",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f555555","OnAttack"]]],
+["Change","3f800000",[]],
+["Default","00000000",[]],
+["Die1","3f800000",[]],
+["Die2","3f800000",[]],
+["Idle1","3f800000",[]],
+["Idle2","3f800000",[]],
+["Move1","3f800000",[]],
+["Move2","3f800000",[]]
+]
+}

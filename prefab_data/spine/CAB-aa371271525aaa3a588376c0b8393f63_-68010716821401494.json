@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_1164_bmbmot_3_SkeletonData","pathID":-68010716821401494},
+"skeletonJSON":{"name":"enemy_1164_bmbmot_3.skel","pathID":-7901157332476375919},
+"hash":"+kKXBYss0bv/HG9R0UIZ5+ijLlY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3faaaaab",[]],
+["Idle","402aaaab",[]],
+["Move","3f800000",[]]
+]
+}

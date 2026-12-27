@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_17003_sabshp_SkeletonData","pathID":-1925352322538129797},
+"skeletonJSON":{"name":"enemy_17003_sabshp.skel","pathID":-4471607000554391249},
+"hash":"PVacE/sSoInR4me+0l+yeT6DuJk",
+"version":"3.8.99",
+"animations":[
+["Attack_B","3faeeeef",[["3f088889","OnAttack"]]],
+["Default_A","00000000",[]],
+["Default_B","00000000",[]],
+["Die_A","3f800000",[]],
+["Die_B","3f800000",[]],
+["Idle_A","3faaaaab",[]],
+["Idle_B","3faaaaab",[]],
+["Move_A","3faaaaab",[]],
+["Move_B","3faaaaab",[]]
+]
+}

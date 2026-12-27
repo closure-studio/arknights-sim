@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10064_wang_stone1_SkeletonData","pathID":-185606049146996886},
+"skeletonJSON":{"name":"token_10064_wang_stone1.skel","pathID":5276863382540117202},
+"hash":"N6qQIn7QcnEXsIcIyhBtM//QPMU",
+"version":"3.8.99",
+"animations":[
+["Attack","3eaaaaab",[["3e2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3fd55555",[]],
+["Start","3eaaaaab",[["3dcccccd","OnStart"]]]
+]
+}

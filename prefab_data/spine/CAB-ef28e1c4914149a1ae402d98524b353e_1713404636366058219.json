@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_7078_xbblsk_SkeletonData","pathID":1713404636366058219},
+"skeletonJSON":{"name":"enemy_7078_xbblsk.skel","pathID":6872533693288108170},
+"hash":"nj0TEUe9Sy1X1E2ToRbyhVSQwUk",
+"version":"3.8.99",
+"animations":[
+["Attack","40400000",[]],
+["Default","00000000",[]],
+["Die","40200000",[]],
+["Idle","40000000",[]],
+["Move","3f911111",[]],
+["Special","402aaaab",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

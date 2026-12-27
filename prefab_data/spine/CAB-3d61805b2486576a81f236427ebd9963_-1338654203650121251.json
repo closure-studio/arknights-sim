@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_225_dysbox_SkeletonData","pathID":-1338654203650121251},
+"skeletonJSON":{"name":"trap_225_dysbox.skel","pathID":-7026538499995726779},
+"hash":"Q8pKVJfzQAzkTbBs5m88WhNL9aY",
+"version":"3.8.99",
+"animations":[
+["Change","3f2aaaab",[]],
+["Default","00000000",[]],
+["Idle","3f2aaaab",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_4062_totter_SkeletonData","pathID":4755371688301952001},
+"skeletonJSON":{"name":"char_4062_totter.skel","pathID":-3222056262724202901},
+"hash":"/3eL7nEsOUPNtafCr768suPQ64c",
+"version":"3.8.99",
+"animations":[
+["Attack","4019999a",[["3e2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnAttack"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10019_sgmum_SkeletonData","pathID":-8383339740898402862},
+"skeletonJSON":{"name":"enemy_10019_sgmum.skel","pathID":-8075608233788686758},
+"hash":"fX0M1YHk1LsgM2E3TjLrJbWcQuk",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3fa22222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3fcccccd",[]]
+]
+}

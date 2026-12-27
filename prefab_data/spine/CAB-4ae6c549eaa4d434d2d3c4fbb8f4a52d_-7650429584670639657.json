@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_2125_dylnpp_SkeletonData","pathID":-7650429584670639657},
+"skeletonJSON":{"name":"enemy_2125_dylnpp.skel","pathID":-7673701259042837710},
+"hash":"/zFjSebSPH1ksCFep3qsBwmJFdw",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Default2","00000000",[]],
+["Die_1","3f800000",[]],
+["Die_2","3f800000",[]],
+["Down","3f800000",[]],
+["Idle_1","3f800000",[]],
+["Idle_2","3f800000",[]],
+["Move_1","3f800000",[]],
+["Move_2","3f800000",[]]
+]
+}

@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1553_lrdead_SkeletonData","pathID":8028948294558797090},
+"skeletonJSON":{"name":"enemy_1553_lrdead.skel","pathID":-5375924409306095718},
+"hash":"Upu3bQRY9S5FDOdNZrGNCxCuNQU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","402aaaab",[]],
+["Idle","40555555",[]],
+["Skill_Begin","3feaaaab",[]],
+["Skill_Die","402aaaab",[]],
+["Skill_End","3f800000",[]],
+["Skill_Loop","40000000",[]],
+["Start","40400000",[]]
+]
+}

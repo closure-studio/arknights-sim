@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"enemy_2130_dyswrd_SkeletonData","pathID":6094404723357353468},
+"skeletonJSON":{"name":"enemy_2130_dyswrd.skel","pathID":-8189343322738342548},
+"hash":"pcOZSbhVPA1hUp1s/bPcET3Oi9U",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die_2","3f000000",[]]
+]
+}

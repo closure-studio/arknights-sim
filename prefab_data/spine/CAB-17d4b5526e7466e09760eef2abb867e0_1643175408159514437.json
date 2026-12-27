@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10195_ubsb_2_SkeletonData","pathID":1643175408159514437},
+"skeletonJSON":{"name":"enemy_10195_ubsb_2.skel","pathID":7035058413199398615},
+"hash":"dGsuCt7HRUKZtV5hC/+GZoi3JpM",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]],
+["Skill","40200000",[["3f777777","OnAttack"]]]
+]
+}

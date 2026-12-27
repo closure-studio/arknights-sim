@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10248_dctapm_2_SkeletonData","pathID":-1782117236498573960},
+"skeletonJSON":{"name":"enemy_10248_dctapm_2.skel","pathID":-5393936214410576052},
+"hash":"mKDTrXrftfgGnyRn/kq1Ug9/CK8",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Move","3fc00000",[]],
+["Skill","3fd55555",[["3f2aaaab","OnAttack"]]]
+]
+}

@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1436_dsdivi_2_SkeletonData","pathID":2312430391285833972},
+"skeletonJSON":{"name":"enemy_1436_dsdivi_2.skel","pathID":158663608425079109},
+"hash":"Qfd4bBY50hMrGlJLi1I75xEIqpo",
+"version":"3.8.99",
+"animations":[
+["Attack","3f111111",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]],
+["Skill","3feaaaab",[]]
+]
+}

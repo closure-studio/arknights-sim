@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1142_mershd_2_SkeletonData","pathID":7332487839102597072},
+"skeletonJSON":{"name":"enemy_1142_mershd_2.skel","pathID":7160373387038293997},
+"hash":"UK4kLypwaGdAS4ijE/Ij50I0Pw4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f99999a",[]],
+["Skill","3f800000",[]]
+]
+}

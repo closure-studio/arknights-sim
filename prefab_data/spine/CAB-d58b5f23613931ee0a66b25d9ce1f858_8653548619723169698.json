@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_10035_cnvdnc_2_SkeletonData","pathID":8653548619723169698},
+"skeletonJSON":{"name":"enemy_10035_cnvdnc_2.skel","pathID":5992712093684366424},
+"hash":"aY+ZLvskWc3OlwXhujF8MHx2bw8",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40caaaab",[]],
+["Move","40444444",[]]
+]
+}

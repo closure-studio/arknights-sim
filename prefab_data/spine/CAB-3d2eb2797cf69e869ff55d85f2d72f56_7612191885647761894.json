@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_4023_mushtb_2_SkeletonData","pathID":7612191885647761894},
+"skeletonJSON":{"name":"enemy_4023_mushtb_2.skel","pathID":-2496474300805051868},
+"hash":"fd89FoaPQc8fWLT/zrx1an4rKHk",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40555555",[]],
+["Idle2","3fd55555",[]],
+["Move","3fb33333",[]],
+["Move2","3f2aaaab",[]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1057_gansho_SkeletonData","pathID":-2005711313292471844},
+"skeletonJSON":{"name":"enemy_1057_gansho.skel","pathID":-5226879027053965930},
+"hash":"5ccEljhPnu+HjAnDFrORdEGl75g",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f888889",[]]
+]
+}

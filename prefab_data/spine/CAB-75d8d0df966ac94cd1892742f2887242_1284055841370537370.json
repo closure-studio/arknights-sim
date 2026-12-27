@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_504_rguard_SkeletonData","pathID":1284055841370537370},
+"skeletonJSON":{"name":"char_504_rguard.skel","pathID":8190211076659316955},
+"hash":"bKAMkYvaJgnnXyEk06mjoIbUOYI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

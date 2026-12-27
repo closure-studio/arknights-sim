@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"enemy_10028_vtswd_SkeletonData","pathID":161590222265992147},
+"skeletonJSON":{"name":"enemy_10028_vtswd.skel","pathID":-3655616317872327489},
+"hash":"v2yHBIp7I6Rv/YnL2u61LaAZbHc",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","41000000",[]]
+]
+}

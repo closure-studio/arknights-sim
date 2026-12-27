@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1299_ymkilr_2_SkeletonData","pathID":2448655370407871721},
+"skeletonJSON":{"name":"enemy_1299_ymkilr_2.skel","pathID":-1865528208550335400},
+"hash":"i77SrRMXWOEPMvIP5Bx/+K+2IkU",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb33333",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f99999a",[]]
+]
+}

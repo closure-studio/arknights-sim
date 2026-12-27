@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_5508_hrgyfsh_SkeletonData","pathID":922794705630093559},
+"skeletonJSON":{"name":"enemy_5508_hrgyfsh.skel","pathID":-8761883523723972473},
+"hash":"hng9Shy+fdgbzDHW1RJfRy/QceI",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Move","3faaaaab",[]],
+["Move_Invincible","3faaaaab",[]],
+["Move_Stun","3faaaaab",[]]
+]
+}

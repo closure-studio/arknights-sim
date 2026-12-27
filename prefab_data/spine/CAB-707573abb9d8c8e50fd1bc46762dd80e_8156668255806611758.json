@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1435_dsflys_SkeletonData","pathID":8156668255806611758},
+"skeletonJSON":{"name":"enemy_1435_dsflys.skel","pathID":6609584488896235588},
+"hash":"IbIa2WjsGZ0+Z2p0XxhGJyF/FnI",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fc00000",[]],
+["Move","3fb33333",[]]
+]
+}

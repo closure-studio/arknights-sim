@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_9027_acfnca_SkeletonData","pathID":1189251572163089840},
+"skeletonJSON":{"name":"enemy_9027_acfnca.skel","pathID":7095236484896548433},
+"hash":"1L/yoCjcY1dwnsdC5U5jyvD8HPo",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3fc88889",[]],
+["Die_2","3fc88889",[]],
+["Idle","40555555",[]],
+["Move_A_Begin","3f555555",[]],
+["Move_A_End","40400000",[["3f8ccccd","OnAttack"]]],
+["Move_A_Loop","402aaaab",[]],
+["Start","40200000",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_607_cspec_SkeletonData","pathID":-3539735992719945595},
+"skeletonJSON":{"name":"char_607_cspec.skel","pathID":5538652812922824513},
+"hash":"5mZSuk9iJl6Pr1l2o/OsCN9G9Sw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnSart"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_2128_dysuib_SkeletonData","pathID":-2625635085969560480},
+"skeletonJSON":{"name":"enemy_2128_dysuib.skel","pathID":3413394556852513649},
+"hash":"XLyNebORu9J66xmNAzg+UARheWY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40000000",[]],
+["Idle","40800000",[]],
+["Start","406ccccd",[["40133333","OnStart"]]]
+]
+}

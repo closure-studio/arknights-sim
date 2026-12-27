@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_212_ansel_SkeletonData","pathID":1012844351092230737},
+"skeletonJSON":{"name":"char_212_ansel.skel","pathID":-2050794726963359509},
+"hash":"klxte404tk0Y4K2jGAs5LcIUT3U",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

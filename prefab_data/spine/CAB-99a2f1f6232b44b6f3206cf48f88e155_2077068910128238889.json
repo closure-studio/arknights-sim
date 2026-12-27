@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1225_dkmage_SkeletonData","pathID":2077068910128238889},
+"skeletonJSON":{"name":"enemy_1225_dkmage.skel","pathID":-3088900809047148687},
+"hash":"uMasW0W3xxEHTdG2QBVCSPripWM",
+"version":"3.8.99",
+"animations":[
+["Attack","400ccccd",[["3f9dddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3feaaaab",[]],
+["Move","3fb33333",[]]
+]
+}

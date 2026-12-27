@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10170_wangz_SkeletonData","pathID":5126271885171680783},
+"skeletonJSON":{"name":"enemy_10170_wangz.skel","pathID":-4803332099060725792},
+"hash":"zxWqWp0JrL8fHKeDAbfbUAvNPfU",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3f888889",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_10095_crgst_SkeletonData","pathID":3888619017978251892},
+"skeletonJSON":{"name":"enemy_10095_crgst.skel","pathID":1021674990645238697},
+"hash":"Tvd0T0OpE2vKoTTS52EM/HqAn2k",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f2aaaab",[]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1298_ymmonk_2_SkeletonData","pathID":331803436308482966},
+"skeletonJSON":{"name":"enemy_1298_ymmonk_2.skel","pathID":4223385414540366212},
+"hash":"8Qz6Eqd3QeI7H05SSbmOaaJ3s6o",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f444444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fcccccd",[]],
+["Move","3fc00000",[]]
+]
+}

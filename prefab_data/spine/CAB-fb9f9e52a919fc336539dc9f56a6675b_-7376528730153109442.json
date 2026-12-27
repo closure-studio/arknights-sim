@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_009_12fce_SkeletonData","pathID":-7376528730153109442},
+"skeletonJSON":{"name":"char_009_12fce.skel","pathID":8779449652327437640},
+"hash":"ASX66cmrZulVQxIYOuFJj6TgyR8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

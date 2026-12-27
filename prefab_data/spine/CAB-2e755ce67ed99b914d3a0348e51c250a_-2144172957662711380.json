@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_2144_shwks2_SkeletonData","pathID":-2144172957662711380},
+"skeletonJSON":{"name":"enemy_2144_shwks2.skel","pathID":-9212529033984141749},
+"hash":"fFxxhg3WBW8duFbE9bjINswCs9U",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f444444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Skill_Back","3f000000",[]],
+["Skill_Begin","3f2aaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3f555555",[]]
+]
+}

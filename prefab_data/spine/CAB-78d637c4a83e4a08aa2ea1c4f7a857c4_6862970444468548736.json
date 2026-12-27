@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1304_mhwolf_SkeletonData","pathID":6862970444468548736},
+"skeletonJSON":{"name":"enemy_1304_mhwolf.skel","pathID":788667244137442430},
+"hash":"LNIH/T7FXxM0mZxsKi62RbyoGfQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fa22222",[]],
+["Idle","402aaaab",[]],
+["Move","3f088889",[]]
+]
+}

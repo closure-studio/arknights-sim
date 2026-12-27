@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_379_sesa_SkeletonData","pathID":-4886538243961377969},
+"skeletonJSON":{"name":"char_379_sesa.skel","pathID":3077166367360233133},
+"hash":"+dZOcdCfnReiO5iwWuWZM3hJTuU",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","4019999a",[]],
+["Skill","401dddde",[["3fcccccd","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

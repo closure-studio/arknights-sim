@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_10206_muveg_2_SkeletonData","pathID":-6113974768544177981},
+"skeletonJSON":{"name":"enemy_10206_muveg_2.skel","pathID":-8445619977919719714},
+"hash":"rqtC3l0j/mJqkoXkzgDv5pedN8Q",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f444444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40a00000",[]],
+["Move","3fd55555",[]]
+]
+}

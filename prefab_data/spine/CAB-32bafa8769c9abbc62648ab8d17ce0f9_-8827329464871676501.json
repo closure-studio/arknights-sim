@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1096_ccwitch_2_SkeletonData","pathID":-8827329464871676501},
+"skeletonJSON":{"name":"enemy_1096_ccwitch_2.skel","pathID":6062715600833247759},
+"hash":"1eJ/vfK66DQhZN+edcgtmZ9LW6Q",
+"version":"3.8.99",
+"animations":[
+["Attack_01","40444444",[["3fd11111","OnAttack"]]],
+["Attack_02","40444444",[["3fd11111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3fd55555",[]],
+["Idle","40800000",[]],
+["Move","3f911111",[]]
+]
+}

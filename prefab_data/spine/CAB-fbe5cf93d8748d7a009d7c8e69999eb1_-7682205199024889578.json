@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1384_winfrz_2_SkeletonData","pathID":-7682205199024889578},
+"skeletonJSON":{"name":"enemy_1384_winfrz_2.skel","pathID":6180735789350446741},
+"hash":"JcYbjj1dJl+fYl2HIGdcv3dyPvM",
+"version":"3.8.99",
+"animations":[
+["C1_Default","00000000",[]],
+["C1_Idle","00000000",[]],
+["C1_Revive","3f2aaaab",[]],
+["C2_Attack","3faaaaab",[["3f088889","OnAttack"]]],
+["C2_Default","00000000",[]],
+["C2_Die","3f800000",[]],
+["C2_Idle","3f800000",[]],
+["C2_Move","40000000",[]]
+]
+}

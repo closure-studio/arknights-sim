@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_1421_lrchld_SkeletonData","pathID":228998820337541394},
+"skeletonJSON":{"name":"enemy_1421_lrchld.skel","pathID":2663888448164457124},
+"hash":"+LUzkJdBEftohlM4hs+ZDqLn7m0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3f000000","OnStart"]]]
+]
+}

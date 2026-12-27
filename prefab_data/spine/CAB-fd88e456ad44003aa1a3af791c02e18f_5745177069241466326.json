@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4063_quartz_SkeletonData","pathID":5745177069241466326},
+"skeletonJSON":{"name":"char_4063_quartz.skel","pathID":-2140327250117496689},
+"hash":"YOgpSjwtBvC96gkTZtjLYwV0rmg",
+"version":"3.8.99",
+"animations":[
+["Attack","40266666",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40555555",[]],
+["Skill_2_Begin","3e4ccccd",[]],
+["Skill_2_End","3e2aaaab",[]],
+["Skill_2_Idle","40555555",[]],
+["Skill_2_Loop","40266666",[["3f19999a","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_511_asnipe_SkeletonData","pathID":5813886184983951959},
+"skeletonJSON":{"name":"char_511_asnipe.skel","pathID":-8304231868697800256},
+"hash":"dYejPdNJ+Y4QLEa9v2XnPPvbbvA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

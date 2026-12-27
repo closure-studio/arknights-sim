@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4041_chnut_SkeletonData","pathID":2439989816046533103},
+"skeletonJSON":{"name":"char_4041_chnut.skel","pathID":-8755319633868311642},
+"hash":"KAF4GTuJCzE/5qmRBqWPKhQ+9io",
+"version":"3.8.99",
+"animations":[
+["Attack","40155555",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill","3f6eeeef",[["3eeeeeef","OnAttack"]]],
+["Skill2_Attack","3f800000",[["3f222222","OnAttack"]]],
+["Skill2_End","3eeeeeef",[]],
+["Skill2_Idle","3f800000",[]],
+["Skill2_Start","3e2aaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

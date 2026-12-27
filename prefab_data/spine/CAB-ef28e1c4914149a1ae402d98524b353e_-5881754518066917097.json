@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_7075_xbthdr_SkeletonData","pathID":-5881754518066917097},
+"skeletonJSON":{"name":"enemy_7075_xbthdr.skel","pathID":5537490423421630177},
+"hash":"KNyzODN6iARo5I0SV2RnugH5e24",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Move","3fa22222",[]],
+["Skill","3fb77777",[["3f000000","OnAttack"]]]
+]
+}

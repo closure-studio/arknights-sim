@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1156_hymhr_SkeletonData","pathID":-5020210214146549878},
+"skeletonJSON":{"name":"enemy_1156_hymhr.skel","pathID":59249780404547541},
+"hash":"87bvuk08Vc4hWPZtpygiq1i4a6Q",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40288889",[]],
+["Idle","3fd55555",[]],
+["Move","3f888889",[]],
+["Skill","3fcccccd",[["3f5dddde","OnAttack"]]]
+]
+}

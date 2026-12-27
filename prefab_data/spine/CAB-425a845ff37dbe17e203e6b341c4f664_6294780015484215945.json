@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"token_10066_closur_ourbase_SkeletonData","pathID":6294780015484215945},
+"skeletonJSON":{"name":"token_10066_closur_ourbase.skel","pathID":-1572920748420474972},
+"hash":"hskCQObvbgRe+3B7zhTewgHcU+8",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

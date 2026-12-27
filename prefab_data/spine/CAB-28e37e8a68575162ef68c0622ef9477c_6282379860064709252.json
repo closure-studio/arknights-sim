@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1352_eslime_2_SkeletonData","pathID":6282379860064709252},
+"skeletonJSON":{"name":"enemy_1352_eslime_2.skel","pathID":-889998023072893174},
+"hash":"lVsqKFtsuXRCj3vOuXRsnbcw0fE",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa22222",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move","3f800000",[]]
+]
+}

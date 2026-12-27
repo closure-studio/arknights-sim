@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4126_fuze_SkeletonData","pathID":7646329209248967342},
+"skeletonJSON":{"name":"char_4126_fuze.skel","pathID":5859986341850464797},
+"hash":"c70gV2QFRnpzT4/gLgE2tvOuDRo",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3e4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill_1_Begin","3e6eeeef",[]],
+["Skill_1_End","3fa22222",[]],
+["Skill_1_Idle","40000000",[]],
+["Skill_1_Loop","3f99999a",[["3e4ccccd","OnAttack"]]],
+["Skill_2","40555555",[["3f000000","OnPlayAudio"],["3f99999a","OnAttack"],["3f99999a","OnPlayAudio"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

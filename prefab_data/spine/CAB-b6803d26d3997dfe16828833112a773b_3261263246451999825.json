@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_2053_smgia2_SkeletonData","pathID":3261263246451999825},
+"skeletonJSON":{"name":"enemy_2053_smgia2.skel","pathID":-7124166629122653610},
+"hash":"Jt1r6UftM7dtGELvkiCYYx4WJJM",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40000000",[]],
+["Idle","402aaaab",[]],
+["Move","402aaaab",[]],
+["Skill","3feaaaab",[["3f088889","OnAttack"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1289_dubmb_SkeletonData","pathID":5126705838523726765},
+"skeletonJSON":{"name":"enemy_1289_dubmb.skel","pathID":9129368326516834630},
+"hash":"1LI7fuHm1Yscdn5zwFO6+Wrlr+g",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc44444",[["3f444444","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]]
+]
+}

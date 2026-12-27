@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_3003_alymot_SkeletonData","pathID":5456743705735084868},
+"skeletonJSON":{"name":"enemy_3003_alymot.skel","pathID":-8187876777019052964},
+"hash":"V0l1al9GruErZ4vj0Ez158Xk+TY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f3bbbbc",[]],
+["Idle","402aaaab",[]],
+["Move","3f800000",[]]
+]
+}

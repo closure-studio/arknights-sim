@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_034_machst_SkeletonData","pathID":4570507588640687183},
+"skeletonJSON":{"name":"trap_034_machst.skel","pathID":2036789176906321506},
+"hash":"jZalgkllRo3iyPUCyNIZIPV3+Bc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f666666",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f888889",[]]
+]
+}

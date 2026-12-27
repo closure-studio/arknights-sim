@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_601_cguard_SkeletonData","pathID":-7819589299462894245},
+"skeletonJSON":{"name":"char_601_cguard.skel","pathID":5753596211661529915},
+"hash":"gkDIATtAt0RQmjdZbcBpRMjF/98",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc44444",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_293_thorns_SkeletonData","pathID":-2492368609708279325},
+"skeletonJSON":{"name":"char_293_thorns.skel","pathID":6245805073286820930},
+"hash":"lA124s9e2OdN67vXfnEyOQYV0U0",
+"version":"3.8.99",
+"animations":[
+["Attack_1","3f99999a",[["3f000000","OnAttack"]]],
+["Attack_2","3f99999a",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill1_1","3e2aaaab",[["3e2aaaab","OnAttack"]]],
+["Skill1_2","40555555",[]],
+["Skill1_3","3e6eeeef",[]],
+["Skill2_1","3f4ccccd",[["3e99999a","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

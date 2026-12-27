@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_492_xbamai_SkeletonData","pathID":-7402220264682871840},
+"skeletonJSON":{"name":"trap_492_xbamai.skel","pathID":7304711143762422887},
+"hash":"l6So/1971a3wZ4fDUZ4rnCDGeiE",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[]],
+["Default","00000000",[]],
+["Idle","3fd55555",[]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1207_sfji_2_SkeletonData","pathID":774540763535154623},
+"skeletonJSON":{"name":"enemy_1207_sfji_2.skel","pathID":-2631245377397249690},
+"hash":"v4bXUBXGWVFq+UZR3PqhrtXCKMY",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]]
+]
+}

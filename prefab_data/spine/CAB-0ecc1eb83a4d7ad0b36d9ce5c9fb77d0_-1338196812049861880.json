@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_1533_lhcampc_SkeletonData","pathID":-1338196812049861880},
+"skeletonJSON":{"name":"trap_1533_lhcampc.skel","pathID":555466220718104987},
+"hash":"uZZWcRZyL75wthqtBbfxro7pmXo",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3f3bbbbc",[["3e6eeeef","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

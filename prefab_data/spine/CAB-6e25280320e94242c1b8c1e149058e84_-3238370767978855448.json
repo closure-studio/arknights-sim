@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4081_warmy_SkeletonData","pathID":-3238370767978855448},
+"skeletonJSON":{"name":"char_4081_warmy.skel","pathID":4299939533063613464},
+"hash":"6utGepsTy5l6Y+iKptpUj94HvMA",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3fcccccd",[["3ecccccd","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3f000000",[]],
+["Skill_2_Idle","402aaaab",[]],
+["Skill_2_Loop","40200000",[["3e4ccccd","OnAttack"]]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

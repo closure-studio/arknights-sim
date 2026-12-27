@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1012_dcross_2_SkeletonData","pathID":-7646504293636978186},
+"skeletonJSON":{"name":"enemy_1012_dcross_2.skel","pathID":7433228622957978703},
+"hash":"qc6rqsZgU6q0O27fxy39xddvJ4Y",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Move_Loop","3fd55555",[]]
+]
+}

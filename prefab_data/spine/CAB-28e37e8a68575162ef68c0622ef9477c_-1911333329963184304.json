@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_1332_cbterm_2_SkeletonData","pathID":-1911333329963184304},
+"skeletonJSON":{"name":"enemy_1332_cbterm_2.skel","pathID":6347315158893304340},
+"hash":"5MRtq8vO75UqsFG1Nw8h7cHwLJs",
+"version":"3.8.99",
+"animations":[
+["Attack","40200000",[["3f99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40355555",[["3f8ccccd","OnAttack"]]],
+["Idle","3fc00000",[]],
+["Move","3fc00000",[]]
+]
+}

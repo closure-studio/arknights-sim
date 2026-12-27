@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_1248_ltholo_SkeletonData","pathID":5867431168996044283},
+"skeletonJSON":{"name":"enemy_1248_ltholo.skel","pathID":-2331788990163066542},
+"hash":"1VTDUIa3H7kFUIHm33XtsFVPKCM",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f8ccccd",[]],
+["Idle","3faaaaab",[]],
+["Start","3f2aaaab",[]]
+]
+}

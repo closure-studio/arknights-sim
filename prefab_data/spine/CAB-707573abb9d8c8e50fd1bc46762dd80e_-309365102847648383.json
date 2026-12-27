@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"enemy_1513_dekght_SkeletonData","pathID":-309365102847648383},
+"skeletonJSON":{"name":"enemy_1513_dekght.skel","pathID":-1747291274784512819},
+"hash":"z1MXLiBEPWUYTzawZBs8eqmJXA0",
+"version":"3.8.99",
+"animations":[
+["Attack","40177777",[["3f8ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","402aaaab",[]],
+["Idle","40c00000",[]],
+["Move","3fd55555",[]],
+["Skill_End","40088889",[["3f8ccccd","OnAttack"]]],
+["Skill_Loop","3f2aaaab",[]],
+["Skill_Start","3f555555",[]]
+]
+}

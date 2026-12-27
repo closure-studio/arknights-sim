@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_328_cammou_SkeletonData","pathID":2791073348182554245},
+"skeletonJSON":{"name":"char_328_cammou.skel","pathID":792279552044504608},
+"hash":"2hHAu6M8WERJX4uvCb1W5bDE11U",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill2_Begin","3f111111",[]],
+["Skill2_End","3f555555",[]],
+["Skill2_Idle","40800000",[]],
+["Skill2_Loop","3f911111",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

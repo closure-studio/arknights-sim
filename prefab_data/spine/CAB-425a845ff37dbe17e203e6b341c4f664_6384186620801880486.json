@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_308_izcamp_SkeletonData","pathID":6384186620801880486},
+"skeletonJSON":{"name":"trap_308_izcamp.skel","pathID":3783701836700977268},
+"hash":"YgW5v3C5G+zTlByotPvohVHfuAA",
+"version":"3.8.99",
+"animations":[
+["Default_1","00000000",[]],
+["Default_2","00000000",[]],
+["Die_1","3f000000",[]],
+["Idle_1","00000000",[]],
+["Idle_2","00000000",[]]
+]
+}

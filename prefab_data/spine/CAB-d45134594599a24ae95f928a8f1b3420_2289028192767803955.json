@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"trap_309_muctba_SkeletonData","pathID":2289028192767803955},
+"skeletonJSON":{"name":"trap_309_muctba.skel","pathID":2172254842373338668},
+"hash":"KD94J6cgWz+6vab9wfyYr7kLsS0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle_1","3faaaaab",[]],
+["Idle_2","3faaaaab",[]],
+["Skill_1","3fa22222",[]],
+["Skill_2","3f800000",[]]
+]
+}

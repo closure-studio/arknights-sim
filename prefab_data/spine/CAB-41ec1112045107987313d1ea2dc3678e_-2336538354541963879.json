@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_365_aprl_SkeletonData","pathID":-2336538354541963879},
+"skeletonJSON":{"name":"char_365_aprl.skel","pathID":3037067531127901069},
+"hash":"Q9Ir4ohi8DKUy5Uzl12PcjxD9Lo",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

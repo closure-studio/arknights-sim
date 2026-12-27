@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_3015_ubstb_SkeletonData","pathID":-7787227425010359256},
+"skeletonJSON":{"name":"enemy_3015_ubstb.skel","pathID":2949743084112564088},
+"hash":"Hlx9CqA3N5eY5uKUgx/Qj8T8QmY",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40200000",[]],
+["Idle","40000000",[]],
+["Move","3faaaaab",[]],
+["Move_2","3f2aaaab",[]]
+]
+}

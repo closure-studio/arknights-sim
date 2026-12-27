@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_495_xbasmi_SkeletonData","pathID":-1644566847054764126},
+"skeletonJSON":{"name":"trap_495_xbasmi.skel","pathID":2305277916669743299},
+"hash":"6XqbJAcBr3E4J7Ls+xruGSIjW6g",
+"version":"3.8.99",
+"animations":[
+["Defalut","00000000",[]],
+["End","3f800000",[]],
+["Loop","3f800000",[]],
+["Start","3f800000",[]]
+]
+}

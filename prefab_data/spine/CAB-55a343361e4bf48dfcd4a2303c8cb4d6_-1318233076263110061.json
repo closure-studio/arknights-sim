@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_1281_sgcar_SkeletonData","pathID":-1318233076263110061},
+"skeletonJSON":{"name":"enemy_1281_sgcar.skel","pathID":-1977666049823238215},
+"hash":"pAUHRzuBarXdlRrphgQ+F6yzxoU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die_1","3f800000",[]],
+["Die_2","3f800000",[["3f2aaaab","OnAttack"]]],
+["Idle","3f2aaaab",[]],
+["Move","3f000000",[]]
+]
+}

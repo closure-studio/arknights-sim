@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_4083_chimes_SkeletonData","pathID":4607508132913946578},
+"skeletonJSON":{"name":"char_4083_chimes.skel","pathID":-7738826258925465528},
+"hash":"ra8KuC7nri759XpKD/DQh217IjA",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Begin","3eaaaaab",[]],
+["Skill_End","3fd9999a",[["3f000000","OnAttack"]]],
+["Skill_Idle","3faaaaab",[]],
+["Start","3f800000",[]]
+]
+}

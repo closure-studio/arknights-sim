@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_6003_trsslm_SkeletonData","pathID":-4756921096247625422},
+"skeletonJSON":{"name":"enemy_6003_trsslm.skel","pathID":-456435931947456137},
+"hash":"Gvkm8TSZsjFeac+No1skrEl1hPI",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f555555",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]]
+]
+}

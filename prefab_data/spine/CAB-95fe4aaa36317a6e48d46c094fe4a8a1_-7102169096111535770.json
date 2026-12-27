@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"trap_102_mhwrbg_SkeletonData","pathID":-7102169096111535770},
+"skeletonJSON":{"name":"trap_102_mhwrbg.skel","pathID":-285838705931127911},
+"hash":"M59e1PeXEf7xYY49uCoJ20lvTjU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3eeeeeef",[]],
+["Skill_Begin","3e6eeeef",[["3e6eeeef","OnAttack"]]],
+["Skill_End","3f000000",[]],
+["Skill_Loop","3f6eeeef",[]],
+["Start","3f2aaaab",[]]
+]
+}

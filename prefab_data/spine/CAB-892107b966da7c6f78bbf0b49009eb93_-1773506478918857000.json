@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"enemy_2002_bearmi_SkeletonData","pathID":-1773506478918857000},
+"skeletonJSON":{"name":"enemy_2002_bearmi.skel","pathID":-5481068080159624386},
+"hash":"ctgandRlXtYygwPm8N49RvryLvs",
+"version":"3.8.99",
+"animations":[
+["Attack","40844444",[["3fa22222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","40155555",[]],
+["Idle","3faaaaab",[]],
+["Move","3faaaaab",[]]
+]
+}

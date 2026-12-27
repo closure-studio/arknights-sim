@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_10158_mnzeno_SkeletonData","pathID":359748108095109479},
+"skeletonJSON":{"name":"enemy_10158_mnzeno.skel","pathID":-4889503373522295601},
+"hash":"LAACtxmgO1atGLKVM98CaghJ0Zo",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3fbbbbbc",[]],
+["Idle","3f800000",[]],
+["Run","3f800000",[]]
+]
+}

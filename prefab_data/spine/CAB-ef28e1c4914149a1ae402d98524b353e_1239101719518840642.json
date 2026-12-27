@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_7079_xbshap_SkeletonData","pathID":1239101719518840642},
+"skeletonJSON":{"name":"enemy_7079_xbshap.skel","pathID":-5535674049450020531},
+"hash":"rBSI8/rDdb3RgjQWUE+pvu+/PYg",
+"version":"3.8.99",
+"animations":[
+["Attack","40044444",[]],
+["Default","00000000",[]],
+["Die","40355555",[]],
+["Idle","402aaaab",[]],
+["Move","3f99999a",[]],
+["Special","402aaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

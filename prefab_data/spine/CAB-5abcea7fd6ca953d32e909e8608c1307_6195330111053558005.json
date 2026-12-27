@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_10173_tjgbsf_2_SkeletonData","pathID":6195330111053558005},
+"skeletonJSON":{"name":"enemy_10173_tjgbsf_2.skel","pathID":-5321441312544055859},
+"hash":"HNdqsYJEmbnpwEY2mGVSiBdoc8k",
+"version":"3.8.99",
+"animations":[
+["White_Attack","3f955555",[["3f2aaaab","OnAttack"]]],
+["White_Default","00000000",[]],
+["White_Die","3f800000",[]],
+["White_Idle","3faaaaab",[]],
+["White_Move","3f800000",[]],
+["White_Skill","3f955555",[["3f2aaaab","OnAttack"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_341_dsjtzd_SkeletonData","pathID":7932397453907337202},
+"skeletonJSON":{"name":"trap_341_dsjtzd.skel","pathID":6788064553272592515},
+"hash":"uhHERE/Yz1kkvUH3TR3GmmeFa0g",
+"version":"3.8.99",
+"animations":[
+["Charge","40400000",[]],
+["Default","00000000",[]],
+["Die","3e2aaaab",[["3d088889","OnAttack"]]],
+["Start","3f000000",[["3e6eeeef","OnStart"]]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4147_mitm_SkeletonData","pathID":-8457982583410464640},
+"skeletonJSON":{"name":"char_4147_mitm.skel","pathID":-6383368231327447006},
+"hash":"V1cyAEpU0RrKbF3RV+zHI7bCzxE",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f99999a",[]],
+["Skill_1","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Skill_2_Begin","3e2aaaab",[]],
+["Skill_2_End","3e2aaaab",[]],
+["Skill_2_Idle","3f99999a",[]],
+["Skill_2_Loop","3f800000",[["3ecccccd","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnAttack"]]]
+]
+}

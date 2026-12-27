@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_10106_mjcbat_2_SkeletonData","pathID":4106356987959937672},
+"skeletonJSON":{"name":"enemy_10106_mjcbat_2.skel","pathID":-3126656299689739823},
+"hash":"PJvUFWwkoSYxLhmxLqiMHqYEb0E",
+"version":"3.8.99",
+"animations":[
+["Attack","3f000000",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Move","40000000",[]],
+["Run","3f800000",[]],
+["Start","3f800000",[]]
+]
+}

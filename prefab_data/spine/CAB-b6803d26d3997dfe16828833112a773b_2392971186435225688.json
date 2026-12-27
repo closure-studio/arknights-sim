@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"enemy_2013_csbot_SkeletonData","pathID":2392971186435225688},
+"skeletonJSON":{"name":"enemy_2013_csbot.skel","pathID":429348495202076084},
+"hash":"uXCGpnTrzrTT6WSrgr56nVox5pg",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3f800000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle_1","40888889",[]],
+["Idle_2","40888889",[]],
+["Move","40000000",[]]
+]
+}

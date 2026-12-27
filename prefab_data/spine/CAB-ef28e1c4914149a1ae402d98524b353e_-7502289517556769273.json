@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"enemy_7080_xbhung_SkeletonData","pathID":-7502289517556769273},
+"skeletonJSON":{"name":"enemy_7080_xbhung.skel","pathID":-5505498161008021700},
+"hash":"UdYy+YpfMINw+NhilfmJsiX4puo",
+"version":"3.8.99",
+"animations":[
+["Attack","402eeeef",[]],
+["Default","00000000",[]],
+["Die","4019999a",[]],
+["Idle","402aaaab",[]],
+["Move","40088889",[]],
+["Special","402aaaab",[]],
+["Start","3f800000",[]]
+]
+}

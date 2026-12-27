@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"trap_473_trmedic_SkeletonData","pathID":-2151129364458949889},
+"skeletonJSON":{"name":"trap_473_trmedic.skel","pathID":-3229982234650814645},
+"hash":"TwE/EmYgwGRIZ4iXRGrIKX+dMdw",
+"version":"3.8.99",
+"animations":[
+["Attack","404aaaab",[]],
+["Default","00000000",[]],
+["Die","40800000",[]],
+["Idle","3faaaaab",[]]
+]
+}

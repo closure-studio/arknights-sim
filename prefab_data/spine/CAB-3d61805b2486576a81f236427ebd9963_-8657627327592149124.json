@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"trap_436_tribchf_SkeletonData","pathID":-8657627327592149124},
+"skeletonJSON":{"name":"trap_436_tribchf.skel","pathID":-1297054239575885721},
+"hash":"tvfjOb1I7kBlD2IGHIrpJ02L034",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","41033333",[]],
+["Idle","4132aaab",[]]
+]
+}

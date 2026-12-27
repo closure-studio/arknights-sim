@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_616_pithst_SkeletonData","pathID":2967354231282877030},
+"skeletonJSON":{"name":"char_616_pithst.skel","pathID":8929363778646187761},
+"hash":"f7NHC4A1T3pxl3zYSeTie1vOxK0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f844444",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"],["3f088889","OnStart"]]]
+]
+}

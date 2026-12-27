@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"enemy_4042_murdr_SkeletonData","pathID":-6693732796605353058},
+"skeletonJSON":{"name":"enemy_4042_murdr.skel","pathID":380281954778132056},
+"hash":"FpicS1/h/3R5L94XEqTXkmJDf4w",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3fbbbbbc",[]],
+["Move","3f99999a",[]]
+]
+}

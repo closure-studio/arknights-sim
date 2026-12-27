@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10010_folivo_car_SkeletonData","pathID":7061715008633309598},
+"skeletonJSON":{"name":"token_10010_folivo_car.skel","pathID":7265311339728826446},
+"hash":"7KZFR6kaS0r+SZwB9ptDv6h8X6k",
+"version":"3.8.99",
+"animations":[
+["Attack","3f5dddde",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3e888889",[]],
+["Stun","3f666666",[]]
+]
+}

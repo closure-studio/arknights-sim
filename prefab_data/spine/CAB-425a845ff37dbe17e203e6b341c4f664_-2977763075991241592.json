@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10068_kalts2_mtship_SkeletonData","pathID":-2977763075991241592},
+"skeletonJSON":{"name":"token_10068_kalts2_mtship.skel","pathID":2867186674132826075},
+"hash":"Rg0sv4p+5Tw7OfdroF+ze3HUOBQ",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["00000000","OnStart"]]]
+]
+}

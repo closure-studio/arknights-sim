@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_326_glacus_SkeletonData","pathID":4260393588270831653},
+"skeletonJSON":{"name":"char_326_glacus.skel","pathID":7743068436253505760},
+"hash":"MN2rBrut4y6bupD9y5xqxuqEJjM",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill","3fd55555",[["3f555555","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

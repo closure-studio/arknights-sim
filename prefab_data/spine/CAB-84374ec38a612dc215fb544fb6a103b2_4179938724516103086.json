@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4137_udflow_SkeletonData","pathID":4179938724516103086},
+"skeletonJSON":{"name":"char_4137_udflow.skel","pathID":1187814573086527236},
+"hash":"vqd6THNlqXV6YRjyBdSZ7yOflCM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3e4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_2_Begin","3e2aaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3f99999a",[["3d088889","OnAttack"]]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

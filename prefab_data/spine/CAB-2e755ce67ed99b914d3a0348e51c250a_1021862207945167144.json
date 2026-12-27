@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"enemy_19020_akdef_SkeletonData","pathID":1021862207945167144},
+"skeletonJSON":{"name":"enemy_19020_akdef.skel","pathID":7578374553091836224},
+"hash":"JWR3V9NFKNdwFCWnRkd9Jqk1k8g",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Die_a","3f800000",[]],
+["Die_b","3f800000",[]],
+["Idle_a","3faaaaab",[]],
+["Idle_b","3faaaaab",[]],
+["Move_a","3f888889",[]],
+["Move_b","3f888889",[]],
+["Skill","3faaaaab",[]]
+]
+}

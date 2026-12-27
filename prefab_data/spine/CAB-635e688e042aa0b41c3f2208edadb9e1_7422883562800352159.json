@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_225_haak_SkeletonData","pathID":7422883562800352159},
+"skeletonJSON":{"name":"char_225_haak.skel","pathID":5752100482527095459},
+"hash":"SX8PB6oJjoQXKQgwF3hmQ2qKApY",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3eaaaaab",[]],
+["Attack_End","3e6eeeef",[]],
+["Attack_Loop","3fb33333",[["3d088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","404ccccd",[]],
+["Skill","3fa22222",[["3f222222","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

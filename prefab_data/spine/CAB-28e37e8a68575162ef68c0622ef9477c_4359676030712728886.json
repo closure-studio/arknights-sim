@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"enemy_1351_yhhshp_SkeletonData","pathID":4359676030712728886},
+"skeletonJSON":{"name":"enemy_1351_yhhshp.skel","pathID":-6616969676131795003},
+"hash":"UhPEEJWvbgRxa4iWIIpBI0Tcfs4",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","40800000",[["40400000","OnPlayAudio"],["406aaaab","OnPlayAudio"]]],
+["Idle","00000000",[]]
+]
+}

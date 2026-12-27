@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_452_bstalk_SkeletonData","pathID":5870793055857150829},
+"skeletonJSON":{"name":"char_452_bstalk.skel","pathID":-497920143577057250},
+"hash":"I+U1UlZCoEqfqlxXOODQ/HwDOrc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f9dddde",[["3e888889","OnAttack"],["3f777777","OnPlayAudio"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40111111",[]],
+["Skill01","3fb77777",[["3f19999a","OnAttack"]]],
+["Skill02","3fb33333",[["3f19999a","OnAttack"]]],
+["Start","3f4ccccd",[]]
+]
+}
