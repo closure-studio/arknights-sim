@@ -666,6 +666,27 @@ fn a_random_aura_settles_its_first_batch_once() {
 }
 
 #[test]
+fn only_the_fp_overrides_that_an_ability_reads_must_fit() {
+    let mut own = Shipped::open();
+    for (kind, key, class, field) in [
+        (Enemy, "enemy_1009_lurker", TOGGLE, "delay"),
+        (Enemy, "enemy_1025_reveng", TOGGLE, "delay"),
+        (Character, "char_4019_ncdeer", "Heal", "ep_heal_ratio"),
+    ] {
+        let mut board = Blackboard::default();
+        board.put(field, BlackboardValue::Number(f32::MAX));
+        if class == "Heal" {
+            own.ability_on(kind, key, class, &board).unwrap();
+            own.set(kind, key, (class, "_applyEPHeal"), json!(1));
+        }
+        let why = own.ability_on(kind, key, class, &board).err().unwrap();
+        assert!(why.to_string().contains(field), "{why}");
+        board.put(field, BlackboardValue::Number(0.5));
+        own.ability_on(kind, key, class, &board).unwrap();
+    }
+}
+
+#[test]
 fn hp_scaling_requires_a_heal_node() {
     for (key, class, field) in [
         ("char_4019_ncdeer", "Heal", "_hasNoActionNode"),

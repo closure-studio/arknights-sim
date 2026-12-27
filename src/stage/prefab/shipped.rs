@@ -304,6 +304,15 @@ impl Shipped {
         key: &str,
         class: &str,
     ) -> std::result::Result<ShippedAbility, LoadError> {
+        self.ability_on(kind, key, class, &Blackboard::default())
+    }
+    pub(crate) fn ability_on(
+        &self,
+        kind: AssetKind,
+        key: &str,
+        class: &str,
+        board: &Blackboard,
+    ) -> std::result::Result<ShippedAbility, LoadError> {
         let kind = if self.prefabs.contains(AssetKind::Module, key) {
             AssetKind::Module
         } else {
@@ -314,15 +323,14 @@ impl Shipped {
             .value(&Log::default(), kind, key)
             .unwrap()
             .unwrap();
-        let board = Blackboard::default();
-        self.reads(&[record], &board, |f, user, templates| {
+        self.reads(&[record], board, |f, user, templates| {
             self.prefabs.with_hierarchy(user.log, record, |h| {
                 let mut searches = Searches::default();
                 let mut src = Sources {
                     hierarchy: h,
                     searches: &mut searches,
                     prefabs: &self.prefabs,
-                    board: &board,
+                    board,
                     user,
                     templates: Some(templates),
                     clips: None,

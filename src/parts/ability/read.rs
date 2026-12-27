@@ -31,6 +31,7 @@ pub(crate) trait AbilityRow: Fields {
     /// Fields that a run executes with one number only.
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
     fn seconds(&self, name: &'static str) -> Result<Fp>;
+    fn check_fp_override(&self, key: &'static str) -> Result<()>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -263,13 +264,18 @@ impl Row<'_> {
         })
     }
     fn heal(&mut self, ranged: bool) -> Result<heal::Heal> {
+        let no_node = self.truth("_hasNoActionNode")?;
+        let ep = self.truth("_applyEPHeal")?;
+        if ep && !no_node {
+            self.check_fp_override("ep_heal_ratio")?;
+        }
         Ok(heal::Heal {
             base: self.animated()?,
             hp_ratio: self.truth("_isHpRatio")?,
             continuous: self.truth("_isCont")?,
             ignore_free: self.truth("_ignoreHealFree")?,
-            no_node: self.truth("_hasNoActionNode")?,
-            ep: self.truth("_applyEPHeal")?,
+            no_node,
+            ep,
             scale_ep: self.truth("_applyHealScaleToEPHealScale")?,
             force_cached: ranged && self.truth("_useCachedAtkOnly")?,
         })
@@ -1239,6 +1245,7 @@ pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     }))
 }
 pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
     Ok(Arc::new(checker::Compound {
         initial: r.truth("_isInitToggled")?,
         delay: r.seconds("_restoreDelay")?,
@@ -1255,6 +1262,7 @@ pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     }))
 }
 pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
     let initial = r.truth("_initialToggle")?;
     Ok(Arc::new(checker::HpRatio {
         min: r.real("_minHpRatio")?,
