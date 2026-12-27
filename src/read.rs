@@ -501,9 +501,6 @@ pub(crate) enum Unused {
     Battle,
     /// The exporter has read it, for the bake record.
     Baked,
-    /// Native reads it in a battle, and here a later task of P5_BATTLE_FRAMEWORK.md will: whoever does so
-    /// deletes the variant. Nothing that exists now would do anything else for its value.
-    P6,
 }
 
 /// The fields of one raw object, whichever kind of file has it: a prefab has the numbers of its enums and

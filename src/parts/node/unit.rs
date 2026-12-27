@@ -172,6 +172,204 @@ impl ActionNode for SwitchMode {
     }
 }
 
+#[derive(Debug)]
+struct CountTargets {
+    from: ActionTargetType,
+    at: ActionTargetType,
+    name: String,
+    exclude: Option<ActionTargetType>,
+    floor: f32,
+    key: String,
+}
+pub(in crate::parts) fn count_targets(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let exclude = if v.bool("_excludeTarget")? {
+        Some(target(v, "_excludeTargetType")?)
+    } else {
+        v.ignore(Unused::Native, &["_excludeTargetType"]);
+        None
+    };
+    Ok(Box::new(CountTargets {
+        from: target(v, "_sourceType")?,
+        at: target(v, "_targetType")?,
+        name: v.string("_abilityName")?.into(),
+        exclude,
+        floor: v.float("_floorTargetCnt")?,
+        key: v.string("_floorTargetCntKey")?.into(),
+    }))
+}
+impl ActionNode for CountTargets {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(from), Some(at)) = (b.action_target(s, self.from), b.action_target(s, self.at))
+        else {
+            return false;
+        };
+        let bb = b.board(board);
+        let name = bb.text("ability_name").unwrap_or(&self.name);
+        if name.is_empty() {
+            return false;
+        }
+        let Some(selector) = b
+            .named_ability(from, name)
+            .and_then(|a| b.ability_selector(&a))
+        else {
+            return false;
+        };
+        let floor = bb.number(&self.key).unwrap_or(self.floor);
+        if let Some(exclude) = self.exclude {
+            if !b.selector(&selector).class.can_exclude() {
+                return false;
+            }
+            if let Some(id) = b.action_target(s, exclude) {
+                b.exclude_target(&selector, id);
+            }
+        }
+        let [x, y, _] = b.root_position(at);
+        let input = b
+            .selector(&selector)
+            .ability
+            .as_ref()
+            .and_then(|a| b.input_target(a));
+        let count = b
+            .find_targets_at(&selector, (x, y), input)
+            .map_or(0, |v| v.len());
+        if self.exclude.is_some() {
+            b.clear_excluded(&selector);
+        }
+        count as f32 >= floor
+    }
+}
+
+#[derive(Debug)]
+struct Expand(ActionTargetType, ActionTargetType, String);
+pub(in crate::parts) fn expand(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Expand(
+        target(v, "_ownerType")?,
+        target(v, "_targetType")?,
+        v.string("_rangeIdKey")?.into(),
+    )))
+}
+impl ActionNode for Expand {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(owner), Some(id)) = (
+            b.action_target(s, self.0).filter(|&x| b.is_character(x)),
+            b.action_target(s, self.1).filter(|&x| b.unfinished(x)),
+        ) else {
+            return false;
+        };
+        let Some(r) = b
+            .channel(owner, crate::engine::ability::Channel::Attack)
+            .and_then(|a| b.ability_selector(&a))
+            .and_then(|s| b.selector(&s).range.clone())
+        else {
+            return false;
+        };
+        let key = b.board(board).text(&self.2).unwrap_or_default().to_owned();
+        b.add_range_pattern(&r, b.grid(id), &key)
+    }
+}
+#[derive(Debug)]
+struct ModifyRange {
+    target: ActionTargetType,
+    source: ActionTargetType,
+    specified: Option<i32>,
+    current: bool,
+    modes: Vec<i32>,
+}
+pub(in crate::parts) fn modify_range(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(ModifyRange {
+        target: target(v, "_target")?,
+        source: target(v, "_source")?,
+        specified: v
+            .bool("_useSpecifiedModeRangeId")?
+            .then_some(v.int("_sourceMode")?),
+        current: v.bool("_useCurrentModeRangeId")?,
+        modes: crate::read::every(v.get("_modes")?.items()?.map(|m| m.int()))?,
+    }))
+}
+impl ActionNode for ModifyRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let character = |t| b.action_target(s, t).filter(|&id| b.is_character(id));
+        let (Some(to), Some(from)) = (character(self.target), character(self.source)) else {
+            return false;
+        };
+        let mode = self
+            .specified
+            .map(|n| n as usize)
+            .or_else(|| self.current.then(|| b.unit(from).mode_index()));
+        let key = if let Some(mode) = mode {
+            b.unit(from)
+                .modes
+                .get(mode)
+                .filter(|m| m.trigger.is_some())
+                .and_then(|m| m.attack.as_ref())
+                .and_then(|a| b.ability(a).range.id.clone())
+        } else {
+            b.character_data(from).base_range.clone()
+        };
+        for &idx in &self.modes {
+            let Some(m) = b.unit(to).modes.get(idx as usize) else {
+                continue;
+            };
+            let (Some(a), Some(t)) = (m.attack.clone(), m.trigger.as_ref()) else {
+                continue;
+            };
+            let Some(r) = b
+                .trigger(t)
+                .selector
+                .as_ref()
+                .and_then(|s| b.selector(s).range.clone())
+            else {
+                continue;
+            };
+            let options = &mut b.ability_mut(&a).range;
+            options.id = key.clone();
+            let options = options.clone();
+            b.update_range_options(&r, &options);
+            b.range_changed(to);
+        }
+        true
+    }
+}
+
 /// TriggerAbility 3302554.
 #[derive(Debug)]
 struct TriggerAbility {

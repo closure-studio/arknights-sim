@@ -238,6 +238,18 @@ impl Shipped {
             }
         });
     }
+    // 29F0E18: no additional serialized fields beyond SimpleProjectile.
+    pub(crate) fn extra_projectile(&mut self) -> Arc<ProjectileData> {
+        let key = "projectile_crossbow";
+        let old = "Torappu.Battle.SimpleProjectile";
+        let new = "Torappu.Battle.Thorn2ExtraProjectile";
+        let schema = self.prefabs.schema.remove(old).unwrap();
+        self.prefabs.schema.insert(new.into(), schema);
+        self.change(SHOT, key, |_, record| {
+            record.iter_mut().find(|r| r[1] == old).unwrap()[1] = json!(new)
+        });
+        self.projectile(key).unwrap()
+    }
     /// Reads as a member does whose board names the projectile `key`.
     pub(crate) fn projectile(
         &self,
@@ -393,6 +405,7 @@ fn built(part: &dyn std::fmt::Debug) -> String {
 }
 /// Components absent from both exported schemas are exercised in card_tests and deck_tests.
 pub(super) const NO_CARD_RECORD: &[(&str, &str)] = &[
+    ("Thorn2CardTalent", "not exported: char_1039_thorn2"),
     ("PropLikeTrap", "not exported: token root"),
     ("SandboxV3ResTrap", "not exported: token root"),
     (
@@ -628,14 +641,8 @@ const LATER: [(&str, &[&str]); 18] = [
         "projectile_enemy_bdguad",
         &["BoomerHitBehaviour", "FarthestPointMovement"],
     ),
-    (
-        "projectile_enemy_bolicp",
-        &["FarthestPointMovement", "ParallelGroupSelector"],
-    ),
-    (
-        "projectile_enemy_bolicp_2",
-        &["FarthestPointMovement", "ParallelGroupSelector"],
-    ),
+    ("projectile_enemy_bolicp", &["FarthestPointMovement"]),
+    ("projectile_enemy_bolicp_2", &["FarthestPointMovement"]),
     (
         "projectile_enemy_sfsui_s3_ray",
         &["HarpoonMovement", "LaserHitBehaviour"],
@@ -806,6 +813,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     // No enemy projectile in this small export. The shipped crgun component is read separately.
     // No corresponding CAB/schema in this export. Adding one must promote the row to BUILT.
     let unavailable = [
+        "Thorn2ExtraProjectile",
         "WangStoneHitBehaviour",
         "ProjectileTileMarkBehaviour",
         "EnvTileMarkInRangeBehaviour",
@@ -1056,7 +1064,48 @@ fn an_area_by_its_radius_comes_out_of_shipped_data() {
     assert!(text.contains("Radius("), "{text}");
 }
 
-fn pick<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
+pub(crate) fn character_filter(changes: &[(&str, Value)]) -> crate::engine::Validator {
+    let mut validator = None;
+    Shipped::scan(
+        Path::new("prefab_data"),
+        Some("enemy/enemy_10028_vtswd"),
+        changes,
+        |_, _, h| {
+            let id = -2194919829962096393_i64;
+            let c = &h.components[&h.ids[&id]];
+            validator = Some(
+                Faults::read(|f| ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap(),
+            );
+        },
+    );
+    validator.unwrap()
+}
+pub(crate) fn enemy_class(key: &str) -> Arc<dyn crate::engine::UnitClass> {
+    let mut class = None;
+    Shipped::scan(Path::new("prefab_data"), Some(key), &[], |_, _, h| {
+        class = h.components.values().find_map(|c| match &c.kind {
+            Kind::Enemy(unit) if c.owner == 0 => Some(unit.class.as_ref().unwrap().clone()),
+            _ => None,
+        });
+    });
+    class.unwrap()
+}
+pub(crate) fn shipped_selector(
+    root: &str,
+    key: &str,
+    id: i64,
+    searches: &mut crate::entity::Searches,
+) -> crate::entity::SelectorId {
+    let mut slot = None;
+    Shipped::scan(Path::new(root), Some(key), &[], |_, _, h| {
+        slot = Some(
+            Faults::read(|f| Ok(search::selector(f, h, Some(id), false)?.set_up(searches)))
+                .unwrap(),
+        );
+    });
+    slot.unwrap()
+}
+pub(crate) fn pick<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
     use crate::parts::node::node_name;
     match v {
         Value::Object(m)

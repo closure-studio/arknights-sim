@@ -27,7 +27,7 @@ mod unit;
 pub use ability::DamageType;
 pub(crate) use ability::*;
 pub(crate) use animation::{Animation, Clips, Marker, Playback, Timeline};
-pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range};
+pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, Terms};
 pub use attributes::{Attribute, Panel};
 pub(crate) use block::{BlockManager, Blockee};
 pub use buff::{AttributeModifier, Buff, Operation};

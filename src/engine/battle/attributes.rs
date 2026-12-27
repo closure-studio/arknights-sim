@@ -206,10 +206,21 @@ impl BattleController {
 
     /// Buff.TryUpdateAttributeModifier 274327C, with AddModifierToSingleAttribute 26FFB24 for one that acts.
     pub(crate) fn set_modifier(&mut self, buff: BuffId, new: AttributeModifier) {
+        self.update_terms(buff, new.attribute, |terms| {
+            *terms.of(new.operation) = new.value
+        });
+    }
+
+    pub(crate) fn update_terms(
+        &mut self,
+        buff: BuffId,
+        attr: Attribute,
+        update: impl FnOnce(&mut crate::entity::Terms),
+    ) {
         let unit = self.unit_mut(buff.target);
-        if unit.buffs.set_term(buff.uid, new) {
-            unit.attributes.add(new.attribute, buff.uid);
-            self.mark_attribute(buff.target, new.attribute, None);
+        if unit.buffs.update_terms(buff.uid, attr, update) {
+            unit.attributes.add(attr, buff.uid);
+            self.mark_attribute(buff.target, attr, None);
         }
     }
 
@@ -239,15 +250,18 @@ impl BattleController {
     /// attributes. Every load of its modifiers ends with it (274070C).
     pub(super) fn take_snapshot(
         &self,
-        buffs: &Buffs,
+        buffs: &mut Buffs,
         uid: u32,
         (id, own): (InstanceId, &Attributes),
     ) {
         let source = buffs.source(uid).and_then(|source| source.lock(self));
-        if source == Some(id) {
-            own.take_snapshot(buffs);
+        let saved = if source == Some(id) {
+            own.take_snapshot(buffs)
         } else if let Some(source) = source.and_then(|source| self.any_unit(source)) {
-            source.attributes.take_snapshot(&source.buffs);
-        }
+            source.attributes.take_snapshot(&source.buffs)
+        } else {
+            return;
+        };
+        buffs.save_attributes(uid, saved);
     }
 }

@@ -387,6 +387,89 @@ impl BattleController {
         self.root_tile(id).is_some() && !self.cannot_exit(id) && self.mode.can_enemy_exit(self, id)
     }
 
+    pub(crate) fn reconstruct_route(
+        &mut self,
+        id: InstanceId,
+        end: GridPosition,
+        points: Vec<crate::stage::route::CheckpointData>,
+    ) {
+        let at = At {
+            id,
+            slot: Slot::Main,
+        };
+        let route = self.cursor(at).route.clone();
+        let stage = &mut self.running_game().stage;
+        let mut data = (*stage.routes.get(&route).data).clone();
+        data.end = end;
+        data.checkpoints = points;
+        let route = stage.routes.rebuild(&stage.map, data, Some(route));
+        self.change_route(at, route);
+    }
+    pub(crate) fn assign_endpoint(&mut self, id: InstanceId, target: Option<GridPosition>) {
+        let at = At {
+            id,
+            slot: Slot::Main,
+        };
+        let cursor = self.cursor(at);
+        let (index, route) = (cursor.index, cursor.route.clone());
+        let origin = self.enemy_mut(id).cached_route.get_or_insert(route).clone();
+        let points = self.stage().routes.get(&origin).data.checkpoints.clone();
+        self.reconstruct_route(id, target.unwrap_or(self.enemy(id).original_end), points);
+        self.cursor_mut(at).index = index;
+    }
+    pub(crate) fn move_route_target(&mut self, id: InstanceId, at: GridPosition, offset: Vec2) {
+        let route = &self
+            .cursor(At {
+                id,
+                slot: Slot::Main,
+            })
+            .route;
+        let mut data = (*self.stage().routes.get(route).data).clone();
+        if data.checkpoints.len() != 2 {
+            data.checkpoints.clear();
+            data.move_and_wait(999999.);
+        }
+        let points = &mut data.checkpoints;
+        points[0].kind = crate::stage::route::CheckpointData::MOVE;
+        points[0].position = at;
+        if offset.0 * offset.0 + offset.1 * offset.1 >= 1e-10 {
+            points[0].reach_offset = offset;
+        }
+        points[1].kind = 1;
+        points[1].position = at;
+        points[1].time = 999999.;
+        self.reconstruct_route(id, data.end, data.checkpoints);
+    }
+
+    // 2B7E234: an endpoint-only change saves a handle but no restorable index.
+    pub(crate) fn restore_route(&mut self, id: InstanceId) -> bool {
+        let e = self.enemy(id);
+        let (Some(route), Some(index)) = (e.cached_route.clone(), e.cached_index) else {
+            return false;
+        };
+        self.reassign_route(id, route, index);
+        self.enemy_mut(id).cached_route = None;
+        self.enemy_mut(id).cached_index = None;
+        true
+    }
+    pub(crate) fn try_swap_route(&mut self, id: InstanceId, route: RouteRef) -> bool {
+        let cursor = self.cursor(At {
+            id,
+            slot: Slot::Main,
+        });
+        let (old, index) = (cursor.route.clone(), cursor.index);
+        let e = self.enemy_mut(id);
+        e.cached_route = Some(old);
+        e.cached_index = Some(index);
+        self.reassign_route(id, route, 0);
+        let route = &self.cursor(self.main_cursor(id)).route;
+        let ok = self.route_leads(route, self.grid(id));
+        if !ok {
+            self.restore_route(id);
+        }
+        ok
+    }
+
     /// ReassignRoute 2B7E2A0.
     pub(crate) fn reassign_route(&mut self, id: InstanceId, route: RouteRef, index: usize) {
         let at = At {

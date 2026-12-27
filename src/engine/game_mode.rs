@@ -306,6 +306,16 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn complete_progress(&self, b: &BattleController) -> f32 {
         b.scheduler(b.current_sid()).progress()
     }
+    fn aircraft_position(&self, _: &BattleController) -> Option<[f32; 3]> {
+        None
+    }
+    fn environment_route(
+        &self,
+        _: &BattleController,
+        _: &str,
+    ) -> Option<crate::stage::route::RouteRef> {
+        None
+    }
     fn kind(&self) -> i32 {
         0
     }

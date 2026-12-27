@@ -407,18 +407,50 @@ impl SkillClass for Attach {
 
 #[derive(Debug)]
 struct Toggle {
+    animated: bool,
+    end: Option<String>,
+    advanced: bool,
     mode: usize,
     down: Option<usize>,
     restart: bool,
     handled: bool,
 }
 pub(super) fn toggle(d: &mut dyn Fields) -> Result<Class> {
+    read_toggle(d, false, false)
+}
+pub(super) fn end_toggle(d: &mut dyn Fields) -> Result<Class> {
+    read_toggle(d, true, false)
+}
+pub(super) fn advanced_toggle(d: &mut dyn Fields) -> Result<Class> {
+    read_toggle(d, true, true)
+}
+fn read_toggle(d: &mut dyn Fields, animated: bool, advanced: bool) -> Result<Class> {
+    let end = if animated {
+        d.ignore(
+            Unused::Battle,
+            &[
+                "_endEffect",
+                "_playExtraSignalAtSkillBegin",
+                "_audioValidator",
+                "_appendModeIndexToBeginAudioSignal",
+            ],
+        );
+        d.word("_endAnim")?
+    } else {
+        None
+    };
+    if advanced {
+        d.ignore(Unused::Battle, &["_useOnSkillFinishSignal"]);
+    }
     let mode = d.whole("_switchToMode")? as usize;
     let down = d
         .truth("_switchToModeDown")?
         .then_some(d.whole("_downMode")? as usize);
     d.ignore(Unused::Battle, &["_skipAudioWhenToggleInternal"]);
     Ok(Arc::new(Toggle {
+        animated,
+        end,
+        advanced,
         mode,
         down,
         restart: d.truth("_restartFSM")?,
@@ -426,16 +458,63 @@ pub(super) fn toggle(d: &mut dyn Fields) -> Result<Class> {
     }))
 }
 impl SkillClass for Toggle {
+    fn begin_key(&self, b: &Battle, id: Id) -> Option<String> {
+        if self.animated && b.skill(id).state.toggled {
+            self.end.clone()
+        } else {
+            Cast.begin_key(b, id)
+        }
+    }
+    fn clickable(&self, b: &Battle, id: Id) -> bool {
+        !b.skill(id).state.beginning
+    }
+    fn can_cast_check(&self, b: &Battle, id: Id) -> bool {
+        !(self.advanced && b.skill(id).state.toggled || b.skill(id).state.chanting())
+    }
+    fn before_begin(&self, b: &mut Battle, id: Id) {
+        b.skill_mut(id).state.beginning = self.animated;
+    }
+    fn entered(&self, b: &mut Battle, id: Id) {
+        b.skill_mut(id).state.beginning = false;
+    }
+    fn interrupted(&self, b: &mut Battle, id: Id) {
+        self.entered(b, id);
+    }
+    fn ended(&self, b: &mut Battle, id: Id) {
+        self.entered(b, id);
+    }
+    fn affecting(&self, b: &Battle, id: Id) -> bool {
+        if self.advanced {
+            b.skill(id).state.toggled
+        } else {
+            b.affecting(&b.main_skill(id))
+        }
+    }
+    fn progress(&self, b: &Battle, id: Id) -> Option<Fp> {
+        (self.advanced && b.skill(id).state.toggled).then_some(Fp::from(1))
+    }
+    fn discardable(&self, b: &Battle, id: Id) -> bool {
+        self.advanced && b.skill(id).state.toggled && b.character(id).abnormal_state().is_none()
+    }
+    fn use_skill(&self, b: &mut Battle, id: Id) -> bool {
+        self.entered(b, id);
+        if b.skill(id).fields.switch {
+            b.request_state(id, crate::entity::Character::SKILL);
+            true
+        } else {
+            b.cast_skill(id, false)
+        }
+    }
     fn init(&self, _: &mut Battle, _: Id) {}
     fn available(&self, b: &mut Battle, id: Id) -> bool {
         !b.used_up(id) && b.basic_available(id)
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
-        if !b.pay(id) {
+        let on = !b.skill(id).state.toggled;
+        if !(self.advanced && on || b.pay(id)) {
             return false;
         }
         let a = b.main_skill(id);
-        let on = !b.skill(id).state.toggled;
         if !self.handled {
             let mode = if !on {
                 b.unit(id).default_mode

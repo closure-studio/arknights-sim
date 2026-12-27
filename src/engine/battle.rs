@@ -289,6 +289,7 @@ pub struct BattleController {
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
     pub(super) boards: Heap<super::Blackboard>,
+    pub(crate) extra_data: Heap<Box<dyn crate::entity::PartState>>,
     /// More than one selector or aura can share a range.
     ranges: Heap<Range>,
     selectors: Heap<Selector>,
@@ -347,6 +348,7 @@ impl BattleController {
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
+            extra_data: Heap::default(),
             abilities: Heap::default(),
             unique_ids: 0,
             hit_states: Heap::default(),

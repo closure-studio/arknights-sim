@@ -313,6 +313,9 @@ impl BattleController {
 
     /// OnProjectileBorn 29EB028.
     fn shot_born(&mut self, id: InstanceId) {
+        self.shot(id).data.class.clone().born(self, id);
+    }
+    pub(crate) fn common_shot_born(&mut self, id: InstanceId) {
         self.born(id, |battle, id| {
             // 29E49C4/29EB0D8: the delay has elapsed, but born actions have not run yet.
             if let Some((main, index)) = battle

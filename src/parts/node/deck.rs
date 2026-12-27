@@ -147,6 +147,42 @@ impl ActionNode for Create {
     }
 }
 #[derive(Debug)]
+struct ResetRespawn(String, bool, bool);
+pub(in crate::parts) fn reset_respawn(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(ResetRespawn(
+        v.string("_blackBoardKey")?.into(),
+        v.bool("_forceRespawningState")?,
+        v.bool("_waitFirstPeriod")?,
+    )))
+}
+impl ActionNode for ResetRespawn {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        let uid = b
+            .board(board)
+            .text(&self.0)
+            .filter(|_| !self.0.is_empty())
+            .and_then(|v| v.trim().parse().ok());
+        let Some(c) = uid.and_then(|uid| b.find_card(PlayerSide::Default, uid)) else {
+            return false;
+        };
+        if self.1 {
+            b.transition(c, crate::entity::card::CardState::Respawning);
+        }
+        b.card_mut(c).reset_respawn(self.2);
+        true
+    }
+}
+#[derive(Debug)]
 struct Finish(Target, String, bool);
 pub(in crate::parts) fn finish(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Finish(

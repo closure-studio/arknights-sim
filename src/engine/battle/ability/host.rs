@@ -472,6 +472,22 @@ impl BattleController {
             self.attach_ability(&d.ability, id, dummy);
         }
     }
+    pub(crate) fn common_assign_dynamic(
+        &mut self,
+        id: InstanceId,
+        rows: &[crate::entity::card::DynamicAbility],
+    ) {
+        if self.unit(id).dummy {
+            return;
+        }
+        self.remove_dynamic(id, |_, _, _| true);
+        for row in rows {
+            self.register_dynamic(id, row.name.clone(), &row.data, row.at_root, |b, _| {
+                let parts = b.make_abilities(id, &row.graph);
+                Some(parts[row.root.0].clone())
+            });
+        }
+    }
     /// 2BCC71C, 2BCD2C0. `create` constructs an independent component for each registration.
     pub(crate) fn register_dynamic(
         &mut self,

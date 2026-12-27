@@ -340,6 +340,14 @@ fn shipped_skill_components_and_nodes() {
         .unwrap();
     let absent = [
         (
+            "ToggleSkillWithEndAnimation",
+            "skchr_lolxh_1.json is not in the selected export",
+        ),
+        (
+            "NothinAdvancedToggleSkill",
+            "skchr_nothin_2.json is not in the selected export",
+        ),
+        (
             "OxiFireRainSlotBehaviour",
             "no fire-rain skill or env_051 in the P5 export; opening_fire_rain exercises its reader",
         ),

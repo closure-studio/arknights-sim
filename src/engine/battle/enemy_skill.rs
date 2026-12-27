@@ -392,6 +392,13 @@ impl BattleController {
             let Some(id) = owner.lock(battle) else {
                 return;
             };
+            if reason == FinishReason::Interrupted
+                && battle.unit(id).has(Flag::DisarmedCombat)
+                && battle.enemy(id).combat_interrupted
+            {
+                battle.enemy_mut(id).combat_interrupted = false;
+                battle.play_state_clip(id, "Idle", false);
+            }
             let escape = battle.fixed_play_time() + battle.escape_time(ability);
             battle.unit_mut(id).escape = escape;
             battle.after_enemy_attack(id, Channel::Combat, ability, reason);

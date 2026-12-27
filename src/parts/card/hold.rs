@@ -4,6 +4,57 @@ use crate::entity::card::{CardBuff, CardState, Hold, HoldClass, Lifetime};
 use std::sync::Arc;
 
 #[derive(Debug)]
+struct Thorn {
+    count: i32,
+    motion: crate::stage::map::MotionMode,
+}
+pub(in crate::parts) fn thorn(f: &mut dyn Fields) -> Result<Class> {
+    use crate::stage::map::MotionMode;
+    let motion = match f.whole("_motion")? {
+        0 => MotionMode::Walk,
+        1 => MotionMode::Fly,
+        _ => return Err(f.reject("_motion", crate::read::Rule::Data("require a MotionMode"))),
+    };
+    Ok(Arc::new(Thorn {
+        count: f.whole("_passableCnt")?,
+        motion,
+    }))
+}
+impl TalentClass for Thorn {
+    fn hold(&self, b: &mut B, c: CardRef, spec: &TalentSpec) {
+        use crate::parts::projectile::extra::Tiles;
+        let count = spec.data.board.int("cnt").unwrap_or(self.count);
+        if count < 1 {
+            return;
+        }
+        let mut tiles = Tiles::default();
+        // 2A7F29C/7BC: include the entire passable run, not just its first count cells.
+        for (axis, line) in tiles.lines.iter_mut().enumerate() {
+            let step = |mut p: crate::stage::GridPosition, by| {
+                if axis == 0 {
+                    p.col += by;
+                } else {
+                    p.row += by;
+                }
+                p
+            };
+            let valid = |p| b.on_map(p) && b.map().passable(p, self.motion);
+            for from in b.all_tiles().filter(|&p| valid(p) && !valid(step(p, -1))) {
+                let mut n = 1;
+                while valid(step(from, n)) {
+                    n += 1;
+                }
+                if n >= count {
+                    line.extend((0..n).map(|i| step(from, i)));
+                }
+            }
+        }
+        let handle = b.extra_data.insert(Box::new(tiles));
+        b.card_shared(c).extra = Some(handle);
+    }
+}
+
+#[derive(Debug)]
 struct Period {
     period: f32,
     init: String,

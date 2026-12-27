@@ -151,30 +151,30 @@ fn read_selector(
     let d = &component.data;
     let class = read(&mut Raw(f, d))?;
     let mut children = Vec::new();
-    if d.declares("_rangeSelectorsList") {
-        let missing = || {
-            f.reject(
-                "_rangeSelectorsList",
-                Data("require acyclic local selector references"),
-            )
-        };
+    for field in ["_rangeSelectorsList", "_selectorGroup"]
+        .into_iter()
+        .filter(|&key| d.declares(key))
+    {
+        let missing = || f.reject(field, Data("require acyclic local selector references"));
         if stack.contains(&component.id) {
             return Err(missing());
         }
         stack.push(component.id);
-        let list = d.get("_rangeSelectorsList").map_err(|_| missing())?;
+        let list = d.get(field).map_err(|_| missing())?;
         for slot in list.elements().map_err(|_| missing())? {
             let Some(k) = slot.target(&h.ids).map_err(|_| missing())? else {
                 continue;
             };
             let child = h.components.get(&k).ok_or_else(missing)?;
-            children.push(read_selector(f, h, Some(child.id), false, stack)?);
+            children.push(read_selector(f, h, Some(child.id), tiles, stack)?);
         }
         stack.pop();
         // The override supplies preview metadata only (2B0CF88).
-        d.get("_overrideSelector")
-            .and_then(|s| s.target(&h.ids))
-            .map_err(|_| missing())?;
+        if d.declares("_overrideSelector") {
+            d.get("_overrideSelector")
+                .and_then(|s| s.target(&h.ids))
+                .map_err(|_| missing())?;
+        }
     }
     let my_tile = if d.declares("_myTileRange") && Raw(f, d).truth("_alwaysIncludeMyTile")? {
         ability::reference(f, h, d, "_myTileRange")?
@@ -192,10 +192,23 @@ fn read_selector(
     };
     d.close(f);
     let rule = Data("require a selector of units, or of tiles for a trigger of tiles");
-    f.check(class.finds_tiles() == tiles, name, rule);
+    f.check(
+        if tiles {
+            class.finds_tiles()
+        } else {
+            class.finds_units()
+        },
+        name,
+        rule,
+    );
     // Awake 2B18FF4. Only a RangeSelector serializes how many it takes, but for the two that hide it.
     let hides = ["AdvancedProjectileSelector", "InputTargetOnlySelector"].contains(&name);
-    let ranged = !d.declares("_rangeSelectorsList") && (d.declares("_limitTargetNum") || hides);
+    let ranged = !d.declares("_rangeSelectorsList")
+        && (d.declares("_limitTargetNum") || hides)
+        && (!d.declares("_selectorGroup")
+            || h.components
+                .values()
+                .any(|c| c.owner == component.owner && modes::is_range(c.name)));
     let range = ranged.then(|| range(f, h, component.owner)).transpose()?;
     Ok(SelectorPrefab {
         path_id: component.id,

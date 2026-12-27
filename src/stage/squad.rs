@@ -117,6 +117,9 @@ pub(crate) struct CharacterData {
     pub tags: Vec<String>,
     /// CharacterData.profession, a ProfessionCategory.
     pub profession: i32,
+    pub position: i32,
+    pub base_range: Option<Arc<str>>,
+    pub rarity: u8,
     /// `_blockMode` and `_ignoreBlockMode`.
     pub block: (MotionMode, bool),
 }
@@ -414,6 +417,9 @@ impl Loader<'_> {
             refund: p.refund(&m.character),
             tags: row.tags,
             profession: profession?,
+            position: row.position,
+            base_range: own.map(Arc::from),
+            rarity: row.rarity,
             block: p.block(&m.character),
         })
     }

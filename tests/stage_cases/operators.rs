@@ -754,9 +754,15 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
     ] {
         assert_eq!(refused(key, class, name, &value), None, "{class}.{name}");
     }
+    assert_eq!(
+        refusal(RANG, RANG, |r| {
+            component(r, SECONDARY)[1] = json!("Torappu.Battle.EnemyHostSelector");
+        }),
+        None
+    );
     // Another class is not run as a plain search or range.
     for (class, other, place) in [
-        (SECONDARY, "EnemyHostSelector", "selector"),
+        (SECONDARY, "ArkDexAdvancedSelector", "selector"),
         (BOX, "InfiniteLineRange", "selector.InfiniteLineRange"),
         (TRIGGER, "HpRatioTrigger", "HpRatioTrigger"),
     ] {

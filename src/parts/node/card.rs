@@ -1,7 +1,7 @@
 //! Player and character actions. Snapshot targets are resolved at execution, not when reading the list.
 use super::{Site, one_of, optional_key, query::COMPARE, target};
 use crate::engine::{
-    BattleController as Battle, By, Fp, InstanceId as Id,
+    BattleController as Battle, By, InstanceId as Id,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
@@ -23,6 +23,9 @@ enum Action {
     Ratio(bool, f32, bool),
     BuildCount(i32, [bool; 3]),
     Buildable(i32, bool),
+    AdditionalBuild(i32, i32, bool),
+    IdleLock(String, bool, bool),
+    Refund(bool),
     Root(i32, bool),
     Withdraw(bool, bool),
     WithdrawTokens(bool, bool, Option<String>),
@@ -111,8 +114,30 @@ pub(in crate::parts) fn build_count(v: &mut Object<'_>, _: &mut Site<'_, '_>) ->
         ),
     )
 }
-pub(super) const BUILDABLE: &[(&str, i32)] =
-    &[("NONE", 0), ("MELEE", 1), ("RANGED", 2), ("ALL", 3)];
+use crate::parts::target::options::BUILDABLE;
+pub(in crate::parts) fn idle_lock(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_target")?,
+        Action::IdleLock(
+            v.string("_reason")?.into(),
+            v.bool("_disabled")?,
+            v.bool("_alsoTryFaceToIdle")?,
+        ),
+    )
+}
+pub(in crate::parts) fn allow_refund(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(target(v, "_targetType")?, Action::Refund(v.bool("_value")?))
+}
+pub(in crate::parts) fn additional_build(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_target")?,
+        Action::AdditionalBuild(
+            v.mask("_buildableType", BUILDABLE)?,
+            v.mask("_advancedBuildableMask", crate::parts::tile::ADVANCED)?,
+            v.bool("_additional")?,
+        ),
+    )
+}
 pub(in crate::parts) fn buildable(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     command(
         target(v, "_target")?,
@@ -365,12 +390,34 @@ impl ActionNode for Command {
                 let n = data.int("cnt").unwrap_or(*n);
                 return compare[(b.times_built(id).cmp(&n) as i8 + 1) as usize];
             }
-            Action::Buildable(mask, origin) => {
-                let d = &b.character_data(id).deployment;
-                let condition = if *origin {
-                    d
+            Action::IdleLock(reason, on, retry) => {
+                let locks = &mut b.character_mut(id).idle_locks;
+                if *on {
+                    locks.insert(reason.clone());
                 } else {
-                    b.card_of(id).map_or(d, |c| &b.card(c).condition)
+                    locks.remove(reason);
+                }
+                if *retry {
+                    b.try_face_idle(id);
+                }
+            }
+            Action::Refund(on) => b.character_mut(id).allow_refund = *on,
+            Action::AdditionalBuild(kind, mask, add) => {
+                // 2B46E60: replacing the additional bits never removes the prefab's bits.
+                let base = if *add {
+                    &b.character(id).build_condition
+                } else {
+                    &b.character_data(id).deployment
+                };
+                let bits = (base.buildable | kind, base.advanced | mask);
+                let q = &mut b.character_mut(id).build_condition;
+                (q.buildable, q.advanced) = bits;
+            }
+            Action::Buildable(mask, origin) => {
+                let condition = if *origin {
+                    &b.character_data(id).deployment
+                } else {
+                    &b.character(id).build_condition
                 };
                 return *mask & !condition.buildable == 0;
             }
@@ -554,17 +601,7 @@ impl ActionNode for Command {
                     return false;
                 }
                 if let Some(c) = b.token_card(id) {
-                    let card = b.card_mut(c);
-                    card.timer_period = Fp::from(
-                        card.snapshot
-                            .int(crate::entity::Attribute::RespawnTime)
-                            .max(0),
-                    );
-                    card.remaining = Some(if *wait {
-                        card.timer_period
-                    } else {
-                        Fp::default()
-                    });
+                    b.card_mut(c).reset_respawn(*wait);
                     b.notify_deck(c.side);
                 }
             }

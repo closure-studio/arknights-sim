@@ -62,6 +62,42 @@ fn updates(base: &(BattleController, InstanceId, InstanceId), given: &AbilityBuf
 /// 273F8EC-273FA40 and PeriodicTimer.Reset 3E6EBD4: without `waitFirstTriggerInterval` the first update is
 /// ready, and what it takes counts for the next interval (3E6F36C). Once no buff could trigger at all.
 #[test]
+fn last_trigger_publishes_false_before_actions() {
+    use super::node_tests::{run, shipped_act};
+    let check = shipped_act("c2e_cold", "CheckTriggerable");
+    let (base, _, id) = neighbours();
+    for count in [-1, 0, 1, 2] {
+        let mut b = base.clone();
+        let mut given = with(
+            buff("trigger", &[]),
+            &[(BuffTrigger, vec![check.clone(), cost(1)])],
+        );
+        given.edit().trigger = Some(Trigger {
+            count,
+            interval: steps(1),
+            first: steps(1),
+            waits: true,
+        });
+        let f = b.bring(id, None, given).unwrap();
+        assert_eq!(
+            run(&mut b, id, f.uid, std::slice::from_ref(&check)),
+            count > 0
+        );
+        let mut fork = b.clone();
+        let paid = costs(&mut fork, |b| b.trigger_buff(f));
+        assert_eq!(paid.len(), usize::from(count > 1));
+        assert_eq!(
+            run(&mut fork, id, f.uid, std::slice::from_ref(&check)),
+            count > 1
+        );
+        assert_eq!(
+            run(&mut b, id, f.uid, std::slice::from_ref(&check)),
+            count > 0
+        );
+    }
+}
+
+#[test]
 fn a_buff_triggers_after_its_first_interval_and_then_by_its_interval() {
     let base = neighbours();
     for (what, trigger, expected) in [

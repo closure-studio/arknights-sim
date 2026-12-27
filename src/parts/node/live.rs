@@ -117,7 +117,7 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
             build: field!(
                 "_keepCurrentBuildableType",
                 "_buildableType",
-                o.mask("_buildableType", super::card::BUILDABLE)?
+                o.mask("_buildableType", crate::parts::target::options::BUILDABLE)?
             ),
             pass: field!(
                 "_keepCurrentPassableMask",

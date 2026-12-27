@@ -30,6 +30,24 @@ pub(crate) trait SkillClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn available(&self, b: &mut BattleController, id: InstanceId) -> bool {
         b.basic_available(id)
     }
+    fn begin_key(&self, b: &BattleController, id: InstanceId) -> Option<String> {
+        let fields = &b.skill(id).fields;
+        fields
+            .begin_down
+            .as_ref()
+            .filter(|_| b.skill_faces_down(id))
+            .or(fields.begin.as_ref())
+            .cloned()
+    }
+    fn clickable(&self, _: &BattleController, _: InstanceId) -> bool {
+        true
+    }
+    fn can_cast_check(&self, b: &BattleController, id: InstanceId) -> bool {
+        !b.skill(id).state.chanting()
+    }
+    fn before_begin(&self, _: &mut BattleController, _: InstanceId) {}
+    fn entered(&self, _: &mut BattleController, _: InstanceId) {}
+    fn interrupted(&self, _: &mut BattleController, _: InstanceId) {}
     fn use_skill(&self, b: &mut BattleController, id: InstanceId) -> bool {
         b.begin_skill(id)
     }
@@ -190,6 +208,7 @@ pub(crate) struct SkillState {
     pub reported: bool,
     pub chant: [Option<crate::engine::PeriodicTimer>; 2],
     pub toggled: bool,
+    pub beginning: bool,
     pub remaining: Fp,
     pub progress_timer: Option<crate::engine::PeriodicTimer>,
     pub locked_progress: Option<Fp>,

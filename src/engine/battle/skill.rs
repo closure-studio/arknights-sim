@@ -379,7 +379,8 @@ impl BattleController {
         {
             return false;
         }
-        !self.skill(id).state.chanting() && self.skill(id).class.clone().use_skill(self, id)
+        let class = self.skill(id).class.clone();
+        class.can_cast_check(self, id) && class.use_skill(self, id)
     }
     pub(crate) fn use_auto_skill_to_target(
         &mut self,
@@ -414,20 +415,17 @@ impl BattleController {
         if retrigger {
             return s.class.clone().retrigger(self, id);
         }
-        if !(s.kind == SkillType::Manual && self.skill_available(id)
-            || self.skill(id).class.discardable(self, id))
-        {
-            return false;
-        }
+        let available = self.skill_available(id);
         let s = self.skill(id);
-        if !remote
-            && s.state.chanting()
-            && !s
-                .behaviours
+        let suspend = s.state.chanting()
+            && s.behaviours
                 .iter()
                 .filter_map(|(c, _)| c.chant())
-                .any(|c| c.suspend[usize::from(s.state.chant[1].is_some())])
-        {
+                .any(|c| c.suspend[usize::from(s.state.chant[1].is_some())]);
+        if !(available && s.kind == SkillType::Manual || s.class.discardable(self, id) || suspend) {
+            return false;
+        }
+        if !remote && (s.state.chanting() && !suspend || !s.class.clickable(self, id)) {
             return false;
         }
         s.class.clone().use_skill(self, id)
@@ -467,13 +465,7 @@ impl BattleController {
             .behaviours
             .iter()
             .find_map(|(c, _)| c.chant().map(|_| c.clone()));
-        let key = s
-            .fields
-            .begin_down
-            .as_ref()
-            .filter(|_| self.skill_faces_down(id))
-            .or(s.fields.begin.as_ref())
-            .cloned();
+        let key = s.class.begin_key(self, id);
         let fields = s.fields.clone();
         let valid = fields
             .begin_validator
@@ -492,6 +484,7 @@ impl BattleController {
             if stop {
                 self.face_front(id, true);
             }
+            self.skill(id).class.clone().before_begin(self, id);
             self.skill_event(id, SkillEvent::BeforeAnimation);
             if self.skill(id).fields.early_voice {
                 self.emit(BattleEvent::SkillBeginVoice, id, Arg::Nothing);
@@ -538,6 +531,7 @@ impl BattleController {
         }
     }
     fn continue_skill(&mut self, id: InstanceId) {
+        self.skill(id).class.clone().entered(self, id);
         let a = self.main_skill(id);
         if self.skill(id).fields.like_attack {
             self.emit(BattleEvent::CharacterAtkOrCbt, id, Arg::Nothing);
@@ -782,7 +776,7 @@ impl BattleController {
             self.skill_event(id, SkillEvent::ChantInterrupt);
         }
         let a = self.main_skill(id);
-        self.interrupt_ability(&a);
+        self.interrupt_skill(id);
         if self.skill(id).fields.stop_on_interrupt {
             self.stop_affect(&a);
         }
@@ -790,6 +784,7 @@ impl BattleController {
     pub(crate) fn interrupt_skill(&mut self, id: InstanceId) {
         if self.has_skill(id) {
             self.interrupt_ability(&self.main_skill(id));
+            self.skill(id).class.clone().interrupted(self, id);
         }
     }
     pub(crate) fn discard_skill(&mut self, id: InstanceId, refresh: bool) {

@@ -63,6 +63,7 @@ pub(crate) struct Selector {
     extra: Option<Arc<dyn TriggerClass>>,
     /// m_tmpList: those that a search has already.
     pub taken: Vec<InstanceId>,
+    excluded: Vec<InstanceId>,
     pub children: Vec<SelectorRef>,
     pub input: Option<InstanceId>,
     pub coverage: Option<Vec<GridPosition>>,
@@ -75,12 +76,32 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
     fn read_board(&self, board: &Blackboard) -> Given;
     /// The end of its Reset, once it has its options and its range.
     fn bound(&self, _: &mut BattleController, _: &SelectorRef) {}
-    /// Whether it finds tiles instead of units.
+    fn can_exclude(&self) -> bool {
+        false
+    }
+    fn reset_parent(&self) -> (bool, bool) {
+        (false, true)
+    }
+    fn extend(&self, b: &mut BattleController, s: &SelectorRef, amount: Fp) {
+        b.extend_own_range(s, amount);
+    }
+    fn tiles(&self, b: &mut BattleController, s: &SelectorRef, at: Vec2) -> Vec<GridPosition> {
+        b.selector_tiles(s, at)
+    }
+    // 2AFF728: a selector can test identity instead of a point in space.
+    fn contains_target(&self, b: &BattleController, s: &Selector, target: InstanceId) -> bool {
+        s.range
+            .as_ref()
+            .is_some_and(|range| b.range_holds_target(range, target))
+    }
     /// RangeSelector 2B18B9C/C4C checks a point without performing a search.
     fn contains(&self, b: &BattleController, s: &Selector, point: Vec2, origin: bool) -> bool {
         s.range
             .as_ref()
             .is_some_and(|r| b.point_in_range(r, point, origin))
+    }
+    fn finds_units(&self) -> bool {
+        !self.finds_tiles()
     }
     fn finds_tiles(&self) -> bool {
         false
@@ -187,6 +208,7 @@ impl BattleController {
             options: None,
             extra: None,
             taken: Vec::new(),
+            excluded: Vec::new(),
             children,
             input: None,
             coverage: None,
@@ -272,11 +294,12 @@ impl BattleController {
 
     /// SetData 2AB6C78 alone.
     pub(crate) fn read_selector_board(&mut self, selector: &SelectorRef, board: &Blackboard) {
-        let own = self.selectors.get_mut(selector);
-        own.given = own.class.read_board(board);
-        for child in own.children.clone() {
+        let children = self.selector(selector).children.clone();
+        for child in children {
             self.read_selector_board(&child, board);
         }
+        let own = self.selectors.get_mut(selector);
+        own.given = own.class.read_board(board);
     }
 
     /// SetData and then Reset (2AB6C78, 2B15048), for an ability of its unit. `extra` is the trigger that
@@ -296,10 +319,24 @@ impl BattleController {
         ability: &Targeting,
         extra: Option<Arc<dyn TriggerClass>>,
     ) {
-        self.selector_mut(selector).ability = ability.ability.clone();
+        let (before, after) = self.selector(selector).class.reset_parent();
+        if before {
+            self.bind_one(selector, ability, extra.clone());
+        }
         for child in self.selector(selector).children.clone() {
             self.bind_selector(&child, ability, extra.clone());
         }
+        if after {
+            self.bind_one(selector, ability, extra);
+        }
+    }
+    fn bind_one(
+        &mut self,
+        selector: &SelectorRef,
+        ability: &Targeting,
+        extra: Option<Arc<dyn TriggerClass>>,
+    ) {
+        self.selector_mut(selector).ability = ability.ability.clone();
         let own = self.selectors.get(selector);
         let owner = own.owner.lock(self).expect("its unit resets it");
         let options = own.given.options.clone().map(|data| {
@@ -345,8 +382,8 @@ impl BattleController {
 
     /// CheckTargetIn 2B18B9C, by where the unit stands.
     pub(crate) fn selector_holds(&self, selector: &SelectorRef, target: InstanceId) -> bool {
-        let range = self.selector(selector).range.as_ref();
-        range.is_some_and(|range| self.range_holds_target(range, target))
+        let own = self.selector(selector);
+        own.class.contains_target(self, own, target)
     }
 
     pub(crate) fn find_projectiles(&self, selector: &SelectorRef) -> Vec<ObjectPtr> {
@@ -397,6 +434,12 @@ impl BattleController {
         self.find_tiles_at(selector, (x, y))
     }
     pub(crate) fn find_tiles_at(&mut self, selector: &SelectorRef, at: Vec2) -> Vec<GridPosition> {
+        self.selector(selector)
+            .class
+            .clone()
+            .tiles(self, selector, at)
+    }
+    fn selector_tiles(&mut self, selector: &SelectorRef, at: Vec2) -> Vec<GridPosition> {
         let own = self.selector(selector);
         let Some(range) = own.range.clone() else {
             return Vec::new();
@@ -410,9 +453,27 @@ impl BattleController {
 
     /// OnAbilityExtendUpdated 2B1668C.
     pub(crate) fn extend_selector(&mut self, selector: &SelectorRef, extend: Fp) {
+        self.selector(selector)
+            .class
+            .clone()
+            .extend(self, selector, extend);
+    }
+    pub(crate) fn extend_own_range(&mut self, selector: &SelectorRef, extend: Fp) {
         if let Some(range) = self.selector(selector).range.clone() {
             self.extend_range(&range, extend, false);
         }
+        if let Some(id) = self.selector(selector).owner.lock(self) {
+            self.range_changed(id);
+        }
+    }
+    pub(crate) fn exclude_target(&mut self, s: &SelectorRef, id: InstanceId) {
+        let list = &mut self.selector_mut(s).excluded;
+        if !list.contains(&id) {
+            list.push(id);
+        }
+    }
+    pub(crate) fn clear_excluded(&mut self, s: &SelectorRef) {
+        self.selector_mut(s).excluded.clear();
     }
 
     pub(crate) fn validates(&mut self, selector: &SelectorRef, id: InstanceId) -> bool {
@@ -445,6 +506,7 @@ impl BattleController {
                             .as_ref()
                             .is_some_and(|o| o.ignore_target_free)
             })
+            && !self.selector(selector).excluded.contains(&id)
     }
 
     /// 2B26230-54, 2B498F0-4990C: whether `id` is on the other side of `side` now and camouflaged.

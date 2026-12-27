@@ -34,6 +34,17 @@ pub(super) struct Act {
     templates: BTreeMap<String, Value>,
 }
 
+pub(super) fn shipped_act(key: &str, class: &str) -> Act {
+    static RAW: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        let file =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("data/battle/buff_template_data.json");
+        Log::load(|log| log.json(&file)).unwrap()
+    });
+    let row = crate::stage::prefab::shipped::pick(&RAW[key], class)
+        .unwrap_or_else(|| panic!("{class} in {key}"));
+    act(class, row.clone())
+}
+
 /// The node of this class with these fields.
 pub(super) fn act(class: &str, mut fields: Value) -> Act {
     fields["$type"] = format!("Torappu.Battle.Action.Nodes+{class}, Assembly-CSharp").into();

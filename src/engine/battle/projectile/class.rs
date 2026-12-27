@@ -43,6 +43,7 @@ layered! {
         fn keep() -> Fp = |b, me| Fp::from_float(b.shot(me).data.base.keep);
         /// v30, before anything of this flight is set.
         fn init() = |b, me| ();
+        fn born() = |b, me| b.common_shot_born(me);
         fn tick(dt: Fp) = |b, me| b.common_tick_shot(me, dt);
         /// v47: whether it ends when its time is over.
         fn may_finish() -> bool = |b, me| true;

@@ -447,9 +447,12 @@ impl BattleController {
         stage.routes.generate(&stage.map, data)
     }
 
+    pub(crate) fn routes_mut(&mut self) -> &mut crate::stage::route::Routes {
+        &mut self.running_game().stage.routes
+    }
     pub(crate) fn runtime_route(&mut self, serial: u32, data: RouteData) -> RouteRef {
+        let old = self.routes_mut().runtime.get(&serial).cloned();
         let stage = &mut self.running_game().stage;
-        let old = stage.routes.runtime.get(&serial).cloned();
         let route = stage.routes.rebuild(&stage.map, data, old);
         stage.routes.runtime.insert(serial, route.clone());
         route
@@ -480,24 +483,22 @@ impl BattleController {
     }
     /// ChangeMotionMode 2B8E5EC, or ResetMotionMode 2B8E688 without a `mode`: it goes on along its way otherwise than
     /// that asks for, and whoever is blocked with it is not any more.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "P6 ChangeMotionMode, the node that calls it")
-    )]
     pub(crate) fn change_motion(&mut self, id: InstanceId, mode: Option<MotionMode>) {
+        if self.is_character(id) {
+            let motion = mode.unwrap_or(MotionMode::Walk);
+            if self.character(id).motion != motion {
+                self.character_mut(id).motion = motion;
+                self.raise(BuffEvent::MotionModeChanged, id, Layer::default());
+            }
+            self.clear_blockees(id);
+            return;
+        }
         self.set_motion(id, mode.unwrap_or(self.enemy(id).path));
         self.release_block(id);
     }
 
     /// AddPathCostProfile 2B78268 and RemovePathCostProfile 2B7835C: what `profile` makes easier to walk through, until
     /// nobody asks for it any more.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P6 SetEnemyPathCostProfile, the node that calls it"
-        )
-    )]
     pub(crate) fn ask_path_profile(&mut self, id: InstanceId, profile: u8, on: bool) {
         if profile == 0 {
             return;

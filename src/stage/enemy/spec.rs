@@ -57,7 +57,6 @@ impl Loader<'_> {
             };
             known.then_some(options).ok_or_else(missing)
         };
-        // GetModeRangeRadius 2B7F2F4 is the same for each mode, and a radius of 0 is one.
         let radius = data.range_radius;
         let mounted = enemy_talents(graph, key, &own.talent);
         let talents = every(mounted.iter().map(|t| {
@@ -136,7 +135,7 @@ impl Loader<'_> {
             // GetAttackBlackboard 2B8C164.
             let mut board = crate::engine::Blackboard::default();
             attack_boards(&mounted, i).for_each(|own| board.assign(&own.blackboard));
-            let radius = mode_radius(radius, &board);
+            let radius = mode_radius(prefab.class.mode_radius(i, &board, radius), &board);
             (Arc::new(board), RangeOptions { id: None, radius })
         };
         // Those of a class that asks an ability itself (the talents of a TraceTargetEnemy).
@@ -160,7 +159,6 @@ impl Loader<'_> {
         self.templates.modes.clear();
         let templates = &mut self.templates;
         let mut combat = prefabs.combat(log, key, false, options, Some(templates), beside)?;
-        combat.common_radius = radius;
         let refers = refers
             .into_iter()
             .map(|own| own.map(|i| combat.assigned[i].0));
@@ -169,6 +167,11 @@ impl Loader<'_> {
         let modes = graph.modes.len();
         let named = mounted.iter().rev().find_map(|t| t.def.default_mode);
         combat.default_mode = named.filter(|&i| i < modes).unwrap_or(0);
+        let default = &combat.modes[combat.default_mode].data;
+        combat.common_radius =
+            prefab
+                .class
+                .mode_radius(combat.default_mode, &default.board, radius);
         executes(
             log,
             &combat,

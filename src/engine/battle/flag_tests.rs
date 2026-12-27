@@ -80,6 +80,51 @@ fn every_flag_has_its_own_counts() {
 /// 2700480 and 26FC9AC: an immunity hides a flag as long as there is one, whatever it is, but not what a
 /// combination brings. Only a stun had an immunity, and no combination was there.
 #[test]
+fn nightmare_counts_as_sleep_only_for_the_non_strict_query() {
+    use super::node_tests::shipped_act;
+    let (mut b, _, id) = neighbours();
+    let sleep = shipped_act("erato_t_1", "CheckAbnormalCombo");
+    let immune = shipped_act("dctmst_sleep_heal", "CheckAbnormalComboImmune")
+        .but("_abnormalCombo", json!("NIGHTMARE"));
+    let f = b.put(
+        id,
+        None,
+        masked(
+            "nightmare",
+            Masks {
+                combos: 8,
+                ..Masks::default()
+            },
+        ),
+    );
+    assert!(run(&mut b, id, f, std::slice::from_ref(&sleep)));
+    assert!(!run(
+        &mut b,
+        id,
+        f,
+        &[sleep.clone().but("_strictCombo", json!(true))]
+    ));
+    let mut fork = b.clone();
+    let ward = fork.put(
+        id,
+        None,
+        masked(
+            "ward",
+            Masks {
+                combo_immunes: 8,
+                ..Masks::default()
+            },
+        ),
+    );
+    assert!(run(&mut fork, id, f, std::slice::from_ref(&immune)));
+    assert!(!run(&mut b, id, f, &[immune]));
+    assert!(!run(&mut fork, id, f, std::slice::from_ref(&sleep)));
+    fork.end_buff(id, ward);
+    fork.finish_buffs(id);
+    assert!(run(&mut fork, id, f, &[sleep]));
+}
+
+#[test]
 fn an_immunity_hides_a_flag_but_not_what_a_combination_brings() {
     let (mut b, _, rangers) = neighbours();
     let combo = |combos| Masks {

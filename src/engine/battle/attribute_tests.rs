@@ -271,6 +271,79 @@ fn a_new_stack_marks_every_attribute_before_anything_follows() {
 /// finds the old value of a later one, but the new one if someone else gives it. Without the reading a dirty
 /// one was new in both, and the stack gave [23, 13].
 #[test]
+fn cached_damage_uses_the_last_load_of_each_buff() {
+    let (mut b, source, target) = neighbours();
+    let hit = super::node_tests::shipped_act("aosta_t_1", "ApplyCacheAtkDamageFromBuff")
+        .but("_damageType", json!("PURE"))
+        .with("atk_scale", 1.);
+    b.unit_mut(source).overwrite(Atk, Fp::from(100));
+    let first = stacking(changes("first", &[(Def, Addition, 1.)]));
+    let uid = b.put(target, Some(source), first.clone());
+    b.unit_mut(source).overwrite(Atk, Fp::from(180));
+    let other = b.put(target, Some(source), alone("second"));
+    let mut fork = b.clone();
+    fork.put(target, Some(source), first);
+    for (b, key, delta) in [(&mut b, uid, 100), (&mut fork, uid, 180)] {
+        let hp = b.unit(target).hp;
+        assert!(run(b, target, key, std::slice::from_ref(&hit)));
+        assert_eq!(hp - b.unit(target).hp, Fp::from(delta));
+    }
+    let hp = b.unit(target).hp;
+    assert!(run(&mut b, target, other, &[hit]));
+    assert_eq!(hp - b.unit(target).hp, Fp::from(180));
+}
+
+#[test]
+fn recovery_replaces_the_whole_formula_once() {
+    let (mut b, _, id) = neighbours();
+    let rate = Attribute::HpRecovery;
+    let uid = b.put(
+        id,
+        None,
+        changes(
+            "recover",
+            &[
+                (rate, Addition, 3.),
+                (rate, Multiplier, 1.),
+                (rate, FinalAddition, 9.),
+                (rate, FinalScaler, 2.),
+            ],
+        ),
+    );
+    let set = super::node_tests::shipped_act("atk_to_hp_recovery", "AtkToHpRecovery")
+        .with("atk_to_hp_recovery_ratio", 0.5);
+    b.unit_mut(id).overwrite(Atk, Fp::from(100));
+    let before = b.clone();
+    assert!(run(&mut b, id, uid, &[set.clone(), set]));
+    assert_eq!(
+        b.unit(id).buffs.terms(uid, rate),
+        Some(&crate::entity::Terms {
+            addition: Fp::from(50),
+            ..Default::default()
+        })
+    );
+    assert_eq!(
+        before.unit(id).buffs.terms(uid, rate).unwrap().multiplier,
+        Fp::from(1)
+    );
+    let expected = get(&b, id, BlockCnt).as_int() + 3;
+    let seen = looked_at(
+        &mut b,
+        |b, f| look(b, f, BlockCnt),
+        |b| {
+            for _ in 0..2 {
+                b.update_terms(BuffId { target: id, uid }, BlockCnt, |t| {
+                    t.addition = Fp::from(1);
+                    t.final_addition = Fp::from(2);
+                });
+            }
+        },
+    );
+    // 2B6A6F4: limit_blockees already read the new count before the event.
+    assert_eq!(seen, [expected, expected]);
+}
+
+#[test]
 fn a_buff_reads_nine_attributes_of_its_source_as_it_loads() {
     let look = |b: &mut BattleController, own| look(b, own, RespawnTime);
     let both = [(BlockCnt, Addition, 1.), (RespawnTime, Addition, 10.)];

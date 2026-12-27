@@ -66,6 +66,21 @@ pub(crate) struct Direction(pub crate::math::Vec2);
 #[derive(Debug)]
 pub(super) struct Act3FunProjectile;
 impl UnitClass for Act3FunProjectile {
+    fn first_state(&self, _: &BattleController, _: InstanceId) -> i32 {
+        EnemyState::Move as i32
+    }
+    // 2E2224C/714: only Danmaku measures to the aircraft, in all three axes.
+    fn hatred(&self, b: &BattleController, id: InstanceId) -> crate::engine::Fp {
+        use crate::engine::Fp;
+        if b.mode.kind() != 3 {
+            return b.enemy_hatred(id);
+        }
+        let distance = b.mode.aircraft_position(b).map_or(0., |[x, y, z]| {
+            let [u, v, w] = b.root_position(id);
+            ((x - u) * (x - u) + (y - v) * (y - v) + (z - w) * (z - w)).sqrt()
+        });
+        -Fp::from_float(distance) + Fp::from_float(b.unit(id).taunt() as f32 * 1e8)
+    }
     fn base(&self) -> Option<&dyn UnitClass> {
         Some(&Fixed)
     }

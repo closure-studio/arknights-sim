@@ -300,6 +300,7 @@ const ONE_MINUS: &str = "damage_resistance";
 /// BlockDamage 322A580: takes a hit away, or what a shield has left of it.
 #[derive(Debug)]
 struct BlockDamage {
+    shield: Option<u32>,
     ways: u8,
     /// `_damageMask`, if it filters.
     mask: Option<u32>,
@@ -325,13 +326,13 @@ pub(in crate::parts) fn block_damage(
     // An effect and where it starts.
     let shown = &["_specifyBlockEffect", "_useSource", "_sourceType"];
     node.ignore(Unused::Battle, shown);
-    // Whether FilterByShieldValue 32D1B0C counts it, like the bar over the unit (2741078).
-    node.ignore(Unused::P6, &["_showShieldUI"]);
+    let visible = node.bool("_showShieldUI")?;
     let (dynamic, fixed) = (node.bool("_useDynamicVar"), node.bool("_useFixedValue"));
     let below_zero = node.bool("_allowNegativeDynamicVar");
     let numbered = node.bool("_showDamageNumber");
     let (mask, dynamic, fixed) = (mask?, dynamic?, fixed?);
     Ok(Box::new(BlockDamage {
+        shield: visible.then_some(mask),
         ways,
         mask: filters?.then_some(mask),
         most: match () {
@@ -348,6 +349,9 @@ pub(in crate::parts) fn block_damage(
 }
 
 impl ActionNode for BlockDamage {
+    fn shield_mask(&self) -> Option<u32> {
+        self.shield
+    }
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -743,12 +747,153 @@ struct AoeDamage {
     custom: Option<String>,
 }
 
-pub(in crate::parts) fn aoe_damage(
-    node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
+#[derive(Debug)]
+struct FilterShield {
+    who: ActionTargetType,
+    source: Option<(ActionTargetType, bool, bool)>,
+    compare: [bool; 3],
+    key: String,
+    value: f32,
+}
+pub(in crate::parts) fn shield(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Its ability is asked for a selector by name (322EC70).
-    require(node, Abilities, wants! { "_useAbilitySelector": "false" });
+    let source = if v.bool("_enableFilterSource")? {
+        Some((
+            target(v, "_filterSource")?,
+            v.bool("_filterHostOrToken")?,
+            v.bool("_passIfNoSource")?,
+        ))
+    } else {
+        v.ignore(
+            Unused::Native,
+            &["_filterSource", "_filterHostOrToken", "_passIfNoSource"],
+        );
+        None
+    };
+    Ok(Box::new(FilterShield {
+        who: target(v, "_targetType")?,
+        source,
+        compare: one_of(
+            v,
+            "_condType",
+            &super::query::COMPARE,
+            Data("require a CompareType"),
+        )?,
+        key: v.string("_shieldKey")?.into(),
+        value: v.float("_shieldValue")?,
+    }))
+}
+impl ActionNode for FilterShield {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.who) else {
+            return false;
+        };
+        let mut source = None;
+        if let Some((from, linked, pass)) = self.source {
+            source = b.action_target(s, from);
+            if linked {
+                source = source.filter(|&x| b.is_character(x)).and_then(|x| {
+                    let uid = b.character_data(x).linked;
+                    if uid == 0 {
+                        None
+                    } else {
+                        b.first_character(uid)
+                    }
+                });
+            }
+            if source.is_none() {
+                return pass;
+            }
+        }
+        let buffs = &b.unit(id).buffs;
+        let mut sum = Fp::default();
+        for uid in buffs.listed().filter(|&uid| buffs.acts(uid)) {
+            if buffs.state(uid).is_some_and(|f| f.shield_mask.is_some())
+                && source.is_none_or(|x| buffs.source(uid).and_then(|p| p.lock(b)) == Some(x))
+            {
+                sum = sum + b.fp(buffs.board(uid), DYNAMIC, 0.);
+            }
+        }
+        let limit = b.fp(board, &self.key, self.value);
+        self.compare[if sum.near(limit) {
+            1
+        } else if sum < limit {
+            0
+        } else {
+            2
+        }]
+    }
+}
+
+#[derive(Debug)]
+struct CachedDamage {
+    key: String,
+    kind: DamageType,
+    way: u8,
+    attack: u8,
+}
+pub(in crate::parts) fn cached_damage(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    v.ignore(Unused::Native, &["_useDynamicAttackType", "_modifierKey"]);
+    let (kind, attack) = damage_fields(v)?;
+    Ok(Box::new(CachedDamage {
+        key: v.string("_damageScaleKey")?.into(),
+        kind,
+        way: way(v, "_applyWay")?,
+        attack,
+    }))
+}
+impl ActionNode for CachedDamage {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = s.target else {
+            return false;
+        };
+        let Some(atk) = s.buff.and_then(|f| {
+            b.any_unit(f.target)?
+                .buffs
+                .state(f.uid)?
+                .saved
+                .get(crate::entity::Attribute::Atk)
+        }) else {
+            return false;
+        };
+        let info = AttackInfo::new(
+            atk.max(Fp::default()),
+            self.kind,
+            b.fp(board, &self.key, 0.),
+        );
+        let mut hit = b.damage_by_atk(None, target, info, false);
+        hit.attack_type = self.attack;
+        hit.apply_way = self.way;
+        b.apply_modifier(target, &mut hit, false)
+    }
+}
+
+fn damage_fields(node: &mut Object<'_>) -> Result<(DamageType, u8)> {
     let attack = one_of(
         node,
         "_attackType",
@@ -767,7 +912,16 @@ pub(in crate::parts) fn aoe_damage(
         ("PURE", DamageType::Pure),
     ];
     let rule = Data("require PHYSICAL, MAGICAL or PURE");
-    let damage = one_of(node, "_damageType", kinds, rule);
+    Ok((one_of(node, "_damageType", kinds, rule)?, attack))
+}
+
+pub(in crate::parts) fn aoe_damage(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    // Its ability is asked for a selector by name (322EC70).
+    require(node, Abilities, wants! { "_useAbilitySelector": "false" });
+    let (damage, attack) = damage_fields(node)?;
     let way = way(node, "_sourceApplyWay")?;
     let damage_key = if node.bool("_useDamageFromBB")? {
         Some(node.get("_damageKey")?.string()?.to_owned())
@@ -818,7 +972,7 @@ pub(in crate::parts) fn aoe_damage(
         ability_side: node.bool("_useAbilitySourceSide")?,
         source: target(node, "_sourceType")?,
         target: target(node, "_targetType")?,
-        damage: damage?,
+        damage,
         attack,
         way,
         damage_key,

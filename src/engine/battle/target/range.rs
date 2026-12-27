@@ -173,6 +173,7 @@ pub(crate) struct Range {
     /// m_loadedRangeId.
     pub loaded: Option<Arc<str>>,
     pub grids: Arc<[GridPosition]>,
+    pub listening: bool,
     pub grid_board: Option<Arc<Blackboard>>,
     /// m_currentExtend.
     extend: Fp,
@@ -203,6 +204,22 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn init(&self, _: &mut Range, _: &RangeOptions, _: &RangeTable) {}
     fn set_board(&self, _: &mut Range, _: &Blackboard) {}
     fn initialized(&self, _: &mut BattleController, _: &RangeRef, _: InstanceId) {}
+    fn update_options(&self, b: &mut BattleController, r: &RangeRef, options: &RangeOptions) {
+        let run = Arc::clone(&b.running_game().run);
+        self.init(b.ranges.get_mut(r), options, &run.ranges);
+    }
+    fn add_pattern(
+        &self,
+        _: &mut BattleController,
+        _: &RangeRef,
+        _: GridPosition,
+        _: &str,
+    ) -> bool {
+        false
+    }
+    fn use_origin(&self) -> bool {
+        true
+    }
     fn contains_target(&self, b: &BattleController, r: &RangeRef, target: InstanceId) -> bool {
         let [x, y, _] = b.root_position(target);
         b.range_holds(r, (x, y))
@@ -320,6 +337,9 @@ impl BattleController {
         range
             .shapes
             .extend_from_slice(&RangeRow::new(offsets).boxes);
+        self.range_changed(id);
+    }
+    pub(crate) fn range_changed(&mut self, id: InstanceId) {
         self.unit_mut(id).attack_tiles = [None, None];
         self.emit(
             crate::engine::BattleEvent::RangeChanged,
@@ -337,6 +357,7 @@ impl BattleController {
             owner,
             origin: None,
             grids: Arc::default(),
+            listening: false,
             grid_board: None,
             shapes: Vec::new(),
             loaded: None,
@@ -469,6 +490,23 @@ impl BattleController {
         }
     }
 
+    pub(crate) fn range_mut(&mut self, r: &RangeRef) -> &mut Range {
+        self.ranges.get_mut(r)
+    }
+    pub(crate) fn add_range_pattern(&mut self, r: &RangeRef, at: GridPosition, key: &str) -> bool {
+        self.grid_range(r)
+            .data
+            .class
+            .clone()
+            .add_pattern(self, r, at, key)
+    }
+    pub(crate) fn update_range_options(&mut self, r: &RangeRef, options: &RangeOptions) {
+        self.grid_range(r)
+            .data
+            .class
+            .clone()
+            .update_options(self, r, options);
+    }
     pub(crate) fn grid_range(&self, r: &RangeRef) -> &Range {
         self.ranges.get(r)
     }
@@ -543,7 +581,7 @@ impl BattleController {
             return false;
         };
         let from = self.ability_position(owner);
-        if let (true, Some(shapes)) = (origin, &own.origin) {
+        if let (true, Some(shapes)) = (origin && own.data.class.use_origin(), &own.origin) {
             let direction = self.range_direction(own);
             let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
             return shapes.iter().any(|shape| shape.contains(point));

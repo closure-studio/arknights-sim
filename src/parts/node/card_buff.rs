@@ -13,6 +13,7 @@ type Node = Result<Box<dyn ActionNode>>;
 struct Add {
     target: Target,
     linked: bool,
+    filter: Option<(i32, i32)>,
     inherit: bool,
     ratio: bool,
     hand: bool,
@@ -20,8 +21,8 @@ struct Add {
     limit: bool,
     life: i32,
 }
-fn read(v: &mut Object<'_>, linked: bool) -> Node {
-    let (to, inherit) = if linked {
+fn read(v: &mut Object<'_>, linked: bool, filter: Option<(i32, i32)>) -> Node {
+    let (to, inherit) = if linked || filter.is_some() {
         (Target::BuffOwner, true)
     } else {
         (target(v, "_target")?, !v.bool("_donotInheritBlackboard")?)
@@ -49,6 +50,7 @@ fn read(v: &mut Object<'_>, linked: bool) -> Node {
     Ok(Box::new(Add {
         target: to,
         linked,
+        filter,
         inherit,
         ratio: v.bool("_isRatio")?,
         hand: v.bool("_filterIsInHand")?,
@@ -58,10 +60,24 @@ fn read(v: &mut Object<'_>, linked: bool) -> Node {
     }))
 }
 pub(in crate::parts) fn create(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    read(v, false)
+    read(v, false, None)
+}
+pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::parts::target::options::{PROFESSIONS, RARITIES};
+    use crate::read::Fields;
+    let mask = v.mask("_rarity", RARITIES)?;
+    let group = Fields::members(
+        v,
+        "_profession",
+        PROFESSIONS,
+        Data("require ProfessionCategory entries"),
+    )?
+    .into_iter()
+    .fold(0, |all, p| all | p);
+    read(v, false, Some((mask, group)))
 }
 pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    read(v, true)
+    read(v, true, None)
 }
 impl ActionNode for Add {
     fn allowed_source(&self) -> SourceType {
@@ -79,6 +95,24 @@ impl ActionNode for Add {
         let Some(source) = s.buff else {
             return false;
         };
+        if let Some((mask, group)) = self.filter {
+            let side = if b.is_character(source.target) {
+                b.unit(source.target).player_side
+            } else {
+                PlayerSide::Default
+            };
+            let cards: Vec<_> = b
+                .hand(side)
+                .filter(|&c| {
+                    let data = b.card_data(c);
+                    mask & (1 << data.rarity) != 0 && data.profession & !group == 0
+                })
+                .collect();
+            for c in cards {
+                self.add(b, c, given, source);
+            }
+            return true;
+        }
         let Some(c) = b.action_target(s, self.target).and_then(|id| {
             if self.linked && (!b.is_character(id) || b.character_data(id).is_token()) {
                 return None;
@@ -87,6 +121,17 @@ impl ActionNode for Add {
         }) else {
             return false;
         };
+        self.add(b, c, given, source)
+    }
+}
+impl Add {
+    fn add(
+        &self,
+        b: &mut Battle,
+        c: crate::engine::CardRef,
+        given: Option<&BoardRef>,
+        source: crate::engine::BuffId,
+    ) -> bool {
         let card = b.card(c);
         if self.hand && !b.in_hand(c) {
             return true;

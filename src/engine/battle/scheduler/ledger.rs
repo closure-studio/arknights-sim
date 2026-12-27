@@ -143,7 +143,7 @@ impl B {
             .is_death();
         if o.summon {
             let (serial, miss) = (o.serial, !e.unharmful && !death);
-            self.running_game().stage.routes.runtime.remove(&serial);
+            self.routes_mut().runtime.remove(&serial);
             if miss {
                 self.scheduler_mut(s).counts.missed += 1;
             }

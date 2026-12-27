@@ -233,7 +233,14 @@ impl BattleController {
         let (by, own) = (shot.ability.clone(), ObjectPtr::new(self, target));
         for data in buffs.iter().filter(|data| !missed || !data.damage_missable) {
             let source = self.shot_source(id);
-            let given = self.new_buff_from_boards(target, source, data, &board, None, by.as_ref());
+            let copy = data.join(self.board(Some(&board)));
+            let given = self.create_buff(
+                (target, source),
+                data,
+                copy,
+                by.as_ref(),
+                Some(ObjectPtr::new(self, id)),
+            );
             note(&mut self.shot_mut(id).payload.given, own, given);
         }
     }

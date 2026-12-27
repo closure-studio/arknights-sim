@@ -35,6 +35,7 @@ impl BattleController {
         let enemy = self.is_enemy(id);
         if enemy {
             self.assign_beside(id, &combat);
+            self.assign_dynamic(id, &[]);
         }
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data);

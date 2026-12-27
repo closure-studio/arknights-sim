@@ -50,6 +50,67 @@ pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(Plain))
 }
 
+#[derive(Debug)]
+struct CharacterFilter {
+    build: i32,
+    position: Option<i32>,
+    rarity: i32,
+    affecting: Option<bool>,
+    has_skill: Option<bool>,
+    skill_type: Option<(i32, bool)>,
+    block: bool,
+}
+pub(in crate::parts) fn character(f: &mut dyn Fields) -> Result<Validator> {
+    use super::options::{BUILDABLE, RARITIES};
+    let position = f.truth("_checkDeployPosition")?;
+    let affecting = f.truth("_checkSkillAffecting")?;
+    let has = f.truth("_checkHasSkill")?;
+    let kind = f.truth("_checkSkillType")?;
+    let filter = CharacterFilter {
+        build: f.mask("_buildableType", BUILDABLE)?,
+        position: position.then_some(f.mask("_deployPositionFromData", BUILDABLE)?),
+        rarity: f.mask("_rarityMask", RARITIES)?,
+        affecting: affecting.then_some(f.truth("_skillAffecting")?),
+        has_skill: has.then_some(f.truth("_hasSkill")?),
+        skill_type: kind.then_some((
+            f.member(
+                "_skillType",
+                &[("PASSIVE", 0), ("MANUAL", 1), ("AUTO", 2)],
+                crate::read::Rule::Data("require a SkillType"),
+            )?,
+            f.truth("_excludeSkillType")?,
+        )),
+        block: f.truth("_checkBlock")?,
+    };
+    options(f, Arc::new(filter))
+}
+impl ValidatorClass for CharacterFilter {
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        if !b.is_character(id) {
+            return false;
+        }
+        let data = b.character_data(id);
+        let has = b.has_skill(id);
+        self.build & b.character(id).build_condition.buildable != 0
+            && self.position.is_none_or(|p| p & data.position != 0)
+            && self.rarity & (1 << data.rarity) != 0
+            && self
+                .affecting
+                .is_none_or(|on| has && b.skill_affecting(id) == on)
+            && self.has_skill.is_none_or(|on| on == has)
+            && self
+                .skill_type
+                .is_none_or(|(kind, except)| has && (b.skill(id).kind as i32 == kind) != except)
+            && (!self.block || !b.unit(id).block.list.is_empty())
+    }
+}
+
 /// TokenOrHostTargetValidator 2B53F34: whether the owner is the host of the target.
 #[derive(Debug)]
 enum Related {

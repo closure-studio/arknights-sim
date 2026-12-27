@@ -1,10 +1,12 @@
 //! Deck, placement and operation witnesses. The native countdown uses raw fixed time.
 use super::deploy::Direct;
+use super::node_tests::{run as perform, shipped_act};
 use super::side_tests::{advance_until, load, start};
 use super::*;
 use crate::entity::{Attribute, BattleSide, card::CardState};
 use crate::stage::GridPosition;
 use PlayerSide::Default as LOCAL;
+use serde_json::json;
 
 const ROAD: GridPosition = GridPosition { row: 3, col: 5 };
 const WALL: GridPosition = GridPosition { row: 4, col: 5 };
@@ -268,6 +270,155 @@ fn deploy(b: &mut BattleController, uid: u32, at: GridPosition) -> InstanceId {
 }
 
 #[test]
+fn table_position_is_not_the_live_build_mask() {
+    use crate::stage::prefab::shipped::character_filter;
+    let mut b = start(two());
+    let spot = deploy(&mut b, 1, ROAD);
+    let rang = deploy(&mut b, 2, WALL);
+    assert_eq!(
+        (
+            b.character_data(rang).position,
+            b.character_data(spot).rarity
+        ),
+        (2, 2)
+    );
+    b.character_mut(rang).build_condition.buildable = 3;
+    for (mask, ok) in [(1, false), (3, true)] {
+        let v = character_filter(&[
+            ("_checkDeployPosition", json!(1)),
+            ("_deployPositionFromData", json!(mask)),
+        ]);
+        assert_eq!(
+            v.class
+                .check(&mut b, &mut Default::default(), Some(spot), rang),
+            ok
+        );
+    }
+    let grant = shipped_act(
+        "rogue_5_modify_cost[trap]",
+        "CreateCardBuffFilterByRarityAndProfession",
+    )
+    .but("_profession", json!(["TANK", "SNIPER"]))
+    .but("_rarity", json!("TIER_3"));
+    let uid = b.put(spot, None, super::buff_service_tests::alone("by_rank"));
+    assert!(perform(&mut b, spot, uid, &[grant]));
+    for (id, ok) in [(spot, true), (rang, false)] {
+        assert_eq!(
+            b.card(b.card_of(id).unwrap())
+                .buffs
+                .iter()
+                .any(|v| v.key == "by_rank"),
+            ok
+        );
+    }
+}
+
+#[test]
+fn idle_retry_waits_for_the_last_reason() {
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    let off = shipped_act("makoto_default_mode", "SetDisableFaceToIdleDirection");
+    let on = off.clone().but("_disabled", json!(true));
+    assert!(perform(
+        &mut b,
+        id,
+        0,
+        &[on.clone(), on.but("_reason", json!("other"))]
+    ));
+    b.face_to(id, (-1., 0.), true, false);
+    let mut fork = b.clone();
+    assert!(perform(&mut fork, id, 0, &[off.clone()]));
+    assert_eq!(fork.unit(id).face_to, (-1., 0.));
+    assert!(perform(
+        &mut fork,
+        id,
+        0,
+        &[off.but("_reason", json!("other"))]
+    ));
+    assert_eq!(fork.unit(id).face_to, b.character(id).deployment());
+    assert_eq!(b.character(id).idle_locks.len(), 2);
+}
+
+#[test]
+fn supplemental_build_bits_belong_to_the_character() {
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    let set = shipped_act("monstr_s_3[reborned_passive]", "SetAdditonalBuildCondition");
+    let bits = |b: &BattleController| {
+        let q = &b.character(id).build_condition;
+        (q.buildable, q.advanced)
+    };
+    let base = bits(&b);
+    assert!(perform(
+        &mut b,
+        id,
+        0,
+        &[set
+            .clone()
+            .but("_buildableType", json!(1))
+            .but("_advancedBuildableMask", json!(4))]
+    ));
+    let mut fork = b.clone();
+    assert!(perform(
+        &mut fork,
+        id,
+        0,
+        &[set.but("_advancedBuildableMask", json!(8))]
+    ));
+    assert_eq!(bits(&b), (base.0 | 1, base.1 | 4));
+    assert_eq!(bits(&fork), (base.0 | 2, base.1 | 8));
+    assert_eq!(
+        fork.card(fork.card_of(id).unwrap()).condition.buildable,
+        base.0
+    );
+}
+
+#[test]
+fn external_refund_permission_is_checked_on_withdrawal() {
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    b.modify_cost(None, -20);
+    b.unit_mut(id).overwrite(Attribute::Cost, Fp::from(10));
+    b.character_mut(id).refund = 0.5;
+    let off = shipped_act("enemy_eltrsm_check_stun", "SetExternWithdrawGainCostFlag")
+        .but("_value", json!(false));
+    assert!(perform(&mut b, id, 0, &[off.clone()]));
+    let mut fork = b.clone();
+    assert!(perform(&mut fork, id, 0, &[off.but("_value", json!(true))]));
+    for (b, gain) in [(&mut b, 0), (&mut fork, 5)] {
+        let cost = b.game().unwrap().cost();
+        assert!(b.withdraw(id, false, true, false));
+        assert_eq!(b.game().unwrap().cost(), cost + gain);
+    }
+}
+
+#[test]
+fn manual_respawn_only_emits_one_card_edge() {
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    let c = b.find_card(LOCAL, 2).unwrap();
+    let reset = shipped_act("fish_on_finish", "ResetCardRespawnTime").says("fshcave_card_uid", "2");
+    let edges = |b: &BattleController| {
+        super::side_tests::events(b)
+            .filter(|e| matches!(e, crate::trace::Event::Card { card: 2, .. }))
+            .count()
+    };
+    let before = edges(&b);
+    assert!(perform(&mut b, id, 0, &[reset.clone()]));
+    let mut fork = b.clone();
+    assert!(perform(
+        &mut fork,
+        id,
+        0,
+        &[reset.but("_waitFirstPeriod", json!(false))]
+    ));
+    assert_eq!(edges(&fork), before + 1);
+    assert_eq!(b.card(c).state, CardState::Respawning);
+    assert_eq!(b.card(c).remaining, Some(b.card(c).timer_period));
+    assert_eq!(fork.card(c).remaining, Some(Fp::default()));
+}
+
+#[test]
 fn assignments_and_shared_state_follow_the_card_not_the_allocation() {
     use super::ability_component_tests::{assignment, spec};
     use crate::engine::ObjectPtr;
@@ -417,7 +568,7 @@ fn the_post_debit_is_marked_once_even_when_the_guard_would_suppress_it() {
     }
 }
 
-fn card_talent(name: &str, fields: serde_json::Value) -> crate::entity::TalentSpec {
+pub(super) fn card_talent(name: &str, fields: serde_json::Value) -> crate::entity::TalentSpec {
     use crate::{
         engine::{Blackboard, BlackboardValue::Number},
         entity::TalentSpec,

@@ -281,6 +281,46 @@ fn a_respawn_aura_uses_the_active_operators_current_tiles() {
     assert_eq!(tiles, &*b.attack_range_tiles(next, false));
 }
 
+#[test]
+fn extra_birth_retires_only_the_current_shot_of_the_shared_card() {
+    use crate::parts::projectile::extra::Tiles;
+    let (mut b, id) = twice();
+    let card = b.card_of(id).unwrap();
+    let talent =
+        super::deck_tests::card_talent("Thorn2CardTalent", json!({"_motion":0,"_passableCnt":1}));
+    talent.class.hold(&mut b, card, &talent);
+    let handle = b.shared(id).extra.clone().unwrap();
+    let current = |b: &BattleController| {
+        b.extra_data
+            .get(&handle)
+            .as_ref()
+            .read()
+            .downcast_ref::<Tiles>()
+            .unwrap()
+            .current
+    };
+    let mut shot = Shipped::open().extra_projectile();
+    Arc::make_mut(&mut shot).parts.clear();
+    let a = install(&mut b, id, spec(shooter(basic(), shot.clone())));
+    let launch = |b: &mut BattleController| fire_at(b, &a, &shot, Aim::Fixed([3., 2., 0.]));
+    let first = launch(&mut b);
+    let old = ObjectPtr::new(&b, first);
+    assert_eq!(current(&b), Some(old));
+    b.reach(first);
+    let mut fork = b.clone();
+    let second = launch(&mut b);
+    assert_eq!(current(&b), Some(ObjectPtr::new(&b, second)));
+    assert!(old.lock(&b).is_none() || b.shot(first).stopped);
+    assert_eq!(current(&fork), Some(old));
+    fork.stop_shot(first);
+    assert_eq!(current(&fork), None);
+    assert!(current(&b).is_some());
+    b.finish_me(id, Reason::Withdraw);
+    advance_until(&mut b, |b| b.operators().next().is_none());
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    assert_eq!(b.shared(owner(&b)).extra.as_ref(), Some(&handle));
+}
+
 /// 2B5D570: the list of an operator is with the data that all its deployments share, 2B7A4F4: an enemy has its own.
 #[test]
 fn a_managed_projectile_belongs_to_the_next_deployment_too() {
@@ -971,6 +1011,44 @@ fn whoever_eliminates_a_shot_in_its_last_hit_changes_how_it_ends() {
 }
 
 /// 29EF124: each buff is known as soon as it is there, so a stop within the next one takes it back.
+#[test]
+fn shot_origin_survives_inheritance_but_not_recycling() {
+    use super::node_tests::{give, new, shipped_act};
+    let shot = Arc::new(made("test", piercing(5.), vec![]));
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = fire(&mut b, &a, &shot, one);
+    let ptr = ObjectPtr::new(&b, id);
+    let board = b.shot(id).payload.board.clone();
+    b.write(Some(&board), "cached_atk", BlackboardValue::Number(37.));
+    b.register_buffs(id, &[grants("origin")], false);
+    b.hit_with(id, one, false);
+    let find = |b: &BattleController, key: &str| {
+        b.enabled_buffs(one, key, crate::engine::By::Anyone)
+            .next()
+            .unwrap()
+    };
+    let parent = find(&b, "origin");
+    let copy = shipped_act("thorn2_e_003[tr]", "AssignBBFromProjectile")
+        .but("_useSnapshotProjectile", json!(false));
+    let child = give(
+        "BUFF_OWNER",
+        new("child", BuffEvent::BuffStart, vec![copy.clone()]),
+    )
+    .but("_inherateSourceProjectileFromParentBuff", json!(true));
+    assert!(run(&mut b, one, parent.uid, &[child]));
+    let f = find(&b, "child");
+    assert_eq!(
+        b.fp(b.unit(one).buffs.board(f.uid), "cached_atk", 0.),
+        Fp::from(37)
+    );
+    let mut fork = b.clone();
+    fork.stop_shots(&[ptr]);
+    let other = fire(&mut fork, &a, &shot, one);
+    assert!(fork.buff_projectile(f).is_none());
+    assert_ne!(ptr.lock(&fork), Some(other));
+    assert!(run(&mut b, one, f.uid, &[copy]));
+}
+
 #[test]
 fn a_buff_that_stops_its_shot_takes_those_before_it_along() {
     for detaches in [true, false] {
