@@ -58,7 +58,8 @@ fn parrot_changes_motion_and_reenters_its_tile_after_release() {
         actions = scheduler_nodes(
             &[
                 ("ReleaseFromBlocker", "enemy_trcerb_position_check"),
-                ("ChangeMotionMode", "parrot_a[fly]"),
+                // A single ChangeMotionMode: parrot also has a reset on disable.
+                ("ChangeMotionMode", "enemy_dugago_t[fly]"),
                 ("UpdateEnemyCurrentTile", "parrot_a[fly]"),
             ],
             run,
@@ -113,6 +114,24 @@ fn parrot_changes_motion_and_reenters_its_tile_after_release() {
     assert_eq!(b.root_tile(id), Some(at));
     assert!(b.enemies_on(at).contains(&id));
     assert!(!b.enemies_on(old).contains(&id));
+    let route = b.cursor(b.main_cursor(id)).route.clone();
+    let other = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    b.set_position(other, at.center());
+    b.update_current_tile(other, true);
+    assert_eq!(b.enemies_on(at).last(), Some(&other));
+    assert!(
+        actions[2]
+            .node(0)
+            .execute(&mut b, Some(&board), BUFF, &mut s)
+    );
+    assert_eq!(b.enemies_on(at).last(), Some(&id));
 }
 
 #[test]
