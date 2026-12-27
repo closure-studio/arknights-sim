@@ -360,6 +360,150 @@ fn a_query_asks_again_only_for_whom_it_has_not_taken() {
     assert_eq!(*asked, [first, first, second, second]);
 }
 
+fn birth_effects(b: &BattleController, source: u32) -> Vec<(u32, u32)> {
+    b.trace()
+        .unwrap()
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::Effect { uid, target } if uid == source => {
+                assert_eq!(row.phase, Some(Phase::CoroutineSimulateTick));
+                Some((row.frame, target))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// R1 c1, seq 48606–48608: the fifth effect heals the caster for zero, not a frame later.
+#[test]
+fn physical_birth_heal_includes_the_caster_after_four_allies() {
+    let mut b = super::ability_tests::captured_battle(
+        "stage main_01-01
+run seed=78182649 counter=110
+member 2147483813 char_102_texas 2 80 0 5 0 7
+member 2147483814 char_129_bluep 2 80 0 5 0 7
+member 2147483816 char_333_sidero 2 80 0 5 0 7
+member 2147483817 char_363_toddi 2 80 0 5 0 7
+member 2147483815 char_148_nearl 2 80 0 5 0 7
+member 2147483818 char_1502_crosly 2 90 0 5 1 7
+member 2147483819 char_285_medic2 0 30 0 5 -1 0
+op 3ffffff0 0 2147483813 3 5 3
+op 41c7fff4 0 2147483814 2 4 0
+op 4247fff4 0 2147483815 3 3 3
+op 4283fff8 0 2147483818 2 5 0
+op 42bffff4 1 2147483818 2 5 0
+op 42c1fff4 0 2147483816 2 5 0
+op 42c3fff4 1 2147483814 2 4 0
+op 42c5fff4 0 2147483817 2 4 0
+op 42c9fff3 0 2147483819 4 5 2
+",
+    );
+    super::skill_tests::run_to(&mut b, 3030);
+    assert_eq!(
+        birth_effects(&b, 173),
+        [113, 141, 168, 172, 173].map(|id| (3030, id))
+    );
+    assert!(matches!(
+        b.trace().unwrap().last().unwrap().event,
+        Event::Damage {
+            uid: 173,
+            source: 173,
+            delta: 0,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn physical_birth_heal_can_be_interrupted_before_settlement() {
+    use crate::engine::TickEvent;
+    let run = super::ability_tests::load("main_01-01", &[("char_285_medic2", 1, (4, 5), 2)]);
+    let mut b = start(run);
+    let mut stopped = b.clone();
+    b.on_tick(|_, _| {});
+    let uid = b.instance_uid(b.bottom(tile(4, 5)).unwrap());
+    assert_eq!(birth_effects(&b, uid), [(1, uid)]);
+    stopped.on_tick(|b, e| {
+        if e == TickEvent::Phase(Phase::PhysicsAndDialog) {
+            let id = b.bottom(tile(4, 5)).unwrap();
+            let a = b.talent_ability(id, 0).unwrap();
+            assert!(b.ability(&a).cast.active);
+            assert!(b.interrupt_ability(&a));
+        }
+    });
+    assert!(birth_effects(&stopped, uid).is_empty());
+}
+
+// 27BFE20–48 before 2BCFA7C. A nested cast sees both bodies and neither table entry.
+#[test]
+fn physical_birth_nested_in_the_coroutine_poll_settles_next_frame() {
+    use super::ability_tests::{SPOT, load};
+    let mut run = load(
+        "main_01-01",
+        &[(SPOT, 60, (3, 5), 3), ("char_285_medic2", 90, (4, 5), 2)],
+    );
+    let spawn = super::modifier_tests::doing(BuffEvent::OwnerBorn, |b, s| {
+        let id = s.buff.unwrap().target;
+        let global = Finder::all("GlobalRange", json!({}));
+        assert!(global.found(b, id).is_empty());
+        let changed = json!({"_targetSide":"ALLY", "_postFilter":0, "_excludeOwner":true});
+        let others = Finder::new(
+            selector("AdvancedSelector", changed),
+            square((0., 0.), (5., 5.)),
+        );
+        assert!(others.found(b, id).is_empty());
+        let medic = b
+            .create_runtime_instance(1, tile(4, 5), 2, PlayerSide::Default, Direct::default())
+            .unwrap();
+        assert_eq!(others.found(b, id), [medic]);
+        assert_eq!(global.found(b, id), [medic]);
+    });
+    let spot = &mut run.squad[0];
+    spot.talents
+        .push(spot.combat.passive_talent(None, false, vec![spawn]));
+    let mut b = start(run);
+    b.invoke_next_fixed_frame(None, |b| {
+        b.create_runtime_instance(0, tile(3, 5), 3, PlayerSide::Default, Direct::default())
+            .unwrap();
+    });
+    super::skill_tests::run_to(&mut b, 1);
+    let [outer, inner] = [tile(3, 5), tile(4, 5)].map(|at| b.instance_uid(b.bottom(at).unwrap()));
+    assert!(birth_effects(&b, inner).is_empty());
+    super::skill_tests::run_to(&mut b, 2);
+    assert_eq!(birth_effects(&b, inner), [(2, outer), (2, inner)]);
+}
+
+// 27BAFD8, 2B9A9F4, 2B99E48: the layer changes before registration, the object after its fade.
+#[test]
+fn physical_projectile_overlap_tracks_the_layer_and_active_object() {
+    use super::projectile_tests::{arrow, fire};
+    use crate::engine::Listener;
+    let shot = arrow("test", 0.1, 5.);
+    let (mut b, a, [one, two, _]) = super::projectile_rule_tests::field(shot.clone());
+    let id = fire(&mut b, &a, &shot, two);
+    let sees = move |b: &mut BattleController| {
+        let options = b.shot_options(id, asks(1, (true, true)));
+        b.find_around(id, &round(100.), &options).contains(&one)
+    };
+    assert!(!sees(&mut b));
+    let check: Listener = Arc::new(move |b, _| {
+        assert!(!b.tables().all().contains(&one));
+        assert!(sees(b));
+    });
+    b.events.listen(BattleEvent::UnitSwitchSide, true, &check);
+    b.switch_side(one, BattleSide::Ally);
+    b.set_disappeared(one, true);
+    assert!(sees(&mut b));
+    super::buff_tests::run_for(&mut b, 10);
+    assert!(b.enemy(one).hidden && !sees(&mut b));
+    b.set_disappeared(one, false);
+    super::buff_tests::run_for(&mut b, 2);
+    assert!(sees(&mut b));
+    b.finish_me(one, Reason::HpZero);
+    assert_ne!(b.instance_uid(one), 0);
+    assert!(!sees(&mut b));
+}
+
 /// 2A9A938 and 2A9A664: 128 places for each collider, which those who do not pass take too, and 128 targets.
 /// Ours alone is that the oldest have the places.
 #[test]
@@ -377,6 +521,11 @@ fn a_query_ends_at_128() {
     let all = json!({ "_postFilter": 0, "_limitTargetNum": false });
     let around = Finder::circle(100., all);
     assert_eq!(around.found(&b, operator), enemies[..128]);
+    let mut dead = b.clone();
+    dead.finish_me(enemies[0], Reason::HpZero);
+    assert_eq!(around.found(&dead, operator), enemies[1..128]);
+    dead.recycle_unit(enemies[0]);
+    assert_eq!(around.found(&dead, operator), enemies[1..129]);
     let everywhere = Finder::all("GlobalRange", json!({}));
     let units = b.tables().all().to_vec();
     assert_eq!(everywhere.candidates(&b, operator).unwrap(), units[..128]);

@@ -112,6 +112,8 @@ pub(super) struct ObjectManager {
     /// entered it (2B97920, 2B97D24). Nothing else registers.
     pub(super) physic_objects: Vec<InstanceId>,
     tables: UnitTables,
+    /// Bodies exist at ON_BORN (27BFE2C), before RegisterUnit (2BCFA7C), even for loading presets.
+    unit_bodies: Vec<InstanceId>,
     /// Those that were recycled in this frame. Native goes on reading such an object through its plain
     /// references, so each keeps what it was until the frame is over.
     recycled: Vec<InstanceId>,
@@ -158,6 +160,7 @@ impl ObjectManager {
             cached_list: Vec::new(),
             physic_objects: Vec::new(),
             tables: UnitTables::default(),
+            unit_bodies: Vec::new(),
             recycled: Vec::new(),
             spares: BTreeMap::new(),
         }
@@ -415,6 +418,9 @@ impl BattleController {
         self.init_abilities(id, dummy);
         self.init_unit(id, dummy);
         self.unit_mut(id).inited = true;
+        if !dummy {
+            self.object_manager.unit_bodies.push(id);
+        }
         let (zero, hp) = (Fp::from(0), self.init_hp(id));
         let unit = self.unit_mut(id);
         unit.hp = hp;
@@ -493,6 +499,15 @@ impl BattleController {
         self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
 
+    /// An enemy's object goes off only after its disappearance animation (2B9A9F4, 2B99E48).
+    pub(super) fn active_unit_bodies(&self) -> impl Iterator<Item = InstanceId> + '_ {
+        self.object_manager
+            .unit_bodies
+            .iter()
+            .copied()
+            .filter(|&id| !self.is_enemy(id) || !self.enemy(id).hidden)
+    }
+
     /// Every registered unit in UID order, whatever its type and side.
     pub(super) fn units(&self) -> impl Iterator<Item = (InstanceId, &Unit)> + '_ {
         let manager = &self.object_manager;
@@ -543,6 +558,7 @@ impl BattleController {
         self.unregister_unit(id);
         // ClearOnRecycle 275A1D4. Those that still listen to the unit do so until the next time (27BF9A4).
         self.unit_mut(id).buffs.clear();
+        self.object_manager.unit_bodies.retain(|&other| other != id);
         self.recycle_slot(id);
     }
 
