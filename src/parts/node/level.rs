@@ -57,6 +57,7 @@ enum Node {
     Mode(i32),
     MapTags(Vec<String>),
     SetTag(String, bool),
+    HasEnv(String),
     Env {
         key: String,
         target: super::ActionTargetType,
@@ -225,6 +226,12 @@ pub(in crate::parts) fn set_tag(
         o.bool("_isSet")?,
     )))
 }
+pub(in crate::parts) fn has_env(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::HasEnv(o.string("_envSysKey")?.to_owned())))
+}
 pub(in crate::parts) fn trigger_env(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
@@ -348,6 +355,8 @@ impl ActionNode for Node {
                 }
                 return true;
             }
+            // 32F7700 / 28122E8: a lookup never instantiates an on-demand system.
+            Self::HasEnv(key) => return b.env(key).is_some(),
             Self::Env {
                 key,
                 target,

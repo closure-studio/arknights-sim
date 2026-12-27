@@ -14,6 +14,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 mod attributes;
 mod boards;
 mod skills;
+mod tiles;
 mod units;
 
 const FILE: &str = "data/battle/buff_template_data.json";
