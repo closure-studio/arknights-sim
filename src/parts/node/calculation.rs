@@ -1,6 +1,6 @@
 use super::{Site, one_of, target};
 use crate::engine::{
-    BattleController as B, BlackboardValue as Value, Fp,
+    Attribute, BattleController as B, BlackboardValue as Value, Fp,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
@@ -12,6 +12,8 @@ enum Op {
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
+    Blocked(Target, String),
+    Attribute(Target, String, Attribute, bool, Option<String>),
     Add {
         key: String,
         indirect: Option<String>,
@@ -71,6 +73,31 @@ pub(in crate::parts) fn add(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         output: o.word("_outputKey")?,
         max: o.word("_maxKey")?,
     }))
+}
+pub(in crate::parts) fn blocked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Blocked(
+        target(o, "_targetType")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+    )))
+}
+pub(in crate::parts) fn attribute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Attribute(
+        target(o, "_targetType")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+        super::buff::attribute(o)?,
+        o.bool("_useRawValue")?,
+        o.word("_scaleVar")?,
+    )))
+}
+pub(in crate::parts) fn raw(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    // 31A1EB4: ContainsKey's result is discarded, even when the key is new.
+    Ok(Box::new(Op::Attribute(
+        target(o, "_targetType")?,
+        o.string("_blackBoardKey")?.into(),
+        super::buff::attribute(o)?,
+        true,
+        None,
+    )))
 }
 pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let ratio = o.bool("_isRatio")?;
@@ -186,6 +213,32 @@ impl ActionNode for Op {
                 };
                 let to = output.as_deref().unwrap_or(key).to_owned();
                 b.write(src, &to, Value::Number(value));
+                true
+            }
+            // 319E154 / 2B5C940 / 2B8EFA4: not the sum of block volumes.
+            Self::Blocked(who, key) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                if key.is_empty() || !(b.is_character(id) || b.is_enemy(id) && b.can_block(id)) {
+                    return false;
+                }
+                b.write(src, key, Value::Number(b.unit(id).block.list.len() as f32));
+                true
+            }
+            // 31A0B7C / 31A1EB4
+            Self::Attribute(who, key, attr, raw, scale) => {
+                let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let u = b.unit(id);
+                let value = if *raw {
+                    u.attributes.raw.get(*attr)
+                } else {
+                    u.get(*attr)
+                };
+                let factor = scale.as_ref().map_or(Fp::from(1), |k| b.fp(src, k, 1.));
+                b.write(src, key, Value::Number((value * factor).as_float()));
                 true
             }
             // 31A32D4: ratio takes precedence over every progress option.

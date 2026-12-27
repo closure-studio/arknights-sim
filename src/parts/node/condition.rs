@@ -1,6 +1,6 @@
 use super::{Site, find, flag, one_of, target};
 use crate::engine::{
-    BattleController, BlackboardValue, By, EnemyState, Flag, Fp, PlayerSide, Reason,
+    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, PlayerSide, Reason,
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
@@ -47,6 +47,7 @@ enum Condition {
     Tag(Target, Option<String>, String),
     Profession(Target, i32, Option<String>),
     Hp(Target, Comparison, Threshold),
+    Attribute(Target, Attribute, Comparison, Value),
     SpRatio(Target, Comparison, f32),
     Zero(String),
     Text {
@@ -319,6 +320,37 @@ impl BattleController {
         let sp = &self.unit(id).sp;
         (sp.value() / Fp::from(sp.max)).clamp(Fp::from(0), Fp::from(1))
     }
+}
+
+#[derive(Debug)]
+enum Value {
+    Integer(i32),
+    Float(f32),
+}
+
+pub(in crate::parts) fn mass(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Attribute(
+        target(o, "_target")?,
+        Attribute::MassLevel,
+        Comparison::read(o, "_condType")?,
+        Value::Integer(0),
+    )))
+}
+
+pub(in crate::parts) fn attribute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let value = if o.bool("_useFloat")? {
+        o.ignore(Unused::Native, &["_value"]);
+        Value::Float(o.float("_valueFP")?)
+    } else {
+        o.ignore(Unused::Native, &["_valueFP"]);
+        Value::Integer(o.int("_value")?)
+    };
+    Ok(Box::new(Condition::Attribute(
+        target(o, "_target")?,
+        super::buff::attribute(o)?,
+        Comparison::read(o, "_condType")?,
+        value,
+    )))
 }
 
 pub(in crate::parts) fn sp_ratio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -596,6 +628,14 @@ impl ActionNode for Condition {
                         let names = b.board(board).text("sub_profession").unwrap_or(fallback);
                         !names.is_empty() && names.contains(&b.character_data(id).sub_profession)
                     })
+            }),
+            // 32D2A30 / 32D1F98: only the threshold can be rounded down.
+            Self::Attribute(who, attr, cmp, value) => b.action_target(s, *who).is_some_and(|id| {
+                let rhs = match value {
+                    Value::Integer(n) => Fp::from(b.board(board).int("value").unwrap_or(*n)),
+                    Value::Float(f) => b.fp(board, "value", *f),
+                };
+                cmp.test(b.unit(id).get(*attr), rhs)
             }),
             // 32D2CD4
             Self::SpRatio(who, compare, fallback) => b
