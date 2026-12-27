@@ -8,7 +8,9 @@ use crate::engine::{Blackboard, Fp, PlayerSide};
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope};
-use crate::read::{Dict, Failure, Field, Fields, Log, Object, Result, Rows, Table, Unused, every};
+use crate::read::{
+    Dict, Failure, Field, Fields, Log, Object, Result, Rows, Table, Unused, Whole, every,
+};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -82,6 +84,10 @@ pub struct GameData {
     pub(super) templates: Table,
     pub(super) buffs: BuffTable,
     pub(super) breaks: BTreeMap<Element, ElementBreak>,
+    pub(super) ranges: Whole,
+    pub(super) favor: Whole,
+    /// Only a load with an operator for high ground needs it.
+    pub(super) cameras: Whole,
 }
 
 /// The caller can override the battle stage info (2683E34).
@@ -344,6 +350,9 @@ impl GameData {
             templates: Table::new(root.join("battle/buff_template_data.json")),
             buffs: BuffTable::new(root),
             breaks: breaks?,
+            ranges: Whole::new(root.join("excel/range_table.json")),
+            favor: Whole::new(root.join("excel/favor_table.json")),
+            cameras: Whole::new(root.join("map_camera_views/summary.json")),
         })
     }
 
