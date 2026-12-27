@@ -11,7 +11,7 @@ use crate::stage::{
     GridPosition as Grid,
     map::MotionMode,
     route::RouteData,
-    story::{Command, Opera, OperaOp},
+    story::{Actor, Command, Opera, OperaOp},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -28,15 +28,26 @@ pub(super) struct Playback {
     targets: Vec<ObjectPtr>,
     aliases: BTreeMap<String, ObjectPtr>,
     pauses: BTreeSet<String>,
-    disabled: i32,
+    speed: Option<i32>,
+    saved_speed: Option<i32>,
+    finish_after_poll: bool,
+    board: Option<crate::engine::BoardRef>,
     locked: bool,
     param: Option<ActionRef>,
     cursor: usize,
     origin: u32,
 }
 impl B {
-    pub(super) fn init_dialog(&mut self) {
-        self.dialog.disabled = self.stage().rules.disable;
+    pub(crate) fn set_speed_level(&mut self, level: i32) {
+        self.dialog.speed = Some(level);
+    }
+    pub(crate) fn dialog_target(&self, id: Id) -> bool {
+        self.dialog.targets.iter().any(|p| p.lock(self) == Some(id))
+    }
+    pub(in crate::engine) fn end_frame_dialog(&mut self) {
+        if self.dialog.finish_after_poll {
+            self.stop_dialog();
+        }
     }
     pub(crate) fn dialog_playing(&self) -> bool {
         self.dialog.active.is_some() && self.dialog.story.is_none()
@@ -109,6 +120,7 @@ impl B {
         true
     }
     fn stop_dialog(&mut self) {
+        self.dialog.finish_after_poll = false;
         self.dialog.active = None;
         for p in std::mem::take(&mut self.dialog.targets) {
             if let Some(id) = p.lock(self).filter(|&id| self.is_enemy(id)) {
@@ -117,13 +129,13 @@ impl B {
         }
         self.dialog.aliases.clear();
         if let Some((a, done)) = self.dialog.story.take() {
-            self.dialog.pauses.remove("AVG");
-            self.vase_command(Some(false), Some(false));
+            self.set_paused("AVG", false);
+            self.tutorial(None);
             if let Some(f) = done {
                 f(self, a)
             }
         } else {
-            self.dialog.pauses.remove("DIALOG_STATE");
+            self.set_paused("DIALOG_STATE", false);
             self.lock_cost_increasement(false, CostLockReason::DialogShow);
         }
     }
@@ -142,6 +154,11 @@ impl B {
                 break;
             }
             self.dialog.cursor += 1;
+            // 2A3F668 must poll the active flag before a same-frame dialogue closes.
+            if when == 0 && self.dialog.story.is_none() && matches!(cmd, Command::End) {
+                self.dialog.finish_after_poll = true;
+                break;
+            }
             self.play_command(&cmd);
         }
     }
@@ -186,18 +203,57 @@ impl B {
             self.dialog.aliases.insert(alias.into(), ptr);
         }
     }
-    fn pause_for(&mut self, reason: &str, on: bool) {
+    pub(crate) fn set_paused(&mut self, reason: &str, on: bool) {
+        if !self.mode.enable_pause(self) {
+            return;
+        }
+        let paused = self.presentation_paused();
         if on {
             self.dialog.pauses.insert(reason.into());
         } else {
             self.dialog.pauses.remove(reason);
         }
+        if paused != self.presentation_paused() {
+            if paused {
+                self.dialog.speed = self.dialog.saved_speed.take();
+            } else {
+                self.dialog.saved_speed = self.dialog.speed.take();
+            }
+        }
+    }
+    fn actors(&self, who: &Actor) -> Vec<Id> {
+        match who {
+            Actor::Alias(key) => self
+                .dialog
+                .aliases
+                .get(key)
+                .and_then(|p| p.lock(self))
+                .into_iter()
+                .collect(),
+            Actor::Enemy(key) => self
+                .tables()
+                .of_type(true)
+                .iter()
+                .copied()
+                .filter(|&id| self.unit_key(id) == key)
+                .collect(),
+            Actor::Unit(key) => self
+                .tables()
+                .all()
+                .iter()
+                .copied()
+                .filter(|&id| self.unit_key(id) == key)
+                .collect(),
+        }
     }
     fn play_command(&mut self, cmd: &Command) {
+        if self.dialog.story.is_some() && !matches!(cmd, Command::End) {
+            self.tutorial(Some(cmd));
+        }
         let side = self.game().unwrap().players.current;
         match cmd {
             Command::End => self.stop_dialog(),
-            Command::Pause(on) => self.pause_for(
+            Command::Pause(on) => self.set_paused(
                 if self.dialog.story.is_some() {
                     "AVG"
                 } else {
@@ -205,13 +261,33 @@ impl B {
                 },
                 *on,
             ),
-            Command::Vase(click, count) => self.vase_command(*click, *count),
-            Command::Lock(mask, on) => {
-                if *on {
-                    self.dialog.disabled |= mask
+            Command::Ui => {}
+            Command::Actions(_, target, list) => {
+                let ptr = target
+                    .as_ref()
+                    .and_then(|k| self.actors(&Actor::Unit(k.clone())).first().copied())
+                    .map(|id| ObjectPtr::new(self, id));
+                let board = if let Some(h) = &self.dialog.board {
+                    h.clone()
                 } else {
-                    self.dialog.disabled &= !mask
-                }
+                    let h = self
+                        .boards
+                        .insert(self.stage().story_state.action_board.clone());
+                    self.dialog.board = Some(h.clone());
+                    h
+                };
+                self.within(
+                    |layer| layer.target = ptr,
+                    |b| {
+                        let mut snap = b.snapshot();
+                        b.run_actions(
+                            list,
+                            Some(&board),
+                            crate::engine::action::FROM_BATTLE_AVG,
+                            &mut snap,
+                        );
+                    },
+                );
             }
             Command::Cost(n) => {
                 if self.game().unwrap().player(side).cost < *n {
@@ -226,9 +302,18 @@ impl B {
                     self.set_sp(id, *n);
                 }
             }
-            Command::Withdraw(key) => {
-                if let Some(id) = self.character_by_key(key) {
-                    self.withdraw(id, false, false, false);
+            Command::Withdraw(key, without, at) => {
+                for id in self.actors(&Actor::Unit(key.clone())) {
+                    if at.is_some_and(|g| self.root_tile(id) != Some(g)) || !self.unfinished(id) {
+                        continue;
+                    }
+                    if self.is_character(id) {
+                        self.withdraw(id, !without, true, false);
+                    } else if *without {
+                        self.finish_me(id, crate::engine::Reason::Other);
+                    } else {
+                        self.reach_exit(id, true);
+                    }
                 }
             }
             Command::Trap(key, at, dir, token, skill) => {
@@ -263,26 +348,23 @@ impl B {
                     self.mark_dialog(id, alias.as_deref());
                 }
             }
-            Command::Move(alias, to) => {
-                if let Some((id, at)) = self
-                    .dialog
-                    .aliases
-                    .get(alias)
-                    .and_then(|p| p.lock(self))
-                    .and_then(|id| Some((id, self.enemy(id).registered?)))
-                {
+            Command::Move(who, to) => {
+                for id in self.actors(who) {
+                    let Some(at) = self.enemy(id).registered else {
+                        continue;
+                    };
                     let n = self.next_serial(self.current_sid());
                     let route = self.runtime_route(n, RouteData::new(MotionMode::Walk, at, *to));
                     self.reassign_route(id, route, 0);
                 }
             }
-            Command::Position(alias, to) => {
-                if let Some(id) = self.dialog.aliases.get(alias).and_then(|p| p.lock(self)) {
+            Command::Position(who, to) => {
+                for id in self.actors(who) {
                     self.set_position(id, to.center());
                 }
             }
-            Command::Animation(alias, key, speed, direction) => {
-                if let Some(id) = self.dialog.aliases.get(alias).and_then(|p| p.lock(self)) {
+            Command::Animation(who, key, speed, direction) => {
+                for id in self.actors(who) {
                     let bundle = crate::engine::event_pool::AnimBundle {
                         key: key.as_str().into(),
                         speed: *speed,
@@ -346,7 +428,7 @@ impl B {
                 }
             }
             OperaOp::Spawn(on) => self.scheduler_mut(self.current_sid()).allow_summon = *on,
-            OperaOp::Pause(key, on) => self.pause_for(key, *on),
+            OperaOp::Pause(key, on) => self.set_paused(key, *on),
             OperaOp::Trigger(key) => {
                 let signal = self
                     .dialog

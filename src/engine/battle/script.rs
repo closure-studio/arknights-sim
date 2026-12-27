@@ -1,90 +1,26 @@
-//! LevelScript.ActionExecutor. The event stack is distinct from either list of suspended jobs.
-#[test]
-fn wiring_split_waits_on_the_child_clock_and_releases_the_header() {
-    use crate::read::{Field, Log};
-    let file = std::path::Path::new("tests/level_inputs/split.json");
-    let graph =
-        Log::load(|log| Graph::read(Field::root(log, file, &log.json(file)?), "split")).unwrap();
-    let (mut b, id) = super::buff_tests::crowd();
-    let graphs = [Arc::new(graph)];
-    b.running_game().stage.scripts = graphs.to_vec();
-    b.setup_scripts(&graphs);
-    b.level_event("start", id, None);
-    b.level_event("start", id, None);
-    let dt = Fp::from_float(0.033);
-    assert_eq!(b.scripts.running.len(), 1);
-    assert_eq!(b.scripts.jobs[0].len(), 1);
-    for i in 0..3 {
-        b.tick_scripts(true, dt);
-        assert_eq!(b.scripts.values[0].contains_key("child"), i == 2);
-        if i == 2 {
-            assert_eq!(b.scripts.running.len(), 1);
-        }
-        b.tick_scripts(false, dt);
-    }
-    assert!(matches!(b.scripts.values[0]["child"], Value::Float(7.)));
-    assert!(b.scripts.running.is_empty());
-    b.level_event("start", id, None);
-    assert_eq!(b.scripts.jobs[0].len(), 1);
-}
-use super::{BattleController as B, scheduler::summon::RouteSpawn};
-use crate::engine::{Fp, GameResult, InstanceId, ObjectPtr, PlayerSide};
-use crate::stage::{
-    route::RouteData,
-    script::{Get, Graph, Op, Param, Value},
-};
+//! 2E06E44: run the event on the caller's frame, with one active invocation per header.
+use super::BattleController as B;
+use crate::engine::{InstanceId, ObjectPtr};
+use crate::stage::script::{Get, Graph, Op, Param, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-
-#[test]
-fn opening_shipped_script_scores_on_the_calling_frame() {
-    use crate::read::{Field, Log};
-    let file = std::path::Path::new("data/levelscripts/formal/level_act44side_sp01.json");
-    let graph = Log::load(|log| {
-        let v = log.json(file)?;
-        Graph::read(Field::root(log, file, &v), "level_act44side_sp01")
-    })
-    .unwrap();
-    let (mut b, spot) = super::buff_tests::crowd();
-    let enemy = b.unit(spot).block.list[0].enemy;
-    let graphs = vec![Arc::new(graph)];
-    b.running_game().stage.scripts = graphs.clone();
-    b.setup_scripts(&graphs);
-    // Not in enemy_key: index zero. 100 for a fall and 10 times the capped factor for a push.
-    use super::node_tests::{act, run};
-    let grade = |ally: bool, collide: bool| {
-        act("Act44SideGainGrade",serde_json::json!({"_targetType":"TARGET","_isAllyGainGrade":ally,"_isEnemyGainGrade":!ally,"_isCollideGainGrade":collide,"_isFallDownGainGrade":!collide,"_hitCountKey":"hits"})).with("hits",12.)
-    };
-    assert!(run(&mut b, enemy, 0, &[grade(false, false)]));
-    assert!(run(&mut b, enemy, 0, &[grade(false, true)]));
-    assert!(run(&mut b, spot, 0, &[grade(true, false)]));
-    assert!(
-        matches!(b.scripts.values[0]["total_score"], Value::Float(420.)),
-        "{:?}",
-        b.scripts.values[0]
-    );
-    assert!(b.scripts.running.is_empty());
-}
 
 #[derive(Default, Clone)]
 pub(super) struct Scripts {
     values: Vec<BTreeMap<String, Value>>,
     triggers: Vec<(usize, usize)>,
     running: BTreeSet<(usize, usize)>,
-    jobs: [Vec<Job>; 2],
+    jobs: Vec<Job>,
 }
 #[derive(Clone)]
 struct Job {
     index: usize,
-    header: Option<usize>,
+    header: usize,
     pc: i32,
-    timer: Fp,
-    due: Fp,
     ticked: bool,
     unit: ObjectPtr,
-    ptr: Option<String>,
     integer: Option<i32>,
     output: BTreeMap<String, f32>,
 }
@@ -96,6 +32,7 @@ impl Job {
             Param::Getter(i) => *i,
         };
         let vars = &b.scripts.values[self.index];
+        let ptr = graph.headers[self.header].ptr.as_ref();
         match graph.getters.get(&idx) {
             Some(Get::Temp(k)) => match vars.get(k) {
                 Some(Value::Float(n)) => *n,
@@ -103,7 +40,7 @@ impl Job {
                 _ => 0.,
             },
             Some(Get::Event(k)) if k == "integer" => self.integer.unwrap_or(0) as f32,
-            Some(Get::Blocks(k)) if self.ptr.as_ref() == Some(k) => {
+            Some(Get::Blocks(k)) if ptr == Some(k) => {
                 self.unit.lock(b).map_or(0., |id| b.block_cnt(id) as f32)
             }
             Some(Get::Index(k, i)) => {
@@ -112,7 +49,7 @@ impl Job {
                 else {
                     return 0.;
                 };
-                if self.ptr.as_ref() != Some(path) {
+                if ptr != Some(path) {
                     return 0.;
                 }
                 v.iter()
@@ -141,21 +78,13 @@ impl B {
             }
         }
     }
-    /// RaiseLevelEvent 2E06E44. A completed invocation can be reused by the next registration.
     pub(crate) fn level_event(&mut self, event: &str, id: InstanceId, integer: Option<i32>) {
-        if self.scripts.triggers.is_empty() {
-            return;
-        }
-        let ptr = ObjectPtr::new(self, id);
         for i in (0..self.scripts.triggers.len()).rev() {
             let (index, header) = self.scripts.triggers[i];
             let h = &self.stage().scripts[index].headers[header];
             if h.event != event
                 || h.enemy != self.is_enemy(id)
                 || h.number.is_some() && integer.is_none()
-                || h.sender
-                    .as_ref()
-                    .is_some_and(|s| !s.is_empty() && s != self.unit_key(id))
             {
                 continue;
             }
@@ -163,57 +92,41 @@ impl B {
             if let Some(k) = &h.number {
                 output.insert(k.clone(), integer.unwrap_or_default() as f32);
             }
-            let job = Job {
+            let mut job = Job {
                 index,
-                header: Some(header),
+                header,
                 pc: h.next,
-                timer: Fp::from(0),
-                due: Fp::from(0),
                 ticked: false,
-                unit: ptr,
-                ptr: h.ptr.clone(),
+                unit: ObjectPtr::new(self, id),
                 integer,
                 output,
             };
-            if self.scripts.running.insert((index, header)) {
-                self.start_script(job);
+            if self.scripts.running.insert((index, header)) && !self.execute_script(&mut job) {
+                self.scripts.jobs.push(job);
             }
         }
     }
-    fn start_script(&mut self, mut job: Job) {
-        if !self.execute_script(&mut job, Fp::from_float(0.033)) {
-            self.scripts.jobs[usize::from(job.header.is_some())].push(job);
-        }
-    }
-    // 2DFE520, 2E07804. Each table clears only its own survivors after the reverse walk.
-    pub(in crate::engine) fn tick_scripts(&mut self, parallel: bool, dt: Fp) {
-        let table = usize::from(!parallel);
-        for i in (0..self.scripts.jobs[table].len()).rev() {
-            if self.scripts.jobs[table][i].ticked {
+    pub(in crate::engine) fn tick_scripts(&mut self) {
+        for i in (0..self.scripts.jobs.len()).rev() {
+            if self.scripts.jobs[i].ticked {
                 continue;
             }
-            let mut job = self.scripts.jobs[table].remove(i);
-            if !self.execute_script(&mut job, dt) {
-                self.scripts.jobs[table].insert(i, job);
+            let mut job = self.scripts.jobs.remove(i);
+            if !self.execute_script(&mut job) {
+                self.scripts.jobs.insert(i, job);
             }
         }
-        for j in &mut self.scripts.jobs[table] {
+        for j in &mut self.scripts.jobs {
             j.ticked = false;
         }
     }
-    /// 2E00D80–2E01F4C. The delay gate precedes the increment; exhausting the budget adds no time.
-    fn execute_script(&mut self, job: &mut Job, dt: Fp) -> bool {
+    // 2E00D80: a graph that exhausts its instruction budget resumes on the next frame.
+    fn execute_script(&mut self, job: &mut Job) -> bool {
         job.ticked = true;
         let graph = self.stage().scripts[job.index].clone();
         for _ in 0..1024 {
-            if job.due < Fp::from(0) || job.timer.below(job.due) {
-                job.timer = job.timer + dt;
-                return false;
-            }
             let Some(a) = graph.actions.get(&job.pc) else {
-                if let Some(h) = job.header {
-                    self.scripts.running.remove(&(job.index, h));
-                }
+                self.scripts.running.remove(&(job.index, job.header));
                 return true;
             };
             job.pc = a.next;
@@ -227,66 +140,6 @@ impl B {
                 Op::Store(k, x) => {
                     let n = read(x);
                     self.scripts.values[job.index].insert(k.clone(), Value::Float(n));
-                    continue;
-                }
-                Op::Wait(x) => {
-                    job.due = job.timer + Fp::from_float(read(x));
-                    continue;
-                }
-                Op::Branch(p, t, f) => {
-                    job.pc = if read(p) != 0. { *t } else { *f };
-                    continue;
-                }
-                Op::Split(a, b) => {
-                    for &pc in [a, b] {
-                        if pc >= 0 {
-                            self.start_script(Job {
-                                header: None,
-                                pc,
-                                timer: Fp::from(0),
-                                due: Fp::from(0),
-                                ..job.clone()
-                            });
-                        }
-                    }
-                    continue;
-                }
-                Op::Win => {
-                    self.finish_game(GameResult::Win, false, None);
-                    continue;
-                }
-                Op::Hide(name) => {
-                    let cards: Vec<_> = self
-                        .hand(PlayerSide::Default)
-                        .filter(|c| self.card_data(*c).member.character == *name)
-                        .collect();
-                    for c in cards {
-                        self.card_mut(c)
-                            .reasons
-                            .insert("deck_default_hidden".into());
-                    }
-                    continue;
-                }
-                Op::Withdraw(name) => {
-                    if let Some(id) = self.character_by_key(name) {
-                        self.withdraw(id, false, false, true);
-                    }
-                    continue;
-                }
-                Op::Spawn(key, from, to, mode) => {
-                    if self.on_map(*from) && self.on_map(*to) {
-                        self.spawn_array(
-                            self.current_sid(),
-                            key,
-                            None,
-                            RouteData::new(*mode, *from, *to),
-                            &RouteSpawn {
-                                always_killed: true,
-                                ..Default::default()
-                            },
-                            None,
-                        );
-                    }
                     continue;
                 }
             };
@@ -303,4 +156,32 @@ impl B {
             .copied()
             .find(|&id| self.unit_key(id) == key)
     }
+}
+#[test]
+fn opening_shipped_script_scores_on_the_calling_frame() {
+    use super::node_tests::{act, run};
+    use crate::read::{Field, Log};
+    let file = std::path::Path::new("data/levelscripts/formal/level_act44side_sp01.json");
+    let graph = Log::load(|log| {
+        let v = log.json(file)?;
+        Graph::read(Field::root(log, file, &v), "level_act44side_sp01")
+    })
+    .unwrap();
+    let (mut b, spot) = super::buff_tests::crowd();
+    let enemy = b.unit(spot).block.list[0].enemy;
+    let graphs = vec![Arc::new(graph)];
+    b.running_game().stage.scripts = graphs.clone();
+    b.setup_scripts(&graphs);
+    let grade = |ally: bool, collide: bool| {
+        act("Act44SideGainGrade",serde_json::json!({"_targetType":"TARGET","_isAllyGainGrade":ally,"_isEnemyGainGrade":!ally,"_isCollideGainGrade":collide,"_isFallDownGainGrade":!collide,"_hitCountKey":"hits"})).with("hits",12.)
+    };
+    assert!(run(&mut b, enemy, 0, &[grade(false, false)]));
+    assert!(run(&mut b, enemy, 0, &[grade(false, true)]));
+    assert!(run(&mut b, spot, 0, &[grade(true, false)]));
+    assert!(
+        matches!(b.scripts.values[0]["total_score"], Value::Float(420.)),
+        "{:?}",
+        b.scripts.values[0]
+    );
+    assert!(b.scripts.running.is_empty());
 }

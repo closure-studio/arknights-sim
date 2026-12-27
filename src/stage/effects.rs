@@ -14,24 +14,12 @@ use crate::read::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GlobalKind {
-    Ordinary,
-    Dynamic,
-    Strife,
-}
-const GLOBAL_BUFFS: &[(&str, GlobalKind)] = &[
-    ("GlobalBuff", GlobalKind::Ordinary),
-    ("DynamicGlobalBuff", GlobalKind::Dynamic),
-    ("StrifeModeGlobalBuff", GlobalKind::Strife),
-];
+pub(crate) use crate::parts::env::{Env, FIRE_RAIN};
 
 pub(crate) struct Terrain {
     pub options: Arc<OptionsData>,
     pub side: BattleSide,
     pub clear: bool,
-    pub update: bool,
-    pub reed: Option<[String; 3]>,
     pub mode: usize,
     pub groups: Vec<Vec<Arc<BuffData>>>,
     pub enemy_switch: bool,
@@ -45,11 +33,9 @@ pub(crate) struct DeckRow {
     pub on_switch: bool,
 }
 pub(crate) struct Global {
-    pub keys: Vec<String>,
-    pub pause: bool,
-    pub kind: GlobalKind,
+    pub key: String,
+    pub class: Arc<dyn crate::engine::global::GlobalClass>,
     pub board: Option<Blackboard>,
-    pub initial: Blackboard,
     pub options: Arc<OptionsData>,
     pub source: BattleSide,
     pub players: i32,
@@ -81,7 +67,7 @@ pub(crate) struct Input {
     pub players: i32,
     pub selector: Option<Selector>,
 }
-pub(super) fn board(f: Field<'_>) -> Result<Blackboard> {
+pub(crate) fn board(f: Field<'_>) -> Result<Blackboard> {
     if f.value.is_null() {
         Ok(Blackboard::default())
     } else {
@@ -183,8 +169,6 @@ impl Effects {
             options: g.options.clone(),
             side: g.side,
             clear: g.clear,
-            update: g.update,
-            reed: g.reed.clone(),
             mode: g.mode,
             groups,
             enemy_switch: g.enemy_switch,
@@ -239,9 +223,11 @@ impl Effects {
         input: Input,
         mut o: Object<'_>,
     ) -> Result<()> {
+        o.serialized();
         let class = o.get("$type")?;
-        let kind = crate::parts::find(GLOBAL_BUFFS, class.string()?.rsplit('.').next().unwrap())
-            .ok_or_else(|| class.reject(Levels("require a registered global buff")))?;
+        let name = class.string()?.rsplit('.').next().unwrap();
+        let class = crate::parts::find(crate::parts::registry::GLOBAL_BUFFS, name)
+            .ok_or_else(|| class.unregistered(name))?(&mut o)?;
         let user = User {
             log: o.field.log,
             file: o.field.file,
@@ -263,26 +249,22 @@ impl Effects {
             _ => return Err(o.reject("_sourceType", Data("require source side 0..2"))),
         };
         o.ignore(Unused::Battle, &["_overrideCameraEffect"]);
-        o.ignore(Unused::Native, &["_key"]);
-        let (initial, keys, pause) = if kind == GlobalKind::Dynamic {
-            (
-                board(o.get("_initBlackboard")?)?,
-                o.words("_keysScaleWithTime")?,
-                o.bool("_untickInWavePostDelay")?,
-            )
-        } else {
-            (Blackboard::default(), vec![], false)
-        };
+        let key = o
+            .optional("_key")
+            .map(|v| v.string())
+            .transpose()?
+            .unwrap_or_default()
+            .to_owned();
         let mut requests = vec![];
         o.each("_buffs", &mut |f| {
-            requests.push(buff::request(f, |_, _| {})?);
+            requests.push(buff::component_request(f)?);
             Ok(())
         })?;
         let n = requests.len();
         let mut flags = Vec::new();
         o.each("_deckBuffs", &mut |f| {
             f.below("buff", &mut |v| {
-                requests.push(buff::request(v, |_, _| {})?);
+                requests.push(buff::component_request(v)?);
                 Ok(())
             })?;
             let next = f.member(
@@ -331,11 +313,9 @@ impl Effects {
             )
             .collect();
         self.globals.push(Arc::new(Global {
-            kind,
-            keys,
-            pause,
+            key,
+            class,
             board: input.board,
-            initial,
             options: Arc::new(options),
             source,
             players: input.players,
@@ -345,7 +325,35 @@ impl Effects {
         }));
         Ok(())
     }
-    pub(super) fn compile(
+    pub(crate) fn actions(
+        &mut self,
+        data: &GameData,
+        p: &PrefabData,
+        f: Field<'_>,
+        bb: &Blackboard,
+    ) -> Result<crate::engine::action::ActionList> {
+        let user = User {
+            log: f.log,
+            file: f.file,
+            path: &f.path,
+        };
+        let raw = collect::templates(
+            f.log,
+            data,
+            std::iter::empty(),
+            p,
+            std::iter::empty(),
+            std::iter::once(bb),
+        )?;
+        let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
+        let actions = t.ability_actions(f.clone(), bb, user)?;
+        self.required.extend(t.environments);
+        self.templates.extend(t.read);
+        self.breaks.extend(t.breaks);
+        self.shots.extend(t.shots);
+        Ok(actions)
+    }
+    pub(crate) fn compile(
         &mut self,
         data: &GameData,
         p: &PrefabData,
@@ -377,238 +385,5 @@ impl Effects {
         self.breaks.extend(t.breaks);
         self.shots.extend(t.shots);
         Ok(buffs)
-    }
-}
-use crate::engine::{BattleController, BattleEvent, BoardRef};
-pub(crate) struct Env {
-    pub key: String,
-    pub defaults: Blackboard,
-    pub input: Blackboard,
-    pub fever: Option<(crate::engine::Fp, crate::engine::Fp)>,
-    pub managers: Vec<Manager>,
-    pub executors: Vec<Executor>,
-    pub release: Option<fn(&BattleController, &BoardRef) -> bool>,
-}
-pub(crate) struct Branch {
-    pub key: String,
-    pub default: String,
-    pub event: String,
-    pub loops: bool,
-}
-pub(crate) struct Executor {
-    pub allow_dead: bool,
-    pub branches: Vec<Branch>,
-}
-pub(crate) const FIRE_RAIN: &str = "env_051_oxi_fire_rain_slot";
-pub(crate) enum Manager {
-    Fever(String),
-    FireRain,
-    Vase,
-    Events(Vec<(BattleEvent, String)>),
-    Main16,
-    Act44,
-    TileMark(Vec<(i32, i32, String)>),
-    Stones {
-        key: String,
-        delay: u32,
-        show: String,
-        trigger: String,
-    },
-    Ships(String, Vec<Arc<BuffData>>),
-    Chain(String),
-}
-impl Manager {
-    pub fn events(&self) -> impl Iterator<Item = (BattleEvent, &String)> {
-        let rows: &[_] = match self {
-            Self::Events(bindings) => bindings,
-            _ => &[],
-        };
-        rows.iter().map(|(e, k)| (*e, k))
-    }
-}
-type Component<T> = fn(&mut Object<'_>) -> Result<T>;
-const ENV_MANAGERS: &[(&str, Component<Manager>)] = &[
-    ("FeverSystemManager", |o| {
-        let steps = o.get("_feverSteps")?;
-        steps.require(
-            steps.items()?.len() == 0,
-            Levels("require the fever step bindings"),
-        )?;
-        o.string("_feverCharacterJoinEvent")?;
-        o.string("_feverCharacterLeaveEvent")?;
-        Ok(Manager::Fever(o.string("_feverStartEvent")?.into()))
-    }),
-    ("OxiFireRainSlotManager", |_| Ok(Manager::FireRain)),
-    ("Act1VaseManager", |_| Ok(Manager::Vase)),
-    ("LhshipRouteManager", |o| {
-        Ok(Manager::Ships(o.string("_enemyLhshipId")?.into(), vec![]))
-    }),
-    ("WangStoneTriggerManager", |o| {
-        let delay = o.get("_tokenStoneExplodeDelay")?;
-        let delay = u32::try_from(delay.int()?)
-            .map_err(|_| delay.reject(Data("require nonnegative stone delay")))?;
-        // The build queue and visual projectile requests have separate producers.
-        o.ignore(Unused::Battle, &["_triggeredLineEffectKey"]);
-        o.ignore(
-            Unused::Native,
-            &["_stoneBuildDelay", "_projectileStoneExplodeDelay"],
-        );
-        Ok(Manager::Stones {
-            key: o.string("_validStoneId")?.into(),
-            delay,
-            show: o.string("_triggeredEffectShowStatus")?.into(),
-            trigger: o.string("_triggeredStatus")?.into(),
-        })
-    }),
-    ("Act56SideBattleManagerIter2", |o| {
-        o.ignore(
-            Unused::Battle,
-            &["_chainLinkEndEffectKey", "_chainLinkEndAnimatorState"],
-        );
-        Ok(Manager::Chain(o.string("_chainLinkProjectileKey")?.into()))
-    }),
-    ("Mainline16Manager", |_| Ok(Manager::Main16)),
-    ("Act44SideBattleManager", |_| Ok(Manager::Act44)),
-    ("TileMarkManager", |o| {
-        Ok(Manager::TileMark(every(
-            o.get("_markSettings")?.items()?.map(|f| {
-                let mut row = f.object()?;
-                let setting = (
-                    row.int("value")?,
-                    crate::parts::target::tile::compare_type(&mut row, "compareType")?,
-                    row.string("statusKey")?.into(),
-                );
-                row.close();
-                Ok(setting)
-            }),
-        )?))
-    }),
-    ("EmitGameEventManager", |o| {
-        Ok(Manager::Events(every(
-            o.get("_eventBindings")?.items()?.map(|f| {
-                let mut v = f.object()?;
-                let ev = match v.int("battleEvent")? {
-                    0 => BattleEvent::GameReady,
-                    1 => BattleEvent::GameStart,
-                    2 => BattleEvent::Playing,
-                    6 => BattleEvent::UnitFinish,
-                    _ => {
-                        return Err(v.reject(
-                            "battleEvent",
-                            Levels("require a registered environment binding"),
-                        ));
-                    }
-                };
-                let signal = v.string("envEvent")?.to_owned();
-                v.close();
-                Ok((ev, signal))
-            }),
-        )?))
-    }),
-    ("UnitBornFinishManager", |o| {
-        Ok(Manager::Events(vec![
-            (BattleEvent::UnitBorn, o.string("_bornEvent")?.into()),
-            (BattleEvent::UnitFinish, o.string("_finishEvent")?.into()),
-            (BattleEvent::UnitReborn, o.string("_rebornEvent")?.into()),
-        ]))
-    }),
-];
-const ENV_EXECUTORS: &[(&str, Component<Executor>)] = &[("EnvToEmitBranch", |o| {
-    let allow_dead = o.truth("_allowNotAliveTarget")?;
-    let branches = every(o.get("_branchSettings")?.items()?.map(|f| {
-        let mut row = f.object()?;
-        let branch = Branch {
-            key: row.string("branchIdKey")?.into(),
-            default: row.string("defaultBranchId")?.into(),
-            event: row.string("envName")?.into(),
-            loops: row.truth("isLoop")?,
-        };
-        row.close();
-        Ok(branch)
-    }))?;
-    Ok(Executor {
-        allow_dead,
-        branches,
-    })
-})];
-impl Env {
-    pub(crate) fn read(
-        (data, p, effects): (&GameData, &PrefabData, &mut Effects),
-        f: Field<'_>,
-        key: &str,
-        input: Blackboard,
-    ) -> Result<Self> {
-        let log = f.log;
-        let mut root = f.object()?;
-        let defaults = board(root.get("_blackboard")?)?;
-        let mut managers = Vec::new();
-        let mut executors = Vec::new();
-        for f in root.get("components")?.indexed()? {
-            let mut item = f.object()?;
-            let ty = item.get("$type")?;
-            let class = ty.string()?.rsplit('.').next().unwrap();
-            if let Some(read) = crate::parts::find(ENV_EXECUTORS, class) {
-                executors.push(read(&mut item)?);
-            } else if let Some(read) = crate::parts::find(ENV_MANAGERS, class) {
-                let mut manager = read(&mut item)?;
-                if let Manager::Ships(_, buffs) = &mut manager {
-                    let mut requests = vec![];
-                    item.each("_lhshipBuffs", &mut |row| {
-                        requests.push(buff::request(row, |_, _| {})?);
-                        Ok(())
-                    })?;
-                    let mut bb = defaults.clone();
-                    bb.assign(&input);
-                    *buffs = effects.compile(
-                        data,
-                        p,
-                        User {
-                            log,
-                            file: item.field.file,
-                            path: key,
-                        },
-                        &bb,
-                        &requests,
-                        &item,
-                    )?;
-                }
-                managers.push(manager);
-            } else {
-                return Err(ty.unregistered(class));
-            }
-            item.close();
-        }
-        let fever = if managers.iter().any(|m| matches!(m, Manager::Fever(_))) {
-            let file = data.root.join("excel/gamedata_const.json");
-            let json = log.json(&file)?;
-            let mut cfg = Field::root(log, &file, &json)
-                .object()?
-                .get("feverGameData")?
-                .object()?;
-            let need = cfg.float("feverNeed")?;
-            let duration = cfg.float("feverDuration")?;
-            if need <= 0. || duration < 0. {
-                return Err(cfg.reject(
-                    "feverNeed",
-                    Data("require positive fever capacity and nonnegative duration"),
-                ));
-            }
-            Some((
-                crate::engine::Fp::from_float(need),
-                crate::engine::Fp::from_float(duration),
-            ))
-        } else {
-            None
-        };
-        root.close();
-        Ok(Self {
-            key: key.to_owned(),
-            defaults,
-            input,
-            fever,
-            managers,
-            executors,
-            release: None,
-        })
     }
 }

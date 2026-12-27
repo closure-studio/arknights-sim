@@ -41,6 +41,7 @@ mod buff_tests;
 mod buff_time_tests;
 #[cfg(test)]
 mod cast_tests;
+mod circuit;
 mod class;
 mod collision;
 mod control;
@@ -55,7 +56,7 @@ mod element_tests;
 mod enemy_skill;
 #[cfg(test)]
 mod enemy_tests;
-mod env;
+pub(crate) mod env;
 #[cfg(test)]
 mod event_tests;
 mod facing;
@@ -64,7 +65,7 @@ pub(crate) mod finish;
 mod flag_tests;
 #[cfg(test)]
 mod frame_tests;
-mod global;
+pub(crate) mod global;
 mod global_modifier;
 #[cfg(test)]
 mod global_modifier_tests;
@@ -248,6 +249,8 @@ impl Game {
 #[derive(Clone)]
 pub struct BattleController {
     pub(crate) mode: Arc<dyn GameMode>,
+    pub(crate) mode_state: crate::entity::States,
+    seed: i32,
     terrain: terrain::Tiles,
     globals: global::Globals,
     environments: env::Environments,
@@ -288,7 +291,7 @@ pub struct BattleController {
     pub(crate) hit_states: Heap<ability::HitState>,
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
-    pub(super) boards: Heap<super::Blackboard>,
+    pub(crate) boards: Heap<super::Blackboard>,
     pub(crate) extra_data: Heap<Box<dyn crate::entity::PartState>>,
     /// More than one selector or aura can share a range.
     ranges: Heap<Range>,
@@ -310,14 +313,14 @@ impl BattleController {
     /// Creates the battle as `mode` has it.
     pub(crate) fn with_game_mode(
         mode: Arc<dyn GameMode>,
-        mut random_seed: i32,
+        random_seed: i32,
         global_counter: u32,
     ) -> Self {
-        mode.init(&mut random_seed);
-        let mut random_imp = LegacyRandom::new(random_seed);
-        mode.on_important_random_reset(random_seed, &mut random_imp);
+        let random_imp = LegacyRandom::new(random_seed);
         Self {
             mode,
+            seed: random_seed,
+            mode_state: Default::default(),
             terrain: Default::default(),
             globals: Default::default(),
             environments: Default::default(),
@@ -407,10 +410,14 @@ impl BattleController {
 
     pub(crate) fn start_recording_at(&mut self, run: Arc<Run>, counter: u32) -> Result<(), u32> {
         self.assemble(run, true, true);
-        if self.global_counter() > counter {
+        if self.global_counter() > counter
+            || self.has_live_numbers() && self.global_counter() != counter
+        {
             return Err(self.global_counter());
         }
-        self.anchor_counter(counter);
+        if self.global_counter() != counter {
+            self.anchor_counter(counter);
+        }
         self.begin_play();
         Ok(())
     }
@@ -419,6 +426,15 @@ impl BattleController {
         self.game.as_ref().is_some_and(|g| g.loading)
     }
 
+    pub(super) fn reset_streams(&mut self) {
+        let mut seed = self.seed;
+        self.mode.clone().init(self, &mut seed);
+        self.random_imp = LegacyRandom::new(seed);
+        self.mode
+            .on_important_random_reset(seed, &mut self.random_imp);
+        self.random_trivial = LegacyRandom::new(seed);
+        self.prd_counter = PrdCounter::default();
+    }
     fn assemble(&mut self, run: Arc<Run>, replay: bool, retry_failed_logs: bool) {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
@@ -426,9 +442,7 @@ impl BattleController {
         if stage.schedule.mode.kind() != 0 {
             self.mode = stage.schedule.mode.clone();
         }
-        let mut map_random = LegacyRandom::new(stage.random_seed);
-        self.mode
-            .on_map_random_reset(stage.random_seed, &mut map_random);
+        let map_random = LegacyRandom::new(stage.random_seed);
         self.game = Some(Game {
             map_random,
             on_tiles: OnTiles::default(),
@@ -445,12 +459,18 @@ impl BattleController {
             cost_lock: 0,
             retry_failed_logs,
             stage: stage.clone(),
-            run,
+            run: run.clone(),
             result: None,
             settlement: Default::default(),
             driver: scheduler::Driver::default(),
             pool_host: self.create_coroutine_host(true),
         });
+        self.reset_streams();
+        let mode = self.mode.clone();
+        let game = self.running_game();
+        mode.on_map_random_reset(game.stage.random_seed, &mut game.map_random);
+        self.reserve_units(mode.hook_max_units());
+        stage.rules.randomize_tokens(self);
         self.init_attack_ranges();
         let stage = &self.game.as_ref().unwrap().stage;
         let effects = stage.effects.clone();
@@ -463,19 +483,27 @@ impl BattleController {
         self.init_cells();
         self.load_environment(&effects);
         self.setup_scripts(&graphs);
+        for env in mode.gather_env_systems(self) {
+            self.create_env(env, None);
+        }
         for g in &effects.globals {
             self.add_global(g.clone(), false);
         }
+        for g in mode.gather_global_buffs(self) {
+            self.add_global(g, false);
+        }
+        mode.preprocess_player_data(self);
         self.build_decks();
         self.init_schedulers();
-        self.init_dialog();
         self.init_modules();
         self.empty_slots();
+        self.predefined(None, true);
+        self.post_init_environments();
+        mode.on_post_init(self);
         self.running_game().loading = false;
     }
 
     fn begin_play(&mut self) {
-        self.predefined(None, true);
         self.ready_and_start();
     }
 

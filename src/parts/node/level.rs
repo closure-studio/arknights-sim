@@ -51,7 +51,6 @@ enum Node {
         from: Option<String>,
         op: Op,
     },
-    Port(super::ActionTargetType, String, bool),
     Circuit(Option<(super::ActionTargetType, bool)>),
     FireRain,
     RemoveAlias,
@@ -136,26 +135,6 @@ pub(in crate::parts) fn compare(
         from: o.word("_valueKey")?,
     };
     board(o, op)
-}
-pub(in crate::parts) fn port(
-    o: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
-) -> Result<Box<dyn ActionNode>> {
-    Ok(Box::new(Node::Port(
-        super::target(o, "_sourceType")?,
-        o.string("_envSystemKey")?.into(),
-        false,
-    )))
-}
-pub(in crate::parts) fn ship(
-    o: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
-) -> Result<Box<dyn ActionNode>> {
-    Ok(Box::new(Node::Port(
-        super::target(o, "_sourceType")?,
-        o.string("_envSystemKey")?.into(),
-        true,
-    )))
 }
 pub(in crate::parts) fn register(
     o: &mut Object<'_>,
@@ -346,11 +325,6 @@ impl ActionNode for Node {
                 b.set_map_tag(tag, *set);
                 return true;
             }
-            Self::Port(source, key, spawn) => {
-                return b
-                    .action_target(s, *source)
-                    .is_some_and(|id| b.port_ship(key, id, *spawn));
-            }
             Self::Circuit(route) => {
                 if let Some((target, on)) = route {
                     let Some(id) = b.action_target(s, *target).filter(|&id| !b.is_enemy(id)) else {
@@ -408,7 +382,7 @@ impl ActionNode for Node {
                     None
                 } else {
                     let Some(id) = s.source.filter(|id| b.alive(*id)) else {
-                        return false;
+                        return true;
                     };
                     Some(crate::engine::ObjectPtr::new(b, id))
                 };

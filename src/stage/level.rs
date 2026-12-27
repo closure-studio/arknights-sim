@@ -24,10 +24,9 @@ const BREAKS: &str = "battle/ep_breakbuff_table.json";
 
 #[derive(Clone, Copy)]
 enum Neutral {
-    Null,
-    EmptyArray,
-    EmptyObject,
-    EmptyString,
+    Array,
+    Object,
+    String,
 }
 
 impl Neutral {
@@ -35,16 +34,15 @@ impl Neutral {
     fn check(self, field: &Field<'_>, subject: fn(&'static str) -> Rule) {
         let value = field.value;
         let (neutral, rule) = match self {
-            Self::Null => (value.is_null(), "require null"),
-            Self::EmptyArray => (
+            Self::Array => (
                 value.is_null() || value.as_array().is_some_and(Vec::is_empty),
                 "require null or empty array",
             ),
-            Self::EmptyObject => (
+            Self::Object => (
                 value.is_null() || value.as_object().is_some_and(Map::is_empty),
                 "require null or empty object",
             ),
-            Self::EmptyString => (
+            Self::String => (
                 value.is_null() || value == "",
                 "require null or empty string",
             ),
@@ -62,19 +60,10 @@ impl Object<'_> {
             }
         }
     }
-
-    /// As [`Self::allow`], but each must be there.
-    fn neutral(&mut self, names: &[&str], form: Neutral, subject: fn(&'static str) -> Rule) {
-        for name in names {
-            if let Ok(field) = self.get(name) {
-                form.check(&field, subject);
-            }
-        }
-    }
 }
 
 pub struct GameData {
-    pub(super) root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(super) prd: Arc<[f32]>,
     stages: Dict,
     handbooks: super::schedule::Handbooks,
@@ -95,7 +84,7 @@ pub struct GameData {
     pub(super) breaks: BTreeMap<Element, ElementBreak>,
 }
 
-/// Only the per-battle inputs select the mode, difficulty and external runes.
+/// The caller can override the battle stage info (2683E34).
 struct StageTable {
     stages: Dict,
     quiet_finish: BTreeSet<String>,
@@ -362,7 +351,35 @@ impl GameData {
         self.stages.keys().map(String::as_str)
     }
 
-    /// The level file of a stage. What its row asks for beside does not keep the level from being read.
+    /// 2683E34 reads the stage row only in the absence of an explicit battle input.
+    pub(super) fn opening<'a>(
+        &self,
+        log: &Log,
+        id: &str,
+        player: &'a Input,
+        story: &'a StoryState,
+    ) -> Result<BattleInput<'a>> {
+        let mut input = BattleInput::replay(player, story);
+        let Some(row) = self.stages.get(id) else {
+            return Ok(input);
+        };
+        let file = self.root.join("excel/stage_table.json");
+        let mut fields = Field {
+            path: format!("stages[{id}]"),
+            ..Field::root(log, &file, row)
+        }
+        .object()?;
+        input.difficulty = fields.number(
+            "difficulty",
+            &[("NORMAL", 1), ("FOUR_STAR", 2), ("SIX_STAR", 8)],
+        )? as u8;
+        input.diff_group = fields.number(
+            "diffGroup",
+            &[("NONE", 0), ("EASY", 1), ("NORMAL", 2), ("TOUGH", 4)],
+        )?;
+        input.mode = crate::parts::mode::activity_mode(row["zoneId"].as_str());
+        Ok(input)
+    }
     pub(super) fn read_level(&self, log: &Log, id: &str) -> Result<(PathBuf, Value, String)> {
         let file = self.root.join(STAGES);
         let path = format!("stages[{id}]");
@@ -503,7 +520,6 @@ pub struct Stage {
     pub(crate) map: TileMap,
     pub(crate) handbooks: super::schedule::Handbooks,
     pub(crate) schedule: super::schedule::Definitions,
-    pub(crate) vase_enemy_count: Option<i32>,
     pub(crate) waves: Vec<Wave>,
     pub(crate) branches: Branches,
     pub(crate) routes: Routes,
@@ -536,7 +552,7 @@ impl Stage {
             let (file, value, _) = data.read_level(log, stage_id)?;
             let input = Input::default();
             let state = StoryState::cleared(stage_id);
-            let opening = BattleInput::replay(&input, &state);
+            let opening = data.opening(log, stage_id, &input, &state)?;
             Self::parse(log, data, stage_id, prefabs, &file, &value, &opening)
         })
     }
@@ -552,18 +568,23 @@ impl Stage {
         value: &Value,
         input: &BattleInput<'_>,
     ) -> Result<Self> {
-        let mut level = Field::root(log, file, value).object()?;
-        let mut rules = Rules::default();
-        let parsed = rules.load(&mut level, input);
         let mode = if input.mode > 26 { 0 } else { input.mode };
         let schedule = super::schedule::definitions(i32::from(mode)).ok_or_else(|| {
             log.refuse(
                 file,
-                format!("input.mode {mode}"),
+                format!(
+                    "input.mode {mode} ({})",
+                    super::rune::MODES[mode as usize].0
+                ),
                 Scope("require an implemented battle mode"),
             )
-        });
-        let presentation = input.story.commands(log, file);
+        })?;
+        let selected = &schedule.mode;
+        let mut level_data = std::borrow::Cow::Borrowed(value);
+        selected.preprocess_level_data(&mut level_data, input);
+        let mut level = Field::root(log, file, &level_data).object()?;
+        let mut rules = Rules::default();
+        let parsed = rules.load(&mut level, input, selected.as_ref());
         let bgm = level
             .get("bgmEvent")
             .and_then(|f| f.nullable_string().map(|s| s.map(Arc::from)));
@@ -578,7 +599,14 @@ impl Stage {
             &mut level,
             options.as_mut().map_or(&mut life, |o| &mut o.life),
         );
-        let presets = super::preset::Presets::read(&mut level, &rules, prefabs);
+        let presentation = effects
+            .as_mut()
+            .map_err(|e| *e)
+            .and_then(|e| input.story.commands(log, file, data, prefabs, e));
+        if let Ok(o) = &mut options {
+            selected.postprocess_level_options(&mut rules, &mut o.life);
+        }
+        let presets = super::preset::Presets::read(&mut level, &rules, prefabs, &data.members);
         let operas = level
             .optional("operaConfig")
             .filter(|f| !f.value.is_null())
@@ -599,9 +627,13 @@ impl Stage {
         {
             rules.forbidden.extend(every(cells.indexed()?.map(grid))?);
         }
-        level.allow(&["excludeCharIdList"], Neutral::EmptyArray, Levels);
-        level.allow(&["runtimeData"], Neutral::EmptyObject, Levels);
-        level.allow(&["mapId", "cameraPlugin"], Neutral::EmptyString, Levels);
+        level.allow(&["excludeCharIdList"], Neutral::Array, Levels);
+        level.allow(&["runtimeData"], Neutral::Object, Levels);
+        if let Ok(extra) = &mut effects {
+            selected.postprocess_rune_extra_data(&mut rules, extra);
+        }
+        level.allow(&["mapId"], Neutral::String, Levels);
+        level.ignore(Unused::Battle, &["cameraPlugin"]);
         level.ignore(Unused::Battle, &["levelId", "environmentSe"]);
         let mut map = level
             .get("mapData")
@@ -609,6 +641,17 @@ impl Stage {
         let mut waves = level.get("waves").and_then(waves);
         if let (Ok(map), Ok(waves)) = (&mut map, &mut waves) {
             rules.map(map, waves);
+            for row in 0..map.height as i32 {
+                for col in 0..map.width as i32 {
+                    let tile = map.tile_mut(GridPosition { row, col });
+                    let behaviours = tile.behaviours.clone();
+                    for part in behaviours.iter() {
+                        part.preprocess(tile);
+                    }
+                    tile.blockable = tile.board.truth("tile_blockable");
+                }
+            }
+            selected.postprocess_map(map);
         }
         let routes = level.get("routes").and_then(|f| f.items());
         let bosses = mode == 5
@@ -789,26 +832,21 @@ impl Stage {
             own.extra.push(route);
         }
         let effects = effects?;
-        let vase_enemy_count = if effects
-            .env
-            .iter()
-            .flat_map(|e| &e.managers)
-            .any(|m| matches!(m, effects::Manager::Vase))
-        {
-            Some(input.vase_enemy_count.filter(|n| *n >= 0).ok_or_else(|| {
-                log.refuse(
-                    file,
-                    "input.vase_enemy_count",
-                    Levels("require the enemy count from Act1Vase placement"),
-                )
-            })?)
-        } else {
-            None
-        };
+        let enemies = enemies?;
+        for env in effects.env.iter().chain(effects.on_demand.values()) {
+            for key in env.managers.iter().filter_map(|m| m.unsupported_enemy()) {
+                if enemies.position(key).is_some() {
+                    return Err(log.refuse(
+                        file,
+                        format!("envsystems/{}: {key}", env.key),
+                        Levels("require the enemy action controller"),
+                    ));
+                }
+            }
+        }
         Ok(Self {
             stage_id: stage_id.into(),
             rules,
-            vase_enemy_count,
             effects: Arc::new(effects),
             scripts: scripts?,
             stories,
@@ -816,7 +854,7 @@ impl Stage {
             presentation: presentation?,
             operas: operas?,
             presets,
-            schedule: schedule?,
+            schedule,
             campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
             quiet_finish: data.quiet_finish.contains(stage_id),
             bgm: bgm?,
@@ -825,7 +863,7 @@ impl Stage {
             steering: options.steering,
             ignore_start: options.ignore_start,
             random_seed: random_seed?,
-            enemies: enemies?,
+            enemies,
             routes: own,
             map,
             handbooks: data.handbooks.clone(),
@@ -856,21 +894,13 @@ fn options(f: Field<'_>, rules: &mut Rules) -> Result<Options> {
     let steering = o.bool("steeringEnabled");
     let ignore_start = o.optional("reachableCheckIgnoreStartTile");
     let ignore_start = ignore_start.map_or(Ok(false), |f| f.bool());
-    rules.max_time = o
-        .optional("maxPlayTime")
-        .map(|v| v.float())
-        .transpose()?
-        .unwrap_or(-1.);
+    o.ignore(Unused::Native, &["maxPlayTime"]);
     rules.config = o
         .optional("configBlackBoard")
         .map(effects::board)
         .transpose()?
         .unwrap_or_default();
-    rules.disable = o
-        .optional("functionDisableMask")
-        .map(|v| v.int())
-        .transpose()?
-        .unwrap_or(0);
+    o.ignore(Unused::Battle, &["functionDisableMask"]);
     rules.training = o.bool("isTrainingLevel")?;
     rules.hard = o
         .optional("isHardTrainingLevel")
@@ -922,7 +952,7 @@ fn read_tile(
         });
         class.map_err(|broken| tile.broken(&format!("tileKey {name}"), broken))
     });
-    tile.neutral(&["effects"], Neutral::Null, Levels);
+    tile.ignore(Unused::Battle, &["effects"]);
     let board = tile
         .optional("blackboard")
         .map_or_else(|| Ok(Blackboard::default()), effects::board);
@@ -991,7 +1021,7 @@ fn read_tile(
         layer: PlayerSide::Default,
         overlap_height: None,
         highland: highland?,
-        wall: highland?,
+        wall: highland? || def.forced_collider,
         conditions: conditions?,
         players: players?,
         // Tile.ctor 2988BA0–BB4 initializes +E0 after the store with writeback.
@@ -1005,12 +1035,9 @@ fn read_tile(
         starts: matches!(key?, "tile_start" | "tile_flystart"),
         height: 0.,
         rise: 0.,
-        key: key?.into(),
+        key: def.key.clone(),
     };
     def.class.preprocess(&mut tile);
-    for part in def.behaviours.iter() {
-        part.preprocess(&mut tile);
-    }
     Ok(tile)
 }
 
@@ -1053,7 +1080,7 @@ fn tile_map(
             tag.string()?;
         }
     }
-    o.allow(&["effects", "layerRects"], Neutral::EmptyArray, Levels);
+    o.allow(&["effects", "layerRects"], Neutral::Array, Levels);
     let edges = o.optional("blockEdges").filter(|f| !f.value.is_null());
     let edges = edges.map_or(Ok(Vec::new()), |edges| {
         every(edges.items()?.map(block_edge))

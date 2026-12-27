@@ -173,7 +173,10 @@ impl BattleController {
             FrameStep::Operations if self.game().is_some() => self.execute_operations(),
             FrameStep::RemovedBuffs => self.recycle_buffs(),
             FrameStep::Physics => self.simulate_physics(dt.as_float()),
-            FrameStep::Coroutines => self.simulate_tick(),
+            FrameStep::Coroutines => {
+                self.simulate_tick();
+                self.end_frame_dialog();
+            }
             FrameStep::LateObjects => self.dispatch_objects(|battle, id| {
                 battle.late_tick(id, dt.as_float());
                 callback(battle, TickEvent::LateTick(id));
@@ -181,8 +184,8 @@ impl BattleController {
             // Without a game nobody plays.
             FrameStep::Cost | FrameStep::Decks | FrameStep::Operations => {}
             FrameStep::Map => self.tick_tiles(dt),
-            FrameStep::ParallelScripts => self.tick_scripts(true, dt),
-            FrameStep::MainScripts => self.tick_scripts(false, dt),
+            FrameStep::ParallelScripts => {}
+            FrameStep::MainScripts => self.tick_scripts(),
             FrameStep::Dialog => self.tick_dialog(dt),
             FrameStep::GlobalBuffs => self.tick_globals(dt),
             FrameStep::Environment => self.tick_environment(dt),

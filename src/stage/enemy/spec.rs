@@ -234,6 +234,7 @@ impl Loader<'_> {
         // _GenerateSpData 2B86B80.
         let sp = data.sp.as_ref();
         Ok(EnemySpec {
+            dynamics: vec![],
             class: Arc::clone(&prefab.class),
             side: prefab.side,
             panel: panel(data.attributes),

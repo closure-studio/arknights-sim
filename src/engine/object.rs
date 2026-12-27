@@ -222,6 +222,15 @@ impl BattleController {
         self.object_manager.instances[id.0].borned = true;
     }
 
+    pub(super) fn has_live_numbers(&self) -> bool {
+        self.object_manager
+            .instances
+            .iter()
+            .any(|o| o.instance_uid.is_some())
+    }
+    pub(super) fn reserve_units(&mut self, n: usize) {
+        self.object_manager.instances.reserve(n);
+    }
     /// The trace header identifies StartGame, after NONE allocations, not the initial counter.
     pub(in crate::engine) fn anchor_counter(&mut self, counter: u32) {
         let objects = &mut self.object_manager;

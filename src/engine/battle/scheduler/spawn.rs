@@ -48,7 +48,6 @@ impl B {
                 .pop()
                 .unwrap_or_default();
             entry.data = Arc::new((*entry.data).clone());
-            mode.rune_enemy(self, id, &mut entry);
             mode.preprocess_enemy(self, id, &mut entry);
             let tile = mode.temporary_tile(
                 self,
@@ -191,6 +190,9 @@ impl B {
         }
         enemy.unit.map_layer = snapshot.layer;
         self.place_enemy(id, enemy);
+        if !spec.dynamics.is_empty() {
+            self.assign_dynamic(id, &spec.dynamics);
+        }
         self.start_enemy(id, route, options);
         Some(id)
     }

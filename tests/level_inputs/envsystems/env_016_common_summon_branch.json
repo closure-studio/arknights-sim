@@ -1,0 +1,34 @@
+{
+  "_sideType": 1,
+  "_blackboard": [],
+  "_lifeTimeSetting": {
+    "allowAutoLoad": 0,
+    "autoReleaseBehaviour": {
+      "m_FileID": 0,
+      "m_PathID": 0
+    }
+  },
+  "components": [
+    {
+      "$type": "Torappu.Battle.EmitGameEventManager",
+      "_eventBindings": [
+        {
+          "battleEvent": 2,
+          "envEvent": "game_start_summon_branch"
+        }
+      ]
+    },
+    {
+      "$type": "Torappu.Battle.EnvToEmitBranch",
+      "_allowNotAliveTarget": 0,
+      "_branchSettings": [
+        {
+          "envName": "game_start_summon_branch",
+          "branchIdKey": "branchId",
+          "defaultBranchId": "default_branch",
+          "isLoop": 1
+        }
+      ]
+    }
+  ]
+}

@@ -118,7 +118,6 @@ pub(crate) trait Choosing:
 {
     fn state(&self, _: &mut States) {}
     fn init(&self, _: &mut BattleController, _: PartRef) {}
-    fn triggered(&self, _: &mut BattleController, _: &Selects, _: PartRef) {}
     /// DoSelectTargetToHit, here 2EBD0C0.
     fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
         for target in Selects::find(b, me, at) {
@@ -150,9 +149,6 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
     fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
         self.own.init(b, me);
         self.kind.init(b, me);
-    }
-    fn triggered(&self, b: &mut BattleController, me: PartRef) {
-        self.kind.triggered(b, &self.own, me);
     }
     /// 2EBE74C.
     fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
@@ -199,70 +195,6 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
     }
 }
 
-/// WangStoneHitBehaviour 2ECD5D8, 2ECE284. Explosion selection is made after the trigger actions.
-#[derive(Debug)]
-pub(crate) struct Stone {
-    pub root: bool,
-    pub explode: [Option<Search>; 3],
-}
-#[derive(Default, Clone)]
-struct StoneState {
-    targets: [Option<SelectorRef>; 3],
-    target: Option<crate::engine::ObjectPtr>,
-}
-impl Choosing for Stone {
-    fn state(&self, s: &mut States) {
-        s.add(StoneState::default());
-    }
-    fn init(&self, b: &mut BattleController, me: PartRef) {
-        let targets = std::array::from_fn(|i| {
-            self.explode[i]
-                .as_ref()
-                .map(|search| b.reset_shot_selector(me.projectile, None, search))
-        });
-        *b.shot_part_mut(me) = StoneState {
-            targets,
-            target: None,
-        };
-    }
-    fn choose(&self, b: &mut BattleController, _: &Selects, me: PartRef, at: Vec2) {
-        let g = GridPosition::from_vector_position(at.0, at.1);
-        if let Some(id) = Selects::find(b, me, at)
-            .into_iter()
-            .find(|&id| !self.root || b.root_tile(id) == Some(g))
-        {
-            b.shot_part_mut::<StoneState>(me).target = Some(crate::engine::ObjectPtr::new(b, id));
-            b.trigger_shot(me.projectile);
-        }
-    }
-    fn triggered(&self, b: &mut BattleController, own: &Selects, me: PartRef) {
-        let p = b.shot(me.projectile);
-        if p.stopped {
-            return;
-        }
-        let bb = b.board(Some(&p.payload.board));
-        let [x, y, _] = p.position;
-        let i = match (bb.truth("is_row"), bb.truth("is_col")) {
-            (Some(true), Some(true)) => 2,
-            (_, Some(true)) => 1,
-            _ => 0,
-        };
-        let state = b.shot_part::<StoneState>(me);
-        let Some(selector) = state.targets[i].clone() else {
-            return;
-        };
-        let first = state.target.and_then(|t| t.lock(b));
-        let mut found = b
-            .find_targets_at(&selector, (x, y), None)
-            .unwrap_or_default();
-        if let Some(id) = first.filter(|id| !found.contains(id)) {
-            found.push(id);
-        }
-        for id in found {
-            own.deal(b, me, id, false);
-        }
-    }
-}
 #[derive(Debug)]
 pub(crate) enum Marker {
     Target(i32),

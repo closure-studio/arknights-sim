@@ -34,6 +34,38 @@ use super::node::unit::{
 use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
 use super::projectile::read::{self as projectile, ShotPart};
 use super::schedule::{BossRush, DefaultWaves, Dialog, boss_groups, random_groups};
+pub(crate) const GLOBAL_BUFFS: &[(&str, super::global::Reader)] = &[
+    ("GlobalBuff", |_| {
+        Ok(std::sync::Arc::new(super::global::Ordinary))
+    }),
+    ("DynamicGlobalBuff", super::global::dynamic),
+    ("CooperateCommonGlobalBuff", super::global::cooperation),
+];
+use super::env;
+pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
+    ("Mainline15PrtsManager", env::prts),
+    ("TileMarkManager", env::marks),
+    ("FeverSystemManager", env::fever),
+    ("OxiFireRainSlotManager", env::rain),
+    ("EmitGameEventManager", env::events),
+    ("UnitBornFinishManager", env::births),
+];
+pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
+    ("EnvToEmitBranch", env::branch),
+    ("EnvActionToGlobal", env::global_actions),
+    ("EnvActionToTile", env::tile_actions),
+    ("EnvActionToUnit", env::unit_actions),
+    ("EnvActionToUnitOnTile", env::on_tile),
+    ("EnvEnableBuffToTargetsOnTile", env::buff_tiles),
+];
+pub(crate) const VISUAL_ENV: &[&str] = &[
+    "UnitHudPluginManager",
+    "EnvFeverDuckingMusic",
+    "EnvSceneEffectCoverTiles",
+    "EnvAudioSignalToTile",
+    "EnvLineCoverTiles",
+    "EnvEffectToTile",
+];
 use super::target::range::{self, RangeReader};
 use super::target::selector::{self, SelectorReader};
 use super::target::trigger::{self, TriggerReader};
@@ -225,8 +257,10 @@ nodes! {
     ("RemoveGlobalBlackboard",super::node::level::remove),
     ("AssignGlobalBlackboardToBlackboard",super::node::level::copy),
     ("FilterByGlobalBlackboard",super::node::level::compare),
-    ("HalfIdleLhportCheckAbleToSummonShip",super::node::level::port),
-    ("HalfIdlePortTrySummonShip",super::node::level::ship),
+    ("AssignGlobalBuffBlackboardToBB",super::node::signals::assign),
+    ("GainToken",super::node::signals::gain),
+    ("BattleEventCenterEmitPluginEvt",super::node::signals::plugin),
+    ("ForceSetBattleSpeedLevel",super::node::signals::speed),
     ("RegisterMagicCircuitRoute",super::node::level::register),
     ("UnregisterMagicCircuitRoute",super::node::level::unregister),
     ("RefreshMagicCircuitRoute",super::node::level::refresh),
@@ -274,6 +308,10 @@ nodes! {
     ("ClearCharacterSp", clear_sp),
     ("ConsumeTrySetHpZeroModifier", consume),
     ("CreateBuff", create_buff),
+    ("AssignValueToBB",super::node::calculation::assign),
+    ("CalculateBlackboardValueViaParams",super::node::calculation::calculate),
+    ("IsHeal",super::node::calculation::heal),
+    ("ModifierScaleUp",super::node::calculation::scale),
     ("DamageScale", damage_scale),
     ("EmitProjectile", emit),
     ("EmitProjectileFromManagedProjectiles", from_managed),
@@ -570,7 +608,6 @@ pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
 /// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is
 /// read. The others come with P6.
 pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
-    ("WangStoneHitBehaviour", Acts(projectile::stone)),
     (
         "ProjectileTileMarkBehaviour",
         Acts(|r| projectile::tile_mark(r)),

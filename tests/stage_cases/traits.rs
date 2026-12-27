@@ -440,7 +440,7 @@ fn module_parts_use_the_ability_registry_then_check_their_templates() {
         ),
         (
             "tuye",
-            "overrideTraitDataBundle.candidates[0] template heal_scale_up[hpratio][LE].eventToActions.ON_OUTPUT_MODIFIER[0].$type",
+            "overrideTraitDataBundle.candidates[0] template heal_scale_up[hpratio][LE].eventToActions.ON_OUTPUT_MODIFIER[1].$type",
         ),
     ] {
         for level in 1..=3 {

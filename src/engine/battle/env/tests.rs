@@ -1,24 +1,25 @@
 use super::*;
-use crate::engine::battle::{
-    ability_tests, buff_tests,
-    side_tests::{DATA, advance_until, start},
+use crate::engine::{
+    Arg,
+    battle::{
+        ability_tests,
+        side_tests::{DATA, start},
+    },
+    scheduler::MAIN,
 };
-use crate::engine::scheduler::MAIN;
 use crate::stage::{
     BattleInput, Run, StoryState,
     prefab::shipped::{LEVEL_INPUTS, late_opera},
     schedule::{Action, Fragment},
 };
 use serde_json::json;
-const KEY: &str = "bindings";
+const KEY: &str = "env_016_common_summon_branch";
 fn level() -> Run {
-    let player = ability_tests::input(&[
-        ("char_284_spot", 300, (2, 2), 1),
-        ("char_500_noirc", 640, (2, 3), 1),
-    ]);
+    let mut player = ability_tests::input(&[("char_284_spot", 300, (2, 2), 1)]);
+    player.operations.clear();
     let story = StoryState::cleared("main_00-01");
     let runes = [
-        json!({"key":"env_system_new","blackboard":[{"key":"key","valueStr":KEY},{"key":"initial","value":5}]}),
+        json!({"key":"env_system_new","blackboard":[{"key":"key","valueStr":KEY},{"key":"branchId","valueStr":"pop"}]}),
     ];
     Run::load_with(
         &DATA.0,
@@ -32,84 +33,68 @@ fn level() -> Run {
     .unwrap()
 }
 #[test]
-fn wiring_environment_switch_and_numeric_tile_edges() {
-    let mut b = start(level());
-    let grid = Grid { row: 2, col: 2 };
-    let uid = b.env(KEY).unwrap().uid;
-    let time = Fp::from_float(0.5);
-    for _ in 0..2 {
-        b.mark_environment_tile(KEY, grid, 1, time);
-    }
-    b.tick_environment(time);
-    assert_eq!(b.env(KEY).unwrap().bindings.marks[&(2, 2)].previous, 2);
-    assert!(!b.tile_marked(grid, 2));
-    b.tick_environment(time);
-    assert!(b.env(KEY).unwrap().bindings.marks.is_empty());
-    b.set_rune_runtime_enabled(false, &|_| false);
-    assert_eq!(b.env(KEY).unwrap().uid, uid);
-    b.set_rune_runtime_enabled(false, &|bb| bb.text("key") == Some(KEY));
+fn wiring_shipped_environment_reuse_invalidates_the_old_handle() {
+    let mut r = level();
+    let fx = Arc::make_mut(&mut r.stage.effects);
+    let def = fx.env.remove(0);
+    fx.on_demand.insert(KEY.into(), def);
+    let mut b = start(r);
     assert!(b.env(KEY).is_none());
-    b.set_rune_runtime_enabled(true, &|_| true);
-    b.set_rune_runtime_enabled(true, &|_| true);
-    assert_eq!(b.env(KEY).unwrap().uid, uid + 1);
-    assert_eq!(b.board(b.env_board(KEY)).int("initial"), Some(5));
+    b.ensure_environment(KEY);
+    let uid = b.env(KEY).unwrap().uid;
+    assert_eq!(b.board(b.env_board(KEY)).text("branchId"), Some("pop"));
+    let c = b.clone();
+    b.remove_env(KEY);
+    b.ensure_environment(KEY);
+    assert!(b.environment(uid).is_none());
+    assert!(c.environment(uid).is_some());
+    assert_ne!(uid, b.env(KEY).unwrap().uid);
 }
 #[test]
-fn wiring_trigger_node_loads_the_environment_and_reads_the_board_result() {
-    use crate::engine::battle::node_tests::{act, run};
-    let mut b = start(level());
-    advance_until(&mut b, |b| b.operators().next().is_some());
-    let id = b.operators().next().unwrap().0;
-    for (n, result) in [(0., false), (1., true)] {
-        let event=act("TriggerEnvSystem",json!({"_envKey":KEY,"_target":"TARGET","_tryRuntimeLoad":false,"_triggerWithEvent":true,"_eventName":"skill_2_explode","_triggerWithBlackboard":true,"_readResultFromBlackboard":true})).with("value",n);
-        assert_eq!(run(&mut b, id, 0, &[event]), result);
-    }
-}
-#[test]
-fn wiring_stone_birth_counts_a_continuous_line_and_ship_uses_end_port() {
-    let mut run = level();
-    for d in &mut run.squad {
-        d.tags.push("LHPORT".into());
-        d.member.skill = 1;
-        d.member.character = "char_284_spot".into();
-    }
-    let mut b = start(run);
-    advance_until(&mut b, |b| b.operators().count() == 2);
-    let from = b.bottom(Grid { row: 2, col: 2 }).unwrap();
+fn wiring_shipped_environment_runs_global_actions_on_the_system_board() {
+    let mut r = level();
+    let key = "env_019_sandbox_1_xbaarm";
+    let file = std::path::Path::new("tests/level_inputs/envsystems/env_019_sandbox_1_xbaarm.json");
+    let effects = Arc::make_mut(&mut r.stage.effects);
     let mut bb = Blackboard::default();
-    for k in ["row", "col"] {
-        bb.put(k, crate::engine::BlackboardValue::Number(2.));
-    }
-    let board = b.boards.insert(bb);
-    b.trigger_unit_env(KEY, Some("skill_2_explode"), from, Some(&board));
-    let bb = b.board(Some(&board));
-    assert_eq!(
-        (bb.int("is_row"), bb.int("is_col"), bb.int("cnt")),
-        (Some(2), Some(0), Some(2))
-    );
-    assert!(b.port_ship(KEY, from, false));
-    let count = b.enemies().count();
-    assert!(b.port_ship(KEY, from, true));
-    assert_eq!(b.enemies().count(), count + 1);
-    assert!(
-        b.enemies()
-            .any(|(id, _)| buff_tests::keys(&b, id).contains(&"sluggish"))
-    );
-    b.withdraw(from, false, true, true);
-    assert_eq!(b.env(KEY).unwrap().bindings.stones.len(), 1);
+    bb.put("multiplier", crate::engine::BlackboardValue::Number(3.));
+    let env = crate::read::Log::load(|log| {
+        let v = log.json(file)?;
+        Env::read(
+            (&DATA.0, &LEVEL_INPUTS, effects),
+            crate::read::Field::root(log, file, &v),
+            key,
+            bb,
+        )
+    })
+    .unwrap();
+    effects.env.push(Arc::new(env));
+    let mut b = start(r);
+    let channel = b.global_board(2);
+    assert_eq!(b.board(Some(&channel)).int("multiplier"), Some(3));
+    b.remove_env(key);
+    b.emit(BattleEvent::Playing, None, Arg::Nothing);
+    assert_eq!(b.board(Some(&channel)).int("multiplier"), Some(3));
 }
 #[test]
-fn wiring_opera_unlocks_before_the_delayed_node_reads_current_parameters() {
-    let mut run = level();
-    run.stage.operas = late_opera();
-    run.stage.branches.insert(
+fn wiring_shipped_environment_dispatches_the_registered_branch() {
+    let mut r = level();
+    r.stage.branches.insert(
         "pop".into(),
         vec![Fragment {
             pre_delay: 0.,
             actions: vec![],
         }],
     );
-    let mut b = start(run);
+    let mut b = start(r);
+    b.emit(BattleEvent::Playing, None, Arg::Nothing);
+    assert!(!b.scheduler(MAIN).branch_ready("pop", false));
+}
+#[test]
+fn wiring_opera_unlocks_before_the_delayed_node_reads_current_parameters() {
+    let mut r = level();
+    r.stage.operas = late_opera();
+    let mut b = start(r);
     let mut action = |key: &str| {
         b.new_action(Action {
             key: Some(key.into()),
@@ -123,16 +108,11 @@ fn wiring_opera_unlocks_before_the_delayed_node_reads_current_parameters() {
     b.play_opera(&a);
     b.play_opera(&unknown);
     assert!(b.scheduler(MAIN).allow_summon);
-    for n in 1..=9 {
+    for n in 1..=4 {
         b.on_tick(|_, _| {});
         assert_eq!(b.scheduler(MAIN).allow_summon, n >= 3);
-        if n == 4 {
-            b.play_opera(&unknown);
-        }
-        assert_eq!(
-            b.scheduler(MAIN).branch_ready("pop", false),
-            n < 9,
-            "frame {n}"
-        );
     }
+    b.play_opera(&a);
+    b.on_tick(|_, _| {});
+    assert!(!b.scheduler(MAIN).allow_summon);
 }

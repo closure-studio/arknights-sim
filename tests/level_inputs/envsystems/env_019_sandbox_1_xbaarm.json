@@ -1,0 +1,33 @@
+{
+  "_sideType": 1,
+  "_blackboard": [],
+  "_lifeTimeSetting": {
+    "allowAutoLoad": 0,
+    "autoReleaseBehaviour": {
+      "m_FileID": 0,
+      "m_PathID": 0
+    }
+  },
+  "components": [
+    {
+      "$type": "Torappu.Battle.EmitGameEventManager",
+      "_eventBindings": [
+        {
+          "battleEvent": 2,
+          "envEvent": "game_start"
+        }
+      ]
+    },
+    {
+      "$type": "Torappu.Battle.EnvActionToGlobal",
+      "_allowNotAliveTarget": 0,
+      "_envStatus": [
+        "game_start"
+      ],
+      "_actions": {
+        "SerializedState": "[{\"_blackboardKey\":\"multiplier\",\"_bbKeyFormBb\":null,\"_channel\":\"LEVEL\",\"_value\":0.0,\"_valueBlackboardKey\":\"multiplier\",\"_addString\":false,\"_valueStr\":null,\"_overwrite\":false,\"$type\":\"Torappu.Battle.Action.Nodes+AddGlobalBlackboard\"}]",
+        "SerializedObjectReferences": []
+      }
+    }
+  ]
+}
