@@ -586,17 +586,13 @@ const BUILT: [(&str, &str); 25] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 15] = [
+const LATER: [(&str, &[&str]); 12] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
     ("projectile_chr_chen2_s2", &["SelectorForceHitBehaviour"]),
-    (
-        "projectile_chr_ines_guard_back",
-        &["AdvancedApplyDamage.$type"],
-    ),
     ("projectile_chr_lemuen_s3", &["RootTileSelector"]),
     (
         "projectile_chr_rosmon_s1",
@@ -609,11 +605,7 @@ const LATER: [(&str, &[&str]); 15] = [
     ),
     (
         "projectile_chr_yukari_s1_final",
-        &[
-            "AdvancedApplyDamage.$type",
-            "CheckUnitAlive",
-            "CreateBuffAllowAll",
-        ],
+        &["CheckUnitAlive", "CreateBuffAllowAll"],
     ),
     (
         "projectile_enemy_bdguad",
@@ -624,14 +616,6 @@ const LATER: [(&str, &[&str]); 15] = [
     (
         "projectile_enemy_sfsui_s3_ray",
         &["HarpoonMovement", "LaserHitBehaviour"],
-    ),
-    (
-        "projectile_enemy_shchmr_fire",
-        &["AdvancedApplyDamage.$type"],
-    ),
-    (
-        "projectile_enemy_shchmr_fire_damage",
-        &["AdvancedApplyDamage.$type"],
     ),
 ];
 
@@ -807,6 +791,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_bobb_s2",
         "projectile_chr_chyue_s_3",
         "projectile_chr_cqbw_s3",
+        "projectile_chr_ines_guard_back",
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_rosmon_after_shock",
@@ -817,6 +802,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_csbln",
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
+        "projectile_enemy_shchmr_fire",
+        "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",
         "projectile_rdrepair",
         "projectile_toolgun",
@@ -929,7 +916,7 @@ fn missing(why: &Failure) -> &str {
         Failure::Refused { path, rule, .. }
             if path.ends_with(".$type")
                 && rule.text()
-                    == "require a direct buff action with no projectile preprocessing" =>
+                    == "require AdvancedApplyDamage without projectile preprocessing" =>
         {
             "AdvancedApplyDamage.$type"
         }
