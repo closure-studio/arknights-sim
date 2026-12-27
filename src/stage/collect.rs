@@ -134,12 +134,18 @@ impl Shots<'_> {
                 }
                 // A prefab has a number for it.
                 let listed = members.get("loadFromDB");
-                if listed.is_some_and(|on| *on == true || *on == 1) {
-                    if let Some(key) = text("buffKey") {
-                        self.buff(log, data, key, names)?;
-                    }
+                let key = if listed.is_some_and(|on| *on == true || *on == 1) {
+                    text("buffKey")
+                } else if text("$type").map(crate::parts::node::node_name) == Some("CreateBuffById")
+                    && members.get("_loadFromBlackboard").and_then(Value::as_bool) == Some(false)
+                {
+                    text("_buffKey")
                 } else {
                     names.extend(text("templateKey").map(str::to_owned));
+                    None
+                };
+                if let Some(key) = key {
+                    self.buff(log, data, key, names)?;
                 }
                 members.values().collect()
             }
@@ -153,4 +159,108 @@ impl Shots<'_> {
 /// The nodes of an ActionArray of a prefab.
 fn nodes(members: &serde_json::Map<String, Value>) -> Option<Value> {
     serde_json::from_str(members.get("SerializedState")?.as_str()?).ok()
+}
+
+#[test]
+fn only_fixed_grants_follow_buff_ids() {
+    use super::prefab::shipped::LEVEL_INPUTS;
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let mut shots = Shots {
+        prefabs: &LEVEL_INPUTS,
+        keys: Vec::new(),
+        next: 0,
+    };
+    Log::load(|log| {
+        let mut names = Vec::new();
+        for (template, path) in [
+            (
+                "act3autochess_bond_eff_doc[aura]",
+                "/ON_BUFF_TRIGGER/1/_succeedNodes/2",
+            ),
+            ("buff_yang", "/ON_BUFF_START/0/_succeedNodes/0"),
+            ("enemy_erob_steal_energy", "/ON_BUFF_START/5/_conditionNode"),
+        ] {
+            let row = data.templates.get(log, template)?.unwrap();
+            let node = row["eventToActions"].pointer(path).unwrap();
+            shots.references(log, &data, node, &mut names)?;
+            assert!(names.is_empty(), "{template}{path}");
+        }
+        let weak = data.templates.get(log, "weak[aura]")?.unwrap();
+        shots.references(log, &data, &weak["eventToActions"], &mut names)?;
+        assert_eq!(names, ["damage_scale[input]"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn tknogi_aura_triggers_the_db_buff_only_up_to_its_hp_threshold() {
+    use crate::engine::{
+        BattleController, BuffEvent, By, DamageType, Fp, Modifier, ObjectPtr, context::AttackInfo,
+    };
+    use crate::stage::{
+        GridPosition, Input, Member, Operation, Run, prefab::shipped::LEVEL_INPUTS,
+    };
+
+    let ally = Member {
+        card: 1,
+        character: "char_281_popka".into(),
+        phase: 0,
+        level: 1,
+        favor: 0,
+        potential: 0,
+        skill: -1,
+        skill_level: 0,
+        module: None,
+    };
+    let support = Member {
+        card: 2,
+        character: "char_343_tknogi".into(),
+        phase: 2,
+        level: 80,
+        potential: 5,
+        ..ally.clone()
+    };
+    let deploy = |card, row| Operation {
+        stamp: (card as f32 / 30.).to_bits(),
+        op: 0,
+        card,
+        tile: GridPosition { row, col: 5 },
+        direction: 2,
+    };
+    let input = Input {
+        squad: vec![ally, support],
+        operations: vec![deploy(1, 3), deploy(2, 4)],
+    };
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let mut run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let [target, source] = [0_usize, 1].map(|i| {
+        b.operators()
+            .find(|(id, _)| b.unit_key(*id) == input.squad[i].character)
+            .unwrap()
+            .0
+    });
+    let by = By::Only(Some(source));
+    let aura = b.enabled_buffs(target, "tknogi_t_1", by).next().unwrap();
+    let board = b.board(b.unit(target).buffs.board(aura.uid));
+    let at = b.unit(target).max_hp() * Fp::from_float(board.number("hp_ratio").unwrap());
+    let resistance = Fp::from_float(board.number("damage_resistance").unwrap());
+    let one = Fp::from(1);
+    let info = AttackInfo::new(one, DamageType::Physical, one);
+    for (hp, protected) in [(at, true), (at + one, false)] {
+        b.unit_mut(target).hp = hp;
+        assert!(b.trigger_buffs(target, &["tknogi_t_1".into()], None, (false, false)));
+        let child = b.enabled_buffs(target, "damage_resistance", by).next();
+        assert_eq!(child.is_some(), protected);
+        assert_eq!(b.unit(target).buffs.derived(aura.uid, 0), child);
+        let mut hit = Modifier::damage(one, &info, None, ObjectPtr::new(&b, target));
+        b.raise_modifier(BuffEvent::TakeDamage, target, &mut hit);
+        assert_eq!(hit.value(), if protected { one - resistance } else { one });
+    }
 }
