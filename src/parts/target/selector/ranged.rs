@@ -104,7 +104,6 @@ struct Random {
 pub(in crate::parts) fn random(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let mut options = range_options(f)?;
     let data = Arc::make_mut(&mut options);
-    data.advanced = true;
     data.ignore_heal_free = f.truth("_ignoreHealFree")?;
     let mask = f.mask("_professionMask", PROFESSIONS)?;
     if f.truth("_needProfessionMask")? {
@@ -152,10 +151,8 @@ struct Chained {
     repeat: bool,
 }
 pub(in crate::parts) fn chained(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    let mut options = range_options(f)?;
-    Arc::make_mut(&mut options).advanced = true;
     Ok(Arc::new(Chained {
-        options,
+        options: range_options(f)?,
         count: f.whole("_maxTarget")?,
         prefix: f.truth("_useChainPrefix")?,
         exclude: f.truth("_excludeOwner")?,

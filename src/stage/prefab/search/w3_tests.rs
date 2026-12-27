@@ -323,6 +323,40 @@ fn w3_names_are_substrings_and_rest_filters_only_unblocked_targets() {
 }
 
 #[test]
+fn w3_archetto_skips_invisible_targets_in_range() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    let at = b.ability_position(id);
+    let s = selector(
+        &mut b,
+        owner,
+        "projectile/projectile_chr_archet_s1",
+        8541221419317917970,
+        &[],
+    );
+    assert_eq!(b.find_targets_at(&s, at, None).unwrap(), [id]);
+    mark(&mut b, id, "invisible", vec![Flag::Invisible]);
+    assert!(!b.find_targets_at(&s, at, None).unwrap().contains(&id));
+}
+
+#[test]
+fn w3_input_only_respects_the_prefabs_ignore_target_free() {
+    for (key, path, ignores) in [
+        ("enemy/enemy_1523_mandra", 2381605633716693809, false),
+        ("enemy/enemy_6005_llstone", 3490540531585362667, true),
+    ] {
+        let (mut b, target, _) = edited_neighbours(|_| {});
+        let owner = enemy(&b);
+        let at = b.ability_position(target);
+        let s = selector(&mut b, owner, key, path, &[]);
+        assert_eq!(b.find_targets_at(&s, at, Some(target)).unwrap(), [target]);
+        mark(&mut b, target, "invisible", vec![Flag::Invisible]);
+        let found = b.find_targets_at(&s, at, Some(target)).unwrap();
+        assert_eq!(found.contains(&target), ignores, "{key}");
+    }
+}
+
+#[test]
 fn w3_invalid_parameters_name_the_shipped_field() {
     for (key, path, field, bad) in [
         (
