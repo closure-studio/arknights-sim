@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 pub(in crate::parts) mod linked;
+pub(in crate::parts) mod ranged;
 
 /// Of SourceApplyWay.
 pub(in crate::parts) const MELEE: u8 = 1;
@@ -358,7 +359,15 @@ impl SelectorClass for Tagged {
 
 /// AdvancedSelector.
 #[derive(Debug)]
-struct Plain(Advanced, Option<EnemyOptions>);
+struct Plain(Advanced, Filter);
+#[derive(Debug)]
+enum Filter {
+    Basic,
+    Enemy(EnemyOptions),
+    Name(String),
+    Blocker,
+    Extra { count: i32, random: bool },
+}
 
 #[derive(Debug)]
 struct EnemyOptions {
@@ -446,7 +455,7 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
         no_combat: f.truth("_excludeInCombat")?,
         visible: f.truth("_excludeDisappeared")?,
     };
-    Ok(Arc::new(Plain(base, Some(options))))
+    Ok(Arc::new(Plain(base, Filter::Enemy(options))))
 }
 
 #[derive(Debug)]
@@ -514,7 +523,22 @@ impl SelectorClass for StackCount {
 }
 
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    Ok(Arc::new(Plain(Advanced::read(f)?, None)))
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Basic)))
+}
+pub(in crate::parts) fn by_id(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::Name(f.word("_filterID")?.unwrap_or_default()),
+    )))
+}
+pub(in crate::parts) fn blocker(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Blocker)))
+}
+pub(in crate::parts) fn extra_target(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let base = Advanced::read(f)?;
+    let count = f.whole("_additionalNum")?;
+    let random = f.truth("_randomSelectTarget")?;
+    Ok(Arc::new(Plain(base, Filter::Extra { count, random })))
 }
 
 impl SelectorClass for Plain {
@@ -522,7 +546,11 @@ impl SelectorClass for Plain {
         true
     }
     fn read_board(&self, board: &Blackboard) -> Given {
-        self.0.given(board)
+        let mut given = self.0.given(board);
+        if matches!(self.1, Filter::Extra { .. }) {
+            given.ratios.0 = board.number("prob").map(Fp::from_float);
+        }
+        given
     }
     fn ignores_hit_range(&self) -> bool {
         self.0.ignores_hit_range
@@ -530,14 +558,74 @@ impl SelectorClass for Plain {
     fn takes_camouflaged(&self) -> bool {
         self.0.takes_camouflaged
     }
+    /// 2AFEDC8: a current blocker is taken directly, even outside the range.
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let selector = b.selector(s);
+        let most = selector.given.most;
+        let first = selector
+            .owner
+            .lock(b)
+            .filter(|&id| matches!(self.1, Filter::Blocker) && b.is_enemy(id))
+            .and_then(|id| b.blocker(id));
+        if matches!(self.1, Filter::Blocker) && most <= usize::from(first.is_some()) {
+            return Some(first.into_iter().collect());
+        }
+        let mut found = b.search_range(s, at)?;
+        self.post_filter(b, s, &mut found);
+        if let Some(first) = first {
+            found.retain(|&id| id != first);
+            found.insert(0, first);
+            found.truncate(most);
+        }
+        Some(found)
+    }
     fn post_filter(
         &self,
         battle: &mut BattleController,
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
+        if let Filter::Name(key) = &self.1 {
+            found.retain(|&id| battle.unit_key(id).contains(key));
+        }
+        // 2AC0D08: roll even on an empty search, before filtering full-HP candidates.
+        if let Filter::Extra { count, random } = self.1 {
+            let selector = battle.selector(own);
+            let Some(by) = battle.selector_owner(selector) else {
+                found.clear();
+                return;
+            };
+            let mut most = selector.given.most;
+            let prob = selector.given.ratios.0.unwrap_or_default().as_float();
+            if self.0.limit.is_some() && battle.random_imp().dice(prob).hit {
+                most = most.saturating_add_signed(count as isize);
+            }
+            battle.rank(
+                found,
+                self.0.sort,
+                &by,
+                if random { MOST as usize } else { most },
+            );
+            if random && !found.is_empty() {
+                let head = found.remove(0);
+                battle.rank(
+                    found,
+                    sorts(14).expect("RANDOM"),
+                    &by,
+                    most.saturating_sub(1),
+                );
+                found.insert(0, head);
+            }
+            return;
+        }
         // 2ABA9E0 removes non-enemies and filters before the ordinary sort and limit.
-        if let Some(o) = &self.1 {
+        if let Filter::Enemy(o) = &self.1 {
             found.retain(|&id| {
                 if !enemy_matches(battle, id, o.levels, o.motion, o.way, o.none) {
                     return false;
@@ -622,9 +710,36 @@ struct Blocked {
     /// `_limitedMaxTargetNumToBlockedCnt`, with the least that its block count then counts as: one, or none
     /// with `_allowZeroBlockCntLimit` (2BF911C).
     least: Option<i32>,
+    rest: Option<Rest>,
+}
+#[derive(Debug)]
+struct Rest {
+    tag: Option<String>,
+    buff: Option<String>,
+    flag: Option<crate::engine::Flag>,
 }
 
+pub(in crate::parts) fn rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let flag = if f.truth("_hasPriorAbnormalFlag")? {
+        Some(
+            super::options::flag(f, "_priorAbnormalFlag")?
+                .ok_or_else(|| f.reject("_priorAbnormalFlag", Scope("require an abnormal flag")))?,
+        )
+    } else {
+        f.ignore(crate::read::Unused::Native, &["_priorAbnormalFlag"]);
+        None
+    };
+    let rest = Rest {
+        tag: f.word("_postSortTag")?,
+        buff: f.word("_excludeBuffKey")?,
+        flag,
+    };
+    read_blocked(f, Some(rest))
+}
 pub(in crate::parts) fn blocked_or_advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_blocked(f, None)
+}
+fn read_blocked(f: &mut dyn Fields, rest: Option<Rest>) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f);
     let limited = f.truth("_limitedMaxTargetNumToBlockedCnt");
     let zero = f.truth("_allowZeroBlockCntLimit");
@@ -632,6 +747,7 @@ pub(in crate::parts) fn blocked_or_advanced(f: &mut dyn Fields) -> Result<Arc<dy
     Ok(Arc::new(Blocked {
         base: base?,
         least: limited?.then_some(least),
+        rest,
     }))
 }
 
@@ -675,12 +791,45 @@ impl SelectorClass for Blocked {
         // 2AC66A4.
         if battle.selector(own).taken.len() < most {
             let mut others = battle.search_range(own, at).unwrap_or_default();
-            self.base.post_filter(battle, own, &mut others);
+            if self.rest.is_some() {
+                self.post_filter(battle, own, &mut others);
+            } else {
+                self.base.post_filter(battle, own, &mut others);
+            }
             battle.selector_mut(own).taken.extend(others);
         }
         let taken = &mut battle.selector_mut(own).taken;
         taken.truncate(most);
         Some(std::mem::take(taken))
+    }
+    /// 2AC8AEC: these stable passes apply only to the non-blocked tail.
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        let Some(rest) = &self.rest else {
+            return;
+        };
+        let selector = b.selector(s);
+        let Some(by) = b.selector_owner(selector) else {
+            found.clear();
+            return;
+        };
+        let mut most = selector.given.most;
+        if let Some((id, least)) = by.id.zip(self.least) {
+            most = most.min(b.block_cnt(id).max(least) as usize);
+        }
+        b.rank(found, self.base.sort, &by, MOST as usize);
+        if let Some(tag) = &rest.tag {
+            found.sort_by_key(|&id| !has_tag(b, id, tag));
+        }
+        if let Some(key) = &rest.buff {
+            found.retain(|&id| b.enabled_buffs(id, key, By::Anyone).next().is_none());
+        }
+        if let Some(flag) = rest.flag {
+            found.sort_by_key(|&id| !b.unit(id).has(flag));
+        }
+        if self.base.taunt_last {
+            found.sort_by_key(|&id| -b.unit(id).taunt());
+        }
+        found.truncate(most);
     }
     /// ValidateTarget 2AC86BC and 2AC7710.
     fn validates(&self, battle: &mut BattleController, own: &SelectorRef, id: InstanceId) -> bool {
@@ -1037,11 +1186,20 @@ impl SelectorClass for Latest {
 /// The options that a RangeSelector itself serializes.
 fn range_options(f: &mut dyn Fields) -> Result<Arc<OptionsData>> {
     use super::options::{CATEGORIES, SIDES, motion};
-    Ok(Arc::new(OptionsData {
-        side: f.mask("_targetSide", SIDES)? as u8,
-        motion: motion(f, "_targetMotion")?,
-        category: f.mask("_targetCategory", CATEGORIES)?,
-        ignore_target_free: f.truth("_ignoreTargetFree")?,
+    let mut options = basic_options(
+        f.mask("_targetSide", SIDES)? as u8,
+        motion(f, "_targetMotion")?,
+        f.mask("_targetCategory", CATEGORIES)?,
+    );
+    options.ignore_target_free = f.truth("_ignoreTargetFree")?;
+    Ok(Arc::new(options))
+}
+fn basic_options(side: u8, motion: (bool, bool), category: i32) -> OptionsData {
+    OptionsData {
+        side,
+        motion,
+        category,
+        ignore_target_free: false,
         advanced: false,
         any_side: false,
         excluded_buffs: Vec::new(),
@@ -1055,7 +1213,7 @@ fn range_options(f: &mut dyn Fields) -> Result<Arc<OptionsData>> {
         contained_flag: None,
         professions: 0,
         purpose: 0,
-    }))
+    }
 }
 
 /// NearestRangeSelector: those nearest to where it searches.

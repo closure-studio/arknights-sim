@@ -148,6 +148,14 @@ fn read_selector(
     let read = find(SELECTORS, name).ok_or_else(|| f.reject(name, Scope("not registered")))?;
     awakes(f, h, component.owner);
     let d = &component.data;
+    if d.declares("_maxTargetModifier")
+        && ability::reference(f, h, d, "_maxTargetModifier")?.is_some()
+    {
+        return Err(f.reject(
+            "_maxTargetModifier",
+            Scope("require a chain without a target count modifier"),
+        ));
+    }
     let mut class = read(&mut Raw(f, d))?;
     if d.declares("_validatorFilterSettings") {
         let field = "_validatorFilterSettings";
@@ -229,8 +237,15 @@ fn read_selector(
         name,
         rule,
     );
-    // Awake 2B18FF4. Only a RangeSelector serializes how many it takes, but for the two that hide it.
-    let hides = ["AdvancedProjectileSelector", "InputTargetOnlySelector"].contains(&name);
+    // Awake 2B18FF4: a RangeSelector owns its geometry independently of a serialized limit.
+    let hides = matches!(
+        name,
+        "AdvancedProjectileSelector"
+            | "InputTargetOnlySelector"
+            | "EmptyRangeSelector"
+            | "ChainedSelector"
+            | "RandomSelector"
+    );
     let ranged = !d.declares("_rangeSelectorsList")
         && (d.declares("_limitTargetNum") || hides)
         && (!d.declares("_selectorGroup")

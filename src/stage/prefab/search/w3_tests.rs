@@ -27,7 +27,7 @@ fn selector(
         board: Default::default(),
         purpose: 0,
         range: RangeOptions {
-            id: None,
+            id: Some("0-1".into()),
             radius: -1.,
         },
     };
@@ -159,6 +159,157 @@ fn w3_validator_entries_have_independent_side_and_inversion() {
         );
         assert_eq!(b.validates(&s, id), expected);
     }
+}
+
+fn set_number(b: &mut BattleController, s: &SelectorRef, key: &str, value: f32) {
+    let mut board = crate::engine::Blackboard::default();
+    board.put(key, crate::engine::BlackboardValue::Number(value));
+    b.read_selector_board(s, &board);
+}
+
+#[test]
+fn w3_ansel_rolls_even_when_empty_and_bldsk_appends_self_after_shuffle() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        a,
+        "character/char_212_ansel",
+        -7984748191914207913,
+        &[],
+    );
+    assert!(b.selector(&s).class.can_exclude());
+    b.unit_mut(a).hp = b.unit(a).max_hp() / Fp::from(5);
+    b.unit_mut(c).hp = b.unit(c).max_hp() / Fp::from(2);
+    let mut random = b.random_imp().clone();
+    assert_eq!(pick(&mut b, &s, &[c, a]), [a]);
+    set_number(&mut b, &s, "prob", 1.);
+    assert!(pick(&mut b, &s, &[]).is_empty());
+    assert_eq!(pick(&mut b, &s, &[c, a]), [a, c]);
+    random.next();
+    random.next();
+    let s = selector(&mut b, a, "skill/skchr_bldsk_2", 5932946623601271549, &[]);
+    assert!(b.selector(&s).range.is_some());
+    assert_eq!(pick(&mut b, &s, &[a]), [a]);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c, a]);
+    assert_eq!(b.random_imp().next(), random.next());
+}
+
+#[test]
+fn w3_hidden_limits_keep_their_own_geometry_and_chain_history_is_local() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        a,
+        "character/char_4134_cetsyr",
+        -113357077588508454,
+        &[],
+    );
+    assert!(b.selector_contains(&s, b.ability_position(a), false));
+    assert!(!b.selector_contains(&s, (100., 100.), false));
+    assert!(b.find_targets(&s).unwrap().is_empty());
+    let from = enemy(&b);
+    for (repeat, expected) in [(0, vec![a, c]), (1, vec![a, c, a])] {
+        let s = selector(
+            &mut b,
+            from,
+            "projectile/projectile_leizi",
+            -7247933102297145595,
+            &[("_fixAllowRepetitionIfNoTarget", json!(repeat))],
+        );
+        set_number(&mut b, &s, "max_target", 3.);
+        for _ in 0..2 {
+            assert_eq!(
+                b.find_targets_at(&s, b.ability_position(a), None).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    b.release_from_blocker(id);
+    b.add_blockee(owner, id);
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_4039_horn",
+        -6715448339084035197,
+        &[],
+    );
+    let other = selector(
+        &mut b,
+        id,
+        "enemy/enemy_10049_pcaptn",
+        8243518343137425493,
+        &[],
+    );
+    assert!(b.selector(&other).class.can_exclude());
+    assert_eq!(b.find_targets(&s).unwrap(), [id]);
+    assert!(b.selector_holds(&s, id));
+    assert_eq!(
+        b.find_targets_at(&other, (100., 100.), None).unwrap(),
+        [owner]
+    );
+    b.release_from_blocker(id);
+    assert!(!b.selector_holds(&s, id));
+    assert!(b.find_targets(&s).unwrap().is_empty());
+    assert!(
+        b.find_targets_at(&other, (100., 100.), None)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn w3_names_are_substrings_and_rest_filters_only_unblocked_targets() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    for (key, expected) in [("201_moe", vec![owner]), ("201_MOE", vec![])] {
+        let s = selector(
+            &mut b,
+            id,
+            "enemy/enemy_1276_telex",
+            3157177861073936012,
+            &[("_filterID", json!(key))],
+        );
+        assert!(b.selector(&s).class.can_exclude());
+        assert_eq!(pick(&mut b, &s, &[owner, other]), expected);
+    }
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_362_saga",
+        -2866180541724576699,
+        &[],
+    );
+    assert!(b.selector(&s).class.can_exclude());
+    assert_eq!(pick(&mut b, &s, &[id]), [id]);
+    mark(&mut b, id, "cripple", vec![]);
+    assert!(pick(&mut b, &s, &[id]).is_empty());
+    b.hold(owner, &[id]);
+    assert_eq!(b.find_targets(&s).unwrap(), [id]);
+}
+
+#[test]
+fn w3_dangling_selector_settings_report_the_entry() {
+    let key = "enemy/enemy_10016_sggint";
+    Shipped::sample(
+        key,
+        &[("_validatorFilterSettings", json!([[[0, 0], 1, 0]]))],
+        |_, _, h| {
+            let errors = Faults::read(|f| super::selector(f, h, Some(598058282926809880), false))
+                .err()
+                .unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|(field, _)| field == "_validatorFilterSettings[0].validator")
+            );
+        },
+    );
 }
 
 #[test]
