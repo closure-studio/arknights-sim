@@ -159,8 +159,9 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
     fn always(&self, _: &BattleController, _: &AbilityRef) -> bool {
         false
     }
-    fn precast(&self, _: &BattleController, _: &AbilityRef) -> bool {
-        false
+    /// Only three classes replace that of AbilityStandard (268E3C4), and a group itself casts no spell.
+    fn precast(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        b.ability(a).cast.spells == 0
     }
     fn escape(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         jobs(b, a).escape
@@ -731,7 +732,8 @@ impl Plan for Selectable {
         if let Some(i) = jobs(b, a).selected.filter(|_| self.sub_precast) {
             return b.at_precast(&child(b, a, i));
         }
-        false
+        // 30AC78C.
+        b.ability(a).cast.spells == 0
     }
     fn escape(&self, b: &BattleController, a: &AbilityRef) -> Fp {
         self.escape_index
