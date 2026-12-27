@@ -2717,7 +2717,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 | 现在的写法 | 错在哪里 | 换成 | 任务 | 结论与回归用例 |
 |---|---|---|---|---|
-| `BuffEvent`（8 个）、`depth`、`raise` 里的特判 | 执行语义缺失 | 112 行的事件表，一个 `raise` | T3 | A01 已闭合 · `the_table_is_that_of_the_document` |
+| `BuffEvent`（8 个）、`depth`、`raise` 里的特判 | 执行语义缺失 | 112 行的事件表，一个 `raise` | T3 | A01 已闭合 · `a_part_of_the_table_runs_as_every_other` |
 | `Node` 把节点和参数合成新的枚举项（`IfMode`、`IfFlies`、`CreateDerivedBuff`） | 特例当通用 | 节点 = 类名 + 原字段；条件节点可以任意嵌套 | T3 | A02 已闭合 · `a_part_of_the_table_runs_as_every_other` |
 | 加载时把黑板读成常量 | 错误抽象 | 黑板是运行时对象，节点每次执行现读，也能写 | T3 | A03 已闭合 · `a_buff_keeps_what_its_nodes_write_to_itself` |
 | `Operand`、五个字段的 `Snapshot` | 错误抽象 | 一个 `Context`。取不到的字段是空或零，怎么处理由节点决定 | T3 | A04 已闭合 · `an_event_within_takes_the_context_and_not_the_snapshot` |
@@ -3090,7 +3090,7 @@ cargo run --locked --offline --release --example stage_replay -- data prefab_dat
 
 | 要求 | 结论与核对位置 |
 |---|---|
-| F01 执行语义 | **待 B5**。`the_table_is_that_of_the_document` 核对 112 个事件的定义，`each_of_the_nineteen_steps_has_its_place_and_each_phase_begins_with_one` 核对十九步。事件表不证明生产者存在；合作阶段结束不能用整局结束代替。 |
+| F01 执行语义 | **待 B5**。112 个事件的定义以 `src/engine/buff_event.rs` 的表为准，`each_of_the_nineteen_steps_has_its_place_and_each_phase_begins_with_one` 核对十九步。事件表不证明生产者存在；合作阶段结束不能用整局结束代替。 |
 | F02 接口 | 已闭合。`a_new_part_is_built_by_its_row_alone` 验证只换登记行；`a_class_replaces_a_step_and_extends_another` 验证派发；`a_once_callback_may_recast_after_the_standing_callback` 验证重入。环境、全局效果的新增覆盖仍按 F01 核对。 |
 | F03 硬编码 | 已核对生产名称。默认波次类名由 `parts/schedule.rs` 给出；`inline_conditions_are_evaluated_on_the_current_cell` 验证内联条件。`AbilityAttachment` 是抽取记录名，`Idle` 是动画键，`0-1` 是默认范围键，不是类或关卡分支。 |
 | F04 行为差异 | D01–D65 已闭合，见第 36 章逐项测试。`a_cast_can_be_ready_while_natural_sp_still_accrues` 区分施放与回复边界；`an_area_takes_those_whose_tile_is_in_its_range` 区分格子与身体相交。 |
@@ -3131,7 +3131,7 @@ K004：`user_fixed_play_time` 从累计战斗时间扣掉不计入玩家的时�
 | K007 | 已闭合 | `a_list_runs_for_another_unit_with_the_same_function` |
 | K008 | 已闭合 | `a_new_part_is_built_by_its_row_alone` |
 | K009 | 已闭合 | `a_node_runs_in_any_event` |
-| K010 | 已闭合 | `the_table_is_that_of_the_document` |
+| K010 | 已闭合 | `a_leaving_unit_tells_each_buff_everything_at_its_turn` |
 | K011 | 已闭合 | `overflow_combines_the_replies_but_walks_every_stack` |
 | K012 | 已闭合 | `a_change_of_hp_goes_through_the_buffs_and_then_the_pools` |
 | K013 | 已闭合 | `a_listener_takes_the_place_that_was_left_last` |

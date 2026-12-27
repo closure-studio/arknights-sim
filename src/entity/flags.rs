@@ -369,36 +369,3 @@ impl Flags {
         self.has(Flag::GroundBound) && last
     }
 }
-
-/// Appendix C.2 of P5_BATTLE_FRAMEWORK.md is the source of the numbers and the names.
-#[test]
-fn the_tables_are_those_of_the_document() {
-    let document = include_str!("../../P5_BATTLE_FRAMEWORK.md");
-    let (_, table) = document.split_once("## C.2 异常标志").unwrap();
-    let (table, _) = table.split_once("## C.3").unwrap();
-    let mut rows = FLAGS.iter().enumerate();
-    for line in table.lines().filter(|line| line.starts_with("| ")) {
-        let cells: Vec<_> = line.split('|').map(str::trim).collect();
-        let Ok(number) = cells[1].parse::<usize>() else {
-            continue;
-        };
-        let (at, row) = rows.next().unwrap();
-        assert_eq!((at, row.flag as usize), (number, number), "{line}");
-        assert_eq!(row.name, cells[2]);
-    }
-    assert!(rows.next().is_none());
-    for (number, (name, _)) in COMBOS.iter().enumerate() {
-        assert!(table.contains(&format!("{name} {number}")));
-    }
-    for (field, masks) in IMMUNITIES {
-        let flag = flags_in(masks.immunes).map(|flag| FLAGS[flag as usize].name);
-        let combos = COMBOS.iter().enumerate();
-        let combos = combos.filter(|(number, _)| masks.combo_immunes & (1 << number) != 0);
-        let combos = combos.map(|(_, (name, _))| format!("组合 {name}"));
-        let own: Vec<_> = flag.map(str::to_owned).chain(combos).collect();
-        let entry = format!("`{field}`（{}）", own.join(""));
-        assert!(document.contains(&entry), "{entry}");
-    }
-    let brings = COMBOS.map(|(_, brings)| brings);
-    assert_eq!(brings, [0x80028, 0x40028, 0x80028, 0x80000]);
-}

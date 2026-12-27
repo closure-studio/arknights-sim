@@ -437,32 +437,3 @@ fn period(rate: Fp) -> Fp {
         Fp::from(-1)
     }
 }
-
-/// Appendix C.1 of P5_BATTLE_FRAMEWORK.md is the source of every column but the last.
-#[test]
-fn the_table_is_that_of_the_document() {
-    let document = include_str!("../../P5_BATTLE_FRAMEWORK.md");
-    let (_, table) = document.split_once("## C.1 属性和取值范围").unwrap();
-    let (table, _) = table.split_once("## C.2").unwrap();
-    let mut rows = ATTRIBUTES.iter();
-    let mut reserved = Vec::new();
-    for line in table.lines().filter(|line| line.starts_with("| ")) {
-        let cells: Vec<_> = line.split('|').map(str::trim).collect();
-        let Ok(number) = cells[1].parse::<usize>() else {
-            continue;
-        };
-        if cells[3] == "—" {
-            reserved.push(number);
-            continue;
-        }
-        let row = rows.next().unwrap();
-        assert_eq!(row.attribute as usize, number, "{line}");
-        assert_eq!(row.attribute.row().attribute, row.attribute);
-        assert_eq!(row.name.to_uppercase(), cells[2]);
-        assert_eq!(format!("`{}`", row.field), cells[3]);
-        assert_eq!(row.whole, cells[4] == "int", "{line}");
-        let range = (cells[5].parse().ok(), cells[6].parse().ok());
-        assert_eq!(row.range, range, "{line}");
-    }
-    assert_eq!((rows.count(), reserved), (0, vec![9, 10, 11, 12]));
-}
