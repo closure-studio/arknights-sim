@@ -423,6 +423,20 @@ fn only_values_that_native_reads_are_refused() {
             &long,
         ),
         (reveng, "HpRatioToggleChecker", "_restoreDelay", &long),
+        (reveng, "HpRatioToggleChecker", "_minHpRatio", &long),
+        (reveng, "HpRatioToggleChecker", "_maxHpRatio", &long),
+        (
+            (Character, "char_4019_ncdeer", "Heal"),
+            "UpdateHealScaleByTraitData",
+            "_defaultValue",
+            &long,
+        ),
+        (
+            (Character, "char_4019_ncdeer", "Heal"),
+            "UpdateHealScaleByTraitData",
+            "_defaultEPHealRatioValue",
+            &long,
+        ),
         (dyfire, SHOTS, "_ignoredProjectileEvents", &json!([-1])),
         (dyfire, SHOTS, "_ignoredProjectileEvents", &json!([6, 7])),
     ] {
@@ -671,6 +685,7 @@ fn only_the_fp_overrides_that_an_ability_reads_must_fit() {
     for (kind, key, class, field) in [
         (Enemy, "enemy_1009_lurker", TOGGLE, "delay"),
         (Enemy, "enemy_1025_reveng", TOGGLE, "delay"),
+        (Enemy, "enemy_1025_reveng", TOGGLE, "hp_ratio"),
         (Character, "char_4019_ncdeer", "Heal", "ep_heal_ratio"),
     ] {
         let mut board = Blackboard::default();

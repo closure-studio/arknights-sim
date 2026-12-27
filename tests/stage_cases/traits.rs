@@ -228,6 +228,25 @@ fn a_trait_that_no_run_executes_is_refused_by_its_field() {
     }
 }
 
+#[test]
+fn a_heal_requires_representable_scales_on_the_trait_board() {
+    let id = "char_4019_ncdeer";
+    let mut cut = FIXTURE.clone();
+    cut[CHARS][id] = crate::common::shipped(CHARS, id);
+    let mut squad = input(&[id], &[]);
+    squad.squad[0] = crate::skills::member(id, 0, 0, 1);
+    let run = |cut: &Value| {
+        let root = Root::write(cut);
+        Run::load(&root.data(), ID, &PREFABS, &squad)
+    };
+    run(&cut).unwrap();
+    for key in ["heal_scale", "ep_heal_ratio"] {
+        cut[CHARS][id]["trait"]["candidates"][0]["blackboard"] = json!([{"key":key,"value":3e9}]);
+        let error = run(&cut).err().unwrap().to_string();
+        assert!(error.contains(key), "{error}");
+    }
+}
+
 /// Its buff starts all the same (2B6D664-A4).
 #[test]
 fn a_trait_without_data_loads_with_its_buff() {

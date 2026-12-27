@@ -111,6 +111,7 @@ pub(in crate::stage) struct Graph {
     pub direction: Vec<usize>,
     pub bodies: Vec<Vec<usize>>,
     pub flow: Vec<super::flow::Formula>,
+    pub trait_heal: bool,
 }
 
 use crate::parts::{SelectorSource, TRIGGERS, find};
@@ -473,6 +474,10 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
         direction,
         bodies,
         flow,
+        trait_heal: h
+            .components
+            .values()
+            .any(|c| c.name == "Torappu.Battle.Abilities.UpdateHealScaleByTraitData"),
         modes,
         abilities: others,
         talents,

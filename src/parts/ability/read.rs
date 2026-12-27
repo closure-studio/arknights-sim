@@ -94,6 +94,13 @@ impl Row<'_> {
     fn text(&mut self, key: &'static str) -> Result<String> {
         Ok(self.word(key)?.unwrap_or_default())
     }
+    fn fp_number(&mut self, key: &'static str) -> Result<f32> {
+        let value = self.real(key)?;
+        if !crate::parts::buff::in_range(value) {
+            return Err(self.reject(key, Data("require binary32 within FP range")));
+        }
+        Ok(value)
+    }
     fn event(&mut self, key: &'static str) -> Result<AbilityEvent> {
         AbilityEvent::ALL
             .get(self.whole(key)? as usize)
@@ -1220,8 +1227,8 @@ pub(in crate::parts) fn trait_heal(r: &mut Row<'_>) -> Result<Behaviour> {
         (true, true) => scale::HealKind::ElementNode,
     };
     Ok(Arc::new(scale::TraitHeal {
-        default: r.real("_defaultValue")?,
-        default_element: r.real("_defaultEPHealRatioValue")?,
+        default: r.fp_number("_defaultValue")?,
+        default_element: r.fp_number("_defaultEPHealRatioValue")?,
         kind,
         overwrite: r.truth("_overwrite")?,
     }))
@@ -1263,10 +1270,11 @@ pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
 }
 pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     r.check_fp_override("delay")?;
+    r.check_fp_override("hp_ratio")?;
     let initial = r.truth("_initialToggle")?;
     Ok(Arc::new(checker::HpRatio {
-        min: r.real("_minHpRatio")?,
-        max: r.real("_maxHpRatio")?,
+        min: r.fp_number("_minHpRatio")?,
+        max: r.fp_number("_maxHpRatio")?,
         board_min: r.truth("_loadMinHpRatioFromBlackboard")?,
         below_max: r.truth("_useLTForMax")?,
         delay: r.seconds("_restoreDelay")?,

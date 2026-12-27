@@ -278,6 +278,21 @@ impl Talents {
             // 2B5CE00: the row as it is, without what the talents and the flow make of it for a trait ability.
             combat.trait_board = row.map(|c| Arc::new(c.board.blackboard.clone()));
         }
+        // 3150A78 reads both scales from the final trait board, not the board of the heal.
+        if let Some(board) = combat.trait_board.as_ref().filter(|_| graph.trait_heal) {
+            for key in ["heal_scale", "ep_heal_ratio"] {
+                if board
+                    .number(key)
+                    .is_some_and(|v| !crate::parts::buff::in_range(v))
+                {
+                    return Err(log.refuse(
+                        file,
+                        format!("squad[{}].{}.trait.blackboard[{key}]", m.card, m.character),
+                        Data("require binary32 within FP range"),
+                    ));
+                }
+            }
+        }
         Ok((result, combat))
     }
 }
