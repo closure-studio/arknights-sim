@@ -225,7 +225,7 @@ pub(crate) struct Mode {
     pub trigger: Option<TriggerRef>,
     pub generals: Vec<AbilityRef>,
     pub dynamics: Vec<Dynamic>,
-    pub animations: Arc<[(Arc<str>, Arc<str>)]>,
+    pub animations: Arc<[super::AnimationHook]>,
 }
 impl Mode {
     /// UnitMode.Active 2BCBDC4. A single component in two slots is attached only once.

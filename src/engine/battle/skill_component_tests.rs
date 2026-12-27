@@ -355,6 +355,181 @@ fn a_stun_protects_only_an_affecting_suspendable_skill() {
 }
 
 #[test]
+fn remote_reason_is_checked_after_availability_and_not_visibility() {
+    let (mut b, id) = charged();
+    b.skill_mut(id).config.cost = 10;
+    b.unit_mut(id).sp.set(Fp::from(10));
+    let fields = Arc::make_mut(&mut b.skill_mut(id).fields);
+    fields.switch = false;
+    fields.hidden = true;
+    b.skill_mut(id).state.manual_only = true;
+    assert!(!b.op_trig_skill(id, true, false));
+    let act = super::node_tests::shipped_act("trigger_token_skill", "TriggerTokenSkill");
+    assert!(run(&mut b, id, 0, &[act]));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(10));
+    let mut fork = b.clone();
+    b.skill_mut(id).state.manual_only = false;
+    assert!(b.op_trig_skill(id, true, false));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+    fork.character_mut(id).skill = None;
+    assert!(!fork.op_trig_skill(id, true, false));
+    assert_eq!(fork.unit(id).sp.value(), Fp::from(10));
+}
+
+#[test]
+fn burst_discard_uses_one_child_and_unlocks_after_the_main_callback() {
+    use super::ability_component_tests::{animated, assignment};
+    use super::search_tests::{part, trigger, triggers};
+    use crate::parts::ability::group::{Group, Selectable, Selection};
+    use crate::parts::behaviour::counter::EventCounter;
+    use crate::parts::{SKILLS, find};
+    let (mut b, id) = charged();
+    let class = part(
+        &json!({"_burstOnOverload":false,"_finishSkillWithProgress":true,"_canDiscardRemainingCount":true,"_fetchFromMainAttack":true,"_fromMainRawAttack":false,"_modeIndex":0,"_useExtraModeProgress":false}),
+        find(SKILLS, "BurstCastSkill").unwrap(),
+    );
+    let slot = || Selection {
+        input: false,
+        trigger_direct: false,
+    };
+    let mut group = spec(Group {
+        plan: Arc::new(Selectable {
+            slots: vec![slot()],
+            burst: Some((slot(), vec![grant("burst", 1)].into())),
+            index: 0,
+            sequential: false,
+            first_changed: false,
+            follow: false,
+            reset: false,
+            reset_cd: false,
+            extend: true,
+            check_always: false,
+            sub_precast: false,
+            current_only: true,
+            escape_index: None,
+        }),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: true,
+        escape: false,
+    });
+    group.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+    group.behaviours.push(Arc::new(EventCounter {
+        event: crate::entity::AbilityEvent::SpellOn,
+        alternate: false,
+        maximum: 5,
+        cost: 1,
+        repeat: false,
+        after_end: true,
+        immediate: false,
+        attack_finish: false,
+        wait_period: false,
+        recover_limit: None,
+    }));
+    let t = triggers(&mut b, id, |s| {
+        trigger(s, "AlwaysTrigger", json!({}), None, vec![])
+    });
+    let parts = b.make_abilities(id, &[spec(animated()), spec(animated()), group]);
+    let a = &parts[2];
+    b.give_ability(a, id, &assignment());
+    b.attach_ability(a, id, false);
+    b.unit_mut(id).modes[0].attack = Some(a.clone());
+    b.unit_mut(id).modes[0].trigger = Some(t);
+    b.skill_mut(id).class = class.clone();
+    class.init(&mut b, id);
+    assert!(b.cast_skill(id, false));
+    assert!(class.use_skill(&mut b, id));
+    assert!(b.ability(&parts[1]).cast.active && !b.ability(&parts[0]).cast.active);
+    assert_eq!(keyed(&b, id, "burst").len(), 1);
+    assert_eq!(class.progress(&b, id), Some(Fp::from(1)));
+    let mut fork = b.clone();
+    assert!(!class.before(&mut b, id, Channel::Attack, a));
+    assert!(!class.discardable(&b, id));
+    let main = b.main_skill(id);
+    let finish = b.ability(&main).on_finish.clone().unwrap();
+    finish(&mut b, &main, FinishReason::Interrupted, false);
+    assert!(b.skill(id).state.waiting_end);
+    assert!(class.before(&mut b, id, Channel::Attack, a));
+    assert!(!class.before(&mut fork, id, Channel::Attack, a));
+}
+
+#[test]
+fn projectile_chant_waits_for_arrival_and_interrupt_cancels_the_grant() {
+    use super::search_tests::{Finder, part};
+    use crate::entity::{Animation, Timeline};
+    use crate::parts::{SKILL_BEHAVIOURS, find, skill::BehaviourReader};
+    let mut b = alone(SPOT, &[], |r| {
+        use super::projectile_tests::{made, simple};
+        r.shots
+            .insert("chant".into(), Arc::new(made("chant", simple(30.), vec![])));
+    });
+    run_to(&mut b, 40);
+    let id = only(&b);
+    fill(&mut b, id);
+    let BehaviourReader::Stages(read, _) =
+        find(SKILL_BEHAVIOURS, "ChantWithProjectileBeforeSkill").unwrap()
+    else {
+        unreachable!()
+    };
+    let class = part(
+        &json!({"_animation":{"beginAnim":"takeoff","loopAnim":"wait","endAnim":"land"},"_suspendableWhenMainChant":false,"_suspendableWhenExtraChant":false,"_finishBuffWhenSkillEnd":true,"_projectileKey":"chant","_mountPointType":2,"_finishWhenProjectileInvalid":true,"_afterEndAnim":"after","_interruptProjectileOnEndAnim":true}),
+        |f| read(f, [0, 0, 0]),
+    );
+    let s = Finder::circle(2., json!({})).give(&mut b, id);
+    let tiles = Some(crate::entity::SelectorId(
+        b.unit(id).selectors.iter().position(|v| *v == s).unwrap(),
+    ));
+    b.skill_mut(id).behaviours.push((
+        class,
+        BehaviourData {
+            tiles,
+            buffs: vec![grant("after", 5)],
+            ..Default::default()
+        },
+    ));
+    Arc::make_mut(&mut b.skill_mut(id).board).put("chant_duration", Value::Number(0.1));
+    for key in ["takeoff", "wait", "land", "after"] {
+        let t = Some(Arc::new(Timeline {
+            duration: if key == "after" { 0.2 } else { 1. / 30. },
+            markers: Arc::default(),
+        }));
+        Arc::make_mut(&mut b.unit_mut(id).clips).0.insert(
+            key.into(),
+            Arc::new(Animation {
+                faces: [t.clone(), t, None],
+                mounts: Default::default(),
+                speed: 1.,
+                looping: false,
+            }),
+        );
+    }
+    assert!(b.op_trig_skill(id, false, false));
+    assert!(b.skill(id).state.chanting());
+    run_to(&mut b, 42);
+    let p = b
+        .shots()
+        .into_iter()
+        .next()
+        .expect("launched after takeoff");
+    let mut interrupted = b.clone();
+    interrupted.stop_skill(id);
+    let mut missing = b.clone();
+    missing.stop_shot(p.lock(&missing).unwrap());
+    run_to(&mut b, 45);
+    assert!(b.skill(id).state.chanting());
+    b.shot_mut(p.lock(&b).unwrap()).reached = true;
+    run_to(&mut b, 48);
+    assert_eq!(keyed(&b, id, "after").len(), 1);
+    for other in [&mut interrupted, &mut missing] {
+        run_to(other, 48);
+        assert!(keyed(other, id, "after").is_empty());
+    }
+    run_to(&mut b, 58);
+    assert!(!b.skill(id).state.chanting() && keyed(&b, id, "after").is_empty());
+}
+
+#[test]
 fn ammunition_is_latched_capped_discarded_and_reset_by_the_tick() {
     use crate::entity::AbilityEvent;
     use crate::parts::behaviour::counter::{Count, EventCounter};

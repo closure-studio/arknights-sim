@@ -27,7 +27,12 @@ pub(super) fn still(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Points>
         let below = &f.below(&format!("{}.", short(c.name)));
         let points = match kind {
             Still::Empty => empty(below, h, c),
-            Still::Mesh => mesh(below, h, c),
+            Still::Mesh => mesh(below, h, c, false),
+            Still::Scene => {
+                // 26B5C14: without a scene water animator there is no clip or transition to start.
+                c.data.ignore(Unused::Native, &["_transitions"]);
+                mesh(below, h, c, true)
+            }
         }?;
         c.data.close(below);
         Ok(points)
@@ -217,7 +222,7 @@ pub(super) fn single(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Ch
 }
 
 /// 26AA744 to 26ABD08. Without a node its muzzle, hit point and head are its foot, which is its first renderer.
-fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points> {
+fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>, scene: bool) -> Checked<Points> {
     let shown = [
         "_changeableRenders",
         "activeObjInsteadEnableRender",
@@ -278,7 +283,7 @@ fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points>
         }
         Ok(moves)
     });
-    let moves = rows.map_err(|_| f.reject("_animations", Data("require an array")))?;
+    let moves = rows.map_err(|_| f.reject("_animations", Data("require an array")))? && !scene;
     let turns = truth("_enableRotate")?;
     let known = |at: &[f32; 3]| !moves && !(turns && (at[0] != 0. || at[1] != 0.));
     let at = |node: Option<usize>| node.and_then(|node| placed(h, c.owner, node)).filter(known);

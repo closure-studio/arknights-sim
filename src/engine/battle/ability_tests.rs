@@ -97,7 +97,11 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
             };
             let slots = &unit.modes[unit.mode];
             let name = b.anim_key(ability).unwrap();
-            let clip = unit.clips.resolve(&name, &slots.animations).unwrap().faces[0]
+            let clip = unit
+                .clips
+                .resolve(&name, &slots.animations, |_| None)
+                .unwrap()
+                .faces[0]
                 .as_ref()
                 .unwrap();
             (

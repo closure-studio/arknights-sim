@@ -142,6 +142,18 @@ impl Talents {
                 ))
             }))?;
             let discard = load(part.discard.clone())?;
+            for &(i, ref tiles) in &part.tiles {
+                let entry = &mut behaviours[i];
+                entry.1.tiles = Some(tiles.set_up(Arc::make_mut(&mut combat.searches)));
+                if let Some(key) = entry
+                    .0
+                    .chant()
+                    .and_then(|c| c.shot.as_ref())
+                    .and_then(|shot| shot.key.as_deref())
+                {
+                    templates.projectile(key, &board, user)?;
+                }
+            }
             let prefab = prefabs.skill(key).expect("selected skill");
             for sub in &prefab.sub {
                 let Some(row) = parameters.keyed(&sub.key) else {

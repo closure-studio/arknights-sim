@@ -26,6 +26,9 @@ pub(crate) struct RacingData(pub Vec<DynamicAbility>);
 #[derive(Debug)]
 pub(super) struct Racing;
 impl UnitClass for Racing {
+    fn only_unbalanced(&self, _: &B, _: I) -> bool {
+        false
+    }
     fn base(&self) -> Option<&dyn UnitClass> {
         Some(&EnemyClass)
     }

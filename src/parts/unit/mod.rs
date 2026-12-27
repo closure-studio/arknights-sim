@@ -114,6 +114,9 @@ pub(crate) const UNITS: &[(&str, UnitKind, UnitReader)] = &[
         Football::read,
     ),
     ("Torappu.Battle.EnemyRistar", UnitKind::Enemy, Ristar::read),
+    ("Torappu.Battle.MarblesLikeEnemy", UnitKind::Enemy, |_| {
+        Ok(Arc::new(bounce::Marbles))
+    }),
     ("Torappu.Battle.BounceEnemy", UnitKind::Enemy, |_| {
         Ok(Arc::new(Bounce))
     }),

@@ -355,6 +355,64 @@ fn a_once_callback_may_recast_after_the_standing_callback() {
 }
 
 #[test]
+fn face_changes_sync_progress_and_the_first_live_hook_wins() {
+    use crate::entity::{Animation, AnimationHook, Marker, Timeline};
+    #[derive(Debug)]
+    struct Level;
+    impl crate::engine::GameMode for Level {
+        fn animation_level(&self, _: &BattleController, k: &str) -> Option<i32> {
+            (k == "event").then_some(1)
+        }
+    }
+    let (mut b, id) = owner();
+    let face = |frames: f32, hit: f32| {
+        Some(Arc::new(Timeline {
+            duration: frames / 30.,
+            markers: vec![(hit / 30., Marker::Attack)].into(),
+        }))
+    };
+    let clips = Arc::make_mut(&mut b.unit_mut(id).clips);
+    clips.1 = Some(true);
+    clips.0.insert(
+        "base".into(),
+        Arc::new(Animation {
+            faces: [face(6., 2.), None, face(9., 5.)],
+            mounts: Default::default(),
+            speed: 1.,
+            looping: false,
+        }),
+    );
+    clips.0.insert(
+        "other".into(),
+        Arc::new(Animation {
+            faces: [face(12., 2.), None, None],
+            mounts: Default::default(),
+            speed: 1.,
+            looping: false,
+        }),
+    );
+    let level = |n| AnimationHook {
+        when: Some(("event".into(), n)),
+        pairs: vec![["base".into(), "other".into()]],
+    };
+    b.unit_mut(id).modes[0].animations = vec![level(1)].into();
+    b.face_to(id, (1., 0.), true, false);
+    assert_eq!(b.play_at_speed(id, "base", 1.), Some(6. / 30.));
+    let active = |b: &BattleController| b.unit(id).playback.as_ref().unwrap().face.clone();
+    assert_eq!(active(&b).markers[0].0, 2. / 30.);
+    b.tick_animation(id, 2. / 30.);
+    let mut fork = b.clone();
+    fork.face_to(id, (0., -1.), true, false);
+    assert_eq!(fork.clip_time(id, "base").unwrap().0, 9. / 30.);
+    assert_eq!(active(&fork).markers[0].0, 5. / 30.);
+    assert!((fork.unit(id).playback.as_ref().unwrap().elapsed - 0.1).abs() < 1e-6);
+    assert_eq!(active(&b).duration, 6. / 30.);
+    b.mode = Arc::new(Level);
+    assert_eq!(b.clip_time(id, "base").unwrap().0, 12. / 30.);
+    b.unit_mut(id).modes[0].animations = vec![level(2)].into();
+    assert_eq!(b.clip_time(id, "base").unwrap().0, 6. / 30.);
+}
+#[test]
 fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_frame() {
     let (mut b, id) = owner();
     let mut s = animated();
@@ -371,7 +429,7 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
             Arc::new(Animation {
                 speed: 1.,
                 looping: false,
-                faces: [Some(t.clone()), Some(t)],
+                faces: [Some(t.clone()), Some(t), None],
                 mounts: Default::default(),
             }),
         );
@@ -618,7 +676,7 @@ fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
     Arc::make_mut(&mut b.unit_mut(id).clips).0.insert(
         "multi".into(),
         Arc::new(Animation {
-            faces: [Some(timeline.clone()), Some(timeline)],
+            faces: [Some(timeline.clone()), Some(timeline), None],
             looping: false,
             speed: 1.,
             mounts: Default::default(),
@@ -1154,6 +1212,7 @@ fn loop_group_increments_before_picking_and_selectable_does_not_fall_through() {
         })
         .collect();
     let plan = group::Selectable {
+        burst: None,
         slots,
         index: 0,
         sequential: true,

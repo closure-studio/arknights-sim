@@ -28,6 +28,7 @@ enum Action {
     Update(bool),
     Selector(String, bool, i32, Option<String>),
     Trigger(bool),
+    Token(bool),
     /// Whom it is cast on, and whether that is the source of the projectile if there is nobody.
     Auto(bool, Option<(ActionTargetType, bool)>),
     Sp {
@@ -88,6 +89,7 @@ readers! {
     };
     mark(n,"_target")=>Action::Mark(n.bool("_markInBlackboard")?);
     modify_board(n,"_targetType")=>Action::Update(n.bool("_updateSkillAbilitySelector")?);
+    token(n,"_hostType")=>Action::Token(n.bool("_isAutoSkill")?);
     trigger(n,"_targetType")=>Action::Trigger(n.bool("_checkBeforeTrigger")?);
     auto(n,"_targetType")=>{
         let input=if n.bool("_useInputTarget")? {
@@ -171,11 +173,30 @@ impl ActionNode for Node {
                     b.inherit_reborn_hp(id, hp);
                 }
             }
+            Action::Token(auto) => {
+                if !b.is_character(id) {
+                    return false;
+                }
+                // 32AAF38–32AB02C: a snapshot of the links, not a fold over cast results.
+                for unit in b.token_or_host(id).collect::<Vec<_>>() {
+                    if *auto {
+                        if b.skill_available(unit)
+                            && b.skill(unit).kind == crate::stage::SkillType::Auto
+                        {
+                            b.skill(unit).class.clone().use_skill(b, unit);
+                        }
+                    } else {
+                        b.op_trig_skill(unit, true, false);
+                    }
+                }
+            }
             _ if !b.has_skill(id) => return false,
             Action::Duration(types) => return types.contains(&b.skill(id).duration_type),
             Action::Pending => b.skill_mut(id).state.pending_appear = true,
             Action::Range(mode) => b.skill_mut(id).ranges.index = *mode,
             Action::Free(value) => b.skill_mut(id).state.free = *value,
+            // 32AD8B0: only a cast skill has the manual-only latch.
+            Action::Manual(_) if b.skill(id).fields.remote.is_none() => return false,
             Action::Manual(value) => b.skill_mut(id).state.manual_only = *value,
             Action::Overload => return b.force_overload(id),
             Action::Trigger(check) => {

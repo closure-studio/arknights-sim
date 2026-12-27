@@ -400,6 +400,15 @@ impl BattleController {
             .map_or(0., |tile| self.map().tile(tile).rise)
     }
 
+    // 2BA196C/2BA1A54 update the displayed height now, not on the next tick.
+    pub(crate) fn set_height_offset(&mut self, id: InstanceId, target: f32, instant: bool) {
+        let root = instant.then(|| self.tile_rise(id));
+        let enemy = self.enemy_mut(id);
+        enemy.height.offset(target, root);
+        if instant {
+            enemy.high = -target;
+        }
+    }
     /// SetEnemyLevitateOffset 2BA1A94.
     pub(crate) fn raise_height(&mut self, id: InstanceId, offset: f32) {
         let grounded = self.enemy(id).unit.has(Flag::GroundBound);
@@ -417,7 +426,9 @@ impl BattleController {
         let data = Arc::clone(&game.stage.routes.get(&route).data);
         let anchor = game.stage.map.anchor();
         let drawn = game.map_random.vector2(data.spawn_random_range);
+        let only = self.only_unbalanced(id);
         let enemy = self.enemy_mut(id);
+        enemy.only_unbalanced = only;
         enemy.unit.side = side;
         let offset = enemy.set_out(&data, anchor, drawn);
         enemy.unit.block = BlockManager::new(enemy.prefab.blocks, data.mode, false);
@@ -484,6 +495,18 @@ impl BattleController {
         stage.routes.generate(&stage.map, data)
     }
 
+    pub(crate) fn nearest_endpoint(
+        &mut self,
+        from: GridPosition,
+        start: bool,
+        mode: MotionMode,
+        avoid: bool,
+    ) -> Option<(GridPosition, RouteRef)> {
+        let stage = &mut self.running_game().stage;
+        stage
+            .routes
+            .nearest(&stage.map, from, start, mode, avoid, stage.ignore_start)
+    }
     pub(crate) fn routes_mut(&mut self) -> &mut crate::stage::route::Routes {
         &mut self.running_game().stage.routes
     }

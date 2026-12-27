@@ -21,8 +21,9 @@ pub(crate) struct TriggerData {
 }
 
 /// A trigger in a battle.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Trigger {
+    pub own: crate::entity::States,
     pub class: Arc<dyn TriggerClass>,
     pub owner: ObjectPtr,
     pub selector: Option<SelectorRef>,
@@ -97,6 +98,7 @@ impl BattleController {
     ) -> TriggerRef {
         let ticker = FrameTicker::new(class.period());
         self.triggers.insert(Trigger {
+            own: Default::default(),
             class,
             owner,
             selector,

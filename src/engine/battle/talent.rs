@@ -119,6 +119,7 @@ impl BattleController {
                 }
                 let entry = &mut self.unit_mut(id).talents[i];
                 entry.valid = rows[i].is_some();
+                entry.own = Default::default();
                 if let Some(row) = &rows[i] {
                     entry.probability = row.class.probability(&row.data.board);
                     entry.spec = row.clone();
@@ -131,10 +132,14 @@ impl BattleController {
                     entry.owner = false;
                 }
             }
+            let entry = &self.unit(id).talents[i];
+            if entry.valid {
+                entry.spec.class.clone().assign(self, id, i);
+            }
             let t = &self.unit(id).talents[i];
             if t.valid
                 && t.spec.mode.is_none_or(|m| m == self.unit(id).mode)
-                && (!dummy || t.spec.dummy)
+                && (!dummy || t.spec.class.attach_in_dummy(&t.spec))
             {
                 self.mount_talent(id, i, true);
             }

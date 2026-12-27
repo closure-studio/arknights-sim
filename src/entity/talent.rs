@@ -7,6 +7,10 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn assign(&self, _: &mut BattleController, _: InstanceId, _: usize) {}
+    fn attach_in_dummy(&self, spec: &TalentSpec) -> bool {
+        spec.dummy
+    }
     fn hold(&self, _: &mut BattleController, _: crate::engine::CardRef, _: &TalentSpec) {}
     fn deck_modifier(&self) -> Option<&dyn super::card::DeckModifier> {
         None
@@ -77,6 +81,7 @@ pub(crate) struct TalentSpec {
 
 #[derive(Clone)]
 pub(crate) struct TalentInstance {
+    pub own: super::States,
     pub spec: TalentSpec,
     pub valid: bool,
     pub owner: bool,
@@ -88,6 +93,7 @@ pub(crate) struct TalentInstance {
 impl TalentInstance {
     pub fn new(spec: TalentSpec) -> Self {
         Self {
+            own: Default::default(),
             probability: spec.class.probability(&spec.data.board),
             spec,
             valid: true,

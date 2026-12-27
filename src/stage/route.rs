@@ -188,6 +188,7 @@ impl Route {
 #[derive(Clone, Default)]
 pub(crate) struct Routes {
     all: Heap<Route>,
+    endpoints: [Option<Vec<GridPosition>>; 2],
     pub(crate) level: Vec<Option<RouteRef>>,
     pub(crate) extra: Vec<Option<RouteRef>>,
     pub(crate) runtime: BTreeMap<u32, RouteRef>,
@@ -201,6 +202,50 @@ pub(crate) struct Routes {
 impl Routes {
     pub(crate) fn get(&self, route: &RouteRef) -> &Route {
         self.all.get(route)
+    }
+
+    pub(crate) fn set_start(&mut self, route: &RouteRef, at: GridPosition) -> GridPosition {
+        std::mem::replace(
+            &mut Arc::make_mut(&mut self.all.get_mut(route).data).start,
+            at,
+        )
+    }
+    // 2971FE4 sorts the same cached list each time, so earlier ties affect later requests.
+    pub(crate) fn nearest(
+        &mut self,
+        map: &TileMap,
+        from: GridPosition,
+        start: bool,
+        mode: MotionMode,
+        avoid: bool,
+        ignore_start: bool,
+    ) -> Option<(GridPosition, RouteRef)> {
+        let slot = usize::from(start);
+        let candidates = self.endpoints[slot].get_or_insert_with(|| {
+            (0..map.height as i32)
+                .flat_map(|row| (0..map.width as i32).map(move |col| GridPosition { row, col }))
+                .filter(|&p| {
+                    let tile = map.tile(p);
+                    if start {
+                        tile.starts
+                    } else {
+                        tile.key.contains("tile_end")
+                    }
+                })
+                .collect()
+        });
+        let distance = |p: &GridPosition| from.row.abs_diff(p.row) + from.col.abs_diff(p.col);
+        crate::sort::legacy_sort(candidates, |a, b| distance(a).cmp(&distance(b)));
+        for i in 0..candidates.len() {
+            let end = self.endpoints[slot].as_ref().unwrap()[i];
+            let mut data = RouteData::new(mode, from, end);
+            data.every_checkpoint = true;
+            let route = self.generate(map, data);
+            if self.get(&route).reachable(map, avoid, ignore_start) {
+                return Some((end, route));
+            }
+        }
+        None
     }
 
     /// GenerateRuntimeRoute (296DE88).
@@ -689,6 +734,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn endpoint_order_survives_ties_but_not_across_clones() {
+        let mut map = TileMap::open(5, 5);
+        let (blocked, left, right) = (at(1, 2), at(2, 0), at(2, 4));
+        for p in [blocked, left, right] {
+            map.tile_mut(p).key = "special_tile_end_1".into();
+        }
+        map.tile_mut(blocked).passable = 0;
+        map.tile_mut(blocked).goes = [0, 0];
+        let mut routes = Routes::default();
+        let nearest = |r: &mut Routes, p| {
+            r.nearest(&map, p, false, MotionMode::Walk, true, false)
+                .unwrap()
+                .0
+        };
+        // The legacy partition swaps equal keys too.
+        assert_eq!(nearest(&mut routes, at(2, 2)), right);
+        let mut fork = routes.clone();
+        assert_eq!(nearest(&mut fork, at(2, 1)), left);
+        assert_eq!(nearest(&mut fork, at(2, 2)), right);
+        assert_eq!(nearest(&mut routes, at(2, 2)), left);
+        assert_eq!(
+            routes.endpoints[0].as_deref().unwrap(),
+            [blocked, left, right]
+        );
+    }
     #[test]
     fn a_wall_hides_the_end_and_an_obstacle_only_for_those_who_avoid_it() {
         let mut map = TileMap::open(1, 3);

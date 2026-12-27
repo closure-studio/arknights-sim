@@ -596,6 +596,69 @@ fn a_range_loads_the_boxes_that_its_ability_names() {
 }
 
 #[test]
+fn stack_filter_resets_per_selector_not_on_board_assignment() {
+    let (mut b, id, [one, two]) = field([(5., 4.), (5., 3.5)]);
+    let class = crate::stage::prefab::shipped::stack_selector();
+    let finder = Finder::new(class.clone(), round(2.));
+    let select = finder.give(&mut b, id);
+    let other = finder.give(&mut b, id);
+    let key = "ubtower_warning_mask[target]";
+    for (unit, new) in [(one, true), (two, true), (two, false), (two, false)] {
+        assert_eq!(
+            b.bring(unit, None, super::buff_service_tests::stacking(key))
+                .is_some(),
+            new
+        );
+    }
+    let mut found = vec![one, two];
+    class.post_filter(&mut b, &select, &mut found);
+    assert_eq!(found, [two]);
+    let mut fork = b.clone();
+    let mut found = vec![two];
+    class.post_filter(&mut fork, &select, &mut found);
+    assert!(found.is_empty());
+    let count = |b: &BattleController, s: &SelectorRef| {
+        b.selector(s)
+            .own
+            .get::<crate::parts::target::selector::Count>()
+            .0
+    };
+    assert_eq!(
+        (count(&b, &select), count(&b, &other), count(&fork, &select)),
+        (1, 0, 3)
+    );
+    fork.read_selector_board(&select, &Blackboard::default());
+    assert_eq!(count(&fork, &select), 3);
+    let (_, opts) = finder.add(&mut Searches::default());
+    fork.reset_selector(&select, &opts, None);
+    assert_eq!(count(&fork, &select), 0);
+}
+#[test]
+fn hp_ratio_locks_on_its_second_comparison_until_reset() {
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let t = triggers(&mut b, id, |data| {
+        crate::stage::prefab::shipped::shipped_trigger(
+            "enemy/enemy_1602_blksnk2",
+            3190551401864503806,
+            data,
+        )
+    });
+    let opts = b.targeting(&b.channel(id, super::ability::Channel::Attack).unwrap());
+    b.reset_trigger(&t, &opts);
+    let max = b.unit(id).max_hp();
+    b.unit_mut(id).hp = max * Fp::from_float(0.6);
+    assert!(b.search_trigger(&t, false));
+    assert!(b.trigger_contains(&t, (99., 99.)) && b.trigger_target(&t).is_none());
+    b.unit_mut(id).hp = max * Fp::from_float(0.4);
+    assert!(!b.search_trigger(&t, true));
+    b.unit_mut(id).hp = max * Fp::from_float(0.6);
+    let mut fork = b.clone();
+    fork.reset_trigger(&t, &opts);
+    assert!(!b.search_trigger(&t, true));
+    assert!(fork.search_trigger(&t, false));
+}
+
+#[test]
 fn parallel_extends_children_before_its_own_range() {
     let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
     let mut searches = Searches::clone(&b.unit(id).searches);
@@ -621,11 +684,13 @@ fn parallel_extends_children_before_its_own_range() {
     assert_eq!(*calls.lock().unwrap(), [Some(id); 4]);
     let class = tiles(json!({}), json!({"_ignoreHitRange":true})).class;
     let left = Finder::new(class.clone(), square((0., 0.5), (0.9, 1.9))).give(&mut b, id);
-    let right = Finder::new(class, square((0., 1.5), (0.9, 1.9))).give(&mut b, id);
+    let right = Finder::new(class, square((0., 2.), (0.9, 0.9))).give(&mut b, id);
     b.selector_mut(&s).children = vec![left, right];
     b.selector_mut(&s).range = None;
     b.selector_mut(&s).given.most = 3;
     assert_eq!(b.find_tiles(&s), [tile(3, 5), tile(4, 5), tile(5, 5)]);
+    b.selector_mut(&s).given.most = 2;
+    assert_eq!(b.find_tiles_at(&s, (4., 3.)), [tile(3, 4), tile(4, 4)]);
 }
 
 #[test]

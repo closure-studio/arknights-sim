@@ -6,7 +6,40 @@ use crate::entity::{
 use std::sync::Arc;
 
 #[derive(Default)]
+pub(super) struct Three {
+    fallback: bool,
+    names: BTreeMap<String, [String; 3]>,
+}
+impl Three {
+    pub(super) fn read(d: &mut dyn crate::read::Fields) -> Checked<Self> {
+        let mut this = Self {
+            fallback: d.truth("_enableAnimationFaceFallback")?,
+            ..Default::default()
+        };
+        if d.truth("_enableFaceAnimNameReplace")? {
+            d.each("_faceAnimNameReplaces", &mut |p| {
+                let Some(name) = p.word("animName")? else {
+                    return Ok(());
+                };
+                let names = [
+                    name,
+                    p.word("backAnimName")?.unwrap_or_default(),
+                    p.word("downAnimName")?.unwrap_or_default(),
+                ];
+                for name in names.iter().filter(|n| !n.is_empty()) {
+                    this.names.insert(name.clone(), names.clone());
+                }
+                Ok(())
+            })?;
+        } else {
+            d.ignore(crate::read::Unused::Native, &["_faceAnimNameReplaces"]);
+        }
+        Ok(this)
+    }
+}
+#[derive(Default)]
 pub(super) struct Animations {
+    pub(super) three: Option<Three>,
     /// What each animation key plays: the first row of `_animations` that has it.
     rows: BTreeMap<String, Row>,
     /// By animation name: those of the rows and of the bake and spine records.
@@ -277,15 +310,29 @@ impl Animations {
         Ok(())
     }
 
+    fn face_clip(&self, name: &str, i: usize) -> &ClipData {
+        let Some(row) = self.three.as_ref().and_then(|three| three.names.get(name)) else {
+            return &self.clips[name];
+        };
+        self.clips
+            .get(&row[i])
+            .filter(|c| c.times.get(i).is_some_and(Option::is_some))
+            .unwrap_or_else(|| self.clips.get(&row[0]).unwrap_or(&self.clips[name]))
+    }
     pub(super) fn runtime(&self, skeleton: &Graphic) -> Clips {
-        let mut table = Clips::default();
+        let mut table = Clips(BTreeMap::new(), self.three.as_ref().map(|v| v.fallback));
         for (key, row) in &self.rows {
             let Some((name, _)) = &row.plays else {
                 continue;
             };
-            let clip = &self.clips[name];
-            let mut faces = [None, None];
-            for (i, &face) in self.faces.unwrap_or_default().iter().enumerate() {
+            let mut faces = [None, None, None];
+            let labels = if self.three.is_some() {
+                &["Front", "Back", "Down"][..]
+            } else {
+                self.faces.unwrap_or_default()
+            };
+            for (i, &face) in labels.iter().enumerate() {
+                let clip = self.face_clip(name, i);
                 let Some(&Some(duration)) = clip.times.get(i) else {
                     continue;
                 };
@@ -304,7 +351,20 @@ impl Animations {
             let kinds = (0..Body::MOUNTS as u8).map(MountKind);
             let mounts = kinds
                 .filter_map(|kind| {
-                    let faces = self.mounts(clip, kind)?;
+                    let faces = if self.three.is_some() {
+                        labels
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &face)| {
+                                self.face_clip(name, i)
+                                    .mounts
+                                    .get(&(kind.0, face.to_owned()))?
+                                    .clone()
+                            })
+                            .collect::<Option<Vec<_>>>()?
+                    } else {
+                        self.mounts(&self.clips[name], kind)?
+                    };
                     let other = self.elsewhere.iter().find(|(own, _)| *own == kind);
                     let graphic = other.and_then(|(_, frame)| frame.as_ref());
                     let graphic = graphic.unwrap_or(skeleton).clone();
@@ -361,12 +421,14 @@ impl Animations {
             }
         }
         let mut seen = BTreeSet::new();
+        let three = self.three.is_some();
         for (name, time) in clips(file, v) {
             let clip = self.clip_mut(name);
             clip.times.resize(face + 1, None);
             clip.times[face] = time;
             if !seen.insert(name)
-                || !time.is_some_and(|t| clip.duration.replace(t).is_none_or(|old| old == t))
+                || !time
+                    .is_some_and(|t| clip.duration.replace(t).is_none_or(|old| three || old == t))
             {
                 let rule = Data("require matching positive finite durations");
                 clip.invalid.get_or_insert(("duration", rule));
@@ -387,6 +449,7 @@ impl Animations {
     }
 
     fn events(&mut self, file: &Path, v: &Value) {
+        let three = self.three.is_some();
         for event in v["events"].as_array().into_iter().flatten() {
             let [face, name] = [0, 1].map(|i| event[i].as_str().unwrap_or_default());
             let clip = self.clip_mut(name);
@@ -419,7 +482,9 @@ impl Animations {
                 || event[2].as_array().map(Vec::len) != Some(1)
                 || event[3] != serde_json::json!(["OnAttack"])
                 || !t.is_ok_and(|t| {
-                    t.is_finite() && t > 0. && clip.event.replace(t).is_none_or(|old| old == t)
+                    t.is_finite()
+                        && t > 0.
+                        && clip.event.replace(t).is_none_or(|old| three || old == t)
                 })
             {
                 let rule = Abilities("require one matching OnAttack per face");
@@ -491,6 +556,24 @@ fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
 
 /// Of the hit points and muzzles, only the hit points of Meteor and Toddifons have a z other than 0; no
 /// record has a z that varies.
+#[test]
+fn a_face_alias_only_replaces_an_animation_present_on_that_skeleton() {
+    let fields = serde_json::json!({"_enableAnimationFaceFallback":true,"_enableFaceAnimNameReplace":true,"_faceAnimNameReplaces":[{"animName":"Attack","backAnimName":"Fire","downAnimName":"Launch"}]});
+    let three = Log::load(|log| {
+        let mut fields = crate::read::Field::root(log, Path::new("test"), &fields).object()?;
+        Three::read(&mut fields)
+    })
+    .unwrap();
+    let mut data = Animations {
+        three: Some(three),
+        ..Default::default()
+    };
+    data.clip_mut("Attack").times = vec![Some(0.2), Some(0.2), None];
+    data.clip_mut("Launch").times = vec![None, None, Some(0.3)];
+    assert_eq!(data.face_clip("Launch", 0).times[0], Some(0.2));
+    assert_eq!(data.face_clip("Attack", 1).times[1], Some(0.2));
+    assert_eq!(data.face_clip("Attack", 2).times[2], Some(0.3));
+}
 #[test]
 fn each_axis_of_a_mount_point_is_one_constant_or_a_sample_per_frame() {
     let read = |frames: u32, data: &[f32]| {

@@ -11,8 +11,8 @@ use std::path::Path;
 /// Its only prefab, enemy_1236_bouncy_3, has a collider with a material that is not exported.
 const WITHOUT_MATERIAL: [&str; 1] = ["BounceEnemy"];
 
-/// The movement controller of the race is separate from the unit's spawn and dynamic assignment.
-const OF_OTHER_UNITS: [&str; 1] = ["RacingEnemy"];
+/// The movement controllers of races and marbles are separate from the unit and talent readers.
+const OF_OTHER_UNITS: [&str; 2] = ["RacingEnemy", "MarblesLikeEnemy"];
 
 /// Every class of the tables that only enemies use is read from a shipped prefab, with all that its unit has at
 /// its root. The abilities and the nodes beside it are another question, which `GameData::load_enemy` answers.
@@ -65,13 +65,9 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     let none: Vec<_> = none.copied().collect();
     // The shared animator table also serves devices (trap_207_mufrwl, trap_409_xbwood, trap_444_xbexbi).
     // No enemy declares this class; an enemy that declared it but failed to load would be a regression.
-    assert!(!read.contains_key("MeshChangeableAnimator"));
-    let mut expected = [
-        &WITHOUT_MATERIAL[..],
-        &OF_OTHER_UNITS,
-        &["MeshChangeableAnimator"],
-    ]
-    .concat();
+    let devices = ["MeshChangeableAnimator", "Act12SideTideCtrlAnimator"];
+    assert!(devices.iter().all(|key| !read.contains_key(key)));
+    let mut expected = [&WITHOUT_MATERIAL[..], &OF_OTHER_UNITS, &devices].concat();
     expected.sort_unstable();
     let mut none = none;
     none.sort_unstable();

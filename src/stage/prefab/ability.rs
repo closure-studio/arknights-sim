@@ -384,7 +384,10 @@ impl AbilityRow for Row<'_, '_, '_> {
         let own = class(self.c) == Some("AnimatedActionToOwnerAbility")
             || matches!(
                 name,
-                "_passiveBuffs" | "_unmanagedBuffsWhenToggleOn" | "_buffsWhenToggleOff"
+                "_passiveBuffs"
+                    | "_unmanagedBuffsWhenToggleOn"
+                    | "_buffsWhenToggleOff"
+                    | "_buffBeforeBurstAttackToOwner"
             )
             || name == "_buffs"
                 && !matches!(
@@ -523,13 +526,18 @@ impl AbilityRow for Row<'_, '_, '_> {
             .data
             .get(name)
             .map_err(|_| self.f.reject(name, Data("require an array of abilities")))?;
-        let entries = array
-            .elements()
-            .map_err(|_| self.f.reject(name, Data("require an array of abilities")))?;
+        let entries = if name == "_burstAttack" {
+            vec![array]
+        } else {
+            array
+                .elements()
+                .map_err(|_| self.f.reject(name, Data("require an array of abilities")))?
+                .collect()
+        };
         let mut selections = Vec::new();
-        for (i, entry) in entries.enumerate() {
+        for (i, entry) in entries.into_iter().enumerate() {
             let path = self.f.below(&format!("{name}[{i}]."));
-            let (index, trigger) = if name == "_abilityConfigs" {
+            let (index, trigger) = if matches!(name, "_abilityConfigs" | "_burstAttack") {
                 let mut raw = Raw(&path, &entry);
                 entry.flags(&path, Abilities, &[("_checkInputTargetInTrigger", 0)]);
                 selections.push(group::Selection {

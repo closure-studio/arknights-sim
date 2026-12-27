@@ -1179,6 +1179,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 敌人技能
 
+节点 `TriggerEnemySkill`（`0x3368540`）先按 `_ownerType` 取敌人，用当前黑板的 `skill_name` 或组件的 `_skillName` 找技能。只在开关要求时检查启用与就绪。强制用技能的选择器时取首个结果，否则取 `_targetType`；没有目标时另看能否直接施放。清除麻痹、打断上次攻击在 `trigger_enemy_skill` 之前（`0x336894C`），不用玩家技能的门槛。见 `enemy_commands_apply_to_the_selected_units`。
+
 是能力外面的一层条件，不是干员的技能。技力用敌人本体的。
 
 - **可用**，依次查：启用 → 技能冷却 → 能力就绪 → 次数 → 没被沉默或晕眩（可以忽略）→ 宿主允许用技能 → 技力 ≥ 花费（精确比较）→ 触发器。
@@ -1221,6 +1223,10 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 走一步
 
+**就近改道和传送**。`stage/route.rs` 的 `Routes::nearest` 分开缓存起点标志为真的格和键含 `tile_end` 的格。按到当前格的曼哈顿距离在原列表上重排，旧排序会互换等距项；逐个生成路线再验可达（`0x2971FE4`、`0x29720E8`）。`EnemyChangeRouteToStartTile`、`EnemyChangeRouteToEndTile` 选中后改道，不接管试走的句柄。要求独立路线时先复制再改。见 `endpoint_order_survives_ties_but_not_across_clones` 和 `nearest_routes_use_the_live_grid_and_do_not_change_a_siblings_cursor`。
+
+`Transport`（`0x33650A4`）交换前先分别记路线、检查点下标、位置和朝向。消失中的敌人取下一处 `APPEAR_AT_POS`（`0x297C0B0`）；单向传送先让目标现身，再送来源。
+
 原版：`Enemy::_MoveByCursor` `0x2B89244`。
 
 1. 缚地：置悬停，返回。
@@ -1245,6 +1251,10 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - 缚地翻转时，先脱离阻挡者，再通知 Buff 和地块。
 
 ### 强制位移
+
+`UnitClass::only_unbalanced`（敌人槽 216）在物理重置时决定是否关闭实体碰撞体（`0x2B89FD4`）。普通敌人只在失衡时参与，`RacingEnemy`、`MarblesLikeEnemy` 在失衡外也能参与（`0x29F345C`、`0x2BB5B1C`）。仍用 `Enemy::solid` 和原接触处理，不增加一次碰撞。赛车、弹珠的移动控制器是另一项。
+
+高度控制器保存的是 z。`AddHeightOffsetToSpine`（`0x3350434`）设置时直接写值，相对变化从原目标减去该值；`AdjustEnemyHeightToRootTile`（`0x33506FC`）从初始高度和脚下格重算。立即变化同时写当前值、显示高度和格子升降量；否则等下次更新。不是 `at_once`（`0x2BA1708`）。见 `height_offset_writes_now_or_on_the_next_tick`。
 
 - 只有失衡中的敌人才开启碰撞体（`0x2B78EAC`）。碰到别的单位的事件来自物理的新接触，不来自两个外框重叠；失衡之前就重叠的，在推动后的第一步算新接触。
 - 失衡由**物理**计算，物理速度与自走速度是两个。第 13 步模拟之后逐个写回位置。
@@ -1274,6 +1284,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 框架要提供的虚方法：当前游标、主游标、整步移动，以及控制器的位移、外力和转向。瞬移默认查落点能否通行，按坐标和按方向的入口不查。
 
 ## 19. 阻挡
+
+`AddEnemyBlockVolume`（`0x32166B4`）优先读 `block_volume`，否则读 `_additionVolume`。按 `_isMinus` 加减的是现有增量，阻挡关系仍由 `set_volume_addition` 更新。
 
 阻挡是**阻挡者自己定期搜索**，不是距离触发的事件。
 
@@ -1421,6 +1433,12 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 选择器**按引用共用**：触发器、能力，还有借用能力选择器的动作节点，用的是同一个实例。每次 `Reset` 整份覆盖前一次的绑定，所以重置的次序照原版，不能让各持有者各存一份。节点借用时先把已有目标加进排除名单，搜完就清。
 
 ### 触发器的一次搜索
+
+选择器和触发器的 `own: States` 跟随战局复制，组件定义共享，实例状态不共享：
+
+- 选择器槽 12 的重置和槽 22 的黑板赋值分开。`AdvancedSelectorWithBuffStackcount` 重置用组件的 `_buffStackcount`（`0x2AB9DB0`），不是读黑板；只有 `_keepMinistAsCnt` 才在查询中记最小层数（`0x2ABA008`）。按来源查层数与是否含该增益是两次查询。见 `stack_filter_resets_per_selector_not_on_board_assignment`。
+- 槽 20 已在 `find_tiles_at` 派发。并行组跳过空结果，按原下标合并，传原查询点；合并完只调一次格子后筛槽 41（`0x2B164FC`），不走单位槽 40。`_onlyResizeWhenFilter` 为假才在这里截断（`0x2B167D8`）。
+- `HpRatioTrigger` 的两种范围检查（槽 6、14）恒真，槽 8 无目标。槽 12 重置锁，槽 13 取所绑能力的宿主，先问锁定条件，命中当次就返回假，以后也是假；否则再问主条件（`0x2B479BC`、`0x2B47A38`）。槽 9 只读是否未锁（`0x2B47780`），搜索已有该判断，不另轮询，不借用上次目标或间隔计数器。见 `hp_ratio_locks_on_its_second_comparison_until_reset`。
 
 原版：`SelectorTrigger::Search` `0x2B47030`。
 
@@ -1651,6 +1669,12 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 子类怎样参与
 
+**动画选片与转面**。`stage/prefab/{combat,animation}.rs` 从模式取钩子，从各面自己的骨骼资源取时长、事件和挂点。`ToggleableAnimatorHooker` 按配置顺序取首个检查通过的钩子，即使它不改这个键，也不再问下一项（槽 4，`0x26F0A58`）。槽 5 恒真（`0x26F0B68`）。`Act38SideToggleableHookerChecker` 比较环境键对应的烟花等级（`0x26F0D7C`），由 `GameMode::animation_level` 提供，默认模式没有这个管理器。
+
+`ThreeFaceAnimator` 的上、下、水平分别用背、下、正面（角色动画器槽 76，`0x26C41C8`）。下朝向查询、面名与配置、骨骼前缀对应 `Down`（单位槽 11、骨骼槽 57、58、72），不是另一个逻辑动作。槽 73–75 按当前面查替换名，骨骼没有该片段时用原名。播放槽 44 缺片段且允许换面时依次试下、正、背。转面按旧进度乘新时长，夹到 0–1，再从新时间继续事件（`0x26B429C`、`0x26B4424`）。见 `a_face_alias_only_replaces_an_animation_present_on_that_skeleton`、`face_changes_sync_progress_and_the_first_live_hook_wins`。
+
+单位槽 23 初始化时绑定三面；`MeshChangeableAnimator` 已走网格物体路径（`0x26B6924`）。槽 28、49 复原骨架姿势和翻转，模拟器只用面和方向，不画骨架。`Act12SideTideCtrlAnimator` 从场景取水面动画器（`0x26B5BD4`）。当前没有该场景对象，槽 45–47 查不到片段或时间，没有能开始、由槽 29 中止的转场。**有水面对象时的交叉过渡尚未验证或模拟**（`0x26B62CC`、`0x26B67FC`、`0x26B6840`）。
+
 共用的是能力接口和默认流程，不是“所有能力走同一个协程”。一个能力可以：
 
 - 走标准协程，只覆盖其中某几步。多段、交给弹道、给宿主加 Buff都属于这一种。
@@ -1766,6 +1790,10 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ## 24. 技能
 
+- `TriggerTokenSkill` 先取宿主或召唤物的名单快照。有效宿主走完名单就返回真，不代表有人施放成功（`0x32AAF38`、`0x32AB02C`）。自动分支检查可用和自动类型；远端分支按可用且手动、可弃弹或可中止吟唱三项判断，再问槽 25，允许才进槽 54。基类恒真，施放类只在远端检查仅手动标记（`0x2A54E00`、`0x2A61FCC`、`0x2A62074`）。隐藏不是这个标记。见 `remote_reason_is_checked_after_availability_and_not_visibility`。
+- `BurstCastSkill` 有余弹且通过过载和攻击触发器条件时，先给 `BurstAttackGroup` 装一次性回调再切攻击状态，尚未施放才直接施放（`0x2A612F4`–`0x2A61370`）。此分支直接返回，不再走一般弃弹（`0x2A68020`）。组的特殊子能力不用普通选择顺序。连射时拒绝普通攻击和再次弃弹；组回调在尚有余量时解锁。主能力结束回调走槽 79，先做公共结束处理再清锁，即使技能仍在生效（`0x2A61040`、`0x2A61044`）。见 `burst_discard_uses_one_child_and_unlocks_after_the_main_callback`。
+- `ChantWithProjectileBeforeSkill` 在原吟唱序列内等弹道。整个流程计入吟唱中（槽 21、22，`0x2E2E808`），与两段增益计时分开。起手等待后重置选格器，再交黑板，取首格或脚下格发射。槽 25 在没有发射时沿用定时等待；开启弹道判断且已经发射时，循环等到到达或失效，只有到达才进入收尾。若要求中止，先停弹道；有可播放的后段才授予对应增益，等待后移除（`0x2E2EA7C`、`0x2E2EABC`、`0x2E2EC84`）。槽 27 打断取消等待并清理本次发射，技能结束和离场也清理。见 `projectile_chant_waits_for_arrival_and_interrupt_cancels_the_grant`。
+
 `engine/battle/skill.rs` 先问可用且手动，或是否允许中止（`0x2A54248`）。本地操作另问可点击，远端操作不走该门（`0x2B60088`）。`parts/skill.rs` 的 `ToggleSkillWithEndAnimation` 关闭时取结束片段；起手后锁本地再点，进入、结束或打断时解除（`0x2A73248`、`0x2A73588`–`0x2A73764`）。`NothinAdvancedToggleSkill` 开启时跳过扣费，开启后拒绝自动触发的 `canCastCheck`（`0x2A4DFE4`、`0x2A6F59C`），不据此禁止手动关闭。见 `end_toggle_locks_local_click_until_entry_or_interrupt`。
 
 技能是一个组件，包着同一物体上的一个主能力、若干附加能力和若干行为。**默认自己不打击，也没有持续时间**：“生效中”问能力，剩余时间读能力的计时器，剩余比例通常是一减冷却进度。技能行为可以顶替“生效中”和剩余比例。
@@ -1814,6 +1842,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 技力怎样回复见[“技力”](#技力)。充能多段没有“层”的概念，只是技力上限 = 花费 × 段数。
 
 ## 25. 天赋与特性
+
+`assign_talents` 逐项接收数据，只有有效项才派发槽 21，再按模式与槽 7 决定假身是否装上。状态属于该天赋实例。`MarblesPhysicalTalent` 从本次黑板读 `restitution_factor` 和 `friction_factor`，默认 1 和 0.2（`0x2A85054`、`0x2A85074`）。同一个 `MarblesLikeEnemy` 只接受第一次创建的材质，拉动结束还原此材质而不是改预制件（`0x2BB6418`、`0x2B5A164`）。见 `physical_assignment_and_solid_policy_belong_to_one_enemy`。`0x2A79940` 停止的是 `ComposedRangeTalent` 自己的延迟装配，不是材质天赋的回调。
 
 天赋是一个组件，包着同一物体上的一个能力。它决定给能力什么数据、何时装上，并回答几个查询；没有每帧更新。
 
@@ -2193,6 +2223,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 | 由游戏模式决定 | 战斗事件，默认当场 |
 
 - 预览展开时把原动作改成 2 次、间隔 0.3 秒；不减出生延迟，时刻可以为负。预览实体用 `DirectionCursor`，距目标不超过一步时直接写目标位置（`0x2C05060–6C`）。到达后等回收，在基类回收前通知完成（`0x2C05170`），不能拿固定帧数替代光标。
+- `CreatePreviewCursor` 直接用敌人当前移动游标的路线。`_targetAsStart` 只在创建窗口内把起点换成当前格：出生和 `PreviewCreated` 的同步监听都看到临时起点，通知后才还原（`0x335E930`–`0x335EA58`）。`spawn_preview` 对调度器动作携带一对动作和完成回调；匿名预览没有这对数据，也不占用动作索引。两者用同一回收路径。见 `anonymous_preview_restores_the_route_after_the_notice`。
 - 执行器按类型登记。波次处理器可以整个替换，它决定四件事：怎样等波前延迟、怎样等波后延迟、怎样执行动作队列、分支是否也跳过。
 - 原版解包关卡文件时不读 `isValid`、`notCountInTotal`、`extraMeta`、`useExtraRoute`，它们分别是真、假、空、假；`managedByScheduler` 和 `count` 缺字段时是**假**和 0。导出的 JSON 里写的 `isValid: false` 不能当真。
 
@@ -2910,9 +2941,14 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 | 敌人播放对话动画（`DialogState._PlayAnim` `0x2B9DC18`） | `battle/dialog.rs` 的 `playanim` 发 `UnitEvent::DialogAnim`，参数 `Arg::Bundle` | T14 | T12 监听；`an_enemy_stands_for_the_clip_of_its_dialog` |
 | 代价画像的加减 `ask_path_profile`（`0x2B78268`、`0x2B7835C`） | `engine/battle/movement.rs`，按持有者计数 | 节点 T15A，地块 P6 | `SetEnemyPathCostProfile`（`0x323D7C0`）、`DynamicBuffTile`（`0x298C7C0`）。`a_profile_lasts_as_long_as_somebody_asks_for_it` |
 | 格子的传送带监听 `lay_belt`（`0x2996808`） | `engine/battle/movement.rs` | P6 | `ConveyorEnemyTileListener`（`0x3157FB4`）。`a_belt_carries_by_half_tiles_up_to_what_stops_it`、`a_belt_carries_over_the_edge_of_its_tile` |
-| 传送 `transport`（`0x2B83B00`） | `engine/battle/displace.rs` | P6 | 节点 `Transport`（`0x33650A4`）。`another_way_keeps_the_number_of_the_point_but_not_its_time` |
-| 指定施放敌人技能 `trigger_enemy_skill`（`0x2B7FA98`），先按名字找技能 `find_enemy_skill`（`0x2B8C2E4`） | `engine/battle/enemy_skill.rs` | P6 | 节点 `TriggerEnemySkill`（`0x33689F0`、`0x336872C`）。`a_skill_that_is_asked_for_is_cast_in_its_state_or_with_the_next_attack`、`a_skill_is_found_by_its_name_among_those_that_are_on` |
-| 改当前移动方式 `change_motion`（`0x2B8E5EC`、`0x2B8E688`）；阻挡体积的增量 `set_volume_addition`（`0x2B7B684`） | `engine/battle/{movement,block}.rs` | 移动 T15A，体积 P6 | 节点 `ChangeMotionMode`；节点 `AddEnemyBlockVolume`（`0x32166E4`）。`a_flier_that_is_bound_to_the_ground_over_a_hole_falls`、`an_enemy_that_grows_pushes_the_last_one_out` |
+| 选择器重置、格子合并、触发器记忆 | `battle/target/{selector,trigger}.rs`、`parts/target` | T15B S85、S92、S86 | `AdvancedSelectorWithBuffStackcount`、`ParallelGroupSelector`、`HpRatioTrigger`，见第 21 章 |
+| 实体碰撞、天赋赋值和高度 | `battle/{displace,talent,movement}.rs`、`parts/unit/bounce.rs` | T15B S28、S87、S81 | `RacingEnemy`、`MarblesPhysicalTalent`、`AddHeightOffsetToSpine`，见第 18、25 章；不含专用移动控制器 |
+| 最近起终点、匿名预览 | `stage/route.rs`、`battle/scheduler/preview.rs` | T15B S63、S96 | `EnemyChangeRouteToStartTile`、`EnemyChangeRouteToEndTile`、`CreatePreviewCursor`，见第 18、30 章 |
+| 换面、动画键与时间 | `stage/prefab/{combat,animation}.rs`、`battle/{ability/timing,facing}.rs` | T15B S89 | `ThreeFaceAnimator`、`ToggleableAnimatorHooker`；`char_4072_ironmn` 默认皮肤、`trap_186_cnvfwks`、`trap_042_tidectrl` 不在所选导出，环境等级和水面对象见第 22 章 |
+| 远端请求、结束回调和吟唱 | `battle/skill.rs`、`parts/skill/{ammo,chant}.rs`、`parts/ability/group.rs` | T15B S47、S88、S90 | `TriggerTokenSkill`、`BurstCastSkill`、`ChantWithProjectileBeforeSkill`，见第 24 章。所选导出没有 `skchr_angel2_1`、`char_1041_angel2`、`skchr_aglna2_2`，按组件测试 |
+| 传送 `transport`（`0x2B83B00`） | `engine/battle/displace.rs` | T15B 已接 | 节点 `Transport`（`0x33650A4`）。`enemy_commands_apply_to_the_selected_units` |
+| 指定施放敌人技能 `trigger_enemy_skill`（`0x2B7FA98`），先按名字找技能 `find_enemy_skill`（`0x2B8C2E4`） | `engine/battle/enemy_skill.rs` | T15B 已接 | 节点 `TriggerEnemySkill`（`0x33689F0`、`0x336872C`），见第 17 章 |
+| 改当前移动方式 `change_motion`（`0x2B8E5EC`、`0x2B8E688`）；阻挡体积的增量 `set_volume_addition`（`0x2B7B684`） | `engine/battle/{movement,block}.rs` | 移动 T15A，体积 T15B 已接 | 节点 `ChangeMotionMode`；节点 `AddEnemyBlockVolume`（`0x32166E4`），见第 19 章 |
 | 敌人和宿主互查 `hosts_of`、`enemies_of`；寻路距离和可达 `path_distance`、`reachable`（`0x297FA64`、`0x297FCFC`） | `engine/battle/target/mod.rs`、`stage/route.rs` | 宿主和随从 T15A，其余 P6 | `EnemyHostSelector`、`EnemyTokenSelector`。`host_and_token_selectors_follow_the_live_uid`、`a_profile_lasts_as_long_as_somebody_asks_for_it` |
 | `trap_055_tileblock` 的预制体 | 按名报缺；登场放置的规则已有 | 导出器 | `prefab_data` 没有召唤物目录，所以 `enemy_1526_sfsui` 整体不能加载。`a_giant_boss_blocks_the_tiles_beneath_it` 用别的召唤物 |
 | 敌人碰撞体的材质 `m_Material` | 文件里有就读，引用没有导出的按名拒绝 | 导出器 | 只有 `enemy_1236_bouncy_3` 引用了材质。设备上读到的是摩擦 0、弹性 1.0，导出后应得这两个数；没有引用的用 Unity 默认值 |

@@ -188,8 +188,8 @@ pub(crate) struct MountTrack {
 }
 impl MountTrack {
     /// The offset from the unit `time` seconds into the animation.
-    pub fn point(&self, time: f32, pose: Pose) -> [f32; 3] {
-        let point = self.faces[usize::from(pose.back)].at(time);
+    pub fn point(&self, time: f32, pose: Pose, down: bool) -> [f32; 3] {
+        let point = self.faces[if down { 2 } else { usize::from(pose.back) }].at(time);
         self.graphic.point(point, pose)
     }
 }
@@ -260,6 +260,6 @@ fn a_muzzle_launches_from_all_three_axes_of_its_track() {
         (0.75 * step, [2.5, 7., 1.]),
         (step, [3., 8., 2.]),
     ] {
-        assert_eq!(muzzle.point(time, pose), graphic.point(point, pose));
+        assert_eq!(muzzle.point(time, pose, false), graphic.point(point, pose));
     }
 }

@@ -19,6 +19,8 @@ pub(crate) struct Group<G> {
 }
 #[derive(Clone, Default)]
 pub(crate) struct Jobs {
+    burst: Option<usize>,
+    on_burst: Option<Finished>,
     period: Fp,
     escape: Fp,
     started: usize,
@@ -31,6 +33,25 @@ pub(crate) struct Jobs {
     pool: Vec<usize>,
     weights: Vec<f32>,
     limit: usize,
+}
+pub(in crate::parts) fn has_burst(b: &BattleController, a: &AbilityRef) -> bool {
+    b.ability(a)
+        .own
+        .find::<Jobs>()
+        .is_some_and(|job| job.burst.is_some())
+}
+pub(in crate::parts) fn arm_burst(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    done: Finished,
+) -> bool {
+    if jobs(b, a).on_burst.is_some() {
+        return false;
+    }
+    b.stop_affect(a);
+    b.reset_cooldown(a, false);
+    jobs_mut(b, a).on_burst = Some(done);
+    true
 }
 fn jobs<'a>(b: &'a BattleController, a: &AbilityRef) -> &'a Jobs {
     b.ability(a).own.get()
@@ -179,8 +200,21 @@ impl<G: Plan> Group<G> {
         let state = jobs_mut(b, a);
         (state.target, state.direct, state.first) = (target, direct, first);
         b.ability_mut(a).cast.point = point;
-        b.ability_mut(a).cast.once = once;
+        b.ability_mut(a).cast.once = if let Some(done) = jobs(b, a).on_burst.clone() {
+            let both: Finished = Arc::new(move |b, a, r, reset| {
+                if let Some(cb) = &once {
+                    cb(b, a, r, reset);
+                }
+                done(b, a, r, reset);
+            });
+            Some(both)
+        } else {
+            once
+        };
         if !self.plan.start(b, a) {
+            if direct {
+                jobs_mut(b, a).on_burst = None;
+            }
             b.ability_mut(a).cast.once = None;
             return false;
         }
@@ -308,10 +342,13 @@ impl<G: Plan> AbilityClass for Group<G> {
             for c in children(b, a) {
                 b.extend_updated(&c, value);
             }
+        } else if let Some(i) = jobs(b, a).burst {
+            b.extend_updated(&child(b, a, i), value);
         }
     }
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, dummy: bool) {
         b.common_attach(a, id, dummy);
+        jobs_mut(b, a).on_burst = None;
         for c in children(b, a) {
             b.attach_ability(&c, id, dummy);
         }
@@ -323,6 +360,7 @@ impl<G: Plan> AbilityClass for Group<G> {
     }
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
         b.common_detach(a);
+        jobs_mut(b, a).on_burst = None;
         for c in children(b, a) {
             b.detach_ability(&c);
         }
@@ -360,6 +398,10 @@ impl<G: Plan> AbilityClass for Group<G> {
         );
     }
     fn reset_cooldown(&self, b: &mut BattleController, a: &AbilityRef, wait: bool) {
+        if jobs(b, a).on_burst.is_some() {
+            b.reset_cooldown(&child(b, a, jobs(b, a).burst.unwrap()), wait);
+            return;
+        }
         b.update_cooldown(a, b.cooldown(a), wait, false);
         if self.plan.reset_children() {
             for c in children(b, a) {
@@ -622,6 +664,7 @@ pub(crate) struct Selection {
 }
 #[derive(Debug)]
 pub(crate) struct Selectable {
+    pub burst: Option<(Selection, crate::engine::ability::BuffList)>,
     pub slots: Vec<Selection>,
     pub index: usize,
     pub sequential: bool,
@@ -636,6 +679,9 @@ pub(crate) struct Selectable {
     pub escape_index: Option<usize>,
 }
 impl Plan for Selectable {
+    fn assigned(&self, b: &mut BattleController, a: &AbilityRef) {
+        jobs_mut(b, a).burst = self.burst.as_ref().map(|_| self.slots.len());
+    }
     fn pass_assignments(&self) -> bool {
         true
     }
@@ -650,6 +696,9 @@ impl Plan for Selectable {
         }
         if interrupt {
             self.interrupt(b, a);
+        }
+        if jobs_mut(b, a).on_burst.take().is_some() {
+            b.interrupt_ability(&child(b, a, self.slots.len()));
         }
     }
     fn period(&self, b: &BattleController, a: &AbilityRef) -> Fp {
@@ -703,6 +752,22 @@ impl Plan for Selectable {
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool {
         let job = jobs(b, a);
         let (direct, first, last, input) = (job.direct, job.first, job.selected, job.target);
+        if let Some((config, buffs)) = self.burst.as_ref().filter(|_| job.on_burst.is_some()) {
+            let id = b.ability_owner(a);
+            for buff in buffs.iter() {
+                b.give_ability_buff(a, id, buff);
+            }
+            let i = self.slots.len();
+            let (c, t) = b.ability(a).children[i].clone();
+            if !b.ready(&c)
+                || config.trigger_direct && !t.is_some_and(|t| b.search_trigger(&t, true))
+            {
+                return false;
+            }
+            // 30E5DAC: even the targeted overload casts the burst directly.
+            jobs_mut(b, a).selected = Some(i);
+            return b.cast_direct(&c, Some(callback(self, a, i)), first);
+        }
         let indices = if self.sequential {
             job.next..job.next + 1
         } else {

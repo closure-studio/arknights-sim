@@ -32,6 +32,190 @@ fn host_and_token_selectors_follow_the_live_uid() {
     }
 }
 
+#[test]
+fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
+    use crate::entity::{TalentInstance, TalentSpec};
+    let (mut b, [id, other]) = slimes(|_, _| {});
+    let solid = b.enemy(id).body.solid.unwrap();
+    let unit = enemy_class("enemy/enemy_10111_ymgpck");
+    let class = crate::stage::prefab::shipped::marbles_talent();
+    let mut data = super::super::ability_component_tests::assignment();
+    Arc::make_mut(&mut data.board).put("restitution_factor", BlackboardValue::Number(0.5));
+    Arc::make_mut(&mut data.board).put("friction_factor", BlackboardValue::Number(0.3));
+    let spec = TalentSpec {
+        class,
+        ability: None,
+        trigger: None,
+        grants: vec![],
+        mode: None,
+        dummy: false,
+        raw: data.board.clone(),
+        data,
+    };
+    b.unit_mut(id).class = unit;
+    b.unit_mut(id).talents = vec![TalentInstance::new(spec)];
+    b.reset_physics(id);
+    b.reset_physics(other);
+    let mut fork = b.clone();
+    fork.assign_talents(id, false, None);
+    let material = fork.enemy(id).solid().unwrap().material;
+    assert_eq!((material.bounce, material.friction), (0.5, 0.3));
+    fork.end_pull(id, ObjectPtr::new(&fork, other));
+    assert_eq!(fork.enemy(id).solid().unwrap().material.bounce, 0.5);
+    assert_eq!(
+        b.enemy(id).solid().unwrap().material.bounce,
+        solid.material.bounce
+    );
+    assert!(fork.enemy(other).solid().is_none());
+    assert_eq!(
+        fork.enemy(other).body.solid.unwrap().material.bounce,
+        solid.material.bounce
+    );
+    b.unit_mut(other).class = enemy_class("enemy/enemy_7501_rmhslm");
+    b.reset_physics(other);
+    assert!(b.enemy(other).solid().is_some());
+}
+#[test]
+fn height_offset_writes_now_or_on_the_next_tick() {
+    let (mut b, id) = hound();
+    let uid = b
+        .add_buff(id, None, buff("height", &[]))
+        .unwrap()
+        .unwrap()
+        .uid;
+    let offset = shipped_act("trap_sea_drown[enemy]", "AddHeightOffsetToSpine").with("value", 1.);
+    b.enemy_mut(id).height.target = 3.;
+    let before = b.enemy(id).high;
+    let mut fork = b.clone();
+    assert!(run(
+        &mut b,
+        id,
+        uid,
+        &[offset
+            .clone()
+            .but("_instant", json!(true))
+            .but("isSet", json!(true))]
+    ));
+    assert_eq!((b.enemy(id).height.target, b.enemy(id).high), (1., -1.));
+    assert!(run(&mut fork, id, uid, &[offset]));
+    assert_eq!(
+        (fork.enemy(id).height.target, fork.enemy(id).high),
+        (2., before)
+    );
+    fork.update_height(id);
+    assert_ne!(fork.enemy(id).high, before);
+    let tile = b.root_tile(id).unwrap();
+    Arc::make_mut(&mut b.enemy_mut(id).prefab).height = 4.;
+    b.running_game().stage.map.tile_mut(tile).height = 1.;
+    let root = shipped_act("trap_dhdcr_ctrl", "AdjustEnemyHeightToRootTile");
+    assert!(run(&mut b, id, uid, &[root]));
+    assert_eq!((b.enemy(id).height.target, b.enemy(id).high), (-5., 5.));
+}
+#[test]
+fn anonymous_preview_restores_the_route_after_the_notice() {
+    let (mut b, id) = hound();
+    let uid = b
+        .add_buff(id, None, buff("preview", &[]))
+        .unwrap()
+        .unwrap()
+        .uid;
+    let from = b.grid(id);
+    let mut data = (*b.cursor(main_of(id)).data).clone();
+    let start = data.end;
+    assert_ne!(start, from);
+    data.start = start;
+    data.checkpoints.clear();
+    let route = b.generate_route(data);
+    b.reassign_route(id, route.clone(), 0);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let notices = seen.clone();
+    let way = route.clone();
+    let listen: crate::engine::Listener = Arc::new(move |b, (p, _)| {
+        let p = p.unwrap();
+        assert_eq!(b.stage().routes.get(&way).data.start, from);
+        assert_eq!(b.route_preview(p).position, from.center());
+        notices.lock().unwrap().push(ObjectPtr::new(b, p));
+    });
+    b.events
+        .listen(crate::engine::BattleEvent::PreviewCreated, false, &listen);
+    let act = shipped_act("enemy_frgzac_trace", "CreatePreviewCursor");
+    assert!(run(&mut b, id, uid, &[act]));
+    assert_eq!(b.stage().routes.get(&route).data.start, start);
+    let preview = seen.lock().unwrap()[0];
+    let fork = b.clone();
+    advance_until(&mut b, |b| preview.lock(b).is_none());
+    assert!(preview.lock(&fork).is_some());
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+#[test]
+fn nearest_routes_use_the_live_grid_and_do_not_change_a_siblings_cursor() {
+    let (mut b, [id, other]) = slimes(|_, _| {});
+    let uid = b
+        .add_buff(id, None, buff("nearest", &[]))
+        .unwrap()
+        .unwrap()
+        .uid;
+    let old = b.cursor(main_of(id)).route.clone();
+    b.reassign_route(other, old.clone(), 1);
+    let start = shipped_act("dctthf_flee_state", "EnemyChangeRouteToStartTile");
+    assert!(run(&mut b, id, uid, &[start]));
+    assert_ne!(b.cursor(main_of(id)).route, old);
+    assert!(b.map().tile(b.cursor(main_of(id)).data.end).starts);
+    let fork = b.clone();
+    let end = shipped_act("aglina_m2_a[end_tile]", "EnemyChangeRouteToEndTile");
+    assert!(run(&mut b, id, uid, &[end]));
+    assert!(
+        b.map()
+            .tile(b.cursor(main_of(id)).data.end)
+            .key
+            .contains("tile_end")
+    );
+    assert_ne!(
+        b.cursor(main_of(id)).data.end,
+        fork.cursor(main_of(id)).data.end
+    );
+    assert_eq!(b.cursor(main_of(other)).index, 1);
+}
+#[test]
+fn enemy_commands_apply_to_the_selected_units() {
+    use super::super::node_tests::act;
+    let (mut b, [id, other]) = slimes(|_, _| {});
+    let uid = b
+        .add_buff(id, None, buff("node", &[]))
+        .unwrap()
+        .unwrap()
+        .uid;
+    let volume =
+        shipped_act("enemy_dssalr_blockvolume", "AddEnemyBlockVolume").with("block_volume", 2.);
+    assert!(run(&mut b, id, uid, &[volume]));
+    assert_eq!(b.enemy(id).volume_addition, -2);
+    let places = [place(&b, id), place(&b, other)];
+    let swap = act(
+        "Transport",
+        json!({"_sourceType":"SOURCE","_targetType":"TARGET","_isBidirectional":true}),
+    );
+    let mut snap = Snapshot {
+        target: Some(id),
+        source: Some(other),
+        ..b.snapshot()
+    };
+    assert!(run_as(&mut b, &[swap], BUFF, &mut snap));
+    assert_eq!([place(&b, other), place(&b, id)], places);
+    let (mut b, id) = hound_as(|run, i| {
+        teach(run, i, idle(0.), |s| {
+            s.key = "PoisonRelease".into();
+            s.initial = 1000.;
+            s.ranged = true;
+            s.melee = false;
+        })
+    });
+    run_for(&mut b, 2);
+    let uid = b.add_buff(id, None, buff("ask", &[])).unwrap().unwrap().uid;
+    let cast = shipped_act("smephi_t[poison]", "TriggerEnemySkill");
+    assert!(run(&mut b, id, uid, &[cast]));
+    assert_eq!(state(&b, id), EnemyState::Attack);
+}
+
 struct Carnival(RouteRef);
 impl GameMode for Carnival {
     fn environment_route(&self, _: &BattleController, key: &str) -> Option<RouteRef> {

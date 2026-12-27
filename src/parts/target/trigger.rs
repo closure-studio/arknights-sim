@@ -83,6 +83,78 @@ impl TriggerClass for Selects {
 #[derive(Debug)]
 struct Always;
 
+#[derive(Debug)]
+struct HpRatio {
+    compare: super::Comparison,
+    ratio: crate::engine::Fp,
+    lock: Option<(super::Comparison, crate::engine::Fp)>,
+}
+#[derive(Clone)]
+struct RatioState {
+    locked: bool,
+    ability: Option<crate::entity::AbilityRef>,
+}
+pub(in crate::parts) fn hp_ratio(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    use crate::parts::card::fixed;
+    let lock = if f.truth("_lockAfterSatisfied")? {
+        Some((
+            super::Comparison::read(f, "_lockCompareType")?,
+            fixed(f, "_lockHpRatio")?,
+        ))
+    } else {
+        f.ignore(
+            crate::read::Unused::Native,
+            &["_lockCompareType", "_lockHpRatio"],
+        );
+        None
+    };
+    Ok(Arc::new(HpRatio {
+        compare: super::Comparison::read(f, "_compareType")?,
+        ratio: fixed(f, "_hpRatio")?,
+        lock,
+    }))
+}
+impl TriggerClass for HpRatio {
+    fn reset(&self, b: &mut BattleController, t: &TriggerRef, target: &Targeting) {
+        let own = &mut b.trigger_mut(t).own;
+        *own = Default::default();
+        own.add(RatioState {
+            locked: false,
+            ability: target.ability.clone(),
+        });
+    }
+    fn target(&self, _: &BattleController, _: &Trigger) -> Option<InstanceId> {
+        None
+    }
+    fn contains(&self, _: &BattleController, _: &Trigger, _: crate::math::Vec2) -> bool {
+        true
+    }
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
+        let state = b.trigger(t).own.get::<RatioState>();
+        if state.locked {
+            return false;
+        }
+        let Some(id) = state
+            .ability
+            .as_ref()
+            .and_then(|a| b.ability(a).owner.lock(b))
+        else {
+            return false;
+        };
+        let ratio = super::sort::hp_ratio(b, id);
+        // 2B479BC: satisfying the separate lock predicate suppresses this search too.
+        if self
+            .lock
+            .as_ref()
+            .is_some_and(|(op, bound)| op.test(ratio, *bound))
+        {
+            b.trigger_mut(t).own.get_mut::<RatioState>().locked = true;
+            return false;
+        }
+        self.compare.test(ratio, self.ratio)
+    }
+}
+
 pub(in crate::parts) fn always(_: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
     Ok(Arc::new(Always))
 }

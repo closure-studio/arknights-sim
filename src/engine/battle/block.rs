@@ -111,13 +111,6 @@ impl BattleController {
     }
     /// set_blockVolumeAddition 2B7B5F4 and OnBlockVolumeChanged 2B7B684: its blocker counts anew and lets go at once
     /// of whom it has no room for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P6 AddEnemyBlockVolume 32166E4, the node that calls it"
-        )
-    )]
     pub(crate) fn set_volume_addition(&mut self, id: InstanceId, addition: i32) {
         self.enemy_mut(id).volume_addition = addition;
         let blocker = self
