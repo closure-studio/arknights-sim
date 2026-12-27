@@ -4,7 +4,6 @@ use crate::read::{
     Rule::{Data, Levels},
     every,
 };
-use crate::stage::{GridPosition, map::MotionMode};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -143,13 +142,6 @@ pub(crate) enum Op {
     Clamp(Param, Param, Param),
     Float(Param),
     Store(String, Param),
-    Wait(Param),
-    Branch(Param, i32, i32),
-    Split(i32, i32),
-    Win,
-    Hide(String),
-    Withdraw(String),
-    Spawn(String, GridPosition, GridPosition, MotionMode),
 }
 pub(crate) struct Action {
     pub op: Op,
@@ -162,7 +154,6 @@ pub(crate) struct Header {
     pub ptr: Option<String>,
     pub number: Option<String>,
     pub enemy: bool,
-    pub sender: Option<String>,
 }
 pub(crate) struct Graph {
     pub headers: Vec<Header>,
@@ -235,16 +226,6 @@ fn getter_id(o: &mut Object<'_>, key: &str) -> Result<i32> {
         Err(o.reject(key, Levels("require a getter edge")))
     }
 }
-fn grid(o: &mut Object<'_>, k: &str) -> Result<GridPosition> {
-    sub(o, k, |p| {
-        sub(p, "constValue", |v| {
-            Ok(GridPosition::from_vector_position(
-                v.float("x")?,
-                v.float("y")?,
-            ))
-        })
-    })
-}
 type Reader<T> = fn(&mut Object<'_>) -> Result<T>;
 fn custom(o: &mut Object<'_>, enemy: bool, integer: bool) -> Result<Header> {
     Ok(Header {
@@ -253,7 +234,6 @@ fn custom(o: &mut Object<'_>, enemy: bool, integer: bool) -> Result<Header> {
         ptr: Some(path(o, if enemy { "enemyPtr" } else { "_characterPtr" })?),
         number: integer.then(|| path(o, "integer")).transpose()?,
         enemy,
-        sender: None,
     })
 }
 const HEADERS: &[(&str, Reader<Header>)] = &[
@@ -263,16 +243,6 @@ const HEADERS: &[(&str, Reader<Header>)] = &[
     ("OnCustomLevelEventEnemyPtr", |o| custom(o, true, false)),
     ("OnCustomLevelEventCharacterPtr", |o| {
         custom(o, false, false)
-    }),
-    ("OnEnemyDie", |o| {
-        Ok(Header {
-            event: "ON_ANY_ENEMY_DIE".into(),
-            next: int(o, "nextId", 0)?,
-            ptr: None,
-            number: None,
-            enemy: true,
-            sender: Some(word(o, "_enemy")?),
-        })
     }),
 ];
 const GETTERS: &[(&str, Reader<Get>)] = &[
@@ -329,34 +299,6 @@ const ACTIONS: &[(&str, Reader<Op>)] = &[
         Ok(Op::Store(
             o.string("_targetKey")?.into(),
             param(o, "_modifyValue")?,
-        ))
-    }),
-    ("WaitForSeconds", |o| Ok(Op::Wait(param(o, "_seconds")?))),
-    ("IfElse", |o| {
-        Ok(Op::Branch(
-            param(o, "_condition")?,
-            int(o, "_onTrueID", 0)?,
-            int(o, "_onFalseID", 0)?,
-        ))
-    }),
-    ("Split2Action", |o| {
-        Ok(Op::Split(int(o, "_first", 0)?, int(o, "_second", 0)?))
-    }),
-    ("WinGame", |_| Ok(Op::Win)),
-    ("WithDrawCharacter", |o| {
-        Ok(Op::Withdraw(word(o, "_character")?))
-    }),
-    ("HideCard", |o| Ok(Op::Hide(word(o, "_cardId")?))),
-    ("SummonEnemyWithRuntimeRoute", |o| {
-        Ok(Op::Spawn(
-            word(o, "_enemyKey")?,
-            grid(o, "_startTile")?,
-            grid(o, "_endTile")?,
-            sub(o, "_motionMode", |m| match int(m, "constValue", 0)? {
-                0 => Ok(MotionMode::Walk),
-                1 => Ok(MotionMode::Fly),
-                _ => Err(m.reject("constValue", Data("require WALK or FLY"))),
-            })?,
         ))
     }),
 ];
@@ -484,45 +426,18 @@ impl Graph {
                 ));
             }
         }
-        let edge = |n: &i32| *n == -1 || actions.contains_key(n);
         for a in actions.values() {
             let input = |p: &Param| !matches!(p,Param::Getter(id) if !getters.contains_key(id));
             let ok = match &a.op {
-                Op::Branch(p, t, f) => input(p) && edge(t) && edge(f),
-                Op::Split(x, y) => edge(x) && edge(y),
                 Op::Add(x, y) | Op::Mul(x, y) | Op::IntMul(x, y) => input(x) && input(y),
-                Op::Float(p) | Op::Wait(p) | Op::Store(_, p) => input(p),
+                Op::Float(p) | Op::Store(_, p) => input(p),
                 Op::Clamp(p, x, y) => input(p) && input(x) && input(y),
-                _ => true,
             };
             if !ok {
                 return Err(root.reject(
                     "actionList",
                     Data("require registered getter and action references"),
                 ));
-            }
-        }
-        // Split starts synchronously. A path back to a split would recurse before the VM can yield.
-        for (&id, a) in &actions {
-            if let Op::Split(x, y) = a.op {
-                let mut queue = vec![x, y];
-                let mut visited = BTreeSet::new();
-                while let Some(pc) = queue.pop() {
-                    if pc == id {
-                        return Err(root
-                            .reject("actionList", Data("require nonrecursive parallel actions")));
-                    }
-                    if !visited.insert(pc) {
-                        continue;
-                    }
-                    if let Some(node) = actions.get(&pc) {
-                        queue.push(node.next);
-                        match node.op {
-                            Op::Split(x, y) | Op::Branch(_, x, y) => queue.extend([x, y]),
-                            _ => {}
-                        }
-                    }
-                }
             }
         }
         root.close();

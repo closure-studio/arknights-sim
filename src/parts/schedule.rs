@@ -8,6 +8,25 @@ use crate::engine::{
 use crate::stage::schedule::Wave;
 
 pub(super) struct BossRush;
+#[derive(Clone, Default)]
+struct BossWaves {
+    starts: Vec<i32>,
+    current: i32,
+    bonus: bool,
+    boss: bool,
+    pending: i32,
+    recycle: std::collections::BTreeMap<i32, Vec<crate::engine::ObjectPtr>>,
+    area: [i32; 3],
+    finished: bool,
+}
+impl BossWaves {
+    fn next_bonus(b: &B) -> bool {
+        let s = b.scheduler(scheduler::MAIN);
+        s.waves
+            .get(s.wave + 1)
+            .is_some_and(|w| b.wave_data(w).advanced_wave_tag.as_deref() == Some("bonuswave"))
+    }
+}
 // 273C898 stores wave indices, not ordinal numbers among boss waves.
 pub(super) fn boss_groups(b: &mut B, waves: &[Wave]) {
     let starts = waves
@@ -16,11 +35,16 @@ pub(super) fn boss_groups(b: &mut B, waves: &[Wave]) {
         .filter(|(_, w)| w.advanced_wave_tag.as_deref() == Some("bosswave"))
         .map(|(i, _)| i as i32)
         .collect();
-    b.scheduler_mut(scheduler::MAIN).boss = scheduler::BossWaves {
+    let h = b.global_board(2);
+    let area = ["tile_col_begin", "tile_col_end", "tile_col_end_2"]
+        .map(|k| b.board(Some(&h)).int(k).unwrap_or_default());
+    b.mode_state.add(BossWaves {
         starts,
         current: 1,
+        boss: true,
+        area,
         ..Default::default()
-    };
+    });
 }
 impl crate::engine::GameMode for BossRush {
     fn kind(&self) -> i32 {
@@ -34,25 +58,71 @@ impl crate::engine::GameMode for BossRush {
         )
     }
     fn boss_waves<'a>(&'a self, b: &'a B) -> Option<(i32, &'a [i32])> {
-        let state = &b.scheduler(scheduler::MAIN).boss;
+        let state = b.mode_state.find::<BossWaves>()?;
         (!state.starts.is_empty()).then_some((state.current, &state.starts))
     }
     fn track_boss_recycle(&self, b: &mut B, id: crate::engine::InstanceId, wave: i32) {
         let ptr = crate::engine::ObjectPtr::new(b, id);
-        b.scheduler_mut(scheduler::MAIN)
-            .boss
+        b.mode_state
+            .get_mut::<BossWaves>()
             .recycle
             .entry(wave)
             .or_default()
             .push(ptr);
     }
+    fn on_spawn_summoned_enemy(&self, b: &mut B) {
+        b.mode_state.get_mut::<BossWaves>().pending += 1;
+    }
+    fn on_spawn_summoned_enemy_finished(&self, b: &mut B) {
+        b.mode_state.get_mut::<BossWaves>().pending -= 1;
+    }
+    fn extra_buildable(
+        &self,
+        b: &B,
+        g: crate::stage::GridPosition,
+        _: Option<(crate::engine::PlayerSide, u32)>,
+    ) -> bool {
+        let s = b.mode_state.get::<BossWaves>();
+        let [begin, danger, end] = s.area;
+        b.bottom(g).is_some()
+            || g.col <= end
+                && (if s.finished {
+                    g.col > danger
+                } else {
+                    g.col >= begin
+                })
+    }
+    fn wave_not_finished(&self, b: &mut B, busy: bool) -> Option<bool> {
+        if !BossWaves::next_bonus(b) {
+            return Some(false);
+        }
+        Some(
+            busy || b.mode_state.get::<BossWaves>().pending > 0
+                || b.scheduler(scheduler::MAIN)
+                    .final_enemies
+                    .iter()
+                    .any(|&id| {
+                        let at = b.common_move_cursor(id);
+                        if !b.has_cursor(at) {
+                            return true;
+                        }
+                        let c = b.cursor(at);
+                        c.points.get(c.index).is_none_or(|p| p.data.kind != 9)
+                    }),
+        )
+    }
+    fn on_wave_will_finish(&self, b: &mut B, _: &WaveRef) {
+        b.mode_state.get_mut::<BossWaves>().bonus = BossWaves::next_bonus(b);
+    }
     fn on_wave_will_start(&self, b: &mut B, w: &WaveRef) {
         let tag = b.wave_data(w).advanced_wave_tag.clone();
-        let sc = b.scheduler_mut(scheduler::MAIN);
-        let wave = sc.completed_waves;
+        let wave = b.scheduler(scheduler::MAIN).completed_waves;
+        let state = b.mode_state.get_mut::<BossWaves>();
         if tag.as_deref() == Some("bosswave") {
-            sc.boss.current = sc.boss.starts.partition_point(|&start| start <= wave) as i32;
-            sc.boss.bonus = false;
+            state.current = state.starts.partition_point(|&start| start <= wave) as i32;
+            state.boss = true;
+            state.finished = false;
+            state.bonus = false;
             let units = b.tables().all().to_vec();
             for id in units {
                 b.raise(
@@ -62,10 +132,10 @@ impl crate::engine::GameMode for BossRush {
                 );
             }
         } else if tag.as_deref() == Some("bonuswave") {
-            sc.boss.bonus = true;
+            state.boss = false;
         }
         // 2D32D84: an allocation may have finished or the slot may have changed owner.
-        if let Some(rows) = b.scheduler_mut(scheduler::MAIN).boss.recycle.remove(&wave) {
+        if let Some(rows) = b.mode_state.get_mut::<BossWaves>().recycle.remove(&wave) {
             for ptr in rows {
                 if let Some(id) = ptr.lock(b).filter(|&id| b.unit(id).machine.is_running()) {
                     b.scheduler_mut(scheduler::MAIN).wave_enemies.push(id);
@@ -76,7 +146,8 @@ impl crate::engine::GameMode for BossRush {
 }
 impl WaveHandler for BossRush {
     fn skipping(&self, b: &B, s: Sid) -> bool {
-        b.scheduler(s).boss.bonus || b.scheduler(s).skipping
+        let state = b.mode_state.get::<BossWaves>();
+        !state.boss || state.bonus || b.scheduler(s).skipping
     }
     fn before(&self, b: &mut B, s: Sid, w: &WaveRef) -> Routine {
         DefaultWaves.before(b, s, w)

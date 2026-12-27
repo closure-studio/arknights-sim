@@ -630,12 +630,24 @@ fn wiring_boss_checkpoint_uses_shipped_wave_indices_and_restores_once() {
     .unwrap();
     let mut r = one(spawn());
     r.stage.schedule = crate::stage::schedule::definitions(5).unwrap();
+    r.stage.waves = waves
+        .into_iter()
+        .enumerate()
+        .map(|(i, w)| Wave {
+            advanced_wave_tag: w.advanced_wave_tag,
+            fragments: if i == 0 {
+                r.stage.waves[0].fragments.clone()
+            } else {
+                vec![]
+            },
+            pre_delay: if i == 0 { 0. } else { 0.1 },
+            ..Default::default()
+        })
+        .collect();
     let mut b = B::new(0);
     b.start_game(Arc::new(r));
     tick(&mut b);
     let id = b.enemies().next().unwrap().0;
-    let mut input = waves.clone();
-    (b.stage().schedule.pre)(&mut b, &mut input, None);
     let mode = b.mode.clone();
     assert_eq!(mode.boss_waves(&b), Some((1, &[0, 3, 6][..])));
     let at = At {
@@ -650,14 +662,23 @@ fn wiring_boss_checkpoint_uses_shipped_wave_indices_and_restores_once() {
     class.begin(&mut b, at, 0);
     assert!(!b.scheduler(MAIN).wave_enemies.contains(&id));
     assert!(!class.reached(&b.here(at, 0)));
-    for (n, wave) in waves.into_iter().enumerate().take(4).skip(1) {
-        let w = b.make_wave(wave);
-        b.scheduler_mut(MAIN).completed_waves = n as i32;
-        mode.on_wave_will_start(&mut b, &w);
-        assert_eq!(b.scheduler(MAIN).wave_enemies.contains(&id), n == 3);
-        assert_eq!(class.reached(&b.here(at, 0)), n == 3);
+    for _ in 0..60 {
+        tick(&mut b);
+        if b.scheduler(MAIN).wave == 3 {
+            break;
+        }
+        assert!(!b.scheduler(MAIN).wave_enemies.contains(&id));
     }
-    assert!(b.scheduler(MAIN).boss.recycle.is_empty());
+    assert_eq!(b.scheduler(MAIN).wave, 3);
+    assert_eq!(
+        b.scheduler(MAIN)
+            .wave_enemies
+            .iter()
+            .filter(|&&e| e == id)
+            .count(),
+        1
+    );
+    assert!(class.reached(&b.here(at, 0)));
 }
 
 #[test]

@@ -67,6 +67,11 @@ pub(crate) enum UnitEvent {
 /// BattleEvent (cs 270702): what the pool of the battle tells of, as far as something raises it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BattleEvent {
+    PredefinedLocation,
+    LifeZero,
+    Revive,
+    CoopLevel,
+    Plugin(i32),
     WaveWillStart,
     WaveWillFinish,
     BeforeAction,
@@ -111,6 +116,9 @@ pub(crate) enum BattleEvent {
 /// What an event brings beside its unit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Arg {
+    Location(Arc<str>),
+    Side(super::PlayerSide),
+    Plugin(String, i32, f32, Option<ObjectPtr>),
     Grid(crate::stage::GridPosition),
     Delay(f32),
     Action(super::scheduler::ActionRef),

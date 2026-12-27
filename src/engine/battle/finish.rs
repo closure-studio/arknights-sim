@@ -41,6 +41,7 @@ pub(crate) type Evaluation = (Rank, i32, [i32; 2], f32, i32);
 #[derive(Default, Clone)]
 pub(super) struct Settlement {
     state: BattleState,
+    always_win: bool,
     ready: Vec<Tail>,
     modules: Vec<Module>,
     tail: Option<Tail>,
@@ -161,12 +162,18 @@ impl B {
     }
 
     /// FinishGame 26D3100. Even a null callback replaces a pending one.
+    pub(crate) fn mark_always_win(&mut self, on: bool) {
+        self.running_game().settlement.always_win = on;
+    }
     pub(crate) fn finish_game(&mut self, result: GameResult, silent: bool, tail: Option<Tail>) {
         if !self.is_playing() {
             return;
         }
         let mode = self.mode.clone();
-        let result = if mode.always_win(self) || self.stage().campaign {
+        let result = if self.game().unwrap().settlement.always_win
+            || mode.always_win(self)
+            || self.stage().campaign
+        {
             GameResult::Win
         } else {
             result

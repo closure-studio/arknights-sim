@@ -64,10 +64,11 @@ fn wiring_missing_device_uses_the_token_record_reader_before_placement() {
     let mut p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
     let file = Path::new("data/levels/obt/main/level_main_05-09.json");
     let load = |p: &PrefabData| {
+        let members = GameData::open(Path::new("data")).unwrap();
         Log::load(|log| {
             let v = log.json(file)?;
             let mut row = Field::root(log, file, &v).object()?;
-            Presets::read(&mut row, &Rules::default(), p)
+            Presets::read(&mut row, &Rules::default(), p, &members.members)
         })
     };
     let key = "trap_007_ballis";
@@ -620,7 +621,6 @@ const LATER: [(&str, &[&str]); 18] = [
         "projectile_chr_veen_s3",
         &[
             "AssignAttributeToBB",
-            "CalculateBlackboardValueViaParams",
             "FilterByBlackboardValue",
             "FixedValueDamage",
         ],
@@ -815,7 +815,6 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     // No corresponding CAB/schema in this export. Adding one must promote the row to BUILT.
     let unavailable = [
         "Thorn2ExtraProjectile",
-        "WangStoneHitBehaviour",
         "ProjectileTileMarkBehaviour",
         "EnvTileMarkInRangeBehaviour",
     ];
@@ -1312,7 +1311,7 @@ fn shipped_card_and_deployment_nodes() {
                 let why = load(&one).unwrap_err();
                 assert_eq!(
                     why.failures().iter().map(missing).collect::<Vec<_>>(),
-                    ["AssignValueToBB", "FilterByBlackboardValue"]
+                    ["FilterByBlackboardValue"]
                 );
                 one[0]["_deckBuff"]["buff"]["templateKey"] = json!("empty");
             }

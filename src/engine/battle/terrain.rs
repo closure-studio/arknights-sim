@@ -1,7 +1,5 @@
 use super::BattleController as B;
-use crate::engine::{
-    Arg, BattleEvent, BuffId, Fp, InstanceId as Id, ObjectPtr, PeriodicTicker, TargetOptions,
-};
+use crate::engine::{Arg, BattleEvent, BuffId, Fp, InstanceId as Id, ObjectPtr, TargetOptions};
 use crate::entity::{AbilityBuff, AbilityRef, States};
 use crate::parts::{
     effect::Effect,
@@ -37,8 +35,6 @@ struct Cell {
     shared: BTreeMap<String, Shared>,
     triggers: i32,
     current: usize,
-    clocks: [Fp; 3],
-    period: PeriodicTicker,
     grants: Vec<(ObjectPtr, Grants)>,
 }
 fn change(list: &mut Vec<Handler>, h: &Handler, add: bool) {
@@ -53,19 +49,11 @@ impl B {
         self.terrain = Tiles::default();
         for g in self.all_tiles() {
             let t = self.tile(g);
-            let current = t.terrain.as_ref().map_or(0, |def| {
-                if def.reed.is_some() {
-                    t.board.int("mode").unwrap_or(0) as usize
-                } else {
-                    def.mode
-                }
-            });
-            if t.class.ticking()
-                || t.behaviours.iter().any(|v| v.ticking())
-                || t.terrain
-                    .as_ref()
-                    .is_some_and(|d| d.reed.is_some() || d.update)
-            {
+            let current = t
+                .terrain
+                .as_ref()
+                .map_or(0, |d| t.class.initial_mode(t, d.mode));
+            if t.class.ticking() || t.behaviours.iter().any(|v| v.ticking()) {
                 self.terrain.active.push(g);
             }
             self.terrain.cells.insert(
@@ -78,8 +66,6 @@ impl B {
                     shared: Default::default(),
                     triggers: 0,
                     current,
-                    clocks: Default::default(),
-                    period: PeriodicTicker::waiting(10),
                     grants: vec![],
                 },
             );
@@ -213,7 +199,7 @@ impl B {
         self.tile_parts(g, |p, b| p.crossing(b, g, id, entered));
         self.notify_tile(g, |h, b| h.crossing(b, g, id, entered));
     }
-    fn grant_tile(&mut self, g: Grid, id: Id, entered: bool, switch: bool) {
+    pub(crate) fn grant_tile(&mut self, g: Grid, id: Id, entered: bool, switch: bool) {
         let Some(def) = self.tile(g).terrain.clone() else {
             return;
         };
@@ -269,7 +255,7 @@ impl B {
                 }
                 let Some(uid) = self.new_buff(
                     id,
-                    None,
+                    Some(id),
                     &AbilityBuff {
                         data: data.clone(),
                         board: board.clone(),
@@ -305,7 +291,6 @@ impl B {
         }
         let cell = self.live(g);
         cell.current = mode;
-        cell.clocks = Default::default();
         if let Some(id) = self.bottom(g) {
             self.grant_tile(g, id, true, true);
         }
@@ -323,56 +308,6 @@ impl B {
         while let Some(&g) = self.terrain.active.get(i) {
             i += 1;
             self.tile_parts(g, |p, b| p.tick(b, g, dt));
-            let Some(def) = self.tile(g).terrain.clone() else {
-                continue;
-            };
-            if def.update && self.live(g).period.due() {
-                let enemies = self.enemies_on(g).to_vec();
-                for id in enemies {
-                    self.grant_tile(g, id, true, false);
-                }
-            }
-            let Some(keys) = &def.reed else { continue };
-            let occupied = self.bottom(g).is_some();
-            let cell = self.live(g);
-            let k = match cell.current {
-                1 => usize::from(occupied),
-                2 => 2,
-                _ => continue,
-            };
-            cell.clocks[k] = cell.clocks[k] + dt;
-            let elapsed = cell.clocks[k];
-            if elapsed.below(Fp::from_float(
-                self.tile(g).board.number(&keys[k]).unwrap_or_default(),
-            )) {
-                continue;
-            }
-            match k {
-                0 => {
-                    for (row, col) in [(0, 1), (1, 0), (0, -1), (-1, 0)] {
-                        let to = Grid {
-                            row: g.row + row,
-                            col: g.col + col,
-                        };
-                        if self.terrain.cells.get(&to).is_some_and(|c| c.current == 0)
-                            && self
-                                .tile(to)
-                                .terrain
-                                .as_ref()
-                                .is_some_and(|d| d.reed.is_some())
-                            && self.bottom(to).is_none()
-                        {
-                            self.switch_tile(to, 1);
-                        }
-                    }
-                }
-                1 => {
-                    self.switch_tile(g, 2);
-                }
-                _ => {
-                    self.switch_tile(g, 0);
-                }
-            }
         }
     }
 }

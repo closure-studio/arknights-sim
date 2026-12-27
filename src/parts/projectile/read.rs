@@ -503,16 +503,6 @@ pub(in crate::parts) fn scaled(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
     };
     r.hits(kind)
 }
-pub(in crate::parts) fn stone(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
-    let root = r.truth("_checkTargetRootTile")?;
-    let explode = [
-        r.search("_explodeSelector", false)?,
-        r.search("_extraExplodeSelector", false)?,
-        r.search("_combineExplodeSelector", false)?,
-    ];
-    r.ignore(Unused::Battle, &["_triggeredEffect"]);
-    r.selects(selector::Stone { root, explode }, false)
-}
 pub(crate) fn tile_mark(r: &mut (impl Fields + ?Sized)) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(selector::Marker::Target(r.whole("_mask")?)))
 }

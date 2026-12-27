@@ -543,7 +543,7 @@ fn boards_equal_the_native_capture() {
 }
 
 #[test]
-fn every_enemy_entry_assembles_except_two_with_line_feeds_in_keys() {
+fn every_enemy_entry_assembles_including_line_feeds_in_keys() {
     let database: Value =
         serde_json::from_slice(&std::fs::read(Path::new("data").join(DB)).unwrap()).unwrap();
     let mut errors = Vec::new();
@@ -557,15 +557,7 @@ fn every_enemy_entry_assembles_except_two_with_line_feeds_in_keys() {
             }
         }
     }
-    // A null key in either crgun's biu is skipped, unlike a malformed non-null key.
-    let line_feed = "key: require a nonempty printable ASCII key";
-    assert_eq!(
-        errors,
-        [
-            format!("enemy_2123_dyjsww.value[0].enemyData.talentBlackboard[6].{line_feed}"),
-            format!("enemy_2130_dyswrd.value[0].enemyData.talentBlackboard[0].{line_feed}"),
-        ]
-    );
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]

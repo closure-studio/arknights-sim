@@ -215,23 +215,29 @@ impl Selector {
             && !words(b, "filter_tag_exclude").any(|s| tags.iter().any(|t| t == s))
     }
     fn card(&self, d: &CharacterData) -> bool {
+        self.admits(&CharacterFilter::from(d))
+    }
+    fn admits(&self, d: &CharacterFilter<'_>) -> bool {
         let b = &self.filters;
         self.prof != 0
-            && self.prof & d.profession == d.profession
-            && self.build & d.deployment.buildable == d.deployment.buildable
-            && matches(b, "char", &d.member.character)
-            && !words(b, "char_exclude").any(|s| s == d.member.character)
+            && self.prof & d.prof == d.prof
+            && self.build & d.build == d.build
+            && matches(b, "char", d.name)
+            && !words(b, "char_exclude").any(|s| s == d.name)
             && (b.text("tag").is_none() || words(b, "tag").any(|s| d.tags.iter().any(|t| t == s)))
             && belongs(d.side, self.players)
     }
     fn character(&self, d: &CharacterData) -> bool {
-        self.card(d)
-            && !words(&self.filters, "sub_profession_exclude").any(|s| s == d.sub_profession)
-            && self.tags(&d.tags)
+        self.verify(&CharacterFilter::from(d))
+    }
+    fn verify(&self, d: &CharacterFilter<'_>) -> bool {
+        self.admits(d)
+            && !words(&self.filters, "sub_profession_exclude").any(|s| s == d.sub)
+            && self.tags(d.tags)
             && self
                 .board
                 .int("card_uid")
-                .is_none_or(|n| n as u32 == d.member.card)
+                .is_none_or(|n| n as u32 == d.card)
     }
     fn enemy(&self, key: &str, level: i32, tags: &[String], group: Option<&str>) -> bool {
         let b = &self.filters;
@@ -359,6 +365,8 @@ enum Kind {
     Card(bool),
     SelectorOnly,
     Missing,
+    Dynamic(bool),
+    Shuffle,
     Random,
 }
 use Kind::*;
@@ -570,13 +578,13 @@ const RUNES: &[(&str, Kind, i32)] = &[
     ("global_squad_num_limit", SelectorOnly, 500),
     ("global_squad_num_modify", SelectorOnly, 500),
     ("global_log_info", SelectorOnly, 500),
-    ("char_dynamic_ability_new", Missing, 500),
-    ("enemy_dynamic_ability_new", Missing, 500),
+    ("char_dynamic_ability_new", Dynamic(false), 500),
+    ("enemy_dynamic_ability_new", Dynamic(true), 500),
     ("card_buff_by_profession", Card(false), 500),
     ("card_buff_with_verify", Card(true), 500),
     ("enemy_skin_add", Missing, 500),
     ("level_predefine_tokens_random_spawn_on_tile", Random, 500),
-    ("level_shuffle_deck_cost", Random, 500),
+    ("level_shuffle_deck_cost", Shuffle, 500),
 ];
 #[derive(Clone)]
 struct Rune {
@@ -591,7 +599,6 @@ pub(crate) struct Rules {
     pub tags: Vec<String>,
     pub game_tag: Option<String>,
     pub config: Board,
-    pub max_time: f32,
     pub initial: i32,
     pub cap: i32,
     pub ceiling: i32,
@@ -604,7 +611,6 @@ pub(crate) struct Rules {
     pub hard: bool,
     pub selectable: bool,
     pub skills: bool,
-    pub disable: i32,
     pub difficulty: u8,
     pub replay: bool,
     pub boards: [Board; 7],
@@ -673,8 +679,93 @@ fn final_difficulty(d: u8, group: i32) -> u8 {
         _ => d,
     }
 }
+pub(super) struct CharacterFilter<'a> {
+    pub name: &'a str,
+    pub card: u32,
+    pub prof: i32,
+    pub build: i32,
+    pub tags: &'a [String],
+    pub sub: &'a str,
+    pub side: PlayerSide,
+}
+impl<'a> From<&'a CharacterData> for CharacterFilter<'a> {
+    fn from(d: &'a CharacterData) -> Self {
+        Self {
+            name: &d.member.character,
+            card: d.member.card,
+            prof: d.profession,
+            build: d.deployment.buildable,
+            tags: &d.tags,
+            sub: &d.sub_profession,
+            side: d.side,
+        }
+    }
+}
 impl Rules {
-    pub(super) fn load(&mut self, level: &mut Object<'_>, input: &BattleInput<'_>) -> Result<()> {
+    pub(crate) fn preprocess_placed(&self) -> bool {
+        self.list.iter().any(|r| {
+            matches!(
+                r.kind,
+                Attr(false, _)
+                    | Grouped(false)
+                    | CostAdd
+                    | CostMul
+                    | RespawnAdd
+                    | RespawnMul
+                    | Block
+                    | BlockMax
+                    | ExcludeChar
+                    | Group
+                    | SkillCost(_)
+                    | SkillBoard(_)
+                    | SkillRange
+                    | AttackRange
+                    | Talent
+                    | Shared
+                    | TokenCount
+                    | Dynamic(false)
+            )
+        })
+    }
+    pub(crate) fn randomize_tokens(&self, b: &mut B) {
+        for r in self.list.iter().filter(|r| r.kind == Random) {
+            let bb = &r.selector.board;
+            if bb.text("tile").is_none() || bb.text("token_key").is_none() {
+                continue;
+            }
+            let tiles: Vec<_> = b
+                .all_tiles()
+                .filter(|&g| matches(bb, "tile", &b.tile(g).key))
+                .collect();
+            let weights: Vec<_> = tiles
+                .iter()
+                .map(|&g| b.tile(g).board.int("value").unwrap_or(1) as f32)
+                .collect();
+            let order = b.random_imp().sort_by_weight(&weights);
+            let squad = &mut std::sync::Arc::make_mut(&mut b.running_game().run).squad;
+            for i in 0..squad.len() {
+                if !squad[i].is_token()
+                    || squad[i].placed.is_none()
+                    || !matches(bb, "token_key", &squad[i].member.character)
+                {
+                    continue;
+                }
+                if let Some(tile) = order.iter().map(|&j| tiles[j]).find(|g| {
+                    !squad.iter().enumerate().any(|(j, d)| {
+                        i != j && d.is_token() && d.placed.as_ref().is_some_and(|p| p.tile == *g)
+                    })
+                }) {
+                    squad[i].placed.as_mut().unwrap().tile = tile;
+                }
+            }
+        }
+    }
+    pub(super) fn load(
+        &mut self,
+        level: &mut Object<'_>,
+        input: &BattleInput<'_>,
+        mode: &dyn crate::engine::GameMode,
+    ) -> Result<()> {
         self.game_tag = input.game_tag.map(str::to_owned);
         self.difficulty = final_difficulty(input.difficulty, input.diff_group);
         self.replay = input.auto_replay;
@@ -687,9 +778,25 @@ impl Rules {
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
         }
-        let f = level.get("runes")?;
+        let f = level.get("runes");
+        if let Some(optional) = level
+            .optional("optionalRunes")
+            .filter(|f| !f.value.is_null())
+        {
+            for (_, series) in optional.members()? {
+                for item in series.items()? {
+                    item.dict()?;
+                }
+            }
+        }
+        let mut external = input.runes.to_vec();
+        mode.preprocess_rune_input(&mut external);
+        let f = f?;
         let mut items = Vec::new();
-        for (name, values) in [("runes", input.runes), ("crisis_v2", input.crisis_v2)] {
+        for (name, values) in [
+            ("runes", external.as_slice()),
+            ("crisis_v2", input.crisis_v2),
+        ] {
             for (i, v) in values.iter().enumerate() {
                 items.push((
                     Field {
@@ -727,12 +834,10 @@ impl Rules {
             {
                 return Ok(None);
             }
-            if kind == Random {
-                return Err(key.reject(Levels(if k == "level_shuffle_deck_cost" {
-                    "level_shuffle_deck_cost requires UnityEngine.Random"
-                } else {
-                    "level_predefine_tokens_random_spawn_on_tile requires UnityEngine.Random"
-                })));
+            if kind == Shuffle {
+                return Err(key.reject(Levels(
+                    "level_shuffle_deck_cost requires UnityEngine.Random",
+                )));
             }
             if kind == Missing {
                 return Err(
@@ -784,16 +889,7 @@ impl Rules {
             }
         }
         self.list.retain(|r| r.valid);
-        if let Some(optional) = level
-            .optional("optionalRunes")
-            .filter(|f| !f.value.is_null())
-        {
-            for (_, series) in optional.members()? {
-                for item in series.items()? {
-                    item.dict()?;
-                }
-            }
-        }
+        mode.preprocess_rune_data(self);
         Ok(())
     }
     pub(super) fn apply(
@@ -817,6 +913,13 @@ impl Rules {
             let value = b.int("value").unwrap_or(0);
             let key = b.text("key").unwrap_or("");
             match r.kind {
+                Dynamic(_) if !key.is_empty() && !p.dynamics.contains_key(key) => {
+                    return Err(log.refuse(
+                        &p.manifest,
+                        format!("dynamicabilities/{key}"),
+                        Levels("require a dynamic ability prefab"),
+                    ));
+                }
                 Cost => self.initial = self.initial.wrapping_add(b.int("cost").unwrap_or(value)),
                 Period => self.period *= b.number("scale").unwrap_or(1.),
                 Cap => {
@@ -955,22 +1058,18 @@ impl Rules {
             .filter_map(|r| r.selector.board.int("value"))
             .fold(0, i32::wrapping_add)
     }
-    pub(super) fn extra_tokens(&self) -> impl Iterator<Item = (&str, i32)> {
+    pub(super) fn extra_tokens(&self) -> impl Iterator<Item = (&str, &Board)> {
         self.list
             .iter()
             .filter(|r| r.kind == Token)
-            .filter_map(|r| {
-                Some((
-                    r.selector.board.text("token_key")?,
-                    r.selector.board.int("cnt").unwrap_or(1),
-                ))
-            })
+            .filter_map(|r| Some((r.selector.board.text("token_key")?, &r.selector.board)))
     }
     pub(super) fn preset(
         &self,
         alias: &str,
         name: &str,
         instance: bool,
+        token_skills: Option<usize>,
         hidden: &mut bool,
         skill: &mut i32,
     ) {
@@ -987,29 +1086,35 @@ impl Rules {
                         *hidden = !on
                     }
                 }
-                Swap if b.text("key") == Some(alias) || b.text("char") == Some(name) => {
-                    if let Some(n) = b.int("skill") {
-                        *skill = n
+                Swap if token_skills.is_some() => {
+                    let key = b.text("key").filter(|s| !s.is_empty());
+                    let id = b.text("char").filter(|s| !s.is_empty());
+                    let hit = if instance {
+                        key == Some(alias) || id == Some(name)
+                    } else {
+                        key.is_none_or(|v| v == alias) && id.is_none_or(|v| v == name)
+                    };
+                    if let Some(n) = b
+                        .int("skill")
+                        .filter(|&n| hit && token_skills.is_some_and(|cnt| (n as usize) < cnt))
+                    {
+                        *skill = n;
                     }
                 }
                 _ => {}
             }
         }
     }
-    pub(super) fn params(&self, name: &str, prof: i32, params: &mut MemberParameters) {
+    pub(super) fn params(&self, d: &CharacterFilter<'_>, params: &mut MemberParameters) {
         for r in &self.list {
             let b = &r.selector.board;
-            if !matches(&r.selector.filters, "char", name)
-                || words(&r.selector.filters, "char_exclude").any(|x| x == name)
-                || r.selector.prof == 0
-                || r.selector.prof & prof != prof
-            {
+            if r.selector.side & 1 == 0 || !r.selector.verify(d) {
                 continue;
             }
             if let Some(s) = &mut params.skill {
                 match r.kind {
                     SkillBoard(op) => apply(&mut s.board.blackboard, op, b),
-                    SkillRange => {
+                    SkillRange if b.text("char").is_some_and(|s| !s.is_empty()) => {
                         if let Some(id) = b.text("range_id") {
                             s.range_id = Some(id.into());
                         }
@@ -1037,10 +1142,15 @@ impl Rules {
             }
         }
     }
-    pub(super) fn attack_range(&self, name: &str) -> Option<&str> {
+    pub(super) fn attack_range(&self, d: &CharacterFilter<'_>) -> Option<&str> {
         self.list
             .iter()
-            .filter(|r| r.kind == AttackRange && matches(&r.selector.filters, "char", name))
+            .filter(|r| {
+                r.kind == AttackRange
+                    && r.selector.side & 1 != 0
+                    && r.selector.verify(d)
+                    && r.selector.board.text("char").is_some_and(|s| !s.is_empty())
+            })
             .filter_map(|r| r.selector.board.text("range_id"))
             .next_back()
     }
@@ -1072,7 +1182,15 @@ impl Rules {
                         BlockMax => old.min(n),
                         _ => old + n,
                     };
-                    p.set(a, Fp::from_float(result.round_ties_even()));
+                    let rounded = result.round_ties_even();
+                    p.set(
+                        a,
+                        Fp::from_float(match a {
+                            Attribute::Cost => rounded.clamp(0., self.ceiling as f32),
+                            Attribute::BlockCnt => rounded.max(0.),
+                            _ => rounded,
+                        }),
+                    );
                 }
                 TokenCount => {
                     if let Some(t) = &mut d.token {
@@ -1095,6 +1213,31 @@ impl Rules {
             }
         }
         finish_groups(&mut d.panel, groups);
+    }
+    pub(super) fn dynamic_boards<'a>(
+        &'a self,
+        unit: std::result::Result<&CharacterData, &EnemyEntry>,
+    ) -> Vec<&'a Board> {
+        self.list
+            .iter()
+            .filter(|r| {
+                r.kind == Dynamic(unit.is_err())
+                    && r.selector.board.text("key").is_some_and(|k| !k.is_empty())
+                    && match unit {
+                        Ok(d) => r.selector.side & 1 != 0 && r.selector.character(d),
+                        Err(e) => {
+                            r.selector.side & 2 != 0
+                                && r.selector.enemy(
+                                    &e.level_key,
+                                    e.data.level_type,
+                                    &e.data.tags,
+                                    None,
+                                )
+                        }
+                    }
+            })
+            .map(|r| &r.selector.board)
+            .collect()
     }
     pub(super) fn enemy(&self, entry: &mut EnemyEntry) {
         if self.list.is_empty() {
@@ -1183,11 +1326,10 @@ impl Rules {
                             }
                             SkillRadius => {
                                 if let Some(board) = &mut s.board {
-                                    if let Some(n) = board.blackboard.number("range_radius") {
-                                        board
-                                            .blackboard
-                                            .put("range_radius", Value::Number(n * range));
-                                    }
+                                    let n = board.blackboard.number("range_radius").unwrap_or(1.);
+                                    board
+                                        .blackboard
+                                        .put("range_radius", Value::Number(n * range));
                                 }
                             }
                             _ => unreachable!(),

@@ -4,6 +4,31 @@ use crate::stage::GridPosition;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
+// activity_table.zoneToActivity -> basicInfo.type; stageType alone never selects a mode.
+pub(crate) fn activity_mode(zone: Option<&str>) -> u8 {
+    match zone {
+        Some("act1vhalfidle_zone1") => 19,
+        _ => 0,
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Cooperation {
+    pub sub: u8,
+    pub resting: bool,
+}
+pub(crate) fn life_zero(b: &mut B, side: PlayerSide) -> bool {
+    if b.mode_state.find::<Cooperation>().is_none() {
+        return false;
+    }
+    b.emit(
+        crate::engine::BattleEvent::LifeZero,
+        None,
+        crate::engine::Arg::Side(side),
+    );
+    b.active_sides()
+        .any(|p| b.game().unwrap().player(p).life_point > 0)
+}
 #[derive(Clone, Default)]
 pub(crate) struct Inputs {
     pub camera_layer: PlayerSide,

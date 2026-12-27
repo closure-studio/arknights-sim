@@ -255,17 +255,19 @@ fn missing_zero_and_string_values_are_distinct() {
     cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([{"key": null, "value": 1}]);
     let b = read(&cut, &m).unwrap().skill.unwrap().board.blackboard;
     assert_eq!(b.entries(), [("duration".into(), V::Number(15.))]);
-    for (entry, text) in [
-        (json!({"key": "a"}), "blackboard[0].value: expected"),
-        (
-            json!({"key": "a\n", "value": 1}),
-            "blackboard[0].key: require",
-        ),
-    ] {
-        cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([entry]);
-        let error = read(&cut, &m).unwrap_err();
-        assert!(error.contains(SKILLS) && error.contains(text), "{error}");
-    }
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] =
+        json!([{"key":"a"},{"key":"a\n","value":1},{"key":"b","valueStr":""}]);
+    let b = read(&cut, &m).unwrap().skill.unwrap().board.blackboard;
+    assert_eq!(
+        (b.number("a"), b.number("a\n"), b.number("b")),
+        (Some(0.), Some(1.), Some(0.))
+    );
+    cut[SKILLS]["skchr_spot_1"]["levels"][0]["blackboard"] = json!([{"key":"","value":1}]);
+    let error = read(&cut, &m).unwrap_err();
+    assert!(
+        error.contains(SKILLS) && error.contains("blackboard[0].key: require"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -1,0 +1,214 @@
+use super::{Site, one_of, target};
+use crate::engine::{
+    BattleController as B, BlackboardValue as Value, Fp,
+    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, Snapshot},
+};
+use crate::read::{Fields, Object, Result, Rule::Data};
+
+type Node = Result<Box<dyn ActionNode>>;
+#[derive(Debug)]
+enum Op {
+    Heal,
+    Scale(Option<String>),
+    Assign {
+        key: String,
+        shared: bool,
+        uid: Option<Target>,
+        copy: Option<String>,
+        text: bool,
+        value: f32,
+    },
+    Calculate(Box<Calculation>),
+}
+#[derive(Debug)]
+struct Calculation {
+    ability: Option<String>,
+    input: String,
+    output: String,
+    multiply: Option<String>,
+    divide: Option<String>,
+    add: Option<String>,
+    subtract: Option<String>,
+    min: Option<String>,
+    max: Option<String>,
+    remainder: bool,
+    absolute: bool,
+    ceil: bool,
+    floor: bool,
+    round: bool,
+}
+pub(in crate::parts) fn heal(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Heal))
+}
+pub(in crate::parts) fn scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Scale(o.word("_scaleKey")?)))
+}
+pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let shared = one_of(
+        o,
+        "_blackboardSource",
+        &[("CURRENT", false), ("PROJECTILE_SHARED", true)],
+        Data("require an action blackboard source"),
+    )?;
+    let uid = one_of(
+        o,
+        "_keySource",
+        &[("CONSTANT", false), ("TARGET_INSTANCE_UID", true)],
+        Data("require an action key source"),
+    )?;
+    Ok(Box::new(Op::Assign {
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        shared,
+        uid: uid.then_some(target(o, "_keyTargetType")?),
+        copy: o.word("_copyFromKey")?,
+        text: o.bool("_assignString")?,
+        value: o.float("_value")?,
+    }))
+}
+pub(in crate::parts) fn calculate(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let use_ability = o.bool("_useAbilityBlackboard")?;
+    Ok(Box::new(Op::Calculate(Box::new(Calculation {
+        ability: use_ability.then_some(o.word("_abilityName")?.unwrap_or_default()),
+        input: o.word("_inputKey")?.unwrap_or_default(),
+        output: o.word("_outputKey")?.unwrap_or_default(),
+        multiply: o.word("_multiplyParamKey")?,
+        divide: o.word("_dividedParamKey")?,
+        add: o.word("_addParamKey")?,
+        subtract: o.word("_minusParamKey")?,
+        min: o.word("_minValueKey")?,
+        max: o.word("_maxValueKey")?,
+        remainder: o.bool("_useRemainder")?,
+        absolute: o.bool("_finalAbs")?,
+        ceil: o.bool("_finalCeil")?,
+        floor: o.bool("_finalFloor")?,
+        round: o.bool("_finalRound")?,
+    }))))
+}
+impl ActionNode for Op {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        src: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        match self {
+            Self::Heal => s.modifier.is_heal(),
+            Self::Scale(key) => {
+                let m = &mut s.modifier;
+                if m.is_cancelled() {
+                    return false;
+                }
+                let key = match key {
+                    Some(k) => k,
+                    None if m.is_damage() => "damage_scale",
+                    None if m.is_heal() => "heal_scale",
+                    None => return true,
+                };
+                let by = src.map_or(Fp::from(1), |h| b.fp(Some(h), key, 1.));
+                m.set_value(m.value() * by);
+                true
+            }
+            Self::Assign {
+                key,
+                shared,
+                uid,
+                copy,
+                text,
+                value,
+            } => {
+                let h = if *shared {
+                    s.projectile.map(|id| b.shot(id).payload.board.clone())
+                } else {
+                    src.cloned()
+                };
+                let Some(h) = h else {
+                    return false;
+                };
+                let key = if let Some(t) = uid {
+                    let Some(id) = b
+                        .action_target(s, *t)
+                        .map(|id| b.instance_uid(id))
+                        .filter(|&n| n != 0)
+                    else {
+                        return false;
+                    };
+                    id.to_string()
+                } else {
+                    key.clone()
+                };
+                if key.is_empty() {
+                    return false;
+                }
+                let bb = b.board(Some(&h));
+                let v = if *text {
+                    Value::String(
+                        copy.as_ref()
+                            .and_then(|k| bb.text(k))
+                            .unwrap_or_default()
+                            .into(),
+                    )
+                } else {
+                    Value::Number(copy.as_ref().and_then(|k| bb.number(k)).unwrap_or(*value))
+                };
+                b.write(Some(&h), &key, v);
+                true
+            }
+            Self::Calculate(c) => {
+                let h = if let Some(name) = &c.ability {
+                    if name.is_empty() {
+                        return false;
+                    }
+                    b.action_target(s, Target::BuffOwner)
+                        .and_then(|id| b.named_ability(id, name))
+                        .map(|a| b.ability(&a).board.clone())
+                } else {
+                    src.cloned()
+                };
+                let Some(h) = h else {
+                    return false;
+                };
+                let bb = b.board(Some(&h));
+                if !bb.has(&c.input) || c.output.is_empty() {
+                    return false;
+                }
+                let get = |key: &Option<String>, default| {
+                    key.as_ref().and_then(|k| bb.number(k)).unwrap_or(default)
+                };
+                let d = get(&c.divide, 1.);
+                if d <= 0. {
+                    return true;
+                }
+                let x = bb.number(&c.input).unwrap_or_default() * get(&c.multiply, 1.);
+                let mut v = if c.remainder { x % d } else { x / d };
+                v += get(&c.add, 0.);
+                v -= get(&c.subtract, 0.);
+                if c.absolute {
+                    v = v.abs();
+                }
+                if c.ceil {
+                    v = v.ceil();
+                }
+                if c.floor {
+                    v = v.floor();
+                }
+                if c.round {
+                    v = v.round_ties_even();
+                }
+                if c.min.is_some() {
+                    v = v.max(get(&c.min, 0.));
+                }
+                if c.max.is_some() {
+                    v = v.min(get(&c.max, 0.));
+                }
+                b.write(Some(&h), &c.output, Value::Number(v));
+                true
+            }
+        }
+    }
+}

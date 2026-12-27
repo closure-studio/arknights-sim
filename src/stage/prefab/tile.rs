@@ -6,6 +6,8 @@ use crate::parts::tile::{BEHAVIOURS, TileClass};
 use crate::read::Rule::Levels;
 
 pub(crate) struct Definition {
+    pub key: Arc<str>,
+    pub forced_collider: bool,
     pub class: Arc<dyn TileClass>,
     pub behaviours: Arc<[Arc<dyn TileClass>]>,
     pub inject: bool,
@@ -15,8 +17,6 @@ pub(crate) struct Grants {
     pub options: Arc<OptionsData>,
     pub side: BattleSide,
     pub clear: bool,
-    pub update: bool,
-    pub reed: Option<[String; 3]>,
     pub mode: usize,
     pub groups: Vec<Vec<Request>>,
     pub enemy_switch: bool,
@@ -67,26 +67,13 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
             &[("_isObstacleLike", 0), ("_pathCostCategory", 0)],
         );
     }
-    let reed = if base.name == "ReedTile" {
-        if groups.len() != 4 {
-            return Err(f.reject("_dynamicBuffs", Data("require three reed modes")));
-        }
-        row.ignore(Unused::Battle, &["_igniteEffectGroup"]);
-        let mut key = |s| row.word(s).map(Option::unwrap_or_default);
-        Some([
-            key("_igniteDurationKey")?,
-            key("_extinctDurationKey")?,
-            key("_coolDownDurationKey")?,
-        ])
-    } else {
-        None
-    };
+    if base.name == "ReedTile" && groups.len() != 4 {
+        return Err(f.reject("_dynamicBuffs", Data("require three reed modes")));
+    }
     Ok(Grants {
         options: Arc::new(options.unwrap()),
         side,
         clear,
-        update: base.name.ends_with("UpdateableBuffTile"),
-        reed,
         mode,
         groups,
         enemy_switch,
@@ -94,9 +81,7 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
 }
 pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
     Faults::read(|f| {
-        let invalid = || {
-            f.reject("",Levels("require a single known tile with matching key, zero heights and no forced collider"))
-        };
+        let invalid = || f.reject("", Levels("require a single known tile with zero heights"));
         let mut bases = h
             .components
             .values()
@@ -110,12 +95,20 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             key: k,
             height: 0,
             offset: 0,
-            forced_collider: 0,
+            forced_collider,
         } = &base.kind
         else {
             return Err(invalid());
         };
-        if *k != key || base.name != "ReedTile" && h.nodes.len() != 1 {
+        if base.name != "ReedTile"
+            && h.nodes.iter().enumerate().any(|(i, node)| {
+                i != base.owner
+                    && (node.name != "EffectHolder"
+                        || h.components
+                            .values()
+                            .any(|c| c.owner == i && c.name != "Transform"))
+            })
+        {
             return Err(invalid());
         }
         let own = &f.below(&format!(" {}.", short(base.name)));
@@ -185,6 +178,8 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         let class = class(&mut Raw(own, &base.data))?;
         base.data.close(own);
         Ok(Definition {
+            key: if k.is_empty() { key } else { k }.into(),
+            forced_collider: *forced_collider != 0,
             class,
             behaviours: behaviours.into(),
             inject,

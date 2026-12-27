@@ -96,7 +96,6 @@ pub(crate) struct Scheduler {
     pub final_enemies: Vec<I>,
     pub total: i32,
     pub completed_waves: i32,
-    pub boss: BossWaves,
     pub serial: u32,
     pub counts: ledger::Counts,
     reservations: ledger::Reservations,
@@ -112,13 +111,6 @@ pub(crate) struct Scheduler {
     pub allow_summon: bool,
     immediate_skip: bool,
     pub blockers: BTreeMap<Arc<str>, i32>,
-}
-#[derive(Clone, Default)]
-pub(crate) struct BossWaves {
-    pub starts: Vec<i32>,
-    pub current: i32,
-    pub bonus: bool,
-    pub recycle: BTreeMap<i32, Vec<crate::engine::ObjectPtr>>,
 }
 #[derive(Clone)]
 pub(crate) struct EnemyItem {
@@ -146,7 +138,6 @@ impl Scheduler {
             final_enemies: vec![],
             total: 0,
             completed_waves: 0,
-            boss: Default::default(),
             serial: 0,
             counts: Default::default(),
             reservations: Default::default(),
@@ -195,6 +186,10 @@ impl Scheduler {
             (self.counts.killed as f32 / self.total as f32).clamp(0., 1.)
         }
     }
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "2814F14: the vase manager belongs to P6")
+    )]
     pub fn add_total(&mut self, by: i32) {
         if by > 0 {
             self.total = self.total.wrapping_add(by);
@@ -353,9 +348,6 @@ impl B {
                 let pre = mode.sub_preprocessor(self, s);
                 self.setup_schedule(input, pre);
             }
-        }
-        if let Some(count) = self.stage().vase_enemy_count {
-            self.scheduler_mut(MAIN).add_total(count);
         }
         let completed = mode.scheduler_completed(self, Self::finish_schedule);
         self.running_game().driver.completed = completed;

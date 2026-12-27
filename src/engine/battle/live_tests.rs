@@ -616,8 +616,6 @@ fn trigger_limit_and_mode_refresh() {
         options: grants.options.clone(),
         clear: grants.clear,
         enemy_switch: grants.enemy_switch,
-        update: grants.update,
-        reed: None,
         mode: 0,
         groups: vec![
             vec![],

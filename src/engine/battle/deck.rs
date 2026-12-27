@@ -672,6 +672,28 @@ impl BattleController {
             self.card_mut(link).host_present = false;
         }
     }
+    pub(crate) fn gain_token(&mut self, side: Side, key: &str, count: i32, finish: bool) {
+        for active in self
+            .active_sides()
+            .filter(|s| side == Side::Default || *s == side)
+        {
+            for slot in 0..self.game().unwrap().player(active).deck.cards.len() {
+                let c = CardRef { side: active, slot };
+                let d = self.card_data(c);
+                if d.is_token() && d.member.character == key {
+                    self.recharge(c, count, finish, false, Some(true));
+                    self.notify_deck(active);
+                }
+            }
+        }
+        if side == Side::Default || self.game().unwrap().players.current == side {
+            self.emit(
+                crate::engine::BattleEvent::PredefinedLocation,
+                None,
+                crate::engine::Arg::Location(key.into()),
+            );
+        }
+    }
     pub(crate) fn recharge(
         &mut self,
         c: CardRef,

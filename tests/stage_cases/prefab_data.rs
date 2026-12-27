@@ -373,7 +373,7 @@ fn manifest_shape_names_the_bad_field() {
         check(&m, path);
     }
     const KIND_FORMS: &str =
-        "bake, character, enemy, module, projectile, skill, skin, spine, tile or token";
+        "bake, character, dynamic, enemy, module, projectile, skill, skin, spine, tile or token";
     for key in ["a/b", "a b", ""] {
         let mut m = original.clone();
         m["prefabs"][0]["key"] = json!(key);
