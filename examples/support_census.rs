@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 /// The ordinary deck used to load a reserve; terrain is checked at deployment (2BEEE90).
 const STAGE: &str = "main_00-01";
@@ -117,6 +120,27 @@ fn builds(character: &str, levels: &[i32], skills: i32, modules: &[&str]) -> Vec
     all
 }
 
+/// What `load` makes of each of these, in their order. Every core takes the next one when it is done with its own.
+fn each<T: Sync, R: Send + Sync>(all: &[T], load: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let made: Vec<_> = all.iter().map(|_| OnceLock::new()).collect();
+    let work = || {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(one) = all.get(i) else { break };
+            made[i].get_or_init(|| load(one));
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, |cores| cores.get()) {
+            scope.spawn(work);
+        }
+    });
+    let made = made.into_iter().map(OnceLock::into_inner);
+    made.map(|made| made.expect("one result for each"))
+        .collect()
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [root, dir] = args.as_slice() else {
@@ -126,21 +150,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     let data = GameData::open(root)?;
     let prefabs = PrefabData::open(Path::new(dir))?;
     let mut census = Census::default();
-    for id in data.stage_ids() {
-        let stage = Stage::load(&data, id, &prefabs).map(|_| ());
+    let ids: Vec<_> = data.stage_ids().collect();
+    let stages = each(&ids, |id| Stage::load(&data, id, &prefabs).map(|_| ()));
+    for (id, stage) in ids.into_iter().zip(stages) {
         census.add("stage", id, format!("stage {id}"), stage);
     }
-    for key in prefabs.enemy_keys() {
-        let enemy = prefabs.admit_enemy(key);
+    let keys: Vec<_> = prefabs.enemy_keys().collect();
+    let enemies = each(&keys, |key| prefabs.admit_enemy(key));
+    for (key, enemy) in keys.into_iter().zip(enemies) {
         census.add("enemy", key, format!("admitted {key}"), enemy);
     }
-    for id in data.enemy_ids() {
-        let enemy = data.load_enemy(&prefabs, id, 0);
+    let ids: Vec<_> = data.enemy_ids().collect();
+    let enemies = each(&ids, |id| data.load_enemy(&prefabs, id, 0));
+    for (id, enemy) in ids.into_iter().zip(enemies) {
         census.add("enemy data", id, format!("loaded {id}"), enemy);
     }
     let characters = table(root, "excel/character_table.json")?;
     let modules = table(root, "excel/uniequip_table.json")?;
     let modules = modules["equipDict"].as_object().ok_or("equipDict")?;
+    let mut operators = Vec::new();
     for (character, row) in characters.as_object().ok_or("character_table")? {
         // The others are tokens and traps, which no squad has.
         if !character.starts_with("char_") {
@@ -160,22 +188,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             all.truncate(1);
         }
-        for member in all {
+        operators.push(all);
+    }
+    let operators = each(&operators, |all| {
+        let load = |member: &Member| {
             let module = member
                 .module
                 .as_ref()
                 .map(|m| format!("{} {}", m.id, m.level));
             let build = format!(
-                "{character} E{} L{} P{} skill {} {} module {module:?}",
-                member.phase, member.level, member.potential, member.skill, member.skill_level,
+                "{} E{} L{} P{} skill {} {} module {module:?}",
+                member.character,
+                member.phase,
+                member.level,
+                member.potential,
+                member.skill,
+                member.skill_level,
             );
             let input = Input {
-                squad: vec![member],
+                squad: vec![member.clone()],
                 operations: vec![],
             };
             let result = Run::load(&data, STAGE, &prefabs, &input).map(|_| ());
-            census.add("operator", &build, build.clone(), result);
-        }
+            (build, result)
+        };
+        all.iter().map(load).collect::<Vec<_>>()
+    });
+    for (build, result) in operators.into_iter().flatten() {
+        census.add("operator", &build, build.clone(), result);
     }
     println!();
     for (kind, (loaded, all)) in &census.counts {
