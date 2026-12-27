@@ -1,15 +1,21 @@
 use crate::engine::{
-    BattleController as Battle, Blackboard, Buff, BuffData, BuffEvent, BuffId, DamageType, Flag,
-    Fp, InstanceId, Modifier, ObjectPtr, context::AttackInfo, edited_neighbours,
+    Attribute, BattleController as Battle, Blackboard, BlackboardValue, Buff, BuffData, BuffEvent,
+    BuffId, By, DamageType, Flag, Fp, InstanceId, Modifier, ObjectPtr, Reason,
+    action::BUFF,
+    context::{AttackInfo, Layer},
+    edited_neighbours,
 };
-use crate::entity::Provider;
+use crate::entity::{Masks, Provider};
 use crate::parts::{
     NODES,
     buff::BuffTable,
     node::{Subject, Templates, User},
 };
 use crate::read::{Field, Log, Table};
-use crate::stage::prefab::shipped::LEVEL_INPUTS;
+use crate::stage::{
+    GameData, Run,
+    prefab::shipped::{LEVEL_INPUTS, scheduler_nodes},
+};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 fn talent(character: &str, talent: usize, candidate: usize) -> Blackboard {
@@ -18,6 +24,22 @@ fn talent(character: &str, talent: usize, candidate: usize) -> Blackboard {
         let row = Table::new(file.into()).get(log, character)?.unwrap();
         let board = &row["talents"][talent]["candidates"][candidate]["blackboard"];
         Blackboard::read(&Field::root(log, file, board))
+    })
+    .unwrap()
+}
+
+fn enemy_talent(enemy: &str, prefix: &str) -> Blackboard {
+    let file = Path::new("data/levels/enemydata/enemy_database.json");
+    Log::load(|log| {
+        let db = log.json(file)?;
+        let row = db["enemies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == enemy)
+            .unwrap();
+        let board = &row["value"][0]["enemyData"]["talentBlackboard"];
+        Ok(Blackboard::read(&Field::root(log, file, board))?.project(prefix))
     })
     .unwrap()
 }
@@ -114,4 +136,196 @@ fn crosly_ends_on_any_listed_flag_when_counters_change() {
     b.give_flags(owner, Provider::State, &[Flag::Cold], false);
     b.give_flags(owner, Provider::State, &[Flag::Frozen], true);
     assert!(!b.unit(owner).buffs.mapped(buff.uid));
+}
+
+#[test]
+fn sfji_spends_one_count_per_output_until_zero_and_an_absent_delta_assigns_the_literal() {
+    let (base, _, owner) = edited_neighbours(|_| {});
+    let board = enemy_talent("enemy_1207_sfji", "DeadSpawn.");
+    for (has_delta, expected) in [(true, [3., 2., 1., 0., 0.]), (false, [0.; 5])] {
+        let mut b = base.clone();
+        let mut board = board.clone();
+        if !has_delta {
+            board.remove("cnt_add");
+        }
+        let buff = attach(&mut b, owner, "enemy_dead_spawn[sfji]", board);
+        let h = b.unit(owner).buffs.board(buff.uid).unwrap().clone();
+        assert_eq!(b.board(Some(&h)).number("cnt"), Some(4.));
+        for count in expected {
+            b.raise(BuffEvent::OutputAtkOrHeal, owner, Layer::default());
+            assert_eq!(b.board(Some(&h)).number("cnt"), Some(count));
+        }
+    }
+}
+
+#[test]
+fn wldef_writes_before_the_next_after_attack_and_does_not_repeat_the_grant() {
+    let (mut b, _, owner) = edited_neighbours(|_| {});
+    let buff = attach(&mut b, owner, "enemy_wldef_t_hide", Blackboard::default());
+    let h = b.unit(owner).buffs.board(buff.uid).unwrap().clone();
+    let done = |b: &Battle| {
+        b.enabled_buffs(owner, "enemy_wldef_t_hide[done]", By::Anyone)
+            .next()
+    };
+    assert_eq!(b.board(Some(&h)).number("active"), Some(0.));
+    b.raise(BuffEvent::AfterAttack, owner, Layer::default());
+    assert_eq!(b.board(Some(&h)).number("active"), Some(1.));
+    let first = done(&b).unwrap();
+    assert!(b.remove_buff(first));
+    b.raise(BuffEvent::AfterAttack, owner, Layer::default());
+    assert!(done(&b).is_none());
+}
+
+#[test]
+fn a_checked_copy_distinguishes_a_missing_key_from_a_text_entry() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let lists = scheduler_nodes(
+        &[("ModifyBlackboard", "hbound_t_1[hitrate]")],
+        Arc::make_mut(&mut b.running_game().run),
+    );
+    let mut s = b.snapshot();
+    let h = b.boards.insert(Blackboard::default());
+    assert!(!b.run_actions(&lists[0], Some(&h), BUFF, &mut s));
+    assert!(!b.board(Some(&h)).has("cached_mass"));
+    b.write(
+        Some(&h),
+        "current_mass",
+        BlackboardValue::String(b.character_data(owner).sub_profession.clone()),
+    );
+    assert!(b.run_actions(&lists[0], Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number("cached_mass"), Some(0.));
+    let mass = b.unit(owner).get(Attribute::MassLevel).as_float();
+    b.write(Some(&h), "current_mass", BlackboardValue::Number(mass));
+    assert!(b.run_actions(&lists[0], Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number("cached_mass"), Some(mass));
+}
+
+#[test]
+fn dscout_listener_only_finishes_below_the_hp_threshold() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let board = enemy_talent("enemy_1073_dscout", "warn.");
+    let threshold = Fp::from_float(board.number("hp_ratio").unwrap());
+    let name = "enemy_hp_listener";
+    let buff = attach(&mut b, owner, name, board);
+    let at = b.unit(owner).max_hp() * threshold;
+    for (hp, enabled) in [(at, true), (at - Fp::from(1), false)] {
+        b.unit_mut(owner).hp = hp;
+        assert!(b.trigger_buffs(owner, &[name.into()], None, (false, true)));
+        assert_eq!(b.unit(owner).buffs.is_enabled(buff.uid), enabled);
+    }
+}
+
+#[test]
+fn audio_requires_a_target_and_its_success_allows_the_following_finish() {
+    let (mut b, _, owner) = edited_neighbours(|_| {});
+    let name = "yukari_s_1[audio]";
+    let buff = attach(&mut b, owner, name, Blackboard::default());
+    let lists = b.unit(owner).buffs.lists(buff.uid).unwrap().clone();
+    let mut s = b.snapshot();
+    assert!(
+        !lists[&BuffEvent::BuffTrigger]
+            .node(0)
+            .execute(&mut b, None, BUFF, &mut s)
+    );
+    assert!(b.unit(owner).buffs.is_enabled(buff.uid));
+    assert!(b.trigger_buffs(owner, &[name.into()], None, (false, true)));
+    assert!(!b.unit(owner).buffs.is_enabled(buff.uid));
+}
+
+#[test]
+fn izsvas_audio_checks_immunity_not_the_frozen_state() {
+    let (mut b, _, owner) = edited_neighbours(|_| {});
+    let buff = attach(&mut b, owner, "enemy_izsvas_audio", Blackboard::default());
+    let lists = b.unit(owner).buffs.lists(buff.uid).unwrap().clone();
+    let mut s = b.snapshot();
+    s.buff = Some(buff);
+    b.give_flags(owner, Provider::State, &[Flag::Frozen], true);
+    assert!(b.run_actions(&lists[&BuffEvent::BuffStart], None, BUFF, &mut s));
+    let masks = Masks {
+        immunes: Flag::Frozen.bit(),
+        ..Masks::default()
+    };
+    b.unit_mut(owner)
+        .attributes
+        .flags
+        .add(Provider::Skill, &masks);
+    assert!(!b.run_actions(&lists[&BuffEvent::BuffStart], None, BUFF, &mut s));
+    s.buff = None;
+    assert!(
+        !lists[&BuffEvent::BuffStart]
+            .node(0)
+            .execute(&mut b, None, BUFF, &mut s)
+    );
+}
+
+#[test]
+fn spare_shot_selects_the_sniper_and_not_the_defender() {
+    let (mut b, tank, sniper) = edited_neighbours(|_| {});
+    let lists = scheduler_nodes(
+        &[("CheckTargetProfession", "chen2_t_002[spareShot]")],
+        Arc::make_mut(&mut b.running_game().run),
+    );
+    let mut s = b.snapshot();
+    for (id, passes) in [(sniper, true), (tank, false)] {
+        s.buff = Some(attach(&mut b, id, "empty", Blackboard::default()));
+        assert_eq!(b.run_actions(&lists[0], None, BUFF, &mut s), passes);
+    }
+}
+
+#[test]
+fn the_drone_tag_push_state_and_reason_for_leaving_are_independent() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let mut run = Run::load(&data, "main_00-06", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let nodes = scheduler_nodes(
+        &[
+            ("CheckFilterTag", "enemy_carrier_t"),
+            ("CheckEnemyUnbalanced", "enemy_cbjedi_bleed"),
+            ("FilterDeathReason", "enemy_magmot_summon"),
+        ],
+        &mut run,
+    );
+    let [drone, pushed, fell] = &nodes[..] else {
+        unreachable!()
+    };
+    let slime = "enemy_1007_slime";
+    let yokai = "enemy_1005_yokai";
+    let actions = run
+        .stage
+        .waves
+        .iter()
+        .flat_map(|w| &w.fragments)
+        .flat_map(|f| &f.actions);
+    let pair = [slime, yokai].map(|key| {
+        let mut a = actions
+            .clone()
+            .find(|a| a.key.as_deref() == Some(key))
+            .unwrap()
+            .clone();
+        a.pre_delay = 0.;
+        a.count = 1;
+        a
+    });
+    run.stage.waves[0].fragments[0].actions = pair.into();
+    let mut b = Battle::new(0);
+    b.start_game(Arc::new(run));
+    for _ in 0..60 {
+        b.on_tick(|_, _| {});
+    }
+    let [ground, air] =
+        [slime, yokai].map(|key| b.enemies().find(|(_, e)| e.prefab_key() == key).unwrap().0);
+    let mut s = b.snapshot();
+    let h = b.boards.insert(Blackboard::default());
+    for (id, tagged) in [(air, true), (ground, false)] {
+        s.buff = Some(attach(&mut b, id, "empty", Blackboard::default()));
+        assert_eq!(b.run_actions(drone, Some(&h), BUFF, &mut s), tagged);
+    }
+    assert!(!b.run_actions(pushed, None, BUFF, &mut s));
+    b.knock_back(ground, (1., 0.), 450., true);
+    assert!(b.run_actions(pushed, None, BUFF, &mut s));
+    s.target = Some(ground);
+    for (reason, matches) in [(Reason::HpZero, false), (Reason::Falldown, true)] {
+        let mut fork = b.clone();
+        fork.finish_me(ground, reason);
+        assert_eq!(fork.run_actions(fell, None, BUFF, &mut s), matches);
+    }
 }
