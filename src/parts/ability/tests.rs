@@ -14,8 +14,8 @@ use crate::parts::buff::BuffTable;
 use crate::parts::node::{Subject, Templates, User};
 use crate::read::Log;
 use crate::stage::AssetKind::{self, Character, DynamicAbility, Enemy, Module, Skill};
-use crate::stage::PrefabData;
 use crate::stage::prefab::shipped::Shipped;
+use crate::stage::{GameData, Input, Member, PrefabData, Run};
 use crate::trace::{Event, Record};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -42,12 +42,18 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         path: "",
     };
     let own = Subject { own: true };
-    let failed = ["empty", "fartth_t_1", "switch_mode_restart_fsm"].map(|name| {
-        all.read(&[(name, own)], &Blackboard::default(), user)
-            .is_err()
-    });
+    let mut board = Blackboard::default();
+    let shot = BlackboardValue::String("projectile_enemy_tyokai".into());
+    board.put("projectile", shot);
+    let failed = [
+        "empty",
+        "fartth_t_1",
+        "projectile_on_killed",
+        "switch_mode_restart_fsm",
+    ]
+    .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 3], "{:?}", log.failures());
+    assert_eq!(failed, [false; 4], "{:?}", log.failures());
     read
 });
 
@@ -221,12 +227,20 @@ fn change_hp(b: &mut BattleController, source: InstanceId, target: InstanceId, v
 }
 
 /// 309B334 and 309AA64: enemy_1009_lurker hides. A hit that it deals shows it, and another one before the end of
-/// `delay` puts the end off. While it is blocked, every frame does.
+/// `delay` puts the end off. While it is blocked, every frame does. A board without the entry leaves it to
+/// `_restoreDelay` (309A4D8), also the empty one that an ability has without any (2689944).
 #[test]
 fn a_compound_toggle_comes_back_a_delay_after_the_last_thing_that_turned_it_off() {
-    let (mut b, target, id) = both();
     let lurker = (Enemy, "enemy_1009_lurker", TOGGLE);
-    let a = attach(&mut b, id, lurker, &[("delay", 1.)]);
+    let mut own = Shipped::open();
+    let field = ("AdvancedCompoundToggleChecker", "_restoreDelay");
+    own.set(lurker.0, lurker.1, field, json!("3f800000"));
+    comes_back(&SHIPPED, lurker, &[("delay", 1.)]);
+    comes_back(&own, lurker, &[]);
+}
+fn comes_back(shipped: &Shipped, from: (AssetKind, &str, &str), board: &[(&str, f32)]) {
+    let (mut b, target, id) = both();
+    let a = attach_of(shipped, &mut b, id, from, board);
     let hidden = |b: &BattleController| buffs(b, id, "talent_1") == 1;
     pass(&mut b, &a, 5);
     assert!(hidden(&b));
@@ -335,6 +349,90 @@ fn an_hp_ratio_toggle_follows_its_bounds_or_changes_once() {
     }
 }
 
+/// 99E977C, which 30A0A8C asks for the lower bound: a ratio of exactly 0.5 - EN5 is below it.
+#[test]
+fn the_lower_bound_of_an_hp_ratio_leaves_out_its_tolerance() {
+    let brownb = (Module, "brownb_equip_1_1_p1", TOGGLE);
+    let (mut b, id, _) = two();
+    let a = attach(&mut b, id, brownb, &[("attack_speed", 10.)]);
+    let max = b.unit(id).max_hp().raw_value() >> 32;
+    assert_eq!(b.unit(id).max_hp(), Fp::from(max as i32));
+    for (more, on) in [(0, 0), (1, 1), (0, 0), (42_950, 1)] {
+        let ratio = (1 << 31) - 42_950 + more;
+        b.unit_mut(id).hp = Fp::from_raw(max * ratio);
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(buffs(&b, id, "brownb_equip_002[atk_speed]"), on, "{more}");
+    }
+}
+
+/// What a field cannot mean is refused where native reads it: the profession mask only with `_needProfessionMask`,
+/// the buildable type only without that and with `_needBuildableType` (3099184), `_preDelay` only without an attack
+/// event to wait for (306EE90). FP cannot hold the time 7f7fffff (99EDD40).
+#[test]
+fn only_values_that_native_reads_are_refused() {
+    const NEAR: &str = "AdjacentAllyToggleChecker";
+    const WRAPPER: &str = "ActiveAbilityWrapper";
+    const SHOTS: &str = "BslimeTalent_1";
+    let kirara = (Character, "char_478_kirara", TOGGLE);
+    let alone = (DynamicAbility, "atkup[noallyinrange]", TOGGLE);
+    let lurker = (Enemy, "enemy_1009_lurker", TOGGLE);
+    let reveng = (Enemy, "enemy_1025_reveng", TOGGLE);
+    let cast3 = (Character, "char_286_cast3", WRAPPER);
+    let dyfire = (Enemy, "enemy_2131_dyfire", SHOTS);
+    let long = json!("7f7fffff");
+    for (from, class, field, value, switch) in [
+        (
+            kirara,
+            NEAR,
+            "_professionMask",
+            json!(1024),
+            ("_needProfessionMask", 1),
+        ),
+        (
+            alone,
+            NEAR,
+            "_buildableType",
+            json!(4),
+            ("_needBuildableType", 1),
+        ),
+        (
+            cast3,
+            WRAPPER,
+            "_preDelay",
+            long.clone(),
+            ("_waitForAttackEvent", 0),
+        ),
+    ] {
+        for read in [true, false] {
+            let mut own = Shipped::open();
+            own.set(from.0, from.1, (class, field), value.clone());
+            let on = if read { switch.1 } else { 1 - switch.1 };
+            own.set(from.0, from.1, (class, switch.0), json!(on));
+            let refused = own.ability(from.0, from.1, from.2).err();
+            let refused = refused.map(|e| e.to_string());
+            let names = refused.as_ref().is_some_and(|e| e.contains(field));
+            assert_eq!(names, read, "{field}: {refused:?}");
+            assert_eq!(refused.is_some(), read, "{field}: {refused:?}");
+        }
+    }
+    for (from, class, field, value) in [
+        (
+            lurker,
+            "AdvancedCompoundToggleChecker",
+            "_restoreDelay",
+            &long,
+        ),
+        (reveng, "HpRatioToggleChecker", "_restoreDelay", &long),
+        (dyfire, SHOTS, "_ignoredProjectileEvents", &json!([-1])),
+        (dyfire, SHOTS, "_ignoredProjectileEvents", &json!([6, 7])),
+    ] {
+        let mut own = Shipped::open();
+        own.set(from.0, from.1, (class, field), value.clone());
+        let refused = own.ability(from.0, from.1, from.2).err().unwrap();
+        assert!(refused.to_string().contains(field), "{refused}");
+    }
+}
+
 /// 30A58FC: enemy_1503_talula rages once below half its HP. The plain toggle would rage again.
 #[test]
 fn a_toggle_that_turns_only_once_gives_its_buffs_no_second_time() {
@@ -423,6 +521,9 @@ fn a_wrapped_ability_is_attached_while_the_cast_lasts() {
 /// The aura of char_103_angel on one of four enemies: `_maxNum` 1 beside the owner, which it includes.
 const ANGEL: (AssetKind, &str, &str) = (Character, "char_103_angel", "RandomAuraAbility");
 fn crowd() -> (BattleController, AbilityRef, [InstanceId; 4]) {
+    crowd_of(&SHIPPED)
+}
+fn crowd_of(shipped: &Shipped) -> (BattleController, AbilityRef, [InstanceId; 4]) {
     let (mut b, ..) = both();
     let alive = |b: &BattleController| -> Vec<_> {
         let all = b.enemies().map(|(id, _)| id);
@@ -435,7 +536,8 @@ fn crowd() -> (BattleController, AbilityRef, [InstanceId; 4]) {
         frames(&mut b, 1);
     }
     let all: [_; 4] = alive(&b)[..4].try_into().unwrap();
-    let a = attach(&mut b, all[0], ANGEL, &[("atk", 0.08), ("max_hp", 0.13)]);
+    let board = [("atk", 0.08), ("max_hp", 0.13)];
+    let a = attach_of(shipped, &mut b, all[0], ANGEL, &board);
     // The test alone says who enters.
     b.unwatch_range(&a);
     (b, a, all)
@@ -482,6 +584,59 @@ fn a_random_aura_draws_among_those_that_entered_first() {
     assert!(drawn.len() > 1, "{drawn:?}");
 }
 
+/// 3083A10: the sort takes the UID that each had as it came in. One that has left since keeps its place in it, and its
+/// draw.
+#[test]
+fn a_random_aura_also_draws_for_those_that_have_left() {
+    let (start, a, [_, mut rest @ ..]) = crowd();
+    rest.sort_by_key(|&id| start.instance_uid(id));
+    let gone = rest[1];
+    for draws in 0..12 {
+        let mut b = start.clone();
+        for _ in 0..draws {
+            b.random_imp().next();
+        }
+        rest.iter().for_each(|&id| b.contact(&a, id, true));
+        b.finish_me(gone, Reason::Withdraw);
+        let mut order = rest;
+        b.clone().random_imp().shuffle(&mut order, 3);
+        let first = order.into_iter().find(|&id| id != gone).unwrap();
+        frames(&mut b, 1);
+        for id in [rest[0], rest[2]] {
+            let has = usize::from(id == first);
+            assert_eq!(buffs(&b, id, "angel_t_2"), has, "{draws}");
+        }
+    }
+}
+
+/// 30836E4 notes everyone that comes in, 30833F0 gives to each note and 3083400 counts it: with room for two, one that
+/// leaves and comes back before the draw takes both. The second note replaces the first in the map (3083458), and
+/// leaving takes back only what the map has (3071488, 307107C). The first buff stays, as `disableOverride` lets both act.
+#[test]
+fn a_random_aura_counts_whoever_came_in_twice_as_two() {
+    let mut own = Shipped::open();
+    own.set(ANGEL.0, ANGEL.1, (ANGEL.2, "_maxNum"), json!(2));
+    for (twice, room) in [(false, 1), (true, 0)] {
+        let (mut b, a, [_, back, last, _]) = crowd_of(&own);
+        let from = b.trace().unwrap().len();
+        b.contact(&a, back, true);
+        if twice {
+            b.contact(&a, back, false);
+            b.contact(&a, back, true);
+        }
+        frames(&mut b, 1);
+        let rows = b.trace().unwrap()[from..].iter();
+        let given =
+            rows.filter(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "angel_t_2"));
+        assert_eq!(given.count(), 1 + usize::from(twice));
+        b.contact(&a, last, true);
+        assert_eq!(buffs(&b, last, "angel_t_2"), room);
+        assert_eq!(buffs(&b, back, "angel_t_2"), 1 + usize::from(twice));
+        b.contact(&a, back, false);
+        assert_eq!(buffs(&b, back, "angel_t_2"), usize::from(twice));
+    }
+}
+
 /// The first batch is over even if nobody of it is left: the next one has the room at once. A detach settles a batch
 /// that still waits (3082F84) and then takes all back.
 #[test]
@@ -513,7 +668,8 @@ fn a_random_aura_settles_its_first_batch_once() {
 /// 3150A78 and 3150C50: char_4019_ncdeer heals 0.75 of its ATK without a value in the trait. A scale counts from the
 /// board of the heal (303DD74, 303DED4), so a second cast changes nothing more. The heal of char_1016_agoat2 is for
 /// the elements and takes 0.5. With `_applyEPScaleForEPHealNode`, as char_4041_chnut has it, a cast counts from what
-/// the last one has left (303E854), until the data come again.
+/// the last one has left (303E854), until the data come again. An `ep_heal_ratio` on the board that runs the heal
+/// takes the place of all that (32616FC).
 #[test]
 fn a_heal_takes_its_scale_from_the_trait() {
     const SCALE: &str = "UpdateHealScaleByTraitData";
@@ -532,14 +688,17 @@ fn a_heal_takes_its_scale_from_the_trait() {
         own
     };
     let (element, node) = (elements(0), elements(1));
-    for (shipped, own_trait, gains) in [
-        (&*SHIPPED, None, [(0.75, 0.); 2]),
-        (&*SHIPPED, Some(("heal_scale", 0.5)), [(0.5, 0.); 2]),
-        (&element, Some(("ep_heal_ratio", 0.25)), [(1., 0.125); 2]),
-        (&element, Some(("other", 1.)), [(1., 0.25); 2]),
-        // Without a board in the trait nothing sets the scale of the element.
-        (&element, None, [(1., 0.); 2]),
-        (&node, Some(("other", 1.)), [(1., 0.25), (1., 0.125)]),
+    let quarter = Some(("ep_heal_ratio", 0.25));
+    for (shipped, own_trait, ratio, gains) in [
+        (&*SHIPPED, None, None, [(0.75, 0.); 2]),
+        (&*SHIPPED, Some(("heal_scale", 0.5)), None, [(0.5, 0.); 2]),
+        (&element, quarter, None, [(1., 0.25); 2]),
+        (&element, quarter, Some(0.5), [(1., 0.5); 2]),
+        (&element, Some(("other", 1.)), None, [(1., 0.5); 2]),
+        // 3150C34 takes both defaults.
+        (&element, None, None, [(1., 0.5); 2]),
+        (&node, None, None, [(1., 0.5), (1., 0.25)]),
+        (&node, None, Some(0.5), [(1., 0.5); 2]),
     ] {
         let (mut b, id, target) = two();
         b.unit_mut(id).trait_board = own_trait.map(|(key, value)| {
@@ -547,7 +706,8 @@ fn a_heal_takes_its_scale_from_the_trait() {
             board.put(key, BlackboardValue::Number(value));
             Arc::new(board)
         });
-        let board = [("heal_scale", 1.), ("ep_heal_ratio", 0.5), ("duration", 1.)];
+        let mut board = vec![("heal_scale", 1.), ("duration", 1.)];
+        board.extend(ratio.map(|ratio| ("ep_heal_ratio", ratio)));
         let a = attach_of(shipped, &mut b, id, ncdeer, &board);
         for (cast_of, (hp, element)) in gains.into_iter().chain([gains[0]]).enumerate() {
             if cast_of == 2 {
@@ -562,7 +722,7 @@ fn a_heal_takes_its_scale_from_the_trait() {
             let (atk, unit) = (b.unit(id).atk(), b.unit(target));
             let gained = (unit.hp - one, unit.ep.left(Element::Fire) - one);
             let expected = (atk * Fp::from_float(hp), atk * Fp::from_float(element));
-            assert_eq!(gained, expected, "{own_trait:?} {cast_of}");
+            assert_eq!(gained, expected, "{own_trait:?} {ratio:?} {cast_of}");
             b.interrupt_ability(&a);
         }
     }
@@ -570,8 +730,7 @@ fn a_heal_takes_its_scale_from_the_trait() {
 
 /// 30BF6B0: enemy_2131_dyfire has its buff as long as the ability is attached.
 /// 30BF578: enemy_1105_tyokai gains a token as its projectile hits, reaches its target or hits a tile (0 to 2), but
-/// not at any other event nor at those of `_ignoredProjectileEvents`. Its own buff needs CheckAbnormalFlag, which no
-/// part reads yet, so the test alone launches the projectile.
+/// not at any other event nor at those of `_ignoredProjectileEvents`. The test launches the projectile, not its buff.
 #[test]
 fn the_projectiles_of_a_passive_carry_its_actions() {
     const CLASS: &str = "BslimeTalent_1";
@@ -582,15 +741,14 @@ fn the_projectiles_of_a_passive_carry_its_actions() {
     assert_eq!(buffs(&b, id, "enemy_dyfire_t_boom"), 0);
 
     let tyokai = (Enemy, "enemy_1105_tyokai", CLASS);
-    assert!(SHIPPED.ability(tyokai.0, tyokai.1, CLASS).is_err());
     let shot = SHIPPED.projectile("projectile_enemy_tyokai").unwrap();
     for (ignored, gains) in [(json!([]), [1, 1, 1]), (json!([0, 1]), [0, 0, 1])] {
         let mut own = Shipped::open();
-        own.set(tyokai.0, tyokai.1, (CLASS, "_buffs"), json!([]));
         let field = (CLASS, "_ignoredProjectileEvents");
         own.set(tyokai.0, tyokai.1, field, ignored);
         let (mut b, target, id) = both();
         let a = attach_of(&own, &mut b, id, tyokai, &[]);
+        assert_eq!(buffs(&b, id, "tyokai_t[loot]"), 1);
         let board = b.ability(&a).board.clone();
         let key = BlackboardValue::String("token".into());
         b.boards.get_mut(&board).put("token_key", key);
@@ -611,5 +769,72 @@ fn the_projectiles_of_a_passive_carry_its_actions() {
         });
         assert_eq!(gained[..3], gains);
         assert_eq!(gained[3..], [0; 4]);
+    }
+}
+
+/// 2B5CE00: char_4172_xingzh has no `_traitAbility`, so its heal takes 0.75 from the trait in its row. `_defaultValue`
+/// alone would leave nothing of it.
+#[test]
+fn a_trait_without_an_ability_scales_a_heal() {
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_4172_xingzh".into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 1,
+            module: None,
+        }],
+        ..Default::default()
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let data = GameData::open(&root.join("data")).unwrap();
+    let prefabs = PrefabData::open(&root.join("prefab_data")).unwrap();
+    let run = Run::load(&data, "main_01-01", &prefabs, &input).unwrap();
+    let own = run.squad[0].combat.trait_board.clone();
+    let heal = (Character, "char_4172_xingzh", "RangedHeal");
+    for (own, scale) in [(None, 0.), (own, 1.5)] {
+        let (mut b, id, target) = two();
+        b.unit_mut(id).trait_board = own;
+        let a = attach(&mut b, id, heal, &[("heal_scale", 2.), ("duration", 1.)]);
+        let one = Fp::from(1);
+        b.unit_mut(target).hp = one;
+        cast(&mut b, &a, target);
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        for _ in 0..30 {
+            if b.unit(target).hp != one {
+                break;
+            }
+            frames(&mut b, 1);
+        }
+        let expected = one + b.unit(id).atk() * Fp::from_float(scale);
+        assert_eq!(b.unit(target).hp, expected);
+    }
+}
+
+/// 2687394: the EmptyActiveAbility of char_4130_luton can be cast, and does nothing but last. An EmptyAbility never is
+/// ready (2688E94).
+#[test]
+fn only_an_active_empty_ability_is_ever_ready() {
+    let luton = (Character, "char_4130_luton", "EmptyActiveAbility");
+    let siege = (Module, "siege_equip_2_3_p2", "EmptyAbility");
+    for (from, active) in [(luton, true), (siege, false)] {
+        let (mut b, target, id) = both();
+        let a = attach(&mut b, id, from, &[]);
+        assert_eq!(b.ready(&a), active, "{}", from.1);
+        if !active {
+            continue;
+        }
+        let start = b.trace().unwrap().len();
+        assert!(b.cast_on(&a, Some(target), None, false));
+        assert!(!b.ready(&a));
+        frames(&mut b, 5);
+        assert!(b.ready(&a));
+        let uid = b.instance_uid(id);
+        let mut rows = b.trace().unwrap()[start..].iter();
+        assert!(!rows.any(|r| matches!(r.event, Event::Damage { source, .. } if source == uid)));
     }
 }

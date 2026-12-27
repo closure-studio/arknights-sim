@@ -207,7 +207,7 @@ impl Checker for Blocked {
 #[derive(Debug)]
 pub(crate) struct Compound {
     pub initial: bool,
-    pub delay: f32,
+    pub delay: Fp,
     /// What turns it off when its owner deals or takes it.
     pub attack: bool,
     pub heal: bool,
@@ -221,9 +221,10 @@ pub(crate) struct Compound {
     pub moving: bool,
     pub reborn: bool,
 }
+type Counts = fn(&Modifier) -> bool;
 #[derive(Clone, Default)]
 struct Compounded {
-    delay: f32,
+    delay: Fp,
     listeners: Vec<(UnitEvent, Listener)>,
 }
 impl Checker for Compound {
@@ -233,7 +234,7 @@ impl Checker for Compound {
     fn load(&self, b: &mut BattleController, a: &AbilityRef) {
         let delay = b.board(Some(&b.ability(a).board)).number("delay");
         let state = b.ability_mut(a).own.get_mut::<Compounded>();
-        state.delay = delay.unwrap_or(self.delay);
+        state.delay = delay.map_or(self.delay, Fp::from_float);
     }
     fn initial(&self, _: &BattleController, _: &AbilityRef) -> bool {
         self.initial
@@ -244,7 +245,7 @@ impl Checker for Compound {
         let any = |_: &Modifier| true;
         let dealt = |m: &Modifier| m.is_damage() && m.real_delta != Fp::from(0);
         let applied = if self.only_damage { dealt } else { any };
-        let rules: [(bool, UnitEvent, fn(&Modifier) -> bool); 4] = [
+        let rules: [(bool, UnitEvent, Counts); 4] = [
             (self.attack, UnitEvent::OutputDamage, any),
             (self.heal, UnitEvent::OutputModifier, Modifier::is_heal),
             (self.damaged, UnitEvent::TakeDamage, any),
@@ -297,7 +298,7 @@ impl Checker for Compound {
         None
     }
     fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
-        Fp::from_float(b.ability(a).own.get::<Compounded>().delay)
+        b.ability(a).own.get::<Compounded>().delay
     }
 }
 /// HpRatioToggleChecker (30A08F4)
@@ -308,14 +309,14 @@ pub(crate) struct HpRatio {
     /// Whether the entry `hp_ratio` of the board is the lower bound.
     pub board_min: bool,
     pub below_max: bool,
-    pub delay: f32,
+    pub delay: Fp,
     pub once: bool,
     pub initial: Option<bool>,
 }
 #[derive(Clone, Default)]
 struct Ratio {
     bounds: [Fp; 2],
-    delay: f32,
+    delay: Fp,
     changed: bool,
 }
 impl Checker for HpRatio {
@@ -330,7 +331,7 @@ impl Checker for HpRatio {
         }
         let state = Ratio {
             bounds: bounds.map(Fp::from_float),
-            delay: board.number("delay").unwrap_or(self.delay),
+            delay: board.number("delay").map_or(self.delay, Fp::from_float),
             changed: false,
         };
         *b.ability_mut(a).own.get_mut() = state;
@@ -356,7 +357,7 @@ impl Checker for HpRatio {
         Some(!on)
     }
     fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
-        Fp::from_float(b.ability(a).own.get::<Ratio>().delay)
+        b.ability(a).own.get::<Ratio>().delay
     }
 }
 impl HpRatio {
@@ -365,7 +366,8 @@ impl HpRatio {
             return false;
         };
         let (ratio, [min, max]) = (hp_ratio(b, id), b.ability(a).own.get::<Ratio>().bounds);
-        !ratio.below(min)
+        // MathUtil.GE 99E977C
+        ratio > min - Fp::EN5
             && if self.below_max {
                 ratio.below(max)
             } else {

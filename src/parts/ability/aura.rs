@@ -43,17 +43,21 @@ fn take(b: &mut BattleController, a: &AbilityRef, p: ObjectPtr, remove: bool) {
     }
 }
 impl Grants {
-    /// Whether it counts as one more of the affected (DealTargetTouched 3070E9C).
     fn grant(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> bool {
+        !contains(b, a, ObjectPtr::new(b, target)) && self.give(b, a, target)
+    }
+    /// Whether it counts as one more of the affected (DealTargetTouched 3070E9C). Of one that it gives to again, only
+    /// the last buffs are known (3083458).
+    fn give(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> bool {
         let p = ObjectPtr::new(b, target);
-        if contains(b, a, p) || self.own == SelfOption::Exclude && b.ability(a).owner == p {
+        if self.own == SelfOption::Exclude && b.ability(a).owner == p {
             return false;
         }
-        b.ability_mut(a)
-            .own
-            .get_mut::<Recipients>()
-            .0
-            .push((p, Vec::new()));
+        let given = &mut b.ability_mut(a).own.get_mut::<Recipients>().0;
+        match given.iter_mut().find(|(t, _)| *t == p) {
+            Some((_, list)) => list.clear(),
+            None => given.push((p, Vec::new())),
+        }
         for data in self.buffs.iter() {
             let Some(buff) = b.give_ability_buff(a, target, data) else {
                 continue;
@@ -272,7 +276,8 @@ struct Batch {
     /// m_waitForFirstBatch and m_isDuringFirstBatch.
     awaited: bool,
     first: bool,
-    waiting: Vec<ObjectPtr>,
+    /// Each time that one came in, with the UID it had then.
+    waiting: Vec<(u32, ObjectPtr)>,
     run: CoroutineId,
 }
 fn batch<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Batch {
@@ -286,6 +291,7 @@ impl Grants {
             self.grant(b, a, target);
             return;
         }
+        let uid = b.instance_uid(target);
         let state = batch(b, a);
         if state.affected >= state.most {
             return;
@@ -295,7 +301,7 @@ impl Grants {
             batch(b, a).affected += more;
             return;
         }
-        state.waiting.push(ptr);
+        state.waiting.push((uid, ptr));
         if std::mem::take(&mut state.awaited) {
             let (me, grants) = (a.clone(), self.clone());
             let host = b.ability(a).host;
@@ -303,23 +309,22 @@ impl Grants {
             batch(b, a).run = run;
         }
     }
-    /// 3083094: the sort by UID takes the order in which they came out of the draw.
+    /// 3083094: the sort by UID (3083A10) takes the order in which they came out of the draw. Only then does it matter
+    /// who is still there.
     fn settle(&self, b: &mut BattleController, a: &AbilityRef) {
         let state = batch(b, a);
         (state.awaited, state.first, state.run) = (false, false, CoroutineId::NULL);
         let mut waiting = std::mem::take(&mut state.waiting);
-        legacy_sort(&mut waiting, |l, r| {
-            l.instance_uid(b).cmp(&r.instance_uid(b))
-        });
+        legacy_sort(&mut waiting, |l, r| l.0.cmp(&r.0));
         let count = waiting.len();
         b.random_imp().shuffle(&mut waiting, count);
-        for ptr in waiting {
+        for (_, ptr) in waiting {
             let state = batch(b, a);
             if state.affected >= state.most {
                 break;
             }
             if let Some(id) = ptr.lock(b) {
-                let more = i32::from(self.grant(b, a, id));
+                let more = i32::from(self.give(b, a, id));
                 batch(b, a).affected += more;
             }
         }

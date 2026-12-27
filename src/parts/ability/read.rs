@@ -11,11 +11,12 @@ use crate::engine::ability::{
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, SelectorId, TargetSource,
-    TargetTiming, TriggerId,
+    AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, ProjectileEvent, SelectorId,
+    TargetSource, TargetTiming, TriggerId,
 };
 use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale};
 use crate::parts::checker::{self, Blocked, Checker};
+use crate::parts::target::options::{BUILDABLE, PROFESSIONS};
 use crate::read::Rule::{self, Abilities, Data};
 use crate::read::{Fields, Reader, Result, Topic, Unused, every};
 use std::sync::Arc;
@@ -600,10 +601,16 @@ pub(in crate::parts) fn wrapper(r: &mut Row<'_>) -> Result<Class> {
     r.flags(Abilities, &[("_enableUpdateCooldown", 0)]);
     let key = r.text("_durationKey")?;
     let key = if key.is_empty() { "duration" } else { &key };
+    let base = r.easy()?;
+    let pre = Fp::from_float(r.real("_preDelay")?);
+    // Whoever waits for an attack event does not wait for this (306EE90).
+    if !base.event {
+        r.seconds("_preDelay")?;
+    }
     Ok(Arc::new(wrapper::Wrapper {
-        base: r.easy()?,
+        base,
         duration: (!r.truth("_isInfinity")?).then_some(key.into()),
-        pre: Fp::from_float(r.real("_preDelay")?),
+        pre,
     }))
 }
 pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
@@ -656,10 +663,12 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn carrier(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
+    let events = ProjectileEvent::ALL.map(|event| (event.name(), event as i32));
+    let rule = Data("require projectile events from 0 to 6");
     Ok(Arc::new(passive::Carrier {
         actions: r.actions("_projectileActions")?,
         buffs: r.buffs("_projectileBuffs")?,
-        ignored: r.numbers("_ignoredProjectileEvents")?,
+        ignored: r.members("_ignoredProjectileEvents", &events, rule)?,
     }))
 }
 pub(in crate::parts) fn attachment(r: &mut Row<'_>) -> Result<Class> {
@@ -1232,7 +1241,7 @@ pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
 pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     Ok(Arc::new(checker::Compound {
         initial: r.truth("_isInitToggled")?,
-        delay: r.real("_restoreDelay")?,
+        delay: r.seconds("_restoreDelay")?,
         attack: r.truth("_disableWhenAttack")?,
         heal: r.truth("_disableWhenOutputHeal")?,
         damaged: r.truth("_disableWhenTakeDamage")?,
@@ -1252,7 +1261,7 @@ pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         max: r.real("_maxHpRatio")?,
         board_min: r.truth("_loadMinHpRatioFromBlackboard")?,
         below_max: r.truth("_useLTForMax")?,
-        delay: r.real("_restoreDelay")?,
+        delay: r.seconds("_restoreDelay")?,
         once: r.truth("_toggleOnce")?,
         initial: r.truth("_setInitialToggle")?.then_some(initial),
     }))
@@ -1279,13 +1288,14 @@ pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         kind @ (0 | 1) => kind == 1,
         _ => return Err(r.reject("_checkType", Data("require at least one or all"))),
     };
-    let (professions, buildable) = (r.whole("_professionMask")?, r.whole("_buildableType")?);
     let by_place = r.truth("_needBuildableType")?;
     let kind = match (r.truth("_needProfessionMask")?, by_place) {
-        (true, _) => checker::Kind::Professions(professions),
-        (_, true) => checker::Kind::Buildable(buildable),
+        (true, _) => checker::Kind::Professions(r.mask("_professionMask", PROFESSIONS)?),
+        (_, true) => checker::Kind::Buildable(r.mask("_buildableType", BUILDABLE)?),
         _ => checker::Kind::Any,
     };
+    // 3099184 reads no more than that one.
+    r.ignore(Unused::Native, &["_professionMask", "_buildableType"]);
     let side = r.whole("_checkSide")?;
     let side = if r.truth("_forceCheckSide")? {
         let side = crate::entity::BattleSide::from_mask(side);
