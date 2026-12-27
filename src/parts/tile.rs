@@ -69,6 +69,10 @@ type New = fn() -> Arc<dyn TileClass>;
 pub(crate) const TILES: &[(&str, New)] = &[
     ("Torappu.Battle.Tile", || Arc::new(Plain)),
     ("Torappu.Battle.HoleTile", || Arc::new(Hole)),
+    // These retain Tile's movement; their per-cell effects are compiled in prefab::tile.
+    ("Torappu.Battle.UpdateableBuffTile", || Arc::new(Plain)),
+    ("Torappu.Battle.DynamicBuffTile", || Arc::new(Plain)),
+    ("ReedTile", || Arc::new(Plain)),
 ];
 
 pub(crate) type Condition = Arc<dyn BuildCondition>;

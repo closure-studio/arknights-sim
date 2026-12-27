@@ -530,11 +530,7 @@ impl BattleController {
         tiles
     }
 
-    pub(in crate::engine::battle) fn find_tiles_in_range(
-        &self,
-        range: &RangeRef,
-        at: Vec2,
-    ) -> Vec<GridPosition> {
+    pub(crate) fn find_tiles_in_range(&self, range: &RangeRef, at: Vec2) -> Vec<GridPosition> {
         let own = self.ranges.get(range);
         own.data.class.find_tiles(self, own, at)
     }

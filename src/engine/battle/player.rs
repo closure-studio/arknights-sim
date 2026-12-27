@@ -64,8 +64,8 @@ impl Players {
                 spec.side
             };
             let player = by_side.entry(side).or_insert_with(|| Player::new(run));
-            // Nor has what an enemy puts on tiles a card.
-            if spec.placed.is_none() && spec.member.card != 0 {
+            // NPCs and objects placed by an enemy have no card.
+            if spec.placed.is_none() && spec.member.card != 0 && !spec.npc {
                 player.deck.add(i, spec);
             }
         }
@@ -73,7 +73,14 @@ impl Players {
             current,
             by_side,
             losses: BTreeMap::new(),
-            shared: vec![SharedData::default(); run.squad.len()],
+            shared: run
+                .squad
+                .iter()
+                .map(|d| SharedData {
+                    board: d.shared.clone(),
+                    ..SharedData::default()
+                })
+                .collect(),
             cost_ceil: run.cost_ceil,
             cost_period: run.period.as_float(),
             no_increase: false,

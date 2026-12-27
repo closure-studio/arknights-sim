@@ -293,7 +293,7 @@ impl B {
         for side in self.active_sides() {
             let cards = self
                 .hand(side)
-                .filter(|&c| alias.is_none_or(|key| self.card_data(c).member.character == key))
+                .filter(|&c| alias.is_none_or(|key| self.card_data(c).alias == key))
                 .collect::<Vec<_>>();
             for c in cards {
                 changed |= self.card_mut(c).reasons.remove("deck_default_hidden");
@@ -317,6 +317,8 @@ impl B {
             necessary: true,
             waves: self.stage().waves.clone(),
             branches: self.stage().branches.clone(),
+            enable: self.stage().rules.enabled.clone(),
+            disable: self.stage().rules.disabled.clone(),
             ..Input::default()
         };
         let subs = mode.sub_schedulers(self);

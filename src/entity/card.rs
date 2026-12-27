@@ -167,6 +167,7 @@ pub(crate) struct TileEdit {
 
 #[derive(Clone, Debug)]
 pub(crate) struct TokenData {
+    pub no_tile_buff: bool,
     pub policy: Policy,
     pub side: BattleSide,
     pub infinite: bool,
@@ -280,6 +281,8 @@ pub(crate) struct Card {
 pub(crate) struct Grant {
     pub key: String,
     pub given: super::AbilityBuff,
+    pub in_hand: bool,
+    pub off_hand: bool,
     pub next: bool,
     pub ignore_special: bool,
     pub on_switch: bool,

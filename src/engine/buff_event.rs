@@ -187,8 +187,8 @@ events! {
     45 OtherResistableBuffStart "ON_OTHER_RESISTABLE_BUFF_START" HEARD Owner [MainBuff] 0 Nothing None;
     46 BeforeTrySetEpZero "ON_BEFORE_TRY_SET_EP_ZERO" NEVER Owner [] 2 Nothing None;
     47 EsOverZero "ON_ES_OVER_ZERO" NEVER Owner [] 0 Nothing None;
-    48 EnterMagiccircuit "ON_ENTER_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing Some("T14");
-    49 LeaveMagiccircuit "ON_LEAVE_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing Some("T14");
+    48 EnterMagiccircuit "ON_ENTER_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing None;
+    49 LeaveMagiccircuit "ON_LEAVE_MAGICCIRCUIT" ALWAYS Owner [] 0 Nothing None;
     50 OwnerDying "ON_OWNER_DYING" UNASKED Owner [] 0 Nothing None;
     51 GameOver "ON_GAME_OVER" UNASKED Owner [] 0 Nothing None;
     52 MakeEnemyUnbalanced "ON_MAKE_ENEMY_UNBALANCED" HEARD Pushed [Target] 0 Nothing None;

@@ -127,7 +127,7 @@ fn a_belt_carries_over_the_edge_of_its_tile() {
 fn a_flier_that_is_bound_to_the_ground_over_a_hole_falls() {
     let (mut b, id) = hound();
     let hole = DATA.1.tile("tile_hole").unwrap().as_ref().unwrap();
-    pave(&mut b, at(3, 2), Arc::clone(hole));
+    pave(&mut b, at(3, 2), Arc::clone(&hole.class));
     b.change_path(id, MotionMode::Fly);
     advance_until(&mut b, |b| b.root_tile(id) == Some(at(3, 2)));
     run_for(&mut b, 2);

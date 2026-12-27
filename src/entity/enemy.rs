@@ -133,6 +133,7 @@ impl Default for Blink {
 pub struct Enemy {
     pub(crate) unit: super::Unit,
     prefab_key: Arc<str>,
+    pub(crate) level_key: Arc<str>,
     /// What it was made from, which a mode can have changed.
     pub(crate) spec: Arc<crate::stage::squad::EnemySpec>,
     pub(crate) data: Arc<EnemyData>,
@@ -242,6 +243,7 @@ impl Enemy {
         let mut enemy = Self {
             unit,
             prefab_key: Arc::clone(&entry.prefab_key),
+            level_key: Arc::clone(&entry.level_key),
             spec: Arc::clone(spec),
             position,
             last_sample: position,

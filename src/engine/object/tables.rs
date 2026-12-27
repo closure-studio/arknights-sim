@@ -51,6 +51,7 @@ impl BattleController {
         let aabb = self.unit_box(id);
         self.object_manager.tables.trees[usize::from(enemy)].add(id, aabb);
         self.mode.clone().on_unit_registered(self, id);
+        self.grant_globals(id);
     }
     /// CHAR_COMMON_AABB and ENEMY_COMMON_AABB around the unit in the world (2D92128).
     fn unit_box(&self, id: InstanceId) -> Aabb {

@@ -676,12 +676,28 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
     // No enemy projectile in this small export. The shipped crgun component is read separately.
-    let known =
-        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
+    // No corresponding CAB/schema in this export. Adding one must promote the row to BUILT.
+    let unavailable = [
+        "WangStoneHitBehaviour",
+        "ProjectileTileMarkBehaviour",
+        "EnvTileMarkInRangeBehaviour",
+    ];
+    let mut own = Shipped::open();
+    for name in unavailable {
+        assert!(
+            !own.prefabs.schema.keys().any(|k| short(k) == name),
+            "add a shipped projectile fixture for {name}"
+        );
+    }
+    let known = |name: &&str| {
+        *name != NEW
+            && *name != "SummonEnemyBehaviour"
+            && !PULLS.contains(name)
+            && !unavailable.contains(name)
+    };
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
-    let mut own = Shipped::open();
     let keys = own.prefabs.assets.keys().filter(|(kind, _)| *kind == SHOT);
     let keys: Vec<_> = keys.map(|(_, key)| key.clone()).collect();
     let mut left = entries;

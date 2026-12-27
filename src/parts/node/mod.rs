@@ -10,6 +10,7 @@ pub(super) mod element;
 pub(super) mod finish;
 pub(crate) mod flow;
 pub(crate) mod hit;
+pub(crate) mod level;
 pub(super) mod modifier;
 pub(super) mod player;
 pub(super) mod projectile;
@@ -181,6 +182,7 @@ pub(crate) struct Templates<'a> {
     /// The projectiles that are being read, each of which launches the next one.
     launching: Vec<String>,
     /// By key: every projectile that a node can launch.
+    pub environments: std::collections::BTreeSet<String>,
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
@@ -206,6 +208,7 @@ impl<'a> Templates<'a> {
             constants: data_root.join("excel/gamedata_const.json"),
             prefabs,
             launching: Vec::new(),
+            environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
             read: BTreeMap::new(),

@@ -131,12 +131,12 @@ fn plugin_dialog(s: Sid, before: bool) -> Routine {
         if b.is_replay() {
             return Step::Done;
         }
-        if mode.dialog_playing(b) {
+        if b.dialog_playing() {
             return Step::Yield;
         }
         if !started && mode.start_wave_dialog(b, s, before) {
             started = true;
-            if mode.dialog_playing(b) {
+            if b.dialog_playing() {
                 return Step::Yield;
             }
         }
@@ -211,7 +211,7 @@ fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 }
 fn story(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
-        if !b.mode.clone().start_story(b, &a, done.clone()) {
+        if !b.start_story(&a, done.clone()) {
             complete(b, &a, &done);
         }
     })
@@ -268,7 +268,7 @@ fn parse(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 }
 fn opera(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
-        b.mode.clone().play_opera(b, &a);
+        b.play_opera(&a);
         complete(b, &a, &done);
     })
 }
@@ -276,23 +276,24 @@ fn opera(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
 fn dialog(_: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     let mut phase = 0;
     Routine::new(move |b| {
-        let mode = b.mode.clone();
         if phase == 0 {
             if b.is_replay() {
                 phase = 3;
                 return Step::Yield;
             }
-            mode.enqueue_dialog(b, &a);
+            if let Some(key) = b.action_data(&a).key.clone() {
+                b.queue_dialog(key, None, 0.);
+            }
             phase = 1;
         }
         if phase == 1 {
-            if !mode.dialog_playing(b) {
+            if !b.dialog_playing() {
                 return Step::Yield;
             }
             phase = 2;
         }
         if phase == 2 {
-            if mode.dialog_playing(b) {
+            if b.dialog_playing() {
                 return Step::Yield;
             }
             phase = 3;

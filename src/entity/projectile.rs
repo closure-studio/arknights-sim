@@ -16,16 +16,17 @@ pub(crate) enum ProjectileEvent {
     Stop,
     Eliminate,
     Born,
+    Trigger,
 }
 impl ProjectileEvent {
-    /// The lists of a controller. That of TRIGGER (6) waits for the first who triggers a projectile, T14.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::HitObject,
         Self::Reached,
         Self::HitTile,
         Self::Stop,
         Self::Eliminate,
         Self::Born,
+        Self::Trigger,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -35,6 +36,7 @@ impl ProjectileEvent {
             Self::Stop => "ON_PROJECTILE_STOP",
             Self::Eliminate => "ON_PROJECTILE_ELIMINATE",
             Self::Born => "ON_PROJECTILE_BORN",
+            Self::Trigger => "ON_PROJECTILE_TRIGGER",
         }
     }
 }
@@ -156,6 +158,7 @@ pub(crate) struct Projectile {
     pub trace: Option<ObjectPtr>,
     pub trace_at: Option<Vec2>,
     pub payload: Payload,
+    pub callbacks: [Vec<crate::engine::projectile::ShotCallback>; ProjectileEvent::ALL.len()],
     pub time: Fp,
     pub life: Fp,
     pub limit: i32,

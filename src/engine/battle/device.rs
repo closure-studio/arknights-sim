@@ -6,11 +6,12 @@ use crate::stage::{GridPosition as Grid, Tile};
 impl BattleController {
     /// Tile.RewriteOptions 299A100. The passable tiles change at once, and the ways once the batch is over. Another
     /// cost makes those anew that walk, with the same passable mask too. Returns what has changed.
-    fn rewrite_tile(&mut self, at: Grid, tile: Tile) -> u8 {
-        let batching = self.mode.clone().batching_tiles(self);
+    pub(super) fn rewrite_tile(&mut self, at: Grid, tile: Tile) -> u8 {
+        let batching = self.stage().routes.batching;
         let stage = &mut self.running_game().stage;
         let own = stage.map.tile_mut(at);
-        let changed = (own.passable ^ tile.passable) & 3 | u8::from(own.cost != tile.cost);
+        let changed =
+            (own.passable ^ tile.passable) & 3 | u8::from(own.move_cost(0) != tile.move_cost(0));
         *own = tile;
         stage.routes.dirty(changed);
         if !batching {
@@ -54,7 +55,7 @@ impl BattleController {
         // 299A054-7C.
         let stage = self.stage();
         if changed == 0
-            || self.mode.batching_tiles(self)
+            || stage.routes.batching
             || allow
             || stage
                 .routes
@@ -169,7 +170,7 @@ impl BattleController {
     /// 2BAD6DC invokes this on a flagged mode change, not on Token.SwitchCategory 2BB9388.
     fn token_category_changed(&mut self, id: Id) {
         self.restart_main_trigger(id);
-        self.mode.clone().retry_global_buffs(self, id, true);
+        self.retry_globals(id, true);
         self.mode.clone().tile_category_changed(self, id);
     }
     pub(crate) fn rally_dead(&mut self, id: Id) {
@@ -192,7 +193,7 @@ impl BattleController {
             self.mode.clone().tile_rally(self, id, false);
         }
         self.mode.clone().tile_rally(self, id, true);
-        self.mode.clone().retry_global_buffs(self, id, false);
+        self.retry_globals(id, false);
         self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
         self.restart_main_trigger(id);
         self.grant_deck_buffs(id, true);

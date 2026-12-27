@@ -48,6 +48,7 @@ mod control;
 mod cursor;
 mod deploy;
 mod device;
+mod dialog;
 mod displace;
 mod element;
 #[cfg(test)]
@@ -55,6 +56,7 @@ mod element_tests;
 mod enemy_skill;
 #[cfg(test)]
 mod enemy_tests;
+mod env;
 #[cfg(test)]
 mod event_tests;
 mod facing;
@@ -63,6 +65,7 @@ pub(crate) mod finish;
 mod flag_tests;
 #[cfg(test)]
 mod frame_tests;
+mod global;
 mod global_modifier;
 #[cfg(test)]
 mod global_modifier_tests;
@@ -79,10 +82,14 @@ mod movement;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]
+mod opening_tests;
+#[cfg(test)]
 mod options_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod player;
+mod script;
+mod terrain;
 pub(crate) use deck::CardRef;
 pub(crate) use deploy::{Direct, Spawn, SpawnResult};
 mod deck;
@@ -241,6 +248,12 @@ impl Game {
 #[derive(Clone)]
 pub struct BattleController {
     pub(crate) mode: Arc<dyn GameMode>,
+    terrain: terrain::Tiles,
+    globals: global::Globals,
+    environments: env::Environments,
+    scripts: script::Scripts,
+    dialog: dialog::Playback,
+    global_boards: [Option<super::BoardRef>; 7],
     remote: Remote,
     game: Option<Game>,
     records: Option<Vec<Record>>,
@@ -308,6 +321,12 @@ impl BattleController {
         mode.on_important_random_reset(random_seed, &mut random_imp);
         Self {
             mode,
+            terrain: Default::default(),
+            globals: Default::default(),
+            environments: Default::default(),
+            scripts: Default::default(),
+            dialog: Default::default(),
+            global_boards: Default::default(),
             remote: Remote::default(),
             game: None,
             records: None,
@@ -375,9 +394,9 @@ impl BattleController {
         }
     }
 
-    /// Starts a recorded run, or accepts live player operations when there are no logs.
+    /// Starts with the recorded input policy, independent of the number of logged operations.
     pub fn start_game(&mut self, run: Arc<Run>) {
-        let replay = !run.operations.is_empty();
+        let replay = run.stage.rules.replay;
         self.assemble(run, replay, true);
         self.begin_play();
     }
@@ -432,8 +451,23 @@ impl BattleController {
             pool_host: self.create_coroutine_host(true),
         });
         self.init_attack_ranges();
+        let stage = &self.game.as_ref().unwrap().stage;
+        let effects = stage.effects.clone();
+        let graphs = stage.scripts.clone();
+        for (i, board) in stage.rules.boards.iter().enumerate() {
+            if !board.entries().is_empty() {
+                self.global_boards[i] = Some(self.boards.insert(board.clone()));
+            }
+        }
+        self.init_cells();
+        self.load_environment(&effects);
+        self.setup_scripts(&graphs);
+        for g in &effects.globals {
+            self.add_global(g.clone(), false);
+        }
         self.build_decks();
         self.init_schedulers();
+        self.init_dialog();
         self.init_modules();
         self.empty_slots();
         self.running_game().loading = false;

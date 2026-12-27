@@ -63,6 +63,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
 ];
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
+    ("OxiFireRainSlotBehaviour", Plain(skill::fire_rain)),
     ("CardBuffWithSkill", Plain(card::managed::skill)),
     ("BuffDuringSkill", Plain(skill::during)),
     ("BuffAfterSkill", Plain(skill::after)),
@@ -177,6 +178,26 @@ nodes! {
     ("ReleaseEnemyFromCurrentWave",schedule::release),
     ("MarkEnemyKilledAndUnharmful",schedule::mark),
     ("AddTempLifePoint", add_temp_life_point),
+    ("AddGlobalBlackboard",super::node::level::add),
+    ("RemoveGlobalBlackboard",super::node::level::remove),
+    ("AssignGlobalBlackboardToBlackboard",super::node::level::copy),
+    ("FilterByGlobalBlackboard",super::node::level::compare),
+    ("HalfIdleLhportCheckAbleToSummonShip",super::node::level::port),
+    ("HalfIdlePortTrySummonShip",super::node::level::ship),
+    ("RegisterMagicCircuitRoute",super::node::level::register),
+    ("UnregisterMagicCircuitRoute",super::node::level::unregister),
+    ("RefreshMagicCircuitRoute",super::node::level::refresh),
+    ("RemoveGlobalBuffByAlias",super::node::level::alias),
+    ("AddFeverBySourceIfNotFull",super::node::level::add_fever),
+    ("TryActiveFeverIfFull",super::node::level::start_fever),
+    ("IsInFever",super::node::level::in_fever),
+    ("IsFeverFull",super::node::level::full_fever),
+    ("CheckOxiFireRainSlot",super::node::level::fire_rain),
+    ("FilterGameMode",super::node::level::mode),
+    ("CheckConatinsMapTags",super::node::level::tags),
+    ("SetRuntimeMapTag",super::node::level::set_tag),
+    ("RaiseDialogue",super::node::level::signal),
+    ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysNext", always_next),
     ("ApplyElementHeal", element_heal),
     ("ApplyFixedElementDamage", element_damage),
@@ -359,6 +380,7 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("InTokenAttackRangeValidator", validator::in_token_range),
     ("SingleIdTargetValidator", validator::single_id),
     ("OriginCostTargetValidator", validator::cost),
+    ("FeverValidator", validator::fever),
     ("TargetValidator", validator::target),
     ("WithCooldownTargetValidator", validator::cooldown),
 ];
@@ -455,8 +477,11 @@ pub(crate) enum Still {
     Mesh,
 }
 
-pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] =
-    &[("BlockedToggleChecker", ability::blocked)];
+pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
+    ("BlockedToggleChecker", ability::blocked),
+    ("GameTagToggleChecker", |r| ability::game_tag(r)),
+    ("MapTagToggleChecker", |r| ability::map_tags(r)),
+];
 
 /// `Torappu.Battle.<class>` of the projectiles. The others come with P6.
 pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
@@ -469,6 +494,12 @@ pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
 /// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is
 /// read. The others come with P6.
 pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
+    ("WangStoneHitBehaviour", Acts(projectile::stone)),
+    (
+        "ProjectileTileMarkBehaviour",
+        Acts(|r| projectile::tile_mark(r)),
+    ),
+    ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
     ("AttachToTarget", Acts(projectile::attach)),

@@ -338,10 +338,16 @@ fn shipped_skill_components_and_nodes() {
             Ok(())
         })
         .unwrap();
-    let absent = [(
-        "UnlockCharacterSkillProgress",
-        "no instance in the exported action arrays or buff templates",
-    )];
+    let absent = [
+        (
+            "OxiFireRainSlotBehaviour",
+            "no fire-rain skill or env_051 in the P5 export; opening_fire_rain exercises its reader",
+        ),
+        (
+            "UnlockCharacterSkillProgress",
+            "no instance in the exported action arrays or buff templates",
+        ),
+    ];
     for (name, row) in totals {
         eprintln!("class {name} {} {:?}", row.loaded, row.refused);
         if row.loaded == 0

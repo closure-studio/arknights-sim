@@ -71,6 +71,8 @@ impl BehaviourClass for ByPosition {
                         data: d.clone(),
                         board: board.clone(),
                     },
+                    in_hand: r.in_hand,
+                    off_hand: r.off_hand,
                     next: r.next,
                     ignore_special: r.ignore_special,
                     on_switch: r.on_switch,

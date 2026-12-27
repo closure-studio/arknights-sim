@@ -29,6 +29,23 @@ fn options(f: &mut dyn Fields, class: Arc<dyn ValidatorClass>) -> Result<Validat
     })
 }
 
+/// 2B4DFF8: the absent manager is a hard failure, outside the inversion.
+#[derive(Debug)]
+struct Fever(String, bool);
+impl ValidatorClass for Fever {
+    fn validates(&self, b: &BattleController, _: InstanceId) -> bool {
+        b.fever(&self.0)
+            .is_some_and(|(full, active)| (full || active) != self.1)
+    }
+}
+pub(in crate::parts) fn fever(f: &mut dyn Fields) -> Result<Validator> {
+    let class = Fever(
+        f.word("_feverKey")?.unwrap_or_default(),
+        f.truth("_invertResult")?,
+    );
+    options(f, Arc::new(class))
+}
+
 pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(Plain))
 }

@@ -71,6 +71,7 @@ layered! {
         fn tick(dt: Fp) = |b, me| ();
         fn born() = |b, me| ();
         fn stopped() = |b, me| ();
+        fn triggered() = |b, me| ();
         fn reached() = |b, me| ();
         fn hit(target: InstanceId) = |b, me| ();
         fn attack_time_changed(value: Fp) = |b, me| ();

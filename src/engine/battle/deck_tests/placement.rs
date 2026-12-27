@@ -27,6 +27,48 @@ fn device(name: &str, changes: serde_json::Value) -> Run {
     run
 }
 
+#[test]
+fn opening_tile_buff_suppression_is_per_token() {
+    use super::super::{
+        buff_tests::{buff, keys},
+        options_tests::asks,
+    };
+    use crate::{entity::BuffData, stage::effects::Terrain};
+    for suppress in [false, true] {
+        let mut run = device(
+            "Trap",
+            json!({"_tokenCanBeOverlapDontAddTileBuff":suppress}),
+        );
+        let grant = Arc::new(BuffData::from(buff("road", &[])));
+        run.stage.map.tile_mut(ROAD).terrain = Some(Arc::new(Terrain {
+            options: asks(7, (true, true)),
+            side: BattleSide::Ally,
+            clear: true,
+            update: false,
+            reed: None,
+            mode: 0,
+            groups: vec![vec![grant]],
+            enemy_switch: false,
+        }));
+        let mut b = start(run);
+        let id = b
+            .create_runtime_instance(
+                1,
+                ROAD,
+                1,
+                LOCAL,
+                Direct {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(keys(&b, id).contains(&"road"), !suppress);
+        b.leave_character_tiles(id);
+        assert!(!keys(&b, id).contains(&"road"));
+    }
+}
+
 // 2BBAC0C, 2BC2434: shared list, separate caps and separate alive checks.
 #[test]
 fn bound_traps_share_writes_not_sp_or_hit_tiles() {

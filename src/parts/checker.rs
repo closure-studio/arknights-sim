@@ -18,6 +18,26 @@ pub(crate) trait Checker: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     }
 }
 #[derive(Debug)]
+pub(crate) enum Tags {
+    Map(Vec<String>),
+    Game(bool),
+}
+impl Checker for Tags {
+    fn init(&self, _: &mut States) {}
+    fn load(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn initial(&self, b: &BattleController, _: &AbilityRef) -> bool {
+        match self {
+            Self::Map(keys) => b.contains_map_tag(keys),
+            Self::Game(check) => *check && b.stage().rules.game_tag.as_deref() == Some("roguelike"),
+        }
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        matches!(self, Self::Map(_)).then(|| self.initial(b, a))
+    }
+}
+#[derive(Debug)]
 pub(crate) struct Blocked {
     pub min: i32,
     pub max: i32,

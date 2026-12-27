@@ -1,0 +1,450 @@
+//! Battle input not present in the old replay header. A story trigger bypasses the
+//! navigation trigger but not StoryData.Condition (414F0A4, 46216FC).
+use super::{GameData, Input};
+use crate::read::{Field, Fields, Log, Result, Unused, every};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) struct BattleInput<'a> {
+    pub assignments: BTreeMap<u32, std::sync::Arc<crate::entity::card::CardAssignment>>,
+    pub slots: BTreeMap<u32, (i32, crate::engine::PlayerSide, bool)>,
+    pub memory: bool,
+    pub player: &'a Input,
+    pub mode: u8,
+    pub game_tag: Option<&'a str>,
+    pub difficulty: u8,
+    pub diff_group: i32,
+    pub runes: &'a [Value],
+    pub crisis_v2: &'a [Value],
+    pub story: &'a StoryState,
+    pub auto_replay: bool,
+}
+#[derive(Default, Clone)]
+pub(crate) struct StoryState {
+    // Commands are observations on the fixed clock, including the actual completion edge.
+    pub playback: BTreeMap<String, Vec<(u32, String, crate::engine::Blackboard)>>,
+    pub progress: i32,
+    pub level: i32,
+    pub flags: BTreeSet<String>,
+    pub stages: BTreeMap<String, i32>,
+    pub act_fun: BTreeMap<String, i32>,
+}
+impl<'a> BattleInput<'a> {
+    pub(crate) fn replay(player: &'a Input, story: &'a StoryState) -> Self {
+        Self {
+            player,
+            story,
+            assignments: BTreeMap::new(),
+            slots: BTreeMap::new(),
+            memory: false,
+            mode: 0,
+            game_tag: None,
+            difficulty: 1,
+            diff_group: 0,
+            runes: &[],
+            crisis_v2: &[],
+            auto_replay: true,
+        }
+    }
+}
+impl StoryState {
+    pub fn cleared(stage: &str) -> Self {
+        Self {
+            level: 1,
+            stages: BTreeMap::from([(stage.into(), 3)]),
+            ..Default::default()
+        }
+    }
+}
+#[derive(Clone)]
+pub(crate) struct Story {
+    id: String,
+    disabled: bool,
+    repeatable: bool,
+    condition: Option<Condition>,
+}
+#[derive(Clone)]
+struct Condition {
+    min: i32,
+    max: i32,
+    level: i32,
+    required: Vec<String>,
+    excluded: Vec<String>,
+    stages: Vec<(String, i32, i32)>,
+}
+impl Story {
+    pub fn allows(&self, state: &StoryState) -> bool {
+        if self.disabled || !self.repeatable && state.flags.contains(&self.id) {
+            return false;
+        }
+        let Some(c) = &self.condition else {
+            return true;
+        };
+        let inside = |n, min, max| (min < 0 || n >= min) && (max < 0 || n <= max);
+        inside(state.progress, c.min, c.max)
+            && (c.level < 0 || state.level >= c.level)
+            && c.required.iter().all(|k| state.flags.contains(k))
+            && !c.excluded.iter().any(|k| state.flags.contains(k))
+            && c.stages.iter().all(|(key, min, max)| {
+                state
+                    .stages
+                    .get(key)
+                    .or_else(|| state.act_fun.get(key))
+                    .is_some_and(|&n| inside(n, *min, *max))
+            })
+    }
+}
+impl GameData {
+    pub(super) fn story(&self, log: &Log, name: &str) -> Result<Option<Story>> {
+        let Some(value) = self.stories.get(name) else {
+            return Ok(None);
+        };
+        let file = self.root.join("excel/story_table.json");
+        let mut o = Field {
+            path: format!("[{name}]"),
+            ..Field::root(log, &file, value)
+        }
+        .object()?;
+        let id = o.string("id")?.to_owned();
+        let disabled = o.bool("disabled")?;
+        let repeatable = o.bool("repeatable")?;
+        let f = o.get("condition")?;
+        o.ignore(
+            Unused::Battle,
+            &[
+                "needCommit",
+                "videoResource",
+                "trigger",
+                "setProgress",
+                "setFlags",
+                "completedRewards",
+            ],
+        );
+        o.close();
+        let condition = if f.value.is_null() {
+            None
+        } else {
+            let mut c = f.object()?;
+            let rows = c.get("requiredStages")?;
+            let stages = if rows.value.is_null() {
+                vec![]
+            } else {
+                every(rows.items()?.map(|f| {
+                    let mut o = f.object()?;
+                    let item = (
+                        o.string("stageId")?.into(),
+                        o.int("minState")?,
+                        o.int("maxState")?,
+                    );
+                    o.close();
+                    Ok(item)
+                }))?
+            };
+            let cond = Condition {
+                min: c.int("minProgress")?,
+                max: c.int("maxProgress")?,
+                level: c.int("minPlayerLevel")?,
+                required: c.words("requiredFlags")?,
+                excluded: c.words("excludedFlags")?,
+                stages,
+            };
+            c.close();
+            Some(cond)
+        };
+        Ok(Some(Story {
+            id,
+            disabled,
+            repeatable,
+            condition,
+        }))
+    }
+}
+use super::GridPosition as Grid;
+use crate::engine::{Blackboard as Board, Fp};
+use crate::entity::BattleSide;
+use crate::read::{
+    Object,
+    Rule::{Data, Levels},
+};
+#[derive(Clone)]
+pub(crate) enum Command {
+    End,
+    Pause(bool),
+    Lock(i32, bool),
+    Vase(Option<bool>, Option<bool>),
+    Cost(i32),
+    Sp(String, Fp),
+    Withdraw(String),
+    Trap(String, Grid, u8, bool, i32),
+    Enemy(String, Option<String>, Grid, Grid),
+    Move(String, Grid),
+    Position(String, Grid),
+    Animation(String, String, f32, u8),
+}
+fn tile(b: &Board) -> Grid {
+    Grid {
+        row: b.int("y").unwrap_or(0),
+        col: b.int("x").unwrap_or(0),
+    }
+}
+fn alias(b: &Board) -> Option<String> {
+    b.text("enemyAliasId").map(str::to_owned)
+}
+fn actor(b: &Board) -> Option<String> {
+    b.text("charId").map(str::to_owned)
+}
+type CommandReader = fn(&Board) -> Option<Command>;
+const COMMANDS: &[(&str, CommandReader)] = &[
+    ("end", |_| Some(Command::End)),
+    ("battle.pause", |b| {
+        Some(Command::Pause(b.truth("pause").unwrap_or(true)))
+    }),
+    ("battle.lockvase", |b| {
+        Some(Command::Vase(
+            b.truth("lockVaseClick"),
+            b.truth("lockCountDown"),
+        ))
+    }),
+    ("battle.lockfunction", |b| {
+        Some(Command::Lock(b.int("mask")?, true))
+    }),
+    ("battle.unlockfunction", |b| {
+        Some(Command::Lock(b.int("mask")?, false))
+    }),
+    ("battle.ensuremincost", |b| {
+        Some(Command::Cost(b.int("cost").unwrap_or(0)))
+    }),
+    ("battle.ensureminsp", |b| {
+        Some(Command::Sp(
+            actor(b)?,
+            Fp::from_float(b.number("sp").unwrap_or(0.)),
+        ))
+    }),
+    ("summontrap", |b| {
+        Some(Command::Trap(
+            actor(b)?,
+            tile(b),
+            u8::try_from(b.int("dir")?).ok().filter(|n| *n < 4)?,
+            !b.truth("isChar").unwrap_or(false),
+            b.int("skillIndex").unwrap_or(-1),
+        ))
+    }),
+    ("summonenemy", |b| {
+        Some(Command::Enemy(
+            b.text("enemyId")?.into(),
+            alias(b),
+            tile(b),
+            Grid {
+                row: b.int("endRow").unwrap_or(0),
+                col: b.int("endCol").unwrap_or(0),
+            },
+        ))
+    }),
+    ("withdraw", |b| Some(Command::Withdraw(actor(b)?))),
+    ("move", |b| Some(Command::Move(alias(b)?, tile(b)))),
+    ("setposition", |b| {
+        Some(Command::Position(alias(b)?, tile(b)))
+    }),
+    ("playanim", |b| {
+        let speed = b.number("speed").unwrap_or(1.);
+        let dir = b.int("dir").unwrap_or(0);
+        (speed > 0. && (0..4).contains(&dir)).then_some(Command::Animation(
+            alias(b)?,
+            b.text("anim")?.into(),
+            speed,
+            dir as u8,
+        ))
+    }),
+];
+pub(crate) type Presentation = BTreeMap<String, Vec<(u32, Command)>>;
+impl StoryState {
+    pub(super) fn commands(&self, log: &Log, file: &std::path::Path) -> Result<Presentation> {
+        let mut out = Presentation::new();
+        for (key, events) in &self.playback {
+            let mut rows = Vec::new();
+            for (at, name, board) in events {
+                let field = format!("playback.{key}.{name}");
+                let read = COMMANDS
+                    .iter()
+                    .find(|(k, _)| name.eq_ignore_ascii_case(k))
+                    .ok_or_else(|| {
+                        log.refuse(
+                            file,
+                            &field,
+                            Levels("require a registered playback command"),
+                        )
+                    })?
+                    .1;
+                let cmd = read(board).ok_or_else(|| {
+                    log.refuse(file, &field, Data("require the command's typed parameters"))
+                })?;
+                if rows
+                    .last()
+                    .is_some_and(|(prev, cmd)| prev > at || matches!(cmd, Command::End))
+                {
+                    return Err(log.refuse(
+                        file,
+                        field,
+                        Data("require ordered commands before the completion event"),
+                    ));
+                }
+                rows.push((*at, cmd));
+            }
+            if !matches!(rows.last(), Some((_, Command::End))) {
+                return Err(log.refuse(
+                    file,
+                    format!("playback.{key}"),
+                    Levels("require an observed completion frame"),
+                ));
+            }
+            out.insert(key.clone(), rows);
+        }
+        Ok(out)
+    }
+}
+#[derive(Clone)]
+pub(crate) struct Opera {
+    pub key: String,
+    pub duration: f32,
+    pub nodes: Vec<(f32, OperaOp)>,
+}
+#[derive(Clone)]
+pub(crate) enum OperaTarget {
+    Area(Grid, Grid),
+    Key(String),
+}
+#[derive(Clone)]
+pub(crate) enum OperaOp {
+    Buff(OperaTarget, crate::entity::AbilityBuff),
+    Spawn(bool),
+    Pause(String, bool),
+    Trigger(String),
+    Kill(BattleSide, Option<i32>, bool),
+    Withdraw([bool; 3], bool, Option<f32>),
+    Tile(Grid, Grid, Option<i32>),
+}
+fn point(o: &mut Object<'_>, k: &str) -> Result<Grid> {
+    let mut v = o.get(k)?.object()?;
+    let g = Grid {
+        row: v.int("x")?,
+        col: v.int("y")?,
+    };
+    v.close();
+    Ok(g)
+}
+type BuffReader<'a> = dyn FnMut(&mut Object<'_>) -> Result<crate::entity::AbilityBuff> + 'a;
+type NodeReader = fn(&mut Object<'_>, &mut BuffReader<'_>) -> Result<OperaOp>;
+const OPERA_NODES: &[(&str, NodeReader)] = &[
+    ("CreateBuffInArea", |o, buff| {
+        Ok(OperaOp::Buff(
+            OperaTarget::Area(point(o, "_min")?, point(o, "_max")?),
+            buff(o)?,
+        ))
+    }),
+    ("CreateBuffToCertainId", |o, buff| {
+        Ok(OperaOp::Buff(
+            OperaTarget::Key(o.string("_id")?.into()),
+            buff(o)?,
+        ))
+    }),
+    ("SetSpawnEnemyAllowance", |o, _| {
+        Ok(OperaOp::Spawn(o.truth("_isEnableSpawnEnemy")?))
+    }),
+    ("TriggerEnvSystemOpera", |o, _| {
+        Ok(OperaOp::Trigger(o.string("_envKey")?.into()))
+    }),
+    ("PauseGame", |o, _| {
+        Ok(OperaOp::Pause(
+            o.string("_pauseKey")?.into(),
+            o.truth("_isPause")?,
+        ))
+    }),
+    ("KillAllNeutral", |_, _| {
+        Ok(OperaOp::Kill(BattleSide::Neutral, None, false))
+    }),
+    ("KillAllEnemy", |o, _| {
+        Ok(OperaOp::Kill(
+            BattleSide::Enemy,
+            o.truth("_checkEnemyLevelMask")?
+                .then_some(o.int("_enemyLevelMask")?),
+            o.truth("_finishCurrentWave")?,
+        ))
+    }),
+    ("KillAllCharacter", |o, _| {
+        let ratio = if o.truth("_respawnTimeDecByRatio")? {
+            Some(o.float("_respawnTimeDecRatio")?)
+        } else {
+            o.ignore(Unused::Native, &["_respawnTimeDecRatio"]);
+            None
+        };
+        Ok(OperaOp::Withdraw(
+            [
+                o.truth("_killTrap")?,
+                o.truth("_killToken")?,
+                o.truth("_killCharacter")?,
+            ],
+            o.truth("_forceWithdraw")?,
+            ratio,
+        ))
+    }),
+    ("RewriteTileOptionsInArea", |o, _| {
+        Ok(OperaOp::Tile(
+            point(o, "_min")?,
+            point(o, "_max")?,
+            (!o.truth("_restoreOptions")?).then_some(o.int("_buildableType")?),
+        ))
+    }),
+];
+pub(super) fn read_opera(
+    data: &GameData,
+    p: &super::PrefabData,
+    f: Field<'_>,
+    effects: &mut super::effects::Effects,
+) -> Result<Vec<Opera>> {
+    let (path, value) = p.level_asset(f.log, "opera", f.string()?)?;
+    let mut o = Field::root(f.log, &path, &value).object()?;
+    let list = every(o.get("_commands")?.indexed()?.map(|entry| {
+        let mut item = entry.object()?;
+        let key = item.string("key")?.to_owned();
+        let duration = item.float("duration")?;
+        let nodes = every(
+            item.get("operaNodes")?
+                .indexed()?
+                .filter(|x| !x.value.is_null())
+                .map(|x| {
+                    let mut node = x.object()?;
+                    let ty = node.get("$type")?;
+                    let class = ty.string()?.rsplit('.').next().unwrap();
+                    let reader = crate::parts::find(OPERA_NODES, class)
+                        .ok_or_else(|| ty.unregistered(class))?;
+                    let delay = node.float("_preDelay")?;
+                    let op = reader(&mut node, &mut |o| {
+                        let mut raw = o.get("_buff")?.object()?;
+                        let request = crate::parts::buff::request(&mut raw, |_, _| {})?;
+                        raw.close();
+                        let user = crate::parts::node::User {
+                            log: f.log,
+                            file: &path,
+                            path: &o.field.path,
+                        };
+                        let mut buffs =
+                            effects.compile(data, p, user, &Board::default(), &[request], o)?;
+                        Ok(crate::entity::AbilityBuff {
+                            data: buffs.remove(0),
+                            board: Default::default(),
+                        })
+                    })?;
+                    node.close();
+                    Ok((delay, op))
+                }),
+        )?;
+        item.close();
+        Ok(Opera {
+            key,
+            duration,
+            nodes,
+        })
+    }));
+    o.close();
+    list
+}

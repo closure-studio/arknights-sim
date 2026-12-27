@@ -8,9 +8,7 @@ use crate::engine::{Blackboard, Fp, PlayerSide};
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope};
-use crate::read::{
-    Dict, Failure, Field, Fields, Log, Object, Reported, Result, Table, Unused, every,
-};
+use crate::read::{Dict, Failure, Field, Fields, Log, Object, Result, Table, Unused, every};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,7 +19,7 @@ const STAGES: &str = "excel/stage_table.json";
 const ENEMIES: &str = "levels/enemydata/enemy_database.json";
 const STORIES: &str = "excel/story_table.json";
 const MISC: &str = "battle/battle_misc_table.json";
-pub(super) const SCRIPTS: &str = "battle/level_script_table.json";
+use super::{BattleInput, Input, StoryState, effects, rune::Rules, script, story};
 const BREAKS: &str = "battle/ep_breakbuff_table.json";
 
 #[derive(Clone, Copy)]
@@ -30,9 +28,6 @@ enum Neutral {
     EmptyArray,
     EmptyObject,
     EmptyString,
-    Zero,
-    False,
-    True,
 }
 
 impl Neutral {
@@ -53,25 +48,6 @@ impl Neutral {
                 value.is_null() || value == "",
                 "require null or empty string",
             ),
-            Self::Zero => match value.as_f64() {
-                Some(number) => (number as f32 == 0., "require zero"),
-                None => {
-                    field.shape("number");
-                    return;
-                }
-            },
-            Self::False | Self::True => {
-                let expected = matches!(self, Self::True);
-                let rule = if expected {
-                    "require true"
-                } else {
-                    "require false"
-                };
-                match field.bool() {
-                    Ok(value) => (value == expected, rule),
-                    Err(Reported { .. }) => return,
-                }
-            }
         };
         field.check(neutral, subject(rule));
     }
@@ -102,17 +78,13 @@ pub struct GameData {
     stages: Dict,
     handbooks: super::schedule::Handbooks,
     quiet_finish: BTreeSet<String>,
-    four_star: BTreeSet<String>,
-    custom: BTreeSet<String>,
-    conditions: BTreeSet<String>,
     scenes: BTreeSet<String>,
     slowing: String,
     limited_palsy: i32,
     /// The kinds of the tiles by their keys (`tileTypeDict`).
     tile_kinds: BTreeMap<String, i32>,
-    level_scripts: BTreeSet<String>,
-    pub(super) enemy_scripts: BTreeSet<String>,
-    stories: Dict,
+    scripts: script::Index,
+    pub(super) stories: Dict,
     pub(super) enemy_file: PathBuf,
     pub(super) enemies: BTreeMap<String, Value>,
     pub(super) members: MemberTables,
@@ -122,17 +94,10 @@ pub struct GameData {
     pub(super) breaks: BTreeMap<Element, ElementBreak>,
 }
 
-fn keys(field: Field<'_>) -> Result<BTreeSet<String>> {
-    Ok(field.dict()?.keys().cloned().collect())
-}
-
-/// What the stage table says beside its rows.
+/// Only the per-battle inputs select the mode, difficulty and external runes.
 struct StageTable {
     stages: Dict,
     quiet_finish: BTreeSet<String>,
-    four_star: BTreeSet<String>,
-    custom: BTreeSet<String>,
-    conditions: BTreeSet<String>,
 }
 
 fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
@@ -140,9 +105,9 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
     let mut data = log.json(&file)?;
     let mut table = Field::root(log, &file, &data).object()?;
     let stages = table.get("stages").and_then(|f| f.dict());
-    let four_star = table.get("spNormalStageIdFor4StarList");
-    let four_star =
-        four_star.and_then(|f| every(f.items()?.map(|f| f.string().map(str::to_owned))));
+    for id in table.get("spNormalStageIdFor4StarList")?.items()? {
+        id.string()?;
+    }
     let mut quiet_finish = BTreeSet::new();
     if let Some(entries) = table.optional("specialBattleFinishStageData") {
         for (id, field) in entries.members()? {
@@ -154,14 +119,9 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
             item.close();
         }
     }
-    let custom = table.get("actCustomStageDatas").and_then(keys);
-    let conditions = table.get("stageStartConds").and_then(keys);
-    table.verify(
-        "runeStageGroups",
-        Field::dict,
-        |dict| dict.is_empty(),
-        Levels("require an empty stage-group rune dictionary"),
-    );
+    for name in ["actCustomStageDatas", "stageStartConds", "runeStageGroups"] {
+        table.get(name)?.dict()?;
+    }
     // Presentation, unlocks, rewards and modes excluded by the selected row.
     table.ignore(
         Unused::Battle,
@@ -201,9 +161,6 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
     Ok(StageTable {
         quiet_finish,
         stages,
-        four_star: four_star?.into_iter().collect(),
-        custom: custom?,
-        conditions: conditions?,
     })
 }
 
@@ -252,7 +209,9 @@ fn misc(log: &Log, root: &Path) -> Result<Misc> {
     let file = root.join(MISC);
     let data = log.json(&file)?;
     let mut table = Field::root(log, &file, &data).object()?;
-    let pairs = table.get("levelScenePairs").and_then(keys);
+    let pairs = table
+        .get("levelScenePairs")
+        .and_then(|f| Ok(f.dict()?.keys().cloned().collect::<BTreeSet<_>>()));
     let slowing = table.get("miscConfig").and_then(|config| {
         let mut config = config.object()?;
         let slowing = config.get("slowDownTemplateKey");
@@ -341,34 +300,6 @@ fn breaks(log: &Log, root: &Path) -> Result<BTreeMap<Element, ElementBreak>> {
     Ok(rows.into_iter().collect())
 }
 
-/// The levels and the enemies that have scripts.
-fn scripts(log: &Log, root: &Path) -> Result<[BTreeSet<String>; 2]> {
-    let file = root.join(SCRIPTS);
-    let data = log.json(&file)?;
-    let mut table = Field::root(log, &file, &data).object()?;
-    let levels = table.get("levelScriptDataLevelDict").and_then(keys);
-    let enemies = table.get("levelScriptDataEnemyDict").and_then(keys);
-    for key in [
-        "levelScriptDataGameModeDict",
-        "levelScriptDataCharacterDict",
-    ] {
-        table.verify(
-            key,
-            Field::dict,
-            |dict| dict.is_empty(),
-            Levels("require an empty script dictionary"),
-        );
-    }
-    table.verify(
-        "levelScriptDataMiscList",
-        Field::array,
-        |items| items.is_empty(),
-        Levels("require an empty script list"),
-    );
-    table.close();
-    Ok([levels?, enemies?])
-}
-
 impl GameData {
     pub fn open(data_root: &Path) -> std::result::Result<GameData, LoadError> {
         Log::load(|log| Self::read(log, data_root))
@@ -391,11 +322,10 @@ impl GameData {
             _ => Err(log.shape(&file, String::new(), "story dictionary")),
         });
         let misc = misc(log, root);
-        let scripts = scripts(log, root);
+        let scripts = script::Index::read(log, root);
         let breaks = breaks(log, root);
         let members = MemberTables::open(log, root);
         let table = table?;
-        let [level_scripts, enemy_scripts] = scripts?;
         let misc = misc?;
         let (scenes, slowing, limited_palsy) = (misc.pairs, misc.slowing, misc.limited_palsy);
         Ok(Self {
@@ -403,15 +333,11 @@ impl GameData {
             stages: table.stages,
             handbooks: handbooks?,
             quiet_finish: table.quiet_finish,
-            four_star: table.four_star,
-            custom: table.custom,
-            conditions: table.conditions,
             scenes,
             slowing,
             limited_palsy,
             tile_kinds: misc.kinds,
-            level_scripts,
-            enemy_scripts,
+            scripts: scripts?,
             stories: stories?,
             enemy_file,
             enemies: enemies?,
@@ -445,54 +371,42 @@ impl GameData {
             Data("stageId must equal the dictionary key"),
         );
         let level = row.get("levelId");
-        for (name, known, rule) in [
-            (
-                "stageType",
-                &["MAIN", "SUB", "DAILY"][..],
-                "require MAIN, SUB or DAILY",
-            ),
-            ("difficulty", &["NORMAL"], "require NORMAL difficulty"),
-            ("diffGroup", &["NONE"], "require NONE difficulty group"),
-            (
-                "performanceStageFlag",
-                &["NORMAL_STAGE"],
-                "require NORMAL_STAGE",
-            ),
+        for name in [
+            "stageType",
+            "difficulty",
+            "diffGroup",
+            "performanceStageFlag",
         ] {
-            row.verify(
-                name,
-                Field::string,
-                |value| known.contains(&value),
-                Scope(rule),
-            );
+            row.string(name)?;
         }
-        for (name, keys) in [
-            ("spNormalStageIdFor4StarList", &self.four_star),
-            ("actCustomStageDatas", &self.custom),
-            ("stageStartConds", &self.conditions),
+        for name in [
+            "isStoryOnly",
+            "isPredefined",
+            "isHardPredefined",
+            "isSkillSelectablePredefined",
+            "isStagePatch",
+            "canBattleReplay",
         ] {
-            if keys.contains(id) {
-                log.refuse(&file, name, Scope("stage id must not be listed"));
-            }
+            row.bool(name)?;
         }
-        row.neutral(
+        row.int("maxSlot")?;
+        row.ignore(
+            Unused::Battle,
             &[
-                "isStoryOnly",
-                "isPredefined",
-                "isHardPredefined",
-                "isSkillSelectablePredefined",
-                "isStagePatch",
+                "canUseTrapTool",
+                "canUseFirework",
+                "canUseCharm",
+                "canUseBattlePerformance",
+                "canUseTech",
+                "sixStarBaseDesc",
+                "advancedRuneIdList1",
+                "advancedRuneIdList2",
+                "extraInfo",
+                "extraCondition",
+                "battleFinishLoadingPicId",
+                "useSpecialSizeMapPreview",
             ],
-            Neutral::False,
-            Levels,
         );
-        row.verify(
-            "maxSlot",
-            Field::int,
-            |most| most == -1,
-            Levels("require maxSlot -1"),
-        );
-        row.neutral(&["canBattleReplay"], Neutral::True, Levels);
         // Economy, navigation and presentation do not affect a replay.
         row.ignore(
             Unused::Battle,
@@ -546,11 +460,6 @@ impl GameData {
             level_id.split('/').all(name),
             Data("require a relative level path beneath levels/"),
         )?;
-        let last = level_id.rsplit('/').next().expect("nonempty path");
-        if self.level_scripts.contains(last) {
-            let rule = Levels("require a level without scripts");
-            log.refuse(&self.root.join(SCRIPTS), "levelScriptDataLevelDict", rule);
-        }
         level.require(
             !self.scenes.contains(&level_id),
             Scope("require a level without a scene redirect"),
@@ -568,6 +477,14 @@ impl GameData {
 #[derive(Clone)]
 pub struct Stage {
     stage_id: String,
+    pub(crate) rules: Rules,
+    pub(crate) effects: Arc<effects::Effects>,
+    pub(crate) scripts: Vec<Arc<script::Graph>>,
+    pub(crate) stories: BTreeMap<String, story::Story>,
+    pub(crate) story_state: StoryState,
+    pub(crate) presentation: story::Presentation,
+    pub(crate) operas: Vec<story::Opera>,
+    pub(super) presets: super::preset::Presets,
     pub(crate) campaign: bool,
     pub(crate) quiet_finish: bool,
     pub(crate) bgm: Option<Arc<str>>,
@@ -605,7 +522,10 @@ impl Stage {
     ) -> std::result::Result<Stage, LoadError> {
         Log::load(|log| {
             let (file, value, _) = data.read_level(log, stage_id)?;
-            Self::parse(log, data, stage_id, prefabs, &file, &value)
+            let input = Input::default();
+            let state = StoryState::cleared(stage_id);
+            let opening = BattleInput::replay(&input, &state);
+            Self::parse(log, data, stage_id, prefabs, &file, &value, &opening)
         })
     }
 
@@ -618,24 +538,68 @@ impl Stage {
         prefabs: &PrefabData,
         file: &Path,
         value: &Value,
+        input: &BattleInput<'_>,
     ) -> Result<Self> {
         let mut level = Field::root(log, file, value).object()?;
+        let mut rules = Rules::default();
+        let parsed = rules.load(&mut level, input);
+        let mode = if input.mode > 26 { 0 } else { input.mode };
+        if crate::parts::schedule::game_mode(i32::from(mode)).is_none() {
+            log.refuse(
+                file,
+                format!("input.mode {mode}"),
+                Scope("require an implemented battle mode"),
+            );
+        }
+        let presentation = input.story.commands(log, file);
         let bgm = level
             .get("bgmEvent")
             .and_then(|f| f.nullable_string().map(|s| s.map(Arc::from)));
-        let options = level.get("options").and_then(options);
+        let mut options = level.get("options").and_then(|o| options(o, &mut rules));
+        rules.skills = data.stages[stage_id]["isSkillSelectablePredefined"].as_bool() == Some(true);
+        let mut life = 0;
+        let mut effects = rules.apply(
+            log,
+            file,
+            data,
+            prefabs,
+            &mut level,
+            options.as_mut().map_or(&mut life, |o| &mut o.life),
+        );
+        let presets = super::preset::Presets::read(&mut level, &rules, prefabs);
+        let operas = level
+            .optional("operaConfig")
+            .filter(|f| !f.value.is_null())
+            .map_or(Ok(vec![]), |f| {
+                story::read_opera(data, prefabs, f, effects.as_mut().map_err(|e| *e)?)
+            });
         let random_seed = level.get("randomSeed").and_then(|seed| {
             let value = seed.int()?;
-            seed.check(value >= 0, Levels("require non-negative map seed"));
+            seed.check(
+                value >= 0,
+                Levels("negative randomSeed requires the original Environment.TickCount"),
+            );
             Ok(value)
         });
-        level_rules(&mut level);
-        let map = level
+        if let Some(cells) = level
+            .optional("tilesDisallowToLocate")
+            .filter(|f| !f.value.is_null())
+        {
+            rules.forbidden.extend(every(cells.indexed()?.map(grid))?);
+        }
+        level.allow(&["excludeCharIdList"], Neutral::EmptyArray, Levels);
+        level.allow(&["runtimeData"], Neutral::EmptyObject, Levels);
+        level.allow(&["mapId", "cameraPlugin"], Neutral::EmptyString, Levels);
+        level.ignore(Unused::Battle, &["levelId", "environmentSe"]);
+        let mut map = level
             .get("mapData")
-            .and_then(|f| tile_map(f, prefabs, &data.tile_kinds));
-        let waves = level.get("waves").and_then(|f| waves(f, data, stage_id));
+            .and_then(|f| tile_map(f, prefabs, data, effects.as_mut().map_err(|e| *e)?));
+        let mut waves = level.get("waves").and_then(waves);
+        if let (Ok(map), Ok(waves)) = (&mut map, &mut waves) {
+            rules.map(map, waves);
+        }
         let routes = level.get("routes").and_then(|f| f.items());
-        let branches = branches(level.optional("branches"), data, stage_id);
+        let branches = branches(level.optional("branches"));
         let extra = level
             .optional("extraRoutes")
             .filter(|v| !v.value.is_null())
@@ -699,6 +663,22 @@ impl Stage {
                 }
             }
         }
+        // Collect script names even if one of the corresponding bodies cannot be assembled.
+        let enemy_keys = refs
+            .as_ref()
+            .ok()
+            .and_then(|f| f.value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["id"].as_str())
+            .chain(
+                own.as_ref()
+                    .and_then(|f| f.value.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v["key"].as_str()),
+            )
+            .collect();
         let enemies = refs.and_then(|refs| {
             let enemies = data.enemy_entries(prefabs, &refs, own)?;
             for key in &spawns {
@@ -715,8 +695,83 @@ impl Stage {
             let most = entry.and_then(|entry| entry["maxStackCnt"].as_i64());
             most.map_or(0, |most| most as i32)
         });
+        let mut stories = BTreeMap::new();
+        let keys = waves
+            .iter()
+            .flatten()
+            .flat_map(|w| &w.fragments)
+            .chain(branches.iter().flat_map(|b| b.values()).flatten())
+            .flat_map(|f| &f.actions);
+        for a in keys {
+            let Some(k) = a.key.as_deref() else { continue };
+            let plays = match a.action_type {
+                2 | 3 => {
+                    let story = data.story(log, k)?;
+                    let plays = story.as_ref().is_none_or(|s| s.allows(input.story));
+                    if let Some(row) = story {
+                        stories.insert(k.to_owned(), row);
+                    }
+                    plays
+                }
+                11 => !input.auto_replay,
+                _ => false,
+            };
+            if plays && presentation.as_ref().is_ok_and(|p| !p.contains_key(k)) {
+                log.refuse(
+                    file,
+                    format!("playback.{k}"),
+                    Levels("require observed playback commands and completion frame"),
+                );
+            }
+        }
+        if !input.auto_replay {
+            for k in ["dialog_before_battle", "dialog_after_battle"]
+                .into_iter()
+                .filter_map(|k| rules.config.text(k))
+                .filter(|k| !k.is_empty())
+            {
+                if presentation.as_ref().is_ok_and(|p| !p.contains_key(k)) {
+                    log.refuse(
+                        file,
+                        format!("playback.{k}"),
+                        Levels("require observed playback commands and completion frame"),
+                    );
+                }
+            }
+        }
+        let scripts = data.scripts.gather(
+            log,
+            &data.root,
+            script::Sources {
+                characters: input
+                    .player
+                    .squad
+                    .iter()
+                    .map(|m| m.character.as_str())
+                    .collect(),
+                enemies: enemy_keys,
+                level: data.stages[stage_id]["levelId"]
+                    .as_str()
+                    .unwrap()
+                    .to_lowercase()
+                    .as_str(),
+                mode: super::rune::MODES[mode as usize].0,
+                extra: &rules.extra_scripts,
+            },
+        );
+        parsed?;
         let options = options?;
         let map = map?;
+        let presets = presets?;
+        for p in &presets.placed {
+            if p.placed.as_ref().is_some_and(|v| !map.contains(v.tile)) {
+                log.refuse(
+                    file,
+                    format!("predefines.{}.position", p.alias),
+                    Data("require a preset on the map"),
+                );
+            }
+        }
         let mut own = Routes::default();
         for route in routes? {
             let route = route?.map(|data| own.generate(&map, data));
@@ -728,6 +783,14 @@ impl Stage {
         }
         Ok(Self {
             stage_id: stage_id.into(),
+            rules,
+            effects: Arc::new(effects?),
+            scripts: scripts?,
+            stories,
+            story_state: input.story.clone(),
+            presentation: presentation?,
+            operas: operas?,
+            presets,
             campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
             quiet_finish: data.quiet_finish.contains(stage_id),
             bgm: bgm?,
@@ -756,7 +819,7 @@ struct Options {
     ignore_start: bool,
 }
 
-fn options(f: Field<'_>) -> Result<Options> {
+fn options(f: Field<'_>, rules: &mut Rules) -> Result<Options> {
     let mut o = f.object()?;
     let life = o.get("maxLifePoint").and_then(|life| {
         let points = life.int()?;
@@ -767,35 +830,46 @@ fn options(f: Field<'_>) -> Result<Options> {
     let steering = o.bool("steeringEnabled");
     let ignore_start = o.optional("reachableCheckIgnoreStartTile");
     let ignore_start = ignore_start.map_or(Ok(false), |f| f.bool());
-    if let Some(limit) = o.optional("maxPlayTime") {
-        let rule = Levels("require a non-positive time limit");
-        limit.verify(Field::float, |time| time <= 0., rule);
-    }
-    o.allow(&["configBlackBoard"], Neutral::Null, Levels);
-    o.allow(
-        &["functionDisableMask", "enemyTauntLevelPow"],
-        Neutral::Zero,
-        Levels,
-    );
-    o.allow(
+    rules.max_time = o
+        .optional("maxPlayTime")
+        .map(|v| v.float())
+        .transpose()?
+        .unwrap_or(-1.);
+    rules.config = o
+        .optional("configBlackBoard")
+        .map(effects::board)
+        .transpose()?
+        .unwrap_or_default();
+    rules.disable = o
+        .optional("functionDisableMask")
+        .map(|v| v.int())
+        .transpose()?
+        .unwrap_or(0);
+    rules.training = o.bool("isTrainingLevel")?;
+    rules.hard = o
+        .optional("isHardTrainingLevel")
+        .map(|v| v.bool())
+        .transpose()?
+        .unwrap_or(false);
+    rules.selectable = o
+        .optional("isPredefinedCardsSelectable")
+        .map(|v| v.bool())
+        .transpose()?
+        .unwrap_or(false);
+    rules.initial = o.int("initialCost")?;
+    rules.limit = o.int("characterLimit")?;
+    rules.cap = o.int("maxCost")?;
+    rules.period = o.float("costIncreaseTime")?;
+    rules.deploy_min = i32::MIN;
+    o.ignore(
+        Unused::Native,
         &[
-            "isTrainingLevel",
-            "isHardTrainingLevel",
-            "isPredefinedCardsSelectable",
-            "displayRestTime",
+            "enemyTauntLevelPow",
+            "deployCostPostDelta",
+            "deployCostPostDeltaMinCost",
         ],
-        Neutral::False,
-        Levels,
     );
-    // The settings of a run read the economy.
-    o.leave(&[
-        "characterLimit",
-        "initialCost",
-        "maxCost",
-        "costIncreaseTime",
-        "deployCostPostDelta",
-        "deployCostPostDeltaMinCost",
-    ]);
+    o.ignore(Unused::Battle, &["displayRestTime"]);
     o.close();
     Ok(Options {
         life: life?,
@@ -805,64 +879,14 @@ fn options(f: Field<'_>) -> Result<Options> {
     })
 }
 
-fn level_rules(level: &mut Object<'_>) {
-    let runes = level
-        .get("runes")
-        .ok()
-        .filter(|runes| !runes.value.is_null());
-    let runes = runes
-        .and_then(|runes| runes.items().ok())
-        .into_iter()
-        .flatten();
-    for mut rune in runes.flat_map(Field::object) {
-        // The body of a rune outside NORMAL is opaque.
-        let rule = Levels("require NORMAL bit clear");
-        rune.verify("difficultyMask", Field::int, |bits| bits & 1 == 0, rule);
-    }
-    level.allow(
-        &["globalBuffs", "excludeCharIdList", "tilesDisallowToLocate"],
-        Neutral::EmptyArray,
-        Levels,
-    );
-    level.allow(
-        &["optionalRunes", "runtimeData"],
-        Neutral::EmptyObject,
-        Levels,
-    );
-    level.allow(&["operaConfig"], Neutral::Null, Levels);
-    level.allow(&["mapId", "cameraPlugin"], Neutral::EmptyString, Levels);
-    for key in ["predefines", "hardPredefines"] {
-        let presets = level.optional(key).filter(|f| !f.value.is_null());
-        let Some(Ok(mut lists)) = presets.map(Field::object) else {
-            continue;
-        };
-        for name in [
-            "characterInsts",
-            "tokenInsts",
-            "characterCards",
-            "tokenCards",
-        ] {
-            let list = lists.get(name).and_then(|list| Ok((list.items()?, list)));
-            let Ok((units, list)) = list else { continue };
-            for unit in units {
-                let unit = unit
-                    .object()
-                    .and_then(|mut unit| unit.get("inst")?.object());
-                let Ok(key) = unit.and_then(|mut unit| unit.string("characterKey")) else {
-                    continue;
-                };
-                let rule = "require an empty preset list; no preset unit is supported";
-                let field = format!("{} {key}", list.path);
-                list.log.refuse(list.file, field, Levels(rule));
-            }
-        }
-        lists.close();
-    }
-    // The stage row identifies the level.
-    level.ignore(Unused::Battle, &["levelId", "environmentSe"]);
-}
-
-fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) -> Result<Tile> {
+fn read_tile(
+    t: Field<'_>,
+    prefabs: &PrefabData,
+    data: &GameData,
+    effects: &mut effects::Effects,
+) -> Result<Tile> {
+    let (log, file) = (t.log, t.file);
+    let kinds = &data.tile_kinds;
     let mut tile = t.object()?;
     let key = tile.string("tileKey");
     let class = key.and_then(|name| {
@@ -873,16 +897,9 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         class.map_err(|broken| tile.broken(&format!("tileKey {name}"), broken))
     });
     tile.neutral(&["effects"], Neutral::Null, Levels);
-    let board = tile.optional("blackboard").filter(|f| !f.value.is_null());
-    let blockable = board.map_or(Ok(None), |field| {
-        let board = Blackboard::read(&field)?;
-        // Each other one needs whoever reads it.
-        for (key, _) in board.entries() {
-            let rule = Levels("no reader of this parameter of a tile");
-            field.check(key == "tile_blockable", rule);
-        }
-        Ok(board.truth("tile_blockable"))
-    });
+    let board = tile
+        .optional("blackboard")
+        .map_or_else(|| Ok(Blackboard::default()), effects::board);
     let players = tile.optional("playerSideMask").map_or(Ok(0), |field| {
         let mask = field.int()?;
         field.require(
@@ -912,8 +929,33 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
     let buildable = tile.optional("buildableType");
     let buildable = buildable.map_or(Ok(0), |f| f.int());
     tile.close();
-    let class = Arc::clone(class?);
+    let def = class?;
+    let class = def.class.clone();
+    let mut board = board?;
+    if def.inject {
+        board.put("environment_dmage_flag", super::BlackboardValue::Number(1.));
+    }
+    let terrain = def
+        .grants
+        .as_ref()
+        .map(|g| {
+            effects.terrain(
+                data,
+                prefabs,
+                crate::parts::node::User {
+                    log,
+                    file,
+                    path: key.unwrap(),
+                },
+                g,
+                &board,
+            )
+        })
+        .transpose()?;
     Ok(Tile {
+        blockable: board.truth("tile_blockable"),
+        board,
+        terrain,
         // No option says that it is an obstacle, which only a token brings (`overrideObstacleLikeMoveCost`).
         cost: class.move_cost(false),
         class,
@@ -922,7 +964,6 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
         layer: PlayerSide::Default,
         overlap_height: None,
         highland: highland?,
-        blockable: blockable?,
         wall: highland?,
         conditions: conditions?,
         players: players?,
@@ -944,13 +985,14 @@ fn read_tile(t: Field<'_>, prefabs: &PrefabData, kinds: &BTreeMap<String, i32>) 
 fn tile_map(
     field: Field<'_>,
     prefabs: &PrefabData,
-    kinds: &BTreeMap<String, i32>,
+    data: &GameData,
+    effects: &mut effects::Effects,
 ) -> Result<TileMap> {
     let mut o = field.object()?;
     let tiles = o.get("tiles").and_then(|tiles| {
         let tiles = tiles.items()?;
         Ok(tiles
-            .map(|t| read_tile(t, prefabs, kinds))
+            .map(|t| read_tile(t, prefabs, data, effects))
             .collect::<Vec<_>>())
     });
     let grid = o.get("map").and_then(|grid| {
@@ -974,11 +1016,12 @@ fn tile_map(
             f.verify(Field::int, |size| size as usize == expected, rule);
         }
     }
-    o.allow(
-        &["tags", "effects", "layerRects"],
-        Neutral::EmptyArray,
-        Levels,
-    );
+    if let Some(tags) = o.optional("tags").filter(|v| !v.value.is_null()) {
+        for tag in tags.items()? {
+            tag.string()?;
+        }
+    }
+    o.allow(&["effects", "layerRects"], Neutral::EmptyArray, Levels);
     let edges = o.optional("blockEdges").filter(|f| !f.value.is_null());
     let edges = edges.map_or(Ok(Vec::new()), |edges| {
         every(edges.items()?.map(block_edge))
@@ -1015,81 +1058,7 @@ fn block_edge(f: Field<'_>) -> Result<(GridPosition, usize, u8)> {
     Ok((at?, to? as usize, modes? as u8))
 }
 
-impl GameData {
-    /// The conditions with which a story plays once at its action and changes nothing.
-    pub(super) fn story(&self, key: Field<'_>, stage_id: &str) -> Result<()> {
-        let name = key.string()?;
-        let value = self.stories.get(name).ok_or_else(|| {
-            let rule = "require an existing story row; missing rows play unconditionally";
-            key.reject(Levels(rule))
-        })?;
-        let file = self.root.join(STORIES);
-        let mut row = Field {
-            path: format!("[{name}]"),
-            ..Field::root(key.log, &file, value)
-        }
-        .object()?;
-        for (name, expected, rule) in [
-            ("disabled", false, "require enabled story"),
-            ("repeatable", true, "require repeatable story"),
-        ] {
-            row.verify(name, Field::bool, |value| value == expected, Levels(rule));
-        }
-        let condition = row.get("condition").and_then(Field::object);
-        // The trigger is bypassed; a cleared stage fails this condition before playback.
-        row.ignore(
-            Unused::Battle,
-            &[
-                "id",
-                "needCommit",
-                "videoResource",
-                "trigger",
-                "setProgress",
-                "setFlags",
-                "completedRewards",
-            ],
-        );
-        row.close();
-        let mut condition = condition?;
-        let number = |o: &mut Object<'_>, name, expected, rule| {
-            o.verify(name, Field::int, |value| value == expected, Levels(rule));
-        };
-        for (name, value, rule) in [
-            ("minProgress", 0, "require minimum progress 0"),
-            ("maxProgress", -1, "require maximum progress -1"),
-            ("minPlayerLevel", 1, "require minimum player level 1"),
-        ] {
-            number(&mut condition, name, value, rule);
-        }
-        for name in ["requiredFlags", "excludedFlags"] {
-            condition.verify(
-                name,
-                Field::array,
-                |flags| flags.is_empty(),
-                Levels("require an empty flag list"),
-            );
-        }
-        let stages = condition.get("requiredStages");
-        condition.close();
-        let stages = stages?;
-        let mut items = stages.items()?;
-        let rule = "require exactly this stage with state range 0..1";
-        stages.require(items.len() == 1, Levels(rule))?;
-        let mut stage = items.next().expect("one stage").object()?;
-        stage.verify(
-            "stageId",
-            Field::string,
-            |name| name == stage_id,
-            Levels("require the current stage id"),
-        );
-        number(&mut stage, "minState", 0, "require minState 0");
-        number(&mut stage, "maxState", 1, "require maxState 1");
-        stage.close();
-        Ok(())
-    }
-}
-
-fn grid(f: Field<'_>) -> Result<GridPosition> {
+pub(super) fn grid(f: Field<'_>) -> Result<GridPosition> {
     let mut o = f.object()?;
     let (row, col) = (o.int("row"), o.int("col"));
     o.close();
@@ -1234,7 +1203,13 @@ fn every_tile_is_of_the_default_kind_too() {
         own["tiles"].as_array_mut().unwrap().push(tile);
         own["map"][0][i] = (first + i).into();
     }
-    let map = tile_map(Field::root(&log, &file, own), &prefabs, &data.tile_kinds).unwrap();
+    let map = tile_map(
+        Field::root(&log, &file, own),
+        &prefabs,
+        &data,
+        &mut Default::default(),
+    )
+    .unwrap();
     // The first row of the file is the highest.
     let row = map.height as i32 - 1;
     let kinds = [0, 1, 2].map(|col| map.tile(GridPosition { row, col }).kinds);

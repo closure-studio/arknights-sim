@@ -626,12 +626,16 @@ impl BattleController {
     /// Tile.AddEnemy 2998D5C.
     fn enter_tile(&mut self, at: GridPosition, id: InstanceId) {
         self.running_game().on_tiles.add(at, id);
+        self.route_crossing(at, id, true);
         let class = Arc::clone(&self.tile(at).class);
         class.entered(self, at, id);
     }
     /// Tile.RemoveEnemy 2998E68. One that has not come onto it leaves it only without the switch.
     fn exit_tile(&mut self, at: GridPosition, id: InstanceId) {
         let had = self.running_game().on_tiles.remove(at, id);
+        if had {
+            self.route_crossing(at, id, false);
+        }
         if had || !self.remote.delay_tile_update {
             let class = Arc::clone(&self.tile(at).class);
             class.left(self, at, id);

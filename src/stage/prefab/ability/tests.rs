@@ -55,6 +55,16 @@ fn shipped_component_readers() {
         // `shipped.rs` loads those of projectiles.
         .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
         .collect();
+    for name in ["GameTagToggleChecker", "MapTagToggleChecker"] {
+        assert!(
+            [&p, &deployed, &shipped].iter().all(|asset| !asset
+                .schema
+                .keys()
+                .any(|k| k.rsplit('.').next() == Some(name))),
+            "add a shipped checker fixture for {name}"
+        );
+        assert!(names.remove(name));
+    }
     let mut failures = Vec::new();
     for (name, key, id) in [
         (

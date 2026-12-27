@@ -1,8 +1,8 @@
 //! What a load that fails reports: everything that is wrong, each thing once, in the order in which the
 //! data is read, and of which kind it is.
 use crate::common::{
-    CHARS, ID, MODULE_LEVELS, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES, TEMPLATES, export,
-    fnv1a64,
+    CHARS, ID, MISC, MODULE_LEVELS, PREFABS, Root, SABER, SCRIPTS, SLIME, STAGES, TEMPLATES,
+    export, fnv1a64,
 };
 use crate::operators::{MATOIMARU, PLUME};
 use crate::traits::{FIXTURE, with_module};
@@ -138,11 +138,11 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
             format!("{muso}[1]._buff.buffKey: expected string"),
         ),
         (
-            STAGES,
-            "/stages/main_00-01/stageType".into(),
-            json!("CAMPAIGN"),
+            MISC,
+            "/levelScenePairs".into(),
+            json!({"OBT/MAIN/LEVEL_MAIN_00-01":"redirect"}),
             OutOfScope,
-            "stages[main_00-01].stageType: require MAIN, SUB or DAILY".into(),
+            "stages[main_00-01].levelId: require a level without a scene redirect".into(),
         ),
     ] {
         let mut cut = FIXTURE.clone();
@@ -155,18 +155,18 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
 #[test]
 fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_once() {
     let mut cut = FIXTURE.clone();
-    let row = "/stages/main_00-01/isStoryOnly";
-    set(&mut cut, STAGES, row, json!(true));
-    // 2A36304 implements notCountInTotal; use the still unsupported script on this enemy.
-    cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({SLIME:{}});
+    let row = "/stages/main_00-01/stageId";
+    set(&mut cut, STAGES, row, json!("other"));
+    // 2E0908C now gathers this list; an unsafe script path fails before reading it.
+    cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({SLIME:["../bad"]});
     set(&mut cut, TEMPLATES, &format!("{START}/0/_future"), json!(0));
     let source = "/kill_to_add_cost/eventToActions/ON_TARGET_KILLED/0/_sourceType";
     set(&mut cut, TEMPLATES, source, json!("NOBODY"));
     let first = told(&cut, &PREFABS, &pair());
     let heal = "template gyuki_e_muso creates gyuki_e_muso[heal].eventToActions.ON_BUFF_START[0]";
     let expected = [
-        "stages[main_00-01].isStoryOnly: require false".to_owned(),
-        "levelScriptDataEnemyDict: require enemy id and prefab key without scripts".to_owned(),
+        "stages[main_00-01].stageId: stageId must equal the dictionary key".to_owned(),
+        "../bad: require one script key".to_owned(),
         format!("{MODULE} {heal}._future: expected known field"),
         format!(
             "squad[2].{PLUME}.trait.candidates[0] template kill_to_add_cost.eventToActions.ON_TARGET_KILLED[0]._sourceType: "
@@ -252,16 +252,13 @@ fn an_enemy_that_cannot_be_read_hides_nothing_but_itself() {
     *field(mode0(&mut r), "_combat") = json!([0, 7]);
     let (_export, prefabs) = edited(&[SLIME, SABER], "enemy", SLIME, &r);
     let mut cut = FIXTURE.clone();
-    cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({SABER:{}});
+    cut[SCRIPTS]["levelScriptDataEnemyDict"] = json!({SABER:["../bad"]});
     let told = told(&cut, &prefabs, &with_module(1));
-    let [(BadData, slime), (MissingPart, saber)] = &told[..] else {
+    let [(BadData, slime), (BadData, saber)] = &told[..] else {
         panic!("{told:#?}");
     };
     assert!(slime.contains("_combat: reference [0,7] names no object"));
-    assert_eq!(
-        *saber,
-        "levelScriptDataEnemyDict: require enemy id and prefab key without scripts"
-    );
+    assert_eq!(*saber, "../bad: require one script key");
 }
 
 #[test]
@@ -322,12 +319,15 @@ fn a_time_that_is_no_number_is_told_with_the_rest() {
     let alone = [(BadData, time.to_owned())];
     assert_eq!(told(&FIXTURE, &PREFABS, &input), alone);
     let mut cut = FIXTURE.clone();
-    let row = "/stages/main_00-01/isStoryOnly";
-    set(&mut cut, STAGES, row, json!(true));
+    let row = "/stages/main_00-01/stageId";
+    set(&mut cut, STAGES, row, json!("other"));
     let both = told(&cut, &PREFABS, &input);
     let both: Vec<_> = both.iter().map(|(_, text)| &**text).collect();
     assert_eq!(
         both,
-        ["stages[main_00-01].isStoryOnly: require false", time]
+        [
+            "stages[main_00-01].stageId: stageId must equal the dictionary key",
+            time
+        ]
     );
 }

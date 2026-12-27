@@ -119,10 +119,6 @@ impl B {
         }
     }
     /// 2A341C8: the dialog or preview supplies the database binding, not a second level reference.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "T14 dialog and AVG at 2DEB490 and 2E27454")
-    )]
     pub(crate) fn spawn_npc(
         &mut self,
         s: Sid,
@@ -256,13 +252,6 @@ impl B {
             .collect()
     }
     /// 2A33420: even a null host uses the final list only.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "T14 Lhship and Prts route managers at 2920620 and 2933684"
-        )
-    )]
     pub(crate) fn spawn_with_host_route(
         &mut self,
         s: Sid,
@@ -312,13 +301,6 @@ impl B {
         self.runtime_enemy(s, key, (serial, data), p.host, &p.spawn, p.grant.as_ref())
     }
     /// 2A337BC has its own checkpoint array and no offset draw or registration.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "T14 LevelScriptNodes.SummonEnemyWithRuntimeRoute at 2E0F1B0"
-        )
-    )]
     pub(crate) fn spawn_array(
         &mut self,
         s: Sid,

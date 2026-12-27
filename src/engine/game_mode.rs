@@ -55,15 +55,15 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     ) -> bool {
         true
     }
-    fn blocks_manual(&self, _: &BattleController, _: crate::stage::GridPosition) -> bool {
-        false
+    fn blocks_manual(&self, b: &BattleController, at: crate::stage::GridPosition) -> bool {
+        b.stage().rules.forbidden.contains(&at)
     }
     fn tile_board<'a>(
         &'a self,
-        _: &'a BattleController,
-        _: crate::stage::GridPosition,
+        b: &'a BattleController,
+        at: crate::stage::GridPosition,
     ) -> Option<&'a super::Blackboard> {
-        None
+        b.on_map(at).then(|| &b.tile(at).board)
     }
     /// 2BEFE44: check the selected group before invoking any of the card's delegates.
     fn dynamic_buildable(
@@ -99,10 +99,18 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     }
     fn bound_tiles(
         &self,
-        _: &BattleController,
-        _: crate::stage::GridPosition,
+        b: &BattleController,
+        at: crate::stage::GridPosition,
     ) -> Vec<crate::stage::GridPosition> {
-        Vec::new()
+        // Tile.Init 2986E70 registers non-empty keys in creation order.
+        let Some(key) = b.tile(at).board.text("tile_bind").filter(|k| !k.is_empty()) else {
+            return vec![];
+        };
+        let group: Vec<_> = b
+            .all_tiles()
+            .filter(|&g| b.tile(g).board.text("tile_bind") == Some(key))
+            .collect();
+        if group.len() < 2 { vec![] } else { group }
     }
     fn release_discard_card(&self, _: &mut BattleController, _: &str) -> bool {
         false
@@ -111,14 +119,11 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         None
     }
     fn drop_item(&self, _: &mut BattleController, _: InstanceId) {}
-    fn retry_global_buffs(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
     fn exclude_from_tile_reset(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
-    fn tile_rally(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
-    fn tile_category_changed(&self, _: &mut BattleController, _: InstanceId) {}
-    /// isBatchingTileUpdate: the ways wait for the end of the batch, and nobody asks whether they are still open.
-    fn batching_tiles(&self, _: &BattleController) -> bool {
-        false
+    fn tile_rally(&self, b: &mut BattleController, id: InstanceId, active: bool) {
+        b.terrain_crossing(b.grid(id), id, active);
     }
+    fn tile_category_changed(&self, _: &mut BattleController, _: InstanceId) {}
     fn tile_change(
         &self,
         _: &mut BattleController,
@@ -148,7 +153,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     /// IgnoreFixedPlayTimeStatistics (0x26D9404): whether this frame does not count as time of the
     /// player. By default it does while no dialog shows, and loading admits none.
     fn ignore_fixed_play_time_statistics(&self, battle: &BattleController) -> bool {
-        self.dialog_playing(battle)
+        battle.dialog_playing()
     }
 
     /// OnFinalizeEntityDamage (0x2D92F78), which may change the damage that `unit` takes, or cancel it. The
@@ -331,23 +336,11 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
             done(b, a.clone());
         }
     }
-    fn start_story(&self, _: &mut BattleController, _: &ActionRef, _: Option<Done>) -> bool {
-        false
+    fn has_dialog(&self, b: &mut BattleController, _: Sid, before: bool) -> bool {
+        b.wave_dialog(before).is_some()
     }
-    fn play_opera(&self, _: &mut BattleController, _: &ActionRef) {
-        panic!("opera without a player")
-    }
-    fn enqueue_dialog(&self, _: &mut BattleController, _: &ActionRef) {
-        panic!("dialogue without a player")
-    }
-    fn has_dialog(&self, _: &mut BattleController, _: Sid, _: bool) -> bool {
-        false
-    }
-    fn dialog_playing(&self, _: &BattleController) -> bool {
-        false
-    }
-    fn start_wave_dialog(&self, _: &mut BattleController, _: Sid, _: bool) -> bool {
-        false
+    fn start_wave_dialog(&self, b: &mut BattleController, _: Sid, before: bool) -> bool {
+        b.wave_dialog(before).is_some_and(|key| b.start_dialog(key))
     }
     fn custom_music(&self, _: &mut BattleController, _: Option<Arc<str>>) {}
     fn sandbox_presets(&self) -> bool {

@@ -127,6 +127,9 @@ impl BattleController {
         Fp::from_float(self.board(board).number(key).unwrap_or(absent))
     }
 
+    pub(crate) fn remove_board_key(&mut self, board: &BoardRef, key: &str) {
+        self.boards.get_mut(board).remove(key);
+    }
     pub(crate) fn write(&mut self, board: Option<&BoardRef>, key: &str, value: BlackboardValue) {
         let board = board.expect("a node that writes has a board");
         self.boards.get_mut(board).put(key, value);

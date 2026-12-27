@@ -1018,6 +1018,16 @@ pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
         overwrite: r.truth("_overwrite")?,
     }))
 }
+pub(crate) fn map_tags(r: &mut (impl Fields + ?Sized)) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(crate::parts::checker::Tags::Map(
+        r.words("_oneOfTags")?,
+    )))
+}
+pub(crate) fn game_tag(r: &mut (impl Fields + ?Sized)) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(crate::parts::checker::Tags::Game(
+        r.truth("_checkRoguelikeMode")?,
+    )))
+}
 pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     Ok(Arc::new(Blocked {
         min: r.whole("_blockMinCnt")?,

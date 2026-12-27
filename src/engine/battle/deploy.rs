@@ -507,7 +507,9 @@ impl BattleController {
             }
             return true;
         }
-        if self.mode.clone().exclude_predefined(self, index) {
+        if self.game().unwrap().run.squad[index].excluded
+            || self.mode.clone().exclude_predefined(self, index)
+        {
             return true;
         }
         self.clear_characters(p.tile);
@@ -799,6 +801,7 @@ impl BattleController {
             .or_default()
             .insert(index, ptr);
         self.character_mut(id).occupied.push(at);
+        self.route_crossing(at, id, true);
         self.tile_changed(at, id, true);
     }
     pub(crate) fn leave_character_tiles(&mut self, id: Id) {
@@ -815,6 +818,7 @@ impl BattleController {
             }
         }
         for at in cells {
+            self.route_crossing(at, id, false);
             self.mode.clone().tile_change(self, id, at, false);
             if let Some(v) = self.running_game().slots.get_mut(&(at.row, at.col)) {
                 v.retain(|p| *p != ptr);

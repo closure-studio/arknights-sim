@@ -83,6 +83,7 @@ pub(crate) enum BattleEvent {
     UnitBorn,
     UnitFinish,
     UnitSwitchSide,
+    BossEnter,
     EnemyReachedExit,
     EnemyRecycled,
     CharacterLocate,
@@ -126,7 +127,6 @@ pub(crate) enum Arg {
     /// The one that breaks (27C6B6C, 27C6BD0).
     Element(Element),
     /// What a dialog has an enemy play.
-    #[cfg_attr(not(test), expect(dead_code, reason = "T14, whose dialogs send it"))]
     Bundle(Arc<AnimBundle>),
     /// What begins or ends (27C06F8, 27C0818).
     On(bool),

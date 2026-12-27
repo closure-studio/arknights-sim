@@ -116,6 +116,7 @@ impl B {
             .bind_driver(self, Self::fixed_update, Self::give_up_game, Self::evaluate);
         self.add_module(driver);
         self.mode.clone().install_modules(self, Self::when_ready);
+        self.running_game().stage.routes.begin_batch();
         self.modules(ModuleEvent::Init);
         self.set_state(BattleState::InitedButNotStart);
     }
@@ -141,6 +142,10 @@ impl B {
         self.emit(BattleEvent::GameStart, None, Arg::Nothing);
         self.tiles(ModuleEvent::Start);
         self.modules(ModuleEvent::Start);
+        let stage = &mut self.running_game().stage;
+        if stage.routes.batching {
+            stage.routes.end_batch(&stage.map, true);
+        }
         self.set_state(BattleState::Playing);
         self.emit(BattleEvent::Playing, None, Arg::Nothing);
     }

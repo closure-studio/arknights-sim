@@ -75,9 +75,13 @@ impl Deck {
             max_stack: 1,
             queued: 0,
             recharged: 0,
-            reasons: Default::default(),
+            reasons: spec
+                .hidden
+                .then(|| "deck_default_hidden".to_owned())
+                .into_iter()
+                .collect(),
             host_present: spec.linked == 0 || token.is_none(),
-            excluded: false,
+            excluded: spec.excluded,
             ignore_limit: false,
             stopped: false,
             disabled: false,
@@ -219,6 +223,7 @@ impl BattleController {
         if from == to {
             return;
         }
+        let held = self.mode.kind() == 4 && self.in_hand(c);
         self.card_mut(c).state = to;
         let card = self.card(c);
         self.record(Event::Card {
@@ -228,6 +233,9 @@ impl BattleController {
             period: card.period.raw_value(),
             finishes: card.finishes,
         });
+        if self.mode.kind() == 4 && held != self.in_hand(c) {
+            self.hand_changed(c, !held);
+        }
     }
     // 2B5FBB0/2B6DD78. Data is shared by the card, not by an old allocation of the owner.
     pub(crate) fn assign_card_data(&mut self, id: InstanceId, c: CardRef) {
@@ -318,12 +326,32 @@ impl BattleController {
                     }
                 }
             }
+            self.global_card_grants(c, id);
             self.card_mut(c).before_hand = self.card(c).snapshot;
             self.refresh_card_snapshot(c);
             self.card_mut(c).origin_cost = self.card(c).snapshot.int(Attribute::Cost);
         }
         self.release_dummy(id);
         self.records = records;
+    }
+    /// 2797000 / 279BCB4. A hand edge makes a fresh dummy for each grant, in reverse order.
+    pub(crate) fn hand_changed(&mut self, c: CardRef, entered: bool) {
+        for i in (0..self.card(c).grants.len()).rev() {
+            let Some(grant) = self.card(c).grants.get(i) else {
+                continue;
+            };
+            if !(if entered {
+                grant.in_hand
+            } else {
+                grant.off_hand
+            }) {
+                continue;
+            }
+            let given = grant.given.clone();
+            let id = self.make_dummy(c);
+            self.new_buff(id, None, &given, None);
+            self.release_dummy(id);
+        }
     }
     pub(crate) fn refresh_card_snapshot(&mut self, c: CardRef) {
         let card = self.card_mut(c);
@@ -360,7 +388,9 @@ impl BattleController {
             if self.inactive_players.contains(&side) {
                 break;
             }
+            let up = self.stage().rules.deck_limit(side);
             let player = self.running_game().player_mut(side);
+            player.limit = player.limit.wrapping_add(up);
             player.min_cost = init.minimum().min(player.max_cost);
             player.cost = (player.cost + init.initial).clamp(player.min_cost, player.max_cost);
             if let Some(cap) = init.cap {
@@ -376,6 +406,21 @@ impl BattleController {
                         .max_deploy
                         .max(card.snapshot.int(Attribute::MaxDeckStackCnt));
                 }
+                for board in self.stage().rules.card_boards(self.card_data(c)) {
+                    self.card_mut(c).buffs.push(CardBuff {
+                        checker: None,
+                        advance: 0,
+                        stack_key: String::new(),
+                        key: String::new(),
+                        board,
+                        ratio: false,
+                        owner: crate::engine::ObjectPtr::NULL,
+                        uid: None,
+                        source: None,
+                        life: Lifetime::Permanent,
+                    });
+                }
+                self.recompute_card(c);
                 self.transition(c, State::Ready);
             }
             self.mode.clone().preprocess_deck_cards(self, side);

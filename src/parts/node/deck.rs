@@ -15,6 +15,8 @@ type Node = Result<Box<dyn ActionNode>>;
 struct Gift {
     data: Arc<BuffData>,
     next: bool,
+    hand: bool,
+    off_hand: bool,
     special: bool,
     switch: bool,
 }
@@ -28,7 +30,7 @@ impl Gift {
             Data("require ALL_THE_TIME or UNTIL_NEXT_SPAWN"),
         )?;
         // Only Legion puts cards in hand (2DA4A88, 2DAAF10); not the card panel.
-        d.ignore(Unused::P6, &["affectInHand"]);
+        let hand = d.bool("affectInHand")?;
         let special = d.bool("ignoreSpecialBuild")?;
         let switch = !d.bool("wontSpawnWhenRallyPointSwitch")?;
         d.ignore(
@@ -40,17 +42,14 @@ impl Gift {
                 "skinId",
             ],
         );
-        if d.bool("affectOutOfHand")? {
-            return Err(d.reject(
-                "affectOutOfHand",
-                crate::read::Rule::Cards("require an in-hand or deployment grant"),
-            ));
-        }
+        let off_hand = d.bool("affectOutOfHand")?;
         let data = new_buff(v, d.get("buff")?.object()?, Target::Target, site)?;
         d.close();
         Ok(Self {
             data,
             next,
+            hand,
+            off_hand,
             special,
             switch,
         })
@@ -64,6 +63,8 @@ impl Gift {
             given,
             key,
             next: self.next,
+            in_hand: self.hand,
+            off_hand: self.off_hand,
             ignore_special: self.special,
             on_switch: self.switch,
         });
@@ -240,6 +241,8 @@ fn preferred_right_card_can_pair_twice() {
         min: "minimum".into(),
         gift: Gift {
             data,
+            hand: false,
+            off_hand: false,
             next: false,
             special: false,
             switch: false,

@@ -94,14 +94,18 @@ fn each(
 }
 
 #[test]
-fn rejects_unsupported_stage_rows() {
+fn battle_input_is_not_inferred_from_navigation_metadata() {
     reject_fields(
         STAGES,
         "/stages/main_00-01",
         "stages[main_00-01].",
+        &[("stageId", json!("other")), ("levelId", Value::Null)],
+    );
+    // 26D125C: battle mode and selected difficulty come from the opening.
+    load_fields(
+        STAGES,
+        "/stages/main_00-01",
         &[
-            ("stageId", json!("other")),
-            ("levelId", Value::Null),
             ("stageType", json!("CAMPAIGN")),
             ("difficulty", json!("FOUR_STAR")),
             ("diffGroup", json!("TOUGH")),
@@ -115,16 +119,19 @@ fn rejects_unsupported_stage_rows() {
             ("canBattleReplay", json!(false)),
         ],
     );
-    let error = Stage::load(&MIRROR, "main_15-03", &PREFABS).err().unwrap();
-    let error = error.to_string();
-    assert!(error.contains(": runes[].difficultyMask: "), "{error}");
 }
 
 #[test]
-fn rejects_stage_overrides_and_scripts() {
-    reject_fields(
+fn a_shipped_environment_needs_its_asset_not_an_empty_normal_mask() {
+    // 2E3D84C: 15 includes NORMAL. The unselected optional pack is not injected.
+    let error = Stage::load(&MIRROR, "main_15-03", &PREFABS).err().unwrap();
+    assert!(error.failures().iter().any(|e|matches!(e,Failure::Read{path,..} if path.ends_with("envsystems/env_v060_mainline15_prtsctrl.json"))),"{error}");
+}
+
+#[test]
+fn navigation_lists_are_not_battle_overrides() {
+    load_fields(
         STAGES,
-        "",
         "",
         &[
             ("spNormalStageIdFor4StarList", json!([ID])),
@@ -136,50 +143,46 @@ fn rejects_stage_overrides_and_scripts() {
     let mut cut = CUT.clone();
     cut[MISC]["levelScenePairs"]["OBT/MAIN/LEVEL_MAIN_00-01"] = json!("redirect");
     reject(&cut, STAGES, "stages[main_00-01].levelId");
-    reject_fields(
-        SCRIPTS,
-        "",
-        "",
-        &[
-            ("levelScriptDataLevelDict", json!({"level_main_00-01": {}})),
-            ("levelScriptDataEnemyDict", json!({SLIME: {}})),
-            ("levelScriptDataGameModeDict", json!({"MAIN": {}})),
-            ("levelScriptDataMiscList", json!([{}])),
-            ("levelScriptDataCharacterDict", json!({"char": {}})),
-        ],
-    );
+    // 2E0908C: each script dictionary points to an array of names.
+    for (field, key) in [
+        ("levelScriptDataLevelDict", "level_main_00-01"),
+        ("levelScriptDataEnemyDict", SLIME),
+        ("levelScriptDataGameModeDict", "MAIN"),
+        ("levelScriptDataCharacterDict", "char"),
+    ] {
+        let mut cut = CUT.clone();
+        cut[SCRIPTS][field] = json!({key:{}});
+        shape(&cut, SCRIPTS, &format!("{field}.{key}"), "array");
+    }
+    let mut cut = CUT.clone();
+    cut[SCRIPTS]["levelScriptDataMiscList"] = json!([{}]);
+    shape(&cut, SCRIPTS, "levelScriptDataMiscList[]", "string");
     // 2A2D4BC reads every reference, not only those named in the main waves.
     let mut cut = with_extra_ref(LURKER);
     cut[DB]["enemies"][2]["value"][0]["enemyData"]["prefabKey"]["m_value"] = json!(DEMON);
     let mut spawned = cut.clone();
     spawned[LEVEL].pointer_mut(SPAWN).unwrap()["key"] = json!(LURKER);
-    for key in [LURKER, DEMON] {
-        let script = json!({key: {}});
-        cut[SCRIPTS]["levelScriptDataEnemyDict"] = script.clone();
-        reject(&cut, SCRIPTS, "levelScriptDataEnemyDict");
-        spawned[SCRIPTS]["levelScriptDataEnemyDict"] = script;
-        reject(&spawned, SCRIPTS, "levelScriptDataEnemyDict");
+    for level in [&mut cut, &mut spawned] {
+        level[SCRIPTS]["levelScriptDataEnemyDict"] = json!({LURKER:["../bad"]});
+        assert_eq!(reject(level, SCRIPTS, "../bad"), "require one script key");
+        level[SCRIPTS]["levelScriptDataEnemyDict"] = json!({DEMON:["../bad"]});
+        loads(level, "2E0908C uses the level key, not the prefab");
     }
 }
 
 #[test]
 fn rejects_unsupported_options_and_level_mechanics() {
-    reject_fields(
-        LEVEL,
-        "/options",
-        "options.",
-        &[
-            ("maxLifePoint", json!(0)),
-            ("maxPlayTime", json!(1)),
-            ("configBlackBoard", json!({})),
-            ("functionDisableMask", json!(1)),
-            ("isTrainingLevel", json!(true)),
-        ],
-    );
+    reject_fields(LEVEL, "/options", "options.", &[("maxLifePoint", json!(0))]);
+    let mut cut = CUT.clone();
+    cut[LEVEL]["options"]["configBlackBoard"] = json!({});
+    shape(&cut, LEVEL, "options.configBlackBoard", "array");
     load_fields(
         LEVEL,
         "/options",
         &[
+            ("maxPlayTime", json!(1)),
+            ("functionDisableMask", json!(1)),
+            ("isTrainingLevel", json!(true)),
             ("moveMultiplier", json!(1)),
             ("steeringEnabled", json!(false)),
         ],
@@ -190,13 +193,9 @@ fn rejects_unsupported_options_and_level_mechanics() {
         "",
         &[
             ("randomSeed", json!(-1)),
-            ("optionalRunes", json!([{}])),
-            ("globalBuffs", json!([{}])),
-            ("operaConfig", json!({"enabled": true})),
             ("runtimeData", json!({"enabled": true})),
             ("excludeCharIdList", json!(["char"])),
             ("mapId", json!("map")),
-            ("tilesDisallowToLocate", json!([{}])),
             ("cameraPlugin", json!("plugin")),
         ],
     );
@@ -217,12 +216,33 @@ fn rejects_unsupported_options_and_level_mechanics() {
             .any(|e| matches!(e, Failure::Shape {path,..} if path == "extraRoutes[].motionMode")),
         "{error}"
     );
-    reject_fields(
-        LEVEL,
-        "/runes/0",
-        "runes[].",
-        &[("difficultyMask", json!(1))],
-    );
+    // Malformed rows now reach their readers, not the former neutral-only guard.
+    for (member, value, path, form) in [
+        ("optionalRunes", json!([{}]), "optionalRunes", "object"),
+        (
+            "globalBuffs",
+            json!([{}]),
+            "globalBuffs[0].prefabKey",
+            "required member",
+        ),
+        (
+            "operaConfig",
+            json!({"enabled":true}),
+            "operaConfig",
+            "string",
+        ),
+        (
+            "tilesDisallowToLocate",
+            json!([{"row":1}]),
+            "tilesDisallowToLocate[0].col",
+            "required member",
+        ),
+    ] {
+        let mut cut = CUT.clone();
+        cut[LEVEL][member] = value;
+        shape(&cut, LEVEL, path, form);
+    }
+    load_fields(LEVEL, "/runes/0", &[("difficultyMask", json!(1))]);
 }
 
 #[test]
@@ -242,6 +262,8 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
             cut[LEVEL][member] = value;
             if member == "branches" {
                 shape(&cut, LEVEL, member, "object");
+            } else if member == "globalBuffs" {
+                shape(&cut, LEVEL, member, "array");
             } else {
                 reject(&cut, LEVEL, member);
             }
@@ -253,15 +275,14 @@ fn neutral_members_accept_only_null_or_their_own_empty_type() {
     let level = cut[LEVEL].as_object_mut().unwrap();
     level.remove("operaConfig").unwrap();
     loads(&cut, "operaConfig absent");
-    for value in [json!(""), json!([]), json!({})] {
+    for value in [json!([]), json!({})] {
         cut[LEVEL]["operaConfig"] = value;
-        assert_eq!(
-            reject(&cut, LEVEL, "operaConfig"),
-            "require null",
-            "operaConfig={}",
-            cut[LEVEL]["operaConfig"]
-        );
+        shape(&cut, LEVEL, "operaConfig", "string");
     }
+    cut[LEVEL]["operaConfig"] = json!("");
+    assert!(
+        matches!(only(Root::write(&cut).load(&PREFABS)),Failure::Refused{rule,..} if rule.text()=="require one asset key")
+    );
 }
 
 #[test]
@@ -277,12 +298,22 @@ fn rejects_invalid_map_and_tile_fields() {
             ("height", json!(5)),
         ],
     );
+    load_fields(
+        LEVEL,
+        "/mapData/tiles/0",
+        &[
+            ("blackboard", json!([])),
+            ("blackboard", json!([{"key":"other","value":1}])),
+        ],
+    );
+    let mut cut = CUT.clone();
+    cut[LEVEL]["mapData"]["tiles"][0]["blackboard"] = json!([{"key":"","value":1}]);
+    reject(&cut, LEVEL, "mapData.tiles[].blackboard[0].key");
     reject_fields(
         LEVEL,
         "/mapData/tiles/0",
         "mapData.tiles[].",
         &[
-            ("blackboard", json!([{"key": "other", "value": 1}])),
             ("effects", json!([])),
             ("playerSideMask", json!(256)),
             ("passableMask", json!(4)),
@@ -428,17 +459,13 @@ fn reads_action_controls_but_rejects_bad_spawn_references() {
 }
 
 #[test]
-fn story_requires_a_row_and_the_cleared_stage_condition() {
+fn a_missing_story_or_a_matching_condition_requires_playback() {
     let mut cut = CUT.clone();
     cut[STORIES].as_object_mut().unwrap().remove(STORY).unwrap();
-    reject(&cut, LEVEL, "waves[].fragments[].actions[].key");
+    reject(&cut, LEVEL, &format!("playback.{STORY}"));
     let mut cut = CUT.clone();
     cut[STORIES][STORY]["condition"]["requiredStages"] = json!([]);
-    reject(
-        &cut,
-        STORIES,
-        "[obt/tutorial/level/main_00-01].condition.requiredStages",
-    );
+    reject(&cut, LEVEL, &format!("playback.{STORY}"));
 }
 
 #[test]
@@ -1077,7 +1104,7 @@ fn loads(cut: &Value, case: &str) {
 }
 
 #[test]
-fn a_preset_unit_is_refused_with_its_key() {
+fn only_selected_presets_require_their_fields_and_prefabs() {
     for (list, name) in [
         ("tokenInsts", "predefines"),
         ("characterCards", "hardPredefines"),
@@ -1089,11 +1116,21 @@ fn a_preset_unit_is_refused_with_its_key() {
         loads(&cut, "empty lists");
         let unit = |key: &str| json!({"inst": {"characterKey": key}, "hidden": false});
         cut[LEVEL][name][list] = json!([unit("trap_a"), unit("trap_b")]);
-        let error = Root::write(&cut).load(&PREFABS).err().unwrap().to_string();
-        let expected = format!("{name}.{list} trap_a: require an empty preset list");
-        assert!(error.contains(&expected), "{error}");
+        // 4725BA4 chooses hard cards only on a four-star hard training run.
+        if name == "hardPredefines" {
+            loads(&cut, "hard cards not selected");
+            continue;
+        }
+        let error = Root::write(&cut).load(&PREFABS).err().unwrap();
+        assert_eq!(error.failures().len(), 2);
+        for (i, e) in error.failures().iter().enumerate() {
+            assert!(
+                matches!(e,Failure::Shape{path,..} if path==&format!("{name}.{list}[{i}].skillIndex")),
+                "{e}"
+            );
+        }
     }
     let error = Stage::load(&MIRROR, "main_05-09", &PREFABS).err().unwrap();
-    let expected = "predefines.tokenInsts trap_007_ballis: require an empty preset list";
+    let expected = "trap_007_ballis: require an enemy or character prefab";
     assert!(error.to_string().contains(expected), "{error}");
 }

@@ -31,6 +31,8 @@ fn grant(key: &str, template: &str, change: i32) -> Grant {
         },
         key: key.into(),
         next: true,
+        in_hand: false,
+        off_hand: false,
         on_switch: true,
         ignore_special: false,
     }
@@ -146,6 +148,7 @@ fn live_skill_hook_consumes_input_without_queueing() {
     let mut b = BattleController::with_game_mode(Arc::new(Intercept), 0, 0);
     let mut r = two();
     r.initial = r.cap;
+    r.stage.rules.replay = false;
     b.start_game(Arc::new(r));
     let id = deploy(&mut b, 1, ROAD);
     let extra = buff("", &[("press", 7.)], false);

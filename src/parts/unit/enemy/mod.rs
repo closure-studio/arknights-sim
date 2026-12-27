@@ -101,10 +101,14 @@ impl UnitClass for EnemyClass {
         let anchor = battle.map().anchor();
         battle.enemy_mut(id).begin_moving(anchor);
         battle.init_enemy_face(id);
+        if battle.enemy(id).level_type == 2 {
+            battle.emit(BattleEvent::BossEnter, id, Arg::Nothing);
+        }
         // 2B87610: the first one of all that it has.
         let mut attached = battle.unit(id).attached.iter();
         let tracer = attached.find(|a| battle.trace_cursor(a).is_some()).cloned();
         battle.enemy_mut(id).tracer = tracer;
+        battle.level_event("EnemyPtrTest", id, None);
     }
 
     /// 2B8D4C0.
@@ -180,6 +184,7 @@ impl UnitClass for EnemyClass {
     /// 2B8CE8C. A state that has let it neither die nor reach the exit has not released it.
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.leave(id, reason);
+        battle.level_event("ON_ANY_ENEMY_DIE", id, None);
         battle.mode.clone().on_any_enemy_die(battle, id);
         let tile = battle.root_tile(id);
         battle.leave_tiles(id);
