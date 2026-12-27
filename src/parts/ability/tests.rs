@@ -22,6 +22,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
+mod casts;
+mod checks;
+
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
 
 /// What the buffs of these tests do, for the battle of others.
@@ -47,13 +50,15 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     board.put("projectile", shot);
     let failed = [
         "empty",
+        "enemy_mcndog_focus",
+        "enemy_mcndog_switch",
         "fartth_t_1",
         "projectile_on_killed",
         "switch_mode_restart_fsm",
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 4], "{:?}", log.failures());
+    assert_eq!(failed, [false; 6], "{:?}", log.failures());
     read
 });
 

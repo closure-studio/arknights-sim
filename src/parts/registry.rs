@@ -783,6 +783,8 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("PassiveAttachmentAbility", Ability(ability::attachment)),
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
+    ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
+    ("InstantActionToOwnerAbility", Ability(ability::instant)),
     ("PassiveBuffAbility", Ability(ability::passive)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
@@ -818,6 +820,10 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("ThreePartOneshotAnimation", ability::oneshot),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
     ("UpdateHealScaleByTraitData", ability::trait_heal),
+    ("BuffToCastTargets", ability::cast_targets),
+    ("BuffWhenCastOnSameTarget", ability::same_target),
+    ("SetAttributeAsDynamicVar", ability::dynamic_var),
+    ("UpdateAtkScaleByLastCastTime", ability::rested),
 ];
 
 /// `Torappu.Battle.Abilities.<class>` of the checkers of a toggle.
@@ -861,6 +867,9 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("BlockedToggleChecker", ability::blocked),
     ("GameTagToggleChecker", |r| ability::game_tag(r)),
     ("MapTagToggleChecker", |r| ability::map_tags(r)),
+    ("AdjacentTileToggleChecker", ability::adjacent_tiles),
+    ("FilterBuffToggleChecker", ability::filter_buff),
+    ("RootTileBuildableMaskToggleChecker", ability::root_tile),
 ];
 
 /// `Torappu.Battle.<class>` of the projectiles. The others come with P6.

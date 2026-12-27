@@ -1,0 +1,417 @@
+//! What an ability gives or changes as it is attached or cast.
+use super::checks::changed;
+use super::*;
+
+type From<'a> = (AssetKind, &'a str, &'a str);
+
+/// The shipped data with an ability that takes whom it is cast on, wherever that is.
+fn direct(from: From<'_>) -> Shipped {
+    let fields = [
+        ("_selector", json!([0, 0])),
+        ("_alwaysIncludeTarget", json!(1)),
+    ];
+    changed(from, from.2, &fields)
+}
+/// A cast on this target up to its hit, after whatever cast still runs.
+fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+    b.interrupt_ability(a);
+    cast(b, a, target);
+    let id = b.ability_owner(a);
+    b.emit(UnitEvent::Attack, id, Arg::Nothing);
+    frames(b, 1);
+}
+fn attack_speed(b: &BattleController, id: InstanceId) -> Fp {
+    b.unit(id).get(Attribute::AttackSpeed)
+}
+
+/// 311B2A8: enemy_8011_mcndog attacks faster, at most once, from its second cast on the same target on. A cast on
+/// another one ends that.
+#[test]
+fn a_second_cast_on_the_same_target_gives_a_buff_until_it_changes() {
+    let (mut b, first, second) = two();
+    let id = b.enemies().next().unwrap().0;
+    let from = (Enemy, "enemy_8011_mcndog", "MeleeAttack");
+    let board = [("attack_speed", 10.), ("duration", 100.)];
+    let a = attach_of(&direct(from), &mut b, id, from, &board);
+    let start = attack_speed(&b, id);
+    for (target, more) in [
+        (first, 0),
+        (first, 10),
+        (first, 10),
+        (second, 0),
+        (second, 10),
+        (first, 0),
+    ] {
+        strike(&mut b, &a, target);
+        assert_eq!(attack_speed(&b, id) - start, Fp::from(more));
+    }
+}
+
+const TO_TARGETS: &str = "BuffToCastTargets";
+const DOROTH: From<'_> = (Skill, "sktok_doroth_2", "MeleeAttack");
+const HELD: &str = "doroth_s_2[unmovable_2]";
+/// The trap of char_4048_doroth with these fields, without the buff that waits for its host.
+fn trap(fields: &[(&str, serde_json::Value)]) -> Shipped {
+    let mut own = changed(DOROTH, TO_TARGETS, fields);
+    own.set(
+        DOROTH.0,
+        DOROTH.1,
+        ("BuffDuringCastingFixed", "_buffs"),
+        json!([]),
+    );
+    own
+}
+/// It reaches every enemy and takes `most` of them.
+fn attach_trap(own: &Shipped, b: &mut BattleController, id: InstanceId, most: f32) -> AbilityRef {
+    let board = [
+        ("max_target", most),
+        ("duration", 100.),
+        ("duration_2", 100.),
+    ];
+    let a = attach_of(own, b, id, DOROTH, &board);
+    b.detach_ability(&a);
+    let mut wide = data(&board);
+    wide.range.radius = 100.;
+    b.give_ability(&a, id, &wide);
+    b.attach_ability(&a, id, false);
+    a
+}
+
+/// 311997C, 3119A54 and 3119EA4: with `_extraCondition` 1 the buff is only for one that is left alone by `_postFilter`.
+/// The nearest (11) are `max_target` of the board at most, but ALL (0) has no limit.
+#[test]
+fn a_buff_to_cast_targets_can_ask_for_a_lone_one() {
+    for (lone, filter, most, given) in [
+        (1, 11, 1., 1),
+        (1, 11, 2., 0),
+        (0, 11, 2., 2),
+        (1, 0, 1., 0),
+        (0, 0, 1., 4),
+    ] {
+        let own = trap(&[
+            ("_extraCondition", json!(lone)),
+            ("_postFilter", json!(filter)),
+        ]);
+        let (mut b, _, enemies) = crowd();
+        let id = b.operators().next().unwrap().0;
+        let a = attach_trap(&own, &mut b, id, most);
+        strike(&mut b, &a, enemies[0]);
+        assert_eq!(b.ability(&a).cast.targets.len(), 4);
+        let held = enemies.iter().map(|&id| buffs(&b, id, HELD));
+        assert_eq!(held.sum::<usize>(), given, "{lone} {filter} {most}");
+    }
+}
+
+/// 3119D6C, 311A218 and 3119A54: `_clearBuffWhenChangeTarget` leaves the buff to the last target alone and takes it at
+/// a detach. An interrupted cast takes it only with `_alsoClearBuffWhenCastInterrupted`.
+#[test]
+fn a_buff_to_cast_targets_moves_with_them() {
+    for (moves, cut) in [(0, 0), (1, 0), (1, 1)] {
+        let mut own = trap(&[
+            ("_clearBuffWhenChangeTarget", json!(moves)),
+            ("_alsoClearBuffWhenCastInterrupted", json!(cut)),
+        ]);
+        let (mut b, _, [one, other, ..]) = crowd();
+        let id = b.operators().next().unwrap().0;
+        own.set(
+            DOROTH.0,
+            DOROTH.1,
+            ("MeleeAttack", "_selector"),
+            json!([0, 0]),
+        );
+        own.set(
+            DOROTH.0,
+            DOROTH.1,
+            ("MeleeAttack", "_alwaysIncludeTarget"),
+            json!(1),
+        );
+        let a = attach_of(
+            &own,
+            &mut b,
+            id,
+            DOROTH,
+            &[("duration", 100.), ("duration_2", 100.)],
+        );
+        let held = |b: &BattleController| [one, other].map(|id| buffs(b, id, HELD));
+        strike(&mut b, &a, one);
+        assert_eq!(held(&b), [1, 0]);
+        b.interrupt_ability(&a);
+        assert_eq!(held(&b), [1 - cut, 0]);
+        strike(&mut b, &a, other);
+        assert_eq!(held(&b), [1 - moves, 1]);
+        b.detach_ability(&a);
+        assert_eq!(held(&b), [1 - moves, 1 - moves]);
+    }
+}
+
+/// 3118444, 3118744 and 31184AC: skchr_shining_2 writes `atk_scale` of the ATK and its share for each second of `duration`, at
+/// the attach and again at the start of each cast.
+#[test]
+fn a_dynamic_variable_follows_the_attribute() {
+    let heal = (Skill, "skchr_shining_2", "Heal");
+    let mut own = direct(heal);
+    own.set(heal.0, heal.1, ("Heal", "_activeBuffs"), json!([]));
+    for (seconds, share) in [(5., Some(0.4)), (0., None)] {
+        let (mut b, id, target) = two();
+        let board = [("atk_scale", 2.), ("duration", seconds)];
+        let a = attach_of(&own, &mut b, id, heal, &board);
+        let written = |b: &BattleController| {
+            let board = b.board(Some(&b.ability(&a).board));
+            ["dynamic", "dynamic_spd"].map(|key| board.number(key))
+        };
+        let expected = |atk: Fp| {
+            let value = |scale: f32| (atk * Fp::from_float(scale)).as_float();
+            [Some(value(2.)), share.map(value)]
+        };
+        let near = |[a, b]: [Option<f32>; 2], [c, d]: [Option<f32>; 2]| {
+            let same = |x: Option<f32>, y: Option<f32>| match (x, y) {
+                (Some(x), Some(y)) => (x - y).abs() < 0.01,
+                (x, y) => x == y,
+            };
+            same(a, c) && same(b, d)
+        };
+        let before = b.unit(id).atk();
+        assert!(near(written(&b), expected(before)), "{:?}", written(&b));
+        let fmout = (Character, "char_109_fmout", "PassiveOneOfBuffAbility");
+        let own = changed(fmout, fmout.2, &[("_selectMethod", json!(2))]);
+        let more = attach_of(&own, &mut b, id, fmout, &[("atk", 1.)]);
+        b.detach_ability(&more);
+        b.attach_ability(&more, id, false);
+        assert_ne!(b.unit(id).atk(), before);
+        assert!(near(written(&b), expected(before)));
+        cast(&mut b, &a, target);
+        assert!(near(written(&b), expected(b.unit(id).atk())));
+    }
+}
+
+const PLATNM: From<'_> = (Character, "char_204_platnm", "RangedAttack");
+const RESTED: &str = "UpdateAtkScaleByLastCastTime";
+/// 314E5C8 and 314E7C0: a shot of char_204_platnm takes 1.0 to 1.9 of the ATK after 1.0 to 2.5 s without a cast.
+#[test]
+fn a_shot_gains_with_the_time_since_the_last_cast() {
+    for (rest, scale) in [(15, 1.), (30, 1.), (45, 1.3), (75, 1.9), (120, 1.9)] {
+        let (mut b, a, target) = platnm(1);
+        cast(&mut b, &a, target);
+        // It has not shot yet. A flight would count as well.
+        b.interrupt_ability(&a);
+        rested(&mut b, &a, rest);
+        let next = b.trace().unwrap().len();
+        strike(&mut b, &a, target);
+        assert_scale(&mut b, &a, target, next, scale);
+    }
+}
+/// With `_createNewNodeEachTime` a shot in flight keeps its scale while the next cast already has another. Without it
+/// both have the last one (314E8BC).
+#[test]
+fn a_shot_in_flight_keeps_the_scale_of_its_cast() {
+    for (each, scale) in [(1, 1.9), (0, 1.)] {
+        let (mut b, a, target) = platnm(each);
+        rested(&mut b, &a, 90);
+        let start = b.trace().unwrap().len();
+        strike(&mut b, &a, target);
+        b.interrupt_ability(&a);
+        cast(&mut b, &a, target);
+        assert_eq!(hit(&b, &a, target, start), None);
+        assert_scale(&mut b, &a, target, start, scale);
+    }
+}
+/// It shoots at the farthest enemy, which nobody else reaches.
+fn platnm(each: i32) -> (BattleController, AbilityRef, InstanceId) {
+    let mut own = direct(PLATNM);
+    own.set(
+        PLATNM.0,
+        PLATNM.1,
+        (RESTED, "_createNewNodeEachTime"),
+        json!(each),
+    );
+    let (mut b, _, enemies) = crowd();
+    let id = b.operators().next().unwrap().0;
+    let (x, y) = b.ability_position(id);
+    let far = |&target: &InstanceId| {
+        let (u, v) = b.ability_position(target);
+        (u - x).hypot(v - y)
+    };
+    let target = enemies.into_iter().max_by(|a, b| far(a).total_cmp(&far(b)));
+    let target = target.unwrap();
+    let board = [
+        ("min_delta", 1.),
+        ("max_delta", 2.5),
+        ("min_atk_scale", 1.),
+        ("max_atk_scale", 1.9),
+    ];
+    let a = attach_of(&own, &mut b, id, PLATNM, &board);
+    (b, a, target)
+}
+/// Time for the ability alone.
+fn rested(b: &mut BattleController, a: &AbilityRef, count: u32) {
+    let dt = b.delta_play_time_fp();
+    (0..count).for_each(|_| b.tick_ability(a, dt));
+}
+/// The first damage that the owner does to `target` after the row `start` of the trace.
+fn hit(b: &BattleController, a: &AbilityRef, target: InstanceId, start: usize) -> Option<Fp> {
+    let (from, to) = (b.instance_uid(b.ability_owner(a)), b.instance_uid(target));
+    b.trace().unwrap()[start..]
+        .iter()
+        .find_map(|row| match row.event {
+            Event::Damage {
+                uid,
+                source,
+                amount,
+                ..
+            } if (uid, source) == (to, from) => Some(Fp::from_raw(amount)),
+            _ => None,
+        })
+}
+fn assert_scale(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    target: InstanceId,
+    start: usize,
+    scale: f32,
+) {
+    let (atk, def) = (
+        b.unit(b.ability_owner(a)).atk(),
+        b.unit(target).get(Attribute::Def),
+    );
+    let left = (0..60).find(|_| {
+        let done = hit(b, a, target, start).is_some();
+        if !done {
+            frames(b, 1);
+        }
+        done
+    });
+    left.expect("it hits within two seconds");
+    let amount = hit(b, a, target, start).unwrap().as_float();
+    let expected = atk.as_float() * scale - def.as_float();
+    assert!((amount - expected).abs() < 0.5, "{amount} {expected}");
+}
+
+/// 3017844: enemy_10037_cnvpcar kills itself with a cast that has no target.
+#[test]
+fn an_instant_ability_runs_its_actions_on_its_owner() {
+    let from = (Enemy, "enemy_10037_cnvpcar", "InstantActionToOwnerAbility");
+    let idle = changed(from, from.2, &[("_actions", json!(["[]", []]))]);
+    for (shipped, alive) in [(&*SHIPPED, false), (&idle, true)] {
+        let (mut b, _, id) = both();
+        let a = attach_of(shipped, &mut b, id, from, &[]);
+        assert!(b.alive(id));
+        assert!(b.cast_at(&a, (0., 0.), None, false));
+        frames(&mut b, 2);
+        assert_eq!(b.alive(id), alive);
+    }
+}
+
+const ONE_OF: &str = "PassiveOneOfBuffAbility";
+/// 3095F78: char_109_fmout draws one of three with randomImp.
+#[test]
+fn a_passive_can_draw_one_of_its_buffs() {
+    let fmout = (Character, "char_109_fmout", ONE_OF);
+    let own = |b: &BattleController, id| {
+        [Attribute::AttackSpeed, Attribute::Atk, Attribute::MaxHp].map(|own| b.unit(id).get(own))
+    };
+    let mut drawn = Vec::new();
+    for draws in 0..8 {
+        let (mut b, id, _) = two();
+        for _ in 0..draws {
+            b.random_imp().next();
+        }
+        let before = own(&b, id);
+        let place = b.clone().random_imp().range_int(0, 3) as usize;
+        let board = [("attack_speed", 20.), ("atk", 0.5), ("max_hp", 0.5)];
+        attach(&mut b, id, fmout, &board);
+        let after = own(&b, id);
+        let grown: Vec<_> = (0..3).filter(|&i| after[i] > before[i]).collect();
+        assert_eq!(grown, [place], "{draws}");
+        drawn.push(place);
+    }
+    drawn.sort_unstable();
+    drawn.dedup();
+    assert!(drawn.len() > 1);
+}
+/// shining_equip_2_3_p2 has a buff for each skill of its operator, and none for one beyond them.
+#[test]
+fn a_passive_can_take_the_buff_of_the_skill() {
+    let shining = (Module, "shining_equip_2_3_p2", ONE_OF);
+    let keys = [
+        "shining_e_003_empty",
+        "shining_e_003_skill_2",
+        "shining_e_003_skill_3",
+    ];
+    for (skill, place) in [
+        (0, Some(0)),
+        (1, Some(1)),
+        (2, Some(2)),
+        (3, None),
+        (-1, None),
+    ] {
+        let (mut b, id, _) = two();
+        let at = b.character(id).data;
+        let run = &mut b.running_game().run;
+        Arc::make_mut(run).squad[at].member.skill = skill;
+        attach(&mut b, id, shining, &[]);
+        let has = keys.map(|key| buffs(&b, id, key));
+        assert_eq!(
+            has,
+            [0, 1, 2].map(|i| usize::from(Some(i) == place)),
+            "{skill}"
+        );
+    }
+}
+/// 3095EA4: skchr_amgoat_1 has the second buff from the second attach on, until its data come again. Method 3 never
+/// gives the last one once more.
+#[test]
+fn a_passive_can_change_its_buff_with_each_attach() {
+    let amgoat = (Skill, "skchr_amgoat_1", ONE_OF);
+    let keys = ["amgoat_s_1[a]", "amgoat_s_1[b]"];
+    let others = changed(amgoat, ONE_OF, &[("_selectMethod", json!(3))]);
+    for (shipped, ordered) in [(&*SHIPPED, true), (&others, false)] {
+        let (mut b, id, _) = two();
+        let a = attach_of(shipped, &mut b, id, amgoat, &[]);
+        let place = |b: &BattleController| {
+            let has = keys.map(|key| buffs(b, id, key));
+            assert_eq!(has[0] + has[1], 1);
+            has[1]
+        };
+        let mut seen = vec![place(&b)];
+        for _ in 0..5 {
+            b.detach_ability(&a);
+            assert_eq!(keys.map(|key| buffs(&b, id, key)), [0; 2]);
+            b.attach_ability(&a, id, false);
+            seen.push(place(&b));
+        }
+        if ordered {
+            assert_eq!(seen, [0, 1, 1, 1, 1, 1]);
+            b.detach_ability(&a);
+            b.give_ability(&a, id, &data(&[]));
+            b.attach_ability(&a, id, false);
+            assert_eq!(place(&b), 0);
+        } else {
+            assert!(seen.windows(2).all(|two| two[0] != two[1]), "{seen:?}");
+        }
+    }
+}
+
+#[test]
+fn a_part_refuses_what_it_does_not_read() {
+    let fmout = (Character, "char_109_fmout", ONE_OF);
+    let heal = (Skill, "skchr_shining_2", "Heal");
+    for (from, class, field, value) in [
+        (fmout, ONE_OF, "_selectMethod", json!(4)),
+        // All three have the same key.
+        (fmout, ONE_OF, "_selectMethod", json!(3)),
+        (fmout, ONE_OF, "_buffs", json!([])),
+        (DOROTH, TO_TARGETS, "_postFilter", json!(16)),
+        (DOROTH, TO_TARGETS, "_extraCondition", json!(2)),
+        (
+            heal,
+            "SetAttributeAsDynamicVar",
+            "_attributeType",
+            json!(999),
+        ),
+    ] {
+        let names = if value == json!(3) { "_buffs" } else { field };
+        let own = changed(from, class, &[(field, value)]);
+        let why = own.ability(from.0, from.1, from.2).err().unwrap();
+        assert!(why.to_string().contains(names), "{names}: {why}");
+    }
+}

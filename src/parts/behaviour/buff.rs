@@ -1,6 +1,6 @@
 //! Buff behaviours share the ability board but not their armed flags or grant IDs.
 use crate::engine::ability::{BehaviourClass, BuffList};
-use crate::engine::{BattleController, BuffId, Fp};
+use crate::engine::{BattleController, BuffId, Fp, InstanceId, ObjectPtr, Sort};
 use crate::entity::{AbilityEvent, AbilityRef, FinishReason, PartState};
 
 fn grant(b: &mut BattleController, a: &AbilityRef, buffs: &BuffList) {
@@ -184,6 +184,127 @@ impl BehaviourClass for WhileCasting {
     fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
         if self.detach && event == AbilityEvent::Detached {
             take_owned(b, a, i);
+        }
+    }
+}
+/// BuffWhenCastOnSameTarget. Neither new data nor a detach makes it forget the last target.
+#[derive(Debug)]
+pub(crate) struct SameTarget {
+    pub same: BuffList,
+    pub switched: BuffList,
+}
+#[derive(Clone, Default)]
+struct LastTarget(Option<ObjectPtr>);
+impl BehaviourClass for SameTarget {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(LastTarget::default())
+    }
+    /// 311B2A8. It logs an error for more than one target, and two casts without any are at the same.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        let targets = &b.ability(a).cast.targets;
+        if event != AbilityEvent::SpellOn || targets.len() > 1 {
+            return;
+        }
+        let now = targets.first().copied();
+        let last = std::mem::replace(&mut b.behaviour_mut::<LastTarget>(a, i).0, now);
+        let buffs = if last == now {
+            &self.same
+        } else {
+            &self.switched
+        };
+        grant(b, a, buffs);
+    }
+}
+/// BuffToCastTargets
+#[derive(Debug)]
+pub(crate) struct ToCastTargets {
+    pub buffs: BuffList,
+    /// `_maxNum` and `_limitTargetNum`.
+    pub limit: Option<i32>,
+    pub sort: &'static Sort,
+    /// `_extraCondition` VALID_CAST_TARGETS_EQUAL_TO_ONE.
+    pub lone: bool,
+    /// `_clearBuffWhenChangeTarget`, and `_alsoClearBuffWhenCastInterrupted` with it.
+    pub moves: Option<bool>,
+}
+#[derive(Clone, Default)]
+struct Chosen {
+    most: usize,
+    targets: Vec<InstanceId>,
+    last: Option<ObjectPtr>,
+    buffs: Vec<BuffId>,
+}
+impl ToCastTargets {
+    /// 3119D6C
+    fn clear(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let own = b.behaviour_mut::<Chosen>(a, i);
+        let (last, buffs) = (own.last.take(), std::mem::take(&mut own.buffs));
+        if last.is_some_and(|last| last.lock(b).is_some_and(|id| b.alive(id))) {
+            for buff in buffs {
+                b.remove_buff(buff);
+            }
+        }
+    }
+}
+impl BehaviourClass for ToCastTargets {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Chosen::default())
+    }
+    /// 311997C
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let board = b.board(Some(&b.ability(a).board));
+        let most = self.limit.map_or(128, |limit| {
+            board.int("max_target").unwrap_or(limit).max(0) as usize
+        });
+        b.behaviour_mut::<Chosen>(a, i).most = most;
+    }
+    /// 3119A54
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Detached && self.moves.is_some() {
+            Self::clear(b, a, i);
+        }
+        if event != AbilityEvent::SpellOn {
+            return;
+        }
+        let targets = b.ability(a).cast.targets.iter();
+        let targets = targets.filter_map(|target| target.lock(b));
+        let mut targets: Vec<_> = targets.filter(|&id| b.alive(id)).collect();
+        let most = b.behaviour::<Chosen>(a, i).most;
+        let reference = b.reference(b.ability_owner(a));
+        b.rank(&mut targets, self.sort, &reference, most);
+        if self.lone && targets.len() > 1 {
+            targets.clear();
+        }
+        b.behaviour_mut::<Chosen>(a, i).targets = targets;
+    }
+    /// 3119EA4: a further cast on the same target gives it the buffs once more.
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        target: Option<InstanceId>,
+    ) {
+        let own = b.behaviour::<Chosen>(a, i);
+        let Some(target) = target.filter(|id| own.targets.contains(id)) else {
+            return;
+        };
+        if self.moves.is_some() && own.last.and_then(|last| last.lock(b)) != Some(target) {
+            Self::clear(b, a, i);
+            let last = Some(ObjectPtr::new(b, target));
+            b.behaviour_mut::<Chosen>(a, i).last = last;
+        }
+        for data in self.buffs.iter() {
+            let given = b.give_ability_buff(a, target, data);
+            if let Some(buff) = given.filter(|_| self.moves.is_some()) {
+                b.behaviour_mut::<Chosen>(a, i).buffs.push(buff);
+            }
+        }
+    }
+    /// 311A218
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, why: FinishReason) {
+        if self.moves == Some(true) && why != FinishReason::Normal {
+            Self::clear(b, a, i);
         }
     }
 }

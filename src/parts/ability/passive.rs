@@ -2,7 +2,7 @@
 use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::action::ActionList;
 use crate::engine::{Arg, BattleController, Fp, InstanceId, Listener, UnitEvent, Validator};
-use crate::entity::{AbilityRef, Attachment, Effects, TargetSource};
+use crate::entity::{AbilityRef, Assignment, Attachment, BuffData, Effects, States, TargetSource};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -236,5 +236,82 @@ impl TakenDamage {
                 }
             },
         );
+    }
+}
+
+/// PassiveOneOfBuffAbility
+#[derive(Debug)]
+pub(crate) struct OneOf {
+    pub buffs: BuffList,
+    pub pick: Pick,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Pick {
+    Random,
+    /// The one at the place of the skill that the operator has.
+    Skill,
+    InTurn,
+    NotLast,
+}
+/// m_attachCnt and m_lastCastedBuffKey, which outlive a detach.
+#[derive(Clone, Default)]
+struct Picks {
+    count: usize,
+    last: String,
+}
+impl OneOf {
+    /// 3095F78
+    fn choose(&self, b: &mut BattleController, a: &AbilityRef) -> Option<Arc<BuffData>> {
+        let id = b.ability_owner(a);
+        let picks = b.ability_mut(a).own.get_mut::<Picks>();
+        let turn = picks.count;
+        picks.count += 1;
+        match self.pick {
+            Pick::Random => b.random_imp().uniform(&self.buffs).cloned(),
+            Pick::Skill => {
+                let skill = b
+                    .is_character(id)
+                    .then(|| b.character_data(id).member.skill)?;
+                self.buffs.get(usize::try_from(skill).ok()?).cloned()
+            }
+            Pick::InTurn => self.buffs.get(turn.min(self.buffs.len() - 1)).cloned(),
+            Pick::NotLast => {
+                let last = &b.ability(a).own.get::<Picks>().last;
+                let others = self.buffs.iter().filter(|data| data.key != *last);
+                let others: Vec<_> = others.cloned().collect();
+                let data = b.random_imp().uniform(&others).cloned()?;
+                let picks = b.ability_mut(a).own.get_mut::<Picks>();
+                picks.last.clone_from(&data.key);
+                Some(data)
+            }
+        }
+    }
+}
+impl AbilityClass for OneOf {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    fn init_state(&self, own: &mut States) {
+        own.add(Picks::default());
+    }
+    /// 3095EA4
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        Passive.set_data(b, a, owner, data);
+        *b.ability_mut(a).own.get_mut() = Picks::default();
+    }
+    fn add_passives(&self, b: &mut BattleController, a: &AbilityRef) {
+        let Some(data) = self.choose(b, a) else {
+            return;
+        };
+        let id = b.ability_owner(a);
+        if let Some(buff) = b.give_ability_buff(a, id, &data) {
+            b.ability_mut(a).passives.push(buff);
+        }
     }
 }

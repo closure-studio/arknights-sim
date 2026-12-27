@@ -2,7 +2,7 @@
 use crate::engine::BattleController;
 use crate::engine::ability::{AbilityClass, Animated};
 use crate::engine::action::ActionList;
-use crate::entity::{AbilityEvent, AbilityRef};
+use crate::entity::{AbilityEvent, AbilityRef, FinishReason, TargetSource};
 
 #[derive(Debug)]
 pub(crate) struct EmptyAbility(pub bool);
@@ -78,5 +78,29 @@ impl AbilityClass for ToTarget {
         event: AbilityEvent,
     ) -> Option<ActionList> {
         (event == AbilityEvent::SpellOn).then(|| self.actions.clone())
+    }
+}
+/// InstantActionToOwnerAbility: no attack, so it tells nobody of a spell and gains no SP for it.
+#[derive(Debug)]
+pub(crate) struct Instant(pub ActionList);
+impl AbilityClass for Instant {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&EmptyAbility(true))
+    }
+    fn target_source(&self, _: &BattleController, _: &AbilityRef) -> TargetSource {
+        TargetSource::Owner
+    }
+    /// 3017738
+    fn allows_no_target(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        true
+    }
+    /// 3017844
+    fn spell_start(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
+        if b.ability(a).owner.lock(b).is_none() {
+            b.finish_cast(a, FinishReason::OwnerDead, false);
+            return false;
+        }
+        run_on_owner(b, a, &self.0);
+        true
     }
 }

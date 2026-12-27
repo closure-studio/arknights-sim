@@ -1,8 +1,8 @@
 //! The checker owns its subscriptions. Neither a cast nor a change of the toggle owns them.
 use crate::engine::ability::BuffList;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffId, Fp, InstanceId, Listener, Modifier, ObjectPtr,
-    UnitEvent, turned_up,
+    Arg, BattleController, BattleEvent, BuffId, By, Fp, InstanceId, Listener, Modifier, ObjectPtr,
+    PeriodicTicker, UnitEvent, turned_up,
 };
 use crate::entity::{AbilityRef, BattleSide, Character, States};
 use crate::parts::ability::toggle;
@@ -503,5 +503,165 @@ impl Adjacent {
             token.map_or(&[][..], |token| &token.filter_tags)
         };
         self.tags.iter().all(|tag| own.contains(tag))
+    }
+}
+
+/// RootTileBuildableMaskToggleChecker (30A36F0)
+#[derive(Debug)]
+pub(crate) struct RootTile(pub i32);
+impl Checker for RootTile {
+    fn init(&self, _: &mut States) {}
+    fn load(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let root = b.ability(a).owner.lock(b).and_then(|id| b.root_tile(id));
+        root.is_some_and(|at| self.0 & b.tile(at).conditions > 0)
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// 30A361C
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        toggle::set(b, a, false, false);
+    }
+    /// 30A3868
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        Some(self.initial(b, a))
+    }
+}
+/// AdjacentTileToggleChecker (3099A1C)
+#[derive(Debug)]
+pub(crate) struct Tiles {
+    pub places: Places,
+    pub wants: TileCondition,
+    pub ticks: bool,
+}
+#[derive(Debug)]
+pub(crate) enum Places {
+    /// Offsets on the map, or those `turned` with its owner, of one that faces right.
+    Offsets {
+        list: Vec<GridPosition>,
+        turned: bool,
+    },
+    /// The row of range_table.json that `range_id` of the board can replace.
+    Range(Arc<str>),
+}
+/// AdjacentTileToggleChecker.TileCondition
+#[derive(Debug)]
+pub(crate) struct TileCondition {
+    pub highland: bool,
+    pub buildable: i32,
+    pub conditions: i32,
+    pub key: Option<String>,
+}
+#[derive(Clone, Default)]
+struct Wanted {
+    count: i32,
+    range: Option<Arc<str>>,
+}
+impl Checker for Tiles {
+    fn init(&self, state: &mut States) {
+        state.add(Wanted::default());
+    }
+    /// 30998B8
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let board = b.board(Some(&b.ability(a).board));
+        let wanted = Wanted {
+            count: board.int("cnt").unwrap_or(0),
+            range: board.text("range_id").map(Arc::from),
+        };
+        *b.ability_mut(a).own.get_mut() = wanted;
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let Some(owner) = b.ability(a).owner.lock(b) else {
+            return false;
+        };
+        let wanted = b.ability(a).own.get::<Wanted>();
+        let (from, direction) = (b.grid(owner), b.unit(owner).direction);
+        // GridPosition.RotateVector of what lies there for one that faces up.
+        let place = |tile: (f32, f32)| {
+            let (col, row) = turned_up(tile, (4 - direction) % 4);
+            GridPosition {
+                row: from.row + row as i32,
+                col: from.col + col as i32,
+            }
+        };
+        let grid = |tile: &GridPosition| (tile.col as f32, tile.row as f32);
+        let holds = |&at: &GridPosition| b.on_map(at) && self.wants.holds(b.tile(at));
+        let count = match &self.places {
+            // 3099AF8, 309A168
+            Places::Offsets { list, turned: true } => {
+                let right = 1;
+                let tiles = list.iter().map(|tile| place(turned_up(grid(tile), right)));
+                tiles.filter(holds).count()
+            }
+            Places::Offsets { list, .. } => {
+                let tiles = list.iter().map(|tile| GridPosition {
+                    row: from.row + tile.row,
+                    col: from.col + tile.col,
+                });
+                tiles.filter(holds).count()
+            }
+            // 3099CC4
+            Places::Range(own) => {
+                let key = wanted.range.as_ref().unwrap_or(own);
+                let row = b.game().and_then(|game| game.run.ranges.get(&**key));
+                row.map_or(0, |row| {
+                    let tiles = row.tiles.iter().map(|tile| place(grid(tile)));
+                    tiles.filter(holds).count()
+                })
+            }
+        };
+        count as i32 >= wanted.count
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// 30999B0
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        toggle::set(b, a, false, false);
+    }
+    /// 309A298
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        self.ticks.then(|| self.initial(b, a))
+    }
+}
+impl TileCondition {
+    /// 3099FA8
+    fn holds(&self, tile: &crate::stage::Tile) -> bool {
+        let both = self.buildable & tile.buildable;
+        (both > 0 || both == tile.buildable)
+            && tile.highland == self.highland
+            && self.conditions & tile.conditions == self.conditions
+            && self.key.as_deref().is_none_or(|key| *tile.key == *key)
+    }
+}
+/// FilterBuffToggleChecker (309FFB4)
+#[derive(Debug)]
+pub(crate) struct HasBuff {
+    pub key: String,
+    pub exclude: bool,
+}
+impl HasBuff {
+    /// TOGGLE_CHECKER_TICK, which 30A0134 gives to its ticker.
+    const PERIOD: u8 = 10;
+}
+impl Checker for HasBuff {
+    fn init(&self, state: &mut States) {
+        state.add(PeriodicTicker::new(Self::PERIOD));
+    }
+    fn load(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// A dead owner does not take part in `_excludeBuff`.
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let Some(id) = b.ability(a).owner.lock(b) else {
+            return false;
+        };
+        let has = b.enabled_buffs(id, &self.key, By::Anyone).next().is_some();
+        has != (self.exclude && b.alive(id))
+    }
+    /// 30A0134
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        *b.ability_mut(a).own.get_mut() = PeriodicTicker::new(Self::PERIOD);
+    }
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// 30A01B4
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        let due = b.ability_mut(a).own.get_mut::<PeriodicTicker>().due();
+        due.then(|| self.initial(b, a))
     }
 }
