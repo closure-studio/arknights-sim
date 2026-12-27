@@ -80,11 +80,11 @@ fn data(board: &[(&str, f32)]) -> Assignment {
     Assignment {
         family: Family::General,
         signal: None,
-        board: Arc::new(own),
         range: RangeOptions {
             id: None,
-            radius: -1.,
+            radius: own.number("range_radius").unwrap_or(-1.),
         },
+        board: Arc::new(own),
     }
 }
 fn attach_of(

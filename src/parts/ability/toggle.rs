@@ -122,6 +122,10 @@ impl AbilityClass for Toggle {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&Passive)
     }
+    /// Its selector is that of the checker, for which alone it searches.
+    fn targets_tiles(&self) -> bool {
+        self.checker.finds_tiles()
+    }
     fn init_state(&self, state: &mut States) {
         state.add(Switch {
             rules: Arc::new(self.clone()),

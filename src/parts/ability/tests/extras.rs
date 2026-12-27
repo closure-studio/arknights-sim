@@ -7,7 +7,8 @@ use crate::engine::ability::Channel;
 use crate::engine::{Buff, Flag};
 use crate::read::Log;
 use crate::stage::effects::Terrain;
-use crate::stage::{GridPosition, PrefabData};
+use crate::stage::GridPosition;
+use crate::stage::prefab::shipped::LEVEL_INPUTS;
 use serde_json::Value;
 
 /// Gives the unit a buff with this flag until it is removed.
@@ -234,40 +235,47 @@ fn a_toggle_follows_the_tags_of_the_map() {
     }
 }
 
+/// Makes this a tile `key` that has the modes of shipped reed.
+fn plant(b: &mut BattleController, at: GridPosition, key: &str) {
+    let reed = LEVEL_INPUTS
+        .tile(&Log::default(), "tile_reed")
+        .unwrap()
+        .unwrap();
+    let grants = reed.as_ref().unwrap().grants.as_ref().unwrap();
+    let tile = b.tile_mut(at);
+    (tile.key, tile.conditions) = (key.into(), 1);
+    tile.terrain = Some(Arc::new(Terrain {
+        options: grants.options.clone(),
+        side: grants.side,
+        clear: grants.clear,
+        enemy_switch: grants.enemy_switch,
+        mode: 0,
+        groups: vec![Vec::new(); 4],
+    }));
+}
 /// 30A248C and 30A2800: enemy_1288_duskls asks for `cnt` tiles of burning reed (mode 1) within `range_radius`, at first
-/// and in each tick.
+/// and in each tick. Its attachment sets the range to the radius of the ability (268AE94), without `range_scale`.
 #[test]
 fn a_toggle_searches_a_range_for_tiles() {
     let duskls = (Enemy, "enemy_1288_duskls", TOGGLE);
-    // The nodes of its buff have nothing to do with it.
+    // The nodes of its own buff are not registered.
     let own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-    let reed = prefabs.tile(&Log::default(), "tile_reed").unwrap().unwrap();
-    let grants = reed.as_ref().unwrap().grants.as_ref().unwrap();
     // It stands on reed, beside which there is one more.
     for (key, mode, radius, least, on) in [
-        ("tile_reed", 1, 0.05, 1., 1),
-        ("tile_reed", 1, 0.05, 2., 0),
-        ("tile_reed", 1, 0.6, 2., 1),
-        ("tile_reed", 1, 0.6, 3., 0),
-        ("tile_reed", 2, 0.6, 1., 0),
-        ("tile_road", 1, 0.6, 1., 0),
+        ("tile_reed", 1, 1.5, 1., 1),
+        ("tile_reed", 1, 1.5, 2., 1),
+        ("tile_reed", 1, 1.5, 3., 0),
+        ("tile_reed", 1, 0.5, 1., 1),
+        ("tile_reed", 1, 0.5, 2., 0),
+        ("tile_reed", 2, 1.5, 1., 0),
+        ("tile_road", 1, 1.5, 1., 0),
     ] {
         // An operator, unlike an enemy, is in the middle of its tile.
         let (mut b, id, _) = two();
         let at = b.root_tile(id).unwrap();
         for col in [at.col - 1, at.col] {
             let at = GridPosition { col, ..at };
-            let tile = b.tile_mut(at);
-            (tile.key, tile.conditions) = (key.into(), 1);
-            tile.terrain = Some(Arc::new(Terrain {
-                options: grants.options.clone(),
-                side: grants.side,
-                clear: grants.clear,
-                enemy_switch: grants.enemy_switch,
-                mode: 0,
-                groups: vec![Vec::new(); 4],
-            }));
+            plant(&mut b, at, key);
             assert!(b.switch_tile(at, mode));
         }
         let board = [

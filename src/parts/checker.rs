@@ -22,6 +22,10 @@ pub(crate) trait Checker: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn restore_delay(&self, _: &BattleController, _: &AbilityRef) -> Fp {
         Fp::from(0)
     }
+    /// Whether the selector that it shares with its toggle is one of tiles.
+    fn finds_tiles(&self) -> bool {
+        false
+    }
 }
 #[derive(Debug)]
 pub(crate) enum Tags {
@@ -799,6 +803,9 @@ impl Checker for RangeTiles {
     /// 30A2924
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
         toggle::set(b, a, false, false);
+    }
+    fn finds_tiles(&self) -> bool {
+        true
     }
     /// 30A2754
     fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
