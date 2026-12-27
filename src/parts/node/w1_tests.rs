@@ -11,6 +11,7 @@ use crate::stage::prefab::shipped::{LEVEL_INPUTS, pick};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod attributes;
 mod boards;
 mod skills;
 mod units;

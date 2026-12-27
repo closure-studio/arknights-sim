@@ -1,10 +1,151 @@
-//! Nodes that ask for the buffs of a unit, and those that write what they find.
+//! Nodes that query units and buffs, and those that write what they find.
 use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, BlackboardValue, BuffId, By};
+use crate::engine::{BattleController, BlackboardValue, BuffId, By, Fp, ability::Channel};
+use crate::parts::target::Comparison;
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Fields, Object, Result, Unused};
+
+#[derive(Debug)]
+enum Area {
+    Circle(f32),
+    Attack,
+    Tiles(String),
+}
+
+#[derive(Debug)]
+struct InRange {
+    source: ActionTargetType,
+    area: Area,
+    exclude_source: bool,
+    check_id: bool,
+    included: Vec<String>,
+    excluded: Vec<String>,
+    compare: Option<(Comparison, String)>,
+    output: Option<String>,
+}
+
+pub(in crate::parts) fn in_range(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let area = if o.bool("_checkRadius")? {
+        o.ignore(Unused::Native, &["_useAttackRange", "_rangeId"]);
+        Area::Circle(o.float("_rangeRadius")?)
+    } else {
+        o.ignore(Unused::Native, &["_rangeRadius"]);
+        if o.bool("_useAttackRange")? {
+            o.ignore(Unused::Native, &["_rangeId"]);
+            Area::Attack
+        } else {
+            Area::Tiles(o.word("_rangeId")?.unwrap_or_default())
+        }
+    };
+    let compare = if o.bool("_needCheckCount")? {
+        Some((
+            Comparison::read(o, "_condType")?,
+            o.word("_countKey")?.unwrap_or_default(),
+        ))
+    } else {
+        o.ignore(Unused::Native, &["_condType", "_countKey"]);
+        None
+    };
+    let output = if o.bool("_assignToBB")? {
+        o.word("_assignBBKey")?
+    } else {
+        o.ignore(Unused::Native, &["_assignBBKey"]);
+        None
+    };
+    Ok(Box::new(InRange {
+        source: target(o, "_soureceType")?,
+        area,
+        compare,
+        output,
+        exclude_source: o.bool("_excludeSource")?,
+        check_id: o.bool("_checkId")?,
+        included: o.words("_includedBuffIds")?,
+        excluded: o.words("_excludedBuffIds")?,
+    }))
+}
+
+impl ActionNode for InRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32E8B5C: the enemy table, without selector visibility, side or motion filters.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let bb = b.board(board);
+        let threshold = self
+            .compare
+            .as_ref()
+            .map(|(cmp, key)| (cmp, b.fp(board, key, 0.)));
+        let enemy = bb.text("enemy_key").unwrap_or_default();
+        let [x, y, _] = b.root_position(source);
+        let (radius, tiles) = match &self.area {
+            Area::Circle(r) => (Some(b.fp(board, "range_radius", *r)), Vec::new()),
+            mode => {
+                let key = match mode {
+                    Area::Tiles(k) => bb.text("range_id").unwrap_or(k),
+                    _ => {
+                        let Some(attack) = b.channel(source, Channel::Attack) else {
+                            return false;
+                        };
+                        b.ability(&attack).range.id.as_deref().unwrap_or_default()
+                    }
+                };
+                let tiles = if b.game().unwrap().run.ranges.contains_key(key) {
+                    b.footprint(key, b.grid(source), b.unit(source).direction)
+                } else {
+                    Vec::new()
+                };
+                (None, tiles)
+            }
+        };
+        let mut count = 0;
+        for &id in b.tables().of_type(true) {
+            if self.exclude_source && id == source
+                || self.check_id && b.unit_key(id) != enemy
+                || !b.alive(id)
+            {
+                continue;
+            }
+            let has = |key: &String| b.enabled_buffs(id, key, By::Anyone).next().is_some();
+            if !self.included.iter().all(has) || self.excluded.iter().any(has) {
+                continue;
+            }
+            // MathUtil.CheckDistance 99EBEC8 / LitePhysicsUtil.CheckContainsPosition 2AABC50.
+            let hit = if let Some(r) = radius {
+                let (a, c) = b.enemy(id).map_position();
+                Fp::from_float((a - x) * (a - x) + (c - y) * (c - y)) <= r * r
+            } else {
+                tiles.contains(&b.grid(id))
+                    || b.is_giant_boss(id)
+                        && b.enemy(id).sub_tiles.iter().any(|t| tiles.contains(t))
+            };
+            if hit {
+                if threshold.is_none() {
+                    return true;
+                }
+                count += 1;
+            }
+        }
+        if let Some(key) = &self.output {
+            b.write(board, key, BlackboardValue::Number(count as f32));
+        }
+        threshold.is_some_and(|(cmp, n)| cmp.test(Fp::from(count), n))
+    }
+}
 
 /// The source that the buffs must have with the flag `asks`.
 fn source(node: &mut Object<'_>, asks: &str, name: &str) -> Result<Option<ActionTargetType>> {
