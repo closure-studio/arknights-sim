@@ -21,8 +21,9 @@ fn a_null_skill_name_is_supplied_by_the_executing_board() {
     for _ in 0..2 {
         b.on_tick(|_, _| {});
     }
-    let name = "stuncombat";
-    let skill = b.find_enemy_skill(id, name, true).unwrap();
+    // 27AA5F8: runtime lookup uses the prefab object's spelling, not the database row's.
+    let name = b.enemy(id).skills[0].spec.key.to_string();
+    let skill = b.find_enemy_skill(id, &name, true).unwrap();
     let cost = b.enemy(id).skills[skill].spec.cost;
     assert!(b.change_own_sp(id, Fp::from(cost), false));
     let board = b.ability(&b.enemy(id).skills[skill].ability).board.clone();
@@ -42,11 +43,7 @@ fn a_null_skill_name_is_supplied_by_the_executing_board() {
     let node = actions[0].node(0);
     assert!(!node.execute(&mut b, Some(&board), BUFF, &mut snapshot));
     assert_eq!(b.enemy(id).skills[skill].used, 0);
-    b.write(
-        Some(&board),
-        "skill_name",
-        BlackboardValue::String(name.into()),
-    );
+    b.write(Some(&board), "skill_name", BlackboardValue::String(name));
     assert!(node.execute(&mut b, Some(&board), BUFF, &mut snapshot));
     assert_eq!(b.enemy(id).skills[skill].used, 1);
 }

@@ -1,9 +1,10 @@
 //! What an ability plays while it casts, on shipped operators.
 use crate::common::{ID, MIRROR, PREFABS, SABER, SLIME, replay};
+use crate::modes::object;
 use crate::skills::{component, member};
 use crate::slots::{DEMON, arena, fight, input, stage};
 use crate::unit_modes::{edited, field, record};
-use arknights_sim::stage::{PrefabData, Run};
+use arknights_sim::stage::{Member, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::json;
 
@@ -54,21 +55,41 @@ fn a_skill_wrapper_cannot_leave_its_child_unreferenced() {
 
 #[test]
 fn a_nested_timed_clip_is_required_only_by_its_own_mode() {
-    let flint = "char_415_flint";
-    let mut squad = input(&[(flint, 160, (2, 2), 1)]);
-    squad.squad[0] = member(flint, 2, 1, 7);
-    let switch = |prefabs: &PrefabData| {
+    let switch = |prefabs: &PrefabData, op: Member| {
+        let mut squad = input(&[(&op.character, 160, (2, 2), 1)]);
+        squad.squad[0] = op;
         let run = Run::load(&MIRROR, ID, prefabs, &squad).unwrap();
         let mut b = replay::recorded(run.into(), 0);
         replay::advance_to(&mut b, 200);
         let id = b.operators().next().unwrap().0;
         b.switch_mode(id, 1)
     };
-    assert!(switch(&PREFABS).unwrap());
+    let crosly = "char_1502_crosly";
+    let base = || member(crosly, 0, -1, 0);
+    assert!(switch(&PREFABS, base()).unwrap());
+    let mut r = record("character", crosly);
+    let key = field(object(&mut r, 219846864311994114), "_animKey");
+    assert_eq!(*key, "Skill_1_A");
+    *key = json!("missing_skill_1_a");
+    let (_root, prefabs) = edited(&[SLIME, SABER], "character", crosly, &r);
+    let error = switch(&prefabs, base()).unwrap_err().to_string();
+    assert!(
+        error.contains("missing_skill_1_a.duration: require this clip"),
+        "{error}"
+    );
+
+    // Flint's front begin clip lasts zero seconds; the back timeline cannot supply its timing.
+    let flint = "char_415_flint";
+    let skill = || member(flint, 2, 1, 7);
+    let error = switch(&PREFABS, skill()).unwrap_err().to_string();
+    assert!(
+        error.contains("Skill2_Begin.duration: require a single positive finite duration"),
+        "{error}"
+    );
     let mut r = record("character", flint);
     *field(component(&mut r, ONESHOT), "_oneshotAnim") = json!("missing_attack_a");
     let (_root, prefabs) = edited(&[SLIME, SABER], "character", flint, &r);
-    let error = switch(&prefabs).unwrap_err().to_string();
+    let error = switch(&prefabs, skill()).unwrap_err().to_string();
     assert!(
         error.contains("missing_attack_a.duration: require this clip"),
         "{error}"
