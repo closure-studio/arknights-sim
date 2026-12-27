@@ -1,0 +1,168 @@
+use crate::engine::{
+    BlackboardValue, Buff,
+    action::{BUFF, FROM_ABILITY},
+    edited_neighbours,
+};
+use crate::stage::{
+    GridPosition,
+    prefab::shipped::{Shipped, scheduler_nodes},
+};
+
+#[test]
+fn runtime_route_spawns_at_the_snapshot_and_only_the_host_kills_its_token() {
+    let mut actions = vec![];
+    let (mut b, op, _) = edited_neighbours(|run| {
+        actions = scheduler_nodes(
+            &[
+                ("SummonEnemyWithRuntimeRoute", "enemy_dhtb_summon"),
+                ("EnemyKillToken", "redace_tal_trigger"),
+            ],
+            run,
+        );
+    });
+    let host = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let mut s = b.snapshot();
+    s.source = Some(host);
+    s.tile = b.root_tile(op);
+    let board = b.global_board(0);
+    b.write(
+        Some(&board),
+        "enemy_key",
+        BlackboardValue::String("enemy_1000_gopro_2".into()),
+    );
+    let sid = b.current_sid();
+    let spawn = actions[0].node(0);
+    b.scheduler_mut(sid).allow_summon = false;
+    assert!(!spawn.execute(&mut b, Some(&board), BUFF, &mut s));
+    b.scheduler_mut(sid).allow_summon = true;
+    assert!(spawn.execute(&mut b, Some(&board), BUFF, &mut s));
+    let child = *b.tables().of_type(true).last().unwrap();
+    assert_eq!(b.enemy(child).host_uid, b.instance_uid(host));
+    let route = &b.cursor(b.main_cursor(child)).data;
+    assert_eq!(route.start, s.tile.unwrap());
+    assert_eq!(route.end, GridPosition { row: 0, col: 0 });
+    let kill = actions[1].node(0);
+    s.target = Some(host);
+    b.enemy_mut(child).host_uid = b.instance_uid(op);
+    assert!(kill.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert!(b.alive(child));
+    b.enemy_mut(child).host_uid = b.instance_uid(host);
+    assert!(kill.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert!(!b.alive(child));
+}
+
+#[test]
+fn parrot_changes_motion_and_reenters_its_tile_after_release() {
+    let mut actions = vec![];
+    let (mut b, op, _) = edited_neighbours(|run| {
+        actions = scheduler_nodes(
+            &[
+                ("ReleaseFromBlocker", "enemy_trcerb_position_check"),
+                ("ChangeMotionMode", "parrot_a[fly]"),
+                ("UpdateEnemyCurrentTile", "parrot_a[fly]"),
+            ],
+            run,
+        );
+    });
+    let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    b.release_from_blocker(id);
+    b.add_blockee(op, id);
+    assert_eq!(b.blocker(id), Some(op));
+    let mut s = b.snapshot();
+    let board = b.global_board(0);
+    s.target = Some(op);
+    assert!(
+        !actions[0]
+            .node(0)
+            .execute(&mut b, Some(&board), BUFF, &mut s)
+    );
+    s.target = Some(id);
+    assert!(
+        actions[0]
+            .node(0)
+            .execute(&mut b, Some(&board), BUFF, &mut s)
+    );
+    assert!(b.blocker(id).is_none());
+    s.buff = b
+        .add_buff(
+            id,
+            Some(id),
+            Buff {
+                key: "parrot_a[fly]".into(),
+                flags: vec![],
+                modifiers: vec![],
+                lifetime: None,
+            },
+        )
+        .unwrap();
+    let change = actions[1].node(0);
+    assert!(change.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert!(b.on_ground(id));
+    b.write(Some(&board), "motion", BlackboardValue::Number(1.));
+    assert!(change.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert!(!b.on_ground(id));
+    let old = b.root_tile(id).unwrap();
+    let at = b.all_tiles().find(|&at| at != old).unwrap();
+    b.set_position(id, at.center());
+    assert_eq!(b.root_tile(id), Some(old));
+    assert!(
+        actions[2]
+            .node(0)
+            .execute(&mut b, Some(&board), BUFF, &mut s)
+    );
+    assert_eq!(b.root_tile(id), Some(at));
+    assert!(b.enemies_on(at).contains(&id));
+    assert!(!b.enemies_on(old).contains(&id));
+}
+
+#[test]
+fn root_projectile_needs_a_key_and_ignores_the_snapshot_tile() {
+    let mut actions = vec![];
+    let key = "projectile_enemy_hymhr_2";
+    let (mut b, op, other) = edited_neighbours(|run| {
+        actions = scheduler_nodes(
+            &[(
+                "EmitProjectileOnSourceRootTile",
+                "projectile_on_killed[on_tile]",
+            )],
+            run,
+        );
+        run.shots
+            .insert(key.into(), Shipped::open().projectile(key).unwrap());
+    });
+    let mut s = b.snapshot();
+    s.ability = b.unit(op).modes[b.unit(op).mode].attack.clone();
+    s.buff = b
+        .add_buff(
+            op,
+            Some(op),
+            Buff {
+                key: "root".into(),
+                flags: vec![],
+                modifiers: vec![],
+                lifetime: None,
+            },
+        )
+        .unwrap();
+    s.tile = b.root_tile(other);
+    let board = b.global_board(0);
+    let node = actions[0].node(0);
+    assert!(!node.execute(&mut b, Some(&board), FROM_ABILITY, &mut s));
+    b.write(
+        Some(&board),
+        "projectile",
+        BlackboardValue::String(key.into()),
+    );
+    assert!(node.execute(&mut b, Some(&board), FROM_ABILITY, &mut s));
+    let shot = b
+        .shots()
+        .into_iter()
+        .filter_map(|p| p.lock(&b))
+        .find(|&id| &*b.shot(id).data.key == key)
+        .unwrap();
+    assert_eq!(b.shot_source(shot), Some(op));
+    assert_eq!(
+        b.shot(shot).trace_at,
+        Some(b.root_tile(op).unwrap().center())
+    );
+}

@@ -25,6 +25,9 @@ enum Action {
     Interrupt,
     Profile(u8, bool),
     Motion(Option<i32>),
+    UpdateTile(bool),
+    Release,
+    KillToken(Option<String>),
     Height {
         key: String,
         offset: f32,
@@ -90,6 +93,21 @@ pub(in crate::parts) fn profile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
     Ok(Box::new(Command(
         target(v, "_target")?,
         Action::Profile(which, v.bool("_enable")?),
+    )))
+}
+pub(in crate::parts) fn update_tile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_ownerType")?,
+        Action::UpdateTile(v.bool("_force")?),
+    )))
+}
+pub(in crate::parts) fn release(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(target(v, "_target")?, Action::Release)))
+}
+pub(in crate::parts) fn kill_token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::KillToken(super::optional_key(v, "_filterId")?),
     )))
 }
 pub(in crate::parts) fn motion(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -221,6 +239,24 @@ impl ActionNode for Command {
                 b.change_motion(id, mode);
             }
             _ if !b.is_enemy(id) => return false,
+            // 336557C, 3343B70. The latter also kills an unfinished block slide.
+            Action::UpdateTile(force) => b.update_current_tile(id, *force),
+            Action::Release => b.release_from_blocker(id),
+            // 32C99F8: re-read the live table after each suicide, including its callbacks.
+            Action::KillToken(key) => {
+                let mut i = 0;
+                while let Some(&enemy) = b.tables().of_type(true).get(i) {
+                    if b.alive(enemy)
+                        && b.enemy(enemy).host_uid == b.instance_uid(id)
+                        && key
+                            .as_ref()
+                            .is_none_or(|key| key == b.enemy(enemy).prefab_key())
+                    {
+                        b.suicide(enemy, false, true);
+                    }
+                    i += 1;
+                }
+            }
             Action::Blink(blink) => return blink.execute(b, id, board),
             Action::Height {
                 key,

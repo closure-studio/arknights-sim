@@ -30,6 +30,8 @@ pub(super) mod summon;
 pub(super) mod unit;
 #[cfg(test)]
 mod w2_tests;
+#[cfg(test)]
+mod w3_tests;
 
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};

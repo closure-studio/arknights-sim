@@ -2,10 +2,13 @@
 use super::{Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::scheduler::summon::{Delayed, FixedSpawn, Grant, Path};
+use crate::engine::scheduler::summon::{
+    Delayed, FixedSpawn, Grant, Path, RouteSpawn, RuntimeSpawn,
+};
 use crate::engine::{BattleController as B, Fp};
 use crate::entity::BuffData;
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
+use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
@@ -196,15 +199,7 @@ impl ActionNode for Follow {
                     p.center()
                 }
                 Origin::Nearest(mask, outside) => {
-                    // 2AAE29C: row order breaks ties; an obstacle incurs a map-sized penalty.
-                    b.all_tiles()
-                        .filter(|&p| mask & !b.tile(p).passable == 0)
-                        .min_by_key(|&p| {
-                            let [a, c, d] = b.tile_point(p);
-                            let sq = (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z);
-                            (outside && b.tile(p).obstacle_like(0), Fp::from_float(sq))
-                        })
-                        .map_or(pos, |p| p.center())
+                    nearest(b, [x, y, z], mask, outside).map_or(pos, |p| p.center())
                 }
                 Origin::Distance => {
                     if let Some(dist) = bb.number("dist") {
@@ -274,6 +269,212 @@ impl ActionNode for Follow {
                 p.offset = Some(bound);
             }
             b.delay_summon(b.current_sid(), p.clone());
+        }
+        true
+    }
+}
+
+/// 2AAE29C: row order breaks ties; an obstacle incurs a map-sized penalty.
+fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
+    b.all_tiles()
+        .filter(|&p| mask & !b.tile(p).passable == 0)
+        .min_by_key(|&p| {
+            let [a, c, d] = b.tile_point(p);
+            let sq = (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z);
+            (outside && b.tile(p).obstacle_like(0), Fp::from_float(sq))
+        })
+}
+
+#[derive(Debug)]
+struct Runtime {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    host: Option<ActionTargetType>,
+    key: String,
+    mode: MotionMode,
+    spawn: RouteSpawn,
+    wait: f32,
+    offset: f32,
+    snapshot: bool,
+    start_keys: Option<(String, String)>,
+    nearest: bool,
+    shift: Option<(i32, i32)>,
+    source_end: bool,
+    end_keys: Option<(String, String)>,
+    avoid: bool,
+    zero: bool,
+    force: bool,
+    buff_source: ActionTargetType,
+    buffs: Vec<Arc<BuffData>>,
+}
+
+pub(in crate::parts) fn runtime(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Part {
+    if o.bool("_useRandomEnemy")? {
+        return Err(o.reject("_useRandomEnemy", Data("require a single enemy key")));
+    }
+    let mode = one_of(
+        o,
+        "_motionMode",
+        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+        Data("require a MotionMode"),
+    )?;
+    let mut keys = |via, row, col| -> Result<_> {
+        if !o.bool(via)? {
+            o.ignore(Unused::Native, &[row, col]);
+            return Ok(None);
+        }
+        Ok(optional_key(o, row)?.zip(optional_key(o, col)?))
+    };
+    let start_keys = keys("_sourceTileViaBb", "_sourceRowKey", "_sourceColKey")?;
+    let end_keys = keys("_targetTileViaBb", "_targetRowKey", "_targetColKey")?;
+    let host = if o.bool("_useSpecialHost")? {
+        Some(target(o, "_host")?)
+    } else {
+        o.ignore(Unused::Native, &["_host"]);
+        None
+    };
+    let shift = if o.bool("_changeSpawnCertainPos")? {
+        Some((
+            o.int("_spawnCertainOffsetX")?,
+            o.int("_spawnCertainOffsetY")?,
+        ))
+    } else {
+        o.ignore(
+            Unused::Native,
+            &["_spawnCertainOffsetX", "_spawnCertainOffsetY"],
+        );
+        None
+    };
+    let buff_source = target(o, "_addBuffsSource")?;
+    let mut buffs = Vec::new();
+    for row in o.get("_buffs")?.items()? {
+        buffs.push(super::buff::new_buff(o, row.object()?, buff_source, site)?);
+    }
+    Ok(Box::new(Runtime {
+        source: target(o, "_source")?,
+        target: target(o, "_target")?,
+        host,
+        key: optional_key(o, "_enemyKey")?.unwrap_or_default(),
+        mode,
+        spawn: RouteSpawn {
+            harmless: o.bool("_unharmful")?,
+            always_killed: o.bool("_alwaysCountAsKilled")?,
+            summon: true,
+            ..RouteSpawn::default()
+        },
+        wait: o.float("_waitTime")?,
+        offset: o.float("_spawnOffset")?,
+        snapshot: o.bool("_selectTileInSnapshot")?,
+        start_keys,
+        nearest: o.bool("_summonOnNearestPassableTile")?,
+        shift,
+        source_end: o.bool("_useSourceEndPosition")?,
+        end_keys,
+        avoid: o.bool("_avoidHighland")?,
+        zero: o.bool("_noEndPosition")?,
+        force: o.bool("_force")?,
+        buff_source,
+        buffs,
+    }))
+}
+impl ActionNode for Runtime {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// 32AFDD0: resolve both units even with a fixed destination; restore the gate before granting buffs.
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let bb = b.board(board);
+        let grid = |(row, col): &(String, String)| GridPosition {
+            row: bb.int(row).unwrap_or(0),
+            col: bb.int(col).unwrap_or(0),
+        };
+        let mut start = if let Some(tile) = s.tile.filter(|_| self.snapshot) {
+            tile
+        } else if let Some(keys) = &self.start_keys {
+            grid(keys)
+        } else if self.nearest {
+            let Some(tile) = nearest(b, b.root_position(source), self.mode.bit(), false) else {
+                return false;
+            };
+            tile
+        } else {
+            b.grid(source)
+        };
+        if let Some((x, y)) = self.shift {
+            start.row = start.row.wrapping_add(x);
+            start.col = start.col.wrapping_add(y);
+        }
+        let Some(target) = b.action_target(s, self.target) else {
+            return false;
+        };
+        let end = if self.source_end {
+            if !b.is_enemy(source) {
+                return false;
+            }
+            b.cursor(b.main_cursor(source)).data.end
+        } else if let Some(keys) = &self.end_keys {
+            grid(keys)
+        } else if self.zero {
+            GridPosition { row: 0, col: 0 }
+        } else {
+            b.grid(target)
+        };
+        let host = match self.host {
+            Some(which) => b.action_target(s, which),
+            None => Some(source),
+        };
+        if host.is_none() {
+            return false;
+        }
+        let key = bb.text("enemy_key").unwrap_or(&self.key).to_owned();
+        let request = RuntimeSpawn {
+            host,
+            start,
+            end,
+            mode: self.mode,
+            wait: self.wait,
+            offset: bb.number("offset_bound").unwrap_or(self.offset),
+            avoid_highland: self.avoid,
+            custom: None,
+            grant: None,
+            spawn: self.spawn.clone(),
+        };
+        let sid = b.current_sid();
+        let allowed = b.scheduler(sid).allow_summon;
+        if self.force {
+            b.scheduler_mut(sid).allow_summon = true;
+        }
+        let result = b.spawn_runtime(sid, &key, request);
+        if self.force {
+            b.scheduler_mut(sid).allow_summon = allowed;
+        }
+        let Some(id) = result else {
+            return false;
+        };
+        let from = b.action_target(s, self.buff_source).or(s.source);
+        let ability = s
+            .ability
+            .as_ref()
+            .map(|a| crate::entity::AbilityPtr::new(b, a));
+        for data in &self.buffs {
+            b.new_buff_from_boards(
+                id,
+                from,
+                data,
+                board.expect("runtime summon board"),
+                None,
+                ability.as_ref(),
+            );
         }
         true
     }
