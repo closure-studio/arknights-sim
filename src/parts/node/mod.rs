@@ -7,12 +7,14 @@ pub(super) mod card;
 pub(super) mod card_buff;
 pub(super) mod change;
 pub(super) mod condition;
+pub(super) mod damage;
 pub(super) mod deck;
 pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
 pub(super) mod finish;
 pub(crate) mod flow;
+pub(super) mod grants;
 pub(crate) mod hit;
 pub(crate) mod level;
 pub(super) mod live;
@@ -26,6 +28,8 @@ pub(super) mod signals;
 pub(super) mod skill;
 pub(super) mod summon;
 pub(super) mod unit;
+#[cfg(test)]
+mod w2_tests;
 
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
