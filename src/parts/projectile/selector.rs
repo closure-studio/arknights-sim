@@ -288,7 +288,7 @@ impl ProjectilePart for Marker {
         match self {
             Self::Target(mask) => match *target {
                 Aim::Tile(g) if b.on_map(g) && !b.tile_marked(g, *mask) => {
-                    b.mark_grid(g, *mask, Fp::from(-1));
+                    b.mark_grid(g, *mask);
                     state.tile = Some(g);
                 }
                 _ => {}
@@ -326,17 +326,12 @@ impl ProjectilePart for Marker {
         else {
             return;
         };
-        if let Some(r) = b
-            .shot_part::<Marked>(me)
-            .range
-            .as_ref()
-            .filter(|_| b.env_board(env).is_some())
-        {
+        if let Some(r) = b.shot_part::<Marked>(me).range.as_ref() {
             let p = b.shot(me.projectile);
             let [x, y, _] = p.position;
             let t = b.fp(Some(&p.payload.board), time, 0.);
             for g in b.find_tiles_in_range(r, (x, y)) {
-                b.mark_grid(g, *value, t);
+                b.mark_environment_tile(env, g, *value, t);
             }
         }
     }

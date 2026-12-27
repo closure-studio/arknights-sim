@@ -348,13 +348,18 @@ fn negative_cost_slows_the_timer_and_locks_are_independent() {
     b.lock_cost_increasement(false, CostLockReason::DialogShow);
     b.update_cost(LOCAL, one);
     assert_eq!(b.game().unwrap().cost(), -3);
-    b.modify_cost_timer(id, Some((1, 2., true)));
+    assert!(b.modify_cost_timer(id, Some((1, 2., true))));
     b.modify_cost(Some(id), 1);
     assert_eq!(b.game().unwrap().cost(), -3);
     assert_eq!(b.game().unwrap().player(LOCAL).timer.period(), Fp::from(2));
-    b.modify_cost_timer(id, None);
+    assert!(b.modify_cost_timer(id, None));
     b.update_cost(LOCAL, Fp::from(4));
     assert_eq!(b.game().unwrap().cost(), -1);
+    b.finish_game(crate::engine::GameResult::Win, false, None);
+    assert!(!b.modify_cost_timer(id, Some((1, 2., true))));
+    assert!(!b.modify_cost_timer(id, None));
+    assert!(!b.multiply_cost_period(id, 3.));
+    assert_eq!(b.game().unwrap().player(LOCAL).timer.period(), one);
 }
 
 // 2BEF0F4, 2BEF2EC and 2791168: success in the mode only replaces occupation.

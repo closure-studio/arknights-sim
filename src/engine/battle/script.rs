@@ -1,4 +1,32 @@
 //! LevelScript.ActionExecutor. The event stack is distinct from either list of suspended jobs.
+#[test]
+fn wiring_split_waits_on_the_child_clock_and_releases_the_header() {
+    use crate::read::{Field, Log};
+    let file = std::path::Path::new("tests/level_inputs/split.json");
+    let graph =
+        Log::load(|log| Graph::read(Field::root(log, file, &log.json(file)?), "split")).unwrap();
+    let (mut b, id) = super::buff_tests::crowd();
+    let graphs = [Arc::new(graph)];
+    b.running_game().stage.scripts = graphs.to_vec();
+    b.setup_scripts(&graphs);
+    b.level_event("start", id, None);
+    b.level_event("start", id, None);
+    let dt = Fp::from_float(0.033);
+    assert_eq!(b.scripts.running.len(), 1);
+    assert_eq!(b.scripts.jobs[0].len(), 1);
+    for i in 0..3 {
+        b.tick_scripts(true, dt);
+        assert_eq!(b.scripts.values[0].contains_key("child"), i == 2);
+        if i == 2 {
+            assert_eq!(b.scripts.running.len(), 1);
+        }
+        b.tick_scripts(false, dt);
+    }
+    assert!(matches!(b.scripts.values[0]["child"], Value::Float(7.)));
+    assert!(b.scripts.running.is_empty());
+    b.level_event("start", id, None);
+    assert_eq!(b.scripts.jobs[0].len(), 1);
+}
 use super::{
     BattleController as B,
     scheduler::{MAIN, summon::RouteSpawn},

@@ -111,9 +111,13 @@ impl B {
     }
 
     pub(super) fn init_modules(&mut self) {
-        self.mode
-            .clone()
-            .bind_driver(self, Self::fixed_update, Self::give_up_game, Self::evaluate);
+        self.mode.clone().bind_driver(
+            self,
+            Self::fixed_update,
+            Self::give_up_game,
+            Self::evaluate,
+            Self::set_rune_runtime_enabled,
+        );
         self.add_module(driver);
         self.mode.clone().install_modules(self, Self::when_ready);
         self.running_game().stage.routes.begin_batch();

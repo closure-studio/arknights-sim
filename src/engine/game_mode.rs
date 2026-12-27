@@ -3,7 +3,6 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use super::scheduler::{
     ActionRef, Completed, Done, Input, MAIN, Preprocess, Sid, WaveHandler, WavePlugin, WaveRef,
 };
-use crate::parts::schedule;
 use crate::stage::{GridPosition, enemy::EnemyEntry};
 use std::sync::Arc;
 
@@ -12,6 +11,8 @@ use super::{
     BattleController, GameResult, InstanceId, LegacyRandom, Modifier, PlayerSide, Reason, Routine,
     Step,
 };
+
+type SetRuneRuntimeEnabled = fn(&mut BattleController, bool, &dyn Fn(&super::Blackboard) -> bool);
 
 /// IGameMode (cs 598881). What a method does by itself is what DefaultGameMode (cs 543573) does. The
 /// battle and its clones share one mode, so its state belongs in the battle.
@@ -214,6 +215,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         _: fn(&mut BattleController, bool, bool),
         _: fn(&mut BattleController),
         _: fn(&BattleController, PlayerSide) -> super::battle::finish::Evaluation,
+        _: SetRuneRuntimeEnabled,
     ) {
     }
     fn install_modules(&self, _: &mut BattleController, _: fn(&mut BattleController, Tail)) {}
@@ -260,18 +262,25 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn sub_schedulers(&self, _: &mut BattleController) -> Vec<Input> {
         vec![]
     }
-    fn preprocessor(&self, _: &mut BattleController) -> Preprocess {
-        schedule::default_preprocessor()
+    fn schedule_parts(&self) -> (&'static str, &'static str, &'static [&'static str]) {
+        (
+            "DefaultSchedulerPreprocessor",
+            "DefaultWaveHandler",
+            &["DialogController"],
+        )
     }
-    fn sub_preprocessor(&self, _: &mut BattleController, _: Sid) -> Preprocess {
-        schedule::default_preprocessor()
+    fn preprocessor(&self, b: &mut BattleController) -> Preprocess {
+        b.stage().schedule.pre
+    }
+    fn sub_preprocessor(&self, b: &mut BattleController, _: Sid) -> Preprocess {
+        b.stage().schedule.pre
     }
     fn preprocess_level(&self, _: &mut BattleController, _: &mut Input) {}
-    fn wave_handler(&self, _: &mut BattleController, _: Sid) -> &'static dyn WaveHandler {
-        schedule::default_handler()
+    fn wave_handler(&self, b: &mut BattleController, _: Sid) -> &'static dyn WaveHandler {
+        b.stage().schedule.handler
     }
-    fn wave_plugins(&self, _: &mut BattleController) -> Vec<Arc<dyn WavePlugin>> {
-        schedule::default_plugins()
+    fn wave_plugins(&self, b: &mut BattleController) -> Vec<Arc<dyn WavePlugin>> {
+        b.stage().schedule.plugins.clone()
     }
     fn scheduler_completed(
         &self,
@@ -327,7 +336,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn critical_alert(&self, _: &mut BattleController, key: &str) {
         eprintln!("Enemy spawn failed: {key}");
     }
-    fn boss_waves(&self, _: &BattleController) -> Option<(i32, &[i32])> {
+    fn boss_waves<'a>(&'a self, _: &'a BattleController) -> Option<(i32, &'a [i32])> {
         None
     }
     fn track_boss_recycle(&self, _: &mut BattleController, _: InstanceId, _: i32) {}

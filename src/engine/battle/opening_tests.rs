@@ -1,4 +1,24 @@
 //! Witnesses for the inputs before the first frame and the effects after it.
+#[test]
+fn wiring_playback_requires_a_final_ordered_end() {
+    let player = Input::default();
+    for (events, why) in [
+        (vec![], "observed completion frame"),
+        (vec![(2, "end"), (3, "end")], "ordered commands"),
+        (vec![(3, "battle.lockvase"), (2, "end")], "ordered commands"),
+    ] {
+        let mut state = StoryState::cleared(STAGE);
+        state.playback.insert(
+            KEY.into(),
+            events
+                .into_iter()
+                .map(|(f, n)| (f, n.into(), Blackboard::default()))
+                .collect(),
+        );
+        let error = open(BattleInput::replay(&player, &state)).err().unwrap();
+        assert!(error.to_string().contains(why), "{error}");
+    }
+}
 use super::{side_tests::DATA, *};
 use crate::stage::{BattleInput, Blackboard, BlackboardValue as Value, Input, StoryState};
 const STAGE: &str = "main_00-01";
@@ -289,7 +309,7 @@ fn opening_env_manager_tracks_only_the_current_chain_projectile() {
     let def = json!({"_blackboard":[],"components":[{"$type":"Act56SideBattleManagerIter2","_chainLinkProjectileKey":"chain"}]});
     let env = Log::load(|log| {
         Env::read(
-            &DATA.0,
+            (&DATA.0, &DATA.1, &mut Effects::default()),
             Field::root(log, std::path::Path::new("envsystems/chain.json"), &def),
             "chain",
             Blackboard::default(),
@@ -425,7 +445,7 @@ fn opening_deadline_needs_a_manager_and_its_own_clock_gate() {
         Log::load(|log| {
             let def = json!({"_blackboard":[],"components":[{"$type":ty}]});
             Env::read(
-                &DATA.0,
+                (&DATA.0, &DATA.1, &mut Effects::default()),
                 Field::root(
                     log,
                     std::path::Path::new("envsystems/env_v066_mainline16_ctrl.json"),
@@ -490,7 +510,11 @@ fn opening_vase_keeps_omitted_flags_until_the_real_end() {
     let env = Log::load(|log| {
         let def = serde_json::json!({"_blackboard":[],"components":[{"$type":"Act1VaseManager"}]});
         Env::read(
-            &DATA.0,
+            (
+                &DATA.0,
+                &DATA.1,
+                &mut crate::stage::effects::Effects::default(),
+            ),
             Field::root(
                 log,
                 std::path::Path::new("envsystems/env_042_act1vase.json"),
@@ -584,7 +608,11 @@ fn opening_fire_rain_creates_on_start_and_promotes_the_next_valid_skill() {
     let manager = Log::load(|log| {
         let def = json!({"_blackboard":[],"components":[{"$type":"OxiFireRainSlotManager"}]});
         Env::read(
-            &DATA.0,
+            (
+                &DATA.0,
+                &DATA.1,
+                &mut crate::stage::effects::Effects::default(),
+            ),
             Field::root(
                 log,
                 std::path::Path::new("envsystems/env_051_oxi_fire_rain_slot.json"),
@@ -650,7 +678,7 @@ fn opening_fever_validator_never_creates_the_manager_even_when_inverted() {
     let (yes, no) = (test(false), test(true));
     let manager=Log::load(|log|{
         let def=json!({"_blackboard":[],"components":[{"$type":"FeverSystemManager","_feverSteps":[],"_feverCharacterJoinEvent":"join","_feverCharacterLeaveEvent":"leave","_feverStartEvent":"start"}]});
-        Env::read(&DATA.0,Field::root(log,std::path::Path::new("envsystems/env_033_fever.json"),&def),key,Blackboard::default())
+        Env::read((&DATA.0,&DATA.1,&mut crate::stage::effects::Effects::default()),Field::root(log,std::path::Path::new("envsystems/env_033_fever.json"),&def),key,Blackboard::default())
     }).unwrap();
     Arc::make_mut(&mut b.running_game().stage.effects)
         .on_demand

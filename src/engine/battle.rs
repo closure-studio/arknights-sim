@@ -7,7 +7,6 @@ use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
 
-#[cfg(test)]
 use super::DefaultGameMode;
 use super::context::{Call, Context, Layer};
 use super::coroutine::CoroutineSimulator;
@@ -303,11 +302,7 @@ impl BattleController {
 
     /// BObject.OnAllocate (RVA 0x273C1C8) continues from the last assigned UID.
     pub fn with_global_counter(random_seed: i32, global_counter: u32) -> Self {
-        Self::with_game_mode(
-            crate::parts::schedule::game_mode(0).expect("default game mode"),
-            random_seed,
-            global_counter,
-        )
+        Self::with_game_mode(Arc::new(DefaultGameMode), random_seed, global_counter)
     }
 
     /// Creates the battle as `mode` has it.
@@ -425,6 +420,9 @@ impl BattleController {
         assert!(self.game.is_none(), "start_game called twice");
         assert_eq!(self.fixed_frame_cnt, 0, "start_game called after a tick");
         let stage = &run.stage;
+        if stage.schedule.mode.kind() != 0 {
+            self.mode = stage.schedule.mode.clone();
+        }
         let mut map_random = LegacyRandom::new(stage.random_seed);
         self.mode
             .on_map_random_reset(stage.random_seed, &mut map_random);

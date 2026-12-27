@@ -190,13 +190,9 @@ struct TriggerAbility {
 
 pub(in crate::parts) fn trigger_ability(
     node: &mut Object<'_>,
-    site: &mut Site<'_, '_>,
+    _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Those of the operator that is being read are the only ones known by name.
-    if !site.to.own {
-        let rule = "require a buff on the operator itself";
-        node.reject("$type", Abilities(rule));
-    }
+    // 33027EC resolves the attached ability on the actual owner, including a newborn summon.
     let wants = wants! {
         "_ownerType": "\"BUFF_OWNER\"",
         "_targetType": "\"BUFF_OWNER\"",
@@ -642,7 +638,6 @@ const SIDES: [(&str, BattleSide); 3] = [
 /// SwitchSide 334B168.
 #[derive(Debug)]
 struct SwitchSide {
-    show: bool,
     mark: bool,
     target: ActionTargetType,
     side: BattleSide,
@@ -654,7 +649,7 @@ pub(in crate::parts) fn switch_side(
 ) -> Result<Box<dyn ActionNode>> {
     let target = target(node, "_targetType");
     let side = one_of(node, "_sideType", &SIDES, Data("require one side"));
-    let show = node.bool("_alwaysShowEnemyHp");
+    node.ignore(crate::read::Unused::Battle, &["_alwaysShowEnemyHp"]);
     let mark = node.bool("_markEnemyKilled");
     let written = site.board.int(SIDE);
     if written.is_some_and(|written| BattleSide::from_mask(written).is_none()) {
@@ -664,7 +659,6 @@ pub(in crate::parts) fn switch_side(
         ));
     }
     Ok(Box::new(SwitchSide {
-        show: show?,
         mark: mark?,
         target: target?,
         side: side?,
@@ -688,14 +682,9 @@ impl ActionNode for SwitchSide {
             let written = battle.board(board).int(SIDE);
             let side = written.and_then(BattleSide::from_mask);
             battle.switch_side(id, side.unwrap_or(self.side));
-            if battle.is_enemy(id) {
-                if self.show {
-                    battle.enemy_mut(id).show_hp = true;
-                }
-                if self.mark {
-                    battle.mark_enemy_killed(crate::engine::scheduler::MAIN, id, false);
-                    battle.enemy_mut(id).unharmful = true;
-                }
+            if battle.is_enemy(id) && self.mark {
+                battle.mark_enemy_killed(crate::engine::scheduler::MAIN, id, false);
+                battle.enemy_mut(id).unharmful = true;
             }
         }
         true

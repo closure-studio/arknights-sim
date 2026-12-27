@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::scheduler::summon::{
-    self, Delayed, FixedSpawn, Npc, Path as Birth, RouteSpawn, RuntimeSpawn,
+    Delayed, FixedSpawn, Npc, Path as Birth, RouteSpawn, RuntimeSpawn,
 };
 use crate::entity::cursor::{At, Slot};
 use crate::stage::{map::MotionMode, route::RouteData};
@@ -35,6 +35,23 @@ fn with_branch(rows: Vec<Fragment>) -> Run {
     r.stage.branches.insert("test".into(), rows);
     r
 }
+#[test]
+fn route_only_branch_defers_its_enemy_lookup_to_birth() {
+    let rows = phases(
+        "activities/act53side/level_act53side_ex07.json",
+        "rabbit_hole_route",
+    );
+    let mut b = start(with_branch(rows), DriverMode);
+    let (route, key) = b.branch_route(MAIN, "test", 0).unwrap();
+    assert_eq!(&*key, "enemy_10221_agporc");
+    assert!(!b.critical_pause());
+    assert!(
+        b.spawn_with_route(MAIN, &key, route, &RouteSpawn::default())
+            .is_none()
+    );
+    assert!(b.critical_pause());
+}
+
 fn phase(mut a: Action) -> Fragment {
     a.route_index = 0;
     Fragment {
@@ -251,11 +268,12 @@ fn direct_routes_host_runtime_array_and_npc_have_distinct_membership() {
 fn fixed_direction_spends_one_serial_per_angle_without_registration() {
     let mut r = with_branch(vec![]);
     let i = r.stage.enemies.position(SLIME).unwrap();
-    let (_, _, read) = crate::parts::unit::UNITS
-        .iter()
-        .find(|row| row.0.ends_with(".FixedDirectionEnemy"))
-        .unwrap();
-    r.enemies[i].class = crate::engine::battle::search_tests::part(&serde_json::json!({}), read);
+    r.enemies[i].class = DATA
+        .1
+        .enemy(&Log::default(), "enemy_5010_catrdg")
+        .unwrap()
+        .class
+        .clone();
     let mut b = start(r, DriverMode);
     let route = b.stage().routes.extra[0].clone().unwrap();
     let host = b
@@ -349,7 +367,7 @@ fn delayed_paths_capture_progress_and_have_asymmetric_cancellation() {
             dont_block_wave: false,
             grant: None,
         };
-        b.start_battle_coroutine(None, summon::delayed(MAIN, p));
+        b.delay_summon(MAIN, p);
     };
     begin(&mut b, parameters.clone());
     begin(&mut b, follow.clone());

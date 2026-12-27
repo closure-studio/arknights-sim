@@ -54,7 +54,7 @@ pub(crate) const MODES: &[(&str, i32)] = &[
 pub(crate) fn belongs(side: PlayerSide, bits: i32) -> bool {
     side == PlayerSide::Default
         || bits == 0
-        || side != PlayerSide::Invalid && bits & (1 << side as i32) != 0
+        || side != PlayerSide::Invalid && bits != 255 && bits & (1 << side as i32) != 0
 }
 fn words<'a>(b: &'a Board, k: &str) -> impl Iterator<Item = &'a str> {
     b.text(k)
@@ -92,6 +92,8 @@ pub(crate) struct Selector {
     build: i32,
     players: i32,
     side: i32,
+    height: i32,
+    filters: Board,
     board: Board,
 }
 impl Selector {
@@ -127,18 +129,95 @@ impl Selector {
             build,
             players,
             side,
+            height: 3,
+            filters: Board::default(),
             board,
         }
     }
+    fn read(o: &mut Object<'_>) -> Result<Self> {
+        let board = effects::board(o.get("blackboard")?)?;
+        let mut nested = o
+            .optional("selector")
+            .filter(|f| !f.value.is_null())
+            .map(|f| f.object())
+            .transpose()?;
+        let masks = nested.as_mut().unwrap_or(o);
+        let mut number = |key, default| {
+            masks
+                .optional(key)
+                .map(|f| f.int())
+                .transpose()
+                .map(|n| n.unwrap_or(default))
+        };
+        let mut out = Self::new(
+            board,
+            number("professionMask", 1023)?,
+            number("buildableMask", 3)?,
+        );
+        if let Some(s) = nested.as_mut() {
+            // 4524D6C: external selectors already have masks; legacy rows have only the two above.
+            let bits = s
+                .optional("playerSideMask")
+                .map(|v| v.int())
+                .transpose()?
+                .unwrap_or(0);
+            if out.board.text("player_side").is_none() {
+                out.players = bits;
+            }
+            if let Some(side) = s.optional("sideType") {
+                out.side &= side.int()?;
+            }
+            if let Some(h) = s.optional("heightTypeMask") {
+                out.height = h.int()?;
+            }
+            if let Some(layers) = s.optional("mapLayerMask") {
+                layers.require(layers.int()? == 0, Levels("require a single map layer"))?;
+            }
+        }
+        // 4525894 appends to existing lists only with a string on the board, otherwise clears them.
+        for (field, key) in [
+            ("charIdFilter", "char"),
+            ("charIdExcludeFilter", "char_exclude"),
+            ("enemyIdFilter", "enemy"),
+            ("enemyIdExcludeFilter", "enemy_exclude"),
+            ("enemyLevelTypeFilter", "enemy_level_type"),
+            ("enemyActionHiddenGroupFilter", "action_hidden_group"),
+            ("skillIdFilter", "skill"),
+            ("tileKeyFilter", "tile"),
+            ("groupTagFilter", "tag"),
+            ("filterTagFilter", "filter_tag"),
+            ("filterTagExcludeFilter", "filter_tag_exclude"),
+            ("subProfessionExcludeFilter", "sub_profession_exclude"),
+            ("mapTagFilter", "filter_map_tag"),
+        ] {
+            let f = nested
+                .as_mut()
+                .and_then(|s| s.optional(field))
+                .filter(|v| !v.value.is_null());
+            let mut list = match f {
+                Some(f) => every(f.items()?.map(|x| x.string()))?,
+                None => vec![],
+            };
+            if let Some(text) = out.board.text(key) {
+                list.push(text);
+                out.filters.put(key, Value::String(list.join("|")));
+            }
+        }
+        if let Some(s) = nested {
+            s.close();
+        }
+        Ok(out)
+    }
     fn tags(&self, tags: &[String]) -> bool {
-        let b = &self.board;
+        let b = &self.filters;
         (b.text("filter_tag").is_none()
             || words(b, "filter_tag").any(|s| tags.iter().any(|t| t == s)))
             && !words(b, "filter_tag_exclude").any(|s| tags.iter().any(|t| t == s))
     }
     fn card(&self, d: &CharacterData) -> bool {
-        let b = &self.board;
-        (self.prof == 0 || self.prof & d.profession == d.profession)
+        let b = &self.filters;
+        self.prof != 0
+            && self.prof & d.profession == d.profession
             && self.build & d.deployment.buildable == d.deployment.buildable
             && matches(b, "char", &d.member.character)
             && !words(b, "char_exclude").any(|s| s == d.member.character)
@@ -146,14 +225,16 @@ impl Selector {
             && belongs(d.side, self.players)
     }
     fn character(&self, d: &CharacterData) -> bool {
-        let b = &self.board;
         self.card(d)
-            && !words(b, "sub_profession_exclude").any(|s| s == d.sub_profession)
+            && !words(&self.filters, "sub_profession_exclude").any(|s| s == d.sub_profession)
             && self.tags(&d.tags)
-            && b.int("card_uid").is_none_or(|n| n as u32 == d.member.card)
+            && self
+                .board
+                .int("card_uid")
+                .is_none_or(|n| n as u32 == d.member.card)
     }
     fn enemy(&self, key: &str, level: i32, tags: &[String], group: Option<&str>) -> bool {
-        let b = &self.board;
+        let b = &self.filters;
         matches(b, "enemy", key)
             && !words(b, "enemy_exclude").any(|s| s == key)
             && self.tags(tags)
@@ -183,6 +264,10 @@ impl Selector {
             )
         } else {
             self.character(b.character_data(id))
+                && (self.height == 0
+                    || b.unit(id).dummy
+                    || b.root_tile(id)
+                        .is_none_or(|g| self.height & (1 << u8::from(b.map().highland(g))) != 0))
         }
     }
 }
@@ -278,6 +363,84 @@ enum Kind {
 }
 use Kind::*;
 // Aliases share a factory. Priorities are slots 7 of the actual classes, not inferred from spelling.
+#[test]
+fn wiring_external_filters_are_not_written_into_the_effect_board() {
+    let v = serde_json::json!({"selector":{"enemyIdFilter":["Q"],"enemyIdExcludeFilter":["Q"]},"blackboard":[{"key":"enemy","valueStr":"P"}]});
+    let s = Log::load(|log| {
+        Selector::read(&mut Field::root(log, Path::new("input.runes"), &v).object()?)
+    })
+    .unwrap();
+    assert!(s.enemy("P", 0, &[], None));
+    assert!(s.enemy("Q", 0, &[], None));
+    assert!(!s.enemy("R", 0, &[], None));
+    assert_eq!(s.board.text("enemy"), Some("P"));
+}
+#[test]
+fn wiring_card_operator_and_level_enemy_use_distinct_filters() {
+    use crate::stage::{Input, Member, Run, StoryState, prefab::shipped::LEVEL_INPUTS};
+    let data = GameData::open(Path::new("data")).unwrap();
+    use serde_json::json;
+    let input = Input {
+        squad: vec![Member {
+            character: "char_284_spot".into(),
+            card: 1,
+            phase: 0,
+            level: 1,
+            skill: -1,
+            skill_level: 0,
+            favor: 0,
+            potential: 0,
+            module: None,
+        }],
+        operations: vec![],
+    };
+    let make = |prof, filter: serde_json::Value| {
+        let rules =
+            [json!({"key":"card_buff_with_verify","professionMask":prof,"blackboard":[filter]})];
+        Run::load_with(
+            &data,
+            "main_00-01",
+            &LEVEL_INPUTS,
+            BattleInput {
+                runes: &rules,
+                ..BattleInput::replay(&input, &StoryState::cleared("main_00-01"))
+            },
+        )
+        .unwrap()
+    };
+    for (prof, key, card, operator) in [
+        (0, "card_uid", false, false),
+        (1023, "card_uid", true, false),
+        (1023, "value", true, true),
+    ] {
+        let run = make(prof, json!({"key":key,"value":999}));
+        let row = run
+            .stage
+            .rules
+            .list
+            .iter()
+            .find(|r| r.kind == Card(true))
+            .unwrap();
+        let d = &run.squad[0];
+        assert_eq!(
+            (row.selector.card(d), row.selector.character(d)),
+            (card, operator)
+        );
+    }
+    let run = make(1023, json!({"key":"enemy","valueStr":"Q"}));
+    let s = &run
+        .stage
+        .rules
+        .list
+        .iter()
+        .find(|r| r.kind == Card(true))
+        .unwrap()
+        .selector;
+    assert!(s.enemy("Q", 2, &[], None));
+    assert!(!s.enemy("enemy_1007_slime", 2, &[], None));
+    assert!(belongs(PlayerSide::Default, 255));
+    assert!(!belongs(PlayerSide::SideA, 255));
+}
 #[test]
 fn rune_inputs_preserve_priority_keys_and_round_after_each_group() {
     let keys = RUNES.iter().map(|r| r.0).collect::<BTreeSet<_>>();
@@ -555,20 +718,12 @@ impl Rules {
             let Some(&(_, kind, priority)) = RUNES.iter().find(|v| v.0 == k) else {
                 return Ok(None);
             };
-            let prof = o
-                .optional("professionMask")
-                .map(|v| v.int())
-                .transpose()?
-                .unwrap_or(1023);
-            let build = o
-                .optional("buildableMask")
-                .map(|v| v.int())
-                .transpose()?
-                .unwrap_or(3);
-            let board = effects::board(o.get("blackboard")?)?;
+            let selector = Selector::read(&mut o)?;
+            let board = &selector.board;
             o.close();
-            if board.text("filter_map_tag").is_some()
-                && !words(&board, "filter_map_tag").any(|tag| self.tags.iter().any(|v| v == tag))
+            if selector.filters.text("filter_map_tag").is_some()
+                && !words(&selector.filters, "filter_map_tag")
+                    .any(|tag| self.tags.iter().any(|v| v == tag))
             {
                 return Ok(None);
             }
@@ -587,7 +742,7 @@ impl Rules {
             Ok(Some(Rune {
                 kind,
                 priority,
-                selector: Selector::new(board, prof, build),
+                selector,
                 valid: true,
             }))
         }))?;
@@ -700,19 +855,27 @@ impl Rules {
                             Data("require distinct environment ids before starting"),
                         );
                     } else {
+                        effects
+                            .switches
+                            .push(effects::Switch::Environment(effects.env.len()));
                         let _ = effects.environment(log, data, p, key, b.clone());
                     }
                 }
-                Global(check) if !key.is_empty() => globals.push(effects::Input {
-                    key: key.into(),
-                    board: Some(b.clone()),
-                    profession: b
-                        .truth("pass_profession_mask_flag")
-                        .unwrap_or(false)
-                        .then_some(r.selector.prof),
-                    players: if check { 0 } else { r.selector.players },
-                    selector: check.then(|| r.selector.clone()),
-                }),
+                Global(check) if !key.is_empty() => {
+                    effects
+                        .switches
+                        .push(effects::Switch::Global(globals.len()));
+                    globals.push(effects::Input {
+                        key: key.into(),
+                        board: Some(b.clone()),
+                        profession: b
+                            .truth("pass_profession_mask_flag")
+                            .unwrap_or(false)
+                            .then_some(r.selector.prof),
+                        players: if check { 0 } else { r.selector.players },
+                        selector: check.then(|| r.selector.clone()),
+                    });
+                }
                 Grant(op) => {
                     for g in globals.iter_mut().filter(|g| g.key == key) {
                         if let Some(board) = &mut g.board {
@@ -836,9 +999,10 @@ impl Rules {
     pub(super) fn params(&self, name: &str, prof: i32, params: &mut MemberParameters) {
         for r in &self.list {
             let b = &r.selector.board;
-            if !matches(b, "char", name)
-                || words(b, "char_exclude").any(|x| x == name)
-                || r.selector.prof != 0 && r.selector.prof & prof != prof
+            if !matches(&r.selector.filters, "char", name)
+                || words(&r.selector.filters, "char_exclude").any(|x| x == name)
+                || r.selector.prof == 0
+                || r.selector.prof & prof != prof
             {
                 continue;
             }
@@ -876,7 +1040,7 @@ impl Rules {
     pub(super) fn attack_range(&self, name: &str) -> Option<&str> {
         self.list
             .iter()
-            .filter(|r| r.kind == AttackRange && matches(&r.selector.board, "char", name))
+            .filter(|r| r.kind == AttackRange && matches(&r.selector.filters, "char", name))
             .filter_map(|r| r.selector.board.text("range_id"))
             .next_back()
     }
@@ -1002,7 +1166,7 @@ impl Rules {
                 }
                 EnemySkill(_) | Cooldown | Init(_) | SpCost | SkillRadius => {
                     for s in &mut data.parameters.skills {
-                        if !matches(b, "skill", &s.prefab_key) {
+                        if !matches(&r.selector.filters, "skill", &s.prefab_key) {
                             continue;
                         }
                         match r.kind {
@@ -1063,7 +1227,7 @@ impl Rules {
                             let g = Grid { row, col };
                             let t = map.tile_mut(g);
                             if (selected.is_empty() || selected.contains(&g))
-                                && matches(b, "tile", &t.key)
+                                && matches(&r.selector.filters, "tile", &t.key)
                             {
                                 apply(&mut t.board, op, b);
                                 t.blockable = t.board.truth("tile_blockable");

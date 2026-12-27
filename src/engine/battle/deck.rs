@@ -132,6 +132,26 @@ impl BattleController {
     pub(crate) fn card_data(&self, c: CardRef) -> &CharacterData {
         &self.game().unwrap().run.squad[self.card(c).data]
     }
+    // 2788E54 iterates m_cardMap (stable slots), not the sorted hand.
+    pub(crate) fn reveal_cards(&mut self, alias: Option<&str>, reason: &str) -> bool {
+        let mut hidden = false;
+        for side in self.active_sides() {
+            for slot in 0..self.game().unwrap().player(side).deck.cards.len() {
+                let c = CardRef { side, slot };
+                if alias.is_some_and(|key| self.card_data(c).alias != key) {
+                    continue;
+                }
+                let reasons = &mut self.card_mut(c).reasons;
+                // 2788FFC: hidden before the call, even if another reason remains.
+                hidden |= !reasons.is_empty();
+                reasons.remove(reason);
+                if alias.is_some() {
+                    return hidden;
+                }
+            }
+        }
+        hidden
+    }
     pub(crate) fn hand(&self, side: Side) -> impl Iterator<Item = CardRef> + '_ {
         let g = self.game().unwrap();
         let side = g.players.resolve(side);

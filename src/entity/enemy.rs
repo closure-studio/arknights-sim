@@ -160,7 +160,6 @@ pub struct Enemy {
     pub(crate) body: BodySpec,
     pub(crate) options: crate::engine::scheduler::Options,
     pub(crate) snapshot: crate::engine::scheduler::Snapshot,
-    pub(crate) show_hp: bool,
     pub(crate) unharmful: bool,
     /// m_hostUid: whom it belongs to, if it is not 0.
     pub(crate) host_uid: u32,
@@ -261,7 +260,6 @@ impl Enemy {
             body: prefab.body,
             options: Default::default(),
             snapshot: Default::default(),
-            show_hp: false,
             unharmful: false,
             host_uid: 0,
             keeps_facing: false,

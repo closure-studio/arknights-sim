@@ -14,6 +14,73 @@ use crate::stage::{GameData, collect};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+// Keep the constructed level components outside the export and its checksummed manifest.
+pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> = std::sync::LazyLock::new(|| {
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    p.manifest = "tests/level_inputs/manifest.json".into();
+    p
+});
+#[test]
+fn wiring_missing_device_uses_the_token_record_reader_before_placement() {
+    use crate::stage::{preset::Presets, rune::Rules};
+    let mut p = PrefabData::open(Path::new("tests/prefab_data")).unwrap();
+    let file = Path::new("data/levels/obt/main/level_main_05-09.json");
+    let load = |p: &PrefabData| {
+        Log::load(|log| {
+            let v = log.json(file)?;
+            let mut row = Field::root(log, file, &v).object()?;
+            Presets::read(&mut row, &Rules::default(), p)
+        })
+    };
+    let key = "trap_007_ballis";
+    assert!(load(&p).err().unwrap().to_string().contains(key));
+    // Use one existing device record under the missing key. This is not a ballista skill or skin.
+    let schema = std::mem::take(&mut p.schema);
+    let token = Path::new("tests/prefab_data/token/trap_001_crate.json");
+    Log::load(|log| {
+        p.record(
+            (
+                "token",
+                RecordKind::Prefab(AssetKind::Character),
+                key,
+                None,
+                Field::root(log, token, &json!("7853c5ff5cd5628b")),
+            ),
+            token.into(),
+            &schema,
+            &mut Spines::default(),
+        )
+    })
+    .unwrap();
+    p.schema = schema;
+    let placed = load(&p).unwrap().placed;
+    assert_eq!(placed.len(), 4);
+    let first = &placed[0];
+    assert_eq!(
+        (first.alias.as_str(), first.member.level, first.member.skill),
+        (key, 6, 0)
+    );
+    assert_eq!(
+        first.placed.as_ref().unwrap().tile,
+        crate::stage::GridPosition { row: 2, col: 7 }
+    );
+}
+
+pub(crate) fn late_opera() -> Vec<crate::stage::story::Opera> {
+    use crate::stage::{effects::Effects, story::read_opera};
+    let file = Path::new("operaConfig");
+    let data = GameData::open(Path::new("data")).unwrap();
+    Log::load(|log| {
+        read_opera(
+            &data,
+            &LEVEL_INPUTS,
+            Field::root(log, file, &json!("late")),
+            &mut Effects::default(),
+        )
+    })
+    .unwrap()
+}
+
 pub(crate) struct Shipped {
     prefabs: PrefabData,
     data: GameData,
@@ -655,19 +722,42 @@ fn the_two_that_pull_are_read_with_the_fields_of_a_link() {
     assert!(text.contains(&part), "{text}");
 }
 
-#[test]
-fn faust_branch_trigger() {
-    let mut read = false;
+pub(crate) fn pope_reborn(
+    data: &GameData,
+    prefabs: &PrefabData,
+    spec: &mut crate::entity::TalentSpec,
+) {
+    let key = "enemy_1567_pope";
+    let log = Log::default();
+    let row = data.enemy_parameters(&log, key, 0).unwrap();
+    let graph = prefabs.graph(&log, key).unwrap();
+    let i = graph
+        .talents
+        .iter()
+        .position(|t| t.path_id == -6622644450375700137)
+        .unwrap();
+    spec.class = prefabs.talents(key)[i].as_ref().unwrap().class.clone();
+    spec.raw = row
+        .parameters
+        .talent
+        .blackboard
+        .talent(&graph.talents[i].key)
+        .into();
+}
+
+pub(crate) fn faust_branch_trigger(searches: &mut Searches) -> crate::entity::TriggerId {
+    let mut read = None;
     Shipped::scan(
         Path::new("prefab_data"),
         Some("enemy/enemy_1508_faust"),
         &[],
         |_, _, h| {
-            Faults::read(|f| super::search::any_trigger(f, h, 1557583414780387690)).unwrap();
-            read = true;
+            let trigger =
+                Faults::read(|f| super::search::any_trigger(f, h, 1557583414780387690)).unwrap();
+            read = Some(trigger.set_up(searches));
         },
     );
-    assert!(read);
+    read.unwrap()
 }
 
 /// Every component on the root is in the list, in its order, and every entry of the two tables is among them.
@@ -928,24 +1018,89 @@ fn an_area_by_its_radius_comes_out_of_shipped_data() {
     assert!(text.contains("Radius("), "{text}");
 }
 
+fn pick<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
+    use crate::parts::node::node_name;
+    match v {
+        Value::Object(m)
+            if m.get("$type")
+                .and_then(Value::as_str)
+                .is_some_and(|s| node_name(s) == name) =>
+        {
+            Some(v)
+        }
+        Value::Object(m) => m.values().find_map(|x| pick(x, name)),
+        Value::Array(a) => a.iter().find_map(|x| pick(x, name)),
+        _ => None,
+    }
+}
+pub(crate) fn scheduler_nodes(
+    rows: &[(&str, &str)],
+    run: &mut crate::stage::Run,
+) -> Vec<crate::engine::action::ActionList> {
+    let own = Shipped::open();
+    let file = own.buff_templates();
+    let raw = Log::load(|log| log.json(&file)).unwrap();
+    let board = Blackboard::default();
+    let requests = rows
+        .iter()
+        .filter(|(_, key)| !key.ends_with(".json"))
+        .map(|(_, key)| wanted(key))
+        .chain([wanted("empty")])
+        .collect();
+    own.reads_with(requests, &[], &board, |_, user, templates| {
+        let lists = rows
+            .iter()
+            .map(|&(name, key)| {
+                let list = if key.ends_with(".json") {
+                    let raw = Log::load(|log| log.json(Path::new(key))).unwrap();
+                    if name == "SummonTrackingEnemyWithFixedDirection" {
+                        let row = raw
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|row| row[0] == 179321124354444334_i64)
+                            .unwrap();
+                        let actions = row[2]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find_map(|v| v.get(0)?.as_str().filter(|s| s.contains(name)))
+                            .unwrap();
+                        serde_json::from_str(actions).unwrap()
+                    } else {
+                        raw
+                    }
+                } else {
+                    Value::Array(vec![
+                        pick(&raw[key], name)
+                            .unwrap_or_else(|| panic!("{key} {name}"))
+                            .clone(),
+                    ])
+                };
+                assert!(pick(&list, name).is_some());
+                Log::load(|log| {
+                    templates.ability_actions(
+                        Field::root(log, &file, &list),
+                        &board,
+                        User {
+                            log,
+                            path: name,
+                            ..user
+                        },
+                    )
+                })
+                .unwrap_or_else(|e| panic!("{name} in {key}: {e}"))
+            })
+            .collect();
+        run.templates.append(&mut templates.read);
+        Ok(lists)
+    })
+    .unwrap()
+}
+
 /// Resolve each deck and deployment action in isolation from unrelated siblings in its list.
 #[test]
 fn shipped_card_and_deployment_nodes() {
-    use crate::parts::node::node_name;
-    fn pick<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
-        match v {
-            Value::Object(m)
-                if m.get("$type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| node_name(s) == name) =>
-            {
-                Some(v)
-            }
-            Value::Object(m) => m.values().find_map(|x| pick(x, name)),
-            Value::Array(a) => a.iter().find_map(|x| pick(x, name)),
-            _ => None,
-        }
-    }
     let rows = [
         ("CreateCardBuff", "sleep_withdraw[force]"),
         ("Withdraw", "sleep_withdraw[force]"),
@@ -997,23 +1152,6 @@ fn shipped_card_and_deployment_nodes() {
         ("ForceRechargeToken", "aphris_sk3[token-withdraw]"),
         ("ResetTokenRespawnTime", "aphris_sk3[token-withdraw]"),
         ("ReturnDeployCost", "return_deploy_cost"),
-        ("AddGameFinishBlockerByKey", "trap_bldore_block_game"),
-        ("RemoveGameFinishBlockerByKey", "trap_bldore_block_game"),
-        ("FinishGame", "enemy_lrtsia[wingame]"),
-        ("WinGame", "enemy_lancfd_act3fun_win[on_finish]"),
-        ("MoveNextLevelBranch", "agbmes_t[branch]"),
-        ("PickRandomBranchPhase", "cledub_s4[summon_enemy]"),
-        ("SkipCurrentBranchWave", "enemy_shadvr_hide_ui"),
-        ("ModifyRuntimeRouteUseBranchRoute", "acfnc[insert-cp]"),
-        ("SummonEnemiesFollowBranchRoute", "enemy_dycyue_summon_body"),
-        ("SurvivalSummonEnemiesFollowBranchRoute", "xb2fke[spawn]"),
-        ("SummonEnemiesOnTargetTile", "enemy_dycant_s[summon]"),
-        ("FinishCurrentWave", "enemy_amiy[trigger_blink_1]"),
-        ("TrackEnemyInLaterWave", "enemy_amiy[trigger_blink_1]"),
-        ("ReleaseEnemyFromCurrentWave", "enemy_mhrors_sleep_listener"),
-        ("MarkEnemyKilledAndUnharmful", "enemy_nspace[reborn]"),
-        ("SwitchSide", "enemy_trspsb_eating"),
-        ("ModifyLifePoint", "extra_life_point_on_exit"),
     ];
     let own = Shipped::open();
     let file = own.buff_templates();

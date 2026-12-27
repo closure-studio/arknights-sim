@@ -57,8 +57,14 @@ pub(crate) struct Global {
     pub buffs: Vec<Arc<BuffData>>,
     pub deck: Vec<DeckRow>,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum Switch {
+    Environment(usize),
+    Global(usize),
+}
 #[derive(Clone, Default)]
 pub(crate) struct Effects {
+    pub switches: Vec<Switch>,
     pub env: Vec<Arc<Env>>,
     pub on_demand: BTreeMap<String, Arc<Env>>,
     pub required: std::collections::BTreeSet<String>,
@@ -194,7 +200,7 @@ impl Effects {
         if !self.env.iter().any(|e| e.key == key) && !self.on_demand.contains_key(key) {
             let (file, json) = p.level_asset(log, "envsystems", key)?;
             let env = Env::read(
-                data,
+                (data, p, self),
                 Field::root(log, &file, &json),
                 key,
                 Blackboard::default(),
@@ -212,7 +218,7 @@ impl Effects {
         input: Blackboard,
     ) -> Result<()> {
         let (file, json) = p.level_asset(log, "envsystems", key)?;
-        let env = Env::read(data, Field::root(log, &file, &json), key, input)?;
+        let env = Env::read((data, p, self), Field::root(log, &file, &json), key, input)?;
         self.env.push(Arc::new(env));
         Ok(())
     }
@@ -401,8 +407,14 @@ pub(crate) enum Manager {
     Events(Vec<(BattleEvent, String)>),
     Main16,
     Act44,
-    TileMark,
-    Ships(String),
+    TileMark(Vec<(i32, i32, String)>),
+    Stones {
+        key: String,
+        delay: u32,
+        show: String,
+        trigger: String,
+    },
+    Ships(String, Vec<Arc<BuffData>>),
     Chain(String),
 }
 impl Manager {
@@ -429,12 +441,24 @@ const ENV_MANAGERS: &[(&str, Component<Manager>)] = &[
     ("OxiFireRainSlotManager", |_| Ok(Manager::FireRain)),
     ("Act1VaseManager", |_| Ok(Manager::Vase)),
     ("LhshipRouteManager", |o| {
-        let buffs = o.get("_lhshipBuffs")?;
-        buffs.require(
-            buffs.items()?.len() == 0,
-            Levels("require the exported ship buff definitions"),
-        )?;
-        Ok(Manager::Ships(o.string("_enemyLhshipId")?.into()))
+        Ok(Manager::Ships(o.string("_enemyLhshipId")?.into(), vec![]))
+    }),
+    ("WangStoneTriggerManager", |o| {
+        let delay = o.get("_tokenStoneExplodeDelay")?;
+        let delay = u32::try_from(delay.int()?)
+            .map_err(|_| delay.reject(Data("require nonnegative stone delay")))?;
+        // The build queue and visual projectile requests have separate producers.
+        o.ignore(Unused::Battle, &["_triggeredLineEffectKey"]);
+        o.ignore(
+            Unused::Native,
+            &["_stoneBuildDelay", "_projectileStoneExplodeDelay"],
+        );
+        Ok(Manager::Stones {
+            key: o.string("_validStoneId")?.into(),
+            delay,
+            show: o.string("_triggeredEffectShowStatus")?.into(),
+            trigger: o.string("_triggeredStatus")?.into(),
+        })
     }),
     ("Act56SideBattleManagerIter2", |o| {
         o.ignore(
@@ -446,12 +470,18 @@ const ENV_MANAGERS: &[(&str, Component<Manager>)] = &[
     ("Mainline16Manager", |_| Ok(Manager::Main16)),
     ("Act44SideBattleManager", |_| Ok(Manager::Act44)),
     ("TileMarkManager", |o| {
-        let f = o.get("_markSettings")?;
-        f.require(
-            f.items()?.len() == 0,
-            Levels("require tile mark status bindings"),
-        )?;
-        Ok(Manager::TileMark)
+        Ok(Manager::TileMark(every(
+            o.get("_markSettings")?.items()?.map(|f| {
+                let mut row = f.object()?;
+                let setting = (
+                    row.int("value")?,
+                    crate::parts::target::tile::compare_type(&mut row, "compareType")?,
+                    row.string("statusKey")?.into(),
+                );
+                row.close();
+                Ok(setting)
+            }),
+        )?))
     }),
     ("EmitGameEventManager", |o| {
         Ok(Manager::Events(every(
@@ -503,7 +533,7 @@ const ENV_EXECUTORS: &[(&str, Component<Executor>)] = &[("EnvToEmitBranch", |o| 
 })];
 impl Env {
     pub(crate) fn read(
-        data: &GameData,
+        (data, p, effects): (&GameData, &PrefabData, &mut Effects),
         f: Field<'_>,
         key: &str,
         input: Blackboard,
@@ -520,7 +550,29 @@ impl Env {
             if let Some(read) = crate::parts::find(ENV_EXECUTORS, class) {
                 executors.push(read(&mut item)?);
             } else if let Some(read) = crate::parts::find(ENV_MANAGERS, class) {
-                managers.push(read(&mut item)?);
+                let mut manager = read(&mut item)?;
+                if let Manager::Ships(_, buffs) = &mut manager {
+                    let mut requests = vec![];
+                    item.each("_lhshipBuffs", &mut |row| {
+                        requests.push(buff::request(row, |_, _| {})?);
+                        Ok(())
+                    })?;
+                    let mut bb = defaults.clone();
+                    bb.assign(&input);
+                    *buffs = effects.compile(
+                        data,
+                        p,
+                        User {
+                            log,
+                            file: item.field.file,
+                            path: key,
+                        },
+                        &bb,
+                        &requests,
+                        &item,
+                    )?;
+                }
+                managers.push(manager);
             } else {
                 return Err(ty.unregistered(class));
             }

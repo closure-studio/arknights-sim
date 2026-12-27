@@ -86,13 +86,13 @@ pub struct Operation {
 pub(crate) struct CharacterData {
     pub class: Arc<dyn UnitClass>,
     pub member: Member,
+    pub alias: String,
     pub panel: Panel,
     /// What it is immune to by its data.
     pub immunities: Masks,
     pub side: PlayerSide,
     pub preset: bool,
     pub npc: bool,
-    pub alias: String,
     pub hidden: bool,
     pub excluded: bool,
     pub shared: Blackboard,
@@ -350,7 +350,7 @@ impl Loader<'_> {
             if t.resource {
                 return Err(fail(
                     "resource_stock",
-                    Rule::Cards("require mode stock and drop data (T14)"),
+                    Rule::Cards("require Sandbox resource stock and drop data"),
                 ));
             }
         }
@@ -388,6 +388,7 @@ impl Loader<'_> {
             overlap_board,
             replacements,
             member: m.clone(),
+            alias: m.character.clone(),
             panel,
             immunities: *immunities,
             combat,
@@ -397,7 +398,6 @@ impl Loader<'_> {
             sub_profession: row.sub_profession.into(),
             preset: false,
             npc: false,
-            alias: m.character.clone(),
             hidden: false,
             excluded: false,
             shared: Blackboard::default(),
@@ -450,7 +450,7 @@ pub(super) struct Slot<'a> {
     pub placed: Option<Placed>,
     pub initial: Option<i32>,
 }
-/// T14 selects the difficulty's table and training flag. An instance slot is never itself a card.
+/// The opening selects the difficulty's table and training flag. An instance slot is never itself a card.
 #[derive(Default)]
 pub(super) struct DeckInput<'a> {
     pub members: Vec<Slot<'a>>,

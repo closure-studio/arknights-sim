@@ -7,7 +7,7 @@ pub(crate) mod options;
 pub(crate) mod range;
 pub(super) mod selector;
 pub(super) mod sort;
-pub(super) mod tile;
+pub(crate) mod tile;
 pub(super) mod trigger;
 pub(super) mod validator;
 

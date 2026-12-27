@@ -20,7 +20,6 @@ pub(crate) struct RouteSpawn {
     pub managed: bool,
     pub dont_block_wave: bool,
     pub summon: bool,
-    pub disable_color: bool,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Grant {
@@ -107,14 +106,11 @@ impl B {
                 ..Default::default()
             };
             let Some(id) = self.spawn_enemy(s, key, Some(route), p.harmless, options) else {
-                continue;
+                return;
             };
-            if !self.unit(id).class.fixed_direction() {
-                continue;
+            if !self.set_fixed_direction(id, direction) {
+                return;
             }
-            self.unit_mut(id)
-                .own
-                .add(crate::parts::unit::followers::Direction(direction));
             self.set_position(id, self.enemy(p.host).map_position());
         }
     }
@@ -170,7 +166,6 @@ impl B {
             serial,
             summon: p.summon,
             always_killed: p.always_killed,
-            disable_born_tween_color: p.disable_color,
             ..Options::default()
         };
         let id = self.spawn_enemy(s, key, Some(route), p.harmless, options)?;
@@ -228,10 +223,13 @@ impl B {
         replace: Option<&str>,
         p: &RouteSpawn,
     ) -> Option<Vec<I>> {
-        let phase = self.pick_phase(s, key, Pick::Next(true))?;
-        if phase.actions.is_empty() {
+        let Some(phase) = self
+            .pick_phase(s, key, Pick::Next(true))
+            .filter(|p| !p.actions.is_empty())
+        else {
+            self.spawn_error(key);
             return None;
-        }
+        };
         let routes: Vec<_> = phase
             .actions
             .iter()
@@ -356,13 +354,6 @@ pub(crate) enum Path {
     Parameters {
         mask: u8,
     },
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "GameCity and FollowMyRoute pass the parameter record at 3056168 and 32AEDC8"
-        )
-    )]
     Follow {
         mask: u8,
         skip: bool,
@@ -391,8 +382,15 @@ pub(crate) struct Delayed {
     pub grant: Option<Grant>,
 }
 
+impl B {
+    /// Both tile and follow requests belong to the scheduler stopped by 2A42554.
+    pub(crate) fn delay_summon(&mut self, s: Sid, p: Delayed) {
+        self.start_battle_coroutine(Some(self.scheduler(s).host), delayed(s, p));
+    }
+}
+
 /// First push captures the naked host, UID and origin, not a weak reference to be locked on every wake.
-pub(crate) fn delayed(s: Sid, p: Delayed) -> Routine {
+fn delayed(s: Sid, p: Delayed) -> Routine {
     let mut uid = None;
     let mut origin = None;
     Routine::new(move |b| {

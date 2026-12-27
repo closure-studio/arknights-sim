@@ -1,4 +1,7 @@
 //! GlobalEnvSystemController. Dictionary slots determine traversal, not key order (2811598).
+mod bindings;
+#[cfg(test)]
+mod tests;
 use super::{
     BattleController as B,
     scheduler::{MAIN, Pick},
@@ -19,7 +22,7 @@ pub(super) struct Environments {
     slots: Vec<Option<System>>,
     free: Vec<usize>,
     next: u32,
-    marks: BTreeMap<(i32, i32), Vec<(i32, Fp)>>,
+    marks: BTreeMap<(i32, i32), i32>,
     circuits: [Vec<(ObjectPtr, i32)>; 2],
     links: BTreeMap<u32, ObjectPtr>,
     rain: Vec<Registration>,
@@ -52,6 +55,7 @@ struct System {
     uid: u32,
     def: Arc<Env>,
     board: BoardRef,
+    bindings: bindings::Bindings,
     listeners: Vec<(BattleEvent, Listener)>,
 }
 impl B {
@@ -161,9 +165,13 @@ impl B {
             .find(|e| e.def.key == key)
     }
     pub(crate) fn ensure_environment(&mut self, key: &str) {
+        self.ensure_environment_with(key, None);
+    }
+    pub(crate) fn ensure_environment_with(&mut self, key: &str, input: Option<&BoardRef>) {
         if self.env(key).is_none() {
             if let Some(def) = self.stage().effects.on_demand.get(key).cloned() {
-                self.create_env(def, None);
+                let board = input.map(|v| self.boards.get(v).clone());
+                self.create_env(def, board.as_ref());
             }
         }
     }
@@ -205,7 +213,7 @@ impl B {
     pub(crate) fn env_board(&self, key: &str) -> Option<&BoardRef> {
         self.env(key).map(|s| &s.board)
     }
-    fn create_env(&mut self, def: Arc<Env>, input: Option<&Blackboard>) -> u32 {
+    pub(super) fn create_env(&mut self, def: Arc<Env>, input: Option<&Blackboard>) -> u32 {
         let mut values = def.defaults.clone();
         values.assign(input.unwrap_or(&def.input));
         let board = self.boards.insert(values);
@@ -213,6 +221,17 @@ impl B {
         let uid = self.environments.next;
         let mut listeners = vec![];
         for manager in &def.managers {
+            if matches!(manager, Manager::Stones { .. }) {
+                for event in [BattleEvent::UnitBorn, BattleEvent::UnitFinish] {
+                    let cb: Listener = Arc::new(move |b, (unit, _)| {
+                        if let Some(id) = unit {
+                            b.stone_changed(uid, id, event == BattleEvent::UnitBorn);
+                        }
+                    });
+                    self.events.listen(event, false, &cb);
+                    listeners.push((event, cb));
+                }
+            }
             for (event, signal) in manager.events() {
                 let signal = signal.clone();
                 let cb: Listener =
@@ -227,6 +246,7 @@ impl B {
             def.key
         );
         let s = Some(System {
+            bindings: Default::default(),
             collected: Fp::from(0),
             fever: None,
             uid,
@@ -281,10 +301,10 @@ impl B {
     pub(crate) fn port_ship(&mut self, key: &str, port: InstanceId, spawn: bool) -> bool {
         use super::scheduler::summon::RouteSpawn;
         use crate::stage::{map::MotionMode, route::RouteData};
-        let Some(enemy) = self.env(key).and_then(|e| {
+        let Some((enemy, buffs, board)) = self.env(key).and_then(|e| {
             e.def.managers.iter().find_map(|m| {
-                if let Manager::Ships(k) = m {
-                    Some(k.clone())
+                if let Manager::Ships(k, buffs) = m {
+                    Some((k.clone(), buffs.clone(), e.board.clone()))
                 } else {
                     None
                 }
@@ -338,7 +358,7 @@ impl B {
         }
         data.checkpoints.reverse();
         let route = self.generate_route(data);
-        self.spawn_with_host_route(
+        let Some(ship) = self.spawn_with_host_route(
             MAIN,
             &enemy,
             route,
@@ -348,8 +368,21 @@ impl B {
                 ..Default::default()
             },
             None,
-        )
-        .is_some()
+        ) else {
+            return false;
+        };
+        // 29207A0..A00: host at departure, buff source at the destination.
+        let source = self
+            .units_on(end)
+            .into_iter()
+            .filter(|&id| {
+                !self.is_enemy(id) && self.character_data(id).tags.iter().any(|t| t == "LHPORT")
+            })
+            .last();
+        for buff in buffs {
+            self.new_buff_from_boards(ship, source, &buff, &board, None, None);
+        }
+        true
     }
     pub(crate) fn trigger_env(&mut self, key: &str, signal: &str, unit: Option<InstanceId>) {
         if let Some(uid) = self.env(key).map(|e| e.uid) {
@@ -414,9 +447,9 @@ impl B {
             .slots
             .iter()
             .flatten()
-            .map(|s| (s.def.clone(), s.board.clone()))
+            .map(|s| (s.uid, s.def.clone(), s.board.clone()))
             .collect();
-        for (def, board) in &snapshot {
+        for (uid, def, board) in &snapshot {
             for manager in &def.managers {
                 let bb = self.boards.get(board);
                 let elapsed = match manager {
@@ -445,17 +478,12 @@ impl B {
                         self.prune_rain();
                         continue;
                     }
-                    Manager::TileMark => {
-                        self.environments.marks.retain(|_, list| {
-                            list.retain_mut(|(_, remaining)| {
-                                if *remaining < Fp::from(0) {
-                                    return true;
-                                }
-                                *remaining = *remaining - dt;
-                                *remaining > Fp::from(0)
-                            });
-                            !list.is_empty()
-                        });
+                    Manager::TileMark(settings) => {
+                        self.tick_marks(*uid, settings, dt);
+                        continue;
+                    }
+                    Manager::Stones { trigger, .. } => {
+                        self.tick_stones(*uid, trigger);
                         continue;
                     }
                     _ => continue,
@@ -469,32 +497,29 @@ impl B {
                 }
             }
         }
-        for (def, board) in snapshot.iter().rev() {
+        for (_, def, board) in snapshot.iter().rev() {
             if def.release.is_some_and(|release| release(self, board)) {
                 self.remove_env(&def.key);
             }
         }
     }
     pub(crate) fn unmark_grid(&mut self, grid: Grid, mask: i32) {
-        if let Some(marks) = self.environments.marks.get_mut(&(grid.row, grid.col)) {
-            for (value, _) in marks.iter_mut() {
-                *value &= !mask;
-            }
-            marks.retain(|(m, _)| *m != 0);
+        if let Some(value) = self.environments.marks.get_mut(&(grid.row, grid.col)) {
+            *value &= !mask;
         }
     }
-    pub(crate) fn mark_grid(&mut self, grid: Grid, value: i32, time: Fp) {
-        self.environments
+    pub(crate) fn mark_grid(&mut self, grid: Grid, value: i32) {
+        *self
+            .environments
             .marks
             .entry((grid.row, grid.col))
-            .or_default()
-            .push((value, time));
+            .or_default() |= value;
     }
     pub(crate) fn tile_marked(&self, grid: Grid, mask: i32) -> bool {
         self.environments
             .marks
             .get(&(grid.row, grid.col))
-            .is_some_and(|v| v.iter().any(|(m, _)| m & mask != 0))
+            .is_some_and(|v| v & mask != 0)
     }
     // 27E7BF4 / 27E83C4: the identity of a route is its source tile and facing.
     pub(crate) fn set_circuit(&mut self, id: InstanceId, on: bool) {

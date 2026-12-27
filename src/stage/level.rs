@@ -492,6 +492,8 @@ pub struct Stage {
     pub(crate) random_seed: i32,
     pub(crate) map: TileMap,
     pub(crate) handbooks: super::schedule::Handbooks,
+    pub(crate) schedule: super::schedule::Definitions,
+    pub(crate) vase_enemy_count: Option<i32>,
     pub(crate) waves: Vec<Wave>,
     pub(crate) branches: Branches,
     pub(crate) routes: Routes,
@@ -544,13 +546,13 @@ impl Stage {
         let mut rules = Rules::default();
         let parsed = rules.load(&mut level, input);
         let mode = if input.mode > 26 { 0 } else { input.mode };
-        if crate::parts::schedule::game_mode(i32::from(mode)).is_none() {
+        let schedule = super::schedule::definitions(i32::from(mode)).ok_or_else(|| {
             log.refuse(
                 file,
                 format!("input.mode {mode}"),
                 Scope("require an implemented battle mode"),
-            );
-        }
+            )
+        });
         let presentation = input.story.commands(log, file);
         let bgm = level
             .get("bgmEvent")
@@ -599,18 +601,34 @@ impl Stage {
             rules.map(map, waves);
         }
         let routes = level.get("routes").and_then(|f| f.items());
+        let bosses = mode == 5
+            && waves.as_ref().is_ok_and(|rows| {
+                rows.iter()
+                    .any(|w| w.advanced_wave_tag.as_deref() == Some("bosswave"))
+            });
+        if mode == 5 && !bosses {
+            log.refuse(
+                file,
+                "waves[].advancedWaveTag",
+                Levels("BossRush requires a bosswave"),
+            );
+        }
         let branches = branches(level.optional("branches"));
         let extra = level
             .optional("extraRoutes")
             .filter(|v| !v.value.is_null())
             .map_or(Ok(Vec::new()), |f| {
-                every(f.items()?.map(|r| read_route(r, map.as_ref().ok(), true)))
+                every(
+                    f.items()?
+                        .map(|r| read_route(r, map.as_ref().ok(), true, bosses)),
+                )
             });
         let refs = level.get("enemyDbRefs");
         let own = level.optional("enemies");
         level.close();
 
         let mut spawns = BTreeSet::<&str>::new();
+        let mut required = BTreeSet::new();
         let mut used = BTreeSet::new();
         for action in waves
             .iter()
@@ -624,45 +642,24 @@ impl Stage {
             if action.action_type == 0 {
                 if let Some(key) = action.key.as_deref().filter(|k| !k.is_empty()) {
                     spawns.insert(key);
+                    required.insert(action.route_index as usize);
                 }
             }
         }
         let routes: Result<Vec<_>> = routes.map(|routes| {
-            let read = |(index, route)| read_route(route, map.as_ref().ok(), used.contains(&index));
+            let read = |(index, route)| {
+                read_route(route, map.as_ref().ok(), used.contains(&index), bosses)
+            };
             routes.enumerate().map(read).collect()
         });
         let listed = routes.as_ref().map_or(&[][..], |routes| routes);
         let missing = |&i: &usize| matches!(listed.get(i), None | Some(Ok(None)));
-        if routes.is_ok() && used.iter().any(missing) {
+        if routes.is_ok() && required.iter().any(missing) {
             let path = "waves[].fragments[].actions[].routeIndex";
             let rule = "SPAWN requires an existing WALK or FLY route";
             log.refuse(file, path, Data(rule));
         }
-        for a in branches
-            .iter()
-            .flat_map(|v| v.values())
-            .flatten()
-            .flat_map(|p| &p.actions)
-        {
-            if matches!(a.action_type, 0 | 1)
-                && extra.as_ref().is_ok_and(|routes| {
-                    routes
-                        .get(a.route_index as usize)
-                        .is_none_or(Option::is_none)
-                })
-            {
-                log.refuse(
-                    file,
-                    "branches[].phases[].actions[].routeIndex",
-                    Data("require an existing extra route"),
-                );
-            }
-            if a.action_type == 0 {
-                if let Some(key) = a.key.as_deref().filter(|k| !k.is_empty()) {
-                    spawns.insert(key);
-                }
-            }
-        }
+        // A branch can supply a route alone (3362538); only dispatch resolves its spawn key.
         // Collect script names even if one of the corresponding bodies cannot be assembled.
         let enemy_keys = refs
             .as_ref()
@@ -781,16 +778,35 @@ impl Stage {
             let route = route.map(|data| own.generate(&map, data));
             own.extra.push(route);
         }
+        let effects = effects?;
+        let vase_enemy_count = if effects
+            .env
+            .iter()
+            .flat_map(|e| &e.managers)
+            .any(|m| matches!(m, effects::Manager::Vase))
+        {
+            Some(input.vase_enemy_count.filter(|n| *n >= 0).ok_or_else(|| {
+                log.refuse(
+                    file,
+                    "input.vase_enemy_count",
+                    Levels("require the enemy count from Act1Vase placement"),
+                )
+            })?)
+        } else {
+            None
+        };
         Ok(Self {
             stage_id: stage_id.into(),
             rules,
-            effects: Arc::new(effects?),
+            vase_enemy_count,
+            effects: Arc::new(effects),
             scripts: scripts?,
             stories,
             story_state: input.story.clone(),
             presentation: presentation?,
             operas: operas?,
             presets,
+            schedule: schedule?,
             campaign: data.stages[stage_id]["stageType"] == "CAMPAIGN",
             quiet_finish: data.quiet_finish.contains(stage_id),
             bgm: bgm?,
@@ -1077,7 +1093,12 @@ fn vector(f: Field<'_>) -> Result<(f32, f32)> {
 
 /// What only a `used` route is asked for does not keep another one from loading. Without a `map` its
 /// positions are not checked.
-fn read_route(f: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Option<RouteData>> {
+fn read_route(
+    f: Field<'_>,
+    map: Option<&TileMap>,
+    used: bool,
+    bosses: bool,
+) -> Result<Option<RouteData>> {
     if f.value.is_null() {
         return Ok(None);
     }
@@ -1105,7 +1126,7 @@ fn read_route(f: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<Option<
         if cps.value.is_null() {
             return Ok(Vec::new());
         }
-        every(cps.items()?.map(|cp| checkpoint(cp, map, used)))
+        every(cps.items()?.map(|cp| checkpoint(cp, map, used, bosses)))
     });
     let Some(mode) = mode? else {
         return Ok(None);
@@ -1132,13 +1153,21 @@ fn position(o: &mut Object<'_>, name: &str, map: Option<&TileMap>) -> Result<Gri
     Ok(position)
 }
 
-fn checkpoint(item: Field<'_>, map: Option<&TileMap>, used: bool) -> Result<CheckpointData> {
+fn checkpoint(
+    item: Field<'_>,
+    map: Option<&TileMap>,
+    used: bool,
+    bosses: bool,
+) -> Result<CheckpointData> {
     let mut cp = item.object()?;
     let kind = cp.get("type").and_then(|ty| {
         let kind = ty.int()?;
         let rule = "require a registered checkpoint";
         if used && kind == 9 {
-            ty.check(false, Levels("require BossRush wave tracking (T14)"));
+            ty.check(
+                bosses,
+                Levels("require BossRush mode and a bosswave source"),
+            );
         }
         let known = !used || crate::parts::checkpoint::class(kind).is_some();
         ty.require(known, Enemies(rule))?;
@@ -1178,7 +1207,8 @@ fn shipped_scheduler_checkpoints_select_their_classes() {
             checkpoint(
                 Field::root(log, &file, &data["routes"][r]["checkpoints"][i]),
                 None,
-                kind != 9,
+                true,
+                kind == 9,
             )
         })
         .unwrap();
@@ -1243,7 +1273,7 @@ fn a_route_is_what_its_level_says() {
     own["visitEveryTileCenter"] = true.into();
     own["spawnOffset"] = vector(0., 1.);
     own["spawnRandomRange"] = vector(-1., 0.5);
-    let route = read_route(Field::root(&log, &file, &own), None, true)
+    let route = read_route(Field::root(&log, &file, &own), None, true, false)
         .unwrap()
         .unwrap();
     assert_eq!((route.diagonal, route.every_tile_center), (false, true));

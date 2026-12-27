@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 enum Control {
+    Activate(String, String),
     Finish(GameResult),
     Win,
     Block(Arc<str>, bool),
@@ -34,6 +35,12 @@ enum Control {
 }
 use Control::*;
 type Part = Result<Box<dyn ActionNode>>;
+pub(in crate::parts) fn activate(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Part {
+    Ok(Box::new(Activate(
+        o.string("_instAlias")?.into(),
+        o.string("_hiddenCardKey")?.into(),
+    )))
+}
 pub(in crate::parts) fn finish(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Part {
     Ok(Box::new(Finish(one_of(
         o,
@@ -113,6 +120,7 @@ pub(in crate::parts) fn summon(
     site: &mut Site<'_, '_>,
     survival: bool,
 ) -> Part {
+    o.ignore(crate::read::Unused::Battle, &["_disableBornTweenColor"]);
     let raw = o.get("_buffToEnemy")?;
     let buff = if raw.value["buffKey"].as_str().is_some_and(|k| !k.is_empty()) {
         Some(super::buff::new_buff(
@@ -129,7 +137,6 @@ pub(in crate::parts) fn summon(
             harmless: o.bool("_unharmful")?,
             always_killed: o.bool("_alwaysCountAsKilled")?,
             managed: o.bool("_managedByScheduler")?,
-            disable_color: o.bool("_disableBornTweenColor")?,
             summon: true,
             dont_block_wave: true,
         },
@@ -204,14 +211,13 @@ impl ActionNode for BranchSpawn {
             attach(b, id);
             true
         };
-        if self.all && index > 0 {
+        if self.all {
             for i in 0..index {
                 spawn(b, i);
             }
-            true
-        } else {
-            spawn(b, index)
         }
+        // 32ADDCC: only the last call determines the result.
+        spawn(b, index)
     }
 }
 
@@ -272,6 +278,10 @@ impl ActionNode for Control {
                     b.generate_route(data)
                 };
                 b.reassign_route(id, route, 0);
+            }
+            Activate(ref default, ref reason) => {
+                let alias = b.board(board).text("alias").unwrap_or(default).to_owned();
+                return !alias.is_empty() && b.activate_predefined(&alias, reason);
             }
             Finish(result) => b.finish_game(result, false, None),
             // 3350180: the script node of the same name does not have this gate.

@@ -218,16 +218,28 @@ impl BattleController {
             self.set_side_cost(side, value + 1);
         }
     }
-    pub(crate) fn multiply_cost_period(&mut self, id: InstanceId, factor: f32) {
+    pub(crate) fn multiply_cost_period(&mut self, id: InstanceId, factor: f32) -> bool {
+        if !self.is_playing() {
+            return false;
+        }
         let side = self.unit(id).player_side;
         // 2733680 multiplies the shared float option before converting it for this timer.
         let game = self.running_game();
         game.players.cost_period *= factor;
         let period = Fp::from_float(game.players.cost_period);
         game.player_mut(side).timer.keep_progress(period);
+        true
     }
     /// The priority queue inserts before equal entries (2731784, 800E938).
-    pub(crate) fn modify_cost_timer(&mut self, id: InstanceId, rate: Option<(i32, f32, bool)>) {
+    pub(crate) fn modify_cost_timer(
+        &mut self,
+        id: InstanceId,
+        rate: Option<(i32, f32, bool)>,
+    ) -> bool {
+        // Only the adding asks for it (2733D90), not the removal (2734040).
+        if rate.is_some() && !self.is_playing() {
+            return false;
+        }
         let side = self.unit(id).player_side;
         let source = ObjectPtr::new(self, id);
         let mut rates = std::mem::take(&mut self.running_game().player_mut(side).rates);
@@ -248,7 +260,7 @@ impl BattleController {
             rates.retain(|r| r.source != source || r.source.lock(self).is_none());
             if rates.len() == before {
                 self.running_game().player_mut(side).rates = rates;
-                return;
+                return false;
             }
         }
         let g = self.running_game();
@@ -260,5 +272,6 @@ impl BattleController {
         let p = g.player_mut(side);
         p.timer.keep_progress(Fp::from_float(period));
         p.rates = rates;
+        true
     }
 }

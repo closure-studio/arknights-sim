@@ -576,6 +576,9 @@ fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
     assert!(!b.predefined(Some("char_284_spot"), true));
     assert!(b.predefined(Some("guard"), true));
     let old = b.bottom(ROAD).unwrap();
+    // 2B70E58: activated while playing, before even the first tick.
+    assert_eq!(b.fixed_frame_cnt(), 0);
+    assert_eq!(b.character(old).state(), crate::entity::Character::BORN);
     assert!(b.character(old).predefined);
     assert_eq!(b.character(old).deploy_cost, 0);
     assert!(b.predefined(Some("guard"), false));

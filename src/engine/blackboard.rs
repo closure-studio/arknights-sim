@@ -227,25 +227,32 @@ pub(crate) fn addressed<'a>(key: &'a str, talent: &str) -> Option<&'a str> {
 
 fn entries(field: &Field<'_>) -> Result<Blackboard> {
     let mut hidden = Vec::new();
+    let mut skipped = 0;
     let entries = every(field.indexed()?.enumerate().map(|(i, entry)| {
         let mut pair = entry.object()?;
         let key = pair.get("key").and_then(|key| {
-            let name = key.string()?;
+            // _TryGetNumber (4351BA0) cannot match a null key (crgun's biu).
+            let Some(name) = key.nullable_string()? else {
+                return Ok(None);
+            };
             // The client compares keys by culture, which only agrees with bytes for these.
             key.require(
                 !name.is_empty() && name.bytes().all(|b| matches!(b, b' '..=b'~')),
                 Data("require a nonempty printable ASCII key"),
             )?;
-            Ok(name)
+            Ok(Some(name))
         });
+        if matches!(key, Ok(None)) {
+            skipped += 1;
+        }
         let text = pair.optional("valueStr");
         let text = text.map_or(Ok(None), |text| text.nullable_string());
         let value = text.and_then(|text| match text.filter(|s| !s.is_empty()) {
             Some(text) => {
                 if let Some(number) = pair.optional("value") {
                     let n = number.float()?;
-                    if n != 0. {
-                        hidden.push((i, n));
+                    if n != 0. && matches!(key, Ok(Some(_))) {
+                        hidden.push((i - skipped, n));
                     }
                 }
                 Ok(BlackboardValue::String(text.into()))
@@ -253,9 +260,10 @@ fn entries(field: &Field<'_>) -> Result<Blackboard> {
             None => Ok(BlackboardValue::Number(pair.float("value")?)),
         });
         pair.close();
-        Ok((key?.into(), value?))
+        let value = value?;
+        Ok(key?.map(|k| (k.into(), value)))
     }))?;
-    Ok(Blackboard(entries, hidden))
+    Ok(Blackboard(entries.into_iter().flatten().collect(), hidden))
 }
 
 #[cfg(test)]

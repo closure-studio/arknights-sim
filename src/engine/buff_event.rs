@@ -195,7 +195,7 @@ events! {
     53 EndPulling "ON_END_PULLING" HEARD Pushed [Target] 0 Nothing None;
     54 BlockDamage "ON_BLOCK_DAMAGE" HEARD Owner [Modifier] 2 Modifier None;
     55 OwnerOverlapped "ON_OWNER_OVERLAPPED" HEARD Pushed [Target] 0 Nothing None;
-    56 BossWaveWillStart "ON_BOSS_WAVE_WILL_START" HEARD Pushed [] 0 Nothing Some("boss rush");
+    56 BossWaveWillStart "ON_BOSS_WAVE_WILL_START" HEARD Pushed [] 0 Nothing None;
     57 LegionModeDrawCard "ON_LEGION_MODE_DRAW_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
     58 LegionModeRefreshCard "ON_LEGION_MODE_REFRESH_CARD" HEARD Pushed [] 0 Nothing Some("legion mode");
     59 MotionModeChanged "ON_MOTION_MODE_CHANGED" HEARD Owner [] 0 Nothing None;

@@ -1,0 +1,5 @@
+{"_commands":[{"key":"A","duration":0.1,"operaNodes":[
+  {"$type":"SetSpawnEnemyAllowance","_preDelay":0,"_isEnableSpawnEnemy":false},
+  {"$type":"SetSpawnEnemyAllowance","_preDelay":0.1,"_isEnableSpawnEnemy":true},
+  {"$type":"TriggerEnvSystemOpera","_preDelay":0.3,"_envKey":"bindings"}
+]}]}

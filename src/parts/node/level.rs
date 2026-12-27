@@ -58,6 +58,14 @@ enum Node {
     Mode(i32),
     MapTags(Vec<String>),
     SetTag(String, bool),
+    Env {
+        key: String,
+        target: super::ActionTargetType,
+        load: bool,
+        event: Option<String>,
+        pass: bool,
+        result: bool,
+    },
     Signal(bool, bool),
     Grade(
         crate::engine::context::ActionTargetType,
@@ -238,6 +246,26 @@ pub(in crate::parts) fn set_tag(
         o.bool("_isSet")?,
     )))
 }
+pub(in crate::parts) fn trigger_env(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let key = o.string("_envKey")?.to_owned();
+    let load = o.truth("_tryRuntimeLoad")?;
+    if load {
+        site.t.environments.insert(key.clone());
+    }
+    let event = o.truth("_triggerWithEvent")?;
+    let name = o.string("_eventName")?.to_owned();
+    Ok(Box::new(Node::Env {
+        key,
+        load,
+        target: super::target(o, "_target")?,
+        event: event.then_some(name),
+        pass: o.truth("_triggerWithBlackboard")?,
+        result: o.truth("_readResultFromBlackboard")?,
+    }))
+}
 pub(in crate::parts) fn signal(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
@@ -339,6 +367,28 @@ impl ActionNode for Node {
                     b.remove_globals_by_alias(&alias);
                 }
                 return true;
+            }
+            Self::Env {
+                key,
+                target,
+                load,
+                event,
+                pass,
+                result,
+            } => {
+                if *load {
+                    b.ensure_environment_with(key, src);
+                }
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                if b.env_board(key).is_none() {
+                    return false;
+                }
+                let board = src.filter(|_| *pass && event.is_some());
+                b.trigger_unit_env(key, event.as_deref(), id, board);
+                return !*result
+                    || board.is_none_or(|v| b.board(Some(v)).number("value").unwrap_or(1.) > 0.);
             }
             Self::Signal(appear, optional) => {
                 let key = if *appear {

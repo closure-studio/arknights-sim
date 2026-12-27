@@ -17,6 +17,8 @@ pub(crate) struct BattleInput<'a> {
     pub runes: &'a [Value],
     pub crisis_v2: &'a [Value],
     pub story: &'a StoryState,
+    // 2814F14: number returned by the vase placement, not the scheduler's spawn count.
+    pub vase_enemy_count: Option<i32>,
     pub auto_replay: bool,
 }
 #[derive(Default, Clone)]
@@ -43,6 +45,7 @@ impl<'a> BattleInput<'a> {
             diff_group: 0,
             runes: &[],
             crisis_v2: &[],
+            vase_enemy_count: None,
             auto_replay: true,
         }
     }

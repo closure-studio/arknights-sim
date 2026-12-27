@@ -691,7 +691,7 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
     } = &reference.header;
     let stage = Run::load(data, stage_id, prefabs, input).map_err(ReplayError::Load)?;
     let end = reference.records.last().map_or(0, |r| r.frame);
-    let mut battle = BattleController::new(*seed);
+    let mut battle = BattleController::with_game_mode(stage.stage.schedule.mode.clone(), *seed, 0);
     battle.record_trace();
     battle
         .start_recording_at(Arc::new(stage), *counter)

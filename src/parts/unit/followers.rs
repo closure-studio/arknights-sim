@@ -64,12 +64,25 @@ impl UnitClass for Follower {
 pub(crate) struct Direction(pub crate::math::Vec2);
 
 #[derive(Debug)]
-pub(super) struct Fixed;
+pub(super) struct Act3FunProjectile;
+impl UnitClass for Act3FunProjectile {
+    fn base(&self) -> Option<&dyn UnitClass> {
+        Some(&Fixed)
+    }
+}
+#[derive(Debug)]
+struct Fixed;
 impl UnitClass for Fixed {
     fn base(&self) -> Option<&dyn UnitClass> {
         Some(&EnemyClass)
     }
-    fn fixed_direction(&self) -> bool {
+    fn set_fixed_direction(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        direction: crate::math::Vec2,
+    ) -> bool {
+        b.unit_mut(id).own.add(Direction(direction));
         true
     }
     /// 2BA4D9C: no pathfinding or steering. Leaving the map is an exit.

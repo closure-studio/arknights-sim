@@ -33,12 +33,38 @@ use super::node::unit::{
 };
 use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
 use super::projectile::read::{self as projectile, ShotPart};
+use super::schedule::{BossRush, DefaultWaves, Dialog, boss_groups, random_groups};
 use super::target::range::{self, RangeReader};
 use super::target::selector::{self, SelectorReader};
 use super::target::trigger::{self, TriggerReader};
 use super::target::validator::{self, ValidatorReader};
 use super::target::{sort, tile};
 use crate::engine::{BattleController, InstanceId, Reference, Sort, TileFilter, Weights};
+use crate::engine::{
+    DefaultGameMode, GameMode,
+    scheduler::{Preprocess, WaveHandler, WavePlugin},
+};
+
+type Factory<T> = fn() -> std::sync::Arc<T>;
+pub(crate) const MODES: &[(i32, Factory<dyn GameMode>)] = &[
+    (0, || std::sync::Arc::new(DefaultGameMode)),
+    (5, || std::sync::Arc::new(BossRush)),
+];
+pub(crate) const PREPROCESSORS: &[(&str, Preprocess)] = &[
+    ("BossRushSchedulerPreprocessor", |b, waves, _| {
+        boss_groups(b, waves)
+    }),
+    ("DefaultSchedulerPreprocessor", |_, _, _| {}),
+    ("RandomGroupSchedulerPreprocessor", |b, waves, _| {
+        random_groups(b, waves)
+    }),
+];
+pub(crate) const HANDLERS: &[(&str, &dyn WaveHandler)] = &[
+    ("DefaultWaveHandler", &DefaultWaves),
+    ("BossrushGameModeWaveHandler", &BossRush),
+];
+pub(crate) const PLUGINS: &[(&str, Factory<dyn WavePlugin>)] =
+    &[("DialogController", || std::sync::Arc::new(Dialog))];
 
 use super::enemy::skill as enemy;
 use super::node::{card as card_node, card_buff, schedule, summon};
@@ -164,6 +190,9 @@ nodes! {
     ("RemoveGameFinishBlockerByKey",|o,_|schedule::block(o,false)),
     ("FinishGame",schedule::finish),
     ("WinGame",schedule::win),
+    ("ActivePredifinedInst",schedule::activate),
+    ("SummonEnemiesFollowMyRoute",|o,s| summon::follow(o,s,false)),
+    ("SummonEnemiesFollowMyRouteWithBuff",|o,s| summon::follow(o,s,true)),
     ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
@@ -196,6 +225,7 @@ nodes! {
     ("FilterGameMode",super::node::level::mode),
     ("CheckConatinsMapTags",super::node::level::tags),
     ("SetRuntimeMapTag",super::node::level::set_tag),
+    ("TriggerEnvSystem",super::node::level::trigger_env),
     ("RaiseDialogue",super::node::level::signal),
     ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysNext", always_next),

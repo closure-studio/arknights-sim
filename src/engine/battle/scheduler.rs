@@ -13,7 +13,6 @@ use crate::engine::{
     heap::{Handle, Heap},
     wait_while_fixed, wait_while_for_fixed_seconds,
 };
-use crate::parts::schedule;
 use crate::stage::enemy::EnemyEntry;
 use crate::stage::schedule::{Action, Fragment, Wave};
 use crate::trace::Event;
@@ -52,7 +51,6 @@ pub(crate) trait WavePlugin: Send + Sync + UnwindSafe + RefUnwindSafe {
 pub(crate) struct Snapshot {
     pub wave_start: Fp,
     pub fragment_start: Fp,
-    pub action_start: f32,
     pub layer: PlayerSide,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -86,7 +84,6 @@ pub(crate) struct Scheduler {
     index: Sid,
     necessary: bool,
     state: State,
-    start_frame: u32,
     host: CoroutineHost,
     handle: Option<CoroutineId>,
     handler: &'static dyn WaveHandler,
@@ -99,6 +96,7 @@ pub(crate) struct Scheduler {
     pub final_enemies: Vec<I>,
     pub total: i32,
     pub completed_waves: i32,
+    pub boss: BossWaves,
     pub serial: u32,
     pub counts: ledger::Counts,
     reservations: ledger::Reservations,
@@ -114,6 +112,13 @@ pub(crate) struct Scheduler {
     pub allow_summon: bool,
     immediate_skip: bool,
     pub blockers: BTreeMap<Arc<str>, i32>,
+}
+#[derive(Clone, Default)]
+pub(crate) struct BossWaves {
+    pub starts: Vec<i32>,
+    pub current: i32,
+    pub bonus: bool,
+    pub recycle: BTreeMap<i32, Vec<crate::engine::ObjectPtr>>,
 }
 #[derive(Clone)]
 pub(crate) struct EnemyItem {
@@ -133,7 +138,6 @@ impl Scheduler {
             bound: false,
             handle: None,
             state: State::NotStarted,
-            start_frame: 0,
             plugins: vec![],
             waves: vec![],
             enabled: Default::default(),
@@ -142,6 +146,7 @@ impl Scheduler {
             final_enemies: vec![],
             total: 0,
             completed_waves: 0,
+            boss: Default::default(),
             serial: 0,
             counts: Default::default(),
             reservations: Default::default(),
@@ -190,13 +195,6 @@ impl Scheduler {
             (self.counts.killed as f32 / self.total as f32).clamp(0., 1.)
         }
     }
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Act1Vase and ArkDexCapture mode calls 2814FC0, 2D1C690"
-        )
-    )]
     pub fn add_total(&mut self, by: i32) {
         if by > 0 {
             self.total = self.total.wrapping_add(by);
@@ -221,6 +219,9 @@ impl Game {
     }
 }
 impl B {
+    pub(crate) fn critical_pause(&self) -> bool {
+        self.game().is_some_and(|g| g.driver.critical.is_some())
+    }
     pub(crate) fn scheduler(&self, s: Sid) -> &Scheduler {
         self.game()
             .unwrap()
@@ -288,21 +289,8 @@ impl B {
             })
         })
     }
-    pub(crate) fn reveal_cards(&mut self, alias: Option<&str>) -> bool {
-        let mut changed = false;
-        for side in self.active_sides() {
-            let cards = self
-                .hand(side)
-                .filter(|&c| alias.is_none_or(|key| self.card_data(c).alias == key))
-                .collect::<Vec<_>>();
-            for c in cards {
-                changed |= self.card_mut(c).reasons.remove("deck_default_hidden");
-            }
-        }
-        changed
-    }
-    pub(crate) fn activate_predefined(&mut self, alias: &str) -> bool {
-        let hidden = self.reveal_cards(Some(alias));
+    pub(crate) fn activate_predefined(&mut self, alias: &str, reason: &str) -> bool {
+        let hidden = self.reveal_cards(Some(alias), reason);
         let preset = self.predefined(Some(alias), true);
         if hidden != preset || (!hidden && self.mode.sandbox_presets()) {
             return true;
@@ -335,17 +323,20 @@ impl B {
                 continue;
             }
             let host = self.create_coroutine_host(true);
-            self.running_game().driver.slots.push(Scheduler::new(
-                &input,
-                host,
-                schedule::default_handler(),
-            ));
+            let handler = self.stage().schedule.handler;
+            self.running_game()
+                .driver
+                .slots
+                .push(Scheduler::new(&input, host, handler));
             if s == MAIN {
                 self.reset_scheduler(input);
             } else {
                 let pre = mode.sub_preprocessor(self, s);
                 self.setup_schedule(input, pre);
             }
+        }
+        if let Some(count) = self.stage().vase_enemy_count {
+            self.scheduler_mut(MAIN).add_total(count);
         }
         let completed = mode.scheduler_completed(self, Self::finish_schedule);
         self.running_game().driver.completed = completed;
@@ -423,13 +414,11 @@ impl B {
         }
     }
     pub(crate) fn start_scheduler(&mut self, s: Sid) {
-        let frame = self.fixed_frame_cnt();
         let sc = self.scheduler_mut(s);
         if sc.state != State::NotStarted {
             return;
         }
         sc.state = State::Running;
-        sc.start_frame = frame;
         sc.wave_enemies.clear();
         sc.final_enemies.clear();
         let host = sc.host;

@@ -1,5 +1,7 @@
 //! BattleController's global grants. An allocation identifies the recipient of a buff; the
 //! unit's data key, which can survive the allocation, identifies the recipient of a quota.
+#[cfg(test)]
+mod tests;
 use super::BattleController as B;
 use crate::engine::{BoardRef, BuffId, CardRef, Fp, InstanceId as Id, ObjectPtr, TargetOptions};
 use crate::entity::{AbilityBuff, card::Grant};
@@ -10,6 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(super) struct Globals {
     next: u32,
     list: Vec<Active>,
+    disabled: std::collections::BTreeSet<usize>,
 }
 #[derive(Clone)]
 struct Active {
@@ -55,6 +58,55 @@ impl Active {
     }
 }
 impl B {
+    // 2E409E4, 2E43A7C vs 2E442A0: a verification delegate is not a source callback.
+    pub(super) fn set_rune_runtime_enabled(
+        &mut self,
+        enabled: bool,
+        matches: &dyn Fn(&crate::engine::Blackboard) -> bool,
+    ) {
+        use crate::stage::effects::Switch;
+        let effects = self.stage().effects.clone();
+        for (index, switch) in effects.switches.iter().enumerate() {
+            let (board, source) = match *switch {
+                Switch::Environment(i) => (&effects.env[i].input, None),
+                Switch::Global(i) => {
+                    let g = &effects.globals[i];
+                    let source = self
+                        .globals
+                        .list
+                        .iter()
+                        .rev()
+                        .find(|a| g.selector.is_none() && Arc::ptr_eq(g, &a.data));
+                    if source.is_some() && !g.deck.is_empty() {
+                        continue;
+                    }
+                    (g.board.as_ref().unwrap(), source.map(|a| a.uid))
+                }
+            };
+            if !matches(board) || self.globals.disabled.contains(&index) != enabled {
+                continue;
+            }
+            if enabled {
+                self.globals.disabled.remove(&index);
+            } else {
+                self.globals.disabled.insert(index);
+            }
+            match (*switch, enabled) {
+                (Switch::Environment(i), false) => self.remove_env(&effects.env[i].key),
+                (Switch::Environment(i), true) => {
+                    self.create_env(effects.env[i].clone(), None);
+                }
+                (Switch::Global(_), false) => {
+                    if let Some(uid) = source {
+                        self.remove_global(uid);
+                    }
+                }
+                (Switch::Global(i), true) => {
+                    self.add_global(effects.globals[i].clone(), true);
+                }
+            }
+        }
+    }
     pub(crate) fn unit_key(&self, id: Id) -> &str {
         if self.is_enemy(id) {
             self.enemy(id).prefab_key()
