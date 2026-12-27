@@ -7,7 +7,7 @@ use crate::engine::{
 use crate::entity::{BuffTemplate, DamageType};
 use crate::parts::NODES;
 use crate::read::{LoadError, Table};
-use crate::stage::prefab::shipped::LEVEL_INPUTS;
+use crate::stage::{GameData, Parameters, UnitRef, prefab::shipped::LEVEL_INPUTS};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -22,6 +22,33 @@ fn talent(character: &str, candidate: usize) -> Blackboard {
         Blackboard::read(&Field::root(log, file, board))
     })
     .unwrap()
+}
+
+mod grants;
+
+fn skill(id: &str) -> Blackboard {
+    let file = Path::new("data/excel/skill_table.json");
+    Log::load(|log| {
+        let row = Table::new(file.into()).get(log, id)?.unwrap();
+        let level = row["levels"].as_array().unwrap().last().unwrap();
+        Blackboard::read(&Field::root(log, file, &level["blackboard"]))
+    })
+    .unwrap()
+}
+
+fn enemy(key: &str, talent: &str) -> Blackboard {
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    let row = DATA
+        .assemble(&LEVEL_INPUTS, UnitRef::Enemy { key, level: 0 })
+        .unwrap();
+    let Parameters::Enemy(data) = row.parameters else {
+        unreachable!()
+    };
+    data.talent.blackboard.talent(talent)
+}
+
+fn only(list: &mut Value, i: usize) {
+    *list = Value::Array(vec![list[i].take()]);
 }
 
 type Loaded = BTreeMap<String, BuffTemplate>;

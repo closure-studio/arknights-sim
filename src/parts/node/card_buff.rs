@@ -13,7 +13,7 @@ type Node = Result<Box<dyn ActionNode>>;
 struct Add {
     target: Target,
     linked: bool,
-    filter: Option<(i32, i32)>,
+    filter: Option<(Option<i32>, i32)>,
     inherit: bool,
     ratio: bool,
     hand: bool,
@@ -21,7 +21,7 @@ struct Add {
     limit: bool,
     life: i32,
 }
-fn read(v: &mut Object<'_>, linked: bool, filter: Option<(i32, i32)>) -> Node {
+fn read(v: &mut Object<'_>, linked: bool, filter: Option<(Option<i32>, i32)>) -> Node {
     let (to, inherit) = if linked || filter.is_some() {
         (Target::BuffOwner, true)
     } else {
@@ -68,7 +68,13 @@ pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     let mask = v.mask("_rarity", RARITIES)?;
     // 31CBD38 ORs the flags, including composite entries such as TOKEN, TRAP.
     let group = v.get("_profession")?.masks(PROFESSIONS)?;
-    read(v, false, Some((mask, group)))
+    read(v, false, Some((Some(mask), group)))
+}
+/// 31CA368 uses a single profession mask and never asks for rarity.
+pub(in crate::parts) fn profession(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::read::Fields;
+    let group = v.mask("_profession", crate::parts::target::options::PROFESSIONS)?;
+    read(v, false, Some((None, group)))
 }
 pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     read(v, true, None)
@@ -99,7 +105,8 @@ impl ActionNode for Add {
                 .hand(side)
                 .filter(|&c| {
                     let data = b.card_data(c);
-                    mask & (1 << data.rarity) != 0 && data.profession & !group == 0
+                    mask.is_none_or(|m| m & (1 << data.rarity) != 0)
+                        && data.profession & !group == 0
                 })
                 .collect();
             for c in cards {

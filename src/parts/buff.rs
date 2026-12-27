@@ -24,7 +24,7 @@ const STOPPERS: [(&str, Flag); 5] = [
 /// StatusResistable (cs 290029).
 const RESISTABLE: &[(&str, i32)] = &[("NO", 0), ("YES", 1), ("AUTOMATIC", 2)];
 const LIFE_TYPE: &[(&str, i32)] = &[("IMMEDIATELY", 0), ("LIMITED", 1), ("INFINITY", 2)];
-const OVERRIDE_TYPE: &[(&str, i32)] = &[
+pub(in crate::parts) const OVERRIDE_TYPE: &[(&str, i32)] = &[
     ("DEFAULT", 0),
     ("STACK", 1),
     ("UNIQUE", 2),

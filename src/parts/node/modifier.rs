@@ -22,6 +22,30 @@ enum OnModifier {
     Ensure(Option<String>),
     Cancel(CancelReason),
     HpFloor,
+    IsDamage,
+    Delta(TargetType, i32),
+}
+
+pub(in crate::parts) fn is_damage(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::IsDamage))
+}
+
+pub(in crate::parts) fn real_delta(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use TargetType::*;
+    let target = one_of(
+        n,
+        "_modifierTargetType",
+        &[
+            ("HP", Hp),
+            ("SP", Sp),
+            ("EP", Ep),
+            ("COST", Cost),
+            ("LIFE_POINT", LifePoint),
+        ],
+        Data("require HP, SP, EP, COST or LIFE_POINT"),
+    )?;
+    let op = crate::parts::target::tile::compare_type(n, "_condType")?;
+    Ok(Box::new(OnModifier::Delta(target, op)))
 }
 
 pub(in crate::parts) fn ensure(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -66,6 +90,13 @@ impl ActionNode for OnModifier {
     ) -> bool {
         let m = &mut s.modifier;
         match self {
+            // 3275DD0: cancellation doesn't change the damage type.
+            Self::IsDamage => return m.is_damage(),
+            // 32790EC: the recorded change includes shields and HP clamping.
+            Self::Delta(target, op) => {
+                return m.target_type() == *target
+                    && crate::parts::target::tile::compare(m.real_delta, *op, Fp::default());
+            }
             // 3278BC0: the next node still runs if cancellation was ignored.
             Self::Cancel(reason) => {
                 m.cancel(*reason);
