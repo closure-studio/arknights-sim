@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 mod boards;
+mod skills;
 mod units;
 
 const FILE: &str = "data/battle/buff_template_data.json";

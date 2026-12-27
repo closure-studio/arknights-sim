@@ -1,7 +1,7 @@
 use super::{Site, find, flag, one_of, target};
 use crate::engine::{
-    BattleController, By, EnemyState, Flag, Fp, PlayerSide, Reason,
-    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    BattleController, BlackboardValue, By, EnemyState, Flag, Fp, PlayerSide, Reason,
+    action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::{BattleSide, FLAGS};
@@ -35,6 +35,14 @@ enum Condition {
     Alive(Target),
     CanAttack(Target),
     Character(Target),
+    Family(i32),
+    SkillIndex(Target, i32, bool),
+    HasSp(Target, Comparison, String, i32),
+    AttackState(Target, bool),
+    HpTrigger(Target, Comparison, f32, Option<String>),
+    EnemyId(Target, Option<Vec<String>>, bool),
+    Group(Target, String),
+    EnemySkill(Target),
     Unbalanced(Target),
     Tag(Target, Option<String>, String),
     Profession(Target, i32, Option<String>),
@@ -179,6 +187,92 @@ pub(in crate::parts) fn character(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
     Ok(Box::new(Condition::Character(target(o, "_targetType")?)))
 }
 
+pub(in crate::parts) fn family(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    // Ability.FamilyGroupMask (cs 18880): ATTACK_OR_SKILL includes COMBAT.
+    let mask = one_of(
+        o,
+        "_familyGroupMask",
+        &[
+            ("NONE", 0),
+            ("ATTACK", 1),
+            ("COMBAT", 2),
+            ("ATTACK_OR_COMBAT", 3),
+            ("SKILL", 4),
+            ("ATTACK_OR_SKILL", 7),
+            ("TALENT", 8),
+            ("EXCEPT_GENERAL", 15),
+            ("GENERAL", 16),
+            ("ALL", 31),
+        ],
+        Data("require a FamilyGroupMask"),
+    )?;
+    Ok(Box::new(Condition::Family(mask)))
+}
+
+pub(in crate::parts) fn skill_index(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::SkillIndex(
+        target(o, "_ownerType")?,
+        o.int("_skillIndex")?,
+        o.bool("_checkTargetHost")?,
+    )))
+}
+
+pub(in crate::parts) fn has_sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::HasSp(
+        target(o, "_ownerType")?,
+        Comparison::read(o, "_condType")?,
+        o.word("_checkKey")?.unwrap_or_default(),
+        o.int("_checkHasSp")?,
+    )))
+}
+
+pub(in crate::parts) fn attack_state(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::AttackState(
+        target(o, "_ownerType")?,
+        o.bool("_isUnset")?,
+    )))
+}
+
+pub(in crate::parts) fn hp_trigger(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let min = if o.bool("_useMinHpRatio")? {
+        o.word("_minHpKey")?
+    } else {
+        o.ignore(Unused::Native, &["_minHpKey"]);
+        None
+    };
+    Ok(Box::new(Condition::HpTrigger(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.float("_hpRatioEachTime")?,
+        min,
+    )))
+}
+
+pub(in crate::parts) fn enemy_id(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let ids = if o.bool("_loadIdFromBb")? {
+        o.ignore(Unused::Native, &["_filterIds"]);
+        None
+    } else {
+        Some(o.words("_filterIds")?)
+    };
+    Ok(Box::new(Condition::EnemyId(
+        target(o, "_targetType")?,
+        ids,
+        o.bool("_isUnset")?,
+    )))
+}
+
+pub(in crate::parts) fn group(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Group(
+        target(o, "_targetType")?,
+        o.string("_groupTag")?.into(),
+    )))
+}
+
+pub(in crate::parts) fn enemy_skill(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::EnemySkill(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn unbalanced(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Unbalanced(target(o, "_targetType")?)))
 }
@@ -310,9 +404,17 @@ fn board_check(
     }))
 }
 
+fn hp_ratio(b: &BattleController, s: &Snapshot, who: Target) -> Option<Fp> {
+    let u = b.unit(b.action_target(s, who)?);
+    Some((u.hp / u.max_hp()).clamp(Fp::from(0), Fp::from(1)))
+}
+
 impl ActionNode for Condition {
     fn allowed_source(&self) -> SourceType {
-        ALL
+        match self {
+            Self::SkillIndex(..) | Self::HasSp(..) | Self::AttackState(..) => BUFF,
+            _ => ALL,
+        }
     }
 
     fn execute(
@@ -395,6 +497,75 @@ impl ActionNode for Condition {
             Self::Character(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id) && b.profession(id) & !639 == 0),
+            // 32CD73C / 9A19A78
+            Self::Family(mask) => s
+                .ability
+                .as_ref()
+                .is_some_and(|a| mask & (1 << b.ability(a).family as u32) != 0),
+            // 32EE824 / 2B7FE50: enemy hosts are looked up across both sides by allocation.
+            Self::SkillIndex(who, index, host) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let owner = if !host {
+                    Some(id)
+                } else if b.is_enemy(id) {
+                    let enemy = b.enemy(id);
+                    b.tables().all().iter().copied().find(|&unit| {
+                        enemy.options.summon
+                            && enemy.host_uid != 0
+                            && b.instance_uid(unit) == enemy.host_uid
+                    })
+                } else {
+                    b.fetch_host(id)
+                };
+                owner.is_some_and(|id| {
+                    b.is_character(id) && *index >= 0 && b.character_data(id).member.skill == *index
+                })
+            }
+            // 32D1300
+            Self::HasSp(who, cmp, key, fallback) => {
+                s.buff.is_some()
+                    && b.action_target(s, *who).is_some_and(|id| {
+                        cmp.test(
+                            b.unit(id).sp.value(),
+                            Fp::from(b.board(board).int(key).unwrap_or(*fallback)),
+                        )
+                    })
+            }
+            // 32F3FC4 / 2B5D9D8 / 2B7AE50
+            Self::AttackState(who, unset) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some_and(|u| {
+                    (u.machine.current() == crate::entity::Character::ATTACK) != *unset
+                }),
+            // 32DF9FC / 2B868AC: Entity.id is data.key, not the level alias.
+            Self::EnemyId(who, ids, unset) => b
+                .action_target(s, *who)
+                .filter(|&id| b.is_enemy(id))
+                .is_some_and(|id| {
+                    let key = b.unit_key(id);
+                    let found = match ids {
+                        None => b.board(board).text("enemy_key") == Some(key),
+                        Some(ids) => ids.iter().any(|k| k == key),
+                    };
+                    found != *unset
+                }),
+            // 32D9578: tag only gates the lookup. CheckGroupTag uses the literal, not token filter tags.
+            Self::Group(who, tag) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_character(id)
+                    && !b.board(board).text("tag").unwrap_or(tag).is_empty()
+                    && b.character_data(id).tags.contains(tag)
+            }),
+            // 32EE5D0 / 2B7FD40: check every skill, even one no longer selected by the mode.
+            Self::EnemySkill(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_enemy(id)
+                    && b.enemy(id)
+                        .skills
+                        .iter()
+                        .any(|skill| b.affecting(&skill.ability))
+            }),
             // 32F28D8, 2B7ACDC: the current state, not a pending push.
             Self::Unbalanced(who) => b.action_target(s, *who).is_some_and(|id| {
                 b.is_enemy(id) && b.enemy(id).state() == Some(EnemyState::Unbalance)
@@ -430,18 +601,33 @@ impl ActionNode for Condition {
             Self::SpRatio(who, compare, fallback) => b
                 .action_target(s, *who)
                 .is_some_and(|id| compare.test(b.sp_ratio(id), b.fp(board, "sp_ratio", *fallback))),
+            // 32D3204: skip already crossed thresholds with one write, not repeated triggers.
+            Self::HpTrigger(who, cmp, fallback, min) => {
+                let Some(mut hp) = hp_ratio(b, s, *who) else {
+                    return false;
+                };
+                let times = b.board(board).int("times").unwrap_or(1);
+                let step = b.fp(board, "hp_ratio", *fallback);
+                if let Some(key) = min {
+                    hp =
+                        Fp::from_float(hp.as_float().max(b.board(board).number(key).unwrap_or(0.)));
+                }
+                let loss = b.fp(board, "max_hp_ratio", 1.) - hp;
+                if !hp.above(Fp::from(0)) || !cmp.test(loss, Fp::from(times) * step) {
+                    return false;
+                }
+                let next = (loss / step).as_int().max(0).wrapping_add(1);
+                b.write(board, "times", BlackboardValue::Number(next as f32));
+                true
+            }
             // 32D26C4, 27B2FE4.
             Self::Hp(who, compare, threshold) => {
-                let ratio = |who| {
-                    let u = b.unit(b.action_target(s, who)?);
-                    Some((u.hp / u.max_hp()).clamp(Fp::from(0), Fp::from(1)))
-                };
-                let Some(lhs) = ratio(*who) else {
+                let Some(lhs) = hp_ratio(b, s, *who) else {
                     return false;
                 };
                 match threshold {
                     Threshold::Source(source) => {
-                        ratio(*source).is_some_and(|rhs| compare.test(lhs, rhs))
+                        hp_ratio(b, s, *source).is_some_and(|rhs| compare.test(lhs, rhs))
                     }
                     Threshold::Board(key, default) => compare.test(lhs, b.fp(board, key, *default)),
                 }
