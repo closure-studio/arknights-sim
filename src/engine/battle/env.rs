@@ -49,6 +49,12 @@ impl Pass {
     }
 }
 pub(crate) trait Manager: Component {
+    fn route(&self, _: &B, _: Part) -> Option<crate::stage::route::RouteRef> {
+        None
+    }
+    fn firework_level(&self, _: &B, _: Part) -> Option<i32> {
+        None
+    }
     fn unsupported_enemy(&self) -> Option<&str> {
         None
     }
@@ -86,11 +92,40 @@ pub(crate) struct System {
     listeners: Vec<(BattleEvent, Listener)>,
 }
 impl System {
+    pub(crate) fn query<T>(
+        &self,
+        mut ask: impl FnMut(&dyn Manager, Part) -> Option<T>,
+    ) -> Option<T> {
+        self.def.managers.iter().enumerate().find_map(|(index, m)| {
+            ask(
+                m.as_ref(),
+                Part {
+                    uid: self.uid,
+                    index,
+                },
+            )
+        })
+    }
     pub fn find<T: 'static>(&self) -> Option<&T> {
         self.state.iter().find_map(States::find)
     }
 }
 impl B {
+    #[cfg(test)]
+    pub(in crate::engine::battle) fn test_manager(&mut self, key: &str, m: impl Manager + 'static) {
+        self.create_env(
+            Arc::new(Env {
+                key: key.into(),
+                side: crate::entity::BattleSide::Neutral,
+                defaults: Default::default(),
+                input: Default::default(),
+                managers: vec![Arc::new(m)],
+                executors: vec![],
+                release: None,
+            }),
+            None,
+        );
+    }
     pub(crate) fn global_board(&mut self, channel: usize) -> BoardRef {
         self.global_boards[channel]
             .get_or_insert_with(|| self.boards.insert(Blackboard::default()))

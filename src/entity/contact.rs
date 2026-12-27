@@ -1,6 +1,5 @@
 //! The contacts of a pushed enemy with what stands in its way: b2World::Step (libunity 58FCFC) of the
-//! Box2D 2.3 in Unity, for one body that does not turn, a capsule or a circle, among shapes that no force
-//! moves. The order of the operations is that of the native code, as each one rounds.
+//! Box2D 2.3 in Unity for nonrotating capsules and circles (58DDCC, 58E448).
 
 use crate::engine::Shape;
 use crate::math::Vec2;
@@ -382,12 +381,14 @@ pub(crate) enum ObstacleKey {
     Aura(u32, i64, usize),
 }
 
-/// What no force moves but a pushed body runs into, in world space. It has the default material.
+/// Moving peers keep their hull in body space; walls and fixed bodies use world space.
 #[derive(Clone, Debug)]
 pub(crate) struct Obstacle {
     key: ObstacleKey,
     layer: i32,
     hull: Hull,
+    material: Material,
+    peer: Option<usize>,
 }
 
 impl Obstacle {
@@ -395,6 +396,8 @@ impl Obstacle {
         Self {
             key: ObstacleKey::Wall(index),
             layer: TILE,
+            material: Material::default(),
+            peer: None,
             hull: Hull::new_box(add(centre, low), add(centre, high)),
         }
     }
@@ -407,7 +410,13 @@ impl Obstacle {
                 Hull::new_box(sub(centre, half), add(centre, half))
             }
         };
-        Self { key, layer, hull }
+        Self {
+            key,
+            layer,
+            hull,
+            material: Material::default(),
+            peer: None,
+        }
     }
     /// That of a unit at `at` that forces do not move.
     pub(crate) fn of_unit(key: ObstacleKey, at: Vec2, solid: &Solid) -> Self {
@@ -418,6 +427,8 @@ impl Obstacle {
         Self {
             key,
             layer: solid.layer,
+            material: solid.material,
+            peer: None,
             hull,
         }
     }
@@ -659,8 +670,6 @@ struct Contact {
     other: Obstacle,
     bounds: Bounds,
     manifold: Option<Manifold>,
-    /// Within one step: when it stops the body, once known, and how often it did so.
-    impact: Option<f32>,
     sub_steps: u32,
 }
 
@@ -684,81 +693,8 @@ impl Contact {
     }
 }
 
-/// b2ContactSolver::SolveVelocityConstraints 592C04. Without rotation two points of an edge are one
-/// constraint, and against an obstacle, which does not move, the mass cancels out.
-fn solve_velocity(
-    manifolds: Vec<&mut Manifold>,
-    material: Material,
-    at: Vec2,
-    mut velocity: Vec2,
-    warm: bool,
-) -> Vec2 {
-    let Material { friction, bounce } = material;
-    let default = Material::default().friction;
-    // b2MixFriction and b2MixRestitution with an obstacle, which has the default material.
-    let friction = if friction == default {
-        default
-    } else {
-        (friction * default).sqrt()
-    };
-    let before = velocity;
-    let mut constraints: Vec<_> = manifolds
-        .into_iter()
-        .map(|manifold| {
-            let (normal, _) = manifold.gap(&manifold.points[0], at);
-            let point = &mut manifold.points[0];
-            let impulse = if warm { point.impulse } else { (0., 0.) };
-            let against = dot(before, normal);
-            let back = if against < -BOUNCING {
-                -bounce * against
-            } else {
-                0.
-            };
-            (normal, right(normal), impulse, back, point)
-        })
-        .collect();
-    for (normal, tangent, impulse, ..) in &constraints {
-        let sum = add(scale(impulse.0, *normal), scale(impulse.1, *tangent));
-        velocity = add(velocity, sum);
-    }
-    for _ in 0..VELOCITY_ITERATIONS {
-        for (normal, tangent, impulse, back, _) in &mut constraints {
-            let most = friction * impulse.0;
-            let along = (impulse.1 - dot(velocity, *tangent)).min(most).max(-most);
-            velocity = add(velocity, scale(along - impulse.1, *tangent));
-            let against = (impulse.0 - (dot(velocity, *normal) - *back)).max(0.);
-            velocity = add(velocity, scale(against - impulse.0, *normal));
-            *impulse = (against, along);
-        }
-    }
-    if warm {
-        for (_, _, impulse, _, point) in constraints {
-            point.impulse = impulse;
-        }
-    }
-    velocity
-}
-
-/// b2ContactSolver::SolvePositionConstraints 593210, and that of the time of impact, on the centre of
-/// mass, which is at `local` in the space of the body. Returns whether every point is far enough.
-fn solve_position(
-    manifolds: &[&mut Manifold],
-    local: Vec2,
-    centre: &mut Vec2,
-    factor: f32,
-    enough: f32,
-) -> bool {
-    let mut least = 0f32;
-    for manifold in manifolds {
-        for point in &manifold.points {
-            let (normal, distance) = manifold.gap(point, sub(*centre, local));
-            least = least.min(distance);
-            let correction = (factor * (distance + SLOP)).clamp(-MAX_CORRECTION, 0.);
-            *centre = add(*centre, scale(-correction, normal));
-        }
-    }
-    least >= enough
-}
+mod island;
+pub(crate) use island::Motion;
 
 /// A corner of the obstacle and one of the body, and their share in the closest points
 /// (b2SimplexVertex).
@@ -1056,18 +992,20 @@ impl Contacts {
         &mut self,
         (map, others): (&TileMap, &[Obstacle]),
         layer: impl Fn(i32) -> bool,
-        own: &Hull,
-        from: Vec2,
-        to: Vec2,
+        bounds: Bounds,
+        motion: Vec2,
+        peers: &[(Obstacle, Bounds)],
     ) {
-        let bounds = own.bounds(from).joined(own.bounds(to));
         let kept = self.padded.filter(|padded| padded.contains(&bounds));
-        let padded = kept.unwrap_or_else(|| bounds.padded(sub(to, from)));
+        let padded = kept.unwrap_or_else(|| bounds.padded(motion));
         self.padded = Some(padded);
         let walls = map.walls().take_while(|_| kept.is_none() && layer(TILE));
         let others = others.iter().filter(|other| layer(other.layer)).cloned();
-        for other in walls.map(Obstacle::wall).chain(others) {
-            let bounds = other.hull.bounds((0., 0.)).padded((0., 0.));
+        let fixed = walls.map(Obstacle::wall).chain(others).map(|o| {
+            let bounds = o.hull.bounds((0., 0.)).padded((0., 0.));
+            (o, bounds)
+        });
+        for (other, bounds) in fixed.chain(peers.iter().filter(|(o, _)| layer(o.layer)).cloned()) {
             let known = |c: &Contact| c.other.key == other.key;
             if !bounds.overlaps(&padded) || self.list.iter().any(known) {
                 continue;
@@ -1077,7 +1015,6 @@ impl Contacts {
                 other,
                 bounds,
                 manifold: None,
-                impact: None,
                 sub_steps: 0,
             });
             self.created += 1;
@@ -1085,7 +1022,22 @@ impl Contacts {
     }
 
     /// Whether the obstacle of a contact is still there, and where it is now.
-    fn refresh(contact: &mut Contact, map: &TileMap, others: &[Obstacle]) -> bool {
+    fn refresh(
+        contact: &mut Contact,
+        map: &TileMap,
+        others: &[Obstacle],
+        peers: &[(Obstacle, Bounds)],
+    ) -> bool {
+        if contact.other.peer.is_some() {
+            return peers
+                .iter()
+                .find(|(o, _)| o.key == contact.other.key)
+                .is_some_and(|(o, bounds)| {
+                    contact.other = o.clone();
+                    contact.bounds = *bounds;
+                    true
+                });
+        }
         let ObstacleKey::Wall(index) = contact.other.key else {
             let mut others = others.iter();
             return others
@@ -1100,125 +1052,8 @@ impl Contacts {
     }
 
     /// What has begun to touch the body since the last call.
-    pub(super) fn begun(&mut self) -> Vec<ObstacleKey> {
+    pub(crate) fn begun(&mut self) -> Vec<ObstacleKey> {
         std::mem::take(&mut self.begun)
-    }
-
-    /// What touches the body, in the order in which it is solved: `first`, then the newest first
-    /// (58D988).
-    fn touching(&mut self, first: Option<usize>) -> Vec<&mut Manifold> {
-        let mut contacts: Vec<_> = self.list.iter_mut().collect();
-        contacts.sort_by_key(|c| (Some(c.born) != first, Reverse(c.born)));
-        let manifolds = contacts.into_iter().map(|c| c.manifold.as_mut());
-        manifolds.flatten().collect()
-    }
-
-    /// Moves the body at `position` in world space by `velocity` under a steady `force` among the walls of the map and
-    /// other obstacles, and returns both after the step.
-    pub(super) fn step(
-        &mut self,
-        around: (&TileMap, &[Obstacle]),
-        body: &BodySpec,
-        position: Vec2,
-        velocity: Vec2,
-        force: Vec2,
-        dt: f32,
-    ) -> (Vec2, Vec2) {
-        // b2Island::Solve 58DDCC takes both in before the contacts.
-        let mut velocity = add(velocity, scale(dt * (1. / body.mass), force));
-        if body.drag != 0. {
-            velocity = scale(1. / (1. + dt * body.drag), velocity);
-        }
-        let Some(solid) = &body.solid else {
-            let velocity = limited(velocity, dt);
-            return (add(position, scale(dt, velocity)), velocity);
-        };
-        let (local, own, material) = (solid.centre, &solid.hull(), solid.material);
-        let meets = |layer| solid.meets(layer);
-        self.synchronize(around, meets, own, position, position);
-        // b2ContactManager::Collide 58D570.
-        let mut i = 0;
-        while let Some(contact) = self.list.get_mut(i) {
-            let there = Self::refresh(contact, around.0, around.1);
-            if there && self.padded.is_some_and(|p| p.overlaps(&contact.bounds)) {
-                if contact.update(own, position) {
-                    self.begun.push(contact.other.key);
-                }
-                (contact.impact, contact.sub_steps) = (None, 0);
-                i += 1;
-            } else {
-                self.list.swap_remove(i);
-            }
-        }
-
-        // On the centre of mass.
-        let mut start = add(position, local);
-        let at = sub(start, local);
-        velocity = solve_velocity(self.touching(None), material, at, velocity, true);
-        velocity = limited(velocity, dt);
-        let mut end = add(start, scale(dt, velocity));
-        let touching = self.touching(None);
-        for _ in 0..POSITION_ITERATIONS {
-            if solve_position(&touching, local, &mut end, 0.2, -3. * SLOP) {
-                break;
-            }
-        }
-        self.synchronize(around, meets, own, at, sub(end, local));
-
-        // b2World::SolveTOI 58F30C: goes back to the first impact, and on from there without it. No obstacle is a
-        // bullet, so that the body has to be one.
-        if !body.continuous {
-            return (sub(end, local), velocity);
-        }
-        let mut done = 0.;
-        loop {
-            let mut soonest = (1., None);
-            for contact in &mut self.list {
-                if contact.sub_steps > MAX_SUB_STEPS {
-                    continue;
-                }
-                let time = *contact.impact.get_or_insert_with(|| {
-                    let at = |t: f32| sub(add(scale(1. - t, start), scale(t, end)), local);
-                    let part = impact(&contact.other.hull, own, at);
-                    part.map_or(1., |part| (done + (1. - done) * part).min(1.))
-                });
-                if time < soonest.0 {
-                    soonest = (time, Some(contact));
-                }
-            }
-            let (time, Some(hit)) = soonest else {
-                break;
-            };
-            if time > 1. - 10. * EPSILON {
-                break;
-            }
-            hit.sub_steps += 1;
-            let first = Some(hit.born);
-            let part = (time - done) / (1. - done);
-            start = add(start, scale(part, sub(end, start)));
-            for contact in &mut self.list {
-                if contact.update(own, sub(start, local)) {
-                    self.begun.push(contact.other.key);
-                }
-            }
-            // b2Island::SolveTOI 58E448 keeps no impulse.
-            let touching = self.touching(first);
-            for _ in 0..20 {
-                if solve_position(&touching, local, &mut start, 0.75, -1.5 * SLOP) {
-                    break;
-                }
-            }
-            velocity = solve_velocity(touching, material, sub(start, local), velocity, false);
-            let left = (1. - time) * dt;
-            velocity = limited(velocity, left);
-            end = add(start, scale(left, velocity));
-            done = time;
-            self.synchronize(around, meets, own, sub(start, local), sub(end, local));
-            for contact in &mut self.list {
-                contact.impact = None;
-            }
-        }
-        (sub(end, local), velocity)
     }
 }
 
@@ -1334,7 +1169,21 @@ mod tests {
         let mut begun = Vec::new();
         for _ in 0..steps {
             let dt = 1. / f32::from(steps);
-            (position, velocity) = contacts.step(around, body, position, velocity, (0., 0.), dt);
+            Motion::step(
+                &mut [(
+                    (),
+                    Motion {
+                        uid: 1,
+                        body: *body,
+                        position: &mut position,
+                        velocity: &mut velocity,
+                        force: (0., 0.),
+                        contacts: &mut contacts,
+                    },
+                )],
+                around,
+                dt,
+            );
             begun.extend(contacts.begun());
         }
         (position, begun)
@@ -1343,6 +1192,69 @@ mod tests {
         let mut map = TileMap::open(3, 8);
         map.tile_mut(GridPosition { row: 1, col }).wall = true;
         map
+    }
+
+    #[test]
+    fn moving_discs_share_one_impulse_in_contact_number_order() {
+        let map = TileMap::open(1, 1);
+        let step = |bounce, starts: [f32; 3], speeds: [f32; 3], masses: [f32; 3]| {
+            let mut p = starts.map(|x| (x, 10.));
+            let mut v = speeds.map(|x| (x, 0.));
+            let mut contacts = [
+                Contacts::default(),
+                Contacts::default(),
+                Contacts::default(),
+            ];
+            let mut moving: Vec<_> = p
+                .iter_mut()
+                .zip(v.iter_mut())
+                .zip(&mut contacts)
+                .enumerate()
+                .map(|(i, ((position, velocity), contacts))| {
+                    let material = Material {
+                        friction: 0.,
+                        bounce: if i == 1 { bounce } else { 0. },
+                    };
+                    let solid = Solid::circle(&Frame::BODY, (0., 0.), 0.5, material, 30);
+                    let mut body = body(Some(solid));
+                    body.mass = masses[i];
+                    (
+                        (),
+                        Motion {
+                            uid: i as u32 + 1,
+                            body,
+                            position,
+                            velocity,
+                            force: (0., 0.),
+                            contacts,
+                        },
+                    )
+                })
+                .collect();
+            Motion::step(&mut moving, (&map, &[]), 0.25);
+            (v.map(|v| v.0), contacts.map(|mut c| c.begun()))
+        };
+        let head_on = |bounce, v| step(bounce, [0., 1., 10.], v, [1.; 3]).0;
+        assert_eq!(head_on(1., [2., -2., 0.]), [-2., 2., 0.]);
+        assert_eq!(head_on(0., [2., -2., 0.]), [0.; 3]);
+        assert_eq!(head_on(1., [2., 0., 0.]), [0., 2., 0.]);
+        assert_eq!(head_on(0., [2., 0., 0.]), [1., 1., 0.]);
+        assert_eq!(
+            step(1., [0., 1., 10.], [2., 0., 0.], [1., 3., 1.]).0,
+            [-1., 1., 0.]
+        );
+        let (v, events) = step(1., [0., 2., 10.], [8., 0., 0.], [1.; 3]);
+        assert_eq!(v, [0., 8., 0.]);
+        assert_eq!(events[0], [ObstacleKey::Unit(2)]);
+        let (_, events) = step(0., [0., -1., 1.], [0.; 3], [1.; 3]);
+        assert_eq!(
+            events,
+            [
+                vec![ObstacleKey::Unit(2), ObstacleKey::Unit(3)],
+                vec![],
+                vec![]
+            ]
+        );
     }
 
     /// 58E04C: no body goes further than 100 in a step, with or without a shape.

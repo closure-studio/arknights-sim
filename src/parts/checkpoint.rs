@@ -314,7 +314,7 @@ impl CheckpointClass for WaitBossWave {
         if !b.is_enemy(at.id) || mode.boss_waves(b).is_none() {
             return;
         }
-        b.mark_enemy_killed(crate::engine::scheduler::MAIN, at.id, false);
+        b.mark_enemy_killed(b.current_sid(), at.id, false);
         let (current, waves) = mode.boss_waves(b).unwrap();
         let n = b.cursor(at).points[index].data.time as i32;
         let j = current.wrapping_add(n).wrapping_sub(1);

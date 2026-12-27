@@ -147,6 +147,23 @@ fn packed_capacity_and_original_position() {
     assert!(!run(&mut b, &full));
     assert!(!run(&mut b, &placed));
     assert!(run(&mut copy, &full) && run(&mut copy, &placed));
+    struct V3;
+    impl GameMode for V3 {
+        fn kind(&self) -> i32 {
+            22
+        }
+    }
+    copy.mode = Arc::new(V3);
+    let uid = copy.instance_uid(id);
+    Arc::make_mut(&mut copy.running_game().inputs)
+        .sandbox
+        .as_mut()
+        .unwrap()
+        .gathered
+        .insert(uid, (1, 2));
+    assert!(run(&mut copy, &any));
+    assert!(!run(&mut copy, &full));
+    assert!(!run(&mut copy, &placed));
 }
 #[test]
 fn side_cost_is_absolute() {
@@ -224,12 +241,12 @@ fn source_scheduler_precedes_camera() {
     copy.within(|ctx| ctx.source = Some(p), |b| assert!(!ask(b)));
 }
 #[test]
-fn run_inputs_select_plate_or_board() {
+fn run_inputs_resolve_distinct_plate_cells() {
     let input = Input::default();
     let story = StoryState::cleared("main_00-01");
     let build = |animal: &str| {
         let mut opening = BattleInput::replay(&input, &story);
-        let mut f = Firework {
+        let f = Firework {
             animal_id: animal.into(),
             slots: vec![
                 ("firework_plate_1".into(), 0),
@@ -237,16 +254,15 @@ fn run_inputs_select_plate_or_board() {
             ],
             ..Default::default()
         };
-        f.board.put("side", Number(2.));
         opening.inputs.firework = Some(f);
         opening.inputs.rogue = Some(Rogue { hp: 3, max_hp: 4 });
         Run::load_with(&DATA.0, "main_00-01", &DATA.1, opening).unwrap()
     };
     let b = build("");
-    assert_eq!(b.inputs.firework.as_ref().unwrap().side, 2);
+    assert!(b.inputs.firework.as_ref().unwrap().grids.is_empty());
     let r = build("firework_animal_2");
     let fire = r.inputs.firework.as_ref().unwrap();
-    assert_eq!((fire.side, fire.level, fire.grids.len()), (3, 1, 5));
+    assert_eq!((fire.side, fire.level, fire.grids.len()), (3, 1, 3));
     let (mut b, id) = owner();
     struct RogueMode;
     impl GameMode for RogueMode {
@@ -334,9 +350,24 @@ fn factory_result_gates_successor_and_nested_draws() {
     assert!(!b.run_actions(&list(request.clone()), Some(&board), BUFF, &mut s));
     request["_targetType"] = json!("BUFF_OWNER");
     request["_createEffectHoldBySource"] = json!(true);
-    assert!(!b.run_actions(&list(request), Some(&board), BUFF, &mut s));
-    assert_eq!(b.game().unwrap().cost(), cost - 1);
+    request["_sourceType"] = json!("SOURCE");
+    request["_useSourceFaceVactor"] = json!(false);
+    request["_useSourceToTargetDirection"] = json!(false);
+    request["_effectKey"] = json!("turn");
+    b.write(Some(&board), "delta", Number(1.));
+    assert!(b.run_actions(&list(request), Some(&board), BUFF, &mut s));
+    assert_eq!(b.game().unwrap().cost(), cost);
     assert_eq!(b.random_trivial().next(), rng.next());
+}
+#[test]
+#[should_panic(expected = "effect_index.json: unindexed effect absent")]
+fn a_runtime_effect_key_requires_an_index_entry() {
+    let (mut b, _) = owner();
+    INDEXED
+        .effects
+        .as_ref()
+        .unwrap()
+        .create(&mut b, "absent", None, None, false);
 }
 #[test]
 fn delay_is_between_earlier_effects_and_the_projectiles_main_effect() {
@@ -470,6 +501,8 @@ fn conveyor_listener_removes_one_and_always_notifies() {
     assert_eq!(copy.tile_listeners(G).len(), 2);
     let second = conveyor(&mut copy, id);
     assert!(copy.cast_on(&second, Some(id), None, false));
+    assert_eq!(copy.random_trivial().next(), rng.next());
+    copy.tick_tiles(Fp::from(0));
     for _ in copy.all_tiles() {
         rng.next();
     }
@@ -479,6 +512,37 @@ fn conveyor_listener_removes_one_and_always_notifies() {
         copy.tile_board(G).unwrap().number("conveyor_velocity_x"),
         Some(v)
     );
+}
+#[test]
+fn shared_effects_wait_for_the_map_and_restart_only_for_one_holder() {
+    let (mut b, id) = owner();
+    let first = conveyor(&mut b, id);
+    let second = conveyor(&mut b, id);
+    let mut rng = b.random_trivial().clone();
+    let mut check = |b: &mut B, draw: bool| {
+        assert_eq!(b.random_trivial().next(), rng.next());
+        b.tick_tiles(Fp::from(0));
+        if draw {
+            rng.next();
+        }
+        assert_eq!(b.random_trivial().next(), rng.next());
+    };
+    b.share_tile_effect(G, "turn", &first, false);
+    b.release_tile_effect(G, "turn", &first);
+    check(&mut b, false);
+    b.share_tile_effect(G, "turn", &first, false);
+    b.share_tile_effect(G, "turn", &second, false);
+    check(&mut b, true);
+    b.share_tile_effect(G, "turn", &first, true);
+    check(&mut b, false);
+    b.release_tile_effect(G, "turn", &second);
+    b.share_tile_effect(G, "turn", &first, true);
+    check(&mut b, true);
+    b.tile_mut(G).conditions = 16;
+    b.refresh_shared(G);
+    b.tile_mut(G).conditions = 1;
+    b.refresh_shared(G);
+    check(&mut b, true);
 }
 #[test]
 fn tile_board_survives_restore_and_forks() {
@@ -626,6 +690,54 @@ fn trigger_limit_and_mode_refresh() {
     terrain.options = super::options_tests::asks(3, (true, true));
     b.tile_mut(G).terrain = Some(Arc::new(terrain));
     b.tile_mut(G).class = def.class.clone();
+    let mut before = b.clone();
+    struct Order(i32);
+    impl crate::parts::tile::TileHandler for Order {
+        fn changed(
+            &self,
+            b: &mut B,
+            g: crate::stage::GridPosition,
+            _: crate::engine::InstanceId,
+            _: bool,
+        ) {
+            let n = b.tile(g).board.int("order").unwrap_or(0);
+            b.tile_mut(g)
+                .board
+                .put("order", Number((n * 10 + self.0) as f32));
+        }
+        fn crossing(
+            &self,
+            b: &mut B,
+            g: crate::stage::GridPosition,
+            id: crate::engine::InstanceId,
+            entered: bool,
+        ) {
+            if entered {
+                assert!(
+                    b.enabled_buffs(id, "tile_mode", crate::engine::By::Anyone)
+                        .next()
+                        .is_none()
+                );
+            }
+            self.changed(b, g, id, entered);
+        }
+    }
+    for n in 1..=2 {
+        let h: crate::parts::tile::Handler = Arc::new(Order(n));
+        before.tile_handler(G, &h, true);
+    }
+    before.tile_changed(G, id, true);
+    assert_eq!(before.tile(G).board.int("order"), Some(12));
+    before.switch_tile(G, 1);
+    before.terrain_crossing(G, id, false);
+    before.terrain_crossing(G, id, true);
+    assert_eq!(before.tile(G).board.int("order"), Some(122121));
+    assert!(
+        before
+            .enabled_buffs(id, "tile_mode", crate::engine::By::Anyone)
+            .next()
+            .is_some()
+    );
     assert!(b.switch_tile(G, 1));
     assert!(
         b.enabled_buffs(id, "tile_mode", crate::engine::By::Anyone)
@@ -633,6 +745,15 @@ fn trigger_limit_and_mode_refresh() {
             .is_some()
     );
     let copy = b.clone();
+    let mut past = copy.clone();
+    assert!(past.switch_tile(G, 2));
+    assert_eq!(past.tile_mode(G), Some(2));
+    assert!(!past.switch_tile(G, 2));
+    assert!(
+        past.enabled_buffs(id, "tile_mode", crate::engine::By::Anyone)
+            .next()
+            .is_none()
+    );
     let mut s = snapshot(&b, id);
     let node = action("ltrock_hit[tile]", "/ON_BUFF_START/5");
     let board = b.boards.insert(Blackboard::default());

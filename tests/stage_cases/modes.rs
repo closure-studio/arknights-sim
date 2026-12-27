@@ -885,9 +885,7 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     let bubble = "char_381_bubble";
     let mut b = begin(&data, &PREFABS, &[(bubble, 1, (1, 1), 1)]);
     replay::advance_to(&mut b, 100);
-    let message = refused(&mut b, OPERATOR, 1);
-    let reason = format!("{bubble}._modes[1]._animatorHooker: require null");
-    assert!(message.contains(&reason), "{message}");
+    assert!(switch(&mut b, OPERATOR, 1));
     assert!(!switch(&mut b, OPERATOR, 2));
 
     // A hooker of the mode would replace the key that the ability plays. That of a GameObject is none.

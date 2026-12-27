@@ -95,9 +95,7 @@ fn own<'h, 'a>(h: &'h Hierarchy<'a>, node: usize) -> impl Iterator<Item = &'h Co
     h.components.values().filter(move |c| c.owner == node)
 }
 
-/// The layers of a solid collider that an enemy can have: NEUTRAL, ENEMY and ENEMY_COLLIDER. No two of them meet, so
-/// that two enemies never push each other.
-const SOLID: &[i32] = &[9, 19, 28];
+const SOLID: &[i32] = &[9, 19, 28, 30];
 
 /// The object of a collider in the space of the root, whose body it belongs to.
 fn frame(h: &Hierarchy<'_>, node: usize) -> Frame {
@@ -147,7 +145,7 @@ fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
     };
     let below = &f.below(&format!("{} {}.", h.nodes[c.owner].name, short(c.name)));
     let (frame, layer) = (&frame(h, c.owner), h.nodes[c.owner].layer);
-    let rule = Enemies("require a layer on which no two enemies meet");
+    let rule = Enemies("require a supported solid layer");
     below.check(SOLID.contains(&layer), "m_Layer", rule);
     let material = common::material(below, &c.data)?;
     let real = |v: [u32; 2]| v.map(f32::from_bits).into();

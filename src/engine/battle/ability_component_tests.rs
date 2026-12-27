@@ -400,6 +400,7 @@ fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
     let (mut b, id) = owner();
     let aim = b.aim_at(id, MountKind::HIT);
     let timeline = Arc::new(Timeline {
+        name: Default::default(),
         duration: 1.,
         markers: vec![(0.25, Marker::Start), (0.75, Marker::End)].into(),
     });
@@ -434,24 +435,26 @@ fn face_changes_sync_progress_and_the_first_live_hook_wins() {
     use crate::entity::{Animation, AnimationHook, Marker, Timeline};
     #[derive(Debug)]
     struct Level;
-    impl crate::engine::GameMode for Level {
-        fn animation_level(&self, _: &BattleController, k: &str) -> Option<i32> {
-            (k == "event").then_some(1)
+    impl crate::engine::env::Component for Level {}
+    impl crate::engine::env::Manager for Level {
+        fn firework_level(&self, _: &BattleController, _: crate::engine::env::Part) -> Option<i32> {
+            Some(1)
         }
     }
     let (mut b, id) = owner();
     let face = |frames: f32, hit: f32| {
         Some(Arc::new(Timeline {
+            name: "raw".into(),
             duration: frames / 30.,
             markers: vec![(hit / 30., Marker::Attack)].into(),
         }))
     };
     let clips = Arc::make_mut(&mut b.unit_mut(id).clips);
-    clips.1 = Some(true);
+    clips.1 = crate::entity::Faces::Three { fallback: true };
     clips.0.insert(
         "base".into(),
         Arc::new(Animation {
-            faces: [face(6., 2.), None, face(9., 5.)],
+            faces: [face(6., 2.), face(12., 3.), face(9., 5.)],
             mounts: Default::default(),
             speed: 1.,
             looping: false,
@@ -467,8 +470,9 @@ fn face_changes_sync_progress_and_the_first_live_hook_wins() {
         }),
     );
     let level = |n| AnimationHook {
-        when: Some(("event".into(), n)),
+        when: Some(Arc::new(crate::parts::env::firework("event".into(), n))),
         pairs: vec![["base".into(), "other".into()]],
+        ..Default::default()
     };
     b.unit_mut(id).modes[0].animations = vec![level(1)].into();
     b.face_to(id, (1., 0.), true, false);
@@ -482,7 +486,22 @@ fn face_changes_sync_progress_and_the_first_live_hook_wins() {
     assert_eq!(active(&fork).markers[0].0, 5. / 30.);
     assert!((fork.unit(id).playback.as_ref().unwrap().elapsed - 0.1).abs() < 1e-6);
     assert_eq!(active(&b).duration, 6. / 30.);
-    b.mode = Arc::new(Level);
+    let mut two = b.clone();
+    Arc::make_mut(&mut two.unit_mut(id).clips).1 = crate::entity::Faces::Standard;
+    two.face_to(id, (0., 1.), true, false);
+    assert_eq!(active(&two).duration, 12. / 30.);
+    assert!((two.unit(id).playback.as_ref().unwrap().elapsed - 4. / 30.).abs() < 1e-6);
+    two.unit_mut(id).modes[0].animations = vec![AnimationHook {
+        excluded: vec!["other".into()],
+        disabled: vec![["raw".into(), "base".into()]],
+        ..Default::default()
+    }]
+    .into();
+    assert!(two.clip_time(id, "other").is_none());
+    assert!(two.clip_time(id, "base").is_some());
+    assert_eq!(two.play_at_speed(id, "base", 1.), Some(0.));
+    assert!((two.unit(id).playback.as_ref().unwrap().elapsed - 4. / 30.).abs() < 1e-6);
+    b.test_manager("event", Level);
     assert_eq!(b.clip_time(id, "base").unwrap().0, 12. / 30.);
     b.unit_mut(id).modes[0].animations = vec![level(2)].into();
     assert_eq!(b.clip_time(id, "base").unwrap().0, 6. / 30.);
@@ -496,6 +515,7 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
     let clips = Arc::make_mut(&mut b.unit_mut(id).clips);
     for (name, duration) in [("A", 1.), ("Up", 3.)] {
         let t = Arc::new(Timeline {
+            name: Default::default(),
             duration,
             markers: Arc::default(),
         });
@@ -790,6 +810,7 @@ fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
     base.base.keys[0] = "multi".into();
     base.base.period = 0.6782609;
     let timeline = Arc::new(Timeline {
+        name: Default::default(),
         duration: 1.,
         markers: Arc::default(),
     });
@@ -950,9 +971,33 @@ fn sequence_follows_a_parallel_group_and_an_abnormal_end_stops_it_without_always
 fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remainder() {
     // D09/D56/D57: unit.rs:556,599,609 used slot order and copied an uncapped remainder;
     // attack.rs:624 restored direction before the state restart.
-    let (mut b, id) = owner();
-    let common = install(&mut b, id, spec(passive::Passive));
-    let parts = b.make_abilities(id, &[spec(animated()), spec(animated())]);
+    let mut run = load("main_00-01", &[(SPOT, 160, (2, 2), 3)]);
+    let combat = &mut run.squad[0].combat;
+    let key = ComponentKey(combat.abilities.len());
+    combat.abilities.push(spec(passive::Passive));
+    combat.commons.push(key);
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        b.operators()
+            .any(|(id, _)| b.unit(id).located && b.alive(id))
+    });
+    let id = b.operators().next().unwrap().0;
+    let unit = b.unit(id);
+    let common = unit.commons.last().unwrap().clone();
+    let attack = unit.modes[unit.mode].attack.as_ref().unwrap();
+    let index_of = |a: &AbilityRef| unit.attached.iter().position(|v| v == a).unwrap();
+    assert!(index_of(attack) < index_of(&common));
+    let parts = b.make_abilities(
+        id,
+        &[
+            spec(animated()),
+            spec(animated()),
+            spec(Animated {
+                period: 1.,
+                ..animated()
+            }),
+        ],
+    );
     let a = &parts[0];
     let other = &parts[1];
     let mode = Mode {
@@ -992,8 +1037,25 @@ fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remaind
     );
     assert_eq!(b.channel(id, Channel::Attack).as_ref(), Some(other));
     b.update_cooldown(other, Fp::from(5), true, false);
+    let next = &parts[2];
+    b.give_ability(next, id, &assignment());
+    b.register_replacement(
+        id,
+        Replaced {
+            by: crate::entity::Registrant::Talent(1),
+            cancel_on_miss: false,
+            ability: next.clone(),
+            trigger: None,
+        },
+    );
+    assert!(!b.ability(other).attached);
+    assert_eq!(b.channel(id, Channel::Attack).as_ref(), Some(next));
+    let timer = b.ability(next).cooldown;
+    assert_eq!((timer.period, timer.remaining), (Fp::from(1), Fp::from(1)));
+    assert_eq!(b.ability(a).cooldown.remaining, Fp::from(2));
+    b.update_cooldown(next, Fp::from(5), true, false);
     assert!(!b.unregister_replacement(id, a));
-    assert!(b.unregister_replacement(id, other));
+    assert!(b.unregister_replacement(id, next));
     let timer = b.ability(a).cooldown;
     assert_eq!((timer.period, timer.remaining), (Fp::from(2), Fp::from(2)));
     assert!(!b.ability(other).attached);
@@ -1136,6 +1198,10 @@ fn aura_retries_only_rejections_and_real_check_revokes_at_the_next_tenth_tick() 
             b.tick_ability(&a, b.delta_play_time_fp());
         }
         assert!(!keys(&b, id).contains(&"aura"));
+        let mut left = b.clone();
+        left.contact(&a, id, false);
+        left.tick_ability(&a, left.delta_play_time_fp());
+        assert!(!keys(&left, id).contains(&"aura"));
         b.tick_ability(&a, b.delta_play_time_fp());
         assert!(keys(&b, id).contains(&"aura"));
         b.unit_mut(id).hp = full;

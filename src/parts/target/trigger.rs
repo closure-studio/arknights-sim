@@ -117,7 +117,6 @@ pub(in crate::parts) fn hp_ratio(f: &mut dyn Fields) -> Result<Arc<dyn TriggerCl
 impl TriggerClass for HpRatio {
     fn reset(&self, b: &mut BattleController, t: &TriggerRef, target: &Targeting) {
         let own = &mut b.trigger_mut(t).own;
-        *own = Default::default();
         own.add(RatioState {
             locked: false,
             ability: target.ability.clone(),
@@ -223,12 +222,18 @@ pub(in crate::parts) fn branch(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClas
 impl TriggerClass for Branch {
     fn contains(&self, b: &BattleController, t: &Trigger, _: crate::math::Vec2) -> bool {
         b.game().is_some()
-            && t.branch
-                .as_deref()
+            && t.own
+                .find::<String>()
                 .is_some_and(|key| b.scheduler(b.current_sid()).branch_ready(key, self.loops))
     }
     fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
-        b.trigger_mut(t).branch = Some(ability.board.text("branch_id").unwrap_or(&self.key).into());
+        b.trigger_mut(t).own.add(
+            ability
+                .board
+                .text("branch_id")
+                .unwrap_or(&self.key)
+                .to_owned(),
+        );
     }
     fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
         self.contains(b, b.trigger(t), (0., 0.))
@@ -268,7 +273,7 @@ fn proper_count_measures_stock_not_rows() {
     let c = b.card_of(id).unwrap();
     let key = b.card_data(c).member.character.clone();
     let t = b.attack_trigger(id).unwrap();
-    b.trigger_mut(&t).limits = (4, 4);
+    b.trigger_mut(&t).own.add((4i32, 4i32));
     b.card_mut(c).state = crate::entity::card::CardState::Ready;
     b.card_mut(c).stock = 4;
     let trigger = Cards::Count(key, 4, 4);
@@ -282,10 +287,10 @@ impl TriggerClass for Cards {
     }
     fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
         if let Self::Count(_, min, max) = self {
-            b.trigger_mut(t).limits = (
+            b.trigger_mut(t).own.add((
                 ability.board.int("min_cnt").unwrap_or(*min),
                 ability.board.int("max_cnt").unwrap_or(*max),
-            );
+            ));
         }
     }
     /// 2B4304C, 2B4579C, 2B433AC. The first two inspect the default deck only.
@@ -293,7 +298,7 @@ impl TriggerClass for Cards {
         let hand = || b.hand(crate::engine::PlayerSide::Default);
         match self {
             Self::Count(key, ..) => {
-                let (min, max) = b.trigger(t).limits;
+                let &(min, max) = b.trigger(t).own.get::<(i32, i32)>();
                 let n = hand()
                     .filter(|&c| b.card_data(c).member.character == *key && b.in_hand(c))
                     .map(|c| b.card(c).stock)

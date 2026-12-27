@@ -50,7 +50,7 @@ struct Build {
 impl BattleController {
     /// A valid pointer need not identify a live unit (2996D04).
     pub(crate) fn tile_board(&self, at: Grid) -> Option<&crate::engine::Blackboard> {
-        self.mode.tile_board(self, at)
+        self.on_map(at).then(|| &self.tile(at).board)
     }
     pub(crate) fn occupants(&self, at: Grid) -> impl Iterator<Item = Id> + '_ {
         self.game()
@@ -157,7 +157,7 @@ impl BattleController {
     pub(crate) fn exclude_from_tile_reset(&mut self, id: Id, add: bool) {
         self.mode.clone().exclude_from_tile_reset(self, id, add);
     }
-    fn extra_checks(&self, at: Grid, source: Option<(Side, u32)>) -> bool {
+    fn extra_checks(&self, at: Grid, source: Option<(Side, usize)>) -> bool {
         self.mode.extra_buildable(self, at, source)
             && self.checkers(at).iter().all(|h| h.allows(self, at, source))
     }
@@ -177,7 +177,7 @@ impl BattleController {
         )
     }
     pub(crate) fn extra_buildable(&self, at: Grid, card: Option<CardRef>) -> bool {
-        self.extra_checks(at, card.map(|c| (c.side, self.card_data(c).member.card)))
+        self.extra_checks(at, card.map(|c| (c.side, self.card(c).data)))
     }
     // 2BF003C: only marked, still allocated projectiles of this card grant the exception.
     fn projectile_allows(&self, at: Grid, side: Side, uid: u32) -> bool {
@@ -218,8 +218,8 @@ impl BattleController {
         } = *check;
         let game = self.game().unwrap();
         let d = &game.run.squad[data];
-        let source = (side, d.member.card);
-        if !self.extra_checks(at, Some(source)) || manual && self.mode.blocks_manual(self, at) {
+        if !self.extra_checks(at, Some((side, data))) || manual && self.mode.blocks_manual(self, at)
+        {
             return false;
         }
         let tile = self.tile(at);
@@ -251,7 +251,7 @@ impl BattleController {
         }
         if !self
             .mode
-            .check_occupation(self, at, direction, manual, source)
+            .check_occupation(self, at, direction, manual, (side, d.member.card))
             .unwrap_or_else(|| self.can_overlap(at, d, q, manual))
         {
             return false;

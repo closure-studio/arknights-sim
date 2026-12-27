@@ -372,7 +372,7 @@ impl BattleController {
             self.skill_event(id, SkillEvent::Tick(dt));
         }
     }
-    pub(crate) fn automatic_skill(&mut self, id: InstanceId) -> bool {
+    pub(crate) fn skill_cast_check(&mut self, id: InstanceId) -> bool {
         if !self.alive(id) || !self.skill_available(id) {
             return false;
         }
@@ -382,8 +382,10 @@ impl BattleController {
         {
             return false;
         }
-        let class = self.skill(id).class.clone();
-        class.can_cast_check(self, id) && class.use_skill(self, id)
+        self.skill(id).class.can_cast_check(self, id)
+    }
+    pub(crate) fn automatic_skill(&mut self, id: InstanceId) -> bool {
+        self.skill_cast_check(id) && self.skill(id).class.clone().use_skill(self, id)
     }
     pub(crate) fn use_auto_skill_to_target(
         &mut self,
@@ -412,7 +414,7 @@ impl BattleController {
             return false;
         }
         let s = self.skill(id);
-        if !remote && s.fields.remote == Some(true) {
+        if !remote && s.fields.remote {
             return false;
         }
         if retrigger {

@@ -99,7 +99,7 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
             let name = b.anim_key(ability).unwrap();
             let clip = unit
                 .clips
-                .resolve(&name, &slots.animations, |_| None)
+                .resolve(&name, &slots.animations, &b, None)
                 .unwrap()
                 .faces[0]
                 .as_ref()

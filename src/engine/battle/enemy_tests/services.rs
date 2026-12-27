@@ -35,9 +35,10 @@ fn host_and_token_selectors_follow_the_live_uid() {
 #[test]
 fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
     use crate::entity::{TalentInstance, TalentSpec};
-    let (mut b, [id, other]) = slimes(|_, _| {});
-    let solid = b.enemy(id).body.solid.unwrap();
     let unit = enemy_class("enemy/enemy_10111_ymgpck");
+    let (mut b, [id, other]) = slimes(|r, i| r.enemies[i].class = unit);
+    b.unit_mut(other).class = class("Torappu.Battle.Enemy");
+    let solid = b.enemy(id).body.solid.unwrap();
     let class = crate::stage::prefab::shipped::marbles_talent();
     let mut data = super::super::ability_component_tests::assignment();
     Arc::make_mut(&mut data.board).put("restitution_factor", BlackboardValue::Number(0.5));
@@ -52,7 +53,6 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
         raw: data.board.clone(),
         data,
     };
-    b.unit_mut(id).class = unit;
     b.unit_mut(id).talents = vec![TalentInstance::new(spec)];
     b.reset_physics(id);
     b.reset_physics(other);
@@ -71,9 +71,46 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
         fork.enemy(other).body.solid.unwrap().material.bounce,
         solid.material.bounce
     );
-    b.unit_mut(other).class = enemy_class("enemy/enemy_7501_rmhslm");
-    b.reset_physics(other);
-    assert!(b.enemy(other).solid().is_some());
+    assert!(
+        !UNITS
+            .iter()
+            .any(|(name, ..)| name.ends_with(".RacingEnemy"))
+    );
+}
+#[test]
+fn a_dynamic_pair_enters_once_and_reports_both_sides() {
+    use crate::entity::{Frame, Material, Solid};
+    #[derive(Debug)]
+    struct Disc;
+    impl UnitClass for Disc {
+        fn only_unbalanced(&self) -> bool {
+            false
+        }
+        fn collision_enter(&self, b: &mut BattleController, id: InstanceId, other: InstanceId) {
+            assert_eq!(b.enemy(id).host_uid, 0);
+            b.enemy_mut(id).host_uid = b.instance_uid(other);
+        }
+    }
+    let (mut b, ids) = slimes(|_, _| {});
+    for (i, id) in ids.into_iter().enumerate() {
+        b.unit_mut(id).class = Arc::new(Disc);
+        let e = b.enemy_mut(id);
+        e.place((i as f32, 10.));
+        e.body.solid = Some(Solid::circle(
+            &Frame::BODY,
+            (0., 0.),
+            0.5,
+            Material::default(),
+            30,
+        ));
+        e.forced.velocity = (if i == 0 { 2. } else { 0. }, 0.);
+    }
+    b.simulate_physics(0.125);
+    b.simulate_physics(0.125);
+    for (i, id) in ids.into_iter().enumerate() {
+        assert_eq!(b.enemy(id).host_uid, b.instance_uid(ids[1 - i]));
+        assert_eq!(b.enemy(id).forced.velocity, (1., 0.));
+    }
 }
 #[test]
 fn height_offset_writes_now_or_on_the_next_tick() {
@@ -160,7 +197,12 @@ fn nearest_routes_use_the_live_grid_and_do_not_change_a_siblings_cursor() {
     let start = shipped_act("dctthf_flee_state", "EnemyChangeRouteToStartTile");
     assert!(run(&mut b, id, uid, &[start]));
     assert_ne!(b.cursor(main_of(id)).route, old);
-    assert!(b.map().tile(b.cursor(main_of(id)).data.end).starts);
+    assert!(
+        b.map()
+            .tile(b.cursor(main_of(id)).data.end)
+            .key
+            .contains("tile_start")
+    );
     let fork = b.clone();
     let end = shipped_act("aglina_m2_a[end_tile]", "EnemyChangeRouteToEndTile");
     assert!(run(&mut b, id, uid, &[end]));
@@ -217,9 +259,10 @@ fn enemy_commands_apply_to_the_selected_units() {
 }
 
 struct Carnival(RouteRef);
-impl GameMode for Carnival {
-    fn environment_route(&self, _: &BattleController, key: &str) -> Option<RouteRef> {
-        (key == "env_020_act38side").then(|| self.0.clone())
+impl crate::engine::env::Component for Carnival {}
+impl crate::engine::env::Manager for Carnival {
+    fn route(&self, _: &BattleController, _: crate::engine::env::Part) -> Option<RouteRef> {
+        Some(self.0.clone())
     }
 }
 #[test]
@@ -288,9 +331,10 @@ fn endpoint_preserves_progress_and_swap_consumes_its_cache() {
     ));
     assert_eq!(b.cursor(own).data.end, data.end);
     let alternate = b.generate_route(data.clone());
-    b.mode = Arc::new(Carnival(alternate.clone()));
     let swap = shipped_act("trap_cnvfwks[route]", "Act38SideTryGetRouteAndCacheOrigin")
         .but("_restoreCache", json!(false));
+    assert!(!run(&mut b, id, uid, std::slice::from_ref(&swap)));
+    b.test_manager("env_020_act38side", Carnival(alternate.clone()));
     assert!(run(&mut b, id, uid, std::slice::from_ref(&swap)));
     assert_eq!(b.cursor(own).route, alternate);
     assert_eq!(b.cursor(own).index, 0);
@@ -325,6 +369,8 @@ fn combat_interruption_only_consumes_the_flag_while_disarmed() {
     assert!(interrupt(&mut b));
     assert!(b.enemy(id).combat_interrupted);
     assert!(!b.ability(&a).cast.active);
+    advance_until(&mut b, |b| b.ability(&a).cast.active);
+    assert!(!b.enemy(id).combat_interrupted);
     assert!(!other.enemy(id).combat_interrupted);
     other
         .add_buff(id, None, flagged("off", Flag::DisarmedCombat))
@@ -362,6 +408,10 @@ fn hatred_order_changes_with_the_aircraft() {
         candidates
     };
     assert_eq!(rank(&mut b), [first, second]);
+    let mut fork = b.clone();
+    fork.set_hatred_offset(second, Fp::from(1000));
+    assert_eq!(rank(&mut fork), [second, first]);
+    assert_eq!(rank(&mut b), [first, second]);
     b.mode = Arc::new(Aircraft(b.root_position(second)));
     assert_eq!(rank(&mut b), [second, first]);
     b.mode = Arc::new(Aircraft([0., 0., 100.]));
@@ -373,7 +423,19 @@ fn class(name: &str) -> Arc<dyn UnitClass> {
 }
 #[test]
 fn mode_radius_distinguishes_zero_from_missing() {
-    let dex = enemy_class("enemy/enemy_19001_akshep");
+    #[derive(Debug)]
+    struct Radius;
+    impl UnitClass for Radius {
+        fn mode_radius(&self, _: usize, board: &Blackboard, default: f32) -> f32 {
+            board.number("range_radius").unwrap_or(default)
+        }
+    }
+    assert!(
+        !UNITS
+            .iter()
+            .any(|(name, ..)| name.ends_with(".ArkDexEnemy"))
+    );
+    let dex = Radius;
     let mut board = Blackboard::default();
     assert_eq!(dex.mode_radius(0, &board, 2.), 2.);
     board.put("range_radius", BlackboardValue::Number(0.));
@@ -382,9 +444,47 @@ fn mode_radius_distinguishes_zero_from_missing() {
 }
 #[test]
 fn a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows() {
-    use crate::{entity::card::DynamicAbility, parts::unit::modes::RacingData};
-    let (mut b, [id, _]) =
-        slimes(|run, i| run.enemies[i].class = enemy_class("enemy/enemy_7501_rmhslm"));
+    use crate::entity::card::DynamicAbility;
+    #[derive(Debug)]
+    struct WithExtra;
+    impl UnitClass for WithExtra {
+        fn base(&self) -> Option<&dyn UnitClass> {
+            Some(&crate::parts::unit::enemy::EnemyClass)
+        }
+        fn start_enemy(
+            &self,
+            b: &mut BattleController,
+            id: InstanceId,
+            route: RouteRef,
+            options: Options,
+        ) {
+            if let Some(key) = &options.extra_meta {
+                let rows = b
+                    .extra_data
+                    .get(key)
+                    .as_ref()
+                    .read()
+                    .downcast_ref::<Vec<DynamicAbility>>()
+                    .unwrap()
+                    .clone();
+                b.unit_mut(id).own.add(rows);
+            }
+            b.common_start_enemy(id, route, options);
+        }
+        fn assign_dynamic(
+            &self,
+            b: &mut BattleController,
+            id: InstanceId,
+            rows: &[DynamicAbility],
+        ) {
+            let mut rows = rows.to_vec();
+            if let Some(extra) = b.unit(id).own.find::<Vec<DynamicAbility>>() {
+                rows.extend_from_slice(extra);
+            }
+            b.common_assign_dynamic(id, &rows);
+        }
+    }
+    let (mut b, [id, _]) = slimes(|run, i| run.enemies[i].class = Arc::new(WithExtra));
     let route = b.cursor(main_of(id)).route.clone();
     let key = b
         .scheduler(MAIN)
@@ -397,16 +497,16 @@ fn a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows() {
         let mut data = super::super::ability_component_tests::assignment();
         Arc::make_mut(&mut data.board).put("key", BlackboardValue::String(key.into()));
         DynamicAbility {
-            name: "ignored".into(),
+            name: key.into(),
             data,
             root: ComponentKey(0),
             graph: vec![spec(crate::parts::ability::passive::Passive)].into(),
-            at_root: false,
+            at_root: true,
         }
     };
     let extra = b
         .extra_data
-        .insert(Box::new(RacingData(vec![row("talent"), row("item")])));
+        .insert(Box::new(vec![row("talent"), row("item")]));
     let opts = Options {
         extra_meta: Some(extra),
         ..Options::default()

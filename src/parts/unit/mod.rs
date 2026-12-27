@@ -1,13 +1,12 @@
 //! The classes of units. Each says what it replaces or adds in the steps of [`UnitClass`], and [`UNITS`] names
 //! it: another one is an implementation here and a line there.
-mod bounce;
+pub(super) mod bounce;
 mod character;
 mod device;
 pub(crate) mod enemy;
 pub(crate) mod followers;
 mod football;
 mod giant_boss;
-pub(crate) mod modes;
 mod move_back;
 mod prop_like_enemy;
 pub(crate) mod ristar;
@@ -89,12 +88,6 @@ pub(crate) const UNITS: &[(&str, UnitKind, UnitReader)] = &[
         UnitKind::Character,
         device::sandbox_v3,
     ),
-    ("Torappu.Battle.ArkDexEnemy", UnitKind::Enemy, |_| {
-        Ok(Arc::new(modes::Dex))
-    }),
-    ("Torappu.Battle.RacingEnemy", UnitKind::Enemy, |_| {
-        Ok(Arc::new(modes::Racing))
-    }),
     ("Torappu.Battle.Enemy", UnitKind::Enemy, |_| {
         Ok(Arc::new(EnemyClass))
     }),

@@ -196,11 +196,11 @@ impl ActionNode for Node {
             Action::Range(mode) => b.skill_mut(id).ranges.index = *mode,
             Action::Free(value) => b.skill_mut(id).state.free = *value,
             // 32AD8B0: only a cast skill has the manual-only latch.
-            Action::Manual(_) if b.skill(id).fields.remote.is_none() => return false,
+            Action::Manual(_) if !b.skill(id).fields.cast => return false,
             Action::Manual(value) => b.skill_mut(id).state.manual_only = *value,
             Action::Overload => return b.force_overload(id),
             Action::Trigger(check) => {
-                return (!check || b.skill_available(id)) && b.op_trig_skill(id, true, false);
+                return (!check || b.skill_cast_check(id)) && b.op_trig_skill(id, true, false);
             }
             Action::Auto(check, input) => {
                 if *check && !b.skill_available(id) {

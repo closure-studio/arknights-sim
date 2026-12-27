@@ -691,6 +691,11 @@ fn parallel_extends_children_before_its_own_range() {
     assert_eq!(b.find_tiles(&s), [tile(3, 5), tile(4, 5), tile(5, 5)]);
     b.selector_mut(&s).given.most = 2;
     assert_eq!(b.find_tiles_at(&s, (4., 3.)), [tile(3, 4), tile(4, 4)]);
+    b.selector_mut(&s).class = part(
+        &json!({"_postFilter":0,"_excludedIds":[],"_limitTargetNum":false,"_maxNum":3,"_maxNumBlackboardKey":"","_fixParentReset":false,"_passOnlyIfSatisfyAll":true,"_onlyResizeWhenFilter":false,"_sortAsSelectorOrder":true,"_sortByTauntAtLast":false,"_excludedIdAtLast":false}),
+        crate::parts::find(crate::parts::SELECTORS, "ParallelGroupSelector").unwrap(),
+    );
+    assert!(b.find_tiles(&s).is_empty());
 }
 
 #[test]
@@ -719,6 +724,8 @@ fn selector_excludes_until_the_explicit_clear() {
     assert!(!run(&mut fork, id, 0, &[check]));
     assert_eq!(fork.find_targets(&s).unwrap().len(), 2);
     assert_eq!(b.find_targets(&s).unwrap(), [two]);
+    b.reset_selector(&s, &b.targeting(&a), None);
+    assert_eq!(b.find_targets(&s).unwrap().len(), 2);
 }
 
 #[test]

@@ -184,6 +184,10 @@ fn period_and_remaining_use_distinct_passes() {
     b.update_deck(LOCAL, D);
     assert_eq!(b.card(c).remaining, None);
     assert!(!b.available_card(c));
+    b.card_mut(c).buffs.clear();
+    b.recompute_card(c);
+    b.update_deck(LOCAL, D);
+    assert_eq!(b.card(c).state, CardState::Ready);
 }
 
 // 2788720: the deck-wide key must not clear the other player's copy.

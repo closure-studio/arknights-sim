@@ -363,6 +363,7 @@ impl BattleController {
     pub(crate) fn next_combat(&mut self, id: InstanceId, pick: &Pick, first: bool) {
         if let Some(target) = self.opponent(id) {
             self.enemy_mut(id).casted[1] = Some(pick.ability.clone());
+            self.enemy_mut(id).combat_interrupted = false;
             if self.cast_combat(id, pick, Some(target), first) {
                 return;
             }

@@ -2,7 +2,6 @@ use crate::engine::{
     BattleController as B, BattleEvent, Blackboard, BlackboardValue as Value, Fp, InstanceId,
     Listener,
     global::{Active, GlobalClass},
-    scheduler::MAIN,
 };
 use crate::read::{Fields, Object, Result};
 use std::sync::Arc;
@@ -205,7 +204,7 @@ impl GlobalClass for Dynamic {
         }
     }
     fn tick(&self, b: &mut B, uid: u32, dt: Fp) {
-        if self.pause && b.scheduler(MAIN).post_delay {
+        if self.pause && b.scheduler(b.current_sid()).post_delay {
             return;
         }
         let g = b.global_mut(uid).unwrap();

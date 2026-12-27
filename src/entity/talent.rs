@@ -8,9 +8,6 @@ use std::sync::Arc;
 
 pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn assign(&self, _: &mut BattleController, _: InstanceId, _: usize) {}
-    fn attach_in_dummy(&self, spec: &TalentSpec) -> bool {
-        spec.dummy
-    }
     fn hold(&self, _: &mut BattleController, _: crate::engine::CardRef, _: &TalentSpec) {}
     fn deck_modifier(&self) -> Option<&dyn super::card::DeckModifier> {
         None

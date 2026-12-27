@@ -792,10 +792,13 @@ impl BattleController {
             if matches!(card.state, State::Respawning | State::Queuing) {
                 if card.disabled {
                     card.remaining = None;
-                } else if let Some(t) = card.remaining.as_mut().filter(|_| !card.stopped) {
-                    *t = *t - dt;
-                    if *t <= Fp::default() {
-                        card.remaining = None;
+                } else if !card.stopped {
+                    // 3E6EF8C: a timer invalidated while disabled has already expired.
+                    card.remaining = card
+                        .remaining
+                        .map(|t| t - dt)
+                        .filter(|t| *t > Fp::default());
+                    if card.remaining.is_none() {
                         if queued && card.queued > 0 {
                             card.queued -= 1;
                         }

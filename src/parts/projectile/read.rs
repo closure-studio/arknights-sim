@@ -334,9 +334,6 @@ impl Row<'_> {
 pub(in crate::parts) fn bounce(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
     Ok(Arc::new(Bounce(r.life(false)?)))
 }
-pub(in crate::parts) fn extra(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
-    Ok(Arc::new(super::extra::Extra(simple(r)?)))
-}
 pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
     let key = r.word("_maxHitNumBBKey")?;
     // 29F0414: an empty one means `max_target`.

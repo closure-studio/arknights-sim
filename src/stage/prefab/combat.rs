@@ -70,10 +70,20 @@ impl Hook {
                 return None;
             }
             let hooker = &c.data;
-            if !hooker.empty("_excludeAnimKeys") || !hooker.empty("_disableSwitchSettings") {
-                return None;
-            }
             let text = |pair: &Slot<'_, '_>, name| Some(pair.value(name)?.as_str()?.to_owned());
+            let excluded = hooker
+                .value("_excludeAnimKeys")?
+                .as_array()?
+                .iter()
+                .map(|k| Some(k.as_str()?.to_owned()))
+                .collect::<Option<_>>()?;
+            let disabled = hooker
+                .get("_disableSwitchSettings")
+                .ok()?
+                .elements()
+                .ok()?
+                .map(|p| Some([text(&p, "sourceAnimName")?, text(&p, "targetAnimName")?]))
+                .collect::<Option<_>>()?;
             let pairs = hooker
                 .get("_replaceAnimPairs")
                 .ok()?
@@ -82,7 +92,12 @@ impl Hook {
                 .map(|p| Some([text(&p, "fromAnimKey")?, text(&p, "toAnimKey")?]))
                 .collect::<Option<_>>()?;
             hooker.close(&f.below("SimpleUnitAnimatorHooker."));
-            Some(crate::entity::AnimationHook { when, pairs })
+            Some(crate::entity::AnimationHook {
+                when,
+                pairs,
+                excluded,
+                disabled,
+            })
         };
         if c.name != "Torappu.Battle.ToggleableAnimatorHooker" {
             return Some(Self(vec![simple(c, None)?]));
@@ -95,9 +110,12 @@ impl Hook {
                 return None;
             }
             let mut r = Raw(f, &condition.data);
-            let when = (r.word("_eventSystemKey").ok()??, r.whole("_level").ok()?);
+            let when = crate::parts::env::firework(
+                r.word("_eventSystemKey").ok()??,
+                r.whole("_level").ok()?,
+            );
             condition.data.close(f);
-            hooks.push(simple(linked("hooker")?, Some(when))?);
+            hooks.push(simple(linked("hooker")?, Some(Arc::new(when)))?);
         }
         c.data.close(f);
         Some(Self(hooks))
@@ -1008,18 +1026,12 @@ impl PrefabData {
             }
         }
         self.judge(log, key, "", |f| {
-            let play = |key: &str| {
-                hooks
-                    .iter()
-                    .filter(|h| h.when.is_none())
-                    .flat_map(|h| &h.pairs)
-                    .find(|p| p[0] == key)
-                    .map_or_else(|| key.to_owned(), |p| p[1].clone())
-            };
+            let hook = hooks.iter().find(|h| h.when.is_none());
+            let play = |key: &str| hook.map_or(Some(key), |h| h.key(key)).map(str::to_owned);
             let used = &mut parts.played;
-            used.extend(animation::STATES.map(play));
+            used.extend(animation::STATES.into_iter().filter_map(play));
             for names in parts.animations.values() {
-                used.extend(names.iter().map(|(key, _)| play(key)));
+                used.extend(names.iter().filter_map(|(key, _)| play(key)));
             }
             for a in [&mode.combat, &mode.attack].into_iter().flatten() {
                 let c = &h.components[&h.ids[&a.path_id]];
@@ -1027,7 +1039,7 @@ impl PrefabData {
                     continue;
                 };
                 for (key, timed) in keys {
-                    let name = play(key);
+                    let Some(name) = play(key) else { continue };
                     if *timed {
                         clips.check(f, &name, &shot_mounts(&c.data));
                     }

@@ -597,7 +597,7 @@ impl Unit {
     }
     /// What its animator shows of it.
     pub fn animation_face(&self) -> usize {
-        if self.clips.1.is_some() && parse_direction(self.face_to, 0.25) == 2 {
+        if self.clips.three() && parse_direction(self.face_to, 0.25) == 2 {
             2
         } else {
             usize::from(self.back)

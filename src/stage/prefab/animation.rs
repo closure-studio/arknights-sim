@@ -75,8 +75,9 @@ impl Face {
             self.invalid = Some(("events", Data("require finite nonnegative event times")));
         }
     }
-    fn timeline(&self) -> Option<Arc<Timeline>> {
+    fn timeline(&self, name: &str) -> Option<Arc<Timeline>> {
         Some(Arc::new(Timeline {
+            name: name.into(),
             duration: self.duration?,
             markers: self.events.clone().into(),
         }))
@@ -147,16 +148,21 @@ impl Animations {
             self.faces.map_or(0, <[_]>::len)
         }
     }
+    fn named_face(&self, name: &str, i: usize) -> Option<(&str, &Face)> {
+        let (raw, faces) =
+            if let Some(row) = self.three.as_ref().and_then(|three| three.names.get(name)) {
+                self.clips
+                    .get_key_value(&row[i])
+                    .filter(|(_, c)| c[i].duration.is_some())
+                    .or_else(|| self.clips.get_key_value(&row[0]))
+                    .or_else(|| self.clips.get_key_value(name))?
+            } else {
+                self.clips.get_key_value(name)?
+            };
+        Some((raw, &faces[i]))
+    }
     fn face(&self, name: &str, i: usize) -> Option<&Face> {
-        let Some(row) = self.three.as_ref().and_then(|three| three.names.get(name)) else {
-            return Some(&self.clips.get(name)?[i]);
-        };
-        self.clips
-            .get(&row[i])
-            .filter(|c| c[i].duration.is_some())
-            .or_else(|| self.clips.get(&row[0]))
-            .or_else(|| self.clips.get(name))
-            .map(|faces| &faces[i])
+        Some(self.named_face(name, i)?.1)
     }
     #[cfg(test)]
     pub(super) fn duration(&self, key: &str) -> Option<f32> {
@@ -259,11 +265,21 @@ impl Animations {
         Ok(())
     }
     pub(super) fn runtime(&self, skeleton: &Graphic) -> Clips {
-        let mut table = Clips(BTreeMap::new(), self.three.as_ref().map(|v| v.fallback));
+        let mut table = Clips(
+            BTreeMap::new(),
+            self.three
+                .as_ref()
+                .map_or_else(Default::default, |v| crate::entity::Faces::Three {
+                    fallback: v.fallback,
+                }),
+        );
         for (key, row) in &self.rows {
             let Some(row) = row else { continue };
             let count = self.face_count();
-            let mut faces = std::array::from_fn(|i| self.face(&row.name, i)?.timeline());
+            let mut faces = std::array::from_fn(|i| {
+                let (name, face) = self.named_face(&row.name, i)?;
+                face.timeline(name)
+            });
             if count == 1 {
                 faces[1] = faces[0].clone();
             }

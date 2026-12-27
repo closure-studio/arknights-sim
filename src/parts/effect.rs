@@ -199,7 +199,11 @@ impl Index {
         if key.is_empty() {
             return None;
         }
-        let steps = self.effects.get(key)?.as_ref()?;
+        let steps = self
+            .effects
+            .get(key)
+            .unwrap_or_else(|| panic!("{FILE}: unindexed effect {key}"))
+            .as_ref()?;
         let owner = if hold { source } else { target };
         for step in steps {
             match step {

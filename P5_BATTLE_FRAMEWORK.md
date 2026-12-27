@@ -312,10 +312,10 @@ Buff、能力、弹道、环境系统和地块的效果大多写成**动作列�
 
 `CreateEffect` 先取目标，没有就失败；配置键为空才从黑板读 `effect`。来源先换键，普通创建再问目标是否忽略，忽略时改成 `common_empty`。来源持有的重载不查目标忽略。结果是工厂有没有给对象，不是“调用过了”（`0x31D9D40`、`0x31DA174–2A0`、`0x26E0DC0`、`0x26E2490–2520`）。
 
-`parts/effect.rs` 从预制体目录读 `effect_index.json`。`effects` 按键给有序组件数组，`[]` 是成功且不抽，`null` 是已知创建失败；可选的 `replace` 和 `whitelist` 分别按来源、目标键给出。需要工厂结果而缺文件或缺静态条目时，加载即报文件和字段，不以失败或固定抽数代替。P5 不导出此文件。
+`parts/effect.rs` 从预制体目录读 `effect_index.json`。`effects` 按键给有序组件数组，`[]` 是成功且不抽，`null` 是已知创建失败；可选的 `replace` 和 `whitelist` 分别按来源、目标键给出。需要工厂结果而缺文件或缺静态条目时，加载即报文件和字段，不以失败或固定抽数代替。P5 不导出此文件。运行时从黑板取得的非空键若不在索引，报文件名和键名，不能当作 `null`。`CreateEffect` 取不到来源时不再按来源持有，照常查目标的白名单（`0x31DA108`）。
 
 - `EffectRandomRotate` 按 X、Y、Z 顺序对启用轴各抽一次。`EmitterRandomGroup` 先查主人及空组；包含自己才先掷 `1/(n+1)`，命中就停，否则均匀挑子项并当场递归。两者都走 `randomTrivial`（`0x338C190`、`0x338C6D8–8B8`）。
-- `CreateTileEffect` 用成对行列键，否则用快照格。按**原键**查重，已有时成功且不再创建；只有创建成功又要求持有才登记。`FinishSpecifiedTileHoldingEffect` 按键结束。共享特效另按**替换后的键和持有者**登记，最后一个持有者释放才删除；隐藏只撤画面（`0x32BB684–738`、`0x299B270`、`0x299C798–8D0`、`0x299D054`）。
+- `CreateTileEffect` 用成对行列键，否则用快照格。按**原键**查重，已有时成功且不再创建；只有创建成功又要求持有才登记。`FinishSpecifiedTileHoldingEffect` 按键结束。共享特效按**替换后的键和持有者**登记，请求、刷新、释放都只排队。地图更新完所有地块后才按首次请求顺序处理；同帧全退不创建也不抽数，只有一个持有者时刷新才可要求重播。隐藏撤画面，重新显示也排队（`0x29C95B4`、`0x299CD40`、`0x296D0A8`、`0x299CF4C`）。
 
 ### 分支和循环也是普通节点
 
@@ -1104,8 +1104,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 `parts/tile.rs` 的 `TILES`、`BEHAVIOURS` 登记地块和附加组件。定义可共享，`battle/terrain.rs` 的 `Cell` 按坐标保存状态。读图时预处理；建局后逐格初始化，`UpdateTileHeight` 只给本格的基础高度加一次偏移（`0x2EF668C`、`0x2996B14`）。落格前、进出、触发、切换、开战和结束各有入口；只有登记更新的格走每帧回调。移动仍用原来的进出和代价查询。
 
-- `trigger_tile` 先排除高级掩码恰好为 16 的格，再问能否触发；先加次数再调回调（`0x2992D48–DB0`）。`switch_tile` 先改模式，再刷新格上单位；只撤动态组，不撤常驻组。`DynamicBuffTileFixed` 还按目标条件筛，随后才通知切换（`0x298C830`、`0x298CD7C`、`0x298D834`）。
-- 监听与放置检查分两张表，同一引用可以重复加入，移除只删第一项。移除监听即使没找到也发 `ON_TILE_LISTENER_REMOVED`，参数为格子；移除检查器不发。角色变化倒序通知，进出、复活另有回调（`0x29963BC`、`0x299657C–65B8`、`0x29969A8–6A9C`、`0x299A858`）。
+- `trigger_tile` 先排除高级掩码恰好为 16 的格，再问能否触发；先加次数再调回调（`0x2992D48–DB0`）。`switch_tile` 先改模式，再刷新格上单位；只撤动态组，不撤常驻组。超出配置范围也换模式，只是新组为空（`0x298C6E4`）。`DynamicBuffTileFixed` 还按目标条件筛，随后才通知切换（`0x298C830`、`0x298CD7C`、`0x298D834`）。
+- 监听与放置检查分两张表，同一引用可以重复加入，移除只删第一项。移除监听即使没找到也发 `ON_TILE_LISTENER_REMOVED`，参数为格子；移除检查器不发。驻格角色变化正序通知；实体进出先调地块与行为，再倒序通知监听者，最后处理地块增益（`0x2987268`、`0x29879C0`、`0x2987130`、`0x2987F48`）。复活走单位或集结点事件，不另通知根格。放置检查拿阵营和本局角色数据下标，无卡召唤物也可查。恢复地块时，通行、建造、高级掩码、高度类型和代价都没变就不再写上层召唤物的选项（`0x29854F4`）。
 - `AttachListenerToTileAbility` 在施放请求时就按目标或主人的位置选格，不等命中。`ConveyorEnemyTileListener` 按朝向和反转锁定速度，每格只加一次 `conveyor_velocity_x/y`，移除最后一个引用才减。移动时逐监听验目标、累加速度，不另存一份传送带（`0x3042300`、`0x3042A24`、`0x3157E14`、`0x3158DA4`）。
 
 ### 卡片
@@ -1114,7 +1114,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 - **策略**三种：角色卡是无限张的 UNIQUE；召唤物卡从预制体取策略和是否无限；现有预制体只有 DEFAULT 和 UNIQUE，QUEUED 只有代码支持。
 - **部署后**（Draw）：有限的卡才扣张数，自由部署还须说明强制扣数。UNIQUE 进 USING；DEFAULT 重置计时，进 RESPAWNING；QUEUED 不重置，排队数为正且不小于扣后余量才进 RESPAWNING。
 - **收回**：UNIQUE 且在 USING 时才转 RESPAWNING 并重置计时，按开关加再部署次数。**次数在收回时加，不在部署时加**，也不限于撤退。QUEUED 按排队数和余量取 QUEUING 或 RESPAWNING，换了状态才重置计时。
-- **计时**只在 RESPAWNING 和 QUEUING 走。停用使计时器作废，停表只是跳过更新。到期时，QUEUED 有排队数先减一，仍有则重置并进 QUEUING；其他回 READY。
+- **计时**只在 RESPAWNING 和 QUEUING 走。停用使计时器作废，停表只是跳过更新。解除停用且未停表后的第一次更新把作废的计时器视为到期（`0x278965C`、`0x3E6EF8C`）。到期时，QUEUED 有排队数先减一，仍有则重置并进 QUEUING；其他回 READY。
 - **费用**：角色卡先取属性费用转整数；按卡 uid 命中换价则改用覆盖整数，覆盖下限为正才取两者较大，不改退款基准（`0x278CC34–48`）。向下取整(原价 × 再部署倍率)，再向下取整(× 外层倍率)，加增减量，夹到 `0..MAX_COST_CEIL`。再部署倍率 = min(上限, 1 + 每次倍率 × 次数)，上限可以修正，至少为 1。召唤物卡不换原价、不乘再部署倍率，集结点直接 0。
 - **卡片 Buff**：添加时当场重算；移除只拆登记，由调用方统一重算。重算 = 清掉来源已不在的 → 从属性快照和初始值出发，按表的次序走三遍，每个修饰器自己决定每遍做什么 → 写回费用、停表、部署条件，必要时改正在走的剩余时间 → 移除一次性的。部署、来源离场、限时到期、一次性重算是四个不同的清理入口。
 - **计时写回**（`0x278F3CC–8C4`、`0x27999AC–B98`）：周期按绝对量、比例、上下限三趟算；剩余量先减再乘，最后减新周期乘系数。仅在剩余量不近等或系数精确非零时夹到原计时器周期并写回。停表和禁用按键是否存在判定。
@@ -1179,9 +1179,9 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 出生
 
-`Enemy::Spawn`（槽 232，`0x2B7E9B4`）：记生成选项和图层 → `Init`（槽 237，`0x2B8649C`）→ 路线与敌人数据的移动方式不同才改寻路方式 → `Born`。`OnBorn` 是槽 32。`engine/battle/scheduler/spawn.rs` 只分配一次，再派发 `start_enemy`。`parts/unit/modes.rs` 的 `RacingEnemy` 先取本次动作的类型化数据（`0x29F4850`），不沿用上次的动态项，见第 23 章。
+`Enemy::Spawn`（槽 232，`0x2B7E9B4`）：记生成选项和图层 → `Init`（槽 237，`0x2B8649C`）→ 路线与敌人数据的移动方式不同才改寻路方式 → `Born`。`OnBorn` 是槽 32。`engine/battle/scheduler/spawn.rs` 只分配一次，再派发 `start_enemy`。赛车在 `Init` 前取本次动作的类型化数据（`0x29F4850`）。此处保留派发入口，未登记不完整的 `RacingEnemy`，见第 23 章。
 
-`InterruptEnemyCombat`（`0x334CB70`、`0x334CBB8`）先记近身通道的中断标志，再请求打断主近身能力；不是仅置位。`battle/enemy_skill.rs` 在完成回调收到中断、近身被禁且标志在时才清标志并播 Idle，早于脱离计时和攻击后处理（`0x2B9F588`–`0x2B9F5FC`）。见 `combat_interruption_only_consumes_the_flag_while_disarmed`。
+`InterruptEnemyCombat`（`0x334CB70`、`0x334CBB8`）先记近身通道的中断标志，再请求打断主近身能力；不是仅置位。`battle/enemy_skill.rs` 每次开始近身施放都先清旧标志（`0x2B9F36C`）。完成回调收到中断、近身被禁且标志在时才清标志并播 Idle，早于脱离计时和攻击后处理（`0x2B9F588`–`0x2B9F5FC`）。见 `combat_interruption_only_consumes_the_flag_while_disarmed`。
 
 - `Init` 先用路线的移动方式和带偏移的起点，再建主游标。游标保存一份调度快照（本波和本片段的起点），供等待类检查点比较。
 - 技能按预制体次序匹配数据，没有数据的停用；再用不稳定排序按优先级降序排，优先级相同者的次序由那个排序算法决定。
@@ -1242,11 +1242,11 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 1. `0x2B83820`–`0x2B8387C` 在原句柄重建路线和地图，再通知发起者的游标。到指定格（`0x2B83884`）用移动和等待 999999 的两个点，不换终点。`TryRemoveRuntimeRoute`（`0x3365480`）与调度器只删序列号，仍持有句柄的游标不失效；同号再建另取句柄。见 `a_runtime_key_is_not_the_route_or_its_cursor`。
 2. 只改终点（`0x2B836BC`、`0x2B83778`）保留进度，复原用出生时的终点，不靠已改写的路线数据。
-3. `Act38SideTryGetRouteAndCacheOrigin`（`0x3167AE8`、`0x3167B34`）复原不问环境，换路才按键问环境。`try_swap_route` 记原句柄和进度，从 0 开始；用虚方法给出的游标查可达，失败当场还原（`0x2B7E488`）。`restore_route` 消耗缓存。见 `endpoint_preserves_progress_and_swap_consumes_its_cache`。环境管理器的路线由模式提供，默认模式没有。
+3. `Act38SideTryGetRouteAndCacheOrigin`（`0x3167AE8`、`0x3167B34`）复原不问环境，换路才按键问环境。`try_swap_route` 记原句柄和进度，从 0 开始；用虚方法给出的游标查可达，失败当场还原（`0x2B7E488`）。`restore_route` 消耗缓存。见 `endpoint_preserves_progress_and_swap_consumes_its_cache`。按 `_envSystemKey` 查本局环境系统的 `Manager::route`，不是问游戏模式；找不到管理器或路线时换路失败。
 
 ### 走一步
 
-**就近改道和传送**。`stage/route.rs` 的 `Routes::nearest` 分开缓存起点标志为真的格和键含 `tile_end` 的格。按到当前格的曼哈顿距离在原列表上重排，旧排序会互换等距项；逐个生成路线再验可达（`0x2971FE4`、`0x29720E8`）。`EnemyChangeRouteToStartTile`、`EnemyChangeRouteToEndTile` 选中后改道，不接管试走的句柄。要求独立路线时先复制再改。见 `endpoint_order_survives_ties_but_not_across_clones` 和 `nearest_routes_use_the_live_grid_and_do_not_change_a_siblings_cursor`。
+**就近改道和传送**。`stage/route.rs` 的 `Routes::nearest` 分开缓存键含 `tile_start` 和含 `tile_end` 的格，不能沿用出生延迟的 `tile_start`、`tile_flystart` 等值判断（`0x2993C64`、`0x2B7CB28`）。按到当前格的曼哈顿距离在原列表上重排，旧排序会互换等距项；逐个生成路线再验可达（`0x2971FE4`、`0x29720E8`）。`EnemyChangeRouteToStartTile`、`EnemyChangeRouteToEndTile` 选中后改道，不接管试走的句柄。要求独立路线时先复制再改。见 `endpoint_order_survives_ties_but_not_across_clones` 和 `nearest_routes_use_the_live_grid_and_do_not_change_a_siblings_cursor`。
 
 `Transport`（`0x33650A4`）交换前先分别记路线、检查点下标、位置和朝向。消失中的敌人取下一处 `APPEAR_AT_POS`（`0x297C0B0`）；单向传送先让目标现身，再送来源。
 
@@ -1275,11 +1275,15 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 强制位移
 
-`UnitClass::only_unbalanced`（敌人槽 216）在物理重置时决定是否关闭实体碰撞体（`0x2B89FD4`）。普通敌人只在失衡时参与，`RacingEnemy`、`MarblesLikeEnemy` 在失衡外也能参与（`0x29F345C`、`0x2BB5B1C`）。仍用 `Enemy::solid` 和原接触处理，不增加一次碰撞。赛车、弹珠的移动控制器是另一项。
+`Enemy::solid` 直接问 `UnitClass::only_unbalanced`（槽 216，`0x2B89FD4`），不缓存第二份答案。普通敌人只在失衡时参与；原版赛车和弹珠在失衡外也能参与（`0x29F345C`、`0x2BB5B1C`）。
+
+`entity/contact/island.rs` 按实例编号收集动态圆和胶囊，每对只建一次接触；同一连通组与固定障碍一起求解。相对速度决定冲量，按逆质量分摊，摩擦取几何平均、弹性取较大值。通常迭代速度 8 次、位置 3 次；连续检测按两条轨迹的相对运动求首次接触（`0x58DDCC`、`0x592C04`、`0x593210`、`0x58F30C`）。30 层可碰自身，19 层不可。`moving_discs_share_one_impulse_in_contact_number_order` 验证对撞、静止、质量差与新接触顺序，`a_dynamic_pair_enters_once_and_reports_both_sides` 验证双向通知。**双动态刚体尚未与实机录像比对**。
+
+`enemy_7501_rmhslm`、`enemy_7510_rlslm` 的 30 层 `RacingCollider` 是触发器，19 层 `ColliderHolder` 才是实体；不能把触发器当实体。赛车另需移动控制器和 `RacingColliderAbility`。
 
 高度控制器保存的是 z。`AddHeightOffsetToSpine`（`0x3350434`）设置时直接写值，相对变化从原目标减去该值；`AdjustEnemyHeightToRootTile`（`0x33506FC`）从初始高度和脚下格重算。立即变化同时写当前值、显示高度和格子升降量；否则等下次更新。不是 `at_once`（`0x2BA1708`）。见 `height_offset_writes_now_or_on_the_next_tick`。
 
-- 只有失衡中的敌人才开启碰撞体（`0x2B78EAC`）。碰到别的单位的事件来自物理的新接触，不来自两个外框重叠；失衡之前就重叠的，在推动后的第一步算新接触。
+- 普通敌人进入失衡才开启碰撞体（`0x2B78EAC`）。碰到别的单位的事件来自物理的新接触，不来自两个外框重叠；失衡之前就重叠的，在推动后的第一步算新接触。
 - 失衡由**物理**计算，物理速度与自走速度是两个。第 13 步模拟之后逐个写回位置。
 - 推、拉各查自己的力表[零点 + 力度等级 − 重量等级]，下标夹到有效范围；都要求存活且不免疫。推是一次冲量，拉是持续力。先施力、刷新保护期，再请求失衡状态。
 - 进入失衡：放开双向阻挡 → 加标志 → 登记物理。每帧先查升空和免疫，再按摩擦减速。速度 ≤ 0.1、过了保护期、没有有效拉源，三者都满足才结束；升空、免疫或出界会提前退出。
@@ -1433,7 +1437,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 - `stage/{parameters,squad}.rs` 保存表中的位置和稀有度。`AdvancedCharacterValidator`（`0x2B4B698`）区分表中位置与当前建造条件；`CreateCardBuffFilterByRarityAndProfession`（`0x31CBF78`）以稀有度序号取位、职业查子集。见 `table_position_is_not_the_live_build_mask`。
 - `parts/target/selector.rs` 的 `ParallelGroupSelector` 先重置自己再重置子项，只有 `_fixParentReset` 才再做一次自己；扩展则先子后父（`0x2B14E84`、`0x2B16528`）。单位、格子分别合并，格子查询向下传位置，不要求外层自有范围（`0x2B16164`）。见 `parallel_extends_children_before_its_own_range`。
-- `engine/battle/target/selector.rs` 的排除名单属于每个选择器，同一个目标只记一次（`0x2AB7AB0`、`0x2AB77FC`）。`HalfIdleCheckHasCertainTargetUseAbilitySelector`（`0x324E36C`）临时排除、查找、清空，再判下限。见 `selector_excludes_until_the_explicit_clear`。
+- `engine/battle/target/selector.rs` 的排除名单属于每个选择器，同一个目标只记一次，重新绑定时清空（`0x2AB7AB0`、`0x2AB77FC`、`0x2AB6AE8`）。`HalfIdleCheckHasCertainTargetUseAbilitySelector`（`0x324E36C`）临时排除、查找、清空，再判下限。见 `selector_excludes_until_the_explicit_clear`。
 - `parts/target/selector/linked.rs` 的宿主、随从查询只列活敌人；单体检查按有效 uid 核对关系（`0x2AFF8C8`、`0x2B00A00`）。见 `host_and_token_selectors_follow_the_live_uid`。
 
 找目标由四个部件合作，各管一件事：
@@ -1461,6 +1465,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 - 选择器槽 12 的重置和槽 22 的黑板赋值分开。`AdvancedSelectorWithBuffStackcount` 重置用组件的 `_buffStackcount`（`0x2AB9DB0`），不是读黑板；只有 `_keepMinistAsCnt` 才在查询中记最小层数（`0x2ABA008`）。按来源查层数与是否含该增益是两次查询。见 `stack_filter_resets_per_selector_not_on_board_assignment`。
 - 槽 20 已在 `find_tiles_at` 派发。并行组跳过空结果，按原下标合并，传原查询点；合并完只调一次格子后筛槽 41（`0x2B164FC`），不走单位槽 40。`_onlyResizeWhenFilter` 为假才在这里截断（`0x2B167D8`）。
+- 选择器的附加校验保存触发器实例引用，校验时传回该引用，能直接查本实例的 `own`。分支和计数条件也存在各自的 `own`，不是所有触发器的字段（`0x2B44C10`）。
 - `HpRatioTrigger` 的两种范围检查（槽 6、14）恒真，槽 8 无目标。槽 12 重置锁，槽 13 取所绑能力的宿主，先问锁定条件，命中当次就返回假，以后也是假；否则再问主条件（`0x2B479BC`、`0x2B47A38`）。槽 9 只读是否未锁（`0x2B47780`），搜索已有该判断，不另轮询，不借用上次目标或间隔计数器。见 `hp_ratio_locks_on_its_second_comparison_until_reset`。
 
 原版：`SelectorTrigger::Search` `0x2B47030`。
@@ -1556,7 +1561,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 仇恨
 
-`UnitClass::hatred` 在排序时求值。`parts/unit/followers.rs` 的 `Act3FunProjectileEnemy` 仅在弹幕模式按到飞机的三维距离取负并加嘲讽级别 × 10⁸（`0x2E2224C`、`0x2E22714`）；无飞机距离为零，其他模式仍算出口距离。见 `hatred_order_changes_with_the_aircraft`。
+`UnitClass::hatred` 在排序时求值。普通敌人最后加 `set_hatred_offset` 写入的本实例偏移，重置归零（`0x2B7A124`、`0x27C5004`）。`parts/unit/followers.rs` 的 `Act3FunProjectileEnemy` 仅在弹幕模式按到飞机的三维距离取负并加嘲讽级别 × 10⁸（`0x2E2224C`、`0x2E22714`）；无飞机距离为零，其他模式仍算出口距离。见 `hatred_order_changes_with_the_aircraft`。
 
 | | 公式 | 何时算 |
 |---|---|---|
@@ -1692,9 +1697,9 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 子类怎样参与
 
-**动画选片与转面**。`stage/prefab/{combat,animation}.rs` 从模式取钩子，从各面自己的骨骼资源取时长、事件和挂点。`ToggleableAnimatorHooker` 按配置顺序取首个检查通过的钩子，即使它不改这个键，也不再问下一项（槽 4，`0x26F0A58`）。槽 5 恒真（`0x26F0B68`）。`Act38SideToggleableHookerChecker` 比较环境键对应的烟花等级（`0x26F0D7C`），由 `GameMode::animation_level` 提供，默认模式没有这个管理器。
+**动画选片与转面**。`stage/prefab/{combat,animation}.rs` 从模式取钩子，从各面自己的骨骼资源取时长、事件和挂点。`ToggleableAnimatorHooker` 按配置顺序取首个检查通过的钩子，即使它不改这个键，也不再问下一项（槽 4，`0x26F0A58`）。槽 5 恒真（`0x26F0B68`）。`Act38SideToggleableHookerChecker` 按键查环境管理器的 `firework_level`（`0x26F0D7C`），每次请求重新判断。`SimpleUnitAnimatorHooker` 先排除再替换；排除后查不到时长，也不打断旧片段。只有播放时才用当前骨骼的原始片名和替换后的目标键检查禁止切换表，命中返回 0（`0x26B297C`、`0x26B0824`、`0x26B2A88`）。
 
-`ThreeFaceAnimator` 的上、下、水平分别用背、下、正面（角色动画器槽 76，`0x26C41C8`）。下朝向查询、面名与配置、骨骼前缀对应 `Down`（单位槽 11、骨骼槽 57、58、72），不是另一个逻辑动作。槽 73–75 按当前面查替换名，骨骼没有该片段时用原名。播放槽 44 缺片段且允许换面时依次试下、正、背。转面按旧进度乘新时长，夹到 0–1，再从新时间继续事件（`0x26B429C`、`0x26B4424`）。见 `a_face_alias_only_replaces_an_animation_present_on_that_skeleton`、`face_changes_sync_progress_and_the_first_live_hook_wins`。
+`ThreeFaceAnimator` 的上、下、水平分别用背、下、正面（角色动画器槽 76，`0x26C41C8`）。下朝向查询、面名与配置、骨骼前缀对应 `Down`（单位槽 11、骨骼槽 57、58、72），不是另一个逻辑动作。槽 73–75 按当前面查替换名，骨骼没有该片段时用原名。播放槽 44 缺片段且允许换面时依次试下、正、背。普通双面和三面干员转面都按旧进度乘新时长，夹到 0–1，再从新时间继续事件（`0x26A51C0`、`0x26B429C`、`0x26B4424`）。见 `a_face_alias_only_replaces_an_animation_present_on_that_skeleton`、`face_changes_sync_progress_and_the_first_live_hook_wins`。
 
 单位槽 23 初始化时绑定三面；`MeshChangeableAnimator` 已走网格物体路径（`0x26B6924`）。槽 28、49 复原骨架姿势和翻转，模拟器只用面和方向，不画骨架。`Act12SideTideCtrlAnimator` 从场景取水面动画器（`0x26B5BD4`）。当前没有该场景对象，槽 45–47 查不到片段或时间，没有能开始、由槽 29 中止的转场。**有水面对象时的交叉过渡尚未验证或模拟**（`0x26B62CC`、`0x26B67FC`、`0x26B6840`）。
 
@@ -1761,7 +1766,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ## 23. 能力从哪来：模式、替换、模组
 
-`stage/enemy/spec.rs` 在各模式攻击黑板合成后问 `UnitClass::mode_radius`。敌人默认用表值（`0x2B7F2F4`），`ArkDexEnemy` 优先取 `range_radius`，有 0 就用 0，缺项才取表值（`0x2B58270`）。这一步在公共倍率之前。见 `mode_radius_distinguishes_zero_from_missing`。
+`stage/enemy/spec.rs` 在各模式攻击黑板合成后问 `UnitClass::mode_radius`。敌人默认用表值（`0x2B7F2F4`），`ArkDexEnemy` 优先取 `range_radius`，有 0 就用 0，缺项才取表值（`0x2B58270`）。这一步在公共倍率之前。`mode_radius_distinguishes_zero_from_missing` 用构造的类验证入口；未实现追踪游标、队伍和目标状态前，不登记 `ArkDexEnemy`（`0x2B57C50`、`0x2B5862C`）。
 
 能力来自预制体里的组件，但它所在的对象可以在运行时取得、挂接或复用。取得对象、给数据、装上是三件事；装上后还可以改黑板、范围和计时。
 
@@ -1804,7 +1809,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ### 动态能力
 
-`engine/battle/ability/{unit,host}.rs`：敌人已有模式和组件引用、还没分配模式数据时派发 `assign_dynamic`（槽 183）。`RacingEnemy` 复制原列表，再按天赋、道具次序追加带 `key` 的根项（`0x29F4AC4`–`0x29F4E54`）。卡片和敌人共用原来的移除、登记流程。见 `a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows`。测试从 `enemy_7501_rmhslm` 读单位组件，由测试提供已解析的图；不代表赛车模式、移动控制器或道具表已经接入。
+`engine/battle/ability/{unit,host}.rs`：敌人已有模式和组件引用、还没分配模式数据时派发 `assign_dynamic`（槽 183）。`RacingEnemy` 复制原列表，再按天赋、道具次序追加带 `key` 的根项（`0x29F4AC4`–`0x29F4E54`）。卡片和敌人共用原来的移除、登记流程。见 `a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows`。测试用构造的类和已解析的图验证复用；赛车的速度、出生、更新、重置、坠落、换格仍须连同控制器实现（`0x29F3638`、`0x29F4F28`、`0x29F58FC`、`0x29F5410`、`0x29F5250`）。
 
 由外部数据附加的能力。
 
@@ -1813,9 +1818,10 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ## 24. 技能
 
+- `TriggerSkill` 开启 `_checkBeforeTrigger` 时先做完整的 `skill_cast_check`，包括触发器判断（`0x32AA890`）。技能类的弹药、连射及弃弹记录由 `SkillState.own` 保存。
 - `TriggerTokenSkill` 先取宿主或召唤物的名单快照。有效宿主走完名单就返回真，不代表有人施放成功（`0x32AAF38`、`0x32AB02C`）。自动分支检查可用和自动类型；远端分支按可用且手动、可弃弹或可中止吟唱三项判断，再问槽 25，允许才进槽 54。基类恒真，施放类只在远端检查仅手动标记（`0x2A54E00`、`0x2A61FCC`、`0x2A62074`）。隐藏不是这个标记。见 `remote_reason_is_checked_after_availability_and_not_visibility`。
 - `BurstCastSkill` 有余弹且通过过载和攻击触发器条件时，先给 `BurstAttackGroup` 装一次性回调再切攻击状态，尚未施放才直接施放（`0x2A612F4`–`0x2A61370`）。此分支直接返回，不再走一般弃弹（`0x2A68020`）。组的特殊子能力不用普通选择顺序。连射时拒绝普通攻击和再次弃弹；组回调在尚有余量时解锁。主能力结束回调走槽 79，先做公共结束处理再清锁，即使技能仍在生效（`0x2A61040`、`0x2A61044`）。见 `burst_discard_uses_one_child_and_unlocks_after_the_main_callback`。
-- `ChantWithProjectileBeforeSkill` 在原吟唱序列内等弹道。整个流程计入吟唱中（槽 21、22，`0x2E2E808`），与两段增益计时分开。起手等待后重置选格器，再交黑板，取首格或脚下格发射。槽 25 在没有发射时沿用定时等待；开启弹道判断且已经发射时，循环等到到达或失效，只有到达才进入收尾。若要求中止，先停弹道；有可播放的后段才授予对应增益，等待后移除（`0x2E2EA7C`、`0x2E2EABC`、`0x2E2EC84`）。槽 27 打断取消等待并清理本次发射，技能结束和离场也清理。见 `projectile_chant_waits_for_arrival_and_interrupt_cancels_the_grant`。
+- 吟唱第 0 段先转向部署方向（`0x2E2EE60`）。`ChantWithProjectileBeforeSkill` 在原吟唱序列内等弹道。整个流程计入吟唱中（槽 21、22，`0x2E2E808`），与两段增益计时分开。起手等待后重置选格器，再交黑板，取首格或脚下格发射。槽 25 在没有发射时沿用定时等待；开启弹道判断且已经发射时，循环等到到达或失效，只有到达才进入收尾。若要求中止，先停弹道；有可播放的后段才授予对应增益，等待后移除（`0x2E2EA7C`、`0x2E2EABC`、`0x2E2EC84`）。槽 27 打断取消等待并清理本次发射，技能结束和离场也清理。见 `projectile_chant_waits_for_arrival_and_interrupt_cancels_the_grant`。
 
 `engine/battle/skill.rs` 先问可用且手动，或是否允许中止（`0x2A54248`）。本地操作另问可点击，远端操作不走该门（`0x2B60088`）。`parts/skill.rs` 的 `ToggleSkillWithEndAnimation` 关闭时取结束片段；起手后锁本地再点，进入、结束或打断时解除（`0x2A73248`、`0x2A73588`–`0x2A73764`）。`NothinAdvancedToggleSkill` 开启时跳过扣费，开启后拒绝自动触发的 `canCastCheck`（`0x2A4DFE4`、`0x2A6F59C`），不据此禁止手动关闭。见 `end_toggle_locks_local_click_until_entry_or_interrupt`。
 
@@ -1866,7 +1872,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ## 25. 天赋与特性
 
-`assign_talents` 逐项接收数据，只有有效项才派发槽 21，再按模式与槽 7 决定假身是否装上。状态属于该天赋实例。`MarblesPhysicalTalent` 从本次黑板读 `restitution_factor` 和 `friction_factor`，默认 1 和 0.2（`0x2A85054`、`0x2A85074`）。同一个 `MarblesLikeEnemy` 只接受第一次创建的材质，拉动结束还原此材质而不是改预制件（`0x2BB6418`、`0x2B5A164`）。见 `physical_assignment_and_solid_policy_belong_to_one_enemy`。`0x2A79940` 停止的是 `ComposedRangeTalent` 自己的延迟装配，不是材质天赋的回调。
+`assign_talents` 初次出生先给所有有效天赋赋值，再按模式和假身条件逐项装上；重新赋值时则逐项卸下、赋值、装回（`0x2B8BEF4`、`0x2B6D3FC`、`0x2B6DD78`）。见 `first_assignment_finishes_before_any_talent_is_attached`。`MarblesPhysicalTalent` 从本次黑板读 `restitution_factor` 和 `friction_factor`，默认 1 和 0.2（`0x2A85054`、`0x2A85074`）。同一个 `MarblesLikeEnemy` 只接受第一次创建的材质，拉动结束还原此材质而不是改预制件（`0x2BB6418`、`0x2B5A164`）。见 `physical_assignment_and_solid_policy_belong_to_one_enemy`。`0x2A79940` 停止的是 `ComposedRangeTalent` 自己的延迟装配，不是材质天赋的回调。
 
 天赋是一个组件，包着同一物体上的一个能力。它决定给能力什么数据、何时装上，并回答几个查询；没有每帧更新。
 
@@ -1910,7 +1916,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 ## 27. 弹道
 
-`engine/battle/projectile/launch.rs` 在延迟结束后调用弹道类的出生方法（槽 53，`0x29ECB60`），不同于后面的行为出生回调。`parts/card/hold.rs` 按通行方式和连续格数准备行列，`cnt` 为正才把数据写到 `SharedData.extra`（`0x2A7F0D0`）。`parts/projectile/extra.rs` 的 `Thorn2ExtraProjectile` 只取已有对象，按共享对象而非落点识别前一发；先让未停的旧弹退位，再登记自己，最后走公共出生（`0x29F1100`–`0x29F123C`）。退位不等于立即停止飞行，已到达才检查（`0x29F0984`）。重部署共用，克隆的战局各改各的。见 `extra_birth_retires_only_the_current_shot_of_the_shared_card`。多边形弹道的连线和光环仍是独立零件。
+`engine/battle/projectile/launch.rs` 在延迟结束后调用弹道类的出生方法（槽 53，`0x29ECB60`），不同于后面的行为出生回调。`parts/card/hold.rs` 按通行方式和连续格数准备行列，`cnt` 为正才把数据写到 `SharedData.extra`（`0x2A7F0D0`）。`parts/projectile/extra.rs` 只保留共享数据。原版 `Thorn2ExtraProjectile` 按共享对象而非落点识别前一发（`0x29F1100`–`0x29F123C`）；`extra_birth_retires_only_the_current_shot_of_the_shared_card` 用构造的部件验证出生派发和共享归属。连线存续与光环刷新需要 `Thorn2PolygonProjectile` 和 `CharacterSharedTileAuraAbility`（`0x29F0998`、`0x29F1E20`），未齐前拒绝按完整类名加载。
 
 弹道是有寿命的对象，不是“N 帧后结算的伤害”。它有自己的 uid、每帧更新、运动、命中部件、动作列表和已命中记录，与单位一起放在对象表里，按 uid 更新。
 
@@ -2068,7 +2074,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 四条独立的路，不能并进复活流程：
 
 - **致死被消费**：写生命时，T 27 里的 Buff 取消归零。只对非强制的写入有效：强制写 0 也发 T 27，但取消了照样归零。写生命在 T 27 返回**之后**才读“不死”等标志，监听者当场改的标志要影响这一次写入，不能预先缓存。
-- **类集结点复活**：由节点调用干员上的服务：根格的复活回调 → 全局 Buff 对这个单位先试移除再试加 → 全局事件 → 重开碰撞体 → 重新加卡组 Buff（跳过标明不加的）。不写生命，不换模式。
+- **类集结点复活**：由节点调用干员上的服务：全局 Buff 对这个单位先试移除再试加 → 全局事件 → 重开碰撞体 → 重新加卡组 Buff（跳过标明不加的）。不写生命，不换模式。
 - **濒死**：另一个状态。放开被阻挡者 → 强制写生命 1 并跳过复活询问 → 全局事件；之后只准切到死亡。此时 `alive` 为假，`aliveOrDying` 为真。
 - **重新部署**：旧单位离场，再按卡片部署或按别名生成新单位，不是让原对象继续。
 
@@ -2122,8 +2128,8 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 `BattleInput.inputs` 在建 `Run` 时绑定一次。`parts/mode.rs` 保留传入的符文次序、镜头层、肉鸽生命点、烟花和沙盒输入；战局写入时与其他克隆分开，不在查询时重读文件。
 
-- 烟花训练或动物编号为空，读板上的 `side`、`rarity`、`override_key`；否则按 `activity_table.json` 取动物类型和槽位图案，按格子最大曼哈顿距离（至少 1）减一算等级（`0x283A7E4–934`、`0x40ADD08`）。肉鸽与肉鸽对决的生命点检查器以输入 `hp` 限制当前值，满值判断另用 `maxHp`（`0x30A2FB0`、`0x30A344C`）。
-- 沙盒资源节点问目标对象，不问一种资源的键。角色按卡的唯一编号，其他单位按实例编号取背包；总数须为正，查满再比实时阻挡数 × LEVEL 的 `multiplier`。V3 按采集对象的数量和容量判断。放置来源比较原预置的键和初始格，不能从当前所在格或预置标志推断（`0x2FF89BC`、`0x2FF9CDC`、`0x2F0E134`、`0x3000D30`）。
+- 烟花输入只按 `activity_table.json` 取动物类型和槽位图案，多个槽取格子并集，按最大曼哈顿距离（至少 1）减一算等级（`0x40B3FAC`、`0x40ADD4C`）。训练或动物编号为空时使用的黑板和默认值属于环境管理器，不由输入代填（`0x283A764–88C`）。肉鸽与肉鸽对决的生命点检查器以输入 `hp` 限制当前值，满值判断另用 `maxHp`（`0x30A2FB0`、`0x30A344C`）。
+- 沙盒资源节点问目标对象，不问一种资源的键。角色按卡的唯一编号，其他单位按实例编号取背包；总数须为正，查满再比实时阻挡数 × LEVEL 的 `multiplier`。V3（模式 22，`0x2DC2D08`）按采集对象的数量和容量判断，不走原预置查询。放置来源比较原预置的键和初始格，不能从当前所在格或预置标志推断（`0x2FF89BC`、`0x2FF9CDC`、`0x2F0E134`、`0x3000D30`）。
 
 - 由开局参数里的模式编号选择，**不在关卡文件里**，也不能按活动或关卡类型推断。编号 1–26 各有一个实现，0 和越界的用默认模式。
 - **默认模式是通用规则的一部分**，不是空实现。下表“默认”一列就是通用规则。
@@ -2198,7 +2204,7 @@ S 是来源，T 是目标，数字是 Buff 事件编号。
 
 出怪是一组协程，宿主是调度器。没有“第几帧出什么”的预排表：每段等待各自按帧取整，再一段段累加。
 
-只有**没指明调度器**的入口才取 `current_sid()`。单层用主调度器；多层先取上下文来源所在层，没有有效来源才取镜头层，不取玩家方。驱动按层找子调度器，没找到用主调度器；明确传入的编号不改（`0x26C9FC8–26CA114`、`0x2A42920`）。`CheckCurrentLevelProgressRatio` 读该调度器的完成数除以总数，总数为 0 时为 0；黑板未提供新阈值就沿用本局该节点上一次的值，初始为 1（`0x32D0E50–32D1000`）。
+只有**没指明调度器**的入口才取 `current_sid()`。单层用主调度器；多层先取上下文来源所在层，没有有效来源才取镜头层，不取玩家方。驱动按层找子调度器，没找到用主调度器；明确传入的编号不改（`0x26C9FC8–26CA114`、`0x2A42920`）。剩余敌人数、动态全局增益的波后暂停、检查点记击杀和预览生成都用这个选择（`0x26CF350`、`0x27F3AF8`、`0x2979710`、`0x335E9C4`）。`CheckCurrentLevelProgressRatio` 读该调度器的完成数除以总数，总数为 0 时为 0；黑板未提供新阈值就沿用本局该节点上一次的值，初始为 1（`0x32D0E50–32D1000`）。
 
 ### 开局准备
 
@@ -2950,13 +2956,13 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 | 项目 | 生产入口和首个使用者 | 验证与边界 |
 |---|---|---|
-| S97 | `parts/mode.rs`、`parts/checker.rs`；`RoguelikeModeLifePointToggleChecker` | `run_inputs_select_plate_or_board`：开局读 `firework_animal_2` 和两个槽；未导出 `dynamicabilities/rogue_2_block_cnt[life_point].json`，检查器用最小字段 |
+| S97 | `parts/mode.rs`、`parts/checker.rs`；`RoguelikeModeLifePointToggleChecker` | `run_inputs_resolve_distinct_plate_cells`：盘面两槽坐标取并集，重复只算一次；未导出 `dynamicabilities/rogue_2_block_cnt[life_point].json`，检查器用最小字段 |
 | S08 | `parts/node/live.rs`；`act1autochess_bond_eff_indom[lowland]` | `prd_level_board_and_draws`：101 项，连败两次后克隆，命中清零，核下一抽 |
 | S58 | `parts/mode.rs`；`sandbox_wrkwrk`、`sandbox_inherit_status` | `packed_capacity_and_original_position`：库存 1，容量 1 和 2，原预置单独判断 |
 | S93 | `battle/player.rs`、`global_modifier.rs`；`lmlee_tr` 的 `CheckCost` | `side_cost_is_absolute`：4 写 12 得 9，重置计时；禁加时 4 不变，不影响另一方 |
 | S94 | `battle/scheduler.rs`；`enemy_nhapos_t[born]` 的进度节点 | `source_scheduler_precedes_camera`：上下文入栈前后 7、8、7；镜头层由输入给，不新增导出 |
 | S01 | `parts/effect.rs`；`enemy_nhapos_t[born]` 的 `CreateEffect` | `factory_result_gates_successor_and_nested_draws`、`delay_is_between_earlier_effects_and_the_projectiles_main_effect`：构造最小索引过正式读取器；P6 提供文件及其他组件 |
-| S91 | `parts/node/effect.rs`、`battle/terrain.rs`；`enemy_vtsk_skillRange` | `held_key_finishes_independently` 验查重、失败、结束再建；共享持有另由监听能力验证 |
+| S91 | `parts/node/effect.rs`、`battle/terrain.rs`；`enemy_vtsk_skillRange` | `held_key_finishes_independently` 验查重、失败、结束再建；`shared_effects_wait_for_the_map_and_restart_only_for_one_holder` 验排队、重播和隐藏恢复 |
 | S15、S14 | `parts/ability/listener.rs`；`ConveyorEnemyTileListener` | `tile_board_survives_restore_and_forks`、`conveyor_listener_removes_one_and_always_notifies`。缺 `character/char_4235_thumpy.json`，构造监听字段；`shipped_component_readers` 单读 `enemy_1579_nstmom` 的挂载能力 |
 | S16 | `battle/device.rs`；`tile_puddle` 的季节组件和 `ltrock_hit[tile]` | `season_updates_origin_and_rewrite_keeps_pass`、`blocked_rewrite_rolls_back_but_batch_defers_routes`。地块主类 `DynamicBuffTileFixedWithExtraOptions` 另归 P6 |
 | S18、S17 | `parts/tile/live.rs`、`battle/terrain.rs`；`tile_stairs`、`tile_toxic` 和 `ltrock_hit[tile]` | `height_belongs_to_one_cell`、`trigger_limit_and_mode_refresh`；未导出 `tile/ToggleTile.json`，单次触发用构造组件 |

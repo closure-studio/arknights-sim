@@ -14,6 +14,15 @@ use std::sync::Arc;
 mod actions;
 pub(crate) use actions::{buff_tiles, global_actions, on_tile, tile_actions, unit_actions};
 pub(crate) const FIRE_RAIN: &str = "env_051_oxi_fire_rain_slot";
+
+// 26F0D7C: the manager may disappear or change level between animation requests.
+pub(crate) fn firework(key: String, level: i32) -> impl Fn(&B) -> bool {
+    move |b| {
+        b.env(&key)
+            .and_then(|s| s.query(|m, p| m.firework_level(b, p)))
+            == Some(level)
+    }
+}
 pub(crate) type ManagerReader = fn(&mut Object<'_>, &mut Load<'_>) -> Result<Arc<dyn Manager>>;
 pub(crate) type ExecutorReader = fn(&mut Object<'_>, &mut Load<'_>) -> Result<Arc<dyn Executor>>;
 pub(crate) struct Load<'a> {

@@ -955,14 +955,6 @@ fn only_self_release_stops_the_block_slide_after_both_notices() {
     let (x, y) = b.character(spot).tile.center();
     b.set_position(id, (x + 0.1, y));
     b.add_blockee(spot, id);
-    let log = Log::default();
-    for (who, name) in [(id, "enemy"), (spot, "owner")] {
-        let log = log.clone();
-        does(&mut b, who, BuffEvent::OwnerBlockeeChanged, move |b, _| {
-            assert!(b.enemy(id).slide.is_some());
-            log.say(name.into());
-        });
-    }
     let target = b.enemy(id).slide.unwrap().1;
     b.tick_tweens(Fp::from_float(0.1));
     let dt = Fp::from_float(0.05);
@@ -970,6 +962,19 @@ fn only_self_release_stops_the_block_slide_after_both_notices() {
     assert_ne!(before, target);
     for how in ["kick", "clear", "self"] {
         let mut b = b.clone();
+        let log = Log::default();
+        for (who, name) in [(id, "enemy"), (spot, "owner")] {
+            let log = log.clone();
+            does(&mut b, who, BuffEvent::OwnerBlockeeChanged, move |b, _| {
+                assert!(b.enemy(id).slide.is_some());
+                if how == "clear" && who == id {
+                    assert_eq!(b.blocked_by(spot), [id]);
+                } else {
+                    assert!(b.blocked_by(spot).is_empty());
+                }
+                log.say(name.into());
+            });
+        }
         match how {
             "kick" => {
                 b.unit_mut(spot).overwrite(Attribute::BlockCnt, Fp::from(0));

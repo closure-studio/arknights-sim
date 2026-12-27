@@ -7,6 +7,34 @@ use serde_json::json;
 use std::sync::Arc;
 
 #[test]
+fn first_assignment_finishes_before_any_talent_is_attached() {
+    use crate::engine::{BattleController as B, InstanceId as Id};
+    use crate::entity::{TalentClass, TalentInstance};
+    #[derive(Debug)]
+    struct Order(Arc<std::sync::Mutex<Vec<usize>>>);
+    impl TalentClass for Order {
+        fn assign(&self, _: &mut B, _: Id, i: usize) {
+            self.0.lock().unwrap().push(i);
+        }
+        fn attach(&self, _: &mut B, _: Id, i: usize) {
+            self.0.lock().unwrap().push(2 + i);
+        }
+    }
+    let (mut b, id) = charged();
+    grant(&mut b, id, false);
+    let mut spec = b.unit(id).talents.last().unwrap().spec.clone();
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    spec.class = Arc::new(Order(calls.clone()));
+    spec.mode = None;
+    spec.ability = None;
+    b.unit_mut(id).talents = vec![TalentInstance::new(spec.clone()); 2];
+    b.assign_talents(id, false, None);
+    assert_eq!(*calls.lock().unwrap(), [0, 1, 2, 3]);
+    calls.lock().unwrap().clear();
+    b.assign_talents(id, false, Some(&[Some(spec.clone()), Some(spec)]));
+    assert_eq!(*calls.lock().unwrap(), [0, 2, 1, 3]);
+}
+#[test]
 fn reassign_invalidates_and_reactivates_only_valid_components() {
     let (mut b, id) = charged();
     grant(&mut b, id, false);

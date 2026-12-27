@@ -384,14 +384,13 @@ impl BattleController {
 
     /// Enemy.Init 2B8649C.
     pub(super) fn common_init_enemy(&mut self, id: InstanceId, route: RouteRef) {
+        self.set_hatred_offset(id, Fp::default());
         let side = self.side_type(id);
         let game = self.running_game();
         let data = Arc::clone(&game.stage.routes.get(&route).data);
         let anchor = game.stage.map.anchor();
         let drawn = game.map_random.vector2(data.spawn_random_range);
-        let only = self.only_unbalanced(id);
         let enemy = self.enemy_mut(id);
-        enemy.only_unbalanced = only;
         enemy.unit.side = side;
         let offset = enemy.set_out(&data, anchor, drawn);
         enemy.unit.block = BlockManager::new(enemy.prefab.blocks, data.mode, false);
@@ -667,6 +666,10 @@ impl BattleController {
         self.raise(BuffEvent::OwnerRootTileChanged, id, given);
     }
 
+    pub(crate) fn set_hatred_offset(&mut self, id: InstanceId, offset: Fp) {
+        self.enemy_mut(id).hatred_offset = offset;
+    }
+
     /// get_hatred 2B7A124, constants 9ED61D4 and 9ED1CB4: the nearer to the exit the more, and each taunt
     /// level outweighs that.
     pub(crate) fn enemy_hatred(&self, id: InstanceId) -> Fp {
@@ -680,5 +683,6 @@ impl BattleController {
         };
         Fp::from_float(-distance).clamp(Fp::from_float(-GAP), Fp::from_float(GAP))
             + Fp::from_float(enemy.unit.taunt() as f32 * GAP)
+            + enemy.hatred_offset
     }
 }

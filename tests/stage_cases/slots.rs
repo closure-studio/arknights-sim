@@ -1348,14 +1348,12 @@ fn a_mixed_pair_of_animations_is_refused_only_if_the_unit_plays_both() {
 }
 
 #[test]
-fn a_mode_that_cannot_run_reports_why() {
+fn a_mode_with_animation_exclusions_is_supported() {
     let why = |key| {
         let squad = input(&[(key, 1, (1, 1), 2)]).squad;
         unsupported(&PREFABS, UnitRef::Member(&squad[0]), 1)
     };
-    let error = why(BUBBLE).unwrap();
-    let reason = format!("{BUBBLE}._modes[1]._animatorHooker: require null");
-    assert!(error.contains(&reason), "{error}");
+    assert_eq!(why(BUBBLE), None);
     assert_eq!(why(SPOT), None);
 }
 

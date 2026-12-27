@@ -758,7 +758,6 @@ pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
     ("LassoProjectile", projectile::lasso),
     ("NetCatcherProjectile", projectile::net),
     ("SimpleProjectile", projectile::simple),
-    ("Thorn2ExtraProjectile", projectile::extra),
 ];
 
 /// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is

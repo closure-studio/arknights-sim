@@ -283,7 +283,47 @@ fn a_respawn_aura_uses_the_active_operators_current_tiles() {
 
 #[test]
 fn extra_birth_retires_only_the_current_shot_of_the_shared_card() {
+    use crate::engine::projectile::ProjectileClass;
     use crate::parts::projectile::extra::Tiles;
+    #[derive(Debug)]
+    struct Single(class::Simple);
+    impl ProjectileClass for Single {
+        fn base(&self) -> Option<&dyn ProjectileClass> {
+            Some(&self.0)
+        }
+        fn born(&self, b: &mut BattleController, id: InstanceId) {
+            let ptr = ObjectPtr::new(b, id);
+            let key = b.shared(b.shot_source(id).unwrap()).extra.clone().unwrap();
+            let tiles = b
+                .extra_data
+                .get_mut(&key)
+                .as_mut()
+                .write()
+                .downcast_mut::<Tiles>()
+                .unwrap();
+            assert!(tiles.lines.iter().any(|line| !line.is_empty()));
+            if let Some(old) = tiles.current.replace(ptr).and_then(|p| p.lock(b)) {
+                b.stop_shot(old);
+            }
+            self.0.born(b, id);
+        }
+        fn stopped(&self, b: &mut BattleController, id: InstanceId) {
+            let ptr = ObjectPtr::new(b, id);
+            let key = b.shared(b.shot_source(id).unwrap()).extra.clone().unwrap();
+            let tiles = b
+                .extra_data
+                .get_mut(&key)
+                .as_mut()
+                .write()
+                .downcast_mut::<Tiles>()
+                .unwrap();
+            if tiles.current == Some(ptr) {
+                tiles.current = None;
+            }
+            self.0.stopped(b, id);
+        }
+    }
+    assert!(crate::parts::find(crate::parts::PROJECTILES, "Thorn2ExtraProjectile").is_none());
     let (mut b, id) = twice();
     let card = b.card_of(id).unwrap();
     let talent =
@@ -299,8 +339,7 @@ fn extra_birth_retires_only_the_current_shot_of_the_shared_card() {
             .unwrap()
             .current
     };
-    let mut shot = Shipped::open().extra_projectile();
-    Arc::make_mut(&mut shot).parts.clear();
+    let shot = Arc::new(made("single", Single(simple(30.)), vec![]));
     let a = install(&mut b, id, spec(shooter(basic(), shot.clone())));
     let launch = |b: &mut BattleController| fire_at(b, &a, &shot, Aim::Fixed([3., 2., 0.]));
     let first = launch(&mut b);

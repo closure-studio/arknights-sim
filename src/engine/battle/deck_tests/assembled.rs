@@ -421,7 +421,7 @@ fn tile_observers_and_prohibit_detach_by_identity() {
         b.tile_handler(ROAD, h, true);
     }
     let id = deploy(&mut b, 1, ROAD);
-    assert_eq!(b.shared(id).board.int("visits"), Some(21));
+    assert_eq!(b.shared(id).board.int("visits"), Some(12));
     let a = install(
         &mut b,
         id,
@@ -435,7 +435,7 @@ fn tile_observers_and_prohibit_detach_by_identity() {
     assert!(b.extra_buildable(WALL, None));
     b.tile_handler(ROAD, &one, false);
     b.leave_character_tiles(id);
-    assert_eq!(b.shared(id).board.int("visits"), Some(214));
+    assert_eq!(b.shared(id).board.int("visits"), Some(124));
 }
 
 #[test]

@@ -71,8 +71,17 @@ impl BattleController {
         false
     }
     pub(crate) fn restore_tile(&mut self, at: Grid) {
-        let origin = self.game().unwrap().run.stage.map.tile(at).clone();
-        self.rewrite_tile(at, origin, None);
+        let origin = self.game().unwrap().run.stage.map.tile(at);
+        let live = self.tile(at);
+        if live.passable == origin.passable
+            && live.buildable == origin.buildable
+            && live.conditions == origin.conditions
+            && live.highland == origin.highland
+            && live.cost == origin.cost
+        {
+            return;
+        }
+        self.rewrite_tile(at, origin.clone(), None);
         if let Some(id) = self
             .occupants(at)
             .filter(|&id| self.character_data(id).is_token())
@@ -263,7 +272,6 @@ impl BattleController {
         }
         self.mode.clone().tile_rally(self, id, true);
         self.retry_globals(id, false);
-        self.tile_reborn(self.grid(id), id);
         self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
         self.restart_main_trigger(id);
         self.grant_deck_buffs(id, true);

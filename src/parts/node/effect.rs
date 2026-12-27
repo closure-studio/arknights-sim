@@ -165,7 +165,7 @@ impl ActionNode for Create {
                             &key,
                             source,
                             Some(target),
-                            *hold && !(*directed && source.is_some()),
+                            *hold && !*directed && source.is_some(),
                         )
                         .is_some()
             }

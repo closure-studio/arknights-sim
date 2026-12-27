@@ -3,7 +3,7 @@
 use super::super::BattleController;
 use super::range::{Ask, RangeData, RangeOptions, RangeRef};
 use super::sort::Reference;
-use super::trigger::TriggerClass;
+use super::trigger::TriggerRef;
 use super::{OptionsData, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Flag, Fp, InstanceId, ObjectPtr};
@@ -61,7 +61,7 @@ pub(crate) struct Selector {
     /// m_targetOptions, for the side that its unit had at the last reset.
     pub options: Option<TargetOptions>,
     /// m_validator: that of the trigger, if one has reset it last.
-    extra: Option<Arc<dyn TriggerClass>>,
+    extra: Option<TriggerRef>,
     /// m_tmpList: those that a search has already.
     pub taken: Vec<InstanceId>,
     excluded: Vec<InstanceId>,
@@ -313,7 +313,7 @@ impl BattleController {
         &mut self,
         selector: &SelectorRef,
         ability: &Targeting,
-        extra: Option<Arc<dyn TriggerClass>>,
+        extra: Option<TriggerRef>,
     ) {
         self.read_selector_board(selector, &ability.board);
         self.bind_selector(selector, ability, extra);
@@ -322,7 +322,7 @@ impl BattleController {
         &mut self,
         selector: &SelectorRef,
         ability: &Targeting,
-        extra: Option<Arc<dyn TriggerClass>>,
+        extra: Option<TriggerRef>,
     ) {
         let (before, after) = self.selector(selector).class.reset_parent();
         if before {
@@ -335,12 +335,7 @@ impl BattleController {
             self.bind_one(selector, ability, extra);
         }
     }
-    fn bind_one(
-        &mut self,
-        selector: &SelectorRef,
-        ability: &Targeting,
-        extra: Option<Arc<dyn TriggerClass>>,
-    ) {
+    fn bind_one(&mut self, selector: &SelectorRef, ability: &Targeting, extra: Option<TriggerRef>) {
         self.selector_mut(selector).ability = ability.ability.clone();
         let own = self.selectors.get(selector);
         let owner = own.owner.lock(self).expect("its unit resets it");
@@ -354,6 +349,7 @@ impl BattleController {
         });
         let own = self.selectors.get_mut(selector);
         (own.options, own.extra) = (options, extra);
+        own.excluded.clear();
         for range in [own.range.clone(), own.my_tile.clone()]
             .into_iter()
             .flatten()
@@ -503,8 +499,9 @@ impl BattleController {
         let extra = own.extra.as_ref().zip(owner.id);
         near && !camouflaged
             && extra.is_none_or(|(extra, owner)| {
-                extra.validates(self, owner, id)
-                    || extra.ignores_free()
+                let t = self.trigger(extra);
+                t.class.validates(self, t, owner, id)
+                    || t.class.ignores_free()
                         && own
                             .given
                             .options

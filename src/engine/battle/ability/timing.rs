@@ -417,15 +417,14 @@ impl BattleController {
             Step::Done
         })
     }
-    fn animation(&self, id: InstanceId, key: &str) -> Option<&Arc<Animation>> {
+    fn animation(&self, id: InstanceId, key: &str, play: bool) -> Option<&Arc<Animation>> {
         let unit = self.unit(id);
+        let from = play.then(|| unit.playback.as_ref().map_or("", |p| p.face.name.as_ref()));
         unit.clips
-            .resolve(key, &unit.modes[unit.mode].animations, |k| {
-                self.mode.animation_level(self, k)
-            })
+            .resolve(key, &unit.modes[unit.mode].animations, self, from)
     }
     pub(crate) fn clip_time(&self, id: InstanceId, key: &str) -> Option<(f32, f32)> {
-        let clip = self.animation(id, key)?;
+        let clip = self.animation(id, key, false)?;
         let unit = self.unit(id);
         let face = clip.faces[clip.face(unit.animation_face(), unit.clips.1)?].as_ref()?;
         Some((face.duration / clip.speed, clip.speed))
@@ -442,22 +441,22 @@ impl BattleController {
     /// PlayAnimation(string, float) 2BC801C. Returns how long that takes, unless there is no such clip.
     pub(crate) fn play_at_speed(&mut self, id: InstanceId, key: &str, speed: f32) -> Option<f32> {
         let (seconds, rate) = self.clip_time(id, key)?;
-        self.play_clip(id, None, key, speed * rate);
-        Some(seconds / speed)
+        let played = self.play_clip(id, None, key, speed * rate);
+        Some(if played { seconds / speed } else { 0. })
     }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);
         self.play_clip(id, Some(a.clone()), key, speed);
     }
-    fn play_clip(&mut self, id: InstanceId, by: Option<AbilityRef>, key: &str, speed: f32) {
-        let Some(clip) = self.animation(id, key).cloned() else {
-            return;
+    fn play_clip(&mut self, id: InstanceId, by: Option<AbilityRef>, key: &str, speed: f32) -> bool {
+        let Some(clip) = self.animation(id, key, true).cloned() else {
+            return false;
         };
         let unit = self.unit(id);
         let Some(index) = clip.face(unit.animation_face(), unit.clips.1) else {
-            return;
+            return false;
         };
-        if unit.clips.1.is_some() {
+        if unit.clips.three() {
             if index != unit.animation_face() {
                 let sign = if unit.left { -1. } else { 1. };
                 let to = [(sign, 0.), (0., 1.), (0., -1.)][index];
@@ -467,7 +466,7 @@ impl BattleController {
             self.show_front(id);
         }
         let Some(face) = clip.faces[self.unit(id).animation_face()].clone() else {
-            return;
+            return false;
         };
         self.unit_mut(id).playback = Some(Playback {
             by,
@@ -477,6 +476,7 @@ impl BattleController {
             elapsed: 0.,
             next: 0,
         });
+        true
     }
     pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
         let Some(play) = &mut self.unit_mut(id).playback else {

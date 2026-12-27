@@ -240,17 +240,6 @@ impl Shipped {
         });
     }
     // 29F0E18: no additional serialized fields beyond SimpleProjectile.
-    pub(crate) fn extra_projectile(&mut self) -> Arc<ProjectileData> {
-        let key = "projectile_crossbow";
-        let old = "Torappu.Battle.SimpleProjectile";
-        let new = "Torappu.Battle.Thorn2ExtraProjectile";
-        let schema = self.prefabs.schema.remove(old).unwrap();
-        self.prefabs.schema.insert(new.into(), schema);
-        self.change(SHOT, key, |_, record| {
-            record.iter_mut().find(|r| r[1] == old).unwrap()[1] = json!(new)
-        });
-        self.projectile(key).unwrap()
-    }
     /// Reads as a member does whose board names the projectile `key`.
     pub(crate) fn projectile(
         &self,
@@ -814,11 +803,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
     // No enemy projectile in this small export. The shipped crgun component is read separately.
     // No corresponding CAB/schema in this export. Adding one must promote the row to BUILT.
-    let unavailable = [
-        "Thorn2ExtraProjectile",
-        "ProjectileTileMarkBehaviour",
-        "EnvTileMarkInRangeBehaviour",
-    ];
+    let unavailable = ["ProjectileTileMarkBehaviour", "EnvTileMarkInRangeBehaviour"];
     let mut own = Shipped::open();
     for name in unavailable {
         assert!(

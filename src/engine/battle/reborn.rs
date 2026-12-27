@@ -44,9 +44,6 @@ impl BattleController {
             }
         }
         self.clear_buffs_but(id, &data.retained, false);
-        if let Some(g) = self.root_tile(id) {
-            self.tile_reborn(g, id);
-        }
         self.emit(BattleEvent::UnitReborn, id, Arg::Nothing);
         self.raise(BuffEvent::OwnerReborn, id, Layer::default());
         if state > 0 {

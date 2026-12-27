@@ -13,6 +13,7 @@ pub(crate) enum Marker {
 
 #[derive(Clone)]
 pub(crate) struct Timeline {
+    pub name: Arc<str>,
     pub duration: f32,
     pub markers: Arc<[(f32, Marker)]>,
 }
@@ -26,37 +27,82 @@ pub(crate) struct Animation {
     pub looping: bool,
 }
 
+type Check = dyn Fn(&crate::engine::BattleController) -> bool
+    + Send
+    + Sync
+    + std::panic::UnwindSafe
+    + std::panic::RefUnwindSafe;
 #[derive(Clone, Default)]
 pub(crate) struct AnimationHook {
-    pub when: Option<(String, i32)>,
+    pub when: Option<Arc<Check>>,
     pub pairs: Vec<[String; 2]>,
+    pub excluded: Vec<String>,
+    pub disabled: Vec<[String; 2]>,
+}
+impl AnimationHook {
+    pub fn key<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        if self.excluded.iter().any(|k| k == key) {
+            return None;
+        }
+        Some(
+            self.pairs
+                .iter()
+                .find(|p| p[0] == key)
+                .map_or(key, |p| p[1].as_str()),
+        )
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Faces {
+    #[default]
+    Standard,
+    Three {
+        fallback: bool,
+    },
 }
 #[derive(Clone, Default)]
-pub(crate) struct Clips(pub BTreeMap<Arc<str>, Arc<Animation>>, pub Option<bool>);
+pub(crate) struct Clips(pub BTreeMap<Arc<str>, Arc<Animation>>, pub Faces);
 impl Clips {
+    pub fn three(&self) -> bool {
+        matches!(self.1, Faces::Three { .. })
+    }
     /// 26F0A58: the first valid hook wins even if it leaves the key alone.
     pub fn resolve(
         &self,
         key: &str,
         hooks: &[AnimationHook],
-        level: impl Fn(&str) -> Option<i32>,
+        battle: &crate::engine::BattleController,
+        from: Option<&str>,
     ) -> Option<&Arc<Animation>> {
         let active = hooks
             .iter()
-            .find(|h| h.when.as_ref().is_none_or(|(k, n)| level(k) == Some(*n)));
-        let pair = active.and_then(|h| h.pairs.iter().find(|p| p[0] == key));
-        self.0.get(pair.map_or(key, |p| p[1].as_str()))
+            .find(|h| h.when.as_ref().is_none_or(|test| test(battle)));
+        let Some(h) = active else {
+            return self.0.get(key);
+        };
+        let target = h.key(key)?;
+        // 26B0824: only playback checks the current raw name against the replaced key.
+        if target.is_empty()
+            || h.when.is_none()
+                && from
+                    .is_some_and(|name| h.disabled.iter().any(|p| p[0] == name && p[1] == target))
+        {
+            return None;
+        }
+        self.0.get(target)
     }
 }
 impl Animation {
-    pub fn face(&self, index: usize, three: Option<bool>) -> Option<usize> {
+    pub fn face(&self, index: usize, three: Faces) -> Option<usize> {
         if self.faces[index].is_some() {
             return Some(index);
         }
         match three {
-            None => self.faces[0].as_ref().map(|_| 0),
-            Some(true) => [2, 0, 1].into_iter().find(|&i| self.faces[i].is_some()),
-            Some(false) => None,
+            Faces::Standard => self.faces[0].as_ref().map(|_| 0),
+            Faces::Three { fallback: true } => {
+                [2, 0, 1].into_iter().find(|&i| self.faces[i].is_some())
+            }
+            Faces::Three { fallback: false } => None,
         }
     }
 }

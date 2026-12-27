@@ -12,7 +12,6 @@ use std::sync::Arc;
 pub(crate) trait TileHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn changed(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
     fn crossing(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
-    fn reborn(&self, _: &mut BattleController, _: GridPosition, _: InstanceId) {}
     fn carry(
         &self,
         _: &mut BattleController,
@@ -25,7 +24,7 @@ pub(crate) trait TileHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
         &self,
         _: &BattleController,
         _: GridPosition,
-        _: Option<(crate::engine::PlayerSide, u32)>,
+        _: Option<(crate::engine::PlayerSide, usize)>,
     ) -> bool {
         true
     }

@@ -213,10 +213,7 @@ impl BattleController {
     }
     /// _ResetPhysicsStatus 2B89E44.
     pub(crate) fn reset_physics(&mut self, id: InstanceId) {
-        let only = self.only_unbalanced(id);
-        let enemy = self.enemy_mut(id);
-        enemy.only_unbalanced = only;
-        enemy.forced = Default::default();
+        self.enemy_mut(id).forced = Default::default();
     }
 
     /// UnbalanceState._UpdateFriction 2B98500. Whether it still slides, or must for a while.

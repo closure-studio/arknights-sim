@@ -245,12 +245,7 @@ impl ActionNode for Command {
             Action::Preview(from) => {
                 let cursor = b.move_cursor(id);
                 let route = b.cursor(cursor).route.clone();
-                b.spawn_preview(
-                    crate::engine::scheduler::MAIN,
-                    route,
-                    None,
-                    from.then(|| b.grid(id)),
-                );
+                b.spawn_preview(b.current_sid(), route, None, from.then(|| b.grid(id)));
             }
             Action::Nearest { start, independent } => {
                 let Some((end, _)) =
@@ -362,8 +357,8 @@ impl ActionNode for Command {
             Action::Swap(_, true) => return b.restore_route(id),
             Action::Swap(key, false) => {
                 return b
-                    .mode
-                    .environment_route(b, key)
+                    .env(key)
+                    .and_then(|s| s.query(|m, p| m.route(b, p)))
                     .is_some_and(|route| b.try_swap_route(id, route));
             }
             Action::Remove => {

@@ -15,10 +15,12 @@ use std::{
 pub(super) struct Tiles {
     cells: HashMap<Grid, Cell>,
     active: Vec<Grid>,
+    pending: Vec<(Grid, String)>,
 }
 #[derive(Clone, Default)]
 struct Shared {
     holders: Vec<AbilityRef>,
+    restart: bool,
     effect: Option<Effect>,
 }
 #[derive(Clone, Default)]
@@ -119,18 +121,13 @@ impl B {
     pub(super) fn checkers(&self, g: Grid) -> &[Handler] {
         self.terrain.cells.get(&g).map_or(&[], |c| &c.checks)
     }
-    fn notify_tile(&mut self, g: Grid, mut call: impl FnMut(&Handler, &mut Self)) {
-        for h in self.tile_listeners(g).to_vec().iter().rev() {
+    pub(super) fn tile_changed(&mut self, g: Grid, id: Id, entered: bool) {
+        let listeners = self.tile_listeners(g).to_vec();
+        for h in &listeners {
             if self.listens(g, h) {
-                call(h, self);
+                h.changed(self, g, id, entered);
             }
         }
-    }
-    pub(super) fn tile_changed(&mut self, g: Grid, id: Id, entered: bool) {
-        self.notify_tile(g, |h, b| h.changed(b, g, id, entered));
-    }
-    pub(super) fn tile_reborn(&mut self, g: Grid, id: Id) {
-        self.notify_tile(g, |h, b| h.reborn(b, g, id));
     }
     pub(crate) fn hold_tile_effect(&mut self, g: Grid, key: String, effect: Effect) {
         self.live(g).holds.push((key, effect));
@@ -159,45 +156,56 @@ impl B {
         if !shared.holders.contains(holder) {
             shared.holders.push(holder.clone());
         }
-        if restart {
-            shared.effect = None;
-        }
-        if shared.effect.is_none() && self.tile(g).conditions != 16 {
-            let index = self.game().unwrap().run.effects.clone().unwrap();
-            self.live(g).shared.get_mut(key).unwrap().effect =
-                index.create(self, key, None, None, true);
+        shared.restart |= restart && shared.holders.len() == 1;
+        self.queue_shared(g, key);
+    }
+    fn queue_shared(&mut self, g: Grid, key: &str) {
+        let pending = &mut self.terrain.pending;
+        if !pending.iter().any(|(at, k)| *at == g && k == key) {
+            pending.push((g, key.to_owned()));
         }
     }
     pub(crate) fn release_tile_effect(&mut self, g: Grid, key: &str, holder: &AbilityRef) {
-        let map = &mut self.live(g).shared;
-        if let Some(s) = map.get_mut(key) {
+        if let Some(s) = self.live(g).shared.get_mut(key) {
             s.holders.retain(|h| h != holder);
-            if s.holders.is_empty() {
-                map.remove(key);
-            }
+            self.queue_shared(g, key);
         }
     }
     pub(super) fn refresh_shared(&mut self, g: Grid) {
-        if self.tile(g).conditions == 16 {
-            for s in self.live(g).shared.values_mut() {
-                s.effect = None;
-            }
-        } else {
-            let pending: Vec<_> = self
-                .live(g)
-                .shared
-                .iter()
-                .map(|(k, s)| (k.clone(), s.holders[0].clone()))
-                .collect();
-            for (key, holder) in pending {
-                self.share_tile_effect(g, &key, &holder, false);
+        let hidden = self.tile(g).conditions == 16;
+        for key in self.live(g).shared.keys().cloned().collect::<Vec<_>>() {
+            if hidden {
+                self.live(g).shared.get_mut(&key).unwrap().effect = None;
+            } else {
+                self.queue_shared(g, &key);
             }
         }
     }
+    fn reconcile_shared(&mut self, g: Grid, key: &str) {
+        let hidden = self.tile(g).conditions == 16;
+        let map = &mut self.live(g).shared;
+        let s = map.get_mut(key).unwrap();
+        if s.holders.is_empty() {
+            map.remove(key);
+            return;
+        }
+        if std::mem::take(&mut s.restart) {
+            s.effect = None;
+        }
+        if !hidden && s.effect.is_none() {
+            let index = self.game().unwrap().run.effects.clone().unwrap();
+            let effect = index.create(self, key, None, None, true);
+            self.live(g).shared.get_mut(key).unwrap().effect = effect;
+        }
+    }
     pub(in crate::engine) fn terrain_crossing(&mut self, g: Grid, id: Id, entered: bool) {
-        self.grant_tile(g, id, entered, false);
         self.tile_parts(g, |p, b| p.crossing(b, g, id, entered));
-        self.notify_tile(g, |h, b| h.crossing(b, g, id, entered));
+        for h in self.tile_listeners(g).to_vec().iter().rev() {
+            if self.listens(g, h) {
+                h.crossing(self, g, id, entered);
+            }
+        }
+        self.grant_tile(g, id, entered, false);
     }
     pub(crate) fn grant_tile(&mut self, g: Grid, id: Id, entered: bool, switch: bool) {
         let Some(def) = self.tile(g).terrain.clone() else {
@@ -286,7 +294,7 @@ impl B {
         let Some(def) = self.tile(g).terrain.clone() else {
             return false;
         };
-        if self.tile_mode(g) == Some(mode) || mode >= def.groups.len() - 1 {
+        if self.tile_mode(g).is_none_or(|current| current == mode) {
             return false;
         }
         let cell = self.live(g);
@@ -308,6 +316,10 @@ impl B {
         while let Some(&g) = self.terrain.active.get(i) {
             i += 1;
             self.tile_parts(g, |p, b| p.tick(b, g, dt));
+        }
+        // 296D0A8: only requests still held after the tile ticks can consume random draws.
+        for (g, key) in std::mem::take(&mut self.terrain.pending) {
+            self.reconcile_shared(g, &key);
         }
     }
 }

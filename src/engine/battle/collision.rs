@@ -8,7 +8,7 @@ use crate::math::Vec2;
 impl BattleController {
     /// The enabled solid colliders that no force moves: those of the auras whose prefab has no trigger there
     /// (AuraAbility.Awake 3071C40 leaves that as it is), and those of the units in UNBALANCE with a kinematic body.
-    /// Two that forces move never meet, as no layer of `ColliderHolder` meets another one (`enemy::solid`).
+    /// Moving pairs are solved together in Physics2D.Simulate (58DDCC).
     pub(in crate::engine) fn obstacles(&self) -> Vec<Obstacle> {
         let pushed = |other: i32| {
             let mut enemies = self.enemies();

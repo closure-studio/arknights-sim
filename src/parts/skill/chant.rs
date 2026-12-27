@@ -4,7 +4,23 @@ use crate::engine::{
     projectile::{Launch, Origin},
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds,
 };
-use crate::entity::{Aim, Chant, ChantShot};
+use crate::entity::{Aim, MountKind};
+#[derive(Debug)]
+pub(crate) struct ChantShot {
+    pub key: Option<String>,
+    mount: MountKind,
+    gate: bool,
+    after: Option<String>,
+    interrupt: bool,
+}
+#[derive(Debug)]
+pub(crate) struct Chant {
+    pub shot: Option<ChantShot>,
+    clips: [Option<String>; 3],
+    pub suspend: [bool; 2],
+    finish: bool,
+    ends: [usize; 3],
+}
 
 type Stage = (usize, Option<String>, f32, Fp);
 #[derive(Default, Clone)]
@@ -155,6 +171,9 @@ impl Chant {
             play(b);
             return wait_for_fixed_seconds_fp(time);
         };
+        if stage == 0 {
+            b.face_direction(id, false);
+        }
         let part = b.skill(id).behaviours[i].0.clone();
         if let Some(ptr) = flight(b, id, i).shot.filter(|_| shot.gate) {
             // 2E2EF48: arrival can precede the loop; a recycled projectile is not arrival.

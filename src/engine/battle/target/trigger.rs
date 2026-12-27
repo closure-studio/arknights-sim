@@ -30,8 +30,6 @@ pub(crate) struct Trigger {
     pub children: Vec<TriggerRef>,
     /// m_lastTarget.
     pub last: Option<ObjectPtr>,
-    pub limits: (i32, i32),
-    pub branch: Option<Arc<str>>,
     /// m_findTargetTicker.
     pub ticker: FrameTicker,
 }
@@ -65,9 +63,7 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
     fn reset(&self, battle: &mut BattleController, own: &TriggerRef, ability: &Targeting) {
         if let Some(selector) = battle.trigger(own).selector.clone() {
             // 2B47FB0 gives its Validator, that of a TileTrigger none (2B4AF84).
-            let extra = self
-                .extends()
-                .then(|| Arc::clone(&battle.trigger(own).class));
+            let extra = self.extends().then(|| own.clone());
             battle.reset_selector(&selector, ability, extra);
         }
     }
@@ -76,7 +72,13 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
         false
     }
     /// SelectorTrigger.Validator 2B49858 (slot 16): what it adds to the check of its selector.
-    fn validates(&self, battle: &BattleController, owner: InstanceId, id: InstanceId) -> bool {
+    fn validates(
+        &self,
+        battle: &BattleController,
+        _: &Trigger,
+        owner: InstanceId,
+        id: InstanceId,
+    ) -> bool {
         !battle.is_hidden_to(owner, id) && !battle.is_camouflaged_to(battle.unit(owner).side, id)
     }
 }
@@ -104,8 +106,6 @@ impl BattleController {
             selector,
             children,
             last: None,
-            limits: (0, 0),
-            branch: None,
             ticker,
         })
     }
@@ -114,6 +114,7 @@ impl BattleController {
     pub(crate) fn reset_trigger(&mut self, trigger: &TriggerRef, ability: &Targeting) {
         let own = self.trigger_mut(trigger);
         let class = Arc::clone(&own.class);
+        own.own = Default::default();
         (own.last, own.ticker) = (None, FrameTicker::new(class.period()));
         class.reset(self, trigger, ability);
     }

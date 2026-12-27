@@ -3,7 +3,7 @@ mod tables;
 
 use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
 use crate::entity::{
-    BattleSide, Character, ELEMENTS, Kept, Obstacle, ObstacleKey, Projectile, Spare, Unit,
+    BattleSide, Character, ELEMENTS, Kept, Motion, Obstacle, ObstacleKey, Projectile, Spare, Unit,
 };
 use crate::stage::map::TileMap;
 use crate::stage::{GridPosition, Stage};
@@ -128,12 +128,23 @@ impl ObjectManager {
         others: &[Obstacle],
         dt: f32,
     ) -> Vec<(InstanceId, ObstacleKey)> {
-        let mut begun = Vec::new();
+        let anchor = map.anchor();
+        let mut moving = Vec::new();
         for (index, object) in self.instances.iter_mut().enumerate() {
+            let uid = object.instance_uid();
             if let Content::Enemy(enemy) = &mut object.content {
-                let touched = enemy.simulate(map, others, dt).into_iter();
-                begun.extend(touched.map(|other| (InstanceId(index), other)));
+                if let Some(body) = enemy.physics_motion(uid, anchor) {
+                    moving.push((InstanceId(index), body));
+                }
             }
+        }
+        moving.sort_by_key(|(_, m)| m.uid);
+        Motion::step(&mut moving, (map, others), dt);
+        let mut begun = Vec::new();
+        for (id, m) in moving {
+            m.position.0 -= anchor.0;
+            m.position.1 -= anchor.1;
+            begun.extend(m.contacts.begun().into_iter().map(|other| (id, other)));
         }
         begun
     }

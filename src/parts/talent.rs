@@ -17,14 +17,12 @@ pub(super) fn physical(_: &mut dyn Fields) -> Result<Class> {
 }
 impl TalentClass for Physical {
     fn assign(&self, b: &mut Battle, id: Id, i: usize) {
-        let t = &mut b.unit_mut(id).talents[i];
-        let board = &t.spec.data.board;
+        let board = &b.unit(id).talents[i].spec.data.board;
         let material = crate::entity::Material {
             friction: board.number("friction_factor").unwrap_or(0.2),
             bounce: board.number("restitution_factor").unwrap_or(1.),
         };
-        t.own.add(material);
-        b.assign_material(id, material);
+        super::unit::bounce::assign_material(b, id, material);
     }
 }
 

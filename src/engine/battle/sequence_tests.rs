@@ -102,6 +102,7 @@ pub(super) fn fixture_clips(combat: &mut crate::entity::Combat) {
             },
         ));
         let t = Arc::new(Timeline {
+            name: Default::default(),
             duration: if action.base.period > 0. {
                 action.base.period
             } else {

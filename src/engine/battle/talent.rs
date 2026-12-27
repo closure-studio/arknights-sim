@@ -111,7 +111,20 @@ impl BattleController {
         dummy: bool,
         refresh: Option<&[Option<TalentSpec>]>,
     ) {
-        for i in 0..self.unit(id).talents.len() {
+        let assign = |b: &mut Self, i: usize| {
+            let t = &b.unit(id).talents[i];
+            if t.valid {
+                t.spec.class.clone().assign(b, id, i);
+            }
+        };
+        let slots = 0..self.unit(id).talents.len();
+        // 2B8BEF4/2B6D3FC: on first birth even the last assignment precedes the first attach.
+        if refresh.is_none() {
+            for i in slots.clone() {
+                assign(self, i);
+            }
+        }
+        for i in slots {
             if let Some(rows) = refresh {
                 let old = &self.unit(id).talents[i];
                 if old.valid && old.spec.class.attached(self, id, i) {
@@ -131,15 +144,12 @@ impl BattleController {
                 } else {
                     entry.owner = false;
                 }
-            }
-            let entry = &self.unit(id).talents[i];
-            if entry.valid {
-                entry.spec.class.clone().assign(self, id, i);
+                assign(self, i);
             }
             let t = &self.unit(id).talents[i];
             if t.valid
                 && t.spec.mode.is_none_or(|m| m == self.unit(id).mode)
-                && (!dummy || t.spec.class.attach_in_dummy(&t.spec))
+                && (!dummy || t.spec.dummy)
             {
                 self.mount_talent(id, i, true);
             }

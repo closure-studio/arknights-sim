@@ -84,7 +84,7 @@ impl crate::engine::GameMode for BossRush {
         &self,
         b: &B,
         g: crate::stage::GridPosition,
-        _: Option<(crate::engine::PlayerSide, u32)>,
+        _: Option<(crate::engine::PlayerSide, usize)>,
     ) -> bool {
         let s = b.mode_state.get::<BossWaves>();
         let [begin, danger, end] = s.area;

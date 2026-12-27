@@ -52,19 +52,12 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         &self,
         _: &BattleController,
         _: crate::stage::GridPosition,
-        _: Option<(super::PlayerSide, u32)>,
+        _: Option<(super::PlayerSide, usize)>,
     ) -> bool {
         true
     }
     fn blocks_manual(&self, b: &BattleController, at: crate::stage::GridPosition) -> bool {
         b.stage().rules.forbidden.contains(&at)
-    }
-    fn tile_board<'a>(
-        &'a self,
-        b: &'a BattleController,
-        at: crate::stage::GridPosition,
-    ) -> Option<&'a super::Blackboard> {
-        b.on_map(at).then(|| &b.tile(at).board)
     }
     /// 2BEFE44: check the selected group before invoking any of the card's delegates.
     fn dynamic_buildable(
@@ -355,17 +348,7 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn complete_progress(&self, b: &BattleController) -> f32 {
         b.scheduler(b.current_sid()).progress()
     }
-    fn animation_level(&self, _: &BattleController, _key: &str) -> Option<i32> {
-        None
-    }
     fn aircraft_position(&self, _: &BattleController) -> Option<[f32; 3]> {
-        None
-    }
-    fn environment_route(
-        &self,
-        _: &BattleController,
-        _: &str,
-    ) -> Option<crate::stage::route::RouteRef> {
         None
     }
     fn kind(&self) -> i32 {

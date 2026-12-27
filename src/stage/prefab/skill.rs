@@ -202,10 +202,8 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         force_search: flag("_useTriggerInManualMode")?,
         no_target: flag("_allowNoTarget")?,
         like_attack: flag("_shouldCastLikeAttack")?,
-        remote: d
-            .declares("_isRemoteControlled")
-            .then(|| raw.truth("_isRemoteControlled"))
-            .transpose()?,
+        cast: d.declares("_isRemoteControlled"),
+        remote: flag("_isRemoteControlled")?,
         skip_sp: flag("_skipSpCheckInSkillState")?,
         protect: flag("_uninterruptibleOnAbilityPredelay")?,
         reset: flag("_resetAbilityCooldownWhenCastEnd")?,

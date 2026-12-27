@@ -1,7 +1,14 @@
 //! CastSkillWithLimitTimes keeps the original counter even when another mode supplies the next shot.
 use super::*;
 use crate::engine::{BattleEvent, BuffId};
-use crate::entity::Ammunition;
+#[derive(Clone, Default)]
+pub(crate) struct Ammunition {
+    sources: Vec<(usize, AbilityRef, usize)>,
+    changes: Vec<(BuffId, i32, f32)>,
+    group: Option<AbilityRef>,
+    bursting: bool,
+    pub discards: i32,
+}
 use crate::parts::behaviour::counter::Count;
 
 #[derive(Debug)]
@@ -54,14 +61,14 @@ impl Ammo {
             return None;
         }
         let mode = b.unit(id).mode as i32;
-        let mut attack = b.skill(id).state.ammo.as_ref()?.group.clone();
+        let mut attack = b.skill(id).state.own.get::<Ammunition>().group.clone();
         if attack.is_none()
             && (mode == self.mode || b.skill(id).fields.counter_modes.contains(&mode))
         {
             attack = b
                 .channel(id, Channel::Attack)
                 .filter(|a| crate::parts::ability::group::has_burst(b, a));
-            b.skill_mut(id).state.ammo.as_mut()?.group = attack.clone();
+            b.skill_mut(id).state.own.get_mut::<Ammunition>().group = attack.clone();
         }
         if b.attack_trigger(id)
             .is_some_and(|t| b.search_trigger(&t, true))
@@ -80,7 +87,7 @@ impl Ammo {
                     .progress(b, id)
                     .is_some_and(|p| !p.near(Fp::from(0)))
                 {
-                    b.skill_mut(id).state.ammo.as_mut().unwrap().bursting = false;
+                    b.skill_mut(id).state.own.get_mut::<Ammunition>().bursting = false;
                 }
             });
             if !crate::parts::ability::group::arm_burst(b, a, done) {
@@ -95,12 +102,12 @@ impl Ammo {
                 b.request_state(id, Character::ATTACK);
             }
             let active = b.character(id).state() == Character::ATTACK;
-            b.skill_mut(id).state.ammo.as_mut().unwrap().bursting = active;
+            b.skill_mut(id).state.own.get_mut::<Ammunition>().bursting = active;
             if active && !b.ability(a).cast.active {
                 b.cast_direct(a, None, true);
             }
             // 2A68020: a discard ability returns directly without consuming the remaining bullets.
-            return Some(b.skill(id).state.ammo.as_ref()?.bursting);
+            return Some(b.skill(id).state.own.get::<Ammunition>().bursting);
         }
         let source = attack
             .as_ref()
@@ -146,12 +153,12 @@ impl Ammo {
                 }
             }
         }
-        b.skill_mut(id).state.ammo.as_mut().unwrap().sources = sources;
+        b.skill_mut(id).state.own.get_mut::<Ammunition>().sources = sources;
         update_max(b, id);
     }
 }
 fn update_max(b: &mut Battle, id: Id) {
-    let ammo = b.skill(id).state.ammo.as_ref().unwrap();
+    let ammo = b.skill(id).state.own.get::<Ammunition>();
     let Some((_, a, i)) = ammo.sources.first().cloned() else {
         return;
     };
@@ -166,11 +173,13 @@ fn update_max(b: &mut Battle, id: Id) {
 impl SkillClass for Ammo {
     fn init(&self, b: &mut Battle, id: Id) {
         b.attach_main_skill(id);
-        b.skill_mut(id).state.ammo = Some(Box::<Ammunition>::default());
+        let own = &mut b.skill_mut(id).state.own;
+        *own = Default::default();
+        own.add(Ammunition::default());
         self.fetch(b, id);
     }
     fn progress(&self, b: &Battle, id: Id) -> Option<Fp> {
-        let sources = &b.skill(id).state.ammo.as_ref()?.sources;
+        let sources = &b.skill(id).state.own.find::<Ammunition>()?.sources;
         let (_, a, i) = sources.first()?;
         let main = b.behaviour::<Count>(a, *i);
         if !self.extra {
@@ -190,15 +199,15 @@ impl SkillClass for Ammo {
         b.skill_cast_end(id, a, r);
         // 2A61044: even when the effect continues, unlock only after the base callback.
         if self.burst_on_overload.is_some() {
-            b.skill_mut(id).state.ammo.as_mut().unwrap().bursting = false;
+            b.skill_mut(id).state.own.get_mut::<Ammunition>().bursting = false;
         }
     }
     fn before(&self, b: &mut Battle, id: Id, _: Channel, _: &AbilityRef) -> bool {
-        !b.skill(id).state.ammo.as_ref().is_some_and(|v| v.bursting)
+        !b.skill(id).state.own.get::<Ammunition>().bursting
     }
     fn discardable(&self, b: &Battle, id: Id) -> bool {
         self.discard
-            && !b.skill(id).state.ammo.as_ref().is_some_and(|v| v.bursting)
+            && !b.skill(id).state.own.get::<Ammunition>().bursting
             && b.skill_affecting(id)
             && self.progress(b, id).is_some()
             && b.unit(id).can_use_ability()
@@ -206,7 +215,7 @@ impl SkillClass for Ammo {
     }
     fn use_skill(&self, b: &mut Battle, id: Id) -> bool {
         if !self.discard || !b.skill_affecting(id) {
-            b.skill_mut(id).state.ammo.as_mut().unwrap().discards = 0;
+            b.skill_mut(id).state.own.get_mut::<Ammunition>().discards = 0;
             return b.begin_skill(id);
         }
         let limit = b
@@ -214,7 +223,7 @@ impl SkillClass for Ammo {
             .board
             .int("ammo_discard_limit_count")
             .unwrap_or(-1);
-        let ammo = b.skill_mut(id).state.ammo.as_mut().unwrap();
+        let ammo = b.skill_mut(id).state.own.get_mut::<Ammunition>();
         if ammo.sources.is_empty() || limit > 0 && ammo.discards >= limit {
             return false;
         }
@@ -225,7 +234,7 @@ impl SkillClass for Ammo {
         {
             return result;
         }
-        for (_, a, i) in b.skill(id).state.ammo.as_ref().unwrap().sources.clone() {
+        for (_, a, i) in b.skill(id).state.own.get::<Ammunition>().sources.clone() {
             let count = b.behaviour_mut::<Count>(&a, i);
             count.ignore_until_cast = true;
             count.discard(false);
@@ -237,13 +246,13 @@ impl SkillClass for Ammo {
     }
     fn tick(&self, b: &mut Battle, id: Id, _: Fp) {
         auto(b, id);
-        if b.skill(id).state.ammo.as_ref().unwrap().sources.is_empty() {
+        if b.skill(id).state.own.get::<Ammunition>().sources.is_empty() {
             self.fetch(b, id);
         }
         if !self.finish || !self.progress(b, id).is_some_and(|p| p.near(Fp::from(0))) {
             return;
         }
-        let sources = b.skill(id).state.ammo.as_ref().unwrap().sources.clone();
+        let sources = b.skill(id).state.own.get::<Ammunition>().sources.clone();
         if self.extra {
             for (_, a, i) in &sources {
                 b.behaviour_mut::<Count>(a, *i).discard(true);
@@ -261,7 +270,12 @@ impl SkillClass for Ammo {
         let a = b.main_skill(id);
         b.stop_affect(&a);
         b.reset_cooldown(&a, false);
-        b.skill_mut(id).state.ammo.as_mut().unwrap().sources.clear();
+        b.skill_mut(id)
+            .state
+            .own
+            .get_mut::<Ammunition>()
+            .sources
+            .clear();
     }
 }
 
@@ -282,11 +296,11 @@ impl AmmoChange {
         buff: Option<BuffId>,
         board: &Blackboard,
     ) -> bool {
-        if b.skill(id).state.ammo.is_none() {
+        if b.skill(id).state.own.find::<Ammunition>().is_none() {
             return false;
         }
         if let (Some((key, base, percent)), Some(uid)) = (&self.maximum, buff) {
-            let changes = &mut b.skill_mut(id).state.ammo.as_mut().unwrap().changes;
+            let changes = &mut b.skill_mut(id).state.own.get_mut::<Ammunition>().changes;
             let i = changes.iter().position(|v| v.0 == uid).unwrap_or_else(|| {
                 changes.push((uid, 0, 0.));
                 changes.len() - 1
@@ -302,7 +316,7 @@ impl AmmoChange {
                 update_max(b, id);
             }
         }
-        let sources = &b.skill(id).state.ammo.as_ref().unwrap().sources;
+        let sources = &b.skill(id).state.own.get::<Ammunition>().sources;
         let Some((_, main, index)) = sources.first() else {
             return !self.use_result || self.recover.is_none();
         };

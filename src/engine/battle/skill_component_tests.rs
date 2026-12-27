@@ -355,6 +355,26 @@ fn a_stun_protects_only_an_affecting_suspendable_skill() {
 }
 
 #[test]
+fn checked_remote_skill_must_pass_the_trigger_before_entering() {
+    let (mut b, id) = charged();
+    let t = super::search_tests::triggers(&mut b, id, |s| {
+        super::search_tests::trigger(s, "NeverTrigger", json!({}), None, vec![])
+    });
+    let i = b.unit(id).triggers.iter().position(|v| *v == t).unwrap();
+    b.skill_mut(id).trigger = Some(crate::entity::TriggerId(i));
+    let node = super::node_tests::shipped_act("tocka_s2[auto_skill]", "TriggerSkill")
+        .but("_targetType", json!("BUFF_OWNER"));
+    assert!(b.skill_available(id));
+    assert!(!run(&mut b, id, 0, std::slice::from_ref(&node)));
+    assert_ne!(b.character(id).state(), Character::SKILL);
+    assert!(run(
+        &mut b,
+        id,
+        0,
+        &[node.but("_checkBeforeTrigger", json!(false))]
+    ));
+}
+#[test]
 fn remote_reason_is_checked_after_availability_and_not_visibility() {
     let (mut b, id) = charged();
     b.skill_mut(id).config.cost = 10;
@@ -491,6 +511,7 @@ fn projectile_chant_waits_for_arrival_and_interrupt_cancels_the_grant() {
     Arc::make_mut(&mut b.skill_mut(id).board).put("chant_duration", Value::Number(0.1));
     for key in ["takeoff", "wait", "land", "after"] {
         let t = Some(Arc::new(Timeline {
+            name: key.into(),
             duration: if key == "after" { 0.2 } else { 1. / 30. },
             markers: Arc::default(),
         }));
@@ -504,8 +525,13 @@ fn projectile_chant_waits_for_arrival_and_interrupt_cancels_the_grant() {
             }),
         );
     }
+    b.face_to(id, (-1., 0.), true, false);
     assert!(b.op_trig_skill(id, false, false));
     assert!(b.skill(id).state.chanting());
+    assert_eq!(
+        b.unit(id).face_to,
+        crate::math::DIRECTIONS[b.unit(id).direction as usize]
+    );
     run_to(&mut b, 42);
     let p = b
         .shots()
@@ -615,7 +641,14 @@ fn ammunition_is_latched_capped_discarded_and_reset_by_the_tick() {
     assert_eq!(class.progress(&b, id), Some(Fp::from(1)));
     fill(&mut b, id);
     class.use_skill(&mut b, id);
-    assert_eq!(b.skill(id).state.ammo.as_ref().unwrap().discards, 0);
+    assert_eq!(
+        b.skill(id)
+            .state
+            .own
+            .get::<crate::parts::skill::Ammunition>()
+            .discards,
+        0
+    );
 }
 
 #[test]

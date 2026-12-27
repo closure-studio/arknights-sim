@@ -117,6 +117,26 @@ fn opening_tile_buff_suppression_is_per_token() {
             )
             .unwrap();
         assert_eq!(keys(&b, id).contains(&"road"), !suppress);
+        struct Check;
+        impl crate::parts::tile::TileHandler for Check {
+            fn allows(
+                &self,
+                b: &BattleController,
+                _: GridPosition,
+                source: Option<(crate::engine::PlayerSide, usize)>,
+            ) -> bool {
+                assert_eq!(source, Some((LOCAL, 1)));
+                assert_eq!(b.game().unwrap().run.squad[1].member.card, 0);
+                false
+            }
+        }
+        let mut no_card = b.clone();
+        Arc::make_mut(&mut no_card.running_game().run).squad[1]
+            .member
+            .card = 0;
+        let checker: crate::parts::tile::Handler = Arc::new(Check);
+        no_card.build_checker(ROAD, &checker, true);
+        assert!(!no_card.located_buildable(ROAD, id));
         b.leave_character_tiles(id);
         assert!(!keys(&b, id).contains(&"road"));
     }
@@ -285,6 +305,12 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
             assert_eq!(b.card(c).state, CardState::Ready);
         } else {
             let id = b.bottom(PASS).unwrap();
+            let mut restored = b.clone();
+            let tile = restored.tile_mut(PASS);
+            tile.cost = 1;
+            tile.buildable = original;
+            restored.restore_tile(PASS);
+            assert_eq!(restored.tile(PASS).cost, 1);
             b.finish_me(id, Reason::Other);
             assert!(open(&b) && b.tile(PASS).cost == 1);
         }
@@ -466,21 +492,11 @@ fn occupation_cannot_bypass_the_other_gates() {
 // The six inline conditions that have no record in the selected export.
 #[test]
 fn inline_conditions_are_evaluated_on_the_current_cell() {
-    struct Board(crate::engine::Blackboard);
-    impl GameMode for Board {
-        fn tile_board<'a>(
-            &'a self,
-            _: &'a BattleController,
-            _: GridPosition,
-        ) -> Option<&'a crate::engine::Blackboard> {
-            Some(&self.0)
-        }
-    }
     let mut b = start(linked(Policy::Default));
     let c = b.find_card(LOCAL, 2).unwrap();
-    let mut board = crate::engine::Blackboard::default();
-    board.put("tag", crate::engine::BlackboardValue::String("ok".into()));
-    b.mode = Arc::new(Board(board));
+    b.tile_mut(ROAD)
+        .board
+        .put("tag", crate::engine::BlackboardValue::String("ok".into()));
     let host = deploy(&mut b, 1, ROAD);
     let test = |b: &mut BattleController, name: &str, v: serde_json::Value, manual: bool| {
         let read = crate::parts::tile::BUILD_CONDITIONS

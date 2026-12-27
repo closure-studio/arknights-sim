@@ -1,4 +1,4 @@
-use super::contact::{BodySpec, Bounds, Contacts, Obstacle, ObstacleKey, Solid};
+use super::contact::{BodySpec, Bounds, Contacts, Motion, Solid};
 use super::cursor::{Cursor, Slot};
 use super::flags::Flags;
 use super::height::Height;
@@ -156,12 +156,12 @@ pub struct Enemy {
     pub(crate) cached_route: Option<crate::stage::route::RouteRef>,
     pub(crate) cached_index: Option<usize>,
     pub(crate) combat_interrupted: bool,
+    pub(crate) hatred_offset: Fp,
     pub(crate) steering: Steering,
     pub(crate) height: Height,
     /// How high it is, which is z of its place.
     pub(crate) high: f32,
     /// What forces move, with the material that its collider has now.
-    pub(crate) only_unbalanced: bool,
     pub(crate) body: BodySpec,
     pub(crate) options: crate::engine::scheduler::Options,
     pub(crate) snapshot: crate::engine::scheduler::Snapshot,
@@ -261,10 +261,10 @@ impl Enemy {
             cached_route: None,
             cached_index: None,
             combat_interrupted: false,
+            hatred_offset: Fp::default(),
             steering: Steering::new(&prefab.controller),
             height: Height::new(prefab.height, prefab.spine.is_some()),
             high: prefab.height,
-            only_unbalanced: true,
             body: prefab.body,
             options: Default::default(),
             snapshot: Default::default(),
@@ -408,34 +408,29 @@ impl Enemy {
 
     /// 2B89FD4: only the default policy disables the solid outside UNBALANCE.
     pub(crate) fn solid(&self) -> Option<&Solid> {
-        let solid = self.body.solid.as_ref();
-        solid.filter(|_| !self.only_unbalanced || self.state() == Some(EnemyState::Unbalance))
+        self.body.solid.as_ref().filter(|_| self.physics_enabled())
     }
 
-    /// The body in Physics2D.Simulate, whose world-space round trip the next MOVE reads before any
-    /// deterministic truncation. A pushed one moves by its velocity until a wall of the map or one of the `others`
-    /// stops it. Returns what has begun to touch it.
-    pub(crate) fn simulate(
-        &mut self,
-        map: &TileMap,
-        others: &[Obstacle],
-        dt: f32,
-    ) -> Vec<ObstacleKey> {
-        let anchor = map.anchor();
-        let mut world = (self.position.0 + anchor.0, self.position.1 + anchor.1);
-        if self.body.dynamic
-            && (!self.only_unbalanced || self.state() == Some(EnemyState::Unbalance))
-        {
-            let own = &mut self.forced;
-            let force = std::mem::take(&mut own.force);
-            let body = &self.body;
-            let around = (map, others);
-            (world, own.velocity) = own
-                .contacts
-                .step(around, body, world, own.velocity, force, dt);
+    fn physics_enabled(&self) -> bool {
+        !self.unit.class.only_unbalanced() || self.state() == Some(EnemyState::Unbalance)
+    }
+
+    pub(crate) fn physics_motion(&mut self, uid: u32, anchor: Vec2) -> Option<Motion<'_>> {
+        self.position.0 += anchor.0;
+        self.position.1 += anchor.1;
+        if !self.body.dynamic || !self.physics_enabled() {
+            self.position.0 -= anchor.0;
+            self.position.1 -= anchor.1;
+            return None;
         }
-        self.position = (world.0 - anchor.0, world.1 - anchor.1);
-        self.forced.contacts.begun()
+        Some(Motion {
+            uid,
+            body: self.body,
+            position: &mut self.position,
+            velocity: &mut self.forced.velocity,
+            force: std::mem::take(&mut self.forced.force),
+            contacts: &mut self.forced.contacts,
+        })
     }
 
     /// UnbalanceState.OnAfterPhysicSimulate 2B98950 stores what it reads.

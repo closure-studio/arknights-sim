@@ -1,4 +1,4 @@
-use crate::engine::{BattleController as B, Blackboard, InstanceId, PlayerSide};
+use crate::engine::{BattleController as B, InstanceId, PlayerSide};
 use crate::read::{Field, Log, Result};
 use crate::stage::GridPosition;
 use serde_json::Value;
@@ -51,13 +51,10 @@ pub(crate) struct Sandbox {
 }
 #[derive(Clone, Default)]
 pub(crate) struct Firework {
-    pub board: Blackboard,
-    pub defaults: [i32; 3],
     pub animal_id: String,
     pub slots: Vec<(String, usize)>,
     pub side: i32,
     pub level: i32,
-    pub range: i32,
     pub grids: Vec<GridPosition>,
 }
 impl Inputs {
@@ -67,11 +64,10 @@ impl Inputs {
             return Err(log.shape(Path::new("input"), "roguelikeInput".into(), "hp and maxHp"));
         }
         if let Some(f) = &mut self.firework {
-            if f.animal_id.is_empty() || f.board.truth("enemy_level_type").unwrap_or(false) {
-                f.side = f.board.int("side").unwrap_or(f.defaults[0]);
-                f.level = f.board.int("rarity").unwrap_or(f.defaults[1]);
-                f.range = f.board.int("override_key").unwrap_or(f.defaults[2]);
-                f.grids.clear();
+            f.grids.clear();
+            f.level = 0;
+            if f.animal_id.is_empty() {
+                f.side = 0;
                 return Ok(self);
             }
             let file = root.join("excel/activity_table.json");
@@ -88,8 +84,6 @@ impl Inputs {
                 .transpose()?
                 .unwrap_or(0);
             let plates = table.get("plateData")?;
-            f.grids.clear();
-            f.level = 0;
             for (id, index) in &f.slots {
                 let Some(plate) = plates.clone().object()?.optional(id) else {
                     continue;
@@ -102,7 +96,9 @@ impl Inputs {
                     let g = crate::stage::level::grid(g)?;
                     // 40B0540/283A934: highest plate rank minus one, not the number of slots.
                     f.level = f.level.max(g.row.abs() + g.col.abs() - 1);
-                    f.grids.push(g);
+                    if !f.grids.contains(&g) {
+                        f.grids.push(g);
+                    }
                 }
             }
         }
@@ -114,7 +110,7 @@ impl Sandbox {
         let Some(s) = &b.game().unwrap().inputs.sandbox else {
             return false;
         };
-        if b.mode.kind() == 26 {
+        if b.mode.kind() == 22 {
             return s
                 .gathered
                 .get(&b.instance_uid(id))
@@ -142,7 +138,7 @@ impl Sandbox {
         let Some(s) = &b.game().unwrap().inputs.sandbox else {
             return false;
         };
-        if !b.is_character(id) || b.mode.kind() == 26 {
+        if !b.is_character(id) || b.mode.kind() == 22 {
             return false;
         }
         let origin = b.shared(id).origin;

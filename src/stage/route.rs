@@ -227,7 +227,7 @@ impl Routes {
                 .filter(|&p| {
                     let tile = map.tile(p);
                     if start {
-                        tile.starts
+                        tile.key.contains("tile_start")
                     } else {
                         tile.key.contains("tile_end")
                     }
@@ -734,6 +734,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn endpoint_starts_are_not_the_birth_delay_tiles() {
+        let mut map = TileMap::open(1, 3);
+        map.tile_mut(at(0, 0)).key = "tile_flystart".into();
+        map.tile_mut(at(0, 0)).starts = true;
+        map.tile_mut(at(0, 2)).key = "tile_start_cooperate".into();
+        let mut routes = Routes::default();
+        assert_eq!(
+            routes
+                .nearest(&map, at(0, 0), true, MotionMode::Fly, true, false)
+                .unwrap()
+                .0,
+            at(0, 2)
+        );
+    }
     #[test]
     fn endpoint_order_survives_ties_but_not_across_clones() {
         let mut map = TileMap::open(5, 5);

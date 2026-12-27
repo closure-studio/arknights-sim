@@ -23,7 +23,7 @@ impl crate::parts::tile::TileHandler for BlockEmpty {
         &self,
         b: &BattleController,
         at: crate::stage::GridPosition,
-        _: Option<(crate::engine::PlayerSide, u32)>,
+        _: Option<(crate::engine::PlayerSide, usize)>,
     ) -> bool {
         b.bottom(at).is_some()
     }

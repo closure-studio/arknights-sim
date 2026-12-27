@@ -1,5 +1,5 @@
 //! BattleController.StartGame, FinishGame and GiveUpGame. The result is not the state.
-use super::{BattleController as B, GameResult, PlayerSide as Side, scheduler};
+use super::{BattleController as B, GameResult, PlayerSide as Side};
 use crate::engine::{Arg, BattleEvent};
 use crate::stage::GridPosition;
 use crate::trace::Event;
@@ -244,7 +244,7 @@ impl B {
             shown,
             losses,
             self.mode.complete_progress(self),
-            self.scheduler(scheduler::MAIN).remaining(),
+            self.scheduler(self.current_sid()).remaining(),
         )
     }
 

@@ -110,7 +110,8 @@ pub(crate) struct SkillFields {
     pub force_search: bool,
     pub no_target: bool,
     pub like_attack: bool,
-    pub remote: Option<bool>,
+    pub cast: bool,
+    pub remote: bool,
     pub skip_sp: bool,
     pub protect: bool,
     pub reset: bool,
@@ -172,26 +173,9 @@ pub(crate) trait SkillBehaviour: Debug + Send + Sync + UnwindSafe + RefUnwindSaf
         None
     }
     fn event(&self, b: &mut BattleController, id: InstanceId, index: usize, event: SkillEvent);
-    fn chant(&self) -> Option<&Chant> {
+    fn chant(&self) -> Option<&crate::parts::skill::Chant> {
         None
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct ChantShot {
-    pub key: Option<String>,
-    pub mount: super::MountKind,
-    pub gate: bool,
-    pub after: Option<String>,
-    pub interrupt: bool,
-}
-#[derive(Debug)]
-pub(crate) struct Chant {
-    pub shot: Option<ChantShot>,
-    pub clips: [Option<String>; 3],
-    pub suspend: [bool; 2],
-    pub finish: bool,
-    pub ends: [usize; 3],
 }
 
 #[derive(Default, Clone)]
@@ -203,16 +187,6 @@ pub(crate) struct BehaviourData {
     pub given: Vec<BuffId>,
     pub sub: Vec<ComponentKey>,
     pub saved: Option<Recovery>,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct Ammunition {
-    // First is the latched main source. The rest are looked up by mode for individual adjustments.
-    pub sources: Vec<(usize, AbilityRef, usize)>,
-    pub changes: Vec<(BuffId, i32, f32)>,
-    pub group: Option<AbilityRef>,
-    pub bursting: bool,
-    pub discards: i32,
 }
 
 #[derive(Clone, Default)]
@@ -239,7 +213,7 @@ pub(crate) struct SkillState {
     pub remaining: Fp,
     pub progress_timer: Option<crate::engine::PeriodicTimer>,
     pub locked_progress: Option<Fp>,
-    pub ammo: Option<Box<Ammunition>>,
+    pub own: super::States,
     pub retriggers: i32,
     pub retrigger_pending: bool,
     pub retrigger_left: Fp,

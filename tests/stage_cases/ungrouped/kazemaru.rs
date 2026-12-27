@@ -321,14 +321,7 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
         hooker(pairs, json!([["Attack_B", "None"]])),
         [None, Some("None.duration: require this clip")],
     );
-    let other = "_modes[1]._animatorHooker: require null or a SimpleUnitAnimatorHooker";
-    expect(
-        hooker("_excludeAnimKeys", json!(["Idle"])),
-        [None, Some(other)],
-    );
+    expect(hooker("_excludeAnimKeys", json!(["Idle"])), [None, None]);
     let switch = json!([["Idle", "Attack"]]);
-    expect(
-        hooker("_disableSwitchSettings", switch),
-        [None, Some(other)],
-    );
+    expect(hooker("_disableSwitchSettings", switch), [None, None]);
 }

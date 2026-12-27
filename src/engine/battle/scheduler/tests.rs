@@ -775,6 +775,23 @@ impl GameMode for Instant {
 }
 #[test]
 fn born_sees_the_action_but_cannot_change_the_cached_wave_decision() {
+    use crate::engine::battle::{lifecycle_tests::instant_kill, talent_tests::passive};
+    let mut r = one(spawn());
+    let i = r.stage.enemies.position("enemy_1007_slime").unwrap();
+    let kill = instant_kill().but("_targetType", serde_json::json!("BUFF_OWNER"));
+    let combat = &mut r.enemies[i].combat;
+    combat.commons = vec![combat.passive(passive(
+        "kills",
+        crate::engine::BuffEvent::OwnerPostBorn,
+        vec![kill],
+    ))];
+    crate::engine::battle::node_tests::learn(&mut r);
+    let mut dead = start(r, Instant);
+    tick(&mut dead);
+    let id = dead.enemies().next().unwrap().0;
+    assert!(!dead.alive(id));
+    assert!(dead.scheduler(MAIN).wave_enemies.is_empty());
+    assert!(dead.scheduler(MAIN).final_enemies.is_empty());
     let mut b = start(one(spawn()), Instant);
     tick(&mut b);
     let id = b.enemies().next().unwrap().0;
