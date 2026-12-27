@@ -96,6 +96,27 @@ pub(in crate::parts) fn def_des(
     by_hatred(battle, id, -battle.unit(id).get(Attribute::Def))
 }
 
+/// DEF_ASC 2B04F2C: only the defence reverses relative to DEF_DES.
+pub(in crate::parts) fn def_asc(
+    battle: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(battle, id, battle.unit(id).get(Attribute::Def))
+}
+
+/// BLOCK_CNT_NO_ZERO_DIST_TO_SOURCE_ASC 2B09E40 checks capacity, not current occupancy.
+pub(in crate::parts) fn nearest_blocker(
+    battle: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    if !battle.is_character(id) || battle.block_cnt(id) <= 0 {
+        return None;
+    }
+    dist_to_source_asc(battle, id, source)
+}
+
 /// DIST_TO_SOURCE_ASC 2B056A8: by the square, which is one of binary32.
 pub(in crate::parts) fn dist_to_source_asc(
     battle: &mut BattleController,

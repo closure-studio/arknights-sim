@@ -7,6 +7,8 @@ pub(crate) mod options;
 pub(crate) mod range;
 pub(crate) mod selector;
 pub(super) mod sort;
+#[cfg(test)]
+mod tests;
 pub(crate) mod tile;
 pub(super) mod trigger;
 pub(super) mod validator;
