@@ -292,8 +292,8 @@ fn shipped_component_readers() {
         ),
         (
             "RangedAttackWithExtraActions",
-            "sktok_bgsnow_2",
-            9103584576704194494,
+            "enemy_1128_spmage",
+            -2922029948206872328,
         ),
         ("ExtraAbilities", "enemy_10228_agball", -4772527237711232051),
         (
