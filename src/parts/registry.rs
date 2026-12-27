@@ -430,6 +430,8 @@ nodes! {
     ("CreateBuffs", super::node::buff::multiple),
     ("CreateBuffById", super::node::buff::by_id),
     ("CreateBuffToBlockee", super::node::grants::blockees),
+    ("CreateBuffUseAbilitySelector", super::node::grants::selected),
+    ("CreateBuffInRange", super::node::grants::in_range),
     ("AttributeModifierWithCertainBuffCount", super::node::buff::by_count),
     ("AssignValueToBB",super::node::calculation::assign),
     ("ModifyBlackboard",super::node::calculation::modify),
