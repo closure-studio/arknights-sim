@@ -918,7 +918,8 @@ impl BattleController {
             if special && ignore_special || switching && !on_switch {
                 continue;
             }
-            self.new_buff(id, Some(id), &given, None);
+            // Character._SpawnDeckBuffs 2B6979C passes the grant board but no source or ability.
+            self.new_buff(id, None, &given, None);
         }
     }
     pub(crate) fn spawn_card(

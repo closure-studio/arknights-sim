@@ -39,6 +39,45 @@ fn grant(key: &str, template: &str, change: i32) -> Grant {
 }
 
 #[test]
+fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
+    use super::super::{ability_component_tests, side_tests::events};
+    use crate::engine::{BlackboardValue::Number, By};
+    use crate::trace::Event;
+    let mut b = start(two());
+    let c = b.find_card(LOCAL, 1).unwrap();
+    let mut g = grant("deck", "", 0);
+    Arc::make_mut(&mut g.given.data).template = None;
+    Arc::make_mut(&mut g.given.board).put("value", Number(7.));
+    b.card_mut(c).grants.push(g);
+    let id = deploy(&mut b, 1, ROAD);
+    let check = |b: &BattleController| {
+        let own = b.enabled_buffs(id, "deck", By::Only(None)).next().unwrap();
+        assert_eq!(b.enabled_buffs(id, "deck", By::Only(Some(id))).count(), 0);
+        assert!(b.buff_ability(own).is_none());
+        let board = b.unit(id).buffs.board(own.uid).unwrap().clone();
+        assert_eq!(b.board(Some(&board)).int("value"), Some(7));
+        (own, board)
+    };
+    let (own, board) = check(&b);
+    b.write(Some(&board), "value", Number(9.));
+    assert!(b.remove_buff(own));
+    assert!(b.rally_reborn(id, false));
+    assert_ne!(check(&b).0, own);
+    let mut passive = spec(crate::parts::ability::passive::Passive);
+    Arc::make_mut(&mut passive.meta).passive =
+        vec![ability_component_tests::grant("self", 1)].into();
+    install(&mut b, id, passive);
+    assert_eq!(b.enabled_buffs(id, "self", By::Only(Some(id))).count(), 1);
+    let sources: Vec<_> = events(&b)
+        .filter_map(|row| match row {
+            Event::BuffOn { source, key, .. } if key == "deck" || key == "self" => Some(*source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sources, [0, 0, b.instance_uid(id)]);
+}
+
+#[test]
 fn overlap_events_straddle_build_and_direct_skips_64() {
     use crate::engine::{
         BuffEvent,
