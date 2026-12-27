@@ -718,6 +718,11 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
     ("InstantActionToOwnerAbility", Ability(ability::instant)),
+    ("GloballUniqueBuffAbility", Ability(ability::unique)),
+    (
+        "RangedAttackWithExtraActions",
+        Scaled(ability::ranged_with_actions, "atk_scale"),
+    ),
     ("PassiveBuffAbility", Ability(ability::passive)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
@@ -755,6 +760,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("UpdateHealScaleByTraitData", ability::trait_heal),
     ("BuffToCastTargets", ability::cast_targets),
     ("BuffWhenCastOnSameTarget", ability::same_target),
+    ("ExtraAbilities", ability::extra),
     ("SetAttributeAsDynamicVar", ability::dynamic_var),
     ("UpdateAtkScaleByLastCastTime", ability::rested),
 ];
@@ -802,6 +808,8 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("MapTagToggleChecker", |r| ability::map_tags(r)),
     ("AdjacentTileToggleChecker", ability::adjacent_tiles),
     ("FilterBuffToggleChecker", ability::filter_buff),
+    ("AbnormalFlagsToggleChecker", ability::has_flag),
+    ("RangeTileToggleChecker", ability::range_tiles),
     ("RootTileBuildableMaskToggleChecker", ability::root_tile),
 ];
 

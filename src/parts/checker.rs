@@ -1,10 +1,10 @@
 //! The checker owns its subscriptions. Neither a cast nor a change of the toggle owns them.
 use crate::engine::ability::BuffList;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffId, By, Fp, InstanceId, Listener, Modifier, ObjectPtr,
-    PeriodicTicker, UnitEvent, turned_up,
+    Arg, BattleController, BattleEvent, BuffId, By, Flag, Fp, InstanceId, Listener, Modifier,
+    ObjectPtr, PeriodicTicker, RangeOptions, UnitEvent, turned_up,
 };
-use crate::entity::{AbilityRef, BattleSide, Character, States};
+use crate::entity::{AbilityRef, BattleSide, Character, RangeId, SelectorId, States};
 use crate::parts::ability::toggle;
 use crate::parts::target::sort::hp_ratio;
 use crate::stage::GridPosition;
@@ -401,10 +401,10 @@ pub(crate) enum Reach {
     Range(Arc<str>),
 }
 #[derive(Clone, Default)]
-struct Neighbours(Option<Listener>);
+struct Heard(Option<Listener>);
 impl Checker for Adjacent {
     fn init(&self, state: &mut States) {
-        state.add(Neighbours::default());
+        state.add(Heard::default());
     }
     fn load(&self, _: &mut BattleController, _: &AbilityRef) {}
     /// 3098C2C
@@ -427,11 +427,11 @@ impl Checker for Adjacent {
         for event in Self::EVENTS {
             b.events.listen(event, false, &listener);
         }
-        b.ability_mut(a).own.get_mut::<Neighbours>().0 = Some(listener);
+        b.ability_mut(a).own.get_mut::<Heard>().0 = Some(listener);
     }
     /// 3098A5C
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
-        if let Some(listener) = b.ability_mut(a).own.get_mut::<Neighbours>().0.take() {
+        if let Some(listener) = b.ability_mut(a).own.get_mut::<Heard>().0.take() {
             for event in Self::EVENTS {
                 b.events.forget(event, &listener);
             }
@@ -663,5 +663,109 @@ impl Checker for HasBuff {
     fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
         let due = b.ability_mut(a).own.get_mut::<PeriodicTicker>().due();
         due.then(|| self.initial(b, a))
+    }
+}
+/// AbnormalFlagsToggleChecker (3097BF0) without `_abnormalCombos`.
+#[derive(Clone, Debug)]
+pub(crate) struct HasFlag {
+    pub flags: Vec<Flag>,
+    /// `_disableWhenAbnormalFlag`
+    pub disable: bool,
+}
+impl HasFlag {
+    fn holds(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let owner = b.ability(a).owner.lock(b);
+        owner.is_some_and(|id| self.flags.iter().any(|&flag| b.unit(id).has(flag)) != self.disable)
+    }
+}
+impl Checker for HasFlag {
+    fn init(&self, state: &mut States) {
+        state.add(Heard::default());
+    }
+    fn load(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.holds(b, a)
+    }
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let (class, me) = (self.clone(), a.clone());
+        // 3097DE0
+        let listener: Listener = Arc::new(move |b, _| {
+            let owner = b.ability(&me).owner.lock(b);
+            if owner.is_some_and(|id| b.alive(id)) {
+                let on = class.holds(b, &me);
+                toggle::set(b, &me, on, false);
+            }
+        });
+        let owner = b.ability_owner(a);
+        let events = &mut b.unit_mut(owner).events;
+        events.listen(UnitEvent::AbnormalFlagDirty, false, &listener);
+        b.ability_mut(a).own.get_mut::<Heard>().0 = Some(listener);
+    }
+    /// 3097968
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let listener = b.ability_mut(a).own.get_mut::<Heard>().0.take();
+        if let Some((id, listener)) = b.ability(a).owner.lock(b).zip(listener) {
+            let events = &mut b.unit_mut(id).events;
+            events.forget(UnitEvent::AbnormalFlagDirty, &listener);
+        }
+    }
+    fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
+        None
+    }
+}
+/// RangeTileToggleChecker (30A2800)
+#[derive(Debug)]
+pub(crate) struct RangeTiles {
+    pub selector: SelectorId,
+    /// `_rangeToLoad`
+    pub range: RangeId,
+}
+#[derive(Clone, Default)]
+struct Search {
+    /// m_minCnt
+    least: usize,
+    initial: bool,
+}
+impl Checker for RangeTiles {
+    fn init(&self, state: &mut States) {
+        state.add(Search::default());
+    }
+    /// 30A248C
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let board = b.board(Some(&b.ability(a).board)).clone();
+        let number = |key, other| board.number(key).unwrap_or(other);
+        let options = RangeOptions {
+            id: board.text("range_id").map(Arc::from),
+            radius: number("range_radius", 0.) * number("range_scale", 1.),
+        };
+        let least = board.int("cnt").unwrap_or(1).max(0) as usize;
+        b.ability_mut(a).own.get_mut::<Search>().least = least;
+        let range = b.unit(b.ability_owner(a)).ranges[self.range.0].clone();
+        b.reset_range(&range, &options, &board);
+    }
+    /// 30A2990 searches here, just before anyone asks.
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let initial = self.holds(b, a);
+        b.ability_mut(a).own.get_mut::<Search>().initial = initial;
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        b.ability(a).own.get::<Search>().initial
+    }
+    /// 30A2924
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        toggle::set(b, a, false, false);
+    }
+    /// 30A2754
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        Some(self.holds(b, a))
+    }
+}
+impl RangeTiles {
+    fn holds(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
+        let Some(id) = b.ability(a).owner.lock(b) else {
+            return false;
+        };
+        let selector = b.unit(id).selectors[self.selector.0].clone();
+        b.find_tiles(&selector).len() >= b.ability(a).own.get::<Search>().least
     }
 }

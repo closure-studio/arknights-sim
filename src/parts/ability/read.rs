@@ -3,7 +3,8 @@
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
-    action, attack, aura, buff, group, heal, passive, projectile_aura, tile, toggle, trace, wrapper,
+    action, attack, aura, buff, group, heal, passive, projectile_aura, tile, toggle, trace, unique,
+    wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -11,8 +12,8 @@ use crate::engine::ability::{
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    ATTRIBUTES, AbilityEvent, DamageType, ELEMENTS, MountKind, ProjectileData, ProjectileEvent,
-    SelectorId, TargetSource, TargetTiming, TriggerId,
+    ATTRIBUTES, AbilityEvent, DamageType, ELEMENTS, FLAGS, MountKind, ProjectileData,
+    ProjectileEvent, SelectorId, TargetSource, TargetTiming, TriggerId,
 };
 use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale, variable};
 use crate::parts::checker::{self, Blocked, Checker};
@@ -59,7 +60,7 @@ pub(crate) trait AbilityRow: Fields {
     fn passive(&mut self, buffs: BuffList);
     /// Gives it the range on its object.
     fn range(&mut self) -> Result<()>;
-    fn target_range(&mut self) -> Result<crate::entity::RangeId>;
+    fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
     fn children(&self) -> usize;
@@ -512,6 +513,9 @@ fn several(r: &mut Row<'_>) -> Result<Class> {
     shooting(r, kind)
 }
 fn shooting<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Class> {
+    Ok(Arc::new(shooter(r, kind)?))
+}
+fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ranged<K>> {
     // Only the preloading asks for them (303185C).
     r.ignore(Unused::Battle, &["_extraProjectileKeys"]);
     let to = match r.whole("_projectileDestination")? {
@@ -555,11 +559,11 @@ fn shooting<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<C
         anim_end: at_end.then_some(least),
         tells_start: r.truth("_fireCreateProjectileEvent")?,
     };
-    Ok(Arc::new(Ranged {
+    Ok(Ranged {
         base: base?,
         own,
         kind: kind?,
-    }))
+    })
 }
 fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
     r.flags(Abilities, &[("_splitDamage", 0)]);
@@ -1181,7 +1185,7 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(crate::parts::behaviour::shared::Shared {
         validator,
         contains: r.validator("_containsCharacterValidator")?,
-        range: r.target_range()?,
+        range: r.target_range("_targetRange")?,
         include: r.truth("_includeSelf")?,
         only: r.truth("_onlyIncludeSelf")?,
         origin: r.truth("_updateOriginTile")?,
@@ -1442,5 +1446,56 @@ pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>>
     Ok(Arc::new(checker::HasBuff {
         key: r.text("_buffKey")?,
         exclude: r.truth("_excludeBuff")?,
+    }))
+}
+pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
+    // No shipped one has another selector than of tiles for it (3091308).
+    r.flags(Abilities, &[("_useTileSelectorForSearchCharacter", 0)]);
+    let buffs = r.buffs("_uniqueBuff")?;
+    Ok(Arc::new(unique::Unique {
+        base: r.animated()?,
+        buff: buffs[0].clone(),
+        interruptible: r.truth("_interruptible")?,
+        clears: r.truth("_removeBuffsIfNoValidTarget")?,
+    }))
+}
+pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
+    let field = "_actionEvent";
+    let event = u8::try_from(r.whole(field)?).ok();
+    let event = event.filter(|&event| usize::from(event) < ProjectileEvent::ALL.len());
+    let rule = Data("require a projectile event from 0 to 6");
+    Ok(Arc::new(ranged::WithActions {
+        event: event.ok_or_else(|| r.reject(field, rule))?,
+        actions: r.actions("_actions")?,
+        alone: r.truth("_overwriteAbilityActions")?,
+        base: shooter(r, Ok(ranged::Plain))?,
+    }))
+}
+pub(in crate::parts) fn extra(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.flags(Abilities, &[("_useExtraAbilitySignal", 0)]);
+    r.add_children("_abilities")?;
+    Ok(Arc::new(crate::parts::behaviour::extra::Extra))
+}
+pub(in crate::parts) fn has_flag(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let field = "_abnormalCombos";
+    let alone = r.numbers(field)?.is_empty();
+    r.check(alone, field, Abilities("require flags alone"));
+    let field = "_abnormalFlags";
+    let flags = r.numbers(field)?.into_iter().map(|number| {
+        let row = usize::try_from(number).ok().and_then(|i| FLAGS.get(i));
+        let row = row.ok_or_else(|| r.reject(field, Data("require members of AbnormalFlag")))?;
+        Ok(row.flag)
+    });
+    Ok(Arc::new(checker::HasFlag {
+        flags: every(flags)?,
+        disable: r.truth("_disableWhenAbnormalFlag")?,
+    }))
+}
+pub(in crate::parts) fn range_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let field = "_selector";
+    let selector = r.tiles(field)?;
+    Ok(Arc::new(checker::RangeTiles {
+        selector: selector.ok_or_else(|| r.reject(field, Abilities("require a selector")))?,
+        range: r.target_range("_rangeToLoad")?,
     }))
 }
