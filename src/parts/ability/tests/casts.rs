@@ -184,8 +184,81 @@ fn a_dynamic_variable_follows_the_attribute() {
     }
 }
 
+/// 31185FC and 31186F8 only convert the scale and a positive duration.
+#[test]
+fn a_dynamic_variable_checks_only_the_fp_inputs_it_reads() {
+    let (kind, key, class) = (Skill, "skchr_shining_2", "Heal");
+    let mut own = Shipped::open();
+    let mut board = Blackboard::default();
+    own.ability_on(kind, key, class, &board).unwrap();
+    board.put("atk_scale", BlackboardValue::Number(2147483648.));
+    let why = own.ability_on(kind, key, class, &board).err().unwrap();
+    assert!(
+        why.to_string()
+            .contains("blackboard[atk_scale]: require binary32 within FP range"),
+        "{why}"
+    );
+    own.set(
+        kind,
+        key,
+        ("SetAttributeAsDynamicVar", "_scaleVar"),
+        json!(""),
+    );
+    own.ability_on(kind, key, class, &board).unwrap();
+}
+
+#[test]
+fn dynamic_speed_checks_the_projected_duration_only_when_positive() {
+    let (kind, key, class) = (Skill, "skchr_shining_2", "Heal");
+    // Isolate the behaviour's projected duration from the shield's own lifetime check.
+    let own = changed(
+        (kind, key, class),
+        class,
+        &[("_metadata", json!(["", "heal@"]))],
+    );
+    let mut board = Blackboard::default();
+    board.put("heal@duration", BlackboardValue::Number(-2147483648.));
+    own.ability_on(kind, key, class, &board).unwrap();
+    board.put("heal@duration", BlackboardValue::Number(2147483648.));
+    let why = own.ability_on(kind, key, class, &board).err().unwrap();
+    assert!(
+        why.to_string()
+            .contains("blackboard[duration]: require binary32 within FP range"),
+        "{why}"
+    );
+}
+
 const PLATNM: From<'_> = (Character, "char_204_platnm", "RangedAttack");
 const RESTED: &str = "UpdateAtkScaleByLastCastTime";
+/// 314E500–314E57C read all four keys from the mode's attack board.
+#[test]
+fn a_resting_attack_checks_all_four_projected_fp_overrides() {
+    use crate::read::{Field, Table};
+    let (kind, key, class) = PLATNM;
+    let file = Path::new("data/excel/character_table.json");
+    let talent = Log::load(|log| {
+        let row = Table::new(file.into()).get(log, key)?.unwrap();
+        let values = &row["talents"][0]["candidates"][0]["blackboard"];
+        Blackboard::read(&Field::root(log, file, values))
+    })
+    .unwrap();
+    SHIPPED
+        .ability_on(kind, key, class, &talent.attack())
+        .unwrap();
+    for field in ["min_delta", "max_delta", "min_atk_scale", "max_atk_scale"] {
+        let mut board = talent.clone();
+        let name = format!("attack@{field}");
+        assert!(board.number(&name).is_some());
+        board.put(&name, BlackboardValue::Number(2147483648.));
+        let why = SHIPPED
+            .ability_on(kind, key, class, &board.attack())
+            .err()
+            .unwrap();
+        let reason = format!("blackboard[{field}]: require binary32 within FP range");
+        assert!(why.to_string().contains(&reason), "{why}");
+    }
+}
+
 /// 314E5C8 and 314E7C0: a shot of char_204_platnm takes 1.0 to 1.9 of the ATK after 1.0 to 2.5 s without a cast.
 #[test]
 fn a_shot_gains_with_the_time_since_the_last_cast() {

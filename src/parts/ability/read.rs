@@ -33,7 +33,10 @@ pub(crate) trait AbilityRow: Fields {
     /// Fields that a run executes with one number only.
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
     fn seconds(&self, name: &'static str) -> Result<Fp>;
-    fn check_fp_override(&self, key: &'static str) -> Result<()>;
+    fn check_fp_override(&self, key: &str) -> Result<()> {
+        self.check_fp_override_if(key, |_| true)
+    }
+    fn check_fp_override_if(&self, key: &str, used: fn(f32) -> bool) -> Result<()>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -1386,16 +1389,29 @@ pub(in crate::parts) fn instant(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn rested(r: &mut Row<'_>) -> Result<Behaviour> {
     let each = r.truth("_createNewNodeEachTime")?;
+    // 314E500–314E57C: set-data converts both ends even if they coincide.
+    for key in ["min_delta", "max_delta", "min_atk_scale", "max_atk_scale"] {
+        r.check_fp_override(key)?;
+    }
     Ok(Arc::new(scale::Rested { each }))
 }
 pub(in crate::parts) fn dynamic_var(r: &mut Row<'_>) -> Result<Behaviour> {
     let number = r.whole("_attributeType")?;
     let row = ATTRIBUTES.iter().find(|row| row.attribute as i32 == number);
     let row = row.ok_or_else(|| r.reject("_attributeType", Data("require an attribute")))?;
+    let scale = r.text("_scaleVar")?;
+    let duration = r.text("_durationKey")?;
+    if !scale.is_empty() {
+        r.check_fp_override(&scale)?;
+    }
+    // 31186F8 converts the duration only after the float comparison succeeds.
+    if !duration.is_empty() {
+        r.check_fp_override_if(&duration, |time| time > crate::math::EPS)?;
+    }
     Ok(Arc::new(variable::DynamicVar {
         attribute: row.attribute,
-        scale: r.text("_scaleVar")?,
-        duration: r.text("_durationKey")?,
+        scale,
+        duration,
     }))
 }
 pub(in crate::parts) fn same_target(r: &mut Row<'_>) -> Result<Behaviour> {
