@@ -396,13 +396,13 @@ fn exported_operators_load_or_name_the_missing_dependency() {
             &[
                 "",
                 "talents[0].candidates[2] template tuye_tal[atk_scale_up]",
-                "SetAttributeAsDynamicVar",
+                "tuye_talent_01_end",
                 "BuffTriggerEventCounter",
             ],
         ),
         (
             "char_4016_kazema",
-            &["", "", "", "no part is registered for DamageViaCurHpRatio"],
+            &["", "", "", "token_10022_kazema_shadow.mountPoints"],
         ),
     ];
     let mut differences = Vec::new();

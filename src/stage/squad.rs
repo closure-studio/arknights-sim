@@ -1219,12 +1219,7 @@ mod tests {
             ("trap_001_crate", -1, None, Some("LogExtraBattleInfo")),
             ("trap_207_mufrwl", -1, None, Some("ON_STAGE_END")),
             ("token_10000_silent_healrb", 1, None, None),
-            (
-                "trap_058_gunctrl",
-                -1,
-                None,
-                Some("GloballUniqueBuffAbility"),
-            ),
+            ("trap_058_gunctrl", -1, None, None),
             (
                 "trap_444_xbexbi",
                 -1,
@@ -1240,12 +1235,7 @@ mod tests {
                 Some("CharSearchBlockeeImmediate"),
             ),
             ("char_003_kalts", 0, Some("token_10002_kalts_mon3tr"), None),
-            (
-                "char_108_silent",
-                1,
-                Some("token_10000_silent_healrb"),
-                Some("InstantActionToOwnerAbility"),
-            ),
+            ("char_108_silent", 1, Some("token_10000_silent_healrb"), None),
             (
                 "char_249_mlyss",
                 0,
@@ -1351,7 +1341,6 @@ mod tests {
                             "char_249_mlyss" => &[
                                 expected,
                                 "CreateBuffToToken",
-                                "IfConditions",
                                 "effect_index.json",
                             ],
                             _ => &[expected],

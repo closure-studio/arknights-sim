@@ -546,8 +546,7 @@ fn the_scale_of_a_replacement_defaults_to_one() {
 
 #[test]
 fn secondary_skills_are_checked_by_their_ability_graph() {
-    let field =
-        "bubble_s_2.eventToActions.ON_TAKE_DAMAGE[0].$type: no part is registered for IsDamage";
+    let field = "skchr_bubble_2 level 1._effectKey";
     let error = load(&MIRROR, &PREFABS, &member(BUBBLE, 1, 1, 1)).err();
     assert!(
         error.as_deref().is_some_and(|e| e.contains(field)),

@@ -565,13 +565,16 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 26] = [
+const BUILT: [(&str, &str); 29] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("AdvancedMovementWithRandomBodyOffset", "Movement/Advanced"),
+    ("HarpoonMovement", "Movement/Harpoon"),
+    ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
     ("AuraHitBehaviour", "AuraHit"),
     ("SourceRangeSnapshotBehaviour", "Snapshot"),
@@ -595,7 +598,7 @@ const BUILT: [(&str, &str); 26] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 12] = [
+const LATER: [(&str, &[&str]); 11] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
@@ -603,29 +606,19 @@ const LATER: [(&str, &[&str]); 12] = [
     ),
     ("projectile_chr_chen2_s2", &["SelectorForceHitBehaviour"]),
     ("projectile_chr_lemuen_s3", &["RootTileSelector"]),
-    (
-        "projectile_chr_rosmon_s1",
-        &["AdvancedApplyDamage.$type", "IsBlackboardZero"],
-    ),
-    ("projectile_chr_veen_s3", &["AssignAttributeToBB"]),
+    ("projectile_chr_rosmon_s1", &["AdvancedApplyDamage.$type"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
     ),
-    (
-        "projectile_chr_yukari_s1_final",
-        &["CheckUnitAlive", "CreateBuffAllowAll"],
-    ),
+    ("projectile_chr_yukari_s1_final", &["CreateBuffAllowAll"]),
     (
         "projectile_enemy_bdguad",
         &["BoomerHitBehaviour", "FarthestPointMovement"],
     ),
     ("projectile_enemy_bolicp", &["FarthestPointMovement"]),
     ("projectile_enemy_bolicp_2", &["FarthestPointMovement"]),
-    (
-        "projectile_enemy_sfsui_s3_ray",
-        &["HarpoonMovement", "LaserHitBehaviour"],
-    ),
+    ("projectile_enemy_sfsui_s3_ray", &["LaserHitBehaviour"]),
 ];
 
 /// No shipped projectile pulls anybody: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
@@ -791,6 +784,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     assert_eq!(entries, built_entries.collect());
     let keys = [
         "projectile_amgoat_s2",
+        "projectile_chr_acdrop_s2",
+        "projectile_chr_veen_s3",
+        "projectile_dmage",
+        "projectile_leizi",
         "projectile_chr_lemuen_s2",
         "projectile_portlexi",
         "projectile_angel",
