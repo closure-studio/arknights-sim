@@ -334,6 +334,81 @@ impl ActionNode for Emit {
     }
 }
 
+/// 327D644: the only projectile key is the board's, and both endpoints are the source's root.
+#[derive(Debug)]
+struct Root {
+    source: ActionTargetType,
+    event: ProjectileEvent,
+    actions: ActionList,
+    append: bool,
+}
+pub(in crate::parts) fn root(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    if let Some(key) = site.board.text(KEY).filter(|k| !k.is_empty()) {
+        site.t.projectile(
+            key,
+            site.board,
+            User {
+                path: &node.path(KEY),
+                ..site.user
+            },
+        )?;
+    }
+    let events = ProjectileEvent::ALL.map(|event| (event.name(), event));
+    Ok(Box::new(Root {
+        source: target(node, "_sourceType")?,
+        event: one_of(
+            node,
+            "_ev",
+            &events,
+            Data("require an event of a projectile"),
+        )?,
+        actions: list(node.get("_actions")?, &mut site.nested(false))?,
+        append: !node.bool("_overwriteActions")?,
+    }))
+}
+impl ActionNode for Root {
+    fn allowed_source(&self) -> SourceType {
+        BUFF | FROM_ABILITY
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        by: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let Some(data) = data(b, board, None) else {
+            return false;
+        };
+        let ability = match by {
+            FROM_ABILITY => s.ability.clone(),
+            BUFF => s
+                .buff
+                .and_then(|id| b.buff_ability(id))
+                .and_then(|a| a.lock(b).cloned()),
+            _ => None,
+        };
+        let Some((a, at)) = ability.zip(b.root_tile(source)) else {
+            return false;
+        };
+        let id = b.launch(Launch {
+            data: &data,
+            from: Origin::Unit(source, a),
+            start: Aim::Tile(at),
+            target: Aim::Tile(at),
+        });
+        b.register_actions(id, self.event, &self.actions, self.append, false);
+        true
+    }
+}
+
 /// EmitProjectileFromProjectile 327E384.
 #[derive(Debug)]
 struct FromProjectile {
