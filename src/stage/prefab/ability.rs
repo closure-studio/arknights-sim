@@ -355,6 +355,13 @@ impl Components {
                 errors = Some(missing(part, row.sources.user));
                 continue;
             };
+            // HP scaling dereferences the heal node (303DEAC); neither form creates it (303D880, 303F438).
+            if name == "UpdateHealScaleByTraitData" && part.data.is("_usedToEPHeal", 0) {
+                c.data.flags(f, Abilities, &[("_hasNoActionNode", 0)]);
+                if c.data.declares("_useCachedAtkOnly") {
+                    c.data.flags(f, Abilities, &[("_useCachedAtkOnly", 0)]);
+                }
+            }
             let path = f.below(&format!("{name}[{}].", part.id));
             let mut neighbour = Row {
                 c: part,

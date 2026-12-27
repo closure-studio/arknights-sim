@@ -665,6 +665,20 @@ fn a_random_aura_settles_its_first_batch_once() {
     assert_eq!(has(&early, next), 0);
 }
 
+#[test]
+fn hp_scaling_requires_a_heal_node() {
+    for (key, class, field) in [
+        ("char_4019_ncdeer", "Heal", "_hasNoActionNode"),
+        ("char_1031_slent2", "RangedHeal", "_useCachedAtkOnly"),
+    ] {
+        SHIPPED.ability(Character, key, class).unwrap();
+        let mut own = Shipped::open();
+        own.set(Character, key, (class, field), json!(1));
+        let error = own.ability(Character, key, class).err().unwrap();
+        assert!(error.to_string().contains(field), "{error}");
+    }
+}
+
 /// 3150A78 and 3150C50: char_4019_ncdeer heals 0.75 of its ATK without a value in the trait. A scale counts from the
 /// board of the heal (303DD74, 303DED4), so a second cast changes nothing more. The heal of char_1016_agoat2 is for
 /// the elements and takes 0.5. With `_applyEPScaleForEPHealNode`, as char_4041_chnut has it, a cast counts from what
