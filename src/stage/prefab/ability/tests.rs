@@ -55,7 +55,11 @@ fn shipped_component_readers() {
         // `shipped.rs` loads those of projectiles.
         .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
         .collect();
-    for name in ["GameTagToggleChecker", "MapTagToggleChecker"] {
+    for name in [
+        "GameTagToggleChecker",
+        "MapTagToggleChecker",
+        "RoguelikeModeLifePointToggleChecker",
+    ] {
         assert!(
             [&p, &deployed, &shipped].iter().all(|asset| !asset
                 .schema
@@ -67,6 +71,11 @@ fn shipped_component_readers() {
     }
     let mut failures = Vec::new();
     for (name, key, id) in [
+        (
+            "AttachListenerToTileAbility",
+            "enemy_1579_nstmom",
+            -4464018786574232220,
+        ),
         (
             "AnimatedActionCastOnTileAbility",
             "enemy_1573_pyczog",
@@ -340,7 +349,7 @@ fn shipped_component_readers() {
             };
             let mut graph = Components::default();
             Faults::read(|f| {
-                if find(ABILITIES, name).is_some() {
+                if name != "AttachListenerToTileAbility" && find(ABILITIES, name).is_some() {
                     let key = graph.read(f, &mut src, index)?;
                     if matches!(
                         name,
@@ -360,7 +369,12 @@ fn shipped_component_readers() {
                         passive: Arc::default(),
                         range: None,
                     };
-                    if let Some(read) = find(BEHAVIOURS, name) {
+                    if let Some(Plain(read)) = find(ABILITIES, name) {
+                        // The adjacent BuffToCharacterTileListener and TargetRootTileSelector belong to P6.
+                        assert!(read(&mut row)?.targets_tiles());
+                        row.metadata(h.nodes[c.owner].name)?;
+                        reference(f, &h, &c.data, "_selector")?;
+                    } else if let Some(read) = find(BEHAVIOURS, name) {
                         let behaviour = read(&mut row)?;
                         if name == "SharedCharacterRangeBehaviour" {
                             assert!(format!("{behaviour:?}").starts_with("Shared {"));

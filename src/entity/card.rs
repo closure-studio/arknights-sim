@@ -161,6 +161,7 @@ pub(crate) struct TileEdit {
     pub obstacle: bool,
     pub advanced: Option<i32>,
     pub highland: Option<bool>,
+    pub rewrite_height: bool,
     pub height: Option<f32>,
     pub category_changed: bool,
 }

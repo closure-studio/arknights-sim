@@ -11,6 +11,16 @@ use std::sync::Arc;
 /// Tile.AddListener / AddBuildableChecker (29963BC, 29968F0). Identity is per registration owner.
 pub(crate) trait TileHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn changed(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
+    fn crossing(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
+    fn reborn(&self, _: &mut BattleController, _: GridPosition, _: InstanceId) {}
+    fn carry(
+        &self,
+        _: &mut BattleController,
+        _: InstanceId,
+        _: GridPosition,
+        _: &mut crate::math::Vec2,
+    ) {
+    }
     fn allows(
         &self,
         _: &BattleController,
@@ -20,10 +30,28 @@ pub(crate) trait TileHandler: Send + Sync + UnwindSafe + RefUnwindSafe {
         true
     }
 }
-pub(crate) type Handlers = std::collections::BTreeMap<(i32, i32), Vec<Arc<dyn TileHandler>>>;
+pub(crate) type Handler = Arc<dyn TileHandler>;
 
 /// What a class of tiles does otherwise than Tile.
 pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn init(&self, _: &mut BattleController, _: GridPosition) {}
+    fn preprocess(&self, _: &mut crate::stage::Tile) {}
+    fn before_locate(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
+    fn crossing(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
+    fn triggerable(&self, _: &BattleController, _: GridPosition, _: i32) -> bool {
+        false
+    }
+    fn trigger(&self, _: &mut BattleController, _: GridPosition, _: i32) {}
+    fn start(&self, _: &mut BattleController, _: GridPosition) {}
+    fn end(&self, _: &mut BattleController, _: GridPosition) {}
+    fn ticking(&self) -> bool {
+        false
+    }
+    fn tick(&self, _: &mut BattleController, _: GridPosition, _: crate::engine::Fp) {}
+    fn accepts_switch(&self, _: &BattleController, _: GridPosition, _: InstanceId) -> bool {
+        true
+    }
+    fn switched(&self, _: &mut BattleController, _: GridPosition, _: usize) {}
     /// moveCost 2991114, with overrideObstacleLikeMoveCost of its options.
     fn move_cost(&self, obstacle: bool) -> i32 {
         if obstacle { TileMap::OBSTACLE } else { 1 }
@@ -64,16 +92,8 @@ impl TileClass for Hole {
     }
 }
 
-type New = fn() -> Arc<dyn TileClass>;
-/// One line for each class. A tile of any other cannot be loaded.
-pub(crate) const TILES: &[(&str, New)] = &[
-    ("Torappu.Battle.Tile", || Arc::new(Plain)),
-    ("Torappu.Battle.HoleTile", || Arc::new(Hole)),
-    // These retain Tile's movement; their per-cell effects are compiled in prefab::tile.
-    ("Torappu.Battle.UpdateableBuffTile", || Arc::new(Plain)),
-    ("Torappu.Battle.DynamicBuffTile", || Arc::new(Plain)),
-    ("ReedTile", || Arc::new(Plain)),
-];
+mod live;
+pub(crate) use live::{BEHAVIOURS, New, TILES};
 
 pub(crate) type Condition = Arc<dyn BuildCondition>;
 pub(crate) trait BuildCondition:
@@ -262,7 +282,8 @@ fn strings(v: &Value, check: &str, key: &str) -> Option<Vec<String>> {
         .map(|s| Some(s.as_str()?.to_owned()))
         .collect()
 }
-const ADVANCED: &[(&str, i32)] = &[
+pub(crate) const ADVANCED: &[(&str, i32)] = &[
+    ("NONE", 0),
     ("DEFAULT", 1),
     ("DEEP_SEA", 2),
     ("TIDE_SEA", 4),

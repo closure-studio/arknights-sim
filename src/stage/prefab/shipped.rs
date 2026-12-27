@@ -14,6 +14,44 @@ use crate::stage::{GameData, collect};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+pub(crate) fn prohibit(p: &PrefabData) -> crate::parts::ability::passive::Prohibit {
+    let file = Path::new("prefab_data/enemy/enemy_8017_vcblva.json");
+    let record = p.enemy_record("enemy_8017_vcblva").unwrap();
+    Log::load(|log| {
+        p.with_hierarchy(log, record, |h| {
+            let c = h
+                .components
+                .values()
+                .find(|c| short(c.name) == "ProhibitBuildInRangeAbility")
+                .unwrap();
+            assert!(super::ability::registered(c.name));
+            Faults::read(|f| crate::parts::ability::read::prohibit_tiles(&mut Raw(f, &c.data)))
+                .map_err(|why| log.broken(file, "", &why))
+        })
+    })
+    .unwrap()
+}
+pub(crate) fn season(p: &PrefabData) -> Arc<dyn crate::parts::tile::TileClass> {
+    let file = Path::new("prefab_data/tile/tile_puddle.json");
+    Log::load(|log| {
+        p.with_hierarchy(log, p.tile_record("tile_puddle").unwrap(), |h| {
+            let c = h
+                .components
+                .values()
+                .find(|c| short(c.name) == "SandboxSeasonCheckerWithBlackboard")
+                .unwrap();
+            let read = crate::parts::find(crate::parts::tile::BEHAVIOURS, c.name).unwrap();
+            Faults::read(|f| {
+                let part = read(&mut Raw(f, &c.data))?;
+                c.data.close(f);
+                Ok(part)
+            })
+            .map_err(|why| log.broken(file, "", &why))
+        })
+    })
+    .unwrap()
+}
+
 // Keep the constructed level components outside the export and its checksummed manifest.
 pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> = std::sync::LazyLock::new(|| {
     let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();

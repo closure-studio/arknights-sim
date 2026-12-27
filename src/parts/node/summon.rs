@@ -2,10 +2,7 @@
 use super::{Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::scheduler::{
-    MAIN,
-    summon::{Delayed, FixedSpawn, Grant, Path},
-};
+use crate::engine::scheduler::summon::{Delayed, FixedSpawn, Grant, Path};
 use crate::engine::{BattleController as B, Fp};
 use crate::entity::BuffData;
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
@@ -253,7 +250,7 @@ impl ActionNode for Follow {
             grant,
         };
         if self.one {
-            b.delay_summon(MAIN, p);
+            b.delay_summon(b.current_sid(), p);
             return true;
         }
         let scale = if self.each {
@@ -276,7 +273,7 @@ impl ActionNode for Follow {
                 p.delay = delay;
                 p.offset = Some(bound);
             }
-            b.delay_summon(MAIN, p.clone());
+            b.delay_summon(b.current_sid(), p.clone());
         }
         true
     }
@@ -347,7 +344,7 @@ impl ActionNode for Fixed {
                 bb.number("end_angle").unwrap_or(self.angles.1),
             ),
         };
-        b.spawn_fixed(MAIN, &key, p);
+        b.spawn_fixed(b.current_sid(), &key, p);
         true
     }
 }
@@ -456,7 +453,7 @@ impl ActionNode for Tile {
                 dont_block_wave: true,
                 grant: grant.clone(),
             };
-            b.delay_summon(MAIN, p);
+            b.delay_summon(b.current_sid(), p);
         };
         let trace = || snap.projectile.and_then(|id| b.shot_target(id));
         match self.dest {

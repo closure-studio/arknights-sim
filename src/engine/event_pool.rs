@@ -104,11 +104,13 @@ pub(crate) enum BattleEvent {
     UnitReborn,
     RallypointReborn,
     RallypointlikeSwitch,
+    TileListenerRemoved,
 }
 
 /// What an event brings beside its unit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Arg {
+    Grid(crate::stage::GridPosition),
     Delay(f32),
     Action(super::scheduler::ActionRef),
     EnemyInfo(super::scheduler::Sid, usize),

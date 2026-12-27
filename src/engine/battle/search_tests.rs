@@ -1338,7 +1338,7 @@ fn tile_options(changed: Value) -> Value {
 }
 
 /// TileSelector over the whole map with these options and fields changed.
-fn tiles(options: Value, changed: Value) -> Finder {
+pub(super) fn tiles(options: Value, changed: Value) -> Finder {
     let mut fields = json!({
         "_options": tile_options(options),
         "_limitTargetNum": false,

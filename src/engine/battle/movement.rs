@@ -12,8 +12,6 @@ use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use crate::stage::route::{RouteData, RouteRef};
 use crate::trace::Event;
-use std::fmt::Debug;
-use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 /// What the server switches on or off for every battle (Torappu.RemoteConfig and DynamicConfig). A trace does
@@ -36,42 +34,7 @@ impl Default for Remote {
     }
 }
 
-/// IConverter, one of the listeners of a tile that carries on whoever stands there.
-pub(crate) trait Belt: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
-    /// AccumulateConveyorVelocityForEntity: adds what it gives the enemy `id` on `tile` to `velocity`.
-    fn carry(
-        &self,
-        battle: &BattleController,
-        id: InstanceId,
-        tile: GridPosition,
-        velocity: &mut Vec2,
-    );
-}
-
 impl BattleController {
-    /// The belts under `tile`, in the order in which they came.
-    fn belts(&self, tile: GridPosition) -> &[Arc<dyn Belt>] {
-        let belts = &self.game().expect("units exist only in a game").belts;
-        belts.get(&(tile.row, tile.col)).map_or(&[], Vec::as_slice)
-    }
-    /// AddListener and RemoveListener of a tile.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P6 ConveyorEnemyTileListener 3157FB4, the only belt"
-        )
-    )]
-    pub(crate) fn lay_belt(&mut self, tile: GridPosition, belt: &Arc<dyn Belt>, on: bool) {
-        let belts = &mut self.running_game().belts;
-        let belts = belts.entry((tile.row, tile.col)).or_default();
-        if on {
-            belts.push(Arc::clone(belt));
-        } else {
-            belts.retain(|own| !Arc::ptr_eq(own, belt));
-        }
-    }
-
     pub(crate) fn remote(&self) -> Remote {
         self.remote
     }
@@ -273,8 +236,8 @@ impl BattleController {
             return;
         };
         let mut velocity = (0., 0.);
-        let belts = self.belts(tile).to_vec();
-        for belt in belts {
+        let listeners = self.tile_listeners(tile).to_vec();
+        for belt in listeners {
             belt.carry(self, id, tile, &mut velocity);
         }
         if is_zero(velocity) {
@@ -590,6 +553,7 @@ impl BattleController {
             }
         }
         if let Some(tile) = self.root_tile(id) {
+            self.enemy_mut(id).old_tile = old;
             self.root_tile_changed(id, tile);
         }
         if let Some(tile) = self.root_tile(id) {

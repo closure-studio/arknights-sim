@@ -42,6 +42,8 @@ pub(crate) trait AbilityRow: Fields {
     /// The selector of tiles that `name` refers to.
     fn tiles(&mut self, name: &'static str) -> Result<Option<SelectorId>>;
     fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
+    fn listeners(&self) -> Result<Vec<super::listener::Conveyor>>;
+    fn check_effect(&self, key: &str) -> Result<()>;
     /// Reads all fields of the component that `name` refers to.
     fn refers(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
     /// Gives it the buffs that it has while it is attached.
@@ -357,6 +359,53 @@ fn tile_action(r: &mut Row<'_>) -> Result<tile::Action> {
         actions: r.actions()?,
     })
 }
+pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
+    use super::listener::{Attach, Setting};
+    let base = r.animated()?;
+    let force = base.force_face;
+    let mut settings = vec![];
+    r.each("_effectSettings", &mut |o| {
+        let setting = Setting {
+            count: o.whole("castedTimeThreshold")?,
+            key: o.word("effectKey")?.unwrap_or_default(),
+            start: o.word("startEffectKey")?.unwrap_or_default(),
+            end: o.word("endEffectKey")?.unwrap_or_default(),
+        };
+        o.ignore(Unused::Battle, &["audioSignal", "endAudioSignal"]);
+        settings.push(setting);
+        Ok(())
+    })?;
+    for s in &settings {
+        for key in [&s.key, &s.start, &s.end] {
+            if !key.is_empty() {
+                r.check_effect(key)?;
+            }
+        }
+    }
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_playAudioWhenEffectChanged",
+            "_audioSignal",
+            "_useDynamicAttackType",
+        ],
+    );
+    let fixed_target = r.truth("_fixCastToTarget")?;
+    let fixed_direct = r.truth("_fixCastDirectly")?;
+    let clear = r.truth("_fixClearOnEnd")? && (fixed_target || fixed_direct);
+    let part = Attach {
+        base,
+        fixed_target,
+        fixed_direct,
+        clear,
+        settings,
+        listeners: r.listeners()?,
+        duration: r.real("_duration")?,
+        duration_key: r.word("_durationBlackboardKey")?.unwrap_or_default(),
+        guard: r.truth("_dontCreateNewEffectWhenCastedTimesSame")?,
+    };
+    tiles(r, force, part)
+}
 pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
     tiles(r, action.base.force_face, action)
@@ -566,6 +615,9 @@ pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn prohibit(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
+    Ok(Arc::new(prohibit_tiles(r)?))
+}
+pub(crate) fn prohibit_tiles(r: &mut (impl Fields + ?Sized)) -> Result<passive::Prohibit> {
     let mut offsets = vec![];
     r.each("_rangeGridPositions", &mut |g| {
         offsets.push(crate::stage::GridPosition {
@@ -574,7 +626,7 @@ pub(in crate::parts) fn prohibit(r: &mut Row<'_>) -> Result<Class> {
         });
         Ok(())
     })?;
-    Ok(Arc::new(passive::Prohibit(offsets)))
+    Ok(passive::Prohibit(offsets))
 }
 pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;

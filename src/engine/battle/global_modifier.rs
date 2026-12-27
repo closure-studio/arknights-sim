@@ -192,7 +192,7 @@ impl BattleController {
     }
 
     /// BattleCostManager.SetCost 2732A30. At the maximum the next point takes a whole period.
-    pub(super) fn set_side_cost(&mut self, side: Side, cost: i32) -> i32 {
+    pub(crate) fn set_side_cost(&mut self, side: Side, cost: i32) -> i32 {
         if self.is_playing() {
             let game = self.running_game();
             let blocked = game.players.no_increase;

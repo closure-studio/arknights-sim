@@ -31,7 +31,7 @@ pub(super) struct Players {
 }
 
 #[derive(Clone)]
-pub(super) struct Player {
+pub(crate) struct Player {
     pub cost: i32,
     pub max_cost: i32,
     pub min_cost: i32,
@@ -40,7 +40,7 @@ pub(super) struct Player {
     pub occupied: i32,
     pub life_point: i32,
     pub temp_life_point: i32,
-    pub deck: Deck,
+    pub(super) deck: Deck,
     rates: Vec<Rate>,
 }
 
@@ -114,7 +114,7 @@ impl Player {
     }
 }
 impl Game {
-    pub(super) fn player(&self, side: Side) -> &Player {
+    pub(crate) fn player(&self, side: Side) -> &Player {
         &self.players.by_side[&self.players.resolve(side)]
     }
     pub(super) fn player_mut(&mut self, side: Side) -> &mut Player {
@@ -197,7 +197,7 @@ impl BattleController {
         let (side, volume) = (c.unit.player_side, c.volume);
         self.running_game().player_mut(side).occupied += sign * volume;
     }
-    pub(super) fn remaining(&self, side: Side) -> i32 {
+    pub(crate) fn remaining(&self, side: Side) -> i32 {
         let p = self.game().unwrap().player(side);
         (p.limit - p.occupied).max(0)
     }

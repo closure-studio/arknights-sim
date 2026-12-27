@@ -3,7 +3,7 @@
 use super::{
     BattleController as B,
     deploy::Direct,
-    scheduler::{ActionRef, Done, MAIN, summon::Npc},
+    scheduler::{ActionRef, Done, summon::Npc},
 };
 use crate::engine::{CostLockReason, Fp, InstanceId as Id, ObjectPtr};
 use crate::entity::BattleSide;
@@ -258,7 +258,8 @@ impl B {
                     random_offset: false,
                 };
                 let entry = self.game().unwrap().run.npcs.get(key).cloned();
-                if let Some(id) = self.spawn_npc(MAIN, key, p, |_, _| entry) {
+                let sid = self.current_sid();
+                if let Some(id) = self.spawn_npc(sid, key, p, |_, _| entry) {
                     self.mark_dialog(id, alias.as_deref());
                 }
             }
@@ -270,7 +271,7 @@ impl B {
                     .and_then(|p| p.lock(self))
                     .and_then(|id| Some((id, self.enemy(id).registered?)))
                 {
-                    let n = self.next_serial(MAIN);
+                    let n = self.next_serial(self.current_sid());
                     let route = self.runtime_route(n, RouteData::new(MotionMode::Walk, at, *to));
                     self.reassign_route(id, route, 0);
                 }
@@ -344,7 +345,7 @@ impl B {
                     }
                 }
             }
-            OperaOp::Spawn(on) => self.scheduler_mut(MAIN).allow_summon = *on,
+            OperaOp::Spawn(on) => self.scheduler_mut(self.current_sid()).allow_summon = *on,
             OperaOp::Pause(key, on) => self.pause_for(key, *on),
             OperaOp::Trigger(key) => {
                 let signal = self
@@ -359,11 +360,13 @@ impl B {
                 for row in min.row.max(0)..=max.row.min(self.stage().map.height as i32 - 1) {
                     for col in min.col.max(0)..=max.col.min(self.stage().map.width as i32 - 1) {
                         let g = Grid { row, col };
-                        let mut t = self.game().unwrap().run.stage.map.tile(g).clone();
                         if let Some(v) = build {
+                            let mut t = self.tile(g).clone();
                             t.buildable = *v;
+                            self.try_tile(g, t, true);
+                        } else {
+                            self.restore_tile(g);
                         }
-                        self.rewrite_tile(g, t);
                     }
                 }
             }
@@ -378,7 +381,8 @@ impl B {
                     }
                 }
                 if *side == BattleSide::Enemy && *end {
-                    self.scheduler_mut(MAIN).finish_current_wave(false);
+                    self.scheduler_mut(self.current_sid())
+                        .finish_current_wave(false);
                 }
             }
             OperaOp::Withdraw(kinds, force, ratio) => {

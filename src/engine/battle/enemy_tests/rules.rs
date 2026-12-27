@@ -103,10 +103,10 @@ fn a_belt_carries_over_the_edge_of_its_tile() {
     run_for(&mut b, 1);
     b.set_position(id, (0.49, 3.));
     b.update_current_tile(id, false);
-    let belt: Arc<dyn Belt> = Arc::new(Flow((0.6, 0.)));
-    b.lay_belt(at(3, 0), &belt, true);
+    let belt: Arc<dyn TileHandler> = Arc::new(Flow((0.6, 0.)));
+    b.tile_handler(at(3, 0), &belt, true);
     let mut bare = b.clone();
-    bare.lay_belt(at(3, 0), &belt, false);
+    bare.tile_handler(at(3, 0), &belt, false);
     let ends = |mut b: BattleController| {
         [0; 2].map(|_| {
             run_for(&mut b, 1);

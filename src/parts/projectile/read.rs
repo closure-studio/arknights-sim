@@ -655,10 +655,7 @@ impl ProjectilePart for Summon {
     fn born(&self, b: &mut crate::engine::BattleController, me: crate::entity::PartRef) {
         use crate::engine::{
             ObjectPtr,
-            scheduler::{
-                MAIN,
-                summon::{RouteSpawn, RuntimeSpawn},
-            },
+            scheduler::summon::{RouteSpawn, RuntimeSpawn},
         };
         let shot = me.projectile;
         let board = b.board(Some(&b.shot(shot).payload.board));
@@ -696,7 +693,7 @@ impl ProjectilePart for Summon {
                 ..Default::default()
             },
         };
-        if let Some(id) = b.spawn_runtime(MAIN, &key, p) {
+        if let Some(id) = b.spawn_runtime(b.current_sid(), &key, p) {
             if !b.unit(id).class.follows_object() {
                 eprintln!("{key} is not a BObjectFollowerEnemy");
                 return;

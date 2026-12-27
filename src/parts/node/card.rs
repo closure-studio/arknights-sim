@@ -111,7 +111,8 @@ pub(in crate::parts) fn build_count(v: &mut Object<'_>, _: &mut Site<'_, '_>) ->
         ),
     )
 }
-const BUILDABLE: &[(&str, i32)] = &[("NONE", 0), ("MELEE", 1), ("RANGED", 2), ("ALL", 3)];
+pub(super) const BUILDABLE: &[(&str, i32)] =
+    &[("NONE", 0), ("MELEE", 1), ("RANGED", 2), ("ALL", 3)];
 pub(in crate::parts) fn buildable(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     command(
         target(v, "_target")?,

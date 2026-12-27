@@ -3,6 +3,7 @@ use crate::engine::battle::{
     ability_tests, buff_tests,
     side_tests::{DATA, advance_until, start},
 };
+use crate::engine::scheduler::MAIN;
 use crate::stage::{
     BattleInput, Run, StoryState,
     prefab::shipped::{LEVEL_INPUTS, late_opera},

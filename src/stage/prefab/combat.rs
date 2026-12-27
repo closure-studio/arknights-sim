@@ -784,6 +784,7 @@ fn read_mode(
         let height = r.truth("_rewriteTileHeightType")?;
         let rewrite_height = r.truth("_rewriteTileHeight")?;
         let mut tile = crate::entity::card::TileEdit {
+            rewrite_height: height,
             height: (height && rewrite_height).then_some(r.real("_rewriteHeight")?),
             category_changed: r.truth("_doCategoryChangedOperation")?,
             ..Default::default()

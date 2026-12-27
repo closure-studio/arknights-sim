@@ -192,6 +192,7 @@ pub struct Enemy {
     pub(crate) locate: Option<RangeRef>,
     /// m_currentTile, whose enemies it is one of, and m_currentSubTiles.
     pub(crate) registered: Option<GridPosition>,
+    pub(crate) old_tile: Option<GridPosition>,
     pub(crate) sub_tiles: Vec<GridPosition>,
     pub(crate) level_type: i32,
     /// SourceApplyWay (2B788D0).
@@ -278,6 +279,7 @@ impl Enemy {
             casted: [None, None],
             locate: None,
             registered: None,
+            old_tile: None,
             sub_tiles: Vec::new(),
             level_type: data.level_type,
             way: data.way,

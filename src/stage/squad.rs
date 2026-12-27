@@ -146,6 +146,9 @@ pub(crate) struct OpLog {
 
 #[derive(Clone)]
 pub struct Run {
+    pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
+    pub(crate) inputs: Arc<crate::parts::mode::Inputs>,
+    pub(crate) prd: Arc<[f32]>,
     pub(crate) stage: Stage,
     pub(crate) highland: f32,
     pub(crate) initial: i32,
@@ -1073,7 +1076,13 @@ impl Run {
             let order = a.stamp.partial_cmp(&b.stamp);
             order.expect("a request has a finite time")
         });
+        let inputs = opening
+            .inputs
+            .bind(log, &data.root, opening.mode, opening.runes)?;
         Ok(Self {
+            effects: prefabs.effects.clone(),
+            inputs: Arc::new(inputs),
+            prd: data.prd.clone(),
             highland,
             initial: rules.initial,
             cap: rules.cap,
@@ -1110,7 +1119,12 @@ mod tests {
         let mut errors = Vec::new();
         for (key, skill, pair, refusal) in [
             ("token_10002_kalts_mon3tr", 0, None, None),
-            ("token_10014_bstalk_crab", 0, None, Some("CreateEffect")),
+            (
+                "token_10014_bstalk_crab",
+                0,
+                None,
+                Some("effect_index.json"),
+            ),
             ("trap_001_crate", -1, None, Some("skin_crate_wild")),
             ("trap_207_mufrwl", -1, None, Some("ON_STAGE_END")),
             ("token_10000_silent_healrb", 1, None, None),
@@ -1120,9 +1134,14 @@ mod tests {
                 None,
                 Some("GloballUniqueBuffAbility"),
             ),
-            ("trap_444_xbexbi", -1, None, Some("SandboxIsPlacedItem")),
+            (
+                "trap_444_xbexbi",
+                -1,
+                None,
+                Some("SandboxRefreshPlacedItemState"),
+            ),
             ("trap_494_xbasky", -1, None, None),
-            ("trap_409_xbwood", -1, None, Some("SandboxCheckHasResource")),
+            ("trap_409_xbwood", -1, None, Some("SandboxTransferRes")),
             (
                 "token_10055_phatm2_mndclv",
                 -1,
@@ -1248,7 +1267,7 @@ mod tests {
                         && (!operator || {
                             let extra = match key {
                                 "char_003_kalts" => Some("BslimeTalent_1"),
-                                "char_249_mlyss" => Some("CreateEffect"),
+                                "char_249_mlyss" => Some("effect_index.json"),
                                 _ => None,
                             };
                             lines.next().is_some_and(|s| s.contains("default skin"))

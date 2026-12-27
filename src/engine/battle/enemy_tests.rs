@@ -12,7 +12,6 @@ use super::search_tests::Finder;
 use super::side_tests::{DATA, advance_until, find, start, template};
 use super::*;
 use crate::engine::action::BUFF;
-use crate::engine::battle::movement::Belt;
 use crate::engine::context::Snapshot;
 use crate::engine::{
     Attribute, Blackboard, BlackboardValue, Flag, InstanceId, ObjectPtr, UnitEvent,
@@ -21,6 +20,7 @@ use crate::entity::cursor::{At, Slot};
 use crate::entity::{AbilitySpec, ComponentKey, DamageType, EnemySkillSpec, EnemyState, Material};
 use crate::math::{Vec2, round4};
 use crate::parts::ENEMY_SKILLS;
+use crate::parts::tile::TileHandler;
 use crate::parts::unit::UNITS;
 use crate::parts::unit::followers::Host;
 use crate::stage::GridPosition;
@@ -167,8 +167,8 @@ fn an_enemy_waits_to_be_born_and_comes_onto_its_tile_then() {
 /// A belt that gives everybody this velocity.
 #[derive(Debug)]
 struct Flow(Vec2);
-impl Belt for Flow {
-    fn carry(&self, _: &BattleController, _: InstanceId, _: GridPosition, velocity: &mut Vec2) {
+impl TileHandler for Flow {
+    fn carry(&self, _: &mut BattleController, _: InstanceId, _: GridPosition, velocity: &mut Vec2) {
         velocity.0 += self.0.0;
         velocity.1 += self.0.1;
     }
@@ -181,15 +181,15 @@ fn a_belt_carries_by_half_tiles_up_to_what_stops_it() {
     let carried = |b: &BattleController, from: Vec2, flow: Vec2, dt: f32| {
         let mut b = b.clone();
         let tile = GridPosition::from_vector_position(from.0, from.1);
-        let belt: Arc<dyn Belt> = Arc::new(Flow(flow));
+        let belt: Arc<dyn TileHandler> = Arc::new(Flow(flow));
         b.set_position(id, from);
         b.update_current_tile(id, false);
-        b.lay_belt(tile, &belt, true);
+        b.tile_handler(tile, &belt, true);
         b.ride_belt(id, Fp::from_float(dt));
         let end = place(&b, id);
         b.set_position(id, from);
         b.update_current_tile(id, false);
-        b.lay_belt(tile, &belt, false);
+        b.tile_handler(tile, &belt, false);
         b.ride_belt(id, Fp::from_float(dt));
         assert_eq!(place(&b, id), from);
         end

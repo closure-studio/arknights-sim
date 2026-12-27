@@ -70,7 +70,7 @@ pub(crate) struct BaseFields {
     pub delay_key: Option<Arc<str>>,
     pub keep: f32,
     /// Whether it has a `_mainEffect`: without one nobody can slow or eliminate it (29E5F7C, 29ED928).
-    pub shown: bool,
+    pub main: Option<Arc<str>>,
     pub fix_left: bool,
     pub reached_event: bool,
     pub eliminatable: Adjustable,

@@ -9,6 +9,7 @@ use crate::entity::{
     TriggerId,
 };
 use crate::parts::ability::group;
+use crate::parts::ability::listener::{Conveyor, LISTENERS};
 use crate::parts::ability::read::AbilityRow;
 use crate::parts::ability::read::Entry::{Buff, Plain, Scaled};
 use crate::parts::checker::Checker;
@@ -54,6 +55,7 @@ pub(in crate::stage) fn registered(name: &str) -> bool {
     find(ABILITIES, name).is_some()
         || find(BEHAVIOURS, name).is_some()
         || find(CHECKERS, name).is_some()
+        || find(LISTENERS, name).is_some()
 }
 fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
@@ -291,7 +293,10 @@ impl Components {
             ) {
                 continue;
             }
-            if find(CHECKERS, name).is_some() || find(ABILITIES, name).is_some() {
+            if find(CHECKERS, name).is_some()
+                || find(ABILITIES, name).is_some()
+                || find(LISTENERS, name).is_some()
+            {
                 continue;
             }
             let Some(read) = find(BEHAVIOURS, name) else {
@@ -459,6 +464,36 @@ impl AbilityRow for Row<'_, '_, '_> {
         let f = &self.f.below(&format!("{name}."));
         let selector = super::search::selector(f, h, Some(component.id), true)?;
         Ok(Some(selector.set_up(self.sources.searches)))
+    }
+    fn listeners(&self) -> Checked<Vec<Conveyor>> {
+        let h = self.sources.hierarchy;
+        let mut parts = vec![];
+        for c in h.components.values().filter(|c| c.owner == self.c.owner) {
+            let Some(read) = class(c).and_then(|k| find(LISTENERS, k)) else {
+                continue;
+            };
+            let f = &self.f.below(&format!("{}[{}].", c.name, c.id));
+            let check = validator(f, h, &c.data, "_targetValidator", self.sources.user)?;
+            parts.push(read(&mut Raw(f, &c.data), check)?);
+            c.data.close(f);
+        }
+        Ok(parts)
+    }
+    fn check_effect(&self, key: &str) -> Checked<()> {
+        if self
+            .sources
+            .prefabs
+            .effects
+            .as_ref()
+            .is_some_and(|index| index.knows(key))
+        {
+            Ok(())
+        } else {
+            Err(self.f.reject(
+                &format!("_effectSettings.{key}"),
+                Data("require effect_index.json"),
+            ))
+        }
     }
     fn checker(&mut self, name: &'static str) -> Checked<Arc<dyn Checker>> {
         let h = self.sources.hierarchy;

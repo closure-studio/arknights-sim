@@ -151,10 +151,9 @@ pub(in crate::parts) fn branch(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClas
 impl TriggerClass for Branch {
     fn contains(&self, b: &BattleController, t: &Trigger, _: crate::math::Vec2) -> bool {
         b.game().is_some()
-            && t.branch.as_deref().is_some_and(|key| {
-                b.scheduler(crate::engine::scheduler::MAIN)
-                    .branch_ready(key, self.loops)
-            })
+            && t.branch
+                .as_deref()
+                .is_some_and(|key| b.scheduler(b.current_sid()).branch_ready(key, self.loops))
     }
     fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
         b.trigger_mut(t).branch = Some(ability.board.text("branch_id").unwrap_or(&self.key).into());

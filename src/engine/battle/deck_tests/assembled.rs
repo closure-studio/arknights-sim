@@ -416,7 +416,8 @@ fn tile_observers_and_prohibit_detach_by_identity() {
     let mut b = start(two());
     let one: Arc<dyn TileHandler> = Arc::new(Record(1));
     let two: Arc<dyn TileHandler> = Arc::new(Record(2));
-    for h in [&one, &two, &one] {
+    // 29963BC keeps duplicates; live_tests exercises repeated registration separately.
+    for h in [&one, &two] {
         b.tile_handler(ROAD, h, true);
     }
     let id = deploy(&mut b, 1, ROAD);

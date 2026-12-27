@@ -75,6 +75,7 @@ impl Object<'_> {
 
 pub struct GameData {
     pub(super) root: PathBuf,
+    pub(super) prd: Arc<[f32]>,
     stages: Dict,
     handbooks: super::schedule::Handbooks,
     quiet_finish: BTreeSet<String>,
@@ -196,6 +197,7 @@ fn enemy_table(log: &Log, file: &Path) -> Result<BTreeMap<String, Value>> {
 
 /// Of battle_misc_table.json.
 struct Misc {
+    prd: Arc<[f32]>,
     /// The levels, in lower case, that load the scene of another one.
     pairs: BTreeSet<String>,
     /// The template of the buff that slows a unit down.
@@ -230,18 +232,25 @@ fn misc(log: &Log, root: &Path) -> Result<Misc> {
             ],
         );
         let limited = config.int("palsyLimitedStackCnt");
-        config.ignore(Unused::P6, &["prdBaseProbs"]); // Of DicePRD (3285E08).
+        // 3285E08 treats a null table and an empty one alike.
+        let prd = match config.optional("prdBaseProbs") {
+            Some(p) if !p.value.is_null() => {
+                p.items()?.map(|p| p.float()).collect::<Result<Arc<[_]>>>()
+            }
+            _ => Ok(Arc::default()),
+        };
         config.close();
         doze?;
-        Ok((slowing?.string()?.to_owned(), limited?))
+        Ok((slowing?.string()?.to_owned(), limited?, prd?))
     });
     let kinds = table.get("tileTypeDict").and_then(tile_kinds);
     let shown = &["effectBlacklist", "particleEffectManagerConfigs"];
     table.ignore(Unused::Battle, shown);
     table.close();
     let pairs = pairs?.iter().map(|key| key.to_lowercase()).collect();
-    let (slowing, limited_palsy) = slowing?;
+    let (slowing, limited_palsy, prd) = slowing?;
     Ok(Misc {
+        prd,
         pairs,
         slowing,
         limited_palsy,
@@ -336,6 +345,7 @@ impl GameData {
             scenes,
             slowing,
             limited_palsy,
+            prd: misc.prd,
             tile_kinds: misc.kinds,
             scripts: scripts?,
             stories: stories?,
@@ -968,11 +978,12 @@ fn read_tile(
             )
         })
         .transpose()?;
-    Ok(Tile {
+    let mut tile = Tile {
         blockable: board.truth("tile_blockable"),
         board,
         terrain,
         // No option says that it is an obstacle, which only a token brings (`overrideObstacleLikeMoveCost`).
+        behaviours: def.behaviours.clone(),
         cost: class.move_cost(false),
         class,
         passable: passable?,
@@ -995,7 +1006,12 @@ fn read_tile(
         height: 0.,
         rise: 0.,
         key: key?.into(),
-    })
+    };
+    def.class.preprocess(&mut tile);
+    for part in def.behaviours.iter() {
+        part.preprocess(&mut tile);
+    }
+    Ok(tile)
 }
 
 fn tile_map(
@@ -1074,7 +1090,7 @@ fn block_edge(f: Field<'_>) -> Result<(GridPosition, usize, u8)> {
     Ok((at?, to? as usize, modes? as u8))
 }
 
-pub(super) fn grid(f: Field<'_>) -> Result<GridPosition> {
+pub(crate) fn grid(f: Field<'_>) -> Result<GridPosition> {
     let mut o = f.object()?;
     let (row, col) = (o.int("row"), o.int("col"));
     o.close();
