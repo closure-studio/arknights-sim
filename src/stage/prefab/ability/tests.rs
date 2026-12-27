@@ -306,6 +306,16 @@ fn shipped_component_readers() {
             "enemy_1288_duskls",
             3491081106900890868,
         ),
+        (
+            "SpRatioToggleChecker",
+            "char_422_aurora",
+            -7649740056849518887,
+        ),
+        (
+            "ToggleablePassiveAbilityGroup",
+            "char_4195_radian",
+            -7494231062172046021,
+        ),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");
@@ -356,8 +366,6 @@ fn shipped_component_readers() {
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
             }
-            // Every shipped one asks for kinds of tiles by their key (8).
-            "RangeTileToggleChecker" => record[52][2][5] = json!(0),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.
             "TraceTargetAbility" => {
                 record[160][2][7] = json!(4);

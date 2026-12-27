@@ -810,6 +810,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Ability(ability::toggle_once),
     ),
     ("ToggleablePassiveBuffAbility", Ability(ability::toggle)),
+    (
+        "ToggleablePassiveAbilityGroup",
+        Ability(ability::toggle_group),
+    ),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
         "TriggerWhenTakenDamageAbility",
@@ -878,6 +882,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("AdjacentAllyToggleChecker", ability::adjacent),
     ("AdvancedCompoundToggleChecker", ability::compound),
     ("HpRatioToggleChecker", ability::hp_ratio),
+    ("SpRatioToggleChecker", ability::sp_ratio),
     ("RoguelikeModeLifePointToggleChecker", |r| {
         super::checker::rogue(r)
     }),

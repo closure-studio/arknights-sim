@@ -3,7 +3,11 @@
 use super::casts::{direct, farthest, strike};
 use super::checks::changed;
 use super::*;
+use crate::engine::ability::Channel;
 use crate::engine::{Buff, Flag};
+use crate::read::Log;
+use crate::stage::effects::Terrain;
+use crate::stage::{GridPosition, PrefabData};
 use serde_json::Value;
 
 /// Gives the unit a buff with this flag until it is removed.
@@ -230,41 +234,137 @@ fn a_toggle_follows_the_tags_of_the_map() {
     }
 }
 
-/// 30A248C and 30A2800: enemy_1288_duskls asks for `cnt` tiles within `range_radius`, at first and in each tick. The
-/// filter of its selector (8) takes reed alone and is not registered, so here it takes them all.
+/// 30A248C and 30A2800: enemy_1288_duskls asks for `cnt` tiles of burning reed (mode 1) within `range_radius`, at first
+/// and in each tick.
 #[test]
 fn a_toggle_searches_a_range_for_tiles() {
     let duskls = (Enemy, "enemy_1288_duskls", TOGGLE);
-    let mut own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
-    let why = own.ability(duskls.0, duskls.1, duskls.2).err().unwrap();
-    assert!(why.to_string().contains("_filterType"), "{why}");
-    own.set(
-        duskls.0,
-        duskls.1,
-        ("TileSelector", "_filterType"),
-        json!(0),
-    );
-    let count = |radius: f32, least: f32| {
+    // The nodes of its buff have nothing to do with it.
+    let own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let reed = prefabs.tile(&Log::default(), "tile_reed").unwrap().unwrap();
+    let grants = reed.as_ref().unwrap().grants.as_ref().unwrap();
+    // It stands on reed, beside which there is one more.
+    for (key, mode, radius, least, on) in [
+        ("tile_reed", 1, 0.05, 1., 1),
+        ("tile_reed", 1, 0.05, 2., 0),
+        ("tile_reed", 1, 0.6, 2., 1),
+        ("tile_reed", 1, 0.6, 3., 0),
+        ("tile_reed", 2, 0.6, 1., 0),
+        ("tile_road", 1, 0.6, 1., 0),
+    ] {
         // An operator, unlike an enemy, is in the middle of its tile.
         let (mut b, id, _) = two();
+        let at = b.root_tile(id).unwrap();
+        for col in [at.col - 1, at.col] {
+            let at = GridPosition { col, ..at };
+            let tile = b.tile_mut(at);
+            (tile.key, tile.conditions) = (key.into(), 1);
+            tile.terrain = Some(Arc::new(Terrain {
+                options: grants.options.clone(),
+                side: grants.side,
+                clear: grants.clear,
+                enemy_switch: grants.enemy_switch,
+                mode: 0,
+                groups: vec![Vec::new(); 4],
+            }));
+            assert!(b.switch_tile(at, mode));
+        }
         let board = [
             ("range_radius", radius),
             ("range_scale", 2.),
             ("cnt", least),
         ];
         let a = attach_of(&own, &mut b, id, duskls, &board);
-        let first = buffs(&b, id, "ep_damage");
+        let has = |b: &BattleController| buffs(b, id, "ep_damage");
+        assert_eq!(has(&b), on, "{key} {mode} {radius} {least}");
         b.tick_ability(&a, b.delta_play_time_fp());
-        assert_eq!(buffs(&b, id, "ep_damage"), first);
+        assert_eq!(has(&b), on, "{key} {mode} {radius} {least}");
         b.detach_ability(&a);
-        assert_eq!(buffs(&b, id, "ep_damage"), 0);
-        first
-    };
-    // `range_scale` doubles the radius: only its own tile, or at least the four beside it as well.
-    assert_eq!(
-        [count(0.05, 1.), count(0.05, 2.), count(0.6, 2.)],
-        [1, 0, 1]
-    );
+        assert_eq!(has(&b), 0);
+    }
+}
+
+/// 30A48B8: char_422_aurora has its buff as long as its SP are at most `sp_ratio` of the whole, without which
+/// `_maxSpRatio` holds.
+#[test]
+fn a_toggle_follows_the_sp_of_its_owner() {
+    let aurora = (Character, "char_422_aurora", TOGGLE);
+    for (board, on) in [(&[("sp_ratio", 0.5)][..], [1, 1, 0, 0]), (&[][..], [1; 4])] {
+        let (mut b, id, _) = two();
+        b.unit_mut(id).sp.max = 10;
+        let a = attach(&mut b, id, aurora, board);
+        for (sp, on) in [0, 5, 6, 10].into_iter().zip(on) {
+            b.unit_mut(id).sp.set(Fp::from(sp));
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!(buffs(&b, id, "aurora_t_1"), on, "{sp}");
+        }
+    }
+}
+/// With `_waitForAttackFinished` skchr_blkkgt_1 also asks for the end of an attack.
+#[test]
+fn a_toggle_can_wait_for_the_end_of_an_attack() {
+    let blkkgt = (Skill, "skchr_blkkgt_1", TOGGLE);
+    let class = "SpRatioToggleChecker";
+    // The nodes of its own buff have nothing to do with it.
+    let fields = [
+        ("_buffs", json!([plain("full")])),
+        ("_unmanagedBuffsWhenToggleOn", json!([])),
+    ];
+    let mut own = changed(blkkgt, TOGGLE, &fields);
+    for waits in [1, 0] {
+        own.set(
+            blkkgt.0,
+            blkkgt.1,
+            (class, "_waitForAttackFinished"),
+            json!(waits),
+        );
+        let (mut b, id, _) = two();
+        b.unit_mut(id).sp.max = 10;
+        b.unit_mut(id).sp.set(Fp::from(10));
+        for kind in [Channel::Attack, Channel::Combat] {
+            b.interrupt_channel(id, kind);
+        }
+        let a = attach_of(&own, &mut b, id, blkkgt, &[]);
+        assert_eq!(buffs(&b, id, "full"), 1);
+        let attack = b.channel(id, Channel::Attack).unwrap();
+        for (attacks, on) in [(true, 1 - waits), (false, 1)] {
+            b.ability_mut(&attack).cast.active = attacks;
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!(buffs(&b, id, "full"), on, "{waits} {attacks}");
+        }
+        b.unit_mut(id).sp.set(Fp::from(9));
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(buffs(&b, id, "full"), 0);
+    }
+}
+
+const GROUP: &str = "ToggleablePassiveAbilityGroup";
+/// 30A5C8C and 30A5E28: the aura of char_4195_radian is attached while the map has its tag, with the board of the group.
+/// Without `_setToggleFalseOnDetached` it outlasts the group.
+#[test]
+fn a_toggle_can_attach_other_abilities() {
+    let radian = (Character, "char_4195_radian", GROUP);
+    let stays = changed(radian, GROUP, &[("_setToggleFalseOnDetached", json!(0))]);
+    for (shipped, left) in [(&*SHIPPED, 0), (&stays, 1)] {
+        let (mut b, id, _) = two();
+        let before = b.unit(id).max_hp();
+        let a = attach_of(shipped, &mut b, id, radian, &[("max_hp", 0.5)]);
+        let has = |b: &BattleController| buffs(b, id, "radian_master_1[char_attribute]");
+        let child = b.ability(&a).children[0].0.clone();
+        assert_eq!(b.ability(&child).signal.as_deref(), Some(".0"));
+        assert_eq!((has(&b), b.ability(&child).attached), (0, false));
+        for on in [true, false, true] {
+            b.set_map_tag("rogue_yan", on);
+            b.tick_ability(&a, b.delta_play_time_fp());
+            assert_eq!((has(&b), b.ability(&child).attached), (usize::from(on), on));
+            assert_eq!(b.unit(id).max_hp() > before, on);
+        }
+        b.detach_ability(&a);
+        assert_eq!(has(&b), left);
+        b.detach_ability(&child);
+        assert_eq!(has(&b), 0);
+    }
 }
 
 /// 2E9F0C4 and 3018424: every jump of a chain scales the element damage too, which nothing here does yet.
@@ -285,6 +385,8 @@ fn an_extra_part_refuses_what_it_does_not_read() {
     let svash = (Skill, "skchr_svash2_2", "MeleeAttack");
     let spuria = (Character, "char_4015_spuria", TOGGLE);
     let flags = "AbnormalFlagsToggleChecker";
+    let aurora = (Character, "char_422_aurora", TOGGLE);
+    let radian = (Character, "char_4195_radian", GROUP);
     // One copy of the data for all of them.
     let mut own = Shipped::open();
     for (from, class, field, value) in [
@@ -293,6 +395,13 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
         (spuria, flags, "_abnormalCombos", json!([0])),
         (spuria, flags, "_abnormalFlags", json!([46])),
+        (
+            aurora,
+            "SpRatioToggleChecker",
+            "_maxSpRatio",
+            json!("7f800000"),
+        ),
+        (radian, GROUP, "_abilities", json!([])),
     ] {
         own.set(from.0, from.1, (class, field), value);
         let why = own.ability(from.0, from.1, from.2).err().unwrap();

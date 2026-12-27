@@ -712,16 +712,36 @@ pub(in crate::parts) fn toggle(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn toggle_once(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(toggle::Once(switch(r)?)))
 }
+pub(in crate::parts) fn toggle_group(r: &mut Row<'_>) -> Result<Class> {
+    // 30A5E28 does without the only one that would give them.
+    let buffs = [
+        "_buffs",
+        "_unmanagedBuffsWhenToggleOn",
+        "_buffsWhenToggleOff",
+    ];
+    r.ignore(Unused::Native, &buffs);
+    r.add_children("_abilities")?;
+    Ok(Arc::new(toggle::Group(bare_switch(r)?)))
+}
 fn switch(r: &mut Row<'_>) -> Result<toggle::Toggle> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
+    let bare = bare_switch(r)?;
+    Ok(toggle::Toggle {
+        unmanaged: r.buffs("_unmanagedBuffsWhenToggleOn")?,
+        off: r.buffs("_buffsWhenToggleOff")?,
+        ..bare
+    })
+}
+/// Without any buffs.
+fn bare_switch(r: &mut Row<'_>) -> Result<toggle::Toggle> {
     let checker = r.checker("_checker");
     Ok(toggle::Toggle {
         checker: checker?,
         inverse: r.truth("_isInverseToggle")?,
         off_on_detach: r.truth("_setToggleFalseOnDetached")?,
-        unmanaged: r.buffs("_unmanagedBuffsWhenToggleOn")?,
-        off: r.buffs("_buffsWhenToggleOff")?,
+        unmanaged: Arc::default(),
+        off: Arc::default(),
     })
 }
 fn grants(r: &mut Row<'_>) -> Result<aura::Grants> {
@@ -1285,6 +1305,16 @@ pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         delay: r.seconds("_restoreDelay")?,
         once: r.truth("_toggleOnce")?,
         initial: r.truth("_setInitialToggle")?.then_some(initial),
+    }))
+}
+pub(in crate::parts) fn sp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
+    r.check_fp_override("sp_ratio")?;
+    Ok(Arc::new(checker::SpRatio {
+        min: r.fp_number("_minSpRatio")?,
+        max: r.fp_number("_maxSpRatio")?,
+        delay: r.seconds("_restoreDelay")?,
+        waits: r.truth("_waitForAttackFinished")?,
     }))
 }
 pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
