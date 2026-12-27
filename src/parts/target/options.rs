@@ -60,7 +60,7 @@ pub(crate) const PROFESSIONS: &[(&str, i32)] = &[
     ("PIONEER", 512),
 ];
 /// An AbnormalFlag, or none for E_NUM.
-fn flag(fields: &mut dyn Fields, name: &'static str) -> Result<Option<Flag>> {
+pub(super) fn flag(fields: &mut dyn Fields, name: &'static str) -> Result<Option<Flag>> {
     let names = FLAGS.iter().map(|row| (row.name, row.flag as i32));
     let names: Vec<_> = names.chain([("E_NUM", FLAGS.len() as i32)]).collect();
     let number = fields.member(name, &names, Data("require an AbnormalFlag"))?;

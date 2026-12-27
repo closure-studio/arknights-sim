@@ -496,7 +496,7 @@ fn class_predicates_cover_every_schema_class_of_their_native_base() {
             .count()
     };
     assert_eq!(count(&|c| selector_source(c).is_some()), 18);
-    assert_eq!(count(&is_selector), 61);
+    assert_eq!(count(&is_selector), 64);
     assert_eq!(count(&is_range), 17);
 
     let mut fields = BTreeSet::new();
