@@ -6,6 +6,7 @@ pub(super) mod calculation;
 pub(super) mod card;
 pub(super) mod card_buff;
 pub(super) mod change;
+pub(super) mod condition;
 pub(super) mod deck;
 pub(super) mod effect;
 pub(super) mod element;
