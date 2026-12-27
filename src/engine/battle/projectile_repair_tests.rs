@@ -692,9 +692,28 @@ fn archetto(key: &str, board: &[(&str, f32)]) -> (Vec<Fp>, Impacts, [u32; 3]) {
     b.set_position(all[2], (3.5, 2.));
     taunts(&mut b, all[1], 1);
     let hp = all.map(|id| b.unit(id).hp);
+    let from = b.trace().unwrap().len();
     let id = fire(&mut b, &a, &shot, all[2]);
     let uid = b.instance_uid(id);
     run_for(&mut b, 90);
+    use crate::trace::Event;
+    let rows = &b.trace().unwrap()[from..];
+    let launches: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match &row.event {
+            Event::Launch { uid, source, key } => Some((*uid, *source, key.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(launches, [(uid, b.instance_uid(own), key)]);
+    if let Some(&(_, count)) = board.iter().find(|(k, _)| *k == "max_target") {
+        for child in uid + 1..uid + count as u32 {
+            let mut events = rows.iter().map(|row| &row.event);
+            assert!(events.any(|e| matches!(e, Event::Allocate { uid } if *uid == child)));
+            assert!(events.any(|e| matches!(e, Event::Fly { uid, .. } if *uid == child)));
+            assert!(events.any(|e| matches!(e, Event::Impact { uid, .. } if *uid == child)));
+        }
+    }
     let lost = [0, 1, 2].map(|i| hp[i] - b.unit(all[i]).hp).to_vec();
     (lost, impacts(&b, uid), all.map(|id| b.instance_uid(id)))
 }

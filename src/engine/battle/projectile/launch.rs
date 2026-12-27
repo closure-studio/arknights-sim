@@ -211,7 +211,8 @@ impl BattleController {
                 eliminatable: false,
             },
         );
-        if self.trace().is_some() {
+        // CreateProjectileFromProjectile (26E00E4) bypasses the ordinary launch event.
+        if !matches!(from, Origin::Projectile(_)) && self.trace().is_some() {
             let source = source.instance_uid(self);
             let key = data.key.to_string();
             self.record(Event::Launch { uid, source, key });
