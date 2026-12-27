@@ -102,7 +102,10 @@ fn leizi_reaches_once_and_scales_each_hit_before_damage() {
     let attack = shipped
         .ability(AssetKind::Character, "char_306_leizi", "RangedAttack")
         .unwrap();
-    let (mut b, _, owner) = edited_neighbours(|_| {});
+    let (mut b, _, owner) = edited_neighbours(|run| {
+        // Leizi's active buff sluggish uses this template.
+        run.templates.entry("empty".into()).or_default();
+    });
     let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
     let route = b.cursor(b.main_cursor(first)).route.clone();
     let next = b

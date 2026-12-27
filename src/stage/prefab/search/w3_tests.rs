@@ -197,6 +197,10 @@ fn w3_ansel_rolls_even_when_empty_and_bldsk_appends_self_after_shuffle() {
 #[test]
 fn w3_hidden_limits_keep_their_own_geometry_and_chain_history_is_local() {
     let (mut b, a, c) = edited_neighbours(|_| {});
+    while !b.unit(c).located {
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    }
     let s = selector(
         &mut b,
         a,
@@ -226,12 +230,20 @@ fn w3_hidden_limits_keep_their_own_geometry_and_chain_history_is_local() {
     }
 }
 
-#[test]
-fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
+fn blocked_pair() -> (BattleController, InstanceId, InstanceId) {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let id = enemy(&b);
     b.release_from_blocker(id);
+    b.set_position(id, b.ability_position(owner));
+    assert!(b.takes_blocker(owner, id));
     b.add_blockee(owner, id);
+    assert_eq!(b.blocker(id), Some(owner));
+    (b, owner, id)
+}
+
+#[test]
+fn w3_blocked_search_and_enemy_blocker_read_the_live_relationship() {
+    let (mut b, owner, id) = blocked_pair();
     let s = selector(
         &mut b,
         owner,
