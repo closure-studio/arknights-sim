@@ -1,6 +1,6 @@
 //! The lifetime of a projectile, and the attack and the source of its hit, in battles on copies of
 //! the records.
-use crate::common::{CHARS, DB, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, replay};
+use crate::common::{CHARS, DB, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, replay, shipped};
 use crate::skills::component;
 use crate::slots::{Deploy, RANG, arena, fight, input};
 use crate::talents::{act, begin, duel, node, passive};
@@ -199,13 +199,13 @@ fn thousand(character: &str) -> (Root, GameData) {
         enemy["attributes"]["maxHp"]["m_value"] = json!(100_000);
         enemy["attributes"]["def"]["m_value"] = json!(300);
     });
-    let mut table = read(root.0.join(CHARS).to_str().unwrap());
-    let frames = &mut table[character]["phases"][0]["attributesKeyFrames"];
+    let mut row = shipped(CHARS, character);
+    let frames = &mut row["phases"][0]["attributesKeyFrames"];
     for frame in frames.as_array_mut().unwrap() {
         frame["data"]["atk"] = json!(1000);
     }
-    std::fs::write(root.0.join(CHARS), table.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    std::fs::write(root.0.join(CHARS), json!({ character: row }).to_string()).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -367,9 +367,9 @@ fn a_cached_hit_without_a_source_still_brings_the_buffs_of_its_shooter() {
         let speed = json!({ "m_defined": true, "m_value": 0.1 });
         enemy["attributes"]["moveSpeed"] = speed;
     });
-    let row = read(&format!("data/{SKILLS}"))[SKILL].take();
+    let row = shipped(SKILLS, SKILL);
     std::fs::write(root.0.join(SKILLS), json!({ SKILL: row }).to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     let mut squad = input(&[("char_126_shotst", 2, (2, 1), 2)]);
     (squad.squad[0].skill, squad.squad[0].skill_level) = (0, 1);
     let mut damage = None;

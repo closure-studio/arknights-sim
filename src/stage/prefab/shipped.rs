@@ -697,9 +697,8 @@ fn the_two_that_pull_are_read_with_the_fields_of_a_link() {
             kind => json!([kind, name, 0, []]),
         });
         list.extend(more);
-        own.prefabs
-            .schema
-            .insert(to.into(), Type { mono: true, tree });
+        let schema = Arc::make_mut(&mut own.prefabs.schema);
+        schema.insert(to.into(), Type { mono: true, tree });
     };
     let real = |v: f32| json!(format!("{:08x}", v.to_bits()));
     let net = [
@@ -905,8 +904,9 @@ fn a_new_part_is_built_by_its_row_alone() {
     let old = format!("{parts}HitBehaviour");
     let rename = |own: &mut Shipped, name: &str| {
         let new = format!("{parts}{name}");
-        let schema = own.prefabs.schema.remove(&old).unwrap();
-        own.prefabs.schema.insert(new.clone(), schema);
+        let schema = Arc::make_mut(&mut own.prefabs.schema);
+        let class = schema.remove(&old).unwrap();
+        schema.insert(new.clone(), class);
         own.change(SHOT, key, |_, record| {
             let part = record.iter_mut().find(|part| part[1] == *old);
             part.unwrap()[1] = json!(new);

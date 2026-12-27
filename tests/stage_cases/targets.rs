@@ -1,7 +1,7 @@
 //! Croissant's S2, an attack that an operation casts on everyone around her, whom it pushes away and
 //! stuns.
 use crate::common::{
-    CHARS, CONSTANTS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
+    CHARS, CONSTANTS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay, shipped,
 };
 use crate::sequences::HERS;
 use crate::skills::{component, member, nested, prefab_with, row_of};
@@ -41,16 +41,17 @@ fn data(delay: i32, mass: i32) -> (Root, GameData) {
         attributes["moveSpeed"]["m_value"] = json!(2.);
         attributes["massLevel"] = json!({ "m_defined": true, "m_value": mass });
     });
-    let mut row = read(&format!("data/{SKILLS}"))[S2].clone();
+    let mut row = shipped(SKILLS, S2);
     let level = &mut row["levels"][0];
     level["spData"]["initSp"] = level["spData"]["spCost"].clone();
-    let mut characters = read(&format!("data/{CHARS}"));
-    let skills = &mut characters[CROISSANT]["skills"];
+    let mut croissant = shipped(CHARS, CROISSANT);
+    let skills = &mut croissant["skills"];
     skills[1]["unlockCond"] = skills[0]["unlockCond"].clone();
+    let characters = json!({ CROISSANT: croissant });
     for (file, value) in [(SKILLS, json!({ S2: row })), (CHARS, characters)] {
         std::fs::write(root.0.join(file), value.to_string()).unwrap();
     }
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -293,7 +294,7 @@ fn a_push_that_no_battle_executes_is_refused_by_its_field() {
     let (root, _) = row_of(S2, |_| {});
     let input = skilled(&[(CROISSANT, 1)]);
     let load = || {
-        let run = Run::load(&GameData::open(&root.0).unwrap(), ID, &PREFABS, &input);
+        let run = Run::load(&root.data(), ID, &PREFABS, &input);
         run.err().map(|e| e.to_string())
     };
     assert_eq!(load(), None);
@@ -412,7 +413,7 @@ fn the_buffs_of_a_cast_a_hit_and_a_common_ability_need_their_template() {
         let mut input = skilled(&[(character, skill)]);
         input.squad[0].phase = 0;
         let load = |data: &GameData| Run::load(data, ID, &PREFABS, &input).err();
-        let error = load(&GameData::open(&root.0).unwrap());
+        let error = load(&root.data());
         assert!(error.is_none(), "{}", error.unwrap());
         let file = root.0.join(TEMPLATES);
         let original = read(file.to_str().unwrap());

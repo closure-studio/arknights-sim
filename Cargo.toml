@@ -11,6 +11,8 @@ test = true
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
 # Keep debug assertions and overflow checks from dev, without the cost of full debug info.
+# Without the LTO between the units of one crate, which costs a quarter of the time to compile it.
 [profile.test]
 opt-level = 1
 debug = 0
+lto = "off"

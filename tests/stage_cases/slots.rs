@@ -1,5 +1,5 @@
 //! Enemies whose `_combat` and `_attack` are different abilities, in runs with operators.
-use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, replay};
+use crate::common::{DB, ID, LEVEL, MIRROR, PREFABS, Root, SLIME, replay, shipped_enemy};
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, Stun, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, squad_cut};
 use arknights_sim::engine::{BattleController, GameResult, Phase};
@@ -68,16 +68,14 @@ pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, 
         "preDelay": 0, "postDelay": 0, "maxTimeWaitingForNextWave": -1,
         "fragments": [{ "preDelay": 0, "actions": [action] }]
     }]);
-    let mut table = read(&format!("data/{DB}"));
-    let rows = table["enemies"].as_array_mut().unwrap();
-    rows.retain(|row| row["key"] == key);
-    let enemy = &mut rows[0]["value"][0]["enemyData"];
+    let mut row = shipped_enemy(key);
+    let enemy = &mut row["value"][0]["enemyData"];
     enemy["attributes"]["maxHp"]["m_value"] = json!(100_000);
     edit(&mut level, enemy);
     cut[LEVEL] = level;
-    cut[DB] = table;
+    cut[DB] = json!({ "enemies": [row] });
     let root = Root::write(&cut);
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -925,7 +923,7 @@ fn slow_demon(cap: f32) -> (Root, PrefabData) {
         }
         Some(record)
     });
-    let data = PrefabData::open(&root.0).unwrap();
+    let data = root.prefabs();
     (root, data)
 }
 

@@ -119,6 +119,10 @@ impl BuffTable {
         Self(Table::new(root.join(TABLE)))
     }
 
+    pub fn over(&mut self, below: &Self) {
+        self.0.over(&below.0);
+    }
+
     /// The entry `key`, if there is one.
     pub fn raw(&self, log: &Log, key: &str) -> Result<Option<Value>> {
         self.0.get(log, key)

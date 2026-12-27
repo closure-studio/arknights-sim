@@ -1,6 +1,8 @@
 //! The flag that keeps 1 HP and the stun after a skill, by the skill `skchr_ghost_2` in the row of an
 //! operator that runs.
-use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay};
+use crate::common::{
+    CHARS, ID, MIRROR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay, shipped,
+};
 use crate::modes::copy;
 use crate::skills::{cast_of, component, member, nested, prefab_with, refused};
 use crate::slots::{NCBOW, SPOT, arena, attack_time, input};
@@ -26,20 +28,19 @@ fn arrange(enemy: &str, damage: i32, cost: i32) -> (Root, GameData) {
         row["attributes"]["atk"]["m_value"] = json!(225 + damage);
         attack_time(1.)(row);
     });
-    let mut characters = read(root.0.join(CHARS).to_str().unwrap());
-    let spot = &mut characters[SPOT];
+    let mut spot = shipped(CHARS, SPOT);
     let frames = &mut spot["phases"][0]["attributesKeyFrames"];
     for frame in frames.as_array_mut().unwrap() {
         (frame["data"]["maxHp"], frame["data"]["respawnTime"]) = (json!(300), json!(1));
     }
     spot["skills"][0]["skillId"] = json!(GHOST);
-    std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
-    let mut skill = read(&format!("data/{SKILLS}"))[GHOST].take();
+    std::fs::write(root.0.join(CHARS), json!({ SPOT: spot }).to_string()).unwrap();
+    let mut skill = shipped(SKILLS, GHOST);
     for level in skill["levels"].as_array_mut().unwrap() {
         (level["spData"]["spCost"], level["spData"]["initSp"]) = (json!(cost), json!(cost));
     }
     std::fs::write(root.0.join(SKILLS), json!({ GHOST: skill }).to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -352,7 +353,7 @@ fn a_stun_without_a_lifetime_is_over_at_its_start() {
     let board = &mut skills[GHOST]["levels"][6]["blackboard"];
     board.as_array_mut().unwrap().retain(|e| e["key"] != "stun");
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let mut b = begin(&GameData::open(&root.0).unwrap(), 7, &[(30, 2)]);
+    let mut b = begin(&root.data(), 7, &[(30, 2)]);
     replay::advance_to(&mut b, 420);
     let mut story = story(&b, 100);
     story.retain(|(_, _, word)| !word.contains(" to "));
@@ -368,7 +369,7 @@ fn each_buff_of_a_skill_does_what_its_template_lists() {
     let cost = table["kill_to_add_cost"]["eventToActions"]["ON_TARGET_KILLED"].clone();
     table["empty"]["eventToActions"] = json!({ "ON_BUFF_START": cost });
     std::fs::write(&file, table.to_string()).unwrap();
-    let mut b = begin(&GameData::open(&root.0).unwrap(), 7, &[(30, 2)]);
+    let mut b = begin(&root.data(), 7, &[(30, 2)]);
     replay::advance_to(&mut b, 400);
     let costs = b.trace().unwrap().iter();
     let costs = costs.filter(|r| matches!(r.event, Event::CostMod { uid: OPERATOR, .. }));
@@ -387,7 +388,7 @@ fn a_skill_can_set_the_remaining_time_of_its_buffs() {
     let entry = json!({ "key": "buff_remaining_time", "value": 1 });
     board.as_array_mut().unwrap().push(entry);
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     let mut b = begin(&data, 7, &[(30, 2)]);
     replay::advance_to(&mut b, 100);
     let mut story = story(&b, 1);

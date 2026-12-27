@@ -1,15 +1,15 @@
 use crate::common::{
     CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, only, replay,
+    shipped,
 };
 use crate::modes::{add, copy, object};
 use arknights_sim::stage::{
-    Ability, Failure, GameData, GridPosition, Input, Member, Operation, PrefabData, ReferenceError,
+    Ability, Failure, GridPosition, Input, Member, Operation, PrefabData, ReferenceError,
     ReferenceProblem, Run, UnitMode, UnitRef,
 };
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 const SPOT: &str = "char_284_spot";
@@ -65,8 +65,48 @@ pub(super) fn record(kind: &str, key: &str) -> Value {
     read(&format!("{PREFAB_DIR}/{kind}/{key}.json"))
 }
 
-/// The real export, limited to some enemies, with the records that `edit` returns replaced.
+/// These enemies and the records that `edit` returns, for [`Root::prefabs`] to lay over the shipped export.
 pub(super) fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
+    /// An entry after its kind and key.
+    type Entry = (String, String, Value);
+    /// The digest of the schema, and the entries.
+    static SHIPPED: LazyLock<(Value, Vec<Entry>)> = LazyLock::new(|| {
+        let mut manifest = read(&format!("{PREFAB_DIR}/manifest.json"));
+        let entries = manifest["prefabs"].as_array_mut().unwrap().iter_mut();
+        let text = |entry: &Value, name: &str| entry[name].as_str().unwrap().to_owned();
+        let entries = entries.map(|e| (text(e, "kind"), text(e, "key"), e.take()));
+        let entries = entries.collect();
+        (manifest["schema"].take(), entries)
+    });
+    let (schema, shipped) = &*SHIPPED;
+    let root = Root::new();
+    let mut entries = Vec::new();
+    for (kind, key, entry) in shipped {
+        let listed = kind == "enemy";
+        if listed && !enemies.contains(&&**key) {
+            continue;
+        }
+        let text = match edit(kind, key) {
+            Some(record) => record.to_string(),
+            None if listed => {
+                std::fs::read_to_string(format!("{PREFAB_DIR}/{kind}/{key}.json")).unwrap()
+            }
+            None => continue,
+        };
+        std::fs::create_dir_all(root.0.join(kind)).unwrap();
+        let mut entry = entry.clone();
+        export::replace(&root, &mut entry, &text);
+        entries.push(entry);
+    }
+    let format = "arknights-sim-prefab-data 1";
+    let manifest = json!({ "format": format, "schema": schema, "prefabs": entries });
+    export::save(&root, &manifest);
+    root
+}
+
+/// The whole export, limited to some enemies, with the records that `edit` returns replaced: for what must
+/// be missing in it, or another schema.
+pub(super) fn whole_export(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
     let root = Root::new();
     let mut manifest = read(&format!("{PREFAB_DIR}/manifest.json"));
     std::fs::copy(
@@ -115,7 +155,7 @@ pub(super) fn edited(
     let root = exported(enemies, |k, name| {
         ((k, name) == (kind, key)).then(|| record.clone())
     });
-    let data = PrefabData::open(&root.0).unwrap();
+    let data = root.prefabs();
     (root, data)
 }
 
@@ -249,7 +289,7 @@ fn real_unit_graphs_resolve() {
 
 /// Everything the reader makes of the units, and a battle that uses the loaded run.
 fn observed(root: &Root) -> Vec<String> {
-    let data = PrefabData::open(&root.0).unwrap();
+    let data = root.prefabs();
     // Phase 1 unlocks the talents of the first two.
     let members = [(SPOT, 1), (BUBBLE, 1), (RANG, 0), (DURIN, 0)].map(|(character, phase)| {
         let mut m = squad(character, GROUND, 160).squad.remove(0);
@@ -533,7 +573,7 @@ fn a_deleted_record_is_reported_by_the_link_that_names_it() {
     let root = exported(&[SLIME], |kind, key| {
         ((kind, key) == ("skin", "char_284_spot_defaultskin")).then(|| skin.clone())
     });
-    let data = PrefabData::open(&root.0).unwrap();
+    let data = root.prefabs();
     let Failure::Reference(e) = only(data.modes(SPOT)) else {
         panic!("expected a reference error");
     };
@@ -721,19 +761,20 @@ fn an_operator_can_share_an_attack_with_its_combat_slot() {
     load(&r).unwrap();
 }
 
-/// The cut of [`ID`] with the tables a squad needs and enough cost.
+/// The cut of [`ID`] with the tables a squad needs and enough cost. [`Root::data`] adds the operators.
 pub(super) fn squad_cut() -> Value {
-    let mut cut = CUT.clone();
-    for file in [
-        "excel/character_table.json",
-        "excel/range_table.json",
-        "excel/favor_table.json",
-        "map_camera_views/summary.json",
-    ] {
-        cut[file] = read(&format!("data/{file}"));
-    }
-    cut[LEVEL]["options"]["initialCost"] = json!(98);
-    cut
+    static SQUAD: LazyLock<Value> = LazyLock::new(|| {
+        let mut cut = CUT.clone();
+        for file in ["excel/range_table.json", "excel/favor_table.json"] {
+            cut[file] = read(&format!("data/{file}"));
+        }
+        let level = "obt/main/level_main_00-01";
+        cut["map_camera_views/summary.json"] =
+            json!({ level: shipped("map_camera_views/summary.json", level) });
+        cut[LEVEL]["options"]["initialCost"] = json!(98);
+        cut
+    });
+    SQUAD.clone()
 }
 
 #[test]
@@ -743,7 +784,7 @@ fn an_enemy_without_an_attack_slot_never_attacks_from_move() {
         enemy["value"][0]["enemyData"]["rangeRadius"] = json!({"m_defined": true, "m_value": 9.0});
     }
     let root = Root::write(&cut);
-    let data = GameData::open(Path::new(&root.0)).unwrap();
+    let data = root.data();
     let run = Run::load(
         &data,
         ID,

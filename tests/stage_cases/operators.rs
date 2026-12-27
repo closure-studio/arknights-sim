@@ -6,7 +6,7 @@ use crate::members::CROISSANT;
 use crate::modes::{add, object};
 use crate::sequences::HERS;
 use crate::slots::{BAIT, NCBOW, arena, fight};
-use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record};
+use crate::unit_modes::{YOKAI, edited, exported, field, mode0, read, record, whole_export};
 use arknights_sim::engine::{BattleController, PlayerSide};
 use arknights_sim::stage::{
     GameData, GridPosition, Input, Member, Operation, PrefabData, Run, UnitRef,
@@ -560,7 +560,8 @@ fn combat_export() -> (Root, Value) {
 
 #[test]
 fn a_missing_spine_only_rejects_the_affected_run() {
-    let (root, mut manifest) = combat_export();
+    let root = whole_export(&[common::SABER, common::SLIME], |_, _| None);
+    let mut manifest = read(root.0.join("manifest.json").to_str().unwrap());
     let entries = manifest["prefabs"].as_array_mut().unwrap();
     let spine = "CAB-101e7b2637ef94dc805cfeb0f017b91a_1189542449334074591";
     entries.retain(|e| e["key"] != spine);
@@ -579,8 +580,7 @@ fn a_missing_spine_only_rejects_the_affected_run() {
 fn invalid_attack_data_is_local_to_its_users() {
     use common::{SABER, export};
     let (root, mut manifest) = combat_export();
-    let schema: Value =
-        serde_json::from_slice(&std::fs::read(root.0.join("schema.json")).unwrap()).unwrap();
+    let schema = read(&format!("{}/schema.json", common::PREFAB_DIR));
     for (key, class, field, bad) in [
         (SABER, "MeleeAttack", "_faceToTarget", json!(2)),
         (SABER, "MeleeAttack", "_timeMode", json!(4)),
@@ -630,7 +630,7 @@ fn invalid_attack_data_is_local_to_its_users() {
         c[2][slot] = bad;
         export::replace(&root, entry, &v.to_string());
         export::save(&root, &manifest);
-        let p = PrefabData::open(&root.0).unwrap();
+        let p = root.prefabs();
         let empty = run(&FIXTURE, &Input::default(), &p);
         let error = if key != SABER {
             empty.unwrap();
@@ -666,7 +666,7 @@ fn invalid_attack_data_is_local_to_its_users() {
     bake["events"].as_array_mut().unwrap().push(duplicate);
     export::replace(&root, entry, &bake.to_string());
     export::save(&root, &manifest);
-    let p = PrefabData::open(&root.0).unwrap();
+    let p = root.prefabs();
     assert!(
         run(&FIXTURE, &Input::default(), &p)
             .err()

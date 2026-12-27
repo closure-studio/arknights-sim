@@ -1,15 +1,13 @@
 //! The talent of Croissant: one below each of her modes, with an aura, and scaled by her first
 //! skill in the second one.
-use crate::common::{CHARS, ID, MIRROR, PREFABS, SABER, SKILLS, SLIME, replay};
+use crate::common::{CHARS, ID, MIRROR, PREFABS, SABER, SKILLS, SLIME, replay, shipped};
 use crate::members::{BOOTS, CROISSANT};
 use crate::modes::object;
 use crate::skills::{component, nested};
 use crate::slots::{RANG, SPOT, input, stage};
-use crate::unit_modes::{edited, field, read, record};
+use crate::unit_modes::{edited, field, record};
 use arknights_sim::engine::BattleController;
-use arknights_sim::stage::{
-    BlackboardValue, GameData, Input, Member, Module, Operation, PrefabData, Run,
-};
+use arknights_sim::stage::{BlackboardValue, Input, Member, Module, Operation, PrefabData, Run};
 use arknights_sim::stage::{Parameter, UnitRef};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
@@ -428,7 +426,7 @@ fn a_talent_belongs_below_a_mode_by_its_ability() {
 
 #[test]
 fn a_talent_without_its_own_range_uses_the_parent_range() {
-    let mut characters = read(&format!("data/{CHARS}"));
+    let mut croissant = shipped(CHARS, CROISSANT);
     let (root, _) = stage(SLIME, |level, _| {
         level["options"]["initialCost"] = json!(99);
         level["waves"][0]["fragments"][0]["actions"][0]["preDelay"] = json!(60);
@@ -436,9 +434,10 @@ fn a_talent_without_its_own_range_uses_the_parent_range() {
     let mut input = input(&[(CROISSANT, 150, (3, 5), 1), (SPOT, 180, (3, 6), 1)]);
     input.squad[0].phase = 1;
     for (range, adjacent) in [(json!("x-5"), true), (Value::Null, false)] {
-        characters[CROISSANT]["talents"][0]["candidates"][0]["rangeId"] = range;
-        std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
-        let data = GameData::open(&root.0).unwrap();
+        croissant["talents"][0]["candidates"][0]["rangeId"] = range;
+        let rows = json!({ CROISSANT: croissant });
+        std::fs::write(root.0.join(CHARS), rows.to_string()).unwrap();
+        let data = root.data();
         let run = Run::load(&data, ID, &PREFABS, &input).unwrap();
         let mut b = replay::recorded(Arc::new(run), 0);
         replay::advance_to(&mut b, 220);
@@ -458,16 +457,17 @@ fn a_talent_without_its_own_range_uses_the_parent_range() {
 
 #[test]
 fn delta_to_one_and_ordinary_scale_are_both_supported() {
-    let mut skills = read(&format!("data/{SKILLS}"));
-    let level = &mut skills["skchr_moeshd_1"]["levels"][0];
+    let mut row = shipped(SKILLS, "skchr_moeshd_1");
+    let level = &mut row["levels"][0];
     let mut entries = level["blackboard"].as_array_mut().unwrap().iter_mut();
     let scale = entries
         .find(|entry| entry["key"] == "talent_scale")
         .unwrap();
     scale["key"] = json!("scale_delta_to_one");
     let (root, _) = stage(SLIME, |_, _| {});
-    std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let rows = json!({ "skchr_moeshd_1": row });
+    std::fs::write(root.0.join(SKILLS), rows.to_string()).unwrap();
+    let data = root.data();
     for (skill, expected) in [((0, 1), (0.1_f32 - 1.) * 1.1 + 1.), ((0, 2), 0.1 * 1.2)] {
         let member = croissant((1, 1, 0), skill, None);
         let unit = data.assemble(&PREFABS, UnitRef::Member(&member)).unwrap();

@@ -15,11 +15,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 struct Record {
-    file: PathBuf,
-    bundle: Option<String>,
-    digest: String,
+    file: Arc<Path>,
+    /// The one that lists it, at `index`.
+    manifest: Arc<Path>,
+    bundle: Option<Arc<str>>,
+    digest: Arc<str>,
     index: usize,
     loaded: OnceLock<std::result::Result<Box<Loaded>, read::LoadError>>,
+}
+
+impl Record {
+    /// The same one, not yet read: what a unit makes of its record depends on others.
+    fn unread(&self) -> Self {
+        Self {
+            file: Arc::clone(&self.file),
+            manifest: Arc::clone(&self.manifest),
+            bundle: self.bundle.clone(),
+            digest: Arc::clone(&self.digest),
+            index: self.index,
+            loaded: OnceLock::new(),
+        }
+    }
 }
 
 struct Loaded {
@@ -101,11 +117,29 @@ const KIND_NAMES: &str = "bake, character, dynamicability, enemy, envsystem, glo
 
 pub struct PrefabData {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
-    schema: BTreeMap<String, Type>,
+    schema: Arc<BTreeMap<String, Type>>,
+    schema_digest: String,
     pub(crate) manifest: PathBuf,
-    records: BTreeMap<AssetKind, BTreeMap<String, Record>>,
-    externals: BTreeMap<String, Vec<String>>,
-    local: BTreeMap<String, BTreeMap<i64, String>>,
+    records: BTreeMap<AssetKind, BTreeMap<Arc<str>, Record>>,
+    externals: Arc<BTreeMap<String, Vec<String>>>,
+    /// The skeletons by their bundle and path ID.
+    local: Arc<BTreeMap<(String, i64), String>>,
+}
+
+/// `own` and the rows of `base` that it lacks.
+fn over<K: Clone + Ord, V: Clone>(
+    own: BTreeMap<K, V>,
+    base: Option<&Arc<BTreeMap<K, V>>>,
+) -> Arc<BTreeMap<K, V>> {
+    match base {
+        Some(base) if own.is_empty() => Arc::clone(base),
+        Some(base) => {
+            let mut all = BTreeMap::clone(base);
+            all.extend(own);
+            Arc::new(all)
+        }
+        None => Arc::new(own),
+    }
 }
 
 fn checked(
@@ -267,10 +301,22 @@ pub(in crate::stage) use talent::{ModulePart, TalentPrefab};
 use unread::Seen;
 impl PrefabData {
     pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
-        Log::load(|log| Self::read(log, dir))
+        Log::load(|log| Self::read(log, dir, None))
     }
 
-    fn read(log: &Log, dir: &Path) -> Checked<Self> {
+    /// Opens an export that only needs the records in which it differs from `base`. A schema with the digest
+    /// of that of `base` is not read again, and need not be there.
+    pub fn open_over(dir: &Path, base: &Self) -> std::result::Result<Self, read::LoadError> {
+        Log::load(|log| Self::read(log, dir, Some(base)))
+    }
+
+    /// Leaves out every record of this kind.
+    pub fn without(mut self, kind: AssetKind) -> Self {
+        self.records.remove(&kind);
+        self
+    }
+
+    fn read(log: &Log, dir: &Path, base: Option<&Self>) -> Checked<Self> {
         let manifest = dir.join("manifest.json");
         let value = log.json(&manifest)?;
         let mut m = Field::root(log, &manifest, &value).object()?;
@@ -280,14 +326,15 @@ impl PrefabData {
         }
         let schema_file = dir.join("schema.json");
         let digest = m.get("schema")?;
-        let (_, types) = checked(
-            log,
-            &schema_file,
-            &manifest,
-            digest.path.clone(),
-            digest.string()?,
-        )?;
-        let schema = schema(log, &schema_file, types)?;
+        let schema_digest = digest.string()?.to_owned();
+        let schema = match base.filter(|base| base.schema_digest == schema_digest) {
+            Some(base) => Arc::clone(&base.schema),
+            None => {
+                let path = digest.path.clone();
+                let (_, types) = checked(log, &schema_file, &manifest, path, &schema_digest)?;
+                Arc::new(schema(log, &schema_file, types)?)
+            }
+        };
         let mut externals = BTreeMap::new();
         if let Some(bundles) = m.optional("bundles") {
             for b in bundles.indexed()? {
@@ -308,8 +355,9 @@ impl PrefabData {
         m.leave(&["resource", "source", "unread", "absent"]);
         m.close();
         let mut last = ("", "");
-        let mut records = BTreeMap::<_, BTreeMap<String, Record>>::new();
-        let mut local = BTreeMap::<_, BTreeMap<i64, String>>::new();
+        let listed: Arc<Path> = manifest.as_path().into();
+        let mut records = BTreeMap::<_, BTreeMap<Arc<str>, Record>>::new();
+        let mut local = BTreeMap::new();
         every(entries.enumerate().map(|(index, item)| {
             let (name, kind, key, bundle, digest) = entry(item, last)?;
             last = (name, key);
@@ -319,8 +367,8 @@ impl PrefabData {
                     Some((cab.strip_prefix("CAB-")?, id.parse::<i64>().ok()?))
                 });
                 if let Some((bundle, (_, id))) = bundle.zip(pair) {
-                    let ids = local.entry(bundle.to_owned()).or_default();
-                    if ids.insert(id, key.to_owned()).is_some() {
+                    let id = (bundle.to_owned(), id);
+                    if local.insert(id, key.to_owned()).is_some() {
                         return Err(log.shape(
                             &file,
                             "skeletonDataAsset.pathID".into(),
@@ -330,22 +378,33 @@ impl PrefabData {
                 }
             }
             let record = Record {
-                file,
-                bundle: bundle.map(str::to_owned),
+                file: file.into(),
+                manifest: Arc::clone(&listed),
+                bundle: bundle.map(Arc::from),
                 index,
-                digest: digest.string()?.to_owned(),
+                digest: digest.string()?.into(),
                 loaded: OnceLock::new(),
             };
             records.entry(kind).or_default().insert(key.into(), record);
             Ok(())
         }))?;
+        for (&kind, rows) in base.iter().flat_map(|base| &base.records) {
+            let rows = rows
+                .iter()
+                .map(|(key, row)| (Arc::clone(key), row.unread()));
+            let own = records.insert(kind, rows.collect());
+            let all = records.entry(kind).or_default();
+            all.extend(own.into_iter().flatten());
+        }
+        let effects = crate::parts::effect::Index::open(log, dir)?;
         Ok(Self {
             manifest,
             schema,
+            schema_digest,
             records,
-            externals,
-            local,
-            effects: crate::parts::effect::Index::open(log, dir)?,
+            externals: over(externals, base.map(|base| &base.externals)),
+            local: over(local, base.map(|base| &base.local)),
+            effects: effects.or_else(|| base?.effects.clone()),
         })
     }
 
@@ -361,7 +420,7 @@ impl PrefabData {
             Log::load(|log| {
                 let path = format!("prefabs[{}].fnv1a64", record.index);
                 let (text, value) =
-                    checked(log, &record.file, &self.manifest, path, &record.digest)?;
+                    checked(log, &record.file, &record.manifest, path, &record.digest)?;
                 let part = self.decode(log, kind, key, record, &value)?;
                 Ok(Box::new(Loaded { text, value, part }))
             })
@@ -526,7 +585,7 @@ impl PrefabData {
             .get(&AssetKind::Enemy)
             .into_iter()
             .flat_map(|rows| rows.keys())
-            .map(String::as_str)
+            .map(|key| &**key)
     }
 
     pub(super) fn manifest(&self) -> &Path {
@@ -794,6 +853,7 @@ impl PrefabData {
     }
 }
 
+#[derive(Clone)]
 struct Type {
     mono: bool,
     tree: Value,

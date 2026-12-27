@@ -1,5 +1,5 @@
 //! HP recovery and the limits of attributes, on edited data through the production loader.
-use crate::common::{CHARS, ID, PREFABS, Root, SLIME, replay};
+use crate::common::{CHARS, ID, PREFABS, Root, SLIME, replay, shipped};
 use crate::slots::{BAIT, Deploy, RANG, SPOT, arena, input};
 use crate::stun::{BLOCKER, ENEMY, Stun, find};
 use crate::unit_modes::squad_cut;
@@ -229,12 +229,13 @@ fn the_limits_reach_the_interval_the_speed_and_the_damage() {
 fn an_operator_hit_rate_is_read_from_its_own_panel_slot() {
     for (name, index) in [("damageHitratePhysical", 33), ("damageHitrateMagical", 34)] {
         let mut cut = squad_cut();
+        cut[CHARS][SPOT] = shipped(CHARS, SPOT);
         let frames = &mut cut[CHARS][SPOT]["phases"][0]["attributesKeyFrames"];
         for frame in frames.as_array_mut().unwrap() {
             frame["data"][name] = json!(0.5);
         }
         let root = Root::write(&cut);
-        let data = GameData::open(&root.0).unwrap();
+        let data = root.data();
         let mut b = begin(&data, &[(SPOT, 30, (2, 2), 1)]);
         replay::advance_to(&mut b, 40);
         let slots = b
@@ -260,6 +261,7 @@ fn an_operator_hit_rate_is_read_from_its_own_panel_slot() {
 fn an_operator_whose_hp_leave_the_range_of_fp_is_refused() {
     for (trust, accepted) in [(0, true), (128, false)] {
         let mut cut = squad_cut();
+        cut[CHARS][SPOT] = shipped(CHARS, SPOT);
         let row = &mut cut[CHARS][SPOT];
         for frame in row["phases"][0]["attributesKeyFrames"]
             .as_array_mut()
@@ -271,7 +273,7 @@ fn an_operator_whose_hp_leave_the_range_of_fp_is_refused() {
             frame["data"]["maxHp"] = json!(trust);
         }
         let root = Root::write(&cut);
-        let data = GameData::open(&root.0).unwrap();
+        let data = root.data();
         let error = Run::load(&data, ID, &PREFABS, &input(&[(SPOT, 30, (2, 2), 1)])).err();
         let error = error.map(|e| e.to_string()).unwrap_or_default();
         assert_eq!(error.is_empty(), accepted, "{error}");

@@ -474,7 +474,7 @@ fn each_immunity_of_an_enemy_is_that_of_the_last_layer() {
     let data = GameData::open(std::path::Path::new("data")).unwrap();
     let log = Log::default();
     let file = std::path::Path::new("enemies");
-    let plain = &data.enemies["enemy_1007_slime"][0]["enemyData"];
+    let plain = &data.enemies.get("enemy_1007_slime").unwrap()[0]["enemyData"];
     let with = |name: &str, value: bool| {
         let mut row = plain.clone();
         row["attributes"][name] = serde_json::json!({ "m_defined": true, "m_value": value });

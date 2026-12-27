@@ -2,7 +2,7 @@ use crate::common::export::save;
 use crate::common::{
     CHARS, CUT, DB, ID, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, SKILLS, SLIME, only,
 };
-use crate::unit_modes::{edited, exported, field, read, record};
+use crate::unit_modes::{edited, exported, field, read, record, whole_export};
 use arknights_sim::stage::{
     Assembly, BlackboardValue as V, EnemyLayer, Failure, GameData, GridPosition, Input, Member,
     MemberParameters, Operation, Parameter, Parameters, PrefabData, Run, SkillType, SlotParameters,
@@ -76,7 +76,7 @@ const ZOMSBR_GAP: &str = "SkeletonAnimation [0,-7520472027467777466].skeletonDat
 
 /// The real export, limited to some enemies, without the spine records `spines`.
 fn without_spines(enemies: &[&str], spines: &[&str]) -> (Root, PrefabData) {
-    let root = exported(enemies, |_, _| None);
+    let root = whole_export(enemies, |_, _| None);
     let mut manifest = read(root.0.join("manifest.json").to_str().unwrap());
     let records = manifest["prefabs"].as_array_mut().unwrap();
     let before = records.len();
@@ -417,7 +417,7 @@ fn a_skeleton_path_id_does_not_resolve_in_another_bundle() {
         *field(face, "skeletonDataAsset") = pointer;
         Some(unit)
     });
-    let data = PrefabData::open(&root.0).unwrap();
+    let data = root.prefabs();
     let hibisc = Member {
         character: "char_120_hibisc".into(),
         ..spot(0, 1, 0)

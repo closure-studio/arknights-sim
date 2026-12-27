@@ -1,6 +1,6 @@
 //! `characterLimit`: who takes a place, from when to when, and the operator fields that a run
 //! refuses. An enemy shoots the operator at (2,1), which one hit kills at F53.
-use crate::common::{ID, PREFAB_DIR, PREFABS, Root, replay};
+use crate::common::{CHARS, ID, PREFAB_DIR, PREFABS, Root, replay, shipped};
 use crate::slots::{NCBOW, RANG, SPOT, stage};
 use crate::unit_modes::{edited, field, read, record};
 use arknights_sim::engine::{BattleController, Phase};
@@ -192,14 +192,13 @@ fn the_tile_of_a_dead_operator_is_free_before_its_place_is() {
 #[test]
 fn a_card_that_is_ready_before_the_recycle_waits_and_nothing_happens_twice() {
     let (root, _) = arena(1);
-    let table = root.0.join("excel/character_table.json");
-    let mut rows = read(table.to_str().unwrap());
-    let frames = rows[RANG]["phases"][0]["attributesKeyFrames"].as_array_mut();
+    let mut row = shipped(CHARS, RANG);
+    let frames = row["phases"][0]["attributesKeyFrames"].as_array_mut();
     for frame in frames.unwrap() {
         frame["data"]["respawnTime"] = json!(0);
     }
-    std::fs::write(table, rows.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    std::fs::write(root.0.join(CHARS), json!({ RANG: row }).to_string()).unwrap();
+    let data = root.data();
     let squad = [(RANG, SHOT), (SPOT, GROUND)];
     let ops = [(1, 0, 1), (DEATH, 0, 1), (DEATH + 1, 0, 2)];
     let mut b = begin(&data, &PREFABS, &input(&squad, &ops));

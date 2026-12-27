@@ -209,8 +209,7 @@ fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
     });
     let path = root.0.join(crate::common::TEMPLATES);
     let mut templates = read(path.to_str().unwrap());
-    let all = read(&format!("data/{}", crate::common::TEMPLATES));
-    let mut stop = all["kazema_switchbegin"].clone();
+    let mut stop = shipped(crate::common::TEMPLATES, "kazema_switchbegin");
     let starts = &mut stop["eventToActions"]["ON_BUFF_START"];
     let stops = |node: &&Value| {
         node["$type"]
@@ -220,7 +219,7 @@ fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
     *starts = json!([starts.as_array().unwrap().iter().find(stops).unwrap()]);
     templates["kazema_switchbegin"] = stop;
     std::fs::write(path, templates.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     let mut character = record("character", CEMENT);
     let toggled = component(&mut character, TOGGLED);
     *nested(toggled, "_buffs.0.templateKey") = json!("kazema_switchbegin");
@@ -235,7 +234,7 @@ fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
         ("skill", SWITCH) => Some(skill.clone()),
         _ => None,
     });
-    let prefabs = PrefabData::open(&export.0).unwrap();
+    let prefabs = export.prefabs();
     let mut b = cement((&data, &prefabs), 1, [50, 350]).unwrap();
     replay::advance_to(&mut b, 700);
     assert_eq!(paid(&b, OPERATOR), [50, 351]);
@@ -414,16 +413,16 @@ fn a_level_changes_whom_the_mark_finds() {
 #[test]
 fn a_board_can_change_what_counts_as_a_block() {
     let (root, _) = lane(BLAST, |_, _| {});
-    let path = root.0.join(CHARS);
-    let mut table = read(path.to_str().unwrap());
-    table[CEMENT]["trait"] = json!({ "candidates": [{
+    let mut cement_row = shipped(CHARS, CEMENT);
+    cement_row["trait"] = json!({ "candidates": [{
         "unlockCondition": { "phase": 0, "level": 1 },
         "requiredPotentialRank": 0,
         "blackboard": [{ "key": "cnt", "value": 2., "valueStr": null }],
         "overrideDescripton": null, "prefabKey": null, "rangeId": null
     }] });
-    std::fs::write(path, table.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let rows = json!({ CEMENT: cement_row });
+    std::fs::write(root.0.join(CHARS), rows.to_string()).unwrap();
+    let data = root.data();
     let mut battle = cement((&data, &PREFABS), 1, []).unwrap();
     replay::advance_to(&mut battle, 150);
     assert!(battle.operators().next().is_some());

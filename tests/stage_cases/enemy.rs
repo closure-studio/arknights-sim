@@ -5,7 +5,7 @@ use crate::common::{
 };
 use crate::slots::{Deploy, NCBOW, RANG, arena, input};
 use crate::stun::BLOCKER;
-use crate::unit_modes::{edited, field, mode0, read, record};
+use crate::unit_modes::{edited, field, mode0, read, record, whole_export};
 use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
 use arknights_sim::stage::{PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
@@ -285,7 +285,9 @@ fn a_death_clip_says_how_long_an_enemy_stays() {
         for slot in ["_combat", "_attack", "_attackTrigger"] {
             *field(mode0(&mut r), slot) = json!([0, 0]);
         }
-        let (export, _) = edited(&[NCBOW], "enemy", NCBOW, &r);
+        let export = whole_export(&[NCBOW], |kind, key| {
+            ((kind, key) == ("enemy", NCBOW)).then(|| r.clone())
+        });
         let mut manifest = read(export.0.join("manifest.json").to_str().unwrap());
         let records = manifest["prefabs"].as_array_mut().unwrap();
         let before = records.len();

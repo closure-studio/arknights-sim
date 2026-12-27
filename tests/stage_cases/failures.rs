@@ -6,7 +6,7 @@ use crate::common::{
 };
 use crate::operators::{MATOIMARU, PLUME};
 use crate::traits::{FIXTURE, with_module};
-use crate::unit_modes::{edited, exported, field, mode0, read, record};
+use crate::unit_modes::{edited, field, mode0, read, record, whole_export};
 use arknights_sim::stage::Kind::{self, BadData, MissingPart, OutOfScope};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ fn a_load_reports_what_is_wrong_with_the_stage_an_enemy_and_two_operators_at_onc
 #[test]
 fn a_field_of_a_component_that_nobody_reads_is_reported() {
     let load = |class: &str| {
-        let root = exported(&[SLIME, SABER], |kind, key| {
+        let root = whole_export(&[SLIME, SABER], |kind, key| {
             let hers = kind == "character" && key == MATOIMARU;
             if !(hers || kind == "enemy" || key == "tile_road") {
                 return None;

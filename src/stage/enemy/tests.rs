@@ -1,7 +1,7 @@
 //! What the tables of enemies read of the shipped prefabs.
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, STILL_ANIMATORS};
-use crate::read::{Field, Log};
+use crate::read::{Field, Log, Rows};
 use crate::stage::map::MotionMode;
 use crate::stage::{GameData, PrefabData};
 use serde_json::json;
@@ -168,15 +168,11 @@ fn an_enemy_is_made_of_the_rows_up_to_its_level() {
     assert_ne!(hp(0), hp(1));
     // 442F898 looks through all rows for the level, and 442F814 lays them up to the first one of a higher one.
     let mut mixed = GameData::open(Path::new("data")).unwrap();
-    let rows = mixed
-        .enemies
-        .get_mut(bomber)
-        .unwrap()
-        .as_array_mut()
-        .unwrap();
+    let mut rows = data.enemies.get(bomber).unwrap().clone();
     let mut second = rows[1].clone();
     second["level"] = json!(2);
-    rows.insert(1, second);
+    rows.as_array_mut().unwrap().insert(1, second);
+    mixed.enemies = Rows::new(json!({ bomber: rows }));
     let levels = |level| {
         let own = mixed.enemy_layers(&log, bomber, level);
         own.map(|own| own.0.len())
@@ -189,7 +185,7 @@ fn an_enemy_is_made_of_the_rows_up_to_its_level() {
 
     let id = "enemy_10134_pycspy";
     let named = |name: &str| {
-        let mut own = data.enemies[id][0]["enemyData"].clone();
+        let mut own = data.enemies.get(id).unwrap()[0]["enemyData"].clone();
         let skill = &mut own["skills"][0];
         skill["prefabKey"] = json!(name);
         skill["blackboard"].as_array_mut().unwrap().truncate(1);

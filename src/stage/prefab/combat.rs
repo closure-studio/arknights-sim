@@ -652,7 +652,7 @@ impl FighterData {
         for (i, face) in self.skeletons.iter_mut().enumerate() {
             let id = face.asset;
             let key = if face.file == 0 {
-                data.local.get(bundle).and_then(|ids| ids.get(&id)).cloned()
+                data.local.get(&(bundle.to_owned(), id)).cloned()
             } else {
                 let index = usize::try_from(face.file)
                     .ok()

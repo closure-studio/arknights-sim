@@ -1,10 +1,9 @@
 //! The heal-free, block-free and invincible flags and `stunImmune` in fights, on edited data
 //! through the production loader. Heals are in `src/engine/battle/heal_tests.rs`.
 use crate::buffs::adding;
-use crate::common::{CHARS, CUT, ID, LEVEL, PREFABS, SLIME, replay};
+use crate::common::{CHARS, CUT, ID, LEVEL, PREFABS, SLIME, replay, shipped};
 use crate::slots::{BAIT, Deploy, NCBOW, SPOT, arena, input, stage};
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, assert_log, find, stunning};
-use crate::unit_modes::squad_cut;
 use arknights_sim::engine::{Attribute, BattleController, Buff, Flag, Fp};
 use arknights_sim::stage::{GameData, Run};
 use arknights_sim::trace::Event;
@@ -324,11 +323,11 @@ fn a_stun_leaves_an_operator_alone_that_is_immune_by_its_frame() {
         ("/favorKeyFrames", 0, 1, false),
     ] {
         let (root, _) = arena(NCBOW, |_| {});
-        let mut table = squad_cut()[CHARS].clone();
-        let frames = table[SPOT].pointer_mut(frames).unwrap();
+        let mut spot = shipped(CHARS, SPOT);
+        let frames = spot.pointer_mut(frames).unwrap();
         frames[at]["data"]["stunImmune"] = json!(true);
-        fs::write(root.0.join(CHARS), table.to_string()).unwrap();
-        let data = GameData::open(&root.0).unwrap();
+        fs::write(root.0.join(CHARS), json!({ SPOT: spot }).to_string()).unwrap();
+        let data = root.data();
         let mut input = input(&[BLOCKER]);
         input.squad[0].level = level;
         let run = Arc::new(Run::load(&data, ID, &PREFABS, &input).unwrap());

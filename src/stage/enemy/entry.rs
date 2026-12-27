@@ -108,7 +108,7 @@ impl GameData {
 
     /// The enemies of the database.
     pub fn enemy_ids(&self) -> impl Iterator<Item = &str> {
-        self.enemies.keys().map(|id| &**id)
+        self.enemies.keys()
     }
 
     /// Scheduler._LoadEnemies 2A2D4BC: the references, then the enemies that the level describes itself, of which

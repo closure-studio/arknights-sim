@@ -8,7 +8,7 @@ use crate::engine::{Blackboard, Fp, PlayerSide};
 use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope};
-use crate::read::{Dict, Failure, Field, Fields, Log, Object, Result, Table, Unused, every};
+use crate::read::{Dict, Failure, Field, Fields, Log, Object, Result, Rows, Table, Unused, every};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -76,7 +76,7 @@ pub struct GameData {
     scripts: script::Index,
     pub(super) stories: Dict,
     pub(super) enemy_file: PathBuf,
-    pub(super) enemies: BTreeMap<String, Value>,
+    pub(super) enemies: Rows,
     pub(super) members: MemberTables,
     /// The buff templates, by name. The file has 31 MB.
     pub(super) templates: Table,
@@ -154,7 +154,7 @@ fn stage_table(log: &Log, root: &Path) -> Result<StageTable> {
     })
 }
 
-fn enemy_table(log: &Log, file: &Path) -> Result<BTreeMap<String, Value>> {
+fn enemy_table(log: &Log, file: &Path) -> Result<Rows> {
     let mut data = log.json(file)?;
     let mut table = Field::root(log, file, &data).object()?;
     let entries = table.get("enemies").and_then(|f| f.array());
@@ -163,7 +163,7 @@ fn enemy_table(log: &Log, file: &Path) -> Result<BTreeMap<String, Value>> {
     let Value::Array(rows) = data["enemies"].take() else {
         unreachable!()
     };
-    let mut enemies = BTreeMap::new();
+    let mut enemies = Dict::new();
     for mut row in rows {
         let entry = Field {
             path: "enemies[]".into(),
@@ -181,7 +181,7 @@ fn enemy_table(log: &Log, file: &Path) -> Result<BTreeMap<String, Value>> {
             log.refuse(file, "enemies[].key", Data("require unique enemy ids"));
         }
     }
-    Ok(enemies)
+    Ok(Rows::new(enemies.into()))
 }
 
 /// Of battle_misc_table.json.
@@ -345,6 +345,16 @@ impl GameData {
             buffs: BuffTable::new(root),
             breaks: breaks?,
         })
+    }
+
+    /// Takes the operators, skills, modules, enemies, buff templates and buffs that these tables lack from
+    /// `base`, whose rows are shared and not read again.
+    pub fn over(mut self, base: &GameData) -> Self {
+        self.enemies.over(&base.enemies);
+        self.members.over(&base.members);
+        self.templates.over(&base.templates);
+        self.buffs.over(&base.buffs);
+        self
     }
 
     pub fn stage_ids(&self) -> impl Iterator<Item = &str> {

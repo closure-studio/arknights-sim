@@ -1,7 +1,7 @@
 //! The skill of a member: what its table row and its prefab configure, what is refused by name, and
 //! when an operation casts it.
 use crate::common::{
-    ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay,
+    ID, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SKILLS, SLIME, TEMPLATES, replay, shipped,
 };
 use crate::slots::{MELEE, RANG, SPOT, input, no_pre};
 use crate::unit_modes::{edited, field, mode0, read, record, squad_cut};
@@ -70,13 +70,12 @@ fn row(edit: impl Fn(&mut Value)) -> (Root, GameData) {
 
 pub(super) fn row_of(skill: &str, edit: impl Fn(&mut Value)) -> (Root, GameData) {
     let mut cut = squad_cut();
-    let skills = read(&format!("data/{SKILLS}"));
     for id in [HEAL, "skcom_def_up[2]", skill] {
-        cut[SKILLS][id] = skills[id].clone();
+        cut[SKILLS][id] = shipped(SKILLS, id);
     }
     edit(&mut cut[SKILLS][skill]["levels"][0]);
     let root = Root::write(&cut);
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -698,7 +697,7 @@ fn restart_and_invalid_mode_nodes_are_distinct() {
     let original = read(file.to_str().unwrap());
     let error = |table: &Value| {
         std::fs::write(&file, table.to_string()).unwrap();
-        let error = load(&GameData::open(&root.0).unwrap(), &PREFABS, &m).err();
+        let error = load(&root.data(), &PREFABS, &m).err();
         error.map(|e| e.to_string())
     };
     assert_eq!(error(&original), None);
@@ -750,7 +749,9 @@ fn restart_and_invalid_mode_nodes_are_distinct() {
         "{found}"
     );
     table.as_object_mut().unwrap().remove("switch_mode");
-    let found = error(&table).unwrap();
+    std::fs::write(&file, table.to_string()).unwrap();
+    let found = load(&root.closed(), &PREFABS, &m).err().unwrap();
+    let found = found.to_string();
     assert!(
         found.contains("template switch_mode: require a template"),
         "{found}"
@@ -770,7 +771,7 @@ fn the_mode_of_a_skill_changes_with_the_nodes_of_its_buff_alone() {
         let list = &mut table["switch_mode"]["eventToActions"][event];
         *list = json!(vec![list[0].clone(); count]);
         std::fs::write(&file, table.to_string()).unwrap();
-        let data = GameData::open(&root.0).unwrap();
+        let data = root.data();
         [1000, 1500].map(|end| {
             let mut b = play(&data, &[(180, 0), (931, 2)], end);
             let (spot, _) = b.operators().next().unwrap();

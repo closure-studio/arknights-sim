@@ -1,7 +1,7 @@
 //! What the prefab of Kazemaru can say and no reference shows, each on a copy of her record with that one
 //! change. `sequences` has her ability groups.
 use super::*;
-use crate::common::{CHARS, MIRROR, TEMPLATES};
+use crate::common::{CHARS, MIRROR};
 use arknights_sim::stage::UnitRef;
 
 const KAZEMARU: &str = "char_4016_kazema";
@@ -24,12 +24,10 @@ fn stand(edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
 /// [`lane`] with this change of the only candidate of her trait.
 fn way(edit: impl Fn(&mut Value)) -> (Root, GameData) {
     let (root, _) = lane(SWITCH, |_, _| {});
-    let path = root.0.join(CHARS).to_str().unwrap().to_owned();
-    let mut table = read(&path);
-    edit(&mut table[KAZEMARU]["trait"]["candidates"][0]);
-    std::fs::write(&path, table.to_string()).unwrap();
-    std::fs::copy(format!("data/{TEMPLATES}"), root.0.join(TEMPLATES)).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let mut row = shipped(CHARS, KAZEMARU);
+    edit(&mut row["trait"]["candidates"][0]);
+    std::fs::write(root.0.join(CHARS), json!({ KAZEMARU: row }).to_string()).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -250,7 +248,7 @@ fn modes(kind: &str, key: &str, record: &Value) -> Vec<Option<String>> {
         ("character", KAZEMARU) => Some(stand_record(|_| {})),
         _ => None,
     });
-    let prefabs = PrefabData::open(&root.0).unwrap();
+    let prefabs = root.prefabs();
     let member = input(&[(KAZEMARU, 1, (2, 3), 1)]).squad.remove(0);
     let unit = MIRROR.assemble(&prefabs, UnitRef::Member(&member)).unwrap();
     let modes = unit.modes.into_iter();

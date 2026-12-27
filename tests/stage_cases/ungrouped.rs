@@ -1,6 +1,6 @@
 //! What stands below an ability group, each on a copy of the record without the group. The whole records
 //! are in [`whole`].
-use crate::common::{DB, ID, LEVEL, Root, SABER, SKILLS, SLIME, replay};
+use crate::common::{DB, ID, LEVEL, Root, SABER, SKILLS, SLIME, replay, shipped, shipped_enemy};
 use crate::modes::{add, object};
 use crate::skills::{component, nested};
 use crate::slots::{arena, input};
@@ -84,10 +84,7 @@ fn lane(skill: &str, edit: impl Fn(&mut [Value], &mut Value)) -> (Root, GameData
     route["checkpoints"][0]["position"] = json!({ "row": 1, "col": 5 });
     let reference = level["enemyDbRefs"][0].take();
     let action = level["waves"][0]["fragments"][0]["actions"][0].take();
-    let mut table = read(&format!("data/{DB}"));
-    let rows = table["enemies"].as_array_mut().unwrap();
-    rows.retain(|row| ENEMIES.contains(&row["key"].as_str().unwrap()));
-    rows.sort_by_key(|row| ENEMIES.iter().position(|key| row["key"] == *key));
+    let mut rows = ENEMIES.map(shipped_enemy);
     let defined = |value: Value| json!({ "m_defined": true, "m_value": value });
     let (mut references, mut spawns) = (Vec::new(), Vec::new());
     for (i, key) in ENEMIES.iter().enumerate() {
@@ -105,12 +102,13 @@ fn lane(skill: &str, edit: impl Fn(&mut [Value], &mut Value)) -> (Root, GameData
     }
     level["enemyDbRefs"] = json!(references);
     level["waves"][0]["fragments"][0]["actions"] = json!(spawns);
-    let mut row = read(&format!("data/{SKILLS}"))[skill].take();
-    edit(rows, &mut row);
+    let mut row = shipped(SKILLS, skill);
+    edit(&mut rows, &mut row);
+    let table = json!({ "enemies": rows });
     for (file, value) in [(LEVEL, level), (DB, table), (SKILLS, json!({ skill: row }))] {
         std::fs::write(at(file), value.to_string()).unwrap();
     }
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -396,7 +394,7 @@ fn what_no_battle_executes_is_refused_by_its_field() {
         ("character", TODDIFONS) => Some(unit.clone()),
         _ => None,
     });
-    let prefabs = PrefabData::open(&root.0).unwrap();
+    let prefabs = root.prefabs();
     let mut b = replay::recorded(Arc::new(load(&data, &prefabs, []).unwrap()), 0);
     replay::advance_to(&mut b, 90);
 
@@ -632,7 +630,7 @@ fn an_aimed_strike_that_does_not_search_finds_no_one() {
             ("character", CEMENT) => Some(own.clone()),
             _ => None,
         });
-        let prefabs = PrefabData::open(&root.0).unwrap();
+        let prefabs = root.prefabs();
         let mut b = cement((&data, &prefabs), 1, [600]).unwrap();
         replay::advance_to(&mut b, 660);
         assert_eq!(paid(&b, OPERATOR), expected);
@@ -730,7 +728,7 @@ fn a_group_and_an_aimed_strike_that_no_battle_executes_are_refused_by_their_fiel
             ("character", CEMENT) => Some(own.clone()),
             _ => None,
         });
-        let prefabs = PrefabData::open(&root.0).unwrap();
+        let prefabs = root.prefabs();
         if name == "_faceToTarget" {
             refused(&prefabs, "MeleeAttack._faceToTarget: require 0 or 1");
         } else if class == blocked {

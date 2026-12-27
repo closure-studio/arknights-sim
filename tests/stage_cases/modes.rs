@@ -2,7 +2,7 @@
 //! (src/engine/battle/heal_tests.rs), and char_201_moeshd, with two like attacks, have two executable
 //! modes, so these edit the export: a second UnitMode, whose slots name copies of the unit's own
 //! components or those of another one.
-use crate::common::{ID, MIRROR, PREFABS, Root, SABER, SLIME, replay};
+use crate::common::{CHARS, ID, MIRROR, PREFABS, Root, SABER, SLIME, replay, shipped};
 use crate::slots::{
     BAIT, DEMON, Deploy, EMPTY, MELEE, NCBOW, NO_PRE, RANG, SPOT, arena, assert_timed, attack_time,
     input, stage, timed,
@@ -555,7 +555,7 @@ fn late_event(event: f32, cap: f32) -> (Root, PrefabData) {
         ("bake", NCBOW) => Some(bake.clone()),
         _ => None,
     });
-    let data = PrefabData::open(&root.0).unwrap();
+    let data = root.prefabs();
     (root, data)
 }
 
@@ -910,7 +910,8 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
 
     // A board that only the second mode receives, from a trait that counts as talent "1".
     let mut cut = squad_cut();
-    let spot = &mut cut["excel/character_table.json"][SPOT];
+    cut[CHARS][SPOT] = shipped(CHARS, SPOT);
+    let spot = &mut cut[CHARS][SPOT];
     let mut candidate = spot["talents"][0]["candidates"][0].clone();
     let fields = candidate.as_object_mut().unwrap();
     fields.retain(|name, _| {
@@ -920,7 +921,7 @@ fn a_mode_that_cannot_run_is_refused_with_its_reason() {
     candidate["blackboard"] = json!([{ "key": "attack@x", "value": 1 }]);
     spot["trait"] = json!({ "candidates": [candidate] });
     let root = Root::write(&cut);
-    let game = GameData::open(&root.0).unwrap();
+    let game = root.data();
     let (_export, prefabs) = with_melee(SPOT, |r| {
         let mut objects = r.as_array_mut().unwrap().iter_mut();
         let talent = objects.find(|o| o[1] == "Torappu.Battle.Talent").unwrap();

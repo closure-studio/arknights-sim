@@ -1,6 +1,6 @@
 //! AbilitySequenceGroup and what a buff template can cast, end and clear, on the record and the templates of
 //! Kazemaru. 100-p57-k (`stage_replay`) has her whole way from one mode to the other and back.
-use crate::common::{CHARS, ID, PREFABS, Root, SKILLS, TEMPLATES, replay};
+use crate::common::{CHARS, ID, PREFABS, Root, SKILLS, TEMPLATES, replay, shipped};
 use crate::modes::{add, object};
 use crate::skills::nested;
 use crate::slots::{NCBOW, arena, attack_time, input};
@@ -45,12 +45,12 @@ fn tables(edit: impl FnOnce(&mut Value, &mut Value)) -> (Root, GameData) {
         row["attributes"]["maxHp"]["m_value"] = json!(100_000);
         attack_time(0.5)(row);
     });
-    let mut characters = read(root.0.join(CHARS).to_str().unwrap());
+    let mut row = shipped(CHARS, KAZEMARU);
     let mut templates = HERS.clone();
-    edit(&mut characters[KAZEMARU], &mut templates);
-    std::fs::write(root.0.join(CHARS), characters.to_string()).unwrap();
+    edit(&mut row, &mut templates);
+    std::fs::write(root.0.join(CHARS), json!({ KAZEMARU: row }).to_string()).unwrap();
     std::fs::write(root.0.join(TEMPLATES), templates.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -432,9 +432,9 @@ fn interrupt_nodes_accept_either_skill_state_policy() {
             row["skills"][0]["skillId"] = json!(skill);
             row["skills"][0]["unlockCond"] = json!({ "phase": 0, "level": 1 });
         });
-        let row = read(&format!("data/{SKILLS}"))[skill].take();
+        let row = shipped(SKILLS, skill);
         std::fs::write(root.0.join(SKILLS), json!({ skill: row }).to_string()).unwrap();
-        let data = GameData::open(&root.0).unwrap();
+        let data = root.data();
         let mut input = input(&[(KAZEMARU, 1, (1, 1), 1)]);
         (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
         let error = Run::load(&data, ID, &PREFABS, &input).err();

@@ -4,7 +4,7 @@ use crate::entity::{ATTRIBUTES, AttributeRow, COMBOS, Change, FLAGS, IMMUNITIES,
 use crate::math::round_int;
 use crate::read::Fields;
 use crate::read::Rule::{Data, Skills};
-use crate::read::{Field, Log, Object, Result, Unused, every};
+use crate::read::{Field, Log, Object, Result, Rows, Unused, every};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -511,20 +511,26 @@ impl Conversion<'_> {
 /// The tables that describe squad members.
 pub(super) struct MemberTables {
     pub(super) character_file: PathBuf,
-    characters: Value,
+    characters: Rows,
     skill_file: PathBuf,
-    skills: Value,
+    skills: Rows,
     module_file: PathBuf,
-    modules: Value,
+    modules: Rows,
     module_level_file: PathBuf,
-    module_levels: Value,
+    module_levels: Rows,
 }
 
 impl MemberTables {
     pub(super) fn skill_count(&self, key: &str) -> usize {
-        self.characters[key]["skills"]
-            .as_array()
+        let row = self.characters.get(key);
+        row.and_then(|row| row["skills"].as_array())
             .map_or(0, Vec::len)
+    }
+    pub(super) fn over(&mut self, below: &Self) {
+        self.characters.over(&below.characters);
+        self.skills.over(&below.skills);
+        self.modules.over(&below.modules);
+        self.module_levels.over(&below.module_levels);
     }
     pub(super) fn open(log: &Log, data_root: &Path) -> Result<Self> {
         let character_file = data_root.join(CHARACTERS);
@@ -536,10 +542,10 @@ impl MemberTables {
         let modules = log.json(&module_file);
         let module_levels = log.json(&module_level_file);
         Ok(Self {
-            characters: characters?,
-            skills: skills?,
-            modules: modules?,
-            module_levels: module_levels?,
+            characters: Rows::new(characters?),
+            skills: Rows::new(skills?),
+            modules: Rows::new(modules?["equipDict"].take()),
+            module_levels: Rows::new(module_levels?),
             character_file,
             skill_file,
             module_file,
@@ -792,7 +798,7 @@ impl MemberTables {
             return Ok(ModuleLevel::default());
         };
         let fail = |field, rule| m.reject(log, file, field, Data(rule));
-        let value = self.modules["equipDict"].get(&module.id);
+        let value = self.modules.get(&module.id);
         let value = value.ok_or_else(|| fail("module.id", "require a uniequip_table id"))?;
         let mut row = Field {
             path: module.id.clone(),
@@ -920,9 +926,10 @@ impl MemberTables {
         file: &Path,
         for_token: bool,
     ) -> Result<SkillParameters> {
+        let levels = self.skills.get(id).map(|row| &row["levels"]);
         let levels = Field {
             path: format!("{id}.levels"),
-            ..Field::root(log, &self.skill_file, &self.skills[id]["levels"])
+            ..Field::root(log, &self.skill_file, levels.unwrap_or(&Value::Null))
         };
         let index = usize::try_from(m.skill_level).ok().map(|n| {
             if for_token {

@@ -1,6 +1,7 @@
 //! Talents: what loading takes and refuses, the passive buffs, evasion and the default mode.
 use crate::common::{
-    BREAKS, BUFFS, CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay,
+    BREAKS, BUFFS, CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay, shipped,
+    shipped_enemy,
 };
 use crate::members::CROISSANT;
 use crate::modes::{add, object};
@@ -86,10 +87,10 @@ pub(super) fn duel(
         row["attributes"]["atk"]["m_value"] = json!(atk);
         attack_time(1.)(row);
     });
-    let mut cut = json!({ CHARS: read(root.0.join(CHARS).to_str().unwrap()) });
+    let mut cut = json!({ CHARS: { character: shipped(CHARS, character) } });
     unlock(&mut cut, character, board);
     std::fs::write(root.0.join(CHARS), cut[CHARS].to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -270,12 +271,11 @@ fn the_first_of_two_entries_of_a_talent_counts() {
 #[test]
 fn an_evaded_hit_gives_sp_and_leaves_the_unit_alone() {
     let (root, _) = duel(NCBOW, 1_000_000, SPOT, &[("prob", 1.)]);
-    let mut skills = read(&format!("data/{SKILLS}"));
+    let mut skills = json!({ "skchr_spot_1": shipped(SKILLS, "skchr_spot_1") });
     let level = &mut skills["skchr_spot_1"]["levels"][0]["spData"];
     (level["spType"], level["spCost"], level["initSp"]) = (json!(4), json!(2), json!(0));
-    let skills = json!({ "skchr_spot_1": skills["skchr_spot_1"] });
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     let (_export, prefabs) = with_passive(SPOT, "spot_t_1", "evade_physical");
     let mut input = input(&[BLOCKER]);
     (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
@@ -381,14 +381,13 @@ fn pair(first: &str, second: &str) -> (Root, GameData) {
         behind["preDelay"] = json!(behind["preDelay"].as_i64().unwrap() + 1);
         actions.push(behind);
     });
-    let mut table = read(&format!("data/{DB}"));
-    let rows = table["enemies"].as_array_mut().unwrap();
-    rows.retain(|row| row["key"] == first || row["key"] == second);
-    for row in rows {
+    let mut rows = [first, second].map(shipped_enemy);
+    for row in &mut rows {
         row["value"][0]["enemyData"]["attributes"]["maxHp"]["m_value"] = json!(100_000);
     }
+    let table = json!({ "enemies": rows });
     std::fs::write(root.0.join(DB), table.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
     (root, data)
 }
 
@@ -414,7 +413,7 @@ fn first_target(data: &GameData, prefabs: &PrefabData, character: &str, phase: u
 fn steward_aims_at_the_highest_def_once_his_talent_is_unlocked() {
     let enemies = [SLIME, SHIELD];
     let export = exported(&enemies, |_, _| None);
-    let prefabs = PrefabData::open(&export.0).unwrap();
+    let prefabs = export.prefabs();
     let (_root, data) = pair(SLIME, SHIELD);
     let target = |phase| first_target(&data, &prefabs, STEWARD, phase);
     assert_eq!([target(0), target(1)], [SLIME, SHIELD]);
@@ -435,7 +434,7 @@ fn a_talent_of_another_skill_still_names_the_default_mode() {
 #[test]
 fn adnachiel_aims_at_ranged_enemies_once_his_talent_is_unlocked() {
     let export = exported(&[NCBOW, YOKAI], |_, _| None);
-    let prefabs = PrefabData::open(&export.0).unwrap();
+    let prefabs = export.prefabs();
     let (_root, data) = pair(NCBOW, YOKAI);
     let target = |phase| first_target(&data, &prefabs, ADNACHIEL, phase);
     assert_eq!([target(0), target(1)], [YOKAI, NCBOW]);
@@ -482,14 +481,13 @@ fn the_end_of_a_skill_returns_to_the_default_mode() {
         ("skill", "skchr_spot_1") => Some(skill.clone()),
         _ => None,
     });
-    let prefabs = PrefabData::open(&export.0).unwrap();
+    let prefabs = export.prefabs();
     let (root, _) = duel(SLIME, 100, SPOT, &[]);
-    let mut skills = read(&format!("data/{SKILLS}"));
+    let mut skills = json!({ "skchr_spot_1": shipped(SKILLS, "skchr_spot_1") });
     let level = &mut skills["skchr_spot_1"]["levels"][0];
     (level["spData"]["initSp"], level["duration"]) = (level["spData"]["spCost"].clone(), json!(10));
-    let skills = json!({ "skchr_spot_1": skills["skchr_spot_1"] });
     std::fs::write(root.0.join(SKILLS), skills.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.data();
 
     let mut input = input(&[BLOCKER]);
     (input.squad[0].skill, input.squad[0].skill_level) = (0, 1);
@@ -550,12 +548,12 @@ pub(super) fn act(root: &Root, template: &str, events: &str) -> GameData {
     table[template]["eventToActions"] = json!("events");
     let text = table.to_string().replace("\"events\"", events);
     std::fs::write(file, text).unwrap();
-    GameData::open(&root.0).unwrap()
+    root.data()
 }
 
 /// The node of the shipped `template` at this place.
 pub(super) fn node(template: &str, event: &str, index: usize) -> Value {
-    read(&format!("data/{TEMPLATES}"))[template]["eventToActions"][event][index].take()
+    shipped(TEMPLATES, template)["eventToActions"][event][index].take()
 }
 
 /// Each event of a template runs its own nodes at its own moment, whatever the order of their keys: a
@@ -797,7 +795,7 @@ fn a_buff_template_that_no_run_executes_is_refused_by_its_field() {
         let mut table = original.clone();
         *table.pointer_mut(&path).unwrap() = value;
         std::fs::write(&file, table.to_string()).unwrap();
-        let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
+        let error = refusal(&root.data(), &prefabs);
         let expected = format!("{RANG}.talents[0].candidates[0] template evade_physical.{field}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
@@ -814,7 +812,7 @@ fn a_template_is_needed_only_by_an_active_talent() {
         .remove("evade_magic")
         .unwrap();
     std::fs::write(&file, table.to_string()).unwrap();
-    let data = GameData::open(&root.0).unwrap();
+    let data = root.closed();
     let mut input = bait(DURIN);
     input.squad[0].level = 29;
     Run::load(&data, ID, &PREFABS, &input).unwrap();
@@ -956,13 +954,13 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
     ] {
         let (_export, prefabs) = with_passive(RANG, "rang_t_1", template);
         std::fs::write(&file, original.to_string()).unwrap();
-        Run::load(&GameData::open(&root.0).unwrap(), ID, &prefabs, &bait(RANG)).unwrap();
+        Run::load(&root.data(), ID, &prefabs, &bait(RANG)).unwrap();
         let mut table = original.clone();
         let nodes = &mut table[template]["eventToActions"][event];
         let pointer = format!("/{node}/{}", path.replace('.', "/"));
         *nodes.pointer_mut(&pointer).unwrap() = value;
         std::fs::write(&file, table.to_string()).unwrap();
-        let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
+        let error = refusal(&root.data(), &prefabs);
         let expected = format!("template {template}.eventToActions.{event}[{node}].{path}: ");
         assert!(error.contains(&expected), "{expected}\n{error}");
     }
@@ -997,7 +995,7 @@ pub(super) fn without_empty(root: &Root, load: impl Fn(&GameData) -> Option<Stri
     let mut table = read(file.to_str().unwrap());
     table.as_object_mut().unwrap().remove("empty");
     std::fs::write(&file, table.to_string()).unwrap();
-    load(&GameData::open(&root.0).unwrap()).expect("accepted")
+    load(&root.closed()).expect("accepted")
 }
 
 #[test]
@@ -1270,7 +1268,7 @@ fn a_request_without_a_good_entry_is_refused() {
     let expected = format!("{place}.lifeTimeType: {rule}");
     assert!(error.contains(&expected), "{expected}\n{error}");
     std::fs::write(root.0.join(BUFFS), "{}").unwrap();
-    let error = refusal(&GameData::open(&root.0).unwrap(), &prefabs);
+    let error = refusal(&root.data(), &prefabs);
     let expected = format!("{place}: require an entry with this key");
     assert!(error.contains(&expected), "{expected}\n{error}");
 }
@@ -1280,19 +1278,15 @@ fn a_request_without_a_good_entry_is_refused() {
 #[test]
 fn the_break_of_an_element_brings_the_buffs_of_the_tables() {
     let (root, _) = duel(WIZARD, 10, RANG, &[("value", 1000.)]);
-    for file in [BUFFS, BREAKS, TEMPLATES] {
-        std::fs::copy(format!("data/{file}"), root.0.join(file)).unwrap();
-    }
     // A runtime element lookup can address every row. This fixture implements the water row only.
-    let rows = read(&format!("data/{BREAKS}"));
-    std::fs::write(
-        root.0.join(BREAKS),
-        json!({"WATER":rows["WATER"]}).to_string(),
-    )
-    .unwrap();
+    let rows = json!({ "WATER": shipped(BREAKS, "WATER") });
+    std::fs::write(root.0.join(BREAKS), rows.to_string()).unwrap();
     // Of the shipped templates the nodes that have a part: for an operator they do as the others would.
     let file = root.0.join(TEMPLATES);
     let mut table = read(file.to_str().unwrap());
+    for key in ["ep_break_water", "ep_break_water_char"] {
+        table[key] = shipped(TEMPLATES, key);
+    }
     let start = "eventToActions";
     let first = &mut table["ep_break_water"][start]["ON_BUFF_START"];
     *first = json!([first[0]["_succeedNodes"][0]["_succeedNodes"][0]]);

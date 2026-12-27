@@ -419,31 +419,68 @@ impl Faults<'_> {
     }
 }
 
-/// A table by key, which is read when something first asks for it. Only what is asked for is parsed.
-pub(crate) struct Table {
+/// Rows by key in layers, of which the first that has a key gives its row.
+pub(crate) struct Rows(Vec<Arc<Dict>>);
+
+impl Rows {
+    /// Anything but an object has no rows.
+    pub fn new(rows: Value) -> Self {
+        Self(match rows {
+            Value::Object(rows) => vec![Arc::new(rows)],
+            _ => Vec::new(),
+        })
+    }
+
+    pub fn over(&mut self, below: &Self) {
+        self.0.extend(below.0.iter().cloned());
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.iter().find_map(|rows| rows.get(key))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        let keys = self.0.iter().flat_map(|rows| rows.keys());
+        keys.map(String::as_str)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+    }
+}
+
+/// A table by key, in layers as [`Rows`]. Each is read when something first asks for it, and only what is
+/// asked for is parsed.
+pub(crate) struct Table(Vec<Arc<Source>>);
+
+struct Source {
     file: PathBuf,
     rows: OnceLock<std::result::Result<BTreeMap<String, Box<RawValue>>, LoadError>>,
 }
 
 impl Table {
     pub fn new(file: PathBuf) -> Self {
-        Self {
-            file,
-            rows: OnceLock::new(),
-        }
+        let rows = OnceLock::new();
+        Self(vec![Arc::new(Source { file, rows })])
+    }
+
+    pub fn over(&mut self, below: &Self) {
+        self.0.extend(below.0.iter().cloned());
     }
 
     pub fn get(&self, log: &Log, key: &str) -> Result<Option<Value>> {
-        let rows = self.rows.get_or_init(|| {
-            Log::load(|log| {
-                let table = serde_json::from_str(&log.text(&self.file)?);
-                table.map_err(|source| log.syntax(&self.file, source))
-            })
-        });
-        let report = |error: &LoadError| log.report_all(error.failures().iter().cloned());
-        let row = rows.as_ref().map_err(report)?.get(key);
-        row.map(|row| log.parse(&self.file, row.get().as_bytes()))
-            .transpose()
+        for source in &self.0 {
+            let Source { file, rows } = &**source;
+            let rows = rows.get_or_init(|| {
+                Log::load(|log| {
+                    let table = serde_json::from_str(&log.text(file)?);
+                    table.map_err(|source| log.syntax(file, source))
+                })
+            });
+            let report = |error: &LoadError| log.report_all(error.failures().iter().cloned());
+            if let Some(row) = rows.as_ref().map_err(report)?.get(key) {
+                return log.parse(file, row.get().as_bytes()).map(Some);
+            }
+        }
+        Ok(None)
     }
 }
 

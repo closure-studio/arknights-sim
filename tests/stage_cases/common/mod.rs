@@ -1,9 +1,10 @@
-use arknights_sim::stage::{Failure, GameData, LoadError, PrefabData, Stage};
-use serde_json::{Value, json};
+use arknights_sim::stage::{AssetKind, Failure, GameData, LoadError, PrefabData, Stage};
+use serde_json::{Value, json, value::RawValue};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    LazyLock,
+    Arc, LazyLock, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -37,6 +38,29 @@ pub(super) const DEMON: &str = "enemy_1010_demon";
 
 pub(super) static MIRROR: LazyLock<GameData> =
     LazyLock::new(|| GameData::open(Path::new(DATA)).unwrap());
+
+/// The shipped row `key` of a table. The rows of a table are found once.
+pub(super) fn shipped(file: &'static str, key: &str) -> Value {
+    type Rows = BTreeMap<String, Box<RawValue>>;
+    static TABLES: Mutex<BTreeMap<&str, Arc<Rows>>> = Mutex::new(BTreeMap::new());
+    let read = || {
+        let text = fs::read_to_string(Path::new(DATA).join(file)).unwrap();
+        Arc::new(serde_json::from_str(&text).unwrap())
+    };
+    let rows = Arc::clone(TABLES.lock().unwrap().entry(file).or_insert_with(read));
+    serde_json::from_str(rows[key].get()).unwrap()
+}
+
+/// The shipped row of an enemy in [`DB`].
+pub(super) fn shipped_enemy(key: &str) -> Value {
+    static ROWS: LazyLock<BTreeMap<String, Value>> = LazyLock::new(|| {
+        let mut rows = shipped(DB, "enemies");
+        let rows = rows.as_array_mut().unwrap().iter_mut().map(Value::take);
+        rows.map(|row| (row["key"].as_str().unwrap().to_owned(), row))
+            .collect()
+    });
+    ROWS[key].clone()
+}
 
 pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |state, &byte| {
@@ -72,6 +96,31 @@ impl Root {
             fs::write(path, value.to_string()).unwrap();
         }
         root
+    }
+
+    /// These tables, and from the mirror every row that they lack.
+    pub(super) fn data(&self) -> GameData {
+        GameData::open(&self.0).unwrap().over(&MIRROR)
+    }
+
+    /// These tables with every shipped operator, but nothing else that they lack.
+    pub(super) fn closed(&self) -> GameData {
+        let read = |file: &Path| serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap();
+        let file = self.0.join(CHARS);
+        let mut all = read(&Path::new(DATA).join(CHARS));
+        let own = read(&file).as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(own);
+        fs::write(&file, all.to_string()).unwrap();
+        GameData::open(&self.0).unwrap()
+    }
+
+    /// This export over the shipped one, of which the enemies stay out.
+    pub(super) fn prefabs(&self) -> PrefabData {
+        static REST: LazyLock<PrefabData> = LazyLock::new(|| {
+            let shipped = PrefabData::open(Path::new(PREFAB_DIR)).unwrap();
+            shipped.without(AssetKind::Enemy)
+        });
+        PrefabData::open_over(&self.0, &REST).unwrap()
     }
 
     pub(super) fn load(&self, prefabs: &PrefabData) -> Result<Stage, LoadError> {
