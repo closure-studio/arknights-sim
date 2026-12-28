@@ -1296,6 +1296,41 @@ fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
     })
 }
 
+/// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
+/// target, and the actions of that call are the only such list before the next effect of the ability.
+fn passive(
+    b: &Battle,
+    effect: &Row,
+    uid: u32,
+    ability: u32,
+    in_battle: impl Fn(&Row) -> bool,
+) -> bool {
+    let of = |row: &Row, at: usize| row.0.get(at) == Some(&json!(ability));
+    let mut kinds = [("castSlot", 7), ("cast", 5), ("castEnd", 5)].into_iter();
+    let casts = kinds.any(|(kind, at)| b.rows(kind).iter().any(|row| of(row, at)));
+    let before = b.rows("abilityIn").iter().rev();
+    let mut before = before.filter(|row| row.seq() < effect.seq() && of(row, 7));
+    let attached = before
+        .next()
+        .is_some_and(|row| row.0.get(5..7) == Some(&[json!("DoAttach"), json!(uid)][..]));
+    let mut effects = b.rows("effect").iter();
+    let next = effects.find(|row| row.seq() > effect.seq() && of(row, 5));
+    let lists = b.rows("list57");
+    let lists = &lists[lists.partition_point(|row| row.seq() < effect.seq())..];
+    let lists = lists.iter().take_while(|row| {
+        row.at() == effect.at() && in_battle(row) && next.is_none_or(|next| row.seq() < next.seq())
+    });
+    let apply = "DoApplyActionsOnTarget";
+    let mut lists = lists.filter(|row| row.0.get(8) == Some(&json!(apply)) && of(row, 10));
+    let class = "TriggerWhenTakenDamageAbility";
+    let target = effect.0.get(7);
+    let proof = json!([2, apply, class, ability, uid, target, 0, ability]);
+    let proved = lists.next().is_some_and(|row| {
+        row.num::<u64>(5).ok() == Some(row.seq()) && row.slice(7..15).ok() == Some(proof)
+    });
+    !casts && attached && proved && lists.next().is_none()
+}
+
 /// One step for each kind of row. `replacing` holds every ability that has replaced an attack.
 impl<'a> UnitSkill<'a> {
     fn cast_slot(
@@ -1880,7 +1915,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     *fired = true;
                 } else {
                     row.check(
-                        unit.called.contains(&ability) || unit.strikes(ability),
+                        unit.called.contains(&ability)
+                            || unit.strikes(ability)
+                            || passive(b, row, uid, ability, &in_battle),
                         format_args!("ability {ability} of uid {uid} takes effect without a cast"),
                     )?;
                 }
@@ -4093,6 +4130,60 @@ mod tests {
             let error = records(&rows).err().unwrap().to_string();
             assert!(error.contains(expected), "{expected}\n{error}");
         }
+    }
+
+    /// 120-r2b battle 1 and 120-cla battle 7, there by a projectile.
+    #[test]
+    fn a_passive_takes_effect_on_the_target_of_its_own_actions() {
+        let shot = [
+            r#"[985042,7,2760,5,"abilityIn","DoAttach",1396,289,82,0,0,"0"]"#,
+            r#"[988035,7,2814,3,"effect",289,1396,1396]"#,
+            r#"[988048,7,2814,3,"list57",988048,988025,2,"DoApplyActionsOnTarget","TriggerWhenTakenDamageAbility",289,1396,1396,0,289,1398,53966532]"#,
+        ];
+        assert_eq!(
+            projected(2814, &shot).unwrap(),
+            "F 2814\n3 effect 1396 1396\n"
+        );
+        let rows = [
+            r#"[62465,1,810,5,"abilityIn","DoAttach",117,116,20,0,0,"0"]"#,
+            r#"[63240,1,825,7,"effect",116,117,117]"#,
+            r#"[63253,1,825,7,"list57",63253,63236,2,"DoApplyActionsOnTarget","TriggerWhenTakenDamageAbility",116,117,117,0,116,0,53966532]"#,
+        ];
+        assert_eq!(projected(825, &rows).unwrap(), "F 825\n7 effect 117 117\n");
+        let expected = "seq 63240 effect: ability 116 of uid 117 takes effect without a cast";
+        for (at, from, to) in [
+            (0, "117,116", "118,116"),
+            (0, "117,116", "117,115"),
+            (0, "DoAttach", "DoDetach"),
+            (0, "62465", "63241"),
+            (2, "TakenDamage", "DealDamage"),
+            (2, "OnTarget", "OnTile"),
+            (2, "116,117,117", "115,117,117"),
+            (2, "116,117,117", "116,118,117"),
+            (2, "116,117,117", "116,117,118"),
+            (2, "0,116,0", "0,115,0"),
+            (2, "825,7", "825,9"),
+            (2, "63253,63236", "63252,63236"),
+            (2, "63253", "63239"),
+        ] {
+            let other = rows[at].replace(from, to);
+            assert_ne!(other, rows[at]);
+            let mut rows = rows;
+            rows[at] = &other;
+            refused(&rows, expected);
+        }
+        refused(&rows[..2], expected);
+        refused(&rows[1..], expected);
+        // An ability that casts at any time is none.
+        let cast = r#"[62500,1,811,3,"castSlot",117,0,116,20,["attack"],"MeleeAttack"]"#;
+        refused(&[rows[0], cast, rows[1], rows[2]], expected);
+        // One list is of one effect.
+        let early = rows[1].replace("63240", "63241");
+        refused(&[rows[0], rows[1], &early, rows[2]], expected);
+        let late = rows[1].replace("63240", "63254");
+        refused(&[&rows[..], &[&late]].concat(), "seq 63254 effect");
+        let twice = rows[2].replace("63253", "63254");
+        refused(&[&rows[..], &[&twice]].concat(), expected);
     }
 
     /// 120-r2b battle 4 and 120-r2a battle 6.
