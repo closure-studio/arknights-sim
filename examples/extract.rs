@@ -2191,33 +2191,54 @@ const FROM_ZERO: [u32; 2] = [0x30666b0, 0x3136f30];
 const SHUFFLES: u32 = 0x2b3b6e4;
 
 /// OnPostFilter swaps each place of a list in turn with one from there to the end (2B3B688-2B3B79C), all
-/// in one go. The last place has no choice, so its row comes without a sample (98168E8).
+/// in one go: a sample and its choice for each, but only the choice for the last. `rng[i]` is that for `lo`.
 fn in_turn(rng: &[Row], i: usize, lo: u32, hi: u32) -> bool {
-    let sample = &rng[i];
-    let beside = |at: usize, seq: u64| {
-        rng.get(at).filter(|row| {
-            row.seq() == seq
-                && row.at() == sample.at()
-                && row.0.get(5) == sample.0.get(5)
-                && row.0.get(10) == sample.0.get(10)
+    let (row, lo, last) = (&rng[i], lo as usize, hi.saturating_sub(1) as usize);
+    let start = (i + usize::from(lo == last)).checked_sub(2 * lo + 1);
+    let rows = start.and_then(|start| rng.get(start..=start + 2 * last));
+    rows.is_some_and(|rows| {
+        rows.iter().enumerate().all(|(at, other)| {
+            let place = at / 2;
+            other.seq() == rows[0].seq() + at as u64
+                && other.at() == row.at()
+                && other.0.get(5) == row.0.get(5)
+                && other.0.get(10) == row.0.get(10)
+                && if at % 2 == 1 || place == last {
+                    other.0.get(6..8) == Some(&[json!("Next"), json!([place, hi])][..])
+                } else {
+                    other.0.get(6) == Some(&json!("Sample"))
+                }
         })
-    };
-    let next = |row: Option<&Row>, lo: u32| {
-        row.is_some_and(|row| row.0.get(6..8) == Some(&[json!("Next"), json!([lo, hi])][..]))
-    };
-    let seq = sample.seq();
-    let second = beside(i + 2, seq + 2);
-    let after = if lo + 2 == hi {
-        let end = sample.0.get(12);
-        next(second, hi - 1)
-            && second.is_some_and(|row| {
-                row.0.get(8) == Some(&json!(hi - 1)) && row.0.get(11) == end && row.0.get(12) == end
-            })
-    } else {
-        second.is_some_and(|row| row.0.get(6) == Some(&json!("Sample")))
-            && next(beside(i + 3, seq + 3), lo + 1)
-    };
-    after && (lo == 0 || i > 0 && next(beside(i - 1, seq - 1), lo - 1))
+    })
+}
+
+/// Next (98168D4) and NextDouble (9816A84) get their number from Sample, whose row is the one before. Next
+/// returns the only number of a range without it (98168E8). `slot` is that of the last sample.
+fn sampled(rng: &[Row], i: usize, slot: u32) -> Result<()> {
+    let row = &rng[i];
+    if row.str(6)? == "Next" {
+        let (lo, hi) = row.words(7)?;
+        let only = lo.checked_add(1) == Some(hi);
+        let shuffles = *row.get(10)? == json!([format!("Range:{SHUFFLES}")]);
+        row.check(
+            (!only || row.num::<u32>(8)? == lo && row.slice(11..13)? == json!([slot, slot]))
+                && (!shuffles || in_turn(rng, i, lo, hi)),
+            "integer choice disagrees with Sample",
+        )?;
+        if only {
+            return Ok(());
+        }
+    }
+    let sample = i.checked_sub(1).map(|i| &rng[i]);
+    row.check(
+        sample.is_some_and(|sample| {
+            sample.0.get(5..7) == Some(&[json!(0), json!("Sample")][..])
+                && sample.at() == row.at()
+                && sample.0.get(10..13) == row.0.get(10..13)
+                && (row.0[6] != "NextDouble" || sample.0.get(8) == row.0.get(8))
+        }),
+        "expected the sample of this number right before it",
+    )
 }
 
 /// AbstractBasicAttack.OnCastStart (30194E0) draws while its cast starts, so the rows of that cast stand
@@ -2252,12 +2273,16 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
     let rng = b.rows("rng");
     let mut draws = 0u32;
     for (i, row) in rng.iter().enumerate().filter(|(_, row)| in_battle(row)) {
-        if row.num::<u8>(5)? != 0 || row.str(6)? != "Sample" {
+        if row.num::<u8>(5)? != 0 {
+            continue;
+        }
+        let expected = draws.checked_sub(1).map_or(0, |before| before % 55 + 1);
+        if row.str(6)? != "Sample" {
+            sampled(rng, i, expected)?;
             continue;
         }
         let index = draws;
         draws += 1;
-        let expected = index.checked_sub(1).map_or(0, |before| before % 55 + 1);
         let slot: u32 = row.num(11)?;
         row.check(
             slot == expected,
@@ -2277,8 +2302,8 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         // Group selection and shuffling use Next, not a traced Dice roll. Verify the raw result.
         let by = row.get(10)?;
         let from = |at: u32| *by == json!([format!("Range:{at}")]);
-        let (zero, shuffles) = (FROM_ZERO.into_iter().any(from), from(SHUFFLES));
-        let range = zero || shuffles;
+        let zero = FROM_ZERO.into_iter().any(from);
+        let range = zero || from(SHUFFLES);
         if row.num::<u32>(9)? == 0x981691c && (range || *by == json!([])) {
             if let Some(next) = rng
                 .get(i + 1)
@@ -2299,8 +2324,7 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                             // Next takes no sample for fewer than two numbers (98168E8).
                             && hi.checked_sub(lo).is_some_and(|width| width >= 2)
                             && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32
-                            && (!zero || lo == 0)
-                            && (!shuffles || in_turn(rng, i, lo, hi)),
+                            && (!zero || lo == 0),
                         "integer choice disagrees with Sample",
                     )?;
                     continue;
@@ -3549,6 +3573,86 @@ mod tests {
                 &start.each_ref().map(String::as_str),
                 &[(0..0, "", "", short)],
             ),
+        ];
+        assert_eq!(wrong.concat(), [""; 0]);
+    }
+
+    /// Next (98168D4) and NextDouble (9816A84) call Sample, whose row comes before theirs.
+    #[test]
+    fn a_number_comes_from_its_own_sample() {
+        let alone = "expected the sample of this number right before it";
+        let sample = "[1076101212,1070727214]";
+        let hit = [
+            (1..2, "\"rng\",0", "\"rng\",1", alone),
+            (1..2, "50435792", "52268476", alone),
+        ];
+        let choice = [(0..1, "\"rng\",0", "\"rng\",1", alone)];
+        // Next does not call it for one number (98168E8).
+        let one = [r#"[104330,1,900,3,"rng",0,"Next",[0,1],0,109992596,[],0,0]"#];
+        assert_eq!(projected(900, &one).unwrap(), "F 900\n");
+        let narrow = [
+            (0..1, "],0,0]", "],0,1]", "disagrees with Sample"),
+            (0..1, "],0,0]", "],3,3]", "disagrees with Sample"),
+            (0..1, "[0,1],0", "[0,1],1", "disagrees with Sample"),
+        ];
+        let wrong = [
+            unrefused(&HIT, &hit),
+            unrefused(&[HIT[0], HIT[2], HIT[3]], &[(0..0, "", "", alone)]),
+            CHOICES.map(|pair| unrefused(&pair, &choice)).concat(),
+            unrefused(&one, &narrow),
+        ];
+        assert_eq!(wrong.concat(), [""; 0]);
+        // 100-p57-death: the older probe has a row of its own in between, which nothing reads.
+        let old = [
+            r#"[31114,0,378,7,"rng",0,"Sample",[],[1076101212,1070727214],226065680,["Dice:52268476"],0,1]"#,
+            r#"[31116,0,378,7,"rng",0,"NextDouble",[],[1076101212,1070727214],62097728,["Dice:52268476"],0,1]"#,
+        ];
+        let evade = "F 378\n7 draw 0 1049624946 evade\n";
+        assert_eq!(projected(378, &old).unwrap(), evade);
+        assert_eq!(projected(378, &old[..1]).unwrap(), evade);
+        let other = [
+            (1..2, sample, "[1194915867,1071414285]", alone),
+            (1..2, "],0,1]", "],1,2]", alone),
+            (1..2, "],0,1]", "],0]", alone),
+            (1..2, "52268476", "50435792", alone),
+            (1..2, "378,7", "378,9", alone),
+        ];
+        assert_eq!(unrefused(&old, &other), [""; 0]);
+    }
+
+    /// 2B3B688: the first place of a shuffle has its sample too.
+    #[test]
+    fn a_shuffle_starts_with_its_own_sample() {
+        let changes = [
+            (
+                0..1,
+                "Range:45332196",
+                "Dice:52268476",
+                "disagrees with Sample",
+            ),
+            (
+                0..1,
+                "Range:45332196",
+                "Range:51605296",
+                "disagrees with Sample",
+            ),
+            (0..1, "\"rng\",0", "\"rng\",1", "disagrees with Sample"),
+        ];
+        let choice = CHOICES[1].map(|row| row.replace("8,1730", "7,993"));
+        let choice = [
+            choice[0].replace("1104069", "994745"),
+            choice[1].replace("1104070", "994746"),
+        ];
+        let choice = choice.each_ref().map(String::as_str);
+        // The last place alone.
+        let last = [SHUFFLE[10].replace("],5,5]", "],0,0]")];
+        let wrong = [
+            unrefused(&SHUFFLE, &changes),
+            unrefused(
+                &[&choice, &SHUFFLE[1..]].concat(),
+                &[(0..0, "", "", "disagrees with Sample")],
+            ),
+            unrefused(&[&last[0]], &[(0..0, "", "", "disagrees with Sample")]),
         ];
         assert_eq!(wrong.concat(), [""; 0]);
     }
