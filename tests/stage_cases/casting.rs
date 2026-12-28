@@ -25,7 +25,7 @@ fn a_skill_wrapper_grants_its_child_aura_only_during_the_cast() {
     replay::advance_to(&mut b, 2450);
     let records = b.trace().unwrap();
     let mut aura = records.iter().filter_map(|r| match &r.event {
-        Event::BuffOn { key, buff, .. } if key == "acast_s_1[aura]" => Some((r.frame, *buff)),
+        Event::BuffNew { key, buff, .. } if key == "acast_s_1[aura]" => Some((r.frame, *buff)),
         _ => None,
     });
     let (start, id) = aura.next().unwrap();
@@ -107,8 +107,8 @@ fn markers(prefabs: &PrefabData) -> Vec<u32> {
     let own = own.next().unwrap();
     let of = |marker: bool| {
         let frames = records.iter().filter(move |r| match r.event {
-            Event::Cast { uid, .. } => uid == own && !marker,
-            Event::AnimEvent { uid } => uid == own && marker,
+            Event::Cast3 { uid, .. } => uid == own && !marker,
+            Event::AnimEvent3 { uid, .. } => uid == own && marker,
             _ => false,
         });
         frames.map(|r| r.frame)

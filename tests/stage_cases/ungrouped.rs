@@ -187,7 +187,7 @@ fn a_cast_that_waits_ends_with_the_lifetime_and_holds_the_sp_until_then() {
         replay::advance_to(&mut b, 740);
         let casts = story(&b, |event| match *event {
             Event::Skill { .. } => Some(None),
-            Event::CastEnd {
+            Event::CastEnd3 {
                 reason,
                 before,
                 after,
@@ -199,7 +199,7 @@ fn a_cast_that_waits_ends_with_the_lifetime_and_holds_the_sp_until_then() {
         let expected = [(100, None), (ends, Some((0, left, after))), (again, None)];
         assert_eq!(casts[..3], expected, "{seconds} s, _waitForCasting {waits}");
         let buffs = story(&b, |event| match event {
-            Event::BuffOn { key, .. } => Some(key.clone()),
+            Event::BuffNew { key, .. } => Some(key.clone()),
             Event::BuffOff { .. } => Some("off".into()),
             _ => None,
         });
@@ -216,7 +216,7 @@ fn a_cast_that_waits_ends_with_its_operator() {
     let mut b = begin(&data, &prefabs, [(100, 2), (400, 1)]);
     replay::advance_to(&mut b, 800);
     let ends = story(&b, |event| match *event {
-        Event::CastEnd {
+        Event::CastEnd3 {
             reason,
             before,
             after,
@@ -237,7 +237,7 @@ fn the_attack_entries_of_a_skill_scale_the_hits_of_the_mode_that_receives_them()
     let mut b = begin(&data, &prefabs, [(100, 2)]);
     replay::advance_to(&mut b, 800);
     let shots = story(&b, |event| match event {
-        Event::Launch { key, .. } => Some(key.clone()),
+        Event::Launch3 { key, .. } => Some(key.clone()),
         _ => None,
     });
     let hits = story(&b, |event| match *event {
@@ -285,7 +285,7 @@ fn reached(b: &BattleController, from: u32) -> Vec<(u32, &'static str)> {
         _ => None,
     });
     let reached = story(b, |event| match *event {
-        Event::Effect { target, .. } => spawns.iter().find(|s| s.1.0 == target).map(|s| s.1.1),
+        Event::Effect3 { target, .. } => spawns.iter().find(|s| s.1.0 == target).map(|s| s.1.1),
         _ => None,
     });
     reached.into_iter().filter(|r| r.0 >= from).collect()
@@ -317,7 +317,7 @@ fn a_mark_goes_to_the_tag_first_and_draws_the_attacks_while_it_lasts() {
         let mut b = begin(&data, &prefabs, [(150, 2)]);
         replay::advance_to(&mut b, 950);
         let marks = story(&b, |event| match event {
-            Event::BuffOn { key, .. } => Some(key.clone()),
+            Event::BuffNew { key, .. } => Some(key.clone()),
             Event::BuffOff { .. } => Some("off".into()),
             _ => None,
         });
@@ -571,8 +571,8 @@ fn strike(b: &BattleController, from: u32, to: u32) -> Vec<(u32, String)> {
     let own = story(b, |event| match *event {
         Event::CharState { uid, from, to } if uid == caster => Some(format!("{from}>{to}")),
         Event::Skill { uid, sp } if uid == caster => Some(format!("skill {}", sp / SECOND)),
-        Event::CastEnd { uid, reason, .. } if uid == caster => Some(format!("end {reason}")),
-        Event::Effect { uid, target } if uid == caster => Some(format!("hit {target}")),
+        Event::CastEnd3 { uid, reason, .. } if uid == caster => Some(format!("end {reason}")),
+        Event::Effect3 { uid, target, .. } if uid == caster => Some(format!("hit {target}")),
         _ => None,
     });
     let own = own.into_iter().filter(|row| (from..=to).contains(&row.0));

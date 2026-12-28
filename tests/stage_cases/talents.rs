@@ -141,7 +141,7 @@ fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
 fn buffs(b: &BattleController) -> Vec<(u32, u32, u32, &str)> {
     let records = b.trace().unwrap().iter();
     let on = records.filter_map(|r| match &r.event {
-        Event::BuffOn {
+        Event::BuffNew {
             uid,
             buff,
             source,
@@ -293,7 +293,7 @@ fn an_evaded_hit_gives_sp_and_leaves_the_unit_alone() {
     for r in b.trace().unwrap() {
         assert!(!matches!(
             r.event,
-            Event::HpZero { .. } | Event::Death { .. } | Event::CharFinish { .. }
+            Event::HpZero { .. } | Event::Log { log_type: 3, .. }
         ));
     }
 
@@ -327,7 +327,7 @@ fn passive_modifiers_change_the_hp_at_birth_but_not_the_recorded_panel() {
     replay::advance_to(&mut b, 100);
     let words: Vec<_> = b.trace().unwrap().iter().collect();
     let at = |wanted: &dyn Fn(&Event) -> bool| words.iter().position(|r| wanted(&r.event));
-    let first = at(&|e| matches!(e, Event::BuffOn { buff: 1, .. })).unwrap();
+    let first = at(&|e| matches!(e, Event::BuffNew { buff: 1, .. })).unwrap();
     let init = at(&|e| matches!(e, Event::Init { uid: OPERATOR, .. })).unwrap();
     let on = buffs(&b);
     assert_eq!(
@@ -396,7 +396,7 @@ fn first_target(data: &GameData, prefabs: &PrefabData, character: &str, phase: u
     let operator = b.instance_uid(b.operators().next().unwrap().0);
     let mut records = b.trace().unwrap().iter();
     let cast = records.find_map(|r| match r.event {
-        Event::Cast { uid, target, .. } if uid == operator => Some(target),
+        Event::Cast3 { uid, target, .. } if uid == operator => Some(target),
         _ => None,
     });
     let target = find(&b, cast.expect("no cast"));
@@ -496,7 +496,7 @@ fn the_end_of_a_skill_returns_to_the_default_mode() {
     replay::advance_to(&mut b, 900);
     let records = b.trace().unwrap().iter();
     let casts = records.filter_map(|r| match r.event {
-        Event::Cast { uid, target, .. } if uid == OPERATOR => Some((r.frame, target)),
+        Event::Cast3 { uid, target, .. } if uid == OPERATOR => Some((r.frame, target)),
         _ => None,
     });
     let (mut heals, mut attacks) = (Vec::new(), Vec::new());
@@ -621,7 +621,7 @@ fn countered(nodes: &[&Value], prob: f32) -> Vec<Vec<String>> {
     for r in b.trace().unwrap() {
         match &r.event {
             Event::Draw { .. } => before.push("draw".into()),
-            Event::BuffOn { uid, key, .. } if *uid == ENEMY => before.push(key.clone()),
+            Event::BuffNew { uid, key, .. } if *uid == ENEMY => before.push(key.clone()),
             Event::Damage { uid: OPERATOR, .. } => hits.push(std::mem::take(&mut before)),
             Event::Cancel { uid: OPERATOR, .. } => hits.last_mut().unwrap().push("miss".into()),
             _ => {}
@@ -1113,7 +1113,7 @@ fn the_lifetime_of_a_buff_that_strips_the_board_falls_back_to_the_whole_board() 
         replay::advance_to(&mut b, 230);
         let records = b.trace().unwrap();
         let on = records.iter().find_map(|r| match r.event {
-            Event::BuffOn { buff, ref key, .. } if key == "spot_t_1" => Some((r.frame, buff)),
+            Event::BuffNew { buff, ref key, .. } if key == "spot_t_1" => Some((r.frame, buff)),
             _ => None,
         });
         let (start, first) = on.unwrap();

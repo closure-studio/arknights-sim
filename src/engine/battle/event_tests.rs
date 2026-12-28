@@ -78,7 +78,7 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
         hit(b, croissant);
         let rows = b.trace().unwrap()[from..].iter();
         let sources = rows.filter_map(|row| match &row.event {
-            Event::BuffOn { source, key, .. } if key.starts_with("new") => Some(*source),
+            Event::BuffNew { source, key, .. } if key.starts_with("new") => Some(*source),
             _ => None,
         });
         sources.collect::<Vec<_>>()
@@ -149,9 +149,12 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
     assert_eq!(uids(&b, croissant), [kept]);
     assert!(!old.is_empty());
     assert_eq!(b.unit(croissant).atk(), atk);
-    let mut rows = b.trace().unwrap()[from..].iter();
-    let clears = |row: &Record| matches!(&row.event, Event::BuffOn { key, .. } if key == "clears");
-    assert!(!rows.any(clears));
+    let rows = b.trace().unwrap()[from..].iter();
+    let given = rows.filter_map(|row| match row.event {
+        Event::BuffOn3 { buff, .. } => Some(buff),
+        _ => None,
+    });
+    assert!(given.eq([0]));
 }
 
 /// 275AB44 and 26D9620: a buff that has had its finish is an object until the next frame.
@@ -590,6 +593,39 @@ fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
 }
 
 /// Each unit is born, leaves and, if it is an enemy, is recycled once for the battle.
+/// 27DC83C, the first who hears of the end of a unit, logs who it was and the number of its FinishReason.
+#[test]
+fn the_end_of_a_unit_is_logged_with_its_reason() {
+    let (b, croissant, rangers) = neighbours();
+    for (id, key, reason, extra) in [
+        (croissant, "char_201_moeshd", Reason::Withdraw, "4"),
+        (rangers, "char_503_rang", Reason::HpZero, "2"),
+    ] {
+        let mut b = b.clone();
+        let from = b.trace().unwrap().len();
+        let reference = |kind, key: &str, uid| crate::trace::Ref {
+            kind,
+            key: key.into(),
+            uid,
+            side: 0,
+            layer: 0,
+        };
+        let expected = Event::Log {
+            log_type: 3,
+            source: reference(1, key, b.instance_uid(id)),
+            target: reference(0, "-", 0),
+            delta: 0,
+            after: 0,
+            extra: extra.into(),
+            extra2: "-".into(),
+        };
+        b.finish_me(id, reason);
+        let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
+        let logs = rows.filter(|e| matches!(e, Event::Log { .. }));
+        assert_eq!(logs.collect::<Vec<_>>(), [expected]);
+    }
+}
+
 #[test]
 fn the_battle_hears_of_every_unit() {
     use BattleEvent::{EnemyReachedExit, EnemyRecycled, UnitBorn, UnitFinish, UnitPostBorn};

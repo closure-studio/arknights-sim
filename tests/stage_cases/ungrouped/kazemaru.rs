@@ -102,7 +102,7 @@ fn dealt(b: &BattleController) -> Vec<(u32, String)> {
             amount,
             ..
         } => Some(format!("{}", amount / SECOND)),
-        Event::BuffOn {
+        Event::BuffNew {
             uid: OPERATOR, key, ..
         } => Some(format!("on {key}")),
         Event::BuffOff { uid: OPERATOR, .. } => Some("off".into()),

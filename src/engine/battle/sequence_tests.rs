@@ -196,21 +196,22 @@ fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
     let mut found = Vec::new();
     for (i, r) in b.trace().unwrap().iter().enumerate() {
         let row = match &r.event {
-            Event::BuffOn { uid, buff, key, .. } if *uid == own => {
+            Event::BuffNew { uid, buff, key, .. } if *uid == own => {
                 keys.insert(*buff, key.clone());
                 format!("on {key}")
             }
             Event::BuffOff { uid, buff } if *uid == own => format!("off {}", keys[buff]),
-            Event::Effect { uid, .. } if *uid == own => "effect".into(),
-            Event::CastEnd {
+            Event::Effect3 { uid, .. } if *uid == own => "effect".into(),
+            Event::CastEnd3 {
                 uid,
                 reason,
                 before,
                 after,
+                ..
             } if *uid == own => format!("end {reason} {before} {after}"),
             Event::CharState { uid, from, to } if *uid == own => format!("{from} -> {to}"),
             Event::Damage { uid, delta, .. } if *uid == own => format!("hp {delta}"),
-            Event::Cast { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
+            Event::Cast3 { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
             Event::Cancel { uid, .. } if *uid == own => "unchanged".into(),
             _ => continue,
         };
@@ -262,6 +263,20 @@ fn a_group_casts_its_children_one_after_another() {
         (63, "on end".into()),
     ];
     assert_eq!(rows, expected);
+    let own = b.instance_uid(id);
+    let casts = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::Cast3 {
+            uid,
+            target: 0,
+            cooldown,
+            ..
+        } if uid == own => Some((r.frame - FROM, cooldown)),
+        _ => None,
+    });
+    // The group starts after its first child, with its own cooldown still to come (3069038-3069074).
+    let second = 1 << 32;
+    let expected = [(0, ENDLESS), (0, 0), (2, second), (32, second)];
+    assert_eq!(casts.collect::<Vec<_>>(), expected);
     let abilities: Vec<_> = b.unit(id).parts[first..]
         .iter()
         .map(|a| b.ability(a))
@@ -415,7 +430,7 @@ fn an_attack_goes_on_without_the_group() {
         let trace = b.trace().unwrap().iter();
         let own = b.instance_uid(rangers);
         trace
-            .filter(|r| matches!(r.event, Event::Cast { uid, .. } if uid == own))
+            .filter(|r| matches!(r.event, Event::Cast3 { uid, .. } if uid == own))
             .count()
     };
     advance_until(&mut b, |b| casts(b) == 2);
@@ -442,7 +457,12 @@ fn an_attack_goes_on_without_the_group() {
         let rows = b.trace().unwrap()[from..].iter();
         let rows = rows.filter(|r| {
             let state = matches!(r.event, Event::CharState { .. } | Event::EnemyState { .. });
-            state || matches!(r.event, Event::Cast { .. } | Event::Damage { .. })
+            // The group and its children have no target.
+            state
+                || matches!(
+                    r.event,
+                    Event::Cast3 { target: 1.., .. } | Event::Damage { .. }
+                )
         });
         rows.map(|r| format!("{} {:?}", r.frame, r.event))
             .collect::<Vec<_>>()

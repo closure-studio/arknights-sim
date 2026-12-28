@@ -802,13 +802,13 @@ fn trigger_ability_casts_from_modifier_source_to_modifier_target() {
     let from = b.instance_uid(owner);
     let to = b.instance_uid(target);
     assert!(b.trace().unwrap().iter().any(|r| matches!(r.event,
-        Event::Cast { uid, target, .. } if uid == from && target == to)));
+        Event::Cast3 { uid, target, .. } if uid == from && target == to)));
     // A missing target goes to CastToTarget, not to the buff owner. This ability allows a direct cast.
     snap.modifier.target = None;
     assert!(run_as(&mut b, nodes, BUFF, &mut snap));
     assert!(b.ability(&ability).cast.input.is_none());
     assert!(matches!(b.trace().unwrap().last().unwrap().event,
-        Event::Cast { uid, target: 0, .. } if uid == from));
+        Event::Cast3 { uid, target: 0, .. } if uid == from));
 }
 
 /// Chapter 7: a class of its own takes one line in the table and changes neither the events nor what runs the

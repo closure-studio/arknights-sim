@@ -552,6 +552,20 @@ fn a_collider_hits_whom_it_enters_and_ends_at_the_border() {
         let uids = targets.map(|id| b.instance_uid(id));
         let found: Vec<_> = impacts(&b, uid).into_iter().map(|(uid, ..)| uid).collect();
         assert!(found.starts_with(&uids), "{found:?} {uids:?}");
+        let rows = b.trace().unwrap().iter().filter_map(|r| match &r.event {
+            Event::Touch {
+                uid: own,
+                class,
+                index: 1,
+                target,
+            } if *own == uid && class == "TestPart" => Some(Some(*target)),
+            Event::ProjStop3 { uid: own, .. } if *own == uid => Some(None),
+            _ => None,
+        });
+        let rows: Vec<_> = rows.collect();
+        assert!(rows.starts_with(&uids.map(Some)), "{rows:?} {uids:?}");
+        // The border is a contact with nobody (29EE8F8), right before the stop.
+        assert_eq!(rows.ends_with(&[Some(0), None]), !passes, "{rows:?}");
         (far, width)
     };
     let (far, width) = scene(false);

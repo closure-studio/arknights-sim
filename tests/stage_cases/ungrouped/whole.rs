@@ -13,7 +13,7 @@ fn buffs_of(b: &BattleController) -> Vec<(u32, (u32, String))> {
     let mut found = Vec::new();
     for r in b.trace().unwrap() {
         match &r.event {
-            Event::BuffOn { uid, buff, key, .. } => {
+            Event::BuffNew { uid, buff, key, .. } => {
                 keys.insert(*buff, key.clone());
                 found.push((r.frame, (*uid, format!("+{key}"))));
             }
@@ -158,7 +158,8 @@ fn a_withdrawal_in_the_frame_of_the_cast_lets_no_mark_come() {
         replay::advance_to(&mut b, 200);
         assert_eq!(paid(&b, OPERATOR), [150]);
         let left = story(&b, |event| {
-            matches!(event, Event::CharFinish { uid: OPERATOR, .. }).then_some(())
+            matches!(event, Event::Log { log_type: 3, source, .. } if source.uid == OPERATOR)
+                .then_some(())
         });
         assert_eq!(left, leaves.then_some((150, ())).as_slice());
         let found = buffs_of(&b).into_iter();
@@ -239,7 +240,7 @@ fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
     replay::advance_to(&mut b, 700);
     assert_eq!(paid(&b, OPERATOR), [50, 351]);
     let ends = story(&b, |event| match *event {
-        Event::CastEnd {
+        Event::CastEnd3 {
             uid: OPERATOR,
             reason,
             ..

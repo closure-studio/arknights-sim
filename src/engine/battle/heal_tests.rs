@@ -69,10 +69,10 @@ fn log(battle: &BattleController, id: InstanceId, from: u32) -> Vec<(u32, String
     let word = |event: &Event| {
         Some(match *event {
             Event::CharState { uid, from, to } if uid == unit => format!("{from}>{to}"),
-            Event::Cast { uid, .. } if uid == unit => "cast".into(),
-            Event::Effect { uid, .. } if uid == unit => "effect".into(),
+            Event::Cast3 { uid, .. } if uid == unit => "cast".into(),
+            Event::Effect3 { uid, .. } if uid == unit => "effect".into(),
             Event::Damage { .. } => "hp".into(),
-            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::CastEnd3 { uid, reason, .. } if uid == unit => format!("end {reason}"),
             _ => return None,
         })
     };
@@ -142,36 +142,38 @@ fn heals_follow_the_captured_ones() {
         } else {
             String::new()
         };
-        row(0, format!("{entered}3 old_cast {uid} {uid} 10737418240\n"));
-        row(17, format!("9 old_anim_event {uid}\n"));
+        row(
+            0,
+            format!("{entered}3 cast {uid} RangedHeal {uid} 10737418240\n"),
+        );
+        row(17, format!("9 anim_event {uid} RangedHeal\n"));
         row(
             18,
             format!(
-                "7 old_effect {uid} {uid}\n7 allocate {ball} SimpleProjectile\n7 old_launch {ball} {uid} projectile_spot\n"
+                "7 effect {uid} RangedHeal {uid}\n7 allocate {ball} SimpleProjectile\n7 launch {ball} {uid} 0 projectile_spot\n"
             ),
         );
         let [x, y] = [1_074_992_146_u32, 1_075_289_942];
-        row(19, format!("3 old_fly {ball} {x:08x} {y:08x} 143165440\n"));
+        row(19, format!("3 fly {ball} {x:08x} {y:08x} 0 143165440\n"));
         let [x, y] = [1_074_356_709_u32, 1_074_998_437];
-        row(20, format!("3 old_fly {ball} {x:08x} {y:08x} 286330880\n"));
+        row(20, format!("3 fly {ball} {x:08x} {y:08x} 0 286330880\n"));
         row(
             21,
             format!(
                 "3 proj_reached {ball}\n3 damage {uid} {uid} {before} {atk} {delta} {max}\n\
-                 3 old_proj_stop {ball}\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n\
-                 3 fly_end {ball} 429496320\n"
+                 3 proj_stop {ball} 1 429496320\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n"
             ),
         );
         row(
             30,
-            format!("7 old_cast_end {uid} 0 6442455040 6442455040\n"),
+            format!("7 cast_end {uid} RangedHeal 0 6442455040 6442455040\n"),
         );
         cast += 76;
     }
     // Then no one is hurt, and the escape time ran out before the cooldown.
     expected += &format!("F {cast}\n3 char_state {uid} 2 1\n");
     let rows = b.trace().unwrap()[count..].iter();
-    let rows = rows.filter(|r| !matches!(r.event, Event::Search { .. } | Event::Cost { .. }));
+    let rows = rows.filter(|r| !matches!(r.event, Event::Search3 { .. } | Event::Cost { .. }));
     let expected = Trace::parse(&expected).unwrap().records;
     assert_eq!(rows.cloned().collect::<Vec<_>>(), expected);
 }
@@ -445,7 +447,7 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
             run_for(&mut b, launch + 1);
             let left = |b: &BattleController| {
                 let rows = b.trace().unwrap().iter();
-                let mut rows = rows.filter(|r| matches!(r.event, Event::Launch { .. }));
+                let mut rows = rows.filter(|r| matches!(r.event, Event::Launch3 { .. }));
                 rows.next().map(|r| r.frame)
             };
             assert_eq!(left(&b), Some(frame + launch));

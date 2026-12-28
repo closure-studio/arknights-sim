@@ -80,19 +80,20 @@ fn story(b: &BattleController) -> Vec<(u32, String)> {
     let word = |r: &Record| {
         Some(match &r.event {
             Event::Skill { sp, .. } => format!("pay {}", sp >> 32),
-            Event::Cast {
+            Event::Cast3 {
                 uid: CASTER,
                 target,
                 ..
             } => format!("cast {target}"),
-            Event::Effect {
+            Event::Effect3 {
                 uid: CASTER,
                 target,
+                ..
             } => format!("effect {target}"),
-            Event::BuffOn { uid, key, .. } => format!("{key} on {uid}"),
+            Event::BuffNew { uid, key, .. } => format!("{key} on {uid}"),
             Event::BuffOff { uid, .. } => format!("off {uid}"),
             Event::Damage { uid, .. } => format!("hit {uid}"),
-            Event::CastEnd {
+            Event::CastEnd3 {
                 uid: CASTER,
                 reason,
                 ..
@@ -120,10 +121,11 @@ fn a_strike_hits_whoever_is_around_at_its_event() {
         let mut b = battle(&data, &[(cast, 2)]);
         // The stun lasts 2.5 s, of which the first tick is in the next frame.
         replay::advance_to(&mut b, cast + EVENT + 76);
-        let mut expected = vec![(cast, "pay 22".to_owned())];
+        let mut expected = vec![(cast, "cast 0".to_owned()), (cast, "pay 22".to_owned())];
         for uid in targets {
-            // The stun comes before the damage, one target after the other.
-            let hit = ["effect", "stun on", "hit"];
+            // The push, whose buff is over with its start (274D730), and the stun come before the damage, one
+            // target after the other.
+            let hit = ["effect", "moeshd_s_2 on", "off", "stun on", "hit"];
             expected.extend(hit.map(|word| (cast + EVENT, format!("{word} {uid}"))));
             // It shows when the push is over.
             let slides =
@@ -147,8 +149,11 @@ fn a_strike_needs_no_target() {
     let (_root, data) = data(1000, 0);
     let mut b = battle(&data, &[(60, 2)]);
     replay::advance_to(&mut b, 120);
-    let expected = [(60, "pay 22".to_owned()), (60 + LENGTH, "end 0".to_owned())];
-    assert_eq!(story(&b), expected);
+    let expected = [(60, "cast 0"), (60, "pay 22"), (60 + LENGTH, "end 0")];
+    assert_eq!(
+        story(&b),
+        expected.map(|(frame, word)| (frame, word.to_owned()))
+    );
 }
 
 /// Row 26: a stun and a withdrawal, each in the frame before the event of a cast that would hit.
@@ -166,7 +171,8 @@ fn a_strike_that_is_interrupted_hits_no_one() {
         replay::advance_to(&mut b, 200);
         let mut story = story(&b);
         story.retain(|(_, word)| *word != format!("stun on {CASTER}"));
-        let expected = [(142, "pay 22".to_owned()), (last, "end 1".to_owned())];
+        let expected = [(142, "cast 0"), (142, "pay 22"), (last, "end 1")];
+        let expected = expected.map(|(frame, word)| (frame, word.to_owned()));
         assert_eq!(story, expected, "{ops:?}");
     }
 }

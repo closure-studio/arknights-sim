@@ -83,7 +83,7 @@ fn told(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Ve
                 format!("{by} {before} {amount} {delta} {after}")
             }
             Event::Recover { before, after, .. } => format!("share {before} {after}"),
-            Event::BuffOn { key, .. } => format!("on {key}"),
+            Event::BuffNew { key, .. } => format!("on {key}"),
             Event::BuffOff { .. } => "off".into(),
             Event::HpZero { .. } => "zero".into(),
             Event::CharFinish { reason, .. } => format!("finish {reason}"),
@@ -141,9 +141,9 @@ fn matoimaru_outlives_one_lethal_hit_of_each_deployment_as_captured() {
             let row = format!("enemy {before} 2078764173120 {delta} {after}");
             let expected: Vec<String> = match i {
                 8 => vec![
+                    "on gyuki_e_muso[reborn_effect]".into(),
                     "own 4294967296 18028554766464 18024259799168 18028554766464".into(),
                     "share 18028554766464 7211422014044".into(),
-                    "on gyuki_e_muso[reborn_effect]".into(),
                     "off".into(),
                     row,
                 ],
@@ -194,7 +194,7 @@ fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
         .unwrap();
     b.unit_mut(id).hp = Fp::from(5);
     let rows = hit(&mut b, enemy, id);
-    assert_eq!(rows[0], HEAL);
+    assert_eq!(rows[..2], [REBORN, HEAL]);
     assert!(
         !rows.iter().any(|row| row.starts_with("cancel")),
         "{rows:?}"
@@ -251,14 +251,14 @@ fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
     assert_ne!(native, other);
     let rows = told(&mut b, |b| assert!(b.remove_buff(larger)));
     let write = "share 50000 4294967296";
-    assert_eq!(rows, ["off", write, HEAL, LOWER, REBORN, "off"]);
+    assert_eq!(rows, ["off", write, REBORN, HEAL, LOWER, "off"]);
     assert_eq!(b.ability(&attack).cooldown.remaining, native);
     assert!(b.unit(id).buffs.has_ended());
     assert!(told(&mut b, |b| b.finish_buffs(id)).is_empty());
     assert!(!b.unit(id).buffs.has_ended());
 }
 
-/// NewBuff returns, which is the row of its buff, once all that its start brings about is over.
+/// NewBuff returns, which is the last row of its buff, once all that its start brings about is over.
 #[test]
 fn the_row_of_a_buff_whose_start_brings_the_attempt_comes_last() {
     let (mut b, _) = matoimaru(false);
@@ -266,11 +266,16 @@ fn the_row_of_a_buff_whose_start_brings_the_attempt_comes_last() {
     // A quarter of them is left, which is a change beyond the tolerance.
     b.unit_mut(id).hp = Fp::from_raw(80000);
     let lower = buff("lower", &[(Attribute::MaxHp, Op::Multiplier, -0.9)]);
-    let rows = told(&mut b, |b| {
-        b.add_buff(id, None, lower).unwrap();
-    });
-    assert_eq!(rows[0], "share 80000 4294967296");
-    assert_eq!(rows[3..], [REBORN, "off", "on lower"]);
+    let mut made = None;
+    let rows = told(&mut b, |b| made = b.add_buff(id, None, lower).unwrap());
+    assert_eq!(rows[..3], ["on lower", "share 80000 4294967296", REBORN]);
+    let kinds = rows[3..].iter().map(|row| row.split(' ').next().unwrap());
+    assert_eq!(kinds.collect::<Vec<_>>(), ["own", "share", "off"]);
+    let last = Event::BuffOn3 {
+        uid: b.instance_uid(id),
+        buff: made.unwrap().uid,
+    };
+    assert_eq!(b.trace().unwrap().last().unwrap().event, last);
 }
 
 /// The end of a buff can set the HP to zero too, here within the first pass of the container: the pass
@@ -289,7 +294,7 @@ fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
     b.unit_mut(id).hp = Fp::from_raw(50000);
     let from = b.trace().unwrap().len();
     run_for(&mut b, 32);
-    let on = |r: &Record| matches!(&r.event, Event::BuffOn { .. });
+    let on = |r: &Record| matches!(&r.event, Event::BuffNew { .. });
     let off = |r: &Record| match r.event {
         Event::BuffOff { buff, .. } => Some((r.frame, buff)),
         _ => None,

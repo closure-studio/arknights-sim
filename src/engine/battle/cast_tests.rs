@@ -126,7 +126,7 @@ fn an_ability_does_not_start_itself_again() {
     });
     assert!(paid.is_empty(), "{paid:?}");
     let rows = b.trace().unwrap()[from..].iter();
-    let on = rows.filter(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "one"));
+    let on = rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "one"));
     assert_eq!(on.count(), 1);
 }
 

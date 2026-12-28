@@ -43,19 +43,18 @@ fn limited(steps: u32, hp: i32) -> Vec<Record> {
 /// The arrow of Meteor, and its rows and the hits in the frame in which it ends.
 fn end(records: &[Record]) -> (u32, Vec<Event>) {
     let launch = |r: &Record| match r.event {
-        Event::Launch { uid, source, .. } if source == METEOR => Some((r.frame, uid)),
+        Event::Launch3 { uid, source, .. } if source == METEOR => Some((r.frame, uid)),
         _ => None,
     };
     let (frame, shot) = records.iter().find_map(launch).unwrap();
     assert_eq!(frame, LAUNCH);
-    let ends = |r: &&Record| matches!(r.event, Event::FlyEnd { uid, .. } if uid == shot);
+    let ends = |r: &&Record| matches!(r.event, Event::ProjStop3 { uid, .. } if uid == shot);
     let last = records.iter().find(ends).unwrap().frame;
     let own = |e: &Event| match *e {
         Event::ProjReached { uid }
-        | Event::ProjStop { uid }
+        | Event::ProjStop3 { uid, .. }
         | Event::ProjRecycle { uid }
-        | Event::Impact { uid, .. }
-        | Event::FlyEnd { uid, .. } => uid == shot,
+        | Event::Impact { uid, .. } => uid == shot,
         Event::Damage { .. } => true,
         _ => false,
     };
@@ -64,9 +63,9 @@ fn end(records: &[Record]) -> (u32, Vec<Event>) {
     (shot, rows.collect())
 }
 
-fn fly_end(uid: u32, steps: u32) -> Event {
+fn stop(uid: u32, reached: u8, steps: u32) -> Event {
     let time = i64::from(steps) * TICK;
-    Event::FlyEnd { uid, time }
+    Event::ProjStop3 { uid, reached, time }
 }
 
 #[test]
@@ -74,16 +73,15 @@ fn a_projectile_whose_time_is_over_hits_from_where_it_is() {
     const HP: i32 = 100_000;
     let whole = battle(&PREFABS, HP);
     let (uid, arrival) = end(&whole);
-    let [reached, hit, stop, recycle, impact, last] = &arrival[..] else {
+    let [reached, hit, stopped, recycle, impact] = &arrival[..] else {
         panic!("{arrival:?}");
     };
     assert!(matches!(hit, Event::Damage { source: METEOR, .. }));
-    let found = [reached, stop, recycle, last].map(Event::clone);
+    let found = [reached, stopped, recycle].map(Event::clone);
     let own = [
         Event::ProjReached { uid },
-        Event::ProjStop { uid },
+        stop(uid, 1, STEPS),
         Event::ProjRecycle { uid },
-        fly_end(uid, STEPS),
     ];
     assert_eq!(found, own);
     // It arrives one step before its end.
@@ -92,10 +90,10 @@ fn a_projectile_whose_time_is_over_hits_from_where_it_is() {
     // which that projectile lacks a movement: 40-p51-a battle 4, seq 782992-783009.
     for steps in [STEPS, STEPS - 1] {
         let records = limited(steps, HP);
-        let expected = [stop, hit, stop, impact, reached, recycle].map(Event::clone);
+        let stop = &stop(uid, 0, steps);
+        let expected = [stop, hit, impact, reached, recycle].map(Event::clone);
         let (_, rows) = end(&records);
-        assert_eq!(rows[..6], expected, "{steps}");
-        assert_eq!(rows[6..], [fly_end(uid, steps)]);
+        assert_eq!(rows, expected, "{steps}");
         let hits = |r: &&Record| r.event == *hit;
         let frame = records.iter().find(hits).unwrap().frame;
         assert_eq!(frame, LAUNCH + steps);
@@ -109,10 +107,9 @@ fn a_projectile_whose_time_is_over_after_its_target_died_hits_nobody() {
     assert_eq!(records.iter().find(died).unwrap().frame, 54);
     let (uid, rows) = end(&records);
     let expected = [
-        Event::ProjStop { uid },
+        stop(uid, 0, STEPS - 1),
         Event::ProjReached { uid },
         Event::ProjRecycle { uid },
-        fly_end(uid, STEPS - 1),
     ];
     assert_eq!(rows, expected);
 }
@@ -257,7 +254,7 @@ fn first_hit(data: &GameData, prefabs: &PrefabData, turns: &[(u32, Turn)]) -> (b
         }
     }
     replay::advance_to(&mut b, 60);
-    let launch = |r: &Record| matches!(r.event, Event::Launch { source, .. } if source == shooter);
+    let launch = |r: &Record| matches!(r.event, Event::Launch3 { source, .. } if source == shooter);
     let hit = |r: &Record| match r.event {
         Event::Damage { source, amount, .. } => Some((r.frame, source, amount)),
         _ => None,
@@ -381,9 +378,10 @@ fn a_cached_hit_without_a_source_still_brings_the_buffs_of_its_shooter() {
         let (_export, prefabs) = edited(&[SLIME], "skill", SKILL, &skill);
         let mut b = begin(&data, &prefabs, &squad);
         replay::advance_to(&mut b, 400);
-        let mut rows = b.trace().unwrap().iter().map(|r| &r.event);
-        let buff = |e: &&Event| matches!(e, Event::BuffOn { key, .. } if key == "shotst_s_1");
-        let Some(&Event::BuffOn { source, .. }) = rows.find(buff) else {
+        let rows = b.trace().unwrap().iter().map(|r| &r.event);
+        let mut rows = rows.filter(|e| !matches!(e, Event::BuffOn3 { .. }));
+        let buff = |e: &&Event| matches!(e, Event::BuffNew { key, .. } if key == "shotst_s_1");
+        let Some(&Event::BuffNew { source, .. }) = rows.find(buff) else {
             panic!("the skill never hits");
         };
         assert_ne!(source, 0);

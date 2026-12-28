@@ -70,7 +70,7 @@ fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
     assert_eq!(b.enabled_buffs(id, "self", By::Only(Some(id))).count(), 1);
     let sources: Vec<_> = events(&b)
         .filter_map(|row| match row {
-            Event::BuffOn { source, key, .. } if key == "deck" || key == "self" => Some(*source),
+            Event::BuffNew { source, key, .. } if key == "deck" || key == "self" => Some(*source),
             _ => None,
         })
         .collect();

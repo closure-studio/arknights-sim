@@ -146,6 +146,7 @@ fn d2_counter_changes_only_the_state_counter_and_uids() {
             | Event::Tick { uid, .. }
             | Event::Finish { uid, .. }
             | Event::Recycle { uid, .. } => *uid += 47,
+            Event::Log { source, .. } if source.uid != 0 => source.uid += 47,
             Event::Start { .. }
             | Event::Cost { .. }
             | Event::Card { .. }

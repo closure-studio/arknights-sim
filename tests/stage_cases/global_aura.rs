@@ -119,7 +119,7 @@ fn story(b: &BattleController) -> Vec<(u32, String)> {
     let mut story = Vec::new();
     for r in b.trace().unwrap() {
         match &r.event {
-            Event::BuffOn {
+            Event::BuffNew {
                 uid,
                 buff,
                 source,
@@ -320,7 +320,7 @@ fn a_dead_operator_gives_its_global_aura_to_no_one() {
     }
     let fallen = |b: &BattleController| {
         let mut rows = b.trace().unwrap().iter();
-        let row = rows.find(|r| matches!(r.event, Event::CharFinish { .. }));
+        let row = rows.find(|r| matches!(r.event, Event::Log { log_type: 3, .. }));
         row.map(|r| r.frame)
     };
     let specter = (SPECTER, 1, (3, 5), 1);

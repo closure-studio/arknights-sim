@@ -121,9 +121,11 @@ fn an_enemy_recovers_in_the_tick_of_its_exit_but_not_after_its_end() {
         b.on_tick(|_, _| {});
         let word = |e: &Event| match e {
             Event::Recover { .. } => Some("recover"),
-            Event::Finish { .. } => Some("finish"),
+            Event::Log {
+                log_type: 3, extra, ..
+            } if extra == "1" => Some("finish"),
+            Event::Log { log_type: 3, .. } => Some("death"),
             Event::Tick { .. } => Some("tick"),
-            Event::Death { .. } => Some("death"),
             _ => None,
         };
         let since = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
@@ -192,7 +194,7 @@ fn the_limits_reach_the_interval_the_speed_and_the_damage() {
             &[BLOCKER],
         );
         let cast = records.iter().find_map(|r| match r.event {
-            Event::Cast {
+            Event::Cast3 {
                 uid: ENEMY,
                 cooldown,
                 ..

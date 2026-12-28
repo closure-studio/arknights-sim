@@ -221,7 +221,7 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
     let hp = b.unit(enemy).hp;
     let launches = |b: &BattleController| {
         let rows = b.trace().unwrap().iter();
-        rows.filter(|r| matches!(r.event, Event::Launch { .. }))
+        rows.filter(|r| matches!(r.event, Event::Launch3 { .. }))
             .count()
     };
     let cancels = |b: &BattleController| {
@@ -258,7 +258,7 @@ fn heal_in_flight() -> (BattleController, InstanceId, InstanceId) {
     b.unit_mut(ids[1]).hp = Fp::from(100);
     let launched = |b: &BattleController| {
         let mut rows = b.trace().unwrap().iter();
-        rows.any(|r| matches!(r.event, Event::Launch { .. }))
+        rows.any(|r| matches!(r.event, Event::Launch3 { .. }))
     };
     advance_until(&mut b, launched);
     (b, ids[0], ids[1])
@@ -270,7 +270,7 @@ fn arrivals(b: &mut BattleController, unit: u32) -> Vec<String> {
     run_for(b, 10);
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|r| match &r.event {
-        Event::BuffOn {
+        Event::BuffNew {
             uid, source, key, ..
         } if *uid == unit => Some(format!("{key} of {source}")),
         Event::Damage { uid, .. } if *uid == unit => Some("hp".into()),
@@ -364,7 +364,9 @@ fn bubble_weakens_whoever_hits_her_as_long_as_it_is_an_object() {
         let from = b.trace().unwrap().len();
         struck(b, source, bubble, Fp::from(300), DamageType::Physical);
         let mut rows = b.trace().unwrap()[from..].iter();
-        rows.any(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "bubble_t_1[atk_down]"))
+        rows.any(
+            |r| matches!(&r.event, Event::BuffNew { key, .. } if key == "bubble_t_1[atk_down]"),
+        )
     };
     let mut gone = b.clone();
     assert!(!hit(&mut gone, None));
@@ -458,7 +460,7 @@ fn an_aura_needs_two_living_operators() {
                 }
             });
         }
-        let on = |r: &&Record| r.frame == 690 && matches!(r.event, Event::BuffOn { .. });
+        let on = |r: &&Record| r.frame == 690 && matches!(r.event, Event::BuffNew { .. });
         assert_eq!(b.trace().unwrap().iter().filter(on).count(), entered);
     }
 }
@@ -491,7 +493,7 @@ fn started(
     act(b);
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|r| match &r.event {
-        Event::BuffOn { buff, key, .. } => Some((*buff, key.clone())),
+        Event::BuffNew { buff, key, .. } => Some((*buff, key.clone())),
         _ => None,
     });
     rows.collect()
@@ -612,7 +614,7 @@ fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
     let mut rows = Vec::new();
     for (i, r) in b.trace().unwrap().iter().enumerate() {
         let row = match &r.event {
-            Event::BuffOn {
+            Event::BuffNew {
                 uid: on, buff, key, ..
             } if *on == uid => {
                 keys.insert(*buff, key.clone());
@@ -639,7 +641,7 @@ fn a_mode_outlasts_the_attempt_that_the_end_of_its_buff_brings() {
     assert_eq!(b.unit(croissant).mode, 1);
     let started = started(&mut b, |b| b.finish_buffs(croissant));
     let last = b.trace().unwrap().iter().filter_map(|r| match &r.event {
-        Event::BuffOn { buff, key, .. } if key == "next" => Some(*buff),
+        Event::BuffNew { buff, key, .. } if key == "next" => Some(*buff),
         _ => None,
     });
     let next = last.last().unwrap();
@@ -648,8 +650,8 @@ fn a_mode_outlasts_the_attempt_that_the_end_of_its_buff_brings() {
 }
 
 /// Without one that averts it, Clear finishes the buff in its turn (275A540, 275AAE4), once the state
-/// machine has stopped, and its second mark is no row. The rest is as in the withdrawal of 93-p56b
-/// battle 4 #1718125-68.
+/// machine has stopped. Its second mark has a row as well, as no nodes before its finish have been told of
+/// the first (2741A78). The rest is as in the withdrawal of 93-p56b battle 4 #1718125-68.
 #[test]
 fn a_mode_goes_back_only_with_the_buffs_of_a_unit_that_its_end_kills() {
     let (_, _, rows) = end_of_a_mode(false);
@@ -657,6 +659,7 @@ fn a_mode_goes_back_only_with_the_buffs_of_a_unit_that_its_end_kills() {
         "off mode",
         "zero",
         "die",
+        "off mode",
         "on moeshd_t_1[self]",
         "off moeshd_t_1[self]",
     ];
@@ -684,6 +687,18 @@ fn the_ended_buffs_finish_before_the_attempt_writes_the_hp() {
     assert_ne!(unit.hp / max * max, unit.hp);
 }
 
+/// What each NewBuff that ends within `act` returns, 0 for none.
+fn returned(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Vec<u32> {
+    let from = b.trace().unwrap().len();
+    act(b);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| match r.event {
+        Event::BuffOn3 { buff, .. } => Some(buff),
+        _ => None,
+    });
+    rows.collect()
+}
+
 /// The rows of the buffs and of the HP of `id` that `act` writes.
 fn changes(
     b: &mut BattleController,
@@ -694,7 +709,7 @@ fn changes(
     act(b);
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|r| match &r.event {
-        Event::BuffOn { uid, key, .. } if *uid == own => Some(format!("on {key}")),
+        Event::BuffNew { uid, key, .. } if *uid == own => Some(format!("on {key}")),
         Event::BuffOff { uid, buff } if *uid == own => Some(format!("off {buff}")),
         Event::Recover { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
         Event::HpZero { uid, .. } if *uid == own => Some("zero".into()),
@@ -797,7 +812,7 @@ fn a_removal_by_key_leaves_a_buff_that_comes_in_it() {
     assert_eq!(left, [uids.last().unwrap() + 1]);
 }
 
-/// The first end can kill, and Clear then ends the others.
+/// The first end can kill, and Clear then ends all, that one as well as it is not marked yet (2741AA4-AAC).
 #[test]
 fn a_unit_can_die_in_a_removal_by_key() {
     let (mut b, croissant, _) = neighbours();
@@ -814,7 +829,7 @@ fn a_unit_can_die_in_a_removal_by_key() {
     });
     assert_eq!(rows[0], format!("off {first}"));
     let ends = rows.iter().filter(|row| row.starts_with("off"));
-    let expected = [first, talent, second].map(|uid| format!("off {uid}"));
+    let expected = [first, talent, first, second].map(|uid| format!("off {uid}"));
     assert_eq!(ends.collect::<Vec<_>>(), expected.each_ref());
     assert_eq!(b.operators().count(), 1);
 }
@@ -1099,7 +1114,7 @@ fn a_list_of_nodes_runs_by_the_rules_of_run_actions() {
         let ran = rows.filter_map(|r| match r.event {
             Event::Draw { .. } => Some("draw"),
             Event::CostMod { .. } => Some("cost"),
-            Event::BuffOn { .. } => Some("buff"),
+            Event::BuffNew { .. } => Some("buff"),
             _ => None,
         });
         (ran.collect::<Vec<_>>(), result)
@@ -1296,8 +1311,8 @@ fn of_two_buffs_that_can_consume_an_attempt_the_first_does() {
 fn a_start_goes_on_after_a_heal_of_something_only() {
     for (share, free, rows) in [
         (0., false, &["on next"][..]),
-        (1., false, &["on a", "on b", "on next"]),
-        (1., true, &["on a", "on b", "on next"]),
+        (1., false, &["on next", "on a", "on b"]),
+        (1., true, &["on next", "on a", "on b"]),
     ] {
         let (mut b, croissant, _) = neighbours();
         if free {
@@ -1313,7 +1328,7 @@ fn a_start_goes_on_after_a_heal_of_something_only() {
     }
 }
 
-/// NewBuff lists a buff and gives it its UID before its start, and returns after it (274D608-274D7BC).
+/// NewBuff lists a buff and gives it its UID and its row before its start, and returns after it (274D608-274D7BC).
 #[test]
 fn a_buff_comes_after_those_that_its_start_brings_but_is_numbered_before_them() {
     let (mut b, croissant, _) = neighbours();
@@ -1322,10 +1337,13 @@ fn a_buff_comes_after_those_that_its_start_brings_but_is_numbered_before_them() 
         BuffEvent::BuffStart,
         vec![create("a"), create("b")],
     );
-    let mut first = 0;
-    let started = started(&mut b, |b| first = b.put(croissant, None, outer));
-    let rows = [(first + 1, "a"), (first + 2, "b"), (first, "outer")];
+    let (mut first, mut back) = (0, vec![]);
+    let started = started(&mut b, |b| {
+        back = returned(b, |b| first = b.put(croissant, None, outer));
+    });
+    let rows = [(first, "outer"), (first + 1, "a"), (first + 2, "b")];
     assert_eq!(started, rows.map(|(uid, key)| (uid, key.to_owned())));
+    assert_eq!(back, [first + 1, first + 2, first]);
     let uids = uids(&b, croissant);
     assert_eq!(uids[uids.len() - 3..], [first, first + 1, first + 2]);
 }
@@ -1345,29 +1363,32 @@ fn a_buff_consumes_the_attempt_that_its_own_next_buff_brings() {
     let kept = b.put(croissant, None, with(buff("kept", &[]), &lists));
     b.unit_mut(croissant).hp = Fp::from(1);
     let rows = lethal(&mut b, croissant);
-    let expected = ["on next".into(), format!("off {kept}"), "on next".into()];
+    let expected = ["on next".into(), "on next".into(), format!("off {kept}")];
     assert_eq!(rows, expected);
     assert_eq!(b.unit(croissant).hp, Fp::from(1));
     assert_eq!(lethal(&mut b, croissant)[0], "zero");
 }
 
-/// A buff that is still in its start when its unit dies has no row, and neither has its end: NewBuff
-/// returns none (274D72C-BC).
+/// A buff that is still in its start when its unit dies ends with the others, and NewBuff returns none
+/// (274D72C-BC).
 #[test]
 fn a_unit_can_die_in_the_start_of_a_buff() {
     let (mut b, croissant, _) = neighbours();
     let larger = buff("larger", &[(Attribute::MaxHp, Op::Addition, 1e9)]);
-    b.add_buff(croissant, None, larger).unwrap();
+    let larger = b.add_buff(croissant, None, larger).unwrap().unwrap().uid;
     b.unit_mut(croissant).hp = Fp::from(1);
     let mut lower = new("lower", BuffEvent::BuffStart, vec![]);
     (lower.modifiers, lower.grouped) = (vec![(Attribute::MaxHp, Op::FinalScaler, 1e-9)], true);
     let start = vec![give("BUFF_OWNER", lower), heal(1.)];
     let outer = passive("outer", BuffEvent::BuffStart, start);
-    let mut uid = 0;
-    let rows = changes(&mut b, croissant, |b| uid = b.put(croissant, None, outer));
-    assert_eq!(rows[..3], ["hp 0", "on lower", "zero"]);
-    assert!(rows.contains(&format!("off {}", uid + 1)));
-    assert!(!rows.contains(&"on outer".into()) && !rows.contains(&format!("off {uid}")));
+    let mut back = vec![];
+    let rows = changes(&mut b, croissant, |b| {
+        back = returned(b, |b| _ = b.put(croissant, None, outer));
+    });
+    assert_eq!(rows[..4], ["on outer", "on lower", "hp 0", "zero"]);
+    let ends = [1, larger, larger + 1, larger + 2].map(|uid| format!("off {uid}"));
+    assert_eq!(rows[4..], ends);
+    assert_eq!(back, [larger + 2, 0]);
     assert_eq!(b.operators().count(), 1);
 }
 
@@ -1387,12 +1408,12 @@ fn a_buff_starts_on_a_dead_enemy_too() {
             b.put(enemy, None, outer);
         });
         let started: Vec<_> = started.into_iter().map(|(_, key)| key).collect();
-        assert_eq!(started, ["a", "outer"], "dead: {dead}");
+        assert_eq!(started, ["outer", "a"], "dead: {dead}");
     }
 }
 
-/// OverrideGroup._DoAddInternal 274C900: the refused one has a UID (273F160 comes before) and no row, and
-/// its finish follows its start (274D7B4).
+/// OverrideGroup._DoAddInternal 274C900: the refused one has a UID and its row (273F160 comes before), NewBuff
+/// returns none, and its finish follows its start (274D7B4).
 #[test]
 fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     let (mut b, croissant, rangers) = neighbours();
@@ -1401,17 +1422,13 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
         only.edit().limits.kind = OverrideType::Unique;
         only
     };
-    let give = |b: &mut BattleController, id, key: &str| {
-        let started = started(b, |b| {
-            b.put(id, None, only(key));
-        });
-        started.into_iter().map(|(uid, _)| uid).collect::<Vec<_>>()
-    };
+    let give =
+        |b: &mut BattleController, id, key: &str| returned(b, |b| _ = b.put(id, None, only(key)));
     let first = give(&mut b, croissant, "only")[0];
-    assert!(give(&mut b, croissant, "only").is_empty());
+    assert_eq!(give(&mut b, croissant, "only"), [0]);
     assert_eq!(give(&mut b, croissant, "other"), [first + 2]);
     assert_eq!(give(&mut b, rangers, "only"), [first + 3]);
-    assert!(give(&mut b, croissant, "only").is_empty());
+    assert_eq!(give(&mut b, croissant, "only"), [0]);
     assert!(b.remove_buff_by_key(croissant, "only"));
     assert!(keyed(&b, croissant, "only").is_empty());
     assert_eq!(give(&mut b, croissant, "only"), [first + 5]);
@@ -1421,7 +1438,8 @@ fn a_unique_buff_comes_again_only_after_the_first_has_gone() {
     let started = started(&mut b, |b| {
         b.put(croissant, None, refused);
     });
-    assert_eq!(started, [(first + 7, "finish".to_owned())]);
+    let rows = [(first + 6, "only"), (first + 7, "finish")];
+    assert_eq!(started, rows.map(|(uid, key)| (uid, key.to_owned())));
     assert_eq!(keyed(&b, croissant, "only"), [first + 5]);
 }
 
@@ -1522,7 +1540,7 @@ fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
         let mut rows = changes(&mut b, id, |b| {
             b.add_buff(id, None, half).unwrap();
         });
-        assert_eq!(rows.pop().unwrap(), "on half");
+        assert_eq!(rows.remove(0), "on half");
         assert_eq!(rows.remove(0), format!("hp {}", Fp::from(1).raw_value()));
         assert_eq!(rows, if first { ended(uids[0]) } else { vec![] });
         assert_eq!(b.unit(id).hp, Fp::from(1));
@@ -1562,7 +1580,7 @@ fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
     let rows = lethal(&mut b, id);
     assert_eq!(
         rows,
-        ["on next".into(), format!("off {kept}"), "on next".into()]
+        ["on next".into(), "on next".into(), format!("off {kept}")]
     );
     assert_eq!(b.unit(id).hp, Fp::from(1));
 }
@@ -1576,6 +1594,6 @@ fn a_heal_that_wraps_changes_nothing() {
     let rows = changes(&mut b, id, |b| {
         b.put(id, None, outer);
     });
-    assert_eq!(rows, ["on a", "on outer"]);
+    assert_eq!(rows, ["on outer", "on a"]);
     assert_eq!(b.unit(id).hp, Fp::from(7));
 }
