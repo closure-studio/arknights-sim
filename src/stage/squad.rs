@@ -521,6 +521,59 @@ fn unique_id(counter: &mut u32, inst: i32, side: PlayerSide, token: bool, assist
             0x8000_0000
         }
 }
+impl GameData {
+    /// Resolve a default-side replay slot without loading combat prefabs. Only the low 20
+    /// instance bits survive replay conversion; never infer a host from a truncated id.
+    pub fn replay_token_card(
+        &self,
+        m: &Member,
+        skill_id: Option<&str>,
+    ) -> std::result::Result<Option<u32>, LoadError> {
+        Log::load(|log| {
+            let file = &self.members.character_file;
+            let inst = (m.card & 0x000f_ffff) as i32;
+            let mut counter = 0;
+            let side = PlayerSide::Default;
+            if inst == 0 || m.card != unique_id(&mut counter, inst, side, false, false) {
+                return Err(m.reject(log, file, "card", Data("require a reversible player card")));
+            }
+            let host = self.members.convert(log, m, file, Default::default())?;
+            let selected = host.parameters.skill.as_ref().map(|s| {
+                let super::Source::Skill { id, .. } = &s.board.source else {
+                    unreachable!()
+                };
+                id.as_str()
+            });
+            if matches!(host.profession, "TRAP" | "TOKEN") || selected != skill_id {
+                return Err(m.reject(
+                    log,
+                    file,
+                    "skillId",
+                    Data("require the operator's selected skill"),
+                ));
+            }
+            let Some(character) = host.token_key else {
+                return Ok(None);
+            };
+            let card = unique_id(&mut counter, inst, side, true, false);
+            let token = Member {
+                card,
+                character,
+                ..m.clone()
+            };
+            let options = super::parameters::Conversion {
+                token: true,
+                ..Default::default()
+            };
+            let row = self.members.convert(log, &token, file, options)?;
+            if row.profession != "TOKEN" {
+                return Err(m.reject(log, file, "tokenKey", Data("require a token of the member")));
+            }
+            Ok(Some(card))
+        })
+    }
+}
+
 /// Reads the slots, adds the `enemies` that they bring, collects the closure of all halves and enemies, and only then links their combat graphs.
 pub(super) fn fighters(
     log: &Log,
