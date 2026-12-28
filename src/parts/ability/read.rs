@@ -569,7 +569,12 @@ fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ra
     })
 }
 fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
-    r.flags(Abilities, &[("_splitDamage", 0)]);
+    let split = if ranged {
+        r.flags(Abilities, &[("_splitDamage", 0)]);
+        false
+    } else {
+        r.truth("_splitDamage")?
+    };
     let mut refresh_target = None;
     if !ranged {
         let field = "_refreshInputTargetTrigger";
@@ -580,7 +585,7 @@ fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
             r.ignore(Unused::Native, &[field]);
         }
     }
-    Ok(Arc::new(attack::MultiAttack {
+    let attack = attack::MultiAttack {
         base: read(r)?,
         additional: r.whole("_additionalTimes")?,
         delta: r.real("_triggerDelta")?,
@@ -598,7 +603,24 @@ fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
         } else {
             Fp::from_float(r.real("_minPostDelay")?)
         },
-    }))
+    };
+    if split {
+        r.check(
+            (0..i32::MAX).contains(&attack.additional),
+            "_additionalTimes",
+            Data("require a positive representable split count"),
+        );
+        r.flags(Abilities, &[("_allowNoTarget", 0)]);
+        let source = r.whole("_selectTargetSource")?;
+        r.check(
+            source != 0,
+            "_selectTargetSource",
+            Abilities("require a target for split damage"),
+        );
+        Ok(Arc::new(attack::SplitMelee(attack)))
+    } else {
+        Ok(Arc::new(attack))
+    }
 }
 
 pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {

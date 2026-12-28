@@ -144,6 +144,94 @@ fn emitter_draws_after_hit_rate_and_compares_keys_not_raw_names() {
     }
 }
 
+/// 301CDC8, 29D28FC: defense is applied once; only the first segment counts for hit SP.
+#[test]
+fn split_melee_reuses_the_first_modifier_until_the_next_cast() {
+    let from = (Character, "char_237_gravel", "MultiMeleeAttack");
+    let unsplit = changed(from, from.2, &[("_splitDamage", json!(0))]);
+    let extra = changed(from, from.2, &[("_extraDamageType", json!(3))]);
+    for (own, expected) in [
+        (&*SHIPPED, &[(30, false), (30, true), (40, false)][..]),
+        (&unsplit, &[(60, false), (80, false), (80, false)]),
+        (
+            &extra,
+            &[
+                (100, false),
+                (30, false),
+                (100, false),
+                (30, true),
+                (100, false),
+                (40, false),
+            ],
+        ),
+    ] {
+        let (mut b, id, target) = both();
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(100), true);
+        b.overwrite_raw(target, Attribute::Def, Fp::from(40), true);
+        let a = attach_of(own, &mut b, id, from, &[]);
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let seen = hits.clone();
+        let listener: Listener = Arc::new(move |_, (_, arg)| {
+            if let Arg::Modifier(m) = arg {
+                seen.lock().unwrap().push((m.value(), m.ignore_for_sp));
+            }
+        });
+        b.unit_mut(target)
+            .events
+            .listen(UnitEvent::TakeDamage, false, &listener);
+        strike(&mut b, &a, target);
+        b.overwrite_raw(target, Attribute::Def, Fp::from(20), true);
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        frames(&mut b, 1);
+        strike(&mut b, &a, target);
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|&(n, skip)| (Fp::from(n), skip))
+            .collect();
+        assert_eq!(*hits.lock().unwrap(), expected);
+    }
+}
+
+/// 301C1E8, 29D2A04: reattaching binds the new node, but the divisor is from the first attach.
+#[test]
+fn split_melee_calculates_a_new_target_even_on_a_later_segment() {
+    let from = (Character, "char_237_gravel", "MultiMeleeAttack");
+    let (mut b, _, [_, _, first, other]) = crowd();
+    let id = b.operators().next().unwrap().0;
+    let a = attach(&mut b, id, from, &[("times", 3.)]);
+    b.detach_ability(&a);
+    b.give_ability(&a, id, &data(&[("atk_scale", 2.)]));
+    b.attach_ability(&a, id, false);
+    b.overwrite_raw(id, Attribute::Atk, Fp::from(60), true);
+    b.overwrite_raw(first, Attribute::Def, Fp::from(30), true);
+    b.overwrite_raw(other, Attribute::Def, Fp::from(60), true);
+    strike(&mut b, &a, first);
+    let before = b.unit(other).hp;
+    let ptr = ObjectPtr::new(&b, other);
+    b.ability_mut(&a).cast.targets.push(ptr);
+    b.emit(UnitEvent::Attack, id, Arg::Nothing);
+    frames(&mut b, 1);
+    assert_eq!(before - b.unit(other).hp, Fp::from(20));
+}
+
+#[test]
+fn split_melee_refuses_bad_counts_and_does_not_enable_ranged_splitting() {
+    let melee = (Character, "char_237_gravel", "MultiMeleeAttack");
+    let ranged = (Enemy, "enemy_1586_suiy", "MultiRangedAttack");
+    for (from, field, value) in [
+        (melee, "_additionalTimes", -1),
+        (melee, "_additionalTimes", i32::MAX),
+        (melee, "_splitDamage", 2),
+        (melee, "_allowNoTarget", 1),
+        (melee, "_selectTargetSource", 0),
+        (ranged, "_splitDamage", 1),
+    ] {
+        let own = changed(from, from.2, &[(field, json!(value))]);
+        let bad = own.ability(from.0, from.1, from.2).err().unwrap();
+        assert!(bad.to_string().contains(field), "{bad}");
+    }
+}
+
 fn attack_speed(b: &BattleController, id: InstanceId) -> Fp {
     b.unit(id).get(Attribute::AttackSpeed)
 }
