@@ -182,6 +182,7 @@ const KINDS: &[&str] = &[
     "node56",
     "list57",
     "node57",
+    "gate57",
     "return57",
     "child57",
     "childOut57",
@@ -817,6 +818,8 @@ const SP: u32 = 1;
 const CLEAR: &str = "ClearCharacterSp";
 /// FinishReason of a cast whose target is gone before its spell.
 const LOST: u32 = 3;
+/// FinishReason of a cast that something else has cut.
+const INTERRUPTED: u32 = 1;
 
 /// OnTick 29E7180: StopMe (29E22F4) recycles at once a projectile whose time is over or whose source is
 /// gone, whether or not it has reached its target.
@@ -1144,7 +1147,8 @@ struct UnitSkill<'a> {
     sp_seq: u64,
 }
 
-/// 30AB660: the selected attack starts the group, whose callback ends before the child returns.
+/// 30AB660: the selected attack starts the group, whose callback ends before the child returns. But the
+/// end of an interrupted group interrupts its child (30AC268), which then returns first.
 fn selected_attack<'a>(
     b: &'a Battle,
     slot: &Row,
@@ -1169,11 +1173,15 @@ fn selected_attack<'a>(
         return Ok(false);
     }
     // A reentrant cast starts just before the previous pair returns (120-r2a.4 #441574).
-    let after = if let Some((first, last)) = pending.last() {
-        if first.at() != group.at() || first.get(5)? != parent || last.get(5)? != child {
+    let after = if let Some((own, sub)) = pending.last() {
+        if own.at() != group.at()
+            || own.get(5)? != parent
+            || sub.get(5)? != child
+            || sub.seq() < own.seq()
+        {
             return Ok(false);
         }
-        last.seq()
+        sub.seq()
     } else {
         group.seq()
     };
@@ -1185,15 +1193,17 @@ fn selected_attack<'a>(
     let (Some(first), Some(last)) = (pair.next(), pair.next()) else {
         return Ok(false);
     };
+    let cut = first.get(5)? == child && first.num::<u32>(7)? == INTERRUPTED;
+    let (own, sub) = if cut { (last, first) } else { (first, last) };
     if !in_battle(last)
-        || first.get(5)? != parent
-        || last.get(5)? != child
+        || own.get(5)? != parent
+        || sub.get(5)? != child
         || first.at() != last.at()
         || first.get(7)? != last.get(7)?
     {
         return Ok(false);
     }
-    pending.push((first, last));
+    pending.push((own, sub));
     Ok(true)
 }
 
@@ -1523,7 +1533,7 @@ impl<'a> UnitSkill<'a> {
         let interrupted = if let Some(payment) = skill.payment {
             skill.grants.is_empty()
                 && matches!(updates, 0 | 1)
-                && row.num::<u32>(7)? == 1
+                && row.num::<u32>(7)? == INTERRUPTED
                 && (updates != 0 || row.str(9)? == row.str(11)?)
                 && interrupted_grant(b, row, uid, payment, in_battle)?.is_some_and(|time| {
                     if updates == 0 {
@@ -1691,6 +1701,29 @@ impl<'a> Calls<'a> {
         Ok(())
     }
 
+    /// CheckExecute has let the node run or not (33774D4), and one that does not run has no `return57`.
+    fn gate(&mut self, b: &Battle, row: &Row) -> Result<()> {
+        let name = row.slice(5..7)?;
+        let call = self.0.last().map(|&(call, _)| call);
+        let call = call.filter(|call| call.kind() == "node57" && json!(call.0[5..7]) == name);
+        let Some(call) = call else {
+            return Ok(());
+        };
+        let runs = row.num::<u8>(8)?;
+        let returns =
+            || (b.rows("return57").iter()).any(|end| end.slice(5..7).ok().as_ref() == Some(&name));
+        row.check(
+            row.seq() == call.seq() + 1
+                && row.at() == call.at()
+                && (runs == 1 || runs == 0 && !returns()),
+            format_args!("expected whether the node of seq {} runs", call.seq()),
+        )?;
+        if runs == 0 {
+            self.0.pop();
+        }
+        Ok(())
+    }
+
     /// Any other node ends here too, and leaves the innermost call as it is.
     fn leave(&mut self, row: &Row) -> Result<()> {
         let name = row.slice(5..7)?;
@@ -1735,6 +1768,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
         "buff56",
         "replace55",
         "node57",
+        "gate57",
         "return57",
         "child57",
         "childOut57",
@@ -1758,6 +1792,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 }
             }
             "node57" => calls.enter(row)?,
+            "gate57" => calls.gate(b, row)?,
             "return57" | "childOut57" => calls.leave(row)?,
             // Both attack groups report their own slot only after their chosen child starts.
             "castSlot"
@@ -3202,6 +3237,99 @@ mod tests {
         let text = projected(1442, &rows).unwrap();
         assert_eq!(text.matches("cast_end 590").count(), 4);
         refused(&rows[..10], "without a child");
+    }
+
+    /// 120-r2b battle 8: the end of an interrupted group interrupts its child.
+    #[test]
+    fn an_interrupted_group_ends_after_its_child() {
+        let rows = [
+            r#"[1104068,8,1730,3,"castSlot",1391,0,110,21,[],"MeleeAttack"]"#,
+            r#"[1104071,8,1730,3,"cast",110,"MeleeAttack",1391,1396,1,1,1730,"12025908224"]"#,
+            r#"[1104072,8,1730,3,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1104170,8,1745,7,"effect",110,1391,1396]"#,
+            r#"[1104189,8,1747,5,"castEnd",110,1391,1,0,"0",1,"0"]"#,
+            r#"[1104190,8,1747,5,"castEnd",109,1391,1,0,"9592095744",1,"9592095744"]"#,
+        ];
+        assert_eq!(
+            projected(1747, &rows).unwrap(),
+            "F 1730\n3 cast 1391 1396 12025908224\nF 1745\n7 effect 1391 1396\n\
+             F 1747\n5 cast_end 1391 1 0 0\n5 cast_end 1391 1 9592095744 9592095744\n"
+        );
+        // No other reason ends the child first, and both rows are of one unit, step and reason.
+        for (ends, from, to) in [
+            (4..6, "1391,1,", "1391,0,"),
+            (4..6, "1391,1,", "1391,3,"),
+            (4..5, "1391,1,", "1391,0,"),
+            (5..6, "1391,1,", "1391,0,"),
+            (5..6, "1391,1,", "1392,1,"),
+            (5..6, "1747,5", "1747,7"),
+        ] {
+            let mut other = rows.map(String::from);
+            for row in &mut other[ends] {
+                assert!(row.contains(from));
+                *row = row.replace(from, to);
+            }
+            refused(&other.each_ref().map(String::as_str), "without a child");
+        }
+        refused(&rows[..5], "without a child");
+        // A second cast in the step of the ends cannot use the end of the group again.
+        let first = [rows[0], rows[1], rows[2]].map(|row| row.replace("1730", "1747"));
+        let first = first.map(|row| row.replace("1747,3,", "1747,5,"));
+        let again = [("068,", "073,"), ("071,", "074,"), ("072,", "075,")];
+        let again: [_; 3] = std::array::from_fn(|i| first[i].replacen(again[i].0, again[i].1, 1));
+        let last = rows[4].replace("1104189", "1104191");
+        let calls = first.iter().chain(&again).map(String::as_str);
+        let ends = [rows[4], rows[5], &last];
+        let repeated: Vec<_> = calls.chain(ends).collect();
+        refused(
+            &repeated,
+            "seq 1104075 castSlot: group attack without a child",
+        );
+    }
+
+    /// 120-r2b battle 7: the condition stops a node of UID 1224, and UID 1241 casts 118 updates later.
+    #[test]
+    fn a_node_that_does_not_run_casts_nothing() {
+        let rows = [
+            r#"[1007510,7,2143,3,"node57",1007503,2,"TriggerAbility",41,0,63,1224,1224]"#,
+            r#"[1007511,7,2143,3,"gate57",1007503,2,1,0]"#,
+            r#"[1008723,7,2250,3,"sp52",1241,"0x800000000"]"#,
+            r#"[1008893,7,2261,3,"sp52",1241,"0x100000000"]"#,
+            r#"[1008894,7,2261,3,"damage",1241,"6927782248448","0",1241,"30064771072",1,2,0,0,"30064771072","30064771072",1,"-30064771072",0,"6927782248448","0"]"#,
+            r#"[1008895,7,2261,3,"abilityIn","DoAttach",1241,204,56,0,0,"0"]"#,
+            r#"[1008896,7,2261,3,"replace55",1241,204,"Heal","4294967296","10200546987","0",null]"#,
+            r#"[1008897,7,2261,3,"castSlot",1241,0,204,56,[],"Heal"]"#,
+            r#"[1008898,7,2261,3,"cast",204,"Heal",1241,1224,0,1,2261,"10200546987"]"#,
+            r#"[1009118,7,2277,7,"effect",204,1241,1224]"#,
+            r#"[1009422,7,2291,7,"abilityIn","DoDetach",1241,204,56,0,0,"5917514242"]"#,
+            r#"[1009423,7,2291,7,"castEnd",204,1241,0,0,"5917514242",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(2291, &rows).unwrap(),
+            "F 2261\n3 skill 1241 34359738368\n3 cast 1241 1224 10200546987\n\
+             F 2277\n7 effect 1241 1224\nF 2291\n7 cast_end 1241 0 5917514242 0\n"
+        );
+        // Without its own gate, or with one that lets it run, the node still runs.
+        let within = "ability 204 of uid 1241 casts within seq 1007510 of uid 1224";
+        refused(&[&rows[..1], &rows[2..]].concat(), within);
+        let gate = "expected whether the node of seq 1007510 runs";
+        for (from, to, expected) in [
+            ("2,1,0]", "2,1,1]", within),
+            ("1007503,2", "1007503,1", within),
+            ("1007503,2", "1007500,2", within),
+            ("2,1,0]", "2,1,2]", gate),
+            ("2143,3", "2143,5", gate),
+            ("1007511", "1007512", gate),
+            ("2,1,0]", "2,1]", "missing field 8"),
+        ] {
+            let other = rows[1].replacen(from, to, 1);
+            assert_ne!(other, rows[1]);
+            let mut rows = rows;
+            rows[1] = &other;
+            refused(&rows, expected);
+        }
+        let returned = r#"[1007512,7,2143,3,"return57",1007503,2,0]"#;
+        refused(&[&rows[..2], &[returned], &rows[2..]].concat(), gate);
     }
 
     #[test]
