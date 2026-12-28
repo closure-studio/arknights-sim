@@ -1340,7 +1340,7 @@ mod tests {
 
     #[test]
     fn agbbms_finish_caches_before_target_check_and_applies_without_attribution() {
-        use crate::engine::edited_neighbours;
+        use crate::engine::{CancelReason, edited_neighbours};
         use crate::trace::Event;
         const NAME: &str = "agbbms_t[delay_damage]";
         let empty = Blackboard::default();
@@ -1350,17 +1350,45 @@ mod tests {
         let h = b.boards.insert(empty.clone());
         let mut s = b.snapshot();
         s.target = Some(target);
+        let start = b.trace().unwrap().len();
         assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
         s.target = None;
         b.write(Some(&h), "atk", BlackboardValue::Number(250.));
         assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
+        assert_eq!(b.trace().unwrap().len(), start);
         s.target = Some(target);
         let before = b.unit(target).hp;
+        let uid = b.instance_uid(target);
+        let other = b.boards.insert(empty.clone());
         let mut fork = b.clone();
         fork.write(Some(&h), "atk", BlackboardValue::Number(0.));
-        assert!(fork.run_actions(list, Some(&h), BUFF, &mut s));
-        assert_eq!(fork.unit(target).hp, before);
-        let other = b.boards.insert(empty.clone());
+        // 3223928 accepts cached zero; ApplyModifier rejects the zero hit (29CEF78, 27AA044).
+        for board in [&h, &other] {
+            let start = fork.trace().unwrap().len();
+            assert!(!fork.run_actions(list, Some(board), BUFF, &mut s));
+            assert_eq!(fork.unit(target).hp, before);
+            let rows = &fork.trace().unwrap()[start..];
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows[0].event,
+                Event::Damage {
+                    uid,
+                    source: 0,
+                    before: before.raw_value(),
+                    amount: 0,
+                    delta: 0,
+                    after: before.raw_value(),
+                }
+            );
+            assert_eq!(
+                rows[1].event,
+                Event::Cancel {
+                    uid,
+                    source: 0,
+                    reason: CancelReason::None as i32,
+                }
+            );
+        }
         let hit = AttackInfo::new(Fp::from(250), DamageType::Physical, Fp::from(1));
         let expected = b.unit(target).calculate(&hit, None);
         assert!(expected > Fp::from(0));
@@ -1371,7 +1399,7 @@ mod tests {
             assert!(b.run_actions(list, Some(&other), BUFF, &mut s));
             assert_eq!(before - b.unit(target).hp, expected);
             let mut rows = b.trace().unwrap()[start..].iter();
-            assert!(rows.any(|r| matches!(r.event, Event::Damage { uid, source: 0, .. } if uid == b.instance_uid(target))));
+            assert!(rows.any(|r| matches!(r.event, Event::Damage { uid: to, source: 0, amount, .. } if to == uid && amount == expected.raw_value())));
         }
         for (field, value) in [
             ("_getCachedAtkFromBlackboard", false.into()),
