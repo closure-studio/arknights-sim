@@ -4,10 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [[example]]
-name = "extract"
-test = true
-
-[[example]]
 name = "support_census"
 test = true
 
