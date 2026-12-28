@@ -742,26 +742,24 @@ fn level(start: &Row) -> Result<Value> {
 fn level_tokens(start: &Row) -> Result<usize> {
     let level = level(start)?;
     let count = |kind: &str| level["predefines"][kind].as_array().map_or(0, Vec::len);
+    let tokens = count("tokenCards");
     start.check(
-        ["characterCards", "characterInsts", "tokenInsts"].map(count) == [0; 3],
+        tokens == 0 || ["characterCards", "characterInsts", "tokenInsts"].map(count) == [0; 3],
         "expected no preset but token cards in the level",
     )?;
-    Ok(count("tokenCards"))
+    Ok(tokens)
 }
 
 // 27850A0 / 2785140: one opening transition per operator, then per token in host order.
 // A token is not another squad member. No later use of that card is projected here.
 fn check_cards(b: &Battle, input: &Input, pairs: &[u32]) -> Result<()> {
     let start = b.one("StartGame")?;
-    // The simulator writes the cards of the level itself, so that a missing row differs from it.
     let tokens =
         |row: &&Row| row.seq() < start.seq() && row.num(5).is_ok_and(|id: u32| id < 1 << 20);
     let tokens = b.rows("card").iter().filter(tokens).count() as u32;
-    if tokens > 0 {
-        let listed = level_tokens(start)?;
-        let message = format!("{tokens} cards of the level, expected {listed}");
-        start.check(tokens as usize == listed, message)?;
-    }
+    let listed = level_tokens(start)?;
+    let message = format!("{tokens} cards of the level, expected {listed}");
+    start.check(tokens as usize == listed, message)?;
     let mut opening = input
         .squad
         .iter()
@@ -1237,26 +1235,11 @@ impl SkillCast<'_> {
         self.slot.str(10).ok() == Some(WRAPPER)
     }
 
-    /// Whether it still runs when the battle finishes: its timer has not gone down (268DEDC), or an ability
-    /// that the wrapper has attached is still there (306D884).
-    fn outlasts(&self, b: &Battle, finish: &Row) -> bool {
+    /// Whether it still runs when the battle finishes: its timer has not gone down (268DEDC). Nothing tells
+    /// how long a wrapper lasts (306D824-850).
+    fn outlasts(&self, finish: &Row) -> bool {
         if self.payment.is_none() {
             return false;
-        }
-        if self.wraps() {
-            let uid = self.slot.0.get(5);
-            let of = |row: &&Row, at: &str| {
-                row.0.get(5) == Some(&json!(at)) && row.0.get(6) == uid && row.seq() < finish.seq()
-            };
-            let rows = b.rows("abilityIn");
-            let rows = &rows[rows.partition_point(|row| row.seq() < self.slot.seq())..];
-            let mut attached = rows
-                .iter()
-                .filter(|row| of(row, "DoAttach") && row.frame() == self.slot.frame());
-            return attached.any(|on| {
-                let mut later = rows.iter().filter(|row| row.seq() > on.seq());
-                !later.any(|row| of(&row, "DoDetach") && row.0.get(7) == on.0.get(7))
-            });
         }
         let step = BattleController::new(0).delta_play_time_fp().raw_value();
         let ran = step * (i64::from(finish.frame()) - i64::from(self.slot.frame()));
@@ -1519,6 +1502,8 @@ fn adds(b: &Battle, paid: &Row, slot: &Row) -> bool {
             && row.at() == paid.at()
             && row.0.get(5) == Some(&json!("DoAttach"))
             && row.0.get(6) == paid.0.get(5)
+            && (row.0.get(7..9)).is_some_and(|ids| ids.iter().all(Value::is_u64))
+            && row.0.len() == 12
     });
     let slots = slots_of(b, paid, 5);
     let next = slots.iter().find(|row| row.seq() > paid.seq());
@@ -1967,6 +1952,10 @@ impl<'a> UnitSkill<'a> {
             // ModifySp (31D6738): at the cap or at 0, only part of the change takes effect.
             "ModifySp" => {
                 let amount: i64 = row.str(9)?.parse()?;
+                // NewSp takes it without a sign (29D1E38).
+                if amount < 0 {
+                    return Err(unexplained(row));
+                }
                 let taken = row.num::<u32>(11)? == MINUS;
                 let amount = if taken { -amount } else { amount };
                 let over = if taken {
@@ -2255,7 +2244,8 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     d.at() == row.at() && d.seq() > row.seq() && d.num::<u32>(10).ok() == Some(uid)
                 });
                 let starts = if calls.within(row, uid, ability)?
-                    || deployed && row.str(10)? != "ActiveBuffAbility"
+                    || deployed
+                        && [GROUPED[0], "PassiveBuffAbility", "MeleeAttack"].contains(&row.str(10)?)
                 {
                     units.entry(uid).or_default().called.push(ability);
                     true
@@ -2409,7 +2399,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     first.map_or(Ok(()), |(paid, _)| Err(unexplained(paid)))?;
     let finish = b.one("FinishGame")?;
     let casts = units.values().filter_map(|unit| unit.cast.as_ref());
-    let casts = casts.filter(|cast| !cast.outlasts(b, finish));
+    let casts = casts.filter(|cast| !cast.outlasts(finish));
     let first = casts.min_by_key(|cast| cast.slot.seq());
     let error = first.map(|cast| cast.slot.error("the cast of a skill does not end"));
     error.or(doubt).map_or(Ok(records), Err)
@@ -2857,6 +2847,12 @@ fn spawn_records(
                     route_index.is_some() != summoned.contains(&uid),
                     format_args!("unmapped route {route}, or a summoned enemy on one of the level"),
                 )?;
+                // EnemyOptions.isSummon, which both ways to its coroutine set (2A3E494, 2A3E6BC).
+                row.check(
+                    route_index.is_some()
+                        || row.0.get(12).and_then(|options| options.get(5)) == Some(&json!(1)),
+                    "expected the options of a summoned enemy",
+                )?;
                 row.check(!spawns.contains_key(&uid), "duplicate uid")?;
                 row.check(
                     enemies.contains(&uid),
@@ -2936,10 +2932,12 @@ fn spawn_records(
     }
     for ((row, after), uid) in spawn_outs.iter().zip(&b.spawn_returns).zip(&order) {
         let create = if summoned.contains(uid) {
-            inner[uid]
+            inner.get(uid)
         } else {
-            outer[uid]
+            outer.get(uid)
         };
+        let create = create
+            .ok_or_else(|| row.error(format_args!("expected the CreateEnemy pair of uid {uid}")))?;
         row.check(
             row.num::<u32>(5)? == *uid && create.at() == row.at() && create.seq() < row.seq(),
             format_args!(
@@ -3292,6 +3290,7 @@ mod tests {
         )
         .unwrap();
         b.rows.get_mut("StartGame").unwrap()[0].0[0] = json!(1102000);
+        b.rows.get_mut("StartGame").unwrap()[0].0[5] = json!("Obt/Main/level_main_01-01");
         let mut case = json!({"stageId":"test","squad":[],"operations":[]});
         let mut troop = json!({"chars":{}});
         for (inst, key, skill) in [
@@ -5104,6 +5103,13 @@ mod tests {
                     (3..4, r#""-4294967296""#, r#""0""#, damage),
                     (2..3, "0x2", "0x1", damage),
                     (1..2, "1599,1598", "1598,1598", damage),
+                    // NewSp takes the amount without a sign (29D1E38).
+                    (
+                        3..4,
+                        r#"1599,"4294967296""#,
+                        r#"1599,"-9223372036854775808""#,
+                        damage,
+                    ),
                 ],
             ),
             unrefused(
@@ -5152,6 +5158,11 @@ mod tests {
             ],
         );
         assert_eq!(wrong, [""; 0]);
+        let short = r#"[928024,7,2393,3,"abilityIn","DoAttach",1326]"#;
+        refused(
+            &[&rows[..3], &[short], &rows[4..]].concat(),
+            "damage: target type 1",
+        );
     }
 
     /// AppearSkill (2A4ED10) casts an attack as its unit is deployed, and takes no SP (120-r2b.4).
@@ -5448,6 +5459,15 @@ mod tests {
             assert_ne!(other[at], rows[at]);
             assert!(run(&other).is_err(), "{at}: {from} -> {to}");
         }
+        // One that the scheduler does not know, though the numbers of rows agree.
+        let mut unknown = rows.clone();
+        unknown[0] = unknown[0].replace("15,false", "17,false");
+        unknown[10] = unknown[10].replace("1065", "1066");
+        assert!(run(&unknown).is_err());
+        // 2A3E494 and 2A3E6BC: isSummon.
+        let mut own = rows.clone();
+        own[9] = own[9].replace("5,1,null", "5,0,null");
+        assert!(run(&own).is_err());
         // The node has returned before the draw, or does not run.
         let mut returned = rows.clone();
         returned.swap(5, 6);
@@ -5477,7 +5497,6 @@ mod tests {
             r#"[948256,8,5751,7,"abilityIn","DoAttach",1598,98,119,0,0,"0"]"#,
         ];
         assert!(projected(2719, &buffs).unwrap().contains("skill 135"));
-        assert!(projected(6760, &wraps).unwrap().contains("skill 1598"));
         let running = "the cast of a skill does not end";
         let until = |frame, rows: &[&str]| {
             let error = projected(frame, rows).unwrap_err().to_string();
@@ -5488,12 +5507,10 @@ mod tests {
         until(2707 + 1081, &buffs);
         until(2719, &buffs[..4]);
         until(2719, &[buffs[1], buffs[4]]);
-        until(6760, &wraps[..4]);
-        until(6760, &[wraps[1], wraps[4]]);
-        let detached = r#"[948300,8,5800,7,"abilityIn","DoDetach",1598,98,119,0,0,"0"]"#;
-        until(6760, &[&wraps[..], &[detached]].concat());
-        let later = wraps[4].replace("5751,7", "5752,7");
-        until(6760, &[&wraps[..4], &[&*later]].concat());
+        // Nothing tells how long a wrapper lasts (306D824-850).
+        for frame in [6760, 7000] {
+            until(frame, &wraps);
+        }
     }
 
     /// 120-r2a.7: what a deployment casts can be a passive.
@@ -5511,6 +5528,11 @@ mod tests {
         );
         refused(
             &[rows[0], rows[2]],
+            "ability 253 of uid 1391 ends without a cast",
+        );
+        let other = rows[0].replace("PassiveBuffAbility", "NoSuchAbility");
+        refused(
+            &[&other, rows[1], rows[2]],
             "ability 253 of uid 1391 ends without a cast",
         );
     }
@@ -5579,6 +5601,7 @@ mod tests {
         }
         assert!(run("Obt/Main/level_main_01-01", &[json!(1)]).is_err());
         assert!(run("Obt/Main/no_such_level", &[json!(1)]).is_err());
+        assert!(run(level, &[]).is_err());
         let (mut b, case, troop) = paired();
         b.rows.get_mut("StartGame").unwrap()[0].0[5] = json!(level);
         let opening = b.rows.get_mut("card").unwrap();
