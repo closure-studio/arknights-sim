@@ -580,6 +580,7 @@ nodes! {
     ("SwitchRallyPointCategory", card_node::category),
     ("RallyPointReborn", card_node::reborn),
     ("CheckFirstRallyPointMode", card_node::first),
+    ("LogExtraBattleInfo", super::node::log::extra),
     ("ModifyCost", modify_cost),
     ("ModifyLifePoint", modify_life_point),
     ("ModifyMaxCost", modify_max_cost),

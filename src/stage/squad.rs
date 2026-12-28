@@ -1271,7 +1271,8 @@ mod tests {
         for (key, skill, pair, refusal) in [
             ("token_10002_kalts_mon3tr", 0, None, None),
             ("token_10014_bstalk_crab", 0, None, Some("_mixSettings")),
-            ("trap_001_crate", -1, None, Some("LogExtraBattleInfo")),
+            ("trap_001_crate", -1, None, None),
+            ("trap_001_crate", 0, None, None),
             ("trap_207_mufrwl", -1, None, Some("ON_STAGE_END")),
             ("token_10000_silent_healrb", 1, None, None),
             (
@@ -1392,6 +1393,10 @@ mod tests {
                     assert_eq!(token.member.character, pair.unwrap_or(key));
                     assert_eq!(token.member.card, 0x40000003);
                     assert!(token.is_token() && token.panel.int(Attribute::MaxHp) > 0);
+                    if key == "trap_001_crate" {
+                        assert!(token.skill.is_none());
+                        assert_eq!(token.member.skill, skill);
+                    }
                     if operator {
                         assert_eq!(
                             (token.linked, rows[0].linked),
