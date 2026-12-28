@@ -1,8 +1,8 @@
 //! The class of a unit: the steps of the common flow that a class of the game replaces, or extends with its own
 //! before or after them (K033, K074 and K077 of P5_BATTLE_FRAMEWORK.md). `crate::parts::unit` has the classes.
 use super::BattleController;
+use super::Reason;
 use super::modifier::HpSwitches;
-use super::{BuffId, Reason};
 use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Attribute, BattleSide};
@@ -157,8 +157,8 @@ steps! {
         /// SetSpInternal 27BDC7C.
         set_sp(sp: Fp) = BattleController::common_set_sp;
         /// OnAttributeDirty 27C383C, though `attribute` can still have the same value. `old` is the one that was
-        /// read last before that, and `by` the buff that brings the change.
-        attribute_changed(attribute: Attribute, old: Fp, by: Option<BuffId>) = BattleController::common_attribute_changed;
+        /// read last before that.
+        attribute_changed(attribute: Attribute, old: Fp) = BattleController::common_attribute_changed;
         /// OnInit 27C0854, of a `dummy` too.
         init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
         /// OnBorn 2BCF9F0.

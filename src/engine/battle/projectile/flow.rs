@@ -6,26 +6,14 @@ use crate::trace::Event;
 
 impl BattleController {
     pub(in crate::engine) fn tick_shot(&mut self, id: InstanceId, dt: Fp) {
-        let uid = self.instance_uid(id);
         let class = self.shot(id).data.class.clone();
         class.tick(self, id, dt);
-        let shot = self.shot(id);
-        let (time, [x, y, _]) = (shot.time.raw_value(), shot.position);
-        let position = (x.to_bits(), y.to_bits());
-        if self.instance_uid(id) == uid {
-            self.record(Event::Fly {
-                uid,
-                position,
-                time,
-            });
-        } else {
-            self.record(Event::FlyEnd { uid, time });
-        }
     }
 
     /// OnTick 29E6F8C. The movement does not run in the step in which the time is over, even if it would arrive
     /// in it. Once it runs, no part asks whether another has stopped the projectile.
     pub(crate) fn common_tick_shot(&mut self, id: InstanceId, dt: Fp) {
+        let uid = self.instance_uid(id);
         let shot = self.shot_mut(id);
         if shot.stopped {
             return;
@@ -58,6 +46,17 @@ impl BattleController {
             };
             class.tick(battle, me, own);
         });
+        // One that a part has stopped is back in its pool.
+        if self.instance_uid(id) == uid {
+            let shot = self.shot(id);
+            let [x, y, _] = shot.position;
+            self.record(Event::Fly3 {
+                uid,
+                position: (x.to_bits(), y.to_bits()),
+                reached: shot.reached.into(),
+                time: shot.time.raw_value(),
+            });
+        }
     }
 
     /// OnProjectileReached 29EB6D4. The source hears of it every time, the projectile once.
@@ -92,14 +91,16 @@ impl BattleController {
 
     /// StopMe 29E22F4, which is also Interrupt 29E6308.
     pub(crate) fn stop_shot(&mut self, id: InstanceId) {
-        // Its movement stops it once more after the hit of its arrival has, which no trace has.
-        let uid = self.instance_uid(id);
-        if uid != 0 {
-            self.record(Event::ProjStop { uid });
-        }
-        if std::mem::replace(&mut self.shot_mut(id).stopped, true) {
+        let shot = self.shot_mut(id);
+        if std::mem::replace(&mut shot.stopped, true) {
             return;
         }
+        let (reached, time) = (shot.reached.into(), shot.time.raw_value());
+        self.record(Event::ProjStop3 {
+            uid: self.instance_uid(id),
+            reached,
+            time,
+        });
         let class = self.shot(id).data.class.clone();
         class.stopped(self, id);
         // Stop the linked graphic while the logic pointer can still lock (29ECBF8).

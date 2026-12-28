@@ -31,10 +31,9 @@ impl BattleController {
             }
         }
         for attribute in attributes {
-            self.mark_attribute(target, attribute, Some(own));
+            self.mark_attribute(target, attribute);
         }
         self.masks_changed(target, &masks);
-        self.show_buff(own);
     }
 
     fn masks_changed(&mut self, target: InstanceId, masks: &Masks) {
@@ -101,16 +100,16 @@ impl BattleController {
         for attribute in attributes {
             // 2701064.
             let old = self.unit(own.target).attributes.cached(attribute);
-            self.attribute_changed(own.target, attribute, old, None);
+            self.attribute_changed(own.target, attribute, old);
         }
     }
 
-    /// Attributes.MarkAttributeDirty 26FCB8C. `by` is the buff that brings the change.
-    fn mark_attribute(&mut self, id: InstanceId, attribute: Attribute, by: Option<BuffId>) {
+    /// Attributes.MarkAttributeDirty 26FCB8C.
+    fn mark_attribute(&mut self, id: InstanceId, attribute: Attribute) {
         let attributes = &mut self.unit_mut(id).attributes;
         attributes.mark(attribute);
         let old = attributes.cached(attribute);
-        self.attribute_changed(id, attribute, old, by);
+        self.attribute_changed(id, attribute, old);
     }
 
     pub(crate) fn common_attribute_changed(
@@ -118,20 +117,14 @@ impl BattleController {
         id: InstanceId,
         attribute: Attribute,
         old: Fp,
-        by: Option<BuffId>,
     ) {
         match attribute {
             Attribute::MaxHp => {
                 // 27C3B28-78.
                 let unit = self.unit(id);
                 let hp = unit.hp / old * unit.max_hp();
-                // The row of a buff that has just come follows that of the HP, but comes before a death, as
-                // the row of its end needs it.
                 self.set_hp(id, hp, HpSwitches::default(), &mut |battle, before| {
                     battle.record_recovery(id, before);
-                    if battle.unit(id).hp == Fp::from(0) {
-                        by.into_iter().for_each(|by| battle.show_buff(by));
-                    }
                 });
             }
             Attribute::MaxEp => {
@@ -181,7 +174,7 @@ impl BattleController {
         }
         let range = range.unwrap_or_default();
         self.unit_mut(id).attributes.set_range(own, range);
-        self.mark_attribute(id, own, None);
+        self.mark_attribute(id, own);
         if refresh {
             self.unit(id).get(own);
         }
@@ -197,7 +190,7 @@ impl BattleController {
         refresh: bool,
     ) {
         self.unit_mut(id).attributes.raw.set(own, value);
-        self.mark_attribute(id, own, None);
+        self.mark_attribute(id, own);
         if refresh {
             self.unit(id).get(own);
         }
@@ -219,7 +212,7 @@ impl BattleController {
         let unit = self.unit_mut(buff.target);
         if unit.buffs.update_terms(buff.uid, attr, update) {
             unit.attributes.add(attr, buff.uid);
-            self.mark_attribute(buff.target, attr, None);
+            self.mark_attribute(buff.target, attr);
         }
     }
 

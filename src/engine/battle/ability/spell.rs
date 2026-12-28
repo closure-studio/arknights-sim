@@ -201,6 +201,12 @@ impl BattleController {
         target: Option<InstanceId>,
         effects: &Effects,
     ) {
+        let own = self.ability(a);
+        self.record(Event::Effect3 {
+            uid: own.owner.cached_uid(),
+            class: own.name.into(),
+            target: target.map_or(0, |id| self.instance_uid(id)),
+        });
         let ptr = target.map(|id| ObjectPtr::new(self, id));
         let input = self.input_target(a);
         self.within(
@@ -210,10 +216,6 @@ impl BattleController {
             },
             |b| {
                 if let Some(target) = target {
-                    b.record(Event::Effect {
-                        uid: b.ability(a).owner.instance_uid(b),
-                        target: b.instance_uid(target),
-                    });
                     let board = b.ability(a).board.clone();
                     b.apply_attachments(
                         &effects.attachments,

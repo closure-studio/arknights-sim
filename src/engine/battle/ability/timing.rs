@@ -385,11 +385,11 @@ impl BattleController {
             .cast
             .attack_listener
             .get_or_insert_with(|| {
-                Arc::new(move |b, (sender, _)| {
-                    // A pooled ability keeps this delegate across unit allocations.
-                    let id = sender.expect("a unit emits its own attack marker");
-                    b.record(Event::AnimEvent {
-                        uid: b.instance_uid(id),
+                Arc::new(move |b, _| {
+                    let own = b.ability(&me);
+                    b.record(Event::AnimEvent3 {
+                        uid: own.owner.cached_uid(),
+                        class: own.name.into(),
                     });
                     b.ability_mut(&me).cast.attack_events += 1;
                 })

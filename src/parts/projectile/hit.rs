@@ -172,7 +172,7 @@ impl<K: Dealing> ProjectilePart for Hits<K> {
         let (id, weight) = match what {
             Touch::Border => {
                 if !self.hit.passes_border {
-                    b.stop_shot(me.projectile);
+                    b.stop_at_border(me);
                 }
                 return;
             }

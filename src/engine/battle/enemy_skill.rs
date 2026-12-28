@@ -7,7 +7,6 @@ use crate::entity::{
     AbilityRef, EnemySkill, EnemySkillBehaviour, FinishReason, Finished, Masks, Pick, Provider,
     Started, StateMachine, Targeting,
 };
-use crate::trace::Event;
 use std::sync::Arc;
 
 impl BattleController {
@@ -455,11 +454,6 @@ impl BattleController {
         if owner.lock(self).is_some() {
             // 2B92A70 / 2B9F8C4: after CastToTarget succeeds, even when not assigned to the state.
             self.enemy_mut(id).last_abilities[kind as usize] = Some(ability.clone());
-            self.record(Event::Cast {
-                uid: self.instance_uid(id),
-                target: target.map_or(0, |target| self.instance_uid(target)),
-                cooldown: self.ability(ability).cooldown.remaining.raw_value(),
-            });
         }
         if let Some(main) = main.filter(|main| main != ability) {
             self.reset_cooldown(&main, true);

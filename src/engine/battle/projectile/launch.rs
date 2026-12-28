@@ -223,12 +223,17 @@ impl BattleController {
                 eliminatable: false,
             },
         );
-        // CreateProjectileFromProjectile (26E00E4) bypasses the ordinary launch event.
-        if !matches!(from, Origin::Projectile(_)) && self.trace().is_some() {
-            let source = source.instance_uid(self);
-            let key = data.key.to_string();
-            self.record(Event::Launch { uid, source, key });
-        }
+        self.record(Event::Launch3 {
+            uid,
+            source: source.cached_uid(),
+            // Projectile.Type (cs 795008): NORMAL, ONLY_LOGIC and ONLY_GRAPHIC, the two halves of a skin.
+            launch_type: match (allocated, only_graphic) {
+                (None, _) => 0,
+                (Some(_), false) => 1,
+                (Some(_), true) => 2,
+            },
+            key: data.key.to_string(),
+        });
         self.set_up_shot(id, &start, &target);
         if managed && data.base.managed {
             if let Some(owner) = owner {

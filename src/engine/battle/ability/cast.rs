@@ -346,7 +346,15 @@ impl BattleController {
         self.start_battle_coroutine(Some(self.ability(a).host), routine(a.clone()));
         true
     }
+    /// StartCastingInternal 268C370. A group has no input target.
     pub(crate) fn start_casting(&mut self, a: &AbilityRef) {
+        let own = self.ability(a);
+        self.record(Event::Cast3 {
+            uid: own.owner.cached_uid(),
+            class: own.name.into(),
+            target: own.cast.input.map_or(0, ObjectPtr::cached_uid),
+            cooldown: own.cooldown.remaining.raw_value(),
+        });
         let frame = self.fixed_frame_cnt();
         let cast = &mut self.ability_mut(a).cast;
         (cast.active, cast.frame) = (true, frame);
@@ -446,7 +454,7 @@ impl BattleController {
         }
         let once = self.ability_mut(a).cast.once.take();
         let before = self.ability(a).cooldown.remaining.raw_value();
-        let uid = self.ability(a).owner.instance_uid(self);
+        let uid = self.ability(a).owner.cached_uid();
         self.clean(a);
         self.cast_end(a, reason);
         self.end_cooldown(a, reason, reset);
@@ -457,8 +465,9 @@ impl BattleController {
             cb(self, a, reason, reset);
         }
         let after = self.ability(a).cooldown.remaining.raw_value();
-        self.record(Event::CastEnd {
+        self.record(Event::CastEnd3 {
             uid,
+            class: self.ability(a).name.into(),
             reason: reason as i32,
             before,
             after,

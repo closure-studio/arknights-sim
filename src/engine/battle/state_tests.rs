@@ -12,8 +12,7 @@ use super::side_tests::{advance_until, start};
 use super::skill_tests::alone;
 use super::talent_tests::passive;
 use crate::engine::{
-    BattleEvent, BuffEvent, BuffId, EnemyState, Flag, Fp, InstanceId, Listener, UnitClass,
-    UnitEvent,
+    BattleEvent, BuffEvent, EnemyState, Flag, Fp, InstanceId, Listener, UnitClass, UnitEvent,
 };
 use crate::entity::{Attribute, Character, Operation, StateMachine};
 use crate::parts::unit::enemy::EnemyClass;
@@ -282,10 +281,9 @@ impl UnitClass for Eager {
         id: InstanceId,
         attribute: Attribute,
         old: Fp,
-        by: Option<BuffId>,
     ) {
         b.unit(id).max_hp();
-        EnemyClass.attribute_changed(b, id, attribute, old, by);
+        EnemyClass.attribute_changed(b, id, attribute, old);
     }
 }
 

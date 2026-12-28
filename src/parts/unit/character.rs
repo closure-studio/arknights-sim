@@ -2,8 +2,7 @@
 use crate::engine::ability::Channel;
 use crate::engine::context::Layer;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffEvent, BuffId, Fp, InstanceId, Reason, UnitClass,
-    UnitEvent,
+    Arg, BattleController, BattleEvent, BuffEvent, Fp, InstanceId, Reason, UnitClass, UnitEvent,
 };
 use crate::entity::{Attribute, Character, Flag, Provider, StateMachine};
 use crate::math::Vec2;
@@ -80,9 +79,8 @@ impl UnitClass for CharacterClass {
         id: InstanceId,
         attribute: Attribute,
         old: Fp,
-        by: Option<BuffId>,
     ) {
-        battle.common_attribute_changed(id, attribute, old, by);
+        battle.common_attribute_changed(id, attribute, old);
         match attribute {
             // Whatever the new level is (2B6A628, 2B6A6BC).
             Attribute::TauntLevel => battle.update_hatred(id),

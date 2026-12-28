@@ -5,7 +5,6 @@ use crate::engine::action::ActionList;
 use crate::engine::{
     Blackboard, BoardRef, BuffEvent, BuffId, Call, Fp, ObjectPtr, PrecisePeriodicTimer,
 };
-use crate::trace::Event;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -101,10 +100,6 @@ pub(crate) struct BuffState {
     left: bool,
     /// m_needRemove.
     unwanted: bool,
-    /// Whether NewBuff returns it, or will.
-    stays: bool,
-    /// Its row in the trace, until it is there. One that does not stay has none.
-    row: Option<Event>,
     /// Buff+280: the events whose nodes it runs just now, each within the one before it.
     running: Call<Vec<BuffEvent>>,
     /// m_isBuffBeforeFinishInvoking: a MarkFinish has begun and not yet marked it.
@@ -188,8 +183,6 @@ impl BuffState {
             finished: false,
             left: false,
             unwanted: false,
-            stays: false,
-            row: None,
             running: Call::default(),
             finishing: Call::default(),
         }
@@ -432,10 +425,15 @@ impl Buffs {
         running.push(event);
         Some(lists)
     }
-    /// Sets m_isBuffBeforeFinishInvoking until [`Self::mark`]. Returns whether it was not set.
-    pub fn begin_finish(&mut self, uid: u32) -> bool {
-        let buff = self.objects.get_mut(&uid);
-        buff.is_some_and(|buff| !std::mem::replace(&mut buff.finishing.0, true))
+    pub fn is_finishing(&self, uid: u32) -> bool {
+        self.objects.get(&uid).is_some_and(|buff| buff.finishing.0)
+    }
+    /// Sets m_isBuffBeforeFinishInvoking until [`Self::mark`], if it has nodes for that (2741A78).
+    pub fn begin_finish(&mut self, uid: u32) {
+        if let Some(buff) = self.objects.get_mut(&uid) {
+            let nodes = buff.lists.get(&BuffEvent::BuffBeforeFinish);
+            buff.finishing.0 = nodes.is_some_and(|nodes| !nodes.is_empty());
+        }
     }
     pub fn lists(&self, uid: u32) -> Option<&Lists> {
         Some(&self.objects.get(&uid)?.lists)
@@ -487,8 +485,7 @@ impl Buffs {
         Some(own)
     }
     /// SortedDoubleBufferedBuffList.Add 274C1A4: behind the last one that has no lower event priority.
-    pub fn add(&mut self, next: BuffState, row: Option<Event>) {
-        let next = BuffState { row, ..next };
+    pub fn add(&mut self, next: BuffState) {
         let before = |uid| {
             let other = self.objects.get(uid);
             other.is_some_and(|other| next.event_priority <= other.event_priority)
@@ -510,22 +507,6 @@ impl Buffs {
         if let Some(buff) = self.objects.get_mut(&uid) {
             buff.started = true;
         }
-    }
-    /// Its unit takes it.
-    pub fn stay(&mut self, uid: u32) {
-        if let Some(buff) = self.objects.get_mut(&uid) {
-            buff.stays = true;
-        }
-    }
-    /// The row of its coming, once, if it stays.
-    pub fn show(&mut self, uid: u32) -> Option<Event> {
-        let buff = self.objects.get_mut(&uid)?;
-        buff.row.take_if(|_| buff.stays)
-    }
-    /// Whether the row of its end is due, once.
-    pub fn hide(&mut self, uid: u32) -> bool {
-        let buff = self.objects.get_mut(&uid);
-        buff.is_some_and(|buff| std::mem::take(&mut buff.stays))
     }
     /// The group of this one.
     pub fn group(&self, uid: u32) -> Option<&str> {

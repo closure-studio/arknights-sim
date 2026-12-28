@@ -138,6 +138,8 @@ steps! {
         cached_damage() -> Option<bool> = |b,a| None;
         /// usingTraceCursor of a BaseTraceTargetAbility (v104) while it is on.
         trace_cursor() -> Option<bool> = |b,a| None;
+        /// What an aura asks before its handler hears of a pair of colliders.
+        meets(target: InstanceId, entered: bool) -> bool = |b,a| false;
     }
     does {
         set_data(owner: InstanceId, data: &Assignment) = |b,a| b.common_set_ability_data(a, owner, data);

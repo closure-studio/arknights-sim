@@ -6,7 +6,7 @@ use crate::entity::{
     AbilityBuff, AbilityPtr, BuffData, BuffState, BuffTemplate, Buffs, Given, Joined, Limits,
 };
 use crate::stage::map::MotionMode;
-use crate::trace::{Event, token};
+use crate::trace::{Event, Ref, log_string, token};
 use std::fmt;
 use std::sync::Arc;
 
@@ -221,7 +221,22 @@ impl BattleController {
         let board = given.data.join(&given.board);
         self.create_buff((target, source), &given.data, board, ability, None)
     }
+    /// BuffContainer.NewBuff 274D45C.
     pub(crate) fn create_buff(
+        &mut self,
+        (target, source): (InstanceId, Option<InstanceId>),
+        data: &Arc<BuffData>,
+        board: crate::engine::Blackboard,
+        ability: Option<&AbilityPtr>,
+        projectile: Option<ObjectPtr>,
+    ) -> Option<BuffId> {
+        let uid = self.instance_uid(target);
+        let new = self.make_buff((target, source), data, board, ability, projectile);
+        let buff = new.map_or(0, |own| own.uid);
+        self.record(Event::BuffOn3 { uid, buff });
+        new
+    }
+    fn make_buff(
         &mut self,
         (target, source): (InstanceId, Option<InstanceId>),
         data: &Arc<BuffData>,
@@ -244,12 +259,17 @@ impl BattleController {
         let card = operator.map(|id| self.character(id).card_uid);
         let group = self.unit_mut(target).buffs.group_key(data, card);
         let next = self.reset_buff((target, source), group, data, board, (ability, projectile));
+        self.record(Event::BuffNew {
+            uid: self.instance_uid(target),
+            buff: next.uid,
+            source: source.map_or(0, |id| self.instance_uid(id)),
+            key: data.key.clone(),
+        });
         if data.is_resistable() && self.unit(target).has(Flag::AntiStatusResistable) {
             return None;
         }
         let uid = next.uid;
-        let row = self.buff_on(target, uid, source, data.key.clone());
-        self.unit_mut(target).buffs.add(next, Some(row));
+        self.unit_mut(target).buffs.add(next);
         let own = BuffId { target, uid };
         // 274D6F8. One that its unit gets before that starts in [`Self::tick_buff`].
         if self.unit(target).inited {
@@ -266,12 +286,10 @@ impl BattleController {
             self.remove_finished(own);
             return None;
         }
-        self.unit_mut(target).buffs.stay(uid);
         match self.unit(target).buffs.group(uid).map(str::to_owned) {
             Some(group) => self.update_group(target, &group),
             None => self.enable_buff(own, true),
         }
-        self.show_buff(own);
         Some(own)
     }
 
@@ -360,21 +378,6 @@ impl BattleController {
         }
     }
 
-    /// Records that `own` has come, unless it is there already or does not stay.
-    pub(super) fn show_buff(&mut self, own: BuffId) {
-        let row = self.unit_mut(own.target).buffs.show(own.uid);
-        row.into_iter().for_each(|row| self.record(row));
-    }
-
-    fn buff_on(&self, id: InstanceId, buff: u32, source: Option<InstanceId>, key: String) -> Event {
-        Event::BuffOn {
-            uid: self.instance_uid(id),
-            buff,
-            source: source.map_or(0, |id| self.instance_uid(id)),
-            key,
-        }
-    }
-
     /// Takes one buff off its unit. Returns whether it was still there. As the end of any buff, this
     /// can kill the unit, see [`Self::add_buff`].
     pub fn remove_buff(&mut self, buff: BuffId) -> bool {
@@ -407,15 +410,13 @@ impl BattleController {
         if self.unit(target).buffs.is_marked(uid) {
             return false;
         }
-        if self.unit_mut(target).buffs.begin_finish(uid) {
-            self.run_buff(BuffEvent::BuffBeforeFinish, own);
-        }
-        self.show_buff(own);
-        if self.unit_mut(target).buffs.hide(uid) {
+        if !self.unit(target).buffs.is_finishing(uid) {
             self.record(Event::BuffOff {
                 uid: self.instance_uid(target),
                 buff: uid,
             });
+            self.unit_mut(target).buffs.begin_finish(uid);
+            self.run_buff(BuffEvent::BuffBeforeFinish, own);
         }
         self.enable_buff(own, false);
         self.unit_mut(target).buffs.mark(uid);
@@ -672,6 +673,37 @@ impl BattleController {
         self.emit(UnitEvent::Finish, id, Arg::Nothing);
         self.detach_talents(id, true);
         self.drop_casts(id);
+        // 27DC83C-908, the first of those who hear of it.
+        self.record(Event::Log {
+            log_type: 3,
+            source: self.log_ref(Some(id)),
+            target: self.log_ref(None),
+            delta: 0,
+            after: 0,
+            extra: (reason as i32).to_string(),
+            extra2: log_string(None),
+        });
         self.emit(BattleEvent::UnitFinish, id, Arg::Nothing);
+    }
+
+    /// SourceOrTargetRef.Of 27DBA8C, with the uid that the recorder puts into it.
+    pub(crate) fn log_ref(&self, id: Option<InstanceId>) -> Ref {
+        let Some(id) = id else {
+            return Ref {
+                kind: 0,
+                key: log_string(None),
+                uid: 0,
+                side: 0,
+                layer: 0,
+            };
+        };
+        let unit = self.unit(id);
+        Ref {
+            kind: if self.is_enemy(id) { 2 } else { 1 },
+            key: log_string(Some(self.unit_key(id))),
+            uid: self.instance_uid(id),
+            side: unit.player_side as i32,
+            layer: unit.map_layer as i32,
+        }
     }
 }

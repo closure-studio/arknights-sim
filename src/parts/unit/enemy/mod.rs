@@ -3,8 +3,8 @@ mod state;
 
 use crate::engine::context::Layer;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffEvent, BuffId, EnemyState, Fp, InstanceId, Reason,
-    UnitClass, UnitEvent,
+    Arg, BattleController, BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, Reason, UnitClass,
+    UnitEvent,
 };
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Attribute, Flag};
@@ -69,9 +69,8 @@ impl UnitClass for EnemyClass {
         id: InstanceId,
         attribute: Attribute,
         old: Fp,
-        by: Option<BuffId>,
     ) {
-        battle.common_attribute_changed(id, attribute, old, by);
+        battle.common_attribute_changed(id, attribute, old);
         if attribute == Attribute::BlockCnt {
             // 2B88758-70.
             battle.limit_blockees(id);
