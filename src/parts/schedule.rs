@@ -4,6 +4,7 @@ use crate::engine::{
     Arg, BattleController as B, BattleEvent, Routine, Step, wait_for_fixed_seconds,
 };
 use crate::stage::schedule::Wave;
+use crate::trace::Event;
 
 pub(crate) const DEFAULT_PARTS: (&str, &str, &[&str]) = (
     "DefaultSchedulerPreprocessor",
@@ -305,6 +306,8 @@ pub(super) fn spawn(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
     once(move |b| {
         b.spawn_action(s, &a);
         complete(b, &a, &done);
+        let counts = b.game().unwrap().counts();
+        b.record(Event::Spawn3 { counts });
     })
 }
 pub(super) fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {

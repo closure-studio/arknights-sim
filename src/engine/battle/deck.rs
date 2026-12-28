@@ -453,13 +453,6 @@ impl BattleController {
         }
         self.mode.clone().preprocess_player_deck_list(self);
         self.emit(BattleEvent::DeckCreated, None::<InstanceId>, Arg::Nothing);
-        let run = &self.running_game().run;
-        let start = Event::Start {
-            cost: run.initial,
-            cap: run.cap,
-            limit: run.limit,
-        };
-        self.record(start);
     }
     /// 2D91A88, 2D94920. The initial Ready events precede sorting.
     pub(crate) fn sort_hand(&mut self, side: Side) {

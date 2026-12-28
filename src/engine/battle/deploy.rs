@@ -696,7 +696,18 @@ impl BattleController {
         );
         id
     }
+    /// _BuildAtInternal 2B5ED40.
     fn init_build(&mut self, id: Id, b: Build) {
+        if !b.dummy {
+            let (x, y) = b.tile.center();
+            self.record(Event::Deploy3 {
+                uid: self.instance_uid(id),
+                card: self.character(id).card_uid,
+                character: self.character_data(id).member.character.clone(),
+                position: (x.to_bits(), y.to_bits()),
+                direction: b.direction,
+            });
+        }
         self.init(id, b.dummy);
         if !b.dummy {
             if let Some(c) = self.card_of(id) {
@@ -867,12 +878,6 @@ impl BattleController {
         if (at.row, at.col) != (0, 0) && self.tile(at).conditions == 16 {
             return;
         }
-        if self.trace().is_some() {
-            self.record(Event::Preset {
-                uid: self.instance_uid(id),
-                character: self.character_data(id).member.character.clone(),
-            });
-        }
         self.born(id, Self::bear_unit);
     }
     fn will_build(&mut self, id: Id, at: Grid, manual: bool) -> bool {
@@ -999,13 +1004,6 @@ impl BattleController {
             self.post_delta(c, None, 0, true);
             return SpawnResult::Succeeded(None);
         }
-        self.record(Event::Deploy {
-            uid: self.instance_uid(id),
-            card: self.character(id).card_uid,
-            row: at.row,
-            col: at.col,
-            direction: self.unit(id).direction,
-        });
         self.mode.clone().on_card_spawned(self, id);
         if self.card_data(c).is_token() && !self.card(c).ignore_limit {
             self.card_mut(c).deployed += 1;

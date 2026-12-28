@@ -298,6 +298,10 @@ pub(crate) struct Buffs {
 }
 
 impl Buffs {
+    /// buffCnt 274D14C: those that have ended count until they are off the list.
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
     /// Begins a walk and returns its members, which are those of the walk that it is in.
     pub fn begin_walk(&mut self) -> Arc<[u32]> {
         if self.walk.0.depth == 0 {

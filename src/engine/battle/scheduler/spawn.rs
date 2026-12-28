@@ -108,23 +108,11 @@ impl B {
             hidden_group: row.hidden_group.clone(),
             ..Options::default()
         };
-        let index = row.route_index as usize;
         let route = self.action_route(a);
         let id = self.spawn_enemy(s, &key, route, harmless, options)?;
         let row = self.action_data(a);
         if row.managed_by_scheduler && !self.scheduler(s).excluded(row) && self.alive(id) {
             self.list_enemy(s, id, wave);
-        }
-        if self.trace().is_some() {
-            let e = self.enemy(id);
-            let (x, y) = e.map_position();
-            self.record(Event::Spawn {
-                uid: self.instance_uid(id),
-                prefab_key: e.prefab_key().into(),
-                route_index: index,
-                position: (x.to_bits(), y.to_bits()),
-                counts: self.game().unwrap().counts(),
-            });
         }
         Some(id)
     }
@@ -156,6 +144,7 @@ impl B {
         let snapshot = self.scheduler(s).snapshot;
         let prefab_key = item.entry.prefab_key.clone();
         let Some(id) = mode.allocate_enemy(self, item.spec.name) else {
+            self.record_create(None, &prefab_key, &route);
             self.spawn_error(key);
             return None;
         };
@@ -172,7 +161,7 @@ impl B {
         let pooled = self
             .running_game()
             .pooled
-            .entry(prefab_key)
+            .entry(prefab_key.clone())
             .or_default()
             .pop();
         let reused = pooled.is_some();
@@ -193,8 +182,31 @@ impl B {
         if !spec.dynamics.is_empty() {
             self.assign_dynamic(id, &spec.dynamics);
         }
-        self.start_enemy(id, route, options);
+        self.start_enemy(id, route.clone(), options);
+        self.record_create(Some(id), &prefab_key, &route);
         Some(id)
+    }
+    /// CreateEnemy 26DDA00 as it ends, which gives nothing if the pool has no such enemy (26DDB34).
+    fn record_create(&mut self, id: Option<I>, key: &str, route: &RouteRef) {
+        let routes = &self.stage().routes;
+        let place = [&routes.level, &routes.extra]
+            .into_iter()
+            .zip(0..)
+            .find_map(|(table, extra)| {
+                let index = table.iter().position(|r| r.as_ref() == Some(route))?;
+                Some((extra, index as i32))
+            });
+        let (extra, route) = place.unwrap_or((0, -1));
+        let (uid, (x, y)) = id.map_or_else(Default::default, |id| {
+            (self.instance_uid(id), self.enemy(id).map_position())
+        });
+        self.record(Event::Create {
+            uid,
+            key: key.into(),
+            extra,
+            route,
+            position: (x.to_bits(), y.to_bits()),
+        });
     }
     pub(crate) fn common_start_enemy(&mut self, id: I, route: RouteRef, options: Options) {
         self.enemy_mut(id).options = options;

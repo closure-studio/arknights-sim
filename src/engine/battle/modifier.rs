@@ -1,4 +1,4 @@
-use super::{BattleController, Reason, Written};
+use super::{BattleController, Reason};
 use crate::engine::context::{AttackInfo, Layer};
 use crate::engine::modifier::{CancelReason, Modifier, TargetType};
 use crate::engine::{Arg, BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, UnitEvent};
@@ -81,14 +81,27 @@ impl BattleController {
         modifier: &mut Modifier,
         force: bool,
     ) -> bool {
-        let (before, amount) = (self.unit(id).hp, modifier.value());
+        // The request as the call begins; what has come of it as it ends (27AA344).
+        let (uid, amount) = (self.instance_uid(id), modifier.value().raw_value());
+        let source = modifier.source.map_or(0, ObjectPtr::cached_uid);
+        let target_type = modifier.target_type() as u8;
+        let damage_type = modifier.damage.map_or(0, |damage| damage as i32);
         let applied =
             self.admit_modifier(id, modifier, force) && self.write_modifier(id, modifier, force);
         // Read again (27AA23C).
         if applied && !modifier.has(Modifier::SKIP_MODIFIER_EVENT) {
             self.applied_modifier(id, modifier);
         }
-        self.record_modifier(id, before, amount, modifier, applied);
+        self.record(Event::Modify {
+            uid,
+            source,
+            target_type,
+            damage_type,
+            amount,
+            real: modifier.real_delta.raw_value(),
+            applied: applied.into(),
+            reason: modifier.cancel_reason() as i32,
+        });
         applied
     }
 
@@ -206,7 +219,7 @@ impl BattleController {
                 if modifier.has(Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME) {
                     hp = hp.max(Fp::from(1));
                 }
-                self.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
+                self.set_hp(id, hp, HpSwitches::default());
                 // With what a buff that has kept it alive has done since (94-p56c #1597980).
                 let unit = self.unit(id);
                 modifier.real_delta = unit.hp - before + unit.es - es;
@@ -253,39 +266,6 @@ impl BattleController {
         self.raise_modifier(BuffEvent::OutputModifier, source, modifier);
         if modifier.is_damage() {
             self.raise_modifier(BuffEvent::OutputDamage, source, modifier);
-        }
-    }
-
-    /// The rows of a modifier as its call ends: one for each of the HP, with those that it began with and
-    /// those that it leaves, and one more for any that has not been applied.
-    fn record_modifier(
-        &mut self,
-        id: InstanceId,
-        before: Fp,
-        amount: Fp,
-        modifier: &Modifier,
-        applied: bool,
-    ) {
-        let uid = self.instance_uid(id);
-        let source = modifier
-            .source
-            .map_or(0, |source| source.instance_uid(self));
-        if modifier.target_type() == TargetType::Hp {
-            self.record(Event::Damage {
-                uid,
-                source,
-                before: before.raw_value(),
-                amount: amount.raw_value(),
-                delta: modifier.real_delta.raw_value(),
-                after: self.unit(id).hp.raw_value(),
-            });
-        }
-        if !applied {
-            self.record(Event::Cancel {
-                uid,
-                source,
-                reason: modifier.cancel_reason() as i32,
-            });
         }
     }
 
@@ -340,6 +320,9 @@ impl BattleController {
         };
         self.emit_modifier(unit, owner, modifier);
         if let Some(event) = all {
+            if event == BattleEvent::AppliedModifier {
+                self.log_modifier(modifier);
+            }
             self.emit(event, owner, Arg::Modifier(modifier.clone()));
         }
     }
@@ -351,8 +334,21 @@ impl BattleController {
 
     /// Nothing for a unit that is not alive, unless `force`. An `hp` that leaves nothing is an attempt, of which its buffs hear first. One that is cancelled changes the HP of
     /// that moment by its real delta alone and leaves 1 at least (27BD5E8-610, 27BD974). Then a unit without
-    /// HP dies. `written` finds the HP before the write.
-    pub(super) fn common_set_hp(
+    /// HP dies.
+    pub(super) fn common_set_hp(&mut self, id: InstanceId, hp: Fp, switches: HpSwitches) {
+        let (uid, before) = (self.instance_uid(id), self.unit(id).hp);
+        self.write_hp(id, hp, switches);
+        let after = self.unit(id).hp;
+        if after != before {
+            self.record(Event::Hp {
+                uid,
+                before: before.raw_value(),
+                after: after.raw_value(),
+            });
+        }
+    }
+
+    fn write_hp(
         &mut self,
         id: InstanceId,
         mut hp: Fp,
@@ -361,7 +357,6 @@ impl BattleController {
             no_source,
             skip_reborn,
         }: HpSwitches,
-        written: Written<'_>,
     ) {
         if !force && !self.alive(id) {
             return;
@@ -408,7 +403,6 @@ impl BattleController {
             let most = unit.max_minus_hp() - Fp::from(i32::from(undying));
             unit.minus_hp = unit.minus_hp.min(most).max(zero);
         }
-        let before = unit.hp;
         let least = Fp::from(i32::from(!force && (cancelled || undying || owes)));
         let max = unit.max_hp();
         unit.hp = hp.min(max).max(least);
@@ -420,20 +414,23 @@ impl BattleController {
         let dies = unit.hp.at_most(zero) || owes && unit.minus_hp >= unit.max_minus_hp();
         if dies {
             self.unit_mut(id).hp = zero;
-        }
-        written(self, before);
-        if dies {
-            let uid = self.instance_uid(id);
-            self.record(Event::HpZero { uid });
-            // Entity.OnHpZero 27C00E8.
-            if !self.is_reborning(id) && (skip_reborn || !self.try_reborn(id, false)) {
-                self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
-                let reason = if no_source {
-                    Reason::HpZeroWithNoSource
-                } else {
-                    Reason::HpZero
-                };
-                self.finish_me(id, reason);
+            // Enemy.OnHpZero 2B88480 and Character.OnHpZero 2B69C24 pass over one that is reborn.
+            if !self.is_reborning(id) {
+                self.record(Event::HpZero3 {
+                    uid: self.instance_uid(id),
+                    no_source: no_source.into(),
+                    skip_reborn: skip_reborn.into(),
+                });
+                // Unit.OnHpZero 2BD05B0, Entity.OnHpZero 27C00E8.
+                if skip_reborn || !self.try_reborn(id, false) {
+                    self.raise(BuffEvent::OwnerBeforeDead, id, Layer::default());
+                    let reason = if no_source {
+                        Reason::HpZeroWithNoSource
+                    } else {
+                        Reason::HpZero
+                    };
+                    self.finish_me(id, reason);
+                }
             }
         }
         // 27BDB24.
@@ -448,19 +445,27 @@ impl BattleController {
 
     /// Entity._UpdateHpRecovery 27BF374: a write for each point that is due, at full HP too.
     pub(super) fn recover_hp(&mut self, id: InstanceId, dt: Fp) {
-        let before = self.unit(id).hp;
         self.unit_mut(id).recovery.update(dt);
         while self.unit_mut(id).recovery.next() {
             let hp = self.unit(id).hp + Fp::from(1);
-            self.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
+            self.set_hp(id, hp, HpSwitches::default());
         }
-        self.record_recovery(id, before);
     }
 
-    /// Without its switch: nothing for a unit that is not alive.
+    /// DoSetSpInternal 27BDD18 without its switch: nothing for a unit that is not alive.
     pub(super) fn common_set_sp(&mut self, id: InstanceId, sp: Fp) {
         if self.alive(id) {
-            self.unit_mut(id).sp.set(sp);
+            let own = &mut self.unit_mut(id).sp;
+            let before = own.value();
+            own.set(sp);
+            let after = own.value();
+            if after != before {
+                self.record(Event::Sp {
+                    uid: self.instance_uid(id),
+                    before: before.raw_value(),
+                    after: after.raw_value(),
+                });
+            }
         }
     }
 
@@ -482,17 +487,6 @@ impl BattleController {
         let increment = unit.sp.increment(source);
         if let Some(increment) = increment.filter(|_| !unit.has(Flag::SpRecoverStopped)) {
             self.set_sp(id, unit.sp.value() + increment);
-        }
-    }
-
-    pub(super) fn record_recovery(&mut self, id: InstanceId, before: Fp) {
-        let after = self.unit(id).hp;
-        if after != before {
-            self.record(Event::Recover {
-                uid: self.instance_uid(id),
-                before: before.raw_value(),
-                after: after.raw_value(),
-            });
         }
     }
 }

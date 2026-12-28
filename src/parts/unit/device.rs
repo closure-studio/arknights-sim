@@ -2,7 +2,7 @@
 use super::character::CharacterClass;
 use crate::engine::{
     BattleController as B, Fp, HitRangeProvider, HpSwitches, InstanceId as I, Modifier, TargetType,
-    UnitClass, Written,
+    UnitClass,
 };
 use crate::entity::{
     BattleSide,
@@ -239,7 +239,7 @@ impl UnitClass for Rally {
             return false;
         }
         if b.character(id).category == 1 {
-            b.set_hp(id, Fp::default(), HpSwitches::default(), &mut |_, _| {});
+            b.set_hp(id, Fp::default(), HpSwitches::default());
             true
         } else {
             self.base.withdraw(b, id, dead, force, manual)
@@ -258,12 +258,7 @@ impl UnitClass for Rally {
 }
 
 fn lose_one(b: &mut B, id: I, m: &mut Modifier) {
-    b.set_hp(
-        id,
-        b.unit(id).hp - Fp::from(1),
-        HpSwitches::default(),
-        &mut |_, _| {},
-    );
+    b.set_hp(id, b.unit(id).hp - Fp::from(1), HpSwitches::default());
     m.real_delta = Fp::from(-1);
 }
 #[derive(Debug)]
@@ -341,7 +336,7 @@ impl UnitClass for Cage {
             return;
         }
         let hp = b.unit(id).hp + b.unit(id).max_hp();
-        b.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
+        b.set_hp(id, hp, HpSwitches::default());
         // 2BB7C54 and 2BB8408: those of the side of the enemies, without a weight and without a volume.
         let found = b.tables().of_side(BattleSide::Enemy).iter().copied();
         let found = found.filter(|&enemy| b.is_enemy(enemy) && b.takes_blocker(id, enemy));
@@ -410,17 +405,17 @@ impl UnitClass for Resource {
     fn bear_unit(&self, b: &mut B, id: I) {
         self.base.bear_unit(b, id);
         if !self.per_hit && b.character(id).stock <= 0 {
-            b.set_hp(id, Fp::from(-1), HpSwitches::default(), &mut |_, _| {});
+            b.set_hp(id, Fp::from(-1), HpSwitches::default());
         }
     }
-    fn set_hp(&self, b: &mut B, id: I, mut hp: Fp, switches: HpSwitches, written: Written<'_>) {
+    fn set_hp(&self, b: &mut B, id: I, mut hp: Fp, switches: HpSwitches) {
         if hp.at_most(Fp::default()) && b.character(id).stock > 0 {
             b.drop_stock(id);
             if b.character(id).stock > 0 {
                 hp = b.unit(id).max_hp();
             }
         }
-        self.base.set_hp(b, id, hp, switches, written);
+        self.base.set_hp(b, id, hp, switches);
     }
     fn write_modifier(&self, b: &mut B, id: I, m: &mut Modifier, force: bool) -> bool {
         if self.per_hit && m.target_type() == TargetType::Hp && m.final_delta() < Fp::default() {

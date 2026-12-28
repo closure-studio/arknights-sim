@@ -11,7 +11,6 @@ use crate::entity::{
     StateMachine,
 };
 use crate::stage::SkillType;
-use crate::trace::Event;
 use std::sync::Arc;
 
 struct SkillHook;
@@ -173,15 +172,7 @@ impl BattleController {
         if cost == 0 || s.fields.free || s.state.free {
             return true;
         }
-        let sp = self.unit(id).sp.value().raw_value();
-        if !self.change_own_sp(id, -Fp::from(cost), false) {
-            return false;
-        }
-        self.record(Event::Skill {
-            uid: self.instance_uid(id),
-            sp,
-        });
-        true
+        self.change_own_sp(id, -Fp::from(cost), false)
     }
     pub(crate) fn change_own_sp(&mut self, id: InstanceId, change: Fp, force: bool) -> bool {
         let own = ObjectPtr::new(self, id);

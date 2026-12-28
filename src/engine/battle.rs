@@ -63,6 +63,7 @@ mod facing;
 pub(crate) mod finish;
 #[cfg(test)]
 mod flag_tests;
+mod frame_end;
 #[cfg(test)]
 mod frame_tests;
 pub(crate) mod global;
@@ -150,7 +151,7 @@ mod trait_tests;
 mod turn_tests;
 pub use buff::{BuffError, BuffId};
 pub(crate) use buff_service::By;
-pub(crate) use class::{UnitClass, Written};
+pub(crate) use class::UnitClass;
 pub use displace::BlinkTime;
 pub(crate) use lifecycle::Reason;
 pub(crate) use modifier::HpSwitches;
@@ -183,10 +184,11 @@ pub enum CostLockReason {
     VaseMode = 4,
 }
 
+/// GameResult (cs 269757) but for NOT_YET, which an `Option` tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameResult {
-    Win,
-    Lose,
+    Win = 1,
+    Lose = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

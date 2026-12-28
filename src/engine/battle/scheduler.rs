@@ -217,6 +217,10 @@ impl Game {
     }
 }
 impl B {
+    fn record_wave(&mut self, s: Sid, state: u8) {
+        let completed = self.scheduler(s).completed_waves as i32;
+        self.record(Event::Wave3 { completed, state });
+    }
     pub(crate) fn critical_pause(&self) -> bool {
         self.game().is_some_and(|g| g.driver.critical.is_some())
     }
@@ -563,17 +567,19 @@ fn deal_wave(s: Sid, index: usize, w: WaveRef, successor: bool) -> Routine {
     }
     let mut next = Next::Start;
     let mut i = 0;
+    // The state 3 or 4 of the native routine 2A3AEA8: whether its last wait has a limit.
+    let mut waited = 0;
     Routine::new(move |b| {
         let handler = b.scheduler(s).handler;
         match next {
             Next::Start => {
+                b.record_wave(s, 0);
                 let now = b.user_fixed_play_time().0;
                 let sc = b.scheduler_mut(s);
                 sc.wave = index;
                 sc.skipping = false;
                 sc.snapshot.wave_start = now;
                 b.merge_reservations(s);
-                b.record(Event::Wave { index, start: true });
                 b.mode.clone().on_wave_will_start(b, &w);
                 let delay = b.wave_mut(&w).pre_delay;
                 b.emit(BattleEvent::WaveWillStart, None, Arg::Delay(delay));
@@ -584,6 +590,10 @@ fn deal_wave(s: Sid, index: usize, w: WaveRef, successor: bool) -> Routine {
                 if i < b.wave_data(&w).fragments.len() && !handler.skipping(b, s) {
                     let f = i;
                     i += 1;
+                    b.record(Event::Fragment {
+                        completed: b.scheduler(s).completed_waves as i32,
+                        index: f as i32,
+                    });
                     return Step::Child(queue::fragment(s, w.clone(), f));
                 }
                 next = Next::Release;
@@ -593,19 +603,18 @@ fn deal_wave(s: Sid, index: usize, w: WaveRef, successor: bool) -> Routine {
                 };
                 let limit = b.wave_data(&w).max_time_waiting_for_next_wave;
                 Step::Child(if successor && limit >= -1e-5 {
+                    waited = 3;
                     wait_while_for_fixed_seconds(waiting, limit)
                 } else {
+                    waited = 4;
                     wait_while_fixed(waiting)
                 })
             }
             Next::Release => {
+                b.record_wave(s, waited);
                 let sc = b.scheduler_mut(s);
                 sc.wave_enemies.clear();
                 sc.post_delay = true;
-                b.record(Event::Wave {
-                    index,
-                    start: false,
-                });
                 b.mode.clone().on_wave_will_finish(b, &w);
                 b.emit(
                     BattleEvent::WaveWillFinish,

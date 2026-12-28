@@ -69,7 +69,7 @@ impl UnitClass for PropLikeEnemy {
                 }
                 if modifier.final_delta() < Fp::from(0) {
                     let hp = battle.unit(id).hp - Fp::from(1);
-                    battle.set_hp(id, hp, HpSwitches::default(), &mut |_, _| {});
+                    battle.set_hp(id, hp, HpSwitches::default());
                     // Whatever has become of it (2BB6CF8).
                     modifier.real_delta = Fp::from(-1);
                 }

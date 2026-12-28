@@ -828,7 +828,7 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
     ] {
         let mut b = b.clone();
         let from = b.trace().unwrap().len();
-        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default(), &mut |_, _| {});
+        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default());
         assert_eq!(b.unit(id).hp.raw_value(), written);
         let changes: Vec<_> = b.trace().unwrap()[from..]
             .iter()

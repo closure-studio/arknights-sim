@@ -261,12 +261,7 @@ impl BattleController {
             return false;
         }
         if recover {
-            self.set_hp(
-                id,
-                self.unit(id).max_hp(),
-                HpSwitches::default(),
-                &mut |_, _| {},
-            );
+            self.set_hp(id, self.unit(id).max_hp(), HpSwitches::default());
         } else {
             self.mode.clone().tile_rally(self, id, false);
         }

@@ -269,12 +269,7 @@ fn a_resource_trap_refills_until_its_last_drop() {
     deploy(&mut b, 1, ROAD);
     let id = deploy(&mut b, 2, WALL);
     for left in [1, 0] {
-        b.set_hp(
-            id,
-            Fp::default(),
-            crate::engine::HpSwitches::default(),
-            &mut |_, _| {},
-        );
+        b.set_hp(id, Fp::default(), crate::engine::HpSwitches::default());
         assert_eq!(b.character(id).stock, left);
         assert_eq!(b.game().unwrap().players.deploy_delta, 2 - left);
         assert_eq!(b.alive(id), left > 0);
