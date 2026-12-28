@@ -2128,9 +2128,41 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
     Ok(records)
 }
 
-/// Where BattleRandomWrapper.Range returns to AbilityRandomGroup._SelectAbilityForRandom,
-/// UberAnimationEffectEmitter._CalculatePlayIndex and TileSelector.OnPostFilter.
-const RANGES: [u32; 3] = [0x30666b0, 0x3136f30, 0x2b3b6e4];
+/// Where BattleRandomWrapper.Range returns to AbilityRandomGroup._SelectAbilityForRandom and
+/// UberAnimationEffectEmitter._CalculatePlayIndex, which choose from 0 on.
+const FROM_ZERO: [u32; 2] = [0x30666b0, 0x3136f30];
+/// Where it returns to TileSelector.OnPostFilter.
+const SHUFFLES: u32 = 0x2b3b6e4;
+
+/// OnPostFilter swaps each place of a list in turn with one from there to the end (2B3B688-2B3B79C), all
+/// in one go. The last place has no choice, so its row comes without a sample (98168E8).
+fn in_turn(rng: &[Row], i: usize, lo: u32, hi: u32) -> bool {
+    let sample = &rng[i];
+    let beside = |at: usize, seq: u64| {
+        rng.get(at).filter(|row| {
+            row.seq() == seq
+                && row.at() == sample.at()
+                && row.0.get(5) == sample.0.get(5)
+                && row.0.get(10) == sample.0.get(10)
+        })
+    };
+    let next = |row: Option<&Row>, lo: u32| {
+        row.is_some_and(|row| row.0.get(6..8) == Some(&[json!("Next"), json!([lo, hi])][..]))
+    };
+    let seq = sample.seq();
+    let second = beside(i + 2, seq + 2);
+    let after = if lo + 2 == hi {
+        let end = sample.0.get(12);
+        next(second, hi - 1)
+            && second.is_some_and(|row| {
+                row.0.get(8) == Some(&json!(hi - 1)) && row.0.get(11) == end && row.0.get(12) == end
+            })
+    } else {
+        second.is_some_and(|row| row.0.get(6) == Some(&json!("Sample")))
+            && next(beside(i + 3, seq + 3), lo + 1)
+    };
+    after && (lo == 0 || i > 0 && next(beside(i - 1, seq - 1), lo - 1))
+}
 
 /// AbstractBasicAttack.OnCastStart (30194E0) draws while its cast starts, so the rows of that cast stand
 /// right beside the two of the draw.
@@ -2157,8 +2189,8 @@ fn draws_hit(b: &Battle, draw: &Row) -> bool {
 
 /// The draws of `randomImp`, the stream 0 of the probe. The simulator has no use for the numbers of
 /// `randomTrivial` (1), and its rows of the enemies show those of the map (2). Every method of the
-/// stream takes its number from one `Sample`, whose row shows its slot: 0, then 1 to 55 in turn
-/// (9816734-75C).
+/// stream takes its number from one `Sample`, whose row shows its slot and the next: 0, then 1 to 55 in
+/// turn (9816734-75C).
 fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let mut records = Vec::new();
     let rng = b.rows("rng");
@@ -2175,11 +2207,22 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             slot == expected,
             format_args!("draw {index} in slot {slot}, expected {expected}"),
         )?;
+        let (end, step): (u32, u32) = (row.num(12)?, slot % 55 + 1);
+        row.check(
+            end == step,
+            format_args!("draw {index} ends in slot {end}, expected {step}"),
+        )?;
         let (low, high) = row.words(8)?;
         let value = f64::from_bits((u64::from(high) << 32) | u64::from(low));
+        row.check(
+            (0.0..1.0).contains(&value),
+            format_args!("draw {index} is {value}, expected one from 0 to 1"),
+        )?;
         // Group selection and shuffling use Next, not a traced Dice roll. Verify the raw result.
         let by = row.get(10)?;
-        let range = (RANGES.iter()).any(|at| *by == json!([format!("Range:{at}")]));
+        let from = |at: u32| *by == json!([format!("Range:{at}")]);
+        let (zero, shuffles) = (FROM_ZERO.into_iter().any(from), from(SHUFFLES));
+        let range = zero || shuffles;
         if row.num::<u32>(9)? == 0x981691c && (range || *by == json!([])) {
             if let Some(next) = rng
                 .get(i + 1)
@@ -2195,11 +2238,13 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                     });
                     row.check(
                         next.num::<u8>(5)? == 0
-                            && next.0.get(10..13) == row.0.get(10..13)
+                            && next.slice(10..13)? == row.slice(10..13)?
                             && !twin
-                            && lo < hi
-                            && (0.0..1.0).contains(&value)
-                            && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32,
+                            // Next takes no sample for fewer than two numbers (98168E8).
+                            && hi.checked_sub(lo).is_some_and(|width| width >= 2)
+                            && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32
+                            && (!zero || lo == 0)
+                            && (!shuffles || in_turn(rng, i, lo, hi)),
                         "integer choice disagrees with Sample",
                     )?;
                     continue;
@@ -3145,7 +3190,7 @@ mod tests {
             .zip(slots)
             .map(|(i, slot)| {
                 let row = sample.replace("701447", &(701447 + i).to_string());
-                row.replace("],0,1]", &format!("],{slot},0]"))
+                row.replace("],0,1]", &format!("],{slot},{}]", slot % 55 + 1))
             })
             .collect();
         let rows: Vec<_> = rows.iter().map(String::as_str).collect();
@@ -3316,64 +3361,66 @@ mod tests {
         }
     }
 
-    /// 120-r1a battle 7, 120-r2b battles 8 and 7, each as the first draw.
+    /// 120-r2b battle 7: OnPostFilter shuffles six tiles. The last has no choice, so it takes no sample.
+    const SHUFFLE: [&str; 11] = [
+        r#"[994746,7,993,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:45332196"],0,1]"#,
+        r#"[994747,7,993,3,"rng",0,"Next",[0,6],1,4294956560,["Range:45332196"],0,1]"#,
+        r#"[994748,7,993,3,"rng",0,"Sample",[],[1194915867,1071414285],159475996,["Range:45332196"],1,2]"#,
+        r#"[994749,7,993,3,"rng",0,"Next",[1,6],3,4294956560,["Range:45332196"],1,2]"#,
+        r#"[994750,7,993,3,"rng",0,"Sample",[],[2746233859,1072175617],159475996,["Range:45332196"],2,3]"#,
+        r#"[994751,7,993,3,"rng",0,"Next",[2,6],5,4294956560,["Range:45332196"],2,3]"#,
+        r#"[994752,7,993,3,"rng",0,"Sample",[],[4198106838,1072497514],159475996,["Range:45332196"],3,4]"#,
+        r#"[994753,7,993,3,"rng",0,"Next",[3,6],5,4294956560,["Range:45332196"],3,4]"#,
+        r#"[994754,7,993,3,"rng",0,"Sample",[],[3458460860,1068627549],159475996,["Range:45332196"],4,5]"#,
+        r#"[994755,7,993,3,"rng",0,"Next",[4,6],4,4294956560,["Range:45332196"],4,5]"#,
+        r#"[994756,7,993,3,"rng",0,"Next",[5,6],5,4294956560,["Range:45332196"],5,5]"#,
+    ];
+    /// 120-r1a battle 7 as the first draw, and 120-r2b battle 8.
+    const CHOICES: [[&str; 2]; 2] = [
+        [
+            r#"[524263,7,2524,3,"rng",0,"Sample",[],[1478557533,1066434478],159475996,["Range:50751152"],0,1]"#,
+            r#"[524264,7,2524,3,"rng",0,"Next",[0,2],0,4282375440,["Range:50751152"],0,1]"#,
+        ],
+        [
+            r#"[1104069,8,1730,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:51605296"],0,1]"#,
+            r#"[1104070,8,1730,3,"rng",0,"Next",[0,2],0,4294956560,["Range:51605296"],0,1]"#,
+        ],
+    ];
+
     #[test]
     fn an_integer_draw_of_a_known_caller_takes_one_slot() {
-        let pairs = [
-            [
-                r#"[524263,7,2524,3,"rng",0,"Sample",[],[1478557533,1066434478],159475996,["Range:50751152"],0,1]"#,
-                r#"[524264,7,2524,3,"rng",0,"Next",[0,2],0,4282375440,["Range:50751152"],0,1]"#,
-            ],
-            [
-                r#"[1104069,8,1730,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:51605296"],0,1]"#,
-                r#"[1104070,8,1730,3,"rng",0,"Next",[0,2],0,4294956560,["Range:51605296"],0,1]"#,
-            ],
-            [
-                r#"[994746,7,993,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:45332196"],0,1]"#,
-                r#"[994747,7,993,3,"rng",0,"Next",[0,6],1,4294956560,["Range:45332196"],0,1]"#,
-            ],
-        ];
-        for (pair, frame) in pairs.iter().zip([2524, 1730, 993]) {
+        for (pair, frame) in CHOICES.iter().zip([2524, 1730]) {
             assert_eq!(projected(frame, pair).unwrap(), format!("F {frame}\n"));
         }
-        let pair = pairs[2];
-        // The next draw is the second.
+        assert_eq!(projected(993, &SHUFFLE).unwrap(), "F 993\n");
+        // The shuffle takes five numbers, so the next draw is the sixth.
         let hit = HIT.map(|row| row.replace("[339", "[99499").replace("897", "993"));
-        let hit = hit.map(|row| row.replace("],0,1]", "],1,2]"));
-        let both: Vec<_> = pair
-            .into_iter()
-            .chain(hit.iter().map(String::as_str))
-            .collect();
+        let hit = hit.map(|row| row.replace("],0,1]", "],5,6]"));
+        let hit = hit.each_ref().map(String::as_str);
         assert_eq!(
-            projected(993, &both).unwrap(),
-            "F 993\n3 draw 1 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
+            projected(993, &[&SHUFFLE[..], &hit].concat()).unwrap(),
+            "F 993\n3 draw 5 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
         );
-        refused(&both[2..], "draw 0 in slot 1, expected 0");
-        let unknown = "seq 994746 rng: a draw for something";
-        let differs = "seq 994746 rng: integer choice disagrees with Sample";
+        refused(&hit, "draw 0 in slot 5, expected 0");
+        let pair = CHOICES[1];
+        let unknown = "seq 1104069 rng: a draw for something";
+        let differs = "seq 1104069 rng: integer choice disagrees with Sample";
         refused(&pair[..1], unknown);
-        for (rows, from, to, expected) in [
-            (0..2, "45332196", "44296148", unknown),
+        let changes = [
+            (0..2, "51605296", "44296148", unknown),
             (0..1, "159475996", "226066192", unknown),
-            (1..2, "993,3", "993,5", unknown),
-            (1..2, "[994747", "[994748", unknown),
-            (1..2, "45332196", "51605296", differs),
+            (1..2, "1730,3", "1730,5", unknown),
+            (1..2, "[1104070", "[1104071", unknown),
+            (1..2, "51605296", "50751152", differs),
             (1..2, "\"rng\",0", "\"rng\",1", differs),
             (1..2, "],0,1]", "],0,2]", differs),
             (1..2, "],0,1]", "],1,1]", differs),
-            (1..2, "[0,6],1", "[0,6],2", differs),
-            (1..2, "[0,6],1", "[0,0],0", differs),
-        ] {
-            let mut other = pair.map(String::from);
-            for row in &mut other[rows] {
-                *row = row.replace(from, to);
-            }
-            let other = other.each_ref().map(String::as_str);
-            assert_ne!(other, pair);
-            refused(&other, expected);
-        }
+            (1..2, "[0,2],0", "[0,2],1", differs),
+            (1..2, "[0,2],0", "[0,0],0", differs),
+        ];
+        assert_eq!(unrefused(&pair, &changes), [""; 0]);
         // One number of the stream makes one choice.
-        let again = pair[1].replace("[994747", "[994748");
+        let again = pair[1].replace("[1104070", "[1104071");
         refused(&[pair[0], pair[1], &again], differs);
         // The generic caller 68E42C0 has no name in the library.
         let shuffle = [
@@ -3381,6 +3428,73 @@ mod tests {
             r#"[41984,1,1550,3,"rng",0,"Next",[0,2],0,109986496,[],0,1]"#,
         ];
         refused(&shuffle, "seq 41983 rng: a draw for something");
+    }
+
+    /// Next takes no sample for fewer than two numbers (98168E8), both choices start at 0 (30666A0,
+    /// 3136F20), and the places of a shuffle follow each other (2B3B68C-2B3B79C).
+    #[test]
+    fn an_integer_draw_has_the_bounds_of_its_caller() {
+        let differs = "integer choice disagrees with Sample";
+        let bounds = [
+            (1..2, "[0,2],0", "[0,1],0", differs),
+            (1..2, "[0,2],0", "[1,3],1", differs),
+        ];
+        assert_eq!(
+            CHOICES.map(|pair| unrefused(&pair, &bounds)).concat(),
+            [""; 0]
+        );
+    }
+
+    #[test]
+    fn a_shuffle_has_every_place() {
+        let differs = "integer choice disagrees with Sample";
+        let changes = [
+            (1..2, "[0,6],1", "[0,7],1", differs),
+            (3..4, "[1,6],3", "[0,6],2", differs),
+            (10..11, "[5,6],5", "[4,6],5", differs),
+            (10..11, "[5,6],5", "[5,6],4", differs),
+            (10..11, "],5,5]", "],5,6]", differs),
+            (10..11, "993,3", "993,5", differs),
+            (10..11, "[994756", "[994757", differs),
+            (10..11, "45332196", "51605296", differs),
+        ];
+        // One that stops after a place, or before the last.
+        let short = [2, 4, 10].map(|end| unrefused(&SHUFFLE[..end], &[(0..0, "", "", differs)]));
+        let wrong = [unrefused(&SHUFFLE, &changes), short.concat()];
+        assert_eq!(wrong.concat(), [""; 0]);
+    }
+
+    /// 9816734-98167AC: a sample steps one slot, 0 to 1 at first and 55 to 1, and is from 0 to 1.
+    #[test]
+    fn a_sample_has_both_its_slots_and_a_value_below_one() {
+        let short = "missing field 12";
+        let step = "draw 0 ends in slot 2, expected 1";
+        let value = "expected one from 0 to 1";
+        let sample = "[1076101212,1070727214]";
+        let changes = |rows: Range<usize>| {
+            [
+                (rows.clone(), "],0,1]", "],0]", short),
+                (rows.clone(), "],0,1]", "],0,2]", step),
+                (rows.clone(), sample, "[0,1073741824]", value),
+                (rows.clone(), sample, "[0,1072693248]", value),
+                (rows.clone(), sample, "[0,3219128320]", value),
+                (rows, sample, "[0,2146959360]", value),
+            ]
+        };
+        let pair = CHOICES[1];
+        let start = [
+            pair[0].replace("],0,1]", "],0]"),
+            pair[1].replace("],0,1]", "],1]"),
+        ];
+        let wrong = [
+            unrefused(&HIT, &changes(1..3)),
+            unrefused(&pair, &changes(0..2)[..2]),
+            unrefused(
+                &start.each_ref().map(String::as_str),
+                &[(0..0, "", "", short)],
+            ),
+        ];
+        assert_eq!(wrong.concat(), [""; 0]);
     }
 
     #[test]
