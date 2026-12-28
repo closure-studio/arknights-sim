@@ -60,6 +60,12 @@ pub(crate) enum Faces {
         fallback: bool,
     },
 }
+/// AnimationStateData 93FB3F0, keyed by timeline names on one skeleton.
+pub(crate) struct SpineMix {
+    pub(crate) default: f32,
+    pub(crate) pairs: BTreeMap<String, BTreeMap<String, f32>>,
+}
+
 /// [source, target, intro], plus the attack path and turn refusal for a front-only target.
 type Transition = ([String; 3], Option<(i64, Refusal)>);
 #[derive(Clone, Default)]
@@ -67,6 +73,7 @@ pub(crate) struct Clips(
     pub BTreeMap<Arc<str>, Arc<Animation>>,
     pub Faces,
     pub Vec<Transition>,
+    pub(crate) [Option<Arc<SpineMix>>; 3],
 );
 impl Clips {
     pub fn three(&self) -> bool {
