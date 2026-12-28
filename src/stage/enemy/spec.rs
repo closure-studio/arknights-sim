@@ -1,6 +1,6 @@
 //! An enemy in a battle: Enemy._AssignData 2B86780 joins what the data say to what the prefab has.
 use super::{EnemyEntry, EnemySkill};
-use crate::engine::RangeOptions;
+use crate::engine::{Attribute, RangeOptions};
 use crate::entity::{Assignment, EnemySkillSpec, Family, Recovery};
 use crate::parts::node::User;
 use crate::read::Rule::Data;
@@ -227,15 +227,23 @@ impl Loader<'_> {
             executes(log, &combat, mode, &place, file)?;
         }
         let volume = data.block_volume.filter(|&v| v >= 0);
-        // _GenerateSpData 2B86B80.
-        let sp = data.sp.as_ref();
+        // _GenerateSpData 2B86B80, then Entity.Init 27BCC84 uses the time slot for the clock.
+        let sp = data
+            .sp
+            .as_ref()
+            .map(|sp| Recovery::from_data(sp, &Default::default(), false));
+        let mut panel = panel(data.attributes);
+        if let Some(sp) = sp {
+            let rate = Attribute::SpRecovery;
+            panel.set(rate, rate.clamp(sp.increments[0]));
+        }
         Ok(EnemySpec {
             dynamics: vec![],
             class: Arc::clone(&prefab.class),
             side: prefab.side,
-            panel: panel(data.attributes),
+            panel,
             volume: volume.unwrap_or(prefab.volume),
-            sp: sp.map(|sp| Recovery::from_data(sp, &Default::default(), false)),
+            sp,
             talents,
             combat,
         })

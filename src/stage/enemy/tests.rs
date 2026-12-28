@@ -151,6 +151,74 @@ fn an_enemy_has_the_defaults_of_the_original() {
     );
 }
 
+/// 27BCC84: isolate the shipped SP rows from the enemies' skills, then tick the spawned unit.
+#[test]
+fn enemy_time_increment_sets_the_panel_and_the_clock() {
+    use crate::engine::{Attribute, BattleController, Fp, scheduler::MAIN};
+    use crate::stage::{
+        BattleInput, Input, Run, SpSource, StoryState, prefab::shipped::LEVEL_INPUTS,
+    };
+    let mut data = GameData::open(Path::new("data")).unwrap();
+    let slime = "enemy_1007_slime";
+    let mut rows = data.enemies.get(slime).unwrap().clone();
+    let sp = |key| data.enemies.get(key).unwrap()[0]["enemyData"]["spData"].clone();
+    let cases = [
+        sp("enemy_1366_dcolle"),
+        sp("enemy_1213_mtrsnp"),
+        sp("enemy_3008_lramiy"),
+        json!({"spType":1,"increment":1,"initSp":0,"maxSp":5}),
+        json!({"spType":2,"increment":2,"initSp":0,"maxSp":5}),
+    ];
+    let player = Input::default();
+    let story = StoryState::cleared("main_00-01");
+    let runes = [json!({
+        "key":"enemy_skill_sp_max_init_add", "blackboard":[{"key":"init_sp","value":1}]
+    })];
+    let actual = cases.map(|sp| {
+        let mut opening = BattleInput::replay(&player, &story);
+        if sp["increment"] == 1 {
+            opening.runes = &runes;
+        }
+        let attack = (sp["spType"] == 2).then(|| Fp::from(2));
+        rows[0]["enemyData"]["spData"] = sp;
+        let mut enemies = Rows::new(json!({slime: rows}));
+        enemies.over(&data.enemies);
+        data.enemies = enemies;
+        let run = Run::load_with(&data, "main_00-01", &LEVEL_INPUTS, opening).unwrap();
+        let mut b = BattleController::new(0);
+        b.start_game(run.into());
+        b.on_tick(|_, _| {});
+        let route = b.stage().routes.level[2].clone();
+        let id = b
+            .spawn_enemy(MAIN, slime, route, false, Default::default())
+            .unwrap();
+        let unit = b.unit(id);
+        let rate = unit.get(Attribute::SpRecovery);
+        let initial = unit.sp.value();
+        assert_eq!(unit.sp.increment(SpSource::Attack), attack);
+        if initial == Fp::from(unit.sp.max) {
+            assert!(b.change_own_sp(id, -initial, false));
+            assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+        }
+        let mut half_second = || {
+            for _ in 0..15 {
+                b.on_tick(|_, _| {});
+            }
+            b.unit(id).sp.value()
+        };
+        [rate, initial, half_second(), half_second()]
+    });
+    // Recovery panel, initial SP, then SP after 15 and 30 frames (after spending if full).
+    let expected = [
+        [0, 0, 0, 0],
+        [0, 1, 0, 0],
+        [2, 0, 1, 2],
+        [1, 1, 1, 2],
+        [1, 0, 0, 0],
+    ];
+    assert_eq!(actual, expected.map(|row| row.map(Fp::from)));
+}
+
 /// 442F718 and 4431540: a level that the database does not have is an error and not the next one, the rows add
 /// up, and a skill is laid over the one with exactly its name.
 #[test]

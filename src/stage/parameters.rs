@@ -5,8 +5,8 @@ use crate::math::round_int;
 use crate::read::Fields;
 use crate::read::Rule::{Data, Skills};
 use crate::read::{Field, Log, Object, Result, Rows, Unused, every};
+use crate::sort::list_sort;
 use serde_json::Value;
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -1268,9 +1268,8 @@ fn nonnegative(field: &Field<'_>) -> Result<i64> {
 
 /// The candidate of `bundle` that a member uses, for talents (4428AB4) and traits (4642704).
 /// `source` names the one with an index.
-/// Phase and level compare in order, and the potential rank is an independent minimum. The client
-/// sorts by descending (phase, level, rank) and takes the first unlocked candidate. Its sort is
-/// unstable, so equal conditions have no defined winner.
+/// Phase and level compare in order, and the potential rank is an independent minimum.
+/// 4428C48: sort the whole list before filtering, since locked entries can affect the order of ties.
 fn selected(
     mut bundle: Object<'_>,
     m: &Member,
@@ -1292,18 +1291,28 @@ fn selected(
         let rank = nonnegative(&member("requiredPotentialRank"));
         Ok(((unlock?, rank?), index, row))
     }));
-    let mut unlocked = conditions?;
-    unlocked
-        .retain(|((unlock, rank), ..)| m.position() >= *unlock && i64::from(m.potential) >= *rank);
-    unlocked.sort_by_key(|(order, ..)| Reverse(*order));
-    if let [(first, ..), (second, _, row), ..] = &unlocked[..] {
+    let mut candidates = conditions?;
+    list_sort(&mut candidates, |a, b| b.0.cmp(&a.0));
+    let mut unlocked = candidates
+        .into_iter()
+        .filter(|((unlock, rank), ..)| m.position() >= *unlock && i64::from(m.potential) >= *rank);
+    let Some((first, index, row)) = unlocked.next() else {
+        return Ok(None);
+    };
+    let source = source(index);
+    // EquipTalentDataBundle (44293D8) uses the first match. Keep other bundles' uniqueness check.
+    if let Some((second, _, other)) = unlocked.next() {
+        let equip_talent = matches!(
+            source,
+            Source::Module {
+                of_trait: false,
+                ..
+            }
+        );
         let rule = Skills("require distinct unlock conditions");
-        row.require(first != second, rule)?;
+        other.require(first != second || equip_talent, rule)?;
     }
-    let first = unlocked.into_iter().next();
-    first
-        .map(|(_, index, row)| Selection::read(row, source(index)))
-        .transpose()
+    Selection::read(row, source).map(Some)
 }
 
 struct Selection {
