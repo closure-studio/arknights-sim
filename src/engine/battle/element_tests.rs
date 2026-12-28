@@ -134,8 +134,22 @@ fn an_element_without_a_point_left_breaks() {
         hears(&mut b, "S", source, &[output], &log);
         assert_eq!(left(&b, id), whole([1000; 5]));
         b.unit_mut(id).ep.set(Element::Water, Fp::from(1));
+        let seen = b.trace().unwrap().len();
         let done = hurt(&mut b, Some(source), id, 2, false);
         assert_eq!(done, (true, CancelReason::None, Fp::from(-1)));
+        // 27BDFF4 returns for WATER last: the break inside it has emptied the others.
+        let rows = b.trace().unwrap()[seen..].iter();
+        let rows = rows.filter(|r| matches!(r.event, Event::Ep { .. }));
+        let mut order = ELEMENTS.to_vec();
+        order.retain(|&element| element != Element::Water);
+        order.push(Element::Water);
+        let emptied = order.into_iter().map(|element| Event::Ep {
+            uid: b.instance_uid(id),
+            element: element as u8,
+            before: Fp::from(if element == Element::Water { 1 } else { 1000 }).raw_value(),
+            after: 0,
+        });
+        assert!(rows.map(|r| r.event.clone()).eq(emptied));
         let start = "T68 T46 T81 T30 eTstart T69 T46 T46 T46 T46 T46 T7 S83";
         assert_eq!(log.take(), start);
         let unit = b.unit(id);
@@ -523,6 +537,15 @@ fn a_shield_takes_a_loss_and_what_a_heal_has_left() {
         let (mut b, id, log) = shielded(hp, es);
         assert_eq!(changed(&mut b, id, by, flags), expected, "{hp} {es} {by}");
         assert_eq!(log.take(), heard, "{hp} {es} {by}");
+        // 27B2E28 as it returns, only if the shield has changed.
+        let rows = b.trace().unwrap().iter();
+        let rows = rows.filter(|r| matches!(r.event, Event::Es { .. }));
+        let row = (es != expected[1]).then(|| Event::Es {
+            uid: b.instance_uid(id),
+            before: Fp::from(es).raw_value(),
+            after: Fp::from(expected[1]).raw_value(),
+        });
+        assert!(rows.map(|r| r.event.clone()).eq(row), "{hp} {es} {by}");
     }
     // The HP are read again after T 47, and the whole heal still goes on to them (27C2720).
     let (mut b, id, _) = shielded(90, 0);
