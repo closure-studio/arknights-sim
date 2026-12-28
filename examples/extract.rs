@@ -8,7 +8,7 @@
 //! phase `"pre"` before the first tick. Every record takes the frame and phase of the native
 //! row it is sampled at, and records follow the row sequence.
 
-use arknights_sim::engine::{BattleController, GameResult, Panel, Phase, SchedulerCounts};
+use arknights_sim::engine::{BattleController, Fp, GameResult, Panel, Phase, SchedulerCounts};
 use arknights_sim::stage::{GameData, GridPosition, Input, Member, Module, Operation};
 use arknights_sim::trace::{Event, Header, Record, Trace};
 use serde_json::{Value, json};
@@ -180,6 +180,7 @@ const KINDS: &[&str] = &[
     "mark54",
     "buff56",
     "node56",
+    "list57",
     "node57",
     "return57",
     "child57",
@@ -1043,12 +1044,14 @@ fn merged<'a>(b: &'a Battle, kinds: &[&str], in_battle: impl Fn(&Row) -> bool) -
 struct SkillCast<'a> {
     slot: &'a Row,
     ability: u32,
-    /// Whether it is an ActiveBuffAbility, which puts a buff on its unit, or else an attack or a heal.
+    /// Whether this skill needs an ActiveBuffAbility grant.
     buffs: bool,
     /// [`GROUPED`]: the other child and then the group that casts both, until they end.
     group: Vec<u32>,
-    paid: bool,
-    /// ActiveBuffAbility (303BCF4) uses the longest grant for its timer.
+    payment: Option<&'a Row>,
+    /// A mode may also grant a permanent talent while the skill is starting.
+    permanent: bool,
+    /// ActiveBuffAbility (303BCF4) uses the longest finite grant for its timer.
     grants: HashMap<&'a str, i64>,
     instant: bool,
     appeared: bool,
@@ -1056,6 +1059,9 @@ struct SkillCast<'a> {
 
 /// What casts within the skill cast of a group after its ActiveBuffAbility, in this order.
 const GROUPED: [&str; 2] = ["AnimatedActionToTargetAbility", "AbilityParallelGroup"];
+const OWNER_ACTION: &str = "InstantActionToOwnerAbility";
+/// ActiveBuffAbility.SetLifeTime (303BF40): Consts.INFINITY_TIME (268611C), not Buff.INFINITY_TIME.
+const INFINITY_TIME: i64 = Fp::from_float(180_000.).raw_value();
 
 /// A modifier that nothing in the battle explains.
 fn unexplained(row: &Row) -> Box<dyn Error> {
@@ -1073,6 +1079,8 @@ struct UnitSkill<'a> {
     casting: Vec<(u32, bool)>,
     /// The abilities that a node of a buff or a group has cast and that run beside these.
     called: Vec<u32>,
+    /// Reserved parent/child ends. Only the child can fire.
+    selected: Vec<(&'a Row, &'a Row)>,
     /// A cast that has begun beside one of another ability, which must be about to end.
     beside: Option<(&'a Row, u32)>,
     cast: Option<SkillCast<'a>>,
@@ -1087,12 +1095,100 @@ struct UnitSkill<'a> {
     sp_seq: u64,
 }
 
+/// 30AB660: the selected attack starts the group, whose callback ends before the child returns.
+fn selected_attack<'a>(
+    b: &'a Battle,
+    slot: &Row,
+    group: &Row,
+    pending: &mut Vec<(&'a Row, &'a Row)>,
+    in_battle: impl Fn(&Row) -> bool,
+) -> Result<bool> {
+    let (uid, child, parent) = (slot.get(5)?, slot.get(7)?, group.get(7)?);
+    let casts = b.rows("cast");
+    let next = casts.partition_point(|r| r.seq() < slot.seq());
+    let Some(cast) = casts.get(next) else {
+        return Ok(false);
+    };
+    if child == parent
+        || !matches!(slot.str(10)?, "MeleeAttack" | "RangedAttack")
+        || cast.seq() >= group.seq()
+        || cast.at() != group.at()
+        || cast.get(5)? != child
+        || cast.get(6)? != slot.get(10)?
+        || cast.get(7)? != uid
+    {
+        return Ok(false);
+    }
+    // A reentrant cast starts just before the previous pair returns (120-r2a.4 #441574).
+    let after = if let Some((first, last)) = pending.last() {
+        if first.at() != group.at() || first.get(5)? != parent || last.get(5)? != child {
+            return Ok(false);
+        }
+        last.seq()
+    } else {
+        group.seq()
+    };
+    let ends = b.rows("castEnd");
+    let next = ends.partition_point(|r| r.seq() <= after);
+    let mut pair = ends[next..].iter().filter(|r| {
+        r.0.get(6) == Some(uid) && r.0.get(5).is_some_and(|id| id == parent || id == child)
+    });
+    let (Some(first), Some(last)) = (pair.next(), pair.next()) else {
+        return Ok(false);
+    };
+    if !in_battle(last)
+        || first.get(5)? != parent
+        || last.get(5)? != child
+        || first.at() != last.at()
+        || first.get(7)? != last.get(7)?
+    {
+        return Ok(false);
+    }
+    pending.push((first, last));
+    Ok(true)
+}
+
+/// 3017844 executes the ability's actions on its owner. Only a successful recharge is witnessed here.
+fn recharged(b: &Battle, payment: &Row, end: &Row) -> Result<bool> {
+    let rows = merged(b, &["list57", "node57", "return57"], |r| {
+        payment.seq() < r.seq() && r.seq() < end.seq() && r.frame() == payment.frame()
+    });
+    let owner = end.get(6)?;
+    for window in rows.windows(3) {
+        let (list, node, ret) = (window[0], window[1], window[2]);
+        if [list.kind(), node.kind(), ret.kind()] == ["list57", "node57", "return57"]
+            && node.str(7)? == "RechargeToken"
+            && list.at() == node.at()
+            && ret.at() == node.at()
+            && list.get(14)? == end.get(5)?
+            && list.get(11)? == owner
+            && list.get(12)? == owner
+            && node.get(11)? == owner
+            && node.get(12)? == owner
+            && list.num::<u64>(5)? == list.seq()
+            && list.get(5)? == node.get(5)?
+            && ret.get(5)? == node.get(5)?
+            && ret.get(6)? == node.get(6)?
+            && ret.num::<u8>(7)? == 1
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// OnStart can restart the unit's state before AddBuff returns (120-r1c0.4 F2540).
-fn interrupted_grant(b: &Battle, end: &Row, uid: u32) -> Result<Option<i64>> {
+fn interrupted_grant(
+    b: &Battle,
+    end: &Row,
+    uid: u32,
+    payment: &Row,
+    in_battle: impl Fn(&Row) -> bool,
+) -> Result<Option<i64>> {
     for add in b
         .rows("add54")
         .iter()
-        .filter(|a| a.at() == end.at() && a.seq() > end.seq())
+        .filter(|a| a.at() == end.at() && a.seq() > end.seq() && in_battle(a))
     {
         if add.num::<u32>(6)? != uid || add.num::<u32>(13)? != uid {
             continue;
@@ -1100,7 +1196,7 @@ fn interrupted_grant(b: &Battle, end: &Row, uid: u32) -> Result<Option<i64>> {
         for start in b
             .rows("buff56")
             .iter()
-            .filter(|s| s.at() == end.at() && s.seq() < end.seq())
+            .filter(|s| s.at() == end.at() && payment.seq() < s.seq() && s.seq() < end.seq())
         {
             if start.str(5)? == "OnStart"
                 && start.get(6)? == add.get(5)?
@@ -1127,7 +1223,8 @@ impl<'a> UnitSkill<'a> {
             ability,
             buffs: row.str(10)? == "ActiveBuffAbility",
             group: Vec::new(),
-            paid: false,
+            payment: None,
+            permanent: false,
             grants: HashMap::new(),
             instant: false,
             appeared: false,
@@ -1141,7 +1238,8 @@ impl<'a> UnitSkill<'a> {
     /// A group casts itself after its children, all in one call (100-p57-t #87712-87736).
     fn join(&mut self, row: &'a Row, uid: u32, ability: u32) -> Result<()> {
         let cast = self.cast.as_mut();
-        let cast = cast.filter(|cast| cast.buffs && !cast.paid && cast.slot.at() == row.at());
+        let cast =
+            cast.filter(|cast| cast.buffs && cast.payment.is_none() && cast.slot.at() == row.at());
         let cast = cast.filter(|cast| GROUPED.get(cast.group.len()) == row.str(10).ok().as_ref());
         let message = format!("ability {ability} of uid {uid} casts without its group");
         cast.ok_or_else(|| row.error(message))?.group.push(ability);
@@ -1214,7 +1312,8 @@ impl<'a> UnitSkill<'a> {
                 .group
                 .split_last()
                 .is_some_and(|(_, own)| own == [ability]);
-            cast.ability == ability && !cast.buffs || child
+            cast.ability == ability && !cast.buffs && cast.slot.str(10).ok() != Some(OWNER_ACTION)
+                || child
         })
     }
 
@@ -1225,7 +1324,16 @@ impl<'a> UnitSkill<'a> {
         uid: u32,
         ability: u32,
         replacing: &HashSet<u32>,
+        in_battle: impl Fn(&Row) -> bool,
     ) -> Result<()> {
+        if self
+            .selected
+            .first()
+            .is_some_and(|(first, _)| first.seq() == row.seq())
+        {
+            self.selected.remove(0);
+            return Ok(());
+        }
         if let Some(i) = self.called.iter().position(|&a| a == ability) {
             self.called.swap_remove(i);
             return Ok(());
@@ -1259,26 +1367,56 @@ impl<'a> UnitSkill<'a> {
             format_args!("ability {ability} of uid {uid} ends before its group"),
         )?;
         if !skill.buffs {
-            let message = format!("ability {ability} of uid {uid} ends without a payment");
-            return row.check(skill.paid, message);
+            let payment = skill.payment.ok_or_else(|| {
+                row.error(format_args!(
+                    "ability {ability} of uid {uid} ends without a payment"
+                ))
+            })?;
+            if skill.slot.str(10)? == OWNER_ACTION {
+                row.check(
+                    row.frame().checked_sub(skill.slot.frame()) == Some(1)
+                        && row.num::<u32>(7)? == 0
+                        && row.str(9)? == "0"
+                        && row.str(11)? == "0"
+                        && recharged(b, payment, row)?,
+                    "expected the owner's successful RechargeToken and an instant finish",
+                )?;
+            }
+            return Ok(());
         }
         // Its timer starts with the lifetime of the buff (268DEDC) and has run since, but for an
         // update that has cut the cast.
         let left: i64 = row.str(9)?.parse()?;
         let step = BattleController::new(0).delta_play_time_fp().raw_value();
-        let updates = i64::from(row.frame() - skill.slot.frame());
+        let updates = i64::from(row.frame()) - i64::from(skill.slot.frame());
         let own = |lifetime| {
             let ran = lifetime - step * updates;
             [ran, ran + step].contains(&left)
         };
+        let interrupted = if let Some(payment) = skill.payment {
+            skill.grants.is_empty()
+                && matches!(updates, 0 | 1)
+                && row.num::<u32>(7)? == 1
+                && (updates != 0 || row.str(9)? == row.str(11)?)
+                && interrupted_grant(b, row, uid, payment, in_battle)?.is_some_and(|time| {
+                    if updates == 0 {
+                        time > 0 && left == time
+                    } else {
+                        own(time)
+                    }
+                })
+        } else {
+            false
+        };
         row.check(
             skill.grants.values().copied().max().is_some_and(own)
-                || skill.grants.is_empty()
+                || skill.permanent
                     && updates == 1
-                    && (skill.instant && left == 0
-                        || skill.paid
-                            && row.num::<u32>(7)? == 1
-                            && interrupted_grant(b, row, uid)?.is_some_and(own)),
+                    && row.num::<u32>(7)? == 0
+                    && left == INFINITY_TIME - step
+                    && row.str(11)? == row.str(9)?
+                || skill.grants.is_empty() && updates == 1 && skill.instant && left == 0
+                || interrupted,
             format_args!("ability {ability} of uid {uid} ends without the add54 row of its buff"),
         )
     }
@@ -1287,13 +1425,14 @@ impl<'a> UnitSkill<'a> {
         let cast = self
             .cast
             .as_mut()
-            .filter(|cast| (cast.paid || cast.appeared) && source == uid);
+            .filter(|cast| (cast.payment.is_some() || cast.appeared) && source == uid);
         let Some(cast) = cast.filter(|cast| cast.slot.frame() == row.frame()) else {
             return Ok(());
         };
         let lifetime: i64 = row.str(10)?.parse()?;
-        // Without an end it is that of a talent, which the mode of the skill brings before the buff.
         if lifetime < 0 {
+            cast.permanent |=
+                lifetime == Fp::from(-1).raw_value() && row.str(11)? == row.str(10)?;
             return Ok(());
         }
         let lifetime = cast.grants.insert(row.str(8)?, lifetime);
@@ -1338,12 +1477,13 @@ impl<'a> UnitSkill<'a> {
             return Ok(None);
         }
         let cast = self.cast.as_mut();
-        if let Some(cast) = cast.filter(|cast| !cast.paid && cast.slot.at() == row.at()) {
+        if let Some(cast) = cast.filter(|cast| cast.payment.is_none() && cast.slot.at() == row.at())
+        {
             row.check(
                 [0, GROUPED.len()].contains(&cast.group.len()),
                 format_args!("uid {uid} pays for the child of a group that does not cast"),
             )?;
-            cast.paid = true;
+            cast.payment = Some(row);
         } else if let Some((paid, by)) = self.replaced.replace((row, None)) {
             // An unexplained payment before, or this one while the attack is replaced.
             return Err(unexplained(by.map_or(paid, |_| row)));
@@ -1471,7 +1611,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let mut calls = Calls::default();
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
-    for row in merged(b, &kinds, in_battle) {
+    for row in merged(b, &kinds, &in_battle) {
         match row.kind() {
             "child57" => {
                 calls.enter(row)?;
@@ -1481,30 +1621,46 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             }
             "node57" => calls.enter(row)?,
             "return57" | "childOut57" => calls.leave(row)?,
-            // AbilityRandomGroup (3066B6C) reports its attack slot after its chosen child.
+            // Both attack groups report their own slot only after their chosen child starts.
             "castSlot"
-                if row.str(10)? == "AbilityRandomGroup" && row.get(9)? == &json!(["attack"]) =>
+                if matches!(
+                    row.str(10)?,
+                    "AbilityRandomGroup" | "AbilitySelectableGroup"
+                ) && row.get(9)? == &json!(["attack"]) =>
             {
                 let (uid, group) = (row.num(5)?, row.num(7)?);
                 let unit = units.entry(uid).or_default();
-                let child = unit.cast.take();
-                row.check(
-                    child.is_some_and(|cast| {
-                        cast.slot.at() == row.at()
-                            && !cast.buffs
-                            && !cast.paid
-                            && unit.casts(cast.ability)
-                    }),
-                    "random attack without a child cast in this step",
-                )?;
-                // The next group cast can precede the previous one's castEnd.
-                unit.called.push(group);
+                let child = unit.cast.take().filter(|cast| {
+                    cast.slot.at() == row.at()
+                        && !cast.buffs
+                        && cast.payment.is_none()
+                        && unit.casts(cast.ability)
+                });
+                let missing = "group attack without a child cast in this step";
+                let child = child.ok_or_else(|| row.error(missing))?;
+                if row.str(10)? == "AbilitySelectableGroup" {
+                    row.check(
+                        !unit.casts(group)
+                            && selected_attack(b, child.slot, row, &mut unit.selected, &in_battle)?,
+                        missing,
+                    )?;
+                } else {
+                    // The next random group cast can precede the previous one's castEnd.
+                    row.check(child.slot.str(10)? != OWNER_ACTION, missing)?;
+                    unit.called.push(group);
+                }
             }
             // An ability in no slot that nothing else casts is that of a skill. The attack of a
             // replacement has a row `cast`.
             "castSlot" if *row.get(9)? == json!([]) => {
                 let (uid, ability) = (row.num(5)?, row.num(7)?);
-                let classes = ["ActiveBuffAbility", "Heal", "MeleeAttack", "RangedAttack"];
+                let classes = [
+                    "ActiveBuffAbility",
+                    "Heal",
+                    "MeleeAttack",
+                    "RangedAttack",
+                    OWNER_ACTION,
+                ];
                 let deployed = b.rows("deploy").iter().any(|d| {
                     d.at() == row.at() && d.seq() > row.seq() && d.num::<u32>(10).ok() == Some(uid)
                 });
@@ -1525,7 +1681,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "state" if row.slice(6..8)? == json!([7, 1]) => {
                 let unit = units.entry(row.num(5)?).or_default();
                 if let Some(cast) = &mut unit.cast {
-                    if cast.buffs && !cast.paid && cast.slot.at() == row.at() {
+                    if cast.buffs && cast.payment.is_none() && cast.slot.at() == row.at() {
                         unit.appear_skill = Some(cast.ability);
                         cast.appeared = true;
                     }
@@ -1551,7 +1707,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "castEnd" => {
                 let (ability, uid) = (row.num(5)?, row.num(6)?);
                 let unit = units.entry(uid).or_default();
-                unit.end(b, row, uid, ability, &replacing)?;
+                unit.end(b, row, uid, ability, &replacing, &in_battle)?;
             }
             "abilityIn" if row.str(5)? == "DoDetach" => {
                 let (uid, ability) = (row.num(6)?, row.num(7)?);
@@ -1569,7 +1725,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 let uid = row.num(7)?;
                 if row.num::<u32>(8)? == uid {
                     if let Some(cast) = &mut units.entry(uid).or_default().cast {
-                        cast.instant |= cast.paid && cast.slot.frame() == row.frame();
+                        cast.instant |= cast.payment.is_some() && cast.slot.frame() == row.frame();
                     }
                 }
             }
@@ -2832,6 +2988,109 @@ mod tests {
     }
 
     #[test]
+    fn selectable_attack_needs_its_own_child_cast_in_the_same_step() {
+        let rows = [
+            r#"[1020333,8,1730,3,"castSlot",1485,0,135,20,[],"MeleeAttack"]"#,
+            r#"[1020334,8,1730,3,"cast",135,"MeleeAttack",1485,1490,1,1,1730,"12025908224"]"#,
+            r#"[1020335,8,1730,3,"castSlot",1485,0,134,23,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1020427,8,1752,7,"effect",135,1485,1490]"#,
+            r#"[1020569,8,1774,7,"castEnd",134,1485,0,0,"5726628864",1,"5726628864"]"#,
+            r#"[1020570,8,1774,7,"castEnd",135,1485,0,0,"5726628864",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(1774, &rows).unwrap(),
+            "F 1730\n3 cast 1485 1490 12025908224\nF 1752\n7 effect 1485 1490\n\
+             F 1774\n7 cast_end 1485 0 5726628864 5726628864\n7 cast_end 1485 0 5726628864 0\n"
+        );
+        refused(&rows[2..], "without a child");
+        for (i, from, to) in [
+            (0, "MeleeAttack", "ActiveBuffAbility"),
+            (1, "MeleeAttack", "RangedAttack"),
+            (1, "1485", "1486"),
+            (2, "1730,3", "1731,3"),
+            (2, "1730,3", "1730,5"),
+            (4, "134,1485,0", "134,1485,3"),
+            (5, "1774,7", "1774,9"),
+        ] {
+            let changed = rows[i].replace(from, to);
+            let mut other = rows;
+            other[i] = &changed;
+            refused(&other, "without a child");
+        }
+        refused(&rows[..5], "without a child");
+        let again = [
+            rows[0].replace("1020333", "1020336"),
+            rows[1].replace("1020334", "1020337"),
+            rows[2].replace("1020335", "1020338"),
+        ];
+        let again = again.each_ref().map(String::as_str);
+        let repeated = [&rows[..3], &again, &rows[3..]].concat();
+        let error = projected(1774, &repeated).unwrap_err();
+        assert!(error.to_string().contains("without a child"));
+        let parent_effect = rows[3].replace(",135,", ",134,");
+        let mut other = rows;
+        other[3] = &parent_effect;
+        refused(&other, "takes effect without a cast");
+    }
+
+    // 120-r2a.4: the second attack starts in the first one's finish callback.
+    #[test]
+    fn reentrant_selection_needs_a_second_pair_of_ends() {
+        let rows = [
+            r#"[440631,4,1382,3,"castSlot",590,1,179,53,[],"MeleeAttack"]"#,
+            r#"[440632,4,1382,3,"cast",179,"MeleeAttack",590,585,1,1,1382,"4294967296"]"#,
+            r#"[440633,4,1382,3,"castSlot",590,1,177,54,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[440865,4,1389,7,"effect",179,590,585]"#,
+            r#"[441572,4,1412,7,"castSlot",590,1,179,53,[],"MeleeAttack"]"#,
+            r#"[441573,4,1412,7,"cast",179,"MeleeAttack",590,584,0,1,1412,"4294967296"]"#,
+            r#"[441574,4,1412,7,"castSlot",590,1,177,54,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[441575,4,1412,7,"castEnd",177,590,0,0,"4096",1,"4294967296"]"#,
+            r#"[441576,4,1412,7,"castEnd",179,590,0,0,"4096",1,"4294967296"]"#,
+            r#"[441781,4,1419,7,"effect",179,590,584]"#,
+            r#"[442492,4,1442,7,"castEnd",177,590,0,0,"4096",1,"4096"]"#,
+            r#"[442493,4,1442,7,"castEnd",179,590,0,0,"4096",1,"0"]"#,
+        ];
+        let text = projected(1442, &rows).unwrap();
+        assert_eq!(text.matches("cast_end 590").count(), 4);
+        refused(&rows[..10], "without a child");
+    }
+
+    #[test]
+    fn instant_recharge_needs_the_paid_owners_action() {
+        let rows = [
+            r#"[1032394,8,2851,3,"sp52",1499,"0x1600000000"]"#,
+            r#"[1032396,8,2851,3,"castSlot",1499,0,161,40,[],"InstantActionToOwnerAbility"]"#,
+            r#"[1032404,8,2851,3,"sp52",1499,"0x0"]"#,
+            r#"[1032405,8,2851,3,"damage",1499,"7365868912640","0",1499,"94489280512",1,2,0,0,"94489280512","94489280512",1,"-94489280512",0,"7365868912640","0"]"#,
+            r#"[1032412,8,2851,7,"list57",1032412,0,2,null,null,0,1499,1499,0,161,0,53966532]"#,
+            r#"[1032413,8,2851,7,"node57",1032412,0,"RechargeToken",54,1,63,1499,1499]"#,
+            r#"[1032415,8,2851,7,"return57",1032412,0,1]"#,
+            r#"[1032427,8,2852,7,"castEnd",161,1499,0,0,"0",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(2852, &rows).unwrap(),
+            "F 2851\n3 skill 1499 94489280512\nF 2852\n7 cast_end 1499 0 0 0\n"
+        );
+        refused(&[rows[1], rows[7]], "without a payment");
+        refused(&[&rows[..4], &rows[7..]].concat(), "RechargeToken");
+        let delayed = rows.map(|r| r.replace(",2851,7,", ",2852,7,"));
+        let error = projected(2852, &delayed.each_ref().map(String::as_str)).unwrap_err();
+        assert!(error.to_string().contains("RechargeToken"));
+        for (i, from, to) in [
+            (4, ",161,", ",162,"),
+            (5, "1499,1499", "1499,1500"),
+            (6, ",0,1]", ",0,0]"),
+            (6, ",0,1]", ",1,1]"),
+            (7, ",2852,", ",2853,"),
+        ] {
+            let changed = rows[i].replace(from, to);
+            let mut other = rows;
+            other[i] = &changed;
+            refused(&other, "RechargeToken");
+        }
+    }
+
+    #[test]
     fn deployment_casts_a_target_action_without_a_parallel_group() {
         let rows = [
             r#"[163913,3,3030,5,"castSlot",472,0,228,102,[],"AnimatedActionToTargetAbility"]"#,
@@ -2909,6 +3168,89 @@ mod tests {
             &[&rows[..6], &[&*unrelated]].concat(),
             "ends without the add54",
         );
+    }
+
+    // 120-r2b.3 F2947, with the buff IDs in this sample starting at one.
+    #[test]
+    fn same_frame_interruption_needs_the_grant_that_straddles_it() {
+        let start = r#"[46360,0,965,7,"buff56","OnStart",1,14,14,14,0,"switch","switch","64424509440","64424509440"]"#;
+        let end = r#"[46365,0,965,7,"castEnd",18,14,1,0,"64424509440",1,"64424509440"]"#;
+        let add =
+            r#"[46370,0,965,7,"add54",1,14,14,"switch","switch","64424509440","64424509440",1,14]"#;
+        let rows = [&SKILL[..4], &[start, end, add]].concat();
+        assert_eq!(
+            projected(965, &rows).unwrap(),
+            "F 965\n5 skill 14 171798691840\n7 cast_end 14 1 64424509440 64424509440\n\
+             7 buff_on 14 1 14 switch\n"
+        );
+        refused(&rows[..6], "ends without the add54");
+        for (i, from, to) in [
+            (4, "46360", "46348"),
+            (4, "OnStart", "OnEnable"),
+            (5, "18,14,1", "18,14,0"),
+            (5, "64424509440", "64567674880"),
+            (5, "64424509440\"]", "0\"]"),
+            (6, "1,14]", "1,15]"),
+            (6, "switch", "other"),
+            (6, "965,7", "965,9"),
+            (6, "46370", "9000005"),
+        ] {
+            let changed = rows[i].replace(from, to);
+            let mut other = rows.clone();
+            other[i] = &changed;
+            refused(&other, "ends without the add54");
+        }
+        let zero = r#"[46360,0,965,7,"buff56","OnStart",1,14,14,14,0,"charge","charge","0","0"]"#;
+        let immediate = end.replace("64424509440", "0");
+        refused(
+            &[&SKILL[..4], &[zero, &immediate]].concat(),
+            "ends without the add54",
+        );
+        let late = [start, end, add].map(|r| r.replace("965,7", "967,7"));
+        let late = late.each_ref().map(String::as_str);
+        refused(&[&SKILL[..4], &late].concat(), "ends without the add54");
+        // 120-r2a.8 F4537: a permanent talent returns inside the interrupted finite grant.
+        let talent =
+            r#"[46363,0,965,7,"add54",2,14,14,"talent","","-4294967296","-4294967296",1,14]"#;
+        let mut nested = rows;
+        nested.insert(5, talent);
+        assert_eq!(
+            projected(965, &nested).unwrap().matches("buff_on").count(),
+            2
+        );
+        nested.pop();
+        refused(&nested, "ends without the add54");
+    }
+
+    #[test]
+    fn permanent_grant_requires_the_infinite_timer_and_its_own_payment() {
+        let rows = [
+            r#"[353289,3,4890,3,"sp52",494,"0x600000000"]"#,
+            r#"[353292,3,4890,3,"castSlot",494,0,508,97,[],"ActiveBuffAbility"]"#,
+            r#"[353293,3,4890,3,"sp52",494,"0x0"]"#,
+            r#"[353294,3,4890,3,"damage",494,"6614249664640","0",494,"25769803776",1,2,0,0,"25769803776","25769803776",1,"-25769803776",0,"6614249664640","0"]"#,
+            r#"[353306,3,4890,7,"add54",1,494,494,"strong_s_1","strong_s_1","-4294967296","-4294967296",1,494]"#,
+            r#"[353327,3,4891,7,"castEnd",508,494,0,0,"773093970114560",1,"773093970114560"]"#,
+        ];
+        assert_eq!(
+            projected(4891, &rows).unwrap(),
+            "F 4890\n3 skill 494 25769803776\n7 buff_on 494 1 494 strong_s_1\n\
+             F 4891\n7 cast_end 494 0 773093970114560 773093970114560\n"
+        );
+        refused(&[&rows[..4], &rows[5..]].concat(), "ends without the add54");
+        refused(&[rows[1], rows[4], rows[5]], "ends without the add54");
+        for (i, from, to) in [
+            (4, "-4294967296", "-8589934592"),
+            (4, "-4294967296", "64424509440"),
+            (4, "1,494]", "1,495]"),
+            (5, "773093970114560", "64281344000"),
+            (5, "773093970114560", "773093683783680"),
+        ] {
+            let changed = rows[i].replace(from, to);
+            let mut other = rows;
+            other[i] = &changed;
+            refused(&other, "ends without the add54");
+        }
     }
 
     #[test]
