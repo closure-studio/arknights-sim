@@ -134,7 +134,7 @@ impl Animations {
                 }
             }
             if !intro && !row.looping {
-                // runtime() drops a moving mount if even one face lacks its track.
+                // A turn may skip the intro, so both faces must supply the same mounts throughout.
                 let mounts = &faces[0].mounts;
                 for face in [&faces[1], &self.clips[via][0], &self.clips[via][1]] {
                     if !mounts.keys().eq(face.mounts.keys()) {
@@ -340,14 +340,21 @@ impl Animations {
                         Some((_, frame)) => frame.as_ref()?,
                         None => skeleton,
                     };
-                    let tracks =
-                        (0..count).map(|i| self.face(&row.name, i)?.mounts.get(&kind)?.clone());
-                    let faces = tracks.collect::<Option<Vec<_>>>()?;
+                    // 270501C–27050B8: resolve the mount on the playing face, not across skeletons.
+                    let tracks = std::array::from_fn(|i| {
+                        if i >= count || faces[i].is_none() {
+                            return None;
+                        }
+                        self.face(&row.name, i)?.mounts.get(&kind)?.clone()
+                    });
+                    if tracks.iter().all(Option::is_none) {
+                        return None;
+                    }
                     Some((
                         kind,
                         Arc::new(MountTrack {
                             graphic: graphic.clone(),
-                            faces,
+                            faces: tracks,
                         }),
                     ))
                 })

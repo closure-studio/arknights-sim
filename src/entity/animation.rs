@@ -21,7 +21,7 @@ pub(crate) struct Timeline {
 #[derive(Clone)]
 pub(crate) struct Animation {
     pub faces: [Option<Arc<Timeline>>; 3],
-    /// The mount points whose track the bake record has for every face.
+    /// Baked mount tracks, present only on the faces that supply them.
     pub mounts: BTreeMap<MountKind, Arc<MountTrack>>,
     pub speed: f32,
     pub looping: bool,
