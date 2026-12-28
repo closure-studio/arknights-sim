@@ -14,6 +14,9 @@ use std::thread;
 /// The ordinary deck used to load a reserve; terrain is checked at deployment (2BEEE90).
 const STAGE: &str = "main_00-01";
 
+/// The card of the first operator of a player. The card of a token is made from the number in it.
+const CARD: u32 = 0x8000_0001;
+
 #[derive(Default)]
 struct Census {
     /// For stages, enemies and operators: how many load, and how many there are.
@@ -138,7 +141,7 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
         };
         let mut add = |level, potential, (skill, skill_level), module, favor| {
             all.push(Member {
-                card: 1,
+                card: CARD,
                 character: character.into(),
                 phase,
                 level,
@@ -198,32 +201,55 @@ fn main() -> Result<(), Box<dyn Error>> {
     let data = GameData::open(root)?;
     let prefabs = PrefabData::open(Path::new(dir))?;
     let mut census = Census::default();
+    let rows = table(root, "excel/stage_table.json")?;
     let ids: Vec<_> = data.stage_ids().collect();
     let stages = each(&ids, |id| Stage::load(&data, id, &prefabs).map(|_| ()));
     for (id, stage) in ids.into_iter().zip(stages) {
-        census.add("stage", id, format!("stage {id}"), stage);
+        // A row that only tells a story has no battle to load.
+        let story = rows["stages"][id]["isStoryOnly"] == true;
+        let kind = if story { "story" } else { "stage" };
+        census.add(kind, id, format!("stage {id}"), stage);
     }
     let keys: Vec<_> = prefabs.enemy_keys().collect();
     let enemies = each(&keys, |key| prefabs.admit_enemy(key));
     for (key, enemy) in keys.into_iter().zip(enemies) {
         census.add("enemy", key, format!("admitted {key}"), enemy);
     }
-    let ids: Vec<_> = data.enemy_ids().collect();
-    let enemies = each(&ids, |id| data.load_enemy(&prefabs, id, 0));
-    for (id, enemy) in ids.into_iter().zip(enemies) {
-        census.add("enemy data", id, format!("loaded {id}"), enemy);
+    let rows = table(root, "levels/enemydata/enemy_database.json")?;
+    let mut levels = Vec::new();
+    for row in rows["enemies"].as_array().ok_or("enemies")? {
+        let id = row["key"].as_str().ok_or("enemies[].key")?;
+        for level in row["value"].as_array().ok_or("enemies[].value")? {
+            let level = level["level"].as_i64().ok_or("enemies[].value[].level")?;
+            levels.push((id, level as i32));
+        }
+    }
+    levels.sort_unstable();
+    let enemies = each(&levels, |&(id, level)| data.load_enemy(&prefabs, id, level));
+    for ((id, level), enemy) in levels.into_iter().zip(enemies) {
+        let name = match level {
+            0 => id.to_owned(),
+            _ => format!("{id} level {level}"),
+        };
+        census.add("enemy data", &name, format!("loaded {name}"), enemy);
     }
     let characters = table(root, "excel/character_table.json")?;
+    // The other forms of an operator.
+    let forms = table(root, "excel/char_patch_table.json")?;
+    let forms = forms["patchChars"].as_object().ok_or("patchChars")?;
     let modules = table(root, "excel/uniequip_table.json")?;
     let modules = modules["equipDict"].as_object().ok_or("equipDict")?;
     let battle = table(root, "excel/battle_equip_table.json")?;
     let mut operators = Vec::new();
-    for (character, row) in characters.as_object().ok_or("character_table")? {
+    let characters = characters.as_object().ok_or("character_table")?;
+    for (character, row) in characters.iter().chain(forms) {
         // The others are tokens and traps, which no squad has.
         if !character.starts_with("char_") {
             continue;
         }
-        let own = modules.iter().filter(|(_, m)| m["charId"] == **character);
+        // A module of one form names it, and `charId` is then that of the first.
+        let owner = |m: &Value| m["tmplId"].as_str().or(m["charId"].as_str()) == Some(character);
+        let own = modules.iter().filter(|(_, m)| owner(m));
         let own: Option<Vec<_>> = own.map(|(id, m)| fitted(id, m, &battle[id])).collect();
         let own = own.ok_or_else(|| format!("{character}: modules"))?.concat();
         let mut all =
