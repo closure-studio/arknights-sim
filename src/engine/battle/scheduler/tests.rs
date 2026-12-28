@@ -903,7 +903,7 @@ fn a_scheduler_counts_only_who_is_on_its_layer() {
 }
 
 /// 2A3AEA8 and 2A39768 as they return: a wave and a fragment before what they begin, and an action once it has
-/// begun, unless it is not valid. State 3 is the wait for the next wave, 4 that of the last one.
+/// begun, unless it is not valid. State 3 follows a wait with a limit, 4 one without.
 #[test]
 fn the_rows_of_a_wave_follow_its_course() {
     let late = Action {
