@@ -70,6 +70,80 @@ fn a_basic_attack_must_not_silently_omit_an_unloaded_break_buff() {
     assert!(b.unit(id).ep.element.is_none());
 }
 
+/// 27C2950: Flame applies the HP hit first. A break can write HP again inside the EP call.
+#[test]
+fn flame_records_the_ep_loss_after_any_damage_from_its_break() {
+    use super::ability_tests::load;
+    use super::side_tests::{advance_until, events, find, start};
+    use crate::engine::action::FROM_PROJECTILE;
+
+    let mut run = load("main_09-11", &[]);
+    let mut fragment = run.stage.waves[0].fragments.remove(2);
+    fragment.actions = vec![fragment.actions.remove(3)];
+    run.stage.waves[0].fragments = vec![fragment];
+    let mut base = start(run);
+    let flame = |b: &BattleController| find(b, "enemy_1173_duspfr");
+    advance_until(&mut base, |b| flame(b).is_some_and(|id| b.alive(id)));
+    let id = flame(&base).unwrap();
+    let uid = base.instance_uid(id);
+    let skill = base.find_enemy_skill(id, "Flame", false).unwrap();
+    let ability = base.enemy(id).skills[skill].ability.clone();
+    let actions = base.basic_actions(&ability).unwrap();
+    let board = base.ability(&ability).board.clone();
+    let amount = base.unit(id).atk() * base.fp(Some(&board), "ep_damage_ratio", 0.);
+    assert!(amount > Fp::from(1));
+    for remaining in [amount + Fp::from(1), Fp::from(1)] {
+        let mut b = base.clone();
+        b.unit_mut(id).ep.set(Element::Fire, remaining);
+        let mut s = b.snapshot();
+        s.source = Some(id);
+        s.target = Some(id);
+        let from = b.trace().unwrap().len();
+        assert!(b.run_actions(&actions, Some(&board), FROM_PROJECTILE, &mut s));
+        let broke = remaining < amount;
+        assert_eq!(b.unit(id).ep.recovering, broke);
+        let rows: Vec<_> = events(&b)
+            .skip(from)
+            .filter(|e| matches!(e, Event::Damage { .. } | Event::Cancel { .. }))
+            .collect();
+        let Event::Damage { after: before, .. } = *rows[0] else {
+            panic!()
+        };
+        let after = b.unit(id).hp.raw_value();
+        assert_eq!(after < before, broke);
+        assert_eq!(rows.len(), if broke { 3 } else { 2 });
+        if broke {
+            assert!(
+                matches!(*rows[1], Event::Damage { before: start, after: end, .. } if (start, end) == (before, after))
+            );
+        }
+        assert_eq!(
+            **rows.last().unwrap(),
+            Event::Damage {
+                uid,
+                source: uid,
+                before,
+                amount: amount.raw_value(),
+                delta: -remaining.min(amount).raw_value(),
+                after,
+            }
+        );
+        if broke {
+            let mut denied = b.element_damage(amount, Element::Fire, Some(id), id);
+            let from = b.trace().unwrap().len();
+            assert!(!b.apply_modifier(id, &mut denied, false));
+            assert_eq!(
+                events(&b).skip(from).collect::<Vec<_>>(),
+                [&Event::Cancel {
+                    uid,
+                    source: uid,
+                    reason: 0
+                }]
+            );
+        }
+    }
+}
+
 /// The row of WATER in ep_breakbuff_table.json, with a buff of the test.
 fn water(b: &mut BattleController, [ally, other]: [f32; 2]) {
     let data = BuffData {
@@ -183,8 +257,12 @@ fn a_break_needs_a_row_and_can_be_over_at_once() {
     let (mut b, id, source) = edited_neighbours(|run| run.stage.breaks.clear());
     let log = Log::default();
     hears(&mut b, "T", id, &BREAK, &log);
-    for _ in 0..2 {
+    for delta in [-1000, 0] {
+        let from = b.trace().unwrap().len();
         assert!(hurt(&mut b, Some(source), id, 1000, false).0);
+        assert!(
+            matches!(&b.trace().unwrap()[from..], [Record { event: Event::Damage { delta: actual, .. }, .. }] if *actual == Fp::from(delta).raw_value())
+        );
         assert_eq!(log.take(), "T68 T46");
         assert_eq!(left(&b, id), whole([1000, 0, 1000, 1000, 1000]));
         assert!(!b.unit(id).ep.recovering);
@@ -349,7 +427,9 @@ fn a_heal_is_for_every_element() {
         },
     );
     let half = heal(json!({ "_isCont": true })).with("ep_heal_ratio", 0.5);
+    let from = b.trace().unwrap().len();
     assert!(run(&mut b, id, 0, &[half]));
+    assert_eq!(b.trace().unwrap().len(), from);
     assert_eq!(left(&b, id), whole([1000, 1000, 1000, 999, 998]));
     b.unit_mut(id).ep.set(Element::Fire, Fp::from(1));
     assert!(run(&mut b, id, 0, &[heal(json!({ "_maxEpHeal": true }))]));
