@@ -264,9 +264,9 @@ impl Animations {
                     .fixed
                     .get(usize::from(kind.0))
                     .is_some_and(Option::is_some);
-                let track = face.mounts.get(kind).is_some_and(Option::is_some);
+                let present = face.mounts.get(kind).map_or(fixed, Option::is_some);
                 f.check(
-                    [0, 7].contains(&kind.0) || fixed || track,
+                    [0, 7].contains(&kind.0) || present,
                     "mountPoints",
                     Data("require the mount point of its projectile per face in the bake record"),
                 );
@@ -401,8 +401,14 @@ impl Animations {
     }
     pub(super) fn bake(&mut self, file: &Path, v: &Value) {
         let stem = file.file_stem().and_then(|n| n.to_str());
-        let skin = stem.is_some_and(|s| s.ends_with("_defaultskin"));
-        self.faces = Some(if skin {
+        // ThreeFaceAnimator.GetFaceKey 26C3AF0 delegates Front and Back to 26A53A4.
+        let three = v["faces"]
+            .as_array()
+            .is_some_and(|faces| faces.iter().any(|face| face["face"] == "Down"));
+        let skin = three || stem.is_some_and(|s| s.ends_with("_defaultskin"));
+        self.faces = Some(if three {
+            &["Front", "Back", "Down"]
+        } else if skin {
             &["Front", "Back"]
         } else {
             &["Default"]
@@ -457,6 +463,9 @@ impl Animations {
         self.fixed = std::array::from_fn(|kind| {
             let kind = MountKind(kind as u8);
             let front = still(kind, 0)?;
+            if three && still(kind, 2)? != front {
+                return None;
+            }
             Some([front, if skin { still(kind, 1)? } else { front }])
         });
     }
