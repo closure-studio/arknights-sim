@@ -314,7 +314,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ## 运行入口、面板和卡牌
 
-**输入投影。** 提取器取 manifest 中被至少一条日志操作引用的成员，保持原阵容顺序；未操作的卡不写头，也不写卡牌行。若其状态在 StartGame 后改变则提取失败。未操作任何卡的对局因此为空阵容。原始信赖点由 queue 的 troop 取，时间来自 manifest 的 word，不能用记录末尾的已执行列表替代。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
+**输入投影。** 提取器按 manifest 的编队顺序写全部成员，包括未操作的干员。信赖点取自 queue 的 troop，操作时间取自 manifest 的 `word`，不能用记录末尾的已执行列表替代。开局 `card` 先按编队顺序，再按宿主顺序核对配对卡；每张卡的初始过渡都要有原始行。配对卡不写成额外成员，不接受它的后续状态变化或部署。预加载临时单位不投影，已有的开局计数器包含加载时消耗的 UID。
 
 **运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（centurion、charger、corecaster、dollkeeper、duelist、fastshot、fearless、guardian、physician、protector、siegesniper）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受非负的时间戳（同一时刻的几条按 `ReplayController` 的 `LegacySort` 排，270B604）、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
 
@@ -1290,13 +1290,15 @@ volume count enemy enemies target cooldown before after source amount sp buff ke
 
 ### 参考的生成
 
-参考是派生文件。[examples/extract.rs](../examples/extract.rs) 只用 `serde_json`，从原生日志重新生成 [tests/references/](../tests/references) 和旁边的 [tests/contact_order/](../tests/contact_order) 的全部文件，后者只有 `REORDERED` 三局：
+参考是派生文件。[examples/extract.rs](../examples/extract.rs) 读取运行目录中的 `manifest.json`、`queue.json` 和 `probe/events.jsonl`，还用编译时工作树的 `data/` 游戏表核对成员与所选技能、天赋或模组给出的配对卡。缺表或输入不符会拒绝，旧采集不一定能重新生成。默认命令的输出目录是 [tests/references/](../tests/references) 和旁边的 [tests/contact_order/](../tests/contact_order)，后者只有 `REORDERED` 三局：
 
 ```sh
 cargo run --release --locked --offline --example extract -- .agent-tools/probe/p57-native/raw tests/references
 ```
 
-接受的对局只在 `RUNS` 一处列出：运行目录、接受的第一局的局序及其后各局关卡。80-p55 从第 2 局开始，前两局的干员没有预制体数据；94-p56c 第 1、2 局末尾失败的部署和技能请求也是输入。92-p56a 第 5 局和 93-p56b 第 2 局的最后一次操作在失败之后，两边都没有执行。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列；一行只产生一条记录，唯有被取消的 `damage` 行随后多一条 `cancel`，其余行号重复即报错。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
+默认模式的对局只在 `RUNS` 一处列出：运行目录、接受的第一局的局序及其后各局关卡。80-p55 从第 2 局开始，前两局的干员没有预制体数据；94-p56c 第 1、2 局末尾失败的部署和技能请求也是输入。92-p56a 第 5 局和 93-p56b 第 2 局的最后一次操作在失败之后，两边都没有执行。文件名为 `<运行>.<局序>.<stageId>.trace`，因为同一关可能在多次运行中出现。投影直接构造 `trace::Record`，写出后用 `Trace::parse` 读回核对，不另有语法。每条记录取其采样行的帧和阶段，按原生行序排列；一行只产生一条记录，唯有被取消的 `damage` 行随后多一条 `cancel`，其余行号重复即报错。提取器先核对全部输入，任一局不合即报错退出、不写文件；全部通过后删除目录中的 `.trace` 再写入，目录中有其他文件则报错。同一输入两次运行逐字节相同。
+
+用 `extract --batch <运行目录> <新目录>` 可单独核对一批，不替换已有参考。逐局报告拒绝，只写完整通过的对局；没有一局通过则报错，不创建目录。
 
 **终局帧。** `FinishGame` 入口只决定 `finish_game` 的记录位置，不截断该帧。单位事件和局内分配取 `StartGame` 之后、终局帧的 `tickEnd` 之前的行。该帧必须依次出现 `FinishGame`、`tickEnd` 和 `end`，缺失或重复就拒绝。例：`57-refs` 第 1 局 F3163 在阶段 3 记败北（seq 691109），阶段 9 仍有 `anim_event 318`（seq 691375），随后才是 `tickEnd`（seq 691396）。
 
@@ -1306,15 +1308,18 @@ cargo run --release --locked --offline --example extract -- .agent-tools/probe/p
 
 | 原生行 | 规则 |
 |---|---|
-| `damage` | 目标类型（字段 10）为 0（HP）才写 `damage`。为 1（SP）时只能是技能的付费或替换的退还：来源是自己，施加成功，`sp52` 前后两值之差等于变化量。付费使 SP 减少，属于一次施放或一次替换：前者同帧同阶段在它之前有该单位的技能能力的 `castSlot`，后者见下；一次只付一次，写 `skill`。退还等于这次替换的付费，且替换的攻击随后以原因 3 结束，两者缺一就报错，不写记录（94-p56c 第 3 局 seq 2110574）。`ClearCharacterSp` 之内的只接受没有 SP 可清的，写 `cancel`（100-p57-k seq 87667）。其余（如类型 5 的 EP、敌人技能的付费）报出类型。 |
-| `cast`、`effect`、`castEnd` | 写出的记录不带能力，因此一个单位同时只能有一个能力在施放；上一次的结束晚于下一次的开始时，两者须为同一能力，或上一次就在同帧同阶段结束（替换的攻击接在普攻的结束之内，反之亦然）。`effect` 的能力须是该单位正在施放的那个，或技能的平行组正在施放的另一个子能力（100-p57-m，seq 100620、100679），`castEnd` 的能力须有对应的 `cast`，或就是已付费的那个技能。卸下时直接丢弃的施放（`abilityIn` 的 `DoDetach`，仍在施放且不设打断）不再等待效果和结束。节点或组施放的能力可以与上述的同时进行，见下一行。 |
-| `node57`、`return57`，`child57`、`childOut57` | 只用来界定 `TriggerAbility`、`ClearCharacterSp` 和组的结束回调，不写记录。`castSlot` 没有槽位且落在其中时，是节点或组施放的，不算技能；它须属于增益或组所在的单位，否则报错。 |
+| `damage` | 目标类型（字段 10）为 0（HP）才写 `damage`。为 1（SP）时，除下述节点操作外，只接受技能的付费或替换的退还：来源是自己，施加成功，`sp52` 前后两值之差等于变化量。付费使 SP 减少，属于一次施放或一次替换：前者同帧同阶段在它之前有该单位的技能能力的 `castSlot`，后者见下；一次只付一次，写 `skill`。退还等于这次替换的付费，且替换的攻击随后以原因 3 结束，两者缺一就报错，不写记录（94-p56c 第 3 局 seq 2110574）。`ClearCharacterSp` 只接受清零或无 SP 可清而取消的情形（后者写 `cancel`，100-p57-k seq 87667）；`ModifySp` 须核对来源、目标与实际增量，含达到上限的截断。其余（如类型 5 的 EP、敌人技能的付费）报出类型。 |
+| `cast`、`effect`、`castEnd` | 写出的记录不带能力，因此一个单位同时只能有一个能力在施放；上一次的结束晚于下一次的开始时，两者须为同一能力，或上一次就在同帧同阶段结束（替换的攻击接在普攻的结束之内，反之亦然）。`effect` 的能力须是该单位正在施放的那个，或技能的平行组正在施放的另一个子能力（100-p57-m，seq 100620、100679），除下述组、节点和技能外，`castEnd` 的能力须有对应的 `cast`。卸下时直接丢弃的施放（`abilityIn` 的 `DoDetach`，仍在施放且不设打断）不再等待效果和结束。节点或组施放的能力可以与上述的同时进行。 |
+| 攻击槽的 `AbilityRandomGroup`、`AbilitySelectableGroup` | 同一单位的无槽子能力先施放，组的 `castSlot` 在同帧同阶段随后出现。可选组只认有本次 `cast` 的 `MeleeAttack` 或 `RangedAttack`；效果属于子能力，不补父组 `cast`。每次须有独立的一对 `castEnd`，父先子后、同帧同阶段同原因；结束回调内重新施放也不能复用这对行。 |
+| `InstantActionToOwnerAbility` | 只认无槽、付费后同帧给自己充能的施放。`list57` 须属于该能力，与 `RechargeToken` 的 `node57` 及成功的 `return57` 按列表、节点、单位及采样时点配对。下一帧正常结束，前后计时均为零。不要求或补写增益。 |
+| `node57`、`return57`，`child57`、`childOut57` | 除上述充能核对外，还界定 `TriggerAbility`、`ClearCharacterSp`、`ModifySp` 和组的结束回调，不写记录。`castSlot` 没有槽位且落在其中时，是节点或组施放的，不算技能；它须属于增益或组所在的单位，否则报错。 |
 | `add54`、`mark54` | 写 `buff_on`；同一增益的第一条 `mark54` 写 `buff_off`，第二条来自收尾。`mark54` 没有对应的 `add54`，或增益的 UID 不连续，都报错。一个增益的开始可以带来别的增益，它们的行在前，所以编号可以在同一阶段内补齐。 |
-| `node56`、`buff56` | 只读 `Knockback` 和时长为零的 `OnStart`：推动的和没有时长的增益占用一个 UID，没有 `add54`，不写记录。 |
+| `node56`、`buff56` | `Knockback`、时长为零或开始时就结束且没有 `add54` 的增益也占用一个 UID，不写 `buff_on`。`OnStart` 还用于核对下述施放中断。 |
 | `state` | 干员进入第一个状态不写；状态机重新开始时先离开到 −1，两行都写 `char_state`（100-p57-k seq 93769、93770）。 |
 | `rng` | 只取流 0（`randomImp`）的 `Sample` 行，写 `draw`；`NextDouble` 行是同一次抽数，流 1 和流 2 不写。用途由调用栈的返回地址得出，认不出的报错。行内是 `randomImp` 的槽位，先 0，再 1 至 55 循环；index 由提取器累计，槽位只用来核对连续。 |
-| 给自己加增益的技能的一次施放 | 依次要有 `castSlot`、付费、增益和 `castEnd`，缺一项或多一项都报错。增益须在付费之后的同一帧，来源和目标都是该单位，有期限（没有期限的是它的模式带来的天赋增益），`castEnd` 的余量等于时长减去施放以来的步数或多一步，且只有一个。60-p53 没有采集增益，因此不能成为参考。 |
-| 平行组的一次施放 | 加增益的子能力之后、付费之前，另一个子能力和组的 `castSlot` 须依次在同帧同阶段，缺一个就报错，组的 `child57` 也须有这次施放；它们的 `castEnd` 都要早于加增益的那个子能力的，后者按上一行核对（100-p57-t，seq 87715–87736、175037–175039）。 |
+| 给自己加增益的技能 | `castSlot` 后须有付费或出场施放的证据。同帧给自己的有限增益按最长时长核对 `castEnd` 余量，扣除已过步数，允许中断时少扣一步。永久增益也可能是模式天赋；只有自身 `add54` 的两项时长均为 FP(−1)，且下一帧正常结束、前后计时均为 `Consts.INFINITY_TIME`（180000 秒）减一步，才用它解释技能计时。零时长的 `OnStart` 仍须下一帧以零余量结束。60-p53 没有采集增益，因此不能成为参考。 |
+| 授予期间中断 | 付费后，`OnStart` 与同一增益的 `add54` 可夹住原因 1 的 `castEnd`。三行须在局内同帧同阶段，核对增益编号、目标、来源、键和时长。若就在付费当帧，结束前后余量都须等于完整的正时长；隔一帧则按步长核对。按原序先写 `cast_end` 再写 `buff_on`，不靠中途出现的天赋补缺行。 |
+| 平行组的一次施放 | 加增益的子能力之后、付费之前，另一个子能力和组的 `castSlot` 须依次在同帧同阶段，缺一个就报错，组的 `child57` 也须有这次施放；它们的 `castEnd` 都要早于加增益的那个子能力的，后者按上述增益规则核对（100-p57-t，seq 87715–87736、175037–175039）。 |
 | 一次替换 | 付费之后同帧同阶段须有该单位的 `replace55`，其 SP 等于付费后的值，没有付费的 `replace55` 也报错。从登记到该能力卸下（`abilityIn` 的 `DoDetach`），该单位只能施放登记的能力，也不能再付费；登记过的能力没有付费就不能再施放。 |
 | `hpIn56`、`hpOut56` | 只读由 OnAttributeDirty（27C3B7C）发起的一对：最大 HP 降低使 HP 改变时写 `recover`。没有这些行的旧采集无从得知。 |
 | `inject54`、`spotStun` | 探针改变过的对局一律拒绝，头里没有这样的输入。 |
