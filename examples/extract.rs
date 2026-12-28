@@ -581,6 +581,8 @@ struct Spawn {
     /// None for a runtime route, which only a summoned enemy has.
     route_index: Option<usize>,
     position: (u32, u32),
+    /// EnemyOptions.unharmful, the first of them.
+    unharmful: bool,
 }
 
 // Deck generation visits the whole squad twice (27850A0), whether or not a member is deployed.
@@ -1479,8 +1481,15 @@ fn ending(b: &Battle, row: &Row, uid: u32, ability: u32) -> bool {
 
 /// RegisterReplacement attaches at once (2B67194) what a talent puts in the place of the next attack
 /// (2A82420), which CastToTarget then starts. The ability of a skill has been attached before. All three
-/// rows are of one instance or class.
+/// rows are of one instance or class. What a group selects next (30AB660) is no such attack.
 fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
+    let slots = slots_of(b, slot);
+    let selected = slots.iter().find(|row| row.seq() > slot.seq());
+    if selected.is_some_and(|row| {
+        row.0.get(9..11) == Some(&[json!(["attack"]), json!("AbilitySelectableGroup")][..])
+    }) {
+        return false;
+    }
     let of = |row: &&Row, at: usize| row.0.get(at) == Some(&json!(ability));
     let before = b.rows("abilityIn").iter().rev();
     let mut before = before.filter(|row| row.seq() < slot.seq() && of(row, 7));
@@ -1542,6 +1551,21 @@ fn adds(b: &Battle, paid: &Row, slot: &Row) -> bool {
     let slots = slots_of(b, paid);
     let next = slots.iter().find(|row| row.seq() > paid.seq());
     attached && next.is_some_and(|next| next.seq() == slot.seq())
+}
+
+/// Whether SwitchMode makes the unit leave its state between these rows, and then enter only that one again.
+fn restarts(b: &Battle, paid: &Row, until: &Row, uid: u32) -> bool {
+    let states = b.rows("state").iter();
+    let mut states = states
+        .filter(|s| s.seq() > paid.seq() && s.seq() < until.seq() && s.at() == paid.at())
+        .filter(|s| s.0.get(5) == Some(&json!(uid)));
+    let (left, entered) = (states.next(), states.next());
+    left.is_some_and(|left| {
+        left.0.get(7) == Some(&json!(-1))
+            && entered.is_none_or(|entered| {
+                entered.0.get(6) == Some(&json!(-1)) && entered.0.get(7) == left.0.get(6)
+            })
+    })
 }
 
 /// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
@@ -1971,6 +1995,16 @@ impl<'a> UnitSkill<'a> {
                     }
             }
             // ModifySp (31D6738): at the cap or at 0, only part of the change takes effect.
+            // A unit that has left gets nothing, and then neither has the node any success.
+            "ModifySp" if applied == 0 => {
+                let mut returns = b.rows("return57").iter().filter(|r| r.seq() > row.seq());
+                let returned = returns.find(|r| r.0.get(5..7) == node.0.get(5..7));
+                node.num::<u32>(11)? == source
+                    && receives(b, node, uid)?
+                    && delta == 0
+                    && self.sp_seq < node.seq()
+                    && returned.is_some_and(|r| r.0.get(7) == Some(&json!(0)))
+            }
             "ModifySp" => {
                 let amount: i64 = row.str(9)?.parse()?;
                 let taken = row.num::<u32>(11)? == MINUS;
@@ -2339,13 +2373,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                                 && a.str(5).ok() == Some("DoAttach")
                                 && a.num::<u32>(6).ok() == Some(uid)
                         })
-                        && b.rows("state").iter().any(|s| {
-                            s.seq() > paid.seq()
-                                && s.seq() < row.seq()
-                                && s.at() == paid.at()
-                                && s.num::<u32>(5).ok() == Some(uid)
-                                && s.0.get(6..8) == Some(&[json!(4), json!(-1)][..])
-                        })
+                        && restarts(b, paid, row, uid)
                     {
                         unit.replaced = None;
                     }
@@ -2769,6 +2797,16 @@ fn spawn_records(
             "Character" | "PreviewCursor" => {
                 records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
             }
+            // _BuildAtInternal (2B5ED40) then presets it in the same step.
+            "Trap" => {
+                let mut presets = b.rows("preset").iter();
+                let own = |preset: &Row| preset.0.get(5..7) == row.0.get(5..7);
+                row.check(
+                    presets.any(|p| p.seq() > row.seq() && p.at() == row.at() && own(p)),
+                    "expected the preset of the trap in its step",
+                )?;
+                records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
+            }
             class if PROJECTILES.contains(&class) => {
                 records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
             }
@@ -2829,6 +2867,8 @@ fn spawn_records(
                         key: key.into(),
                         route_index,
                         position,
+                        unharmful: row.0.get(12).and_then(|options| options.get(0))
+                            == Some(&json!(1)),
                     },
                 );
                 inner.insert(uid, row);
@@ -2947,20 +2987,25 @@ fn finish_records(b: &Battle, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
         finish.check(
             spawns.contains_key(&uid)
                 && finished.insert(uid)
-                && matches!(reason, 1 | 2)
+                && matches!(reason, 1 | 2 | 8)
                 && enter.slice(5..7)? == json!([uid, reason])
                 && last < finish.seq()
                 && finish.seq() < enter.seq()
                 && finish.at() == enter.at(),
-            "expected FinishMe(1 or 2) -> OnFinish for one spawned UID",
+            "expected FinishMe(1, 2 or 8) -> OnFinish for one spawned UID",
         )?;
         last = enter.seq();
-        if reason == 2 {
+        // IfReasonIsDeath 2B88AB0: HP_ZERO and HP_ZERO_WITH_NO_SOURCE.
+        if reason != 1 {
             records.push(finish.record(Event::Death {
                 uid,
                 position,
                 counts: finish.counts()?,
             })?);
+            continue;
+        }
+        // 2B8D194: it takes no life, and nothing hears of its exit.
+        if spawns[&uid].unharmful {
             continue;
         }
         let change = changes
@@ -5591,6 +5636,148 @@ mod tests {
             ])),
         );
         assert!(convert(&b, &case, &troop).is_err());
+    }
+
+    /// 120-r1b.6: ApplyModifier refuses the SP of a unit that has left, and so does the node (31D6A90).
+    #[test]
+    fn a_node_can_fail_to_grant_sp() {
+        let rows = [
+            r#"[556126,6,3240,5,"node57",556125,0,"ModifySp",148,1,63,1073,1073]"#,
+            r#"[556127,6,3240,5,"gate57",556125,0,1,1]"#,
+            r#"[556128,6,3240,5,"damage",1073,"7322919239680","0",1073,"38654705664",1,1,0,0,"38654705664","38654705664",0,"0",0,"7322919239680","0"]"#,
+            r#"[556129,6,3240,5,"return57",556125,0,0]"#,
+        ];
+        assert_eq!(
+            projected(3240, &rows).unwrap(),
+            "F 3240\n5 cancel 1073 1073 0\n"
+        );
+        let damage = "seq 556128 damage: target type 1";
+        let wrong = unrefused(
+            &rows,
+            &[
+                (3..4, "0,0]", "0,1]", damage),
+                (3..4, r#""return57""#, r#""gone""#, damage),
+                (2..3, r#"0,"0",0"#, r#"0,"4294967296",0"#, damage),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+        let written = r#"[556127,6,3240,5,"sp52",1073,"0x900000000"]"#;
+        refused(&[rows[0], written, rows[2], rows[3]], damage);
+    }
+
+    /// 120-r2a.5: SwitchMode restarts the state in which the payment has found its unit.
+    #[test]
+    fn an_attachment_can_switch_the_mode_in_any_state() {
+        let rows = [
+            r#"[514205,5,2961,3,"sp52",792,"0x1e00000000"]"#,
+            r#"[514206,5,2961,3,"sp52",792,"0x0"]"#,
+            r#"[514207,5,2961,3,"damage",792,"9448928051200","0",792,"128849018880",1,2,0,0,"128849018880","128849018880",1,"-128849018880",0,"9448928051200","0"]"#,
+            r#"[514208,5,2961,3,"abilityIn","DoAttach",792,221,65,0,0,"0"]"#,
+            r#"[514216,5,2961,3,"state",792,2,-1]"#,
+            r#"[514217,5,2961,3,"state",792,-1,2]"#,
+            r#"[514224,5,2961,3,"add54",1,792,792,"pinecn_s_2[a]","pinecn_s_2[a]","85899345920","85899345920",1,792]"#,
+        ];
+        assert!(
+            projected(2961, &rows)
+                .unwrap()
+                .contains("3 skill 792 128849018880")
+        );
+        let unpaid = "seq 514207 damage: target type 1";
+        let wrong = unrefused(
+            &rows,
+            &[
+                (4..5, "2,-1", "2,1", unpaid),
+                (5..6, "-1,2", "-1,1", unpaid),
+                (4..6, "792", "793", unpaid),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+    }
+
+    /// IfReasonIsDeath (2B88AB0) holds for HP_ZERO_WITH_NO_SOURCE too (120-r2a.6). And 2B8D194: an enemy that
+    /// harms nobody (Options.unharmful) takes no life at its exit (120-r1a.8).
+    #[test]
+    fn an_enemy_can_die_without_a_source_or_leave_without_harm() {
+        let run = |reason: u8, unharmful: bool, life: bool| {
+            let mut rows = vec![
+                format!(r#"[10,0,5,7,"FinishMe",882,{reason},3,2,[1,2],[7,8,0,24,0,17,17,0,0]]"#),
+                format!(r#"[11,0,5,7,"OnFinish",882,{reason},-1,2,[1,2],[7,8,0,24,0,17,17,0,0]]"#),
+            ];
+            if life {
+                rows.push(r#"[12,0,5,7,"SetLifePoint",2,0,0,[0,[[0,3]]],1]"#.into());
+                rows.push(r#"[13,0,5,7,"lifeOut",[0,[[0,2]]],[6,8,0,24,0,18,17,1,0]]"#.into());
+            }
+            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+            let spawn = Spawn {
+                frame: 1,
+                key: "enemy".into(),
+                route_index: Some(0),
+                position: (0, 0),
+                unharmful,
+            };
+            finish_records(&sample(5, &rows)?, &HashMap::from([(882, spawn)]))
+        };
+        for reason in [2, 8] {
+            let records = run(reason, false, false).unwrap();
+            assert!(matches!(records[0].1.event, Event::Death { uid: 882, .. }));
+        }
+        for reason in [0, 3, 4, 5, 6, 7, 9, 10, 11, 12] {
+            assert!(run(reason, false, false).is_err(), "{reason}");
+        }
+        let records = run(1, false, true).unwrap();
+        assert!(matches!(records[0].1.event, Event::Finish { life: 2, .. }));
+        assert!(run(1, true, false).unwrap().is_empty());
+        for (unharmful, life, expected) in [
+            (false, false, "missing SetLifePoint"),
+            (true, true, "unmatched life change"),
+        ] {
+            let error = run(1, unharmful, life).err().unwrap().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    /// _BuildAtInternal (2B5ED40) makes the trap that a stage places like an operator (120-r2b.7).
+    #[test]
+    fn a_trap_placed_in_the_battle_is_allocated() {
+        let allocate = r#"[995552,7,1049,7,"allocate",1220,"Trap",false,true,109942440]"#;
+        let preset = r#"[995554,7,1049,7,"preset",1220,"Trap","trap_004_iceblock"]"#;
+        let run = |rows: &[&str]| {
+            let battle = sample(1049, rows).unwrap();
+            spawn_records(&battle, |_| true, &mut HashMap::new())
+        };
+        let records = run(&[allocate, preset]).unwrap();
+        assert!(matches!(records[0].1.event, Event::Allocate { uid: 1220 }));
+        for other in [
+            preset.replace("1220", "1221"),
+            preset.replace(r#"1220,"Trap""#, r#"1220,"Token""#),
+            preset.replace("1049,7", "1050,7"),
+        ] {
+            assert!(run(&[allocate, &other]).is_err(), "{other}");
+        }
+        assert!(run(&[&allocate.replace("Trap", "BossHudTrap"), preset]).is_err());
+    }
+
+    /// 120-r2b.8: SwitchMode attaches the attack that a group selects in the same step.
+    #[test]
+    fn a_selected_attack_can_have_just_been_attached() {
+        let rows = [
+            r#"[1107841,8,2268,3,"abilityIn","DoAttach",1391,109,24,0,0,"8160441344"]"#,
+            r#"[1107843,8,2268,3,"abilityIn","DoAttach",1391,111,22,0,0,"0"]"#,
+            r#"[1107849,8,2268,3,"castSlot",1391,0,111,22,[],"RangedAttack"]"#,
+            r#"[1107852,8,2268,3,"cast",111,"RangedAttack",1391,1395,1,1,2268,"12025908224"]"#,
+            r#"[1107853,8,2268,3,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1108126,8,2293,7,"effect",111,1391,1395]"#,
+            r#"[1108762,8,2352,7,"castEnd",109,1391,0,0,"11264",1,"12025908224"]"#,
+            r#"[1108763,8,2352,7,"castEnd",111,1391,0,0,"11264",1,"12025908224"]"#,
+        ];
+        let written = projected(2352, &rows).unwrap();
+        assert!(written.contains("3 cast 1391 1395"), "{written}");
+        assert_eq!(written.matches("cast_end 1391").count(), 2, "{written}");
+        let other = rows[4].replace("1391,0,109", "1392,0,109");
+        refused(
+            &[&rows[..4], &[&*other], &rows[5..]].concat(),
+            "group attack without a child cast",
+        );
     }
 
     /// 100-p57-k: ClearCharacterSp of an operator without a skill.
