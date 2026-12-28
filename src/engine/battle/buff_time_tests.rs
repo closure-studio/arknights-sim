@@ -192,6 +192,15 @@ fn the_board_has_the_interval_the_count_and_the_first_interval_of_a_trigger() {
         let mut board = Blackboard::clone(&given.board);
         board.put(entry, BlackboardValue::Number(value));
         given.board = board.into();
+        let (mut b, _, id) = base.clone();
+        let uid = b.put(id, None, given.clone());
+        let state = b.unit(id).buffs.state(uid).unwrap();
+        let period = if entry == "interval" {
+            Fp::from_float(value)
+        } else {
+            steps(3)
+        };
+        assert_eq!(state.trigger_interval(), period, "{entry}");
         assert_eq!(updates(&base, &given), expected, "{entry}");
     }
     given.edit().trigger = None;
