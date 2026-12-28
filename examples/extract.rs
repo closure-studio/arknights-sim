@@ -818,8 +818,23 @@ const CLEAR: &str = "ClearCharacterSp";
 /// FinishReason of a cast whose target is gone before its spell.
 const LOST: u32 = 3;
 
+/// OnTick 29E7180: StopMe (29E22F4) recycles at once a projectile whose time is over or whose source is
+/// gone, whether or not it has reached its target.
+fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
+    let uid = fly.get(5)?;
+    let last = |kind: &str, before: u64| {
+        let rows = b.rows(kind).iter().rev();
+        let mut rows = rows.filter(|r| r.seq() < before && r.at() == fly.at());
+        rows.find(|r| r.0.get(5) == Some(uid)).map(Row::seq)
+    };
+    Ok(last("projRecycle", fly.seq())
+        .and_then(|recycle| last("projStop", recycle))
+        .is_some())
+}
+
 /// `characters` holds the last state of every operator.
 fn unit_event(
+    b: &Battle,
     row: &Row,
     kind: UnitKind,
     characters: &mut HashMap<u32, i32>,
@@ -856,6 +871,7 @@ fn unit_event(
                 },
                 // OnTick returns after recycling: the transform is no longer a map position.
                 (1, 1) => Event::FlyEnd { uid, time },
+                (1, 0) if stopped_early(b, row)? => Event::FlyEnd { uid, time },
                 _ => {
                     return Err(row.error("expected live or stopped and reached projectile"));
                 }
@@ -891,8 +907,13 @@ fn unit_event(
             enemies: serde_json::from_value(row.get(6)?.clone())?,
         },
         UnitKind::Cast => {
+            let begun = row.num::<u32>(11)? == row.frame();
+            // `UnitSkill::refuse` compares the start frame of a refused one with the running cast.
+            if row.num::<u8>(10)? == 0 && !begun {
+                return Ok(None);
+            }
             row.check(
-                row.num::<u8>(10)? == 1 && row.num::<u32>(11)? == row.frame(),
+                row.num::<u8>(10)? == 1 && begun,
                 "expected a successful cast in the current frame",
             )?;
             Event::Cast {
@@ -1016,7 +1037,7 @@ fn unit_records(b: &Battle, start: &Row, in_battle: impl Fn(&Row) -> bool) -> Re
     }
     for &(name, kind) in UNIT_ROWS {
         for row in b.rows(name).iter().filter(|r| in_battle(r)) {
-            if let Some(event) = unit_event(row, kind, &mut characters)? {
+            if let Some(event) = unit_event(b, row, kind, &mut characters)? {
                 records.push(row.record(event)?);
             }
             // ApplyModifier returned false.
@@ -1049,12 +1070,22 @@ struct SkillCast<'a> {
     /// [`GROUPED`]: the other child and then the group that casts both, until they end.
     group: Vec<u32>,
     payment: Option<&'a Row>,
+    /// Whether it has a row `cast` too, for the skill has given its ability a target (2A62C4C, 27AC0F4).
+    targeted: bool,
+    enemy: bool,
     /// A mode may also grant a permanent talent while the skill is starting.
     permanent: bool,
     /// ActiveBuffAbility (303BCF4) uses the longest finite grant for its timer.
     grants: HashMap<&'a str, i64>,
     instant: bool,
     appeared: bool,
+}
+
+impl SkillCast<'_> {
+    /// EnemySkill only casts at a target, and without a cost it takes no SP (27AC234).
+    fn paid(&self) -> bool {
+        self.payment.is_some() || self.enemy && self.targeted
+    }
 }
 
 /// What casts within the skill cast of a group after its ActiveBuffAbility, in this order.
@@ -1212,9 +1243,24 @@ fn interrupted_grant(
     Ok(None)
 }
 
+/// Whether the end of a cast of the ability has begun by `row` and comes in the same step: its callbacks
+/// run after CleanupForNextCast and before FinishIfNot returns (268B8A8-268B92C).
+fn ending(b: &Battle, row: &Row, uid: u32, ability: u32) -> bool {
+    let ends = b.rows("castEnd").iter().filter(|end| end.at() == row.at());
+    let mut ends = ends.filter(|end| end.seq() > row.seq());
+    ends.any(|end| end.0.get(5) == Some(&json!(ability)) && end.0.get(6) == Some(&json!(uid)))
+}
+
 /// One step for each kind of row. `replacing` holds every ability that has replaced an attack.
 impl<'a> UnitSkill<'a> {
-    fn cast_slot(&mut self, row: &'a Row, uid: u32, ability: u32) -> Result<()> {
+    fn cast_slot(
+        &mut self,
+        b: &Battle,
+        row: &'a Row,
+        uid: u32,
+        ability: u32,
+        enemy: bool,
+    ) -> Result<()> {
         if GROUPED.contains(&row.str(10)?) {
             return self.join(row, uid, ability);
         }
@@ -1224,14 +1270,44 @@ impl<'a> UnitSkill<'a> {
             buffs: row.str(10)? == "ActiveBuffAbility",
             group: Vec::new(),
             payment: None,
+            targeted: false,
+            enemy,
             permanent: false,
             grants: HashMap::new(),
             instant: false,
             appeared: false,
         };
+        // `casting` keeps a targeted one until its end, which can start the next.
         row.check(
-            self.cast.replace(cast).is_none(),
+            self.cast.replace(cast).is_none_or(|last| {
+                last.targeted && last.paid() && ending(b, row, uid, last.ability)
+            }),
             format_args!("uid {uid} casts a skill beside another"),
+        )
+    }
+
+    /// CastToTarget 268D79C has returned false. The start frame that 268C3FC writes and 268AF88 clears
+    /// tells whether the ability casts, and then it is not ready (26890AC): its cast goes on.
+    fn refuse(&self, b: &Battle, row: &Row, uid: u32, ability: u32) -> Result<()> {
+        let started: u32 = row.num(11)?;
+        let running = self.casts(ability)
+            || (self.cast.iter()).any(|c| c.ability == ability || c.group.contains(&ability));
+        let slots = b.rows("castSlot").iter().rev();
+        let mut slots = slots.filter(|slot| slot.seq() < row.seq());
+        row.check(
+            if started == 0 {
+                !running || ending(b, row, uid, ability)
+            } else {
+                running
+                    && slots
+                        .find(|slot| slot.0.get(7) == Some(&json!(ability)))
+                        .is_some_and(|slot| {
+                            slot.frame() == started && slot.get(5).ok() == Some(&json!(uid))
+                        })
+            },
+            format_args!(
+                "ability {ability} of uid {uid} refuses a cast, but its start frame is {started}"
+            ),
         )
     }
 
@@ -1288,6 +1364,9 @@ impl<'a> UnitSkill<'a> {
             ),
         )?;
         self.casting.push((ability, false));
+        if let Some(skill) = &mut self.cast {
+            skill.targeted |= skill.ability == ability && skill.slot.at() == row.at();
+        }
         Ok(())
     }
 
@@ -1350,7 +1429,14 @@ impl<'a> UnitSkill<'a> {
                     "expected a refund of a replaced attack that has lost its target, only";
                 return Err(refunded.map_or(row, |(refund, _)| refund).error(message));
             }
-            return self.settled();
+            self.settled()?;
+            // The end of a skill can have started the same one again. One that nothing has paid for stays,
+            // and the end of the battle refuses it.
+            let again = self.casting.iter().any(|&(a, _)| a == ability);
+            let skill = self.cast.as_ref().filter(|cast| cast.ability == ability);
+            if again || !skill.is_some_and(|cast| cast.targeted && cast.paid()) {
+                return Ok(());
+            }
         }
         if let Some(cast) = &mut self.cast {
             if let Some(at) = cast.group.iter().position(|&other| other == ability) {
@@ -1367,18 +1453,21 @@ impl<'a> UnitSkill<'a> {
             format_args!("ability {ability} of uid {uid} ends before its group"),
         )?;
         if !skill.buffs {
-            let payment = skill.payment.ok_or_else(|| {
-                row.error(format_args!(
-                    "ability {ability} of uid {uid} ends without a payment"
-                ))
-            })?;
+            row.check(
+                skill.paid(),
+                format_args!("ability {ability} of uid {uid} ends without a payment"),
+            )?;
             if skill.slot.str(10)? == OWNER_ACTION {
+                let recharged = match skill.payment {
+                    Some(payment) => recharged(b, payment, row)?,
+                    None => false,
+                };
                 row.check(
                     row.frame().checked_sub(skill.slot.frame()) == Some(1)
                         && row.num::<u32>(7)? == 0
                         && row.str(9)? == "0"
                         && row.str(11)? == "0"
-                        && recharged(b, payment, row)?,
+                        && recharged,
                     "expected the owner's successful RechargeToken and an instant finish",
                 )?;
             }
@@ -1425,7 +1514,7 @@ impl<'a> UnitSkill<'a> {
         let cast = self
             .cast
             .as_mut()
-            .filter(|cast| (cast.payment.is_some() || cast.appeared) && source == uid);
+            .filter(|cast| (cast.paid() || cast.appeared) && source == uid);
         let Some(cast) = cast.filter(|cast| cast.slot.frame() == row.frame()) else {
             return Ok(());
         };
@@ -1498,6 +1587,9 @@ impl<'a> UnitSkill<'a> {
         if row.num::<u8>(9)? == 0 && row.num::<u8>(10)? == 1 {
             self.casting.retain(|&(a, _)| a != ability);
             self.called.retain(|&a| a != ability);
+            if (self.cast.iter()).any(|cast| cast.ability == ability && cast.paid()) {
+                self.cast = None;
+            }
         }
         Ok(())
     }
@@ -1611,6 +1703,12 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let mut calls = Calls::default();
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
+    let mut enemies = HashSet::new();
+    for row in b.rows("allocate") {
+        if row.str(6)? == "Enemy" {
+            enemies.insert(row.num::<u32>(5)?);
+        }
+    }
     for row in merged(b, &kinds, &in_battle) {
         match row.kind() {
             "child57" => {
@@ -1670,7 +1768,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     || classes.contains(&row.str(10)?) && !replacing.contains(&ability)
                 {
                     let unit = units.entry(uid).or_default();
-                    unit.cast_slot(row, uid, ability)?;
+                    unit.cast_slot(b, row, uid, ability, enemies.contains(&uid))?;
                     if let Some(cast) = &mut unit.cast {
                         cast.appeared =
                             cast.buffs && (deployed || unit.appear_skill == Some(ability));
@@ -1690,7 +1788,11 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "cast" => {
                 let (ability, uid) = (row.num(5)?, row.num(7)?);
                 let unit = units.entry(uid).or_default();
-                unit.cast(row, uid, ability, &replacing)?;
+                if row.num::<u8>(10)? == 0 {
+                    unit.refuse(b, row, uid, ability)?;
+                } else {
+                    unit.cast(row, uid, ability, &replacing)?;
+                }
             }
             "effect" => {
                 let (ability, uid): (u32, u32) = (row.num(5)?, row.num(6)?);
@@ -1725,7 +1827,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 let uid = row.num(7)?;
                 if row.num::<u32>(8)? == uid {
                     if let Some(cast) = &mut units.entry(uid).or_default().cast {
-                        cast.instant |= cast.payment.is_some() && cast.slot.frame() == row.frame();
+                        cast.instant |= cast.paid() && cast.slot.frame() == row.frame();
                     }
                 }
             }
@@ -3566,6 +3668,168 @@ mod tests {
         let melee = r#"[81500,0,1420,3,"cast",19,"MeleeAttack",14,26,1,1,1420,"5153960960"]"#;
         assert!(projected(1500, &[heal, detach, melee]).is_ok());
         refused(&[heal, melee], "ability 19 of uid 14 casts beside 20");
+    }
+
+    /// The start frame that a refused CastToTarget leaves: 0 without a running cast, else that of it.
+    #[test]
+    fn a_refused_cast_leaves_no_record_and_changes_no_running_cast() {
+        let slot = r#"[233999,1,832,7,"castSlot",88,0,76,14,["combat"],"MeleeAttack"]"#;
+        let cast = r#"[234000,1,832,7,"cast",76,"MeleeAttack",88,84,1,1,832,"5153960960"]"#;
+        let effect = r#"[234300,1,850,7,"effect",76,88,84]"#;
+        let end = r#"[234559,1,868,7,"castEnd",76,88,0,0,"5120",1,"5153960960"]"#;
+        // Within the end of the cast, after it, and while it runs.
+        let within = r#"[234556,1,868,7,"cast",76,"MeleeAttack",88,84,0,0,0,"5120"]"#;
+        let after = within.replace("234556,1,868", "234600,1,870");
+        let during = within
+            .replace("234556,1,868", "234100,1,840")
+            .replace("0,0,0,", "0,0,832,");
+        let expected = projected(1000, &[slot, cast, effect, end]).unwrap();
+        assert_eq!(expected.matches(" cast 88 84 ").count(), 1);
+        for rows in [
+            [slot, cast, effect, within, end],
+            [slot, cast, effect, end, &after],
+            [slot, cast, &during, effect, end],
+        ] {
+            assert_eq!(projected(1000, &rows).unwrap(), expected);
+        }
+        // A start that nothing shows, one of a cast that has ended, and one that never ends.
+        let refusal = "ability 76 of uid 88 refuses a cast";
+        let other = during.replace(",832,", ",831,");
+        refused(&[slot, cast, &other, effect, end], refusal);
+        refused(&[cast, &during, effect, end], refusal);
+        let stale = after.replace("0,0,0,", "0,0,832,");
+        refused(&[slot, cast, effect, end, &stale], refusal);
+        refused(&[slot, cast, effect, within], refusal);
+        let late = end.replace("868,7", "869,3");
+        refused(&[slot, cast, effect, within, &late], refusal);
+        // Success with another start frame, and a failure that has started one.
+        let expected = "expected a successful cast in the current frame";
+        refused(&[&within.replace("0,0,0,", "0,1,0,")], expected);
+        refused(&[&within.replace("0,0,0,", "0,0,868,")], expected);
+    }
+
+    /// CastSkill.DoCast 2A62C4C and EnemySkill.CastToTarget 27AC0F4 give their ability a target, so one
+    /// cast has both rows.
+    const TARGETED: [&str; 7] = [
+        r#"[43724,0,931,3,"sp52",14,"0x2800000000"]"#,
+        r#"[46345,0,965,5,"castSlot",14,0,18,1,[],"MeleeAttack"]"#,
+        r#"[46347,0,965,5,"cast",18,"MeleeAttack",14,30,1,1,965,"4294967296"]"#,
+        r#"[46349,0,965,5,"sp52",14,"0x0"]"#,
+        r#"[46351,0,965,5,"damage",14,"4456028568352","0",14,"171798691840",1,2,0,0,"171798691840","171798691840",1,"-171798691840",0,"4456028568352","0"]"#,
+        r#"[46400,0,975,7,"effect",18,14,30]"#,
+        r#"[46454,0,985,7,"castEnd",18,14,0,0,"4096",1,"4096"]"#,
+    ];
+
+    fn again(rows: &[&str]) -> Vec<String> {
+        let later = |row: &&str| {
+            let row = row.replacen("[4", "[5", 1).replace(",965", ",1165");
+            row.replace(",931,", ",1131,")
+                .replace(",975,", ",1175,")
+                .replace(",985,", ",1185,")
+        };
+        rows.iter().map(later).collect()
+    }
+
+    #[test]
+    fn a_skill_cast_with_its_target_ends_once_and_can_come_again() {
+        let next = again(&TARGETED);
+        let next: Vec<_> = next.iter().map(String::as_str).collect();
+        assert_eq!(
+            projected(1185, &[&TARGETED[..], &next].concat()).unwrap(),
+            "F 965\n5 cast 14 30 4294967296\n5 skill 14 171798691840\n\
+             F 975\n7 effect 14 30\nF 985\n7 cast_end 14 0 4096 4096\n\
+             F 1165\n5 cast 14 30 4294967296\n5 skill 14 171798691840\n\
+             F 1175\n7 effect 14 30\nF 1185\n7 cast_end 14 0 4096 4096\n"
+        );
+        refused(
+            &[&TARGETED[..6], &next].concat(),
+            "seq 56345 castSlot: uid 14 casts a skill beside another",
+        );
+        refused(&TARGETED[..6], "the cast of a skill does not end");
+        let unpaid = [&TARGETED[1..3], &TARGETED[5..]].concat();
+        refused(&unpaid, "the cast of a skill does not end");
+    }
+
+    /// 268A40C: without the switch to end it, a detached ability drops its cast.
+    #[test]
+    fn a_detached_skill_drops_only_a_cast_that_has_been_paid() {
+        let detach = r#"[46420,0,980,3,"abilityIn","DoDetach",14,18,1,0,1,"4096"]"#;
+        let next = again(&TARGETED);
+        let next: Vec<_> = next.iter().map(String::as_str).collect();
+        let direct = [&TARGETED[..2], &TARGETED[3..6]].concat();
+        for rows in [&TARGETED[..6], &direct] {
+            assert!(projected(1200, &[rows, &[detach], &next].concat()).is_ok());
+            // It ends the cast itself, has none, or is another ability.
+            for (of, to) in [("1,0,1,", "1,1,1,"), ("1,0,1,", "1,0,0,"), ("18,1", "19,1")] {
+                let other = detach.replace(of, to);
+                assert_ne!(other, detach);
+                refused(
+                    &[rows, &[&*other], &next].concat(),
+                    "casts a skill beside another",
+                );
+            }
+        }
+        let unpaid = [TARGETED[1], detach];
+        refused(&unpaid, "the cast of a skill does not end");
+    }
+
+    /// TryReduceSp 27AC234 takes nothing for a skill without a cost, which only an enemy casts unpaid.
+    #[test]
+    fn an_enemy_casts_a_free_skill_at_its_target() {
+        let records = |rows: &[&str]| skill_records(&sample(1200, rows).unwrap(), |_| true);
+        let free = [&TARGETED[1..3], &TARGETED[5..]].concat();
+        let enemy = r#"[40000,0,900,7,"allocate",14,"Enemy",1,0,0]"#;
+        let next = again(&free);
+        let next: Vec<_> = next.iter().map(String::as_str).collect();
+        assert!(records(&[&[enemy], &free[..], &next].concat()).is_ok());
+        // The end of one starts the next.
+        let end = free[3]
+            .replace("46454,0,985", "59000,0,1165")
+            .replace(",7,", ",5,");
+        let within = [&[enemy], &free[..3], &next[..2], &[&*end], &next[2..]].concat();
+        assert!(records(&within).is_ok());
+        for (rows, expected) in [
+            (free.clone(), "the cast of a skill does not end"),
+            (
+                [&[enemy], &free[..3], &next].concat(),
+                "casts a skill beside another",
+            ),
+            // The row `cast` tells that EnemySkill has cast it.
+            (vec![enemy, free[0], free[3]], "ends without a payment"),
+        ] {
+            let error = records(&rows).err().unwrap().to_string();
+            assert!(error.contains(expected), "{expected}\n{error}");
+        }
+    }
+
+    /// StopMe 29E22F4 recycles within the OnTick in which the time is over, reached or not.
+    #[test]
+    fn a_projectile_that_stops_early_ends_its_flight_when_it_is_recycled() {
+        let stop = r#"[500,0,40,3,"projStop",301]"#;
+        let recycle = r#"[501,0,40,3,"projRecycle",301]"#;
+        let fly = r#"[502,0,40,3,"fly",301,[0,0],1,0,"4294967296"]"#;
+        let text = "F 40\n3 proj_stop 301\n3 proj_recycle 301\n3 fly_end 301 4294967296\n";
+        assert_eq!(projected(40, &[stop, recycle, fly]).unwrap(), text);
+        let expected = "expected live or stopped and reached projectile";
+        refused(&[fly], expected);
+        refused(&[stop, fly], expected);
+        refused(&[recycle, fly], expected);
+        for (of, to) in [
+            ("301", "302"),
+            ("40,3", "39,3"),
+            ("40,3", "40,7"),
+            ("501", "503"),
+        ] {
+            refused(&[stop, &recycle.replace(of, to), fly], expected);
+        }
+        refused(&[&stop.replace("500", "503"), recycle, fly], expected);
+        refused(&[stop, recycle, &fly.replace("1,0,", "2,0,")], expected);
+        // One that reaches its target needs no more than before.
+        let reached = fly.replace("1,0,", "1,1,");
+        assert_eq!(
+            projected(40, &[&reached]).unwrap(),
+            "F 40\n3 fly_end 301 4294967296\n"
+        );
     }
 
     #[test]
