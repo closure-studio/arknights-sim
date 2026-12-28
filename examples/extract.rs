@@ -815,6 +815,9 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
 const MODIFIED: usize = 10;
 const HP: u32 = 0;
 const SP: u32 = 1;
+const EP: u32 = 5;
+/// Modifier.DeltaType, field 11.
+const MINUS: u32 = 2;
 const CLEAR: &str = "ClearCharacterSp";
 /// FinishReason of a cast whose target is gone before its spell.
 const LOST: u32 = 3;
@@ -837,6 +840,42 @@ fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
             && last("projRecycle", recycle).is_none()
             && last("fly", fly).is_none_or(|fly| fly.seq() < stop.seq())
     }))
+}
+
+/// DoApplyModifier (27C267C-2704, 27C28B8-930) takes EP and returns 1, or 0 before it does anything. A row
+/// does not tell the element or what is left of it. Returns whether it was applied.
+fn element_loss(b: &Battle, row: &Row) -> Result<bool> {
+    let (amount, delta): (i64, i64) = (row.str(9)?.parse()?, row.str(17)?.parse()?);
+    let applied = row.num::<u8>(16)?;
+    let changes = match applied {
+        0 => delta == 0,
+        // The last EP cut it (27C2AF8).
+        1 => row.num::<u32>(18)? == 0 && delta <= 0 && delta.checked_add(amount) >= Some(0),
+        _ => false,
+    };
+    row.check(
+        row.num::<u32>(11)? == MINUS && changes,
+        format_args!("expected a loss of EP of up to {amount}, or none"),
+    )?;
+    let (before, after) = (row.get(6)?, row.get(19)?);
+    if applied == 1 && before != after {
+        // A break within the call (27BE174-2B0) can hurt. SetHpInternal is the only way to the HP.
+        let write = |kind: &str, end: &Row| {
+            let rows = b.rows(kind);
+            let rows = rows[..rows.partition_point(|r| r.seq() < end.seq())].iter();
+            let mut rows = rows.rev().take_while(|r| r.at() == row.at());
+            rows.any(|r| r.0.get(5) == row.0.get(5) && r.0.get(6) == Some(before))
+        };
+        let last = b.rows("hpOut56");
+        let last = last[..last.partition_point(|r| r.seq() < row.seq())].iter();
+        let mut last = last.rev().take_while(|r| r.at() == row.at());
+        let last = last.find(|r| r.0.get(5) == row.0.get(5));
+        row.check(
+            last.is_some_and(|last| last.0.get(6) == Some(after) && write("hpIn56", last)),
+            "expected the writes of the HP within a loss of EP",
+        )?;
+    }
+    Ok(applied == 1)
 }
 
 /// `characters` holds the last state of every operator.
@@ -963,8 +1002,11 @@ fn unit_event(
             target: row.num(7)?,
         },
         UnitKind::HpZero => Event::HpZero { uid: row.num(5)? },
+        UnitKind::Damage if row.num::<u32>(MODIFIED)? == EP && !element_loss(b, row)? => {
+            return Ok(None);
+        }
         // `skill_records` reads the others.
-        UnitKind::Damage if row.num::<u32>(MODIFIED)? != HP => return Ok(None),
+        UnitKind::Damage if ![HP, EP].contains(&row.num(MODIFIED)?) => return Ok(None),
         UnitKind::Damage => Event::Damage {
             uid: row.num(5)?,
             source: row.num(8)?,
@@ -2059,7 +2101,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 units.entry(uid).or_default().replace(row, uid, ability)?;
                 replacing.insert(ability);
             }
-            "damage" if row.num::<u32>(MODIFIED)? != HP => {
+            "damage" if ![HP, EP].contains(&row.num(MODIFIED)?) => {
                 let uid = row.num(5)?;
                 let unit = units.entry(uid).or_default();
                 if let Some(node) = calls.sp_node() {
@@ -2204,13 +2246,16 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
 const FROM_ZERO: [u32; 2] = [0x30666b0, 0x3136f30];
 /// Where it returns to TileSelector.OnPostFilter.
 const SHUFFLES: u32 = 0x2b3b6e4;
+/// Where RandomExtensions.Range returns to Shuffle (68E42BC), which calls it without the wrapper.
+const SHUFFLES_FIRST: u32 = 0x68e42c0;
 
 /// OnPostFilter swaps each place of a list in turn with one from there to the end (2B3B688-2B3B79C), all
 /// in one go: a sample and its choice for each, but only the choice for the last. `rng[i]` is that for `lo`.
-fn in_turn(rng: &[Row], i: usize, lo: u32, hi: u32) -> bool {
+/// Shuffle does so for the first places (68E4204-68E4504). How many is not in the rows, only not `whole`.
+fn in_turn(rng: &[Row], i: usize, lo: u32, hi: u32, whole: bool) -> bool {
     let (row, lo, last) = (&rng[i], lo as usize, hi.saturating_sub(1) as usize);
     let start = (i + usize::from(lo == last)).checked_sub(2 * lo + 1);
-    let rows = start.and_then(|start| rng.get(start..=start + 2 * last));
+    let rows = start.and_then(|start| rng.get(start..=if whole { start + 2 * last } else { i }));
     rows.is_some_and(|rows| {
         rows.iter().enumerate().all(|(at, other)| {
             let place = at / 2;
@@ -2234,10 +2279,11 @@ fn sampled(rng: &[Row], i: usize, slot: u32) -> Result<()> {
     if row.str(6)? == "Next" {
         let (lo, hi) = row.words(7)?;
         let only = lo.checked_add(1) == Some(hi);
-        let shuffles = *row.get(10)? == json!([format!("Range:{SHUFFLES}")]);
+        let whole = *row.get(10)? == json!([format!("Range:{SHUFFLES}")]);
+        let shuffles = whole || row.num::<u32>(9)? == SHUFFLES_FIRST;
         row.check(
             (!only || row.num::<u32>(8)? == lo && row.slice(11..13)? == json!([slot, slot]))
-                && (!shuffles || in_turn(rng, i, lo, hi)),
+                && (!shuffles || in_turn(rng, i, lo, hi, whole)),
             "integer choice disagrees with Sample",
         )?;
         if only {
@@ -2325,7 +2371,8 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                 .filter(|r| r.seq() == row.seq() + 1 && r.at() == row.at())
             {
                 if next.str(6)? == "Next"
-                    && (range || matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c))
+                    && (range
+                        || matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c | SHUFFLES_FIRST))
                 {
                     let (lo, hi) = next.words(7)?;
                     let twin = rng.get(i + 2).is_some_and(|other| {
@@ -3524,12 +3571,63 @@ mod tests {
         // One number of the stream makes one choice.
         let again = pair[1].replace("[1104070", "[1104071");
         refused(&[pair[0], pair[1], &again], differs);
-        // The generic caller 68E42C0 has no name in the library.
-        let shuffle = [
+    }
+
+    /// RandomExtensions.Shuffle 68E4118 settles only the first places of a list, `min(count, n)`
+    /// (68E41F8), with the call 68E42BC for each. It takes no sample for the last place of all.
+    #[test]
+    fn a_shuffle_can_settle_only_the_first_places() {
+        let pair = [
             r#"[41983,1,1550,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,[],0,1]"#,
             r#"[41984,1,1550,3,"rng",0,"Next",[0,2],0,109986496,[],0,1]"#,
         ];
-        refused(&shuffle, "seq 41983 rng: a draw for something");
+        assert_eq!(projected(1550, &pair).unwrap(), "F 1550\n");
+        let rows = SHUFFLE.map(|row| {
+            let row = row.replace(r#"["Range:45332196"]"#, "[]");
+            row.replace("4294956560", "109986496")
+        });
+        let rows = rows.each_ref().map(String::as_str);
+        for end in [2, 4, 10, 11] {
+            assert_eq!(projected(993, &rows[..end]).unwrap(), "F 993\n");
+        }
+        // The next draw is behind those of the places that it has settled.
+        let hit = HIT.map(|row| row.replace("[339", "[99499").replace("897", "993"));
+        let hit = hit.map(|row| row.replace("],0,1]", "],2,3]"));
+        let hit = hit.each_ref().map(String::as_str);
+        assert_eq!(
+            projected(993, &[&rows[..4], &hit].concat()).unwrap(),
+            "F 993\n3 draw 2 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
+        );
+        // Two that settle one place each.
+        let again = rows[3].replace("[1,6],3", "[0,6],2");
+        let twice = [rows[0], rows[1], rows[2], &again];
+        assert_eq!(projected(993, &twice).unwrap(), "F 993\n");
+        let unknown = "rng: a draw for something";
+        let differs = "integer choice disagrees with Sample";
+        let changes = [
+            // Each choice is that of its sample here, but its place or its list is another.
+            (1..2, "[0,6],1", "[1,6],2", differs),
+            (3..4, "[1,6],3", "[2,6],3", differs),
+            (3..4, "[1,6],3", "[1,7],3", differs),
+            (3..4, "[1,6],3", "[1,6],4", differs),
+            (2..4, "[99474", "[99484", differs),
+            (2..4, "993,3", "993,5", differs),
+            (3..4, "[994749", "[994750", unknown),
+            (3..4, "],1,2]", "],1,3]", differs),
+            // The other callers of Next without a wrapper are not known.
+            (1..2, "109986496", "109986500", unknown),
+        ];
+        assert_eq!(unrefused(&rows[..4], &changes), [""; 0]);
+        let changes = [
+            (10..11, "[5,6],5", "[5,6],4", differs),
+            (10..11, "],5,5]", "],5,6]", differs),
+            (10..11, "[994756", "[994757", differs),
+        ];
+        assert_eq!(unrefused(&rows, &changes), [""; 0]);
+        let last = rows[10].replace("],5,5]", "],0,0]");
+        refused(&[&last], differs);
+        let alone = last.replace("[5,6],5", "[0,1],0");
+        assert_eq!(projected(993, &[&alone]).unwrap(), "F 993\n");
     }
 
     /// Next takes no sample for fewer than two numbers (98168E8), both choices start at 0 (30666A0,
@@ -4387,9 +4485,13 @@ mod tests {
 
     #[test]
     fn a_modifier_that_is_neither_hp_nor_a_skill_payment_is_refused_by_its_type() {
-        // 60-p53 battle 1 (EP) and 56-b battle 2, an enemy that pays for a skill.
-        let ep = r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-424729304106",0,"9882719834400","0"]"#;
-        refused(&[ep], "seq 232875 damage: target type 5, expected HP (0)");
+        // DoApplyModifier writes only HP, SP and EP (27C2934).
+        for kind in [2, 3, 4, 6, 7, 8] {
+            let other = ELEMENT_LOSS.replace(",5,2,", &format!(",{kind},2,"));
+            let expected = format!("seq 232875 damage: target type {kind}, expected HP (0)");
+            refused(&[&other], &expected);
+        }
+        // 56-b battle 2, an enemy that pays for a skill.
         let enemy = r#"[468885,2,152,3,"damage",293,"25769803776000","0",293,"21474836480",1,2,0,0,"21474836480","21474836480",1,"-21474836480",0,"25769803776000","0"]"#;
         refused(
             &[enemy],
@@ -4407,6 +4509,87 @@ mod tests {
         let short = SKILL[0].replace("0x28", "0x27");
         let rows = [&short, SKILL[1], SKILL[2], SKILL[3], SKILL[4]];
         refused(&rows, "seq 46351 damage: target type 1");
+    }
+
+    /// 60-p53 battle 1.
+    const ELEMENT_LOSS: &str = r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-424729304106",0,"9882719834400","0"]"#;
+
+    /// 27C267C-2704: the row of a loss of EP has the HP that ApplyModifier has met and left.
+    #[test]
+    fn a_loss_of_ep_is_a_damage_with_the_hp_around_it() {
+        assert_eq!(
+            projected(844, &[ELEMENT_LOSS]).unwrap(),
+            "F 844\n7 damage 84 88 9882719834400 424729304106 -424729304106 9882719834400\n"
+        );
+        // At an immune unit it returns 0 before the write (27C2684).
+        let immune = ELEMENT_LOSS.replace(r#"1,"-424729304106",0,"98"#, r#"0,"0",0,"98"#);
+        assert_eq!(
+            projected(844, &[&immune]).unwrap(),
+            "F 844\n7 cancel 84 88 0\n"
+        );
+        let differs = "seq 232875 damage: expected a loss of EP";
+        let changes = [
+            (0..1, ",5,2,", ",5,1,", differs),
+            (0..1, ",5,2,", ",5,0,", differs),
+            (0..1, r#""-424729304106""#, r#""424729304106""#, differs),
+            (0..1, r#""-424729304106""#, r#""-424729304107""#, differs),
+            (
+                0..1,
+                r#""-424729304106",0"#,
+                r#""-424729304106",1"#,
+                differs,
+            ),
+        ];
+        assert_eq!(unrefused(&[ELEMENT_LOSS], &changes), [""; 0]);
+        let changes = [
+            (0..1, r#"0,"0",0,"98"#, r#"0,"-1",0,"98"#, differs),
+            (0..1, ",5,2,", ",5,1,", differs),
+        ];
+        assert_eq!(unrefused(&[&immune], &changes), [""; 0]);
+    }
+
+    /// 27BE174-2B0: the loss that takes the last EP is cut there, and the break within the call hurts.
+    #[test]
+    fn a_loss_of_ep_changes_the_hp_only_by_a_write_within_it() {
+        let rows = [
+            r#"[232871,1,844,7,"hpIn56",84,"9882719834400","9878424867104",0,0,0,41690700]"#,
+            r#"[232872,1,844,7,"hpOut56",84,"9878424867104"]"#,
+            r#"[232873,1,844,7,"damage",84,"9882719834400","0",0,"4294967296",0,2,2,0,"4294967296","4294967296",1,"-4294967296",0,"9878424867104","0"]"#,
+            r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-4294967296",0,"9878424867104","0"]"#,
+        ];
+        assert_eq!(
+            projected(844, &rows).unwrap(),
+            "F 844\n\
+             7 damage 84 0 9882719834400 4294967296 -4294967296 9878424867104\n\
+             7 damage 84 88 9882719834400 424729304106 -4294967296 9878424867104\n"
+        );
+        let unseen = "seq 232875 damage: expected the writes of the HP within a loss of EP";
+        refused(&rows[2..], unseen);
+        refused(&rows[1..], unseen);
+        let changes = [
+            (0..2, r#"56",84"#, r#"56",85"#, unseen),
+            (0..2, "844,7", "843,7", unseen),
+            (0..1, r#""9882719834400""#, r#""9882719834401""#, unseen),
+            (1..2, r#""9878424867104""#, r#""9878424867103""#, unseen),
+        ];
+        assert_eq!(unrefused(&rows, &changes), [""; 0]);
+    }
+
+    /// Buff.Reset 273F364 copies the key of an inline BuffData as it is. An empty one is no missing one.
+    #[test]
+    fn a_buff_can_have_an_empty_key() {
+        let add = SKILL[4].replace("spot_s_1", "");
+        let rows = [&SKILL[..4], &[&add], &SKILL[5..]].concat();
+        let text = projected(1416, &rows).unwrap();
+        assert!(text.contains("7 buff_on 14 1 14 \nF 966\n"), "{text}");
+        let missing = SKILL[4].replacen(r#""spot_s_1""#, "null", 1);
+        let rows = [&SKILL[..4], &[&missing], &SKILL[5..]].concat();
+        refused(&rows, "seq 46370 add54: field 8: expected a string");
+        // Another token than one word stays out.
+        let two = SKILL[4].replace("spot_s_1", "spot s_1");
+        let rows = [&SKILL[..4], &[&two], &SKILL[5..]].concat();
+        let trace = project(&sample(1416, &rows).unwrap(), Input::default()).unwrap();
+        assert!(Trace::parse(&trace.to_string()).is_err());
     }
 
     #[test]

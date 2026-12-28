@@ -167,6 +167,8 @@ counts!(
 
 type Slots = Box<Panel>;
 type Uids = Vec<u32>;
+/// The key of a buff, which is empty for some inline ones (273F364).
+type BuffKey = String;
 
 macro_rules! read_field {
     ($words:ident, $field:ident: Uids) => {
@@ -204,6 +206,16 @@ macro_rules! read_field {
             .next()
             .and_then(parse_counts)
             .ok_or("counts: five comma-separated unsigned decimals")
+    };
+    ($words:ident, $field:ident: BuffKey) => {
+        $words
+            .next()
+            .filter(|s| s.is_empty() || token(s).is_some())
+            .map(str::to_owned)
+            .ok_or(concat!(
+                stringify!($field),
+                ": one non-empty token, or nothing behind the delimiter"
+            ))
     };
     ($words:ident, $field:ident: String) => {
         $words
@@ -391,7 +403,7 @@ events! {
     Cancel "cancel" {uid:u32,source:u32,reason:i32}
     Recover "recover" {uid:u32,before:i64,after:i64}
     Skill "skill" {uid:u32,sp:i64}
-    BuffOn "buff_on" {uid:u32,buff:u32,source:u32,key:String}
+    BuffOn "buff_on" {uid:u32,buff:u32,source:u32,key:BuffKey}
     BuffOff "buff_off" {uid:u32,buff:u32}
     HpZero "hp_zero" {uid:u32}
     Death "death" {uid:u32,position:(u32,u32), counts:SchedulerCounts}
@@ -769,6 +781,36 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
         return Err(ReplayError::Unfinished { frame: end });
     }
     Ok(())
+}
+
+/// An inline BuffData can have an empty key (273F364). The delimiter tells it from a missing one.
+#[test]
+fn only_the_key_of_a_buff_can_be_empty_behind_its_delimiter() {
+    let head = "stage s\nrun seed=0 counter=0\nF 1\n";
+    let text = format!("{head}- buff_on 7 1 0 \n");
+    let trace = Trace::parse(&text).unwrap();
+    let on = Event::BuffOn {
+        uid: 7,
+        buff: 1,
+        source: 0,
+        key: String::new(),
+    };
+    assert_eq!(trace.records[0].event, on);
+    assert_eq!(trace.to_string(), text);
+    for row in [
+        "buff_on 7 1 0",
+        "buff_on 7 1 0  ",
+        "buff_on 7 1 0 \t",
+        "buff_on 7 1  ",
+        "launch 1 2 ",
+        "preset 7 ",
+        "draw 0 0 ",
+        "spawn 7  0 00000000 00000000 1,1,1,1,0",
+    ] {
+        let text = format!("{head}- {row}\n");
+        assert_eq!(Trace::parse(&text).unwrap_err().line, 4, "{row:?}");
+    }
+    assert!(Trace::parse("stage \nrun seed=0 counter=0\n").is_err());
 }
 
 #[test]
