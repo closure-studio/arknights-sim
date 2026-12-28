@@ -154,8 +154,8 @@ impl Choosing for Chain {
                 scale = crate::parts::ability::hit::merge_scale(scale, factor);
             }
             let how = crate::engine::projectile::Scaling {
-                overwrite: false,
-                once: false,
+                element: true,
+                ..Default::default()
             };
             b.scale_damage(me.projectile, scale, how);
             own.deal(b, me, target, false);

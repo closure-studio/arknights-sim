@@ -270,11 +270,7 @@ impl Dealing for Scaled {
                 merge(own.number.1);
             }
         }
-        let how = Scaling {
-            overwrite: false,
-            once: false,
-        };
-        b.scale_damage(me.projectile, scale, how);
+        b.scale_damage(me.projectile, scale, Scaling::default());
         hit.deal(b, me, target);
     }
 }

@@ -5,9 +5,10 @@ use crate::engine::{Blackboard, BoardRef, Fp, InstanceId, ObjectPtr};
 use crate::entity::{Aim, BuffData, ProjectileEvent};
 use std::sync::Arc;
 
-/// How ApplyAtkScaleToDamageNode 29EA680 changes the scale of a hit. No class of today asks for the element too.
-#[derive(Clone, Copy, Debug)]
+/// How ApplyAtkScaleToDamageNode 29EA680 changes the scale of a hit.
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Scaling {
+    pub element: bool,
     pub overwrite: bool,
     /// The ability gets its own scale back, in the same way: without `overwrite` that multiplies once more.
     pub once: bool,

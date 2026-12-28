@@ -96,8 +96,9 @@ pub(crate) struct BasicAttack {
     pub element: Option<Element>,
     pub ratio: f32,
 }
+/// The assigned list and its original epDamageRatio, independent of the last chain jump.
 #[derive(Clone, Default)]
-struct BasicState(Option<HitList<Damage>>);
+struct BasicState(Option<HitList<Damage>>, Fp);
 impl AbilityClass for BasicAttack {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
@@ -139,8 +140,8 @@ impl AbilityClass for BasicAttack {
                 kind: Some(kind),
                 continuous: false,
             });
-        b.ability_mut(a).own.get_mut::<BasicState>().0 =
-            Some(HitList::new(scale, extra, main, element));
+        *b.ability_mut(a).own.get_mut() =
+            BasicState(Some(HitList::new(scale, extra, main, element)), ep);
     }
     fn damage_node(&self, b: &BattleController, a: &AbilityRef) -> Option<HitRef> {
         Some(
@@ -178,10 +179,17 @@ impl AbilityClass for BasicAttack {
         x: Fp,
         how: Scaling,
     ) -> Option<Fp> {
-        let list = b.ability(a).own.get::<BasicState>().0.as_ref()?;
+        let BasicState(list, ratio) = b.ability(a).own.get::<BasicState>();
+        let list = list.as_ref()?;
         let (before, kind) = (list.original, list.main.kind);
         let scale = list.scale(x, how.overwrite);
-        b.replace_damage(a, kind, scale, self.deliver);
+        // 3018424: replace the element node too, leaving in-flight lists and their caches alone.
+        let element = list
+            .element
+            .as_ref()
+            .filter(|_| how.element)
+            .map(|hit| (*ratio * x, hit.state.clone()));
+        b.replace_damage(a, kind, scale, self.deliver, element);
         Some(before)
     }
 }
@@ -240,18 +248,36 @@ impl BattleController {
         node.prepare_shot(self, owner);
         list.with(&old, Arc::new(node))
     }
-    fn replace_damage(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp, deliver: bool) {
+    fn replace_damage(
+        &mut self,
+        a: &AbilityRef,
+        kind: DamageType,
+        scale: Fp,
+        deliver: bool,
+        element: Option<(Fp, HitRef)>,
+    ) {
         let node = self.new_damage_node(a, kind, scale);
+        let ep = element.map(|(scale, previous)| {
+            let state = self.make_hit(scale);
+            if deliver {
+                self.hit_states.get_mut(&state).cached = self.hit_state(&previous).cached;
+            }
+            state
+        });
         if let Some(old) = self.damage_node(a).filter(|_| deliver) {
             self.hit_states.get_mut(&node.state).cached = self.hit_state(&old).cached;
         }
-        self.ability_mut(a)
+        let list = self
+            .ability_mut(a)
             .own
             .get_mut::<BasicState>()
             .0
             .as_mut()
-            .expect("assigned attack")
-            .replace(node);
+            .expect("assigned attack");
+        if let Some(state) = ep {
+            list.element.as_mut().unwrap().state = state;
+        }
+        list.replace(node);
     }
     #[cfg_attr(
         not(test),
@@ -262,7 +288,7 @@ impl BattleController {
             return;
         };
         if list.main.kind != kind {
-            self.replace_damage(a, kind, list.original, false);
+            self.replace_damage(a, kind, list.original, false, None);
         }
     }
     pub(crate) fn scale_attack(&mut self, a: &AbilityRef, x: Fp, overwrite: bool) {

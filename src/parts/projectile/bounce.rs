@@ -84,7 +84,7 @@ impl Bounce {
         }
         let how = Scaling {
             overwrite: fading.overwrite,
-            once: false,
+            ..Default::default()
         };
         b.scale_damage(me.projectile, scale, how);
     }

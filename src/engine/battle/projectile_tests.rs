@@ -15,6 +15,7 @@ use crate::parts::projectile::movement::{
 use std::sync::Arc;
 
 pub(super) const OVER: Scaling = Scaling {
+    element: false,
     overwrite: true,
     once: false,
 };

@@ -252,11 +252,7 @@ impl AuraHit {
             return false;
         }
         if self.harmless {
-            let how = Scaling {
-                overwrite: false,
-                once: false,
-            };
-            b.scale_damage(id, Fp::from(0), how);
+            b.scale_damage(id, Fp::from(0), Scaling::default());
         }
         b.hit_with(id, target, false);
         true

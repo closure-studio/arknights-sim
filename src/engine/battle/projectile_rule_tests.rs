@@ -469,6 +469,17 @@ fn a_hit_is_scaled_for_each_target_and_an_extra_list_is_registered_again() {
     let shot = Arc::new(made("test", piercing(5.), parts));
     let (mut b, a, [one, two, three]) = field(shot.clone());
     let owner = b.ability_owner(&a);
+    let attack = BasicAttack {
+        kind: DamageType::Pure,
+        element: Some(crate::entity::Element::Dark),
+        ratio: 0.25,
+        ..basic()
+    };
+    let a = install(&mut b, owner, spec(shooter(attack, shot.clone())));
+    let ep = |b: &BattleController| {
+        [one, two].map(|id| b.unit(id).ep.left(crate::entity::Element::Dark))
+    };
+    let before = ep(&b);
     b.overwrite_raw(owner, crate::entity::Attribute::Atk, Fp::from(100), true);
     for (key, scale) in [("own", 3.), ("others", 5.)] {
         b.assign_ability_board(&a, key, BlackboardValue::Number(scale));
@@ -478,6 +489,7 @@ fn a_hit_is_scaled_for_each_target_and_an_extra_list_is_registered_again() {
     run_for(&mut b, 10);
     let lost = [0, 1, 2].map(|i| hp[i] - b.unit([one, two, three][i]).hp);
     assert_eq!(lost, [600, 1000, 0].map(Fp::from));
+    assert_eq!(ep(&b), before.map(|value| value - Fp::from(25)));
     assert_eq!(log.take(), "EXTRA EXTRA");
     // For one hit alone: the ability gets its own scale back, and without `overwrite` once more on top of it.
     for (overwrite, own, left) in [(true, 3, 2), (false, 6, 4)] {
@@ -488,6 +500,7 @@ fn a_hit_is_scaled_for_each_target_and_an_extra_list_is_registered_again() {
         let how = Scaling {
             overwrite,
             once: true,
+            ..OVER
         };
         b.scale_damage(id, Fp::from(3), how);
         let node = b.damage_node(&a).unwrap();
@@ -769,6 +782,51 @@ pub(super) fn selects(found: &[InstanceId]) -> Selects {
         times_key: "".into(),
         stops_when_used: false,
     }
+}
+
+/// 2E9F0C4, 3018424: the scale of a jump replaces the last one, not the original EP ratio.
+#[test]
+fn each_chain_jump_scales_element_damage_from_the_original_ratio() {
+    use crate::entity::{Attribute, Element};
+    use crate::parts::projectile::selector::Chain;
+    let (mut b, id) = crowd();
+    let targets: [InstanceId; 3] = b.blocked_by(id).try_into().unwrap();
+    let chain = Selected {
+        own: selects(&targets),
+        kind: Chain {
+            factor: 0.85,
+            prefix: false,
+        },
+    };
+    let shot = Arc::new(made("chain", piercing(5.), vec![Arc::new(chain)]));
+    let attack = BasicAttack {
+        kind: DamageType::Pure,
+        element: Some(Element::Dark),
+        ratio: 0.3,
+        ..basic()
+    };
+    let a = install(&mut b, id, spec(shooter(attack, shot.clone())));
+    let atk = Fp::from(20);
+    b.overwrite_raw(id, Attribute::Atk, atk, true);
+    let read = |b: &BattleController, target| {
+        let u = b.unit(target);
+        (u.hp, u.ep.left(Element::Dark))
+    };
+    let old = fire(&mut b, &a, &arrow("old", 1., 5.), targets[0]);
+    let (ratio, rate) = (Fp::from_float(0.3), Fp::from_float(0.85));
+    for _ in 0..2 {
+        let start = targets.map(|target| read(&b, target));
+        let projectile = fire(&mut b, &a, &shot, targets[0]);
+        b.reach(projectile);
+        for (i, factor) in [Fp::from(1), rate, rate * rate].into_iter().enumerate() {
+            let (hp, ep) = read(&b, targets[i]);
+            assert_eq!(start[i].0 - hp, atk * (Fp::from(2) * factor));
+            assert_eq!(start[i].1 - ep, atk * (ratio * factor), "jump {i}");
+        }
+    }
+    let (_, ep) = read(&b, targets[0]);
+    assert!(b.hit_with(old, targets[0], false));
+    assert_eq!(ep - read(&b, targets[0]).1, atk * ratio);
 }
 
 #[test]

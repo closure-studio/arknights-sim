@@ -137,8 +137,7 @@ impl BehaviourClass for Rested {
         if b.damage_node(a).is_some() {
             let scale = b.behaviour::<Rest>(a, i).scale();
             if self.each {
-                let (overwrite, once) = (false, false);
-                b.scale_shot(a, scale, Scaling { overwrite, once });
+                b.scale_shot(a, scale, Scaling::default());
             } else {
                 b.scale_attack(a, scale, false);
             }

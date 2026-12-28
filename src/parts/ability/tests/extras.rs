@@ -398,15 +398,21 @@ fn a_toggle_can_attach_other_abilities() {
     }
 }
 
-/// 2E9F0C4 and 3018424: every jump of a chain scales the element damage too, which nothing here does yet.
+/// The mage's independent range override still prevents loading its projectile.
 #[test]
-fn a_chain_with_element_damage_is_refused() {
-    let refuses = |kind, key| {
-        let why = SHIPPED.ability(kind, key, "RangedAttack").err();
-        why.is_some_and(|why| why.to_string().contains("_elementDamageType"))
-    };
-    assert!(refuses(Enemy, "enemy_1225_dkmage"));
-    assert!(!refuses(Character, "char_306_leizi"));
+fn a_chain_with_element_damage_still_checks_the_range() {
+    SHIPPED
+        .ability(Character, "char_306_leizi", "RangedAttack")
+        .unwrap();
+    let why = SHIPPED
+        .ability(Enemy, "enemy_1225_dkmage", "RangedAttack")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        why.contains("_rangeToLoad") && !why.contains("_elementDamageType"),
+        "{why}"
+    );
 }
 
 #[test]
