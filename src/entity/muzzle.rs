@@ -167,7 +167,7 @@ impl Track {
     }
 
     /// BakeMuzzleController 2706944–2706C10 and 2706D8C–2706F0C.
-    pub(crate) fn at(&self, time: f32) -> [f32; 3] {
+    fn at(&self, time: f32) -> [f32; 3] {
         let last = self.samples.len() - 1;
         let index = (Fp::from_float(time) / self.step).as_int() as usize;
         if index >= last {
