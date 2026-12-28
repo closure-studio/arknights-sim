@@ -157,7 +157,7 @@ impl BattleController {
             modifier.cancel(CancelReason::Unhurtable);
         }
         if self.missed_attack(modifier, force) {
-            modifier.cancel(CancelReason::Miss);
+            modifier.cancel(CancelReason::HitFailed); // 27C46C8
         }
         // SpController.OnTakeDamage 27C6298.
         if !modifier.is_cancelled() && !modifier.ignore_for_sp {
