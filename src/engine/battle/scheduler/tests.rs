@@ -430,6 +430,82 @@ fn the_preview_waits_for_recycle_before_finishing_its_block() {
     advance_until(&mut b, |b| b.scheduler(MAIN).blocking == 0);
     assert_eq!(b.scheduler(MAIN).serial, 0);
 }
+#[test]
+fn route_preview_crosses_both_teleport_points_before_recycling() {
+    use crate::engine::ObjectPtr;
+    use crate::entity::cursor::{At, Slot};
+
+    let mut r = Run::load(&DATA.0, "act21side_05", &DATA.1, &Default::default()).unwrap();
+    let mut fragment = r.stage.waves[0].fragments.remove(3);
+    fragment.actions.truncate(1);
+    assert!(fragment.actions[0].auto_preview_route);
+    let index = fragment.actions[0].route_index as usize;
+    r.stage.waves = vec![Wave {
+        fragments: vec![fragment],
+        ..Default::default()
+    }];
+    let route = r.stage.routes.level[index].clone().unwrap();
+    let data = r.stage.routes.get(&route).data.clone();
+    let entry = data.checkpoints[2].position.center();
+    let (x, y) = data.checkpoints[5].position.center();
+    for (enabled, offset) in [(false, 0.), (true, 0.), (true, 0.25)] {
+        let mut run = r.clone();
+        run.stage.waves[0].fragments[0].actions[0].auto_preview_route = enabled;
+        let mut b = start(run, DriverMode);
+        if offset != 0. {
+            let mut changed = (*data).clone();
+            changed.checkpoints[5].reach_offset.1 = offset;
+            let shifted = b.generate_route(changed);
+            b.routes_mut().level[index] = Some(shifted);
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let copies = seen.clone();
+        let notice: Listener = Arc::new(move |b, (id, _)| {
+            copies.lock().unwrap().push(ObjectPtr::new(b, id.unwrap()));
+        });
+        b.events.listen(BattleEvent::PreviewCreated, false, &notice);
+        if !enabled {
+            advance_until(&mut b, |b| b.enemies().next().is_some());
+            assert!(seen.lock().unwrap().is_empty());
+            continue;
+        }
+        advance_until(&mut b, |_| seen.lock().unwrap().len() == 2);
+        let previews = seen.lock().unwrap().clone();
+        let id = previews[0].lock(&b).unwrap();
+        let at = At {
+            id,
+            slot: Slot::Main,
+        };
+        assert!(b.any_unit(id).is_none());
+        advance_until(&mut b, |b| b.route_preview(id).position == entry);
+        let mut fork = b.clone();
+        fork.tick_cursor(at, fork.delta_play_time_fp(), true);
+        assert_eq!(fork.cursor(at).index, 3);
+        assert!(fork.route_preview(id).disappeared);
+        assert!(!b.route_preview(id).disappeared);
+        fork.tick_cursor(at, fork.delta_play_time_fp(), true);
+        assert_eq!(fork.cursor(at).index, 5);
+        assert!(!fork.route_preview(id).disappeared);
+        assert_eq!(fork.route_preview(id).position, (x, y + offset));
+        assert_eq!(b.route_preview(id).position, entry);
+        tick(&mut b);
+        if offset != 0. {
+            // With node centering off, GetNextDirection crosses both points in this tick.
+            assert_eq!(b.cursor(at).index, 6);
+            assert_eq!(
+                b.route_preview(id).position,
+                (x, y + offset - 8. * b.delta_play_time())
+            );
+        }
+        advance_until(&mut b, |b| {
+            b.route_preview(id).position == data.end.center()
+        });
+        advance_until(&mut b, |b| previews.iter().all(|p| p.lock(b).is_none()));
+        assert_eq!(previews[0].lock(&fork), Some(id));
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+}
+
 // 5B6792C reads the serialized bit, not the constructor default at 4435C14.
 #[test]
 fn a_spawn_can_count_without_ever_blocking_a_wave() {

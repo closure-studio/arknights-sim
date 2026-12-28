@@ -7,6 +7,7 @@ use crate::math::{Vec2, is_zero, norm};
 pub(crate) struct Preview {
     pub cursor: Cursor,
     pub position: Vec2,
+    pub disappeared: bool,
     completion: Option<(ActionRef, Done)>,
     ending: bool,
 }
@@ -53,6 +54,7 @@ impl B {
             Preview {
                 cursor,
                 position,
+                disappeared: false,
                 completion,
                 ending: false,
             },
@@ -111,8 +113,10 @@ impl B {
         let direction = self.next_direction(at);
         if !is_zero(direction) {
             let (dx, dy) = norm(direction);
-            self.preview_mut(id).position =
-                (x + (dx * 8.) * dt.as_float(), y + (dy * 8.) * dt.as_float());
+            // 2C050B0: direction may have entered an AppearAtPos checkpoint.
+            let preview = self.preview_mut(id);
+            let (x, y) = preview.position;
+            preview.position = (x + (dx * 8.) * dt.as_float(), y + (dy * 8.) * dt.as_float());
         }
     }
 }
