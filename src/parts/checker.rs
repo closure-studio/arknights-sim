@@ -688,7 +688,7 @@ pub(crate) struct HasBuff {
 }
 impl HasBuff {
     /// TOGGLE_CHECKER_TICK, which 30A0134 gives to its ticker.
-    const PERIOD: u8 = 10;
+    const PERIOD: i32 = 10;
 }
 impl Checker for HasBuff {
     fn init(&self, state: &mut States) {
