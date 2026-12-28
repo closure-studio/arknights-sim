@@ -194,6 +194,10 @@ impl BuffState {
             finishing: Call::default(),
         }
     }
+    /// Buff.get_triggerInterval 273DD44: the first wait only changes the remaining time.
+    pub(crate) fn trigger_interval(&self) -> Fp {
+        self.timer.period()
+    }
     /// Buff.isFinished 273E7E4.
     fn is_finished(&self) -> bool {
         self.finished || self.started && self.lifetime.near(Fp::from(0))
