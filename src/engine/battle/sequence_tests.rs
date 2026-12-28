@@ -574,6 +574,27 @@ fn a_group_that_starts_again_renews_the_timers_of_its_children() {
     assert_eq!([after(false), after(true)], [31 + 15, 40 + 15]);
 }
 
+/// 268A6D8: resetting a timer does not ask the ability for a new period, even for a child.
+#[test]
+fn starting_a_group_restarts_existing_periods_until_an_explicit_reset() {
+    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    let group = b.unit(id).parts[first + 3].clone();
+    let child = b.unit(id).parts[first + 1].clone();
+    for (a, period) in [(&group, 7), (&child, 5)] {
+        b.update_cooldown(a, Fp::from(period), false, false);
+    }
+    assert!(b.cast_direct(&group, None, true));
+    for (a, period) in [(&child, 5), (&group, 7)] {
+        let period = Fp::from(period);
+        assert_eq!(b.ability(a).cooldown.remaining, period);
+        b.reset_cooldown(a, false);
+        assert_eq!(b.ability(a).cooldown.period, period);
+        assert!(b.ability(a).cooldown.ready());
+        b.reset(a);
+        assert_eq!(b.ability(a).cooldown.period, b.cooldown(a));
+    }
+}
+
 /// 268ABBC resets the group's own timer, not the children that ResetCooldown would visit.
 #[test]
 fn finishing_a_group_restarts_only_its_current_period() {

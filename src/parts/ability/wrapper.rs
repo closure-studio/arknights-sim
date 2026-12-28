@@ -80,7 +80,7 @@ impl AbilityClass for Wrapper {
             b.attach_ability(&child, id, false);
         }
         self.read_lifetime(b, a);
-        b.reset_cooldown(a, true);
+        b.change_cooldown(a, b.cooldown(a), true, false);
         b.ability_event(a, AbilityEvent::SpellOn);
         true
     }

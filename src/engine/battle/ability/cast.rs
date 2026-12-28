@@ -200,7 +200,8 @@ impl BattleController {
         if let Some(s) = self.ability_selector(a) {
             self.reset_selector(&s, &self.targeting(a), None);
         }
-        self.reset_cooldown(a, false);
+        // Reset (268AEE0), unlike ResetCooldown (268A75C), reads the configured period.
+        self.change_cooldown(a, self.cooldown(a), false, false);
     }
     pub(crate) fn attach_ability(&mut self, a: &AbilityRef, id: InstanceId, dummy: bool) {
         if !self.ability(a).attached {
