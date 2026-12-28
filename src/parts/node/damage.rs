@@ -805,6 +805,7 @@ enum Power {
         no_source: bool,
     },
     Advanced {
+        cache: Option<String>,
         default: f32,
         way: u8,
         miss: u32,
@@ -861,10 +862,11 @@ pub(in crate::parts) fn fixed(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 
 /// AdvancedApplyDamage.Execute 322372C. PreprocessForProjectile 3224070 can also supply a lost source.
 pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if n.bool("_forceUseProjectileCachedAtk")? {
+    let force = n.bool("_forceUseProjectileCachedAtk")?;
+    if force && site.names.is_empty() {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",
-            Data("require live attack without projectile cache"),
+            Data("require a buff template for cached attack"),
         ));
     }
     if site.preprocess {
@@ -873,14 +875,44 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             Data("require AdvancedApplyDamage without projectile preprocessing"),
         ));
     }
-    n.ignore(
-        Unused::Native,
-        &[
-            "_getCachedAtkFromBlackboard",
-            "_cachedAtkKey",
-            "_useSourceWhenUseCachedAtk",
-        ],
-    );
+    let host = n.bool("_baseOnHostAtk")?;
+    let no_source = n.bool("_noSource")?;
+    let only_calculate = n.bool("_onlyUseSourceOnCalculateDamage")?;
+    let cache = if force {
+        if !n.bool("_getCachedAtkFromBlackboard")? {
+            return Err(n.reject(
+                "_getCachedAtkFromBlackboard",
+                Data("require a blackboard cache"),
+            ));
+        }
+        if host {
+            return Err(n.reject("_baseOnHostAtk", Data("require cached attack without host")));
+        }
+        if no_source && !only_calculate {
+            return Err(n.reject("_noSource", Data("require cached attack, not source.atk")));
+        }
+        if n.bool("_useSourceWhenUseCachedAtk")? {
+            return Err(n.reject(
+                "_useSourceWhenUseCachedAtk",
+                Data("require sourceless cached damage"),
+            ));
+        }
+        let key = n.string("_cachedAtkKey")?;
+        if key.is_empty() {
+            return Err(n.reject("_cachedAtkKey", Data("require a nonempty attack key")));
+        }
+        Some(key.into())
+    } else {
+        n.ignore(
+            Unused::Native,
+            &[
+                "_getCachedAtkFromBlackboard",
+                "_cachedAtkKey",
+                "_useSourceWhenUseCachedAtk",
+            ],
+        );
+        None
+    };
     let (kind, attack) = damage_fields(n)?;
     let mut flags = flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?;
     if n.bool("_setSharedFlag")? {
@@ -901,13 +933,14 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         real: n.bool("_assignRealDamageToBB")?,
         final_value: n.bool("_assignFinalDamageToBB")?,
         power: Power::Advanced {
+            cache,
             default: n.float("_defaultAtkScale")?,
             way: way(n, "_applyWay")?,
             miss: one_of(n, "_ignoreMissFlag", &MASKS, Data(MASK))?,
-            host: n.bool("_baseOnHostAtk")?,
+            host,
             emit: n.bool("_emitSourceOnCalculateDamage")?,
-            no_source: n.bool("_noSource")?,
-            only_calculate: n.bool("_onlyUseSourceOnCalculateDamage")?,
+            no_source,
+            only_calculate,
         },
     }))
 }
@@ -922,15 +955,13 @@ impl ActionNode for Strike {
     fn execute(
         &self,
         b: &mut BattleController,
-        _: NodeRef<'_>,
+        me: NodeRef<'_>,
         board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let Some(id) = b.action_target(s, self.target) else {
-            return false;
-        };
         let source = b.action_target(s, self.source);
+        let target = b.action_target(s, self.target);
         let (mut hit, recipient) = match &self.power {
             Power::Fixed {
                 recipient,
@@ -939,6 +970,7 @@ impl ActionNode for Strike {
                 hears,
                 no_source,
             } => {
+                let Some(id) = target else { return false };
                 let Some(to) = b.action_target(s, *recipient) else {
                     return false;
                 };
@@ -953,6 +985,7 @@ impl ActionNode for Strike {
                 )
             }
             &Power::Advanced {
+                ref cache,
                 default,
                 way,
                 miss,
@@ -961,20 +994,39 @@ impl ActionNode for Strike {
                 no_source,
                 only_calculate,
             } => {
-                let Some(by) = source else { return false };
-                let scale = b.fp(board, &self.scale, default);
-                let info = |atk| AttackInfo::new(atk, self.kind, scale);
-                let mut hit = if host {
-                    let Some(atk) = b.host_attack(by) else {
+                // 322426C / 322387C: a missing key retains the node's last value, even on a failed hit.
+                let cached = cache.as_ref().map(|key| {
+                    let value = b.board(board).number(key);
+                    let slot = me.value(b, Fp::from(-1));
+                    if let Some(value) = value {
+                        *slot = Fp::from_float(value);
+                    }
+                    *slot
+                });
+                let Some(id) = target else { return false };
+                let info = |b: &BattleController, atk| {
+                    AttackInfo::new(atk, self.kind, b.fp(board, &self.scale, default))
+                };
+                let mut hit = if let Some(atk) = cached {
+                    if source.is_none() && atk < Fp::from(0) {
                         return false;
-                    };
-                    b.damage_by_atk(emit.then_some(by), id, info(atk), emit)
+                    }
+                    // 3223AA4: no source attribution even if the original attacker is still present.
+                    b.damage_by_atk(None, id, info(b, atk), false)
                 } else {
-                    let attack = info(b.unit(by).atk());
-                    if no_source && !only_calculate {
-                        b.damage_by_atk(None, id, attack, false)
+                    let Some(by) = source else { return false };
+                    if host {
+                        let Some(atk) = b.host_attack(by) else {
+                            return false;
+                        };
+                        b.damage_by_atk(emit.then_some(by), id, info(b, atk), emit)
                     } else {
-                        super::hit::by_source(b, by, id, attack)
+                        let attack = info(b, b.unit(by).atk());
+                        if no_source && !only_calculate {
+                            b.damage_by_atk(None, id, attack, false)
+                        } else {
+                            super::hit::by_source(b, by, id, attack)
+                        }
                     }
                 };
                 if !host && no_source && only_calculate {
@@ -1284,6 +1336,61 @@ mod tests {
             )?;
             Ok(t.read.remove(name).unwrap())
         })
+    }
+
+    #[test]
+    fn agbbms_finish_caches_before_target_check_and_applies_without_attribution() {
+        use crate::engine::edited_neighbours;
+        use crate::trace::Event;
+        const NAME: &str = "agbbms_t[delay_damage]";
+        let empty = Blackboard::default();
+        let row = template(NAME, &empty, |_| {}).unwrap();
+        let list = &row.lists[&BuffEvent::BuffFinish];
+        let (mut b, source, target) = edited_neighbours(|_| {});
+        let h = b.boards.insert(empty.clone());
+        let mut s = b.snapshot();
+        s.target = Some(target);
+        assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
+        s.target = None;
+        b.write(Some(&h), "atk", BlackboardValue::Number(250.));
+        assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
+        s.target = Some(target);
+        let before = b.unit(target).hp;
+        let mut fork = b.clone();
+        fork.write(Some(&h), "atk", BlackboardValue::Number(0.));
+        assert!(fork.run_actions(list, Some(&h), BUFF, &mut s));
+        assert_eq!(fork.unit(target).hp, before);
+        let other = b.boards.insert(empty.clone());
+        let hit = AttackInfo::new(Fp::from(250), DamageType::Physical, Fp::from(1));
+        let expected = b.unit(target).calculate(&hit, None);
+        assert!(expected > Fp::from(0));
+        for by in [None, Some(source)] {
+            let mut b = b.clone();
+            s.source = by;
+            let start = b.trace().unwrap().len();
+            assert!(b.run_actions(list, Some(&other), BUFF, &mut s));
+            assert_eq!(before - b.unit(target).hp, expected);
+            let mut rows = b.trace().unwrap()[start..].iter();
+            assert!(rows.any(|r| matches!(r.event, Event::Damage { uid, source: 0, .. } if uid == b.instance_uid(target))));
+        }
+        for (field, value) in [
+            ("_getCachedAtkFromBlackboard", false.into()),
+            ("_useSourceWhenUseCachedAtk", true.into()),
+            ("_baseOnHostAtk", true.into()),
+            ("_noSource", true.into()),
+            ("_cachedAtkKey", "".into()),
+        ] {
+            let why = template(NAME, &empty, |events| {
+                events["ON_BUFF_FINISH"][0][field] = value;
+            })
+            .err()
+            .unwrap()
+            .to_string();
+            assert!(
+                why.contains(field) && why.contains("buff_template_data.json"),
+                "{why}"
+            );
+        }
     }
 
     #[test]
