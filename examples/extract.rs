@@ -822,7 +822,7 @@ const LOST: u32 = 3;
 const INTERRUPTED: u32 = 1;
 
 /// OnTick 29E7180: StopMe (29E22F4) recycles at once a projectile whose time is over or whose source is
-/// gone, whether or not it has reached its target.
+/// gone, whether or not it has reached its target. One recycling ends one flight.
 fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
     let uid = fly.get(5)?;
     let last = |kind: &str, before: u64| {
@@ -830,9 +830,9 @@ fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
         let mut rows = rows.filter(|r| r.seq() < before && r.at() == fly.at());
         rows.find(|r| r.0.get(5) == Some(uid)).map(Row::seq)
     };
-    Ok(last("projRecycle", fly.seq())
-        .and_then(|recycle| last("projStop", recycle))
-        .is_some())
+    Ok(last("projRecycle", fly.seq()).is_some_and(|recycle| {
+        last("projStop", recycle).is_some() && last("fly", fly.seq()).is_none_or(|r| r < recycle)
+    }))
 }
 
 /// `characters` holds the last state of every operator.
@@ -850,9 +850,14 @@ fn unit_event(
             Event::Die { uid: row.num(5)? }
         }
         UnitKind::Launch => {
+            // The row has the UID of an entity in place of the "-".
             row.check(
-                row.str(7)? == "-" && row.num::<u32>(11)? == 0,
-                "expected a mount-targeted projectile without graphic UID",
+                *row.get(7)? == json!("-"),
+                "expected a mount-targeted projectile",
+            )?;
+            row.check(
+                row.num::<u32>(11)? == 0,
+                "expected a projectile without graphic UID",
             )?;
             row.check(
                 PROJECTILES.contains(&row.str(10)?),
@@ -865,6 +870,11 @@ fn unit_event(
             row.check(
                 made.any(|made| made.at() == row.at() && made.0.get(5..7) == row.0.get(9..11)),
                 "expected the allocation of this projectile in the same step",
+            )?;
+            let mut launches = b.rows("launch").iter();
+            row.check(
+                launches.all(|r| r.seq() >= row.seq() || r.0.get(9) != row.0.get(9)),
+                "expected one launch of this projectile",
             )?;
             Event::Launch {
                 uid: row.num(9)?,
@@ -3218,8 +3228,26 @@ mod tests {
 
     #[track_caller]
     fn refused(rows: &[&str], expected: &str) {
-        let error = projected(1500, rows).unwrap_err().to_string();
+        let error = projected(9999, rows).unwrap_err().to_string();
         assert!(error.contains(expected), "{expected}\n{error}");
+    }
+
+    /// Each change of some rows that the projection does not refuse with its text.
+    fn unrefused(rows: &[&str], changes: &[(Range<usize>, &str, &str, &str)]) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for (at, from, to, expected) in changes {
+            let mut other: Vec<_> = rows.iter().map(|row| row.to_string()).collect();
+            for row in &mut other[at.clone()] {
+                assert!(row.contains(from), "{from} in {row}");
+                *row = row.replace(from, to);
+            }
+            let other: Vec<_> = other.iter().map(String::as_str).collect();
+            match projected(9999, &other) {
+                Err(error) if error.to_string().contains(expected) => {}
+                result => wrong.push(format!("{from} -> {to}: {result:?}")),
+            }
+        }
+        wrong
     }
 
     #[test]
@@ -4359,9 +4387,16 @@ mod tests {
             "launch: class NetCatcherProjectile",
         );
         refused(&[&class[0]], "allocate: class NetCatcherProjectile");
-        for (of, to) in [("\"-\"", "862"), ("\",0]", "\",891]")] {
-            refused(&[lasso[0], &lasso[1].replace(of, to)], "mount-targeted");
-        }
+        // CreateProjectile (26DF3B8) takes a mount or an entity, whose row has its UID.
+        let target = "seq 573557 launch: expected a mount-targeted projectile";
+        let graphic = "seq 573557 launch: expected a projectile without graphic UID";
+        let changes = [
+            (1..2, "\"-\"", "862", target),
+            (1..2, "\"-\"", "\"862\"", target),
+            (1..2, "\"-\"", "null", target),
+            (1..2, "\",0]", "\",891]", graphic),
+        ];
+        assert_eq!(unrefused(&lasso, &changes), [""; 0]);
         let expected = "expected the allocation of this projectile";
         refused(&lasso[1..], expected);
         for (of, to) in [
@@ -4372,6 +4407,17 @@ mod tests {
         ] {
             refused(&[&lasso[0].replace(of, to), lasso[1]], expected);
         }
+    }
+
+    #[test]
+    fn a_projectile_is_launched_once() {
+        let allocate =
+            r#"[378324,4,3014,7,"allocate",615,"BounceProjectile",false,false,43924136]"#;
+        let launch = r#"[378327,4,3014,7,"launch","projectile_chr_pudd_s2",581,"-",142,615,"BounceProjectile",0]"#;
+        refused(
+            &[allocate, launch, &launch.replace("378327", "378328")],
+            "seq 378328 launch: expected one launch of this projectile",
+        );
     }
 
     /// StopMe 29E22F4 recycles within the OnTick in which the time is over, reached or not.
@@ -4401,6 +4447,12 @@ mod tests {
         assert_eq!(
             projected(40, &[&reached]).unwrap(),
             "F 40\n3 fly_end 301 4294967296\n"
+        );
+        // One recycling ends one flight.
+        let again = fly.replace("[502", "[503");
+        refused(
+            &[stop, recycle, fly, &again],
+            &format!("seq 503 fly: {expected}"),
         );
     }
 
