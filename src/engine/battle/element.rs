@@ -120,6 +120,14 @@ impl BattleController {
         if self.unit(id).ep.recovering {
             return;
         }
+        // Basic attacks can exhaust EP without a node that loaded the break's buff templates.
+        if let Some(key) = row.buffs.iter().find(|k| !run.breaks.contains_key(*k)) {
+            self.refuse_action(super::BattleError::ElementBreak {
+                frame: self.fixed_frame_cnt(),
+                key: key.clone(),
+            });
+            return;
+        }
         // 27C7AA4.
         let ally = !self.is_enemy(id) && self.unit(id).side == BattleSide::Ally;
         let seconds = if ally { row.ally } else { row.other };

@@ -36,6 +36,22 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 `globalbuff`、`envsystem`、`dynamicability` 三类目前只有导出和检查，`src/stage/prefab.rs` 还不能读取。
 
+## 单位动作特效
+
+`actions.py` 只读同版的安装包、资源清单、索引和已有的全量导出。以下命令要求 `<新目录>/prefab_data/actions` 尚不存在。只生成 `actions/effect_index.json` 和来源摘要 `actions/sources.json`，不启用弹道等使用的全局索引。
+
+```sh
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
+  akkord_skill_02_range_01 'common_ resistance_01' tomimi_skill_02_hit_02 pedro_skill_02_hit_01 \
+  tuye_talent_01_end enemy_duspfr_2_Die_02 enemy_duspfr_2_Die_03
+python3 tools/prefab-export/check.py <新目录>/prefab_data
+diff -r prefab_data/actions <新目录>/prefab_data/actions
+```
+
+只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和 `OnPlayEmitter` 的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect` 或 `EmptyEffect`；只允许根上的 `FollowMountPoint`、即时 `OnPlayEmitter` 和子物体上的 `FxUVTweener`。缺包、未知组件、环、随机延迟、子延迟配置及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+
+本次版本 `26-12-23-16-37-55-81331393`：common、akkord 三项由本地包复核；其余六项依据同版测试安装的只读组件与摘要记录（`effect-check.log`、`effect-extra.log`、`effect-children.log`），未在本地重读这四个包。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+
 ## 补齐缺失的包
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。

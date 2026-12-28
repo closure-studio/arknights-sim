@@ -37,9 +37,9 @@ awk '
 | 接口 | 约定 |
 |---|---|
 | `arknights_sim::stage` | `GameData::open` 读取数据根，`GameData::over(&base)` 让它缺的干员、技能、模组、敌人、buff 模板和 buff 行取自另一份已打开的数据，`PrefabData::open` 读取预制体数据目录，`PrefabData::open_over(dir, &base)` 只需目录里有与 `base` 不同的记录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`GameData::assemble(&prefabs, UnitRef)` 返回一个单位的参数、模式和缺失资源，见「单位装配」；`PrefabData::modes(key)` 只返回模式引用。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
-| `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，开局和每帧结束后查询 `game().unwrap().checked_result()`：`Ok(None)` 继续，`Ok(Some(result))` 为胜负，`Err(ModeError)` 表示本局不支持，应停止并报告原因。旧 `result()` 只读原始结算，不校验本局是否受支持。 |
+| `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，开局和每帧结束后查询 `game().unwrap().checked_result()`：`Ok(None)` 继续，`Ok(Some(result))` 为胜负，`Err(BattleError)` 表示本局不支持，应停止并报告原因。旧 `result()` 只读原始结算，不校验本局是否受支持。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆各有自己的关卡副本（地块会被改写），局内状态、回收计数、敌人和已有轨迹各自复制。 |
-| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。实际切换到无法执行的黑板模式时，先返回 `ReplayError::Mode`，不把后续差异当作比对结果。 |
+| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。黑板模式无法执行时返回 `ReplayError::Mode`，其他未支持的动作返回 `ReplayError::Action`，不把后续差异当作比对结果。 |
 
 [调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。[read.rs](../src/read.rs) 是读字段、记失败的公共层，供各模块使用。[parts](../src/parts/mod.rs) 按类名登记战斗零件并读它们的原始字段，依赖 `engine` 和 `entity`，不认识关卡、阵容和预制体；`stage` 用它构造战斗数据。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
@@ -52,6 +52,10 @@ awk '
 ## 支持集和加载失败
 
 **黑板切换。** 默认模式和字面目标仍在加载时检查。黑板选出的模式在节点实际执行时检查；不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
+
+**单位动作特效。** 有全局 `effect_index.json` 时只用它；否则仅 `CreateEffect` 可用 [actions/effect_index.json](../prefab_data/actions/effect_index.json)，不用于地块、弹道或监听器。覆盖目录中的同类索引整份替换，不合并。`_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../tools/prefab-export/README.md#单位动作特效)。
+
+**元素损伤。** 普攻或弹道可直接耗尽元素值，不一定经过会加载爆发 Buff 的 `ApplyFixedElementDamage`。实际爆发时若表中指定的 Buff 未装载，`checked_result()` 返回 `BattleError::ElementBreak { frame, key }`，本局不可作为有效结果。表中没有该元素行则仍不触发爆发。
 
 **加载和执行的边界。** 主波次中有键的 SPAWN 即使排在预计败北之后，也要检查敌人引用和路线。分支可能只供取路，不能据此要求它的敌人也在表中。实际生成时才发现缺键或缺路的，由 `spawn_error` 报告，普通固定步暂停；这不是当场判负。缺路的预览当场完成，不阻塞片段。见 [Stage::parse](../src/stage/level.rs) 和 [spawn_enemy](../src/engine/battle/scheduler/spawn.rs)。
 

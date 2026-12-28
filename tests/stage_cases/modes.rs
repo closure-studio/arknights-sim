@@ -910,7 +910,11 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
     assert!(b.game().unwrap().checked_result().unwrap().is_none());
     let before = b.clone();
     b.on_tick(|_, _| {});
-    let first = b.game().unwrap().checked_result().unwrap_err();
+    let arknights_sim::engine::BattleError::Mode(first) =
+        b.game().unwrap().checked_result().unwrap_err()
+    else {
+        panic!("expected a refused mode");
+    };
     assert_eq!(
         (first.frame, first.uid, first.unit.as_str(), first.mode),
         (963, b.instance_uid(id), SPOT, 1)
@@ -918,7 +922,13 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
     assert_eq!(first.reason().to_string(), manual.to_string());
     assert!(before.game().unwrap().checked_result().unwrap().is_none());
     crate::common::replay::advance_to(&mut b, 970);
-    assert_eq!(b.game().unwrap().checked_result().unwrap_err().frame, 963);
+    let arknights_sim::engine::BattleError::Mode(later) =
+        b.game().unwrap().checked_result().unwrap_err()
+    else {
+        panic!("lost the original refusal");
+    };
+    assert_eq!(later.frame, 963);
+    assert_eq!(later.reason().to_string(), manual.to_string());
 
     let error = replay(&reference, &MIRROR, &prefabs).unwrap_err();
     assert!(matches!(error, arknights_sim::trace::ReplayError::Mode(_)));

@@ -1,0 +1,107 @@
+{
+  "resource": "26-12-23-16-37-55-81331393",
+  "pins": {
+    "battle/prefabs/effects/akkord.682df0.ab": [
+      176118,
+      "4c508eaff9aed170d9076533ea256f775ca07a8106c6e5f12710be12d8bbad01"
+    ],
+    "battle/prefabs/effects/common.c97675.ab": [
+      2330509,
+      "7d85f8aaf29c5fd838120b01dfbbf0f4a4ac9be00b20ff47fb88646254868fe1"
+    ],
+    "battle/prefabs/effects/pedro.065ca6.ab": [
+      169690,
+      "bde1446a3d058c6282aa70e9042ea6a12f061b9ed713b979082b2541f27da74c"
+    ],
+    "battle/prefabs/effects/tomimi.04becf.ab": [
+      280111,
+      "1b9caeebc4eb1f1d9f2a7641699a12198526f0de2e3a37cb40f453082d2a8946"
+    ],
+    "battle/prefabs/effects/tuye.831604.ab": [
+      202105,
+      "f4125c22daf8e63773925ecf315d48b58a6a9ab91066970d0335f11ceba67a93"
+    ],
+    "bce5e3eb57fef9d3d7cf4bb413231f8f.idx": [
+      36744332,
+      "b41737acd563028c3b8cee3f67287807b7673d54cfc87f69022c034d324e5daa"
+    ],
+    "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab": [
+      3307148,
+      "a20f91fbfe61fd5df263589fa44c3a4962245df51b82e49c0e5a022b263aabfc"
+    ]
+  },
+  "effects": {
+    "akkord_skill_02_range_01": {
+      "bundle": "battle/prefabs/effects/akkord.682df0.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "common_ resistance_01": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "common_empty": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "EmptyEffect"
+      ],
+      "children": []
+    },
+    "enemy_duspfr_2_Die_02": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "enemy_duspfr_2_Die_03": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "pedro_skill_02_hit_01": {
+      "bundle": "battle/prefabs/effects/pedro.065ca6.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tomimi_skill_02_hit_02": {
+      "bundle": "battle/prefabs/effects/tomimi.04becf.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tuye_talent_01_end": {
+      "bundle": "battle/prefabs/effects/tuye.831604.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "OnPlayEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "tuye_talent_01_end_02"
+      ]
+    },
+    "tuye_talent_01_end_02": {
+      "bundle": "battle/prefabs/effects/tuye.831604.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVTweener"
+      ],
+      "children": []
+    }
+  }
+}

@@ -307,17 +307,13 @@ fn boundary_the_target_range_needs_a_character_provider() {
 #[test]
 fn boundary_akkord_reads_the_range_and_child_aoe_before_the_effect() {
     let board = skill("skchr_akkord_2").attack();
-    let loaded = templates(&["akkord_s_2[aoe]", "akkord_s_2[aoe_damage]"], &board);
-    if LEVEL_INPUTS.effects.is_some() {
-        loaded.unwrap();
-    } else {
-        let why = loaded.err().unwrap();
-        assert_eq!(why.failures().len(), 1, "{why}");
-        assert!(
-            why.to_string().contains("akkord_skill_02_range_01"),
-            "{why}"
-        );
-    }
+    let loaded = templates(&["akkord_s_2[aoe]", "akkord_s_2[aoe_damage]"], &board).unwrap();
+    let effect = &loaded["akkord_s_2[aoe_damage]"].lists[&BuffEvent::BuffStart];
+    let (mut b, from, _) = edited_neighbours(|_| {});
+    let mut s = parent(&b, from);
+    assert!(effect.node(2).execute(&mut b, None, BUFF, &mut s));
+    s.buff = None;
+    assert!(!effect.node(2).execute(&mut b, None, BUFF, &mut s));
 }
 
 #[test]

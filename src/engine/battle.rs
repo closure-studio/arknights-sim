@@ -234,6 +234,40 @@ impl std::error::Error for ModeError {
     }
 }
 
+/// The first unsupported action actually reached by this battle.
+#[derive(Clone, Debug)]
+pub enum BattleError {
+    Mode(ModeError),
+    Effect { frame: u32, key: String },
+    ElementBreak { frame: u32, key: String },
+}
+
+impl std::fmt::Display for BattleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Mode(error) => error.fmt(f),
+            Self::Effect { frame, key } => {
+                write!(f, "F{frame} effect_index.json: unindexed effect {key}")
+            }
+            Self::ElementBreak { frame, key } => {
+                write!(
+                    f,
+                    "F{frame} ep_breakbuff_table.json: unloaded break buff {key}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for BattleError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Mode(error) => Some(error),
+            Self::Effect { .. } | Self::ElementBreak { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Game {
     pub(crate) run: Arc<Run>,
@@ -253,7 +287,7 @@ pub struct Game {
     /// ReplayController.Options.retryFailedLogs.
     retry_failed_logs: bool,
     result: Option<GameResult>,
-    mode_error: Option<ModeError>,
+    error: Option<BattleError>,
     settlement: finish::Settlement,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
@@ -275,9 +309,9 @@ impl Game {
         self.result
     }
 
-    /// Check after starting and after each tick. A refused switch invalidates even a later win or loss.
-    pub fn checked_result(&self) -> Result<Option<GameResult>, ModeError> {
-        match &self.mode_error {
+    /// Check after starting and after each tick. A refused action invalidates even a later win or loss.
+    pub fn checked_result(&self) -> Result<Option<GameResult>, BattleError> {
+        match &self.error {
             Some(error) => Err(error.clone()),
             None => Ok(self.result),
         }
@@ -507,7 +541,7 @@ impl BattleController {
             stage: stage.clone(),
             run: run.clone(),
             result: None,
-            mode_error: None,
+            error: None,
             settlement: Default::default(),
             driver: scheduler::Driver::default(),
             pool_host: self.create_coroutine_host(true),
@@ -653,17 +687,28 @@ impl BattleController {
         mode: usize,
         cause: crate::entity::Refusal,
     ) {
-        if self.running_game().mode_error.is_none() {
-            let error = ModeError {
-                frame: self.fixed_frame_cnt,
-                unit: self.unit_key(id).to_owned(),
-                uid: self.instance_uid(id),
-                mode,
-                cause,
-            };
+        self.refuse_action(BattleError::Mode(ModeError {
+            frame: self.fixed_frame_cnt,
+            unit: self.unit_key(id).to_owned(),
+            uid: self.instance_uid(id),
+            mode,
+            cause,
+        }));
+    }
+
+    pub(crate) fn refuse_effect(&mut self, key: String) {
+        self.refuse_action(BattleError::Effect {
+            frame: self.fixed_frame_cnt,
+            key,
+        });
+    }
+
+    fn refuse_action(&mut self, error: BattleError) {
+        let game = self.running_game();
+        if game.error.is_none() {
             // Legacy callers poll result() for settlement and cannot observe an error there.
             eprintln!("{error}");
-            self.running_game().mode_error = Some(error);
+            game.error = Some(error);
         }
     }
 

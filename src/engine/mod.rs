@@ -35,8 +35,8 @@ pub(crate) use battle::{
     Validator, ValidatorClass, Weights, turned_up,
 };
 pub use battle::{
-    BattleController, BlinkTime, BuffError, BuffId, CostLockReason, Game, GameResult, ModeError,
-    Remote, SchedulerCounts, UserTime,
+    BattleController, BattleError, BlinkTime, BuffError, BuffId, CostLockReason, Game, GameResult,
+    ModeError, Remote, SchedulerCounts, UserTime,
 };
 pub(crate) use battle::{CardRef, Direct, Spawn, SpawnResult, Written};
 pub(crate) use battle::{ability, env, global};
