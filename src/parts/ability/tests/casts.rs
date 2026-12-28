@@ -261,6 +261,33 @@ fn loop_group_restarts_on_reattach_but_not_on_interrupt() {
     pick(&mut b, "Attack_B");
 }
 
+/// 3065E18: every child once before one comes again, the last one left without a Range.
+#[test]
+fn a_group_that_takes_all_does_not_draw_for_the_last_one() {
+    let (mut b, id, target) = both();
+    let from = (Character, "char_2024_chyue", "AbilityRandomGroup");
+    let fields = [
+        ("_selectMethod", json!(0)),
+        ("_selectAllAtLeastOnce", json!(1)),
+    ];
+    let group = attach_of(&changed(from, from.2, &fields), &mut b, id, from, &[]);
+    let start = b.trace().unwrap().len();
+    let picks = [0; 4].map(|_| {
+        cast(&mut b, &group, target);
+        let children = &b.ability(&group).children;
+        let pick = children.iter().position(|(c, _)| b.ability(c).cast.active);
+        assert!(b.interrupt_ability(&group));
+        pick.unwrap()
+    });
+    assert!(picks[0] != picks[1] && picks[2] != picks[3], "{picks:?}");
+    let rows = b.trace().unwrap()[start..].iter();
+    let ranges = rows.filter_map(|r| match r.event {
+        Event::Range { lo, hi, .. } => Some((lo, hi)),
+        _ => None,
+    });
+    assert_eq!(ranges.collect::<Vec<_>>(), [(0, 2), (0, 2)]);
+}
+
 /// 311B2A8: enemy_8011_mcndog attacks faster, at most once, from its second cast on the same target on. A cast on
 /// another one ends that.
 #[test]

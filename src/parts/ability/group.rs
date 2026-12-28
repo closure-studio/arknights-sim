@@ -848,9 +848,10 @@ impl Random {
                 if job.pool.is_empty() {
                     jobs_mut(b, a).pool = (0..n).collect();
                 }
-                let n = jobs(b, a).pool.len();
-                let i = b.random_imp().range_int(0, n as i32) as usize;
-                Some(jobs_mut(b, a).pool.remove(i))
+                let pool = jobs(b, a).pool.clone();
+                let i = *b.random_imp().uniform(&pool)?; // 3066134
+                jobs_mut(b, a).pool.retain(|&left| left != i);
+                Some(i)
             }
             Draw::Different => {
                 // 30663C0: exclude every alias of the previous ability, not its slot.

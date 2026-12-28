@@ -167,8 +167,11 @@ impl LegacyRandom {
         dice
     }
 
-    /// RandomExtensions.Uniform (RVA 0x68E4C20): a single candidate draws nothing.
+    /// RandomExtensions.Uniform (RVA 0x68E4C20): a single candidate is taken without a Range (68E4CF4).
     pub fn uniform<'a, T>(&mut self, items: &'a [T]) -> Option<&'a T> {
+        if let [only] = items {
+            return Some(only);
+        }
         items.get(self.range_int(0, items.len() as i32) as usize)
     }
 
@@ -217,6 +220,7 @@ fn important_calls_are_in_return_order_and_keep_their_phase_across_reset() {
     b.on_tick(|b, event| match event {
         TickEvent::Phase(Phase::ObjectFixedUpdate) => {
             b.random_imp().range_int(4, 5);
+            b.random_imp().uniform(&[7]);
             b.random_imp().dice(1.);
         }
         TickEvent::Phase(Phase::CoroutineSimulateTick) => {
