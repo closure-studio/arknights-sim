@@ -65,6 +65,8 @@ pub(crate) mod finish;
 mod flag_tests;
 mod frame_end;
 #[cfg(test)]
+mod frame_end_tests;
+#[cfg(test)]
 mod frame_tests;
 pub(crate) mod global;
 mod global_modifier;

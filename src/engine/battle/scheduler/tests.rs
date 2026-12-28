@@ -901,3 +901,112 @@ fn a_scheduler_counts_only_who_is_on_its_layer() {
     assert_eq!(killed(&mut b, PlayerSide::SideA), 0);
     assert_eq!(killed(&mut b, PlayerSide::Default), 1);
 }
+
+/// 2A3AEA8 and 2A39768 as they return: a wave and a fragment before what they begin, and an action once it has
+/// begun, unless it is not valid. State 3 is the wait for the next wave, 4 that of the last one.
+#[test]
+fn the_rows_of_a_wave_follow_its_course() {
+    let late = Action {
+        pre_delay: 1.,
+        ..spawn()
+    };
+    let mut r = one(spawn());
+    let wave = &mut r.stage.waves[0];
+    wave.fragments[0].actions.push(late);
+    wave.max_time_waiting_for_next_wave = 0.1;
+    r.stage.waves.push(Wave::default());
+    let mut b = B::with_game_mode(Arc::new(crate::engine::DefaultGameMode), 0, 0);
+    b.record_trace();
+    b.start_game(Arc::new(r));
+    let refuse: Listener = Arc::new(|b, (_, arg)| {
+        let Arg::Action(a) = arg else { panic!() };
+        let valid = b.action_data(&a).pre_delay == 0.;
+        b.action_mut(&a).valid = valid;
+    });
+    b.events.listen(BattleEvent::BeforeAction, false, &refuse);
+    advance_until(&mut b, |b| b.scheduler(MAIN).completed_waves == 1);
+    let id = b.enemies().next().unwrap().0;
+    b.finish_me(id, Reason::HpZero);
+    advance_until(&mut b, |b| !b.is_playing());
+    let rows = b.trace().unwrap().iter().filter_map(|r| {
+        Some(match r.event {
+            Event::Wave3 { completed, state } => format!("wave {completed} {state}"),
+            Event::Fragment { completed, index } => format!("fragment {completed} {index}"),
+            Event::Action3 {
+                completed,
+                index,
+                action_type,
+            } => format!("action {completed} {index} {action_type}"),
+            Event::Create { .. } => "create".into(),
+            Event::Spawn3 { counts } => format!("spawn {}", counts.final_enemies),
+            Event::Recycle3 { .. } => "recycle".into(),
+            Event::Ledger { counts } => format!("ledger {}", counts.final_enemies),
+            _ => return None,
+        })
+    });
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [
+            "wave 0 0",
+            "fragment 0 0",
+            "action 0 0 0",
+            "create",
+            "spawn 1",
+            "wave 0 3",
+            "wave 1 0",
+            "wave 1 4",
+            "recycle",
+            "ledger 0"
+        ]
+    );
+}
+
+/// CreateEnemy 26DDA00 as it ends, once the enemy has started: the list of its route and the place in it. One that
+/// the pool does not have has its row as well (26DDB34).
+#[test]
+fn the_row_of_a_new_enemy_tells_its_route() {
+    struct Empty;
+    impl GameMode for Empty {
+        fn allocate_enemy(&self, _: &mut B, _: &'static str) -> Option<I> {
+            None
+        }
+    }
+    let created = |mode: Arc<dyn GameMode>, extra: bool| {
+        let mut r = one(spawn());
+        let routes = &mut r.stage.routes;
+        if extra {
+            routes.extra = vec![None, routes.level[2].take()];
+        }
+        let mut b = B::with_game_mode(mode, 0, 0);
+        b.record_trace();
+        b.start_game(Arc::new(r));
+        let from = b.trace().unwrap().len();
+        let action = b.new_action(Action {
+            use_extra_route: extra,
+            route_index: if extra { 1 } else { 2 },
+            ..spawn()
+        });
+        let work = b.dispatch_action(MAIN, action, None);
+        b.start_battle_coroutine(None, work);
+        let rows = b.trace().unwrap()[from..].iter();
+        let rows: Vec<_> = rows.map(|r| r.event.clone()).collect();
+        let at = rows.iter().position(|e| matches!(e, Event::Create { .. }));
+        let at = at.unwrap();
+        let started = rows[..at].iter().any(|e| matches!(e, Event::Foot { .. }));
+        let Event::Create {
+            uid,
+            key,
+            extra,
+            route,
+            ..
+        } = &rows[at]
+        else {
+            unreachable!()
+        };
+        assert_eq!(key, "enemy_1007_slime");
+        (*uid != 0, started, *extra, *route)
+    };
+    assert_eq!(created(Arc::new(DriverMode), false), (true, true, 0, 2));
+    assert_eq!(created(Arc::new(DriverMode), true), (true, true, 1, 1));
+    assert_eq!(created(Arc::new(Empty), false), (false, false, 0, 2));
+}
