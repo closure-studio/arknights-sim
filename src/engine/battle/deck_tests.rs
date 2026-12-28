@@ -808,12 +808,17 @@ fn a_visible_preset_recovers_sp_before_the_first_deployment() {
         .iter()
         .rev()
         .find_map(|r| match r.event {
-            Event::BuffNew { buff, .. } if r.frame == 0 => Some(buff),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } if r.frame == 0 => Some(buff),
             _ => None,
         })
         .unwrap();
-    let first_buff = b.trace().unwrap().iter().find_map(|r| match &r.event {
-        Event::BuffNew { buff, key, .. } if r.frame > 0 => Some((*buff, key.as_str())),
+    let buffs = super::side_tests::buffs(&b);
+    let first_buff = b.trace().unwrap().iter().find_map(|r| match r.event {
+        Event::BuffOn {
+            buff: buff @ 1.., ..
+        } if r.frame > 0 => Some((buff, buffs[&buff].1)),
         _ => None,
     });
     assert_eq!(first_buff, Some((last_preset + 1, "speople_t")));

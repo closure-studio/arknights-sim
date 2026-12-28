@@ -792,6 +792,7 @@ fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
         matches!(rows.next(), Some(Event::Effect { uid: from, target, .. }) if [*from, *target] == [uid; 2])
     );
     assert!(matches!(rows.next(), Some(Event::BuffNew { key, .. }) if key == "solo"));
+    assert!(matches!(rows.next(), Some(Event::BuffOn { buff: 1.., .. })));
     assert!(keys(&b, id).contains(&"solo"));
     let calls = b.behaviour::<Calls>(&solo, 0);
     assert_eq!((calls.targets, calls.spells, calls.finishes), (1, 0, 0));

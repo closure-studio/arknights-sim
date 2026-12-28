@@ -253,16 +253,19 @@ op 415ffff2 0 2147483827 2 6 1
 op 4209fff7 2 2147483827 2 6 0
 ";
 
-fn talent_draws(b: &BattleController) -> impl DoubleEndedIterator<Item = (u32, u32, u32)> + '_ {
+/// The draws for a chance: the frame, the index, the value, the chance and the outcome.
+fn talent_draws(b: &BattleController) -> impl DoubleEndedIterator<Item = [u32; 5]> + '_ {
     b.trace()
         .unwrap()
         .windows(2)
         .filter_map(|pair| match (&pair[0].event, &pair[1].event) {
-            (Event::Draw { index, value }, Event::Dice { .. }) => Some((
+            (Event::Draw { index, value }, Event::Dice { prob, hit }) => Some([
                 pair[0].frame,
                 *index as u32 - 1,
                 (f64::from_bits(*value) as f32).to_bits(),
-            )),
+                *prob,
+                (*hit).into(),
+            ]),
             _ => None,
         })
 }
@@ -271,13 +274,15 @@ fn talent_draws(b: &BattleController) -> impl DoubleEndedIterator<Item = (u32, u
 fn random_group_keeps_duplicate_weights_but_excludes_every_copy_of_the_last_pick() {
     let mut b = captured_battle(237, RANDOM_GROUP);
     super::skill_tests::run_to(&mut b, 701);
+    // 120-r1c0 battle 2.
+    let chance = 0x3e4c_cccd;
     assert_eq!(
         talent_draws(&b).collect::<Vec<_>>(),
         [
-            (488, 0, 1049624946),
-            (513, 2, 1061212173),
-            (538, 4, 1032827630),
-            (701, 5, 1065119773),
+            [488, 0, 1049624946, chance, 0],
+            [513, 2, 1061212173, chance, 0],
+            [538, 4, 1032827630, chance, 1],
+            [701, 5, 1065119773, chance, 0],
         ]
     );
 }
@@ -344,8 +349,8 @@ fn random_group_remembers_the_previous_child_across_engagements() {
     }
     assert!(b.before_channel(id, Attack));
     // The next talent roll in c2 (F2120, seq 88556).
-    let (_, index, value) = talent_draws(&b).next_back().unwrap();
-    assert_eq!((index, value), (31, 1058673309));
+    let [_, roll @ ..] = talent_draws(&b).next_back().unwrap();
+    assert_eq!(roll, [31, 1058673309, 0x3e4c_cccd, 0]);
 }
 
 #[test]

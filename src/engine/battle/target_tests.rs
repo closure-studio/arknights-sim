@@ -6,7 +6,6 @@ use super::search_tests::{Finder, selector};
 use super::side_tests::{DATA, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId};
-use crate::entity::EnemyState;
 use crate::parts::sorts;
 use crate::stage::SpSource;
 use crate::trace::Trace;
@@ -52,6 +51,7 @@ fn at(frame: u32) -> BattleController {
 
 /// What `source` does and what its hits do from `frame` on, each behind its frame.
 fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
+    let buffs = side_tests::buffs(b);
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
     let word = |r: &Record| {
         Some(match &r.event {
@@ -59,12 +59,10 @@ fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
             Event::Launch {
                 source: of, key, ..
             } if *of == source => format!("launch {key}"),
-            Event::BuffNew {
+            Event::BuffOn {
                 uid,
-                source: of,
-                key,
-                ..
-            } if *of == source => format!("{key} on {uid}"),
+                buff: buff @ 1..,
+            } if buffs[buff].0 == source => format!("{} on {uid}", buffs[buff].1),
             Event::Modify {
                 uid,
                 source: of,
@@ -75,12 +73,12 @@ fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
                 format!("pay {}", before >> 32)
             }
             Event::CastEnd { uid, reason, .. } if *uid == source => format!("end {reason}"),
-            // The operator herself has STUN there.
-            Event::UnitState { uid, to, .. }
-                if *to == EnemyState::Dead as i32 && *uid != source =>
-            {
-                format!("die {uid}")
-            }
+            Event::Log {
+                log_type: 3,
+                source: of,
+                extra,
+                ..
+            } if extra == "2" => format!("die {}", of.uid),
             _ => return None,
         })
     };
@@ -406,14 +404,16 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
         .collect();
     assert!(shots[..4].iter().all(|&(_, key)| key == "projectile_arrow"));
     assert_eq!(shots[4], (frame + 17, "projectile_shotst_s1"));
+    let buffs = side_tests::buffs(&b);
     let hits: Vec<_> = b
         .trace()
         .unwrap()
         .iter()
         .filter_map(|r| match &r.event {
-            Event::BuffNew {
-                uid, source, key, ..
-            } if *source == meteor && *uid != meteor => Some(key.clone()),
+            Event::BuffOn {
+                uid,
+                buff: buff @ 1..,
+            } if buffs[buff].0 == meteor && *uid != meteor => Some(buffs[buff].1.to_owned()),
             Event::Modify {
                 source,
                 target_type: 0,

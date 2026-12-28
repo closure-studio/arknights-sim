@@ -131,7 +131,7 @@ pub(super) fn fill(b: &mut BattleController, id: InstanceId) {
 }
 
 /// The rows of `uid` from `frame` on, each behind its frame. Blocking, flights, panels and gains of SP are not
-/// shown.
+/// shown, and of the log only its departure with the reason.
 pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
     let header = Header {
@@ -149,6 +149,11 @@ pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
             return None;
         }
         let words: Vec<_> = line.split(' ').collect();
+        let own = uid.to_string();
+        if words[1] == "log" {
+            let left = words[2] == "3" && words[5] == own;
+            return left.then(|| format!("{frame} {} log 3 {own} {}", words[0], words[15]));
+        }
         let shown = [
             "unit_state",
             "sp",
@@ -157,9 +162,10 @@ pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
             "effect",
             "anim_event",
             "buff_new",
+            "buff_on",
             "buff_off",
         ];
-        let shown = shown.contains(&words[1]) && words[2] == uid.to_string();
+        let shown = shown.contains(&words[1]) && words[2] == own;
         // Of the SP only what is paid.
         let sp = |at: usize| words[at].parse::<i64>().unwrap();
         let gained = words[1] == "sp" && sp(3) < sp(4);
@@ -167,6 +173,20 @@ pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
         shown.then(|| format!("{frame} {line}"))
     };
     text.lines().skip(3).filter_map(row).collect()
+}
+
+/// The writes of the HP of `uid` from `frame` on: the frame and the HP before and after it.
+fn writes(b: &BattleController, uid: u32, frame: u32) -> Vec<(u32, i64, i64)> {
+    let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
+    let write = |r: &crate::trace::Record| match r.event {
+        Event::Hp {
+            uid: own,
+            before,
+            after,
+        } if own == uid => Some((r.frame, before, after)),
+        _ => None,
+    };
+    records.filter_map(write).collect()
 }
 
 /// `sp52` of 60-p53, 70-p54 and 71-p54c, battle 0: every change of the SP of UID 14 (Spot, F180)
@@ -237,6 +257,7 @@ fn a_skill_that_enters_its_state_cuts_a_running_attack() {
         "593 5 sp 14 171798691840 0",
         "593 5 unit_state 14 2 4",
         "593 7 buff_new 14 1 14 spot_s_1",
+        "593 7 buff_on 14 1",
         "594 7 unit_state 14 4 1",
         "594 7 cast_end 14 ActiveBuffAbility 0 64281344000 64281344000",
         "595 3 cast 14 RangedHeal 14 10737418240",
@@ -294,6 +315,7 @@ fn a_stunned_operator_casts_as_soon_as_the_flag_is_gone() {
         format!("71 5 sp {uid} 171798691840 0"),
         format!("71 5 unit_state {uid} 5 4"),
         format!("71 7 buff_new {uid} 2 {uid} spot_s_1"),
+        format!("71 7 buff_on {uid} 2"),
         format!("72 7 unit_state {uid} 4 1"),
         format!("72 7 cast_end {uid} ActiveBuffAbility 0 {NEXT} {NEXT}"),
     ];
@@ -315,7 +337,9 @@ fn a_stun_in_the_skill_state_cuts_the_cast_and_not_the_effect() {
         format!("50 5 sp {uid} 171798691840 0"),
         format!("50 5 unit_state {uid} 1 4"),
         format!("50 7 buff_new {uid} 1 {uid} spot_s_1"),
+        format!("50 7 buff_on {uid} 1"),
         format!("50 9 buff_new {uid} 2 0 stun"),
+        format!("50 9 buff_on {uid} 2"),
         format!("51 3 cast_end {uid} ActiveBuffAbility 1 {LIFETIME} {LIFETIME}"),
         format!("51 3 unit_state {uid} 4 1"),
         format!("52 3 unit_state {uid} 1 5"),
@@ -348,8 +372,10 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
     let left = [
         format!("200 5 unit_state {uid} 1 -1"),
         format!("200 5 buff_off {uid} 1"),
+        format!("200 5 log 3 {uid} 4"),
     ];
     assert_eq!(rows(&b, uid, 200), left);
+    assert_eq!(writes(&b, uid, 200), []);
     let next = only(&b);
     assert_ne!(b.instance_uid(next), uid);
     assert_eq!((b.unit(next).mode, sp(&b, next)), (0, 15 << 32));
@@ -361,6 +387,7 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
     assert_eq!(sp(&b, next), 16 << 32);
 
     run_to(&mut dead, 199);
+    let hp = dead.unit(id).hp.raw_value();
     struck(
         &mut dead,
         None,
@@ -374,8 +401,10 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
         format!("199 - unit_state {uid} 1 6"),
         format!("199 - unit_state {uid} 6 -1"),
         format!("199 - buff_off {uid} 1"),
+        format!("199 - log 3 {uid} 2"),
     ];
     assert_eq!(rows(&dead, uid, 199), left);
+    assert_eq!(writes(&dead, uid, 199), [(199, hp, 0)]);
     // It lies there with its SP as it was until the recycle.
     assert_eq!(dead.units().count(), count - 1);
 }
@@ -385,8 +414,12 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
 fn a_cast_ends_with_its_operator_before_the_buff_comes() {
     let ops = [(50, 2), (50, 1)];
     for (character, sp, order) in [
-        (SPOT, 40_i64, &["unit_state", "cast_end", "unit_state"][..]),
-        (BUBBLE, 45, &["unit_state", "cast_end"]),
+        (
+            SPOT,
+            40_i64,
+            &["unit_state", "cast_end", "unit_state", "log"][..],
+        ),
+        (BUBBLE, 45, &["unit_state", "cast_end", "log"]),
     ] {
         let (mut b, id) = charged(character, &ops);
         let uid = b.instance_uid(id);
@@ -396,6 +429,7 @@ fn a_cast_ends_with_its_operator_before_the_buff_comes() {
         assert_eq!(kinds[0], "cast");
         assert_eq!(seen[1], format!("50 5 sp {uid} {} 0", sp << 32));
         assert_eq!(kinds[2..], *order);
+        assert_eq!(*seen.last().unwrap(), format!("50 5 log 3 {uid} 4"));
         assert!(
             seen.iter()
                 .any(|r| r.contains(&format!("cast_end {uid} ActiveBuffAbility 1 ")))
@@ -521,6 +555,7 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
         format!("{cast} 5 cast 19 ActiveBuffAbility 0 150323855360"),
         format!("{cast} 5 sp 19 193273528320 0"),
         format!("{cast} 7 buff_new 19 1 19 multi_def"),
+        format!("{cast} 7 buff_on 19 1"),
         format!(
             "{} 7 cast_end 19 ActiveBuffAbility 0 150180689920 150180689920",
             cast + 1
@@ -615,6 +650,7 @@ fn an_operator_casts_in_the_frame_of_its_deployment() {
         format!("1 5 sp {uid} 171798691840 0"),
         format!("1 5 unit_state {uid} 7 4"),
         format!("1 7 buff_new {uid} 1 {uid} spot_s_1"),
+        format!("1 7 buff_on {uid} 1"),
         format!("2 7 unit_state {uid} 4 1"),
         format!("2 7 cast_end {uid} ActiveBuffAbility 0 {NEXT} {NEXT}"),
     ];
@@ -695,8 +731,10 @@ fn a_death_finishes_an_ended_buff_before_the_state_machine_stops() {
         format!("52 - unit_state {uid} 6 -1"),
         // Clear finds the other one before its mark (2741AA4-AAC), and ends it as well.
         format!("52 - buff_off {uid} 2"),
+        format!("52 - log 3 {uid} 2"),
     ];
     assert_eq!(rows(&b, uid, 52), expected);
+    assert_eq!(writes(&b, uid, 52), [(52, 1 << 32, 0)]);
     assert_eq!(b.unit(id).mode, 0);
 }
 
@@ -1294,6 +1332,7 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
             format!("{frame} 3 sp {uid} {paid} 0"),
             format!("{frame} 3 unit_state {uid} {from} 4"),
             format!("{frame} 7 buff_new {uid} {buff} {uid} moeshd_s_1"),
+            format!("{frame} 7 buff_on {uid} {buff}"),
             format!("{} 7 unit_state {uid} 4 1", frame + 1),
             format!(
                 "{} 7 cast_end {uid} ActiveBuffAbility 0 {left} {left}",
@@ -1334,6 +1373,13 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
     run_to(&mut b, frame);
     let kinds = rows(&b, 633, frame);
     let kinds: Vec<_> = kinds.iter().map(|r| r.split(' ').nth(2).unwrap()).collect();
-    let expected = ["cast_end", "cast", "sp", "unit_state", "buff_new"];
+    let expected = [
+        "cast_end",
+        "cast",
+        "sp",
+        "unit_state",
+        "buff_new",
+        "buff_on",
+    ];
     assert_eq!(kinds, expected);
 }

@@ -429,7 +429,7 @@ fn a_change_of_the_maximum_keeps_the_share_of_hp() {
     // The change comes while the buff starts, before NewBuff returns, and after MarkFinish begins.
     let rows = events(&b).filter_map(|e| match *e {
         Event::Hp { before, after, .. } => Some((before / ONE, after / ONE)),
-        Event::BuffOn { .. } => Some((1, 1)),
+        Event::BuffOn { buff: 1.., .. } => Some((1, 1)),
         Event::BuffOff { .. } => Some((0, 0)),
         _ => None,
     });
@@ -841,10 +841,12 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     let lost = add(&mut b, ids[1], atk());
     b.finish_me(ids[1], Reason::Withdraw);
     assert!(!b.remove_buff(lost));
+    let buffs = super::side_tests::buffs(&b);
     let rows = events(&b).filter_map(|e| match e {
-        Event::BuffNew {
-            uid, buff, source, ..
-        } => Some((*uid, *buff, Some(*source))),
+        Event::BuffOn {
+            uid,
+            buff: buff @ 1..,
+        } => Some((*uid, *buff, Some(buffs[buff].0))),
         Event::BuffOff { uid, buff, .. } => Some((*uid, *buff, None)),
         _ => None,
     });
@@ -1043,6 +1045,7 @@ fn an_undeadable_unit_never_gets_less_than_one_hp() {
         struck(b, None, id, amount, DamageType::Physical);
     };
     let half = Fp::from_float(0.5);
+    let mut left = Vec::new();
     for (hp, amount) in [
         (Fp::from(300), Fp::from(500)),
         (Fp::from(300), Fp::from(300)),
@@ -1054,6 +1057,7 @@ fn an_undeadable_unit_never_gets_less_than_one_hp() {
     ] {
         b.unit_mut(id).hp = hp;
         hit(&mut b, amount);
+        left.push(b.unit(id).hp.raw_value());
     }
     let full = 300 * ONE;
     let expected = [
@@ -1066,6 +1070,7 @@ fn an_undeadable_unit_never_gets_less_than_one_hp() {
         (ONE / 2, ONE / 2, ONE),
     ];
     assert_eq!(damage(&b), expected);
+    assert_eq!(left, [ONE, ONE, ONE, ONE + ONE / 2, ONE, ONE]);
     assert!(!deadly(&b));
 
     // One flag of two is enough, and after the last the next hit kills once.
@@ -1176,21 +1181,11 @@ fn speed_up(b: &mut BattleController, id: InstanceId) {
     assert_eq!(b.unit(id).hp, before);
 }
 
-/// The points that each of `ids` has recovered from row `from` on, one in each write.
-fn paid<const N: usize>(b: &BattleController, from: usize, ids: [InstanceId; N]) -> [i64; N] {
+/// The points that each of `ids` has recovered from row `from` on.
+fn paid<const N: usize>(b: &BattleController, from: usize, ids: [InstanceId; N]) -> [usize; N] {
+    let payers = payers(b, from);
     let uids = ids.map(|id| b.instance_uid(id));
-    uids.map(|uid| {
-        let rows = b.trace().unwrap()[from..].iter();
-        let rows = rows.filter_map(|r| match r.event {
-            Event::Hp {
-                uid: u,
-                before,
-                after,
-            } if u == uid && after - before == ONE => Some(1),
-            _ => None,
-        });
-        rows.sum()
-    })
+    uids.map(|uid| payers.iter().filter(|&&own| own == uid).count())
 }
 
 #[test]
@@ -1266,12 +1261,12 @@ fn the_end_of_a_cast_finishes_ended_buffs_before_it_looks_at_the_cooldown() {
 
 #[test]
 fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
-    for (atk, cancels, paid_now, delta, cancel) in [
-        (100, false, 1, -100 * ONE, None),
-        (100, true, 1, 0, Some(1)),
+    for (atk, cancels, pays, delta, cancel) in [
+        (100, false, true, -100 * ONE, None),
+        (100, true, true, 0, Some(1)),
         // An amount of zero is cancelled before anything asks the target (27AA040).
-        (0, false, 0, 0, Some(0)),
-        (0, true, 0, 0, Some(0)),
+        (0, false, false, 0, Some(0)),
+        (0, true, false, 0, Some(0)),
     ] {
         let (mut b, id) = hurt(
             &[
@@ -1296,18 +1291,13 @@ fn a_hit_finishes_the_ended_buffs_of_its_target_first() {
         speed_up(&mut b, id);
         let from = b.trace().unwrap().len();
         struck(&mut b, None, id, Fp::from(atk), DamageType::Physical);
-        assert_eq!(paid(&b, from, [id]), [paid_now]);
-        let uid = b.instance_uid(id);
-        let expected = struck_rows(
-            uid,
-            (500 + paid_now) * ONE,
-            i64::from(atk) * ONE,
-            delta,
-            cancel,
-        );
+        let (uid, amount) = (b.instance_uid(id), i64::from(atk) * ONE);
+        let (before, after) = (500 * ONE, 501 * ONE);
+        let point = Event::Hp { uid, before, after };
+        let mut expected = vec![point; usize::from(pays)];
+        let before = if pays { after } else { before };
+        expected.extend(struck_rows(uid, before, amount, delta, cancel));
         let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
-        // Without the points of the finish.
-        let rows = rows.filter(|e| !matches!(e, Event::Hp { before, after, .. } if after > before));
         assert_eq!(rows.collect::<Vec<_>>(), expected, "{atk} {cancels}");
     }
 }
@@ -1781,11 +1771,16 @@ fn a_refund_finishes_the_ended_buffs_of_the_operator_before_the_cost_changes() {
         }
     });
     let rows = b.trace().unwrap()[from..].iter();
-    let words = rows.filter_map(|r| match r.event {
-        Event::Hp { uid: u, after, .. } if u == uid => Some(("hp", after)),
+    let words = rows.filter_map(|r| match &r.event {
+        Event::Hp { uid: u, after, .. } if *u == uid => Some(("hp", *after)),
         Event::Log { log_type: 9, .. } => Some(("cost", 0)),
-        Event::CostMod { uid: u, .. } if u == uid => Some(("cost_mod", 0)),
-        Event::UnitState { uid: u, to: -1, .. } if u == uid => Some(("finish", 0)),
+        Event::CostMod { uid: u, .. } if *u == uid => Some(("cost_mod", 0)),
+        Event::Log {
+            log_type: 3,
+            source,
+            extra,
+            ..
+        } if source.uid == uid && extra == "4" => Some(("finish", 0)),
         _ => None,
     });
     let expected = [
@@ -1797,14 +1792,24 @@ fn a_refund_finishes_the_ended_buffs_of_the_operator_before_the_cost_changes() {
     assert!(words.eq(expected));
 }
 
-/// The UIDs of the points of recovery from row `from` on.
+/// The UIDs of the points of recovery from row `from` on, which are all that anything but a modifier writes.
 fn payers(b: &BattleController, from: usize) -> Vec<u32> {
-    let rows = b.trace().unwrap()[from..].iter();
-    let uids = rows.filter_map(|r| match r.event {
-        Event::Hp { uid, before, after } if after - before == ONE => Some(uid),
-        _ => None,
-    });
-    uids.collect()
+    let mut writes = Vec::new();
+    for r in &b.trace().unwrap()[from..] {
+        match r.event {
+            Event::Hp { uid, before, after } => writes.push((uid, after - before)),
+            // Its own write is the last one before its end.
+            Event::Modify {
+                uid,
+                target_type: 0,
+                real,
+                ..
+            } if real != 0 => assert_eq!(writes.pop(), Some((uid, real))),
+            _ => {}
+        }
+    }
+    assert!(writes.iter().all(|&(_, by)| by == ONE), "{writes:?}");
+    writes.into_iter().map(|(uid, _)| uid).collect()
 }
 
 #[test]

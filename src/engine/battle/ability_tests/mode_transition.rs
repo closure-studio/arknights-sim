@@ -316,6 +316,7 @@ fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
             "2947 7 unit_state 357 4 -1",
             "2947 7 unit_state 357 -1 4",
             "2947 7 unit_state 357 4 1",
+            "2947 7 buff_on 357 34",
             "2948 3 cast 357 RangedAttack 354 9498485169",
             "2948 3 unit_state 357 1 2",
             "2969 9 anim_event 357 RangedAttack",

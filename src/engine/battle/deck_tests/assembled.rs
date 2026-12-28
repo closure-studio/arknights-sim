@@ -40,7 +40,10 @@ fn grant(key: &str, template: &str, change: i32) -> Grant {
 
 #[test]
 fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
-    use super::super::{ability_component_tests, side_tests::events};
+    use super::super::{
+        ability_component_tests,
+        side_tests::{buffs, events},
+    };
     use crate::engine::{BlackboardValue::Number, By};
     use crate::trace::Event;
     let mut b = start(two());
@@ -68,9 +71,12 @@ fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
         vec![ability_component_tests::grant("self", 1)].into();
     install(&mut b, id, passive);
     assert_eq!(b.enabled_buffs(id, "self", By::Only(Some(id))).count(), 1);
+    let buffs = buffs(&b);
     let sources: Vec<_> = events(&b)
         .filter_map(|row| match row {
-            Event::BuffNew { source, key, .. } if key == "deck" || key == "self" => Some(*source),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } if ["deck", "self"].contains(&buffs[buff].1) => Some(buffs[buff].0),
             _ => None,
         })
         .collect();

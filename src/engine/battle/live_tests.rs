@@ -663,7 +663,7 @@ fn blocked_rewrite_rolls_back_but_batch_defers_routes() {
 fn healing_tile_grants_only_on_allied_entry_before_birth() {
     use super::{
         ability_tests::SPOT,
-        side_tests::{advance_until, events},
+        side_tests::{advance_until, buffs, events},
     };
     use crate::trace::Event;
     let mut b = start(load("main_02-10", &[(SPOT, 420, (2, 6), 1)]));
@@ -672,11 +672,13 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
     assert_eq!(&*b.tile(at).key, "tile_healing");
     let enemy = b.enemies_on(at)[0];
     let id = b.bottom(Grid { row: 2, col: 6 }).unwrap();
+    let buffs = buffs(&b);
     let grants: Vec<_> = events(&b)
         .filter_map(|row| match row {
-            Event::BuffNew {
-                uid, source, key, ..
-            } if key == "tile_healing" => Some((*uid, *source)),
+            Event::BuffOn {
+                uid,
+                buff: buff @ 1..,
+            } if buffs[buff].1 == "tile_healing" => Some((*uid, buffs[buff].0)),
             _ => None,
         })
         .collect();
@@ -687,7 +689,10 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
             .skip_while(|row| !matches!(row, Event::Deploy { uid: own, .. } if *own == uid));
         assert!(matches!(birth.nth(1), Some(Event::Init { .. })));
         assert!(matches!(birth.next(), Some(Event::BuffNew { key, .. }) if key == "tile_healing"));
-        assert!(matches!(birth.next(), Some(Event::BuffOn { .. })));
+        assert!(matches!(
+            birth.next(),
+            Some(Event::BuffOn { buff: 1.., .. })
+        ));
         assert!(matches!(birth.next(), Some(Event::Panel { .. })));
     }
     b.leave_character_tiles(id);
@@ -703,7 +708,7 @@ fn enemy_tile_entry_and_born_listeners_straddle_the_panel_and_foot() {
     use super::{
         buff_tests::buff,
         options_tests::asks,
-        side_tests::{advance_until, events},
+        side_tests::{advance_until, buffs, events},
     };
     use crate::{entity::BattleSide, stage::effects::Terrain, trace::Event};
     let mut run = load("main_01-01", &[]);
@@ -730,12 +735,16 @@ fn enemy_tile_entry_and_born_listeners_straddle_the_panel_and_foot() {
         b.events.listen(BattleEvent::UnitBorn, false, &born);
         advance_until(&mut b, |b| !b.enemies_on(at).is_empty());
         let uid = b.instance_uid(b.enemies_on(at)[0]);
+        let buffs = buffs(&b);
         let order: Vec<_> = events(&b)
             .filter_map(|e| match e {
                 Event::Init { uid: own, .. } if *own == uid => Some("init"),
                 Event::Panel { uid: own, .. } if *own == uid => Some("panel"),
                 Event::Foot { uid: own, .. } if *own == uid => Some("foot"),
-                Event::BuffNew { uid: own, key, .. } if *own == uid => Some(key.as_str()),
+                Event::BuffOn {
+                    uid: own,
+                    buff: buff @ 1..,
+                } if *own == uid => Some(buffs[buff].1),
                 _ => None,
             })
             .collect();

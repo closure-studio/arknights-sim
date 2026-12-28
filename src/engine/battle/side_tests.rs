@@ -3,12 +3,12 @@ use super::node_tests::learn;
 use super::search_tests::{Finder, selector, triggers};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, OptionsData};
-use crate::entity::EnemyState;
 use crate::entity::{BattleSide, Character};
 use crate::stage::map::MotionMode;
 use crate::stage::schedule::{Action, Fragment, Wave};
 use crate::stage::{GameData, GridPosition, Input, Member, Operation, PrefabData};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
@@ -120,6 +120,17 @@ pub(super) fn events(battle: &BattleController) -> impl Iterator<Item = &Event> 
     battle.trace().unwrap().iter().map(|r| &r.event)
 }
 
+/// The source and the key of each buff by its number. That it stays says its `buff_on` alone.
+pub(super) fn buffs(battle: &BattleController) -> BTreeMap<u32, (u32, &str)> {
+    let new = events(battle).filter_map(|e| match e {
+        Event::BuffNew {
+            buff, source, key, ..
+        } => Some((*buff, (*source, key.as_str()))),
+        _ => None,
+    });
+    new.collect()
+}
+
 fn blocked(battle: &BattleController) -> Vec<u32> {
     events(battle)
         .filter_map(|e| match e {
@@ -140,7 +151,7 @@ pub(super) fn targets(battle: &BattleController, source: u32) -> Vec<u32> {
 }
 
 fn leaked(battle: &BattleController, unit: u32) -> bool {
-    events(battle).any(|e| matches!(e, Event::UnitState { uid, to, .. } if *uid == unit && *to == EnemyState::ReachExit as i32))
+    events(battle).any(|e| matches!(e, Event::Log { log_type: 3, source, extra, .. } if source.uid == unit && extra == "1"))
 }
 
 /// A melee operator with one block slot and a ranged operator, both beside the route.

@@ -1038,10 +1038,13 @@ fn the_buffs_of_a_block_come_before_its_row() {
     let from = b.trace().unwrap().len();
     b.search_blockee_at_once(spot);
     b.release_from_blocker(id);
+    let buffs = super::side_tests::buffs(&b);
     let rows = b.trace().unwrap()[from..].iter();
     let rows: Vec<_> = rows
         .filter_map(|r| match &r.event {
-            Event::BuffNew { key, .. } => Some((key.as_str(), 0)),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } => Some((buffs[buff].1, 0)),
             Event::Block { volume, .. } => Some(("block", *volume)),
             Event::Unblock { volume, .. } => Some(("unblock", *volume)),
             _ => None,
@@ -1208,8 +1211,7 @@ fn a_follower_is_where_its_host_is_and_dies_with_it_once() {
         run_for(&mut b, 2);
         assert!(!b.alive(id), "{key}");
         let deaths = super::side_tests::events(&b);
-        let deaths = deaths
-            .filter(|e| matches!(e, Event::UnitState { uid: own, to: -1, .. } if *own == uid));
+        let deaths = deaths.filter(|e| matches!(e, Event::Log { log_type: 3, source, extra, .. } if source.uid == uid && extra == "2"));
         assert_eq!(deaths.count(), 1, "{key}");
     }
 }

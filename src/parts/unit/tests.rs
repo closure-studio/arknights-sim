@@ -188,15 +188,17 @@ fn a_class_replaces_a_step_and_extends_another() {
             lifetime: Some(Fp::from_float(0.2)),
         };
         b.add_buff(id, None, short).unwrap().unwrap();
-        let (from, own) = (b.trace().unwrap().len(), b.instance_uid(id));
+        let (from, own) = (b.fixed_frame_cnt(), b.instance_uid(id));
         for _ in 0..10 {
             b.on_tick(|_, _| {});
         }
-        let rows = b.trace().unwrap()[from..].iter();
-        let rows = rows.filter(|r| matches!(r.event, Event::BuffOff { uid, .. } if uid == own));
-        (hit, rows.count(), b.unit(id).es.as_int())
+        let rows = b.trace().unwrap().iter();
+        let ends = rows.filter(|r| matches!(r.event, Event::BuffOff { uid, .. } if uid == own));
+        let ends = ends.map(|r| r.frame - from).collect::<Vec<_>>();
+        (hit, ends, b.unit(id).es.as_int())
     };
-    assert_eq!(run(table, "Clock"), ((false, 5, 0), 1, 10));
+    // 0.2 as a float is a little more than six updates.
+    assert_eq!(run(table, "Clock"), ((false, 5, 0), vec![7], 10));
     let common = run(UNITS, "Torappu.Battle.Enemy");
-    assert_eq!(common, ((true, 2, -3), 1, 0));
+    assert_eq!(common, ((true, 2, -3), vec![7], 0));
 }

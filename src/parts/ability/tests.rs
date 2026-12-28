@@ -630,6 +630,17 @@ fn a_random_aura_also_draws_for_those_that_have_left() {
     }
 }
 
+/// How many buffs with this key have stayed on their unit since the row `from`.
+fn given(b: &BattleController, from: usize, key: &str) -> usize {
+    let rows = b.trace().unwrap();
+    let keyed = |uid| {
+        rows.iter().any(|r| matches!(&r.event, Event::BuffNew { buff, key: own, .. } if *buff == uid && own == key))
+    };
+    let stayed = rows[from..].iter();
+    let stayed = stayed.filter(|r| matches!(r.event, Event::BuffOn { buff, .. } if keyed(buff)));
+    stayed.count()
+}
+
 /// 30836E4 notes everyone that comes in, 30833F0 gives to each note and 3083400 counts it: with room for two, one that
 /// leaves and comes back before the draw takes both. The second note replaces the first in the map (3083458), and
 /// leaving takes back only what the map has (3071488, 307107C). The first buff stays, as `disableOverride` lets both act.
@@ -646,10 +657,7 @@ fn a_random_aura_counts_whoever_came_in_twice_as_two() {
             b.contact(&a, back, true);
         }
         frames(&mut b, 1);
-        let rows = b.trace().unwrap()[from..].iter();
-        let given =
-            rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "angel_t_2"));
-        assert_eq!(given.count(), 1 + usize::from(twice));
+        assert_eq!(given(&b, from, "angel_t_2"), 1 + usize::from(twice));
         b.contact(&a, last, true);
         assert_eq!(buffs(&b, last, "angel_t_2"), room);
         assert_eq!(buffs(&b, back, "angel_t_2"), 1 + usize::from(twice));
@@ -677,10 +685,7 @@ fn a_random_aura_settles_its_first_batch_once() {
     early.contact(&a, next, true);
     let from = early.trace().unwrap().len();
     early.detach_ability(&a);
-    let rows = early.trace().unwrap()[from..].iter();
-    let given =
-        rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "angel_t_2"));
-    assert_eq!(given.count(), 1);
+    assert_eq!(given(&early, from, "angel_t_2"), 1);
     assert_eq!([own, next].map(|id| has(&early, id)), [0; 2]);
     frames(&mut early, 2);
     assert_eq!(has(&early, next), 0);

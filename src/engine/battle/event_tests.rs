@@ -76,9 +76,15 @@ fn a_list_runs_with_the_source_of_its_own_buff() {
     let sources = |b: &mut BattleController| {
         let from = b.trace().unwrap().len();
         hit(b, croissant);
+        let buffs = side_tests::buffs(b);
         let rows = b.trace().unwrap()[from..].iter();
         let sources = rows.filter_map(|row| match &row.event {
-            Event::BuffNew { source, key, .. } if key.starts_with("new") => Some(*source),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } => {
+                let (source, key) = buffs[buff];
+                key.starts_with("new").then_some(source)
+            }
             _ => None,
         });
         sources.collect::<Vec<_>>()
@@ -592,7 +598,6 @@ fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
     assert_eq!(paid, [11, 20, 1, 2, 12, 22, 30]);
 }
 
-/// Each unit is born, leaves and, if it is an enemy, is recycled once for the battle.
 /// 27DC83C, the first who hears of the end of a unit, logs who it was and the number of its FinishReason.
 #[test]
 fn the_end_of_a_unit_is_logged_with_its_reason() {
@@ -626,6 +631,7 @@ fn the_end_of_a_unit_is_logged_with_its_reason() {
     }
 }
 
+/// Each unit is born, leaves and, if it is an enemy, is recycled once for the battle.
 #[test]
 fn the_battle_hears_of_every_unit() {
     use BattleEvent::{EnemyReachedExit, EnemyRecycled, UnitBorn, UnitFinish, UnitPostBorn};

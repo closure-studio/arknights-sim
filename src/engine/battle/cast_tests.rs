@@ -125,8 +125,11 @@ fn an_ability_does_not_start_itself_again() {
         run_for(b, 5);
     });
     assert!(paid.is_empty(), "{paid:?}");
+    let buffs = super::side_tests::buffs(&b);
     let rows = b.trace().unwrap()[from..].iter();
-    let on = rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "one"));
+    let on = rows.filter(
+        |r| matches!(&r.event, Event::BuffOn { buff: buff @ 1.., .. } if buffs[buff].1 == "one"),
+    );
     assert_eq!(on.count(), 1);
 }
 

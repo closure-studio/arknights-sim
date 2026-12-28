@@ -22,7 +22,6 @@ use crate::parts::ability::{action, aura, buff as ability_buff, group};
 use crate::parts::behaviour::buff::{AfterAffecting, Armed};
 use crate::trace::Event;
 use serde_json::json;
-use std::collections::BTreeMap;
 
 const CARDIGAN: &str = "char_209_ardign";
 const CROISSANT: &str = "char_201_moeshd";
@@ -192,15 +191,15 @@ fn stand() -> Vec<AbilitySpec> {
 /// The rows of the unit `own` from the row `from` on, each with the frames since [`FROM`]; a buff by
 /// its key.
 fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
-    let mut keys = BTreeMap::new();
-    let mut found = Vec::new();
-    for (i, r) in b.trace().unwrap().iter().enumerate() {
+    let buffs = super::side_tests::buffs(b);
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| {
         let row = match &r.event {
-            Event::BuffNew { uid, buff, key, .. } if *uid == own => {
-                keys.insert(*buff, key.clone());
-                format!("on {key}")
-            }
-            Event::BuffOff { uid, buff } if *uid == own => format!("off {}", keys[buff]),
+            Event::BuffOn {
+                uid,
+                buff: buff @ 1..,
+            } if *uid == own => format!("on {}", buffs[buff].1),
+            Event::BuffOff { uid, buff } if *uid == own => format!("off {}", buffs[buff].1),
             Event::Effect { uid, .. } if *uid == own => "effect".into(),
             Event::CastEnd {
                 uid,
@@ -220,13 +219,11 @@ fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
                 ..
             } if *uid == own => format!("hp {real}"),
             Event::Cast { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
-            _ => continue,
+            _ => return None,
         };
-        if i >= from {
-            found.push((r.frame - FROM, row));
-        }
-    }
-    found
+        Some((r.frame - FROM, row))
+    });
+    rows.collect()
 }
 
 fn rows_of(
