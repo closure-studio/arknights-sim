@@ -864,7 +864,13 @@ fn gzip_replay_checks_members_count_and_each_failure_in_path_order() {
     let data = GameData::open(Path::new("data")).unwrap();
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
     let run = |path: &Path, n| replay_all(path, n, &data, &prefabs);
-    assert!(run(&dir, 2).is_err());
+    let link = dir.with_extension("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    for root in [&dir, &link] {
+        let error = run(root, 2).unwrap_err();
+        assert!(error.ends_with("expected 2 recordings, found 1"), "{error}");
+    }
+    fs::remove_file(link).unwrap();
     let mut reference = Trace::parse("trace 3 other\nstage main_00-01\nrun seed=1\n").unwrap();
     let stage = Run::load(&data, "main_00-01", &prefabs, &reference.header.input).unwrap();
     let mut battle = BattleController::with_global_counter(1, 200);

@@ -1045,7 +1045,7 @@ fn paths(root: &Path, expected: usize) -> Result<Vec<PathBuf>, String> {
     let mut pending = vec![root.to_owned()];
     while let Some(path) = pending.pop() {
         let error = |e| format!("{}: {e}", path.display());
-        let kind = path.symlink_metadata().map_err(error)?.file_type();
+        let kind = path.metadata().map_err(error)?.file_type();
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
