@@ -42,7 +42,7 @@ impl AbilityClass for MeleeAttack {
     }
     fn buffs_apply(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
         let prob = b.fp(Some(&b.ability(a).board), "buff_prob", 1.);
-        !prob.below(Fp::from(1)) || b.dice(prob.as_float(), "MeleeAttack")
+        !prob.below(Fp::from(1)) || b.dice(prob.as_float())
     }
     /// 301A8A8, after the unconditional tail replacement of 26946AC.
     fn update_targets(&self, b: &mut BattleController, a: &AbilityRef, refresh: bool) -> bool {

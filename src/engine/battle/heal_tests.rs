@@ -128,7 +128,7 @@ fn heals_follow_the_captured_ones() {
 
     // The rows of each, at its frame: #697583, 699083, 699166-71, 699256, 699349, 699440-46, 700208.
     let uid = b.instance_uid(id);
-    let mut expected = String::from("stage main_00-01\nrun seed=0 counter=0\n");
+    let mut expected = String::from("trace 3 test\nstage main_00-01\nrun seed=0\n");
     let mut ball = b.global_counter() - heals.len() as u32;
     let mut cast = first;
     for delta in heals {
@@ -142,27 +142,30 @@ fn heals_follow_the_captured_ones() {
         } else {
             String::new()
         };
-        row(0, format!("{entered}3 cast {uid} {uid} 10737418240\n"));
-        row(17, format!("9 anim_event {uid}\n"));
+        row(0, format!("{entered}3 old_cast {uid} {uid} 10737418240\n"));
+        row(17, format!("9 old_anim_event {uid}\n"));
         row(
             18,
             format!(
-                "7 effect {uid} {uid}\n7 allocate {ball}\n7 launch {ball} {uid} projectile_spot\n"
+                "7 old_effect {uid} {uid}\n7 allocate {ball} SimpleProjectile\n7 old_launch {ball} {uid} projectile_spot\n"
             ),
         );
         let [x, y] = [1_074_992_146_u32, 1_075_289_942];
-        row(19, format!("3 fly {ball} {x:08x} {y:08x} 143165440\n"));
+        row(19, format!("3 old_fly {ball} {x:08x} {y:08x} 143165440\n"));
         let [x, y] = [1_074_356_709_u32, 1_074_998_437];
-        row(20, format!("3 fly {ball} {x:08x} {y:08x} 286330880\n"));
+        row(20, format!("3 old_fly {ball} {x:08x} {y:08x} 286330880\n"));
         row(
             21,
             format!(
                 "3 proj_reached {ball}\n3 damage {uid} {uid} {before} {atk} {delta} {max}\n\
-                 3 proj_stop {ball}\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n\
+                 3 old_proj_stop {ball}\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n\
                  3 fly_end {ball} 429496320\n"
             ),
         );
-        row(30, format!("7 cast_end {uid} 0 6442455040 6442455040\n"));
+        row(
+            30,
+            format!("7 old_cast_end {uid} 0 6442455040 6442455040\n"),
+        );
         cast += 76;
     }
     // Then no one is hurt, and the escape time ran out before the cooldown.
@@ -461,7 +464,10 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
                     }
                     b.finish_me(healer, *reason);
                     if !known {
-                        assert_eq!(b.allocate(PlayerSide::Default, Some(healer)), healer);
+                        assert_eq!(
+                            b.allocate(PlayerSide::Default, Some(healer), "Character"),
+                            healer
+                        );
                         b.born(healer, |b, id| b.place_character(id, other));
                     }
                 }

@@ -816,7 +816,10 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
 
     // Another unit in the same slot has nothing to do with the old one.
     let next = b.character(ids[0]).clone();
-    assert_eq!(b.allocate(PlayerSide::Default, Some(ids[1])), ids[1]);
+    assert_eq!(
+        b.allocate(PlayerSide::Default, Some(ids[1]), "Character"),
+        ids[1]
+    );
     assert!(!b.remove_buff(lost));
     b.born(ids[1], |b, id| b.place_character(id, next));
     assert!(b.remove_buff_by_key(ids[1], "atk"));

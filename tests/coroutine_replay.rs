@@ -103,7 +103,7 @@ impl Replay {
             );
             while expected < next {
                 expected += 1;
-                let id = c.allocate(PlayerSide::Default, None);
+                let id = c.allocate(PlayerSide::Default, None, "BObject");
                 assert_eq!(c.instance_uid(id), expected);
                 if expected == next {
                     c.born(id, |_, _| {});
@@ -113,7 +113,7 @@ impl Replay {
                 }
             }
         }
-        let zero = c.allocate(PlayerSide::Default, None);
+        let zero = c.allocate(PlayerSide::Default, None, "BObject");
         c.recycle(zero);
         assert_eq!(c.instance_uid(zero), 0);
         self.targets.insert(0, zero);

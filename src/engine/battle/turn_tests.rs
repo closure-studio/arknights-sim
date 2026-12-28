@@ -22,9 +22,14 @@ const UP: Vec2 = (0., 1.);
 
 /// 95-p56d battle 2, where Meteor (84) turns from right to left at F1312, with her back shown.
 pub(super) fn turning(frame: u32) -> (BattleController, InstanceId) {
-    let mut b = captured_battle(include_str!(
-        "../../../tests/references/95-p56d.2.main_04-02.trace"
-    ));
+    let mut b = captured_battle(
+        72,
+        "stage main_04-02
+run seed=78182649
+member 2147483654 char_126_shotst 1 1 0 0 -1 0
+op 4212aaa2 0 2147483654 2 4 0
+",
+    );
     while b.fixed_frame_cnt() < frame {
         b.on_tick(|_, _| {});
     }
@@ -138,7 +143,7 @@ fn what_forces_a_direction_shows_it_at_once() {
         assert_eq!(b.unit(id).back, !front, "{to:?}");
     }
     // The first direction of an enemy (m_firstTouch 26A6160), here not the side of its prefab.
-    let mut b = captured_battle(MAIN_01_01);
+    let mut b = captured_battle(274, MAIN_01_01);
     let new = loop {
         b.on_tick(|_, _| {});
         let mut enemies = b.enemies().map(|(id, _)| id);

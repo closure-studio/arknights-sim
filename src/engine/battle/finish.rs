@@ -56,7 +56,7 @@ fn driver(b: &mut B, event: ModuleEvent) {
 }
 
 impl B {
-    /// 26D1C48: presets load after NONE, while their buffs still set the trace base.
+    /// 26D1C48: presets load after NONE.
     pub(in crate::engine) fn in_none_state(&self) -> bool {
         self.game()
             .is_some_and(|g| g.settlement.state == BattleState::None)
@@ -69,9 +69,15 @@ impl B {
 
     // 26CCECC: a nested finish may have made this change already.
     fn set_state(&mut self, state: BattleState) {
-        let current = &mut self.running_game().settlement.state;
-        if *current != state {
-            *current = state;
+        let current = self.running_game().settlement.state;
+        if current != state {
+            self.record(Event::State {
+                from: current as u8,
+                to: state as u8,
+                objects: self.global_counter(),
+                buffs: self.buff_counter,
+            });
+            self.running_game().settlement.state = state;
             self.emit(BattleEvent::StateChanged, None, Arg::State(state));
         }
     }

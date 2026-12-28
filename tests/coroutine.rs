@@ -456,7 +456,7 @@ fn birth_in_scheduler_joins_late_round_before_first_main_round() {
     log.through(&mut b, 99);
     let l = log.clone();
     b.invoke_next_fixed_frame(None, move |b| {
-        let x = b.allocate(PlayerSide::Default, None);
+        let x = b.allocate(PlayerSide::Default, None, "BObject");
         b.born(x, |b, _| l.record(b, "birth"));
     });
     for _ in 0..2 {

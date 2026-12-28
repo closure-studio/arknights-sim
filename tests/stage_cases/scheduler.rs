@@ -20,6 +20,9 @@ fn counts(wave_enemies: usize, final_enemies: usize, spawned_enemies_cnt: u32) -
         final_enemies,
         spawned_enemies_cnt,
         spawned_waves_cnt: 0,
+        blocking: 0,
+        killed: 0,
+        valid_missed: 0,
         finished_enemies_cnt: 0,
     }
 }
@@ -118,7 +121,7 @@ fn e4_foot_offsets_distinguish_pooled_and_fresh_holders() {
 }
 
 #[test]
-fn d2_counter_changes_only_the_header_counter_and_uids() {
+fn d2_counter_changes_only_the_state_counter_and_uids() {
     // 73 − 26 = 47, including preview allocations.
     let stage = stage(ID);
     let mut base = recorded(stage.clone(), 24);
@@ -128,32 +131,7 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
     let mut expected = base.trace().unwrap().to_vec();
     for record in &mut expected {
         match &mut record.event {
-            Event::Search { .. }
-            | Event::Block { .. }
-            | Event::Unblock { .. }
-            | Event::UnblockAll { .. }
-            | Event::Cast { .. }
-            | Event::Launch { .. }
-            | Event::Fly { .. }
-            | Event::FlyEnd { .. }
-            | Event::ProjReached { .. }
-            | Event::ProjRecycle { .. }
-            | Event::ProjStop { .. }
-            | Event::Impact { .. }
-            | Event::Die { .. }
-            | Event::Effect { .. }
-            | Event::CastEnd { .. }
-            | Event::AnimEvent { .. }
-            | Event::Cancel { .. }
-            | Event::Recover { .. }
-            | Event::Skill { .. }
-            | Event::BuffOn { .. }
-            | Event::BuffOff { .. }
-            | Event::HpZero { .. }
-            | Event::Damage { .. }
-            | Event::Draw { .. }
-            | Event::Death { .. }
-            | Event::EnemyState { .. } => panic!("combat in an empty-squad run"),
+            Event::State { objects, .. } => *objects += 47,
             Event::Init { uid, .. }
             | Event::Panel { uid, .. }
             | Event::CostMod { uid, .. }
@@ -162,7 +140,7 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
             | Event::CharRecycle { uid }
             | Event::Deploy { uid, .. }
             | Event::Preset { uid, .. }
-            | Event::Allocate { uid }
+            | Event::Allocate { uid, .. }
             | Event::Foot { uid, .. }
             | Event::Spawn { uid, .. }
             | Event::Tick { uid, .. }
@@ -174,6 +152,7 @@ fn d2_counter_changes_only_the_header_counter_and_uids() {
             | Event::Wave { .. }
             | Event::Action { .. }
             | Event::FinishGame { .. } => {}
+            other => panic!("combat in an empty-squad run: {other:?}"),
         }
     }
     let actual = shifted.trace().unwrap();
@@ -189,7 +168,7 @@ fn c1_recording_without_a_game_preserves_the_tick_stream() {
     fn bounds<T: Clone + Send + Sync + UnwindSafe + RefUnwindSafe>() {}
     bounds::<BattleController>();
     let mut plain = BattleController::new(SEED);
-    let id = plain.allocate(PlayerSide::Default, None);
+    let id = plain.allocate(PlayerSide::Default, None, "BObject");
     plain.born(id, |_, _| {});
     let mut recording = plain.clone();
     recording.record_trace();

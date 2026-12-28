@@ -709,7 +709,7 @@ fn archetto(key: &str, board: &[(&str, f32)]) -> (Vec<Fp>, Impacts, [u32; 3]) {
     if let Some(&(_, count)) = board.iter().find(|(k, _)| *k == "max_target") {
         for child in uid + 1..uid + count as u32 {
             let mut events = rows.iter().map(|row| &row.event);
-            assert!(events.any(|e| matches!(e, Event::Allocate { uid } if *uid == child)));
+            assert!(events.any(|e| matches!(e, Event::Allocate { uid, .. } if *uid == child)));
             assert!(events.any(|e| matches!(e, Event::Fly { uid, .. } if *uid == child)));
             assert!(events.any(|e| matches!(e, Event::Impact { uid, .. } if *uid == child)));
         }

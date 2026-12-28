@@ -70,8 +70,8 @@ impl BattleController {
             shot.start
         };
         let player = self.unit(owner).player_side;
-        let first = self.allocate(player, None);
-        let second = self.allocate(player, None);
+        let first = self.allocate(player, None, logic.name);
+        let second = self.allocate(player, None, graphic.name);
         let main = self.make_shot(
             Launch {
                 data: &logic,
@@ -175,9 +175,8 @@ impl BattleController {
                 (parts.collect(), own, self.create_coroutine_host(true))
             }
         };
-        let id = allocated.unwrap_or_else(|| self.allocate(player, None));
+        let id = allocated.unwrap_or_else(|| self.allocate(player, None, data.name));
         let uid = self.instance_uid(id);
-        self.record(Event::Allocate { uid });
         let zero = Fp::from(0);
         self.place_projectile(
             id,

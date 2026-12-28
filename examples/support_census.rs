@@ -1,4 +1,5 @@
 //! What loads and what does not, with every reason: each stage row, each enemy prefab and each operator.
+use arknights_sim::each;
 use arknights_sim::stage::{
     AssetKind, Failure, GameData, Input, LoadError, Member, Module, PrefabData, ReferenceProblem,
     Run, Stage,
@@ -7,9 +8,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
 /// The ordinary deck used to load a reserve; terrain is checked at deployment (2BEEE90).
 const STAGE: &str = "main_00-01";
@@ -171,27 +169,6 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
         }
     }
     Some(all)
-}
-
-/// What `load` makes of each of these, in their order. Every core takes the next one when it is done with its own.
-fn each<T: Sync, R: Send + Sync>(all: &[T], load: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let made: Vec<_> = all.iter().map(|_| OnceLock::new()).collect();
-    let work = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(one) = all.get(i) else { break };
-            made[i].get_or_init(|| load(one));
-        }
-    };
-    thread::scope(|scope| {
-        for _ in 0..thread::available_parallelism().map_or(1, |cores| cores.get()) {
-            scope.spawn(work);
-        }
-    });
-    let made = made.into_iter().map(OnceLock::into_inner);
-    made.map(|made| made.expect("one result for each"))
-        .collect()
 }
 
 fn main() -> Result<(), Box<dyn Error>> {

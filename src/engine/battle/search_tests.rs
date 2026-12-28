@@ -378,8 +378,9 @@ fn birth_effects(b: &BattleController, source: u32) -> Vec<(u32, u32)> {
 #[test]
 fn physical_birth_heal_includes_the_caster_after_four_allies() {
     let mut b = super::ability_tests::captured_battle(
+        110,
         "stage main_01-01
-run seed=78182649 counter=110
+run seed=78182649
 member 2147483813 char_102_texas 2 80 0 5 0 7
 member 2147483814 char_129_bluep 2 80 0 5 0 7
 member 2147483816 char_333_sidero 2 80 0 5 0 7

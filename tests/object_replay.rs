@@ -57,7 +57,7 @@ impl Replay {
             match input {
                 Input::Allocate(slot) => {
                     let reuse = self.slots.get(slot).copied();
-                    let id = battle.allocate(PlayerSide::Default, reuse);
+                    let id = battle.allocate(PlayerSide::Default, reuse, "BObject");
                     if let Some(old) = reuse {
                         assert_eq!(id, old, "{stage} (frame, phase, index) {at:?} uid {uid}");
                     } else {

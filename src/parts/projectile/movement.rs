@@ -974,7 +974,7 @@ impl Moving for Paracurve {
     fn set_up(&self, b: &mut BattleController, c: Call<'_>, start: &Aim, target: &Aim) {
         c.set_up(b, start, target);
         let inverse = match self.random_inverse {
-            true => b.dice(0.5, "ParacurveMovement"),
+            true => b.dice(0.5),
             false => self.inverse,
         };
         let own = c.own(b);

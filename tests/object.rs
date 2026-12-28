@@ -14,7 +14,7 @@ enum Call {
 use Call::{L, M};
 
 fn spawn(battle: &mut BattleController, side: PlayerSide) -> InstanceId {
-    let id = battle.allocate(side, None);
+    let id = battle.allocate(side, None, "BObject");
     battle.born(id, |_, _| {});
     id
 }
@@ -48,7 +48,7 @@ fn next_frame(battle: &mut BattleController) -> Vec<Call> {
 #[test]
 fn registration_order_does_not_change_uids_or_dispatch_order() {
     let mut battle = BattleController::new(0);
-    let ids = [Default; 3].map(|side| battle.allocate(side, None));
+    let ids = [Default; 3].map(|side| battle.allocate(side, None, "BObject"));
     let [a, b, c] = ids;
     for id in ids {
         battle.unregister_b_object(id);
@@ -122,7 +122,7 @@ fn birth_during_main_joins_late_then_next_main() {
 #[test]
 fn registered_but_unborn_waits_until_birth_in_phase_seven() {
     let mut battle = BattleController::new(0);
-    let a = battle.allocate(Default, None);
+    let a = battle.allocate(Default, None, "BObject");
     spawn(&mut battle, Default);
     let calls = frame(&mut battle, |battle, event| {
         if event == Phase(Boundary::CoroutineSimulateTick) {
@@ -211,12 +211,12 @@ fn pointer_tracks_allocation_not_reused_instance() {
     assert_eq!(old.lock(&battle), None);
     assert_eq!(old.instance_uid(&battle), 0);
     for uid in 102..=204 {
-        let id = battle.allocate(Default, None);
+        let id = battle.allocate(Default, None, "BObject");
         assert_eq!(battle.instance_uid(id), uid);
         battle.recycle(id);
     }
     battle.mark_player_active(SideA, false);
-    assert_eq!(battle.allocate(Default, Some(a)), a);
+    assert_eq!(battle.allocate(Default, Some(a), "BObject"), a);
     assert_eq!(battle.instance_uid(a), 205);
     assert!(!battle.borned(a));
     assert_eq!(old.lock(&battle), None);
@@ -284,7 +284,7 @@ fn completed_frame_clone_continues_then_mutates_independently() {
 #[test]
 fn birth_sets_flag_after_callback_and_repeated_birth_preserves_it() {
     let mut battle = BattleController::new(0);
-    let a = battle.allocate(Default, None);
+    let a = battle.allocate(Default, None, "BObject");
     let mut entries = Vec::new();
     for _ in 0..2 {
         battle.born(a, |battle, id| entries.push((id, battle.borned(id))));
@@ -298,7 +298,7 @@ fn birth_sets_flag_after_callback_and_repeated_birth_preserves_it() {
 #[test]
 fn failed_creation_consumes_uid_before_birth() {
     let mut battle = BattleController::new(0);
-    let failed = battle.allocate(Default, None);
+    let failed = battle.allocate(Default, None, "BObject");
     assert_eq!(battle.instance_uid(failed), 1);
     battle.recycle(failed);
     assert!(!battle.borned(failed));
@@ -333,7 +333,7 @@ fn pending_receiver_observes_recycle_or_unborn_reallocation_at_entry() {
                 if id == a {
                     battle.recycle(b);
                     if reuse {
-                        assert_eq!(battle.allocate(Default, Some(b)), b);
+                        assert_eq!(battle.allocate(Default, Some(b), "BObject"), b);
                     }
                 }
             }
@@ -452,7 +452,7 @@ fn pointer_from_recycled_instance_stays_null_after_reuse() {
     assert_eq!(ptr.lock(&battle), None);
     assert_eq!(ptr.instance_uid(&battle), 0);
 
-    assert_eq!(battle.allocate(Default, Some(id)), id);
+    assert_eq!(battle.allocate(Default, Some(id), "BObject"), id);
     let uid = battle.instance_uid(id);
     assert_ne!(uid, 0);
     assert_eq!(ptr.lock(&battle), None);
@@ -465,7 +465,7 @@ fn pointer_from_recycled_instance_stays_null_after_reuse() {
 #[test]
 fn pointer_from_wrapped_zero_stays_null_after_birth() {
     let mut battle = BattleController::with_global_counter(0, u32::MAX);
-    let id = battle.allocate(Default, None);
+    let id = battle.allocate(Default, None, "BObject");
     assert_eq!(battle.instance_uid(id), 0);
     let ptr = ObjectPtr::new(&battle, id);
     assert_eq!(ptr.lock(&battle), None);
@@ -482,8 +482,10 @@ fn attempt_occupied_reuse(counter: u32, uid: u32) {
     let mut battle = BattleController::with_global_counter(0, counter);
     let id = spawn(&mut battle, Default);
     assert_eq!(battle.instance_uid(id), uid);
-    let panic = catch_unwind(AssertUnwindSafe(|| battle.allocate(Default, Some(id))))
-        .expect_err("occupied instance was reused");
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        battle.allocate(Default, Some(id), "BObject")
+    }))
+    .expect_err("occupied instance was reused");
     assert_eq!(battle.global_counter(), uid);
     assert_eq!(battle.instance_uid(id), uid);
     assert!(battle.borned(id));

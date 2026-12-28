@@ -1,31 +1,45 @@
-use arknights_sim::engine::{GameResult, Phase, SchedulerCounts};
+use arknights_sim::engine::{BattleController, Phase, SchedulerCounts};
+use arknights_sim::stage::{GameData, PrefabData, Run};
 use arknights_sim::trace::*;
+use flate2::{Compression, write::GzEncoder};
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
 
-const FULL: &str = r"stage test_01
-run seed=-17 counter=23
+const FULL: &str = "trace 3 test
+stage test_01
+run seed=-17
 F 0
-- wave 0 start
+- state 0 1 0 0
+- start 10 99 0 8 2
+- wave 0 0
 F 4
-7 action 0 2 3 1
-7 allocate 40
+7 action 0 3 1
+7 allocate 40 PreviewCursor
 7 foot 41 80000000 3eaaaaab
-7 spawn 41 ant 2 3f000000 bf800000 1,1,1,1,0
+7 create 41 ant 0 2 3f000000 bf800000
+7 spawn 1,1,0,1,1,0,0,0
 7 foot 42 3e800000 00000000
-7 spawn 42 ant 5 40000000 3fc00000 2,2,2,1,0
+7 create 42 ant 1 5 40000000 3fc00000
+7 spawn 2,2,1,2,1,0,0,0
 7 foot 43 be800000 3dcccccd
-7 spawn 43 bee 1 40400000 3f000000 3,3,3,1,0
-7 wave 0 release
+7 create 43 bee 0 1 40400000 3f000000
+7 spawn 3,3,1,3,1,0,0,0
+7 wave 0 3
 F 5
-3 finish 41 3f000001 bf800000 0,3,3,1,1 1
-3 tick 41 -1 3 3f000001 bf800000 00000000 00000000
-3 tick 42 1 4 3f800000 00000000 beaaaaab 80000000
-3 tick 43 1 7 40400000 3f000000 7fc00001 3dcccccd
-3 recycle 41 0,2,3,1,1
+3 recycle 41
+3 ledger 0,2,0,3,1,1,0,1
+- unit_end 42 40 50 5 4 3 100 1 0 1,2,3,4,5 2 1 3f800000 00000000 4 beaaaaab 80000000
+- unit_end 43 90 90 8 1 6 80 0 9 - 0 1 40400000 3f000000 7 7fc00001 3dcccccd
+- snap - 1 19 8 1 0 0,2,0,3,1,1
 F 6
-3 finish_game lose 0 0,2,3,1,2
-3 finish 42 3f800001 00000000 0,2,3,1,2 0
-3 tick 42 -1 5 3f800001 00000000 00000000 00000000
+3 log 1 0 - 0 0 0 0 - 0 0 0 00000000 00000000 2 -
+- unit_end 42 40 50 5 4 3 100 1 0 - 0 -1 3f800001 00000000 5 00000000 00000000
+- snap - 0 19 8 2 0 0,2,0,3,1,2
 ";
+const HEAD: &str = "trace 3 test\nstage s\nrun seed=0\nF 1\n";
+const LAST: &str = "- snap - 0 19 8 2 0 0,2,0,3,1,2";
 
 #[test]
 fn display_reproduces_the_parsed_text_byte_for_byte() {
@@ -38,12 +52,12 @@ fn phase_tokens_are_ordinal_plus_one_and_a_dash_outside_ticks() {
         Phase::ALL
             .into_iter()
             .enumerate()
-            .map(|(i, phase)| ((i + 1).to_string(), Some(phase))),
+            .map(|(i, p)| ((i + 1).to_string(), Some(p))),
     ) {
-        let text = format!("stage s\nrun seed=0 counter=0\nF 1\n{token} allocate 2\n");
-        let trace = Trace::parse(&text).unwrap_or_else(|e| panic!("{token}: {e}"));
+        let text = format!("{HEAD}{token} allocate 2 Enemy\n");
+        let trace = Trace::parse(&text).unwrap();
         assert_eq!(trace.records[0].phase, phase, "{token}");
-        assert_eq!(trace.to_string(), text, "{token}");
+        assert_eq!(trace.to_string(), text);
     }
 }
 
@@ -52,9 +66,9 @@ fn parse_decodes_the_header() {
     assert_eq!(
         Trace::parse(FULL).unwrap().header,
         Header {
+            resource: "test".into(),
             stage_id: "test_01".into(),
             seed: -17,
-            counter: 23,
             input: Default::default(),
         }
     );
@@ -62,20 +76,10 @@ fn parse_decodes_the_header() {
 
 #[test]
 fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
+    use Event::*;
     let records = Trace::parse(FULL).unwrap().records;
     let p3 = Some(Phase::ObjectFixedUpdate);
     let p7 = Some(Phase::CoroutineSimulateTick);
-    let counts = |wave_enemies,
-                  final_enemies,
-                  spawned_enemies_cnt,
-                  spawned_waves_cnt,
-                  finished_enemies_cnt| SchedulerCounts {
-        wave_enemies,
-        final_enemies,
-        spawned_enemies_cnt,
-        spawned_waves_cnt,
-        finished_enemies_cnt,
-    };
     let check = |ordinal: usize, frame, phase, event| {
         assert_eq!(
             records[ordinal - 1],
@@ -91,236 +95,354 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
         1,
         0,
         None,
-        Event::Wave {
-            index: 0,
-            start: true,
+        State {
+            from: 0,
+            to: 1,
+            objects: 0,
+            buffs: 0,
         },
     );
     check(
         2,
-        4,
-        p7,
-        Event::Action {
-            wave: 0,
-            fragment: 2,
-            queue_index: 3,
-            action_type: 1,
+        0,
+        None,
+        Start3 {
+            cost: 10,
+            cost_max: 99,
+            cost_min: 0,
+            limit: 8,
+            life: 2,
         },
     );
-    check(3, 4, p7, Event::Allocate { uid: 40 });
+    check(
+        3,
+        0,
+        None,
+        Wave3 {
+            completed: 0,
+            state: 0,
+        },
+    );
     check(
         4,
         4,
         p7,
-        Event::Foot {
+        Action3 {
+            completed: 0,
+            index: 3,
+            action_type: 1,
+        },
+    );
+    check(
+        5,
+        4,
+        p7,
+        Allocate {
+            uid: 40,
+            class: "PreviewCursor".into(),
+        },
+    );
+    check(
+        6,
+        4,
+        p7,
+        Foot {
             uid: 41,
             offset: (0x80000000, 0x3eaaaaab),
         },
     );
     check(
-        7,
+        10,
         4,
         p7,
-        Event::Spawn {
+        Create {
             uid: 42,
-            prefab_key: "ant".into(),
-            route_index: 5,
+            key: "ant".into(),
+            extra: 1,
+            route: 5,
             position: (0x40000000, 0x3fc00000),
-            counts: counts(2, 2, 2, 1, 0),
         },
     );
     check(
         11,
+        4,
+        p7,
+        Spawn3 {
+            counts: SchedulerCounts {
+                wave_enemies: 2,
+                final_enemies: 2,
+                blocking: 1,
+                spawned_enemies_cnt: 2,
+                spawned_waves_cnt: 1,
+                finished_enemies_cnt: 0,
+                killed: 0,
+                valid_missed: 0,
+            },
+        },
+    );
+    check(16, 5, p3, Recycle3 { uid: 41 });
+    check(
+        17,
         5,
         p3,
-        Event::Finish {
-            uid: 41,
-            position: (0x3f000001, 0xbf800000),
-            counts: counts(0, 3, 3, 1, 1),
-            life: 1,
+        Ledger {
+            counts: SchedulerCounts {
+                wave_enemies: 0,
+                final_enemies: 2,
+                blocking: 0,
+                spawned_enemies_cnt: 3,
+                spawned_waves_cnt: 1,
+                finished_enemies_cnt: 1,
+                killed: 0,
+                valid_missed: 1,
+            },
         },
     );
     check(
-        13,
+        18,
         5,
-        p3,
-        Event::Tick {
+        None,
+        UnitEnd {
             uid: 42,
+            hp: 40,
+            max_hp: 50,
+            atk: 5,
+            def: 4,
+            res: 3,
+            aspd: 100,
+            sp: 1,
+            es: 0,
+            ep: Some([1, 2, 3, 4, 5]),
+            buffs: 2,
             state: 1,
-            cursor_index: 4,
             position: (0x3f800000, 0),
+            cursor: 4,
             velocity: (0xbeaaaaab, 0x80000000),
         },
     );
     check(
-        15,
-        5,
-        p3,
-        Event::Recycle {
-            uid: 41,
-            counts: counts(0, 2, 3, 1, 1),
+        23,
+        6,
+        None,
+        Snap {
+            hash: (),
+            life: 0,
+            cost: 19,
+            limit: 8,
+            finished: 2,
+            killed: 0,
+            rest: [0, 2, 0, 3, 1, 2],
         },
     );
-    check(
-        16,
-        6,
-        p3,
-        Event::FinishGame {
-            result: GameResult::Lose,
-            life: 0,
-            counts: counts(0, 2, 3, 1, 2),
-        },
+    let slots = " 0".repeat(38);
+    let text = format!(
+        "{HEAD}- card 7 0 1 0 0
+- cost_mod 0 -2
+- cost_max 0 99
+- cost_min 1 1
+- life_temp 2 3
+- deploy 3 7 op 80000000 00000000 1
+- init 3{slots}
+- panel 3 42{slots}
+- unit_state 3 0 -1
+- char_recycle 3
+7 fragment 1 2
+3 modify 3 2 0 1 100 20 1 0
+3 hp 3 20 0
+3 sp 3 2 3
+3 es 3 1 0
+3 ep 3 2 10 1
+3 hp_zero 3 0 1
+3 cast 3 Ability 2 99
+3 effect 3 Ability 2
+3 cast_end 3 Ability 0 1 2
+9 anim_event 3 Ability
+3 buff_new 3 12 2 key
+3 buff_on 3 12
+3 buff_off 3 12
+7 draw 55 3f80000000000001
+7 dice 80000000 1
+7 range -4 5 0
+3 launch 4 3 1 key
+3 fly 4 01234567 ffffffff 1 50
+3 proj_stop 4 1 50
+3 proj_reached 4
+3 proj_recycle 4
+3 impact 4 2 1 0
+7 search 3 1
+7 block 3 2 1 1
+7 unblock 3 2 0 0
+7 unblock_all 3 2,5
+7 touch 4 Hit 0 0
+7 untouch 4 Hit 0 3
+7 touch_clear 3 Aura 2
+- aura_end 3 Aura 4 2:1,8:2
+- block_end 3 2 5,2
+"
+    );
+    let extra = Trace::parse(&text).unwrap();
+    assert_eq!(extra.to_string(), text);
+    assert_eq!(
+        extra.records[24].event,
+        Draw {
+            index: 55,
+            value: 0x3f80000000000001
+        }
+    );
+    assert_eq!(
+        extra.records[40].event,
+        AuraEnd {
+            uid: 3,
+            class: "Aura".into(),
+            index: 4,
+            targets: vec![(2, 1), (8, 2)]
+        }
+    );
+    assert_eq!(
+        extra.records[41].event,
+        BlockEnd {
+            uid: 3,
+            volume: 2,
+            enemies: vec![5, 2]
+        }
     );
 }
 
 #[test]
-fn a_cancel_row_round_trips_and_names_its_fields() {
-    let text = "stage s\nrun seed=0 counter=0\nF 1\n3 damage 7 0 9 5 0 9\n3 cancel 7 0 1\n";
-    let trace = Trace::parse(text).unwrap();
-    let event = Event::Cancel {
-        uid: 7,
-        source: 0,
-        reason: 1,
-    };
-    assert_eq!(trace.records[1].event, event);
+fn a_cancelled_modifier_round_trips_and_names_its_fields() {
+    let text = format!("{HEAD}3 modify 7 0 0 1 5 0 0 1\n");
+    let trace = Trace::parse(&text).unwrap();
+    assert_eq!(
+        trace.records[0].event,
+        Event::Modify {
+            uid: 7,
+            source: 0,
+            target_type: 0,
+            damage_type: 1,
+            amount: 5,
+            real: 0,
+            applied: 0,
+            reason: 1
+        }
+    );
     assert_eq!(trace.to_string(), text);
-    for (row, expected) in [
-        ("cancel 7 0", "reason: decimal i32"),
-        ("cancel 7 0 1 2", "cancel uid source reason extra"),
-    ] {
-        assert_rejected(row, &text.replace("cancel 7 0 1", row), 5, expected);
-    }
+    reject_row("modify 7 0 0 1 5 0 0", "reason: decimal i32");
+    reject_row("modify 7 0 0 1 5 0 0 1 2", "modify uid source reason extra");
 }
 
 #[test]
 fn a_recovery_row_round_trips_and_names_its_fields() {
-    let text = "stage s\nrun seed=0 counter=0\nF 1\n3 recover 7 4294967296 12884901888\n";
-    let trace = Trace::parse(text).unwrap();
-    let event = Event::Recover {
-        uid: 7,
-        before: 1 << 32,
-        after: 3 << 32,
-    };
-    assert_eq!(trace.records[0].event, event);
+    let text = format!("{HEAD}3 hp 7 4294967296 12884901888\n");
+    let trace = Trace::parse(&text).unwrap();
+    assert_eq!(
+        trace.records[0].event,
+        Event::Hp {
+            uid: 7,
+            before: 1 << 32,
+            after: 3 << 32
+        }
+    );
     assert_eq!(trace.to_string(), text);
-    for (row, tokens) in [
-        ("recover 7 1", "after: decimal i64"),
-        ("recover 7 1 2 3", "recover uid before after extra"),
-    ] {
-        let text = text.replace("recover 7 4294967296 12884901888", row);
-        assert_rejected(row, &text, 4, tokens);
-    }
+    reject_row("hp 7 1", "after: decimal i64");
+    reject_row("hp 7 1 2 3", "hp uid before after extra");
 }
 
 #[test]
 fn buff_and_skill_rows_round_trip_and_name_their_fields() {
-    let head = "stage s\nrun seed=0 counter=0\nF 1\n";
-    let text = format!("{head}- buff_on 7 1 0 stun\n3 buff_off 7 1\n5 skill 7 171798691840\n");
+    let text = format!("{HEAD}- buff_new 7 1 0 stun\n3 buff_off 7 1\n5 sp 7 171798691840 0\n");
     let trace = Trace::parse(&text).unwrap();
-    let on = Event::BuffOn {
-        uid: 7,
-        buff: 1,
-        source: 0,
-        key: "stun".into(),
-    };
-    let off = Event::BuffOff { uid: 7, buff: 1 };
-    let skill = Event::Skill {
-        uid: 7,
-        sp: 40 << 32,
-    };
-    assert_eq!(trace.records[0].event, on);
-    assert_eq!(trace.records[1].event, off);
-    assert_eq!(trace.records[2].event, skill);
+    assert_eq!(
+        trace.records[0].event,
+        Event::BuffNew {
+            uid: 7,
+            buff: 1,
+            source: 0,
+            key: "stun".into()
+        }
+    );
+    assert_eq!(trace.records[1].event, Event::BuffOff { uid: 7, buff: 1 });
+    assert_eq!(
+        trace.records[2].event,
+        Event::Sp {
+            uid: 7,
+            before: 40 << 32,
+            after: 0
+        }
+    );
     assert_eq!(trace.to_string(), text);
-    for (row, tokens) in [
-        ("3 buff_on 7 1 0", "key: one non-empty token"),
-        ("3 buff_off 7 1 2", "buff_off uid buff extra"),
-        ("5 skill 7", "sp: decimal i64"),
-        ("5 skill 7 1 2", "skill uid sp extra"),
-    ] {
-        assert_rejected(row, &format!("{head}{row}\n"), 4, tokens);
-    }
+    reject_row("buff_new 7 1 0", "key: one non-empty token");
+    reject_row("buff_off 7 1 2", "buff_off uid buff extra");
+    reject_row("sp 7", "before: decimal i64");
+    reject_row("sp 7 1 2 3", "sp uid before after extra");
 }
 
-fn assert_rejected(case: &str, text: &str, line: usize, tokens: &str) -> &'static str {
-    let Err(error) = Trace::parse(text) else {
-        panic!("accepted {case}")
-    };
-    assert_eq!(error.line, line, "{case}: {error}");
+fn assert_rejected(text: &str, line: usize, tokens: &str) {
+    let error = Trace::parse(text).unwrap_err();
+    assert_eq!(error.line, line, "{text}: {error}");
     for token in tokens.split_whitespace() {
         assert!(
             error
                 .expected
                 .split([' ', '<', '>', '|', ',', '='])
                 .any(|word| word == token),
-            "{case}: {error} should mention {token}"
+            "{error} should mention {token}"
         );
     }
-    error.expected
 }
-
+fn reject_row(row: &str, tokens: &str) {
+    assert_rejected(&format!("{HEAD}- {row}\n"), 5, tokens);
+}
 fn reject_edits(cases: &[(&str, &str, usize, &str)]) {
     for &(from, to, line, tokens) in cases {
-        assert_rejected(
-            &format!("{from:?} -> {to:?}"),
-            &FULL.replacen(from, to, 1),
-            line,
-            tokens,
-        );
+        assert_rejected(&FULL.replacen(from, to, 1), line, tokens);
     }
 }
 
 #[test]
 fn parse_requires_lf_terminated_lines() {
-    assert_rejected("empty file", "", 1, "stage");
-    assert_rejected("CRLF", &FULL.replace('\n', "\r\n"), 1, "stage");
+    assert_rejected("", 1, "trace");
+    assert_rejected(&FULL.replace('\n', "\r\n"), 1, "trace");
     assert_rejected(
-        "missing final newline",
         FULL.strip_suffix('\n').unwrap(),
-        24,
+        FULL.lines().count(),
         "followed LF",
     );
-    reject_edits(&[("7 allocate", "\n7 allocate", 7, "phase: - 1 9")]);
+    reject_edits(&[("7 allocate", "\n7 allocate", 10, "phase: - 1 9")]);
 }
 
 #[test]
-fn parse_requires_one_stage_token_then_the_run_line() {
+fn parse_requires_version_resource_one_stage_token_then_the_run_line() {
     reject_edits(&[
-        ("stage test_01\n", "", 1, "stage"),
-        ("stage test_01", "stage ", 1, "stage"),
-        ("stage test_01", "stage test 01", 1, "stage"),
-        ("stage test_01", "stage test_01\nstage test_01", 2, "seed"),
+        ("trace 3 test\n", "", 1, "trace 3"),
+        ("trace 3", "trace 2", 1, "trace 3"),
+        ("trace 3 test", "trace 3 ", 1, "resVersion"),
+        ("trace 3 test", "trace 3 é", 1, "resVersion"),
+        ("stage test_01\n", "", 2, "stage"),
+        ("stage test_01", "stage ", 2, "stage"),
+        ("stage test_01", "stage test 01", 2, "stage"),
+        ("stage test_01", "stage test_01\nstage test_01", 3, "seed"),
     ]);
 }
 
 #[test]
 fn parse_names_the_invalid_run_field() {
-    for (body, field, other) in [
-        ("seed=+17 counter=23", "seed", "counter"),
-        ("seed=-0 counter=23", "seed", "counter"),
-        ("seed=-017 counter=23", "seed", "counter"),
-        ("seed=2147483648 counter=23", "seed", "counter"),
-        ("counter=23 seed=-17", "seed", "counter"),
-        ("seed=-17 counter=+23", "counter", "seed"),
-        ("seed=-17 counter=-0", "counter", "seed"),
-        ("seed=-17 counter=023", "counter", "seed"),
-        ("seed=-17 counter=4294967296", "counter", "seed"),
+    for body in [
+        "seed=+17",
+        "seed=-0",
+        "seed=-017",
+        "seed=2147483648",
+        "counter=23 seed=-17",
+        "seed=-17 counter=23",
+        "seed=-17 ",
     ] {
-        let text = FULL.replace("seed=-17 counter=23", body);
-        let expected = assert_rejected(body, &text, 2, field);
-        assert!(
-            !expected.contains(other),
-            "{body}: {expected} should name only {field}"
-        );
+        assert_rejected(&FULL.replace("seed=-17", body), 3, "seed");
     }
 }
 
 #[test]
 fn member_lines_carry_a_skill_level_that_matches_the_skill() {
-    let text = |member: &str| {
-        let line = format!("counter=23\nmember 7 ant 1 55 0 0 {member}\n");
-        FULL.replacen("counter=23\n", &line, 1)
-    };
+    let text =
+        |member: &str| FULL.replacen("F 0", &format!("member 7 ant 1 55 0 0 {member}\nF 0"), 1);
     for (member, skill, level) in [("-1 0", -1, 0), ("0 1", 0, 1), ("2 10", 2, 10)] {
         let mut trace = Trace::parse(&text(member)).unwrap();
         assert_eq!(trace.to_string(), text(member));
@@ -330,7 +452,6 @@ fn member_lines_carry_a_skill_level_that_matches_the_skill() {
         let mut out = String::new();
         assert!(std::fmt::write(&mut out, format_args!("{trace}")).is_err());
     }
-    // The seven-column header, extra or malformed columns, and levels without a match.
     for member in [
         "-1",
         "0",
@@ -345,7 +466,7 @@ fn member_lines_carry_a_skill_level_that_matches_the_skill() {
         "0 1 boots 01",
         "0 1 boots 3 1",
     ] {
-        assert_rejected(member, &text(member), 3, "member skill_level");
+        assert_rejected(&text(member), 4, "member skill_level");
     }
     let trace = Trace::parse(&text("-1 0 boots 3")).unwrap();
     assert_eq!(trace.to_string(), text("-1 0 boots 3"));
@@ -356,21 +477,20 @@ fn member_lines_carry_a_skill_level_that_matches_the_skill() {
 #[test]
 fn parse_requires_increasing_decimal_frames_before_records() {
     reject_edits(&[
-        ("F 0\n", "", 3, "frame"),
-        ("F 4", "F 04", 5, "frame"),
-        ("F 4", "F 4294967296", 5, "frame u32"),
-        ("F 5", "F 4", 15, "frame increasing"),
-        ("F 5", "F 3", 15, "frame increasing"),
+        ("F 0\n", "", 4, "frame"),
+        ("F 4", "F 04", 8, "frame"),
+        ("F 4", "F 4294967296", 8, "frame u32"),
+        ("F 5", "F 4", 21, "frame increasing"),
+        ("F 5", "F 3", 21, "frame increasing"),
     ]);
 }
 
 #[test]
 fn parse_reports_an_empty_frame_on_its_own_line() {
-    reject_edits(&[("F 4", "F 2\nF 4", 5, "record after F:")]);
+    reject_edits(&[("F 4", "F 2\nF 4", 8, "record after F:")]);
     assert_rejected(
-        "trailing frame",
         &format!("{FULL}F 7\n"),
-        25,
+        FULL.lines().count() + 1,
         "record after F:",
     );
 }
@@ -378,126 +498,150 @@ fn parse_reports_an_empty_frame_on_its_own_line() {
 #[test]
 fn parse_reports_the_invalid_record_field_and_allowed_form() {
     reject_edits(&[
-        ("7 allocate", "0 allocate", 7, "phase: - 1 9"),
-        ("7 allocate", "10 allocate", 7, "phase: - 1 9"),
-        ("7 allocate", "07 allocate", 7, "phase: - 1 9"),
-        (
-            "action 0 2 3 1",
-            "action 0 2 3 -1",
-            6,
-            "action_type: decimal",
-        ),
-        ("finish 41 3f000001", "finish 41 xyz", 16, "position.x: hex"),
-        ("recycle 41", "recycle -1", 20, "uid: decimal"),
+        ("7 allocate", "0 allocate", 10, "phase: - 1 9"),
+        ("7 allocate", "10 allocate", 10, "phase: - 1 9"),
+        ("7 allocate", "07 allocate", 10, "phase: - 1 9"),
+        ("action 0 3 1", "action 0 3 -1", 9, "action_type: decimal"),
+        ("41 80000000", "41 xyz", 11, "offset.x: hex"),
+        ("recycle 41", "recycle -1", 22, "uid: decimal"),
         (
             "7 allocate",
             "7 jump",
+            10,
+            "kind: wave action allocate foot spawn unit_end log recycle snap",
+        ),
+        (
+            "allocate 40 PreviewCursor",
+            "allocate 40 Enemy 41",
+            10,
+            "allocate uid extra",
+        ),
+        (
+            "allocate 40 PreviewCursor",
+            "allocate 40 Enemy ",
+            10,
+            "allocate uid extra",
+        ),
+        ("allocate 40", "allocate  40", 10, "uid: decimal"),
+        ("allocate 40", "allocate +40", 10, "uid: decimal"),
+        ("allocate 40", "allocate 040", 10, "uid: decimal"),
+        ("allocate 40", "allocate 4294967296", 10, "uid: decimal u32"),
+        (
+            "wave 0 0",
+            "wave 18446744073709551616 0",
             7,
-            "kind: wave action allocate foot spawn tick finish recycle finish_game",
+            "completed: decimal i32",
         ),
-        ("allocate 40", "allocate 40 41", 7, "allocate uid extra"),
-        ("allocate 40", "allocate 40 ", 7, "allocate uid extra"),
-        ("allocate 40", "allocate  40", 7, "uid: decimal"),
-        ("allocate 40", "allocate +40", 7, "uid: decimal"),
-        ("allocate 40", "allocate 040", 7, "uid: decimal"),
-        ("allocate 40", "allocate 4294967296", 7, "uid: decimal u32"),
+        ("wave 0 0", "wave 0 start", 7, "state: decimal u8"),
+        ("0 -1 3f800001", "0 -01 3f800001", 29, "state: decimal i32"),
         (
-            "wave 0 start",
-            "wave 18446744073709551616 start",
-            4,
-            "index: decimal usize",
+            "0 -1 3f800001",
+            "0 2147483648 3f800001",
+            29,
+            "state: decimal i32",
         ),
-        ("wave 0 start", "wave 0 START", 4, "start: start release"),
-        ("tick 41 -1", "tick 41 -01", 17, "state: decimal i32"),
-        ("tick 41 -1", "tick 41 2147483648", 17, "state: decimal i32"),
-        ("tick 41 -1 3", "tick 41 -1 -0", 17, "cursor_index: decimal"),
         (
-            "finish_game lose",
-            "finish_game WIN",
-            22,
-            "result: win lose",
+            "00000000 4 beaaaaab",
+            "00000000 -0 beaaaaab",
+            24,
+            "cursor: decimal",
         ),
-        ("lose 0", "lose 2147483648", 22, "life: decimal i32"),
-        ("41 ant 2", "41  2", 9, "prefab_key: token"),
-        (" 3eaaaaab", "", 8, "offset.y: 8"),
-        ("3eaaaaab", "3eaaaaaB", 8, "offset.y: lower-case hex"),
-        ("3eaaaaab", "3eaaaaa", 8, "offset.y: 8"),
-        ("3eaaaaab", "03eaaaaab", 8, "offset.y: 8"),
-        ("1,1,1,1,0", "1,1,1,1", 9, "counts: five"),
-        ("1,1,1,1,0", "1,1,1,1,0,0", 9, "counts: five"),
-        ("1,1,1,1,0", "1,1,4294967296,1,0", 9, "counts: unsigned"),
+        ("snap - 1", "snap - 2147483648", 26, "life: decimal i32"),
+        ("41 ant 0", "41  0", 12, "key: token"),
+        (" 3eaaaaab", "", 11, "offset.y: 8"),
+        ("3eaaaaab", "3eaaaaaB", 11, "offset.y: lower-case hex"),
+        ("3eaaaaab", "3eaaaaa", 11, "offset.y: 8"),
+        ("3eaaaaab", "03eaaaaab", 11, "offset.y: 8"),
+        ("1,1,0,1,1,0,0,0", "1,1,0,1,1,0,0", 13, "counts: eight"),
+        ("1,1,0,1,1,0,0,0", "1,1,0,1,1,0,0,0,0", 13, "counts: eight"),
+        (
+            "1,1,0,1,1,0,0,0",
+            "1,1,0,4294967296,1,0,0,0",
+            13,
+            "counts: eight",
+        ),
     ]);
+    for row in [
+        "dice 00000000 2",
+        "draw 1 abcdef",
+        "snap - 1 1 1 1 1 1,2",
+        "aura_end 1 A 0 2:1,1:1",
+        "aura_end 1 A 0 2:1,2:2",
+        "aura_end 1 A 0 2:0",
+        "aura_end 1 A 0 2",
+        "block_end 1 2 ",
+    ] {
+        reject_row(row, "");
+    }
+    reject_edits(&[("1,2,3,4,5", "1,2,3,4", 24, "ep: five")]);
 }
 
 fn against_full(expected: &str) -> Option<Difference> {
-    let expected = Trace::parse(expected).unwrap_or_else(|e| panic!("{e}\n{expected}"));
-    compare(&expected.records, &Trace::parse(FULL).unwrap().records)
-}
-
-fn tick(
-    ordinal: usize,
-    frame: u32,
-    uid: u32,
-    field: &'static str,
-) -> impl Fn(&str, &str) -> Difference {
-    move |expected, actual| Difference {
-        ordinal,
-        frame,
-        phase: Some(Phase::ObjectFixedUpdate),
-        kind: Kind::Tick,
-        uid: Some(uid),
-        field,
-        expected: expected.into(),
-        actual: actual.into(),
-    }
+    compare(
+        &Trace::parse(expected).unwrap().records,
+        &Trace::parse(FULL).unwrap().records,
+    )
 }
 
 #[test]
 fn compare_finds_no_difference_between_equal_records() {
     assert_eq!(against_full(FULL), None);
+    assert_eq!(
+        against_full(&FULL.replace("snap -", "snap 4294967295")),
+        None
+    );
 }
 
 #[test]
 fn compare_locates_a_changed_raw_bit() {
     let difference = against_full(&FULL.replace("3f800000", "3f800001")).unwrap();
     assert_eq!(
-        difference,
-        tick(13, 5, 42, "position.x")("3f800001", "3f800000")
-    );
-    assert_eq!(
         difference.to_string(),
-        "record 13 F5 phase 3 tick uid 42: position.x expected 3f800001, actual 3f800000"
-    );
-}
-
-const LAST: &str = "3 tick 42 -1 5 3f800001 00000000 00000000 00000000";
-
-#[test]
-fn compare_reports_a_missing_record_as_absent() {
-    let extra = format!("{FULL}{LAST}\n");
-    assert_eq!(
-        against_full(&extra),
-        Some(tick(19, 6, 42, "record")(LAST, "absent"))
+        "record 18 F5 phase - unit_end uid 42: position.x expected 3f800001, actual 3f800000"
     );
 }
 
 #[test]
-fn compare_reports_an_extra_record_as_absent() {
-    let short = FULL.strip_suffix(&format!("{LAST}\n")).unwrap();
-    assert_eq!(
-        against_full(short),
-        Some(tick(18, 6, 42, "record")("absent", LAST))
-    );
+fn compare_reports_missing_and_extra_records_as_absent() {
+    for (text, ordinal, expected, actual) in [
+        (format!("{FULL}{LAST}\n"), 24, LAST, "absent"),
+        (
+            FULL.strip_suffix(&format!("{LAST}\n")).unwrap().to_owned(),
+            23,
+            "absent",
+            LAST,
+        ),
+    ] {
+        assert_eq!(
+            against_full(&text),
+            Some(Difference {
+                ordinal,
+                frame: 6,
+                phase: None,
+                kind: Kind::Snap,
+                uid: None,
+                field: "record",
+                expected: expected.into(),
+                actual: actual.into()
+            })
+        );
+    }
 }
 
 #[test]
 fn compare_reports_a_reordered_same_phase_record_at_its_first_position() {
-    let first = "3 tick 42 1 4 3f800000 00000000 beaaaaab 80000000\n";
-    let second = "3 tick 43 1 7 40400000 3f000000 7fc00001 3dcccccd\n";
-    let swapped = FULL.replace(&format!("{first}{second}"), &format!("{second}{first}"));
+    let mut trace = Trace::parse(FULL).unwrap();
+    trace.records.swap(17, 18);
+    let d = against_full(&trace.to_string()).unwrap();
     assert_eq!(
-        against_full(&swapped),
-        Some(tick(13, 5, 43, "uid")("43", "42"))
+        (
+            d.ordinal,
+            d.uid,
+            d.field,
+            d.expected.as_str(),
+            d.actual.as_str()
+        ),
+        (18, Some(43), "uid", "43", "42")
     );
 }
 
@@ -506,14 +650,14 @@ fn compare_reports_a_wrong_phase() {
     assert_eq!(
         against_full(&FULL.replace("7 allocate", "3 allocate")),
         Some(Difference {
-            ordinal: 3,
+            ordinal: 5,
             frame: 4,
             phase: Some(Phase::ObjectFixedUpdate),
             kind: Kind::Allocate,
             uid: Some(40),
             field: "phase",
             expected: "3".into(),
-            actual: "7".into(),
+            actual: "7".into()
         })
     );
 }
@@ -523,50 +667,53 @@ fn compare_names_the_changed_event_field() {
     for (from, to, field) in [
         ("3eaaaaab", "3eaaaaaa", "offset.y"),
         ("beaaaaab", "beaaaaaa", "velocity.x"),
-        ("41 ant", "41 bee", "prefab_key"),
-        ("0,2,3,1,1", "0,2,4,1,1", "counts.spawned_enemies_cnt"),
-        ("lose 0", "lose 1", "life"),
-        ("tick 42 1 4", "tick 42 1 5", "cursor_index"),
-        ("42 ant 5", "42 ant 6", "route_index"),
-        ("wave 0 start", "wave 0 release", "start"),
+        ("41 ant", "41 bee", "key"),
+        (
+            "0,2,0,3,1,1,0,1",
+            "0,2,0,4,1,1,0,1",
+            "counts.spawned_enemies_cnt",
+        ),
+        ("snap - 1", "snap - 2", "life"),
+        ("4 beaaaaab", "5 beaaaaab", "cursor"),
+        ("42 ant 1 5", "42 ant 1 6", "route"),
+        ("wave 0 0", "wave 0 3", "state"),
     ] {
-        let difference = against_full(&FULL.replace(from, to));
-        assert_eq!(difference.map(|d| d.field), Some(field), "{from} -> {to}");
+        assert_eq!(against_full(&FULL.replace(from, to)).unwrap().field, field);
     }
 }
 
 #[test]
 fn compare_reports_the_differing_pair_ordinal_and_wire_values() {
     for (from, to, ordinal, field, expected, actual) in [
-        ("F 6", "F 7", 16, "frame", "7", "6"),
+        ("F 6", "F 7", 21, "frame", "7", "6"),
         (
             "beaaaaab 80000000",
             "beaaaaab 80000001",
-            13,
+            18,
             "velocity.y",
             "80000001",
             "80000000",
         ),
-        ("tick 42 1 4", "tick 42 3 4", 13, "state", "3", "1"),
+        ("5 2 1 3f800000", "5 2 3 3f800000", 18, "state", "3", "1"),
+        ("00000000 2 -", "00000000 1 -", 21, "extra", "1", "2"),
         (
-            "finish_game lose",
-            "finish_game win",
-            16,
-            "result",
-            "win",
-            "lose",
-        ),
-        (
-            "7 allocate 40",
-            "7 recycle 40 0,0,0,0,0",
-            3,
+            "7 allocate 40 PreviewCursor",
+            "7 recycle 40",
+            5,
             "kind",
             "recycle",
             "allocate",
         ),
+        (
+            "00000000 00000000 2 -",
+            "00000001 00000000 2 -",
+            21,
+            "delta",
+            "00000001",
+            "00000000",
+        ),
     ] {
-        let d = against_full(&FULL.replace(from, to))
-            .unwrap_or_else(|| panic!("{field}: no difference"));
+        let d = against_full(&FULL.replace(from, to)).unwrap();
         assert_eq!(
             (d.ordinal, d.field, d.expected.as_str(), d.actual.as_str()),
             (ordinal, field, expected, actual),
@@ -587,12 +734,10 @@ fn compare_distinguishes_signed_zero_and_nan_payloads_by_bits() {
         ),
         ("7fc00001", "7fc00002", "velocity.x", "7fc00002", "7fc00001"),
     ] {
-        let d = against_full(&FULL.replace(from, to))
-            .unwrap_or_else(|| panic!("{field}: no difference"));
+        let d = against_full(&FULL.replace(from, to)).unwrap();
         assert_eq!(
             (d.field, d.expected.as_str(), d.actual.as_str()),
-            (field, expected, actual),
-            "{field}"
+            (field, expected, actual)
         );
     }
 }
@@ -600,8 +745,163 @@ fn compare_distinguishes_signed_zero_and_nan_payloads_by_bits() {
 #[test]
 fn compare_reports_the_first_difference_in_record_order() {
     let expected = FULL
-        .replace("tick 42 1 4", "tick 42 1 5")
-        .replace("0,3,3,1,1 1", "0,3,3,1,1 2");
+        .replace("4 beaaaaab", "5 beaaaaab")
+        .replace("snap - 1", "snap - 2");
     let d = against_full(&expected).unwrap();
-    assert_eq!((d.ordinal, d.field), (11, "life"));
+    assert_eq!((d.ordinal, d.field), (18, "cursor"));
+}
+
+#[test]
+fn every_log_is_validated_before_the_unjudged_types_are_dropped() {
+    for ty in 0..=22 {
+        let text = format!("{HEAD}3 log {ty} 0 - 0 0 0 0 - 0 0 0 00000000 00000000 1 -\n");
+        let parsed = Trace::parse(&text);
+        match ty {
+            1 | 3 | 9..=13 | 17 | 18 | 20 | 21 => assert_eq!(parsed.unwrap().to_string(), text),
+            0 | 2 | 4..=8 | 14 | 16 | 19 => {
+                assert!(parsed.unwrap().records.is_empty());
+                assert!(Trace::parse(&text.replace("00000000", "0")).is_err());
+                assert!(Trace::parse(&format!("{text}F 1\n- recycle 1\n")).is_err());
+            }
+            _ => assert!(parsed.is_err()),
+        }
+    }
+}
+
+#[test]
+fn log_keys_and_extras_keep_utf16_units_and_distinguish_empty_dash_and_null() {
+    for (input, word) in [
+        (None, "-"),
+        (Some(""), "%"),
+        (Some("-"), "%002D"),
+        (Some("a-% ⛄🚀\n"), "a-%0025%0020%2603%D83D%DE80%000A"),
+    ] {
+        assert_eq!(log_string(input), word);
+        let text =
+            format!("{HEAD}- log 9 1 {word} 1 0 -1 0 - 0 0 0 00000000 00000001 {word} %D800\n");
+        assert_eq!(Trace::parse(&text).unwrap().to_string(), text);
+    }
+    for bad in ["%0", "%0a00", "%0041", "a%002D", "a%", "雪"] {
+        reject_row(
+            &format!("log 16 0 - 0 0 0 0 - 0 0 0 00000000 00000000 {bad} -"),
+            "extra:",
+        );
+    }
+}
+
+#[test]
+fn relative_rebases_every_object_and_buff_but_not_cards_tiles_or_buff_refs() {
+    let text = format!(
+        "{HEAD}- card 2 0 1 2 3
+- state 0 1 40 100
+- state 1 2 44 101
+- deploy 41 2 a 00000000 00000000 1
+- buff_new 41 101 42 k
+- buff_on 42 0
+- unblock_all 41 42,43
+- touch 44 P 2 0
+- aura_end 41 A 3 42:2,43:1
+- log 3 2 k 41 0 1 0 - 0 0 0 00000000 00000000 1 -
+- log 10 3 tile 41 0 0 1 k 43 0 1 00000000 00000000 - -
+- log 13 4 buff 0 0 0 0 - 0 0 0 00000000 00000000 - -
+"
+    );
+    let mut trace = Trace::parse(&text).unwrap();
+    relative(&mut trace.records);
+    assert_eq!(
+        trace.to_string(),
+        format!(
+            "{HEAD}- card 2 0 1 2 3
+- state 0 1 0 0
+- state 1 2 4 1
+- deploy 1 2 a 00000000 00000000 1
+- buff_new 1 1 2 k
+- buff_on 2 0
+- unblock_all 1 2,3
+- touch 4 P 2 0
+- aura_end 1 A 3 2:2,3:1
+- log 3 2 k 1 0 1 0 - 0 0 0 00000000 00000000 1 -
+- log 10 3 tile 41 0 0 1 k 3 0 1 00000000 00000000 - -
+- log 13 4 buff 0 0 0 0 - 0 0 0 00000000 00000000 - -
+"
+        )
+    );
+    for row in ["allocate 40 Enemy", "buff_off 41 99"] {
+        let mut bad = Trace::parse(&format!("{HEAD}- state 0 1 40 100\n- {row}\n")).unwrap();
+        assert!(std::panic::catch_unwind(move || relative(&mut bad.records)).is_err());
+    }
+}
+
+fn gzip(text: &str) -> Vec<u8> {
+    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+    gz.write_all(text.as_bytes()).unwrap();
+    gz.finish().unwrap()
+}
+
+#[test]
+fn gzip_replay_checks_members_count_and_each_failure_in_path_order() {
+    let dir = std::env::temp_dir().join(format!("trace-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let batch = dir.join("batch-0001");
+    fs::create_dir(&batch).unwrap();
+    let file = batch.join("a.trace.gz");
+    let bytes = gzip(FULL);
+    let mut crc = bytes.clone();
+    crc[bytes.len() - 8] ^= 1;
+    for damaged in [
+        &bytes[..bytes.len() - 1],
+        &crc,
+        &[bytes.as_slice(), b"junk"].concat(),
+        FULL.as_bytes(),
+        &[],
+    ] {
+        fs::write(&file, damaged).unwrap();
+        assert!(Trace::open(&file).is_err());
+    }
+    let (first, second) = FULL.split_at(20);
+    fs::write(&file, [gzip(first), gzip(second)].concat()).unwrap();
+    assert_eq!(Trace::open(&file).unwrap().to_string(), FULL);
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let run = |path: &Path, n| replay_all(path, n, &data, &prefabs);
+    assert!(run(&dir, 2).is_err());
+    let mut reference = Trace::parse("trace 3 other\nstage main_00-01\nrun seed=1\n").unwrap();
+    let stage = Run::load(&data, "main_00-01", &prefabs, &reference.header.input).unwrap();
+    let mut battle = BattleController::with_global_counter(1, 200);
+    battle.record_trace();
+    battle.start_replay(Arc::new(stage), true);
+    while battle.game().unwrap().checked_result().unwrap().is_none() {
+        assert!(battle.fixed_frame_cnt() < 10000);
+        battle.on_tick(|_, _| {});
+    }
+    reference.records = battle.trace().unwrap().to_vec();
+    relative(&mut reference.records);
+    fs::write(&file, gzip(&reference.to_string())).unwrap();
+    assert_eq!(run(&file, 1).unwrap(), [(file.clone(), None)]);
+    let mut changed = reference
+        .records
+        .iter_mut()
+        .filter_map(|r| match &mut r.event {
+            Event::Foot { offset, .. } => Some(offset),
+            _ => None,
+        });
+    changed.next().unwrap().1 ^= 1;
+    changed.next().unwrap().0 ^= 1;
+    let wrong = batch.join("b.trace.gz");
+    fs::write(&wrong, gzip(&reference.to_string())).unwrap();
+    let cut = dir.join("c.trace.gz");
+    fs::write(&cut, crc).unwrap();
+    let results = run(&dir, 3).unwrap();
+    assert_eq!(results[0], (file, None));
+    assert_eq!(results[1].0, wrong);
+    let failed = results[1].1.as_ref().unwrap();
+    assert_eq!(failed.matches("first for unit").count(), 2);
+    for part in ["offset.y", "offset.x", "other", prefabs.resource()] {
+        assert!(failed.contains(part), "{failed}");
+    }
+    assert_eq!(results[2].0, cut);
+    assert!(results[2].1.is_some());
+    fs::write(dir.join("unexpected"), b"").unwrap();
+    assert!(run(&dir, 3).is_err());
+    fs::remove_dir_all(&dir).unwrap();
 }

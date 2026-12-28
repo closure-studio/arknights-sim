@@ -123,7 +123,10 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
     let mut sources = Vec::new();
     for r in b.trace().unwrap() {
         match r.event {
-            Event::Draw { value, .. } => assert_eq!(drawn.replace(value), None),
+            Event::Draw { value, .. } => assert_eq!(
+                drawn.replace((f64::from_bits(value) as f32).to_bits()),
+                None
+            ),
             Event::Damage {
                 uid, source, after, ..
             } if uid == unit => {
@@ -321,7 +324,10 @@ fn a_heal_leaves_another_unit_in_the_place_of_its_target_alone() {
     let (mut b, spot, bubble) = heal_in_flight();
     let next = b.character(spot).clone();
     b.finish_me(bubble, Reason::Withdraw);
-    assert_eq!(b.allocate(PlayerSide::Default, Some(bubble)), bubble);
+    assert_eq!(
+        b.allocate(PlayerSide::Default, Some(bubble), "Character"),
+        bubble
+    );
     b.born(bubble, |b, id| b.place_character(id, next));
     let uid = b.instance_uid(bubble);
     assert!(arrivals(&mut b, uid).is_empty());
@@ -524,7 +530,10 @@ fn an_aura_enters_another_unit_in_the_place_of_one_that_has_left() {
     let mut next = b.character(rangers).clone();
     next.unit.buffs = Default::default();
     b.finish_me(rangers, Reason::Withdraw);
-    assert_eq!(b.allocate(PlayerSide::Default, Some(rangers)), rangers);
+    assert_eq!(
+        b.allocate(PlayerSide::Default, Some(rangers), "Character"),
+        rangers
+    );
     b.born(rangers, |b, id| b.place_character(id, next));
     let started = started(&mut b, |b| run_for(b, 1));
     assert_eq!(started, [(3, "moeshd_t_1[aura]".into())]);
@@ -698,9 +707,22 @@ fn changes(
 /// of his own talent at F4499.
 #[test]
 fn a_removal_by_key_ends_every_buff_with_it() {
-    let mut b = captured_battle(include_str!(
-        "../../../tests/references/93-p56b.0.main_01-01.trace"
-    ));
+    let mut b = captured_battle(
+        12,
+        "stage main_01-01
+run seed=78182649
+member 2147483784 char_381_bubble 1 1 0 0 0 7
+member 2147483796 char_284_spot 1 55 0 0 0 7
+member 2147483652 char_503_rang 0 30 0 0 -1 0
+op 412ffff5 0 2147483784 3 5 3
+op 41fd5546 0 2147483796 3 6 3
+op 42555548 2 2147483796 3 6 0
+op 42624436 1 2147483796 3 6 0
+op 427d5546 0 2147483652 2 6 3
+op 4301fff8 0 2147483796 3 6 3
+op 4312aaa2 2 2147483796 3 6 0
+",
+    );
     advance_until(&mut b, |b| b.fixed_frame_cnt() == 4499);
     let spot = b.operators().find(|&(id, _)| b.instance_uid(id) == 128);
     let spot = spot.unwrap().0;
@@ -708,7 +730,24 @@ fn a_removal_by_key_ends_every_buff_with_it() {
         assert!(b.remove_buff_by_key(spot, "spot_t_1"));
         assert!(!b.remove_buff_by_key(spot, "spot_t_1"));
     });
-    assert_eq!(rows, ["off 114", "off 115"]);
+    let base = b
+        .trace()
+        .unwrap()
+        .iter()
+        .find_map(|r| match r.event {
+            Event::State {
+                from: 0,
+                to: 1,
+                buffs,
+                ..
+            } => Some(buffs),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        rows,
+        [format!("off {}", base + 114), format!("off {}", base + 115)]
+    );
     let mut buffs = b.unit(spot).buffs.iter();
     assert!(buffs.all(|buff| buff.data.key != "spot_t_1"));
 }

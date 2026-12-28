@@ -53,6 +53,10 @@ impl ObjectPtr {
         self.valid_allocation(battle).map(|(id, _)| id)
     }
 
+    pub(crate) fn cached_uid(self) -> u32 {
+        self.0.map_or(0, |(_, uid)| uid.get())
+    }
+
     /// ObjectPtr.instanceUid (RVA 0x7F99594) returns 0 for null or stale pointers.
     pub fn instance_uid(self, battle: &BattleController) -> u32 {
         self.valid_allocation(battle)
@@ -72,6 +76,7 @@ enum Content {
 
 #[derive(Clone)]
 struct BObject {
+    class: &'static str,
     content: Content,
     // Only None is reusable: a counter wrap allocates Some(0).
     instance_uid: Option<u32>,
@@ -174,7 +179,12 @@ impl BattleController {
     }
 
     /// BObject.OnAllocate (RVA 0x273C1C8) and Reset (RVA 0x273BDD8).
-    pub fn allocate(&mut self, player_side: PlayerSide, reuse: Option<InstanceId>) -> InstanceId {
+    pub fn allocate(
+        &mut self,
+        player_side: PlayerSide,
+        reuse: Option<InstanceId>,
+        class: &'static str,
+    ) -> InstanceId {
         let manager = &mut self.object_manager;
         if let Some(id) = reuse {
             assert!(
@@ -185,6 +195,7 @@ impl BattleController {
 
         manager.global_counter = manager.global_counter.wrapping_add(1);
         let object = BObject {
+            class,
             content: Content::Plain(player_side, None),
             instance_uid: Some(manager.global_counter),
             borned: false,
@@ -211,6 +222,12 @@ impl BattleController {
             return;
         }
         let uid = self.instance_uid(id);
+        if self.trace().is_some() {
+            self.record(Event::Allocate {
+                uid,
+                class: self.object_manager.instances[id.0].class.into(),
+            });
+        }
         let objects = &self.object_manager.objects;
         let index = objects
             .iter()
@@ -236,24 +253,8 @@ impl BattleController {
         self.object_manager.instances[id.0].borned = true;
     }
 
-    pub(super) fn has_live_numbers(&self) -> bool {
-        self.object_manager
-            .instances
-            .iter()
-            .any(|o| o.instance_uid.is_some())
-    }
     pub(super) fn reserve_units(&mut self, n: usize) {
         self.object_manager.instances.reserve(n);
-    }
-    /// The trace header identifies StartGame, after NONE allocations, not the initial counter.
-    pub(in crate::engine) fn anchor_counter(&mut self, counter: u32) {
-        let objects = &mut self.object_manager;
-        assert!(objects.instances.iter().all(|o| o.instance_uid.is_none()));
-        assert!(
-            objects.global_counter <= counter,
-            "StartGame precedes the last loading allocation"
-        );
-        objects.global_counter = counter;
     }
 
     pub(crate) fn is_character(&self, id: InstanceId) -> bool {

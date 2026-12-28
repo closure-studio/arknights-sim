@@ -1,4 +1,4 @@
-use super::{ActionRef, Arg, B, BattleEvent, Done, Event, Fp, I, Sid};
+use super::{ActionRef, Arg, B, BattleEvent, Done, Fp, I, Sid};
 use crate::engine::{ObjectPtr, PlayerSide};
 use crate::entity::cursor::{At, Cursor, CursorOptions, Slot};
 use crate::math::{Vec2, is_zero, norm};
@@ -29,10 +29,7 @@ impl B {
         from: Option<crate::stage::GridPosition>,
     ) {
         let old = from.map(|p| self.routes_mut().set_start(&route, p));
-        let id = self.allocate(PlayerSide::Default, None);
-        self.record(Event::Allocate {
-            uid: self.instance_uid(id),
-        });
+        let id = self.allocate(PlayerSide::Default, None, "PreviewCursor");
         let data = &self.stage().routes.get(&route).data;
         let position = data.start.center();
         let mut cursor = Cursor::new(

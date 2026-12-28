@@ -13,7 +13,7 @@ use super::coroutine::CoroutineSimulator;
 use super::event::FixedEvents;
 use super::heap::Heap;
 use super::object::ObjectManager;
-use super::random::{Dice, PrdCounter, PrdKey};
+use super::random::{PrdCounter, PrdKey};
 use super::{
     BattleEvent, BuffEvent, CoroutineHost, EventPool, Fp, GameMode, InstanceId, LegacyRandom,
     Phase, PlayerSide, Tweens,
@@ -193,9 +193,12 @@ pub enum GameResult {
 pub struct SchedulerCounts {
     pub wave_enemies: usize,
     pub final_enemies: usize,
+    pub blocking: i32,
     pub spawned_enemies_cnt: u32,
     pub spawned_waves_cnt: u32,
     pub finished_enemies_cnt: u32,
+    pub killed: i32,
+    pub valid_missed: i32,
 }
 
 /// The first mode a battle tried to enter but could not execute.
@@ -276,7 +279,6 @@ pub struct Game {
     players: player::Players,
     attack_ranges: Vec<target::AttackTiles>,
     operations: operation::Operations,
-    loading: bool,
     pub(crate) inputs: Arc<crate::parts::mode::Inputs>,
     pub(crate) node_values: Vec<(Arc<dyn super::action::ActionNode>, Fp)>,
     slots: std::collections::BTreeMap<(i32, i32), Vec<super::ObjectPtr>>,
@@ -340,7 +342,7 @@ pub struct BattleController {
     remote: Remote,
     game: Option<Game>,
     records: Option<Vec<Record>>,
-    pub(super) phase: Option<Phase>,
+    phase: Option<Phase>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
     fixed_play_time_float: f32,
@@ -358,8 +360,6 @@ pub struct BattleController {
     pub(super) inactive_players: HashSet<PlayerSide>,
     /// The UID of the last buff, as Buff.OnAllocate 27440F4 counts them.
     buff_counter: u32,
-    // extract::buff_records numbers from the last add54 before StartGame, not the allocator.
-    trace_buff_base: u32,
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
     pub(super) context: Call<Context>,
@@ -426,7 +426,6 @@ impl BattleController {
             fixed_events: FixedEvents::default(),
             inactive_players: HashSet::new(),
             buff_counter: 0,
-            trace_buff_base: 0,
             finished_buffs: Vec::new(),
             context: Call::default(),
             events: EventPool::default(),
@@ -448,23 +447,46 @@ impl BattleController {
         self.remote = remote;
     }
 
-    /// A trace starts at StartGame, so it must be requested before.
+    /// Start recording before loading the battle, including card transitions in NONE.
     pub fn record_trace(&mut self) {
         assert!(self.game.is_none(), "record_trace called after start_game");
         self.records = Some(Vec::new());
+        self.random_imp.log = Some(Vec::new());
     }
 
     pub fn trace(&self) -> Option<&[Record]> {
         self.records.as_deref()
     }
 
-    pub(crate) fn record(&mut self, mut event: Event) {
-        if self.loading() {
-            if let Event::BuffOn { buff, .. } = &event {
-                self.trace_buff_base = *buff;
-            }
-        } else if let Event::BuffOn { buff, .. } | Event::BuffOff { buff, .. } = &mut event {
-            *buff = buff.wrapping_sub(self.trace_buff_base);
+    pub(crate) fn take_trace(&mut self) -> Option<Vec<Record>> {
+        self.flush_random();
+        self.records.take()
+    }
+
+    pub(super) fn set_phase(&mut self, phase: Option<Phase>) {
+        self.flush_random();
+        self.phase = phase;
+    }
+
+    fn flush_random(&mut self) {
+        if self.random_imp.log.as_ref().is_none_or(Vec::is_empty) {
+            return;
+        }
+        let live = !self.in_none_state();
+        let events = self.random_imp.log.as_mut().unwrap().drain(..);
+        if let Some(records) = self.records.as_mut().filter(|_| live) {
+            records.extend(events.map(|event| Record {
+                frame: self.fixed_frame_cnt,
+                phase: self.phase,
+                event,
+            }));
+        }
+    }
+
+    pub(crate) fn record(&mut self, event: Event) {
+        self.flush_random();
+        if self.in_none_state() && !matches!(event, Event::State { .. } | Event::Card { .. }) {
+            return;
         }
         if let Some(records) = &mut self.records {
             records.push(Record {
@@ -488,28 +510,12 @@ impl BattleController {
         self.begin_play();
     }
 
-    pub(crate) fn start_recording_at(&mut self, run: Arc<Run>, counter: u32) -> Result<(), u32> {
-        self.assemble(run, true, true);
-        if self.global_counter() > counter
-            || self.has_live_numbers() && self.global_counter() != counter
-        {
-            return Err(self.global_counter());
-        }
-        if self.global_counter() != counter {
-            self.anchor_counter(counter);
-        }
-        self.begin_play();
-        Ok(())
-    }
-
-    pub(super) fn loading(&self) -> bool {
-        self.game.as_ref().is_some_and(|g| g.loading)
-    }
-
     pub(super) fn reset_streams(&mut self) {
         let mut seed = self.seed;
         self.mode.clone().init(self, &mut seed);
+        let log = self.random_imp.log.take();
         self.random_imp = LegacyRandom::new(seed);
+        self.random_imp.log = log;
         self.mode
             .on_important_random_reset(seed, &mut self.random_imp);
         self.random_trivial = LegacyRandom::new(seed);
@@ -531,7 +537,6 @@ impl BattleController {
             players: player::Players::new(&run),
             attack_ranges: Vec::new(),
             operations: operation::Operations::new(replay),
-            loading: true,
             node_values: vec![],
             slots: Default::default(),
             sp_groups: Vec::new(),
@@ -581,7 +586,6 @@ impl BattleController {
         self.predefined(None, true);
         self.post_init_environments();
         mode.on_post_init(self);
-        self.running_game().loading = false;
     }
 
     fn begin_play(&mut self) {
@@ -780,34 +784,20 @@ impl BattleController {
         &mut self.random_imp
     }
 
-    /// [`LegacyRandom::dice`] with `randomImp`. `consumer` names what asks.
-    pub(crate) fn dice(&mut self, probability: f32, consumer: &str) -> bool {
-        let dice = self.random_imp.dice(probability);
-        self.record_draw(dice, consumer)
+    pub(crate) fn dice(&mut self, probability: f32) -> bool {
+        let hit = self.random_imp.dice(probability).hit;
+        self.flush_random();
+        hit
     }
 
     /// [`LegacyRandom::dice_prd`] with `randomImp` and the failures of this battle.
-    pub fn dice_prd(
-        &mut self,
-        key: PrdKey,
-        base: f32,
-        max_multiplier: i32,
-        consumer: &str,
-    ) -> bool {
-        let random = &mut self.random_imp;
-        let dice = random.dice_prd(&mut self.prd_counter, key, base, max_multiplier);
-        self.record_draw(dice, consumer)
-    }
-
-    fn record_draw(&mut self, dice: Dice, consumer: &str) -> bool {
-        if let Some(value) = dice.drawn {
-            self.record(Event::Draw {
-                index: self.random_imp.drawn - 1,
-                value: value.to_bits(),
-                consumer: consumer.into(),
-            });
-        }
-        dice.hit
+    pub fn dice_prd(&mut self, key: PrdKey, base: f32, max_multiplier: i32) -> bool {
+        let hit = self
+            .random_imp
+            .dice_prd(&mut self.prd_counter, key, base, max_multiplier)
+            .hit;
+        self.flush_random();
+        hit
     }
 
     /// BattleController.get_randomTrivial (RVA 0x26C8A44).
@@ -817,6 +807,7 @@ impl BattleController {
 
     /// The head of BattleController.OnTick (RVAs 0x26D9368–0x26D9454). Returns the step of the frame.
     pub(super) fn advance_clock(&mut self) -> Fp {
+        self.flush_random();
         let dt = self.delta_play_time_fp;
         self.fixed_frame_cnt = self.fixed_frame_cnt.wrapping_add(1);
         self.build_count = 0;

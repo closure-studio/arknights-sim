@@ -5,12 +5,16 @@ use crate::engine::{
 };
 use crate::entity::{AbilityRef, Contacts, PartRef, Toucher};
 use crate::math::Vec2;
+use crate::trace::Event;
 
 impl BattleController {
     pub(crate) fn watch_range(&mut self, a: &AbilityRef, range: &RangeRef) {
         self.unwatch_range(a);
+        let id = self.ability_owner(a);
+        let index = self.unit(id).aura_attachments;
+        self.unit_mut(id).aura_attachments += 1;
         let owner = Toucher::Aura(a.clone(), range.clone());
-        self.contacts.push(Contacts::new(owner));
+        self.contacts.push(Contacts::new(owner, index));
     }
     pub(crate) fn unwatch_range(&mut self, a: &AbilityRef) {
         self.contacts
@@ -18,12 +22,40 @@ impl BattleController {
     }
     /// The colliders of a part meet others until its projectile goes.
     pub(crate) fn watch_part(&mut self, me: PartRef) {
-        self.contacts.push(Contacts::new(Toucher::Part(me)));
+        self.contacts
+            .push(Contacts::new(Toucher::Part(me), me.index as u32));
     }
     pub(in crate::engine::battle) fn unwatch_shot(&mut self, id: InstanceId) {
         self.contacts
             .retain(|c| !matches!(&c.owner, Toucher::Part(own) if own.projectile == id));
     }
+    /// Watches append in attachment order. A dead target's cached ID survives recycling.
+    pub fn aura_rows(&self, id: InstanceId) -> Vec<Event> {
+        let mut rows = Vec::new();
+        for watch in &self.contacts {
+            let Toucher::Aura(a, _) = &watch.owner else {
+                continue;
+            };
+            let ability = self.ability(a);
+            if watch.inside.is_empty() || ability.owner.lock(self) != Some(id) {
+                continue;
+            }
+            let mut targets: Vec<_> = watch
+                .inside
+                .iter()
+                .map(|&(ptr, n)| (ptr.cached_uid(), n as u32))
+                .collect();
+            targets.sort_unstable_by_key(|&(uid, _)| uid);
+            rows.push(Event::AuraEnd {
+                uid: self.instance_uid(id),
+                class: ability.name.into(),
+                index: watch.index,
+                targets,
+            });
+        }
+        rows
+    }
+
     pub(crate) fn aura_units(&self) -> Vec<InstanceId> {
         self.tables().all().to_vec()
     }
@@ -152,6 +184,40 @@ impl BattleController {
             }
         }
     }
+}
+
+#[test]
+fn aura_end_uses_attachment_order_and_cached_sorted_ids() {
+    let (mut b, owner, other) = crate::engine::battle::talent_tests::neighbours();
+    let (a, range, index) = b
+        .contacts
+        .iter()
+        .find_map(|watch| match &watch.owner {
+            Toucher::Aura(a, range) if b.ability_owner(a) == owner => {
+                Some((a.clone(), range.clone(), watch.index))
+            }
+            _ => None,
+        })
+        .unwrap();
+    b.unwatch_range(&a);
+    b.watch_range(&a, &range);
+    assert!(b.aura_rows(owner).is_empty());
+    let stale = b.allocate(crate::engine::PlayerSide::Default, None, "BObject");
+    let target = ObjectPtr::new(&b, stale);
+    let last = b.instance_uid(stale);
+    b.recycle(stale);
+    let first = ObjectPtr::new(&b, other);
+    let watch = b.contacts.last_mut().unwrap();
+    watch.inside = vec![(target, 2), (first, 1)];
+    assert_eq!(
+        b.aura_rows(owner),
+        [Event::AuraEnd {
+            uid: b.instance_uid(owner),
+            class: b.ability(&a).name.into(),
+            index: index + 1,
+            targets: vec![(b.instance_uid(other), 1), (last, 2)],
+        }]
+    );
 }
 
 /// Whether a collider, turned with its body by this angle, overlaps the box around `at` with half of its size.

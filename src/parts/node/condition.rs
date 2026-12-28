@@ -507,7 +507,7 @@ impl ActionNode for Condition {
     ) -> bool {
         match self {
             // 32859B4, 29CEA88, 3B38F08.
-            Self::Dice(key) => b.dice(b.fp(board, key, 0.).as_float(), "Dice"),
+            Self::Dice(key) => b.dice(b.fp(board, key, 0.).as_float()),
             // 32CE9E4: not Unit.stunned(), which also tests STUNNED_NO_AMPLIFY_DAMAGE.
             Self::Flag(who, flag, unset) => b
                 .action_target(s, *who)

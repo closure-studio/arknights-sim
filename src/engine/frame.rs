@@ -138,13 +138,13 @@ impl BattleController {
         let dt = self.advance_clock();
         for (step, phase) in FrameStep::ALL {
             if let Some(phase) = phase {
-                self.phase = Some(phase);
+                self.set_phase(Some(phase));
                 callback(self, TickEvent::Phase(phase));
             }
             self.run_step(step, dt, &mut callback);
         }
         self.empty_slots();
-        self.phase = None;
+        self.set_phase(None);
     }
 
     /// `dt` is the step that the frame took at its head. An object may scale its own copy of it.

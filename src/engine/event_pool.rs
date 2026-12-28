@@ -369,7 +369,7 @@ mod tests {
 
     fn battle() -> (BattleController, InstanceId, Log) {
         let mut battle = BattleController::new(0);
-        let unit = battle.allocate(crate::engine::PlayerSide::Default, None);
+        let unit = battle.allocate(crate::engine::PlayerSide::Default, None, "BObject");
         (battle, unit, Log::default())
     }
 

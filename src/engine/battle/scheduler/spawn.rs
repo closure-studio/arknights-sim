@@ -39,7 +39,7 @@ impl B {
         let key = entry.prefab_key.clone();
         let mut delay = 0.;
         let mut valid_count = Some(1);
-        if let Some(id) = mode.allocate_enemy(self, &key) {
+        if let Some(id) = mode.allocate_enemy(self, spec.name) {
             let kept = self
                 .running_game()
                 .pooled
@@ -155,7 +155,7 @@ impl B {
         };
         let snapshot = self.scheduler(s).snapshot;
         let prefab_key = item.entry.prefab_key.clone();
-        let Some(id) = mode.allocate_enemy(self, &prefab_key) else {
+        let Some(id) = mode.allocate_enemy(self, item.spec.name) else {
             self.spawn_error(key);
             return None;
         };

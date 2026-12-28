@@ -642,12 +642,8 @@ impl BattleController {
             .character_pool
             .get_mut(&d.member.character)
             .and_then(Vec::pop);
-        let id = self.allocate(b.side, spare.as_ref().map(|s| s.0));
+        let id = self.allocate(b.side, spare.as_ref().map(|s| s.0), d.name);
         let kept = spare.map(|s| s.1).unwrap_or_default();
-        let uid = self.instance_uid(id);
-        if !b.dummy {
-            self.record(Event::Allocate { uid });
-        }
         let mut panel = d.panel;
         panel.set(Attribute::Cost, Fp::from(b.price));
         let side = d.token.as_ref().map_or(BattleSide::Ally, |t| t.side);

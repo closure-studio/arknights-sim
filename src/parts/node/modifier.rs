@@ -247,7 +247,7 @@ impl ActionNode for Evade {
             return false;
         }
         let share = battle.fp(board, "prob", 0.);
-        if !battle.dice(share.as_float(), "evade") {
+        if !battle.dice(share.as_float()) {
             return false;
         }
         // 31D8E68: a hit that ignores its misses goes on, and nobody hears of one.

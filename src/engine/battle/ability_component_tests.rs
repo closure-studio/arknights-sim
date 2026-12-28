@@ -697,7 +697,7 @@ fn one_accuracy_roll_is_shared_by_every_target_and_spell() {
             }
             assert_eq!(draws(&mut b), [main + rolls, trivial, map]);
         }
-        assert!(b.dice(1., "test"));
+        assert!(b.dice(1.));
         assert_eq!(b.random_trivial().uniform(&[7]), Some(&7));
         assert_eq!(draws(&mut b), [main + rolls + 1, trivial, map]);
         assert_eq!(b.random_trivial().uniform_with_weight(&[1.]), Some(0));
@@ -1132,7 +1132,7 @@ fn multiple_colliders_only_notify_on_zero_crossings() {
     let (b, id) = owner();
     let a = b.channel(id, Channel::Attack).unwrap();
     let range = b.unit(id).ranges.first().unwrap().clone();
-    let mut watch = Contacts::new(Toucher::Aura(a, range));
+    let mut watch = Contacts::new(Toucher::Aura(a, range), 0);
     let ptr = ObjectPtr::new(&b, id);
     let events: Vec<_> = [0, 1, 2, 1, 0, 0]
         .into_iter()

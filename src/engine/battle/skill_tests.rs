@@ -12,9 +12,34 @@ const BUBBLE: &str = "char_381_bubble";
 const CARDIGAN: &str = "char_209_ardign";
 const CROISSANT: &str = "char_201_moeshd";
 const HUNG: &str = "char_226_hmau";
-const REFERENCE: &str = include_str!("../../../tests/references/70-p54.0.main_00-01.trace");
+const REFERENCE: &str = "stage main_00-01
+run seed=78182649
+member 2147483695 char_284_spot 0 1 152 0 0 1
+member 2147483784 char_381_bubble 0 1 380 0 0 1
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
+op 40bffff4 0 2147483695 2 2 1
+op 41baaa9f 0 2147483784 2 3 1
+op 41f26657 0 2147483652 1 2 1
+op 4200665e 2 2147483695 2 2 0
+op 4224aaa0 0 2147483667 1 3 0
+";
 /// 80-p55 battle 2: Steward is UID 607, Croissant 633 and Hung 667.
-const REPLACED: &str = include_str!("../../../tests/references/80-p55.2.main_01-01.trace");
+const REPLACED: &str = "stage main_01-01
+run seed=78182649
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483784 char_381_bubble 0 1 380 0 0 1
+member 2147483798 char_210_stward 0 1 0 0 0 1
+member 2147483800 char_201_moeshd 0 1 0 0 0 1
+member 2147483799 char_226_hmau 0 1 0 0 0 1
+op 3f7ffff0 0 2147483652 2 6 3
+op 4185554d 0 2147483784 3 5 3
+op 4205554d 0 2147483798 4 6 3
+op 42515548 0 2147483800 3 6 3
+op 42795546 2 2147483784 3 5 0
+op 4289fff7 0 2147483799 3 4 3
+op 42affff5 1 2147483798 4 6 0
+";
 /// 15 s in raw, and what a tick leaves of them (71-p54c battle 0 #46370, #46454).
 const LIFETIME: i64 = 64_424_509_440;
 const NEXT: i64 = 64_281_344_000;
@@ -82,8 +107,7 @@ fn charged(character: &str, ops: &[(u32, u8)]) -> (BattleController, InstanceId)
 /// 70-p54 battle 0 with its SKILL at `frame`, of the member on `line`, or without it.
 fn captured(cast: Option<(u32, &str)>) -> BattleController {
     const SKILL: &str = "op 4200665e 2 2147483695 2 2 0\n";
-    let (mut head, body) = REFERENCE.split_once("F 0\n").unwrap();
-    let without = head.replace(SKILL, "");
+    let without = REFERENCE.replace(SKILL, "");
     let with = cast.map(|(frame, member)| {
         let stamp = frame as f32 / 30.;
         let of = |line: &&str| {
@@ -98,8 +122,7 @@ fn captured(cast: Option<(u32, &str)>) -> BattleController {
         lines.insert(at, &row);
         lines.join("\n") + "\n"
     });
-    head = with.as_ref().unwrap_or(&without);
-    captured_battle(&format!("{head}F 0\n{body}"))
+    captured_battle(10, with.as_ref().unwrap_or(&without))
 }
 
 pub(super) fn fill(b: &mut BattleController, id: InstanceId) {
@@ -114,7 +137,7 @@ pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
     let header = Header {
         stage_id: "s".into(),
         seed: 0,
-        counter: 0,
+        resource: "test".into(),
         input: Input::default(),
     };
     let records = records.cloned().collect();
@@ -138,10 +161,11 @@ pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
             "char_finish",
             "die",
         ];
-        let shown = shown.contains(&words[1]) && words[2] == uid.to_string();
-        shown.then(|| format!("{frame} {line}"))
+        let shown =
+            shown.contains(&words[1].trim_start_matches("old_")) && words[2] == uid.to_string();
+        shown.then(|| format!("{frame} {}", line.replacen(" old_", " ", 1)))
     };
-    text.lines().skip(2).filter_map(row).collect()
+    text.lines().skip(3).filter_map(row).collect()
 }
 
 /// `sp52` of 60-p53, 70-p54 and 71-p54c, battle 0: every change of the SP of UID 14 (Spot, F180)
@@ -166,7 +190,7 @@ fn sp_changes_in_the_captured_frames() {
         let bubble = gains(&[(730, 1000), (1031, 2051)], 0);
         count += spot.len() + bubble.len();
 
-        let mut b = captured_battle(&REFERENCE.replace("op 4200665e", &format!("op {word}")));
+        let mut b = captured_battle(10, &REFERENCE.replace("op 4200665e", &format!("op {word}")));
         let mut seen: [Vec<(u32, i32, i64)>; 2] = [vec![], vec![]];
         let mut last = [15 << 32, 0];
         while b.game().unwrap().result().is_none() {
@@ -671,7 +695,7 @@ fn unit(b: &BattleController, uid: u32) -> InstanceId {
 
 /// 80-p55 battle 2 after `frame`.
 pub(super) fn replaced(frame: u32) -> BattleController {
-    let mut b = captured_battle(REPLACED);
+    let mut b = captured_battle(581, REPLACED);
     run_to(&mut b, frame);
     b
 }
@@ -867,7 +891,7 @@ fn sp_follow_the_captured_launches_and_hits() {
     croissant.push((3972, 3, 0));
     croissant.extend(times(4603, 10));
 
-    let mut b = captured_battle(REPLACED);
+    let mut b = captured_battle(581, REPLACED);
     let mut seen: [Vec<(u32, i32, i64)>; 3] = Default::default();
     let mut last = [0; 3];
     while b.game().unwrap().result().is_none() {

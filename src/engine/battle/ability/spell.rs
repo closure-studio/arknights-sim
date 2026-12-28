@@ -288,7 +288,7 @@ impl BattleController {
                     continue;
                 }
             }
-            if extra.probability >= 0. && !self.dice(extra.probability, "AbilityAttachment") {
+            if extra.probability >= 0. && !self.dice(extra.probability) {
                 continue;
             }
             for data in extra.buffs.iter() {

@@ -1,37 +1,39 @@
 use arknights_sim::stage::{GameData, PrefabData};
-use arknights_sim::trace::{Trace, replay};
+use arknights_sim::trace::replay_all;
 use std::error::Error;
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-fn check(path: &Path, data: &GameData, prefabs: &PrefabData) -> Result<(), Box<dyn Error>> {
-    let reference = Trace::parse(&fs::read_to_string(path)?)?;
-    Ok(replay(&reference, data, prefabs)?)
-}
-
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (root, dir, cases) = match args.as_slice() {
-        [root, dir, cases @ ..] if !cases.is_empty() => (root, dir, cases),
-        _ => {
-            return Err(
-                "usage: stage_replay <data root> <prefab data dir> <reference.trace>...".into(),
-            );
-        }
-    };
+    let (root, dir, path, expected) =
+        match args.as_slice() {
+            [root, dir, path, count] => (
+                root,
+                dir,
+                path,
+                count.to_str().ok_or("invalid count")?.parse()?,
+            ),
+            [root, dir, path] if Path::new(path).is_file() => (root, dir, path, 1),
+            _ => return Err(
+                "usage: stage_replay <data> <prefab_data> <directory> <count> | <file.trace.gz>"
+                    .into(),
+            ),
+        };
     let data = GameData::open(Path::new(root))?;
     let prefabs = PrefabData::open(Path::new(dir))?;
-    let mut status = ExitCode::SUCCESS;
-    for case in cases {
-        let path = Path::new(case);
-        match check(path, &data, &prefabs) {
-            Ok(()) => println!("{}: no difference", path.display()),
-            Err(error) => {
-                println!("{}: {error}", path.display());
-                status = ExitCode::FAILURE;
-            }
+    let results = replay_all(Path::new(path), expected, &data, &prefabs)?;
+    let mut passed = 0;
+    for (path, error) in results {
+        match error {
+            Some(error) => eprintln!("{}: {error}", path.display()),
+            None => passed += 1,
         }
     }
-    Ok(status)
+    println!("{passed} of {expected} without difference");
+    Ok(if passed == expected {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }

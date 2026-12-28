@@ -167,9 +167,7 @@ pub(super) fn fire(
 /// launch of 94-p56c battle 4 (seq 2475249). Her back has the point 2 ulp above that of her front.
 #[test]
 fn the_point_of_a_hit_follows_the_face_and_the_side() {
-    let mut b = captured_battle(include_str!(
-        "../../../tests/references/94-p56c.4.wk_armor_2.trace"
-    ));
+    let mut b = captured_battle(573, super::target_tests::C4);
     while b.fixed_frame_cnt() < 1445 {
         b.on_tick(|_, _| {});
     }
@@ -229,9 +227,15 @@ fn a_shot_follows_its_target_through_a_turn() {
             "{frame}"
         );
     }
-    let mut b = captured_battle(include_str!(
-        "../../../tests/references/95-p56d.0.main_04-02.trace"
-    ));
+    let mut b = captured_battle(
+        7,
+        "stage main_04-02
+run seed=78182649
+member 2147483801 char_143_ghost 1 1 0 0 1 1
+op 413ffff4 0 2147483801 4 7 3
+op 422d554a 2 2147483801 4 7 0
+",
+    );
     for (frame, z) in [(1391, 0xbe7f_97d0_u32), (1392, 0xbe7f_97d1)] {
         while b.fixed_frame_cnt() < frame {
             b.on_tick(|_, _| {});
@@ -282,8 +286,9 @@ fn first_flight(b: &mut BattleController, frame: u32, uid: u32, clip: &str) -> (
 fn a_front_only_attack_and_a_two_face_attack_use_their_own_muzzles() {
     // 120-r2b:3, seq 343679 and 345278. Same shooter and target, different directions.
     let mut b = captured_battle(
+        337,
         "stage main_04-02
-run seed=78182649 counter=337
+run seed=78182649
 member 2147483881 char_4109_baslin 2 80 0 0 0 7
 member 2147483870 char_136_hsguma 2 90 0 0 1 7
 member 2147483882 char_135_halo 2 80 0 0 1 7
@@ -313,8 +318,9 @@ op 4305fff8 0 2147483884 3 7 3
 fn a_front_only_attack_launches_from_its_muzzle_at_the_moving_target() {
     // 120-r2a:8, seq 1053264.
     let mut b = captured_battle(
+        1477,
         "stage main_04-02
-run seed=78182649 counter=1477
+run seed=78182649
 member 2147483823 char_496_wildmn 2 80 0 0 1 7
 member 2147483852 char_431_ashlok 2 80 0 0 0 7
 member 2147483819 char_230_savage 2 80 0 0 0 7
@@ -357,9 +363,7 @@ fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     assert!((b.shot(shot).position[0] - expected).abs() < 2e-4);
     // 57-refs battle 0: the slime 155 turns at F3332 under the arrow 166, whose aim it does not
     // change, for its point is in the axis.
-    let mut b = captured_battle(include_str!(
-        "../../../tests/references/57-refs.0.main_01-01.trace"
-    ));
+    let mut b = captured_battle(12, MAIN_01_01);
     let mut turned = 0;
     while b.fixed_frame_cnt() < 3340 {
         b.on_tick(|_, _| {});
@@ -397,7 +401,7 @@ fn before_rounding(b: &mut BattleController, frame: u32, uid: u32) -> [u32; 3] {
 
 #[test]
 fn raised_left_arrow() {
-    let mut b = captured_battle(MAIN_01_01);
+    let mut b = captured_battle(274, MAIN_01_01);
     // 41-p51-b battle 2, F4086 and F4088, UID 479: rise and retimed descent.
     assert_eq!(
         before_rounding(&mut b, 4086, 479),
@@ -413,7 +417,7 @@ fn raised_left_arrow() {
 fn short_mocock_shot() {
     // 41-p51-b battle 2, F2687, UID 397: below the raise threshold, targeting a skin.
     assert_eq!(
-        before_rounding(&mut captured_battle(MAIN_01_01), 2687, 397),
+        before_rounding(&mut captured_battle(274, MAIN_01_01), 2687, 397),
         [1084025522, 1079030772, 3197237101]
     );
 }
@@ -422,7 +426,7 @@ fn short_mocock_shot() {
 fn flipped_muzzle() {
     // 41-p51-b battle 2, F4595, UID 504: back face, left.
     assert_eq!(
-        before_rounding(&mut captured_battle(MAIN_01_01), 4595, 504),
+        before_rounding(&mut captured_battle(274, MAIN_01_01), 4595, 504),
         [1084855828, 1075786062, 3208339801]
     );
 }
@@ -430,9 +434,16 @@ fn flipped_muzzle() {
 #[test]
 fn skin_roll() {
     // 19-sB battle 2, F387, UID 282: FaceSwitcher roll changes the launch point.
-    let mut b = captured_battle(include_str!(
-        "../../../tests/references/19-sB.2.main_01-09.trace"
-    ));
+    let mut b = captured_battle(
+        274,
+        "stage main_01-09
+run seed=78182649
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
+op 3f7ffff0 0 2147483652 2 6 0
+op 411ffff6 0 2147483667 2 5 0
+",
+    );
     assert_eq!(
         before_rounding(&mut b, 387, 282),
         [1085526252, 1076575917, 3209082410]

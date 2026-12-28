@@ -486,8 +486,9 @@ mod tests {
     #[test]
     fn volume_skips_oversize_and_equal_buckets_use_uid() {
         let mut battle = BattleController::new(0);
-        let ids: [InstanceId; 4] =
-            std::array::from_fn(|_| battle.allocate(crate::engine::PlayerSide::Default, None));
+        let ids: [InstanceId; 4] = std::array::from_fn(|_| {
+            battle.allocate(crate::engine::PlayerSide::Default, None, "BObject")
+        });
         let candidate = |index: usize, distance, volume| {
             let id = ids[index - 1];
             Candidate {

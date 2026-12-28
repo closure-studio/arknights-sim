@@ -11,7 +11,18 @@ use crate::stage::SpSource;
 use crate::trace::Trace;
 use serde_json::json;
 
-const C4: &str = include_str!("../../../tests/references/94-p56c.4.wk_armor_2.trace");
+pub(super) const C4: &str = "stage wk_armor_2
+run seed=78182649
+member 2147483651 char_500_noirc 0 30 0 0 -1 0
+member 2147483654 char_126_shotst 1 1 0 0 1 7
+member 2147483700 char_281_popka 1 1 0 0 0 7
+op 40fffff0 0 2147483651 5 3 3
+op 418bfff7 0 2147483654 4 3 0
+op 4216aaa1 0 2147483700 6 4 3
+op 423ffff4 2 2147483654 4 3 0
+op 429d554c 2 2147483700 6 4 0
+op 42a2aaa0 2 2147483654 4 3 0
+";
 const METEOR: u32 = 580;
 const POPUKAR: u32 = 606;
 /// The enemies in Meteor's range, the oldest first.
@@ -33,7 +44,7 @@ fn run_to(b: &mut BattleController, frame: u32) {
 
 /// The captured battle after the update of `frame`.
 fn at(frame: u32) -> BattleController {
-    let mut b = captured_battle(C4);
+    let mut b = captured_battle(573, C4);
     run_to(&mut b, frame);
     b
 }
@@ -333,7 +344,7 @@ fn the_buff_of_a_shot_outlives_the_shooter() {
 /// that of S1 1563368098304 (seq 1601986-2001), since its own debuff comes first.
 #[test]
 fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
-    let mut head = Trace::parse(C4).unwrap().header;
+    let mut head = Trace::parse(&format!("trace 3 test\n{C4}")).unwrap().header;
     let meteor = &mut head.input.squad[1];
     assert_eq!((&*meteor.character, meteor.skill), ("char_126_shotst", 1));
     let card = meteor.card;

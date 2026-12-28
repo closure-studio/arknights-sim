@@ -207,9 +207,12 @@ impl Game {
         SchedulerCounts {
             wave_enemies: s.wave_enemies.len(),
             final_enemies: s.final_enemies.len(),
+            blocking: s.blocking,
             spawned_enemies_cnt: s.serial,
             spawned_waves_cnt: s.completed_waves as u32,
             finished_enemies_cnt: s.counts.finished as u32,
+            killed: s.counts.killed,
+            valid_missed: s.counts.missed,
         }
     }
 }

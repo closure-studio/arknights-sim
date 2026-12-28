@@ -14,15 +14,17 @@ pub(crate) enum Toucher {
 #[derive(Clone)]
 pub(crate) struct Contacts {
     pub owner: Toucher,
+    pub index: u32,
     /// Whether a projectile touches the frame around the map.
     pub border: bool,
-    inside: Vec<(ObjectPtr, usize)>,
+    pub inside: Vec<(ObjectPtr, usize)>,
 }
 
 impl Contacts {
-    pub fn new(owner: Toucher) -> Self {
+    pub fn new(owner: Toucher, index: u32) -> Self {
         Self {
             owner,
+            index,
             border: false,
             inside: Vec::new(),
         }

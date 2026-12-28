@@ -202,7 +202,7 @@ impl TalentClass for Probability {
             p = board.number(&self.key).unwrap_or(p);
             b.unit_mut(id).talents[i].probability = p;
         }
-        if p < 1. - 1e-5 && !b.dice(p, "talent") {
+        if p < 1. - 1e-5 && !b.dice(p) {
             return true;
         }
         if self.replace {

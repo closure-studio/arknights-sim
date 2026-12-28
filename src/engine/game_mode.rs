@@ -365,8 +365,8 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     fn recycle_to_finish(&self) -> bool {
         true
     }
-    fn allocate_enemy(&self, b: &mut BattleController, _: &str) -> Option<InstanceId> {
-        Some(b.allocate(PlayerSide::Default, None))
+    fn allocate_enemy(&self, b: &mut BattleController, class: &'static str) -> Option<InstanceId> {
+        Some(b.allocate(PlayerSide::Default, None, class))
     }
     fn preprocess_enemy(&self, _: &mut BattleController, _: InstanceId, _: &mut EnemyEntry) {}
     fn temporary_tile(

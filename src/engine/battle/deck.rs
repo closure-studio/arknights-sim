@@ -280,9 +280,8 @@ impl BattleController {
         }
         self.assign_dynamic(id, &rows.dynamics);
     }
-    /// MakeDummy (279B320/B92C). Both passes use real pool handles. The trace starts after load.
+    /// MakeDummy (279B320/B92C). Both passes use real pool handles.
     fn preview(&mut self, c: CardRef, first: bool, modifiers: &mut Vec<(CardRef, TalentSpec)>) {
-        let records = self.records.take();
         let id = self.make_dummy(c);
         if first {
             self.mode.clone().preprocess_character_card(self, id);
@@ -355,7 +354,6 @@ impl BattleController {
             self.card_mut(c).origin_cost = self.card(c).snapshot.int(Attribute::Cost);
         }
         self.release_dummy(id);
-        self.records = records;
     }
     /// 2797000 / 279BCB4. A hand edge makes a fresh dummy for each grant, in reverse order.
     pub(crate) fn hand_changed(&mut self, c: CardRef, entered: bool) {

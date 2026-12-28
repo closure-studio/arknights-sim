@@ -164,10 +164,7 @@ impl BehaviourClass for ProbEliminate {
         entered: bool,
     ) {
         let chance = b.behaviour::<Factor>(a, i).0.as_float();
-        if entered == self.on_enter
-            && b.shot(id).eliminatable
-            && b.dice(chance, "ProjectileProbElimateBehaviour")
-        {
+        if entered == self.on_enter && b.shot(id).eliminatable && b.dice(chance) {
             b.eliminate(id);
         }
     }

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::Fp;
 use crate::math::EPS;
+use crate::trace::Event;
 
 const MBIG: i32 = i32::MAX;
 const MSEED: i32 = 161_803_398;
@@ -12,7 +13,8 @@ pub struct LegacyRandom {
     inext: usize,
     inextp: usize,
     seed_array: [i32; 56],
-    /// How many samples it has given.
+    pub(super) log: Option<Vec<Event>>,
+    #[cfg(test)]
     pub(crate) drawn: u32,
 }
 
@@ -44,18 +46,30 @@ impl LegacyRandom {
             inext: 0,
             inextp: 31,
             seed_array,
+            log: None,
+            #[cfg(test)]
             drawn: 0,
         }
     }
 
     /// Torappu.LegacyRandom.Sample() (RVA 0x9816734).
     fn sample(&mut self) -> f64 {
-        self.drawn += 1;
+        #[cfg(test)]
+        {
+            self.drawn += 1;
+        }
         self.inext = 1 + self.inext % 55;
         self.inextp = 1 + self.inextp % 55;
         let n = difference(self.seed_array[self.inext], self.seed_array[self.inextp]);
         self.seed_array[self.inext] = n;
-        f64::from(n) * f64::from_bits(0x3E00_0000_0020_0000)
+        let value = f64::from(n) * f64::from_bits(0x3E00_0000_0020_0000);
+        if let Some(log) = &mut self.log {
+            log.push(Event::Draw {
+                index: self.inext as i32,
+                value: value.to_bits(),
+            });
+        }
+        value
     }
 
     /// Torappu.LegacyRandom.Next() (RVA 0x98167C4).
@@ -77,11 +91,20 @@ impl LegacyRandom {
     pub fn range_int(&mut self, min: i32, max: i32) -> i32 {
         assert!(max >= min, "max must be >= min ({min}), got {max}");
         let width = max.abs_diff(min);
-        if width < 2 {
-            return min;
+        let result = if width < 2 {
+            min
+        } else {
+            let offset = (self.sample() * f64::from(width)) as u32;
+            min.wrapping_add_unsigned(offset)
+        };
+        if let Some(log) = &mut self.log {
+            log.push(Event::Range {
+                lo: min,
+                hi: max,
+                result,
+            });
         }
-        let offset = (self.sample() * f64::from(width)) as u32;
-        min.wrapping_add_unsigned(offset)
+        result
     }
 
     /// BattleRandomWrapper.Value (RVA 0x29CE0E4) → RandomExtensions.Value (RVA 0x3B3890C).
@@ -107,17 +130,19 @@ impl LegacyRandom {
     /// RandomExtensions.Dice (RVA 0x3B38E30), whose comparisons 99EA740 and 99E095C both allow for the
     /// tolerance. A chance within it of 0 draws nothing, a certain one does.
     pub fn dice(&mut self, probability: f32) -> Dice {
-        if probability <= EPS {
-            return Dice {
-                hit: false,
-                drawn: None,
-            };
+        let drawn = if probability <= EPS {
+            None
+        } else {
+            Some(self.range_float(0., 1.))
+        };
+        let hit = drawn.is_some_and(|value| value <= probability + EPS);
+        if let Some(log) = &mut self.log {
+            log.push(Event::Dice {
+                prob: probability.to_bits(),
+                hit: hit.into(),
+            });
         }
-        let value = self.range_float(0., 1.);
-        Dice {
-            hit: value <= probability + EPS,
-            drawn: Some(value),
-        }
+        Dice { hit, drawn }
     }
 
     /// RandomExtensions.DicePRD (RVA 0x3B38FA8): the chance grows by `base` with each failure in a row.
@@ -179,6 +204,69 @@ impl LegacyRandom {
         keys.sort_by(|a, b| b.0.total_cmp(&a.0));
         keys.into_iter().map(|(_, index)| index).collect()
     }
+}
+
+#[test]
+fn important_calls_are_in_return_order_and_keep_their_phase_across_reset() {
+    use super::{BattleController, Phase, TickEvent};
+    let mut b = BattleController::new(0);
+    b.record_trace();
+    b.random_trivial().next();
+    b.random_imp().dice(0.);
+    b.reset_streams();
+    b.on_tick(|b, event| match event {
+        TickEvent::Phase(Phase::ObjectFixedUpdate) => {
+            b.random_imp().range_int(4, 5);
+            b.random_imp().dice(1.);
+        }
+        TickEvent::Phase(Phase::CoroutineSimulateTick) => {
+            b.random_imp().range_int(-2, 3);
+        }
+        _ => {}
+    });
+    let mut rng = LegacyRandom::new(0);
+    let first = rng.sample();
+    let second = rng.sample();
+    let rows = b.trace().unwrap();
+    assert_eq!((rows[0].frame, rows[0].phase), (0, None));
+    assert_eq!(rows[0].event, Event::Dice { prob: 0, hit: 0 });
+    assert!(
+        rows[1..4]
+            .iter()
+            .all(|r| r.frame == 1 && r.phase == Some(Phase::ObjectFixedUpdate))
+    );
+    assert!(
+        rows[4..]
+            .iter()
+            .all(|r| r.frame == 1 && r.phase == Some(Phase::CoroutineSimulateTick))
+    );
+    assert_eq!(
+        rows[1..].iter().map(|r| &r.event).collect::<Vec<_>>(),
+        [
+            &Event::Range {
+                lo: 4,
+                hi: 5,
+                result: 4
+            },
+            &Event::Draw {
+                index: 1,
+                value: first.to_bits()
+            },
+            &Event::Dice {
+                prob: 1f32.to_bits(),
+                hit: 1
+            },
+            &Event::Draw {
+                index: 2,
+                value: second.to_bits()
+            },
+            &Event::Range {
+                lo: -2,
+                hi: 3,
+                result: -2 + (second * 5.) as i32
+            },
+        ]
+    );
 }
 
 /// What [`LegacyRandom::dice`] has drawn, if anything, and whether it is a hit.

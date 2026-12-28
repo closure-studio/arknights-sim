@@ -185,6 +185,7 @@ pub(crate) struct Unit {
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
+    pub aura_attachments: u32,
     /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
     pub attachments: Vec<Attachment>,
@@ -480,6 +481,7 @@ impl Unit {
             body: Some(combat.body.clone()),
             parts: kept.parts,
             attached: Vec::new(),
+            aura_attachments: 0,
             managed: Vec::new(),
             attachments: Vec::new(),
             dummy: false,

@@ -593,7 +593,7 @@ fn a_birth_is_heard_of_around_the_common_abilities_and_before_the_trait() {
 #[test]
 fn the_battle_hears_of_every_unit() {
     use BattleEvent::{EnemyReachedExit, EnemyRecycled, UnitBorn, UnitFinish, UnitPostBorn};
-    let mut b = captured_battle(MAIN_01_01);
+    let mut b = captured_battle(274, MAIN_01_01);
     let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
     for event in [
         UnitBorn,

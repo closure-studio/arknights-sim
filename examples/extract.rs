@@ -282,7 +282,7 @@ impl Row {
         .ok_or_else(|| self.error(format_args!("field {i}: expected two u32 words")))
     }
 
-    /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
+    /// The native nine-slot scheduler counts without the last slot.
     fn counts(&self) -> Result<SchedulerCounts> {
         let c = self.nine(self.0.len() - 1)?;
         self.check(
@@ -297,6 +297,9 @@ impl Row {
             final_enemies: slot(1)? as usize,
             spawned_enemies_cnt: slot(3)?,
             spawned_waves_cnt: slot(4)?,
+            blocking: 0,
+            killed: i32::try_from(slot(6)?).map_err(|_| self.error("killed"))?,
+            valid_missed: i32::try_from(slot(7)?).map_err(|_| self.error("missed"))?,
             finished_enemies_cnt: slot(5)?,
         })
     }
@@ -754,7 +757,7 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
     let begin = b.one("begin")?;
     begin.check(begin.str(5)? == b.stage, "begun stage differs")?;
     let start = b.one("StartGame")?;
-    let counter: u32 = start.num(9)?;
+    start.num::<u32>(9)?;
     let seed: i32 = start.num(12)?;
     start.check(
         start.num::<i64>(6)? == 1 && start.slice(15..18)? == json!([1, 1, 1]),
@@ -802,7 +805,7 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
         Header {
             stage_id: b.stage.clone(),
             seed,
-            counter,
+            resource: "extract".into(),
             input,
         },
         start,
@@ -2366,7 +2369,7 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             }
             _ => return Err(row.error("a draw for something that the simulator does not have")),
         };
-        records.push(row.record(Event::Draw {
+        records.push(row.record(Event::OldDraw {
             index,
             // RandomExtensions.Range 3B389A4 with 0 and 1.
             value: (value as f32).to_bits(),
@@ -2396,10 +2399,10 @@ fn spawn_records(
                 )?;
             }
             "Character" | "PreviewCursor" => {
-                records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
+                records.push(row.record(Event::OldAllocate { uid: row.num(5)? })?)
             }
             class if PROJECTILES.contains(&class) => {
-                records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
+                records.push(row.record(Event::OldAllocate { uid: row.num(5)? })?)
             }
             class => {
                 return Err(row.error(format_args!(

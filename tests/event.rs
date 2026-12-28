@@ -45,7 +45,7 @@ impl Log {
 }
 
 fn target(b: &mut BattleController) -> InstanceId {
-    b.allocate(PlayerSide::Default, None)
+    b.allocate(PlayerSide::Default, None, "BObject")
 }
 
 #[test]

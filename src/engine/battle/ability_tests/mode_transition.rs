@@ -190,8 +190,9 @@ fn down_melee_does_not_change_the_upward_two_face_attack() {
 #[test]
 fn wildmn_uses_the_second_range_and_marker_after_the_board_switch() {
     let mut b = captured_battle(
+        1477,
         "stage main_04-02
-run seed=78182649 counter=1477
+run seed=78182649
 member 2147483823 char_496_wildmn 2 80 0 0 1 7
 op 409ffff6 0 2147483823 1 2 3
 op 41c9ddd1 2 2147483823 1 2 0
@@ -258,7 +259,7 @@ op 41c9ddd1 2 2147483823 1 2 0
 
 // 120-r2b:3. Re-entering IDLE interrupts or replaces the old attack before the new cast.
 const HALO: &str = "stage main_04-02
-run seed=78182649 counter=337
+run seed=78182649
 member 2147483881 char_4109_baslin 2 80 0 0 0 7
 member 2147483870 char_136_hsguma 2 90 0 0 1 7
 member 2147483882 char_135_halo 2 80 0 0 1 7
@@ -274,7 +275,7 @@ op 42e5fff2 0 2147483869 5 8 3
 
 #[test]
 fn halo_returns_to_idle_before_searching_when_the_previous_target_is_gone() {
-    let mut b = captured_battle(HALO);
+    let mut b = captured_battle(337, HALO);
     run_to(&mut b, 3699);
     // seq 331428–445: no search or cast between the restart and IDLE.
     assert_eq!(
@@ -292,7 +293,7 @@ fn halo_returns_to_idle_before_searching_when_the_previous_target_is_gone() {
 
 #[test]
 fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
-    let mut b = captured_battle(HALO);
+    let mut b = captured_battle(337, HALO);
     run_to(&mut b, 2947);
     let id = operator(&b, "char_135_halo");
     assert_eq!(b.unit(id).mode_index(), 1);
@@ -344,8 +345,9 @@ fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
 #[test]
 fn wintim_restarts_in_combat_and_carries_the_exit_remainder() {
     let mut b = captured_battle(
+        82,
         "stage main_08-12
-run seed=78182649 counter=82
+run seed=78182649
 member 2147483822 char_4026_vulpis 2 90 0 0 0 7
 member 2147483823 char_496_wildmn 2 80 0 0 1 7
 member 2147483824 char_4208_wintim 2 70 0 0 1 7
@@ -386,8 +388,9 @@ op 4244eee3 2 2147483824 1 9 0
 #[test]
 fn xingzh_heals_on_the_front_marker_and_returns_through_idle() {
     let mut b = captured_battle(
+        525,
         "stage wk_armor_2
-run seed=78182649 counter=525
+run seed=78182649
 member 2147483813 char_102_texas 2 80 0 5 0 7
 member 2147483828 char_293_thorns 2 90 0 5 0 7
 member 2147483814 char_129_bluep 2 80 0 5 0 7
@@ -438,7 +441,7 @@ op 42c5fff4 0 2147483817 3 2 2
 
 #[test]
 fn a_turn_skips_the_intro_but_an_interruption_discards_its_target() {
-    let mut b = captured_battle(HALO);
+    let mut b = captured_battle(337, HALO);
     run_to(&mut b, 2150);
     let id = operator(&b, "char_135_halo");
     b.face_front(id, true);
@@ -477,7 +480,7 @@ fn a_turn_skips_the_intro_but_an_interruption_discards_its_target() {
 
 #[test]
 fn crossing_a_marker_with_excess_time_waits_for_the_next_update() {
-    let mut b = captured_battle(HALO);
+    let mut b = captured_battle(337, HALO);
     run_to(&mut b, 2150);
     let id = operator(&b, "char_135_halo");
     b.play_at_speed(id, "Attack", 1.).unwrap();

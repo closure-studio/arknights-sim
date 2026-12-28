@@ -884,7 +884,22 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
         ((kind, key) == ("character", SPOT)).then(|| r.clone())
     });
     let prefabs = PrefabData::open_over(&root.0, &PREFABS).unwrap();
-    let reference = Trace::parse(include_str!("../references/70-p54.0.main_00-01.trace")).unwrap();
+    let mut reference = Trace::parse(
+        "trace 3 test
+stage main_00-01
+run seed=78182649
+member 2147483695 char_284_spot 0 1 152 0 0 1
+member 2147483784 char_381_bubble 0 1 380 0 0 1
+member 2147483652 char_503_rang 0 1 6 0 -1 0
+member 2147483667 char_501_durin 0 1 1788 0 -1 0
+op 40bffff4 0 2147483695 2 2 1
+op 41baaa9f 0 2147483784 2 3 1
+op 41f26657 0 2147483652 1 2 1
+op 4200665e 2 2147483695 2 2 0
+op 4224aaa0 0 2147483667 1 3 0
+",
+    )
+    .unwrap();
     let h = &reference.header;
     let start = |input| {
         let run = Run::load(&MIRROR, &h.stage_id, &prefabs, input).unwrap();
@@ -930,6 +945,21 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
     assert_eq!(later.frame, 963);
     assert_eq!(later.reason().to_string(), manual.to_string());
 
+    let normal = Run::load(&MIRROR, &h.stage_id, &PREFABS, &h.input).unwrap();
+    let mut control = BattleController::new(h.seed);
+    control.record_trace();
+    control.start_replay(Arc::new(normal), true);
+    while control.game().unwrap().checked_result().unwrap().is_none() {
+        assert!(control.fixed_frame_cnt() < 5000);
+        control.on_tick(|_, _| {});
+    }
+    assert_eq!(control.fixed_frame_cnt(), 2486);
+    assert_eq!(
+        control.game().unwrap().checked_result().unwrap(),
+        Some(arknights_sim::engine::GameResult::Win)
+    );
+    reference.records = control.trace().unwrap().to_vec();
+    arknights_sim::trace::relative(&mut reference.records);
     let error = replay(&reference, &MIRROR, &prefabs).unwrap_err();
     assert!(matches!(error, arknights_sim::trace::ReplayError::Mode(_)));
     let message = error.to_string();

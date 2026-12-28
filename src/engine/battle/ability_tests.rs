@@ -171,7 +171,7 @@ fn slots_of_one_component_share_an_ability_and_the_selector_sets_the_rules() {
 
 // 41-p51-b, battle 2.
 pub(in crate::engine) const MAIN_01_01: &str = "stage main_01-01
-run seed=78182649 counter=274
+run seed=78182649
 member 2147483652 char_503_rang 0 1 6 0 -1 0
 member 2147483784 char_381_bubble 0 1 380 0 0 1
 member 2147483667 char_501_durin 0 1 1788 0 -1 0
@@ -180,13 +180,19 @@ op 4185554d 0 2147483784 3 5 3
 op 41effff1 0 2147483667 4 6 3
 ";
 
-pub(in crate::engine) fn captured_battle(trace: &str) -> BattleController {
-    let h = crate::trace::Trace::parse(trace).unwrap().header;
+pub(in crate::engine) fn captured_battle(counter: u32, header: &str) -> BattleController {
+    let h = crate::trace::Trace::parse(&format!("trace 3 test\n{header}"))
+        .unwrap()
+        .header;
     let (data, prefabs) = &*DATA;
     let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
-    let mut battle = BattleController::new(h.seed);
+    // Two deck previews per card and one allocation per enemy template precede state 0 1.
+    let loading = 2 * run.squad.len() + run.enemies.len();
+    let mut battle = BattleController::with_global_counter(h.seed, counter - loading as u32);
     battle.record_trace();
-    battle.start_recording_at(Arc::new(run), h.counter).unwrap();
+    battle.start_replay(Arc::new(run), true);
+    assert!(battle.trace().unwrap().iter().any(|r| matches!(r.event,
+        Event::State { from: 0, to: 1, objects, .. } if objects == counter)));
     battle
 }
 
@@ -196,8 +202,9 @@ pub(in crate::engine) fn captured_battle(trace: &str) -> BattleController {
 fn a_replacement_group_starts_on_the_period_it_borrowed() {
     use super::skill_tests::{rows, run_to};
     let mut b = captured_battle(
+        188,
         "stage act25side_01
-run seed=78182649 counter=188
+run seed=78182649
 member 2147483875 char_401_elysm 2 80 0 0 0 7
 member 2147483868 char_107_liskam 2 80 0 0 0 7
 member 2147483871 char_204_platnm 2 80 0 0 0 7
@@ -229,7 +236,7 @@ op 4286aaa2 2 2147483871 3 2 0
 
 // R1 c2 through the first activation of skill 3.
 const RANDOM_GROUP: &str = "stage main_02-10
-run seed=78182649 counter=237
+run seed=78182649
 member 2147483813 char_102_texas 2 80 0 5 0 7
 member 2147483820 char_1028_texas2 2 90 0 5 0 7
 member 2147483821 char_274_astesi 2 80 0 5 1 7 uniequip_002_astesi 1
@@ -245,19 +252,22 @@ op 4209fff7 2 2147483827 2 6 0
 ";
 
 fn talent_draws(b: &BattleController) -> impl DoubleEndedIterator<Item = (u32, u32, u32)> + '_ {
-    b.trace().unwrap().iter().filter_map(|r| match &r.event {
-        Event::Draw {
-            index,
-            value,
-            consumer,
-        } if consumer == "talent" => Some((r.frame, *index, *value)),
-        _ => None,
-    })
+    b.trace()
+        .unwrap()
+        .windows(2)
+        .filter_map(|pair| match (&pair[0].event, &pair[1].event) {
+            (Event::Draw { index, value }, Event::Dice { .. }) => Some((
+                pair[0].frame,
+                *index as u32 - 1,
+                (f64::from_bits(*value) as f32).to_bits(),
+            )),
+            _ => None,
+        })
 }
 
 #[test]
 fn random_group_keeps_duplicate_weights_but_excludes_every_copy_of_the_last_pick() {
-    let mut b = captured_battle(RANDOM_GROUP);
+    let mut b = captured_battle(237, RANDOM_GROUP);
     super::skill_tests::run_to(&mut b, 701);
     assert_eq!(
         talent_draws(&b).collect::<Vec<_>>(),
@@ -273,7 +283,7 @@ fn random_group_keeps_duplicate_weights_but_excludes_every_copy_of_the_last_pick
 #[test]
 fn switching_mode_restarts_the_skill_and_queues_idle_after_the_exit_clip() {
     use super::skill_tests::run_to;
-    let mut b = captured_battle(RANDOM_GROUP);
+    let mut b = captured_battle(237, RANDOM_GROUP);
     run_to(&mut b, 1039);
     let id = b
         .operators()
@@ -309,7 +319,7 @@ fn switching_mode_restarts_the_skill_and_queues_idle_after_the_exit_clip() {
 #[test]
 fn random_group_remembers_the_previous_child_across_engagements() {
     use crate::engine::ability::Channel::Attack;
-    let mut b = captured_battle(RANDOM_GROUP);
+    let mut b = captured_battle(237, RANDOM_GROUP);
     super::skill_tests::run_to(&mut b, 1035);
     let id = b
         .operators()
@@ -338,7 +348,7 @@ fn random_group_remembers_the_previous_child_across_engagements() {
 
 #[test]
 fn random_group_keeps_the_unready_pick_without_retrying() {
-    let mut b = captured_battle(RANDOM_GROUP);
+    let mut b = captured_battle(237, RANDOM_GROUP);
     super::skill_tests::run_to(&mut b, 537);
     let id = b
         .operators()
@@ -361,7 +371,7 @@ fn random_group_keeps_the_unready_pick_without_retrying() {
 #[test]
 fn arrow_tracks_the_recycled_graphic_holder() {
     // 41-p51-b.2: UID 504 tracks the recycled wteeth 485.
-    let mut battle = captured_battle(MAIN_01_01);
+    let mut battle = captured_battle(274, MAIN_01_01);
     advance_until(&mut battle, |b| b.fixed_frame_cnt() == 4594);
     let arrow = battle.trace().unwrap().iter().find_map(|r| match r.event {
         Event::Fly {
@@ -376,8 +386,9 @@ fn arrow_tracks_the_recycled_graphic_holder() {
 fn a_shooter_selects_an_operator_only_once_located() {
     // 50-refs.1: UID 305 is born in range at F2580 and located at F2611, after UID 298 has ticked.
     let mut battle = captured_battle(
+        261,
         "stage main_04-02
-run seed=78182649 counter=261
+run seed=78182649
 member 2147483695 char_284_spot 0 1 152 0 0 1
 member 2147483784 char_381_bubble 0 40 380 0 0 1
 member 2147483652 char_503_rang 0 1 6 0 -1 0

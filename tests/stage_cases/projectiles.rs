@@ -253,7 +253,7 @@ fn first_hit(data: &GameData, prefabs: &PrefabData, turns: &[(u32, Turn)]) -> (b
             }
             Turn::Remove => assert!(b.remove_buff_by_key(id, "more")),
             Turn::Leave => {}
-            Turn::Replace => assert_eq!(b.allocate(PlayerSide::Default, Some(id)), id),
+            Turn::Replace => assert_eq!(b.allocate(PlayerSide::Default, Some(id), "BObject"), id),
         }
     }
     replay::advance_to(&mut b, 60);

@@ -910,7 +910,7 @@ fn a_curve_can_be_flat_inverse_or_by_chance() {
             b.random_imp().value();
             draws.random_imp().value();
         }
-        let turned = draws.dice(0.5, "test");
+        let turned = draws.dice(0.5);
         let raise = draws.random_imp().range_float(0.5, 1.5);
         let kind = Paracurve {
             random_inverse: true,

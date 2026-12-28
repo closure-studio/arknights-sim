@@ -133,7 +133,9 @@ fn a_changed_reference_bit_is_the_first_replay_difference() {
         actual: format!("{native:08x}"),
     };
     match replay(&changed, &MIRROR, &PREFABS) {
-        Err(ReplayError::Difference(difference)) => assert_eq!(difference, expected),
+        Err(ReplayError::Difference(differences)) => {
+            assert_eq!(differences.first(), Some(&expected))
+        }
         other => panic!(
             "{}: expected a foot difference, got {other:?}",
             path.display()
@@ -447,7 +449,10 @@ fn s3_dispatch_order_uses_sorted_queue_indices() {
                 final_enemies: n,
                 spawned_enemies_cnt: n as u32,
                 spawned_waves_cnt: 0,
-                finished_enemies_cnt: 0
+                blocking: 0,
+                killed: 0,
+                valid_missed: 0,
+                finished_enemies_cnt: 0,
             },
             "S3 F{frame}"
         );

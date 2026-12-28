@@ -801,16 +801,26 @@ fn a_visible_preset_recovers_sp_before_the_first_deployment() {
     b.on_tick(|_, _| {});
     assert_eq!(b.unit(id).sp.value(), Fp::from(1));
     assert_eq!(first, [id]);
-    // The preset's passive still belongs to the loading base, before the first enemy buff.
+    // The preset's passive and the first enemy buff belong to the same live sequence.
+    let last_preset = b
+        .trace()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|r| match r.event {
+            Event::BuffOn { buff, .. } if r.frame == 0 => Some(buff),
+            _ => None,
+        })
+        .unwrap();
     let first_buff = b.trace().unwrap().iter().find_map(|r| match &r.event {
         Event::BuffOn { buff, key, .. } if r.frame > 0 => Some((*buff, key.as_str())),
         _ => None,
     });
-    assert_eq!(first_buff, Some((1, "speople_t")));
+    assert_eq!(first_buff, Some((last_preset + 1, "speople_t")));
 }
 
 #[test]
-fn wiring_visible_preset_numbers_are_live_before_the_recording_anchor() {
+fn wiring_visible_preset_numbers_are_live_after_none() {
     struct Preprocess;
     impl GameMode for Preprocess {
         fn need_preprocess_predefined(&self) -> bool {
@@ -852,7 +862,15 @@ fn wiring_visible_preset_numbers_are_live_before_the_recording_anchor() {
     assert_eq!(copy.active_unit_bodies().collect::<Vec<_>>(), [id]);
     assert_eq!(around.found(&copy, id), [id]);
     let mut c = BattleController::with_game_mode(Arc::new(Preprocess), 0, 0);
-    assert_eq!(c.start_recording_at(r, n + 10), Err(n));
+    c.record_trace();
+    c.start_replay(r, true);
+    assert_eq!(c.global_counter(), n);
+    let mut rows = c.take_trace().unwrap();
+    crate::trace::relative(&mut rows);
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r.event, Event::Allocate { uid: 1, .. }))
+    );
     assert_eq!(c.instance_uid(c.bottom(ROAD).unwrap()), b.instance_uid(id));
 }
 #[test]

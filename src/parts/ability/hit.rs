@@ -169,8 +169,7 @@ impl AbilityClass for BasicAttack {
             DamageType::Arts => unit.get(Attribute::HitrateMagical),
             _ => Fp::from(1),
         };
-        b.ability_mut(a).missed =
-            rate < Fp::from(1) && !b.dice(rate.as_float(), "AbstractBasicAttack");
+        b.ability_mut(a).missed = rate < Fp::from(1) && !b.dice(rate.as_float());
         self.base.cast_start(b, a);
     }
     fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {

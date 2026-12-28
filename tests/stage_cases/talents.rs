@@ -113,13 +113,9 @@ fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
     let mut draw = None;
     for r in b.trace().unwrap() {
         match &r.event {
-            Event::Draw {
-                index,
-                value,
-                consumer,
-            } => {
-                assert_eq!(consumer, "evade");
-                assert_eq!(draw.replace((*index, *value)), None);
+            Event::Draw { index, value } => {
+                let roll = (f64::from_bits(*value) as f32).to_bits();
+                assert_eq!(draw.replace((*index as u32 - 1, roll)), None);
             }
             Event::Damage {
                 uid,

@@ -791,7 +791,7 @@ fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
         searcher.clone_from(&battle);
         if distance(&battle, enemy) < distance(&battle, decoy) {
             // A neutral bystander searches: the second decoy has not come yet.
-            let source = searcher.allocate(PlayerSide::Default, None);
+            let source = searcher.allocate(PlayerSide::Default, None, "Enemy");
             let mut unit = searcher.enemy(decoy).clone();
             unit.unit.side = BattleSide::Neutral;
             searcher.born(source, |b, id| b.place_enemy(id, unit));
@@ -888,7 +888,10 @@ fn battle_side_is_independent_and_never_inherited() {
 
     // Reusing the recycled object sets both facts anew.
     let panel = battle.unit(respawned).attributes.raw;
-    assert_eq!(battle.allocate(PlayerSide::SideA, Some(decoy)), decoy);
+    assert_eq!(
+        battle.allocate(PlayerSide::SideA, Some(decoy), "Enemy"),
+        decoy
+    );
     let class = battle.unit(respawned).class.clone();
     let unit = battle.new_unit(
         decoy,
