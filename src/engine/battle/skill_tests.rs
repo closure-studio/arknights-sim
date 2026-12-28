@@ -152,18 +152,17 @@ pub(super) fn rows(b: &BattleController, uid: u32, frame: u32) -> Vec<String> {
         let shown = [
             "char_state",
             "skill",
-            "cast",
-            "cast_end",
-            "effect",
-            "anim_event",
-            "buff_on",
+            "old_cast",
+            "old_cast_end",
+            "old_effect",
+            "old_anim_event",
+            "old_buff_on",
             "buff_off",
             "char_finish",
             "die",
         ];
-        let shown =
-            shown.contains(&words[1].trim_start_matches("old_")) && words[2] == uid.to_string();
-        shown.then(|| format!("{frame} {}", line.replacen(" old_", " ", 1)))
+        let shown = shown.contains(&words[1]) && words[2] == uid.to_string();
+        shown.then(|| format!("{frame} {line}"))
     };
     text.lines().skip(3).filter_map(row).collect()
 }
@@ -231,17 +230,17 @@ fn a_skill_that_enters_its_state_cuts_a_running_attack() {
     b.unit_mut(id).hp = Fp::from(500);
     run_to(&mut b, 613);
     let expected = [
-        "593 5 cast_end 14 1 4438133760 4438133760",
+        "593 5 old_cast_end 14 1 4438133760 4438133760",
         "593 5 char_state 14 2 4",
         "593 5 skill 14 171798691840",
-        "593 7 buff_on 14 1 14 spot_s_1",
+        "593 7 old_buff_on 14 1 14 spot_s_1",
         "594 7 char_state 14 4 1",
-        "594 7 cast_end 14 0 64281344000 64281344000",
+        "594 7 old_cast_end 14 0 64281344000 64281344000",
         "595 3 char_state 14 1 2",
-        "595 3 cast 14 14 10737418240",
-        "612 9 anim_event 14",
-        "612 9 anim_event 14",
-        "613 7 effect 14 14",
+        "595 3 old_cast 14 14 10737418240",
+        "612 9 old_anim_event 14",
+        "612 9 old_anim_event 14",
+        "613 7 old_effect 14 14",
     ];
     assert_eq!(rows(&b, 14, 589), expected);
 }
@@ -290,9 +289,9 @@ fn a_stunned_operator_casts_as_soon_as_the_flag_is_gone() {
         format!("71 3 buff_off {uid} 1"),
         format!("71 5 char_state {uid} 5 4"),
         format!("71 5 skill {uid} 171798691840"),
-        format!("71 7 buff_on {uid} 2 {uid} spot_s_1"),
+        format!("71 7 old_buff_on {uid} 2 {uid} spot_s_1"),
         format!("72 7 char_state {uid} 4 1"),
-        format!("72 7 cast_end {uid} 0 {NEXT} {NEXT}"),
+        format!("72 7 old_cast_end {uid} 0 {NEXT} {NEXT}"),
     ];
     assert_eq!(rows(&b, uid, 41), expected);
 }
@@ -310,9 +309,9 @@ fn a_stun_in_the_skill_state_cuts_the_cast_and_not_the_effect() {
     let expected = [
         format!("50 5 char_state {uid} 1 4"),
         format!("50 5 skill {uid} 171798691840"),
-        format!("50 7 buff_on {uid} 1 {uid} spot_s_1"),
-        format!("50 9 buff_on {uid} 2 0 stun"),
-        format!("51 3 cast_end {uid} 1 {LIFETIME} {LIFETIME}"),
+        format!("50 7 old_buff_on {uid} 1 {uid} spot_s_1"),
+        format!("50 9 old_buff_on {uid} 2 0 stun"),
+        format!("51 3 old_cast_end {uid} 1 {LIFETIME} {LIFETIME}"),
         format!("51 3 char_state {uid} 4 1"),
         format!("52 3 char_state {uid} 1 5"),
         format!("81 3 buff_off {uid} 2"),
@@ -385,8 +384,8 @@ fn a_withdrawal_or_a_death_leaves_nothing_of_the_skill() {
 fn a_cast_ends_with_its_operator_before_the_buff_comes() {
     let ops = [(50, 2), (50, 1)];
     for (character, sp, order) in [
-        (SPOT, 40_i64, ["cast_end", "char_state"]),
-        (BUBBLE, 45, ["char_state", "cast_end"]),
+        (SPOT, 40_i64, ["old_cast_end", "char_state"]),
+        (BUBBLE, 45, ["char_state", "old_cast_end"]),
     ] {
         let (mut b, id) = charged(character, &ops);
         let uid = b.instance_uid(id);
@@ -447,9 +446,9 @@ fn a_heal_of_oneself_follows_the_payment_at_once_and_lasts_a_period() {
         seen.retain(|row| !row.contains("buff_o") && !row.contains("char_state"));
         let expected = [
             format!("50 5 skill {uid} 111669149696"),
-            format!("50 7 effect {uid} {uid}"),
+            format!("50 7 old_effect {uid} {uid}"),
             // 1.2 s.
-            format!("86 7 cast_end {uid} 0 5120 0"),
+            format!("86 7 old_cast_end {uid} 0 5120 0"),
         ];
         assert_eq!(seen, expected);
     }
@@ -464,7 +463,7 @@ fn a_heal_of_oneself_ends_with_its_operator() {
     run_to(&mut b, 100);
     let seen = rows(&b, uid, 50);
     let ends = |row: &&String| row.contains("cast_end");
-    let end = format!("51 5 cast_end {uid} 1 ");
+    let end = format!("51 5 old_cast_end {uid} 1 ");
     assert!(seen.iter().filter(ends).all(|row| row.starts_with(&end)));
     assert_eq!(seen.iter().filter(ends).count(), 1, "{seen:?}");
 }
@@ -513,9 +512,9 @@ fn a_skill_without_its_state_leaves_a_running_attack_alone() {
     );
     let extra = [
         format!("{cast} 5 skill 19 193273528320"),
-        format!("{cast} 7 buff_on 19 1 19 multi_def"),
+        format!("{cast} 7 old_buff_on 19 1 19 multi_def"),
         // 35 s less one tick.
-        format!("{} 7 cast_end 19 0 150180689920 150180689920", cast + 1),
+        format!("{} 7 old_cast_end 19 0 150180689920 150180689920", cast + 1),
     ];
     let expected = rows(&control, 19, cast);
     let kinds = ["effect 19", "cast_end 19 0"];
@@ -580,7 +579,7 @@ fn an_attack_that_finds_its_mode_gone_does_nothing() {
     });
     run_to(&mut b, 100);
     let expected = [
-        format!("69 9 anim_event {uid}"),
+        format!("69 9 old_anim_event {uid}"),
         format!("70 6 buff_off {uid} 1"),
         format!("71 3 char_state {uid} 2 1"),
     ];
@@ -603,9 +602,9 @@ fn an_operator_casts_in_the_frame_of_its_deployment() {
     let expected = [
         format!("1 5 char_state {uid} 7 4"),
         format!("1 5 skill {uid} 171798691840"),
-        format!("1 7 buff_on {uid} 1 {uid} spot_s_1"),
+        format!("1 7 old_buff_on {uid} 1 {uid} spot_s_1"),
         format!("2 7 char_state {uid} 4 1"),
-        format!("2 7 cast_end {uid} 0 {NEXT} {NEXT}"),
+        format!("2 7 old_cast_end {uid} 0 {NEXT} {NEXT}"),
     ];
     assert_eq!(rows(&b, uid, 1), expected);
     advance_until(&mut b, |b| b.unit(id).mode == 0);
@@ -676,7 +675,7 @@ fn a_death_finishes_an_ended_buff_before_the_state_machine_stops() {
     assert!(b.remove_buff(more) && b.operators().count() == 0);
     let expected = [
         format!("52 3 char_state {uid} 1 2"),
-        format!("52 3 cast {uid} {uid} 10737418240"),
+        format!("52 3 old_cast {uid} {uid} 10737418240"),
         format!("52 - buff_off {uid} 1"),
         format!("52 - buff_off {uid} 2"),
         format!("52 - char_finish {uid} 2 0"),
@@ -937,7 +936,7 @@ fn a_replaced_attack_that_is_cut_is_lost_and_the_next_one_is_plain() {
     // It has counted down once since the cast; the attack takes over the rest.
     let left = 6_871_947_776 - 143_165_440_i64;
     let expected = [
-        format!("1505 3 cast_end {steward} 1 {left} 0"),
+        format!("1505 3 old_cast_end {steward} 1 {left} 0"),
         format!("1505 3 char_state {steward} 2 5"),
     ];
     assert_eq!(rows(&cut, steward, 1505), expected);
@@ -1005,9 +1004,9 @@ fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     let left = 4_581_300_736_i64;
     let again = [
         format!("1519 7 skill 607 {}", 5_i64 << 32),
-        "1519 7 cast 607 616 6871947776".into(),
+        "1519 7 old_cast 607 616 6871947776".into(),
         // It reads the timer when all this is over.
-        format!("1519 7 cast_end 607 3 {left} 6871947776"),
+        format!("1519 7 old_cast_end 607 3 {left} 6871947776"),
     ];
     assert_eq!(rows(&b, 607, 1519), again);
     assert_eq!(launches(&b, 607, 1504), []);
@@ -1020,8 +1019,8 @@ fn a_target_that_dies_before_the_launch_gives_the_sp_back() {
     assert!(alone.unit(id).replacement.is_none());
     assert!(alone.ready(&alone.unit(id).parts[0]));
     let lost = [
-        format!("1519 7 cast_end 607 3 {left} 0"),
         "1519 7 char_state 607 2 1".into(),
+        format!("1519 7 old_cast_end 607 3 {left} 0"),
     ];
     let mut seen = rows(&alone, 607, 1519);
     seen.sort_unstable();
@@ -1151,7 +1150,7 @@ fn a_charged_heal_waits_for_a_wounded_ally_and_pays_ahead() {
             format!("{paid} 3 skill {uid} {}", 6_i64 << 32),
             // The state asks the same trigger, which is due again only now (#985591-986568).
             format!("{} 3 char_state {uid} 1 2", paid + 3),
-            format!("{} 3 cast {uid} {uid} 5153960960", paid + 3),
+            format!("{} 3 old_cast {uid} {uid} 5153960960", paid + 3),
         ];
         assert_eq!(rows(&b, uid, wounded), expected, "F{wounded}");
         // If he is well again before the search, nothing happens.
@@ -1186,7 +1185,7 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     // In 80-p55 battle 2 it was due both times (#1140087, #1180020): static evidence only.
     let expected = [
         format!("2213 3 skill {hung} {}", 6_i64 << 32),
-        format!("2213 3 cast {hung} 595 5153960960"),
+        format!("2213 3 old_cast {hung} 595 5153960960"),
     ];
     let seen = rows(&b, hung, 2213);
     assert_eq!(seen, expected);
@@ -1201,7 +1200,7 @@ fn an_attack_that_starts_asks_the_trigger_of_the_skill_at_once() {
     }
     run_to(&mut well, 2213);
     assert_eq!(sp(&well, id), 6 << 32);
-    let expected = [format!("2213 3 cast {hung} 651 5153960960")];
+    let expected = [format!("2213 3 old_cast {hung} 651 5153960960")];
     assert_eq!(rows(&well, hung, 2213), expected);
     assert_eq!(well.trigger(&trigger).ticker.next, 2215);
 }
@@ -1228,7 +1227,7 @@ fn a_paid_replacement_waits_through_a_stun() {
     });
     let seen = rows(&b, 667, 2239);
     let cut = format!(
-        "2239 3 cast_end 667 1 {0} {0}",
+        "2239 3 old_cast_end 667 1 {0} {0}",
         5_153_960_960 - 25 * 143_165_440_i64
     );
     assert_eq!(seen[0], cut);
@@ -1255,7 +1254,7 @@ fn the_cooldown_of_a_replaced_attack_follows_the_attack_speed() {
     run_to(&mut b, 1529);
     let seen = rows(&b, 607, 1529);
     assert!(
-        seen.contains(&"1529 7 cast_end 607 0 0 0".into()),
+        seen.contains(&"1529 7 old_cast_end 607 0 0 0".into()),
         "{seen:#?}"
     );
     assert!(b.unit(id).replacement.is_none());
@@ -1279,9 +1278,9 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
         [
             format!("{frame} 3 char_state {uid} {from} 4"),
             format!("{frame} 3 skill {uid} {paid}"),
-            format!("{frame} 7 buff_on {uid} {buff} {uid} moeshd_s_1"),
+            format!("{frame} 7 old_buff_on {uid} {buff} {uid} moeshd_s_1"),
             format!("{} 7 char_state {uid} 4 1", frame + 1),
-            format!("{} 7 cast_end {uid} 0 {left} {left}", frame + 1),
+            format!("{} 7 old_cast_end {uid} 0 {left} {left}", frame + 1),
         ]
     };
     assert_eq!(shown(&b, uid, 41), cast(41, 1, 1));
@@ -1315,5 +1314,8 @@ fn an_automatic_skill_casts_in_the_first_update_that_allows_it() {
     run_to(&mut b, frame);
     let kinds = rows(&b, 633, frame);
     let kinds: Vec<_> = kinds.iter().map(|r| r.split(' ').nth(2).unwrap()).collect();
-    assert_eq!(kinds, ["cast_end", "char_state", "skill", "buff_on"]);
+    assert_eq!(
+        kinds,
+        ["old_cast_end", "char_state", "skill", "old_buff_on"]
+    );
 }

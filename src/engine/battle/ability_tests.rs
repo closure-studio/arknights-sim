@@ -221,11 +221,11 @@ op 4286aaa2 2 2147483871 3 2 0
     run_to(&mut b, 2253);
     let rows = rows(&b, 222, 2213);
     assert!(
-        rows.contains(&"2214 7 cast_end 222 0 773093970114560 773093970114560".into()),
+        rows.contains(&"2214 7 old_cast_end 222 0 773093970114560 773093970114560".into()),
         "{rows:?}"
     );
     assert!(
-        rows.contains(&"2234 7 cast_end 222 0 2576983040 0".into()),
+        rows.contains(&"2234 7 old_cast_end 222 0 2576983040 0".into()),
         "{rows:?}"
     );
     assert!(

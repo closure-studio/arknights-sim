@@ -1011,7 +1011,10 @@ fn a_new_part_is_built_by_its_row_alone() {
     let mut other = Shipped::open();
     other.replace(SHOT, key, own.record(key).to_owned());
     rename(&mut own, NEW);
-    assert_eq!(format!("{:?}", own.projectile(key).unwrap().parts), before);
+    assert_eq!(
+        format!("{:?}", own.projectile(key).unwrap().parts),
+        before.replace("\"HitBehaviour\"", &format!("{NEW:?}"))
+    );
     rename(&mut other, "Unregistered");
     let why = other.projectile(key).unwrap_err();
     assert_eq!(
