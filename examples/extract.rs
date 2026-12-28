@@ -1887,7 +1887,7 @@ fn sp_target(template: &str) -> Result<Option<&'static str>> {
 
 /// Whether each node around the list of this one, all in its step, runs (33774D4) and has not returned yet.
 /// Without the row of its own list, nothing tells what is around it.
-fn around(b: &Battle, node: &Row) -> bool {
+fn enclosed(b: &Battle, node: &Row) -> bool {
     let lists = b.rows("list57");
     // The number of a list is that of its row.
     let list = |id: Option<&Value>, until: &Row| {
@@ -1931,7 +1931,7 @@ impl<'a> Calls<'a> {
         let node = row.kind() == "node57";
         if !node || ["TriggerAbility", CLEAR, "ModifySp"].contains(&row.str(7)?) {
             if node {
-                row.check(around(b, row), "expected a running node around it")?;
+                row.check(enclosed(b, row), "expected a running node around it")?;
             }
             self.0.push((row, row.num(if node { 12 } else { 5 })?));
         }
@@ -4772,6 +4772,16 @@ mod tests {
         );
         assert_eq!(wrong, [""; 0]);
         refused(&[&source[..1], &source[3..]].concat(), AROUND);
+        for class in ["TriggerAbility", CLEAR] {
+            let node = source[4].replace("ModifySp", class);
+            let stopped = source[2].replace("0,1,1]", "0,1,0]");
+            let rows = [source[0], source[1], source[2], source[3], &node, source[5]];
+            assert_eq!(projected(2970, &rows).unwrap(), "F 2970\n");
+            refused(
+                &[rows[0], rows[1], &stopped, rows[3], rows[4], rows[5]],
+                AROUND,
+            );
+        }
         // Or it has returned before.
         let mut early = source.map(String::from);
         for row in &mut early[..4] {
