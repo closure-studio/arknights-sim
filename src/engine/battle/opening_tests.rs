@@ -159,6 +159,42 @@ fn a_deck_talent_adds_to_the_unclamped_initial_cost() {
 }
 
 #[test]
+fn a_partial_post_cost_rune_keeps_the_other_field() {
+    use serde_json::json;
+    let mut input = ability_tests::input(&[(ability_tests::SPOT, 1, (2, 6), 0)]);
+    input.operations.clear();
+    let rune = |board: serde_json::Value| json!({"key":"global_deploy_cost_post_delta", "blackboard":board});
+    let base = rune(json!([{"key":"value","value":-8}, {"key":"min_cost","value":6}]));
+    let apply = |key: &str, value: i32| {
+        let partial = rune(json!([{"key":key,"value":value}]));
+        let run = open(BattleInput {
+            // Equal priorities are inserted before their peers: the full row runs first.
+            runes: &[partial, base.clone()],
+            ..BattleInput::replay(&input, &StoryState::cleared(STAGE))
+        })
+        .unwrap();
+        let mut b = side_tests::start(run);
+        let card = b.find_card(PlayerSide::Default, 1).unwrap();
+        b.post_delta(card, None, 0, true);
+        let game = b.game().unwrap();
+        (
+            game.players.deploy_delta,
+            game.players.deploy_min,
+            game.cost(),
+        )
+    };
+    assert_eq!(
+        [
+            apply("value", -5),
+            apply("min_cost", 7),
+            apply("value", 0),
+            apply("min_cost", 0),
+        ],
+        [(-5, 6, 6), (-8, 7, 7), (0, 6, 10), (-8, 0, 2)]
+    );
+}
+
+#[test]
 fn opening_shipped_pack_changes_initial_cost_without_changing_the_replay() {
     // External rows have already been selected. Their original difficulty mask is not applied twice.
     let input = Input::default();

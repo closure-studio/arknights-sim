@@ -910,7 +910,8 @@ impl Rules {
         self.ceiling = self.cap;
         for r in &self.list {
             let b = &r.selector.board;
-            let value = b.int("value").unwrap_or(0);
+            let supplied = b.int("value");
+            let value = supplied.unwrap_or(0);
             let key = b.text("key").unwrap_or("");
             match r.kind {
                 Dynamic(_) if !key.is_empty() => {
@@ -932,8 +933,8 @@ impl Rules {
                 AddLife => *life = life.wrapping_add(value),
                 Limit => self.limit = self.limit.wrapping_add(value),
                 Deploy => {
-                    self.deploy_delta = value;
-                    self.deploy_min = b.int("min_cost").unwrap_or(i32::MIN);
+                    self.deploy_delta = supplied.unwrap_or(self.deploy_delta);
+                    self.deploy_min = b.int("min_cost").unwrap_or(self.deploy_min);
                 }
                 Taunt => self.taunt = value,
                 Forbid => self.forbidden.extend(positions(b)),
