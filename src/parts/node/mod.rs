@@ -13,6 +13,8 @@ pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
 pub(super) mod finish;
+#[cfg(test)]
+mod fire_tests;
 pub(crate) mod flow;
 pub(super) mod grants;
 pub(crate) mod hit;
@@ -366,29 +368,54 @@ impl<'a> Templates<'a> {
 
     /// Reads the buffs that the break of `element` brings, with their nodes, for a node of this `user` that hurts
     /// it. Without a row it breaks nothing (27C795C).
-    fn read_break(&mut self, element: Element, user: User<'_>) -> Result<()> {
+    pub(crate) fn read_break(&mut self, element: Element, user: User<'_>) -> Result<()> {
         let Some(row) = self.rows.get(&element) else {
             return Ok(());
         };
-        // On whichever unit has the element.
+        if row.buffs.iter().all(|key| self.breaks.contains_key(key)) {
+            return Ok(());
+        }
+        // A rejected mode may share this loader with a later one. Keep recursive references local
+        // until both boards and all their derived templates have passed validation.
+        let mut pending = Self {
+            constants: self.constants.clone(),
+            launching: self.launching.clone(),
+            environments: Default::default(),
+            shots: BTreeMap::new(),
+            modes: Vec::new(),
+            read: BTreeMap::new(),
+            breaks: self.breaks.clone(),
+            ..*self
+        };
         let to = Subject { own: false };
         let boards = [row.ally, row.other].map(ElementBreak::board);
-        every(row.buffs.iter().map(|key| {
-            if self.breaks.contains_key(key) {
-                return Ok(());
-            }
-            let data = self
-                .buffs
-                .entry(user, key, &Blackboard::default(), |_, _| ())?;
-            self.breaks.insert(key.clone(), Arc::clone(&data));
-            let name = data.template.as_deref().expect("one that is read has it");
-            every(
-                boards
-                    .iter()
-                    .map(|given| self.read(&[(name, to)], &data.join(given), user)),
-            )?;
-            Ok(())
-        }))?;
+        Log::load(|log| {
+            let user = User { log, ..user };
+            every(row.buffs.iter().map(|key| {
+                if pending.breaks.contains_key(key) {
+                    return Ok(());
+                }
+                let data = pending
+                    .buffs
+                    .entry(user, key, &Blackboard::default(), |_, _| ())?;
+                pending.breaks.insert(key.clone(), Arc::clone(&data));
+                let name = data.template.as_deref().expect("one that is read has it");
+                every(
+                    boards
+                        .iter()
+                        .map(|given| pending.read(&[(name, to)], &data.join(given), user)),
+                )?;
+                Ok(())
+            }))
+        })
+        .map_err(|e| user.log.report_all(e.failures().iter().cloned()))?;
+        self.breaks = pending.breaks;
+        for (key, template) in pending.read {
+            self.read.entry(key).or_insert(template);
+        }
+        self.shots.extend(pending.shots);
+        self.modes.extend(pending.modes);
+        self.environments.extend(pending.environments);
         Ok(())
     }
 

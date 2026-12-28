@@ -413,6 +413,7 @@ nodes! {
     ("CheckUnitAlive",super::node::condition::alive),
     ("CheckCanUseAtkOrCbt",super::node::condition::can_attack),
     ("IsCharacter",super::node::condition::character),
+    ("IsCharacterOrTokenOrTrap",super::node::condition::character_or_token_or_trap),
     ("CheckEnemyUnbalanced",super::node::condition::unbalanced),
     ("CheckFilterTag",super::node::condition::tag),
     ("CheckTargetProfession",super::node::condition::profession),
