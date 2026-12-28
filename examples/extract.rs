@@ -2605,11 +2605,21 @@ fn in_turn(rng: &[Row], i: usize, lo: u32, hi: u32, whole: bool) -> bool {
                 && other.0.get(10) == row.0.get(10)
                 && if at % 2 == 1 || place == last {
                     other.0.get(6..8) == Some(&[json!("Next"), json!([place, hi])][..])
+                        && other.0.get(9) == row.0.get(9)
                 } else {
                     other.0.get(6) == Some(&json!("Sample"))
                 }
         })
     })
+}
+
+/// Whether the caller of this Next chooses by group or shuffles: through the wrapper, whose own caller tells
+/// it, or directly.
+fn chooses(row: &Row) -> Result<bool> {
+    let by = row.get(10)?;
+    let mut callers = FROM_ZERO.into_iter().chain([SHUFFLES]);
+    Ok(callers.any(|at| *by == json!([format!("Range:{at}")]))
+        || *by == json!([]) && [0x68e5a94, 0x68e2d4c, SHUFFLES_FIRST].contains(&row.num(9)?))
 }
 
 /// Next (98168D4) and NextDouble (9816A84) get their number from Sample, whose row is the one before. Next
@@ -2622,7 +2632,10 @@ fn sampled(rng: &[Row], i: usize, slot: u32) -> Result<()> {
         let whole = *row.get(10)? == json!([format!("Range:{SHUFFLES}")]);
         let shuffles = whole || row.num::<u32>(9)? == SHUFFLES_FIRST;
         row.check(
-            (!only || row.num::<u32>(8)? == lo && row.slice(11..13)? == json!([slot, slot]))
+            (!only
+                || chooses(row)?
+                    && row.num::<u32>(8)? == lo
+                    && row.slice(11..13)? == json!([slot, slot]))
                 && (!shuffles || in_turn(rng, i, lo, hi, whole)),
             "integer choice disagrees with Sample",
         )?;
@@ -2665,25 +2678,6 @@ fn draws_hit(b: &Battle, draw: &Row) -> bool {
     })
 }
 
-/// AbilityRandomGroup._SelectAbilityForRandomWithConfigurableProb (30667B8) draws for its weights by
-/// UniformWithWeight (68E6788), whose RandomExtensions.Value returns the number (3B38940). Then the choice
-/// starts its cast at once, and after it that of the group.
-fn weighs(b: &Battle, draw: &Row, value: &Row) -> bool {
-    const VALUE: u32 = 0x3b38940;
-    let mut slots = b.rows("castSlot").iter();
-    let first = slots.find(|slot| slot.seq() == value.seq() + 1 && slot.at() == draw.at());
-    first.is_some_and(|first| {
-        let slots = slots_of(b, first);
-        let mut slots = slots.iter().filter(|slot| slot.seq() > first.seq());
-        let chosen = slots.find(|slot| slot.0.get(9) != Some(&json!([])));
-        value.num::<u32>(9).ok() == Some(VALUE)
-            && [draw, value].map(|row| row.0.get(10)) == [Some(&json!([])); 2]
-            && chosen.is_some_and(|slot| {
-                slot.0.get(9..11) == Some(&[json!(["attack"]), json!("AbilityRandomGroup")][..])
-            })
-    })
-}
-
 /// The draws for the delay and the position of a summoned enemy: BattleRandomWrapper.Range in the node that
 /// starts its coroutine, and in that coroutine after its `spawnOut`.
 fn summons(b: &Battle, draw: &Row) -> bool {
@@ -2691,7 +2685,16 @@ fn summons(b: &Battle, draw: &Row) -> bool {
         let nodes = b.rows("node57");
         let node = nodes[..nodes.partition_point(|row| row.seq() < draw.seq())].last();
         let mut starts = b.rows("iterOut").iter();
-        let node = node.filter(|node| node.at() == draw.at());
+        let during = |kind: &str, node: &Row| {
+            let mut rows = b.rows(kind).iter();
+            let name = node.0.get(5..7);
+            rows.find(|r| node.seq() < r.seq() && r.seq() < draw.seq() && r.0.get(5..7) == name)
+        };
+        let node = node.filter(|node| {
+            node.at() == draw.at()
+                && during("gate57", node).is_some_and(|gate| gate.0.get(8) == Some(&json!(1)))
+                && during("return57", node).is_none()
+        });
         return node.is_some_and(|node| node.str(7).ok() == Some("SummonEnemiesFollowMyRoute"))
             && starts.any(|row| {
                 row.seq() == draw.seq() + 2 && row.at() == draw.at() && is_summon(row, [0, 1, 1])
@@ -2745,16 +2748,12 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let by = row.get(10)?;
         let from = |at: u32| *by == json!([format!("Range:{at}")]);
         let zero = FROM_ZERO.into_iter().any(from);
-        let range = zero || from(SHUFFLES);
-        if row.num::<u32>(9)? == 0x981691c && (range || *by == json!([])) {
+        if row.num::<u32>(9)? == 0x981691c && (zero || from(SHUFFLES) || *by == json!([])) {
             if let Some(next) = rng
                 .get(i + 1)
                 .filter(|r| r.seq() == row.seq() + 1 && r.at() == row.at())
             {
-                if next.str(6)? == "Next"
-                    && (range
-                        || matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c | SHUFFLES_FIRST))
-                {
+                if next.str(6)? == "Next" && chooses(next)? {
                     let (lo, hi) = next.words(7)?;
                     let twin = rng.get(i + 2).is_some_and(|other| {
                         other.0.get(5..7) == next.0.get(5..7)
@@ -2766,6 +2765,7 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                             && !twin
                             // Next takes no sample for fewer than two numbers (98168E8).
                             && hi.checked_sub(lo).is_some_and(|width| width >= 2)
+                            && i32::try_from(hi).is_ok()
                             && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32
                             && (!zero || lo == 0),
                         "integer choice disagrees with Sample",
@@ -2780,7 +2780,7 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                 && next.at() == row.at()
                 && next.0.get(5..7) == Some(&[json!(0), json!("NextDouble")][..])
         });
-        if value_row.is_some_and(|next| weighs(b, row, next) || summons(b, row)) {
+        if value_row.is_some() && summons(b, row) {
             continue;
         }
         let consumer = match row.get(10)?.get(0).and_then(Value::as_str) {
@@ -4100,6 +4100,10 @@ mod tests {
             (2..4, "993,3", "993,5", differs),
             (3..4, "[994749", "[994750", unknown),
             (3..4, "],1,2]", "],1,3]", differs),
+            // The places before it are those of another call.
+            (1..2, "109986496", "109992596", differs),
+            // Next(int, int) has no such bound.
+            (1..2, "[0,6],1", "[0,2147483648],604003456", differs),
             // The other callers of Next without a wrapper are not known.
             (1..2, "109986496", "109986500", unknown),
         ];
@@ -4114,6 +4118,8 @@ mod tests {
         refused(&[&last], differs);
         let alone = last.replace("[5,6],5", "[0,1],0");
         assert_eq!(projected(993, &[&alone]).unwrap(), "F 993\n");
+        let unknown = alone.replace("109986496", "109986500");
+        refused(&[&unknown], differs);
     }
 
     /// Next takes no sample for fewer than two numbers (98168E8), both choices start at 0 (30666A0,
@@ -5501,42 +5507,15 @@ mod tests {
         assert_eq!(wrong, [""; 0]);
     }
 
-    /// AbilityRandomGroup._SelectAbilityForRandomWithConfigurableProb (30667B8), 120-r1b.2.
+    /// AbilityRandomGroup._SelectAbilityForRandomWithConfigurableProb (30667B8), 120-r1b.2: all of its real
+    /// draws choose a parallel group, which has no cast to compare.
     #[test]
-    fn a_weighted_choice_of_an_attack_has_no_record() {
+    fn a_weighted_choice_of_an_attack_is_refused() {
         let rows = [
             r#"[278798,2,887,3,"rng",0,"Sample",[],[1076101212,1070727214],226066192,[],0,1]"#,
             r#"[278799,2,887,3,"rng",0,"NextDouble",[],[1076101212,1070727214],62097728,[],0,1]"#,
-            r#"[278800,2,887,3,"castSlot",465,0,143,42,[],"RangedAttack"]"#,
-            r#"[278801,2,887,3,"cast",143,"RangedAttack",465,464,1,1,887,"9019430912"]"#,
-            r#"[278802,2,887,3,"castSlot",465,0,144,43,[],"RangedAttack"]"#,
-            r#"[278804,2,887,3,"cast",144,"RangedAttack",465,464,1,1,887,"9019430912"]"#,
-            r#"[278805,2,887,3,"castSlot",465,0,142,44,[],"AbilityParallelGroup"]"#,
-            r#"[278806,2,887,3,"castSlot",465,0,138,51,["attack"],"AbilityRandomGroup"]"#,
         ];
-        let records = |rows: &[String]| {
-            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-            let battle = sample(950, &rows).unwrap();
-            draw_records(&battle, |_| true)
-                .map(|records| records.len())
-                .map_err(|e| e.to_string())
-        };
-        assert_eq!(records(&rows.map(String::from)), Ok(0));
-        for (at, from, to) in [
-            (7, "AbilityRandomGroup", "AbilitySelectableGroup"),
-            (7, "465,0,138", "466,0,138"),
-            (7, "887,3", "887,5"),
-            (2, "278800", "278797"),
-            (2, "castSlot", "gone"),
-            (1, "62097728", "62097732"),
-            (1, "[],0,1", r#"["Range:1"],0,1"#),
-            (0, "[],0,1", r#"["Range:1"],0,1"#),
-        ] {
-            let mut other = rows.map(String::from);
-            other[at] = rows[at].replacen(from, to, 1);
-            assert_ne!(other[at], rows[at]);
-            assert!(records(&other).is_err(), "{from} -> {to}");
-        }
+        refused(&rows, "seq 278798 rng: a draw for something");
     }
 
     /// SummonEnemiesFollowMyRoute and its coroutine (120-r1b.6, F1166 and F1167).
@@ -5605,6 +5584,15 @@ mod tests {
             assert_ne!(other[at], rows[at]);
             assert!(run(&other).is_err(), "{at}: {from} -> {to}");
         }
+        // The node has returned before the draw, or does not run.
+        let mut returned = rows.clone();
+        returned.swap(5, 6);
+        returned.swap(4, 5);
+        returned.swap(3, 4);
+        assert!(run(&returned).is_err());
+        let mut stopped = rows;
+        stopped[2] = stopped[2].replace("2,1,1", "2,1,0");
+        assert!(run(&stopped).is_err());
     }
 
     /// 120-r2a.1 and 120-r1a.8: a battle can end before a cast does.
