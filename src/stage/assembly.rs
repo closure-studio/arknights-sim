@@ -441,7 +441,7 @@ impl<'a> Assembly<'a> {
             let (resolved, preview) =
                 Faults::read(|f| super::skill::ResolvedSkill::read(f, &log, prefabs, s, &resolve))
                     .map_err(|why| prefabs.broken(&log, &m.character, &path, &why))
-                    .ok()?;
+                    .ok()??;
             plan.selected = Some(resolved);
             Some(preview)
         });
