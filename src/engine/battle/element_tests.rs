@@ -50,7 +50,7 @@ fn a_basic_attack_must_not_silently_omit_an_unloaded_break_buff() {
     use super::side_tests::{advance_until, start};
     let mut run = load("main_09-11", &[(SPOT, 1, (2, 2), 1)]);
     assert_eq!(run.stage.breaks[&Element::Fire].buffs, ["ep_break_fire"]);
-    assert!(!run.breaks.contains_key("ep_break_fire"));
+    assert!(run.breaks.remove("ep_break_fire").is_some());
     run.initial = run.cap;
     let mut b = start(run);
     advance_until(&mut b, |b| b.operators().next().is_some());

@@ -246,7 +246,11 @@ fn opening_shipped_max_cost_is_distinct_from_the_card_ceiling() {
     .unwrap()
     .to_string();
     assert!(!error.contains("EnvTileInfoMaker"), "{error}");
-    assert!(error.contains("IsCharacterOrTokenOrTrap"), "{error}");
+    assert!(!error.contains("IsCharacterOrTokenOrTrap"), "{error}");
+    assert!(
+        error.ends_with("no part is registered for CoopAddEnemyKeyToSideSharedEnemy"),
+        "{error}"
+    );
 }
 
 #[test]
