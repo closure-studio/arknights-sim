@@ -18,6 +18,7 @@ pub(super) mod grants;
 pub(crate) mod hit;
 pub(crate) mod level;
 pub(super) mod live;
+pub(super) mod log;
 pub(super) mod modifier;
 pub(super) mod player;
 pub(super) mod projectile;

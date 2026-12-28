@@ -305,7 +305,13 @@ pub(super) fn attribute(n: &mut Object<'_>) -> Result<Attribute> {
 }
 
 // 27426CC replaces all four terms, unlike the single-slot overload 274327C.
-fn replace_terms(b: &mut BattleController, own: BuffId, attr: Attribute, op: Operation, value: Fp) {
+pub(super) fn replace_terms(
+    b: &mut BattleController,
+    own: BuffId,
+    attr: Attribute,
+    op: Operation,
+    value: Fp,
+) {
     b.update_terms(own, attr, |terms| {
         *terms = Terms::default();
         *terms.of(op) = value;

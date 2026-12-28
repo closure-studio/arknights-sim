@@ -69,8 +69,11 @@ impl<'a> ResolvedSkill<'a> {
         prefabs: &'a PrefabData,
         s: &SkillParameters,
         data: Resolve<'_>,
-    ) -> Result<(Self, SkillConfig)> {
-        let key = s.prefab_key.as_deref().unwrap_or("null");
+    ) -> Result<Option<(Self, SkillConfig)>> {
+        // 452C2B0 / 2B6C734: retain the level data, but create no skill for an absent key.
+        let Some(key) = s.prefab_key.as_deref().filter(|key| !key.is_empty()) else {
+            return Ok(None);
+        };
         let path = format!("prefab {key}");
         let prefab = prefabs
             .skill(log, key)
@@ -124,14 +127,14 @@ impl<'a> ResolvedSkill<'a> {
         } else {
             SkillCast::Component { prefab: key.into() }
         };
-        Ok((
+        Ok(Some((
             Self {
                 prefab,
                 recovery,
                 buffs,
             },
             SkillConfig { sp, cast },
-        ))
+        )))
     }
 }
 
@@ -176,4 +179,50 @@ fn recovery(
         number(f, board, key, 1.)?;
     }
     Ok(Recovery::from_data(sp, board, recover))
+}
+
+#[test]
+fn crate_skill_data_survives_without_a_component_but_missing_assets_fail() {
+    use crate::stage::{
+        Assembly, GameData, Member, Parameters, UnitRef, prefab::shipped::LEVEL_INPUTS,
+    };
+    use std::path::Path;
+
+    let data = GameData::open(Path::new("data")).unwrap();
+    let member = Member {
+        character: "trap_001_crate".into(),
+        card: 1,
+        phase: 0,
+        level: 1,
+        favor: 0,
+        potential: 0,
+        skill: 0,
+        skill_level: 1,
+        module: None,
+    };
+    let row = data
+        .assemble(&LEVEL_INPUTS, UnitRef::Member(&member))
+        .unwrap();
+    assert!(row.unresolved.is_empty(), "{:?}", row.unresolved);
+    assert!(row.skill.is_none());
+    let Parameters::Member(mut p) = row.parameters else {
+        unreachable!()
+    };
+    assert_eq!(p.skill.as_ref().unwrap().prefab_key, None);
+    for key in ["", "missing_skill_asset"] {
+        p.skill.as_mut().unwrap().prefab_key = Some(key.into());
+        let (row, plan) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, *p.clone(), &[]);
+        assert!(plan.selected.is_none() && row.skill.is_none());
+        if key.is_empty() {
+            assert!(row.unresolved.is_empty(), "{:?}", row.unresolved);
+        } else {
+            assert!(
+                row.unresolved.iter().any(|e| e
+                    .to_string()
+                    .contains("prefab missing_skill_asset: require this skill prefab")),
+                "{:?}",
+                row.unresolved
+            );
+        }
+    }
 }

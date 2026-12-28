@@ -805,6 +805,7 @@ enum Power {
         no_source: bool,
     },
     Advanced {
+        cache: Option<String>,
         default: f32,
         way: u8,
         miss: u32,
@@ -861,10 +862,11 @@ pub(in crate::parts) fn fixed(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 
 /// AdvancedApplyDamage.Execute 322372C. PreprocessForProjectile 3224070 can also supply a lost source.
 pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if n.bool("_forceUseProjectileCachedAtk")? {
+    let force = n.bool("_forceUseProjectileCachedAtk")?;
+    if force && site.names.is_empty() {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",
-            Data("require live attack without projectile cache"),
+            Data("require a buff template for cached attack"),
         ));
     }
     if site.preprocess {
@@ -873,14 +875,44 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             Data("require AdvancedApplyDamage without projectile preprocessing"),
         ));
     }
-    n.ignore(
-        Unused::Native,
-        &[
-            "_getCachedAtkFromBlackboard",
-            "_cachedAtkKey",
-            "_useSourceWhenUseCachedAtk",
-        ],
-    );
+    let host = n.bool("_baseOnHostAtk")?;
+    let no_source = n.bool("_noSource")?;
+    let only_calculate = n.bool("_onlyUseSourceOnCalculateDamage")?;
+    let cache = if force {
+        if !n.bool("_getCachedAtkFromBlackboard")? {
+            return Err(n.reject(
+                "_getCachedAtkFromBlackboard",
+                Data("require a blackboard cache"),
+            ));
+        }
+        if host {
+            return Err(n.reject("_baseOnHostAtk", Data("require cached attack without host")));
+        }
+        if no_source && !only_calculate {
+            return Err(n.reject("_noSource", Data("require cached attack, not source.atk")));
+        }
+        if n.bool("_useSourceWhenUseCachedAtk")? {
+            return Err(n.reject(
+                "_useSourceWhenUseCachedAtk",
+                Data("require sourceless cached damage"),
+            ));
+        }
+        let key = n.string("_cachedAtkKey")?;
+        if key.is_empty() {
+            return Err(n.reject("_cachedAtkKey", Data("require a nonempty attack key")));
+        }
+        Some(key.into())
+    } else {
+        n.ignore(
+            Unused::Native,
+            &[
+                "_getCachedAtkFromBlackboard",
+                "_cachedAtkKey",
+                "_useSourceWhenUseCachedAtk",
+            ],
+        );
+        None
+    };
     let (kind, attack) = damage_fields(n)?;
     let mut flags = flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?;
     if n.bool("_setSharedFlag")? {
@@ -901,13 +933,14 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         real: n.bool("_assignRealDamageToBB")?,
         final_value: n.bool("_assignFinalDamageToBB")?,
         power: Power::Advanced {
+            cache,
             default: n.float("_defaultAtkScale")?,
             way: way(n, "_applyWay")?,
             miss: one_of(n, "_ignoreMissFlag", &MASKS, Data(MASK))?,
-            host: n.bool("_baseOnHostAtk")?,
+            host,
             emit: n.bool("_emitSourceOnCalculateDamage")?,
-            no_source: n.bool("_noSource")?,
-            only_calculate: n.bool("_onlyUseSourceOnCalculateDamage")?,
+            no_source,
+            only_calculate,
         },
     }))
 }
@@ -922,15 +955,13 @@ impl ActionNode for Strike {
     fn execute(
         &self,
         b: &mut BattleController,
-        _: NodeRef<'_>,
+        me: NodeRef<'_>,
         board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let Some(id) = b.action_target(s, self.target) else {
-            return false;
-        };
         let source = b.action_target(s, self.source);
+        let target = b.action_target(s, self.target);
         let (mut hit, recipient) = match &self.power {
             Power::Fixed {
                 recipient,
@@ -939,6 +970,7 @@ impl ActionNode for Strike {
                 hears,
                 no_source,
             } => {
+                let Some(id) = target else { return false };
                 let Some(to) = b.action_target(s, *recipient) else {
                     return false;
                 };
@@ -953,6 +985,7 @@ impl ActionNode for Strike {
                 )
             }
             &Power::Advanced {
+                ref cache,
                 default,
                 way,
                 miss,
@@ -961,20 +994,39 @@ impl ActionNode for Strike {
                 no_source,
                 only_calculate,
             } => {
-                let Some(by) = source else { return false };
-                let scale = b.fp(board, &self.scale, default);
-                let info = |atk| AttackInfo::new(atk, self.kind, scale);
-                let mut hit = if host {
-                    let Some(atk) = b.host_attack(by) else {
+                // 322426C / 322387C: a missing key retains the node's last value, even on a failed hit.
+                let cached = cache.as_ref().map(|key| {
+                    let value = b.board(board).number(key);
+                    let slot = me.value(b, Fp::from(-1));
+                    if let Some(value) = value {
+                        *slot = Fp::from_float(value);
+                    }
+                    *slot
+                });
+                let Some(id) = target else { return false };
+                let info = |b: &BattleController, atk| {
+                    AttackInfo::new(atk, self.kind, b.fp(board, &self.scale, default))
+                };
+                let mut hit = if let Some(atk) = cached {
+                    if source.is_none() && atk < Fp::from(0) {
                         return false;
-                    };
-                    b.damage_by_atk(emit.then_some(by), id, info(atk), emit)
+                    }
+                    // 3223AA4: no source attribution even if the original attacker is still present.
+                    b.damage_by_atk(None, id, info(b, atk), false)
                 } else {
-                    let attack = info(b.unit(by).atk());
-                    if no_source && !only_calculate {
-                        b.damage_by_atk(None, id, attack, false)
+                    let Some(by) = source else { return false };
+                    if host {
+                        let Some(atk) = b.host_attack(by) else {
+                            return false;
+                        };
+                        b.damage_by_atk(emit.then_some(by), id, info(b, atk), emit)
                     } else {
-                        super::hit::by_source(b, by, id, attack)
+                        let attack = info(b, b.unit(by).atk());
+                        if no_source && !only_calculate {
+                            b.damage_by_atk(None, id, attack, false)
+                        } else {
+                            super::hit::by_source(b, by, id, attack)
+                        }
                     }
                 };
                 if !host && no_source && only_calculate {
@@ -1006,6 +1058,120 @@ impl ActionNode for Strike {
             );
         }
         applied
+    }
+}
+
+/// SplashDamage.Execute 3230C04.
+#[derive(Debug)]
+struct Splash {
+    source: Target,
+    exclude: Option<Target>,
+    kind: DamageType,
+    attack: u8,
+    way: u8,
+    scale: String,
+    effects: Option<std::sync::Arc<crate::parts::effect::Index>>,
+}
+
+pub(in crate::parts) fn splash(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let (kind, attack) = damage_fields(n)?;
+    let exclude = if n.bool("_excludeTarget")? {
+        Some(target(n, "_excludeTargetType")?)
+    } else {
+        n.ignore(Unused::Native, &["_excludeTargetType"]);
+        None
+    };
+    let effects = if n.bool("_createEffect")? {
+        let prefabs = site.t.prefabs;
+        let index = prefabs.effects.as_ref().or(prefabs.action_effects.as_ref());
+        let key = site.board.text("effect").unwrap_or_default();
+        if !key.is_empty() && !index.is_some_and(|i| i.knows(key)) {
+            return Err(n.reject(
+                "blackboard[effect]",
+                Data("require an effect or explicit null in effect_index.json"),
+            ));
+        }
+        Some(index.cloned().unwrap_or_default())
+    } else {
+        None
+    };
+    Ok(Box::new(Splash {
+        source: target(n, "_sourceType")?,
+        exclude,
+        kind,
+        attack,
+        way: way(n, "_sourceApplyWay")?,
+        scale: n.string("_damageScale")?.into(),
+        effects,
+    }))
+}
+
+impl ActionNode for Splash {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        use crate::engine::ability::Channel;
+        use crate::parts::ability::hit::{merge_scale, original_scale};
+
+        // 3230D78 / 32317F8: both failure exits bypass the unlock at 3231330.
+        const LOCK: &str = "avoid_dup_trigger_lock";
+        b.write(board, LOCK, BlackboardValue::Number(1.));
+        let Some(source) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let scale = b.fp(board, &self.scale, 1.);
+        let effect = b.board(board).text("effect").unwrap_or_default().to_owned();
+        // Character.GetCurrentAttackOrCombatAbility 2B6E310.
+        let current = || {
+            if !b.is_character(source) {
+                return None;
+            }
+            let combat = b
+                .in_combat(source)
+                .then(|| b.channel(source, Channel::Combat))
+                .flatten();
+            let ability = combat.or_else(|| b.channel(source, Channel::Attack))?;
+            Some((original_scale(b, &ability)?, b.ability_selector(&ability)?))
+        };
+        if let Some((original, selector)) = current() {
+            let scale = merge_scale(scale, original);
+            if let Some(exclude) = self.exclude {
+                if !b.selector(&selector).class.can_exclude() {
+                    return false;
+                }
+                if let Some(id) = b.action_target(s, exclude) {
+                    b.exclude_target(&selector, id);
+                }
+            }
+            for id in b.find_targets(&selector).unwrap_or_default() {
+                // 3231620: one effect per target even when ApplyModifier fails.
+                let info = AttackInfo::new(b.unit(source).atk(), self.kind, scale);
+                let mut hit = super::hit::by_source(b, source, id, info);
+                hit.apply_way = self.way;
+                hit.attack_type = self.attack;
+                b.apply_modifier(id, &mut hit, false);
+                if let Some(index) = &self.effects {
+                    if !effect.is_empty() && !index.knows(&effect) {
+                        b.refuse_effect(effect.clone());
+                    } else {
+                        index.create(b, &effect, Some(source), Some(id), false);
+                    }
+                }
+            }
+            if self.exclude.is_some() {
+                b.clear_excluded(&selector);
+            }
+        }
+        b.write(board, LOCK, BlackboardValue::Number(0.));
+        true
     }
 }
 
@@ -1125,5 +1291,217 @@ impl ActionNode for Filter {
             }
         }
         self.absent.is_none_or(|absent| source.is_none() == absent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Blackboard, BuffEvent, By, ability::Channel, scheduler::MAIN};
+    use crate::entity::BuffTemplate;
+    use crate::parts::{
+        NODES,
+        buff::BuffTable,
+        node::{Subject, Templates, User},
+    };
+    use crate::read::{LoadError, Log, Table};
+    use crate::stage::{
+        GameData, GridPosition, Input, Member, Operation, Run, prefab::shipped::LEVEL_INPUTS,
+    };
+    use std::{collections::BTreeMap, path::Path, sync::LazyLock};
+
+    fn template(
+        name: &str,
+        board: &Blackboard,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> std::result::Result<BuffTemplate, LoadError> {
+        const FILE: &str = "data/battle/buff_template_data.json";
+        static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
+        let root = Path::new("data");
+        Log::load(|log| {
+            let mut row = TABLE.get(log, name)?.unwrap();
+            edit(&mut row["eventToActions"]);
+            let raw = BTreeMap::from([(name.to_owned(), row)]);
+            let buffs = BuffTable::new(root);
+            let breaks = BTreeMap::new();
+            let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+            t.read(
+                &[(name, Subject { own: true })],
+                board,
+                User {
+                    log,
+                    file: Path::new(FILE),
+                    path: name,
+                },
+            )?;
+            Ok(t.read.remove(name).unwrap())
+        })
+    }
+
+    #[test]
+    fn agbbms_finish_caches_before_target_check_and_applies_without_attribution() {
+        use crate::engine::edited_neighbours;
+        use crate::trace::Event;
+        const NAME: &str = "agbbms_t[delay_damage]";
+        let empty = Blackboard::default();
+        let row = template(NAME, &empty, |_| {}).unwrap();
+        let list = &row.lists[&BuffEvent::BuffFinish];
+        let (mut b, source, target) = edited_neighbours(|_| {});
+        let h = b.boards.insert(empty.clone());
+        let mut s = b.snapshot();
+        s.target = Some(target);
+        assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
+        s.target = None;
+        b.write(Some(&h), "atk", BlackboardValue::Number(250.));
+        assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
+        s.target = Some(target);
+        let before = b.unit(target).hp;
+        let mut fork = b.clone();
+        fork.write(Some(&h), "atk", BlackboardValue::Number(0.));
+        assert!(fork.run_actions(list, Some(&h), BUFF, &mut s));
+        assert_eq!(fork.unit(target).hp, before);
+        let other = b.boards.insert(empty.clone());
+        let hit = AttackInfo::new(Fp::from(250), DamageType::Physical, Fp::from(1));
+        let expected = b.unit(target).calculate(&hit, None);
+        assert!(expected > Fp::from(0));
+        for by in [None, Some(source)] {
+            let mut b = b.clone();
+            s.source = by;
+            let start = b.trace().unwrap().len();
+            assert!(b.run_actions(list, Some(&other), BUFF, &mut s));
+            assert_eq!(before - b.unit(target).hp, expected);
+            let mut rows = b.trace().unwrap()[start..].iter();
+            assert!(rows.any(|r| matches!(r.event, Event::Damage { uid, source: 0, .. } if uid == b.instance_uid(target))));
+        }
+        for (field, value) in [
+            ("_getCachedAtkFromBlackboard", false.into()),
+            ("_useSourceWhenUseCachedAtk", true.into()),
+            ("_baseOnHostAtk", true.into()),
+            ("_noSource", true.into()),
+            ("_cachedAtkKey", "".into()),
+        ] {
+            let why = template(NAME, &empty, |events| {
+                events["ON_BUFF_FINISH"][0][field] = value;
+            })
+            .err()
+            .unwrap()
+            .to_string();
+            assert!(
+                why.contains(field) && why.contains("buff_template_data.json"),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn bpipe_splash_uses_the_original_scale_and_rolls_only_once() {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let input = Input {
+            squad: vec![Member {
+                card: 1,
+                character: "char_222_bpipe".into(),
+                phase: 1,
+                level: 1,
+                favor: 0,
+                potential: 0,
+                skill: -1,
+                skill_level: 0,
+                module: None,
+            }],
+            operations: vec![Operation {
+                stamp: (1_f32 / 30.).to_bits(),
+                op: 0,
+                card: 1,
+                tile: GridPosition { row: 3, col: 5 },
+                direction: 3,
+            }],
+        };
+        let mut run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+        run.initial = run.cap;
+        let event = BuffEvent::CalculateDamage;
+        let list = run.templates["bpipe_t_1"].lists[&event].clone();
+        let mut b = BattleController::new(0);
+        b.start_game(run.into());
+        for _ in 0..30 {
+            b.on_tick(|_, _| {});
+        }
+        let owner = b.operators().next().unwrap().0;
+        let buff = b
+            .enabled_buffs(owner, "bpipe_t_1", By::Anyone)
+            .next()
+            .unwrap();
+        let h = b.unit(owner).buffs.board(buff.uid).unwrap().clone();
+        let scale = Fp::from_float(b.board(Some(&h)).number("atk_scale").unwrap());
+        assert_eq!(
+            b.board(Some(&h)).text("effect"),
+            Some("bpipe_attack_02_hit")
+        );
+        let route = b.stage().routes.level[1].clone().unwrap();
+        let [main, other] = [(); 2].map(|_| {
+            b.spawn_with_route(
+                MAIN,
+                "enemy_1000_gopro_2",
+                route.clone(),
+                &Default::default(),
+            )
+            .unwrap()
+        });
+        for _ in 0..2 {
+            b.on_tick(|_, _| {});
+        }
+        let at = b.ability_position(owner);
+        b.set_position(main, at);
+        b.hold(owner, &[main]);
+        let attack = b.channel(owner, Channel::Attack).unwrap();
+        b.scale_attack(&attack, Fp::from(2), true);
+        let selector = b.ability_selector(&attack).unwrap();
+        let hp = b.unit(main).hp;
+        let before = b.unit(other).hp;
+        let hit = AttackInfo::new(b.unit(owner).atk(), DamageType::Physical, scale);
+        let expected = b
+            .unit(other)
+            .calculate(&hit, Some(b.unit(owner)))
+            .min(before);
+        assert!(expected > Fp::from(0));
+        for nearby in [false, true] {
+            let mut b = b.clone();
+            b.set_position(other, if nearby { at } else { (at.0 + 5., at.1) });
+            b.write(Some(&h), "prob", BlackboardValue::Number(1.));
+            let draws = b.random_imp().drawn;
+            let mut info = AttackInfo::new(b.unit(owner).atk(), DamageType::Physical, Fp::from(1));
+            b.raise_attack(event, owner, main, &mut info);
+            assert_eq!(b.random_imp().drawn, draws + 1);
+            assert_eq!(info.atk_scale, scale);
+            assert_eq!(b.unit(main).hp, hp);
+            assert_eq!(
+                before - b.unit(other).hp,
+                if nearby { expected } else { Fp::from(0) }
+            );
+            assert_eq!(b.board(Some(&h)).int("avoid_dup_trigger_lock"), Some(0));
+            assert!(b.validates(&selector, main));
+        }
+        let mut s = b.snapshot();
+        assert!(!list.node(3).execute(&mut b, Some(&h), BUFF, &mut s));
+        assert_eq!(b.board(Some(&h)).int("avoid_dup_trigger_lock"), Some(1));
+        let mut board = b.board(Some(&h)).clone();
+        board.put("effect", BlackboardValue::String("unindexed".into()));
+        let why = template("bpipe_t_1", &board, |_| {})
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            why.contains("blackboard[effect]") && why.contains("effect_index.json"),
+            "{why}"
+        );
+        let why = template("bpipe_t_1", b.board(Some(&h)), |events| {
+            events["ON_CALCULATE_DAMAGE"][3]["_attackType"] = "INVALID".into();
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(
+            why.contains("_attackType") && why.contains("buff_template_data.json"),
+            "{why}"
+        );
     }
 }

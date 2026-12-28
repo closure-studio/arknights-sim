@@ -23,6 +23,7 @@ enum OnModifier {
     Cancel(CancelReason),
     HpFloor,
     IsDamage,
+    Resistance { mask: Option<u32>, fixed: f32 },
     Delta(TargetType, i32),
 }
 
@@ -76,9 +77,25 @@ pub(in crate::parts) fn hp_floor(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     Ok(Box::new(OnModifier::HpFloor))
 }
 
+pub(in crate::parts) fn resistance(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mask = if n.bool("_filterDamageType")? {
+        Some(one_of(n, "_damageMask", &MASKS, Data(MASK))?)
+    } else {
+        n.ignore(Unused::Native, &["_damageMask"]);
+        None
+    };
+    Ok(Box::new(OnModifier::Resistance {
+        mask,
+        fixed: n.float("_fixedValue")?,
+    }))
+}
+
 impl ActionNode for OnModifier {
     fn allowed_source(&self) -> SourceType {
-        ALL
+        match self {
+            Self::Resistance { .. } => BUFF,
+            _ => ALL,
+        }
     }
     fn execute(
         &self,
@@ -92,6 +109,15 @@ impl ActionNode for OnModifier {
         match self {
             // 3275DD0: cancellation doesn't change the damage type.
             Self::IsDamage => return m.is_damage(),
+            // DamageFixedValueResistance 322D500: the resistance is already signed.
+            Self::Resistance { mask, fixed } => {
+                if m.is_cancelled() || !m.is_damage() || mask.is_some_and(|v| !within(v, m.damage))
+                {
+                    return false;
+                }
+                let delta = b.fp(board, "damage_resistance", *fixed);
+                m.set_value((m.value() + delta).max(Fp::from(0)));
+            }
             // 32790EC: the recorded change includes shields and HP clamping.
             Self::Delta(target, op) => {
                 return m.target_type() == *target
@@ -1275,5 +1301,143 @@ impl ActionNode for AoeDamage {
             battle.apply_modifier(target, &mut hit, false);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Blackboard, By, edited_neighbours};
+    use crate::entity::{Attribute, Operation};
+    use crate::parts::{
+        NODES,
+        buff::BuffTable,
+        node::{Subject, Templates, User},
+    };
+    use crate::read::{Field, Log, Table};
+    use crate::stage::prefab::shipped::LEVEL_INPUTS;
+    use std::{collections::BTreeMap, path::Path};
+
+    fn talent_buff(
+        character: &str,
+        key: &str,
+        event: BuffEvent,
+        invalid: &str,
+    ) -> (BattleController, InstanceId, InstanceId) {
+        let root = Path::new("data");
+        let file = Path::new("data/battle/buff_template_data.json");
+        let chars = Path::new("data/excel/character_table.json");
+        let (data, board, mut template) = Log::load(|log| {
+            let row = Table::new(chars.into()).get(log, character)?.unwrap();
+            let field = &row["talents"][0]["candidates"][0]["blackboard"];
+            let board = Blackboard::read(&Field::root(log, chars, field))?;
+            let user = User {
+                log,
+                file,
+                path: key,
+            };
+            let data = BuffTable::new(root).entry(user, key, &Blackboard::default(), |_, _| {})?;
+            let raw = Table::new(file.into())
+                .get(log, data.template.as_ref().unwrap())?
+                .unwrap();
+            Ok((data, board, raw))
+        })
+        .unwrap();
+        let name = data.template.as_deref().unwrap();
+        let read = |raw| {
+            Log::load(|log| {
+                let buffs = BuffTable::new(root);
+                let breaks = BTreeMap::new();
+                let raw = BTreeMap::from([(name.to_owned(), raw)]);
+                let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+                t.read(
+                    &[(name, Subject { own: true })],
+                    &data.join(&board),
+                    User {
+                        log,
+                        file,
+                        path: key,
+                    },
+                )?;
+                Ok(t.read)
+            })
+        };
+        let loaded = read(template.clone()).unwrap();
+        template["eventToActions"][event.row().name][0][invalid] = "UNKNOWN".into();
+        let why = read(template).err().unwrap().to_string();
+        assert!(
+            why.contains(invalid) && why.contains("buff_template_data.json"),
+            "{why}"
+        );
+        let (mut b, source, target) = edited_neighbours(|run| run.templates.extend(loaded));
+        b.new_buff(
+            target,
+            Some(source),
+            &AbilityBuff {
+                data,
+                board: board.into(),
+            },
+            None,
+        )
+        .unwrap();
+        (b, source, target)
+    }
+
+    #[test]
+    fn frston_resistance_adds_the_signed_value_after_filtering() {
+        let key = "damage_reduce_physical[limit]";
+        let (mut b, from, to) = talent_buff(
+            "char_4093_frston",
+            key,
+            BuffEvent::TakeDamage,
+            "_damageMask",
+        );
+        for (kind, amount, flags, expected) in [
+            (DamageType::Physical, 100, 0, 50),
+            (DamageType::Arts, 100, 0, 100),
+            (DamageType::Physical, 30, 0, 0),
+            (
+                DamageType::Physical,
+                100,
+                Modifier::IS_NOT_CHANGEABLE_VALUE_MODIFIER,
+                100,
+            ),
+        ] {
+            let value = Fp::from(amount);
+            let mut hit = Modifier::damage(
+                value,
+                &AttackInfo::new(value, kind, Fp::from(1)),
+                Some(ObjectPtr::new(&b, from)),
+                ObjectPtr::new(&b, to),
+            );
+            hit.flags = flags;
+            b.raise_modifier(BuffEvent::TakeDamage, to, &mut hit);
+            assert_eq!(hit.value(), Fp::from(expected));
+        }
+    }
+
+    #[test]
+    fn helage_ratio_replaces_all_terms_and_resamples_the_source() {
+        let key = "limit_bonus[attack_speed]";
+        let (mut b, from, to) = talent_buff(
+            "char_188_helage",
+            key,
+            BuffEvent::BuffTrigger,
+            "_attributeType",
+        );
+        let attr = Attribute::AttackSpeed;
+        let base = b.unit(to).get(attr);
+        let buff = b.enabled_buffs(to, key, By::Anyone).next().unwrap();
+        b.update_terms(buff, attr, |terms| {
+            *terms.of(Operation::Multiplier) = Fp::from(1)
+        });
+        let full = b.unit(from).max_hp();
+        for (quarter, bonus) in [(3, 25), (2, 50), (1, 50), (4, 0), (3, 25)] {
+            b.unit_mut(from).hp = full * Fp::from(quarter) / Fp::from(4);
+            assert!(b.trigger_buffs(to, &[key.into()], None, (false, true)));
+            assert_eq!(b.unit(to).get(attr), base + Fp::from(bonus));
+        }
+        assert!(b.remove_buff_by_key(to, key));
+        assert_eq!(b.unit(to).get(attr), base);
     }
 }

@@ -282,6 +282,81 @@ impl ActionNode for UpdateBuffAttributeModifier {
     }
 }
 
+/// HpRatioToAttributeAdd 321A550, BaseHpRatioToAttribute.CalculateFinalValue 321A0C4.
+#[derive(Debug)]
+struct HpRatioAdd {
+    attribute: Attribute,
+    source: ActionTargetType,
+    override_source: bool,
+    min_hp: f32,
+    max_hp: f32,
+    low: String,
+    high: String,
+}
+
+pub(in crate::parts) fn hp_ratio_add(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let attribute = attribute(n)?;
+    let key = attribute.row().name;
+    Ok(Box::new(HpRatioAdd {
+        attribute,
+        source: target(n, "_hpRatioSource")?,
+        override_source: n.bool("_overrideSource")?,
+        min_hp: n.float("_minHpRatio")?,
+        max_hp: n.float("_maxHpRatio")?,
+        low: format!("min_{key}"),
+        high: format!("max_{key}"),
+    }))
+}
+
+impl ActionNode for HpRatioAdd {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(buff) = s.buff else { return false };
+        let source = if b
+            .board(board)
+            .truth("override_source")
+            .unwrap_or(self.override_source)
+        {
+            b.action_target(s, self.source)
+        } else {
+            s.source
+        };
+        let Some(source) = source else { return false };
+        let min = b.fp(board, "min_hp_ratio", self.min_hp);
+        let max = b.fp(board, "max_hp_ratio", self.max_hp);
+        let low = b.fp(board, &self.low, 0.);
+        let high = b.fp(board, &self.high, 0.);
+        let hp = crate::parts::target::sort::hp_ratio(b, source);
+        // InverseLerp 99E9AE0 tests exact equality, including reversed intervals.
+        let amount = if min == max {
+            Fp::from(0)
+        } else {
+            (hp - min) / (max - min)
+        };
+        let value = low + amount.clamp(Fp::from(0), Fp::from(1)) * (high - low);
+        super::buff::replace_terms(
+            b,
+            buff,
+            self.attribute,
+            crate::entity::Operation::Addition,
+            value,
+        );
+        true
+    }
+}
+
 /// ModifyAttributeDataRangeOverride 321B2C0.
 #[derive(Debug)]
 struct ModifyAttributeDataRangeOverride {
