@@ -178,8 +178,9 @@ impl BuffData {
         self.join_boards(given, None)
     }
     pub(crate) fn join_boards(&self, given: &Blackboard, extra: Option<&Blackboard>) -> Blackboard {
+        let strips = self.strips && !self.key.is_empty(); // 273F760
         let select = |source: &Blackboard| {
-            if self.strips {
+            if strips {
                 source.talent(&self.key)
             } else {
                 source.clone()
@@ -191,7 +192,7 @@ impl BuffData {
         }
         board.assign(&self.board);
         let key = self.duration_key();
-        if self.strips && !board.has(key) {
+        if strips && !board.has(key) {
             // 273FCA4–FCC8: both lookups write the same out value, even on a miss.
             let first = given.number(key);
             let last = extra.map_or(first, |b| b.number(key));
@@ -292,8 +293,12 @@ impl BuffData {
 
     /// BuffData.GetOverrideKey 4354718: the group in which it competes with others.
     pub(crate) fn group(&self) -> Option<&str> {
-        let own = self.named.as_ref().unwrap_or(&self.key);
-        (!self.alone).then_some(own)
+        let own = self
+            .named
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .unwrap_or(&self.key);
+        (!self.alone && !own.is_empty()).then_some(own)
     }
 }
 
