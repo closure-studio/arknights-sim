@@ -408,7 +408,7 @@ fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
         let track = Arc::new(Track::new(1, vec![[0., y, 0.], [0., y + 1., 0.]]));
         let mount = MountTrack {
             graphic: Graphic::upright([1.; 3]),
-            faces: vec![track.clone(), track],
+            faces: [Some(track.clone()), Some(track), None],
         };
         let clip = Animation {
             faces: [Some(timeline.clone()), Some(timeline.clone()), None],

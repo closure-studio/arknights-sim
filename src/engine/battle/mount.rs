@@ -1,7 +1,7 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::BattleController;
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Aim, MountKind, MountTrack};
+use crate::entity::{Aim, MountKind};
 use crate::stage::GridPosition;
 
 impl BattleController {
@@ -41,12 +41,9 @@ impl BattleController {
         }
         let unit = self.unit(id);
         let pose = unit.pose();
-        let moving =
-            |track: &MountTrack, elapsed| track.point(elapsed, pose, unit.animation_face() == 2);
-        let playback = unit.playback.as_ref();
-        let playing = playback.and_then(|play| {
+        let playing = unit.playback.as_ref().and_then(|play| {
             let track = play.clip.mounts.get(&kind)?;
-            Some(moving(track, play.elapsed))
+            track.point(play.elapsed, pose, unit.animation_face() == 2)
         });
         let still = || {
             let body = unit.body.as_ref()?;

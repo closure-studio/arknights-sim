@@ -183,14 +183,15 @@ impl Track {
 /// Where one mount point is during an animation.
 pub(crate) struct MountTrack {
     pub graphic: Graphic,
-    /// Front, then Back for a unit that has one.
-    pub faces: Vec<Arc<Track>>,
+    /// Front, Back, Down. Only a face that plays this clip can supply its track.
+    pub faces: [Option<Arc<Track>>; 3],
 }
 impl MountTrack {
     /// The offset from the unit `time` seconds into the animation.
-    pub fn point(&self, time: f32, pose: Pose, down: bool) -> [f32; 3] {
-        let point = self.faces[if down { 2 } else { usize::from(pose.back) }].at(time);
-        self.graphic.point(point, pose)
+    pub fn point(&self, time: f32, pose: Pose, down: bool) -> Option<[f32; 3]> {
+        let face = if down { 2 } else { usize::from(pose.back) };
+        let track = self.faces[face].as_ref()?;
+        Some(self.graphic.point(track.at(time), pose))
     }
 }
 
@@ -247,7 +248,7 @@ fn a_muzzle_launches_from_all_three_axes_of_its_track() {
     let track = Track::new(1, vec![[1., 4., -2.], [3., 8., 2.]]);
     let muzzle = MountTrack {
         graphic: graphic.clone(),
-        faces: vec![Arc::new(track)],
+        faces: [Some(Arc::new(track)), None, None],
     };
     let pose = Pose {
         left: false,
@@ -260,6 +261,11 @@ fn a_muzzle_launches_from_all_three_axes_of_its_track() {
         (0.75 * step, [2.5, 7., 1.]),
         (step, [3., 8., 2.]),
     ] {
-        assert_eq!(muzzle.point(time, pose, false), graphic.point(point, pose));
+        assert_eq!(
+            muzzle.point(time, pose, false),
+            Some(graphic.point(point, pose))
+        );
     }
+    assert_eq!(muzzle.point(0., Pose { back: true, ..pose }, false), None);
+    assert_eq!(muzzle.point(0., pose, true), None);
 }

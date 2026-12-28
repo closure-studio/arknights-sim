@@ -243,6 +243,98 @@ fn a_shot_follows_its_target_through_a_turn() {
     }
 }
 
+/// The first P3 sample after launch, with the clip that supplied its muzzle.
+fn first_flight(b: &mut BattleController, frame: u32, uid: u32, clip: &str) -> (u32, u32) {
+    use super::skill_tests::run_to;
+    use crate::engine::Phase;
+    use crate::trace::Event;
+    run_to(b, frame - 1);
+    let source = b.trace().unwrap().iter().rev().find_map(|r| match r.event {
+        Event::Launch {
+            uid: shot, source, ..
+        } if r.frame == frame - 1 && shot == uid => Some(source),
+        _ => None,
+    });
+    let unit = b.unit(found(b, source.unwrap()));
+    let play = unit.playback.as_ref().unwrap();
+    assert_eq!(&*play.face.name, clip);
+    assert!(!unit.pose().back);
+    run_to(b, frame);
+    b.trace()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|r| match r.event {
+            Event::Fly {
+                uid: shot,
+                position,
+                ..
+            } if r.frame == frame && r.phase == Some(Phase::ObjectFixedUpdate) && shot == uid => {
+                Some(position)
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_front_only_attack_and_a_two_face_attack_use_their_own_muzzles() {
+    // 120-r2b:3, seq 343679 and 345278. Same shooter and target, different directions.
+    let mut b = captured_battle(
+        "stage main_04-02
+run seed=78182649 counter=337
+member 2147483881 char_4109_baslin 2 80 0 0 0 7
+member 2147483870 char_136_hsguma 2 90 0 0 1 7
+member 2147483882 char_135_halo 2 80 0 0 1 7
+member 2147483883 char_431_ashlok 2 80 0 0 0 7
+member 2147483869 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
+member 2147483884 char_194_leto 2 80 10070 0 0 7 uniequip_002_leto 3
+op 413ffff4 0 2147483881 5 6 3
+op 420bfff7 0 2147483870 4 8 3
+op 4289fff7 0 2147483882 4 6 0
+op 42bffff4 0 2147483883 4 4 0
+op 42c4776b 2 2147483882 4 6 0
+op 42e5fff2 0 2147483869 5 8 3
+op 42fc7768 2 2147483883 4 4 0
+op 4305fff8 0 2147483884 3 7 3
+",
+    );
+    let down = first_flight(&mut b, 4382, 469, "Attack_Down");
+    let play = b.unit(found(&b, 446)).playback.as_ref().unwrap();
+    assert!(play.clip.faces[1].is_none());
+    assert!(play.clip.mounts[&MountKind(2)].faces[1].is_none());
+    let normal = first_flight(&mut b, 4460, 476, "Attack");
+    assert_eq!(normal, (0x40bf6944, 0x4041f55a));
+    assert_eq!(down, (0x40c5212d, 0x401a7a10));
+}
+
+#[test]
+fn a_front_only_attack_launches_from_its_muzzle_at_the_moving_target() {
+    // 120-r2a:8, seq 1053264.
+    let mut b = captured_battle(
+        "stage main_04-02
+run seed=78182649 counter=1477
+member 2147483823 char_496_wildmn 2 80 0 0 1 7
+member 2147483852 char_431_ashlok 2 80 0 0 0 7
+member 2147483819 char_230_savage 2 80 0 0 0 7
+member 2147483845 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
+member 2147483838 char_358_lisa 2 90 10070 0 0 7 uniequip_002_lisa 3
+member 2147483857 char_194_leto 2 80 10070 0 0 7 uniequip_002_leto 3
+op 409ffff6 0 2147483823 1 2 3
+op 41c9ddd1 2 2147483823 1 2 0
+op 41fffff0 0 2147483852 4 8 3
+op 4257fff2 0 2147483819 4 4 0
+op 4278eedf 2 2147483852 4 8 0
+op 4291fff7 0 2147483845 4 3 1
+op 42b1fff5 0 2147483838 5 8 3
+op 42b6776c 2 2147483823 1 2 0
+op 42d7fff2 0 2147483857 3 7 3
+",
+    );
+    let down = first_flight(&mut b, 3464, 1544, "Attack_Down");
+    assert_eq!(down, (0x40c52f1b, 0x401a680a));
+}
+
 #[test]
 fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     let (mut b, id) = turning(1314);
@@ -257,9 +349,9 @@ fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     // She stands almost edge-on.
     let pose = b.unit(id).pose();
     let still = Pose { turn: None, ..pose };
-    let beside = |pose| (muzzle.point(0.5, pose, false)[0]).abs();
-    assert!(beside(still) > 0.16 && beside(pose) < 0.01);
-    let expected = muzzle.point(0.5, pose, false)[0] + root;
+    let muzzle_x = |pose| muzzle.point(0.5, pose, false).unwrap()[0];
+    assert!(muzzle_x(still).abs() > 0.16 && muzzle_x(pose).abs() < 0.01);
+    let expected = muzzle_x(pose) + root;
     let shot = fire(&mut b, &slot, &arrow("test", 1., 5.), target);
     assert!((b.shot(shot).position[0] - expected).abs() < 2e-4);
     // 57-refs battle 0: the slime 155 turns at F3332 under the arrow 166, whose aim it does not
