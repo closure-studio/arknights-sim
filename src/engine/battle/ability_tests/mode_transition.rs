@@ -264,7 +264,7 @@ member 2147483881 char_4109_baslin 2 80 0 0 0 7
 member 2147483870 char_136_hsguma 2 90 0 0 1 7
 member 2147483882 char_135_halo 2 80 0 0 1 7
 member 2147483883 char_431_ashlok 2 80 0 0 0 7
-member 2147483869 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
+member 2147483869 char_108_silent 2 80 50 0 1 7 uniequip_002_silent 3
 op 413ffff4 0 2147483881 5 6 3
 op 420bfff7 0 2147483870 4 8 3
 op 4289fff7 0 2147483882 4 6 0

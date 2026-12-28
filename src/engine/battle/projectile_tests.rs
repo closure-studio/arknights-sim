@@ -293,8 +293,8 @@ member 2147483881 char_4109_baslin 2 80 0 0 0 7
 member 2147483870 char_136_hsguma 2 90 0 0 1 7
 member 2147483882 char_135_halo 2 80 0 0 1 7
 member 2147483883 char_431_ashlok 2 80 0 0 0 7
-member 2147483869 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
-member 2147483884 char_194_leto 2 80 10070 0 0 7 uniequip_002_leto 3
+member 2147483869 char_108_silent 2 80 50 0 1 7 uniequip_002_silent 3
+member 2147483884 char_194_leto 2 80 50 0 0 7 uniequip_002_leto 3
 op 413ffff4 0 2147483881 5 6 3
 op 420bfff7 0 2147483870 4 8 3
 op 4289fff7 0 2147483882 4 6 0
@@ -324,9 +324,9 @@ run seed=78182649
 member 2147483823 char_496_wildmn 2 80 0 0 1 7
 member 2147483852 char_431_ashlok 2 80 0 0 0 7
 member 2147483819 char_230_savage 2 80 0 0 0 7
-member 2147483845 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
-member 2147483838 char_358_lisa 2 90 10070 0 0 7 uniequip_002_lisa 3
-member 2147483857 char_194_leto 2 80 10070 0 0 7 uniequip_002_leto 3
+member 2147483845 char_108_silent 2 80 50 0 1 7 uniequip_002_silent 3
+member 2147483838 char_358_lisa 2 90 50 0 0 7 uniequip_002_lisa 3
+member 2147483857 char_194_leto 2 80 50 0 0 7 uniequip_002_leto 3
 op 409ffff6 0 2147483823 1 2 3
 op 41c9ddd1 2 2147483823 1 2 0
 op 41fffff0 0 2147483852 4 8 3
@@ -438,8 +438,8 @@ fn skin_roll() {
         274,
         "stage main_01-09
 run seed=78182649
-member 2147483652 char_503_rang 0 1 6 0 -1 0
-member 2147483667 char_501_durin 0 1 1788 0 -1 0
+member 2147483652 char_503_rang 0 1 0 0 -1 0
+member 2147483667 char_501_durin 0 1 19 0 -1 0
 op 3f7ffff0 0 2147483652 2 6 0
 op 411ffff6 0 2147483667 2 5 0
 ",

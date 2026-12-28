@@ -884,10 +884,10 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
         "trace 3 test
 stage main_00-01
 run seed=78182649
-member 2147483695 char_284_spot 0 1 152 0 0 1
-member 2147483784 char_381_bubble 0 1 380 0 0 1
-member 2147483652 char_503_rang 0 1 6 0 -1 0
-member 2147483667 char_501_durin 0 1 1788 0 -1 0
+member 2147483695 char_284_spot 0 1 4 0 0 1
+member 2147483784 char_381_bubble 0 1 8 0 0 1
+member 2147483652 char_503_rang 0 1 0 0 -1 0
+member 2147483667 char_501_durin 0 1 19 0 -1 0
 op 40bffff4 0 2147483695 2 2 1
 op 41baaa9f 0 2147483784 2 3 1
 op 41f26657 0 2147483652 1 2 1

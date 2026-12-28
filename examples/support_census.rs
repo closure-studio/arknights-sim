@@ -307,8 +307,7 @@ mod tests {
             "maxPotentialLevel": 5, "phases": phases,
             "skills": [skill(0), skill(2)], "allSkillLvlup": shared
         });
-        let module =
-            json!({ "unlockEvolvePhase": 2, "unlockLevel": 60 });
+        let module = json!({ "unlockEvolvePhase": 2, "unlockLevel": 60 });
         let module = fitted("m", &module, &json!({ "phases": [{}, {}, {}] })).unwrap();
         let all = builds("c", &row, &module).unwrap();
         let top = |phase, skill| {
