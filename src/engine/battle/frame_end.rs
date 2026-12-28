@@ -23,7 +23,8 @@ impl BattleController {
         if self.trace().is_none() || self.game().is_none() {
             return;
         }
-        for id in self.tables().all().to_vec() {
+        let units = self.tables().all().to_vec();
+        for id in units {
             let end = self.unit_end(id);
             self.record(end);
             for row in self.aura_rows(id) {

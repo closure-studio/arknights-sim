@@ -218,7 +218,7 @@ impl Game {
 }
 impl B {
     fn record_wave(&mut self, s: Sid, state: u8) {
-        let completed = self.scheduler(s).completed_waves as i32;
+        let completed = self.scheduler(s).completed_waves;
         self.record(Event::Wave3 { completed, state });
     }
     pub(crate) fn critical_pause(&self) -> bool {
@@ -591,7 +591,7 @@ fn deal_wave(s: Sid, index: usize, w: WaveRef, successor: bool) -> Routine {
                     let f = i;
                     i += 1;
                     b.record(Event::Fragment {
-                        completed: b.scheduler(s).completed_waves as i32,
+                        completed: b.scheduler(s).completed_waves,
                         index: f as i32,
                     });
                     return Step::Child(queue::fragment(s, w.clone(), f));
