@@ -3,6 +3,7 @@ use super::deploy::Direct;
 use super::node_tests::{run as perform, shipped_act};
 use super::side_tests::{advance_until, load, start};
 use super::*;
+use crate::engine::TickEvent;
 use crate::entity::{Attribute, BattleSide, card::CardState};
 use crate::stage::GridPosition;
 use PlayerSide::Default as LOCAL;
@@ -784,11 +785,43 @@ fn the_scheduler_reveals_by_alias_without_removing_other_reasons() {
 }
 
 #[test]
+fn a_visible_preset_recovers_sp_before_the_first_deployment() {
+    let run = super::ability_tests::load("act21side_05", &[("char_149_scave", 30, (2, 10), 3)]);
+    let mut b = start(run);
+    let id = b.bottom(GridPosition { row: 0, col: 0 }).unwrap();
+    assert_eq!(b.character_data(id).member.character, "trap_092_vgctrl");
+    let mut first = Vec::new();
+    b.on_tick(|_, event| {
+        if let TickEvent::Tick(unit) = event {
+            first.push(unit);
+        }
+    });
+    advance_until(&mut b, |b| b.fixed_frame_cnt() == 9);
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+    b.on_tick(|_, _| {});
+    assert_eq!(b.unit(id).sp.value(), Fp::from(1));
+    assert_eq!(first, [id]);
+    // The preset's passive still belongs to the loading base, before the first enemy buff.
+    let first_buff = b.trace().unwrap().iter().find_map(|r| match &r.event {
+        Event::BuffOn { buff, key, .. } if r.frame > 0 => Some((*buff, key.as_str())),
+        _ => None,
+    });
+    assert_eq!(first_buff, Some((1, "speople_t")));
+}
+
+#[test]
 fn wiring_visible_preset_numbers_are_live_before_the_recording_anchor() {
     struct Preprocess;
     impl GameMode for Preprocess {
         fn need_preprocess_predefined(&self) -> bool {
             true
+        }
+        fn preprocess_character_card(&self, b: &mut BattleController, id: InstanceId) {
+            // Deck probes run in NONE, the placement probe after 26D1C48.
+            assert_eq!(
+                b.units().any(|(unit, _)| unit == id),
+                b.character(id).predefined
+            );
         }
     }
     let mut r = two();
@@ -807,6 +840,7 @@ fn wiring_visible_preset_numbers_are_live_before_the_recording_anchor() {
     let n = b.global_counter();
     assert_eq!(b.character(id).card_uid, 1);
     assert_eq!(n, 6);
+    assert!(b.units().map(|(unit, _)| unit).eq([id]));
     let around = super::search_tests::Finder::circle(0.1, json!({"_targetSide": "ALLY"}));
     let mut copy = b.clone();
     assert!(copy.predefined(Some("spot"), false));
@@ -842,6 +876,10 @@ fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
     assert_eq!(b.character(old).state(), crate::entity::Character::BORN);
     assert!(b.character(old).predefined);
     assert_eq!(b.character(old).deploy_cost, 0);
+    let mut ticks = 0;
+    b.clone()
+        .on_tick(|_, event| ticks += usize::from(event == TickEvent::Tick(old)));
+    assert_eq!(ticks, 1);
     assert!(b.predefined(Some("guard"), false));
     assert!(b.bottom(ROAD).is_none());
     let replacement = b
