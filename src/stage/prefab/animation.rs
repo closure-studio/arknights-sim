@@ -106,7 +106,7 @@ fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
 pub(super) const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
 
 impl Animations {
-    /// Set a one-shot, then queue a loop (26BBA48–26BBAC8). AddAnimation subtracts the
+    /// Queue the target after a silent one-shot (26BBA48–26BBAC8). AddAnimation subtracts the
     /// Spine crossfade from the delay (93FB380), so require zero on both skeletons.
     fn transition<'a>(&self, mix: &'a Mix) -> Option<[&'a str; 3]> {
         let [Some(from), Some(to)] = &mix.pair else {
@@ -116,18 +116,30 @@ impl Animations {
         if self.zero_mix_faces != 2 || self.face_count() != 2 || from.is_empty() {
             return None;
         }
-        for (key, looping) in [(via, false), (to.as_str(), true)] {
+        for (key, intro) in [(via, true), (to.as_str(), false)] {
             let row = self.rows.get(key)?.as_ref()?;
-            if key.is_empty() || row.name != key || row.looping != looping {
+            if key.is_empty() || row.name != key || (intro && row.looping) {
                 return None;
             }
-            for face in &self.clips.get(key)?[..2] {
-                face.duration?;
+            let faces = self.clips.get(key)?;
+            for face in &faces[..2] {
+                let duration = face.duration?;
                 if face.invalid.is_some()
-                    || !face.events.is_empty()
+                    || face.events.iter().any(|&(t, marker)| {
+                        intro || row.looping || marker != Marker::Attack || t > duration
+                    })
                     || face.mounts.values().any(Option::is_none)
                 {
                     return None;
+                }
+            }
+            if !intro && !row.looping {
+                // runtime() drops a moving mount if even one face lacks its track.
+                let mounts = &faces[0].mounts;
+                for face in [&faces[1], &self.clips[via][0], &self.clips[via][1]] {
+                    if !mounts.keys().eq(face.mounts.keys()) {
+                        return None;
+                    }
                 }
             }
         }
@@ -461,6 +473,80 @@ fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
     };
     let samples = (0..x.max(y).max(z)).map(sample);
     Some((interval, samples.collect::<Option<_>>()?))
+}
+
+#[test]
+fn mode_transition_requires_two_complete_faces_and_a_silent_intro() {
+    let pair = Mix {
+        pair: [Some("Idle".into()), Some("Attack".into())],
+        between: Some("Begin".into()),
+    };
+    let mut data = Animations {
+        faces: Some(&["Front", "Back"]),
+        zero_mix_faces: 2,
+        ..Default::default()
+    };
+    for key in ["Begin", "Attack"] {
+        data.rows.insert(
+            key.into(),
+            Some(Row {
+                name: key.into(),
+                speed: 1.,
+                looping: false,
+            }),
+        );
+        let faces = data.clips.entry(key.into()).or_default();
+        for face in &mut faces[..2] {
+            face.duration = Some(1.);
+        }
+    }
+    let admitted = |data: &Animations| data.transition(&pair).is_some();
+    let faces = data.clips.get_mut("Attack").unwrap();
+    faces[0].events.push((0., Marker::Attack));
+    faces[1].events.push((0.5, Marker::Attack));
+    assert!(admitted(&data));
+    data.zero_mix_faces = 1;
+    assert!(!admitted(&data));
+    data.zero_mix_faces = 2;
+    let set_loop = |data: &mut Animations, key: &str, value| {
+        data.rows.get_mut(key).unwrap().as_mut().unwrap().looping = value;
+    };
+    for key in ["Attack", "Begin"] {
+        set_loop(&mut data, key, true);
+        assert!(!admitted(&data));
+        set_loop(&mut data, key, false);
+    }
+    data.clips.get_mut("Attack").unwrap()[1].duration = None;
+    assert!(!admitted(&data));
+    data.clips.get_mut("Attack").unwrap()[1].duration = Some(1.);
+    for (key, time, marker) in [
+        ("Begin", 0., Marker::Attack),
+        ("Attack", 0.5, Marker::End),
+        ("Attack", 1.1, Marker::Attack),
+    ] {
+        data.clips.get_mut(key).unwrap()[1]
+            .events
+            .push((time, marker));
+        assert!(!admitted(&data));
+        data.clips.get_mut(key).unwrap()[1].events.pop();
+    }
+    assert!(admitted(&data));
+    let track = Arc::new(Track::new(1, vec![[0.; 3]]));
+    let attack = data.clips.get_mut("Attack").unwrap();
+    attack[0].mounts.insert(MountKind::HIT, Some(track.clone()));
+    assert!(!admitted(&data));
+    data.clips.get_mut("Attack").unwrap()[1]
+        .mounts
+        .insert(MountKind::HIT, None);
+    assert!(!admitted(&data));
+    data.clips.get_mut("Attack").unwrap()[1]
+        .mounts
+        .insert(MountKind::HIT, Some(track.clone()));
+    assert!(!admitted(&data)); // The intro cannot supply the target's moving mount.
+    for face in &mut data.clips.get_mut("Begin").unwrap()[..2] {
+        face.mounts.insert(MountKind::HIT, Some(track.clone()));
+    }
+    assert!(admitted(&data));
 }
 
 #[test]

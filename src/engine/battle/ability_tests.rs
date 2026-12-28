@@ -7,6 +7,8 @@ use crate::parts::ability::attack::MeleeAttack;
 use crate::parts::ability::ranged::{Plain, Ranged};
 use crate::stage::{GridPosition, Input, Member, Operation};
 
+mod mode_transition;
+
 pub(super) const SLIME: &str = "enemy_1007_slime";
 const MOCOCK: &str = "enemy_1028_mocock";
 pub(super) const SPOT: &str = "char_284_spot";

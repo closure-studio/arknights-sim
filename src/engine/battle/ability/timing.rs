@@ -470,6 +470,7 @@ impl BattleController {
         let Some(face) = clip.faces[index].clone() else {
             return false;
         };
+        // shortcut: the logical track can lead Spine by one update; revisit on a boundary recast capture.
         let transition = unit.playback.as_ref().and_then(|current| {
             unit.clips.2.iter().find(|[from, to, _]| {
                 from == current.face.name.as_ref() && to == face.name.as_ref()
@@ -505,6 +506,8 @@ impl BattleController {
         // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.
         if play.queued.is_some() && play.elapsed >= play.face.duration {
             play.start_queued(index, play.elapsed - play.face.duration);
+            // 2703A04–0C checks markers before advancing the queue. The intro is silent.
+            return;
         }
         while let Some(play) = &mut self.unit_mut(id).playback {
             let Some(marker) = play.next_marker() else {
