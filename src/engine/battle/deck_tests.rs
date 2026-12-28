@@ -869,3 +869,4 @@ fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
 
 mod assembled;
 mod placement;
+mod stock;

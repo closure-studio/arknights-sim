@@ -652,7 +652,7 @@ pub(super) fn fighters(
                 side,
                 uid,
                 None,
-                None,
+                Some(0), // 2BD8F40: the host's talents or skill supply the stock.
                 *preset,
                 None,
                 slot.predefined.filter(|_| slot.placed.is_none()),
@@ -1344,6 +1344,8 @@ mod tests {
                             (token.linked, rows[0].linked),
                             (0x80000003, token.member.card)
                         );
+                    } else {
+                        assert_eq!(token.token.as_ref().unwrap().initial, 1, "{key}");
                     }
                 }
                 (Err(why), Some(expected)) => {
@@ -1372,6 +1374,48 @@ mod tests {
             }
         }
         assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+
+    #[test]
+    fn stock_from_a_predefined_token_card() {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let prefabs = &*super::super::prefab::shipped::LEVEL_INPUTS;
+        // Assemble just the card: the pillars and an enemy's death effects block the full run.
+        let level = Stage::load(&data, "main_09-16", prefabs).unwrap();
+        let p = &level.presets.tokens[0];
+        let slot = Slot {
+            member: &p.member,
+            predefined: Some(p),
+            player_inst: Some(0),
+            conversion: super::super::parameters::Conversion {
+                token: p.token,
+                ..Default::default()
+            },
+            side: PlayerSide::Default,
+            npc: false,
+            assist: false,
+            assignment: None,
+            placed: None,
+            initial: p.initial,
+        };
+        let input = DeckInput {
+            token_cards: vec![slot],
+            ..Default::default()
+        };
+        let rows = Log::load(|log| {
+            let batch = fighters(
+                log,
+                &data,
+                prefabs,
+                input,
+                &mut vec![],
+                Path::new("main_09-16"),
+            )?;
+            every(batch.squad.into_iter())
+        })
+        .unwrap();
+        assert_eq!(rows[0].member.character, "trap_045_dublst");
+        assert_eq!(rows[0].token.as_ref().unwrap().initial, 2);
     }
 
     #[test]

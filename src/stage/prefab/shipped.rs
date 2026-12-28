@@ -381,6 +381,96 @@ impl Shipped {
     }
 }
 
+/// Keep the deployed hosts, their talents and the tokens' preview modifiers. No token attacks here.
+pub(crate) fn stock_prefabs() -> PrefabData {
+    use AssetKind::{Character, Token};
+    let mut own = Shipped::open();
+    // These local animators belong to Character roots. Supply just the missing Token fields
+    // from a finite DEFAULT-policy root so that the ordinary card reader can run.
+    let mine = LEVEL_INPUTS
+        .value(&Log::default(), Token, "token_10013_robin_mine")
+        .unwrap()
+        .unwrap();
+    let token = mine
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r[1] == "Torappu.Battle.Token")
+        .unwrap();
+    let local = [
+        "token_10010_folivo_car",
+        "token_10004_otter_motter",
+        "token_10003_cgbird_bird",
+    ];
+    for key in local {
+        own.change(Token, key, |_, rows| {
+            let root = rows
+                .iter_mut()
+                .find(|r| r[1] == "Torappu.Battle.Character")
+                .unwrap();
+            root[1] = token[1].clone();
+            let fields = root[2].as_array_mut().unwrap();
+            fields.extend_from_slice(&token[2].as_array().unwrap()[fields.len()..]);
+        });
+    }
+    // Ray's bullet UI and HunterBulletTrigger are not part of the birth talent.
+    let ray = "char_4117_ray";
+    let beast = "token_10034_ray_sndbst";
+    own.drop(Token, beast, "HunterBulletBarPluginTalent");
+    own.drop(Character, ray, "HunterBulletBarPluginTalent");
+    own.change(Character, ray, |own, rows| {
+        for row in rows
+            .iter_mut()
+            .filter(|r| r[1] == "Torappu.Battle.UnitMode")
+        {
+            for field in ["_attack", "_attackTrigger", "_rangeToShow"] {
+                set_field(
+                    &own.prefabs.schema,
+                    std::slice::from_mut(row),
+                    None,
+                    field,
+                    json!([0, 0]),
+                );
+            }
+        }
+    });
+    let graft = "token_10069_mcnist_mcgraf";
+    // Leave charge_token[finish] in place, isolating the missing effect and S3 actions.
+    for (key, skip) in [
+        (beast, "ray_sndbst[disappear]"),
+        (graft, "mcgraf_s_3_passive"),
+    ] {
+        own.change(Token, key, |_, rows| {
+            for row in rows
+                .iter_mut()
+                .filter(|r| r[1] == "Torappu.Battle.Abilities.PassiveBuffAbility")
+            {
+                // PassiveBuffAbility._buffs[].templateKey in the shipped schema.
+                row[2][11].as_array_mut().unwrap().retain(|b| b[11] != skip);
+            }
+        });
+    }
+    // Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
+    let p = &mut own.prefabs;
+    for key in local.into_iter().chain([ray, beast, graft]) {
+        let kind = p.unit_kind(key).unwrap();
+        let record = p.entry(kind, key).unwrap();
+        let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
+        let mut part = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+        // Neither undrawn token has a readable hit mount in the bake.
+        if key == local[0] || key == graft {
+            let Part::Unit(unit) = &mut part else {
+                unreachable!()
+            };
+            unit.animations.fixed[usize::from(crate::entity::MountKind::HIT.0)] =
+                Some([[0.; 3]; 2]);
+        }
+        let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
+        row.loaded.get_mut().unwrap().as_mut().unwrap().part = part;
+    }
+    own.prefabs
+}
+
 pub(super) fn set_field(
     schema: &BTreeMap<String, Type>,
     record: &mut [Value],
