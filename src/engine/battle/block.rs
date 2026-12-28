@@ -102,6 +102,15 @@ impl BattleController {
         same.then_some(own.enemy)
             .or_else(|| self.unit_of(own.object))
     }
+    /// The numbers in the list of `id`, 0 for one that is in its pool.
+    pub(super) fn blockee_uids(&self, id: InstanceId) -> Vec<u32> {
+        let list = self.unit(id).block.list.iter();
+        list.map(|own| {
+            self.blockee(own)
+                .map_or(0, |enemy| self.instance_uid(enemy))
+        })
+        .collect()
+    }
     fn blocked_volume(&self, id: InstanceId) -> i32 {
         self.unit(id).block.total
     }
@@ -462,13 +471,8 @@ impl BattleController {
     }
     /// BlockManager.ClearAllBlockees 2BB2ACC, which also tells of none.
     pub(crate) fn clear_blockees(&mut self, id: InstanceId) {
-        let list = &self.unit(id).block.list;
-        if !list.is_empty() && self.trace().is_some() {
-            let uid = |own| {
-                self.blockee(own)
-                    .map_or(0, |enemy| self.instance_uid(enemy))
-            };
-            let enemies = list.iter().map(uid).collect();
+        let enemies = self.blockee_uids(id);
+        if !enemies.is_empty() {
             self.record(Event::UnblockAll {
                 uid: self.instance_uid(id),
                 enemies,

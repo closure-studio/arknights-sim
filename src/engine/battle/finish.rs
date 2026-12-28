@@ -211,7 +211,7 @@ impl B {
         self.running_game().result = Some(result);
         self.tiles(ModuleEvent::Over(result));
         self.game_over_units();
-        // The recorder is the first module of the battle.
+        // The recorder stands behind the scheduler driver, which writes nothing here.
         self.log_finish();
         self.modules(ModuleEvent::Over(result));
         for index in 0..self.tables().of_type(false).len() {

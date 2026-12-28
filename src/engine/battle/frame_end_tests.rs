@@ -63,6 +63,27 @@ fn a_frame_ends_with_the_units_and_then_the_battle() {
     assert!(end(blocked).unwrap().3 >= 0);
 }
 
+/// The recorder writes 0 for an object that is in its pool and -1 without a cursor.
+#[test]
+fn a_frame_ends_with_a_number_for_what_is_not_there() {
+    let (mut b, croissant, _) = neighbours();
+    advance_until(&mut b, |b| !b.unit(croissant).block.list.is_empty());
+    let own = &mut b.unit_mut(croissant).block.list[0];
+    own.object = u32::MAX;
+    let enemy = own.enemy;
+    b.enemy_mut(enemy).cursors = Default::default();
+    let from = b.trace().unwrap().len();
+    b.record_frame_end();
+    let (of, rows) = (b.instance_uid(enemy), &b.trace().unwrap()[from..]);
+    let has = |own: &dyn Fn(&Event) -> bool| rows.iter().any(|r| own(&r.event));
+    assert!(has(
+        &|e| matches!(e, Event::BlockEnd { enemies, .. } if *enemies == [0])
+    ));
+    assert!(has(
+        &|e| matches!(*e, Event::UnitEnd { uid, cursor: -1, .. } if uid == of)
+    ));
+}
+
 /// PopulateSnapshotToHashBuilder: each number has its place.
 #[test]
 fn the_last_row_of_a_frame_counts_the_battle() {

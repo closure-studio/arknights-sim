@@ -30,15 +30,13 @@ impl BattleController {
             for row in self.aura_rows(id) {
                 self.record(row);
             }
-            let block = &self.unit(id).block;
-            if !block.list.is_empty() {
-                let enemies = block.list.iter().map(|b| self.instance_uid(b.enemy));
-                let row = Event::BlockEnd {
+            let enemies = self.blockee_uids(id);
+            if !enemies.is_empty() {
+                self.record(Event::BlockEnd {
                     uid: self.instance_uid(id),
-                    volume: block.total,
-                    enemies: enemies.collect(),
-                };
-                self.record(row);
+                    volume: self.unit(id).block.total,
+                    enemies,
+                });
             }
         }
         let game = self.game().unwrap();

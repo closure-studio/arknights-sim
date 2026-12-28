@@ -489,6 +489,6 @@ impl Enemy {
 
     pub fn cursor_index(&self) -> i32 {
         let main = self.cursors[Slot::Main as usize].as_ref();
-        main.map_or(0, |cursor| cursor.index as i32)
+        main.map_or(-1, |cursor| cursor.index as i32)
     }
 }
