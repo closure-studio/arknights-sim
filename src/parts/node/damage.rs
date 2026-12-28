@@ -133,6 +133,7 @@ struct Bleeding {
     damage: String,
     base: String,
     duration: String,
+    ignore_sp: bool,
 }
 
 pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
@@ -154,8 +155,6 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             return Err(n.reject(flag, Data("require false")));
         }
     }
-    // 3231F78–323200C does not copy the serialized SP switch into the hit.
-    n.ignore(Unused::Native, &["_ignoreForSp"]);
     let mut key = |field| {
         let key = optional_key(n, field)?
             .ok_or_else(|| n.reject(field, Data("require a nonempty damage parameter key")))?;
@@ -172,6 +171,7 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         damage: key("_damageKey")?,
         base: key("_baseDamageKey")?,
         duration: key("_durationToIncreaseKey")?,
+        ignore_sp: n.bool("_ignoreForSp")?,
     }))
 }
 
@@ -218,6 +218,7 @@ impl ActionNode for Bleeding {
         let info = AttackInfo::new(atk, DamageType::Pure, Fp::from(1));
         let mut hit = b.damage_by_atk(None, target, info, false);
         hit.attack_type = BUFF_ATTACK;
+        hit.ignore_for_sp = self.ignore_sp; // 3231F8C–3231F9C.
         if b.board(board)
             .truth("environment_dmage_flag")
             .unwrap_or(false)
