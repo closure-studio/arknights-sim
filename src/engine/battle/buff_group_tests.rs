@@ -124,6 +124,86 @@ fn a_buff_that_does_not_stay_is_none() {
     }
 }
 
+/// 274D774: an anonymous inline buff does not compete unless its final override key names a group.
+#[test]
+fn anonymous_inline_buffs_act_and_finish_by_uid() {
+    use crate::parts::buff::{Request, component_request};
+    use crate::read::{Field, Log, Table};
+    use std::path::Path;
+
+    let file = Path::new("data/battle/buff_template_data.json");
+    let row = Log::load(|log| Table::new(file.into()).get(log, "enemy_dylbhm_summon_enemy"))
+        .unwrap()
+        .unwrap();
+    let raw = &row["eventToActions"]["ON_BUFF_TRIGGER"][0]["_succeedNodes"][1]["_buffToEnemy"];
+    let read = |raw: &serde_json::Value| {
+        Log::load(|log| {
+            let mut fields = Field::root(log, file, raw).object()?;
+            let request = component_request(&mut fields)?;
+            fields.close();
+            Ok(request)
+        })
+    };
+    let Request::Own(mut data) = read(raw).unwrap() else {
+        panic!()
+    };
+    assert!(data.key.is_empty() && !data.alone && data.named.is_none());
+    let mut db = raw.clone();
+    db["loadFromDB"] = true.into();
+    assert!(read(&db).err().unwrap().to_string().contains("buffKey"));
+    assert_eq!(data.template.as_deref(), Some("empty"));
+    let (mut base, _, id) = super::talent_tests::edited_neighbours(|run| {
+        run.templates.entry("empty".into()).or_default();
+    });
+    assert!(base.add_buff(id, None, buff("", &[])).is_err());
+    for group in [Some("shared"), None] {
+        let mut b = base.clone();
+        Arc::make_mut(&mut data).named = group.map(str::to_owned);
+        let given = AbilityBuff {
+            data: data.clone(),
+            board: Arc::default(),
+        };
+        let [first, second] =
+            std::array::from_fn(|_| b.new_buff(id, Some(id), &given, None).unwrap());
+        assert_ne!(first.uid, second.uid);
+        let buffs = &b.unit(id).buffs;
+        assert!(buffs.acts(first.uid));
+        assert_eq!(buffs.acts(second.uid), group.is_none());
+        assert_eq!(buffs.group(second.uid), group);
+        assert!(b.remove_buff(first));
+        assert!(!b.remove_buff(first));
+        b.finish_buffs(id);
+        assert!(b.unit(id).buffs.acts(second.uid));
+        assert!(b.remove_buff(second));
+        assert!(!b.remove_buff(second));
+    }
+}
+
+#[test]
+fn anonymous_inline_buffs_keep_unprefixed_fields_and_source_suffixes() {
+    let (mut b, source, target) = neighbours();
+    let mut own = grouped(Unique);
+    own.edit().key.clear();
+    own.edit().strips = true;
+    own.edit().by_card = true;
+    Arc::make_mut(&mut own.board).put("value", BlackboardValue::Number(7.));
+    let first = b.put(target, None, own.clone());
+    assert_eq!(
+        b.board(b.unit(target).buffs.board(first)).number("value"),
+        Some(7.)
+    );
+    assert_eq!(b.unit(target).buffs.group(first), Some("^"));
+    let group = format!("^{}", b.character(source).card_uid);
+    assert_eq!(b.put(target, Some(source), own.clone()), 0);
+    assert_eq!(b.unit(target).buffs.queued(&group, 0), Some(first));
+    own.edit().named = Some("explicit".into());
+    let other = b.put(target, Some(source), own);
+    assert_eq!(
+        b.unit(target).buffs.group(other),
+        Some(format!("explicit{group}").as_str())
+    );
+}
+
 /// D42, 274C574 and 274C82C: the first buff of a group says how it takes the others and how many. `started`
 /// (entity/buff.rs) asked the new one, so that a UNIQUE one was refused behind a DEFAULT one, and a
 /// DEFAULT one taken behind a UNIQUE one.

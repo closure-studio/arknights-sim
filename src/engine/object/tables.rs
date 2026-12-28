@@ -63,8 +63,12 @@ impl BattleController {
         let (a, b) = self.map().anchor();
         (x + a, y + b)
     }
-    /// SetPosition of an enemy, and _AssignLocalPosInternal 273C2FC with it.
+    /// VisualObject.SetPosition 2BD805C. Only enemies update the unit tree (273C2FC).
     pub(crate) fn set_position(&mut self, id: InstanceId, to: Vec2) {
+        if let Some(preview) = self.any_preview_mut(id) {
+            preview.position = to;
+            return;
+        }
         self.enemy_mut(id).place(to);
         self.follow_position(id);
     }

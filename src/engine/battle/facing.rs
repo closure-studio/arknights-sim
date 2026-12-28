@@ -67,10 +67,7 @@ impl BattleController {
             .clone()
             .filter(|f| !std::sync::Arc::ptr_eq(f, &p.face))
         {
-            // 26B4424: the synchronized track keeps relative progress, not the old frame index.
-            p.elapsed = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
-            p.next = face.markers.partition_point(|(t, _)| *t < p.elapsed);
-            p.face = face;
+            p.sync_face(&unit.clips, index, face);
         }
     }
 

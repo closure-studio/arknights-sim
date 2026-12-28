@@ -487,10 +487,16 @@ impl BattleController {
         p
     }
     pub(super) fn preview_mut(&mut self, id: InstanceId) -> &mut super::scheduler::Preview {
-        let Content::Preview(p) = &mut self.object_manager.instances[id.0].content else {
-            unreachable!("expected a route preview")
-        };
-        p
+        self.any_preview_mut(id).expect("expected a route preview")
+    }
+    pub(super) fn any_preview_mut(
+        &mut self,
+        id: InstanceId,
+    ) -> Option<&mut super::scheduler::Preview> {
+        match &mut self.object_manager.instances[id.0].content {
+            Content::Preview(p) => Some(p),
+            _ => None,
+        }
     }
     pub(super) fn recycle_preview(&mut self, id: InstanceId) {
         self.recycle_slot(id);

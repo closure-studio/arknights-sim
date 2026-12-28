@@ -439,6 +439,7 @@ impl Animations {
                 .iter()
                 .filter_map(|m| Some((self.transition(m)?.map(str::to_owned), m.down.clone())))
                 .collect(),
+            Default::default(),
         );
         for (key, row) in &self.rows {
             let Some(row) = row else { continue };

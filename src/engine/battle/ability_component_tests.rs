@@ -728,6 +728,7 @@ fn a_miss_survives_discard_but_not_finish() {
 
 #[test]
 fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
+    use crate::trace::Event;
     // D12/D54: attack.rs:74,487 handed the trigger list to the spell; no standalone settlement.
     let (mut b, id) = owner();
     let mut class = animated();
@@ -758,7 +759,12 @@ fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
         &[],
         &[],
     );
+    let from = b.trace().unwrap().len();
     assert_eq!(costs(&mut b, |b| taken.trigger(b, &solo)), [1]);
+    let uid = b.instance_uid(id);
+    let mut rows = super::side_tests::events(&b).skip(from);
+    assert_eq!(rows.next(), Some(&Event::Effect { uid, target: uid }));
+    assert!(matches!(rows.next(), Some(Event::BuffOn { key, .. }) if key == "solo"));
     assert!(keys(&b, id).contains(&"solo"));
     let calls = b.behaviour::<Calls>(&solo, 0);
     assert_eq!((calls.targets, calls.spells, calls.finishes), (1, 0, 0));
@@ -1689,6 +1695,9 @@ fn no_selector_does_not_make_the_owner_a_target() {
     let a = install(&mut b, id, spec(class));
     assert!(b.update_targets(&a, true));
     assert!(b.ability(&a).cast.targets.is_empty());
+    let from = b.trace().unwrap().len();
+    b.cast_on_target(&a, None, &Default::default());
+    assert_eq!(b.trace().unwrap().len(), from);
 }
 
 #[test]
