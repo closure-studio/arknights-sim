@@ -99,6 +99,12 @@ pub(crate) struct BasicAttack {
 /// The assigned list and its original epDamageRatio, independent of the last chain jump.
 #[derive(Clone, Default)]
 struct BasicState(Option<HitList<Damage>>, Fp);
+
+/// AbstractBasicAttack.atkScale 3017FB4, not the current damage node's scale (30181C8).
+pub(in crate::parts) fn original_scale(b: &BattleController, a: &AbilityRef) -> Option<Fp> {
+    Some(b.ability(a).own.find::<BasicState>()?.0.as_ref()?.original)
+}
+
 impl AbilityClass for BasicAttack {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)

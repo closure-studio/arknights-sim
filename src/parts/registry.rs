@@ -498,6 +498,7 @@ nodes! {
     ("IfDamageTargetSide", super::node::damage::side),
     ("InverseDamage", super::node::damage::inverse),
     ("CopyHealth", super::node::damage::copy_health),
+    ("SplashDamage", super::node::damage::splash),
     ("DamageViaCurHpRatio", super::node::damage::current_hp),
     ("AdvancedApplyDamage", super::node::damage::advanced),
     ("DamageViaAttr", super::node::damage::via_attr),
