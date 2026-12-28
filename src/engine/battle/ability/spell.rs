@@ -180,10 +180,6 @@ impl BattleController {
                 continue;
             };
             any = true;
-            self.record(Event::Effect {
-                uid: self.ability(a).owner.instance_uid(self),
-                target: self.instance_uid(target),
-            });
             self.cast_on_target(a, Some(target), effects);
             if let Some(selector) = self.ability_selector(a) {
                 self.selector_cast_on(&selector, target);
@@ -214,6 +210,10 @@ impl BattleController {
             },
             |b| {
                 if let Some(target) = target {
+                    b.record(Event::Effect {
+                        uid: b.ability(a).owner.instance_uid(b),
+                        target: b.instance_uid(target),
+                    });
                     let board = b.ability(a).board.clone();
                     b.apply_attachments(
                         &effects.attachments,
