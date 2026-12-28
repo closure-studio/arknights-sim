@@ -273,6 +273,54 @@ fn deploy(b: &mut BattleController, uid: u32, at: GridPosition) -> InstanceId {
     id
 }
 
+/// 2786C50 walks the token map in insertion order, even if the first match cannot recharge.
+#[test]
+fn gain_token_stops_at_the_first_match_in_each_deck() {
+    use PlayerSide::{SideA, SideB};
+    #[derive(Default)]
+    struct Notices(std::sync::Mutex<Vec<PlayerSide>>);
+    impl GameMode for Notices {
+        fn on_card_list_changed(&self, _: &mut BattleController, side: PlayerSide) {
+            self.0.lock().unwrap().push(side);
+        }
+    }
+    let mut run = linked(crate::entity::card::Policy::Default);
+    run.current = SideA;
+    let mut token = run.squad.pop().unwrap();
+    run.squad.clear();
+    token.linked = 0;
+    let key = token.member.character.clone();
+    for side in [SideA, SideB] {
+        token.side = side;
+        for card in [2, 1] {
+            token.member.card = card;
+            let data = token.token.as_mut().unwrap();
+            data.initial = 10;
+            data.recharge_once = card == 2;
+            run.squad.push(token.clone());
+        }
+    }
+    let mut b = start(run);
+    let notices = Arc::new(Notices::default());
+    b.mode = notices.clone();
+    for _ in 0..2 {
+        b.gain_token(LOCAL, &key, 3, false);
+        for side in [SideA, SideB] {
+            for (uid, expected) in [(2, 13), (1, 10)] {
+                let c = b.card(b.find_card(side, uid).unwrap());
+                assert_eq!(
+                    (c.stock, c.max_stack, c.max_deploy),
+                    (expected, expected, expected)
+                );
+            }
+        }
+        assert_eq!(
+            std::mem::take(&mut *notices.0.lock().unwrap()),
+            [SideA, SideB]
+        );
+    }
+}
+
 #[test]
 fn table_position_is_not_the_live_build_mask() {
     use crate::stage::prefab::shipped::character_filter;

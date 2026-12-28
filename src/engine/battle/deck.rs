@@ -683,6 +683,7 @@ impl BattleController {
                 if d.is_token() && d.member.character == key {
                     self.recharge(c, count, finish, false, Some(true));
                     self.notify_deck(active);
+                    break; // 2786C50 stops even if the first matching card refused the charge.
                 }
             }
         }
