@@ -131,6 +131,65 @@ fn a_blocker_takes_those_it_holds_and_then_the_oldest_in_its_range() {
     assert_eq!(own.found(&b, id), [unit(&b, 608)]);
 }
 
+/// 30A979C / 30A8D6C: the talent settles the selected ally, then itself, inside the hit.
+#[test]
+fn a_ranged_hit_and_its_taken_damage_passive_record_each_target_once() {
+    use super::modifier_tests::does;
+    use super::side_tests::{advance_until, events, find, targets};
+
+    let mut input = super::ability_tests::input(&[
+        ("char_123_fang", 1, (2, 3), 0),
+        ("char_107_liskam", 4, (2, 2), 0),
+    ]);
+    input.squad[1].phase = 1;
+    for member in &mut input.squad {
+        (member.skill, member.skill_level) = (0, 1);
+    }
+    let mut run = Run::load(&DATA.0, "act21side_05", &DATA.1, &input).unwrap();
+    run.initial = run.cap;
+    let mut fragment = run.stage.waves[0].fragments.remove(3);
+    fragment.actions.truncate(1);
+    fragment.pre_delay = 0.;
+    run.stage.waves[0].fragments = vec![fragment];
+    let mut base = start(run);
+    let mage = |b: &BattleController| find(b, "enemy_1280_sgmag");
+    advance_until(&mut base, |b| mage(b).is_some());
+    let source = base.instance_uid(mage(&base).unwrap());
+    let mut operators = base.operators().map(|(id, _)| id);
+    let ally = base.instance_uid(operators.next().unwrap());
+    let id = operators.next().unwrap();
+    let owner = base.instance_uid(id);
+    let hit = |ignore| {
+        let mut b = base.clone();
+        if ignore {
+            does(&mut b, id, BuffEvent::BeforeApplyingModifier, |_, s| {
+                if s.modifier.is_damage() {
+                    s.modifier.ignore_for_sp = true;
+                }
+            });
+        }
+        advance_until(&mut b, |b| b.unit(id).hp < base.unit(id).hp);
+        assert_eq!(targets(&b, source), [owner]);
+        assert!(targets(&b, owner).is_empty());
+        let rows = events(&b).filter_map(|e| match *e {
+            Event::Effect { uid, target } => Some(("effect", uid, target)),
+            Event::Launch { source, .. } => Some(("launch", source, 0)),
+            Event::Damage { uid, source, .. } => Some(("damage", source, uid)),
+            Event::CastEnd { uid, .. } if uid == owner => Some(("end", uid, 0)),
+            _ => None,
+        });
+        let mut expected = vec![("effect", source, owner), ("launch", source, 0)];
+        if !ignore {
+            expected.extend([("effect", owner, ally), ("effect", owner, owner)]);
+        }
+        expected.push(("damage", source, owner));
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
+        (b.unit(id).hp, sp(&b, ally), sp(&b, owner))
+    };
+    let (hp, fang, liskam) = hit(true);
+    assert_eq!(hit(false), (hp, fang + (1 << 32), liskam + (2 << 32)));
+}
+
 /// The attack SP come once per cast (2692534-90), however many targets it reaches.
 #[test]
 fn a_cast_on_two_targets_gives_one_attack_sp() {
