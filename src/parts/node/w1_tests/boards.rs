@@ -63,8 +63,131 @@ fn conditions_short_circuit_writes_and_return_the_branch_result() {
     rejects(assign, "_keySource", json!("UNKNOWN"));
 }
 
+fn volley_field() -> (Battle, InstanceId, InstanceId, Snapshot, Value) {
+    use crate::stage::prefab::shipped::Shipped;
+    let key = "projectile_arrow";
+    let (b, id, other) = edited_neighbours(|run| {
+        run.shots
+            .insert(key.into(), Shipped::open().projectile(key).unwrap());
+    });
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.ability = b.unit(id).modes[b.unit(id).mode].attack.clone();
+    let mut raw = row("oxi_s_3_wave", "EmitDirectionalMapEdgeProjectileVolley");
+    raw["_projectileKey"] = json!(key);
+    raw["_ownerType"] = json!("SOURCE");
+    (b, id, other, s, raw)
+}
+fn lanes(b: &Battle) -> Vec<InstanceId> {
+    b.shots()
+        .into_iter()
+        .filter_map(|p| p.lock(b))
+        .filter(|&p| &*b.shot(p).data.key == "projectile_arrow" && !b.shot(p).stopped)
+        .collect()
+}
+
+/// The width shifts away from a gap and each lane ends at its own first invalid tile.
 #[test]
-fn heatwave_rejects_the_volley_board_but_not_current_assignments() {
+fn a_volley_shifts_the_window_but_does_not_cross_a_gap() {
+    use crate::engine::action::FROM_ABILITY;
+    use crate::entity::PartRef;
+    use crate::parts::projectile::movement::Motion;
+    use crate::stage::GridPosition;
+    let (mut b, id, _, mut s, mut raw) = volley_field();
+    b.set_direction(id, 1);
+    let root = b.root_tile(id).unwrap();
+    let at = |dy, dx| GridPosition {
+        row: root.row + dy,
+        col: root.col + dx,
+    };
+    b.tile_mut(at(-1, 0)).key = "tile_empty".into();
+    b.tile_mut(at(0, 2)).key = "tile_acempty".into();
+    b.tile_mut(at(1, -1)).key = "tile_empty".into();
+    b.tile_mut(at(1, 1)).key = "tile_empty".into();
+    raw["_emitSingleTileLane"] = json!(false);
+    let list = load(&[raw]).unwrap();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    for width in [-1., 33.] {
+        b.write(h, "wave_half_width", V::Number(width));
+        assert!(!b.run_actions(&list, h, FROM_ABILITY, &mut s));
+    }
+    b.write(h, "wave_half_width", V::Number(1.));
+    b.write(h, "wave_max_back_distance", V::Number(0.5));
+    b.write(h, "wave_exit_distance", V::Number(0.25));
+    assert!(b.run_actions(&list, h, FROM_ABILITY, &mut s));
+    let shots = lanes(&b);
+    assert_eq!(shots.len(), 2);
+    let motion = |projectile| {
+        b.shot_part::<Motion>(PartRef {
+            projectile,
+            index: b.shot(projectile).movement.unwrap(),
+        })
+    };
+    let (x, y) = root.center();
+    let z = -b.game().unwrap().run.highland;
+    assert_eq!(motion(shots[0]).origin, [x - 0.5, y, z]);
+    assert_eq!(motion(shots[0]).target, [x + 1.25, y, z]);
+    assert_eq!(motion(shots[1]).origin, [x - 0.5, y + 2., z]);
+}
+
+/// 3283434 allocates once per execution, before launching any lane. Use the actual heatwave
+/// per-target branch on a loadable projectile, without its unsupported outer range search.
+#[test]
+fn a_volley_marks_each_target_once_across_lanes_but_not_across_volleys() {
+    use crate::engine::action::{FROM_ABILITY, FROM_PROJECTILE};
+    use crate::entity::ProjectileEvent;
+    let (mut b, id, other, mut s, mut raw) = volley_field();
+    let volley = load(&[raw.clone()]).unwrap();
+    raw["_createSharedActionBlackboard"] = json!(false);
+    let separate = load(&[raw]).unwrap();
+    let file = Path::new("prefab_data/projectile/projectile_chr_oxi_s_3_heatwave_logic.json");
+    let raw = Log::load(|log| log.json(file)).unwrap();
+    let actions: Value = serde_json::from_str(raw[7][2][5][0].as_str().unwrap()).unwrap();
+    let then = &actions[1]["_perTargetActions"][0]["_succeedNodes"];
+    let mark = load(&[then[2].clone()]).unwrap();
+    let check = load(&[then[0]["_conditionNode"].clone()]).unwrap();
+    let branch = load(&[then[0].clone(), then[2].clone()]).unwrap();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    for (name, value) in [
+        ("wave_half_width", 1.),
+        ("heatwave_atk_scale", 2.),
+        ("same_wave_repeat_damage_scale", 0.25),
+    ] {
+        b.write(h, name, V::Number(value));
+    }
+    let uid = b.instance_uid(other).to_string();
+    s.target = Some(other);
+    for round in 0..2 {
+        assert!(b.run_actions(&volley, h, FROM_ABILITY, &mut s));
+        let shots = lanes(&b);
+        assert_eq!(shots.len(), 3, "round {round}");
+        for (i, p) in shots.into_iter().enumerate() {
+            let own = b.shot(p).payload.board.clone();
+            b.register_actions(p, ProjectileEvent::HitObject, &branch, false, false);
+            let target = if i == 2 { id } else { other };
+            assert!(b.hit_with(p, target, true));
+            let expected = if i == 1 { 0.5 } else { 2. };
+            assert_eq!(
+                b.board(Some(&own)).number("heatwave_resolved_atk_scale"),
+                Some(expected)
+            );
+            assert!(!b.board(Some(&own)).has(&uid));
+            b.stop_shot(p);
+        }
+        assert!(!b.board(h).has(&uid));
+        b.on_tick(|_, _| {});
+    }
+    assert!(b.run_actions(&separate, h, FROM_ABILITY, &mut s));
+    s.projectile = Some(lanes(&b)[0]);
+    assert!(!b.run_actions(&mark, h, FROM_PROJECTILE, &mut s));
+    b.write(h, &uid, V::Number(1.));
+    assert!(!b.run_actions(&check, h, FROM_PROJECTILE, &mut s));
+}
+
+#[test]
+fn heatwave_requires_the_selected_board_and_rejects_unknown_sources() {
     let (mut b, id, mut s) = owner();
     let uid = b.instance_uid(id).to_string();
     for suffix in ["", "_logic"] {
@@ -76,19 +199,25 @@ fn heatwave_rejects_the_volley_board_but_not_current_assignments() {
         let then = &actions[1]["_perTargetActions"][0]["_succeedNodes"];
         let mut mark = then[2].clone();
         assert_eq!(mark["_blackboardSource"], "PROJECTILE_SHARED");
-        let err = load_from(&file, std::slice::from_ref(&mark))
+        let mut check = then[0]["_conditionNode"].clone();
+        let board = b.boards.insert(Blackboard::default());
+        let h = Some(&board);
+        for action in [&mark, &check] {
+            let list = load_from(&file, std::slice::from_ref(action)).unwrap();
+            assert!(!b.run_actions(&list, h, BUFF, &mut s));
+            rejects(action.clone(), "_blackboardSource", json!("UNKNOWN"));
+        }
+        assert!(!b.board(h).has(&uid));
+        let err = load_from(&file, &[actions[1].clone()])
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains(file.to_str().unwrap())
-                && err.contains("_blackboardSource")
-                && err.contains("PROJECTILE_SHARED"),
+            err.contains(file.to_str().unwrap()) && err.contains("ForEachTargetInRange"),
             "{err}"
         );
         mark["_blackboardSource"] = json!("CURRENT");
-        let list = load_from(&file, &[then[0]["_failNodes"][0].clone(), mark]).unwrap();
-        let board = b.boards.insert(Blackboard::default());
-        let h = Some(&board);
+        check["_blackboardSource"] = json!("CURRENT");
+        let list = load_from(&file, &[then[0]["_failNodes"][0].clone(), mark, check]).unwrap();
         assert!(b.run_actions(&list, h, crate::engine::action::FROM_PROJECTILE, &mut s));
         assert_eq!(b.board(h).int(&uid), Some(1));
         assert_eq!(b.board(h).number("heatwave_resolved_atk_scale"), Some(1.));

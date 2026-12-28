@@ -24,7 +24,7 @@ impl BattleController {
                 (Some(ptr), at)
             }
             Aim::Tile(_) => (None, self.aim_point(to)),
-            Aim::None | Aim::Fixed(_) | Aim::Shot(_) => (None, None),
+            Aim::None | Aim::Fixed(_) | Aim::Directed(..) | Aim::Shot(_) => (None, None),
         };
         let shot = self.shot_mut(id);
         shot.trace = trace;

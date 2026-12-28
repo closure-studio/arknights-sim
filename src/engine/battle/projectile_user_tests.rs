@@ -621,6 +621,19 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
     assert_ne!(b.shot(actual).position[1], high);
     assert!(run(&mut b, owner, buff, &[emit(json!({}))]));
     assert_eq!(b.shot(flying(&b, "logic")[2]).position[1], high);
+
+    // 26DF698/6C4: the skin's graphic does not participate in the volley.
+    let volley =
+        super::node_tests::shipped_act("oxi_s_3_wave", "EmitDirectionalMapEdgeProjectileVolley")
+            .but("_projectileKey", json!("projectile_arrow"))
+            .with("wave_half_width", 0.);
+    assert!(run(&mut b, owner, buff, &[volley]));
+    let logic = flying(&b, "logic")[3];
+    let graphic = b.shot(logic).graphic.lock(&b).unwrap();
+    assert!(b.shot(logic).shared_board.is_some());
+    assert!(b.shot(graphic).shared_board.is_none());
+    b.stop_shot(logic);
+    assert!(b.shot(logic).shared_board.is_none());
 }
 
 #[test]

@@ -261,24 +261,24 @@ impl Emit {
         }
         b.aim_at(source, self.mount)
     }
-    /// 327C47C-C5C0.
-    fn ability(
-        &self,
-        b: &BattleController,
-        by: SourceType,
-        snapshot: &Snapshot,
-    ) -> Option<AbilityRef> {
-        let kept = match by {
-            FROM_ABILITY => return snapshot.ability.clone(),
-            BUFF => b.buff_ability(snapshot.buff?),
-            FROM_PROJECTILE => b.shot(snapshot.projectile?).ability.clone(),
-            _ => return None,
-        };
-        if by == BUFF && self.snapshot_ability {
-            return snapshot.ability.clone();
-        }
-        kept?.lock(b).cloned()
+}
+/// 327C47C, 3283778: resolve the ability of the object running the action.
+fn ability(
+    b: &BattleController,
+    by: SourceType,
+    snapshot: &Snapshot,
+    from_snapshot: bool,
+) -> Option<AbilityRef> {
+    let kept = match by {
+        FROM_ABILITY => return snapshot.ability.clone(),
+        BUFF => b.buff_ability(snapshot.buff?),
+        FROM_PROJECTILE => b.shot(snapshot.projectile?).ability.clone(),
+        _ => return None,
+    };
+    if by == BUFF && from_snapshot {
+        return snapshot.ability.clone();
     }
+    kept?.lock(b).cloned()
 }
 impl ActionNode for Emit {
     fn allowed_source(&self) -> SourceType {
@@ -304,7 +304,7 @@ impl ActionNode for Emit {
             return false;
         };
         let start = self.start(b, (source, target), snapshot);
-        let Some(ability) = self.ability(b, by, snapshot) else {
+        let Some(ability) = ability(b, by, snapshot, self.snapshot_ability) else {
             return false;
         };
         let id = b.launch(Launch {
@@ -331,6 +331,167 @@ impl ActionNode for Emit {
             b.hit_with(id, target, force);
         }
         true
+    }
+}
+
+#[derive(Debug)]
+struct Volley {
+    key: Option<String>,
+    owner: ActionTargetType,
+    width: (i32, Option<String>),
+    shift: bool,
+    single: bool,
+    extra: bool,
+    height: f32,
+    forward: (f32, Option<String>),
+    back: (f32, Option<String>),
+    shared: bool,
+}
+pub(in crate::parts) fn volley(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Volley {
+        owner: target(node, "_ownerType")?,
+        key: key(node, site)?,
+        width: (
+            node.int("_halfWidth")?,
+            optional_key(node, "_halfWidthKey")?,
+        ),
+        shift: node.bool("_shiftLaneWindowAtMapEdge")?,
+        single: node.bool("_emitSingleTileLane")?,
+        extra: node.bool("_registerExtraBlackboard")?,
+        height: node.float("_heightOverHighland")?,
+        forward: (
+            node.float("_forwardExtension")?,
+            optional_key(node, "_forwardExtensionKey")?,
+        ),
+        back: (
+            node.float("_maxBackDistance")?,
+            optional_key(node, "_maxBackDistanceKey")?,
+        ),
+        shared: node.bool("_createSharedActionBlackboard")?,
+    }))
+}
+
+/// MapTileScope.Contains 2973608 and CheckTileValid 2970120, not path passability.
+fn valid(b: &BattleController, at: GridPosition) -> bool {
+    b.on_map(at)
+        && b.mode.is_grid_valid(b, at)
+        && !matches!(&*b.tile(at).key, "tile_empty" | "tile_acempty")
+}
+
+/// Distance to the last contiguous tile, in steps along a cardinal axis (6832974, 6832B48).
+fn steps(b: &BattleController, mut at: GridPosition, row: i32, col: i32) -> i32 {
+    let mut count = 0;
+    loop {
+        at.row += row;
+        at.col += col;
+        if !valid(b, at) {
+            return count;
+        }
+        count += 1;
+    }
+}
+
+impl ActionNode for Volley {
+    fn allowed_source(&self) -> SourceType {
+        BUFF | FROM_ABILITY | FROM_PROJECTILE
+    }
+    /// EmitDirectionalMapEdgeProjectileVolley 3282E5C.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        by: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(owner) = b.action_target(s, self.owner) else {
+            return false;
+        };
+        let Some(root) = b.root_tile(owner) else {
+            return false;
+        };
+        let Some(data) = data(b, board, self.key.as_ref()) else {
+            return false;
+        };
+        let Some(ability) = ability(b, by, s, false) else {
+            return false;
+        };
+        let Some(&(dy, dx)) = crate::stage::map::FOUR.get(usize::from(b.unit(owner).direction))
+        else {
+            return false;
+        };
+        let bb = b.board(board);
+        let width = self
+            .width
+            .1
+            .as_ref()
+            .and_then(|k| bb.int(k))
+            .unwrap_or(self.width.0);
+        if !(0..=32).contains(&width) {
+            return false;
+        }
+        let distance = |(default, key): &(f32, Option<String>)| {
+            let value = key.as_ref().and_then(|k| bb.number(k)).unwrap_or(*default);
+            (value.is_finite() && value >= 0.).then_some(value)
+        };
+        let forward = distance(&self.forward).unwrap_or(0.);
+        let back = distance(&self.back);
+        let z = -(b.game().unwrap().run.highland + self.height);
+        // 6832584: fill any shortage on one side from the other, without jumping a gap.
+        let (mut first, mut last) = (-width, width);
+        if self.shift {
+            if !valid(b, root) {
+                return false;
+            }
+            let left = steps(b, root, -dx, dy);
+            let right = steps(b, root, dx, -dy);
+            first = (-left).max(-width - (width - right).max(0));
+            last = right.min(width + (width - left).max(0));
+        }
+        let shared = self.shared.then(|| b.boards.insert(Default::default()));
+        let face = (dx as f32, dy as f32);
+        let mut launched = false;
+        for offset in first..=last {
+            let at = GridPosition {
+                row: root.row + offset * dx,
+                col: root.col - offset * dy,
+            };
+            if !valid(b, at) {
+                continue;
+            }
+            let rear = steps(b, at, -dy, -dx);
+            let front = steps(b, at, dy, dx);
+            if !self.single && rear == 0 && front == 0 {
+                continue;
+            }
+            let aim = |steps: i32, extension: f32| {
+                let (x, y) = (at.col + steps * dx, at.row + steps * dy);
+                Aim::Directed(
+                    [
+                        x as f32 + extension * face.0,
+                        y as f32 + extension * face.1,
+                        z,
+                    ],
+                    face,
+                )
+            };
+            let advance = back.map_or(0., |limit| (rear as f32 - limit).max(0.));
+            let shot = Launch {
+                data: &data,
+                from: Origin::Ability(ability.clone()),
+                start: aim(-rear, advance),
+                target: aim(front, forward),
+            };
+            let id = b.launch_from(shot, Some(owner), shared.clone());
+            if let Some(board) = board.filter(|_| self.extra) {
+                b.register_board(id, board, true);
+            }
+            launched = true;
+        }
+        launched
     }
 }
 

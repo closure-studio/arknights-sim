@@ -354,6 +354,7 @@ impl Call<'_> {
                 let (x, y) = b.unit(id).face_to;
                 [x, y, 0.]
             }),
+            Aim::Directed(_, (x, y)) => [*x, *y, 0.],
             Aim::None | Aim::Tile(_) | Aim::Shot(_) | Aim::Fixed(_) => [0.; 3],
         };
         match self.flight.heading {

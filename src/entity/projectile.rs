@@ -136,6 +136,8 @@ pub(crate) enum Aim {
     /// Another projectile, which is followed and not traced.
     Shot(ObjectPtr),
     Fixed([f32; 3]),
+    /// A FixedPosition with an explicit faceTo (27CC1A4).
+    Directed([f32; 3], Vec2),
 }
 
 #[derive(Clone)]
@@ -158,6 +160,8 @@ pub(crate) struct Projectile {
     pub trace: Option<ObjectPtr>,
     pub trace_at: Option<Vec2>,
     pub payload: Payload,
+    /// Shared by lanes of one volley, never copied with the payload of a parent projectile.
+    pub shared_board: Option<BoardRef>,
     pub callbacks: [Vec<crate::engine::projectile::ShotCallback>; ProjectileEvent::ALL.len()],
     pub time: Fp,
     pub life: Fp,

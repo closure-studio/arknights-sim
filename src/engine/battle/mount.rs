@@ -88,7 +88,7 @@ impl BattleController {
             Aim::Mount(ptr, kind) => Some(self.mount_point(ptr.lock(self)?, kind)),
             Aim::Tile(tile) => Some(self.tile_point(tile)),
             Aim::Shot(ptr) => Some(self.shot(ptr.lock(self)?).position),
-            Aim::Fixed(at) => Some(at),
+            Aim::Fixed(at) | Aim::Directed(at, _) => Some(at),
         }
     }
     pub(crate) fn aim_at(&self, id: InstanceId, kind: MountKind) -> Aim {

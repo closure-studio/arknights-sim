@@ -36,6 +36,16 @@ impl BattleController {
             Origin::Unit(id, _) => Some(*id),
             Origin::Projectile(_) => None,
         };
+        self.launch_from(shot, owner, None)
+    }
+
+    /// 26DF3B8: the source chooses the skin; only the logic projectile receives the volley board.
+    pub(crate) fn launch_from(
+        &mut self,
+        shot: Launch<'_>,
+        owner: Option<InstanceId>,
+        shared: Option<BoardRef>,
+    ) -> InstanceId {
         let pair = owner.filter(|&id| self.is_character(id)).and_then(|id| {
             self.character_data(id)
                 .replacements
@@ -43,8 +53,7 @@ impl BattleController {
                 .cloned()
         });
         let Some(pair) = pair else {
-            let id = self.make_shot(shot, false, None);
-            return id;
+            return self.make_shot(shot, false, None, shared);
         };
         let logic = self
             .projectile_data(&pair.logic)
@@ -72,6 +81,7 @@ impl BattleController {
             },
             false,
             Some(first),
+            shared,
         );
         let visual = self.make_shot(
             Launch {
@@ -80,6 +90,7 @@ impl BattleController {
             },
             true,
             Some(second),
+            None,
         );
         let ptr = ObjectPtr::new(self, visual);
         self.shot_mut(main).graphic = ptr;
@@ -101,6 +112,7 @@ impl BattleController {
         shot: Launch<'_>,
         only_graphic: bool,
         allocated: Option<InstanceId>,
+        shared_board: Option<BoardRef>,
     ) -> InstanceId {
         let Launch {
             data,
@@ -189,6 +201,7 @@ impl BattleController {
                 trace: None,
                 trace_at: None,
                 payload,
+                shared_board,
                 time: zero,
                 life: zero,
                 limit: 0,
@@ -378,6 +391,7 @@ impl BattleController {
         let uid = self.instance_uid(id);
         self.record(Event::ProjRecycle { uid });
         self.unwatch_shot(id);
+        self.shot_mut(id).shared_board = None; // OnRecycle 29E3B18.
         self.set_coroutine_host_active(self.shot(id).host, false);
         let shot = self.shot(id);
         let (key, spare) = (

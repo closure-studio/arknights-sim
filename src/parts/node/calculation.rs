@@ -4,10 +4,7 @@ use crate::engine::{
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::read::{
-    Fields, Object, Result,
-    Rule::{Data, Projectiles},
-};
+use crate::read::{Fields, Object, Result, Rule::Data};
 
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
@@ -26,9 +23,9 @@ enum Op {
         output: Option<String>,
         max: Option<String>,
     },
+    HasKey(Entry),
     Assign {
-        key: String,
-        uid: Option<Target>,
+        entry: Entry,
         copy: Option<String>,
         text: bool,
         value: f32,
@@ -118,27 +115,62 @@ pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         ratio,
     )))
 }
-pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    // 315CE3C / 29E3498: the volley board is distinct from the projectile's own board.
-    let source = o.get("_blackboardSource")?;
-    match source.string()? {
-        "CURRENT" => {}
-        "PROJECTILE_SHARED" => {
-            return Err(source.reject(Projectiles(
-                "PROJECTILE_SHARED requires a blackboard shared by the volley",
-            )));
-        }
-        _ => return Err(source.reject(Data("require an action blackboard source"))),
+#[derive(Debug)]
+struct Entry {
+    shared: bool,
+    key: String,
+    uid: Option<Target>,
+}
+impl Entry {
+    fn read(o: &mut Object<'_>) -> Result<Self> {
+        let shared = one_of(
+            o,
+            "_blackboardSource",
+            &[("CURRENT", false), ("PROJECTILE_SHARED", true)],
+            Data("require an action blackboard source"),
+        )?;
+        let uid = one_of(
+            o,
+            "_keySource",
+            &[("CONSTANT", false), ("TARGET_INSTANCE_UID", true)],
+            Data("require an action key source"),
+        )?;
+        Ok(Self {
+            shared,
+            key: o.word("_blackboardKey")?.unwrap_or_default(),
+            uid: uid.then_some(target(o, "_keyTargetType")?),
+        })
     }
-    let uid = one_of(
-        o,
-        "_keySource",
-        &[("CONSTANT", false), ("TARGET_INSTANCE_UID", true)],
-        Data("require an action key source"),
-    )?;
+    /// 315CDA4: no fallback to the current board when a volley has none.
+    fn resolve(
+        &self,
+        b: &B,
+        current: Option<&BoardRef>,
+        s: &Snapshot,
+    ) -> Option<(BoardRef, String)> {
+        let board = if self.shared {
+            b.shot(s.projectile?).shared_board.as_ref()?
+        } else {
+            current?
+        };
+        let key = if let Some(target) = self.uid {
+            let uid = b.instance_uid(b.action_target(s, target)?);
+            if uid == 0 {
+                return None;
+            }
+            uid.to_string()
+        } else {
+            self.key.clone()
+        };
+        (!key.is_empty()).then(|| (board.clone(), key))
+    }
+}
+pub(in crate::parts) fn has_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::HasKey(Entry::read(o)?)))
+}
+pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Assign {
-        key: o.word("_blackboardKey")?.unwrap_or_default(),
-        uid: uid.then_some(target(o, "_keyTargetType")?),
+        entry: Entry::read(o)?,
         copy: o.word("_copyFromKey")?,
         text: o.bool("_assignString")?,
         value: o.float("_value")?,
@@ -276,31 +308,19 @@ impl ActionNode for Op {
                 m.set_value(m.value() * by);
                 true
             }
+            Self::HasKey(entry) => entry
+                .resolve(b, src, s)
+                .is_some_and(|(board, key)| b.board(Some(&board)).has(&key)),
             Self::Assign {
-                key,
-                uid,
+                entry,
                 copy,
                 text,
                 value,
             } => {
-                if src.is_none() {
+                let Some((board, key)) = entry.resolve(b, src, s) else {
                     return false;
-                }
-                let key = if let Some(t) = uid {
-                    let Some(id) = b
-                        .action_target(s, *t)
-                        .map(|id| b.instance_uid(id))
-                        .filter(|&n| n != 0)
-                    else {
-                        return false;
-                    };
-                    id.to_string()
-                } else {
-                    key.clone()
                 };
-                if key.is_empty() {
-                    return false;
-                }
+                let src = Some(&board);
                 let bb = b.board(src);
                 let v = if *text {
                     Value::String(
