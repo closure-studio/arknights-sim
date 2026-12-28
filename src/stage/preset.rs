@@ -72,6 +72,7 @@ impl Preset {
             phase: usize::try_from(row.int("phase")?)
                 .map_err(|_| row.reject("phase", Data("require a nonnegative phase")))?,
             level: row.int("level")?,
+            // The JSON name of CharacterInst.Metadata.favorBattlePhase (3B36A78).
             favor: row.int("favorPoint")?,
             potential: u32::try_from(row.int("potentialRank")?).map_err(|_| {
                 row.reject("potentialRank", Data("require a nonnegative potential"))

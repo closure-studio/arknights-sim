@@ -37,9 +37,8 @@ static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     for level in 0..3 {
         cut[MODULE_LEVELS][BOOTS]["phases"][level]["parts"] = json!([]);
     }
-    for table in ["excel/favor_table.json", "excel/range_table.json"] {
-        cut[table] = read(table);
-    }
+    let ranges = "excel/range_table.json";
+    cut[ranges] = read(ranges);
     cut[LEVEL]["options"]["initialCost"] = json!(98);
     cut
 });
@@ -50,7 +49,7 @@ fn croissant(potential: u32, module: Option<(&str, i32)>) -> Member {
         character: CROISSANT.into(),
         phase: 2,
         level: 80,
-        favor: 10070,
+        favor: 50,
         potential,
         skill: -1,
         skill_level: 0,

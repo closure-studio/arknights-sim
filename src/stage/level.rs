@@ -85,7 +85,6 @@ pub struct GameData {
     pub(super) buffs: BuffTable,
     pub(super) breaks: BTreeMap<Element, ElementBreak>,
     pub(super) ranges: Whole,
-    pub(super) favor: Whole,
     /// Only a load with an operator for high ground needs it.
     pub(super) cameras: Whole,
 }
@@ -351,7 +350,6 @@ impl GameData {
             buffs: BuffTable::new(root),
             breaks: breaks?,
             ranges: Whole::new(root.join("excel/range_table.json")),
-            favor: Whole::new(root.join("excel/favor_table.json")),
             cameras: Whole::new(root.join("map_camera_views/summary.json")),
         })
     }

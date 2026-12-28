@@ -192,7 +192,6 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         BUFFS: {},
         BREAKS: {},
         "excel/range_table.json": {},
-        "excel/favor_table.json": read("excel/favor_table.json"),
         CONSTANTS: {"pushForces": constants["pushForces"],
                     "pushForceZeroIndex": constants["pushForceZeroIndex"]},
     })

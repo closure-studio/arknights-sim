@@ -105,8 +105,8 @@ fn ranks(row: &Value) -> Option<Vec<((i32, i32), Need)>> {
     Some(all)
 }
 
-/// A module at one level, with what it takes and the trust.
-type Fitted = (Module, Need, i32);
+/// A module at one level, with what it takes.
+type Fitted = (Module, Need);
 
 /// Every level of a module. One without battle data has only the first.
 fn fitted(id: &str, row: &Value, battle: &Value) -> Option<Vec<Fitted>> {
@@ -114,9 +114,8 @@ fn fitted(id: &str, row: &Value, battle: &Value) -> Option<Vec<Fitted>> {
     let need = (phase, row["unlockLevel"].as_i64()? as i32);
     let count = battle["phases"].as_array().map_or(1, Vec::len) as i32;
     let one = |level: i32| {
-        let trust = row["unlockFavors"][level.to_string()].as_i64();
         let id = id.to_owned();
-        (Module { id, level }, need, trust.unwrap_or(0) as i32)
+        (Module { id, level }, need)
     };
     Some((1..=count).map(one).collect())
 }
@@ -139,13 +138,13 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
             }
             open
         };
-        let mut add = |level, potential, (skill, skill_level), module, favor| {
+        let mut add = |level, potential, (skill, skill_level), module| {
             all.push(Member {
                 card: CARD,
                 character: character.into(),
                 phase,
                 level,
-                favor,
+                favor: 0,
                 potential,
                 skill,
                 skill_level,
@@ -153,18 +152,18 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
             });
         };
         for pick in picks(last) {
-            add(last, top, pick, None, 0);
+            add(last, top, pick, None);
         }
         let mut first = picks(1);
         first.retain(|(_, rank)| [0, 1, 7, 9].contains(rank));
         for pick in first {
-            add(1, 0, pick, None, 0);
+            add(1, 0, pick, None);
         }
         let mut with = picks(last);
         with.retain(|(_, rank)| [0, 1, 7, 10].contains(rank));
-        for (module, _, trust) in modules.iter().filter(|(_, need, _)| *need <= (phase, last)) {
+        for (module, _) in modules.iter().filter(|(_, need)| *need <= (phase, last)) {
             for &pick in &with {
-                add(last, top, pick, Some(module.clone()), *trust);
+                add(last, top, pick, Some(module.clone()));
             }
         }
     }
@@ -309,7 +308,7 @@ mod tests {
             "skills": [skill(0), skill(2)], "allSkillLvlup": shared
         });
         let module =
-            json!({ "unlockEvolvePhase": 2, "unlockLevel": 60, "unlockFavors": { "3": 9 } });
+            json!({ "unlockEvolvePhase": 2, "unlockLevel": 60 });
         let module = fitted("m", &module, &json!({ "phases": [{}, {}, {}] })).unwrap();
         let all = builds("c", &row, &module).unwrap();
         let top = |phase, skill| {
@@ -325,7 +324,6 @@ mod tests {
         assert_eq!(all.iter().map(|m| m.potential).max(), Some(5));
         let with: Vec<_> = all.iter().filter(|m| m.module.is_some()).collect();
         assert!(with.iter().all(|m| (m.phase, m.level) == (2, 90)));
-        assert_eq!(with.iter().map(|m| m.favor).max(), Some(9));
 
         let none = json!({
             "maxPotentialLevel": 0, "phases": [{ "maxLevel": 30 }],

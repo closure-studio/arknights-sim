@@ -2,7 +2,7 @@ use super::assembly::{Assembly, Parameters};
 use super::collect;
 use super::enemy::EnemyEntry;
 use super::map::MotionMode;
-use super::parameters::{Attributes, CharacterRow, Frame, KeyFrames, add, keyframes, write};
+use super::parameters::{Attributes, CharacterRow, Frame, KeyFrames, add, write};
 use super::talent::Talents;
 use super::{BattleInput, StoryState, preset::Preset, rune::Rules};
 use super::{GameData, GridPosition, PrefabData, Stage};
@@ -36,6 +36,7 @@ pub struct Member {
     pub character: String,
     pub phase: usize,
     pub level: i32,
+    /// favorBattlePhase, by which 3B34B50 looks up the frames of trust: not the points of trust.
     pub favor: i32,
     /// The potential ranks that count, from 0 through maxPotentialLevel.
     pub potential: u32,
@@ -202,7 +203,7 @@ pub(crate) struct EnemySpec {
     pub sp: Option<Recovery>,
     pub talents: Vec<TalentSpec>,
 }
-// FavorDB uses a step lookup.
+
 fn bracket<T>(frames: &KeyFrames<T>, level: i32) -> (&T, &T, f32) {
     let i = frames
         .partition_point(|&(n, _)| n <= level)
@@ -232,11 +233,10 @@ pub(super) fn mode_radius(own: f32, board: &Blackboard) -> f32 {
     board.number("ability_range_radius").unwrap_or(scaled)
 }
 
-fn attributes_at(m: &Member, row: &CharacterRow<'_>, battle_phases: &KeyFrames<i32>) -> Attributes {
+fn attributes_at(m: &Member, row: &CharacterRow<'_>) -> Attributes {
     let a = interpolate(&row.frames, m.level);
     let a = row.favor.as_ref().map_or(a, |favor| {
-        let (&trust, _, _) = bracket(battle_phases, m.favor);
-        let delta = interpolate(favor, trust);
+        let delta = interpolate(favor, m.favor);
         std::array::from_fn(|slot| write(slot, a[slot] + delta[slot]))
     });
     add(a, &row.additions)
@@ -270,7 +270,6 @@ pub(super) struct Loader<'a> {
     pub prefabs: &'a PrefabData,
     pub templates: Templates<'a>,
     pub ranges: &'a RangeTable,
-    battle_phases: KeyFrames<i32>,
 }
 
 impl Loader<'_> {
@@ -288,9 +287,9 @@ impl Loader<'_> {
             .map(|&(_, bit)| bit)
             .ok_or_else(|| fail("profession", Data("require a ProfessionCategory")));
         if m.favor < 0 {
-            fail("favor", Data("require nonnegative trust points"));
+            fail("favor", Data("require a nonnegative battle phase"));
         }
-        let a = attributes_at(m, &row, &self.battle_phases);
+        let a = attributes_at(m, &row);
         // Only a sum of additions gets here. A point of recovery still fits above any other number.
         if a[Attribute::MaxHp as usize] >= 2147483648. {
             fail("maxHp", Data("require binary32 within FP range"));
@@ -753,12 +752,6 @@ pub(super) fn fighters(
     let boards = boards.chain(rules.dynamic_inputs().map(|(_, board)| board));
     let raw = collect::templates(log, data, requests, prefabs, launchers, boards);
     let table = data.ranges.get(log);
-    let favor = data.favor.get(log);
-    let phase = |data: Field<'_>| data.object()?.get("battlePhase")?.int();
-    let battle_phases = favor.and_then(|favor| {
-        let mut favor = Field::root(log, &data.favor.file, favor).object()?;
-        keyframes(&favor.get("favorFrames")?, phase)
-    });
     let (raw, ranges) = (raw?, ranges(table?));
     let mut loader = Loader {
         log,
@@ -771,7 +764,6 @@ pub(super) fn fighters(
             (&data.root, prefabs),
         ),
         ranges: &ranges,
-        battle_phases: battle_phases?,
     };
     for entry in enemies.iter_mut() {
         rules.enemy(entry);

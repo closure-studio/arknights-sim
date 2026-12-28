@@ -24,9 +24,8 @@ static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
             cut[SKILLS][id] = skills[id].clone();
         }
     }
-    for table in ["excel/favor_table.json", "excel/range_table.json"] {
-        cut[table] = read(table);
-    }
+    let ranges = "excel/range_table.json";
+    cut[ranges] = read(ranges);
     cut
 });
 

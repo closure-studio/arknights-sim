@@ -32,8 +32,6 @@ pub(super) static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     }
     let ranges = "excel/range_table.json";
     cut[ranges] = read(ranges);
-    let favor = "excel/favor_table.json";
-    cut[favor] = read(favor);
     let summary = "map_camera_views/summary.json";
     let level = "obt/main/level_main_00-01";
     cut[summary][level] = read(summary)[level].clone();
@@ -157,7 +155,7 @@ fn timer_and_stamp_use_distinct_epsilon_comparisons() {
 #[test]
 fn replacement_refunds_the_occupant_and_normalizes_born_duration() {
     let mut i = input(&[SPOT, BUBBLE], &[(1, 0, 1), (3, 0, 2), (40, 1, 2)]);
-    i.squad[1].favor = 16;
+    i.squad[1].favor = 1;
     let b = play(&FIXTURE, i, 45);
     assert_eq!(changes(&b), [(1, -15), (3, 7), (3, -17), (40, 8)]);
     let records = b.trace().unwrap();
@@ -266,7 +264,7 @@ fn retry_precedes_new_input_and_success_discards_stale_withdraw() {
 fn level_and_favor_round_independently_before_addition() {
     let mut i = input(&[BUBBLE], &[(1, 0, 1)]);
     i.squad[0].level = 23;
-    i.squad[0].favor = 16;
+    i.squad[0].favor = 1;
     let b = play(&FIXTURE, i, 2);
     // DEF: round_even(289.5) + round_even(1.5), not round_even(291).
     assert!(
@@ -275,6 +273,28 @@ fn level_and_favor_round_independently_before_addition() {
             .iter()
             .any(|r| matches!(&r.event,Event::Init{slots,..} if slots.0[2]==292<<32))
     );
+}
+
+/// The level names the battle phase of a predefined operator `favorPoint`.
+#[test]
+fn a_predefined_operator_has_the_battle_phase_of_its_level() {
+    let mut cut = FIXTURE.clone();
+    cut[LEVEL]["predefines"] = json!({
+        "characterInsts": [{
+            "position": {"row": 3, "col": 5}, "direction": 1, "hidden": false, "alias": null,
+            "uniEquipIds": null, "masterInfos": null, "skillIndex": -1, "mainSkillLvl": 0,
+            "inst": {"characterKey": BUBBLE, "level": 1, "phase": 0, "favorPoint": 1, "potentialRank": 0},
+        }],
+        "tokenInsts": [], "characterCards": [], "tokenCards": [],
+    });
+    let b = play(&cut, input(&[], &[]), 1);
+    let mut records = b.trace().unwrap().iter();
+    let def = records.find_map(|r| match &r.event {
+        Event::Init { slots, .. } => Some(slots.0[2]),
+        _ => None,
+    });
+    // 232 + round_even(1.5)
+    assert_eq!(def, Some(234 << 32));
 }
 
 #[test]
@@ -353,7 +373,7 @@ fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs
     let root = Root::write(&FIXTURE);
     let data = GameData::open(&root.0).unwrap();
     load(&data, RANG).unwrap();
-    for table in ["excel/range_table.json", "excel/favor_table.json", summary] {
+    for table in ["excel/range_table.json", summary] {
         std::fs::remove_file(root.0.join(table)).unwrap();
     }
     load(&data, RANG).unwrap();

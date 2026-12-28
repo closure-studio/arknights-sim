@@ -127,7 +127,7 @@ fn an_aura_leaves_the_fallen_alone() {
     input.squad[1] = Member {
         phase: 2,
         level: 80,
-        favor: 10070,
+        favor: 50,
         potential: 5,
         skill: 0,
         skill_level: 10,

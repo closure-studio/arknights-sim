@@ -764,9 +764,8 @@ fn an_operator_can_share_an_attack_with_its_combat_slot() {
 pub(super) fn squad_cut() -> Value {
     static SQUAD: LazyLock<Value> = LazyLock::new(|| {
         let mut cut = CUT.clone();
-        for file in ["excel/range_table.json", "excel/favor_table.json"] {
-            cut[file] = read(&format!("data/{file}"));
-        }
+        let ranges = "excel/range_table.json";
+        cut[ranges] = read(&format!("data/{ranges}"));
         let level = "obt/main/level_main_00-01";
         cut["map_camera_views/summary.json"] =
             json!({ level: shipped("map_camera_views/summary.json", level) });

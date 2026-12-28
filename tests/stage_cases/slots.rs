@@ -1421,7 +1421,7 @@ fn main_04_02_runs_with_a_squad_until_it_is_lost() {
         (input.squad.iter_mut()).zip([(45, 0, 4), (29, -1, 0), (29, -1, 0), (40, -1, 0)])
     {
         member.level = level;
-        member.favor = 200;
+        member.favor = 5;
         member.skill = skill;
         member.skill_level = skill_level;
     }

@@ -99,7 +99,7 @@ fn silent_s2_charges_once_then_stops_recovery() {
         let mut party = input(&[("char_108_silent", frame, (4, 5), 1)]);
         let m = &mut party.squad[0];
         m.card = 0x8000_0000 | inst;
-        (m.phase, m.level, m.favor, m.skill, m.skill_level) = (2, 80, 10070, 1, 7);
+        (m.phase, m.level, m.favor, m.skill, m.skill_level) = (2, 80, 50, 1, 7);
         party.operations[0].card = m.card;
         party.operations[0].stamp = stamp;
         let mut b = battle(&DATA.1, &party);

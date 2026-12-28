@@ -234,7 +234,7 @@ fn every_build_of_specter_loads_with_the_buffs_of_its_module() {
 #[test]
 fn the_second_level_of_the_module_has_the_panel_of_the_capture() {
     let mut input = squad(&[(SPECTER, 1, (3, 5), 1)], 2);
-    input.squad[0].favor = 10070;
+    input.squad[0].favor = 50;
     let mut b = start(&FIXTURE, &input, &PREFABS);
     replay::advance_to(&mut b, 2);
     let mut records = b.trace().unwrap().iter();
