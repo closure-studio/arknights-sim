@@ -848,10 +848,20 @@ fn unit_event(
         }
         UnitKind::Launch => {
             row.check(
-                row.str(7)? == "-"
-                    && row.str(10)? == "SimpleProjectile"
-                    && row.num::<u32>(11)? == 0,
-                "expected a mount-targeted simple projectile without graphic UID",
+                row.str(7)? == "-" && row.num::<u32>(11)? == 0,
+                "expected a mount-targeted projectile without graphic UID",
+            )?;
+            row.check(
+                PROJECTILES.contains(&row.str(10)?),
+                format_args!("class {}, expected one of {PROJECTILES:?}", row.str(10)?),
+            )?;
+            let mut made = b
+                .rows("allocate")
+                .iter()
+                .filter(|made| made.seq() < row.seq());
+            row.check(
+                made.any(|made| made.at() == row.at() && made.0.get(5..7) == row.0.get(9..11)),
+                "expected the allocation of this projectile in the same step",
             )?;
             Event::Launch {
                 uid: row.num(9)?,
@@ -1097,6 +1107,8 @@ const GROUPED: [&str; 2] = ["AnimatedActionToTargetAbility", "AbilityParallelGro
 const OWNER_ACTION: &str = "InstantActionToOwnerAbility";
 /// Its cast lasts as long as the abilities that OnSpellStart 306D6E4 attaches and OnCastEnd 306D884 detaches.
 const WRAPPER: &str = "ActiveAbilityWrapper";
+/// The projectiles of a `launch` whose OnTick is or calls that of the row `fly`, 29E6F8C (29DB1CC).
+const PROJECTILES: [&str; 3] = ["SimpleProjectile", "BounceProjectile", "LassoProjectile"];
 /// ActiveBuffAbility.SetLifeTime (303BF40): Consts.INFINITY_TIME (268611C), not Buff.INFINITY_TIME.
 const INFINITY_TIME: i64 = Fp::from_float(180_000.).raw_value();
 
@@ -2123,12 +2135,15 @@ fn spawn_records(
                     format_args!("duplicate Enemy allocation for uid {uid}"),
                 )?;
             }
-            "Character" | "SimpleProjectile" | "PreviewCursor" => {
+            "Character" | "PreviewCursor" => {
+                records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
+            }
+            class if PROJECTILES.contains(&class) => {
                 records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
             }
             class => {
                 return Err(row.error(format_args!(
-                    "class {class}, expected Character, Enemy, SimpleProjectile or PreviewCursor"
+                    "class {class}, expected Character, Enemy, PreviewCursor or one of {PROJECTILES:?}"
                 )));
             }
         }
@@ -3949,6 +3964,47 @@ mod tests {
         ] {
             let error = records(&rows).err().unwrap().to_string();
             assert!(error.contains(expected), "{expected}\n{error}");
+        }
+    }
+
+    /// 120-r2b battle 4 and 120-r2a battle 6.
+    #[test]
+    fn a_launch_is_of_a_projectile_whose_flight_the_probe_sees() {
+        let bounce = [
+            r#"[378324,4,3014,7,"allocate",615,"BounceProjectile",false,false,43924136]"#,
+            r#"[378327,4,3014,7,"launch","projectile_chr_pudd_s2",581,"-",142,615,"BounceProjectile",0]"#,
+        ];
+        let lasso = [
+            r#"[573554,6,2453,7,"allocate",890,"LassoProjectile",false,false,43924136]"#,
+            r#"[573557,6,2453,7,"launch","projectile_enemy_duspfr",882,"-",143,890,"LassoProjectile",0]"#,
+        ];
+        assert_eq!(
+            projected(3014, &bounce).unwrap(),
+            "F 3014\n7 allocate 615\n7 launch 615 581 projectile_chr_pudd_s2\n"
+        );
+        assert_eq!(
+            projected(2453, &lasso).unwrap(),
+            "F 2453\n7 allocate 890\n7 launch 890 882 projectile_enemy_duspfr\n"
+        );
+        // NetCatcherProjectile.OnTick 29DFC30 does not call the hooked one.
+        let class = [lasso[0], lasso[1]].map(|row| row.replace("Lasso", "NetCatcher"));
+        refused(
+            &[&class[0], &class[1]],
+            "launch: class NetCatcherProjectile",
+        );
+        refused(&[&class[0]], "allocate: class NetCatcherProjectile");
+        for (of, to) in [("\"-\"", "862"), ("\",0]", "\",891]")] {
+            refused(&[lasso[0], &lasso[1].replace(of, to)], "mount-targeted");
+        }
+        let expected = "expected the allocation of this projectile";
+        refused(&lasso[1..], expected);
+        for (of, to) in [
+            ("890", "891"),
+            ("Lasso", "Bounce"),
+            ("2453,7", "2453,3"),
+            ("573554", "573558"),
+        ] {
+            refused(&[&lasso[0].replace(of, to), lasso[1]], expected);
         }
     }
 
