@@ -85,6 +85,86 @@ fn takes(b: &mut BattleController, v: &Validator, owner: InstanceId, target: Ins
 }
 
 #[test]
+fn lisa_heal_aura_uses_the_two_boxes_of_its_child_selector() {
+    use crate::engine::By;
+    use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
+
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let lisa = Member {
+        card: 1,
+        character: "char_358_lisa".into(),
+        phase: 2,
+        level: 90,
+        favor: 0,
+        potential: 0,
+        skill: 2,
+        skill_level: 10,
+        module: None,
+    };
+    let ally = Member {
+        card: 2,
+        character: "char_503_rang".into(),
+        phase: 0,
+        level: 1,
+        skill: -1,
+        skill_level: 0,
+        ..lisa.clone()
+    };
+    let deploy = |card, col, row| Operation {
+        stamp: (card as f32 / 30.).to_bits(),
+        op: 0,
+        card,
+        tile: GridPosition { row, col },
+        direction: 1,
+    };
+    for (row, inside) in [(2, true), (4, false)] {
+        let input = Input {
+            squad: vec![lisa.clone(), ally.clone()],
+            operations: vec![deploy(1, 3, 2), deploy(2, 6, row)],
+        };
+        let mut run =
+            Run::load(&data, "main_01-01", &super::shipped::LEVEL_INPUTS, &input).unwrap();
+        run.initial = run.cap;
+        let mut b = BattleController::new(0);
+        b.start_game(run.into());
+        for _ in 0..60 {
+            b.on_tick(|_, _| {});
+        }
+        let [source, target] =
+            [1, 2].map(|card| b.operators().find(|(_, m)| m.card == card).unwrap().0);
+        let heals = |b: &BattleController| {
+            b.enabled_buffs(target, "lisa_e_heal", By::Only(Some(source)))
+                .count()
+        };
+        assert_eq!(heals(&b), 0);
+        b.change_own_sp(source, Fp::from(b.skill(source).config.cost), true);
+        assert!(b.op_trig_skill(source, false, false));
+        for _ in 0..60 {
+            b.on_tick(|_, _| {});
+        }
+        assert_eq!(b.unit(source).mode, 2);
+        let heal = b.ability(b.unit(source).modes[2].attack.as_ref().unwrap());
+        let range = b
+            .selector(heal.selector.as_ref().unwrap())
+            .range
+            .as_ref()
+            .unwrap();
+        assert_eq!(b.grid_range(range).loaded.as_deref(), Some("y-8"));
+        assert_eq!(b.range_shapes(range).len(), 2);
+        assert_eq!(heals(&b), usize::from(inside), "ally at (+3, +{})", row - 2);
+        assert_eq!(
+            b.unit(target).get(Attribute::HpRecovery) > Fp::default(),
+            inside
+        );
+        assert_eq!(heal.collider.as_ref(), Some(range));
+        assert_eq!(b.grid_range(range).solid(), None);
+        assert!(b.switch_ability_mode(source, 0, true, false, false));
+        assert_eq!(heals(&b), 0);
+        assert_eq!(b.unit(target).get(Attribute::HpRecovery), Fp::default());
+    }
+}
+
+#[test]
 fn w3_sorts_use_capacity_and_exclude_stuns() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let owner = enemy(&b);

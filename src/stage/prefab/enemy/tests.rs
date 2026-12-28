@@ -255,7 +255,7 @@ fn an_aura_without_a_range_has_its_colliders() {
         {
             let mut beside = own(h, c.owner);
             let bare = !beside.any(|c| modes::is_range(c.name));
-            found.push((bare, c.id, search::touched(f, h, c.owner, c.id)?));
+            found.push((bare, c.id, search::touched(f, h, c, None)?));
         }
         Ok(found)
     });

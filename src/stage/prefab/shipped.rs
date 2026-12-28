@@ -1469,6 +1469,93 @@ fn a_reference_to_another_class_or_to_itself_is_refused_with_its_path() {
     }
 }
 
+#[test]
+fn aura_boxes_require_the_bound_selector_on_the_same_body() {
+    let mut own = Shipped::open();
+    let (kind, key) = (AssetKind::Character, "char_101_sora");
+    let original = own.text(kind, key).to_owned();
+    let read = |own: &Shipped| own.ability(kind, key, "AuraAbility");
+    let loaded = read(&own).unwrap();
+    let aura = loaded.specs.last().unwrap();
+    let selector = &loaded.searches.selectors[aura.selector.unwrap().0];
+    assert_eq!(aura.range.unwrap(), selector.range.unwrap());
+
+    // The other Heal mode has an identical selector, but its boxes belong to another body.
+    for path in [0, 6803305626833202713i64] {
+        own.set(kind, key, ("AuraAbility", "_selector"), json!([0, path]));
+        let loaded = read(&own).unwrap();
+        let aura = loaded.specs.last().unwrap();
+        let range = aura.range.unwrap().0;
+        assert_eq!(loaded.searches.paths.0[range], aura.path);
+        assert_eq!(loaded.searches.ranges[range].solid, None);
+    }
+
+    // Components of the first Heal and its Trigger in char_101_sora.
+    let (aura, trigger, transform, boxes, selector, never) = (17, 19, 20, 21, 22, 23);
+    for (index, field, value, rejected) in [
+        (trigger, 4, json!(false), "m_IsActive"),
+        (
+            transform,
+            1,
+            json!(["3f800000", "00000000", "00000000", "00000000"]),
+            "m_LocalScale",
+        ),
+        (
+            transform,
+            2,
+            json!(["3f800000", "00000000", "00000000"]),
+            "m_LocalPosition",
+        ),
+        (
+            transform,
+            3,
+            json!(["40000000", "3f800000", "3f800000"]),
+            "m_LocalScale",
+        ),
+        (boxes, 1, json!(0), "m_Enabled"),
+        (selector, 1, json!(0), "m_Enabled"),
+        (aura, 4, json!([0, 4746009314981391897i64]), "_selector"),
+    ] {
+        own.replace(kind, key, original.clone());
+        own.change(kind, key, |_, record| record[index][2][field] = value);
+        let why = read(&own).err().unwrap().to_string();
+        assert!(why.contains(rejected), "{why}");
+    }
+    let circle: Value = serde_json::from_str(own.text(AssetKind::Skill, "sktok_larva")).unwrap();
+    for (extra, rejected) in [(None, "range"), (Some(&circle[12]), "Collider2D")] {
+        own.replace(kind, key, original.clone());
+        own.change(kind, key, |_, record| {
+            // Replace NeverTrigger with another range or a serialized circle on Trigger.
+            let mut part = extra.unwrap_or(&record[boxes]).clone();
+            part[0] = record[never][0].clone();
+            part[2][0] = record[never][2][0].clone();
+            record[never] = part;
+        });
+        let why = read(&own).err().unwrap().to_string();
+        assert!(why.contains(rejected), "{why}");
+    }
+}
+
+#[test]
+fn aura_keeps_its_static_solid_and_ignores_unreset_child_boxes() {
+    let own = Shipped::open();
+    let load = |key| own.ability(AssetKind::Skill, key, "AuraAbility").unwrap();
+    let loaded = load("sktok_larva");
+    let aura = loaded.specs.last().unwrap();
+    let selector = &loaded.searches.selectors[aura.selector.unwrap().0];
+    let solid = aura.range.unwrap();
+    assert_ne!(selector.range, Some(solid));
+    assert_eq!(loaded.searches.ranges[solid.0].solid, Some(12));
+    assert_eq!(
+        loaded.searches.ranges[selector.range.unwrap().0].solid,
+        None
+    );
+
+    let loaded = load("sktok_dancdol");
+    assert_eq!(loaded.specs.last().unwrap().selector, None);
+    assert_eq!(loaded.searches.paths.0, [3733418431832988839]);
+}
+
 /// `projectile_angel` has an offset and no other body, `projectile_yuki_s2` another body without a collider.
 #[test]
 fn an_offset_is_refused_only_if_a_collider_moves_with_it() {
