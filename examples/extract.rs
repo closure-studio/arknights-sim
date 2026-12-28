@@ -9,7 +9,7 @@
 //! row it is sampled at, and records follow the row sequence.
 
 use arknights_sim::engine::{BattleController, GameResult, Panel, Phase, SchedulerCounts};
-use arknights_sim::stage::{GridPosition, Input, Member, Module, Operation};
+use arknights_sim::stage::{GameData, GridPosition, Input, Member, Module, Operation};
 use arknights_sim::trace::{Event, Header, Record, Trace};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::LazyLock;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -535,7 +536,11 @@ struct Spawn {
 }
 
 // Deck generation visits the whole squad twice (27850A0), whether or not a member is deployed.
-fn inputs(case: &Value, task: &Value) -> Result<Input> {
+fn inputs(b: &Battle, case: &Value, task: &Value) -> Result<Input> {
+    static DATA: LazyLock<std::result::Result<GameData, arknights_sim::stage::LoadError>> =
+        LazyLock::new(|| GameData::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("data")));
+    let data = DATA.as_ref().map_err(Clone::clone)?;
+    let mut pairs = Vec::new();
     let mut input = Input::default();
     let troop: Value =
         serde_json::from_str(task["task_data"]["troop"].as_str().ok_or("missing troop")?)?;
@@ -553,7 +558,7 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
     }
     for m in case["squad"].as_array().ok_or("missing squad")? {
         let id: u32 = serde_json::from_value(m["charInstId"].clone())?;
-        if id == 0 || id >= 0x20000000 {
+        if id == 0 || id >= 1 << 20 {
             return Err(format!("member {id} needs the original slot conversion").into());
         }
         let card = id | 0x80000000;
@@ -577,7 +582,7 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
                 level: serde_json::from_value(m["uniequipLevel"].clone())?,
             }),
         };
-        input.squad.push(Member {
+        let member = Member {
             card,
             character: serde_json::from_value(ch["charId"].clone())?,
             level: serde_json::from_value(m["level"].clone())?,
@@ -587,7 +592,42 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
             skill_level: serde_json::from_value(m["skillLvl"].clone())?,
             favor: serde_json::from_value(ch["favorPoint"].clone())?,
             module,
-        });
+        };
+        if input.squad.len() >= 12
+            || input
+                .squad
+                .iter()
+                .any(|other| other.card == card || other.character == member.character)
+        {
+            return Err(
+                format!("member {id}: expected at most 12 distinct operators and cards").into(),
+            );
+        }
+        if let Some(token) = data.replay_token_card(&member, m["skillId"].as_str())? {
+            let slot = usize::try_from(member.skill)
+                .ok()
+                .and_then(|i| ch["skills"].get(i))
+                .ok_or_else(|| format!("member {id}: missing paired operator skill"))?;
+            let base: u8 = serde_json::from_value(ch["mainSkillLvl"].clone())?;
+            let mastery: u8 = serde_json::from_value(slot["specializeLevel"].clone())?;
+            if m["isAssistChar"] != false
+                || !m["tmplId"].is_null()
+                || !m["skinId"].is_string()
+                || m["skinId"] != ch["skin"]
+                || slot["skillId"] != m["skillId"]
+                || slot["unlock"] != true
+                || !(1..=7).contains(&base)
+                || mastery > 3
+                || i32::from(base) + i32::from(mastery) != member.skill_level
+            {
+                return Err(format!(
+                    "member {id}: expected a paired operator and its unlocked skill in troop"
+                )
+                .into());
+            }
+            pairs.push(token);
+        }
+        input.squad.push(member);
     }
     for op in case["operations"].as_array().unwrap() {
         if !input
@@ -598,7 +638,83 @@ fn inputs(case: &Value, task: &Value) -> Result<Input> {
             return Err("operation signature not in squad".into());
         }
     }
+    check_cards(b, &input, &pairs)?;
     Ok(input)
+}
+
+// 27850A0 / 2785140: one opening transition per operator, then per token in host order.
+// A token is not another squad member. No later use of that card is projected here.
+fn check_cards(b: &Battle, input: &Input, pairs: &[u32]) -> Result<()> {
+    let start = b.one("StartGame")?;
+    let mut opening = input
+        .squad
+        .iter()
+        .map(|m| m.card)
+        .chain(pairs.iter().copied());
+    for row in b.rows("card") {
+        let id = row.num::<u32>(5)?;
+        if row.seq() < start.seq() {
+            row.check(
+                opening.next() == Some(id),
+                format_args!("unexpected opening card {id}"),
+            )?;
+            row.check(
+                row.phase()?.is_none()
+                    && row.num::<u8>(6)? == 0
+                    && row.num::<u8>(7)? == 1
+                    && row.num::<u32>(9)? == 0,
+                "expected the initial ready transition",
+            )?;
+            if pairs.contains(&id) {
+                let Some([period, remaining]) = row.get(8)?.as_array().map(Vec::as_slice) else {
+                    return Err(row.error("expected an opening token timer"));
+                };
+                row.check(
+                    row.0.len() == 10
+                        && remaining == "0"
+                        && period
+                            .as_str()
+                            .is_some_and(|s| s.parse::<i64>().is_ok_and(|v| v >= 0)),
+                    "expected an opening token timer",
+                )?;
+            }
+        } else {
+            row.check(
+                input.squad.iter().any(|m| m.card == id),
+                "card outside the representable squad",
+            )?;
+        }
+    }
+    if let Some(id) = opening.next() {
+        return Err(start.error(format_args!("missing opening card {id}")));
+    }
+    for row in b.rows("deploy") {
+        let id = row.num::<u32>(5)?;
+        let member = input
+            .squad
+            .iter()
+            .find(|m| m.card == id)
+            .ok_or_else(|| row.error("deployment outside the squad"))?;
+        let uid = row.num::<u32>(10)?;
+        let mut presets = b
+            .rows("preset")
+            .iter()
+            .filter(|p| p.0.get(5).is_some_and(|id| id == uid));
+        let Some(preset) = presets.next() else {
+            return Err(row.error("missing deployment preset"));
+        };
+        row.check(
+            uid != 0
+                && presets.next().is_none()
+                && preset.seq() < row.seq()
+                && preset.at() == row.at()
+                && row.str(11)? == "Character"
+                && preset.str(6)? == "Character"
+                && preset.str(7)? == member.character,
+            "deployment does not match the squad member",
+        )?;
+    }
+    Ok(())
 }
 
 fn slots(row: &Row, index: usize) -> Result<Box<Panel>> {
@@ -863,12 +979,7 @@ fn unit_event(
     }))
 }
 
-fn unit_records(
-    b: &Battle,
-    input: &Input,
-    start: &Row,
-    in_battle: impl Fn(&Row) -> bool,
-) -> Result<Records> {
+fn unit_records(b: &Battle, start: &Row, in_battle: impl Fn(&Row) -> bool) -> Result<Records> {
     let options = start.get(13)?;
     let mut records = vec![start.record(Event::Start {
         cost: serde_json::from_value(options["initialCost"].clone())?,
@@ -877,10 +988,6 @@ fn unit_records(
     })?];
     for row in b.rows("card") {
         let card = row.num(5)?;
-        row.check(
-            input.squad.iter().any(|m| m.card == card),
-            "card outside the representable squad",
-        )?;
         let period = row.get(8)?[0]
             .as_str()
             .ok_or_else(|| row.error("expected respawn period"))?
@@ -2015,7 +2122,7 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     let (header, start, end, result) = header(b, input)?;
     let window = b.battle_window(start, end)?;
     let in_battle = |row: &Row| window.contains(&row.seq());
-    let mut records = unit_records(b, &header.input, start, in_battle)?;
+    let mut records = unit_records(b, start, in_battle)?;
     // The hook also sees the calls that return at once, for the battle is over (26D46AC).
     let ended = |event: &Event, seq| matches!(event, Event::CostMod { .. }) && seq > end.seq();
     records.retain(|(seq, record)| !ended(&record.event, *seq));
@@ -2082,7 +2189,7 @@ fn render(battle: &Battle, case: &Value, task: &Value) -> Result<String> {
     if case["stageId"] != battle.stage || task["stage_id"] != battle.stage {
         return Err("input stage mismatch".into());
     }
-    let trace = project(battle, inputs(case, task)?)?;
+    let trace = project(battle, inputs(battle, case, task)?)?;
     let text = trace.to_string();
     if Trace::parse(&text)? != trace {
         return Err("the written trace parses differently".into());
@@ -2173,6 +2280,219 @@ mod tests {
         Row(serde_json::from_value(value).unwrap())
     }
 
+    // Opening rows from 120-r2a:9, reduced to two hosts. Neither has to deploy.
+    fn paired() -> (Battle, Value, Value) {
+        let mut b = sample(
+            1,
+            &[
+                r#"[1101902,9,0,"pre","card",2147483842,0,1,["300647710720","0"],0]"#,
+                r#"[1101932,9,0,"pre","card",2147483845,0,1,["300647710720","0"],0]"#,
+                r#"[1101973,9,0,"pre","card",1073742018,0,1,["21474836480","0"],0]"#,
+                r#"[1101997,9,0,"pre","card",1073742021,0,1,["21474836480","0"],0]"#,
+            ],
+        )
+        .unwrap();
+        b.rows.get_mut("StartGame").unwrap()[0].0[0] = json!(1102000);
+        let mut case = json!({"stageId":"test","squad":[],"operations":[]});
+        let mut troop = json!({"chars":{}});
+        for (inst, key, skill) in [
+            (194, "char_254_vodfox", "skchr_vodfox_2"),
+            (197, "char_108_silent", "skchr_silent_2"),
+        ] {
+            let skin = format!("{key}#2");
+            case["squad"].as_array_mut().unwrap().push(json!({
+                "charInstId":inst,"level":80,"phase":2,"potentialRank":0,"skinId":skin,
+                "skillIndex":1,"skillId":skill,"skillLvl":7,"uniequipId":"","isAssistChar":false,"tmplId":null
+            }));
+            troop["chars"][inst.to_string()] = json!({
+                "instId":inst,"charId":key,"level":80,"evolvePhase":2,"potentialRank":0,"skin":skin,
+                "favorPoint":0,"mainSkillLvl":7,"defaultSkillIndex":1,
+                "skills":[null,{"skillId":skill,"unlock":true,"specializeLevel":0}]
+            });
+        }
+        (b, case, troop)
+    }
+
+    fn convert(b: &Battle, case: &Value, troop: &Value) -> Result<String> {
+        render(
+            b,
+            case,
+            &json!({"stage_id":"test","task_data":{"troop":troop.to_string()}}),
+        )
+    }
+
+    #[test]
+    fn paired_cards_preserve_the_original_rows_without_adding_members() {
+        let (b, case, troop) = paired();
+        let text = convert(&b, &case, &troop).unwrap();
+        assert_eq!(text.matches("member ").count(), 2);
+        assert!(
+            text.contains(
+                "F 0\n\
+            - card 2147483842 0 1 300647710720 0\n\
+            - card 2147483845 0 1 300647710720 0\n\
+            - card 1073742018 0 1 21474836480 0\n\
+            - card 1073742021 0 1 21474836480 0\n\
+            - start 10 99 8\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn paired_cards_require_the_complete_distinct_opening_and_no_later_use() {
+        for (field, bad) in [
+            (2, json!(1)),
+            (3, json!(1)),
+            (5, json!(1)),
+            (5, json!(1073742022)),
+            (5, json!(1073742018)),
+            (6, json!(1)),
+            (7, json!(2)),
+            (8, json!(["-1", "0"])),
+            (8, json!(["21474836480", "1"])),
+            (9, json!(1)),
+        ] {
+            let (mut b, case, troop) = paired();
+            b.rows.get_mut("card").unwrap()[3].0[field] = bad;
+            assert!(convert(&b, &case, &troop).is_err(), "field {field}");
+        }
+        for missing in [0, 2, 3] {
+            let (mut b, case, troop) = paired();
+            b.rows.get_mut("card").unwrap().remove(missing);
+            assert!(convert(&b, &case, &troop).is_err());
+        }
+        let (mut b, mut case, troop) = paired();
+        b.rows.get_mut("card").unwrap().swap(2, 3);
+        assert!(convert(&b, &case, &troop).is_err());
+        b.rows.get_mut("card").unwrap().truncate(2);
+        assert!(convert(&b, &case, &troop).is_err());
+        let (mut b, _, _) = paired();
+        b.rows.get_mut("card").unwrap().push(row(json!([
+            1102010,
+            9,
+            1,
+            5,
+            "card",
+            1073742021,
+            1,
+            2,
+            ["21474836480", "0"],
+            0
+        ])));
+        assert!(convert(&b, &case, &troop).is_err());
+        let (mut b, _, _) = paired();
+        let deploy = row(json!([
+            1102010,
+            9,
+            1,
+            5,
+            "deploy",
+            1073742021,
+            1,
+            [4, 3],
+            1,
+            0,
+            1499,
+            "Trap",
+            []
+        ]));
+        b.rows.insert("deploy", vec![deploy]);
+        assert!(convert(&b, &case, &troop).is_err());
+        let (b, _, _) = paired();
+        case["operations"] = json!([{"word":1,"op":0,"uniqueId":1073742021,"charId":"char_108_silent","row":4,"col":3,"direction":1}]);
+        assert!(
+            convert(&b, &case, &troop)
+                .unwrap_err()
+                .to_string()
+                .contains("operation signature")
+        );
+    }
+
+    #[test]
+    fn paired_cards_require_unambiguous_deployed_hosts() {
+        let (mut b, case, troop) = paired();
+        let preset = row(json!([
+            1102005,
+            9,
+            1,
+            5,
+            "preset",
+            1499,
+            "Character",
+            "char_108_silent"
+        ]));
+        let deploy = row(json!([
+            1102010,
+            9,
+            1,
+            5,
+            "deploy",
+            2147483845u32,
+            1,
+            [4, 3],
+            1,
+            0,
+            1499,
+            "Character",
+            []
+        ]));
+        b.rows.insert("preset", vec![preset]);
+        b.rows.insert("deploy", vec![deploy]);
+        convert(&b, &case, &troop).unwrap();
+        let wrong = row(json!([
+            1102006,
+            9,
+            1,
+            5,
+            "preset",
+            1499,
+            "Character",
+            "char_254_vodfox"
+        ]));
+        b.rows.get_mut("preset").unwrap().push(wrong);
+        assert!(convert(&b, &case, &troop).is_err());
+        b.rows.get_mut("preset").unwrap().remove(0);
+        assert!(convert(&b, &case, &troop).is_err());
+    }
+
+    #[test]
+    fn paired_cards_need_a_reversible_host_and_a_real_selected_skill() {
+        let (b, case, troop) = paired();
+        for (field, bad) in [
+            ("skillIndex", json!(0)),
+            ("skillLvl", json!(6)),
+            ("skillId", json!("skchr_vodfox_2")),
+            ("isAssistChar", json!(true)),
+            ("charInstId", json!(194)),
+        ] {
+            let mut other = case.clone();
+            other["squad"][1][field] = bad;
+            assert!(convert(&b, &other, &troop).is_err(), "{field}");
+        }
+        let mut wrong = troop.clone();
+        wrong["chars"]["197"]["skills"][1]["skillId"] = json!("skchr_vodfox_2");
+        assert!(convert(&b, &case, &wrong).is_err());
+        let mut other = case.clone();
+        other["squad"][1]["skillId"] = json!("skchr_vodfox_2");
+        assert!(convert(&b, &other, &wrong).is_err()); // Both inputs agree, the table does not.
+        let mut other = case.clone();
+        let mut wrong = troop.clone();
+        other["squad"][1]["skillIndex"] = json!(0);
+        other["squad"][1]["skillId"] = json!("skcom_heal_up[3]");
+        wrong["chars"]["197"]["skills"][0] =
+            json!({"skillId":"skcom_heal_up[3]","unlock":true,"specializeLevel":0});
+        assert!(convert(&b, &other, &wrong).is_err()); // Silent S1 has no token.
+        let (mut b, mut case, mut troop) = paired();
+        let id = (1u32 << 20) + 197;
+        case["squad"][1]["charInstId"] = json!(id);
+        let mut host = troop["chars"]["197"].take();
+        host["instId"] = json!(id);
+        troop["chars"][id.to_string()] = host;
+        b.rows.get_mut("card").unwrap()[1].0[5] = json!(0x8000_0000u32 | id);
+        assert!(convert(&b, &case, &troop).is_err());
+    }
+
     fn resume(seq: u64, counts: [i64; 9]) -> Row {
         row(json!([
             seq,
@@ -2214,10 +2534,7 @@ mod tests {
             result: None,
         };
         let window = battle.battle_window(&start, &finish).unwrap();
-        let records = unit_records(&battle, &Input::default(), &start, |r| {
-            window.contains(&r.seq())
-        })
-        .unwrap();
+        let records = unit_records(&battle, &start, |r| window.contains(&r.seq())).unwrap();
         assert!(matches!(records[1].1.event, Event::AnimEvent { uid: 42 }));
         battle
             .rows
@@ -2312,8 +2629,7 @@ mod tests {
         Ok(body.split_once("9 finish_game").unwrap().0.into())
     }
 
-    /// The trace text behind `start`. The final frame goes on for two rows after `finish_game`.
-    fn whole(frame: usize, rows: &[&str]) -> Result<String> {
+    fn sample(frame: usize, rows: &[&str]) -> Result<Battle> {
         let boundary = format!(
             r#"[1,0,0,"pre","begin","test"]
 [2,0,0,"pre","StartGame","level",1,0,"0",10,null,7,3,{{"initialCost":10,"maxCost":99,"characterLimit":8}},null,1,1,1]
@@ -2343,6 +2659,12 @@ mod tests {
                 battle.rows.entry(kind).or_default().push(row);
             }
         }
+        Ok(battle)
+    }
+
+    /// The trace text behind `start`. The final frame goes on for two rows after `finish_game`.
+    fn whole(frame: usize, rows: &[&str]) -> Result<String> {
+        let battle = sample(frame, rows)?;
         let trace = project(&battle, Input::default())?;
         let text = trace.to_string();
         assert_eq!(Trace::parse(&text)?, trace);
