@@ -22,16 +22,13 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         };
     let data = GameData::open(Path::new(root))?;
     let prefabs = PrefabData::open(Path::new(dir))?;
-    let results = replay_all(Path::new(path), expected, &data, &prefabs)?;
-    let mut passed = 0;
-    for (path, error) in results {
-        match error {
-            Some(error) => eprintln!("{}: {error}", path.display()),
-            None => passed += 1,
-        }
-    }
+    let mut failures = 0;
+    let passed = replay_all(Path::new(path), expected, &data, &prefabs, |failure| {
+        eprintln!("{failure}");
+        failures += 1;
+    })?;
     println!("{passed} of {expected} without difference");
-    Ok(if passed == expected {
+    Ok(if failures == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

@@ -33,12 +33,10 @@ fn open(path: &Path) -> Trace {
 #[test]
 fn every_reference_replays_to_its_last_record_without_difference() {
     let count = references().len();
-    let results = replay_all(Path::new(REFERENCES), count, &MIRROR, &PREFABS).unwrap();
-    let failed = results.into_iter();
-    let failed = failed.filter_map(|(path, e)| Some(format!("{}: {}", path.display(), e?)));
-    let failed: Vec<_> = failed.collect();
-    let all = failed.join("\n");
-    assert!(failed.is_empty(), "{} of {count} fail\n{all}", failed.len());
+    let mut failed = Vec::new();
+    let fail = |failure| failed.push(failure);
+    replay_all(Path::new(REFERENCES), count, &MIRROR, &PREFABS, fail).unwrap();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]

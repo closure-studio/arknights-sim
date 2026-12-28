@@ -714,8 +714,6 @@ impl BattleController {
     fn refuse_action(&mut self, error: BattleError) {
         let game = self.running_game();
         if game.error.is_none() {
-            // Legacy callers poll result() for settlement and cannot observe an error there.
-            eprintln!("{error}");
             game.error = Some(error);
         }
     }

@@ -832,6 +832,22 @@ fn relative_rebases_every_object_and_buff_but_not_cards_tiles_or_buff_refs() {
     }
 }
 
+/// The least that a file can hold.
+const WHOLE: &str = "trace 3 test
+stage s
+run seed=0
+F 0
+- state 0 1 0 0
+- log 0 0 - 0 0 0 0 - 0 0 0 00000000 00000000 - -
+- start 10 99 0 8 2
+F 1
+- snap - 3 10 8 0 0 0,0,0,0,0,0
+F 2
+3 log 1 0 - 0 0 0 0 - 0 0 0 00000000 00000000 1 -
+3 state 2 3 0 0
+- snap - 3 10 8 0 0 0,0,0,0,0,0
+";
+
 fn gzip(text: &str) -> Vec<u8> {
     let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
     gz.write_all(text.as_bytes()).unwrap();
@@ -839,36 +855,88 @@ fn gzip(text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn gzip_replay_checks_members_count_and_each_failure_in_path_order() {
+fn a_file_holds_a_whole_battle() {
+    let file = std::env::temp_dir().join(format!("trace-{}.trace.gz", std::process::id()));
+    let open = |text: &str| {
+        fs::write(&file, gzip(text)).unwrap();
+        Trace::open(&file).map_err(|e| e.to_string())
+    };
+    // The dropped row is no reason, wherever a frame can have it.
+    assert_eq!(open(WHOLE), Ok(Trace::parse(WHOLE).unwrap()));
+    let rows: Vec<_> = WHOLE.split_inclusive('\n').collect();
+    let (dropped, snap) = (rows[5], rows[8]);
+    let without = |n: usize| [&rows[..n], &rows[n + 1..]].concat().concat();
+    let after = |n: usize, row: &str| [&rows[..n], &[row], &rows[n..]].concat().concat();
+    let cases = [
+        (rows[..3].concat(), 4),
+        (rows[..9].concat(), 8),
+        (WHOLE.replacen(snap, dropped, 1), 8),
+        (without(4), 4),
+        (without(6), 4),
+        (without(10), 10),
+        (without(11), 10),
+        (without(12), 10),
+        (WHOLE.replace("F 1\n", "F 3\n").replace("F 2\n", "F 4\n"), 8),
+        (after(7, snap), 4),
+        (after(8, rows[6]), 8),
+        (after(8, rows[10]), 8),
+        (after(9, dropped), 8),
+        (after(9, snap), 8),
+        (after(13, dropped), 10),
+        (after(13, &format!("F 3\n{dropped}")), 10),
+    ];
+    for (text, line) in cases {
+        assert!(Trace::parse(&text).is_ok(), "{text}");
+        let error = open(&text).unwrap_err();
+        assert!(
+            error.starts_with(&format!("line {line}: ")),
+            "{error}\n{text}"
+        );
+    }
+    fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn gzip_replay_checks_members_count_and_each_failure() {
     let dir = std::env::temp_dir().join(format!("trace-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let batch = dir.join("batch-0001");
     fs::create_dir(&batch).unwrap();
     let file = batch.join("a.trace.gz");
-    let bytes = gzip(FULL);
+    let bytes = gzip(WHOLE);
     let mut crc = bytes.clone();
     crc[bytes.len() - 8] ^= 1;
     for damaged in [
         &bytes[..bytes.len() - 1],
         &crc,
         &[bytes.as_slice(), b"junk"].concat(),
-        FULL.as_bytes(),
+        WHOLE.as_bytes(),
         &[],
     ] {
         fs::write(&file, damaged).unwrap();
         assert!(Trace::open(&file).is_err());
     }
-    let (first, second) = FULL.split_at(20);
+    let (first, second) = WHOLE.split_at(20);
     fs::write(&file, [gzip(first), gzip(second)].concat()).unwrap();
-    assert_eq!(Trace::open(&file).unwrap().to_string(), FULL);
+    assert_eq!(Trace::open(&file).unwrap(), Trace::parse(WHOLE).unwrap());
     let data = GameData::open(Path::new("data")).unwrap();
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-    let run = |path: &Path, n| replay_all(path, n, &data, &prefabs);
+    // Those done and, in path order, the failures.
+    let run = |path: &Path, n| {
+        let mut failed = Vec::new();
+        let passed = replay_all(path, n, &data, &prefabs, |failure| failed.push(failure));
+        failed.sort_unstable();
+        passed.map(|passed| (passed, failed))
+    };
     let link = dir.with_extension("link");
     std::os::unix::fs::symlink(&dir, &link).unwrap();
     for root in [&dir, &link] {
-        let error = run(root, 2).unwrap_err();
-        assert!(error.ends_with("expected 2 recordings, found 1"), "{error}");
+        // Neither hides the other.
+        let (passed, failed) = run(root, 2).unwrap();
+        assert_eq!((passed, failed.len()), (0, 2));
+        let root = root.display();
+        assert!(failed[0].starts_with(&format!("{root}/batch-0001/a.trace.gz: stage load failed")));
+        assert_eq!(failed[1], format!("{root}: expected 2 recordings, found 1"));
     }
     fs::remove_file(link).unwrap();
     let mut reference = Trace::parse("trace 3 other\nstage main_00-01\nrun seed=1\n").unwrap();
@@ -883,7 +951,7 @@ fn gzip_replay_checks_members_count_and_each_failure_in_path_order() {
     reference.records = battle.trace().unwrap().to_vec();
     relative(&mut reference.records);
     fs::write(&file, gzip(&reference.to_string())).unwrap();
-    assert_eq!(run(&file, 1).unwrap(), [(file.clone(), None)]);
+    assert_eq!(run(&file, 1), Ok((1, vec![])));
     let mut changed = reference
         .records
         .iter_mut()
@@ -897,16 +965,16 @@ fn gzip_replay_checks_members_count_and_each_failure_in_path_order() {
     fs::write(&wrong, gzip(&reference.to_string())).unwrap();
     let cut = dir.join("c.trace.gz");
     fs::write(&cut, crc).unwrap();
-    let results = run(&dir, 3).unwrap();
-    assert_eq!(results[0], (file, None));
-    assert_eq!(results[1].0, wrong);
-    let failed = results[1].1.as_ref().unwrap();
-    assert_eq!(failed.matches("first for unit").count(), 2);
+    let (passed, failed) = run(&dir, 3).unwrap();
+    assert_eq!((passed, failed.len()), (1, 2));
+    assert!(failed[0].starts_with(wrong.to_str().unwrap()));
+    assert_eq!(failed[0].matches("first for unit").count(), 2);
     for part in ["offset.y", "offset.x", "other", prefabs.resource()] {
-        assert!(failed.contains(part), "{failed}");
+        assert!(failed[0].contains(part), "{}", failed[0]);
     }
-    assert_eq!(results[2].0, cut);
-    assert!(results[2].1.is_some());
+    assert!(failed[1].starts_with(cut.to_str().unwrap()));
+    // One passes as expected, but not alone.
+    assert_eq!(run(&dir, 1).unwrap().1.len(), 3);
     fs::write(dir.join("unexpected"), b"").unwrap();
     assert!(run(&dir, 3).is_err());
     fs::remove_dir_all(&dir).unwrap();

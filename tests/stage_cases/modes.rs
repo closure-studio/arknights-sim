@@ -865,7 +865,8 @@ fn a_flying_enemy_never_casts_an_empty_ability() {
 /// The same switch_mode board is harmless until Spot actually uses the skill.
 #[test]
 fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
-    use arknights_sim::trace::{Trace, replay};
+    use arknights_sim::engine::BattleError;
+    use arknights_sim::trace::{ReplayError::Refused, Trace, replay};
     let mut r = record("character", SPOT);
     let unit = r
         .as_array_mut()
@@ -957,12 +958,31 @@ op 4224aaa0 0 2147483667 1 3 0
     reference.records = control.trace().unwrap().to_vec();
     arknights_sim::trace::relative(&mut reference.records);
     let error = replay(&reference, &MIRROR, &prefabs).unwrap_err();
-    assert!(matches!(error, arknights_sim::trace::ReplayError::Mode(_)));
+    assert!(matches!(error, Refused(BattleError::Mode(_), _)));
     let message = error.to_string();
     for field in [SPOT, "mode 1", "F963", "_animatorHooker"] {
         assert!(message.contains(field), "{message}");
     }
     replay(&reference, &MIRROR, &PREFABS).unwrap();
+
+    // What differs before the cast stands before it, and what the battle did not reach is no difference.
+    let late = Trace {
+        records: reference
+            .records
+            .iter()
+            .filter(|r| r.frame > 500)
+            .cloned()
+            .collect(),
+        header: reference.header.clone(),
+    };
+    let error = replay(&late, &MIRROR, &prefabs).unwrap_err();
+    let Refused(_, differences) = &error else {
+        panic!("{error}")
+    };
+    assert!(differences.len() > 1 && differences.iter().all(|d| d.frame < 963));
+    let message = error.to_string();
+    assert!(message.starts_with(&differences[0].to_string()));
+    assert_eq!(message.matches("_animatorHooker").count(), 1);
 }
 
 /// The reason for refusing a mode, which leaves the unit as it was.
