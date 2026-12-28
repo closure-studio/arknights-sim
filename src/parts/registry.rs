@@ -1030,6 +1030,9 @@ pub(crate) fn sorts(number: i64) -> Option<&'static Sort> {
 
 /// What `table` has for `class`.
 pub(crate) fn find<T: Copy>(table: &[(&str, T)], class: &str) -> Option<T> {
-    let line = table.iter().find(|(name, _)| *name == class);
-    line.map(|&(_, part)| part)
+    named(table, class).map(|(_, part)| part)
+}
+
+pub(crate) fn named<'a, T: Copy>(table: &[(&'a str, T)], class: &str) -> Option<(&'a str, T)> {
+    table.iter().find(|(name, _)| *name == class).copied()
 }

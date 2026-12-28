@@ -83,11 +83,12 @@ pub(crate) struct BaseFields {
 /// A prefab, which all projectiles of its key share.
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectileData {
+    pub name: &'static str,
     pub key: Arc<str>,
     pub class: Arc<dyn ProjectileClass>,
     pub base: BaseFields,
     /// In the order of the components.
-    pub parts: Vec<Arc<dyn ProjectilePart>>,
+    pub parts: Vec<(&'static str, Arc<dyn ProjectilePart>)>,
 }
 
 /// Projectile.Behaviour in a battle.

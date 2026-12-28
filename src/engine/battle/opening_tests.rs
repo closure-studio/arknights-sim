@@ -815,7 +815,10 @@ fn opening_projectile_mark_is_removed_only_by_the_shot_that_acquired_it() {
         crate::parts::projectile::read::tile_mark(r)
     });
     let mut shot = arrow("mark", 1., 3.);
-    Arc::get_mut(&mut shot).unwrap().parts.push(mark);
+    Arc::get_mut(&mut shot)
+        .unwrap()
+        .parts
+        .push(("TestPart", mark));
     let (mut b, a, _) = field(shot.clone());
     let g = GridPosition { row: 2, col: 3 };
     let first = fire_at(&mut b, &a, &shot, Aim::Tile(g));

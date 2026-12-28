@@ -118,6 +118,7 @@ const KINDS: [(&str, AssetKind); 13] = [
 const KIND_NAMES: &str = "bake, character, dynamicability, enemy, envsystem, globalbuff, module, projectile, skill, skin, spine, tile or token";
 
 pub struct PrefabData {
+    resource: String,
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
     // A selected unit action says nothing about a projectile's main effect.
     pub(crate) action_effects: Option<Arc<crate::parts::effect::Index>>,
@@ -304,6 +305,10 @@ pub(in crate::stage) use skill::SkillPrefab;
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab};
 use unread::Seen;
 impl PrefabData {
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+
     pub fn open(dir: &Path) -> std::result::Result<Self, read::LoadError> {
         Log::load(|log| Self::read(log, dir, None))
     }
@@ -366,7 +371,11 @@ impl PrefabData {
             }
         }
         let entries = m.get("prefabs")?.indexed()?;
-        m.leave(&["resource", "source", "unread", "absent"]);
+        let resource = match m.optional("resource") {
+            Some(field) => field.string()?,
+            None => base.map_or("", Self::resource),
+        };
+        m.leave(&["source", "unread", "absent"]);
         m.close();
         let mut last = ("", "");
         let listed: Arc<Path> = manifest.as_path().into();
@@ -414,6 +423,7 @@ impl PrefabData {
         let effects = crate::parts::effect::Index::open(log, dir)?;
         let action_effects = crate::parts::effect::Index::open(log, &dir.join("actions"))?;
         Ok(Self {
+            resource: resource.to_owned(),
             manifest,
             schema,
             schema_digest,
@@ -1204,6 +1214,7 @@ fn request(f: &Faults<'_>, d: &Slot<'_, '_>, place: Place) -> Checked<Request> {
 }
 
 pub(super) struct Enemy {
+    pub name: &'static str,
     pub class: Judged<Arc<dyn UnitClass>>,
     pub side: BattleSide,
     pub sideways: bool,
@@ -1227,6 +1238,7 @@ pub(super) struct Rigidbody {
 pub(super) enum Kind<'a> {
     Enemy(Enemy),
     BasicCharacter {
+        name: &'static str,
         class: Arc<dyn UnitClass>,
         /// `_withdrawCostRecoverRatio`.
         refund: f32,
@@ -1361,9 +1373,10 @@ impl<'a> PrefabObject<'a> {
     /// A class of units, which [`UNITS`] names.
     fn unit(&self) -> Result<Option<Kind<'a>>> {
         let d = &self.data;
-        let Some(&(_, kind, read)) = UNITS.iter().find(|(name, ..)| *name == self.name) else {
+        let Some(&(name, kind, read)) = UNITS.iter().find(|(name, ..)| *name == self.name) else {
             return Ok(None);
         };
+        let name = common::short(name);
         let class = Faults::read(|f| read(&mut Raw(f, d)));
         Ok(Some(match kind {
             UnitKind::Character => {
@@ -1380,9 +1393,14 @@ impl<'a> PrefabObject<'a> {
                         "require a finite number",
                     ));
                 }
-                Kind::BasicCharacter { class, refund }
+                Kind::BasicCharacter {
+                    name,
+                    class,
+                    refund,
+                }
             }
             UnitKind::Enemy => Kind::Enemy(Enemy {
+                name,
                 class,
                 side: d.side()?,
                 sideways: d.body_policy()?,

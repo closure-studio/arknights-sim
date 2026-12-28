@@ -107,10 +107,11 @@ pub(super) fn made(
     parts: Vec<Arc<dyn ProjectilePart>>,
 ) -> ProjectileData {
     ProjectileData {
+        name: "TestProjectile",
         key: key.into(),
         class: Arc::new(class),
         base: base_fields(),
-        parts,
+        parts: parts.into_iter().map(|part| ("TestPart", part)).collect(),
     }
 }
 pub(super) fn moves(speed: f32) -> Arc<dyn ProjectilePart> {

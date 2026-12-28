@@ -20,7 +20,7 @@ pub(super) struct FighterData {
     pub(super) local_graphic: bool,
     pub(super) trap_skin: Option<String>,
     /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
-    pub(super) class: Option<Arc<dyn UnitClass>>,
+    pub(super) class: Option<(&'static str, Arc<dyn UnitClass>)>,
     /// What share of its price a withdrawal gives back.
     refund: f32,
     /// `_blockMode` and `_ignoreBlockMode` of an operator.
@@ -503,12 +503,16 @@ impl FighterData {
     fn body(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<()> {
         let mut root = h.components.values().filter(|c| c.owner == 0);
         let basic = root.find_map(|c| match &c.kind {
-            Kind::BasicCharacter { class, refund } => Some((c, class, *refund)),
+            Kind::BasicCharacter {
+                name,
+                class,
+                refund,
+            } => Some((c, *name, class, *refund)),
             _ => None,
         });
         let token = basic
             .as_ref()
-            .is_some_and(|(_, class, _)| class.token_data().is_some());
+            .is_some_and(|(_, _, class, _)| class.token_data().is_some());
         // Character.OnAwake 2B69150 and Enemy._InitPhysics 2B8C910 both take the first collider,
         // not the first circle. Only a circle supplies a radius.
         let mut colliders = h.components.values().filter(|c| c.owner == 0);
@@ -520,8 +524,8 @@ impl FighterData {
         let radius = radius.filter(|v| v.is_finite() && *v >= 0.);
         let rule = Data("require a radius of the trigger of its root");
         let radius = radius.ok_or_else(|| f.reject("m_Radius", rule));
-        if let Some((c, class, refund)) = basic {
-            (self.class, self.refund) = (Some(Arc::clone(class)), refund);
+        if let Some((c, name, class, refund)) = basic {
+            (self.class, self.refund) = (Some((name, Arc::clone(class))), refund);
             let flags = &[("_motionMode", 0)];
             c.data.flags(f, Cards, flags);
             let mode = Raw(f, &c.data).mask("_blockMode", &[("WALK", 0), ("FLY", 1)])?;
@@ -1031,7 +1035,7 @@ impl PrefabData {
         self.fighter(key).deployment.clone()
     }
     pub(in crate::stage) fn token(&self, key: &str) -> Option<TokenData> {
-        self.class(key).token_data().cloned()
+        self.class(key).1.token_data().cloned()
     }
 
     /// `_blockMode` and `_ignoreBlockMode` of an operator.
@@ -1040,9 +1044,11 @@ impl PrefabData {
     }
 
     /// The class of an operator.
-    pub(in crate::stage) fn class(&self, key: &str) -> Arc<dyn UnitClass> {
-        let class = &self.fighter(key).class;
-        Arc::clone(class.as_ref().expect("an operator has a basic prefab"))
+    pub(in crate::stage) fn class(&self, key: &str) -> (&'static str, Arc<dyn UnitClass>) {
+        self.fighter(key)
+            .class
+            .clone()
+            .expect("an operator has a basic prefab")
     }
     /// The share of its price that an operator which [`Self::combat`] accepts gives back.
     pub(in crate::stage) fn refund(&self, key: &str) -> f32 {

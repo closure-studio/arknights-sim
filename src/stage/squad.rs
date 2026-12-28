@@ -84,6 +84,7 @@ pub struct Operation {
 
 #[derive(Clone)]
 pub(crate) struct CharacterData {
+    pub name: &'static str,
     pub class: Arc<dyn UnitClass>,
     pub member: Member,
     pub alias: String,
@@ -191,6 +192,7 @@ pub(super) fn panel(a: Attributes) -> Panel {
 
 #[derive(Clone)]
 pub(crate) struct EnemySpec {
+    pub name: &'static str,
     pub dynamics: Vec<crate::entity::card::DynamicAbility>,
     pub class: Arc<dyn UnitClass>,
     pub side: crate::entity::BattleSide,
@@ -388,7 +390,10 @@ impl Loader<'_> {
                     .projectile(key, &Blackboard::default(), user)?;
             }
         }
+        let (name, class) = p.class(&m.character);
         Ok(CharacterData {
+            name,
+            class,
             overlap_buffs,
             overlap_board,
             replacements,
@@ -412,7 +417,6 @@ impl Loader<'_> {
             skill,
             talents: talents.active,
             own_trait: talents.own_trait,
-            class: p.class(&m.character),
             refund: p.refund(&m.character),
             tags: row.tags,
             profession: profession?,

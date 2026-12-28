@@ -163,7 +163,7 @@ impl BattleController {
             None => {
                 let mut own = States::default();
                 data.class.init_state(&mut own);
-                let parts = data.parts.iter().map(|class| {
+                let parts = data.parts.iter().map(|(_, class)| {
                     let mut own = States::default();
                     class.init_state(&mut own);
                     Part {

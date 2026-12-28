@@ -288,8 +288,8 @@ impl Components {
             .components
             .get(&index)
             .ok_or_else(|| f.reject("ability", Data("require a component, not a GameObject")))?;
-        let (Plain(read) | Buff(read) | Scaled(read, _)) = class(c)
-            .and_then(|key| find(ABILITIES, key))
+        let (name, Plain(read) | Buff(read) | Scaled(read, _)) = class(c)
+            .and_then(|key| crate::parts::registry::named(ABILITIES, key))
             .ok_or_else(|| missing(c, s.user))?;
         super::combat::awakes(f, h, c.owner);
         let mut row = Row {
@@ -396,6 +396,7 @@ impl Components {
         }
         let (selector, range) = binding?;
         Ok(AbilitySpec {
+            name: super::common::short(name),
             path: c.id,
             class: built?,
             meta: Arc::new(meta?),

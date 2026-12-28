@@ -10,6 +10,7 @@ use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, find}
 
 #[derive(Clone)]
 pub(crate) struct EnemyPrefab {
+    pub name: &'static str,
     pub class: Arc<dyn UnitClass>,
     pub side: BattleSide,
     pub volume: i32,
@@ -329,6 +330,7 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
     }
     let (holder, soles) = stand?;
     Ok(EnemyPrefab {
+        name: own.name,
         class: Arc::clone(class),
         side: own.side,
         volume: own.block,

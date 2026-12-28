@@ -161,6 +161,7 @@ pub(super) fn assignment() -> Assignment {
 }
 pub(super) fn spec(class: impl AbilityClass + 'static) -> AbilitySpec {
     AbilitySpec {
+        name: "TestAbility",
         path: 0,
         class: Arc::new(class),
         meta: Arc::new(Metadata {

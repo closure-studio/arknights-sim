@@ -10,8 +10,9 @@ use crate::math::EPS;
 use crate::parts::node::{Templates, User};
 use crate::parts::projectile::Shown;
 use crate::parts::projectile::read::{ShotPart, ShotRow};
+use crate::parts::registry::named;
 use crate::parts::target::range::Colliders;
-use crate::parts::{PROJECTILE_PARTS, PROJECTILES, find};
+use crate::parts::{PROJECTILE_PARTS, PROJECTILES};
 use crate::read::Rule::Projectiles;
 
 /// The components of the engine that only show.
@@ -64,12 +65,12 @@ impl PrefabData {
 }
 
 /// The registered part that a component is.
-fn part(c: &Component<'_>) -> Option<ShotPart> {
+fn part(c: &Component<'_>) -> Option<(&'static str, ShotPart)> {
     let name = match c.name {
         "Torappu.Battle.ProjectileTileMarkBehaviour" => "ProjectileTileMarkBehaviour",
         name => name.strip_prefix(PARTS)?,
     };
-    find(PROJECTILE_PARTS, name)
+    named(PROJECTILE_PARTS, name)
 }
 const PARTS: &str = "Torappu.Battle.Projectiles.";
 /// Whether the part that refers to it reads it, or nothing that decides the battle does.
@@ -94,8 +95,8 @@ fn read(
     let own = root.find(|c| c.owner == 0 && c.data.declares("_actionController"));
     let own = own.ok_or_else(|| f.reject("class", Data("require a Projectile on the root")))?;
     let name = short(own.name);
-    let class = find(PROJECTILES, name);
-    let class = class.ok_or_else(|| f.reject(name, Projectiles("not registered")))?;
+    let (name, class) =
+        named(PROJECTILES, name).ok_or_else(|| f.reject(name, Projectiles("not registered")))?;
     let path = f.below(&format!("{name}."));
     let children = own
         .data
@@ -108,7 +109,7 @@ fn read(
     let mut broken = body.as_ref().err().copied();
     let body = body.ok().flatten().map_or(0, |body| body.owner);
     let ranges = Default::default();
-    let mut parts: Vec<Arc<dyn ProjectilePart>> = Vec::new();
+    let mut parts: Vec<(&str, Arc<dyn ProjectilePart>)> = Vec::new();
     let visual = |node| {
         node != 0
             && !h.components.values().any(|c| {
@@ -133,7 +134,7 @@ fn read(
                 Projectiles("require a separate visual body without collision geometry"),
             );
         }
-        let Some(part) = part(c) else {
+        let Some((part_name, part)) = part(c) else {
             if !read_elsewhere(c.name) {
                 let rule = Projectiles("not registered");
                 broken = Some(f.reject(short(c.name), rule));
@@ -146,7 +147,7 @@ fn read(
         }
         let read = match part {
             ShotPart::Shown => {
-                parts.push(Arc::new(Shown));
+                parts.push((short(part_name), Arc::new(Shown)));
                 continue;
             }
             ShotPart::Acts(read) | ShotPart::Shaped(read) | ShotPart::Bounces(read) => read,
@@ -165,7 +166,7 @@ fn read(
         match part {
             Ok(part) => {
                 c.data.close(&path);
-                parts.push(part);
+                parts.push((short(part_name), part));
             }
             Err(why) => broken = Some(why),
         }
@@ -187,6 +188,7 @@ fn read(
     match broken {
         Some(why) => Err(why),
         None => Ok(Arc::new(ProjectileData {
+            name,
             key: key.into(),
             class: class?,
             base: base?,
@@ -229,7 +231,7 @@ impl<'a> Row<'_, 'a, '_> {
         let mut parts = self.h.components.values();
         let shaped = parts
             .by_ref()
-            .filter(|c| matches!(part(c), Some(ShotPart::Shaped(_))));
+            .filter(|c| matches!(part(c), Some((_, ShotPart::Shaped(_)))));
         shaped
             .map(|c| self.shaped(c))
             .collect::<Vec<_>>()
@@ -415,7 +417,7 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn has_bounces(&self) -> bool {
         let mut parts = self.h.components.values();
-        parts.any(|c| matches!(part(c), Some(ShotPart::Bounces(_))))
+        parts.any(|c| matches!(part(c), Some((_, ShotPart::Bounces(_)))))
     }
     fn range(&self, name: &'static str) -> Checked<Option<RangeData>> {
         let range = self.beside(self.c, name, "Range", modes::is_range)?;

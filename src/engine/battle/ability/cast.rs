@@ -38,6 +38,7 @@ impl BattleController {
                 let a = spare.remove(i);
                 self.activate_ability_owner(&a, true);
                 let own = self.ability_mut(&a);
+                own.name = spec.name;
                 (own.class, own.meta) = (spec.class.clone(), spec.meta.clone());
                 for (behaviour, class) in own.behaviours.iter_mut().zip(&spec.behaviours) {
                     behaviour.class = class.clone();
@@ -60,6 +61,7 @@ impl BattleController {
             let board = self.boards.insert(Blackboard::default());
             let part = Ability {
                 path: spec.path,
+                name: spec.name,
                 class: spec.class.clone(),
                 own,
                 meta: spec.meta.clone(),

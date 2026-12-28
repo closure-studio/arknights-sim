@@ -950,6 +950,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         let fields = PrefabData::fields(node, &projectile[2]);
         let children = fields["_containsChildrenBehaviours"] == 1;
         let mut expected = Vec::new();
+        let mut names = Vec::new();
         for object in record
             .iter()
             .filter(|part| children || part[2][0][1] == *root)
@@ -961,11 +962,14 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
             if is_part || name.ends_with("Projectile") {
                 let entry = BUILT.iter().find(|(own, _)| *own == name);
                 let (_, becomes) = entry.unwrap_or_else(|| panic!("{key}: {name}"));
+                names.push(name);
                 expected.push(*becomes);
                 left.remove(name);
             }
         }
-        let parts = data.parts.iter().map(|part| built(part));
+        let actual = std::iter::once(data.name).chain(data.parts.iter().map(|(name, _)| *name));
+        assert_eq!(actual.collect::<Vec<_>>(), names, "{key}");
+        let parts = data.parts.iter().map(|(_, part)| built(part));
         let found: Vec<_> = std::iter::once(built(&data.class)).chain(parts).collect();
         assert_eq!(found, expected, "{key}");
     }

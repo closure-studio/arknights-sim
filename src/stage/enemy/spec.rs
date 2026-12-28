@@ -238,6 +238,7 @@ impl Loader<'_> {
             panel.set(rate, rate.clamp(sp.increments[0]));
         }
         Ok(EnemySpec {
+            name: prefab.name,
             dynamics: vec![],
             class: Arc::clone(&prefab.class),
             side: prefab.side,
