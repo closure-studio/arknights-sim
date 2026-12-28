@@ -910,7 +910,8 @@ impl Rules {
         self.ceiling = self.cap;
         for r in &self.list {
             let b = &r.selector.board;
-            let value = b.int("value").unwrap_or(0);
+            let supplied = b.int("value");
+            let value = supplied.unwrap_or(0);
             let key = b.text("key").unwrap_or("");
             match r.kind {
                 Dynamic(_) if !key.is_empty() => {
@@ -932,8 +933,8 @@ impl Rules {
                 AddLife => *life = life.wrapping_add(value),
                 Limit => self.limit = self.limit.wrapping_add(value),
                 Deploy => {
-                    self.deploy_delta = value;
-                    self.deploy_min = b.int("min_cost").unwrap_or(i32::MIN);
+                    self.deploy_delta = supplied.unwrap_or(self.deploy_delta);
+                    self.deploy_min = b.int("min_cost").unwrap_or(self.deploy_min);
                 }
                 Taunt => self.taunt = value,
                 Forbid => self.forbidden.extend(positions(b)),
@@ -1302,12 +1303,13 @@ impl Rules {
                     let cost = b.int("max_sp").unwrap_or(0);
                     let init = b.int("init_sp").unwrap_or(0);
                     if cost != 0 || init != 0 {
+                        // ESpData defaults to increment 1 (4435780); CreateFrom gives one charge (452BF58).
                         let sp = data.sp.get_or_insert(SpData {
                             sp_type: 0,
-                            max_charge_time: 0,
+                            max_charge_time: 1,
                             cost: 0,
                             initial: 0,
-                            increment: 0.,
+                            increment: 1.,
                         });
                         sp.cost = sp.cost.wrapping_add(cost);
                         sp.initial = sp.initial.wrapping_add(init);

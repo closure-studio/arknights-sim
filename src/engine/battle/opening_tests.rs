@@ -76,6 +76,125 @@ fn opening_difficulty_selects_shipped_runes_before_templates() {
     );
 }
 #[test]
+fn a_rune_creates_one_charge_for_an_enemy_without_sp_data() {
+    use super::ability_tests::SLIME;
+    use super::side_tests::{advance_until, find, start};
+    let run = open(BattleInput {
+        runes: &[serde_json::json!({
+            "key": "enemy_skill_sp_max_init_add",
+            "blackboard": [{"key":"max_sp","value":5}, {"key":"init_sp","value":2}]
+        })],
+        ..BattleInput::replay(&Input::default(), &StoryState::cleared(STAGE))
+    })
+    .unwrap();
+    let mut b = start(run);
+    advance_until(&mut b, |b| find(b, SLIME).is_some());
+    let id = find(&b, SLIME).unwrap();
+    let sp = &b.unit(id).sp;
+    assert_eq!((sp.max, sp.value(), sp.kinds), (5, Fp::from(2), 0));
+    assert_eq!(b.enemy(id).data.sp.as_ref().unwrap().increment, 1.);
+}
+
+#[test]
+fn the_deck_offset_precedes_both_character_limit_bounds() {
+    use serde_json::json;
+    // The level starts at 8. The final case crosses i32::MAX with exact binary32 inputs.
+    let cases = [
+        (0, -1),
+        (99, 1),
+        (-1, 2),
+        (100, -2),
+        (8, 1),
+        (128, 2_147_483_520),
+    ];
+    let actual = cases.map(|(base, offset)| {
+        let rune =
+            |key: &str, value| json!({"key":key,"blackboard":[{"key":"value","value":value}]});
+        let run = open(BattleInput {
+            runes: &[
+                rune("global_placable_char_num_add", base - 8),
+                rune("global_deck_placeable_char_num_add", offset),
+            ],
+            ..BattleInput::replay(&Input::default(), &StoryState::cleared(STAGE))
+        })
+        .unwrap();
+        let b = side_tests::start(run);
+        let side = PlayerSide::Default;
+        (b.game().unwrap().player(side).limit, b.remaining(side))
+    });
+    assert_eq!(actual, [0, 99, 1, 98, 9, 0].map(|n| (n, n)));
+}
+
+#[test]
+fn a_deck_talent_adds_to_the_unclamped_initial_cost() {
+    let mut input = ability_tests::input(&[("char_102_texas", 1, (2, 6), 0)]);
+    input.operations.clear();
+    input.squad[0].phase = 2;
+    let cost = |changes: &[i32]| {
+        let runes: Vec<_> = changes
+            .iter()
+            .map(|n| {
+                serde_json::json!({
+                    "key":"global_initial_cost_add", "blackboard":[{"key":"cost","value":n}]
+                })
+            })
+            .collect();
+        let run = open(BattleInput {
+            runes: &runes,
+            ..BattleInput::replay(&input, &StoryState::cleared(STAGE))
+        })
+        .unwrap();
+        (run.initial, side_tests::start(run).game().unwrap().cost())
+    };
+    // Texas adds two. Two exact binary32 deltas bring the last opening to i32::MAX.
+    assert_eq!(
+        [
+            cost(&[-11]),
+            cost(&[]),
+            cost(&[88]),
+            cost(&[2_147_483_520, 117]),
+        ],
+        [(-1, 1), (10, 12), (98, 99), (i32::MAX, 0)]
+    );
+}
+
+#[test]
+fn a_partial_post_cost_rune_keeps_the_other_field() {
+    use serde_json::json;
+    let mut input = ability_tests::input(&[(ability_tests::SPOT, 1, (2, 6), 0)]);
+    input.operations.clear();
+    let rune = |board: serde_json::Value| json!({"key":"global_deploy_cost_post_delta", "blackboard":board});
+    let base = rune(json!([{"key":"value","value":-8}, {"key":"min_cost","value":6}]));
+    let apply = |key: &str, value: i32| {
+        let partial = rune(json!([{"key":key,"value":value}]));
+        let run = open(BattleInput {
+            // Equal priorities are inserted before their peers: the full row runs first.
+            runes: &[partial, base.clone()],
+            ..BattleInput::replay(&input, &StoryState::cleared(STAGE))
+        })
+        .unwrap();
+        let mut b = side_tests::start(run);
+        let card = b.find_card(PlayerSide::Default, 1).unwrap();
+        b.post_delta(card, None, 0, true);
+        let game = b.game().unwrap();
+        (
+            game.players.deploy_delta,
+            game.players.deploy_min,
+            game.cost(),
+        )
+    };
+    assert_eq!(
+        [
+            apply("value", -5),
+            apply("min_cost", 7),
+            apply("value", 0),
+            apply("min_cost", 0),
+        ],
+        [(-5, 6, 6), (-8, 7, 7), (0, 6, 10), (-8, 0, 2)]
+    );
+}
+
+#[test]
 fn opening_shipped_pack_changes_initial_cost_without_changing_the_replay() {
     // External rows have already been selected. Their original difficulty mask is not applied twice.
     let input = Input::default();

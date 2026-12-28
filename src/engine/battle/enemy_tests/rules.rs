@@ -908,15 +908,47 @@ fn a_contact_begins_with_the_push_and_not_before() {
     assert_eq!(log.take(), "");
 }
 
+fn separate_controller(period: i32) -> Arc<dyn MoveControllerClass> {
+    let fields = json!({"_steeringFactor": 8., "_maxSteeringForce": 10., "_halfBodyWidth": 0.25,
+        "_separationForceFactor": 3., "_separationRadius": 0.5, "_minSeparationSumDelta": 0.1,
+        "_separationTickPeriod": period});
+    let read =
+        crate::parts::find(crate::parts::MOVE_CONTROLLERS, "SeparateMoveController").unwrap();
+    super::super::search_tests::part(&fields, read)
+}
+
+#[test]
+fn separation_uses_the_full_signed_period() {
+    let searches = |period| {
+        let controller = separate_controller(period);
+        let mut run = load("main_00-01", &[]);
+        let own = template(&run, SLIME);
+        Arc::make_mut(&mut run.stage.enemies.0[own].prefab).controller = controller.clone();
+        let mut b = start(run);
+        run_for(&mut b, 1);
+        let route = b.stage().routes.level[2].clone();
+        let id = b
+            .spawn_enemy(MAIN, SLIME, route, false, Default::default())
+            .unwrap();
+        b.enemy_mut(id).steering.velocity = RIGHT;
+        (1..=257)
+            .filter(|_| {
+                // With no neighbours, only a new search clears a cached force.
+                b.enemy_mut(id).steering.separation = RIGHT;
+                controller.force(&mut b, id, 1.).0 == 0.
+            })
+            .take(3)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(searches(256), [1, 257]);
+    assert_eq!(searches(0), [1, 2, 3]);
+    assert_eq!(searches(i32::MIN), [1]);
+}
+
 /// 2A4D02C, 2A4D1C0: two that walk side by side push each other away, by the share of the distance on each axis.
 #[test]
 fn an_enemy_keeps_away_from_who_walks_beside_it() {
-    let fields = json!({"_steeringFactor": 8., "_maxSteeringForce": 10., "_halfBodyWidth": 0.25,
-        "_separationForceFactor": 3., "_separationRadius": 0.5, "_minSeparationSumDelta": 0.1,
-        "_separationTickPeriod": 2});
-    let read =
-        crate::parts::find(crate::parts::MOVE_CONTROLLERS, "SeparateMoveController").unwrap();
-    let controller = super::super::search_tests::part(&fields, read);
+    let controller = separate_controller(2);
     for dynamic_tree in [false, true] {
         let mut run = load("main_00-01", &[]);
         let own = template(&run, SLIME);

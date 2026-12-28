@@ -14,7 +14,7 @@ pub(crate) trait MoveControllerClass:
     /// The fields of MoveController, which every class extends.
     fn base(&self) -> &MoveController;
     /// `_separationTickPeriod`.
-    fn separation_period(&self) -> u8 {
+    fn separation_period(&self) -> i32 {
         1
     }
     /// CalculateMoveDelta: how far the enemy `id` goes in `dt` towards the `direction`.
@@ -84,7 +84,7 @@ struct Separate {
     factor: f32,
     radius: f32,
     least: f32,
-    period: u8,
+    period: i32,
 }
 
 impl Separate {
@@ -95,7 +95,7 @@ impl Separate {
             factor: f.real("_separationForceFactor")?,
             radius: f.real("_separationRadius")?,
             least: f.real("_minSeparationSumDelta")?,
-            period: period.clamp(1, 255) as u8,
+            period,
         })
     }
 
@@ -150,7 +150,7 @@ impl MoveControllerClass for Separate {
     fn base(&self) -> &MoveController {
         &self.base
     }
-    fn separation_period(&self) -> u8 {
+    fn separation_period(&self) -> i32 {
         self.period
     }
     /// 2A4D02C.

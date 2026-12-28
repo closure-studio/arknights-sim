@@ -137,17 +137,17 @@ impl PrecisePeriodicTimer {
 /// PeriodicTicker (cs 769431): counts its own calls.
 #[derive(Clone, Copy)]
 pub(crate) struct PeriodicTicker {
-    period: u8,
-    count: u8,
+    period: i32,
+    count: i32,
 }
 
 impl PeriodicTicker {
     /// Is ready at the first call (3E6E840).
-    pub const fn new(period: u8) -> Self {
+    pub const fn new(period: i32) -> Self {
         Self { period, count: 0 }
     }
     /// PeriodicTicker.Reset(true), 3E6E884.
-    pub const fn waiting(period: u8) -> Self {
+    pub const fn waiting(period: i32) -> Self {
         Self {
             period,
             count: period,
@@ -159,7 +159,9 @@ impl PeriodicTicker {
     }
     /// Tick 3E6E8AC and, if it is ready then, Next.
     pub fn due(&mut self) -> bool {
-        self.count = self.count.saturating_sub(1);
+        if self.count > 0 {
+            self.count -= 1;
+        }
         let ready = self.count == 0;
         if ready {
             self.restart();
