@@ -798,8 +798,10 @@ fn hp_ratio_locks_on_its_second_comparison_until_reset() {
     b.unit_mut(id).hp = max * Fp::from_float(0.6);
     assert!(b.search_trigger(&t, false));
     assert!(b.trigger_contains(&t, (99., 99.)) && b.trigger_target(&t).is_none());
+    assert!(b.trigger(&t).class.ready(&b, b.trigger(&t)));
     b.unit_mut(id).hp = max * Fp::from_float(0.4);
     assert!(!b.search_trigger(&t, true));
+    assert!(!b.trigger(&t).class.ready(&b, b.trigger(&t)));
     b.unit_mut(id).hp = max * Fp::from_float(0.6);
     let mut fork = b.clone();
     fork.reset_trigger(&t, &opts);
@@ -1406,6 +1408,8 @@ fn a_group_of_triggers_asks_no_further_than_it_must() {
             searches.resets = vec![(group, targeting)];
             group
         });
+        assert!(b.trigger_target(&group).is_none());
+        assert!(b.trigger(&group).class.ready(&b, b.trigger(&group)));
         let found = b.search_trigger(&group, false);
         let next = |own: &TriggerId| b.trigger(&b.unit(operator).triggers[own.0]).ticker.next > 0;
         (

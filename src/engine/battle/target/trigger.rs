@@ -57,6 +57,10 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
     fn target(&self, battle: &BattleController, own: &Trigger) -> Option<InstanceId> {
         own.last?.lock(battle)
     }
+    /// isReadyToTrig (slot 9, 2B456C4) queries the previous search without advancing the ticker.
+    fn ready(&self, battle: &BattleController, own: &Trigger) -> bool {
+        self.target(battle, own).is_some()
+    }
     /// Search (slot 13). Whether it says yes and whether it has a target are not the same.
     fn search(&self, battle: &mut BattleController, own: &TriggerRef, force: bool) -> bool;
     /// Reset (slot 12) of its selector, with SetData (slot 11) before it.

@@ -115,6 +115,9 @@ pub(in crate::parts) fn hp_ratio(f: &mut dyn Fields) -> Result<Arc<dyn TriggerCl
     }))
 }
 impl TriggerClass for HpRatio {
+    fn ready(&self, _: &BattleController, t: &Trigger) -> bool {
+        self.lock.is_none() || !t.own.get::<RatioState>().locked
+    }
     fn reset(&self, b: &mut BattleController, t: &TriggerRef, target: &Targeting) {
         let own = &mut b.trigger_mut(t).own;
         own.add(RatioState {
@@ -159,6 +162,9 @@ pub(in crate::parts) fn always(_: &mut dyn Fields) -> Result<Arc<dyn TriggerClas
 }
 
 impl TriggerClass for Always {
+    fn ready(&self, _: &BattleController, _: &Trigger) -> bool {
+        true
+    }
     fn contains(&self, _: &BattleController, _: &Trigger, _: crate::math::Vec2) -> bool {
         true
     }
@@ -190,6 +196,9 @@ pub(in crate::parts) fn selects_or_always(f: &mut dyn Fields) -> Result<Arc<dyn 
 }
 
 impl TriggerClass for SelectsOrAlways {
+    fn ready(&self, _: &BattleController, _: &Trigger) -> bool {
+        true
+    }
     fn period(&self) -> u32 {
         self.0.period
     }
@@ -221,6 +230,9 @@ pub(in crate::parts) fn branch(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClas
 /// 2B48F9C. Neither question advances the cursor or selects a target.
 impl TriggerClass for Branch {
     fn contains(&self, b: &BattleController, t: &Trigger, _: crate::math::Vec2) -> bool {
+        self.ready(b, t)
+    }
+    fn ready(&self, b: &BattleController, t: &Trigger) -> bool {
         b.game().is_some()
             && t.own
                 .find::<String>()
@@ -236,7 +248,7 @@ impl TriggerClass for Branch {
         );
     }
     fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
-        self.contains(b, b.trigger(t), (0., 0.))
+        self.ready(b, b.trigger(t))
     }
 }
 
@@ -282,6 +294,9 @@ fn proper_count_measures_stock_not_rows() {
     assert!(!trigger.search(&mut b, &t, false));
 }
 impl TriggerClass for Cards {
+    fn ready(&self, _: &BattleController, _: &Trigger) -> bool {
+        true
+    }
     fn contains(&self, _: &BattleController, _: &Trigger, _: crate::math::Vec2) -> bool {
         true
     }
@@ -353,10 +368,13 @@ pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass
 }
 
 impl TriggerClass for Group {
+    fn ready(&self, _: &BattleController, t: &Trigger) -> bool {
+        !t.children.is_empty()
+    }
     /// 2B45CC8: the non-real path reads readiness and never runs Search again.
     fn contains(&self, b: &BattleController, t: &Trigger, point: crate::math::Vec2) -> bool {
         if !self.real {
-            return !t.children.is_empty();
+            return self.ready(b, t);
         }
         let child = |child| b.trigger_contains(child, point);
         if self.all {

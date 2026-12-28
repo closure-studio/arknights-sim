@@ -90,12 +90,32 @@ member 2147483881 char_4109_baslin 2 80 0 0 0 7
 member 2147483870 char_136_hsguma 2 90 0 0 1 7
 member 2147483882 char_135_halo 2 80 0 0 1 7
 member 2147483883 char_431_ashlok 2 80 0 0 0 7
+member 2147483869 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
 op 413ffff4 0 2147483881 5 6 3
 op 420bfff7 0 2147483870 4 8 3
 op 4289fff7 0 2147483882 4 6 0
 op 42bffff4 0 2147483883 4 4 0
 op 42c4776b 2 2147483882 4 6 0
+op 42e5fff2 0 2147483869 5 8 3
 ";
+
+#[test]
+fn halo_returns_to_idle_before_searching_when_the_previous_target_is_gone() {
+    let mut b = captured_battle(HALO);
+    run_to(&mut b, 3699);
+    // seq 331428–445: no search or cast between the restart and IDLE.
+    assert_eq!(
+        rows(&b, 357, 3698),
+        [
+            "3698 3 buff_off 357 30",
+            "3698 3 char_state 357 2 -1",
+            "3698 3 char_state 357 -1 2",
+            "3698 3 char_state 357 2 1",
+            "3699 3 char_state 357 1 2",
+            "3699 3 cast 357 390 8820021942",
+        ]
+    );
+}
 
 #[test]
 fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
