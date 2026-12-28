@@ -313,7 +313,7 @@ fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
     for (b, after) in [
         (&mut b, &["hp"][..]),
         (&mut full, &["hp"]),
-        (&mut free, &["hp", "cancel"]),
+        (&mut free, &["cancel"]),
     ] {
         let mut expected = vec![given.as_str()];
         expected.extend(after);
@@ -1312,10 +1312,16 @@ fn of_two_buffs_that_can_consume_an_attempt_the_first_does() {
         with(buff("two", &[]), &reborn(1, "next_two")),
     );
     let max = b.unit(croissant).max_hp();
+    // So that the hit returns with what it has found, and only the heal changes the HP.
+    b.unit_mut(croissant).hp = max;
     for (uid, next) in [(one, "next_one"), (two, "next_two")] {
         assert_eq!(
             lethal(&mut b, croissant),
-            [format!("on {next}"), format!("off {uid}")]
+            [
+                format!("hp {}", max.raw_value()),
+                format!("on {next}"),
+                format!("off {uid}")
+            ]
         );
         assert_eq!(b.unit(croissant).hp, max);
     }
@@ -1332,6 +1338,8 @@ fn a_start_goes_on_after_a_heal_of_something_only() {
         (1., true, &["on a", "on b", "on next"]),
     ] {
         let (mut b, croissant, _) = neighbours();
+        let max = b.unit(croissant).max_hp();
+        b.unit_mut(croissant).hp = max;
         if free {
             b.add_buff(croissant, None, flagged("free", Flag::HealFree))
                 .unwrap();
@@ -1341,6 +1349,10 @@ fn a_start_goes_on_after_a_heal_of_something_only() {
         let kept = b.put(croissant, None, with(buff("kept", &[]), &lists));
         let mut expected: Vec<_> = rows.iter().map(|&row| row.to_owned()).collect();
         expected.push(format!("off {kept}"));
+        // The row of the heal, or else that of the hit, which returns last.
+        let at = if share == 0. { expected.len() } else { 0 };
+        let left = if share == 0. { Fp::from(1) } else { max };
+        expected.insert(at, format!("hp {}", left.raw_value()));
         assert_eq!(lethal(&mut b, croissant), expected);
     }
 }
@@ -1397,7 +1409,8 @@ fn a_unit_can_die_in_the_start_of_a_buff() {
     let outer = passive("outer", BuffEvent::BuffStart, start);
     let mut uid = 0;
     let rows = changes(&mut b, croissant, |b| uid = b.put(croissant, None, outer));
-    assert_eq!(rows[..3], ["hp 0", "on lower", "zero"]);
+    assert_eq!(rows[0], "zero");
+    assert_eq!(rows.iter().filter(|row| *row == "hp 0").count(), 1);
     assert!(rows.contains(&format!("off {}", uid + 1)));
     assert!(!rows.contains(&"on outer".into()) && !rows.contains(&format!("off {uid}")));
     assert_eq!(b.operators().count(), 1);
@@ -1555,7 +1568,11 @@ fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
             b.add_buff(id, None, half).unwrap();
         });
         assert_eq!(rows.pop().unwrap(), "on half");
-        assert_eq!(rows.remove(0), format!("hp {}", Fp::from(1).raw_value()));
+        // The write returns when all this is over.
+        assert_eq!(
+            rows.pop().unwrap(),
+            format!("hp {}", Fp::from(1).raw_value())
+        );
         assert_eq!(rows, if first { ended(uids[0]) } else { vec![] });
         assert_eq!(b.unit(id).hp, Fp::from(1));
     }
@@ -1592,9 +1609,20 @@ fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
     let lists = outliving("next", vec![heal(1.), heal(1.)]);
     let kept = b.put(id, None, with(buff("kept", &[]), &lists));
     let rows = lethal(&mut b, id);
+    // Each write that changes them has its row at its return: the first heal of either buff, the second
+    // one of the inner and then of the outer one. The hit leaves the 1 that it has found.
+    let hp = |hp: i32| format!("hp {}", Fp::from(hp).raw_value());
     assert_eq!(
         rows,
-        ["on next".into(), format!("off {kept}"), "on next".into()]
+        [
+            hp(1_500_000_000),
+            hp(1_500_000_000),
+            hp(1),
+            "on next".into(),
+            format!("off {kept}"),
+            hp(1),
+            "on next".into()
+        ]
     );
     assert_eq!(b.unit(id).hp, Fp::from(1));
 }

@@ -142,19 +142,25 @@ fn matoimaru_outlives_one_lethal_hit_of_each_deployment_as_captured() {
                 // time54 at #1597971.
                 b.ability_mut(&attack).cooldown.remaining = Fp::from_raw(3579142144);
             }
-            let row = format!("enemy {before} 2078764173120 {delta} {after}");
+            let written = format!("hp {before} {after}");
+            let row = format!("enemy 2078764173120 {delta}");
             let expected: Vec<String> = match i {
                 8 => vec![
-                    "own 4294967296 18028554766464 18024259799168 18028554766464".into(),
-                    "share 18028554766464 7211422014044".into(),
-                    "on gyuki_e_muso[reborn_effect]".into(),
+                    HEAL[0].into(),
+                    HEAL[1].into(),
+                    LOWER.into(),
+                    REBORN.into(),
                     "off".into(),
+                    written,
                     row,
                 ],
-                12 => ["zero", "finish 2", "die", "off", "off", "card 3", &row]
-                    .map(Into::into)
-                    .into(),
-                _ => vec![row],
+                12 => [
+                    "zero", "state 6", "state -1", "off", "off", "finish 2", "card 3", &written,
+                    &row,
+                ]
+                .map(Into::into)
+                .into(),
+                _ => vec![written, row],
             };
             assert_eq!(hit(&mut b, enemy, id), expected, "hit {i}");
             if i == 8 {
@@ -175,17 +181,12 @@ fn an_undeadable_unit_keeps_the_buff_for_a_later_attempt() {
     let id = operator(&b);
     let flag = b.add_buff(id, None, flagged("kept", Flag::Undeadable));
     b.unit_mut(id).hp = Fp::from(5);
-    let row = |before: i64| {
-        format!(
-            "enemy {before} 2078764173120 {} {}",
-            (1 << 32) - before,
-            1i64 << 32
-        )
-    };
-    assert_eq!(hit(&mut b, enemy, id), [row(5 << 32)]);
-    assert_eq!(hit(&mut b, enemy, id), [row(1 << 32)]);
+    let written = format!("hp {} {}", 5i64 << 32, 1i64 << 32);
+    let row = |real: i64| format!("enemy 2078764173120 {}", real << 32);
+    assert_eq!(hit(&mut b, enemy, id), [written, row(-4)]);
+    assert_eq!(hit(&mut b, enemy, id), [row(0)]);
     b.remove_buff(flag.unwrap().unwrap());
-    assert_eq!(hit(&mut b, enemy, id).len(), 5);
+    assert_eq!(hit(&mut b, enemy, id).len(), 7);
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
 }
 
@@ -198,7 +199,7 @@ fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
         .unwrap();
     b.unit_mut(id).hp = Fp::from(5);
     let rows = hit(&mut b, enemy, id);
-    assert_eq!(rows[0], HEAL);
+    assert_eq!(rows[..2], HEAL);
     assert!(
         !rows.iter().any(|row| row.starts_with("cancel")),
         "{rows:?}"
@@ -209,8 +210,11 @@ fn heal_free_does_not_cancel_the_heal_of_the_attempt() {
     assert_eq!(other(&mut b).last().unwrap(), "cancel 0");
 }
 
-const HEAL: &str = "own 4294967296 18028554766464 18024259799168 18028554766464";
-const LOWER: &str = "share 18028554766464 7211422014044";
+const HEAL: [&str; 2] = [
+    "hp 4294967296 18028554766464",
+    "own 18028554766464 18024259799168",
+];
+const LOWER: &str = "hp 18028554766464 7211422014044";
 const REBORN: &str = "on gyuki_e_muso[reborn_effect]";
 
 fn second(buff: Buff) -> Buff {
@@ -254,8 +258,10 @@ fn a_buff_whose_end_brings_the_attempt_outlasts_it() {
     let (native, other) = (after(&[230, 130]), after(&[100, 130]));
     assert_ne!(native, other);
     let rows = told(&mut b, |b| assert!(b.remove_buff(larger)));
-    let write = "share 50000 4294967296";
-    assert_eq!(rows, ["off", write, HEAL, LOWER, REBORN, "off"]);
+    // The write that brings the attempt returns last.
+    let write = "hp 50000 7211422014044";
+    let expected = ["off", HEAL[0], HEAL[1], LOWER, REBORN, "off", write];
+    assert_eq!(rows, expected);
     assert_eq!(b.ability(&attack).cooldown.remaining, native);
     assert!(b.unit(id).buffs.has_ended());
     assert!(told(&mut b, |b| b.finish_buffs(id)).is_empty());
@@ -273,8 +279,9 @@ fn the_row_of_a_buff_whose_start_brings_the_attempt_comes_last() {
     let rows = told(&mut b, |b| {
         b.add_buff(id, None, lower).unwrap();
     });
-    assert_eq!(rows[0], "share 80000 4294967296");
-    assert_eq!(rows[3..], [REBORN, "off", "on lower"]);
+    assert!(rows[0].starts_with("hp 4294967296 "), "{rows:?}");
+    let write = format!("hp 80000 {}", b.unit(id).hp.raw_value());
+    assert_eq!(rows[3..], [REBORN, "off", &write, "on lower"]);
 }
 
 /// The end of a buff can set the HP to zero too, here within the first pass of the container: the pass
@@ -334,15 +341,15 @@ fn a_change_of_zero_only_asks_the_source_and_none_does_after_the_end() {
     };
     let cost = base.game().unwrap().cost();
     assert_eq!(change(false, 0), (vec!["change 0".into()], false));
-    let expected = vec![format!("cost {}", cost - 1), "change -1".into()];
+    let expected = vec!["change -1".into(), format!("cost {}", cost - 1)];
     assert_eq!(change(false, -1), (expected, false));
     for delta in [0, -1] {
-        assert_eq!(change(true, delta), (Vec::new(), true));
+        assert_eq!(change(true, delta), (vec![format!("change {delta}")], true));
     }
 }
 
 /// 93-p56b battle 1, #516529-61: the reward comes when the state machine has stopped and before the
-/// row of the hit. The other rows are the hit of #483812 and the kill of Rangers at #484841.
+/// rows of the hit. The other rows are the hit of #483812 and the kill of Rangers at #484841.
 #[test]
 fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
     let mut input = input(&[(PLUME, 1, (3, 5), 0), (RANG, 2, (4, 5), 0)]);
@@ -366,7 +373,7 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
             );
         })
     };
-    assert_eq!(strike(&mut b, Some(units[0]), 1).len(), 1);
+    assert_eq!(strike(&mut b, Some(units[0]), 1).len(), 2);
     let cost = b.game().unwrap().cost();
     for source in [Some(units[1]), None] {
         let rows = strike(&mut b.clone(), source, 9999);
@@ -376,19 +383,26 @@ fn only_a_kill_of_plume_brings_cost_after_the_end_of_the_enemy() {
     let mut lost = b.clone();
     lost.modify_life_point(None, -i32::MAX, crate::engine::PlayerSide::Default, false);
     let rows = strike(&mut lost, Some(units[0]), 9999);
-    assert_eq!(rows[..4], ["zero", "state 5", "die", "state -1"]);
-    assert!(rows.len() == 5 && rows[4].starts_with("own"), "{rows:?}");
+    let expected = ["zero", "state 5", "state -1", "change 1", "finish 2"];
+    assert_eq!(rows[..5], expected);
+    assert!(
+        rows.len() == 7 && rows[5].starts_with("hp") && rows[6].starts_with("own"),
+        "{rows:?}"
+    );
     assert_eq!(lost.game().unwrap().cost(), cost);
 
     let rows = strike(&mut b, Some(units[0]), 9999);
     let expected = [
         "zero".into(),
         "state 5".into(),
-        "die".into(),
         "state -1".into(),
-        format!("cost {}", cost + 1),
         "change 1".into(),
+        format!("cost {}", cost + 1),
+        "finish 2".into(),
     ];
     assert_eq!(rows[..6], expected);
-    assert!(rows.len() == 7 && rows[6].starts_with("own"), "{rows:?}");
+    assert!(
+        rows.len() == 8 && rows[6].starts_with("hp") && rows[7].starts_with("own"),
+        "{rows:?}"
+    );
 }

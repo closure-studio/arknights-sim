@@ -3,7 +3,7 @@ use super::enemy::EnemyClass;
 use super::{UNITS, UnitKind, UnitReader};
 use crate::engine::context::AttackInfo;
 use crate::engine::{
-    BattleController, CancelReason, Fp, InstanceId, Modifier, ObjectPtr, Reason, UnitClass,
+    BattleController, Buff, CancelReason, Fp, InstanceId, Modifier, ObjectPtr, Reason, UnitClass,
     edited_neighbours,
 };
 use crate::entity::{DamageType, Element};
@@ -180,20 +180,23 @@ fn a_class_replaces_a_step_and_extends_another() {
         let (mut b, id) = battle(table, name, &json!({}));
         let hit = hit(&mut b, id, DamageType::Pure);
         b.unit_mut(id).es = Fp::from(0);
+        // Its time passes in the common step.
+        let short = Buff {
+            key: "short".into(),
+            flags: vec![],
+            modifiers: vec![],
+            lifetime: Some(Fp::from_float(0.2)),
+        };
+        b.add_buff(id, None, short).unwrap().unwrap();
         let (from, own) = (b.trace().unwrap().len(), b.instance_uid(id));
         for _ in 0..10 {
             b.on_tick(|_, _| {});
         }
-        // The step of an enemy brings it to another place in each frame.
         let rows = b.trace().unwrap()[from..].iter();
-        let rows = rows.filter_map(|r| match r.event {
-            Event::UnitEnd { uid, position, .. } if uid == own => Some(position),
-            _ => None,
-        });
-        let rows = rows.collect::<std::collections::BTreeSet<_>>();
-        (hit, rows.len(), b.unit(id).es.as_int())
+        let rows = rows.filter(|r| matches!(r.event, Event::BuffOff { uid, .. } if uid == own));
+        (hit, rows.count(), b.unit(id).es.as_int())
     };
-    assert_eq!(run(table, "Clock"), ((false, 5, 0), 10, 10));
+    assert_eq!(run(table, "Clock"), ((false, 5, 0), 1, 10));
     let common = run(UNITS, "Torappu.Battle.Enemy");
-    assert_eq!(common, ((true, 2, -3), 10, 0));
+    assert_eq!(common, ((true, 2, -3), 1, 0));
 }

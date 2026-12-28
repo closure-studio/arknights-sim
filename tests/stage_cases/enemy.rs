@@ -6,7 +6,9 @@ use crate::common::{
 use crate::slots::{Deploy, NCBOW, RANG, arena, input};
 use crate::stun::BLOCKER;
 use crate::unit_modes::{edited, field, mode0, read, record, whole_export};
-use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
+use arknights_sim::engine::{
+    BattleController, Enemy, EnemyState, Phase, SchedulerCounts, TickEvent,
+};
 use arknights_sim::stage::{PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
@@ -18,52 +20,59 @@ const D1_STAGE: &str = "main_00-02";
 const D1_END: u32 = 3958;
 
 #[test]
-fn e2_spawn_then_twelve_phase_three_ticks() {
+fn e2_spawn_then_twelve_ticks() {
     // main_00-01 uid 29: spawned at F156, then MOVE (state 1) from its first tick.
     let mut battle = recorded(stage(ID), MAIN_COUNTER);
     advance_to(&mut battle, 168);
-    let mut samples = battle.trace().unwrap().iter().filter(|r| {
-        matches!(
-            r.event,
-            Event::Spawn { uid: 29, .. } | Event::Tick { uid: 29, .. }
-        )
-    });
-    assert_eq!(samples.clone().count(), 13, "E2 {ID} uid 29 through F168");
-    let spawn = Record {
-        frame: 156,
-        phase: Some(Phase::CoroutineSimulateTick),
-        event: Event::Spawn {
-            uid: 29,
-            prefab_key: SLIME.into(),
-            route_index: 2,
-            position: (0x41000000, 0x40000000),
-            counts: SchedulerCounts {
-                wave_enemies: 1,
-                final_enemies: 1,
-                spawned_enemies_cnt: 1,
-                spawned_waves_cnt: 0,
-                blocking: 0,
-                killed: 0,
-                valid_missed: 0,
-                finished_enemies_cnt: 0,
-            },
+    let records = battle.trace().unwrap().iter();
+    let mut born = records
+        .clone()
+        .filter(|r| matches!(r.event, Event::Create { .. } | Event::Spawn3 { .. }));
+    let create = Event::Create {
+        uid: 29,
+        key: SLIME.into(),
+        extra: 0,
+        route: 2,
+        position: (0x41000000, 0x40000000),
+    };
+    let spawn = Event::Spawn3 {
+        counts: SchedulerCounts {
+            wave_enemies: 1,
+            final_enemies: 1,
+            spawned_enemies_cnt: 1,
+            spawned_waves_cnt: 0,
+            blocking: 0,
+            killed: 0,
+            valid_missed: 0,
+            finished_enemies_cnt: 0,
         },
     };
-    assert_eq!(samples.next(), Some(&spawn), "E2 {ID} F156");
-    for (frame, x, vx) in E2 {
-        let tick = Record {
-            frame,
-            phase: Some(Phase::ObjectFixedUpdate),
-            event: Event::Tick {
-                uid: 29,
-                state: 1,
-                cursor_index: 0,
-                position: (x, 0x40000000),
-                velocity: (vx, 0),
-            },
+    for event in [create, spawn] {
+        let record = Record {
+            frame: 156,
+            phase: Some(Phase::CoroutineSimulateTick),
+            event,
         };
-        assert_eq!(samples.next(), Some(&tick), "E2 {ID} F{frame}");
+        assert_eq!(born.next(), Some(&record), "E2 {ID} F156");
     }
+    assert_eq!(born.next(), None, "E2 {ID} through F168");
+    let mut ends = records.filter_map(|r| match r.event {
+        Event::UnitEnd {
+            uid: 29,
+            state,
+            cursor,
+            position,
+            velocity,
+            ..
+        } => Some((r.frame, r.phase, state, cursor, position, velocity)),
+        _ => None,
+    });
+    assert_eq!(ends.next().unwrap().0, 156, "E2 {ID}");
+    for (frame, x, vx) in E2 {
+        let end = (frame, None, 1, 0, (x, 0x40000000), (vx, 0));
+        assert_eq!(ends.next(), Some(end), "E2 {ID} F{frame}");
+    }
+    assert_eq!(ends.next(), None, "E2 {ID} through F168");
 }
 
 // Compare the complete Display text through F3958.
@@ -174,22 +183,12 @@ fn phase_three_callback_sees_the_completed_enemy_tick() {
             }
         }
     });
-    let tick = battle
-        .trace()
-        .unwrap()
-        .iter()
-        .find_map(|r| match r {
-            Record {
-                frame: 158,
-                phase: Some(Phase::ObjectFixedUpdate),
-                event: Event::Tick {
-                    uid: 29, position, ..
-                },
-            } => Some(*position),
-            _ => None,
-        })
-        .expect("F158 P3 tick 29");
-    assert_eq!(observed, Some(tick), "{ID} F158 P3 callback for uid 29");
+    let (_, x, _) = E2[1];
+    assert_eq!(
+        observed,
+        Some((x, 0x40000000)),
+        "{ID} F158 P3 callback for uid 29"
+    );
 }
 
 #[test]
@@ -224,16 +223,20 @@ fn an_enemy_without_combat_walks_through_a_blocker_and_is_shot() {
     };
     // The way it goes, whatever its UID.
     let way = |records: &[Record]| {
-        let ticks = records.iter().filter_map(|r| match r.event {
-            Event::Tick {
-                state, position, ..
+        let ends = records.iter().filter_map(|r| match r.event {
+            // An operator has no route.
+            Event::UnitEnd {
+                state,
+                position,
+                cursor: 0..,
+                ..
             } => Some((r.frame, state, position)),
             _ => None,
         });
-        ticks.collect::<Vec<_>>()
+        ends.collect::<Vec<_>>()
     };
     let hits = |records: &[Record], by: u32| {
-        let hit = |r: &&Record| matches!(r.event, Event::Damage { source, .. } if source == by);
+        let hit = |r: &&Record| matches!(r.event, Event::Modify { source, target_type: 0, .. } if source == by);
         records.iter().filter(hit).count()
     };
     let alone = play(&[]);
@@ -267,7 +270,9 @@ fn a_death_clip_says_how_long_an_enemy_stays() {
         let mut b = recorded(Arc::new(run), 0);
         let dies = |b: &BattleController| {
             let mut rows = b.trace().unwrap().iter();
-            rows.any(|r| matches!(r.event, Event::Death { .. }))
+            rows.any(
+                |r| matches!(r.event, Event::UnitState { to, .. } if to == EnemyState::Dead as i32),
+            )
         };
         while !dies(&b) {
             b.on_tick(|_, _| {});

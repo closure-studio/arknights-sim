@@ -398,7 +398,8 @@ fn a_buff_updates_only_what_depends_on_its_attributes() {
     let mut plain = b.clone();
     add(&mut b, id, buff("atk", &[(Atk, Multiplier, 0.5)]));
     assert_eq!(cooldown(&b, id, 1), cooldown(&plain, id, 1));
-    // Both strike alike from here on.
+    // Both strike alike from here on, and have as many buffs.
+    add(&mut plain, id, buff("none", &[]));
     b.unit_mut(id).overwrite(Attribute::Atk, Fp::from(4));
     plain.unit_mut(id).overwrite(Attribute::Atk, Fp::from(6));
     let count = b.trace().unwrap().len();
@@ -976,7 +977,10 @@ fn damage(b: &BattleController) -> Vec<(i64, i64, i64)> {
             target_type: 0,
             real,
             ..
-        } => Some((hp.0, real, hp.1)),
+        } => {
+            let (before, after) = std::mem::take(&mut hp);
+            Some((before, real, after))
+        }
         _ => None,
     });
     rows.collect()
@@ -1019,7 +1023,8 @@ fn an_undeadable_unit_never_gets_less_than_one_hp() {
         (full, -299 * ONE, ONE),
         (full, -299 * ONE, ONE),
         (full, -299 * ONE + ONE / 2, ONE + ONE / 2),
-        (ONE, 0, ONE),
+        // 1 stays 1, which is no change.
+        (0, 0, 0),
         (ONE / 2, ONE / 2, ONE),
     ];
     assert_eq!(damage(&b), expected);

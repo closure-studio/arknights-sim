@@ -432,7 +432,7 @@ fn a_tile_with_another_condition_takes_no_operator() {
     let deltas = |mask| {
         let battle = play(&with(mask), &croissant(0, None), &ops, 40);
         let records = battle.trace().unwrap().iter();
-        let cost = |e: &Event| matches!(e, Event::CostMod { .. } | Event::Deploy { .. });
+        let cost = |e: &Event| matches!(e, Event::CostMod { .. } | Event::Deploy3 { .. });
         let count = records.filter(|r| cost(&r.event)).count();
         (count, battle.game().unwrap().cost())
     };

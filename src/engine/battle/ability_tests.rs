@@ -535,7 +535,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
         words.collect::<Vec<_>>()
     };
     assert_eq!(play(false), [(0, "cast"), (0, "end")]);
-    let expected = [(0, "IDLE"), (0, "end"), (1, "ATTACK"), (1, "cast")];
+    let expected = [(0, "IDLE"), (0, "end"), (1, "cast"), (1, "ATTACK")];
     assert_eq!(play(true), expected);
 }
 

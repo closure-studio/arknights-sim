@@ -233,9 +233,9 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
                 _ => None,
             })
             .collect();
-        // The request comes first, and what has been applied has its row even if it changed nothing.
+        // The request comes first. What the battle hears of has its row even if it changed nothing.
         let mut wanted = vec![("change", change)];
-        if by != 0 || !playing {
+        if expected.contains("g7") {
             wanted.push(("cost", 10 + by));
         }
         assert_eq!(rows, wanted, "{case}");

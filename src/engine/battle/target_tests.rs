@@ -75,7 +75,10 @@ fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
                 format!("pay {}", before >> 32)
             }
             Event::CastEnd { uid, reason, .. } if *uid == source => format!("end {reason}"),
-            Event::UnitState { uid, to, .. } if *to == EnemyState::Dead as i32 => {
+            // The operator herself has STUN there.
+            Event::UnitState { uid, to, .. }
+                if *to == EnemyState::Dead as i32 && *uid != source =>
+            {
                 format!("die {uid}")
             }
             _ => return None,
