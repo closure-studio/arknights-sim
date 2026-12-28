@@ -52,6 +52,16 @@ pub(super) fn buffs(
                 &d.get("buff").map_err(|_| list())?,
                 place,
             )
+        } else if matches!(field, "_buffs" | "_activeBuffs")
+            && is_ability(ability)
+            && d.value("buffKey").is_some_and(|key| key == "")
+        {
+            // 2BFC260–280: only an inline component resolves by templateKey alone.
+            let own = crate::parts::buff::component_request(&mut Raw(&at, &d))?;
+            if let Request::Own(data) = &own {
+                place(&at, data);
+            }
+            Ok(own)
         } else {
             request(&at, &d, place)
         }
@@ -93,3 +103,104 @@ impl TalentPrefab {
 }
 
 pub(super) fn anywhere(_: &Faults<'_>, _: &BuffData) {}
+
+#[cfg(test)]
+mod tests {
+    use super::super::shipped::Shipped;
+    use super::*;
+    use crate::engine::{Blackboard, Flag, Fp};
+    use crate::stage::GameData;
+    use serde_json::json;
+
+    #[test]
+    fn inline_buff_keys_keep_the_real_template_and_skill_board() {
+        let shipped = Shipped::open();
+        let data = GameData::open(Path::new("data")).unwrap();
+        for (stage, id, skill) in [
+            ("main_01-08", "enemy_1502_crowns", "Blink"),
+            ("main_04-10", "enemy_1505_frstar", "ArcticBlast"),
+        ] {
+            let enemy = Log::load(|log| data.stage_enemy_parameters(log, stage, id)).unwrap();
+            let own = skill == "Blink";
+            let field = if own { "_buffs" } else { "_activeBuffs" };
+            let row = &enemy.parameters.skills[0];
+            assert!(row.prefab_key.eq_ignore_ascii_case(skill));
+            let board = &row.board.as_ref().unwrap().blackboard;
+            let list = Shipped::sample(&format!("enemy/{id}"), &[], |_, record, h| {
+                let c = h
+                    .components
+                    .values()
+                    .find(|c| is_ability(c) && h.nodes[c.owner].name == skill)
+                    .unwrap();
+                shipped
+                    .reads(&[record], board, |f, user, t| {
+                        let rows = buffs(f, c, field, anywhere)?;
+                        ability::resolved(f, field, &rows, board, user, Some(t), own)
+                    })
+                    .unwrap()
+            });
+            let last = list.last().unwrap();
+            assert_eq!(last.key, "");
+            assert_eq!(last.template.as_deref(), Some("empty"));
+            let buff = last.with(board);
+            if own {
+                assert_eq!(buff.flags, [Flag::BlockFree]);
+                assert_eq!(buff.lifetime, Some(Fp::from(1)));
+            } else {
+                assert_eq!(list.len(), 2);
+                assert_eq!(list[0].key, "arctic_blast");
+                let slow = list[0].with(board);
+                assert_eq!(slow.modifiers[0].value, Fp::from(-50));
+                assert_eq!(slow.lifetime, buff.lifetime);
+                assert_eq!(buff.lifetime, Some(Fp::from(8)));
+                assert_eq!(
+                    last.with(&Blackboard::default()).lifetime,
+                    Some(Fp::from(0))
+                );
+            }
+        }
+        shipped
+            .ability(AssetKind::Token, "trap_002_emp", "PassiveBuffAbility")
+            .unwrap();
+    }
+
+    #[test]
+    fn inline_buff_keys_do_not_replace_database_keys_or_templates() {
+        let mut shipped = Shipped::open();
+        let id = "enemy_1502_crowns";
+        let class = "ActiveBuffAbility";
+        let list = Shipped::sample("enemy/enemy_1502_crowns", &[], |_, _, h| {
+            let c = h
+                .components
+                .values()
+                .find(|c| short(c.name) == class)
+                .unwrap();
+            c.data.get("_buffs").unwrap().field.value.clone()
+        });
+        let mut load = |key: Value, db: i32, template: &str| {
+            let mut list = list.clone();
+            list[0][1] = key;
+            list[0][2] = json!(db);
+            list[0][11] = json!(template);
+            shipped.set(AssetKind::Enemy, id, (class, "_buffs"), list);
+            shipped.ability(AssetKind::Enemy, id, class)
+        };
+        load(json!(""), 0, "empty").unwrap();
+        load(json!("sluggish[inf]"), 1, "").unwrap();
+        let malformed = "buffKey: require a field of its type";
+        let missing = "require an entry with this key";
+        let unknown = "require a template of this name";
+        for (key, db, template, reason) in [
+            (json!(""), 1, "empty", "buffKey: require one word"),
+            (Value::Null, 1, "empty", malformed),
+            (json!("not_a_buff"), 1, "empty", missing),
+            (json!("two words"), 0, "empty", "buffKey: require one word"),
+            (Value::Null, 0, "empty", malformed),
+            (json!(""), 0, "", "templateKey: require a key"),
+            (json!(""), 0, "not_a_template", unknown),
+        ] {
+            let error = load(key, db, template).err().unwrap();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+    }
+}
