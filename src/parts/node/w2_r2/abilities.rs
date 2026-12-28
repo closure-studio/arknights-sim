@@ -37,6 +37,87 @@ fn mounted(
 }
 
 #[test]
+fn trigger_ability_uses_the_fire_field_source_and_target() {
+    let (key, event) = ("burn_s_2", Event::BuffStart);
+    let loaded = read(key, event, &[], |_| {}).unwrap();
+    let normal = loaded[key].lists[&event].clone();
+    let checked = read(key, event, &[], |l| l[0]["_useCastResult"] = json!(true)).unwrap();
+    for (field, invalid) in [
+        ("_ownerType", json!("TARGET")),
+        ("_targetType", json!("SOURCE")),
+        ("_castDirectly", json!(true)),
+        ("_triggerHostAbility", json!(true)),
+        ("_useFirstActiveAbility", json!(true)),
+    ] {
+        reject(key, event, field, |l| l[0][field] = invalid);
+    }
+
+    let (mut b, owner, _) = edited_neighbours(|run| run.templates.extend(loaded));
+    let target = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let skill_key = "skchr_firwhl_2";
+    let board = skill(skill_key);
+    let emit = mounted(
+        &mut b,
+        owner,
+        AssetKind::Skill,
+        skill_key,
+        "RangedAttack",
+        board.clone(),
+    );
+    let ranged = mounted(
+        &mut b,
+        owner,
+        AssetKind::Character,
+        "char_493_firwhl",
+        "RangedAttackWithExtraActions",
+        board.project("attack@"),
+    );
+    let find = |b: &Battle, key: &str| {
+        b.shots()
+            .into_iter()
+            .filter_map(|p| p.lock(b))
+            .find(|&id| &*b.shot(id).data.key == key)
+    };
+    let field = "projectile_chr_firwhl_s2_burn";
+    for missile in [false, true] {
+        let mut b = b.clone();
+        if missile {
+            b.cast_on_target(&ranged, Some(target), &b.ability_effects(&ranged));
+            let shot = find(&b, "projectile_chr_firwhl_s2").unwrap();
+            assert!(find(&b, field).is_none());
+            b.reach(shot);
+        } else {
+            attach(&mut b, target, owner, key, board.clone());
+        }
+        assert_eq!(b.input_target(&emit), Some(target));
+        assert!(find(&b, field).is_none());
+        b.on_tick(|_, _| {});
+        let shot = find(&b, field).expect("burn field after the cast pre-delay");
+        assert_eq!(b.shot_source(shot), Some(owner));
+        assert_eq!(
+            b.shot(shot).life,
+            Fp::from_float(board.number("projectile_life_time").unwrap())
+        );
+        assert_eq!(
+            b.shot(shot).position,
+            b.tile_point(b.root_tile(target).unwrap())
+        );
+    }
+
+    let board = b.boards.insert(board);
+    let mut s = b.snapshot();
+    s.target = Some(target);
+    assert!(!b.run_actions(&normal, Some(&board), BUFF, &mut s));
+    s.source = Some(owner);
+    b.ability_mut(&emit).cooldown.remaining = Fp::from(1);
+    assert!(b.run_actions(&normal, Some(&board), BUFF, &mut s));
+    assert!(!b.run_actions(&checked[key].lists[&event], Some(&board), BUFF, &mut s));
+    assert_eq!(b.input_target(&emit), None);
+    b.on_tick(|_, _| {});
+    assert!(find(&b, field).is_none());
+}
+
+#[test]
 fn mubow_resets_attack_without_casting_and_flame_can_keep_elapsed_time() {
     let key = "enemy_mubow_switch_back";
     for wait in [true, false] {

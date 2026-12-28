@@ -710,7 +710,7 @@ pub(in crate::parts) fn trigger_ability(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     // 33027EC resolves the attached ability on the actual owner, including a newborn summon.
-    use ActionTargetType::{BuffOwner, ModifierSource, ModifierTarget};
+    use ActionTargetType::{BuffOwner, ModifierSource, ModifierTarget, Source, Target};
     let owner = target(node, "_ownerType")?;
     let target = target(node, "_targetType")?;
     let host = node.bool("_triggerHostAbility")?;
@@ -726,31 +726,29 @@ pub(in crate::parts) fn trigger_ability(
     let asks = node.bool("_checkCanUseAblityFlag");
     let direct = node.bool("_castDirectly")?;
     let name = node.get("_abilityName")?.nullable_string()?;
-    let expected = match owner {
-        BuffOwner => BuffOwner,
-        ModifierSource => {
-            for (flag, set) in [("_castDirectly", direct), ("_triggerHostAbility", host)] {
-                if set {
-                    return Err(node.reject(flag, Abilities("require false for a modifier cast")));
-                }
-            }
-            ModifierTarget
-        }
+    let (expected, rule) = match owner {
+        BuffOwner => (BuffOwner, "require BUFF_OWNER for BUFF_OWNER"),
+        ModifierSource => (
+            ModifierTarget,
+            "require MODIFIER_TARGET for MODIFIER_SOURCE",
+        ),
+        Source => (Target, "require TARGET for SOURCE"),
         _ => {
             return Err(node.reject(
                 "_ownerType",
-                Abilities("require BUFF_OWNER or MODIFIER_SOURCE"),
+                Abilities("require BUFF_OWNER, MODIFIER_SOURCE or SOURCE"),
             ));
         }
     };
+    if owner != BuffOwner {
+        for (flag, set) in [("_castDirectly", direct), ("_triggerHostAbility", host)] {
+            if set {
+                return Err(node.reject(flag, Abilities("require false for a source cast")));
+            }
+        }
+    }
     if target != expected {
-        return Err(node.reject(
-            "_targetType",
-            Abilities(match expected {
-                ModifierTarget => "require MODIFIER_TARGET for MODIFIER_SOURCE",
-                _ => "require BUFF_OWNER for BUFF_OWNER",
-            }),
-        ));
+        return Err(node.reject("_targetType", Abilities(rule)));
     }
     Ok(Box::new(TriggerAbility {
         owner,
