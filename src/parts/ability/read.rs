@@ -1027,6 +1027,55 @@ pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
             .then_some(r.whole("_recoverCountLimit")?),
     }))
 }
+pub(in crate::parts) fn uber_animation(r: &mut Row<'_>) -> Result<Behaviour> {
+    // 3136D20, 31377A8: the inherited options drive effects, not animation selection.
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_hitEffects",
+            "_castEffects",
+            "_attachEffects",
+            "_inputTargetEffects",
+            "_castTargetEffects",
+            "_preDelayFactor",
+        ],
+    );
+    r.flags(
+        Abilities,
+        &[
+            ("_convertCastEndToAttachFinish", 0),
+            ("_recalculatePlaybackSpeed", 0),
+        ],
+    );
+    let source = r.text("_sourceAnimKey")?;
+    let mut clips: Vec<Arc<str>> = Vec::new();
+    r.each("_replaceGroup", &mut |pair| {
+        pair.ignore(Unused::Battle, &["effectOptions", "hitEffectOptions"]);
+        clips.push(pair.word("anim")?.unwrap_or_default().into());
+        Ok(())
+    })?;
+    let random = if source.is_empty() || clips.is_empty() {
+        r.ignore(Unused::Native, &["_loopType"]);
+        false
+    } else {
+        let keys: Vec<_> = clips
+            .iter()
+            .map(|key| ("_replaceGroup.anim", key))
+            .collect();
+        r.animation_keys(&keys, &[], true);
+        match r.whole("_loopType")? {
+            0 => false,
+            1 => true,
+            _ => return Err(r.reject("_loopType", Data("require LOOP or RANDOM"))),
+        }
+    };
+    Ok(Arc::new(animation::UberAnimation {
+        source,
+        random,
+        clips,
+    }))
+}
+
 fn bundle(r: &mut Row<'_>, key: &'static str, middle: &'static str) -> Result<[Arc<str>; 3]> {
     let mut names = Vec::new();
     r.below(key, &mut |f| {
@@ -1038,8 +1087,7 @@ fn bundle(r: &mut Row<'_>, key: &'static str, middle: &'static str) -> Result<[A
     Ok(names.try_into().expect("one for each of the three"))
 }
 pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
-    // It would retime the clip that is playing (3116640).
-    r.flags(Abilities, &[("_fixAnimWhenCooldownSlow", 0)]);
+    let slow_playing = r.truth("_fixAnimWhenCooldownSlow")?;
     let default: [Arc<str>; 3] = [
         r.text("_beginAnim")?.into(),
         r.text("_oneshotAnim")?.into(),
@@ -1065,6 +1113,7 @@ pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
     let rule = Data("require a scale other than zero");
     r.check(most != 0., "_maxAnimScale", rule);
     Ok(Arc::new(animation::Oneshot {
+        slow_playing,
         default,
         down,
         face: r.truth("_faceToTarget")?,

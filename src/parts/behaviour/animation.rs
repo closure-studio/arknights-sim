@@ -71,6 +71,47 @@ impl BehaviourClass for NoPre {
     }
 }
 
+/// UberAnimationEffectEmitter replaces a clip after the animated ability has started (3136A6C).
+#[derive(Debug)]
+pub(crate) struct UberAnimation {
+    pub source: String,
+    pub random: bool,
+    pub clips: Vec<Arc<str>>,
+}
+impl BehaviourClass for UberAnimation {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(None::<usize>)
+    }
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        *b.behaviour_mut::<Option<usize>>(a, i) = None;
+    }
+    /// 313655C, 3137780: neither interruption nor a normal finish resets the loop.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Attached {
+            self.set_data(b, a, i);
+        }
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let count = self.clips.len();
+        if self.source.is_empty() || b.anim_key(a).as_deref() != Some(&self.source) || count == 0 {
+            return;
+        }
+        // 3136E14: one Range on the important stream, even if it repeats the previous clip.
+        let index = if self.random {
+            b.random_imp().range_int(0, count as i32) as usize
+        } else {
+            b.behaviour::<Option<usize>>(a, i)
+                .map_or(0, |last| (last + 1) % count)
+        };
+        *b.behaviour_mut::<Option<usize>>(a, i) = Some(index);
+        let key = &self.clips[index];
+        // 3136C10–70, 26B8A3C: keep the original timing; the replacement supplies its own rate.
+        if let Some((_, rate)) = b.clip_time(b.ability_owner(a), key) {
+            b.play_ability_clip(a, key, b.ability(a).speed * rate);
+        }
+    }
+}
+
 type Bundle = [Arc<str>; 3];
 #[derive(Clone, Debug)]
 pub(crate) struct Channeling {
@@ -285,6 +326,7 @@ pub(crate) struct Oneshot {
     pub least: f32,
     pub most: f32,
     pub first_only: bool,
+    pub slow_playing: bool,
 }
 #[derive(Clone)]
 struct Parts {
@@ -320,7 +362,7 @@ impl BehaviourClass for Oneshot {
             run: CoroutineId::NULL,
         })
     }
-    /// 3116640, 311675C. The playing clip keeps its speed.
+    /// 3116640, 311675C: compare the bundle speeds before the ability clamps its result.
     fn speed(
         &self,
         b: &mut BattleController,
@@ -345,8 +387,16 @@ impl BehaviourClass for Oneshot {
         }
         let (begin, end, speed) = (begin.is_some(), end.is_some(), 1. / scale);
         let state = b.behaviour_mut::<Parts>(a, i);
+        let slower = speed < state.speed;
         (state.begin, state.end, state.speed) = (begin, end, speed);
-        Some(rate * speed)
+        let playback = rate * speed;
+        if self.slow_playing && slower && b.ability(a).cast.active {
+            // 26B8854–26B8940: retime the current track and its baked markers, not the coroutine wait.
+            if let Some(play) = &mut b.unit_mut(id).playback {
+                play.speed = play.clip.speed * playback;
+            }
+        }
+        Some(playback)
     }
     /// 3116238, 3116B50
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {

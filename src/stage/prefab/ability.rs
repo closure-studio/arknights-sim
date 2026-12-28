@@ -509,7 +509,12 @@ impl AbilityRow for Row<'_, '_, '_> {
             let names = names
                 .filter(|(k, _)| !k.is_empty())
                 .map(|(key, timed)| (key.clone(), timed));
-            self.graph.animations.insert(self.ability, names.collect());
+            // An emitter's replacement does not remove the ability's original timing or shot mounts.
+            self.graph
+                .animations
+                .entry(self.ability)
+                .or_default()
+                .extend(names);
         } else if timed {
             for (field, key) in keys {
                 self.f.check(

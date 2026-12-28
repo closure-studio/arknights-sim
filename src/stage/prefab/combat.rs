@@ -634,7 +634,17 @@ impl FighterData {
             return;
         };
         match Faults::read(|f| animator::spine(f, h, own)) {
-            Ok(spine) => {
+            Ok(mut spine) => {
+                // SingleSpineAnimator.Init 26B3D54–78 assigns its own transform, not the skeleton.
+                let muzzle = own.data.get("_muzzleTransform").and_then(|v| v.pointer());
+                if matches!(muzzle, Ok((0, 0))) && self.animations.fixed[2].is_none() {
+                    self.animations.fixed[2] = Some([[0.; 3]; 2]);
+                    let frame = Graphic {
+                        below: [].into(),
+                        ..spine.graphic.clone()
+                    };
+                    spine.elsewhere.push((MountKind(2), Some(frame)));
+                }
                 self.graphic = Some(spine.graphic);
                 self.animations.elsewhere = spine.elsewhere;
             }
@@ -1466,6 +1476,86 @@ impl PrefabData {
     pub(in crate::stage) fn missing_animation(&self, log: &Log, key: &str) {
         self.missing_skeletons(log, key);
         self.missing_bake(log, key);
+    }
+}
+
+#[cfg(test)]
+impl shipped::Shipped {
+    pub(crate) fn clips(key: &str) -> Arc<Clips> {
+        let (clips, ..) = Log::load(|log| shipped::LEVEL_INPUTS.stand(log, key)).unwrap();
+        Arc::new(clips)
+    }
+}
+
+#[test]
+fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
+    use shipped::{LEVEL_INPUTS, Shipped};
+    let p = &*LEVEL_INPUTS;
+    for key in ["enemy_1201_sfzhi", "enemy_1201_sfzhi_2"] {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        let modes = p.check_modes(key, graph, false);
+        assert!(modes[0].is_none(), "{key}: {:?}", modes[0]);
+        let (clips, body, _) = p.stand(&Log::default(), key).unwrap();
+        assert!(!clips.0["Attack"].mounts.contains_key(&MountKind(2)));
+        assert_eq!(body.mounts[2], Some([[0.; 3]; 2]));
+        assert!(body.frame(MountKind(2)).unwrap().below.is_empty());
+        assert!(!body.frame(MountKind(0)).unwrap().below.is_empty());
+        let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
+        let id = b.enemies().next().unwrap().0;
+        b.unit_mut(id).body = Some(body);
+        b.unit_mut(id).clips = Arc::new(clips);
+        b.play_at_speed(id, "Attack", 1.).unwrap();
+        assert_ne!(b.mount_point(id, MountKind(2)), b.root_position(id));
+        assert_ne!(
+            b.mount_point(id, MountKind(2)),
+            b.mount_point(id, MountKind::HIT)
+        );
+    }
+    let key = "enemy_1201_sfzhi";
+    let muzzle = serde_json::json!([0, 6187183784620833082_i64]);
+    Shipped::sample(
+        &format!("enemy/{key}"),
+        &[("_muzzleTransform", muzzle)],
+        |_, _, h| {
+            let mut unit = FighterData::default();
+            let record = p.entry(AssetKind::Bake, key).unwrap();
+            unit.animations.bake(
+                &record.file,
+                p.value(&Log::default(), AssetKind::Bake, key)
+                    .unwrap()
+                    .unwrap(),
+            );
+            unit.graphic(h, false);
+            let bundle = p
+                .entry(AssetKind::Enemy, key)
+                .unwrap()
+                .bundle
+                .as_deref()
+                .unwrap();
+            unit.bind_skeletons(&Log::default(), bundle, p).unwrap();
+            let bad = Faults::read(|f| {
+                unit.animations.check(f, "Attack", &[MountKind(2)]);
+                Ok(())
+            })
+            .unwrap_err();
+            assert!(bad.iter().any(|(path, _)| path == "Attack.mountPoints"));
+        },
+    );
+}
+
+#[test]
+fn mounted_three_faces_keep_the_front_track_and_their_own_names() {
+    let clips = shipped::Shipped::clips("trap_243_tempturn");
+    let born = &clips.0["Born"];
+    for (i, name) in ["Start", "Start_up", "Start_down"].into_iter().enumerate() {
+        assert_eq!(born.faces[i].as_ref().unwrap().name.as_ref(), name);
+    }
+    let clips = shipped::Shipped::clips("token_10052_radian_tower2");
+    for face in &clips.0["Attack"].faces {
+        assert_eq!(
+            face.as_ref().unwrap().markers.as_ref(),
+            &[(0.5, crate::entity::Marker::Attack)]
+        );
     }
 }
 

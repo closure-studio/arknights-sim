@@ -54,12 +54,13 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
         "fartth_t_1",
+        "palico_t_1[check]",
         "projectile_on_killed",
         "switch_mode_restart_fsm",
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 6], "{:?}", log.failures());
+    assert_eq!(failed, [false; 7], "{:?}", log.failures());
     read
 });
 

@@ -185,6 +185,11 @@ fn shipped_component_readers() {
             -4303995148391469397,
         ),
         (
+            "UberAnimationEffectEmitter",
+            "enemy_2046_smwar",
+            1651533073231111145,
+        ),
+        (
             "ThreePartOneshotAnimation",
             "char_208_melan",
             8163500864054691301,
