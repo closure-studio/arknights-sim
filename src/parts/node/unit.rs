@@ -156,22 +156,16 @@ impl ActionNode for SwitchMode {
             usize::try_from(index).ok()
         };
         // Unit.SwitchMode does nothing for an index without a mode (2BC7A1C-30).
-        if let Some((mode, next)) =
-            mode.and_then(|i| battle.unit(target).other_mode(i).map(|spec| (i, spec)))
-        {
-            if let Some(refusal) = &next.refusal {
-                battle.refuse_mode(target, mode, refusal.clone());
-                return false;
-            }
-            battle.switch_ability_mode(
-                target,
-                mode,
-                false,
-                self.restart && battle.alive_or_reborn(target),
-                false,
-            );
-        }
-        true
+        let Some(mode) = mode.filter(|&i| battle.unit(target).other_mode(i).is_some()) else {
+            return true;
+        };
+        battle.switch_ability_mode(
+            target,
+            mode,
+            false,
+            self.restart && battle.alive_or_reborn(target),
+            false,
+        )
     }
 }
 

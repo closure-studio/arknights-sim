@@ -63,6 +63,49 @@ fn a_rebirth_waits_past_its_requested_wave() {
     assert_eq!(b.unit(id).rebirth.remaining, before - Fp::from_raw(1));
 }
 
+fn with_refused_mode() -> (BattleController, InstanceId) {
+    use crate::read::{Log, Rule};
+    let (mut b, id) = charged();
+    let error = Log::load::<()>(|log| {
+        Err(log.refuse("test".as_ref(), "_modes[1]", Rule::Data("bad animator")))
+    })
+    .unwrap_err();
+    Arc::make_mut(&mut b.unit_mut(id).combat).modes[1].refusal =
+        Some(crate::entity::Refusal(Arc::new(error)));
+    assert!(b.switch_mode(id, 1).is_err());
+    assert!(b.game().unwrap().checked_result().unwrap().is_none());
+    (b, id)
+}
+
+fn assert_refusal(b: &BattleController, id: InstanceId) {
+    let BattleError::Mode(error) = b.game().unwrap().checked_result().unwrap_err() else {
+        panic!("expected a refused mode");
+    };
+    assert_eq!(error.uid, b.instance_uid(id));
+    assert_eq!((error.frame, error.mode), (b.fixed_frame_cnt(), 1));
+    assert!(error.reason().to_string().contains("bad animator"));
+    assert_eq!(b.unit(id).mode_index(), 0);
+}
+
+#[test]
+fn a_refused_mode_cannot_be_entered_by_a_toggle() {
+    use crate::stage::prefab::registered_tests::skill_part;
+    let (mut b, id) = with_refused_mode();
+    b.skill_mut(id).class = skill_part("skchr_svrash_2", &[]).class;
+    assert!(b.cast_skill(id, false));
+    assert_refusal(&b, id);
+}
+
+#[test]
+fn a_refused_mode_cannot_be_entered_by_rebirth() {
+    let (mut b, id) = with_refused_mode();
+    grant(&mut b, id, false);
+    b.suicide(id, false, false);
+    b.unit_mut(id).rebirth.current.as_mut().unwrap().mode = 1;
+    b.tick_reborn(id, Fp::from(2));
+    assert_refusal(&b, id);
+}
+
 #[test]
 fn zero_is_not_a_departure_and_completion_is_strict() {
     let (mut b, id) = charged();

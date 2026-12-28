@@ -1088,8 +1088,14 @@ fn a_switch_can_start_the_state_again() {
             && slots.any(|ability| b.ability(ability).cast.active)
     });
     let mut alone = attack.clone();
+    let modes = &attack.unit(croissant).modes;
+    let first = modes[0].trigger.clone().unwrap();
+    let second = modes[1].trigger.clone().unwrap();
+    assert_ne!(first, second);
+    assert!(attack.trigger_target(&first).is_some());
+    assert!(attack.trigger_target(&second).is_none());
     let rows = states(&mut attack, croissant, &[switch_mode(Some(1), true)]);
-    assert_eq!(rows, ["2 -> -1", "-1 -> 2"]);
+    assert_eq!(rows, ["2 -> -1", "-1 -> 2", "2 -> 1"]);
     let casts = |b: &BattleController| {
         let unit = b.unit(croissant);
         let mut slots = unit.modes[unit.mode].ordered();
@@ -1098,6 +1104,15 @@ fn a_switch_can_start_the_state_again() {
             ability.cast.active && ability.cast.first
         })
     };
+    assert!(!casts(&attack));
+    assert!(attack.trigger_target(&second).is_none());
+    // Re-enter the old mode once its search is due. Its previous target still locks.
+    advance_until(&mut attack, |b| {
+        casts(b) && b.fixed_frame_cnt() >= b.trigger(&first).ticker.next
+    });
+    assert!(attack.trigger_target(&first).is_some());
+    let rows = states(&mut attack, croissant, &[switch_mode(Some(0), true)]);
+    assert_eq!(rows, ["2 -> -1", "-1 -> 2"]);
     assert!(casts(&attack));
     let enemies: Vec<_> = alone.enemies().map(|(id, _)| id).collect();
     for enemy in enemies {

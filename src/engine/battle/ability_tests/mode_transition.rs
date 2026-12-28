@@ -44,7 +44,7 @@ op 41c9ddd1 2 2147483823 1 2 0
             "831 7 effect 1481 1484",
         ]
     );
-    let (_, enemy) = b
+    let (pushed, enemy) = b
         .enemies()
         .find(|&(id, _)| b.instance_uid(id) == 1484)
         .unwrap();
@@ -59,6 +59,28 @@ op 41c9ddd1 2 2147483823 1 2 0
                 ..
             }
         )));
+    // seq 1015847–8: the push meets the left border, not a tile wall.
+    run_to(&mut b, 837);
+    assert_eq!(
+        b.enemy(pushed).state(),
+        Some(crate::engine::EnemyState::Unbalance)
+    );
+    run_to(&mut b, 838);
+    assert_eq!(
+        b.enemy(pushed).state(),
+        Some(crate::engine::EnemyState::Move)
+    );
+    // The sample is from P3, before the next P6 world-space round trip.
+    assert!(b.trace().unwrap().iter().any(|r| r.frame == 838
+        && matches!(
+            r.event,
+            Event::Tick {
+                uid: 1484,
+                state: 1,
+                position: (0xbeca3d71, 0x3f800000),
+                ..
+            }
+        )));
 }
 
 // 120-r2b:3. Re-entering IDLE interrupts or replaces the old attack before the new cast.
@@ -68,12 +90,32 @@ member 2147483881 char_4109_baslin 2 80 0 0 0 7
 member 2147483870 char_136_hsguma 2 90 0 0 1 7
 member 2147483882 char_135_halo 2 80 0 0 1 7
 member 2147483883 char_431_ashlok 2 80 0 0 0 7
+member 2147483869 char_108_silent 2 80 10070 0 1 7 uniequip_002_silent 3
 op 413ffff4 0 2147483881 5 6 3
 op 420bfff7 0 2147483870 4 8 3
 op 4289fff7 0 2147483882 4 6 0
 op 42bffff4 0 2147483883 4 4 0
 op 42c4776b 2 2147483882 4 6 0
+op 42e5fff2 0 2147483869 5 8 3
 ";
+
+#[test]
+fn halo_returns_to_idle_before_searching_when_the_previous_target_is_gone() {
+    let mut b = captured_battle(HALO);
+    run_to(&mut b, 3699);
+    // seq 331428–445: no search or cast between the restart and IDLE.
+    assert_eq!(
+        rows(&b, 357, 3698),
+        [
+            "3698 3 buff_off 357 30",
+            "3698 3 char_state 357 2 -1",
+            "3698 3 char_state 357 -1 2",
+            "3698 3 char_state 357 2 1",
+            "3699 3 char_state 357 1 2",
+            "3699 3 cast 357 390 8820021942",
+        ]
+    );
+}
 
 #[test]
 fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {

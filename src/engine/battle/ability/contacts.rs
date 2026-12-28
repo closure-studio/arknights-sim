@@ -122,22 +122,16 @@ impl BattleController {
     /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
     fn meet_border(&mut self, me: PartRef) {
         let map = &self.game().expect("units exist only in a game").stage().map;
-        let (wide, high) = (map.width as f32, map.height as f32);
-        let (x, y) = (wide * 0.5 - 0.5, high * 0.5 - 0.5);
-        // Its centre and half of its size: _up, _down, _left, _right, which meet in the corners.
-        let walls = [
-            ((x, high), (wide / 2. + 1., 0.5)),
-            ((x, -1.), (wide / 2. + 1., 0.5)),
-            ((-1., y), (0.5, high / 2. + 1.)),
-            ((wide, y), (0.5, high / 2. + 1.)),
-        ];
+        let walls = map.border();
         let shot = self.shot(me.projectile);
         let [x, y, _] = shot.position;
         let shapes = self.part_colliders(me);
         let out = shapes.iter().any(|shape| {
             let shape = shape.tilted(shot.tilt);
             let mut walls = walls.iter();
-            walls.any(|&((a, b), half)| meets(&shape, shot.facing, (a - x, b - y), half))
+            walls.any(|&((a, b), (w, h))| {
+                meets(&shape, shot.facing, (a - x, b - y), (w * 0.5, h * 0.5))
+            })
         });
         let own = Toucher::Part(me);
         let Some(watch) = self.contacts.iter_mut().find(|c| c.owner == own) else {
