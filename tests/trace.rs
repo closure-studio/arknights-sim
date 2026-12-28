@@ -928,17 +928,24 @@ fn gzip_replay_checks_members_count_and_each_failure() {
         failed.sort_unstable();
         passed.map(|passed| (passed, failed))
     };
-    let link = dir.with_extension("link");
-    std::os::unix::fs::symlink(&dir, &link).unwrap();
-    for root in [&dir, &link] {
-        // Neither hides the other.
+    // Neither hides the other.
+    let both = |root: &Path| {
         let (passed, failed) = run(root, 2).unwrap();
         assert_eq!((passed, failed.len()), (0, 2));
-        let root = root.display();
-        assert!(failed[0].starts_with(&format!("{root}/batch-0001/a.trace.gz: stage load failed")));
-        assert_eq!(failed[1], format!("{root}: expected 2 recordings, found 1"));
+        let file = root.join("batch-0001").join("a.trace.gz");
+        let load = format!("{}: stage load failed", file.display());
+        assert!(failed.iter().any(|f| f.starts_with(&load)));
+        let count = format!("{}: expected 2 recordings, found 1", root.display());
+        assert!(failed.contains(&count));
+    };
+    both(&dir);
+    #[cfg(unix)]
+    {
+        let link = dir.with_extension("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        both(&link);
+        fs::remove_file(link).unwrap();
     }
-    fs::remove_file(link).unwrap();
     let mut reference = Trace::parse("trace 3 other\nstage main_00-01\nrun seed=1\n").unwrap();
     let stage = Run::load(&data, "main_00-01", &prefabs, &reference.header.input).unwrap();
     let mut battle = BattleController::with_global_counter(1, 200);
