@@ -70,8 +70,15 @@ impl<'a> ResolvedSkill<'a> {
         s: &SkillParameters,
         data: Resolve<'_>,
     ) -> Result<Option<(Self, SkillConfig)>> {
-        // 452C2B0 / 2B6C734: retain the level data, but create no skill for an absent key.
+        let board = &s.board.blackboard;
+        // 2B6C7DC skips the component, but 2B5F088 still passes spData to Entity.Init.
         let Some(key) = s.prefab_key.as_deref().filter(|key| !key.is_empty()) else {
+            let sp = recovery(f, s, board, false)?;
+            f.check(
+                sp.max_sp() == 0,
+                "spData.spCost",
+                Data("require zero SP capacity without a skill component"),
+            );
             return Ok(None);
         };
         let path = format!("prefab {key}");
@@ -82,7 +89,6 @@ impl<'a> ResolvedSkill<'a> {
             .part
             .as_ref()
             .map_err(|why| f.below(&format!("{path} ")).reject_all(why))?;
-        let board = &s.board.blackboard;
         let recovery = recovery(f, s, board, part.fields.recover)?;
         let source = match recovery.kinds {
             1 => SpSource::Time,
@@ -209,6 +215,47 @@ fn crate_skill_data_survives_without_a_component_but_missing_assets_fail() {
         unreachable!()
     };
     assert_eq!(p.skill.as_ref().unwrap().prefab_key, None);
+    let beacon = Member {
+        character: "trap_709_cdbeacon".into(),
+        ..member.clone()
+    };
+    let row = data
+        .assemble(&LEVEL_INPUTS, UnitRef::Member(&beacon))
+        .unwrap();
+    let Parameters::Member(beacon) = row.parameters else {
+        unreachable!()
+    };
+    let sp = beacon.skill.unwrap().sp;
+    assert_eq!((sp.cost, sp.max_charge_time), (25, 1));
+    let mut missed = Vec::new();
+    let mut rejects = |reason: &'static str, change: &dyn Fn(&mut SkillParameters)| {
+        let mut bad = *p.clone();
+        change(bad.skill.as_mut().unwrap());
+        let (row, _) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, bad, &[]);
+        if !row
+            .unresolved
+            .iter()
+            .any(|e| e.to_string().contains(reason))
+        {
+            missed.push((reason, row.unresolved));
+        }
+    };
+    rejects("durationType:", &|s| s.duration_type = 7);
+    rejects("spData.spType:", &|s| s.sp.sp_type = 99);
+    rejects("spData.spCost: require nonnegative SP", &|s| s.sp.cost = -1);
+    rejects("spData.maxChargeTime:", &|s| s.sp.max_charge_time = -1);
+    rejects("spData.initSp:", &|s| s.sp.initial = -1);
+    rejects("spData.increment:", &|s| s.sp.increment = -1.);
+    rejects("spData.spCost: require zero SP capacity", &|s| {
+        s.sp = sp.clone()
+    });
+    assert!(missed.is_empty(), "missing refusals: {missed:?}");
+    let mut zero = *p.clone();
+    let skill = zero.skill.as_mut().unwrap();
+    skill.sp = sp;
+    skill.sp.cost = 0;
+    let (row, _) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, zero, &[]);
+    assert!(row.unresolved.is_empty(), "{:?}", row.unresolved);
     for key in ["", "missing_skill_asset"] {
         p.skill.as_mut().unwrap().prefab_key = Some(key.into());
         let (row, plan) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, *p.clone(), &[]);
