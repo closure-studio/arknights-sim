@@ -38,6 +38,7 @@ enum Condition {
     Alive(Target),
     CanAttack(Target),
     Character(Target),
+    CharacterOrTokenOrTrap(Target),
     Family(i32),
     SkillIndex(Target, i32, bool),
     HasSp(Target, Comparison, String, i32),
@@ -222,6 +223,16 @@ pub(in crate::parts) fn can_attack(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 
 pub(in crate::parts) fn character(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Character(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn character_or_token_or_trap(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    Ok(Box::new(Condition::CharacterOrTokenOrTrap(target(
+        o,
+        "_targetType",
+    )?)))
 }
 
 pub(in crate::parts) fn family(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -584,6 +595,10 @@ impl ActionNode for Condition {
             Self::Character(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id) && b.profession(id) & !639 == 0),
+            // 32DAD84 casts to Character, including its Token and Trap subclasses.
+            Self::CharacterOrTokenOrTrap(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_character(id)),
             // 32CD73C / 9A19A78
             Self::Family(mask) => s
                 .ability

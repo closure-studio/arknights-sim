@@ -37,6 +37,7 @@ pub(crate) trait AbilityRow: Fields {
         self.check_fp_override_if(key, |_| true)
     }
     fn check_fp_override_if(&self, key: &str, used: fn(f32) -> bool) -> Result<()>;
+    fn fire_break(&mut self, ratio: f32) -> Result<()>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -258,6 +259,10 @@ impl Row<'_> {
         let kind = self
             .damage("_damageType")?
             .ok_or_else(|| self.reject("_damageType", Abilities("require a main damage type")))?;
+        let ratio = self.real("_epDamageRatio")?;
+        if element == Some(crate::entity::Element::Fire) {
+            self.fire_break(ratio)?;
+        }
         Ok(BasicAttack {
             base: self.animated()?,
             kind,
@@ -272,7 +277,7 @@ impl Row<'_> {
             dynamic: self.truth("_useDynamicAttackType")?,
             deliver: !tiles && self.truth("_deliveryParaWhenReplaceActionNode")?,
             element,
-            ratio: self.real("_epDamageRatio")?,
+            ratio,
         })
     }
     fn heal(&mut self, ranged: bool) -> Result<heal::Heal> {

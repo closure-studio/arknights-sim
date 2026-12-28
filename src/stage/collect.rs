@@ -24,6 +24,7 @@ pub(super) fn templates<'a>(
         prefabs,
         keys: Vec::new(),
         next: 0,
+        fire: false,
     };
     for request in requests {
         match request {
@@ -42,7 +43,8 @@ pub(super) fn templates<'a>(
         }
     }
     shots.look_into(log, data, &mut wanted)?;
-    if wanted.is_empty() {
+    // 3019378: an attack can create its element hit without requesting any buffs.
+    if wanted.is_empty() && !shots.fire {
         return Ok(found);
     }
     for key in data.breaks.values().flat_map(|row| &row.buffs) {
@@ -68,6 +70,7 @@ struct Shots<'p> {
     prefabs: &'p PrefabData,
     keys: Vec<String>,
     next: usize,
+    fire: bool,
 }
 impl Shots<'_> {
     /// Adds the projectile `key`, if there is one.
@@ -132,6 +135,9 @@ impl Shots<'_> {
                 if let Some(nodes) = nodes(members) {
                     self.references(log, data, &nodes, names)?;
                 }
+                self.fire |= members
+                    .get("_elementDamageType")
+                    .is_some_and(|v| *v == crate::entity::Element::Fire as i32 || *v == "FIRE");
                 // A prefab has a number for it.
                 let listed = members.get("loadFromDB");
                 let key = if listed.is_some_and(|on| *on == true || *on == 1) {
@@ -169,6 +175,7 @@ fn only_fixed_grants_follow_buff_ids() {
         prefabs: &LEVEL_INPUTS,
         keys: Vec::new(),
         next: 0,
+        fire: false,
     };
     Log::load(|log| {
         let mut names = Vec::new();

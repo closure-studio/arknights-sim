@@ -432,6 +432,26 @@ impl Row<'_, '_, '_> {
 
 raw_fields!(Row<'_, '_, '_>);
 impl AbilityRow for Row<'_, '_, '_> {
+    fn fire_break(&mut self, ratio: f32) -> Checked<()> {
+        // 3018F84, 30192C8: only a positive assigned ratio appends the element hit.
+        let prefix = self.metadata("")?.prefix;
+        let board = self.sources.board;
+        let projected;
+        let board = if prefix.is_empty() {
+            board
+        } else {
+            projected = board.project(&prefix);
+            &projected
+        };
+        let ratio = crate::parts::buff::number(self.f, board, "ep_damage_ratio", ratio)?;
+        if ratio <= Fp::from(0) {
+            return Ok(());
+        }
+        if let Some(t) = &mut self.sources.templates {
+            t.read_break(crate::entity::Element::Fire, self.sources.user)?;
+        }
+        Ok(())
+    }
     fn check(&self, holds: bool, name: &'static str, rule: Rule) {
         self.f.check(holds, name, rule);
     }
