@@ -133,6 +133,8 @@ fn a_oneshot_animation_shares_the_cooldown_between_the_clips_it_plays() {
         *field(objects.find(|o| o[1] == ONESHOT).unwrap(), name) = value;
         edited(&[DEMON], "character", MELAN, &r)
     };
+    let (_root, retimed) = with("_fixAnimWhenCooldownSlow", json!(1));
+    assert_eq!(markers(&retimed), [28, 21]);
     let (_root, always) = with("_onlyPlayBeginAnimWhenFirstAttack", json!(0));
     assert_eq!(markers(&always), [28, 29]);
     let (_root, capped) = with("_maxAnimScale", json!("3f800000"));
@@ -141,18 +143,17 @@ fn a_oneshot_animation_shares_the_cooldown_between_the_clips_it_plays() {
     assert_eq!(markers(&silent), [21, 21]);
 }
 
-/// A clip that a longer cooldown would slow down while it plays (3116640) is refused.
 #[test]
-fn a_oneshot_animation_that_retimes_its_playing_clip_is_refused() {
+fn a_oneshot_animation_requires_a_boolean_retiming_flag() {
     let load = |prefabs| Run::load(&MIRROR, ID, prefabs, &input(&[(MELAN, 160, (2, 2), 1)]));
     assert!(load(&PREFABS).is_ok());
     let mut r = record("character", MELAN);
     let mut objects = r.as_array_mut().unwrap().iter_mut();
     let oneshot = objects.find(|o| o[1] == ONESHOT).unwrap();
-    *field(oneshot, "_fixAnimWhenCooldownSlow") = json!(1);
+    *field(oneshot, "_fixAnimWhenCooldownSlow") = json!(2);
     let (_root, prefabs) = edited(&[SLIME, SABER], "character", MELAN, &r);
     let error = load(&prefabs).err().unwrap().to_string();
     let field =
-        "ThreePartOneshotAnimation[8163500864054691301]._fixAnimWhenCooldownSlow: require 0";
+        "ThreePartOneshotAnimation[8163500864054691301]._fixAnimWhenCooldownSlow: require 0 or 1";
     assert!(error.contains(field), "{error}");
 }
