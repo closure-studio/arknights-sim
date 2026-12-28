@@ -24,6 +24,31 @@ fn attack_speed(b: &BattleController, id: InstanceId) -> Fp {
     b.unit(id).get(Attribute::AttackSpeed)
 }
 
+/// Reset clears the cursor (3065714); the first pick increments it before indexing (3066C24).
+#[test]
+fn loop_group_restarts_on_reattach_but_not_on_interrupt() {
+    let (mut b, id, target) = both();
+    let from = (Character, "char_2024_chyue", "AbilityRandomGroup");
+    let group = attach(&mut b, id, from, &[]);
+    let draws = b.random_imp().drawn;
+    let pick = |b: &mut BattleController, expected: &str| {
+        cast(b, &group, target);
+        let active = b.ability(&group).children.iter().filter_map(|(child, _)| {
+            let child = b.ability(child);
+            child.cast.active.then_some(child.meta.name.as_ref())
+        });
+        assert_eq!(active.collect::<Vec<_>>(), [expected]);
+        assert_eq!(b.random_imp().drawn, draws);
+        assert!(b.interrupt_ability(&group));
+    };
+    pick(&mut b, "Attack_B");
+    let mut kept = b.clone();
+    b.detach_ability(&group);
+    b.attach_ability(&group, id, false);
+    pick(&mut kept, "Attack_A");
+    pick(&mut b, "Attack_B");
+}
+
 /// 311B2A8: enemy_8011_mcndog attacks faster, at most once, from its second cast on the same target on. A cast on
 /// another one ends that.
 #[test]

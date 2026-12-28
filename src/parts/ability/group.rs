@@ -889,6 +889,7 @@ impl Plan for Random {
         }
     }
     fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
+        jobs_mut(b, a).next = 0; // 3065714
         let count = b.ability(a).children.len();
         let limit = b
             .board(Some(&b.ability(a).board))

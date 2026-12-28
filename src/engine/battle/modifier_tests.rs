@@ -638,6 +638,71 @@ fn a_modifier_keeps_its_first_reason_and_can_ignore_some() {
     assert_eq!(wrapped.final_delta(), Fp::from(0));
 }
 
+fn spot_strikes(
+    b: &mut BattleController,
+    spot: InstanceId,
+    target: InstanceId,
+    rate: i32,
+) -> CancelReason {
+    let attack = b.unit(spot).modes[0].attack.clone().unwrap();
+    b.interrupt_ability(&attack);
+    b.reset_cooldown(&attack, false);
+    b.overwrite_raw(spot, Attribute::HitratePhysical, Fp::from(rate), true);
+    let taken = brought(b, target, &[UnitEvent::TakeDamage]);
+    assert!(b.cast_on(&attack, Some(target), None, true));
+    assert!(b.spell(&attack));
+    let Some(Arg::Modifier(hit)) = taken.lock().unwrap().pop() else {
+        panic!("expected a melee hit");
+    };
+    hit.cancel_reason()
+}
+
+/// 27C46C8 cancels before Evade can roll or notify the target (31D8CDC–31D8EAC).
+#[test]
+fn accuracy_failure_is_not_an_evasion() {
+    let (mut b, spot) = super::buff_tests::crowd();
+    let target = b.blocked_by(spot)[0];
+    let evade = super::node_tests::shipped_act("evade_physical", "Evade").with("prob", 1.);
+    b.put(
+        target,
+        None,
+        passive("evade", BuffEvent::TakeDamage, vec![evade]),
+    );
+    for (rate, reason, evades) in [(1, CancelReason::Miss, 1), (0, CancelReason::HitFailed, 0)] {
+        let mut b = b.clone();
+        let evaded = brought(&mut b, target, &[UnitEvent::EvadeDamage]);
+        let hp = b.unit(target).hp;
+        let before = b.random_imp().drawn;
+        assert_eq!(spot_strikes(&mut b, spot, target, rate), reason);
+        assert_eq!(b.unit(target).hp, hp);
+        assert_eq!(b.random_imp().drawn - before, evades);
+        assert_eq!(evaded.lock().unwrap().len(), evades as usize);
+    }
+}
+
+/// 29D0578 checks ignoreMissFlag only for MISS; 29D04E8 checks the reason mask independently.
+#[test]
+fn accuracy_failure_is_bypassed_by_its_reason_mask_but_not_ignore_miss() {
+    let (b, spot) = super::buff_tests::crowd();
+    let target = b.blocked_by(spot)[0];
+    let physical = DamageType::mask(Some(DamageType::Physical));
+    let failed = 1 << CancelReason::HitFailed as u32;
+    for (miss, cancel, reason) in [
+        (physical, 0, CancelReason::HitFailed),
+        (0, 0, CancelReason::HitFailed),
+        (0, failed, CancelReason::None),
+    ] {
+        let mut b = b.clone();
+        does(&mut b, target, BuffEvent::ApplyingModifier, move |_, s| {
+            s.modifier.ignore_miss = miss;
+            s.modifier.ignore_cancel = cancel;
+        });
+        let hp = b.unit(target).hp;
+        assert_eq!(spot_strikes(&mut b, spot, target, 0), reason);
+        assert_eq!(b.unit(target).hp < hp, reason == CancelReason::None);
+    }
+}
+
 /// 31D8E68: an evasion of a hit that ignores its misses is none, and nobody hears of one.
 #[test]
 fn a_hit_that_ignores_its_misses_is_not_evaded() {
