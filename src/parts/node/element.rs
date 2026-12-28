@@ -5,7 +5,7 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Blackboard, Fp, Modifier, ObjectPtr};
 use crate::entity::{ELEMENT_NAMES, ELEMENTS, Element};
 use crate::read::Rule::Data;
-use crate::read::{Object, Result};
+use crate::read::{Object, Result, Unused};
 
 /// What a unit can have, as a share of its maximum HP.
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +173,195 @@ impl ActionNode for ApplyFixedElementDamage {
         }
         battle.apply_modifier(target, &mut damage, false);
         true
+    }
+}
+
+#[derive(Debug)]
+enum EpPower {
+    Fixed {
+        key: Option<String>,
+        fallback: f32,
+        scale: Option<String>,
+    },
+    Attack {
+        ratio: Option<String>,
+        host: bool,
+    },
+}
+
+/// ApplyElementDamage 32337A4. Unlike ApplyFixedElementDamage the element is static here.
+#[derive(Debug)]
+struct ApplyElementDamage {
+    element: Element,
+    source: Option<ActionTargetType>,
+    target: ActionTargetType,
+    power: EpPower,
+    environment: bool,
+}
+
+pub(in crate::parts) fn apply_element_damage(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    if site.preprocess {
+        return Err(node.reject(
+            "$type",
+            Data("require ApplyElementDamage without projectile preprocessing"),
+        ));
+    }
+    if node.bool("_loadElementTypeFromBb")? {
+        return Err(node.reject(
+            "_loadElementTypeFromBb",
+            Data("require a static element; a mutable board can select an unloaded break"),
+        ));
+    }
+    let element = one_of(
+        node,
+        "_elementDamageType",
+        &ELEMENT_NAMES,
+        Data("require an ElementType"),
+    )?;
+    if element != Element::Fire {
+        return Err(node.reject(
+            "_elementDamageType",
+            Data("require FIRE for ApplyElementDamage"),
+        ));
+    }
+    let source = if node.bool("_noSource")? {
+        node.ignore(Unused::Native, &["_sourceType"]);
+        None
+    } else {
+        Some(target(node, "_sourceType")?)
+    };
+    let target = target(node, "_targetType")?;
+    let environment = node.bool("_isEnvElementDamage")?;
+    let key = |n: &mut Object<'_>, field| -> Result<Option<String>> {
+        let key = optional_key(n, field)?;
+        if let Some(k) = &key {
+            n.judge(|f| crate::parts::buff::number(f, site.board, k, 0.))?;
+        }
+        Ok(key)
+    };
+    let power = if node.bool("_isFixedEpDamage")? {
+        node.ignore(
+            Unused::Native,
+            &[
+                "_epDamageScale",
+                "_multiplyWithBuffValidStackCnt",
+                "_forceUseProjectileCachedAtk",
+                "_baseOnHostAtk",
+            ],
+        );
+        let fallback = node.float("_fixedEpDamage")?;
+        if !crate::parts::buff::in_range(fallback) {
+            return Err(node.reject("_fixedEpDamage", Data("require binary32 within FP range")));
+        }
+        EpPower::Fixed {
+            key: key(node, "_fixedEpDamageKey")?,
+            fallback,
+            scale: key(node, "_fixedEpDamageScale")?,
+        }
+    } else {
+        node.ignore(
+            Unused::Native,
+            &["_fixedEpDamageKey", "_fixedEpDamage", "_fixedEpDamageScale"],
+        );
+        if node.bool("_multiplyWithBuffValidStackCnt")? {
+            return Err(node.reject(
+                "_multiplyWithBuffValidStackCnt",
+                Data("require damage independent of valid stacks"),
+            ));
+        }
+        if node.bool("_forceUseProjectileCachedAtk")? {
+            return Err(node.reject(
+                "_forceUseProjectileCachedAtk",
+                Data("require live attack without projectile cache"),
+            ));
+        }
+        EpPower::Attack {
+            ratio: key(node, "_epDamageScale")?,
+            host: node.bool("_baseOnHostAtk")?,
+        }
+    };
+    // 3233FA0 selects the FP overload with the same source.atk, not an enemy host lookup.
+    node.ignore(
+        Unused::Native,
+        &["_baseOnEnemyHostAtk", "_buffKey", "_buffSourceType"],
+    );
+    site.t.read_break(element, site.user)?;
+    Ok(Box::new(ApplyElementDamage {
+        element,
+        source,
+        target,
+        power,
+        environment,
+    }))
+}
+
+impl ActionNode for ApplyElementDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        4 // EP_DAMAGE, 32335B8
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        me: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let source = self
+            .source
+            .and_then(|who| battle.action_target(snapshot, who));
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        if source.is_none() && self.source.is_some() {
+            return false;
+        }
+        // 3233A0C / 3233B3C: the previous value belongs to the node, not to the buff.
+        let saved = |battle: &mut BattleController, key: &str, initial| {
+            let input = battle.board(board).number(key);
+            let value = me.value(battle, initial);
+            if let Some(n) = input {
+                *value = Fp::from_float(n);
+            }
+            *value
+        };
+        let zero = Fp::from(0);
+        let value = match &self.power {
+            EpPower::Fixed {
+                key,
+                fallback,
+                scale,
+            } => {
+                let base = key.as_ref().map_or_else(
+                    || Fp::from_float(*fallback),
+                    |k| battle.fp(board, k, *fallback),
+                );
+                let resisted = battle.unit(target).resisted_element(base.max(zero));
+                scale
+                    .as_ref()
+                    .map_or(resisted, |k| resisted * saved(battle, k, Fp::from(1)))
+            }
+            EpPower::Attack { ratio, host } => {
+                let ratio = ratio.as_ref().map_or(zero, |k| saved(battle, k, zero));
+                let atk = match source {
+                    Some(id) if *host => battle.host_attack(id).unwrap_or(zero),
+                    Some(id) => battle.unit(id).atk(),
+                    None => zero,
+                };
+                battle.unit(target).resisted_element(atk * ratio)
+            }
+        };
+        let mut damage = battle.element_damage(value, self.element, source, target);
+        if self.environment {
+            damage.flags |= Modifier::IS_ENVIRONMENT_ELEMENT_DAMAGE;
+        }
+        battle.apply_modifier(target, &mut damage, false)
     }
 }
 
