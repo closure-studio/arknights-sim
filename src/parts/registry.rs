@@ -840,6 +840,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("SetAtkScaleAsHostBasedFixed", ability::host_scale),
     ("ThreePartChannelingAnimation", ability::channeling),
     ("ThreePartOneshotAnimation", ability::oneshot),
+    ("UberAnimationEffectEmitter", ability::uber_animation),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
     ("UpdateHealScaleByTraitData", ability::trait_heal),
     ("BuffToCastTargets", ability::cast_targets),

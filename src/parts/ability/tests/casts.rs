@@ -67,6 +67,83 @@ fn mounted_oneshot_retimes_only_a_slowing_cast() {
     assert!(error.to_string().contains(fix), "{error}");
 }
 
+/// 3136A6C, 3136E14, 31375A4: the loop survives interruption but not reattachment.
+#[test]
+fn emitter_advances_only_on_a_matching_cast() {
+    let from = (Enemy, "enemy_2046_smwar", "MeleeAttack");
+    let (mut b, id, target) = both();
+    b.unit_mut(id).clips = Shipped::clips(from.1);
+    let a = attach(&mut b, id, from, &[]);
+    let count = b.random_imp().drawn;
+    for name in ["Attack_A", "Attack_B", "Attack_A"] {
+        cast(&mut b, &a, target);
+        assert_eq!(
+            b.unit(id).playback.as_ref().unwrap().face.name.as_ref(),
+            name
+        );
+        b.interrupt_ability(&a);
+    }
+    b.detach_ability(&a);
+    b.attach_ability(&a, id, false);
+    cast(&mut b, &a, target);
+    assert_eq!(
+        b.unit(id).playback.as_ref().unwrap().face.name.as_ref(),
+        "Attack_A"
+    );
+    assert_eq!(b.random_imp().drawn, count);
+}
+
+/// 30196CC precedes 3136EE4. Attack is the key, Attack_1 the first raw timeline.
+#[test]
+fn emitter_draws_after_hit_rate_and_compares_keys_not_raw_names() {
+    let from = (Enemy, "enemy_5076_izdoc", "MeleeAttack");
+    let class = "UberAnimationEffectEmitter";
+    let (mut b, id, target) = both();
+    b.unit_mut(id).clips = Shipped::clips(from.1);
+    b.overwrite_raw(id, Attribute::HitratePhysical, Fp::from_float(0.5), true);
+    let a = attach(&mut b, id, from, &[]);
+    let mut expected = b.random_imp().clone();
+    let trivial = b.random_trivial().drawn;
+    for _ in 0..6 {
+        let miss = !expected.dice(0.5).hit;
+        let index = expected.range_int(0, 3) as usize;
+        cast(&mut b, &a, target);
+        assert_eq!(b.ability(&a).missed, miss);
+        assert_eq!(
+            b.unit(id).playback.as_ref().unwrap().face.name.as_ref(),
+            ["Attack_2", "Attack_3", "Attack_1"][index]
+        );
+        b.interrupt_ability(&a);
+        assert_eq!(b.random_imp().drawn, expected.drawn);
+        assert_eq!(b.random_trivial().drawn, trivial);
+    }
+    b.overwrite_raw(id, Attribute::HitratePhysical, Fp::from(1), true);
+    for (field, value, name) in [
+        ("_sourceAnimKey", json!("Attack_1"), "Attack_1"),
+        ("_replaceGroup", json!([]), "Attack_1"),
+        ("_replaceGroup", json!([["Attack_3", [], []]]), "Attack_3"),
+    ] {
+        let own = changed(from, class, &[(field, value)]);
+        let a = attach_of(&own, &mut b, id, from, &[]);
+        cast(&mut b, &a, target);
+        assert_eq!(
+            b.unit(id).playback.as_ref().unwrap().face.name.as_ref(),
+            name
+        );
+        b.interrupt_ability(&a);
+        assert_eq!(b.random_imp().drawn, expected.drawn);
+    }
+    for (field, value) in [
+        ("_loopType", 2),
+        ("_convertCastEndToAttachFinish", 1),
+        ("_recalculatePlaybackSpeed", 1),
+    ] {
+        let own = changed(from, class, &[(field, json!(value))]);
+        let bad = own.ability(from.0, from.1, from.2).err().unwrap();
+        assert!(bad.to_string().contains(field), "{bad}");
+    }
+}
+
 fn attack_speed(b: &BattleController, id: InstanceId) -> Fp {
     b.unit(id).get(Attribute::AttackSpeed)
 }
