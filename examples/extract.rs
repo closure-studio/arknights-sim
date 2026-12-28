@@ -1331,7 +1331,7 @@ fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
 
 /// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
 /// target, and the actions of that call (33776C4) are the only such list before the next effect of the
-/// ability, within a list from before this one.
+/// ability, within none or a list of the step from before this one (3377290).
 fn passive(
     b: &Battle,
     effect: &Row,
@@ -1350,7 +1350,13 @@ fn passive(
     let mut effects = b.rows("effect").iter();
     let next = effects.find(|row| row.seq() > effect.seq() && of(row, 5));
     let lists = b.rows("list57");
-    let lists = &lists[lists.partition_point(|row| row.seq() < effect.seq())..];
+    let (outer, lists) = lists.split_at(lists.partition_point(|row| row.seq() < effect.seq()));
+    let around = |id: u64| {
+        let outer = outer
+            .binary_search_by_key(&id, Row::seq)
+            .map(|at| &outer[at]);
+        outer.is_ok_and(|row| row.at() == effect.at() && row.num::<u64>(5).ok() == Some(id))
+    };
     let lists = lists.iter().take_while(|row| {
         row.at() == effect.at() && in_battle(row) && next.is_none_or(|next| row.seq() < next.seq())
     });
@@ -1361,7 +1367,7 @@ fn passive(
     let proof = json!([2, apply, class, ability, uid, target, 0, ability]);
     let proved = lists.next().is_some_and(|row| {
         row.num::<u64>(5).ok() == Some(row.seq())
-            && row.num::<u64>(6).is_ok_and(|parent| parent < effect.seq())
+            && row.num::<u64>(6).is_ok_and(|id| id == 0 || around(id))
             && row.slice(7..15).ok() == Some(proof)
             && row.num::<u32>(16).ok() == Some(0x33776c4)
     });
@@ -1791,17 +1797,23 @@ impl<'a> Calls<'a> {
         Ok(())
     }
 
-    /// CheckExecute (33771BC) lets a node run always, or if the previous one has succeeded or failed. One
-    /// that does not run (33774D4) has no `return57`.
-    fn gate(&mut self, b: &Battle, row: &Row) -> Result<()> {
+    /// CheckExecute (33771BC) follows the row of its `node` with no other, and lets it run always, or if the
+    /// previous one has succeeded or failed. One that does not run (33774D4) has no `return57`.
+    fn gate(&mut self, b: &Battle, node: Option<&Row>, row: &Row) -> Result<()> {
+        let one = "expected the gate of a node right after it, and only one";
+        let node = node.ok_or_else(|| row.error(one))?;
         let name = row.slice(5..7)?;
-        let call = self.0.last().map(|&(call, _)| call);
-        let call = call.filter(|call| call.kind() == "node57" && json!(call.0[5..7]) == name);
-        let Some(call) = call else {
+        let message = format!("expected whether the node of seq {} runs", node.seq());
+        row.check(
+            row.seq() == node.seq() + 1 && row.at() == node.at() && node.slice(5..7)? == name,
+            &message,
+        )?;
+        let call = self.0.last().filter(|(call, _)| call.seq() == node.seq());
+        if call.is_none() {
             return Ok(());
-        };
+        }
         let runs = row.num::<u8>(8)?;
-        let expected = match (row.num::<u8>(7)?, call.num::<u8>(9)?) {
+        let expected = match (row.num::<u8>(7)?, node.num::<u8>(9)?) {
             (0, 0 | 1) => Some(1),
             (1, previous @ (0 | 1)) => Some(previous),
             (2, previous @ (0 | 1)) => Some(1 - previous),
@@ -1809,13 +1821,7 @@ impl<'a> Calls<'a> {
         };
         let returns =
             || (b.rows("return57").iter()).any(|end| end.slice(5..7).ok().as_ref() == Some(&name));
-        row.check(
-            row.seq() == call.seq() + 1
-                && row.at() == call.at()
-                && expected == Some(runs)
-                && (runs == 1 || !returns()),
-            format_args!("expected whether the node of seq {} runs", call.seq()),
-        )?;
+        row.check(expected == Some(runs) && (runs == 1 || !returns()), message)?;
         if runs == 0 {
             self.0.pop();
         }
@@ -1874,6 +1880,8 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     ];
     let mut records = Vec::new();
     let mut calls = Calls::default();
+    // The last one, until its gate comes.
+    let mut node = None;
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
     let mut enemies = HashSet::new();
@@ -1888,8 +1896,11 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     units.entry(row.num(5)?).or_default().hears(row)?;
                 }
             }
-            "node57" => calls.enter(row)?,
-            "gate57" => calls.gate(b, row)?,
+            "node57" => {
+                calls.enter(row)?;
+                node = Some(row);
+            }
+            "gate57" => calls.gate(b, node.take(), row)?,
             "return57" | "childOut57" => calls.leave(row)?,
             // Both attack groups report their own slot only after their chosen child starts.
             "castSlot"
@@ -3840,8 +3851,8 @@ mod tests {
         for (from, to, expected) in [
             // It follows a node that has failed, so its condition cannot let it run.
             ("2,1,0]", "2,1,1]", gate),
-            ("1007503,2", "1007503,1", within),
-            ("1007503,2", "1007500,2", within),
+            ("1007503,2", "1007503,1", gate),
+            ("1007503,2", "1007500,2", gate),
             ("2,1,0]", "2,1,2]", gate),
             ("2143,3", "2143,5", gate),
             ("1007511", "1007512", gate),
@@ -3888,6 +3899,29 @@ mod tests {
             }
         }
         assert_eq!(wrong, [""; 0]);
+    }
+
+    /// Between 33774C0 and 33774D4, CheckExecute runs once and writes no row.
+    #[test]
+    fn a_node_has_one_gate() {
+        let expected = "expected the gate of a node right after it, and only one";
+        let node = r#"[1007510,7,2143,3,"node57",1007503,2,"TriggerAbility",41,0,63,1224,1224]"#;
+        let gate = r#"[1007511,7,2143,3,"gate57",1007503,2,1,0]"#;
+        let again = gate.replace("1007511", "1007512");
+        // Of a node that nothing follows, too.
+        let other = node.replace("TriggerAbility", "ApplyBuff");
+        assert_eq!(projected(2143, &[&other, gate]).unwrap(), "F 2143\n");
+        let changes = [
+            (0..0, "", "", expected),
+            (2..3, "2,1,0]", "2,0,0]", expected),
+            (2..3, "2,1,0]", "2,2,1]", expected),
+        ];
+        let wrong = [
+            unrefused(&[node, gate, &again], &changes),
+            unrefused(&[&other, gate, &again], &changes),
+            unrefused(&[gate], &changes[..1]),
+        ];
+        assert_eq!(wrong.concat(), [""; 0]);
     }
 
     #[test]
@@ -4737,6 +4771,7 @@ mod tests {
     fn a_passive_takes_effect_on_the_target_of_its_own_actions() {
         let shot = [
             r#"[985042,7,2760,5,"abilityIn","DoAttach",1396,289,82,0,0,"0"]"#,
+            r#"[988025,7,2814,3,"list57",988025,0,4,0,"projectile_crossbow",1398,1384,1396,0,266,1398,53966532]"#,
             r#"[988035,7,2814,3,"effect",289,1396,1396]"#,
             r#"[988048,7,2814,3,"list57",988048,988025,2,"DoApplyActionsOnTarget","TriggerWhenTakenDamageAbility",289,1396,1396,0,289,1398,53966532]"#,
         ];
@@ -4746,7 +4781,9 @@ mod tests {
         );
         let rows = [
             r#"[62465,1,810,5,"abilityIn","DoAttach",117,116,20,0,0,"0"]"#,
+            r#"[63236,1,825,7,"list57",63236,0,2,"DoApplyActionsOnTarget","MeleeAttack",109,111,117,0,109,0,53966532]"#,
             r#"[63240,1,825,7,"effect",116,117,117]"#,
+            r#"[63242,1,825,7,"list57",63242,63236,1,0,"modify_sp[start]",118,117,117,118,116,0,41196724]"#,
             r#"[63253,1,825,7,"list57",63253,63236,2,"DoApplyActionsOnTarget","TriggerWhenTakenDamageAbility",116,117,117,0,116,0,53966532]"#,
         ];
         assert_eq!(projected(825, &rows).unwrap(), "F 825\n7 effect 117 117\n");
@@ -4756,15 +4793,14 @@ mod tests {
             (0, "117,116", "117,115"),
             (0, "DoAttach", "DoDetach"),
             (0, "62465", "63241"),
-            (2, "TakenDamage", "DealDamage"),
-            (2, "OnTarget", "OnTile"),
-            (2, "116,117,117", "115,117,117"),
-            (2, "116,117,117", "116,118,117"),
-            (2, "116,117,117", "116,117,118"),
-            (2, "0,116,0", "0,115,0"),
-            (2, "825,7", "825,9"),
-            (2, "63253,63236", "63252,63236"),
-            (2, "63253", "63239"),
+            (4, "TakenDamage", "DealDamage"),
+            (4, "OnTarget", "OnTile"),
+            (4, "116,117,117", "115,117,117"),
+            (4, "116,117,117", "116,118,117"),
+            (4, "116,117,117", "116,117,118"),
+            (4, "0,116,0", "0,115,0"),
+            (4, "825,7", "825,9"),
+            (4, "63253,63236", "63252,63236"),
         ] {
             let other = rows[at].replace(from, to);
             assert_ne!(other, rows[at]);
@@ -4772,24 +4808,36 @@ mod tests {
             rows[at] = &other;
             refused(&rows, expected);
         }
-        refused(&rows[..2], expected);
+        refused(&rows[..4], expected);
         refused(&rows[1..], expected);
+        let before = rows[4].replace("63253", "63239");
+        refused(&[&rows[..2], &[&before], &rows[2..4]].concat(), expected);
         // An ability that casts at any time is none.
         let cast = r#"[62500,1,811,3,"castSlot",117,0,116,20,["attack"],"MeleeAttack"]"#;
-        refused(&[rows[0], cast, rows[1], rows[2]], expected);
+        let own = r#"[62501,1,811,3,"cast",116,"MeleeAttack",117,111,1,1,811,"0"]"#;
+        let end = r#"[62600,1,815,3,"castEnd",116,117,0,0,"0",1,"0"]"#;
+        refused(&[&[rows[0], cast, own, end], &rows[1..]].concat(), expected);
         // One list is of one effect.
-        let early = rows[1].replace("63240", "63241");
-        refused(&[rows[0], rows[1], &early, rows[2]], expected);
-        let late = rows[1].replace("63240", "63254");
+        let early = rows[2].replace("63240", "63241");
+        refused(&[&rows[..3], &[&early], &rows[3..]].concat(), expected);
+        let late = rows[2].replace("63240", "63254");
         refused(&[&rows[..], &[&late]].concat(), "seq 63254 effect");
-        let twice = rows[2].replace("63253", "63254");
+        let twice = rows[4].replace("63253", "63254");
         refused(&[&rows[..], &[&twice]].concat(), expected);
         // The list runs within one from before the effect, or none, and OnCastOnTarget has called it.
         let changes = [
-            (2..3, "63253,63236", "63253,63253", expected),
-            (2..3, "63253,63236", "63253,63242", expected),
-            (2..3, "53966532", "41196724", expected),
-            (2..3, ",53966532]", "]", expected),
+            (4..5, "63253,63236", "63253,63253", expected),
+            (4..5, "63253,63236", "63253,63242", expected),
+            (4..5, "53966532", "41196724", expected),
+            (4..5, ",53966532]", "]", expected),
+        ];
+        assert_eq!(unrefused(&rows, &changes), [""; 0]);
+        // Runs nest by calls (3377290), so the outer one is a list of the same step.
+        let changes = [
+            (4..5, "63253,63236", "63253,62465", expected),
+            (4..5, "63253,63236", "63253,63235", expected),
+            (1..2, "63236,0", "63235,0", expected),
+            (1..2, "825,7", "825,5", expected),
         ];
         assert_eq!(unrefused(&rows, &changes), [""; 0]);
     }
