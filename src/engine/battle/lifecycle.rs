@@ -117,7 +117,17 @@ impl BattleController {
 
     /// BObject.SetDisappeared 273BBA8.
     pub(crate) fn set_disappeared(&mut self, id: InstanceId, on: bool) {
-        if self.instance_uid(id) == 0 || self.unit(id).disappeared == on {
+        if self.instance_uid(id) == 0 {
+            return;
+        }
+        // PreviewCursor.OnDisappearChanged 2C0520C has no entity callbacks.
+        if let Some(preview) = self.any_preview_mut(id) {
+            if preview.disappeared != on {
+                preview.disappeared = on;
+            }
+            return;
+        }
+        if self.unit(id).disappeared == on {
             return;
         }
         // Entity.OnBeforeDisappearChanged 27C0630.
