@@ -283,25 +283,6 @@ impl Row {
         .ok_or_else(|| self.error(format_args!("field {i}: expected two u32 words")))
     }
 
-    /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
-    fn counts(&self) -> Result<SchedulerCounts> {
-        let c = self.nine(self.0.len() - 1)?;
-        self.check(
-            c[2] == 0 && c[6].checked_add(c[7]) == Some(c[5]),
-            format_args!("counts {c:?}: expected block = 0 and killed + validMissed = finished"),
-        )?;
-        let slot = |i: usize| {
-            u32::try_from(c[i]).map_err(|_| self.error(format_args!("counts {c:?}: slot {i}")))
-        };
-        Ok(SchedulerCounts {
-            wave_enemies: slot(0)? as usize,
-            final_enemies: slot(1)? as usize,
-            spawned_enemies_cnt: slot(3)?,
-            spawned_waves_cnt: slot(4)?,
-            finished_enemies_cnt: slot(5)?,
-        })
-    }
-
     fn nine(&self, i: usize) -> Result<[i64; 9]> {
         let values = self.get(i)?.as_array();
         let ints = values.and_then(|v| v.iter().map(Value::as_i64).collect::<Option<Vec<_>>>());
@@ -378,6 +359,42 @@ impl Battle {
             "expected FinishGame, tickEnd and end in order on the final frame",
         )?;
         Ok(start.seq() + 1..last.seq())
+    }
+
+    /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
+    fn counts(&self, row: &Row) -> Result<SchedulerCounts> {
+        let c = row.nine(row.0.len() - 1)?;
+        // 2A36748-2A367F8: the exit of a harmful summoned enemy raises validMissed alone.
+        let finishes = self.rows("OnFinish").iter();
+        let summoned = finishes
+            .take_while(|finish| finish.seq() < row.seq())
+            .filter(|finish| finish.0.get(6) == Some(&json!(1)) && self.harmful_summon(finish))
+            .count() as i64;
+        row.check(
+            c[2] == 0 && c[6].checked_add(c[7]) == c[5].checked_add(summoned),
+            format_args!(
+                "counts {c:?}: expected block = 0 and killed + validMissed = finished + {summoned} summoned"
+            ),
+        )?;
+        let slot = |i: usize| {
+            u32::try_from(c[i]).map_err(|_| row.error(format_args!("counts {c:?}: slot {i}")))
+        };
+        Ok(SchedulerCounts {
+            wave_enemies: slot(0)? as usize,
+            final_enemies: slot(1)? as usize,
+            spawned_enemies_cnt: slot(3)?,
+            spawned_waves_cnt: slot(4)?,
+            finished_enemies_cnt: slot(5)?,
+        })
+    }
+
+    /// EnemyOptions of the unit of this row: isSummon, and not unharmful.
+    fn harmful_summon(&self, row: &Row) -> bool {
+        let mut created = self.rows("CreateEnemy").iter();
+        created
+            .find(|create| create.0.get(5) == row.0.get(5))
+            .and_then(|create| create.0.get(12))
+            .is_some_and(|options| options[0] == 0 && options[5] == 1)
     }
 
     fn one(&self, kind: &str) -> Result<&Row> {
@@ -1352,13 +1369,10 @@ fn selected_attack<'a>(
     {
         return Ok(false);
     }
-    // A reentrant cast starts just before the previous pair returns (120-r2a.4 #441574).
+    // A reentrant cast starts just before the previous pair returns (120-r2a.4 #441574). That was of the
+    // child of the cast before, which can be another one (30AB5C8-30AB654).
     let after = if let Some((own, sub)) = pending.last() {
-        if own.at() != group.at()
-            || own.get(5)? != parent
-            || sub.get(5)? != child
-            || sub.seq() < own.seq()
-        {
+        if own.at() != group.at() || own.get(5)? != parent || sub.seq() < own.seq() {
             return Ok(false);
         }
         sub.seq()
@@ -2953,7 +2967,7 @@ fn spawn_records(
             prefab_key: spawn.key.clone(),
             route_index,
             position: spawn.position,
-            counts: after.counts()?,
+            counts: b.counts(after)?,
         })?);
     }
 
@@ -3000,7 +3014,7 @@ fn finish_records(b: &Battle, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
             records.push(finish.record(Event::Death {
                 uid,
                 position,
-                counts: finish.counts()?,
+                counts: b.counts(finish)?,
             })?);
             continue;
         }
@@ -3025,7 +3039,7 @@ fn finish_records(b: &Battle, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
         records.push(after.record(Event::Finish {
             uid,
             position,
-            counts: after.counts()?,
+            counts: b.counts(after)?,
             life,
         })?);
     }
@@ -3070,7 +3084,7 @@ fn recycle_records(b: &Battle, start: &Row, spawns: &HashMap<u32, Spawn>) -> Res
         )?;
         records.push(after.record(Event::Recycle {
             uid,
-            counts: after.counts()?,
+            counts: b.counts(after)?,
         })?);
     }
     Ok(records)
@@ -3134,7 +3148,7 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     records.push(end.record(Event::FinishGame {
         result,
         life: end.life(7)?,
-        counts: end.counts()?,
+        counts: b.counts(end)?,
     })?);
 
     // Stable: a damage and its cancel share one row.
@@ -4261,6 +4275,48 @@ mod tests {
         let text = projected(1442, &rows).unwrap();
         assert_eq!(text.matches("cast_end 590").count(), 4);
         refused(&rows[..10], "without a child");
+    }
+
+    /// 30AB5C8-30AB654: each cast of the group takes the first child that accepts, so the pair that ends
+    /// around a reentrant cast can be of another child (120-r2b.8).
+    #[test]
+    fn a_reentrant_selection_can_take_another_child() {
+        let rows = [
+            r#"[1114515,8,2817,7,"castSlot",1391,0,110,21,[],"MeleeAttack"]"#,
+            r#"[1114518,8,2817,7,"cast",110,"MeleeAttack",1391,1406,0,1,2817,"12025908224"]"#,
+            r#"[1114519,8,2817,7,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1114720,8,2832,7,"effect",110,1391,1406]"#,
+            r#"[1115650,8,2901,7,"castSlot",1391,0,111,22,[],"RangedAttack"]"#,
+            r#"[1115651,8,2901,7,"cast",111,"RangedAttack",1391,1408,0,1,2901,"12025908224"]"#,
+            r#"[1115652,8,2901,7,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1115653,8,2901,7,"castEnd",109,1391,0,0,"11264",1,"12025908224"]"#,
+            r#"[1115654,8,2901,7,"castEnd",110,1391,0,0,"11264",1,"0"]"#,
+            r#"[1115923,8,2916,7,"effect",111,1391,1408]"#,
+            r#"[1116947,8,2985,7,"castSlot",1391,0,110,21,[],"MeleeAttack"]"#,
+            r#"[1116950,8,2985,7,"cast",110,"MeleeAttack",1391,1403,0,1,2985,"12025908224"]"#,
+            r#"[1116951,8,2985,7,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1116952,8,2985,7,"castEnd",109,1391,0,0,"11264",1,"12025908224"]"#,
+            r#"[1116953,8,2985,7,"castEnd",111,1391,0,0,"11264",1,"0"]"#,
+            r#"[1117194,8,3000,7,"effect",110,1391,1403]"#,
+            r#"[1118349,8,3069,7,"castEnd",109,1391,0,0,"11264",1,"12025908224"]"#,
+            r#"[1118350,8,3069,7,"castEnd",110,1391,0,0,"11264",1,"12025908224"]"#,
+        ];
+        let text = projected(3069, &rows).unwrap();
+        assert_eq!(text.matches(" cast 1391").count(), 3, "{text}");
+        assert_eq!(text.matches("cast_end 1391").count(), 6, "{text}");
+        let missing = "group attack without a child cast in this step";
+        let wrong = unrefused(
+            &rows,
+            &[
+                (8..9, "110,1391", "112,1391", missing),
+                (8..9, "110,1391", "111,1391", missing),
+                (14..15, "111,1391", "112,1391", missing),
+                (14..15, "111,1391", "110,1391", missing),
+                (17..18, "110,1391", "111,1391", missing),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+        refused(&rows[..13], missing);
     }
 
     /// 120-r2b battle 8: the end of an interrupted group interrupts its child.
@@ -5734,6 +5790,54 @@ mod tests {
             let error = run(1, unharmful, life).err().unwrap().to_string();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    /// 2A36748-2A367F8: the exit of a harmful summoned enemy raises validMissed alone (120-r1b.6).
+    #[test]
+    fn a_summoned_enemy_that_leaves_is_missed_but_not_finished() {
+        let rows = [
+            r#"[583991,6,4908,7,"CreateEnemy",1245,"enemy_1198_msfshu",5,67,[0,1065353216],[1,0],[3,7],[0,0,1,0,70,1,null,0],6,0]"#,
+            r#"[592185,6,5150,3,"FinishMe",1245,1,7,5,[1088422098,1077742351],[19,21,0,73,0,14,14,0,0]]"#,
+            r#"[592187,6,5150,3,"OnFinish",1245,1,-1,5,[1088422098,1077742351],[19,21,0,73,0,14,14,0,0]]"#,
+            r#"[592188,6,5150,3,"SetLifePoint",2,0,0,[0,[[0,3]]],40819064]"#,
+            r#"[592189,6,5150,3,"lifeOut",[0,[[0,2]]],[18,21,0,73,0,14,14,1,0]]"#,
+        ];
+        let run = |rows: &[&str]| {
+            let spawn = Spawn {
+                frame: 4908,
+                key: "enemy_1198_msfshu".into(),
+                route_index: None,
+                position: (0, 1065353216),
+                unharmful: false,
+            };
+            finish_records(&sample(5150, rows)?, &HashMap::from([(1245, spawn)]))
+        };
+        let records = run(&rows).unwrap();
+        assert!(
+            matches!(&records[0].1.event, Event::Finish { life: 2, counts, .. } if counts.finished_enemies_cnt == 14)
+        );
+        for (i, from, to) in [
+            (0, "70,1,null", "70,0,null"),
+            (0, "[0,0,1,0,70", "[1,0,1,0,70"),
+            (0, "1245", "1246"),
+            (4, "14,14,1,0", "14,14,0,0"),
+            (4, "14,14,1,0", "15,14,1,0"),
+        ] {
+            assert!(rows[i].contains(from));
+            let changed = rows[i].replace(from, to);
+            let mut other = rows;
+            other[i] = &changed;
+            let error = run(&other).err().unwrap().to_string();
+            assert!(error.contains("validMissed"), "{from} -> {to}: {error}");
+        }
+        // The exit counts from its own row on, not before.
+        let death = |seq: u32| {
+            let finish =
+                format!(r#"[{seq},6,5150,3,"FinishMe",1245,2,7,5,[0,0],[18,21,0,73,0,14,14,1,0]]"#);
+            let battle = sample(5150, &[rows[0], rows[2], &finish]).unwrap();
+            battle.counts(&battle.rows("FinishMe")[0]).is_ok()
+        };
+        assert_eq!([592186, 592190].map(death), [false, true]);
     }
 
     /// _BuildAtInternal (2B5ED40) makes the trap that a stage places like an operator (120-r2b.7).
