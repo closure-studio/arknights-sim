@@ -76,6 +76,26 @@ fn opening_difficulty_selects_shipped_runes_before_templates() {
     );
 }
 #[test]
+fn a_rune_creates_one_charge_for_an_enemy_without_sp_data() {
+    use super::ability_tests::SLIME;
+    use super::side_tests::{advance_until, find, start};
+    let run = open(BattleInput {
+        runes: &[serde_json::json!({
+            "key": "enemy_skill_sp_max_init_add",
+            "blackboard": [{"key":"max_sp","value":5}, {"key":"init_sp","value":2}]
+        })],
+        ..BattleInput::replay(&Input::default(), &StoryState::cleared(STAGE))
+    })
+    .unwrap();
+    let mut b = start(run);
+    advance_until(&mut b, |b| find(b, SLIME).is_some());
+    let id = find(&b, SLIME).unwrap();
+    let sp = &b.unit(id).sp;
+    assert_eq!((sp.max, sp.value(), sp.kinds), (5, Fp::from(2), 0));
+    assert_eq!(b.enemy(id).data.sp.as_ref().unwrap().increment, 1.);
+}
+
+#[test]
 fn opening_shipped_pack_changes_initial_cost_without_changing_the_replay() {
     // External rows have already been selected. Their original difficulty mask is not applied twice.
     let input = Input::default();
