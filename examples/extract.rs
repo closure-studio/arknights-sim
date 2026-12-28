@@ -1157,8 +1157,24 @@ struct UnitSkill<'a> {
     sp_seq: u64,
 }
 
+/// Either group starts only when CastToTarget of its child has succeeded (30AB660, 3066B00), so the next
+/// cast of that ability is this one.
+fn child_casts(b: &Battle, slot: &Row, group: &Row) -> bool {
+    let casts = b.rows("cast");
+    let casts = &casts[casts.partition_point(|row| row.seq() < slot.seq())..];
+    let cast = casts.iter().find(|row| row.0.get(5) == slot.0.get(7));
+    cast.is_some_and(|row| {
+        row.seq() < group.seq()
+            && row.at() == group.at()
+            && row.0.get(6) == slot.0.get(10)
+            && row.0.get(7) == slot.0.get(5)
+            && row.0.get(10) == Some(&json!(1))
+    })
+}
+
 /// 30AB660: the selected attack starts the group, whose callback ends before the child returns. But the
-/// end of an interrupted group interrupts its child (30AC268), which then returns first.
+/// end of an interrupted group interrupts its child (30AC268), which then returns first and keeps its
+/// cooldown (268A610).
 fn selected_attack<'a>(
     b: &'a Battle,
     slot: &Row,
@@ -1169,16 +1185,9 @@ fn selected_attack<'a>(
     let (uid, child, parent) = (slot.get(5)?, slot.get(7)?, group.get(7)?);
     let casts = b.rows("cast");
     let next = casts.partition_point(|r| r.seq() < slot.seq());
-    let Some(cast) = casts.get(next) else {
-        return Ok(false);
-    };
     if child == parent
         || !matches!(slot.str(10)?, "MeleeAttack" | "RangedAttack")
-        || cast.seq() >= group.seq()
-        || cast.at() != group.at()
-        || cast.get(5)? != child
-        || cast.get(6)? != slot.get(10)?
-        || cast.get(7)? != uid
+        || casts.get(next).and_then(|cast| cast.0.get(5)) != Some(child)
     {
         return Ok(false);
     }
@@ -1210,6 +1219,9 @@ fn selected_attack<'a>(
         || sub.get(5)? != child
         || first.at() != last.at()
         || first.get(7)? != last.get(7)?
+        || first.num::<u8>(10)? != 1
+        || last.num::<u8>(10)? != 1
+        || cut && first.num::<u8>(8)? != 0
     {
         return Ok(false);
     }
@@ -1307,7 +1319,8 @@ fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
 }
 
 /// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
-/// target, and the actions of that call are the only such list before the next effect of the ability.
+/// target, and the actions of that call (33776C4) are the only such list before the next effect of the
+/// ability, within a list from before this one.
 fn passive(
     b: &Battle,
     effect: &Row,
@@ -1336,7 +1349,10 @@ fn passive(
     let target = effect.0.get(7);
     let proof = json!([2, apply, class, ability, uid, target, 0, ability]);
     let proved = lists.next().is_some_and(|row| {
-        row.num::<u64>(5).ok() == Some(row.seq()) && row.slice(7..15).ok() == Some(proof)
+        row.num::<u64>(5).ok() == Some(row.seq())
+            && row.num::<u64>(6).is_ok_and(|parent| parent < effect.seq())
+            && row.slice(7..15).ok() == Some(proof)
+            && row.num::<u32>(16).ok() == Some(0x33776c4)
     });
     !casts && attached && proved && lists.next().is_none()
 }
@@ -1746,7 +1762,8 @@ impl<'a> Calls<'a> {
         Ok(())
     }
 
-    /// CheckExecute has let the node run or not (33774D4), and one that does not run has no `return57`.
+    /// CheckExecute (33771BC) lets a node run always, or if the previous one has succeeded or failed. One
+    /// that does not run (33774D4) has no `return57`.
     fn gate(&mut self, b: &Battle, row: &Row) -> Result<()> {
         let name = row.slice(5..7)?;
         let call = self.0.last().map(|&(call, _)| call);
@@ -1755,12 +1772,19 @@ impl<'a> Calls<'a> {
             return Ok(());
         };
         let runs = row.num::<u8>(8)?;
+        let expected = match (row.num::<u8>(7)?, call.num::<u8>(9)?) {
+            (0, 0 | 1) => Some(1),
+            (1, previous @ (0 | 1)) => Some(previous),
+            (2, previous @ (0 | 1)) => Some(1 - previous),
+            _ => None,
+        };
         let returns =
             || (b.rows("return57").iter()).any(|end| end.slice(5..7).ok().as_ref() == Some(&name));
         row.check(
             row.seq() == call.seq() + 1
                 && row.at() == call.at()
-                && (runs == 1 || runs == 0 && !returns()),
+                && expected == Some(runs)
+                && (runs == 1 || !returns()),
             format_args!("expected whether the node of seq {} runs", call.seq()),
         )?;
         if runs == 0 {
@@ -1853,6 +1877,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                         && !cast.buffs
                         && cast.payment.is_none()
                         && unit.casts(cast.ability)
+                        && child_casts(b, cast.slot, row)
                 });
                 let missing = "group attack without a child cast in this step";
                 let child = child.ok_or_else(|| row.error(missing))?;
@@ -3611,6 +3636,44 @@ mod tests {
             &repeated,
             "seq 1104075 castSlot: group attack without a child",
         );
+        let missing = "group attack without a child cast in this step";
+        let changes = [
+            (4..5, r#""0",1,"0"]"#, r#""0",0,"0"]"#, missing),
+            (5..6, r#"744",1,"#, r#"744",0,"#, missing),
+            (4..5, "1391,1,0", "1391,1,1", missing),
+        ];
+        assert_eq!(unrefused(&rows, &changes), [""; 0]);
+    }
+
+    /// CastToTarget of the child returns whether either group starts (30AB660, 3066B00). An older cast of
+    /// the same ability, which ends in this step, is not that of the group.
+    #[test]
+    fn a_group_does_not_start_with_a_child_that_refuses() {
+        let selected = [
+            r#"[1104000,8,1700,3,"castSlot",1391,0,110,21,["combat"],"MeleeAttack"]"#,
+            r#"[1104001,8,1700,3,"cast",110,"MeleeAttack",1391,1396,1,1,1700,"12025908224"]"#,
+            r#"[1104068,8,1747,5,"castSlot",1391,0,110,21,[],"MeleeAttack"]"#,
+            r#"[1104071,8,1747,5,"cast",110,"MeleeAttack",1391,1396,1,0,0,"12025908224"]"#,
+            r#"[1104072,8,1747,5,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1104189,8,1747,5,"castEnd",110,1391,1,0,"0",1,"0"]"#,
+            r#"[1104190,8,1747,5,"castEnd",109,1391,1,0,"9592095744",1,"9592095744"]"#,
+        ];
+        let random = [
+            r#"[41900,1,1500,3,"castSlot",128,0,137,56,["combat"],"MeleeAttack"]"#,
+            r#"[41901,1,1500,3,"cast",137,"MeleeAttack",128,131,1,1,1500,"3350074368"]"#,
+            r#"[41985,1,1550,3,"castSlot",128,0,137,56,[],"MeleeAttack"]"#,
+            r#"[41986,1,1550,3,"cast",137,"MeleeAttack",128,131,1,0,0,"3350074368"]"#,
+            r#"[41987,1,1550,3,"castSlot",128,0,136,58,["attack"],"AbilityRandomGroup"]"#,
+            r#"[41988,1,1550,3,"castEnd",137,128,0,0,"57269248",1,"0"]"#,
+            r#"[42173,1,1573,7,"castEnd",136,128,0,0,"57269248",1,"57269248"]"#,
+        ];
+        let missing = "group attack without a child cast in this step";
+        let accepted: Vec<_> = [selected, random]
+            .iter()
+            .map(|rows| projected(1800, rows))
+            .filter(|result| !matches!(result, Err(e) if e.to_string().contains(missing)))
+            .collect();
+        assert!(accepted.is_empty(), "{accepted:?}");
     }
 
     /// 120-r2b battle 7: the condition stops a node of UID 1224, and UID 1241 casts 118 updates later.
@@ -3640,7 +3703,8 @@ mod tests {
         refused(&[&rows[..1], &rows[2..]].concat(), within);
         let gate = "expected whether the node of seq 1007510 runs";
         for (from, to, expected) in [
-            ("2,1,0]", "2,1,1]", within),
+            // It follows a node that has failed, so its condition cannot let it run.
+            ("2,1,0]", "2,1,1]", gate),
             ("1007503,2", "1007503,1", within),
             ("1007503,2", "1007500,2", within),
             ("2,1,0]", "2,1,2]", gate),
@@ -3656,6 +3720,39 @@ mod tests {
         }
         let returned = r#"[1007512,7,2143,3,"return57",1007503,2,0]"#;
         refused(&[&rows[..2], &[returned], &rows[2..]].concat(), gate);
+        let runs = [
+            rows[0].replace("41,0,63", "41,1,63"),
+            rows[1].replace("2,1,0]", "2,1,1]"),
+        ];
+        refused(&[&[&*runs[0], &runs[1]], &rows[2..]].concat(), within);
+    }
+
+    /// CheckExecute 33771BC: ALWAYS, PREVIOUS_SUCCEED and PREVIOUS_FAILED.
+    #[test]
+    fn a_node_runs_by_its_condition_and_the_previous_result() {
+        let right = [
+            [0, 0, 1],
+            [0, 1, 1],
+            [1, 0, 0],
+            [1, 1, 1],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let gate = "expected whether the node of seq 1007510 runs";
+        let mut wrong = Vec::new();
+        for i in 0..4 * 3 * 3 {
+            let [condition, previous, runs] = [i / 9, i / 3 % 3, i % 3];
+            let node = format!(
+                r#"[1007510,7,2143,3,"node57",1007503,2,"TriggerAbility",41,{previous},63,1224,1224]"#
+            );
+            let row = format!(r#"[1007511,7,2143,3,"gate57",1007503,2,{condition},{runs}]"#);
+            let result = projected(2143, &[&node, &row]);
+            let refused = matches!(&result, Err(e) if e.to_string().contains(gate));
+            if refused == right.contains(&[condition, previous, runs]) {
+                wrong.push(format!("{condition} {previous} {runs}: {result:?}"));
+            }
+        }
+        assert_eq!(wrong, [""; 0]);
     }
 
     #[test]
@@ -4473,6 +4570,14 @@ mod tests {
         refused(&[&rows[..], &[&late]].concat(), "seq 63254 effect");
         let twice = rows[2].replace("63253", "63254");
         refused(&[&rows[..], &[&twice]].concat(), expected);
+        // The list runs within one from before the effect, or none, and OnCastOnTarget has called it.
+        let changes = [
+            (2..3, "63253,63236", "63253,63253", expected),
+            (2..3, "63253,63236", "63253,63242", expected),
+            (2..3, "53966532", "41196724", expected),
+            (2..3, ",53966532]", "]", expected),
+        ];
+        assert_eq!(unrefused(&rows, &changes), [""; 0]);
     }
 
     /// 120-r2b battle 4 and 120-r2a battle 6.
