@@ -930,16 +930,16 @@ fn the_rows_of_a_wave_follow_its_course() {
     advance_until(&mut b, |b| !b.is_playing());
     let rows = b.trace().unwrap().iter().filter_map(|r| {
         Some(match r.event {
-            Event::Wave3 { completed, state } => format!("wave {completed} {state}"),
+            Event::Wave { completed, state } => format!("wave {completed} {state}"),
             Event::Fragment { completed, index } => format!("fragment {completed} {index}"),
-            Event::Action3 {
+            Event::Action {
                 completed,
                 index,
                 action_type,
             } => format!("action {completed} {index} {action_type}"),
             Event::Create { .. } => "create".into(),
-            Event::Spawn3 { counts } => format!("spawn {}", counts.final_enemies),
-            Event::Recycle3 { .. } => "recycle".into(),
+            Event::Spawn { counts } => format!("spawn {}", counts.final_enemies),
+            Event::Recycle { .. } => "recycle".into(),
             Event::Ledger { counts } => format!("ledger {}", counts.final_enemies),
             _ => return None,
         })

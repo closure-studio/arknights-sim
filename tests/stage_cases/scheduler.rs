@@ -139,15 +139,15 @@ fn d2_counter_changes_only_the_state_counter_and_uids() {
             | Event::Allocate { uid, .. }
             | Event::Foot { uid, .. }
             | Event::Create { uid, .. }
-            | Event::Recycle3 { uid }
+            | Event::Recycle { uid }
             | Event::UnitEnd { uid, .. } => *uid += 47,
             Event::Log { source, .. } if source.uid != 0 => source.uid += 47,
-            Event::Start3 { .. }
+            Event::Start { .. }
             | Event::Card { .. }
-            | Event::Wave3 { .. }
+            | Event::Wave { .. }
             | Event::Fragment { .. }
-            | Event::Action3 { .. }
-            | Event::Spawn3 { .. }
+            | Event::Action { .. }
+            | Event::Spawn { .. }
             | Event::Ledger { .. }
             | Event::Log { .. }
             | Event::Snap { .. } => {}

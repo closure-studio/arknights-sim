@@ -600,7 +600,7 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
     assert_eq!(b.shot(main).graphic.lock(&b), Some(graphic));
     assert!(b.shot(graphic).only_graphic && !b.shot(main).only_graphic);
     let launched = b.trace().unwrap().iter().filter_map(|r| match r.event {
-        crate::trace::Event::Launch3 {
+        crate::trace::Event::Launch {
             uid, launch_type, ..
         } => Some((uid, launch_type)),
         _ => None,

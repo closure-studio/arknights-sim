@@ -1043,7 +1043,7 @@ fn the_buffs_of_a_block_come_before_its_row() {
         .filter_map(|r| match &r.event {
             Event::BuffNew { key, .. } => Some((key.as_str(), 0)),
             Event::Block { volume, .. } => Some(("block", *volume)),
-            Event::Unblock3 { volume, .. } => Some(("unblock", *volume)),
+            Event::Unblock { volume, .. } => Some(("unblock", *volume)),
             _ => None,
         })
         .collect();
@@ -1064,7 +1064,7 @@ fn a_refused_block_and_an_idle_release_have_their_rows() {
     b.remove_blockee(spot, id);
     b.remove_blockee(spot, id);
     let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
-    let released = Event::Unblock3 {
+    let released = Event::Unblock {
         uid,
         enemy,
         volume: 0,

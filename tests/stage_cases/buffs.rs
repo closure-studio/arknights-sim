@@ -31,7 +31,7 @@ fn a_running_cast_keeps_its_event_and_end_when_the_attack_speed_changes() {
     // Spot casts at F90. 70-p54 battle 2 has the same change of speed in the wind-up of UID 149:
     // effect +17, end and next cast +33, and the two cooldowns (#423891, 423989, 426101). After the
     // hit of UID 154 the cast keeps its end too (#441962, 442988).
-    let cast = [(90, "1>2"), (90, "cast"), (106, "event"), (107, "damage")];
+    let cast = [(90, "cast"), (90, "1>2"), (106, "event"), (107, "damage")];
     // In the wind-up and after the hit.
     for on in [95, 110] {
         let mut b = begin(&data);
@@ -46,7 +46,7 @@ fn a_running_cast_keeps_its_event_and_end_when_the_attack_speed_changes() {
         // The cooldown is over by then, and the next cast lasts 0.6 s, which are 18 ticks.
         let log: Vec<_> = b.trace().unwrap().iter().collect();
         let casts = log.iter().filter_map(|r| match r.event {
-            Event::Cast3 {
+            Event::Cast {
                 uid: OPERATOR,
                 cooldown,
                 ..
@@ -56,7 +56,7 @@ fn a_running_cast_keeps_its_event_and_end_when_the_attack_speed_changes() {
         let casts: Vec<_> = casts.take(2).collect();
         assert_eq!(casts, [(90, 5_153_960_960), (123, 2_576_980_480)], "{on}");
         let ends = log.iter().filter_map(|r| match r.event {
-            Event::CastEnd3 {
+            Event::CastEnd {
                 uid: OPERATOR,
                 reason: 0,
                 ..

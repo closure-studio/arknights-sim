@@ -223,7 +223,7 @@ impl BattleController {
                 eliminatable: false,
             },
         );
-        self.record(Event::Launch3 {
+        self.record(Event::Launch {
             uid,
             source: source.cached_uid(),
             // Projectile.Type (cs 795008): NORMAL, ONLY_LOGIC and ONLY_GRAPHIC, the two halves of a skin.

@@ -107,8 +107,8 @@ fn markers(prefabs: &PrefabData) -> Vec<u32> {
     let own = own.next().unwrap();
     let of = |marker: bool| {
         let frames = records.iter().filter(move |r| match r.event {
-            Event::Cast3 { uid, .. } => uid == own && !marker,
-            Event::AnimEvent3 { uid, .. } => uid == own && marker,
+            Event::Cast { uid, .. } => uid == own && !marker,
+            Event::AnimEvent { uid, .. } => uid == own && marker,
             _ => false,
         });
         frames.map(|r| r.frame)

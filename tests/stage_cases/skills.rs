@@ -613,7 +613,7 @@ fn the_skill_sets_the_sp_rate_of_the_panel() {
         replay::advance_to(&mut battle, 160);
         let records = battle.trace().unwrap();
         let operator = records.iter().find_map(|r| match r.event {
-            Event::Deploy3 { uid, .. } => Some(uid),
+            Event::Deploy { uid, .. } => Some(uid),
             _ => None,
         });
         let mut panels = records.iter().filter_map(|r| match &r.event {

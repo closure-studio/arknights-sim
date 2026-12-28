@@ -69,9 +69,14 @@ fn begin_with(
 
 /// What becomes of the first Spot from `from` on: frame, phase, or 0 outside a tick, and event.
 fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
-    let word = |r: &Record| {
+    let mut hp = 0;
+    let mut word = |r: &Record| {
         Some(match &r.event {
-            Event::Skill { uid: OPERATOR, .. } => "skill".into(),
+            Event::Sp {
+                uid: OPERATOR,
+                before,
+                after,
+            } if after < before => "skill".into(),
             Event::BuffNew {
                 uid: OPERATOR,
                 source,
@@ -82,36 +87,50 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
                 uid: OPERATOR,
                 buff,
             } => format!("off {buff}"),
-            Event::Damage {
+            Event::Hp {
                 uid: OPERATOR,
-                before,
                 after,
                 ..
-            } => format!("{} to {}", before >> 32, after >> 32),
-            Event::CharState {
+            } => {
+                hp = *after;
+                return None;
+            }
+            Event::Modify {
+                uid: OPERATOR,
+                target_type: 0,
+                real,
+                applied: 1,
+                ..
+            } => format!("{} to {}", (hp - real) >> 32, hp >> 32),
+            Event::Modify {
+                uid: OPERATOR,
+                applied: 0,
+                ..
+            } => "cancel".into(),
+            Event::UnitState {
                 uid: OPERATOR,
                 from,
                 to,
             } if [*from, *to].contains(&5) => format!("{from}>{to}"),
             Event::Block { uid: OPERATOR, .. } => "block".into(),
-            Event::Unblock3 { uid: OPERATOR, .. } | Event::UnblockAll { uid: OPERATOR, .. } => {
+            Event::Unblock { uid: OPERATOR, .. } | Event::UnblockAll { uid: OPERATOR, .. } => {
                 "release".into()
             }
-            Event::HpZero { uid: OPERATOR } => "zero".into(),
+            Event::HpZero { uid: OPERATOR, .. } => "zero".into(),
             Event::Log {
                 log_type: 3,
                 source,
                 extra,
                 ..
             } if source.uid == OPERATOR => format!("finish {extra}"),
-            Event::Cancel { uid: OPERATOR, .. } => "cancel".into(),
             _ => return None,
         })
     };
     let phase = |p| Phase::ALL.iter().position(|&other| other == p).unwrap() + 1;
-    let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
+    let records = b.trace().unwrap().iter();
     records
         .filter_map(|r| Some((r.frame, r.phase.map_or(0, phase), word(r)?)))
+        .filter(|row| row.0 >= from)
         .collect()
 }
 
@@ -300,7 +319,7 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
                 b.trace()
                     .unwrap()
                     .iter()
-                    .any(|r| matches!(r.event, Event::Skill { .. }))
+                    .any(|r| matches!(r.event, Event::Sp { before, after, .. } if after < before))
             );
             continue;
         }
@@ -318,7 +337,7 @@ fn what_no_battle_executes_after_a_skill_is_refused_by_its_field() {
         b.trace()
             .unwrap()
             .iter()
-            .any(|r| matches!(r.event, Event::Skill { .. }))
+            .any(|r| matches!(r.event, Event::Sp { before, after, .. } if after < before))
     );
 }
 

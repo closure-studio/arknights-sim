@@ -97,35 +97,29 @@ pub(super) fn changes(b: &BattleController) -> Vec<(u32, i32)> {
         .collect()
 }
 
+/// The cost at the end of each frame from `from` on that has changed it.
+pub(super) fn costs(b: &BattleController, from: u32) -> Vec<(u32, i32)> {
+    let ends = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::Start { cost, .. } | Event::Snap { cost, .. } => Some((r.frame, cost)),
+        _ => None,
+    });
+    let mut ends: Vec<_> = ends.collect();
+    ends.dedup_by_key(|end| end.1);
+    ends.retain(|end| end.0 >= from);
+    ends
+}
+
 #[test]
 fn full_cost_pauses_and_restarts_a_whole_period_after_spending() {
     let b = play(&FIXTURE, input(&[RANG], &[(74, 0, 1)]), 104);
-    let costs: Vec<_> = b
-        .trace()
-        .unwrap()
-        .iter()
-        .filter_map(|r| match r.event {
-            Event::Cost { cost } => Some((r.frame, cost)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(costs, [(30, 99), (74, 92), (104, 93)]);
+    assert_eq!(costs(&b, 1), [(30, 99), (74, 92), (104, 93)]);
     // Refund reaches the cap partway through a period. No residual credit after spending.
     let b = play(
         &FIXTURE,
         input(&[RANG, SPOT], &[(1, 0, 1), (169, 1, 1), (175, 0, 2)]),
         205,
     );
-    let last: Vec<_> = b
-        .trace()
-        .unwrap()
-        .iter()
-        .filter_map(|r| match r.event {
-            Event::Cost { cost } if r.frame >= 169 => Some((r.frame, cost)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(last, [(169, 99), (175, 84), (205, 85)]);
+    assert_eq!(costs(&b, 169), [(169, 99), (175, 84), (205, 85)]);
 }
 
 #[test]
@@ -170,7 +164,7 @@ fn replacement_refunds_the_occupant_and_normalizes_born_duration() {
     assert!(
         records
             .iter()
-            .any(|r| r.frame == 34 && matches!(r.event, Event::CharState { from: 7, to: 1, .. }))
+            .any(|r| r.frame == 34 && matches!(r.event, Event::UnitState { from: 7, to: 1, .. }))
     );
     // Bubble's first trust step gives DEF 232 + round_even(1.5).
     assert!(
@@ -539,16 +533,14 @@ fn unblocked_attack_stops_movement_until_the_cast_finishes() {
     let uid = events
         .iter()
         .find_map(|r| match &r.event {
-            Event::Spawn {
-                uid, prefab_key, ..
-            } if prefab_key == "enemy_1028_mocock" => Some(*uid),
+            Event::Create { uid, key, .. } if key == "enemy_1028_mocock" => Some(*uid),
             _ => None,
         })
         .unwrap();
     let ticks = events
         .iter()
         .filter_map(|r| match r.event {
-            Event::Tick {
+            Event::UnitEnd {
                 uid: id,
                 state,
                 position,
@@ -856,13 +848,13 @@ fn an_enemy_reaches_as_far_as_its_data_say() {
         let (_export, prefabs) = edited(&[NCBOW], "enemy", NCBOW, &r);
         let rows = fight(&data, &prefabs, &[BAIT], 400);
         let mut spawns = rows.iter().filter_map(|r| match r.event {
-            Event::Spawn { uid, .. } => Some(uid),
+            Event::Create { uid, .. } => Some(uid),
             _ => None,
         });
         let enemy = spawns.next().unwrap();
         let mut casts = rows.iter();
         casts.find_map(|r| match r.event {
-            Event::Cast3 { uid, .. } if uid == enemy => Some(r.frame),
+            Event::Cast { uid, .. } if uid == enemy => Some(r.frame),
             _ => None,
         })
     };
@@ -1234,10 +1226,8 @@ fn only_the_selector_class_makes_a_ranged_operator_prefer_flyers() {
         let mut casts = Vec::new();
         for r in b.trace().unwrap() {
             match &r.event {
-                Event::Spawn {
-                    uid, prefab_key, ..
-                } if prefab_key == YOKAI => flyers.push(*uid),
-                Event::Cast3 { uid, target, .. } if *uid == operator && r.frame > 2280 => {
+                Event::Create { uid, key, .. } if key == YOKAI => flyers.push(*uid),
+                Event::Cast { uid, target, .. } if *uid == operator && r.frame > 2280 => {
                     casts.push((r.frame, flyers.contains(target)));
                 }
                 _ => {}

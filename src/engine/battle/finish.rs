@@ -158,7 +158,7 @@ impl B {
             callback(self);
         }
         let player = self.game().unwrap().player(Side::Default);
-        let start = Event::Start3 {
+        let start = Event::Start {
             cost: player.cost,
             cost_max: player.max_cost,
             cost_min: player.min_cost,

@@ -201,8 +201,8 @@ fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
                 format!("on {key}")
             }
             Event::BuffOff { uid, buff } if *uid == own => format!("off {}", keys[buff]),
-            Event::Effect3 { uid, .. } if *uid == own => "effect".into(),
-            Event::CastEnd3 {
+            Event::Effect { uid, .. } if *uid == own => "effect".into(),
+            Event::CastEnd {
                 uid,
                 reason,
                 before,
@@ -219,7 +219,7 @@ fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
                 real,
                 ..
             } if *uid == own => format!("hp {real}"),
-            Event::Cast3 { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
+            Event::Cast { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
             _ => continue,
         };
         if i >= from {
@@ -272,7 +272,7 @@ fn a_group_casts_its_children_one_after_another() {
     assert_eq!(rows, expected);
     let own = b.instance_uid(id);
     let casts = b.trace().unwrap().iter().filter_map(|r| match r.event {
-        Event::Cast3 {
+        Event::Cast {
             uid,
             target: 0,
             cooldown,
@@ -437,7 +437,7 @@ fn an_attack_goes_on_without_the_group() {
         let trace = b.trace().unwrap().iter();
         let own = b.instance_uid(rangers);
         trace
-            .filter(|r| matches!(r.event, Event::Cast3 { uid, .. } if uid == own))
+            .filter(|r| matches!(r.event, Event::Cast { uid, .. } if uid == own))
             .count()
     };
     advance_until(&mut b, |b| casts(b) == 2);
@@ -468,7 +468,7 @@ fn an_attack_goes_on_without_the_group() {
             state
                 || matches!(
                     r.event,
-                    Event::Cast3 { target: 1.., .. } | Event::Modify { target_type: 0, .. }
+                    Event::Cast { target: 1.., .. } | Event::Modify { target_type: 0, .. }
                 )
         });
         rows.map(|r| format!("{} {:?}", r.frame, r.event))

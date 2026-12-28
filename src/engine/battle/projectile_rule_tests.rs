@@ -559,7 +559,7 @@ fn a_collider_hits_whom_it_enters_and_ends_at_the_border() {
                 index: 1,
                 target,
             } if *own == uid && class == "TestPart" => Some(Some(*target)),
-            Event::ProjStop3 { uid: own, .. } if *own == uid => Some(None),
+            Event::ProjStop { uid: own, .. } if *own == uid => Some(None),
             _ => None,
         });
         let rows: Vec<_> = rows.collect();

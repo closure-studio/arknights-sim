@@ -255,7 +255,7 @@ fn first_flight(b: &mut BattleController, frame: u32, uid: u32, clip: &str) -> (
     use crate::trace::Event;
     run_to(b, frame - 1);
     let source = b.trace().unwrap().iter().rev().find_map(|r| match r.event {
-        Event::Launch3 {
+        Event::Launch {
             uid: shot, source, ..
         } if r.frame == frame - 1 && shot == uid => Some(source),
         _ => None,
@@ -270,7 +270,7 @@ fn first_flight(b: &mut BattleController, frame: u32, uid: u32, clip: &str) -> (
         .iter()
         .rev()
         .find_map(|r| match r.event {
-            Event::Fly3 {
+            Event::Fly {
                 uid: shot,
                 position,
                 ..

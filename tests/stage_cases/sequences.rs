@@ -79,28 +79,29 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
                 uid: OPERATOR,
                 buff,
             } => format!("off {}", keys[buff]),
-            Event::CastEnd3 {
+            Event::CastEnd {
                 uid: OPERATOR,
                 reason,
                 ..
             } => format!("end {reason}"),
-            Event::Effect3 {
+            Event::Effect {
                 uid: OPERATOR,
                 target: OPERATOR,
                 ..
             } => "effect".into(),
-            Event::CharState {
+            Event::UnitState {
                 uid: OPERATOR,
                 from,
                 to,
             } => format!("{from} -> {to}"),
-            Event::Damage {
+            Event::Hp {
                 uid: OPERATOR,
                 after,
                 ..
             } => format!("hp {}", after >> 32),
-            Event::Cancel {
+            Event::Modify {
                 uid: OPERATOR,
+                applied: 0,
                 reason,
                 ..
             } => format!("cancel {reason}"),

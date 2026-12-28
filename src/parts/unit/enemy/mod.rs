@@ -162,7 +162,7 @@ impl UnitClass for EnemyClass {
     /// 2B8D364.
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
-        battle.record(Event::Recycle3 { uid });
+        battle.record(Event::Recycle { uid });
         battle.common_recycle(id);
         battle.emit(BattleEvent::EnemyRecycled, id, Arg::Nothing);
         let kept = battle.unit(id).kept(battle.ability_position(id));

@@ -186,8 +186,8 @@ fn a_cast_that_waits_ends_with_the_lifetime_and_holds_the_sp_until_then() {
         let mut b = begin(&data, &prefabs, (100..740).map(|frame| (frame, 2)));
         replay::advance_to(&mut b, 740);
         let casts = story(&b, |event| match *event {
-            Event::Skill { .. } => Some(None),
-            Event::CastEnd3 {
+            Event::Sp { before, after, .. } if after < before => Some(None),
+            Event::CastEnd {
                 reason,
                 before,
                 after,
@@ -216,7 +216,7 @@ fn a_cast_that_waits_ends_with_its_operator() {
     let mut b = begin(&data, &prefabs, [(100, 2), (400, 1)]);
     replay::advance_to(&mut b, 800);
     let ends = story(&b, |event| match *event {
-        Event::CastEnd3 {
+        Event::CastEnd {
             reason,
             before,
             after,
@@ -237,11 +237,15 @@ fn the_attack_entries_of_a_skill_scale_the_hits_of_the_mode_that_receives_them()
     let mut b = begin(&data, &prefabs, [(100, 2)]);
     replay::advance_to(&mut b, 800);
     let shots = story(&b, |event| match event {
-        Event::Launch3 { key, .. } => Some(key.clone()),
+        Event::Launch { key, .. } => Some(key.clone()),
         _ => None,
     });
     let hits = story(&b, |event| match *event {
-        Event::Damage { amount, .. } => Some(Fp::from_raw(amount)),
+        Event::Modify {
+            target_type: 0,
+            amount,
+            ..
+        } => Some(Fp::from_raw(amount)),
         _ => None,
     });
     let atk = Fp::from(427);
@@ -276,16 +280,13 @@ fn mark_by_a_shot(edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
 /// The keys of whom she reaches from `from` on, with the frames.
 fn reached(b: &BattleController, from: u32) -> Vec<(u32, &'static str)> {
     let spawns = story(b, |event| match event {
-        Event::Spawn {
-            uid, prefab_key, ..
-        } => Some((
-            *uid,
-            *ENEMIES.iter().find(|key| *key == prefab_key).unwrap(),
-        )),
+        Event::Create { uid, key, .. } => {
+            Some((*uid, *ENEMIES.iter().find(|enemy| *enemy == key).unwrap()))
+        }
         _ => None,
     });
     let reached = story(b, |event| match *event {
-        Event::Effect3 { target, .. } => spawns.iter().find(|s| s.1.0 == target).map(|s| s.1.1),
+        Event::Effect { target, .. } => spawns.iter().find(|s| s.1.0 == target).map(|s| s.1.1),
         _ => None,
     });
     reached.into_iter().filter(|r| r.0 >= from).collect()
@@ -464,7 +465,7 @@ fn cement(
 /// The frames in which the skill of the operator with this UID is paid for.
 fn paid(b: &BattleController, own: u32) -> Vec<u32> {
     let paid = story(b, |e| {
-        matches!(e, Event::Skill { uid, .. } if *uid == own).then_some(())
+        matches!(e, Event::Sp { uid, before, after } if *uid == own && after < before).then_some(())
     });
     paid.into_iter().map(|(frame, ())| frame).collect()
 }
@@ -546,8 +547,9 @@ fn a_trait_without_data_has_an_empty_board() {
         let mut b = cement((&data, &prefabs), 1, []).unwrap();
         replay::advance_to(&mut b, 200);
         let hit = story(&b, |event| match *event {
-            Event::Damage {
+            Event::Modify {
                 source: OPERATOR,
+                target_type: 0,
                 amount,
                 ..
             } => Some(Fp::from_raw(amount)),
@@ -569,10 +571,12 @@ fn strike(b: &BattleController, from: u32, to: u32) -> Vec<(u32, String)> {
         })
         .unwrap();
     let own = story(b, |event| match *event {
-        Event::CharState { uid, from, to } if uid == caster => Some(format!("{from}>{to}")),
-        Event::Skill { uid, sp } if uid == caster => Some(format!("skill {}", sp / SECOND)),
-        Event::CastEnd3 { uid, reason, .. } if uid == caster => Some(format!("end {reason}")),
-        Event::Effect3 { uid, target, .. } if uid == caster => Some(format!("hit {target}")),
+        Event::UnitState { uid, from, to } if uid == caster => Some(format!("{from}>{to}")),
+        Event::Sp { uid, before, after } if uid == caster && after < before => {
+            Some(format!("skill {}", before / SECOND))
+        }
+        Event::CastEnd { uid, reason, .. } if uid == caster => Some(format!("end {reason}")),
+        Event::Effect { uid, target, .. } if uid == caster => Some(format!("hit {target}")),
         _ => None,
     });
     let own = own.into_iter().filter(|row| (from..=to).contains(&row.0));
@@ -603,6 +607,7 @@ fn an_aimed_strike_without_a_target_costs_nothing_and_ends_the_attack() {
     b.add_buff(slime, None, hidden).unwrap();
     replay::advance_to(&mut b, 240);
     let expected = told(&[
+        (1, "-1>7"),
         (32, "7>1"),
         (100, "1>4"),
         (100, "4>1"),
@@ -648,12 +653,14 @@ fn an_aimed_strike_reaches_every_enemy_at_its_event() {
         replay::advance_to(&mut b, 660);
         let rows = strike(&b, 598, 649);
         let hits = [(618, "hit 7"), (618, "hit 8"), (618, "hit 9")];
-        let around = [&[(600, "end 1"), (600, "2>4"), (600, "skill 1")], &hits[..]].concat();
+        // She pays as she enters the state, whose row comes after that.
+        let around = [&[(600, "end 1"), (600, "skill 1"), (600, "2>4")], &hits[..]].concat();
         let around = [&around[..], &[(648, "4>1"), (648, "end 0"), (649, "1>2")]].concat();
         assert_eq!(rows, told(&around));
         let damage = story(&b, |event| match *event {
-            Event::Damage {
+            Event::Modify {
                 source: OPERATOR,
+                target_type: 0,
                 amount,
                 ..
             } => Some(Fp::from_raw(amount)),
@@ -681,8 +688,8 @@ fn an_aimed_strike_that_loses_its_target_gives_the_sp_back() {
     replay::advance_to(&mut b, 500);
     let lost = [
         (210, "end 1"),
-        (210, "2>4"),
         (210, "skill 1"),
+        (210, "2>4"),
         (228, "4>1"),
         (228, "end 3"),
     ];

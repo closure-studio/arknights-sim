@@ -148,8 +148,8 @@ fn story<'a>(
 fn a_switch_drops_the_cast_of_an_enemy_and_only_the_flag_records_an_end() {
     let (_root, data) = arena(NCBOW, |_| {});
     let shot = [
-        (106, "1>2"),
         (106, "cast"),
+        (106, "1>2"),
         (122, "event"),
         (123, "launch"),
         (126, "damage"),
@@ -158,16 +158,16 @@ fn a_switch_drops_the_cast_of_an_enemy_and_only_the_flag_records_an_end() {
     // ATTACK exits to MOVE first. The copy is ready although it has never been attached.
     let shot_again = [
         (1, "2>1"),
-        (2, "1>2"),
         (2, "cast"),
+        (2, "1>2"),
         (17, "event"),
         (18, "launch"),
         (22, "damage"),
         (32, "end 0"),
     ];
     let strike = [
-        (89, "1>3"),
         (89, "cast"),
+        (89, "1>3"),
         (104, "event"),
         (105, "damage"),
         (119, "end 0"),
@@ -213,13 +213,13 @@ fn a_switch_acts_at_once_in_every_phase_of_a_tick() {
         b
     };
     let phases = Phase::ALL.map(TickEvent::Phase);
-    let before_poll = [(123, "2>1"), (124, "1>2"), (124, "cast")];
-    let before_effect = [(124, "2>1"), (125, "1>2"), (125, "cast")];
+    let before_poll = [(123, "2>1"), (124, "cast"), (124, "1>2")];
+    let before_effect = [(124, "2>1"), (125, "cast"), (125, "1>2")];
     let after_effect = [
         (123, "launch"),
         (124, "2>1"),
-        (125, "1>2"),
         (125, "cast"),
+        (125, "1>2"),
         (126, "damage"),
     ];
     for &at in &phases[..3] {
@@ -243,7 +243,7 @@ fn an_operator_attacks_on_with_the_new_mode_and_keeps_what_it_holds() {
         replay::advance_to(&mut b, on);
         assert!(switch(&mut b, OPERATOR, 1));
         replay::advance_to(&mut b, on + 34);
-        let mut expected = vec![(90, "1>2"), (90, "cast")];
+        let mut expected = vec![(90, "cast"), (90, "1>2")];
         expected.extend(old);
         expected.extend([
             (on + 1, "cast"),
@@ -268,11 +268,10 @@ fn an_operator_attacks_on_with_the_new_mode_and_keeps_what_it_holds() {
         }
         replay::advance_to(&mut b, 178);
         let hits = b.trace().unwrap().iter().filter_map(|r| match r.event {
-            Event::Damage {
+            Event::Hp {
                 uid: OPERATOR,
                 before,
                 after,
-                ..
             } => Some((r.frame, before, after)),
             _ => None,
         });
@@ -299,9 +298,8 @@ fn an_enemy_keeps_its_place_its_holder_and_its_move_to_the_block_position() {
             }
             replay::advance_to(&mut b, on + 60);
             let kept = b.trace().unwrap().iter().filter(|r| match r.event {
-                Event::Tick { .. } => true,
-                Event::Damage { uid, .. } => uid == ENEMY,
-                Event::Block { .. } | Event::Unblock3 { .. } | Event::UnblockAll { .. } => true,
+                Event::UnitEnd { uid, .. } | Event::Modify { uid, .. } => uid == ENEMY,
+                Event::Block { .. } | Event::Unblock { .. } | Event::UnblockAll { .. } => true,
                 _ => false,
             });
             kept.cloned().collect::<Vec<_>>()
@@ -324,13 +322,11 @@ fn the_next_search_uses_the_selector_of_the_new_mode() {
         let ranger = b.instance_uid(id);
         for r in b.trace().unwrap() {
             match &r.event {
-                Event::Spawn {
-                    uid, prefab_key, ..
-                } if prefab_key == YOKAI => flyers.push(*uid),
-                Event::Cast3 { uid, target, .. } if *uid == ranger => {
+                Event::Create { uid, key, .. } if key == YOKAI => flyers.push(*uid),
+                Event::Cast { uid, target, .. } if *uid == ranger => {
                     casts.push((r.frame, flyers.contains(target), false));
                 }
-                Event::Launch3 { source, .. } if *source == ranger => {
+                Event::Launch { source, .. } if *source == ranger => {
                     casts.last_mut().unwrap().2 = true;
                 }
                 _ => {}
@@ -377,8 +373,8 @@ fn a_trigger_keeps_its_deadline_across_switches() {
         assert!(switch(&mut b, ENEMY, 1));
         assert!(!there_and_back || switch(&mut b, ENEMY, 0));
         replay::advance_to(&mut b, 109);
-        let mut expected = vec![(106, "1>2"), (106, "cast"), (107, "2>1")];
-        expected.extend([(cast, "1>2"), (cast, "cast")]);
+        let mut expected = vec![(106, "cast"), (106, "1>2"), (107, "2>1")];
+        expected.extend([(cast, "cast"), (cast, "1>2")]);
         assert_log(&b, ENEMY, 106, &expected);
     }
 
@@ -389,11 +385,11 @@ fn a_trigger_keeps_its_deadline_across_switches() {
     assert!(switch(&mut b, OPERATOR, 1) && switch(&mut b, OPERATOR, 0));
     replay::advance_to(&mut b, 93);
     let expected = [
-        (90, "1>2"),
         (90, "cast"),
+        (90, "1>2"),
         (91, "2>1"),
-        (93, "1>2"),
         (93, "cast"),
+        (93, "1>2"),
     ];
     assert_log(&b, OPERATOR, 90, &expected);
 }
@@ -412,17 +408,17 @@ fn an_ability_of_both_modes_is_detached_and_ready_again() {
     // It is detached with what is left of its cooldown, before it is attached with none.
     let end = b.trace().unwrap().last().unwrap();
     assert!(
-        matches!(end.event, Event::CastEnd3 { before, after, .. } if before > 0 && after == before)
+        matches!(end.event, Event::CastEnd { before, after, .. } if before > 0 && after == before)
     );
     replay::advance_to(&mut b, 167);
     let expected = [
-        (106, "1>2"),
         (106, "cast"),
+        (106, "1>2"),
         (114, "end 1"),
         (115, "2>1"),
         // The strike from ATTACK.
-        (116, "1>2"),
         (116, "cast"),
+        (116, "1>2"),
         (119, "block"),
         (131, "event"),
         (131, "event"),
@@ -430,8 +426,8 @@ fn an_ability_of_both_modes_is_detached_and_ready_again() {
         (146, "end 0"),
         (147, "2>1"),
         // The shot, in COMBAT and long before F179, when its first period would end.
-        (148, "1>3"),
         (148, "cast"),
+        (148, "1>3"),
         (164, "event"),
         (165, "launch"),
         (166, "damage"),
@@ -478,14 +474,14 @@ fn a_stunned_unit_decides_again_with_the_mode_it_was_switched_to() {
     b.end_stun(id);
     replay::advance_to(&mut b, 138);
     let expected = [
-        (106, "1>2"),
         (106, "cast"),
+        (106, "1>2"),
         (111, "end 1"),
         (111, "2>4"),
         (121, "4>1"),
         // Without the switch it would shoot at F179.
-        (122, "1>2"),
         (122, "cast"),
+        (122, "1>2"),
         (137, "event"),
         (137, "event"),
         (138, "launch"),
@@ -527,8 +523,8 @@ fn switch_as_the_event_comes(b: &BattleController, ends: bool) {
         expected.retain(|&(_, word)| word != "event" || comes);
         expected.extend([
             (moves, "2>1"),
-            (moves + 1, "1>2"),
             (moves + 1, "cast"),
+            (moves + 1, "1>2"),
             (moves + 16, "event"),
         ]);
         expected.extend((!comes).then_some((moves + 16, "event")));
@@ -624,7 +620,7 @@ fn a_second_index_of_one_mode_is_that_mode() {
     // Its abilities are those of the first mode, whose flag is clear.
     assert_eq!(b.trace().unwrap(), trace);
     replay::advance_to(&mut b, 116);
-    assert_log(&b, ENEMY, 107, &[(115, "2>1"), (116, "1>2"), (116, "cast")]);
+    assert_log(&b, ENEMY, 107, &[(115, "2>1"), (116, "cast"), (116, "1>2")]);
 }
 
 /// `key` with the empty ability of yokai added.
@@ -709,7 +705,7 @@ fn a_held_enemy_stays_held_without_a_combat_ability_and_walks_on_when_released()
         };
         assert_eq!(calm(&b), words(cut), "{on}");
         let freed =
-            |r: &Record| matches!(r.event, Event::Unblock3 { .. } | Event::UnblockAll { .. });
+            |r: &Record| matches!(r.event, Event::Unblock { .. } | Event::UnblockAll { .. });
         assert!(!b.trace().unwrap().iter().any(freed));
 
         // A mode with a Combat ability strikes in the next tick, not as a first attack.
@@ -722,7 +718,7 @@ fn a_held_enemy_stays_held_without_a_combat_ability_and_walks_on_when_released()
         let operator = find(&b, OPERATOR);
         b.stun(operator);
         replay::advance_to(&mut b, 223);
-        let free = [(221, 3, "3>1"), (222, 3, "1>2"), (222, 3, "cast")];
+        let free = [(221, 3, "3>1"), (222, 3, "cast"), (222, 3, "1>2")];
         assert_eq!(calm(&b), words(&[cut, &free].concat()), "{on}");
     }
 }
@@ -795,8 +791,8 @@ fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
     const ENEMY: u32 = 7;
     let (_root, data) = arena(NCBOW, |_| {});
     let shot = [
-        (106, 3, "1>2"),
         (106, 3, "cast"),
+        (106, 3, "1>2"),
         (122, 9, "event"),
         (123, 7, "effect"),
         (123, 7, "hit"),
@@ -805,8 +801,8 @@ fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
         (137, 3, "2>1"),
     ];
     let strike = [
-        (106, 3, "1>2"),
         (106, 3, "cast"),
+        (106, 3, "1>2"),
         (121, 9, "event"),
         (122, 7, "effect"),
         (122, 7, "hit"),
@@ -826,8 +822,8 @@ fn an_enemy_attacks_from_move_beside_an_empty_combat_ability() {
         let mut freed = b.clone();
         replay::advance_to(&mut b, cast + PERIOD);
         let empty = [
-            (cast, 3, "1>3"),
             (cast, 3, "cast"),
+            (cast, 3, "1>3"),
             (cast + PERIOD - 1, 7, "effect"),
             (cast + PERIOD, 7, "cast"),
             (cast + PERIOD, 7, "end 0"),

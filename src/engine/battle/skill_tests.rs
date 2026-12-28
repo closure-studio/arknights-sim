@@ -662,7 +662,7 @@ fn an_ally_on_the_diagonal_is_healed_only_while_the_skill_lasts() {
     let [spot, bubble] = [0, 1].map(|i| b.instance_uid(ids[i]));
     let heals = b.trace().unwrap().iter().filter_map(|r| match r.event {
         // The skill itself has no target.
-        Event::Cast3 { uid, target, .. } if target != 0 => Some((r.frame, uid, target)),
+        Event::Cast { uid, target, .. } if target != 0 => Some((r.frame, uid, target)),
         _ => None,
     });
     // The first two frames after the skill (71-p54c battle 0) and every 76 (55-a battle 3); the
@@ -716,11 +716,11 @@ pub(super) fn replaced(frame: u32) -> BattleController {
 fn launches(b: &BattleController, uid: u32, frame: u32) -> Vec<(u32, &str)> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
     let launch = |r: &'_ crate::trace::Record| match &r.event {
-        Event::Launch3 { source, .. } if *source == uid => Some(r.frame),
+        Event::Launch { source, .. } if *source == uid => Some(r.frame),
         _ => None,
     };
     let key = |event: &'_ Event| match event {
-        Event::Launch3 { key, .. } => key.starts_with("projectile_stward_s1"),
+        Event::Launch { key, .. } => key.starts_with("projectile_stward_s1"),
         _ => false,
     };
     let word = |own| if own { "skill" } else { "attack" };

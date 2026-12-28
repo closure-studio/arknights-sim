@@ -300,7 +300,7 @@ impl BattleController {
                 self.add_blockee(id, enemy);
             }
         }
-        self.record(Event::Search3 {
+        self.record(Event::Search {
             uid,
             force: force.into(),
         });
@@ -390,7 +390,7 @@ impl BattleController {
     fn unblocked(&mut self, owner: InstanceId, uid: u32, enemy: u32) {
         self.blockee_changed(owner);
         let block = &self.unit(owner).block;
-        self.record(Event::Unblock3 {
+        self.record(Event::Unblock {
             uid,
             enemy,
             volume: block.total,

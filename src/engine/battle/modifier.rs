@@ -416,7 +416,7 @@ impl BattleController {
             self.unit_mut(id).hp = zero;
             // Enemy.OnHpZero 2B88480 and Character.OnHpZero 2B69C24 pass over one that is reborn.
             if !self.is_reborning(id) {
-                self.record(Event::HpZero3 {
+                self.record(Event::HpZero {
                     uid: self.instance_uid(id),
                     no_source: no_source.into(),
                     skip_reborn: skip_reborn.into(),

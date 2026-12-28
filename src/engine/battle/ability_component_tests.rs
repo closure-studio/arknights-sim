@@ -765,7 +765,7 @@ fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
     let uid = b.instance_uid(id);
     let mut rows = super::side_tests::events(&b).skip(from);
     assert!(
-        matches!(rows.next(), Some(Event::Effect3 { uid: from, target, .. }) if [*from, *target] == [uid; 2])
+        matches!(rows.next(), Some(Event::Effect { uid: from, target, .. }) if [*from, *target] == [uid; 2])
     );
     assert!(matches!(rows.next(), Some(Event::BuffNew { key, .. }) if key == "solo"));
     assert!(keys(&b, id).contains(&"solo"));
@@ -1698,7 +1698,7 @@ fn no_selector_does_not_make_the_owner_a_target() {
     let from = b.trace().unwrap().len();
     b.cast_on_target(&a, None, &Default::default());
     let rows = b.trace().unwrap()[from..].iter().map(|r| &r.event);
-    let nobody = crate::trace::Event::Effect3 {
+    let nobody = crate::trace::Event::Effect {
         uid: b.instance_uid(id),
         class: b.ability(&a).name.into(),
         target: 0,

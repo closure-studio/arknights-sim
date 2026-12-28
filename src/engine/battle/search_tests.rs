@@ -365,7 +365,7 @@ fn birth_effects(b: &BattleController, source: u32) -> Vec<(u32, u32)> {
         .unwrap()
         .iter()
         .filter_map(|row| match row.event {
-            Event::Effect3 { uid, target, .. } if uid == source => {
+            Event::Effect { uid, target, .. } if uid == source => {
                 assert_eq!(row.phase, Some(Phase::CoroutineSimulateTick));
                 Some((row.frame, target))
             }

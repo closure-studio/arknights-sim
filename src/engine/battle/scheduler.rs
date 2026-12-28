@@ -219,7 +219,7 @@ impl Game {
 impl B {
     fn record_wave(&mut self, s: Sid, state: u8) {
         let completed = self.scheduler(s).completed_waves;
-        self.record(Event::Wave3 { completed, state });
+        self.record(Event::Wave { completed, state });
     }
     pub(crate) fn critical_pause(&self) -> bool {
         self.game().is_some_and(|g| g.driver.critical.is_some())

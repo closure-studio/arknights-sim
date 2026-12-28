@@ -307,7 +307,7 @@ pub(super) fn spawn(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {
         b.spawn_action(s, &a);
         complete(b, &a, &done);
         let counts = b.game().unwrap().counts();
-        b.record(Event::Spawn3 { counts });
+        b.record(Event::Spawn { counts });
     })
 }
 pub(super) fn preview(s: Sid, a: ActionRef, done: Option<Done>) -> Routine {

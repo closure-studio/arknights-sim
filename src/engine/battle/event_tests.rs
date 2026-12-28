@@ -151,7 +151,7 @@ fn a_buff_that_clears_itself_in_its_start_is_gone_after_it() {
     assert_eq!(b.unit(croissant).atk(), atk);
     let rows = b.trace().unwrap()[from..].iter();
     let given = rows.filter_map(|row| match row.event {
-        Event::BuffOn3 { buff, .. } => Some(buff),
+        Event::BuffOn { buff, .. } => Some(buff),
         _ => None,
     });
     assert!(given.eq([0]));
@@ -652,13 +652,13 @@ fn the_battle_hears_of_every_unit() {
         let rows = b.trace().unwrap().iter();
         rows.filter(|row| is(&row.event)).count()
     };
-    let born = rows(|e| matches!(e, Event::Deploy3 { .. } | Event::Create { .. }));
+    let born = rows(|e| matches!(e, Event::Deploy { .. } | Event::Create { .. }));
     assert!(born > 0);
     assert_eq!([count(UnitBorn), count(UnitPostBorn)], [born, born]);
     let left = rows(|e| matches!(e, Event::Log { log_type: 3, .. }));
     assert_eq!(count(UnitFinish), left);
     let exits = rows(|e| matches!(e, Event::Log { log_type: 3, extra, .. } if extra == "1"));
     assert_eq!(count(EnemyReachedExit), exits);
-    let recycled = rows(|e| matches!(e, Event::Recycle3 { .. }));
+    let recycled = rows(|e| matches!(e, Event::Recycle { .. }));
     assert_eq!(count(EnemyRecycled), recycled);
 }

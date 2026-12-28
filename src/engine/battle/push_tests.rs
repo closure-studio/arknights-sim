@@ -243,7 +243,7 @@ fn the_buff_of_a_push_takes_a_uid_and_does_not_stay() {
         let rows = b.trace().unwrap()[from..].iter();
         let rows = rows.filter_map(|r| match r.event {
             Event::BuffNew { buff, .. } => Some(("new", buff)),
-            Event::BuffOn3 { buff, .. } => Some(("on", buff)),
+            Event::BuffOn { buff, .. } => Some(("on", buff)),
             Event::BuffOff { buff, .. } => Some(("off", buff)),
             _ => None,
         });
@@ -270,9 +270,7 @@ fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
             .count()
     };
     push(&mut b, spot, id, -1);
-    assert!(
-        events(&b).any(|e| matches!(e, Event::CastEnd3 { uid: u, reason: 1, .. } if *u == uid)),
-    );
+    assert!(events(&b).any(|e| matches!(e, Event::CastEnd { uid: u, reason: 1, .. } if *u == uid)),);
     let before = hits(&b);
     let from = b.trace().unwrap().len();
     while b.enemy(id).state() == Some(EnemyState::Unbalance) {
@@ -284,7 +282,7 @@ fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
     let slid = &b.trace().unwrap()[from..];
     assert!(
         slid.iter()
-            .any(|r| matches!(r.event, Event::Search3 { uid, .. } if uid == operator))
+            .any(|r| matches!(r.event, Event::Search { uid, .. } if uid == operator))
     );
     advance_until(&mut b, |b| b.blocker(id).is_some());
     assert_eq!(hits(&b), before);

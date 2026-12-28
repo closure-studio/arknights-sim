@@ -79,26 +79,34 @@ fn battle_with((data, prefabs): (&GameData, &PrefabData), ops: &[(u32, u8)]) -> 
 fn story(b: &BattleController) -> Vec<(u32, String)> {
     let word = |r: &Record| {
         Some(match &r.event {
-            Event::Skill { sp, .. } => format!("pay {}", sp >> 32),
-            Event::Cast3 {
+            Event::Sp { before, after, .. } if after < before => format!("pay {}", before >> 32),
+            Event::Cast {
                 uid: CASTER,
                 target,
                 ..
             } => format!("cast {target}"),
-            Event::Effect3 {
+            Event::Effect {
                 uid: CASTER,
                 target,
                 ..
             } => format!("effect {target}"),
             Event::BuffNew { uid, key, .. } => format!("{key} on {uid}"),
             Event::BuffOff { uid, .. } => format!("off {uid}"),
-            Event::Damage { uid, .. } => format!("hit {uid}"),
-            Event::CastEnd3 {
+            Event::Modify {
+                uid,
+                target_type: 0,
+                ..
+            } => format!("hit {uid}"),
+            Event::CastEnd {
                 uid: CASTER,
                 reason,
                 ..
             } => format!("end {reason}"),
-            Event::EnemyState { uid, to: 4, .. } => format!("stun {uid}"),
+            Event::UnitState {
+                uid: uid @ (FIRST | SECOND),
+                to: 4,
+                ..
+            } => format!("stun {uid}"),
             _ => return None,
         })
     };
@@ -127,10 +135,10 @@ fn a_strike_hits_whoever_is_around_at_its_event() {
             // target after the other.
             let hit = ["effect", "moeshd_s_2 on", "off", "stun on", "hit"];
             expected.extend(hit.map(|word| (cast + EVENT, format!("{word} {uid}"))));
-            // It shows when the push is over.
-            let slides =
-                |r: &&Record| matches!(r.event, Event::Tick { uid: u, state: 9, .. } if u == *uid);
-            let slid = b.trace().unwrap().iter().filter(slides).count() as u32;
+            // It shows when the push is over, which the end of the frame of the event shows already.
+            let slides = |r: &&Record| matches!(r.event, Event::UnitEnd { uid: u, state: 9, .. } if u == *uid);
+            let after = b.trace().unwrap().iter().filter(|r| r.frame > cast + EVENT);
+            let slid = after.filter(slides).count() as u32;
             assert_eq!(slid > 0, mass == 0, "F{cast} {uid}");
             expected.push((cast + EVENT + 1 + slid, format!("stun {uid}")));
         }

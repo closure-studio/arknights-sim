@@ -31,19 +31,25 @@ fn take(b: &mut BattleController, uid: u32, off: u32) {
     assert!(b.remove_buff_by_key(find(b, uid), "flag"));
 }
 
-/// The rows from tick `from` on, without the flag and the search periods.
+/// The rows from tick `from` on, without the flag, also in the number of buffs, and the search periods.
 fn rows(b: &BattleController, from: u32) -> Vec<(u32, Event)> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
     let kept = records.filter(|r| {
         !matches!(
             r.event,
             Event::BuffNew { .. }
-                | Event::BuffOn3 { .. }
+                | Event::BuffOn { .. }
                 | Event::BuffOff { .. }
-                | Event::Search3 { .. }
+                | Event::Search { .. }
         )
     });
-    kept.map(|r| (r.frame, r.event.clone())).collect()
+    let mut kept: Vec<_> = kept.map(|r| (r.frame, r.event.clone())).collect();
+    for (_, event) in &mut kept {
+        if let Event::UnitEnd { buffs, .. } = event {
+            *buffs = 0;
+        }
+    }
+    kept
 }
 
 #[test]
@@ -66,28 +72,30 @@ fn damage_on_an_invincible_unit_is_cancelled_and_leaves_the_fight_as_it_is() {
         };
         let hits = |b: &BattleController| {
             let rows = rows(b, hit).into_iter();
-            let word = |e| match e {
+            let mut written = 0;
+            let mut word = |e| match e {
                 Event::ProjReached { .. } => Some("reached".into()),
-                Event::Damage {
+                Event::Hp { before, after, .. } => {
+                    written = after - before;
+                    None
+                }
+                Event::Modify {
+                    uid,
                     source: ENEMY,
+                    target_type: 0,
                     amount,
-                    before,
-                    delta,
-                    after,
+                    real,
+                    applied,
+                    reason,
                     ..
                 } => {
-                    assert_eq!(after, before + delta);
-                    Some(format!("damage {} {}", amount, delta == 0))
+                    assert_eq!(real, std::mem::take(&mut written));
+                    Some(format!("damage {uid} {amount} {applied} {reason}"))
                 }
-                Event::Cancel {
-                    uid,
-                    source,
-                    reason,
-                } => Some(format!("cancel {uid} {source} {reason}")),
                 Event::HpZero { .. } => Some("zero".into()),
                 Event::ProjRecycle { .. } => Some("recycle".into()),
                 Event::Impact { result, .. } => Some(format!("impact {result}")),
-                Event::ProjStop3 { .. } => Some("stop".into()),
+                Event::ProjStop { .. } => Some("stop".into()),
                 _ => None,
             };
             rows.filter_map(|(_, e)| word(e)).collect::<Vec<String>>()
@@ -95,11 +103,12 @@ fn damage_on_an_invincible_unit_is_cancelled_and_leaves_the_fight_as_it_is() {
         let lethal = hits(&play(false));
         // HP reach zero inside the settlement, before its row.
         let at = lethal.iter().position(|w| w == "zero").unwrap();
-        let amount = lethal[at + 1].strip_suffix(" false").unwrap().to_owned();
-        assert!(!lethal.iter().any(|w| w.starts_with("cancel")));
+        let settled = lethal[at + 1].strip_suffix(" 1 0").unwrap();
+        assert!(settled.starts_with(&format!("damage {OPERATOR} ")));
+        assert!(!lethal.iter().any(|w| w.contains(" 0 ")));
+        let refused = format!("{settled} 0 1");
         let mut expected = lethal.clone();
-        expected[at] = format!("{amount} true");
-        expected[at + 1] = format!("cancel {OPERATOR} {ENEMY} 1");
+        expected.splice(at..at + 2, [refused]);
         let b = play(true);
         assert_eq!(hits(&b), expected, "{on}");
         assert_eq!(b.operators().count(), 1);
@@ -117,7 +126,7 @@ fn whoever_holds_or_shoots_an_invincible_unit_finds_no_target() {
     assert_log(&b, ENEMY, 101, &[]);
     take(&mut b, OPERATOR, 180);
     replay::advance_to(&mut b, 182);
-    assert_log(&b, ENEMY, 101, &[(181, "1>2"), (181, "cast")]);
+    assert_log(&b, ENEMY, 101, &[(181, "cast"), (181, "1>2")]);
 
     // Blocked, both strike from F89 and F90 on. The enemy goes on, its blocker does not start again,
     // but the cast under way hits and is cancelled.
@@ -130,7 +139,7 @@ fn whoever_holds_or_shoots_an_invincible_unit_finds_no_target() {
     let (b, control) = (play(Flag::Invincible), play(Flag::HealFree));
     let casts = |b: &BattleController, unit| {
         let casts = rows(b, 90).into_iter();
-        let casts = casts.filter(|(_, e)| matches!(e, Event::Cast3 { uid, .. } if *uid == unit));
+        let casts = casts.filter(|(_, e)| matches!(e, Event::Cast { uid, .. } if *uid == unit));
         casts.map(|(frame, _)| frame).collect::<Vec<_>>()
     };
     assert_eq!(casts(&control, OPERATOR), [90, 127, 164]);
@@ -139,7 +148,12 @@ fn whoever_holds_or_shoots_an_invincible_unit_finds_no_target() {
     let reasons = |b: &BattleController| {
         let rows = rows(b, 90).into_iter();
         let rows = rows.filter_map(|(frame, e)| match e {
-            Event::Cancel { uid, reason, .. } => Some((frame, uid, reason)),
+            Event::Modify {
+                uid,
+                applied: 0,
+                reason,
+                ..
+            } => Some((frame, uid, reason)),
             _ => None,
         });
         rows.collect::<Vec<_>>()
@@ -156,7 +170,7 @@ fn a_block_free_enemy_leaves_its_blocker_and_passes_the_next() {
     give(&mut b, ENEMY, 99, Flag::BlockFree);
     replay::advance_to(&mut b, 125);
     let hit = [(100, "free"), (104, "event"), (105, "damage")];
-    let walk = [(119, "end 0"), (120, "3>1"), (121, "1>2"), (121, "cast")];
+    let walk = [(119, "end 0"), (120, "3>1"), (121, "cast"), (121, "1>2")];
     assert_log(&b, ENEMY, 100, &[&hit[..], &walk].concat());
     // Once blockable again within reach, it is held by the next search.
     take(&mut b, ENEMY, 125);
@@ -220,8 +234,8 @@ fn a_block_free_operator_holds_no_one_and_fights_on() {
     replay::advance_to(&mut b, 126);
     // As in `a_stunned_operator_releases_all_and_blocks_none_until_it_is_back`, but its cast runs on.
     let expected = [
-        (90, "1>2"),
         (90, "cast"),
+        (90, "1>2"),
         (100, "free all"),
         (106, "event"),
         (107, "damage"),

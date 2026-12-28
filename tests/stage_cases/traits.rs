@@ -167,7 +167,7 @@ fn a_withdrawal_gives_back_the_share_of_the_prefab_up_to_the_first_price() {
     for frame in frames.as_array_mut().unwrap() {
         frame["data"]["respawnTime"] = json!(5);
     }
-    // The first refund is nothing: it changes no cost, and so leaves no balance (26ED310-31C).
+    // The first refund is nothing: it changes no cost (26ED310-31C).
     let mut r = record("character", PLUME);
     let share = "_withdrawCostRecoverRatio";
     *nested(component(&mut r, "Torappu.Battle.Character"), share) = json!("00000000");
@@ -177,9 +177,7 @@ fn a_withdrawal_gives_back_the_share_of_the_prefab_up_to_the_first_price() {
     replay::advance_to(&mut b, 3);
     let kept: Vec<_> = changes(&b).into_iter().map(|c| c.1).collect();
     assert_eq!(kept, [-10, 0]);
-    let balances = b.trace().unwrap().iter();
-    let balances = balances.filter(|r| matches!(r.event, Event::Cost { .. }));
-    assert_eq!(balances.map(|r| r.frame).collect::<Vec<_>>(), [1]);
+    assert_eq!(operators::costs(&b, 1), [(1, 89)]);
 
     // Half: 15, 22 and 30 with both of her ranks.
     assert_eq!(costs(MATOIMARU, 5, &cut), [-15, 7, -22, 11, -30, 15]);
@@ -385,10 +383,10 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
         let what = match &r.event {
             Event::BuffNew { buff, key, .. } => format!("{} {key}", buff - base),
             Event::BuffOff { buff, .. } => format!("off {}", buff - base),
-            Event::Damage {
+            Event::Modify {
                 uid: hit, source, ..
             } if *hit == uid && *source == uid => "heal".into(),
-            Event::HpZero { uid: gone } if *gone == uid => "zero".into(),
+            Event::HpZero { uid: gone, .. } if *gone == uid => "zero".into(),
             _ => return None,
         };
         Some(format!("{} {what}", r.frame))
@@ -444,8 +442,8 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
         // Each buff, and then what its NewBuff returns.
         let rows = rows.filter_map(|r| match &r.event {
             Event::BuffNew { buff, key, .. } => Some(format!("{} {key}", buff - base)),
-            Event::BuffOn3 { buff: 0, .. } => Some("none".into()),
-            Event::BuffOn3 { buff, .. } => Some((buff - base).to_string()),
+            Event::BuffOn { buff: 0, .. } => Some("none".into()),
+            Event::BuffOn { buff, .. } => Some((buff - base).to_string()),
             _ => None,
         });
         let expected = [

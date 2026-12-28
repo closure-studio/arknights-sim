@@ -111,26 +111,32 @@ pub(super) fn fight(
 
 fn uid(records: &[Record], key: &str) -> u32 {
     let mut spawns = records.iter().filter_map(|r| match &r.event {
-        Event::Spawn {
-            uid, prefab_key, ..
-        } if prefab_key == key => Some(*uid),
+        Event::Create { uid, key: own, .. } if own == key => Some(*uid),
         _ => None,
     });
     spawns.next().unwrap()
 }
 
-/// What `unit` does, one word and frame each.
+/// What `unit` does once it is born, one word and frame each.
 fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
     let word = |r: &Record| {
         Some(match r.event {
-            Event::Cast3 { uid, .. } if uid == unit => "cast",
-            Event::AnimEvent3 { uid, .. } if uid == unit => "event",
-            Event::Launch3 { source, .. } if source == unit => "launch",
-            Event::Damage { source, .. } if source == unit => "damage",
-            Event::CastEnd3 { uid, reason: 0, .. } if uid == unit => "end",
-            Event::CastEnd3 { uid, .. } if uid == unit => "cut",
+            Event::Cast { uid, .. } if uid == unit => "cast",
+            Event::AnimEvent { uid, .. } if uid == unit => "event",
+            Event::Launch { source, .. } if source == unit => "launch",
+            Event::Modify {
+                source,
+                target_type: 0,
+                ..
+            } if source == unit => "damage",
+            Event::CastEnd { uid, reason: 0, .. } if uid == unit => "end",
+            Event::CastEnd { uid, .. } if uid == unit => "cut",
             Event::Block { enemy, .. } if enemy == unit => "block",
-            Event::EnemyState { uid, to, .. } if uid == unit => match to {
+            Event::UnitState {
+                uid,
+                from: 1..=5,
+                to,
+            } if uid == unit => match to {
                 1 => "MOVE",
                 2 => "ATTACK",
                 3 => "COMBAT",
@@ -148,14 +154,21 @@ fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
 pub(super) fn timed(b: &BattleController, unit: u32, from: u32) -> Vec<(u32, usize, String)> {
     let word = |r: &Record| {
         Some(match r.event {
-            Event::Cast3 { uid, .. } if uid == unit => "cast".into(),
-            Event::AnimEvent3 { uid, .. } if uid == unit => "event".into(),
-            Event::Effect3 { uid, .. } if uid == unit => "effect".into(),
-            Event::Launch3 { source, .. } | Event::Damage { source, .. } if source == unit => {
-                "hit".into()
-            }
-            Event::CastEnd3 { uid, reason, .. } if uid == unit => format!("end {reason}"),
-            Event::EnemyState { uid, from, to } if uid == unit => format!("{from}>{to}"),
+            Event::Cast { uid, .. } if uid == unit => "cast".into(),
+            Event::AnimEvent { uid, .. } if uid == unit => "event".into(),
+            Event::Effect { uid, .. } if uid == unit => "effect".into(),
+            Event::Launch { source, .. }
+            | Event::Modify {
+                source,
+                target_type: 0,
+                ..
+            } if source == unit => "hit".into(),
+            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::UnitState {
+                uid,
+                from: from @ 1..=5,
+                to,
+            } if uid == unit => format!("{from}>{to}"),
             _ => return None,
         })
     };
@@ -201,18 +214,18 @@ fn a_block_never_cancels_the_shot_and_the_strike_has_its_own_timer() {
     let (_root, data) = arena(NCBOW, |_| {});
     // The second shot, from F106 on. Without a block the third comes at F179.
     let shot = [
-        (106, "ATTACK"),
         (106, "cast"),
+        (106, "ATTACK"),
         (122, "event"),
         (123, "launch"),
         (126, "damage"),
         (136, "end"),
         (137, "MOVE"),
     ];
-    let next_shot = [(179, "ATTACK"), (179, "cast")];
+    let next_shot = [(179, "cast"), (179, "ATTACK")];
     let strikes = [
-        (138, "COMBAT"),
         (138, "cast"),
+        (138, "COMBAT"),
         (153, "event"),
         (154, "damage"),
         (168, "end"),
@@ -247,16 +260,16 @@ fn the_state_picks_the_slot_whatever_it_launches() {
     let records = fight(&data, &prefabs, &[BAIT, (SPOT, 75, (1, 1), 2)], 119);
     let expected = [
         // The strike in ATTACK, with the event of `Combat`.
-        (33, "ATTACK"),
         (33, "cast"),
+        (33, "ATTACK"),
         (48, "event"),
         (49, "damage"),
         (63, "end"),
         (64, "MOVE"),
         // The shot in COMBAT, with the event of `Attack`.
         (88, "block"),
-        (89, "COMBAT"),
         (89, "cast"),
+        (89, "COMBAT"),
         (105, "event"),
         (106, "launch"),
         (107, "damage"),
@@ -277,17 +290,17 @@ fn only_combat_casts_again_when_a_cast_ends_ready() {
     let mut story = story(&records, uid(&records, NCBOW));
     story.retain(|(_, word)| !matches!(*word, "event" | "launch" | "damage"));
     let expected = [
-        (72, "ATTACK"),
         (72, "cast"),
+        (72, "ATTACK"),
         (99, "end"),
         (100, "MOVE"),
-        (101, "ATTACK"),
         (101, "cast"),
+        (101, "ATTACK"),
         (101, "block"),
         (128, "end"),
         (129, "MOVE"),
-        (130, "COMBAT"),
         (130, "cast"),
+        (130, "COMBAT"),
         // The finish callback casts before the finish is recorded.
         (157, "cast"),
         (157, "end"),
@@ -371,14 +384,14 @@ fn first_cast(data: &GameData, prefabs: &PrefabData, input: &Input) -> (BattleCo
         b.on_tick(|_, _| {});
     }
     let cast = b.fixed_frame_cnt();
-    assert_timed(&b, enemy, 0, &[(cast, 3, "1>3"), (cast, 3, "cast")]);
+    assert_timed(&b, enemy, 0, &[(cast, 3, "cast"), (cast, 3, "1>3")]);
     (b, cast)
 }
 
 /// The cooldown before and after each cast end of the yokai.
 fn cooldowns(b: &BattleController) -> Vec<(i64, i64)> {
     let ends = b.trace().unwrap().iter().filter_map(|r| match r.event {
-        Event::CastEnd3 {
+        Event::CastEnd {
             uid: ENEMY,
             before,
             after,
@@ -401,8 +414,8 @@ fn a_blocked_enemy_casts_an_empty_ability_that_does_nothing_for_a_whole_period()
         let (mut b, c) = first_cast(&data, &PREFABS, &input(&[BLOCKER]));
         replay::advance_to(&mut b, c + 2 * n + 1);
         let expected = [
-            (c, 3, "1>3"),
             (c, 3, "cast"),
+            (c, 3, "1>3"),
             (c + n - 1, 7, "effect"),
             // The finish callback casts before the finish is recorded.
             (c + n, 7, "cast"),
@@ -415,7 +428,11 @@ fn a_blocked_enemy_casts_an_empty_ability_that_does_nothing_for_a_whole_period()
         let touched = |r: &Record| {
             matches!(
                 r.event,
-                Event::Damage { uid: OPERATOR, .. } | Event::Launch3 { .. }
+                Event::Modify {
+                    uid: OPERATOR,
+                    target_type: 0,
+                    ..
+                } | Event::Launch { .. }
             )
         };
         assert!(!b.trace().unwrap().iter().any(touched));
@@ -436,7 +453,7 @@ fn an_empty_cast_runs_on_without_a_block_but_not_without_its_target_or_into_a_st
     let n = 69;
     let (_root, data) = walking_yokai(2.3);
     let (held, c) = first_cast(&data, &PREFABS, &input(&[BLOCKER]));
-    let start = [(c, 3, "1>3"), (c, 3, "cast")];
+    let start = [(c, 3, "cast"), (c, 3, "1>3")];
 
     // A stunned operator lets go, but stays.
     let mut b = held.clone();
@@ -527,12 +544,10 @@ fn a_cast_keeps_its_target_when_another_operator_takes_the_block_over() {
         replay::advance_to(&mut b, expected.last().unwrap().0);
         let records = b.trace().unwrap().iter();
         let targets = records.filter_map(|r| match r.event {
-            Event::Cast3 { uid, target, .. } | Event::Effect3 { uid, target, .. }
-                if uid == ENEMY =>
-            {
+            Event::Cast { uid, target, .. } | Event::Effect { uid, target, .. } if uid == ENEMY => {
                 Some(target)
             }
-            Event::CastEnd3 { uid: ENEMY, .. } => Some(0),
+            Event::CastEnd { uid: ENEMY, .. } => Some(0),
             _ => None,
         });
         let mut casts = timed(&b, ENEMY, 0);
@@ -569,8 +584,8 @@ fn an_empty_ability_with_an_animation_key_follows_its_clip() {
     let (mut b, c) = first_cast(&data, &prefabs, &input(&[BLOCKER]));
     replay::advance_to(&mut b, c + 70);
     let expected = [
-        (c, 3, "1>3"),
         (c, 3, "cast"),
+        (c, 3, "1>3"),
         (c + 8, 9, "event"),
         (c + 9, 7, "effect"),
         (c + 33, 7, "end 0"),
@@ -660,9 +675,11 @@ fn a_no_pre_animation_plays_its_long_clip_only_on_entering_combat() {
         let squad = [(SPOT, 1, (1, 1), 2)];
         let records = fight(&data, &PREFABS, &squad, frames[10]);
         let story = story(&records, uid(&records, DEMON));
-        assert_eq!(story[..2], [(29, "block"), (29, "COMBAT")]);
-        let expected: Vec<_> = frames.into_iter().zip(words).collect();
-        assert_eq!(story[2..], expected);
+        // The entry of COMBAT casts, before its row.
+        let mut expected: Vec<_> = frames.into_iter().zip(words).collect();
+        expected.insert(0, (29, "block"));
+        expected.insert(2, (29, "COMBAT"));
+        assert_eq!(story, expected);
     }
 }
 
@@ -715,11 +732,11 @@ fn every_cast_from_move_is_a_first_one() {
 fn launched_from(records: &[Record], unit: u32) -> f32 {
     let mut events = records.iter().map(|r| &r.event);
     let shot = events.find_map(|e| match e {
-        Event::Launch3 { uid, source, .. } if *source == unit => Some(*uid),
+        Event::Launch { uid, source, .. } if *source == unit => Some(*uid),
         _ => None,
     });
     let start = events.find_map(|e| match e {
-        Event::Fly3 { uid, position, .. } if Some(*uid) == shot => Some(position.0),
+        Event::Fly { uid, position, .. } if Some(*uid) == shot => Some(position.0),
         _ => None,
     });
     f32::from_bits(start.unwrap())
@@ -788,7 +805,7 @@ fn an_operator_deployed_down_shoots_from_the_side_the_routes_start_on() {
     let ranger = operator(records);
     // Facing right it would launch from 4.2795 and hit at F474.
     assert_eq!(launched_from(records, ranger), 3.8518);
-    let hit = |r: &&Record| matches!(r.event, Event::Damage { source, .. } if source == ranger);
+    let hit = |r: &&Record| matches!(r.event, Event::Modify { source, target_type: 0, .. } if source == ranger);
     assert_eq!(records.iter().find(hit).unwrap().frame, 475);
 }
 
@@ -1365,17 +1382,21 @@ fn a_mode_with_animation_exclusions_is_supported() {
 /// The casts of each `key` by spawn: frame, state and whether the cast launches.
 fn casts(records: &[Record], key: &str) -> Vec<Vec<(u32, &'static str, bool)>> {
     let spawns = records.iter().filter_map(|r| match &r.event {
-        Event::Spawn {
-            uid, prefab_key, ..
-        } if prefab_key == key => Some(*uid),
+        Event::Create { uid, key: own, .. } if own == key => Some(*uid),
         _ => None,
     });
     let of = |unit| {
-        let mut casts = Vec::new();
+        let mut casts: Vec<(u32, &str, bool)> = Vec::new();
         let mut state = "";
         for (frame, word) in story(records, unit) {
             match word {
-                "MOVE" | "ATTACK" | "COMBAT" => state = word,
+                "MOVE" | "ATTACK" | "COMBAT" => {
+                    state = word;
+                    // A cast that the entry starts comes before the row of the state.
+                    if let Some(cast) = casts.last_mut().filter(|cast| cast.0 == frame) {
+                        cast.1 = word;
+                    }
+                }
                 "cast" => casts.push((frame, state, false)),
                 "launch" => casts.last_mut().unwrap().2 = true,
                 _ => (),
@@ -1408,14 +1429,10 @@ fn main_04_02_runs_with_a_squad_until_it_is_lost() {
     let mut battle = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut battle, 3021);
     let records = battle.trace().unwrap();
-    assert!(records.iter().any(|r| r.frame == 3021
-        && matches!(
-            r.event,
-            Event::FinishGame {
-                result: GameResult::Lose,
-                ..
-            }
-        )));
+    let lost = (GameResult::Lose as i32).to_string();
+    let end =
+        |r: &Record| matches!(&r.event, Event::Log { log_type: 1, extra, .. } if *extra == lost);
+    assert!(records.iter().any(|r| r.frame == 3021 && end(r)));
 
     let ncbow = casts(records, NCBOW);
     let shots =

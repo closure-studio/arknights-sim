@@ -689,7 +689,7 @@ fn a_group_goes_by_the_uid_among_equal_priorities() {
     assert_eq!(paid, [1]);
     let rows = b.trace().unwrap().iter().rev();
     let on = rows.filter_map(|row| match row.event {
-        Event::BuffOn3 { buff, .. } => Some(buff),
+        Event::BuffOn { buff, .. } => Some(buff),
         _ => None,
     });
     // The rows come as each NewBuff returns.

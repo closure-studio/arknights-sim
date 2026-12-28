@@ -651,17 +651,16 @@ fn a_unit_that_never_attacks_needs_no_attack_clip() {
     let events = || battle.trace().unwrap().iter().map(|r| &r.event);
     let yokai: Vec<_> = events()
         .filter_map(|e| match e {
-            Event::Spawn {
-                uid, prefab_key, ..
-            } if prefab_key == YOKAI => Some(*uid),
+            Event::Create { uid, key, .. } if key == YOKAI => Some(*uid),
             _ => None,
         })
         .collect();
     assert!(
-        events().any(|e| matches!(e, Event::Damage { uid, .. } if yokai.contains(uid))),
+        events()
+            .any(|e| matches!(e, Event::Modify { uid, target_type: 0, .. } if yokai.contains(uid))),
         "yokai must stay hittable"
     );
-    assert!(!events().any(|e| matches!(e, Event::Cast3 { uid, .. } if yokai.contains(uid))));
+    assert!(!events().any(|e| matches!(e, Event::Cast { uid, .. } if yokai.contains(uid))));
 
     // A clip with no markers is distinct from a missing skeleton.
     let mut bake = record("bake", SLIME);
@@ -675,7 +674,7 @@ fn a_unit_that_never_attacks_needs_no_attack_clip() {
             .trace()
             .unwrap()
             .iter()
-            .any(|r| matches!(&r.event, Event::Spawn {prefab_key,..} if prefab_key == SLIME))
+            .any(|r| matches!(&r.event, Event::Create { key, .. } if key == SLIME))
     );
 }
 
@@ -795,9 +794,17 @@ fn an_enemy_without_an_attack_slot_never_attacks_from_move() {
     let mut battle = replay::recorded(Arc::new(run), 0);
     replay::advance_to(&mut battle, 1500);
     let events = || battle.trace().unwrap().iter().map(|r| &r.event);
-    assert!(events().any(|e| matches!(e, Event::Spawn { .. })));
+    let enemies = events().filter_map(|e| match e {
+        Event::Create { uid, .. } => Some(*uid),
+        _ => None,
+    });
+    let enemies: Vec<_> = enemies.collect();
+    assert!(!enemies.is_empty());
     // ATTACK is state 2; only a move search enters it.
-    assert!(!events().any(|e| matches!(e, Event::EnemyState { to: 2, .. })));
+    assert!(
+        !events()
+            .any(|e| matches!(e, Event::UnitState { uid, to: 2, .. } if enemies.contains(uid)))
+    );
 }
 
 #[test]
@@ -907,12 +914,10 @@ fn units_of_one_key_share_configuration_but_not_battle_state() {
     let mut slimes = BTreeMap::<u32, Vec<i64>>::new();
     for r in battle.trace().unwrap() {
         match &r.event {
-            Event::Spawn {
-                uid, prefab_key, ..
-            } if prefab_key == SLIME => {
+            Event::Create { uid, key, .. } if key == SLIME => {
                 slimes.insert(*uid, Vec::new());
             }
-            Event::Damage { uid, before, .. } => {
+            Event::Hp { uid, before, after } if after < before => {
                 if let Some(hits) = slimes.get_mut(uid) {
                     hits.push(*before);
                 }

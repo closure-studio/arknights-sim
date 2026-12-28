@@ -106,7 +106,7 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
         2,
         0,
         None,
-        Start3 {
+        Start {
             cost: 10,
             cost_max: 99,
             cost_min: 0,
@@ -118,7 +118,7 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
         3,
         0,
         None,
-        Wave3 {
+        Wave {
             completed: 0,
             state: 0,
         },
@@ -127,7 +127,7 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
         4,
         4,
         p7,
-        Action3 {
+        Action {
             completed: 0,
             index: 3,
             action_type: 1,
@@ -167,7 +167,7 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
         11,
         4,
         p7,
-        Spawn3 {
+        Spawn {
             counts: SchedulerCounts {
                 wave_enemies: 2,
                 final_enemies: 2,
@@ -180,7 +180,7 @@ fn parse_decodes_frame_phase_and_fields_of_every_event_kind() {
             },
         },
     );
-    check(16, 5, p3, Recycle3 { uid: 41 });
+    check(16, 5, p3, Recycle { uid: 41 });
     check(
         17,
         5,

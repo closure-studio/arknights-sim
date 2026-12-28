@@ -324,7 +324,7 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
         run_to(&mut b, 710);
         let rows = &b.trace().unwrap()[from..];
         let ended = rows.iter().filter_map(|r| match r.event {
-            Event::CastEnd3 {
+            Event::CastEnd {
                 uid: own, reason, ..
             } if own == uid => Some(reason),
             _ => None,

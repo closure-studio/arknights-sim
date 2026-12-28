@@ -171,7 +171,7 @@ fn enemies_and_projectiles_take_no_place() {
     // The arrow of F50 flies until F53.
     let mut b = begin(&data, &PREFABS, &input(&squad, &[(1, 0, 1), (51, 0, 2)]));
     replay::advance_to(&mut b, 51);
-    let launched = |e: &Event| matches!(e, Event::Launch3 { .. });
+    let launched = |e: &Event| matches!(e, Event::Launch { .. });
     let reached = |e: &Event| matches!(e, Event::ProjReached { .. });
     let seen = |of: &dyn Fn(&Event) -> bool| b.trace().unwrap().iter().any(|r| of(&r.event));
     assert!(b.enemies().count() == 1 && seen(&launched) && !seen(&reached));

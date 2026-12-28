@@ -5,112 +5,46 @@ use arknights_sim::engine::{
     GameResult::{Lose, Win},
     Phase, SchedulerCounts, TickEvent,
 };
-use arknights_sim::trace::{Difference, Event, Kind, Record, ReplayError, Trace, replay};
+use arknights_sim::trace::{
+    Difference, Event, Kind, Record, ReplayError, Trace, replay, replay_all,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
 
-use Phase::{CoroutineSimulateTick as P7, ObjectFixedUpdate as P3};
+use Phase::CoroutineSimulateTick as P7;
 
 const REFERENCES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/references");
 
 /// Every committed reference, in file name order.
-static CASES: LazyLock<Vec<(PathBuf, Trace)>> = LazyLock::new(|| {
-    let mut paths: Vec<_> = fs::read_dir(REFERENCES)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    paths.sort_unstable();
+fn references() -> Vec<PathBuf> {
+    let entries = fs::read_dir(REFERENCES).unwrap_or_else(|e| panic!("{REFERENCES}: {e}"));
+    let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
     assert!(!paths.is_empty(), "no references in {REFERENCES}");
+    paths.sort_unstable();
     paths
-        .into_iter()
-        .map(|path| {
-            let text = fs::read_to_string(&path).unwrap();
-            let trace = Trace::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            (path, trace)
-        })
-        .collect()
-});
+}
+
+fn open(path: &Path) -> Trace {
+    Trace::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
 
 #[test]
 fn every_reference_replays_to_its_last_record_without_difference() {
-    for (path, reference) in CASES.iter() {
-        if let Err(error) = replay(reference, &MIRROR, &PREFABS) {
-            panic!("{}: {error}", path.display());
-        }
-    }
-}
-
-/// Box2D reports the new contacts of the aura of Croissant for one operator before another at these
-/// frames, and the simulator by their UIDs (docs/STAGE.md). The buffs also leave together in the order
-/// in which they came. Only these two are exchanged here.
-const REORDERED: [(&str, &[u32], [u32; 2]); 3] = [
-    ("93-p56b.3.main_01-01.trace", &[4834], [603, 504]),
-    (
-        "94-p56c.3.main_02-01.trace",
-        &[3814, 5315, 6816, 8317],
-        [223, 186],
-    ),
-    (
-        "100-p57-k.0.main_02-01.trace",
-        &[3814, 5315, 6816, 8317],
-        [109, 58],
-    ),
-];
-
-#[test]
-fn a_whole_battle_differs_only_in_the_contact_order_of_these_steps() {
-    for (file, frames, order) in REORDERED {
-        let path = format!("tests/contact_order/{file}");
-        let mut native = Trace::parse(&fs::read_to_string(path).unwrap()).unwrap();
-        for &frame in frames {
-            exchange(&mut native.records, frame, order);
-        }
-        replay(&native, &MIRROR, &PREFABS).unwrap_or_else(|e| panic!("{file}: {e}"));
-    }
-}
-
-/// Exchanges the two buffs that enter at `frame`, on the operators `order`.
-fn exchange(records: &mut [Record], frame: u32, order: [u32; 2]) {
-    let entered = records.iter().enumerate().filter_map(|(at, r)| {
-        let here = r.frame == frame && r.phase == Some(Phase::PhysicsAndDialog);
-        match r.event {
-            Event::BuffOn { uid, buff, .. } if here => Some((at, uid, buff)),
-            _ => None,
-        }
-    });
-    let entered: Vec<_> = entered.collect();
-    let [(at, a, first), (next, b, second)] = entered[..] else {
-        panic!("F{frame}: {entered:?}");
-    };
-    assert_eq!((next, [a, b]), (at + 1, order), "F{frame}");
-    for record in &mut *records {
-        if let Event::BuffOn { buff, .. } | Event::BuffOff { buff, .. } = &mut record.event {
-            *buff = match *buff {
-                b if b == first => second,
-                b if b == second => first,
-                b => b,
-            };
-        }
-    }
-    records.swap(at, next);
-    let ends = records.iter().enumerate().filter_map(|(at, r)| {
-        let ends =
-            matches!(r.event, Event::BuffOff { buff, .. } if [first, second].contains(&buff));
-        ends.then_some(at)
-    });
-    let ends: Vec<_> = ends.collect();
-    if ends.len() == 2 && ends[0] + 1 == ends[1] {
-        records.swap(ends[0], ends[1]);
-    }
+    let count = references().len();
+    let results = replay_all(Path::new(REFERENCES), count, &MIRROR, &PREFABS).unwrap();
+    let failed = results.into_iter();
+    let failed = failed.filter_map(|(path, e)| Some(format!("{}: {}", path.display(), e?)));
+    let failed: Vec<_> = failed.collect();
+    let all = failed.join("\n");
+    assert!(failed.is_empty(), "{} of {count} fail\n{all}", failed.len());
 }
 
 #[test]
 fn a_changed_reference_bit_is_the_first_replay_difference() {
-    let (path, reference) = &CASES[0];
-    let mut changed = reference.clone();
+    let path = &references()[0];
+    let mut changed = open(path);
     let (index, record) = changed
         .records
         .iter_mut()
@@ -145,8 +79,8 @@ fn a_changed_reference_bit_is_the_first_replay_difference() {
 
 #[test]
 fn a_battle_without_a_result_by_the_last_reference_frame_is_unfinished() {
-    let (path, reference) = &CASES[0];
-    let mut prefix = reference.clone();
+    let path = &references()[0];
+    let mut prefix = open(path);
     // Whole frames only: the simulator also records the rest of the last frame.
     prefix.records.retain(|r| r.frame <= 100);
     let end = prefix.records.last().unwrap().frame;
@@ -193,14 +127,14 @@ fn lethal_frame_still_reaches_late_update() {
 /// Those of the whole baseline are in `keys.rs`.
 #[test]
 fn every_enemy_of_the_references_is_admitted() {
-    let replayed: BTreeSet<_> = CASES
-        .iter()
-        .flat_map(|(_, reference)| &reference.records)
-        .filter_map(|r| match &r.event {
-            Event::Spawn { prefab_key, .. } => Some(prefab_key.as_str()),
+    let mut replayed = BTreeSet::new();
+    for path in references() {
+        let records = open(&path).records.into_iter();
+        replayed.extend(records.filter_map(|r| match r.event {
+            Event::Create { key, .. } => Some(key),
             _ => None,
-        })
-        .collect();
+        }));
+    }
     for key in &replayed {
         PREFABS
             .admit_enemy(key)
@@ -226,7 +160,7 @@ fn outcome(name: &str, battle: &BattleController, result: GameResult, life: i32,
 }
 
 // Each sorted queue entry emits action before the executor, even S1's second slime.
-// Previews are type 1, SPAWN 0 and STORY 2.
+// Previews are type 1, SPAWN 0 and STORY 2. Of the rows that `keep` drops the body can still name some.
 fn check_records(
     name: &str,
     battle: &BattleController,
@@ -234,37 +168,100 @@ fn check_records(
     body: &str,
 ) {
     // Use the public grammar to construct typed literals. Only the body is under test.
-    let expected = Trace::parse(&format!("stage scenario\nrun seed=0 counter=0\n{body}\n"))
-        .unwrap_or_else(|e| panic!("{name} expected records: {e}"));
-    let mut actual = battle.trace().unwrap().iter().filter(|r| keep(r));
+    let expected = Trace::parse(&format!(
+        "trace 3 test\nstage scenario\nrun seed=0\n{body}\n"
+    ))
+    .unwrap_or_else(|e| panic!("{name} expected records: {e}"));
+    let kept = |r: &&Record| keep(r) || expected.records.contains(r);
+    let mut actual = battle.trace().unwrap().iter().filter(kept);
     for r in &expected.records {
         assert_eq!(actual.next(), Some(r), "{name} F{}", r.frame);
     }
     assert_eq!(actual.next(), None, "{name} extra record");
 }
 
+/// All but the start, the panels and what each frame ends with.
 fn non_tick(r: &Record) -> bool {
     !matches!(
         r.event,
         Event::Start { .. }
-            | Event::Tick { .. }
-            | Event::Cost { .. }
             | Event::Init { .. }
             | Event::Panel { .. }
+            | Event::UnitEnd { .. }
+            | Event::Snap { .. }
     )
 }
 
+/// The wave starts with the battle, before that is in state 2, and its fragment in the first frame.
+const BEGINS: &str = "F 0
+- state 0 1 100 0
+- wave 0 0
+- state 1 2 100 0
+F 1
+7 fragment 0 0";
+
+/// The enemy `uid` comes by the action `index` on route 2, after which the counts are `counts`.
+fn comes(index: u32, uid: u32, key: &str, foot: Option<&str>, counts: &str) -> String {
+    let foot = foot.map_or(String::new(), |foot| format!("7 foot {uid} {foot}\n"));
+    format!(
+        "7 action 0 {index} 0
+7 allocate {uid} Enemy
+7 unit_state {uid} -1 6
+{foot}7 create {uid} {key} 0 2 41000000 40000000
+7 spawn {counts}"
+    )
+}
+
+/// The enemy `uid` reaches the exit, which stops its states, and is gone for the battle.
+fn exits(uid: u32, key: &str) -> String {
+    format!(
+        "3 unit_state {uid} 1 7
+3 unit_state {uid} 7 -1
+3 log 3 2 {key} {uid} 0 0 0 - 0 0 0 00000000 00000000 1 -"
+    )
+}
+
+/// Then it takes a life point, of which `left` are left.
+fn takes(uid: u32, key: &str, left: f32) -> String {
+    let left = left.to_bits();
+    format!("3 log 10 2 {key} {uid} 0 0 0 - 0 0 0 bf800000 {left:08x} - -")
+}
+
+/// The battle ends in this phase with this result, after this many objects.
+fn ends(phase: u32, result: u32, objects: u32) -> String {
+    format!(
+        "{phase} log 1 0 - 0 0 0 0 - 0 0 0 00000000 00000000 {result} -
+{phase} state 2 3 {objects} 0"
+    )
+}
+
+// HP, their maximum, ATK, DEF, RES and ASPD of their rows in the table; no SP, no ES, all EP, no buff.
+const SLIME_ENDS: &str = "2362232012800 2362232012800 558345748480 0 0 429496729600 0 0 \
+4294967296000,4294967296000,4294967296000,4294967296000,4294967296000 0";
+const DEMON_ENDS: &str = "32212254720000 32212254720000 2576980377600 987842478080 214748364800 \
+429496729600 0 0 4294967296000,4294967296000,4294967296000,4294967296000,4294967296000 0";
+// How each of them ends the frame in which it reaches the exit on route 2: position, cursor and velocity.
+// The exit is at the x 3d37e910 and 3d3b2fec, which the physics write back through world space (docs/STAGE.md).
+const SLIME_EXIT: &str = "3d37e900 404001a3 4 beffffaa bacf84db";
+const DEMON_EXIT: &str = "3d3b3000 403ffe5d 4 bed9993f 3ac6e559";
+
 // S1 and S5 differ only in starting life.
-const TWO_SLIMES: &str = "F 0
-- wave 0 start
+fn two_slimes() -> String {
+    let foot = Some("3c23d800 be4cccd0");
+    format!(
+        "{BEGINS}
 F 61
-7 action 0 0 0 0
-7 foot 101 3c23d800 be4cccd0
-7 spawn 101 enemy_1007_slime 2 41000000 40000000 1,1,1,0,0
+{}
+F 62
+3 unit_state 101 6 1
 F 92
-7 action 0 0 1 0
-7 foot 102 3c23d800 be4cccd0
-7 spawn 102 enemy_1007_slime 2 41000000 40000000 2,2,2,0,0";
+{}
+F 93
+3 unit_state 102 6 1",
+        comes(0, 101, common::SLIME, foot, "1,1,0,1,0,0,0,0"),
+        comes(1, 102, common::SLIME, foot, "2,2,0,2,0,0,0,0"),
+    )
+}
 
 #[test]
 fn s1_wave_release_precedes_final_recycle_and_win() {
@@ -274,12 +271,13 @@ fn s1_wave_release_precedes_final_recycle_and_win() {
         frame: 0,
         phase: None,
         event: Event::Wave {
-            index: 0,
-            start: true,
+            completed: 0,
+            state: 0,
         },
     };
+    let mut waves = battle.trace().unwrap().iter();
     assert_eq!(
-        battle.trace().unwrap().iter().find(|r| non_tick(r)),
+        waves.find(|r| matches!(r.event, Event::Wave { .. })),
         Some(&start),
         "S1 at start_game"
     );
@@ -301,43 +299,54 @@ fn s1_wave_release_precedes_final_recycle_and_win() {
         &battle,
         non_tick,
         &format!(
-            "{TWO_SLIMES}
+            "{}
 F 672
-3 finish 101 3d37e910 404001a3 1,2,2,0,1 19
+{}
+{}
+- unit_end 101 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 19 32 8 1 0 1,2,0,2,0,1
 F 701
-7 recycle 101 1,1,2,0,1
+7 recycle 101
+7 ledger 1,1,0,2,0,1,0,1
 F 703
-3 finish 102 3d37e910 404001a3 0,1,2,0,2 18
-7 wave 0 release
+{}
+{}
+7 wave 0 4
+- unit_end 102 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 18 33 8 2 0 0,1,0,2,0,2
 F 732
-7 recycle 102 0,0,2,1,2
+7 recycle 102
+7 ledger 0,0,0,2,1,2,0,2
 F 733
-7 finish_game win 18 0,0,2,1,2"
+{}
+- snap - 18 34 8 2 0 0,0,0,2,1,2",
+            two_slimes(),
+            exits(101, common::SLIME),
+            takes(101, common::SLIME, 19.),
+            exits(102, common::SLIME),
+            takes(102, common::SLIME, 18.),
+            ends(7, 1, 102),
         ),
     );
-    let ticks = battle
+    let ends = battle
         .trace()
         .unwrap()
         .iter()
-        .filter(|r| matches!(r.event, Event::Tick { .. }));
-    for (r, (frame, x, vx)) in ticks.zip(E2) {
-        let frame = frame - 95;
-        assert_eq!(
-            *r,
-            Record {
-                frame,
-                phase: Some(P3),
-                event: Event::Tick {
-                    uid: 101,
-                    state: 1,
-                    cursor_index: 0,
-                    position: (x, 0x40000000),
-                    velocity: (vx, 0),
-                }
-            },
-            "S1 F{frame}"
-        );
-    }
+        .filter_map(|r| match r.event {
+            Event::UnitEnd {
+                uid: 101,
+                state,
+                position,
+                cursor,
+                velocity,
+                ..
+            } => Some((r.frame, state, position, cursor, velocity)),
+            _ => None,
+        });
+    let expected = E2.map(|(frame, x, vx)| (frame - 95, 1, (x, 0x40000000), 0, (vx, 0)));
+    // The first one belongs to the frame of its birth.
+    let ends: Vec<_> = ends.skip(1).take(expected.len()).collect();
+    assert_eq!(ends, expected, "S1");
     outcome("S1", &battle, Win, 18, 733);
     after_end(&mut battle);
 }
@@ -360,31 +369,49 @@ fn s2_previews_shift_both_leaks_and_the_final_poll() {
         "S2",
         &battle,
         |r| non_tick(r) && !matches!(r.event, Event::Foot { .. }),
-        "F 0
-- wave 0 start
-F 1
-7 action 0 0 0 1
-7 allocate 101
+        &format!(
+            "{BEGINS}
+7 action 0 0 1
+7 allocate 101 PreviewCursor
 F 11
-7 action 0 0 1 1
-7 allocate 102
+7 action 0 1 1
+7 allocate 102 PreviewCursor
 F 93
-7 action 0 0 2 0
-7 spawn 103 enemy_1007_slime 2 41000000 40000000 1,1,1,0,0
+{}
+F 94
+3 unit_state 103 6 1
 F 124
-7 action 0 0 3 0
-7 spawn 104 enemy_1007_slime 2 41000000 40000000 2,2,2,0,0
+{}
+F 125
+3 unit_state 104 6 1
 F 704
-3 finish 103 3d37e910 404001a3 1,2,2,0,1 19
+{}
+{}
+- unit_end 103 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 19 33 8 1 0 1,2,0,2,0,1
 F 733
-7 recycle 103 1,1,2,0,1
+7 recycle 103
+7 ledger 1,1,0,2,0,1,0,1
 F 735
-3 finish 104 3d37e910 404001a3 0,1,2,0,2 18
-7 wave 0 release
+{}
+{}
+7 wave 0 4
+- unit_end 104 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 18 34 8 2 0 0,1,0,2,0,2
 F 764
-7 recycle 104 0,0,2,1,2
+7 recycle 104
+7 ledger 0,0,0,2,1,2,0,2
 F 765
-7 finish_game win 18 0,0,2,1,2",
+{}
+- snap - 18 35 8 2 0 0,0,0,2,1,2",
+            comes(2, 103, common::SLIME, None, "1,1,0,1,0,0,0,0"),
+            comes(3, 104, common::SLIME, None, "2,2,0,2,0,0,0,0"),
+            exits(103, common::SLIME),
+            takes(103, common::SLIME, 19.),
+            exits(104, common::SLIME),
+            takes(104, common::SLIME, 18.),
+            ends(7, 1, 104),
+        ),
     );
     outcome("S2", &battle, Win, 18, 765);
 }
@@ -396,12 +423,13 @@ fn s3_dispatch_order_uses_sorted_queue_indices() {
         [(2, 0), (3, 0), (4, 1), (5, 0)].map(|(route, delay)| slime(route, delay, 1, false));
     let mut battle = scenario(0, &actions, None);
     advance_to(&mut battle, 34);
-    let mut records = battle
-        .trace()
-        .unwrap()
-        .iter()
-        .filter(|r| matches!(r.event, Event::Action { .. } | Event::Spawn { .. }));
-    for (frame, queue_index, uid, route, n) in [
+    let mut records = battle.trace().unwrap().iter().filter(|r| {
+        matches!(
+            r.event,
+            Event::Action { .. } | Event::Create { .. } | Event::Spawn { .. }
+        )
+    });
+    for (frame, index, uid, route, n) in [
         (1, 0, 101, 5, 1),
         (2, 1, 102, 3, 2),
         (3, 2, 103, 2, 3),
@@ -413,9 +441,8 @@ fn s3_dispatch_order_uses_sorted_queue_indices() {
                 frame,
                 phase: Some(P7),
                 event: Event::Action {
-                    wave: 0,
-                    fragment: 0,
-                    queue_index,
+                    completed: 0,
+                    index,
                     action_type: 0
                 }
             }),
@@ -426,34 +453,39 @@ fn s3_dispatch_order_uses_sorted_queue_indices() {
             frame: f,
             phase: Some(P7),
             event:
-                Event::Spawn {
+                Event::Create {
                     uid: id,
-                    prefab_key,
-                    route_index,
-                    counts,
+                    key,
+                    extra: 0,
+                    route: own,
                     ..
                 },
         }) = row
         else {
-            panic!("S3 F{frame} expected spawn, got {row:?}");
+            panic!("S3 F{frame} expected create, got {row:?}");
         };
         assert_eq!(
-            (*f, *id, prefab_key.as_str(), *route_index),
+            (*f, *id, key.as_str(), *own),
             (frame, uid, common::SLIME, route),
             "S3 F{frame}"
         );
+        let counts = SchedulerCounts {
+            wave_enemies: n,
+            final_enemies: n,
+            spawned_enemies_cnt: n as u32,
+            spawned_waves_cnt: 0,
+            blocking: 0,
+            killed: 0,
+            valid_missed: 0,
+            finished_enemies_cnt: 0,
+        };
         assert_eq!(
-            *counts,
-            SchedulerCounts {
-                wave_enemies: n,
-                final_enemies: n,
-                spawned_enemies_cnt: n as u32,
-                spawned_waves_cnt: 0,
-                blocking: 0,
-                killed: 0,
-                valid_missed: 0,
-                finished_enemies_cnt: 0,
-            },
+            records.next(),
+            Some(&Record {
+                frame,
+                phase: Some(P7),
+                event: Event::Spawn { counts }
+            }),
             "S3 F{frame}"
         );
     }
@@ -470,22 +502,37 @@ fn s4_empty_lists_still_wait_for_both_polls() {
         "S4",
         &battle,
         non_tick,
-        "F 0
-- wave 0 start
-F 1
-7 action 0 0 0 0
-7 foot 101 3c23d800 be4cccd0
-7 spawn 101 enemy_1007_slime 2 41000000 40000000 1,1,1,0,0
+        &format!(
+            "{BEGINS}
+{}
+F 2
+3 unit_state 101 6 1
 F 612
-3 finish 101 3d37e910 404001a3 0,1,1,0,1 19
+{}
+{}
+- unit_end 101 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 19 30 8 1 0 0,1,0,1,0,1
 F 641
-7 recycle 101 0,0,1,0,1
+7 recycle 101
+7 ledger 0,0,0,1,0,1,0,1
 F 902
-7 action 0 0 1 2
+7 action 0 1 2
 F 905
-7 wave 0 release
+7 wave 0 4
 F 908
-7 finish_game win 19 0,0,1,1,1",
+{}
+- snap - 19 40 8 1 0 0,0,0,1,1,1",
+            comes(
+                0,
+                101,
+                common::SLIME,
+                Some("3c23d800 be4cccd0"),
+                "1,1,0,1,0,0,0,0"
+            ),
+            exits(101, common::SLIME),
+            takes(101, common::SLIME, 19.),
+            ends(7, 1, 101),
+        ),
     );
     outcome("S4", &battle, Win, 19, 908);
 }
@@ -500,12 +547,18 @@ fn s5_lethal_leak_finishes_before_both_ticks() {
         &battle,
         |r| r.frame >= 672 || non_tick(r),
         &format!(
-            "{TWO_SLIMES}
+            "{}
 F 672
-3 finish_game lose 0 1,2,2,0,1
-3 finish 101 3d37e910 404001a3 1,2,2,0,1 0
-3 tick 101 -1 4 3d37e910 404001a3 beffffaa bacf84db
-3 tick 102 1 4 3f10068e 4040240b befff740 baff73b2"
+{}
+{}
+{}
+- unit_end 101 {SLIME_ENDS} -1 {SLIME_EXIT}
+- unit_end 102 {SLIME_ENDS} 1 3f100690 4040240b 4 befff740 baff73b2
+- snap - 0 32 8 1 0 1,2,0,2,0,1",
+            two_slimes(),
+            exits(101, common::SLIME),
+            ends(3, 2, 102),
+            takes(101, common::SLIME, 0.),
         ),
     );
     outcome("S5", &battle, Lose, 0, 672);
@@ -522,42 +575,96 @@ fn p1_same_frame_spawn_precedes_recycle_through_win() {
         "P1",
         &battle,
         non_tick,
-        "F 0
-- wave 0 start
-F 1
-7 action 0 0 0 0
-7 foot 101 00000000 be4e7038
-7 spawn 101 enemy_1010_demon 2 41000000 40000000 1,1,1,0,0
+        &format!(
+            "{BEGINS}
+{}
+F 2
+3 unit_state 101 6 1
 F 32
-7 action 0 0 1 0
-7 foot 102 00000000 be4e6450
-7 spawn 102 enemy_1010_demon 2 41000000 40000000 2,2,2,0,0
+{}
+F 33
+3 unit_state 102 6 1
 F 717
-3 finish 101 3d3b2fec 403ffe5d 1,2,2,0,1 19
+{}
+{}
+- unit_end 101 {DEMON_ENDS} -1 {DEMON_EXIT}
+- snap - 19 33 8 1 0 1,2,0,2,0,1
 F 746
-7 action 0 0 2 0
-7 foot 103 00000000 be4e6450
-7 spawn 103 enemy_1010_demon 2 41000000 40000000 2,3,3,0,1
-7 recycle 101 2,2,3,0,1
+{}
+7 recycle 101
+7 ledger 2,2,0,3,0,1,0,1
+F 747
+3 unit_state 103 6 1
 F 748
-3 finish 102 3d3b2fec 403ffe5d 1,2,3,0,2 18
+{}
+{}
+- unit_end 102 {DEMON_ENDS} -1 {DEMON_EXIT}
+- snap - 18 34 8 2 0 1,2,0,3,0,2
 F 762
-7 action 0 0 3 0
-7 foot 104 00000000 be4e7038
-7 spawn 104 enemy_1010_demon 2 41000000 40000000 2,3,4,0,2
+{}
+F 763
+3 unit_state 104 6 1
 F 777
-7 recycle 102 2,2,4,0,2
+7 recycle 102
+7 ledger 2,2,0,4,0,2,0,2
 F 1462
-3 finish 103 3d3b2fec 403ffe5d 1,2,4,0,3 17
+{}
+{}
+- unit_end 103 {DEMON_ENDS} -1 {DEMON_EXIT}
+- snap - 17 58 8 3 0 1,2,0,4,0,3
 F 1478
-3 finish 104 3d3b2fec 403ffe5d 0,2,4,0,4 16
-7 wave 0 release
+{}
+{}
+7 wave 0 4
+- unit_end 104 {DEMON_ENDS} -1 {DEMON_EXIT}
+- snap - 16 59 8 4 0 0,2,0,4,0,4
 F 1491
-7 recycle 103 0,1,4,1,4
+7 recycle 103
+7 ledger 0,1,0,4,1,4,0,4
 F 1507
-7 recycle 104 0,0,4,1,4
+7 recycle 104
+7 ledger 0,0,0,4,1,4,0,4
 F 1508
-7 finish_game win 16 0,0,4,1,4",
+{}
+- snap - 16 60 8 4 0 0,0,0,4,1,4",
+            comes(
+                0,
+                101,
+                common::DEMON,
+                Some("00000000 be4e7038"),
+                "1,1,0,1,0,0,0,0"
+            ),
+            comes(
+                1,
+                102,
+                common::DEMON,
+                Some("00000000 be4e6450"),
+                "2,2,0,2,0,0,0,0"
+            ),
+            exits(101, common::DEMON),
+            takes(101, common::DEMON, 19.),
+            comes(
+                2,
+                103,
+                common::DEMON,
+                Some("00000000 be4e6450"),
+                "2,3,0,3,0,1,0,1"
+            ),
+            exits(102, common::DEMON),
+            takes(102, common::DEMON, 18.),
+            comes(
+                3,
+                104,
+                common::DEMON,
+                Some("00000000 be4e7038"),
+                "2,3,0,4,0,2,0,2"
+            ),
+            exits(103, common::DEMON),
+            takes(103, common::DEMON, 17.),
+            exits(104, common::DEMON),
+            takes(104, common::DEMON, 16.),
+            ends(7, 1, 104),
+        ),
     );
     outcome("P1", &battle, Win, 16, 1508);
 }
@@ -592,11 +699,15 @@ fn mixed_exit_costs_follow_each_enemy_template() {
         .unwrap()
         .iter()
         .filter_map(|r| match r.event {
-            Event::Finish { life, .. } => Some(life),
+            Event::Log {
+                log_type: 10,
+                after,
+                ..
+            } => Some(f32::from_bits(after)),
             _ => None,
         })
         .collect();
-    assert_eq!(life, [2, 1]);
+    assert_eq!(life, [2., 1.]);
 }
 
 #[test]
@@ -633,12 +744,20 @@ fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
         "SB9",
         &battle,
         |r| r.frame == 717,
-        "F 717
-3 finish_game lose 0 1,2,2,0,1
-3 finish 101 3d3b2fec 403ffe5d 1,2,2,0,1 0
-3 tick 101 -1 4 3d3b2fec 403ffe5d bed9993f 3ac6e559
-3 finish 102 3d37e910 404001a3 0,2,2,0,2 0
-3 tick 102 -1 4 3d37e910 404001a3 beffffaa bacf84db",
+        &format!(
+            "F 717
+{}
+{}
+{}
+{}
+- unit_end 101 {DEMON_ENDS} -1 {DEMON_EXIT}
+- unit_end 102 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 0 33 8 2 0 0,2,0,2,0,2",
+            exits(101, common::DEMON),
+            ends(3, 2, 102),
+            takes(101, common::DEMON, 0.),
+            exits(102, common::SLIME),
+        ),
     );
     outcome("SB9", &battle, Lose, 0, 717);
     assert_eq!(
@@ -652,7 +771,7 @@ fn sb9_second_leak_after_defeat_counts_but_cannot_reduce_life() {
 fn defeat_does_not_cancel_an_earlier_recycle_due_that_frame() {
     // static-only: no recording has a recycle maturing after LOSE.
     // SB12. F1+640 = F30+611. Only the scheduler stops, so phase 7 records
-    // the recycle after finish_game.
+    // the recycle after the end of the battle.
     let mut pair = slime(2, 0, 2, false);
     pair["interval"] = json!(28.0 / 30.0);
     let mut battle = scenario(0, &[pair], Some(2));
@@ -661,10 +780,19 @@ fn defeat_does_not_cancel_an_earlier_recycle_due_that_frame() {
         "lethal recycle",
         &battle,
         |r| r.frame == 641 && non_tick(r),
-        "F 641
-3 finish_game lose 0 0,2,2,0,2
-3 finish 102 3d37e910 404001a3 0,2,2,0,2 0
-7 recycle 101 0,1,2,0,2",
+        &format!(
+            "F 641
+{}
+{}
+{}
+7 recycle 101
+7 ledger 0,1,0,2,0,2,0,2
+- unit_end 102 {SLIME_ENDS} -1 {SLIME_EXIT}
+- snap - 0 31 8 2 0 0,1,0,2,0,2",
+            exits(102, common::SLIME),
+            ends(3, 2, 102),
+            takes(102, common::SLIME, 0.),
+        ),
     );
     outcome("lethal recycle", &battle, Lose, 0, 641);
 }

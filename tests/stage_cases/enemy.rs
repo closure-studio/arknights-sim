@@ -27,7 +27,7 @@ fn e2_spawn_then_twelve_ticks() {
     let records = battle.trace().unwrap().iter();
     let mut born = records
         .clone()
-        .filter(|r| matches!(r.event, Event::Create { .. } | Event::Spawn3 { .. }));
+        .filter(|r| matches!(r.event, Event::Create { .. } | Event::Spawn { .. }));
     let create = Event::Create {
         uid: 29,
         key: SLIME.into(),
@@ -35,7 +35,7 @@ fn e2_spawn_then_twelve_ticks() {
         route: 2,
         position: (0x41000000, 0x40000000),
     };
-    let spawn = Event::Spawn3 {
+    let spawn = Event::Spawn {
         counts: SchedulerCounts {
             wave_enemies: 1,
             final_enemies: 1,

@@ -15,6 +15,8 @@ pub(super) const BLOCKER: Deploy<'static> = (SPOT, 1, (1, 1), 1);
 /// Two previews (279B320/B92C), one temporary enemy (2A2DCA0), then the F1 operator and enemy.
 pub(super) const OPERATOR: u32 = 4;
 pub(super) const ENEMY: u32 = 5;
+/// An enemy of F1 comes into BORN and leaves it in its first update.
+const BIRTH: [(u32, &str); 2] = [(1, "-1>6"), (2, "6>1")];
 
 fn begin(data: &GameData, squad: &[Deploy<'_>], withdraw: Option<u32>) -> BattleController {
     let mut input = input(squad);
@@ -73,18 +75,18 @@ fn log(b: &BattleController, unit: u32, from: u32) -> Vec<(u32, String)> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
     let word = |event: &Event| {
         Some(match *event {
-            Event::EnemyState { uid, from, to } | Event::CharState { uid, from, to }
-                if uid == unit =>
-            {
-                format!("{from}>{to}")
-            }
-            Event::CastEnd3 { uid, reason, .. } if uid == unit => format!("end {reason}"),
-            Event::Cast3 { uid, .. } if uid == unit => "cast".into(),
-            Event::AnimEvent3 { uid, .. } if uid == unit => "event".into(),
-            Event::Launch3 { source, .. } if source == unit => "launch".into(),
-            Event::Damage { source, .. } if source == unit => "damage".into(),
+            Event::UnitState { uid, from, to } if uid == unit => format!("{from}>{to}"),
+            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::Cast { uid, .. } if uid == unit => "cast".into(),
+            Event::AnimEvent { uid, .. } if uid == unit => "event".into(),
+            Event::Launch { source, .. } if source == unit => "launch".into(),
+            Event::Modify {
+                source,
+                target_type: 0,
+                ..
+            } if source == unit => "damage".into(),
             Event::Block { uid, enemy, .. } if uid == unit || enemy == unit => "block".into(),
-            Event::Unblock3 { uid, enemy, .. } if uid == unit || enemy == unit => "free".into(),
+            Event::Unblock { uid, enemy, .. } if uid == unit || enemy == unit => "free".into(),
             Event::UnblockAll { uid, ref enemies } if uid == unit || enemies.contains(&unit) => {
                 "free all".into()
             }
@@ -108,13 +110,13 @@ fn a_stun_cuts_an_enemy_shot_at_any_point_and_its_cooldown_runs_on() {
     let (_root, data) = arena(NCBOW, |_| {});
     // The shot of F106; the next is due at F179 with or without a stun.
     let shot = [
-        (106, "1>2"),
         (106, "cast"),
+        (106, "1>2"),
         (122, "event"),
         (123, "launch"),
         (126, "damage"),
     ];
-    let next = [(179, "1>2"), (179, "cast")];
+    let next = [(179, "cast"), (179, "1>2")];
     // In the wind-up, with the arrow in the air and in the recovery.
     for (on, before, after) in [(114, 2, 2), (123, 4, 5), (128, 5, 5)] {
         let mut b = begin(&data, &[BAIT], None);
@@ -135,7 +137,7 @@ fn a_stun_cuts_an_enemy_shot_at_any_point_and_its_cooldown_runs_on() {
     let mut b = begin(&data, &[BAIT], None);
     stun(&mut b, ENEMY, 114, 189);
     replay::advance_to(&mut b, 191);
-    let expected = [(190, "4>1"), (191, "1>2"), (191, "cast")];
+    let expected = [(190, "4>1"), (191, "cast"), (191, "1>2")];
     assert_log(&b, ENEMY, 116, &expected);
 }
 
@@ -144,8 +146,8 @@ fn a_cut_shot_still_listens_for_the_next_event_of_its_unit() {
     let (_root, data) = arena(NCBOW, |_| {});
     // Cut in the wind-up. The clip is gone with it, so nothing comes at F122.
     let cut = [
-        (106, "1>2"),
         (106, "cast"),
+        (106, "1>2"),
         (111, "end 1"),
         (111, "2>4"),
         (117, "4>1"),
@@ -153,15 +155,15 @@ fn a_cut_shot_still_listens_for_the_next_event_of_its_unit() {
     // Another ability strikes: both receive its event, but only the strike acts on it.
     let strike = [
         (119, "block"),
-        (120, "1>3"),
         (120, "cast"),
+        (120, "1>3"),
         (135, "event"),
         (135, "event"),
         (136, "damage"),
         (150, "end 0"),
     ];
     // The same ability shoots again: it is registered already and listens once.
-    let shot = [(179, "1>2"), (179, "cast"), (195, "event"), (196, "launch")];
+    let shot = [(179, "cast"), (179, "1>2"), (195, "event"), (196, "launch")];
     let blocked = [BAIT, (SPOT, 118, (1, 1), 2)];
     for (squad, end, then) in [(&blocked[..], 150, &strike[..]), (&[BAIT], 196, &shot)] {
         let mut b = begin(&data, squad, None);
@@ -186,7 +188,7 @@ fn a_stunned_walker_keeps_its_velocity_and_steps_one_tick_after_the_return() {
         .unwrap()
         .iter()
         .filter_map(|r| match r.event {
-            Event::Tick {
+            Event::UnitEnd {
                 state,
                 position,
                 velocity,
@@ -199,7 +201,8 @@ fn a_stunned_walker_keeps_its_velocity_and_steps_one_tick_after_the_return() {
     assert_eq!(ticks[1..31], [(4, position, velocity); 30]);
     assert_eq!(ticks[31], (1, position, velocity));
     assert!(ticks[32].0 == 1 && ticks[32].1 != position);
-    assert_log(&b, 2, 1, &[(61, "1>4"), (91, "4>1")]);
+    let expected = [&BIRTH[..], &[(61, "1>4"), (91, "4>1")]].concat();
+    assert_log(&b, 2, 1, &expected);
 }
 
 #[test]
@@ -216,7 +219,7 @@ fn a_wait_and_the_move_to_the_block_position_run_on_during_a_stun() {
     let arrival = |b: &BattleController, index| {
         let ticks = b.trace().unwrap().iter();
         let mut frames = ticks.filter_map(|r| match r.event {
-            Event::Tick { cursor_index, .. } if cursor_index == index => Some(r.frame),
+            Event::UnitEnd { cursor, .. } if cursor == index => Some(r.frame),
             _ => None,
         });
         frames.next()
@@ -262,7 +265,10 @@ fn a_stunned_enemy_stays_held_and_strikes_two_ticks_after_the_flag_is_cleared() 
         stun(&mut b, ENEMY, 99, off);
         replay::advance_to(&mut b, back);
         let mut expected = vec![(100, "end 1"), (100, "3>4"), (off + 1, "4>1")];
-        expected.extend([(off + 2, "1>3"), (back, "cast")]);
+        // The entry of COMBAT casts if it is ready by then, before its row.
+        let entry = [(back, "cast"), (off + 2, "1>3")];
+        expected.extend(entry);
+        expected.sort_by_key(|&(frame, _)| frame);
         assert_log(&b, ENEMY, 90, &expected);
     }
 }
@@ -274,16 +280,16 @@ fn a_stunned_operator_releases_all_and_blocks_none_until_it_is_back() {
     stun(&mut b, OPERATOR, 99, 109);
     replay::advance_to(&mut b, 127);
     let expected = [
-        (90, "1>2"),
         (90, "cast"),
+        (90, "1>2"),
         (100, "end 1"),
         (100, "2>5"),
         (100, "free all"),
         (110, "5>1"),
         (110, "block"),
         // F90 plus the period of 37 ticks: the cooldown ran on.
-        (127, "1>2"),
         (127, "cast"),
+        (127, "1>2"),
     ];
     assert_log(&b, OPERATOR, 90, &expected);
     // The enemy goes on with its cast of F89.
@@ -316,15 +322,15 @@ fn a_stunned_operator_follows_the_native_timeline() {
     let off: Vec<_> = off.map(|r| (r.frame, r.phase)).collect();
     assert_eq!(off, [(121, Some(Phase::ObjectFixedUpdate))]);
     let expected = [
-        (90, "1>2"),
         (90, "cast"),
+        (90, "1>2"),
         (91, "end 1"),
         (91, "2>5"),
         (91, "free all"),
         (122, "5>1"),
         (122, "block"),
-        (127, "1>2"),
         (127, "cast"),
+        (127, "1>2"),
         (143, "event"),
         (144, "damage"),
     ];
@@ -349,8 +355,8 @@ fn a_ready_operator_attacks_one_tick_after_it_returns_to_idle() {
         (100, "free all"),
         (152, "5>1"),
         (152, "block"),
-        (153, "1>2"),
         (153, "cast"),
+        (153, "1>2"),
     ];
     assert_log(&b, OPERATOR, 91, &expected);
     let expected = [
@@ -394,7 +400,7 @@ fn deployment_ends_in_a_stun_and_a_stunned_operator_can_withdraw() {
     assert_eq!((member.card, member.character.as_str()), (1, SPOT));
     b.stun(id);
     replay::advance_to(&mut b, 80);
-    assert_log(&b, OPERATOR, 1, &[(32, "7>5"), (80, "5>-1")]);
+    assert_log(&b, OPERATOR, 1, &[(1, "-1>7"), (32, "7>5"), (80, "5>-1")]);
     assert_eq!(b.operators().count(), 0);
     let mut rest = b.trace().unwrap().iter().filter(|r| r.frame == 80);
     assert!(rest.any(|r| matches!(r.event, Event::Card { from: 2, to: 3, .. })));
@@ -402,7 +408,7 @@ fn deployment_ends_in_a_stun_and_a_stunned_operator_can_withdraw() {
     let mut b = begin(&data, &[BLOCKER], None);
     stun(&mut b, OPERATOR, 5, 20);
     replay::advance_to(&mut b, 32);
-    assert_log(&b, OPERATOR, 1, &[(32, "7>1")]);
+    assert_log(&b, OPERATOR, 1, &[(1, "-1>7"), (32, "7>1")]);
 }
 
 #[test]
@@ -429,7 +435,8 @@ fn a_stunned_unit_dies_as_usual_and_the_wave_is_accounted_for() {
     assert_eq!(end(&b), end(&free));
     let words = log(&b, ENEMY, 149);
     let words: Vec<_> = words.iter().map(|(_, w)| w.as_str()).collect();
-    assert_eq!(words, ["3>4", "4>5", "free", "5>-1"]);
+    // The entry of DEAD releases the block.
+    assert_eq!(words, ["3>4", "free", "4>5", "5>-1"]);
 
     // The hits of F52 and F105 kill Spot, the second one while it is stunned.
     let (_root, data) = arena(NCBOW, |enemy| {
@@ -479,7 +486,7 @@ fn a_flag_never_seen_changes_nothing_and_clones_keep_their_own() {
     let calm = calm.filter(|r| {
         !matches!(
             r.event,
-            Event::BuffNew { .. } | Event::BuffOn3 { .. } | Event::BuffOff { .. }
+            Event::BuffNew { .. } | Event::BuffOn { .. } | Event::BuffOff { .. }
         )
     });
     assert!(calm.eq(plain.trace().unwrap()));
@@ -526,22 +533,27 @@ fn an_exit_ends_the_cast_and_the_move_to_the_block_position() {
     };
     // REACH_EXIT 7 is refused in STUN, which FinishMe leaves for -1.
     let expected = [(56, "1>4"), (57, "block"), (61, "4>-1"), (61, "free")];
+    let expected = [&BIRTH[..], &expected].concat();
     end(SLIME, &slime, true, 1, 61, &expected);
+    // The entry of REACH_EXIT releases the block.
     let combat = [
         (57, "block"),
-        (58, "1>3"),
         (58, "cast"),
+        (58, "1>3"),
         (61, "end 1"),
-        (61, "3>7"),
         (61, "free"),
+        (61, "3>7"),
+        (61, "7>-1"),
     ];
+    let combat = [&BIRTH[..], &combat].concat();
     let attack = [
-        (106, "1>2"),
         (106, "cast"),
+        (106, "1>2"),
         (108, "block"),
         (114, "end 1"),
-        (114, "2>7"),
         (114, "free"),
+        (114, "2>7"),
+        (114, "7>-1"),
     ];
     for (b, frames) in [
         (end(SLIME, &slime, false, 1, 61, &combat), 3),
@@ -552,10 +564,10 @@ fn an_exit_ends_the_cast_and_the_move_to_the_block_position() {
         let mut left = None;
         for r in b.trace().unwrap() {
             match r.event {
-                Event::Cast3 { uid, cooldown, .. } if uid != OPERATOR || frames == 3 => {
+                Event::Cast { uid, cooldown, .. } if uid != OPERATOR || frames == 3 => {
                     full = Some(cooldown);
                 }
-                Event::CastEnd3 {
+                Event::CastEnd {
                     reason: 1, before, ..
                 } => left = Some(before),
                 _ => {}
@@ -596,6 +608,7 @@ fn an_operator_stunned_while_it_is_deployed_releases_what_it_holds() {
     b.end_stun(id);
     replay::advance_to(&mut b, 126);
     let expected = [
+        (95, "-1>7"),
         (96, "block"),
         (101, "free all"),
         (111, "block"),

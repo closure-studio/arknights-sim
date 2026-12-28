@@ -70,10 +70,10 @@ fn log(battle: &BattleController, id: InstanceId, from: u32) -> Vec<(u32, String
     let word = |event: &Event| {
         Some(match *event {
             Event::UnitState { uid, from, to } if uid == unit => format!("{from}>{to}"),
-            Event::Cast3 { uid, .. } if uid == unit => "cast".into(),
-            Event::Effect3 { uid, .. } if uid == unit => "effect".into(),
+            Event::Cast { uid, .. } if uid == unit => "cast".into(),
+            Event::Effect { uid, .. } if uid == unit => "effect".into(),
             Event::Modify { target_type: 0, .. } => "hp".into(),
-            Event::CastEnd3 { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
             _ => return None,
         })
     };
@@ -175,7 +175,7 @@ fn heals_follow_the_captured_ones() {
     // Then no one is hurt, and the escape time ran out before the cooldown.
     expected += &format!("F {cast}\n3 unit_state {uid} 2 1\n");
     let rows = b.trace().unwrap()[count..].iter();
-    let rows = rows.filter(|r| r.phase.is_some() && !matches!(r.event, Event::Search3 { .. }));
+    let rows = rows.filter(|r| r.phase.is_some() && !matches!(r.event, Event::Search { .. }));
     let expected = Trace::parse(&expected).unwrap().records;
     assert_eq!(rows.cloned().collect::<Vec<_>>(), expected);
 }
@@ -449,7 +449,7 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
             run_for(&mut b, launch + 1);
             let left = |b: &BattleController| {
                 let rows = b.trace().unwrap().iter();
-                let mut rows = rows.filter(|r| matches!(r.event, Event::Launch3 { .. }));
+                let mut rows = rows.filter(|r| matches!(r.event, Event::Launch { .. }));
                 rows.next().map(|r| r.frame)
             };
             assert_eq!(left(&b), Some(frame + launch));

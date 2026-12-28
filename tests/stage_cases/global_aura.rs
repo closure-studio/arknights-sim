@@ -143,14 +143,20 @@ fn story(b: &BattleController) -> Vec<(u32, String)> {
 fn hits(b: &BattleController, card: u32, from: u32) -> Vec<(i64, i64)> {
     let cards = cards(b);
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
+    // Of the unit that is hit: its write stands before the row of the hit.
+    let mut left = 0;
     let hit = records.filter_map(|r| match r.event {
-        Event::Damage {
+        Event::Hp { after, .. } => {
+            left = after;
+            None
+        }
+        Event::Modify {
             source,
+            target_type: 0,
             amount,
-            delta,
-            after,
+            real,
             ..
-        } if cards.contains(&(source, card)) && after > 0 => Some((amount, -delta)),
+        } if cards.contains(&(source, card)) && left > 0 => Some((amount, -real)),
         _ => None,
     });
     hit.collect()

@@ -35,46 +35,41 @@ fn points(period: i64, ticks: u32) -> i64 {
     (i64::from(ticks) * 143_165_440 + 42_949) / period
 }
 
-/// Every `recover` row of the enemy, against the damage rows and the timer alone.
+/// Every write of the HP of the enemy: in its update by the timer alone, a row for each point, and else a wound.
+/// Returns in how many updates it recovers.
 #[track_caller]
 fn check_recovery(b: &BattleController, period: i64, max: i64) -> usize {
     let mut hp = max;
     let mut rows = 0;
-    let mut records = b.trace().unwrap().iter().peekable();
+    let writes = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        Event::Hp {
+            uid: ENEMY,
+            before,
+            after,
+        } => Some((r.frame, r.phase, before, after)),
+        _ => None,
+    });
+    let mut writes = writes.peekable();
     for frame in FIRST..=b.fixed_frame_cnt() {
-        while records.peek().is_some_and(|r| r.frame < frame) {
-            let r = records.next().unwrap();
-            if let Event::Damage {
-                uid: ENEMY, after, ..
-            } = r.event
-            {
-                hp = after;
-            }
+        while let Some((_, _, before, after)) = writes.next_if(|w| w.0 < frame) {
+            assert!(before == hp && after < before, "F{}", frame - 1);
+            hp = after;
         }
         let tick = frame - FIRST + 1;
         let gain = (points(period, tick) - points(period, tick - 1)) * ONE;
         let after = (hp + gain).min(max);
-        let actual: Vec<_> = records
-            .clone()
-            .take_while(|r| r.frame == frame)
-            .filter(|r| matches!(r.event, Event::Recover { .. }))
-            .collect();
-        if hp == 0 || after == hp {
-            assert!(actual.is_empty(), "F{frame}: {actual:?}");
-            continue;
+        let update = (frame, Some(Phase::ObjectFixedUpdate));
+        let mut actual = Vec::new();
+        while let Some((_, _, before, after)) = writes.next_if(|w| (w.0, w.1) == update) {
+            actual.push((before, after));
         }
-        let [row] = actual[..] else {
-            panic!("F{frame}: one row instead of {actual:?}");
-        };
-        let event = Event::Recover {
-            uid: ENEMY,
-            before: hp,
-            after,
-        };
-        assert_eq!(row.event, event, "F{frame}");
-        assert_eq!(row.phase, Some(Phase::ObjectFixedUpdate), "F{frame}");
-        hp = after;
-        rows += 1;
+        let mut expected = Vec::new();
+        while hp != 0 && hp < after {
+            expected.push((hp, (hp + ONE).min(max)));
+            hp = expected.last().unwrap().1;
+        }
+        assert_eq!(actual, expected, "F{frame}");
+        rows += usize::from(!expected.is_empty());
     }
     rows
 }
@@ -120,24 +115,31 @@ fn an_enemy_recovers_in_the_tick_of_its_exit_but_not_after_its_end() {
         let frame = b.fixed_frame_cnt();
         b.on_tick(|_, _| {});
         let word = |e: &Event| match e {
-            Event::Recover { .. } => Some("recover"),
+            Event::Hp {
+                uid: ENEMY,
+                before,
+                after,
+            } if after > before => Some("recover"),
             Event::Log {
                 log_type: 3, extra, ..
             } if extra == "1" => Some("finish"),
             Event::Log { log_type: 3, .. } => Some("death"),
-            Event::Tick { .. } => Some("tick"),
+            Event::UnitEnd { uid: ENEMY, .. } => Some("end"),
             _ => None,
         };
         let since = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
         let words = since.filter_map(|r| Some((r.frame - frame, word(&r.event)?)));
-        words.collect::<Vec<_>>()
+        let mut words: Vec<_> = words.collect();
+        // Several points a tick.
+        words.dedup();
+        words
     };
     // Beside the last tiles of the route.
     let shooter = (RANG, 1, (2, 8), 0);
-    let exit = [(0, "recover"), (0, "finish"), (0, "tick"), (1, "tick")];
+    let exit = [(0, "recover"), (0, "finish"), (0, "end"), (1, "end")];
     assert_eq!(end(100_000, &[shooter]), exit);
-    // The strike of P7 comes after the tick.
-    let death = [(0, "recover"), (0, "tick"), (0, "death"), (1, "tick")];
+    // The strike of P7 comes after its update.
+    let death = [(0, "recover"), (0, "death"), (0, "end"), (1, "end")];
     assert_eq!(end(1000, &[BLOCKER]), death);
 }
 
@@ -194,7 +196,7 @@ fn the_limits_reach_the_interval_the_speed_and_the_damage() {
             &[BLOCKER],
         );
         let cast = records.iter().find_map(|r| match r.event {
-            Event::Cast3 {
+            Event::Cast {
                 uid: ENEMY,
                 cooldown,
                 ..
@@ -206,8 +208,11 @@ fn the_limits_reach_the_interval_the_speed_and_the_damage() {
     let way = |speed: f32| {
         let records = run(json!({ "moveSpeed": speed }), &[BAIT]);
         let steps = records.into_iter().filter_map(|r| match r.event {
-            Event::Tick {
-                position, velocity, ..
+            Event::UnitEnd {
+                uid: ENEMY,
+                position,
+                velocity,
+                ..
             } => Some((position, velocity)),
             _ => None,
         });
@@ -217,8 +222,11 @@ fn the_limits_reach_the_interval_the_speed_and_the_damage() {
     let hit = |def: i32| {
         let records = run(json!({ "def": def }), &[BLOCKER]);
         let hit = records.iter().find_map(|r| match r.event {
-            Event::Damage {
-                uid: ENEMY, amount, ..
+            Event::Modify {
+                uid: ENEMY,
+                target_type: 0,
+                amount,
+                ..
             } => Some(amount),
             _ => None,
         });
@@ -295,9 +303,10 @@ fn a_full_enemy_saves_no_expiry_for_its_first_wound() {
     let hurt = records.iter().find(|r| {
         matches!(
             r.event,
-            Event::Damage {
+            Event::Modify {
                 uid: ENEMY,
-                delta: ..0,
+                target_type: 0,
+                real: ..0,
                 ..
             }
         )
@@ -306,7 +315,11 @@ fn a_full_enemy_saves_no_expiry_for_its_first_wound() {
     let first = records
         .iter()
         .find_map(|r| match r.event {
-            Event::Recover { before, after, .. } => Some((r.frame, after - before)),
+            Event::Hp {
+                uid: ENEMY,
+                before,
+                after,
+            } if after > before => Some((r.frame, after - before)),
             _ => None,
         })
         .unwrap();

@@ -700,7 +700,7 @@ impl BattleController {
     fn init_build(&mut self, id: Id, b: Build) {
         if !b.dummy {
             let (x, y) = b.tile.center();
-            self.record(Event::Deploy3 {
+            self.record(Event::Deploy {
                 uid: self.instance_uid(id),
                 card: self.character(id).card_uid,
                 character: self.character_data(id).member.character.clone(),

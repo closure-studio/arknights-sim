@@ -226,7 +226,7 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
     let hp = b.unit(enemy).hp;
     let launches = |b: &BattleController| {
         let rows = b.trace().unwrap().iter();
-        rows.filter(|r| matches!(r.event, Event::Launch3 { .. }))
+        rows.filter(|r| matches!(r.event, Event::Launch { .. }))
             .count()
     };
     let cancels = |b: &BattleController| {
@@ -272,7 +272,7 @@ fn heal_in_flight() -> (BattleController, InstanceId, InstanceId) {
     b.unit_mut(ids[1]).hp = Fp::from(100);
     let launched = |b: &BattleController| {
         let mut rows = b.trace().unwrap().iter();
-        rows.any(|r| matches!(r.event, Event::Launch3 { .. }))
+        rows.any(|r| matches!(r.event, Event::Launch { .. }))
     };
     advance_until(&mut b, launched);
     (b, ids[0], ids[1])
@@ -642,7 +642,7 @@ fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
                 format!("on {key}")
             }
             Event::BuffOff { uid: on, buff } if *on == uid => format!("off {}", keys[buff]),
-            Event::HpZero3 { .. } => "zero".into(),
+            Event::HpZero { .. } => "zero".into(),
             Event::UnitState {
                 to: Character::DEAD,
                 ..
@@ -717,7 +717,7 @@ fn returned(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -
     act(b);
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|r| match r.event {
-        Event::BuffOn3 { buff, .. } => Some(buff),
+        Event::BuffOn { buff, .. } => Some(buff),
         _ => None,
     });
     rows.collect()
@@ -736,7 +736,7 @@ fn changes(
         Event::BuffNew { uid, key, .. } if *uid == own => Some(format!("on {key}")),
         Event::BuffOff { uid, buff } if *uid == own => Some(format!("off {buff}")),
         Event::Hp { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
-        Event::HpZero3 { uid, .. } if *uid == own => Some("zero".into()),
+        Event::HpZero { uid, .. } if *uid == own => Some("zero".into()),
         _ => None,
     });
     rows.collect()
@@ -906,10 +906,7 @@ fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
         let next = started(&mut b, act);
         assert_eq!(next[0].1, "next");
         let rows = &b.trace().unwrap()[from..];
-        assert!(
-            rows.iter()
-                .any(|r| matches!(r.event, Event::HpZero3 { .. }))
-        );
+        assert!(rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
         let off = |r: &&Record| matches!(r.event, Event::BuffOff { buff, .. } if buff == next[0].0);
         rows.iter().filter(off).count()
     };

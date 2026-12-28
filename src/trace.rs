@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::engine::{
-    BattleController, BattleError, GameResult, ModeError, Panel, Phase, SchedulerCounts,
-};
+use crate::engine::{BattleController, BattleError, ModeError, Panel, Phase, SchedulerCounts};
 use crate::stage::{
     GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
 };
@@ -316,13 +314,6 @@ macro_rules! read_field {
         }
         Ok::<_, &'static str>(Box::new(Panel(a)))
     }};
-    ($words:ident, $field:ident: $ty:ident = { $a:expr => $yes:literal, $b:expr => $no:literal }) => {
-        match $words.next() {
-            Some($yes) => Ok($a),
-            Some($no) => Ok($b),
-            _ => Err(concat!(stringify!($field), ": ", $yes, " or ", $no)),
-        }
-    };
     ($words:ident, $field:ident: (u32, u32)) => {{
         let mut bits = || $words.next().and_then(|s| hex(s, 8)).map(|n| n as u32);
         let x = bits().ok_or(concat!(stringify!($field), ".x: 8 lower-case hex digits"))?;
@@ -376,34 +367,53 @@ fn comma(
 }
 
 macro_rules! write_field {
-    ($f:ident, $field:ident: Uids) => { comma($f, $field) };
-    ($f:ident, $field:ident: Six) => { comma($f, $field) };
+    ($f:ident, $field:ident: Uids) => {
+        comma($f, $field)
+    };
+    ($f:ident, $field:ident: Six) => {
+        comma($f, $field)
+    };
     ($f:ident, $field:ident: Eps) => {
-        match $field { None => $f.write_str("-"), Some(ep) => comma($f, ep) }
+        match $field {
+            None => $f.write_str("-"),
+            Some(ep) => comma($f, ep),
+        }
     };
     ($f:ident, $field:ident: Counted) => {{
         for (i, (uid, count)) in $field.iter().enumerate() {
-            if i != 0 { $f.write_str(",")?; }
+            if i != 0 {
+                $f.write_str(",")?;
+            }
             write!($f, "{uid}:{count}")?;
         }
         Ok::<_, fmt::Error>(())
     }};
     ($f:ident, $field:ident: Ref) => {
-        write!($f, "{} {} {} {} {}", $field.kind, $field.key, $field.uid, $field.side, $field.layer)
+        write!(
+            $f,
+            "{} {} {} {} {}",
+            $field.kind, $field.key, $field.uid, $field.side, $field.layer
+        )
     };
-    ($f:ident, $field:ident: Bits) => { write!($f, "{:08x}", $field) };
-    ($f:ident, $field:ident: Double) => { write!($f, "{:016x}", $field) };
-    ($f:ident, $field:ident: Hash) => {{ let _ = $field; $f.write_str("-") }};
+    ($f:ident, $field:ident: Bits) => {
+        write!($f, "{:08x}", $field)
+    };
+    ($f:ident, $field:ident: Double) => {
+        write!($f, "{:016x}", $field)
+    };
+    ($f:ident, $field:ident: Hash) => {{
+        let _ = $field;
+        $f.write_str("-")
+    }};
     ($f:ident, $field:ident: Slots) => {{
         for (i, v) in $field.0.iter().enumerate() {
-            if i != 0 { $f.write_str(" ")?; }
+            if i != 0 {
+                $f.write_str(" ")?;
+            }
             write!($f, "{v}")?;
         }
         Ok::<_, fmt::Error>(())
     }};
-    ($f:ident, $field:ident: $ty:ident = { $($value:pat => $name:literal),+ }) => {
-        $f.write_str(match $field { $($value => $name,)+ })
-    };
     ($f:ident, $field:ident: (u32, u32)) => {
         write!($f, "{:08x} {:08x}", $field.0, $field.1)
     };
@@ -438,10 +448,6 @@ macro_rules! changed_field {
     ($a:ident, $b:ident: SchedulerCounts) => {
         count_change($a, $b)
     };
-    ($a:ident, $b:ident: $ty:ident = { $($value:pat => $name:literal),+ }) => {{
-        let name = |value: &$ty| match value { $($value => $name,)+ };
-        (stringify!($a), name($a).into(), name($b).into())
-    }};
     ($a:ident, $b:ident: $ty:ident) => {{
         let show = |value: &$ty| {
             let mut text = String::new();
@@ -498,11 +504,11 @@ macro_rules! event_uid {
 
 // The declaration order is also the wire order, both for kinds and within an event.
 macro_rules! events {
-    ($($kind:ident $name:literal { $($field:ident: $ty:tt $(= $choices:tt)?),+ })+) => {
+    ($($kind:ident $name:literal { $($field:ident: $ty:tt),+ })+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Kind { $($kind,)+ }
 
-        /// In [Event::Tick], `state` is the native enemy state, `-1` once FinishMe stopped it.
+        /// One row; docs/STAGE.md says where each kind is written.
         #[derive(Clone, Debug, PartialEq)]
         pub enum Event { $($kind { $($field: $ty,)+ },)+ }
 
@@ -527,7 +533,7 @@ macro_rules! events {
                 match kind {
                     $(Kind::$kind => {
                         let event = Self::$kind {
-                            $($field: read_field!(words, $field: $ty $(= $choices)?)?,)+
+                            $($field: read_field!(words, $field: $ty)?,)+
                         };
                         if words.next().is_some() {
                             return Err(concat!($name, $(" ", stringify!($field),)+ " (no extra fields)"));
@@ -560,7 +566,7 @@ macro_rules! events {
                             return Some(("kind", $name.into(), other.kind().name().into()));
                         };
                         if $field != rhs {
-                            return Some(changed_field!($field, rhs: $ty $(= $choices)?));
+                            return Some(changed_field!($field, rhs: $ty));
                         })+
                     })+
                 }
@@ -572,7 +578,7 @@ macro_rules! events {
                 match self {
                     $(Self::$kind { $($field),+ } => {
                         $(f.write_str(" ")?;
-                        write_field!(f, $field: $ty $(= $choices)?)?;)+
+                        write_field!(f, $field: $ty)?;)+
                     })+
                 }
                 Ok(())
@@ -583,51 +589,51 @@ macro_rules! events {
 
 events! {
     State "state" { from: u8, to: u8, objects: u32, buffs: u32 }
-    Start3 "start" { cost: i32, cost_max: i32, cost_min: i32, limit: i32, life: i32 }
+    Start "start" { cost: i32, cost_max: i32, cost_min: i32, limit: i32, life: i32 }
     Card "card" { card: u32, from: u8, to: u8, period: i64, finishes: u32 }
     CostMod "cost_mod" { uid: Obj, delta: i32 }
     CostMax "cost_max" { side: u8, value: i32 }
     CostMin "cost_min" { side: u8, value: i32 }
     LifeTemp "life_temp" { side: u8, value: i32 }
     Allocate "allocate" { uid: Obj, class: String }
-    Deploy3 "deploy" { uid: Obj, card: u32, character: String, position: (u32, u32), direction: u8 }
+    Deploy "deploy" { uid: Obj, card: u32, character: String, position: (u32, u32), direction: u8 }
     Init "init" { uid: Obj, slots: Slots }
     Panel "panel" { uid: Obj, hp: i64, slots: Slots }
     UnitState "unit_state" { uid: Obj, from: i32, to: i32 }
     CharRecycle "char_recycle" { uid: Obj }
-    Recycle3 "recycle" { uid: Obj }
-    Wave3 "wave" { completed: i32, state: u8 }
+    Recycle "recycle" { uid: Obj }
+    Wave "wave" { completed: i32, state: u8 }
     Fragment "fragment" { completed: i32, index: i32 }
-    Action3 "action" { completed: i32, index: i32, action_type: u32 }
+    Action "action" { completed: i32, index: i32, action_type: u32 }
     Foot "foot" { uid: Obj, offset: (u32, u32) }
     Create "create" { uid: Obj, key: String, extra: Flag, route: i32, position: (u32, u32) }
-    Spawn3 "spawn" { counts: SchedulerCounts }
+    Spawn "spawn" { counts: SchedulerCounts }
     Ledger "ledger" { counts: SchedulerCounts }
     Modify "modify" { uid: Obj, source: Obj, target_type: u8, damage_type: i32, amount: i64, real: i64, applied: Flag, reason: i32 }
     Hp "hp" { uid: Obj, before: i64, after: i64 }
     Sp "sp" { uid: Obj, before: i64, after: i64 }
     Es "es" { uid: Obj, before: i64, after: i64 }
     Ep "ep" { uid: Obj, element: u8, before: i64, after: i64 }
-    HpZero3 "hp_zero" { uid: Obj, no_source: Flag, skip_reborn: Flag }
-    Cast3 "cast" { uid: Obj, class: String, target: Obj, cooldown: i64 }
-    Effect3 "effect" { uid: Obj, class: String, target: Obj }
-    CastEnd3 "cast_end" { uid: Obj, class: String, reason: i32, before: i64, after: i64 }
-    AnimEvent3 "anim_event" { uid: Obj, class: String }
+    HpZero "hp_zero" { uid: Obj, no_source: Flag, skip_reborn: Flag }
+    Cast "cast" { uid: Obj, class: String, target: Obj, cooldown: i64 }
+    Effect "effect" { uid: Obj, class: String, target: Obj }
+    CastEnd "cast_end" { uid: Obj, class: String, reason: i32, before: i64, after: i64 }
+    AnimEvent "anim_event" { uid: Obj, class: String }
     BuffNew "buff_new" { uid: Obj, buff: Buf, source: Obj, key: BuffKey }
-    BuffOn3 "buff_on" { uid: Obj, buff: Buf }
+    BuffOn "buff_on" { uid: Obj, buff: Buf }
     BuffOff "buff_off" { uid: Obj, buff: Buf }
     Draw "draw" { index: i32, value: Double }
     Dice "dice" { prob: Bits, hit: Flag }
     Range "range" { lo: i32, hi: i32, result: i32 }
-    Launch3 "launch" { uid: Obj, source: Obj, launch_type: u8, key: BuffKey }
-    Fly3 "fly" { uid: Obj, position: (u32, u32), reached: Flag, time: i64 }
-    ProjStop3 "proj_stop" { uid: Obj, reached: Flag, time: i64 }
+    Launch "launch" { uid: Obj, source: Obj, launch_type: u8, key: BuffKey }
+    Fly "fly" { uid: Obj, position: (u32, u32), reached: Flag, time: i64 }
+    ProjStop "proj_stop" { uid: Obj, reached: Flag, time: i64 }
     ProjReached "proj_reached" { uid: Obj }
     ProjRecycle "proj_recycle" { uid: Obj }
     Impact "impact" { uid: Obj, target: Obj, force: Flag, result: Flag }
-    Search3 "search" { uid: Obj, force: Flag }
+    Search "search" { uid: Obj, force: Flag }
     Block "block" { uid: Obj, enemy: Obj, volume: i32, count: usize }
-    Unblock3 "unblock" { uid: Obj, enemy: Obj, volume: i32, count: usize }
+    Unblock "unblock" { uid: Obj, enemy: Obj, volume: i32, count: usize }
     UnblockAll "unblock_all" { uid: Obj, enemies: Uids }
     Touch "touch" { uid: Obj, class: String, index: u32, target: Obj }
     Untouch "untouch" { uid: Obj, class: String, index: u32, target: Obj }
@@ -637,51 +643,6 @@ events! {
     UnitEnd "unit_end" { uid: Obj, hp: i64, max_hp: i64, atk: i64, def: i64, res: i64, aspd: i64, sp: i64, es: i64, ep: Eps, buffs: u32, state: i32, position: (u32, u32), cursor: i32, velocity: (u32, u32) }
     AuraEnd "aura_end" { uid: Obj, class: String, index: u32, targets: Counted }
     BlockEnd "block_end" { uid: Obj, volume: i32, enemies: Uids }
-
-    Start "old_start" { cost:i32, cap:i32, limit:usize }
-    Cost "cost" { cost: i32 }
-    Preset "preset" { uid:Obj, character:String }
-    Deploy "old_deploy" { uid:Obj, card:u32, row:i32, col:i32, direction:u8 }
-    CharState "char_state" { uid:Obj, from:i32, to:i32 }
-    CharFinish "char_finish" { uid:Obj, reason:i32, hp:i64 }
-    Search "old_search" {uid:Obj, volume:i32, count:usize}
-    Unblock "old_unblock" {uid:Obj, enemy:Obj, volume:i32}
-    Cast "old_cast" {uid:Obj, target:Obj, cooldown:i64}
-    AnimEvent "old_anim_event" {uid:Obj}
-    Launch "old_launch" {uid:Obj,source:Obj,key:String}
-    Fly "old_fly" {uid:Obj,position:(u32,u32),time:i64}
-    FlyEnd "fly_end" {uid:Obj,time:i64}
-    ProjStop "old_proj_stop" {uid:Obj}
-    Die "die" {uid:Obj}
-    Effect "old_effect" {uid:Obj,target:Obj}
-    CastEnd "old_cast_end" {uid:Obj, reason:i32, before:i64, after:i64}
-    OldDraw "old_draw" {index:u32,value:u32,consumer:String}
-    Damage "damage" {uid:Obj,source:Obj,before:i64,amount:i64,delta:i64,after:i64}
-    Cancel "cancel" {uid:Obj,source:Obj,reason:i32}
-    Recover "recover" {uid:Obj,before:i64,after:i64}
-    Skill "skill" {uid:Obj,sp:i64}
-    BuffOn "old_buff_on" {uid:Obj,buff:Buf,source:Obj,key:BuffKey}
-    HpZero "old_hp_zero" {uid:Obj}
-    Death "death" {uid:Obj,position:(u32,u32), counts:SchedulerCounts}
-    EnemyState "enemy_state" {uid:Obj,from:i32,to:i32}
-    Wave "old_wave" { index: usize, start: bool = { true => "start", false => "release" } }
-    Action "old_action" { wave: usize, fragment: usize, queue_index: usize, action_type: u32 }
-    OldAllocate "old_allocate" { uid: Obj }
-    Spawn "old_spawn" { uid: Obj, prefab_key: String, route_index: usize, position: (u32, u32), counts: SchedulerCounts }
-    Tick "tick" { uid: Obj, state: i32, cursor_index: i32, position: (u32, u32), velocity: (u32, u32) }
-    Finish "finish" { uid: Obj, position: (u32, u32), counts: SchedulerCounts, life: i32 }
-    Recycle "old_recycle" { uid: Obj, counts: SchedulerCounts }
-    FinishGame "finish_game" { result: GameResult = { GameResult::Win => "win", GameResult::Lose => "lose" }, life: i32, counts: SchedulerCounts }
-}
-
-impl Event {
-    /// The row of an enemy's state change. References hold only changes that touch ATTACK 2,
-    /// COMBAT 3, STUN 4 or DEAD 5; the `state` of the `tick` rows shows the others. REACH_EXIT 7
-    /// is never in a `tick` row: the enemy leaves it for -1 before its row is written.
-    pub fn enemy_state(uid: u32, from: i32, to: i32) -> Option<Self> {
-        let kept = |state| (2..=5).contains(&state);
-        (kept(from) || kept(to)).then_some(Self::EnemyState { uid, from, to })
-    }
 }
 
 /// Convert the simulator's raw IDs once, after the battle. Card IDs are not object IDs.

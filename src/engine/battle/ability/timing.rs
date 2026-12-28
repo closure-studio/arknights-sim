@@ -387,7 +387,7 @@ impl BattleController {
             .get_or_insert_with(|| {
                 Arc::new(move |b, _| {
                     let own = b.ability(&me);
-                    b.record(Event::AnimEvent3 {
+                    b.record(Event::AnimEvent {
                         uid: own.owner.cached_uid(),
                         class: own.name.into(),
                     });

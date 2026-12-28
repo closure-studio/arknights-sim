@@ -349,7 +349,7 @@ impl BattleController {
     /// StartCastingInternal 268C370. A group has no input target.
     pub(crate) fn start_casting(&mut self, a: &AbilityRef) {
         let own = self.ability(a);
-        self.record(Event::Cast3 {
+        self.record(Event::Cast {
             uid: own.owner.cached_uid(),
             class: own.name.into(),
             target: own.cast.input.map_or(0, ObjectPtr::cached_uid),
@@ -465,7 +465,7 @@ impl BattleController {
             cb(self, a, reason, reset);
         }
         let after = self.ability(a).cooldown.remaining.raw_value();
-        self.record(Event::CastEnd3 {
+        self.record(Event::CastEnd {
             uid,
             class: self.ability(a).name.into(),
             reason: reason as i32,

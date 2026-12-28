@@ -50,7 +50,7 @@ impl BattleController {
         if self.instance_uid(id) == uid {
             let shot = self.shot(id);
             let [x, y, _] = shot.position;
-            self.record(Event::Fly3 {
+            self.record(Event::Fly {
                 uid,
                 position: (x.to_bits(), y.to_bits()),
                 reached: shot.reached.into(),
@@ -96,7 +96,7 @@ impl BattleController {
             return;
         }
         let (reached, time) = (shot.reached.into(), shot.time.raw_value());
-        self.record(Event::ProjStop3 {
+        self.record(Event::ProjStop {
             uid: self.instance_uid(id),
             reached,
             time,

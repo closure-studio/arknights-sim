@@ -178,7 +178,7 @@ pub(crate) fn execute_queue(s: Sid) -> Routine {
             b.emit(BattleEvent::BeforeAction, None, Arg::Action(a.clone()));
             if b.action_data(&a).valid {
                 let action = b.dispatch_action(s, a.clone(), Some(done.clone()));
-                b.record(Event::Action3 {
+                b.record(Event::Action {
                     completed: b.scheduler(s).completed_waves,
                     index: row,
                     action_type: b.action_data(&a).action_type as u32,

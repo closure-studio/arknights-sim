@@ -324,7 +324,7 @@ fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
         ]
     );
     let launches = b.trace().unwrap().iter().filter_map(|r| match &r.event {
-        Event::Launch3 {
+        Event::Launch {
             source: 357,
             uid,
             key,

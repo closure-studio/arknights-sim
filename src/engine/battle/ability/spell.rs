@@ -202,7 +202,7 @@ impl BattleController {
         effects: &Effects,
     ) {
         let own = self.ability(a);
-        self.record(Event::Effect3 {
+        self.record(Event::Effect {
             uid: own.owner.cached_uid(),
             class: own.name.into(),
             target: target.map_or(0, |id| self.instance_uid(id)),

@@ -9,7 +9,7 @@ use crate::skills::{component, nested};
 use crate::slots::{NCBOW, RANG, SPOT, arena, attack_time, input, stage};
 use crate::stun::{BLOCKER, ENEMY, OPERATOR, find};
 use crate::unit_modes::{YOKAI, edited, exported, field, read, record};
-use arknights_sim::engine::{BattleController, Buff, Flag, Fp};
+use arknights_sim::engine::{BattleController, Buff, EnemyState, Flag, Fp};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
 use serde_json::{Value, json};
@@ -111,25 +111,24 @@ fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
     replay::advance_to(b, end);
     let mut hits: Vec<Hit> = Vec::new();
     let mut draw = None;
+    let mut written = 0;
     for r in b.trace().unwrap() {
         match &r.event {
             Event::Draw { index, value } => {
                 let roll = (f64::from_bits(*value) as f32).to_bits();
                 assert_eq!(draw.replace((*index as u32 - 1, roll)), None);
             }
-            Event::Damage {
+            Event::Hp { uid, before, after } if *uid == unit => written = after - before,
+            Event::Modify {
                 uid,
-                before,
-                delta,
-                after,
+                target_type: 0,
+                real,
+                applied,
+                reason,
                 ..
             } if *uid == unit => {
-                assert_eq!(before + delta, *after);
-                hits.push((None, draw.take()));
-            }
-            Event::Cancel { uid, reason, .. } if *uid == unit => {
-                let hit = hits.last_mut().unwrap();
-                assert_eq!(hit.0.replace(*reason), None);
+                assert_eq!(*real, std::mem::take(&mut written));
+                hits.push(((*applied == 0).then_some(*reason), draw.take()));
             }
             _ => {}
         }
@@ -283,7 +282,7 @@ fn an_evaded_hit_gives_sp_and_leaves_the_unit_alone() {
     input.operations.push(casts);
     let skill = |b: &BattleController| {
         let mut records = b.trace().unwrap().iter();
-        records.any(|r| matches!(r.event, Event::Skill { .. }))
+        records.any(|r| matches!(r.event, Event::Sp { before, after, .. } if after < before))
     };
     let mut b = begin(&data, &prefabs, &input);
     let evaded = hits(&mut b, OPERATOR, 200);
@@ -348,12 +347,11 @@ fn passive_modifiers_change_the_hp_at_birth_but_not_the_recorded_panel() {
     assert_eq!(slots, raw);
     assert_eq!(hp, scaled(raw.0[0]));
     let hit = words.iter().find_map(|r| match r.event {
-        Event::Damage {
+        Event::Hp {
             uid: OPERATOR,
             before,
-            delta,
-            ..
-        } => Some((before, delta)),
+            after,
+        } => Some((before, after - before)),
         _ => None,
     });
     let attack = Fp::from(500).raw_value();
@@ -396,7 +394,7 @@ fn first_target(data: &GameData, prefabs: &PrefabData, character: &str, phase: u
     let operator = b.instance_uid(b.operators().next().unwrap().0);
     let mut records = b.trace().unwrap().iter();
     let cast = records.find_map(|r| match r.event {
-        Event::Cast3 { uid, target, .. } if uid == operator => Some(target),
+        Event::Cast { uid, target, .. } if uid == operator => Some(target),
         _ => None,
     });
     let target = find(&b, cast.expect("no cast"));
@@ -496,7 +494,7 @@ fn the_end_of_a_skill_returns_to_the_default_mode() {
     replay::advance_to(&mut b, 900);
     let records = b.trace().unwrap().iter();
     let casts = records.filter_map(|r| match r.event {
-        Event::Cast3 { uid, target, .. } if uid == OPERATOR => Some((r.frame, target)),
+        Event::Cast { uid, target, .. } if uid == OPERATOR => Some((r.frame, target)),
         _ => None,
     });
     let (mut heals, mut attacks) = (Vec::new(), Vec::new());
@@ -579,12 +577,13 @@ fn a_template_acts_in_each_of_its_events() {
     };
     let hits = |records: &[Record]| {
         let hit = |r: &Record| match r.event {
-            Event::Damage {
+            Event::Modify {
                 uid: ENEMY,
+                target_type: 0,
                 amount,
-                delta,
+                real,
                 ..
-            } => Some((amount, delta)),
+            } => Some((amount, real)),
             _ => None,
         };
         records.iter().filter_map(hit).collect::<Vec<_>>()
@@ -598,7 +597,7 @@ fn a_template_acts_in_each_of_its_events() {
     let acts = fight(&format!("{{{}}}", events.join(",")));
     assert_eq!(hits(&acts)[0], (amount, -(amount + (amount >> 1))));
     let end = acts.iter().filter_map(|r| match r.event {
-        Event::Die { uid } if uid == ENEMY => Some(0),
+        Event::UnitState { uid: ENEMY, to, .. } if to == EnemyState::Dead as i32 => Some(0),
         Event::CostMod { delta, .. } if delta > 0 => Some(delta),
         _ => None,
     });
@@ -622,8 +621,15 @@ fn countered(nodes: &[&Value], prob: f32) -> Vec<Vec<String>> {
         match &r.event {
             Event::Draw { .. } => before.push("draw".into()),
             Event::BuffNew { uid, key, .. } if *uid == ENEMY => before.push(key.clone()),
-            Event::Damage { uid: OPERATOR, .. } => hits.push(std::mem::take(&mut before)),
-            Event::Cancel { uid: OPERATOR, .. } => hits.last_mut().unwrap().push("miss".into()),
+            Event::Modify {
+                uid: OPERATOR,
+                target_type: 0,
+                applied,
+                ..
+            } => {
+                before.extend((*applied == 0).then(|| "miss".into()));
+                hits.push(std::mem::take(&mut before));
+            }
             _ => {}
         }
     }
@@ -1307,9 +1313,7 @@ fn the_break_of_an_element_brings_the_buffs_of_the_tables() {
     let (_export, prefabs) = with_passive(RANG, "one", "evade");
     let mut b = begin(&data, &prefabs, &bait(RANG));
     replay::advance_to(&mut b, 400);
-    // Each is written after those that its start brings.
-    let mut on = buffs(&b);
-    on.sort_by_key(|on| on.1);
+    let on = buffs(&b);
     let keys: Vec<_> = on.iter().map(|on| on.3).collect();
     let expected = [
         "one",

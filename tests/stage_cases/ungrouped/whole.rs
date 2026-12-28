@@ -104,9 +104,9 @@ fn a_mark_goes_where_the_captured_one_did() {
         expected.map(|(frame, uid)| (frame, (uid, format!("+{MARKED}"))))
     );
     let keys = story(&b, |event| match event {
-        Event::Spawn {
-            uid, prefab_key, ..
-        } if [32, 33, 76, 79, 82, 83].contains(uid) => Some(prefab_key.clone()),
+        Event::Create { uid, key, .. } if [32, 33, 76, 79, 82, 83].contains(uid) => {
+            Some(key.clone())
+        }
         _ => None,
     });
     let keys: Vec<_> = keys.iter().map(|row| &*row.1).collect();
@@ -240,7 +240,7 @@ fn a_child_that_outlives_its_group_holds_the_next_cast_back() {
     replay::advance_to(&mut b, 700);
     assert_eq!(paid(&b, OPERATOR), [50, 351]);
     let ends = story(&b, |event| match *event {
-        Event::CastEnd3 {
+        Event::CastEnd {
             uid: OPERATOR,
             reason,
             ..

@@ -87,7 +87,7 @@ fn told(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Ve
             Event::Hp { before, after, .. } => format!("hp {before} {after}"),
             Event::BuffNew { key, .. } => format!("on {key}"),
             Event::BuffOff { .. } => "off".into(),
-            Event::HpZero3 { .. } => "zero".into(),
+            Event::HpZero { .. } => "zero".into(),
             Event::Log {
                 log_type: 3, extra, ..
             } => format!("finish {extra}"),
@@ -284,7 +284,7 @@ fn the_row_of_a_buff_whose_start_brings_the_attempt_comes_last() {
     assert!(rows[2].starts_with("hp 4294967296 "), "{rows:?}");
     let write = format!("hp 80000 {}", b.unit(id).hp.raw_value());
     assert_eq!(rows[5..], ["off", &write]);
-    let last = Event::BuffOn3 {
+    let last = Event::BuffOn {
         uid: b.instance_uid(id),
         buff: made.unwrap().uid,
     };
@@ -320,11 +320,7 @@ fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
     assert_eq!(rows.iter().filter(|r| on(r)).count(), 1);
     assert!(larger.0 == taken.0 && taken.0 == other.0, "{ends:?}");
     assert!(taken.1 < larger.1 && larger.1 < other.1, "{ends:?}");
-    assert!(
-        !rows
-            .iter()
-            .any(|r| matches!(r.event, Event::HpZero3 { .. }))
-    );
+    assert!(!rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
     assert!(!b.remove_buff(first) && !b.remove_buff(last));
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
 }

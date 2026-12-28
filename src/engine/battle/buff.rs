@@ -233,7 +233,7 @@ impl BattleController {
         let uid = self.instance_uid(target);
         let new = self.make_buff((target, source), data, board, ability, projectile);
         let buff = new.map_or(0, |own| own.uid);
-        self.record(Event::BuffOn3 { uid, buff });
+        self.record(Event::BuffOn { uid, buff });
         new
     }
     fn make_buff(

@@ -97,8 +97,9 @@ fn entry<'a>(row: &'a mut Value, key: &str) -> &'a mut Value {
 /// What each of her hits takes, and when her own buffs come and go, from the end of F100 on.
 fn dealt(b: &BattleController) -> Vec<(u32, String)> {
     let mut rows = story(b, |event| match event {
-        Event::Damage {
+        Event::Modify {
             source: OPERATOR,
+            target_type: 0,
             amount,
             ..
         } => Some(format!("{}", amount / SECOND)),
@@ -173,10 +174,12 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     }
     replay::advance_to(&mut b, 840);
     let hits = story(&b, |event| match event {
-        Event::Cancel {
+        Event::Modify {
             uid: OPERATOR,
             source,
+            applied: 0,
             reason,
+            ..
         } if *source != OPERATOR => Some(*reason),
         _ => None,
     });
@@ -184,7 +187,7 @@ fn neither_a_hit_nor_a_stun_reaches_her_during_her_switch() {
     let kept = |&(frame, reason): &(u32, i32)| frame <= 763 && reason == 1;
     assert!(!hits.is_empty() && hits.iter().all(kept), "{hits:?}");
     let stuns = story(&b, |event| match event {
-        Event::CharState {
+        Event::UnitState {
             uid: OPERATOR, to, ..
         } => (*to == 5).then_some(()),
         _ => None,
