@@ -2118,6 +2118,33 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
     Ok(records)
 }
 
+/// Where BattleRandomWrapper.Range returns to AbilityRandomGroup._SelectAbilityForRandom,
+/// UberAnimationEffectEmitter._CalculatePlayIndex and TileSelector.OnPostFilter.
+const RANGES: [u32; 3] = [0x30666b0, 0x3136f30, 0x2b3b6e4];
+
+/// AbstractBasicAttack.OnCastStart (30194E0) draws while its cast starts, so the rows of that cast stand
+/// right beside the two of the draw.
+fn draws_hit(b: &Battle, draw: &Row) -> bool {
+    let beside = |kind: &str, seq: u64| {
+        let mut rows = b.rows(kind).iter();
+        rows.find(|row| row.seq() == seq && row.at() == draw.at())
+    };
+    let seq = draw.seq();
+    let slot = beside("castSlot", seq - 1);
+    let (Some(slot), Some(next)) = (slot, beside("rng", seq + 1)) else {
+        return false;
+    };
+    beside("cast", seq + 2).is_some_and(|cast| {
+        matches!(slot.str(10), Ok("MeleeAttack" | "RangedAttack"))
+            && next.0.get(5..7) == Some(&[json!(0), json!("NextDouble")][..])
+            && next.0.get(8) == draw.0.get(8)
+            && next.0.get(10..13) == draw.0.get(10..13)
+            && [slot.0.get(7), slot.0.get(10), slot.0.get(5)]
+                == [cast.0.get(5), cast.0.get(6), cast.0.get(7)]
+            && cast.0.get(10..12) == Some(&[json!(1), json!(draw.frame())][..])
+    })
+}
+
 /// The draws of `randomImp`, the stream 0 of the probe. The simulator has no use for the numbers of
 /// `randomTrivial` (1), and its rows of the enemies show those of the map (2). Every method of the
 /// stream takes its number from one `Sample`, whose row shows its slot: 0, then 1 to 55 in turn
@@ -2141,16 +2168,25 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let (low, high) = row.words(8)?;
         let value = f64::from_bits((u64::from(high) << 32) | u64::from(low));
         // Group selection and shuffling use Next, not a traced Dice roll. Verify the raw result.
-        if row.num::<u32>(9)? == 0x981691c && row.get(10)? == &json!([]) {
+        let by = row.get(10)?;
+        let range = (RANGES.iter()).any(|at| *by == json!([format!("Range:{at}")]));
+        if row.num::<u32>(9)? == 0x981691c && (range || *by == json!([])) {
             if let Some(next) = rng
                 .get(i + 1)
                 .filter(|r| r.seq() == row.seq() + 1 && r.at() == row.at())
             {
-                if next.str(6)? == "Next" && matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c) {
+                if next.str(6)? == "Next"
+                    && (range || matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c))
+                {
                     let (lo, hi) = next.words(7)?;
+                    let twin = rng.get(i + 2).is_some_and(|other| {
+                        other.0.get(5..7) == next.0.get(5..7)
+                            && other.0.get(10..13) == next.0.get(10..13)
+                    });
                     row.check(
                         next.num::<u8>(5)? == 0
-                            && next.num::<u32>(11)? == slot
+                            && next.0.get(10..13) == row.0.get(10..13)
+                            && !twin
                             && lo < hi
                             && (0.0..1.0).contains(&value)
                             && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32,
@@ -2165,6 +2201,8 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             Some("Dice:52268476") => "evade",
             // ProbAdditionNextAtkTalent and ProbReplaceNextAtkTalent (2A81934, 2A822F8).
             Some("Dice:44570936" | "Dice:44573436") => "talent",
+            // 30196CC, for a hit rate below 1.
+            Some("Dice:50435792") if draws_hit(b, row) => "AbstractBasicAttack",
             // The probe's Dice trampoline moves between launches; identify its direct caller.
             Some(name)
                 if name.starts_with("Dice:")
@@ -3206,6 +3244,115 @@ mod tests {
         refused(&rows[4..7], "without a child");
         refused(&rows[..1], "a draw for something");
         refused(&[rows[0], rows[1], rows[8]], "a draw for something");
+    }
+
+    /// 120-cla battle 0.
+    const HIT: [&str; 4] = [
+        r#"[3395,0,897,3,"castSlot",24,0,87,84,["combat"],"MeleeAttack"]"#,
+        r#"[3396,0,897,3,"rng",0,"Sample",[],[1076101212,1070727214],226066192,["Dice:50435792"],0,1]"#,
+        r#"[3397,0,897,3,"rng",0,"NextDouble",[],[1076101212,1070727214],62097728,["Dice:50435792"],0,1]"#,
+        r#"[3398,0,897,3,"cast",87,"MeleeAttack",24,23,0,1,897,"6012954112"]"#,
+    ];
+
+    #[test]
+    fn a_basic_attack_draws_its_hit_between_the_rows_of_its_cast() {
+        assert_eq!(
+            projected(897, &HIT).unwrap(),
+            "F 897\n3 draw 0 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
+        );
+        let expected = "seq 3396 rng: a draw for something";
+        for missing in [0, 2, 3] {
+            let rows = [&HIT[..missing], &HIT[missing + 1..]].concat();
+            refused(&rows, expected);
+        }
+        for (rows, from, to) in [
+            // The call of the other random class, 30196F0.
+            (1..3, "50435792", "50435828"),
+            (0..1, "897,3", "897,2"),
+            (0..1, "\"castSlot\",24", "\"castSlot\",25"),
+            (2..3, "1070727214", "1070727215"),
+            (2..3, "\"rng\",0", "\"rng\",1"),
+            (2..3, "],0,1]", "],1,2]"),
+            (3..4, "\"cast\",87", "\"cast\",88"),
+            (3..4, "MeleeAttack", "RangedAttack"),
+            (3..4, "[3398", "[3399"),
+            (0..4, "MeleeAttack", "Heal"),
+        ] {
+            let mut other = HIT.map(String::from);
+            for row in &mut other[rows] {
+                *row = row.replace(from, to);
+            }
+            let other = other.each_ref().map(String::as_str);
+            assert_ne!(other, HIT);
+            refused(&other, expected);
+        }
+    }
+
+    /// 120-r1a battle 7, 120-r2b battles 8 and 7, each as the first draw.
+    #[test]
+    fn an_integer_draw_of_a_known_caller_takes_one_slot() {
+        let pairs = [
+            [
+                r#"[524263,7,2524,3,"rng",0,"Sample",[],[1478557533,1066434478],159475996,["Range:50751152"],0,1]"#,
+                r#"[524264,7,2524,3,"rng",0,"Next",[0,2],0,4282375440,["Range:50751152"],0,1]"#,
+            ],
+            [
+                r#"[1104069,8,1730,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:51605296"],0,1]"#,
+                r#"[1104070,8,1730,3,"rng",0,"Next",[0,2],0,4294956560,["Range:51605296"],0,1]"#,
+            ],
+            [
+                r#"[994746,7,993,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:45332196"],0,1]"#,
+                r#"[994747,7,993,3,"rng",0,"Next",[0,6],1,4294956560,["Range:45332196"],0,1]"#,
+            ],
+        ];
+        for (pair, frame) in pairs.iter().zip([2524, 1730, 993]) {
+            assert_eq!(projected(frame, pair).unwrap(), format!("F {frame}\n"));
+        }
+        let pair = pairs[2];
+        // The next draw is the second.
+        let hit = HIT.map(|row| row.replace("[339", "[99499").replace("897", "993"));
+        let hit = hit.map(|row| row.replace("],0,1]", "],1,2]"));
+        let both: Vec<_> = pair
+            .into_iter()
+            .chain(hit.iter().map(String::as_str))
+            .collect();
+        assert_eq!(
+            projected(993, &both).unwrap(),
+            "F 993\n3 draw 1 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
+        );
+        refused(&both[2..], "draw 0 in slot 1, expected 0");
+        let unknown = "seq 994746 rng: a draw for something";
+        let differs = "seq 994746 rng: integer choice disagrees with Sample";
+        refused(&pair[..1], unknown);
+        for (rows, from, to, expected) in [
+            (0..2, "45332196", "44296148", unknown),
+            (0..1, "159475996", "226066192", unknown),
+            (1..2, "993,3", "993,5", unknown),
+            (1..2, "[994747", "[994748", unknown),
+            (1..2, "45332196", "51605296", differs),
+            (1..2, "\"rng\",0", "\"rng\",1", differs),
+            (1..2, "],0,1]", "],0,2]", differs),
+            (1..2, "],0,1]", "],1,1]", differs),
+            (1..2, "[0,6],1", "[0,6],2", differs),
+            (1..2, "[0,6],1", "[0,0],0", differs),
+        ] {
+            let mut other = pair.map(String::from);
+            for row in &mut other[rows] {
+                *row = row.replace(from, to);
+            }
+            let other = other.each_ref().map(String::as_str);
+            assert_ne!(other, pair);
+            refused(&other, expected);
+        }
+        // One number of the stream makes one choice.
+        let again = pair[1].replace("[994747", "[994748");
+        refused(&[pair[0], pair[1], &again], differs);
+        // The generic caller 68E42C0 has no name in the library.
+        let shuffle = [
+            r#"[41983,1,1550,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,[],0,1]"#,
+            r#"[41984,1,1550,3,"rng",0,"Next",[0,2],0,109986496,[],0,1]"#,
+        ];
+        refused(&shuffle, "seq 41983 rng: a draw for something");
     }
 
     #[test]
