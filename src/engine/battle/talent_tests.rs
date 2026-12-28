@@ -11,6 +11,7 @@ use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
+use crate::entity::Character;
 use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
 use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
@@ -120,24 +121,28 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
     }
     let unit = b.instance_uid(spot);
     let (mut hits, mut drawn) = (Vec::<Hit>::new(), None);
-    let mut sources = Vec::new();
+    let (mut sources, mut hp) = (Vec::new(), 0);
     for r in b.trace().unwrap() {
         match r.event {
             Event::Draw { value, .. } => assert_eq!(
                 drawn.replace((f64::from_bits(value) as f32).to_bits()),
                 None
             ),
-            Event::Damage {
-                uid, source, after, ..
+            Event::Panel { uid, hp: born, .. } if uid == unit => hp = born,
+            Event::Hp { uid, after, .. } if uid == unit => hp = after,
+            Event::Modify {
+                uid,
+                source,
+                target_type: 0,
+                applied,
+                reason,
+                ..
             } if uid == unit => {
-                hits.push((r.frame, drawn.take(), false, after));
+                assert_eq!(reason, if applied == 0 { 2 } else { 0 });
+                hits.push((r.frame, drawn.take(), applied == 0, hp));
                 if r.frame == 1707 {
                     sources.push(source);
                 }
-            }
-            Event::Cancel { uid, reason, .. } if uid == unit => {
-                assert_eq!(reason, 2);
-                hits.last_mut().unwrap().2 = true;
             }
             _ => {}
         }
@@ -226,8 +231,17 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
     };
     let cancels = |b: &BattleController| {
         let rows = b.trace().unwrap().iter();
-        rows.filter(|r| matches!(r.event, Event::Cancel { reason: 2, .. }))
-            .count()
+        rows.filter(|r| {
+            matches!(
+                r.event,
+                Event::Modify {
+                    applied: 0,
+                    reason: 2,
+                    ..
+                }
+            )
+        })
+        .count()
     };
     let sp = |b: &BattleController| b.unit(steward).sp.value();
     for count in 1..=3 {
@@ -273,8 +287,14 @@ fn arrivals(b: &mut BattleController, unit: u32) -> Vec<String> {
         Event::BuffOn {
             uid, source, key, ..
         } if *uid == unit => Some(format!("{key} of {source}")),
-        Event::Damage { uid, .. } if *uid == unit => Some("hp".into()),
-        Event::Cancel { uid, .. } if *uid == unit => Some("cancel".into()),
+        Event::Modify {
+            uid, applied: 0, ..
+        } if *uid == unit => Some("cancel".into()),
+        Event::Modify {
+            target_type: 0,
+            uid,
+            ..
+        } if *uid == unit => Some("hp".into()),
         _ => None,
     });
     rows.collect()
@@ -293,7 +313,7 @@ fn a_heal_gives_its_buff_before_it_acts_whatever_it_heals() {
     for (b, after) in [
         (&mut b, &["hp"][..]),
         (&mut full, &["hp"]),
-        (&mut free, &["hp", "cancel"]),
+        (&mut free, &["cancel"]),
     ] {
         let mut expected = vec![given.as_str()];
         expected.extend(after);
@@ -414,8 +434,9 @@ fn rangers_scales_his_attack_on_flyers_only() {
         let shooter = b.instance_uid(rangers);
         for r in &b.trace().unwrap()[from..] {
             match r.event {
-                Event::Damage {
+                Event::Modify {
                     uid,
+                    target_type: 0,
                     source,
                     amount,
                     ..
@@ -619,8 +640,11 @@ fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
                 format!("on {key}")
             }
             Event::BuffOff { uid: on, buff } if *on == uid => format!("off {}", keys[buff]),
-            Event::HpZero { .. } => "zero".into(),
-            Event::Die { .. } => "die".into(),
+            Event::HpZero3 { .. } => "zero".into(),
+            Event::UnitState {
+                to: Character::DEAD,
+                ..
+            } => "die".into(),
             _ => continue,
         };
         if i >= from {
@@ -696,8 +720,8 @@ fn changes(
     let rows = rows.filter_map(|r| match &r.event {
         Event::BuffOn { uid, key, .. } if *uid == own => Some(format!("on {key}")),
         Event::BuffOff { uid, buff } if *uid == own => Some(format!("off {buff}")),
-        Event::Recover { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
-        Event::HpZero { uid, .. } if *uid == own => Some("zero".into()),
+        Event::Hp { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
+        Event::HpZero3 { uid, .. } if *uid == own => Some("zero".into()),
         _ => None,
     });
     rows.collect()
@@ -867,7 +891,10 @@ fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
         let next = started(&mut b, act);
         assert_eq!(next[0].1, "next");
         let rows = &b.trace().unwrap()[from..];
-        assert!(rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r.event, Event::HpZero3 { .. }))
+        );
         let off = |r: &&Record| matches!(r.event, Event::BuffOff { buff, .. } if buff == next[0].0);
         rows.iter().filter(off).count()
     };
@@ -980,7 +1007,12 @@ fn hit(
     struck(b, source, target, Fp::from_raw(atk), damage);
     let mut rows = b.trace().unwrap()[from..].iter();
     let hit = rows.find_map(|r| match r.event {
-        Event::Damage { amount, delta, .. } => Some((amount, delta)),
+        Event::Modify {
+            target_type: 0,
+            amount,
+            real,
+            ..
+        } => Some((amount, real)),
         _ => None,
     });
     hit.unwrap()
@@ -1280,10 +1312,16 @@ fn of_two_buffs_that_can_consume_an_attempt_the_first_does() {
         with(buff("two", &[]), &reborn(1, "next_two")),
     );
     let max = b.unit(croissant).max_hp();
+    // So that the hit returns with what it has found, and only the heal changes the HP.
+    b.unit_mut(croissant).hp = max;
     for (uid, next) in [(one, "next_one"), (two, "next_two")] {
         assert_eq!(
             lethal(&mut b, croissant),
-            [format!("on {next}"), format!("off {uid}")]
+            [
+                format!("hp {}", max.raw_value()),
+                format!("on {next}"),
+                format!("off {uid}")
+            ]
         );
         assert_eq!(b.unit(croissant).hp, max);
     }
@@ -1300,6 +1338,8 @@ fn a_start_goes_on_after_a_heal_of_something_only() {
         (1., true, &["on a", "on b", "on next"]),
     ] {
         let (mut b, croissant, _) = neighbours();
+        let max = b.unit(croissant).max_hp();
+        b.unit_mut(croissant).hp = max;
         if free {
             b.add_buff(croissant, None, flagged("free", Flag::HealFree))
                 .unwrap();
@@ -1309,6 +1349,10 @@ fn a_start_goes_on_after_a_heal_of_something_only() {
         let kept = b.put(croissant, None, with(buff("kept", &[]), &lists));
         let mut expected: Vec<_> = rows.iter().map(|&row| row.to_owned()).collect();
         expected.push(format!("off {kept}"));
+        // The row of the heal, or else that of the hit, which returns last.
+        let at = if share == 0. { expected.len() } else { 0 };
+        let left = if share == 0. { Fp::from(1) } else { max };
+        expected.insert(at, format!("hp {}", left.raw_value()));
         assert_eq!(lethal(&mut b, croissant), expected);
     }
 }
@@ -1365,7 +1409,8 @@ fn a_unit_can_die_in_the_start_of_a_buff() {
     let outer = passive("outer", BuffEvent::BuffStart, start);
     let mut uid = 0;
     let rows = changes(&mut b, croissant, |b| uid = b.put(croissant, None, outer));
-    assert_eq!(rows[..3], ["hp 0", "on lower", "zero"]);
+    assert_eq!(rows[0], "zero");
+    assert_eq!(rows.iter().filter(|row| *row == "hp 0").count(), 1);
     assert!(rows.contains(&format!("off {}", uid + 1)));
     assert!(!rows.contains(&"on outer".into()) && !rows.contains(&format!("off {uid}")));
     assert_eq!(b.operators().count(), 1);
@@ -1523,7 +1568,11 @@ fn an_attempt_within_the_tolerance_is_cancelled_whoever_consumes_it() {
             b.add_buff(id, None, half).unwrap();
         });
         assert_eq!(rows.pop().unwrap(), "on half");
-        assert_eq!(rows.remove(0), format!("hp {}", Fp::from(1).raw_value()));
+        // The write returns when all this is over.
+        assert_eq!(
+            rows.pop().unwrap(),
+            format!("hp {}", Fp::from(1).raw_value())
+        );
         assert_eq!(rows, if first { ended(uids[0]) } else { vec![] });
         assert_eq!(b.unit(id).hp, Fp::from(1));
     }
@@ -1560,9 +1609,20 @@ fn a_buff_hears_only_twice_of_attempts_within_its_own_nodes() {
     let lists = outliving("next", vec![heal(1.), heal(1.)]);
     let kept = b.put(id, None, with(buff("kept", &[]), &lists));
     let rows = lethal(&mut b, id);
+    // Each write that changes them has its row at its return: the first heal of either buff, the second
+    // one of the inner and then of the outer one. The hit leaves the 1 that it has found.
+    let hp = |hp: i32| format!("hp {}", Fp::from(hp).raw_value());
     assert_eq!(
         rows,
-        ["on next".into(), format!("off {kept}"), "on next".into()]
+        [
+            hp(1_500_000_000),
+            hp(1_500_000_000),
+            hp(1),
+            "on next".into(),
+            format!("off {kept}"),
+            hp(1),
+            "on next".into()
+        ]
     );
     assert_eq!(b.unit(id).hp, Fp::from(1));
 }

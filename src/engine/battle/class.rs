@@ -1,8 +1,8 @@
 //! The class of a unit: the steps of the common flow that a class of the game replaces, or extends with its own
 //! before or after them (K033, K074 and K077 of P5_BATTLE_FRAMEWORK.md). `crate::parts::unit` has the classes.
 use super::BattleController;
+use super::Reason;
 use super::modifier::HpSwitches;
-use super::{BuffId, Reason};
 use crate::engine::{Fp, InstanceId, Modifier, ObjectPtr};
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Attribute, BattleSide};
@@ -14,9 +14,6 @@ use crate::stage::squad::Member;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
-
-/// What finds the HP before a write, after it and before a death.
-pub(crate) type Written<'a> = &'a mut dyn FnMut(&mut BattleController, Fp);
 
 /// Each step has one line: what it is natively, its name, and the common step. The macro makes of it the
 /// method of the class, which is that of the class that it extends, or else the common step, and the only
@@ -153,12 +150,12 @@ steps! {
         take_damage(modifier: &mut Modifier, force: bool) = BattleController::common_take_damage;
         on_reborn(data:crate::entity::RebornData) = BattleController::common_reborn;
         /// SetHpInternal 27BD378.
-        set_hp(hp: Fp, switches: HpSwitches, written: Written<'_>) = BattleController::common_set_hp;
+        set_hp(hp: Fp, switches: HpSwitches) = BattleController::common_set_hp;
         /// SetSpInternal 27BDC7C.
         set_sp(sp: Fp) = BattleController::common_set_sp;
         /// OnAttributeDirty 27C383C, though `attribute` can still have the same value. `old` is the one that was
-        /// read last before that, and `by` the buff that brings the change.
-        attribute_changed(attribute: Attribute, old: Fp, by: Option<BuffId>) = BattleController::common_attribute_changed;
+        /// read last before that.
+        attribute_changed(attribute: Attribute, old: Fp) = BattleController::common_attribute_changed;
         /// OnInit 27C0854, of a `dummy` too.
         init_unit(dummy: bool) = |_: &mut BattleController, _, _| ();
         /// OnBorn 2BCF9F0.

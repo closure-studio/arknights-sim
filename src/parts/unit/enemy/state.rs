@@ -199,8 +199,6 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
                     battle.unit_mut(id).recycle_delay = time;
                 }
             }
-            let uid = battle.instance_uid(id);
-            battle.record(crate::trace::Event::Die { uid });
         }
         // 2B93B18, 2B93BC4.
         EnemyState::ReachExit => {

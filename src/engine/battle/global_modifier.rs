@@ -26,12 +26,9 @@ impl BattleController {
         change: i32,
         flags: u32,
     ) -> bool {
-        let applied = self.modify_global(side, TargetType::Cost, source, change, flags);
-        if self.is_playing() {
-            let uid = source.map_or(0, |id| self.instance_uid(id));
-            self.record(Event::CostMod { uid, delta: change });
-        }
-        applied
+        let uid = source.map_or(0, |id| self.instance_uid(id));
+        self.record(Event::CostMod { uid, delta: change });
+        self.modify_global(side, TargetType::Cost, source, change, flags)
     }
 
     /// ModifyMaxCost 26D4DF8. `ensure` writes the cost again, once it is all over.
@@ -184,6 +181,7 @@ impl BattleController {
         match modifier.source(self) {
             Some(source) => self.applied_modifier(source, modifier),
             None => {
+                self.log_modifier(modifier);
                 let given = Arg::Modifier(modifier.clone());
                 self.emit(BattleEvent::AppliedModifier, None::<InstanceId>, given);
             }
@@ -204,19 +202,25 @@ impl BattleController {
             if player.cost >= player.max_cost {
                 player.timer.restart();
             }
-            let cost = player.cost;
-            self.record(Event::Cost { cost });
         }
         self.running_game().player(side).cost
     }
 
     /// BattleCostManager.SetMaxCost 2732DE8: not above MAX_COST_CEIL, which is that of the level (26854B4).
     pub(super) fn set_max_cost(&mut self, side: Side, max: i32) -> i32 {
+        let before = self.running_game().player(side).max_cost;
         if self.is_playing() {
             let game = self.running_game();
             game.player_mut(side).max_cost = max.min(game.players.cost_ceil);
         }
-        self.running_game().player(side).max_cost
+        let value = self.running_game().player(side).max_cost;
+        if value != before {
+            self.record(Event::CostMax {
+                side: side as u8,
+                value,
+            });
+        }
+        value
     }
 
     /// _SetNumCharacterLimit 26CC0F8.
@@ -259,9 +263,18 @@ impl BattleController {
         }
     }
 
+    /// SetTempLifePoint 26CDFF4.
     pub(crate) fn set_temp_life_point(&mut self, side: Side, value: i32) {
         if self.is_playing() {
-            self.running_game().player_mut(side).temp_life_point = value;
+            let game = self.running_game();
+            let side = game.players.resolve(side);
+            let own = &mut game.player_mut(side).temp_life_point;
+            if std::mem::replace(own, value) != value {
+                self.record(Event::LifeTemp {
+                    side: side as u8,
+                    value,
+                });
+            }
         }
     }
 }

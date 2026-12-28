@@ -111,7 +111,7 @@ impl BattleController {
                 no_source,
                 skip_reborn,
             };
-            self.set_hp(id, Fp::from(0), switches, &mut |_, _| {});
+            self.set_hp(id, Fp::from(0), switches);
         }
     }
 

@@ -74,11 +74,19 @@ fn a_group_whose_children_end_in_one_frame_ends_once() {
     run_to(&mut b, 651);
     let period = 20 << 32;
     let expected = [
-        format!("50 5 skill {uid} {COST}"),
-        format!("50 7 buff_on {uid} 1 {uid} toddi_s_1[switch]"),
-        format!("51 7 cast_end {uid} 0 {} {}", period - STEP, period - STEP),
-        format!("51 7 cast_end {uid} 0 {} {}", period - STEP, period - STEP),
-        format!("51 7 cast_end {uid} 0 0 0"),
+        format!("50 5 sp {uid} {COST} 0"),
+        format!("50 7 old_buff_on {uid} 1 {uid} toddi_s_1[switch]"),
+        format!(
+            "51 7 old_cast_end {uid} 0 {} {}",
+            period - STEP,
+            period - STEP
+        ),
+        format!(
+            "51 7 old_cast_end {uid} 0 {} {}",
+            period - STEP,
+            period - STEP
+        ),
+        format!("51 7 old_cast_end {uid} 0 0 0"),
         format!("651 3 buff_off {uid} 1"),
     ];
     assert_eq!(rows(&b, uid, 50), expected);
@@ -102,21 +110,21 @@ fn children_with_one_target_act_and_end_in_their_order() {
         let seen = rows(&b, uid, 50);
         let starts = |row: &String, start: &str| row.starts_with(start);
         assert_eq!(seen.len(), 6, "{seen:#?}");
-        assert!(starts(&seen[0], "50 5 skill"), "{seen:#?}");
+        assert!(starts(&seen[0], "50 5 sp"), "{seen:#?}");
         for (i, key) in keys.iter().enumerate() {
             assert_eq!(
                 seen[1 + i],
-                format!("50 7 buff_on {uid} {} {uid} {key}", i + 1)
+                format!("50 7 old_buff_on {uid} {} {uid} {key}", i + 1)
             );
         }
         let ends = seen[3..].iter();
         assert!(
             ends.clone()
-                .all(|row| starts(row, &format!("51 7 cast_end {uid} 0 "))),
+                .all(|row| starts(row, &format!("51 7 old_cast_end {uid} 0 "))),
             "{seen:#?}"
         );
         let left = ENDLESS - STEP;
-        assert_eq!(seen[4], format!("51 7 cast_end {uid} 0 {left} {left}"));
+        assert_eq!(seen[4], format!("51 7 old_cast_end {uid} 0 {left} {left}"));
         assert_eq!(casts(&b, id, abilities), [false; 3]);
     }
 }
@@ -192,14 +200,14 @@ fn a_group_goes_on_through_a_stun() {
     b.add_buff(id, None, stun).unwrap();
     run_to(&mut b, 651);
     let mut seen = rows(&b, uid, 50);
-    seen.retain(|row| !row.contains("char_state") && !row.contains(&format!("buff_on {uid} 2")));
+    seen.retain(|row| !row.contains("unit_state") && !row.contains(&format!("buff_on {uid} 2")));
     let expected = [
-        format!("50 5 skill {uid} {COST}"),
-        format!("50 7 buff_on {uid} 1 {uid} toddi_s_1[switch]"),
-        format!("51 7 cast_end {uid} 0 0 0"),
+        format!("50 5 sp {uid} {COST} 0"),
+        format!("50 7 old_buff_on {uid} 1 {uid} toddi_s_1[switch]"),
+        format!("51 7 old_cast_end {uid} 0 0 0"),
         format!("91 3 buff_off {uid} 2"),
-        format!("650 7 cast_end {uid} 0 {LEFT} {LEFT}"),
-        format!("650 7 cast_end {uid} 0 {LEFT} 0"),
+        format!("650 7 old_cast_end {uid} 0 {LEFT} {LEFT}"),
+        format!("650 7 old_cast_end {uid} 0 {LEFT} 0"),
         format!("651 3 buff_off {uid} 1"),
     ];
     assert_eq!(seen, expected);

@@ -173,16 +173,17 @@ pub(crate) fn execute_queue(s: Sid) -> Routine {
             }
             previous = item.time;
             let a = item.action;
-            b.record(Event::Action {
-                wave: sc.wave,
-                fragment: sc.fragment,
-                queue_index: index,
-                action_type: b.action_data(&a).action_type as u32,
-            });
+            let row = index as i32;
             index += 1;
             b.emit(BattleEvent::BeforeAction, None, Arg::Action(a.clone()));
             if b.action_data(&a).valid {
-                return Step::Child(b.dispatch_action(s, a, Some(done.clone())));
+                let action = b.dispatch_action(s, a.clone(), Some(done.clone()));
+                b.record(Event::Action3 {
+                    completed: b.scheduler(s).completed_waves,
+                    index: row,
+                    action_type: b.action_data(&a).action_type as u32,
+                });
+                return Step::Child(action);
             }
         }
     })

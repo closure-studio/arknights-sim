@@ -2,8 +2,7 @@
 use crate::engine::ability::Channel;
 use crate::engine::context::Layer;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffEvent, BuffId, Fp, InstanceId, Reason, UnitClass,
-    UnitEvent,
+    Arg, BattleController, BattleEvent, BuffEvent, Fp, InstanceId, Reason, UnitClass, UnitEvent,
 };
 use crate::entity::{Attribute, Character, Flag, Provider, StateMachine};
 use crate::math::Vec2;
@@ -80,9 +79,8 @@ impl UnitClass for CharacterClass {
         id: InstanceId,
         attribute: Attribute,
         old: Fp,
-        by: Option<BuffId>,
     ) {
-        battle.common_attribute_changed(id, attribute, old, by);
+        battle.common_attribute_changed(id, attribute, old);
         match attribute {
             // Whatever the new level is (2B6A628, 2B6A6BC).
             Attribute::TauntLevel => battle.update_hatred(id),
@@ -203,8 +201,6 @@ impl UnitClass for CharacterClass {
                         battle.unit_mut(id).recycle_delay = seconds;
                     }
                 }
-                let uid = battle.instance_uid(id);
-                battle.record(Event::Die { uid });
             }
             _ => {}
         }
@@ -328,12 +324,6 @@ impl UnitClass for CharacterClass {
 
     /// 2B649EC.
     fn finish_me(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
-        // The capture has each request.
-        battle.record(Event::CharFinish {
-            uid: battle.instance_uid(id),
-            reason: reason as i32,
-            hp: battle.unit(id).hp.raw_value(),
-        });
         if reason.is_death() {
             battle.note_death(id);
             // A mode that goes back here drops its cast (275DE8C).
@@ -361,9 +351,9 @@ impl UnitClass for CharacterClass {
     /// 2B686B0.
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
+        battle.record(Event::CharRecycle { uid });
         battle.common_recycle(id);
         battle.pool_character(id);
-        battle.record(Event::CharRecycle { uid });
     }
 
     /// 2B6A700.

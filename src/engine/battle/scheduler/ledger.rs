@@ -1,5 +1,6 @@
 //! Ordered reservations, both live lists and the five independent exit counters.
 use super::{B, I, Scheduler, Sid};
+use crate::trace::Event;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -170,5 +171,7 @@ impl B {
         if self.verifies(s, id) {
             remove(&mut self.scheduler_mut(s).final_enemies, id);
         }
+        let counts = self.game().unwrap().counts();
+        self.record(Event::Ledger { counts });
     }
 }

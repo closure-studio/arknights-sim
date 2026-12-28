@@ -130,7 +130,7 @@ fn silent_s2_charges_once_then_stops_recovery() {
             .unwrap()
             .iter()
             .filter_map(|r| match r.event {
-                Event::Skill { sp, .. } => Some((r.frame, sp)),
+                Event::Sp { before, after, .. } if after < before => Some((r.frame, before)),
                 _ => None,
             })
             .collect();

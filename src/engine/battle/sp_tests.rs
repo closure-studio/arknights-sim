@@ -170,11 +170,18 @@ fn two_flags_stop_the_modifiers_of_sp_that_are_not_forced() {
         assert_eq!(b.unit(id).sp.value(), Fp::from(left), "{case:?}");
         assert_eq!(own.real_delta, Fp::from(left - 10), "{case:?}");
         let rows: Vec<_> = b.trace().unwrap()[from..].iter().collect();
-        let cancels = rows
-            .iter()
-            .filter(|r| matches!(r.event, Event::Cancel { reason: 0, .. }));
+        let cancels = rows.iter().filter(|r| {
+            matches!(
+                r.event,
+                Event::Modify {
+                    applied: 0,
+                    reason: 0,
+                    ..
+                }
+            )
+        });
         assert_eq!(cancels.count(), usize::from(!applied), "{case:?}");
-        assert_eq!(rows.len(), usize::from(!applied), "{case:?}");
+        assert_eq!(rows.len(), 1 + usize::from(left != 10), "{case:?}");
     }
     // 2A705EC: so a skill gives back its cost, which could not be paid.
     let (mut b, id) = with_ten();
@@ -313,7 +320,7 @@ fn a_cast_without_a_payment_is_free_but_no_attack_is_replaced() {
     assert_eq!(sp(&b, id), full);
     let paid = |b: &BattleController| {
         let mut rows = b.trace().unwrap().iter();
-        rows.any(|r| matches!(r.event, Event::Skill { uid, .. } if uid == b.instance_uid(id)))
+        rows.any(|r| matches!(r.event, Event::Sp { uid, before, after } if uid == b.instance_uid(id) && after < before))
     };
     assert!(!paid(&b));
 

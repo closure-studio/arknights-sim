@@ -613,7 +613,7 @@ fn the_skill_sets_the_sp_rate_of_the_panel() {
         replay::advance_to(&mut battle, 160);
         let records = battle.trace().unwrap();
         let operator = records.iter().find_map(|r| match r.event {
-            Event::Preset { uid, .. } => Some(uid),
+            Event::Deploy3 { uid, .. } => Some(uid),
             _ => None,
         });
         let mut panels = records.iter().filter_map(|r| match &r.event {
@@ -905,7 +905,7 @@ fn play(data: &GameData, ops: &[(u32, u8)], end: u32) -> BattleController {
 
 fn casts(battle: &BattleController) -> Vec<(u32, Option<Phase>)> {
     let records = battle.trace().unwrap().iter();
-    let cast = |r: &&Record| matches!(r.event, Event::Skill { .. });
+    let cast = |r: &&Record| matches!(r.event, Event::Sp { before, after, .. } if after < before);
     records.filter(cast).map(|r| (r.frame, r.phase)).collect()
 }
 
@@ -960,7 +960,7 @@ fn the_rate_of_the_row_decides_when_the_sp_come() {
         });
         let b = play(&data, &[(180, 0), (190, 2)], 600);
         let seen = b.trace().unwrap().iter().filter_map(|r| match r.event {
-            Event::Skill { sp, .. } => Some((r.frame, sp)),
+            Event::Sp { before, after, .. } if after < before => Some((r.frame, before)),
             _ => None,
         });
         let expected = cast.map(|frame| (frame, 3 << 32));

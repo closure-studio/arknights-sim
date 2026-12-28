@@ -60,7 +60,6 @@ impl BattleController {
                 force: true,
                 ..Default::default()
             },
-            &mut |_, _| {},
         );
     }
     /// Manual Play synchronously writes the previous start ratio before either mask is installed.

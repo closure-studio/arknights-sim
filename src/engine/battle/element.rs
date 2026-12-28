@@ -7,6 +7,7 @@ use crate::engine::{Arg, BuffEvent, Fp, InstanceId, ObjectPtr, UnitEvent};
 use crate::entity::{
     AbilityBuff, Attribute, BattleSide, ELEMENTS, Element, ElementBreak, Flag, Provider,
 };
+use crate::trace::Event;
 use std::sync::Arc;
 
 impl BattleController {
@@ -31,11 +32,20 @@ impl BattleController {
         if !self.alive(id) {
             return;
         }
+        let (uid, before) = (self.instance_uid(id), self.unit(id).es);
         let most = self.max_es(id);
         let unit = self.unit_mut(id);
         unit.es = es.min(most).max(Fp::from(0));
         if unit.es.above(Fp::from(0)) {
             self.raise(BuffEvent::EsOverZero, id, Layer::default());
+        }
+        let after = self.unit(id).es;
+        if after != before {
+            self.record(Event::Es {
+                uid,
+                before: before.raw_value(),
+                after: after.raw_value(),
+            });
         }
     }
 
@@ -80,6 +90,7 @@ impl BattleController {
         if !force && !self.alive(id) {
             return;
         }
+        let (uid, before) = (self.instance_uid(id), self.unit(id).ep.left(element));
         let zero = Fp::from(0);
         if ep.at_most(zero) {
             self.raise(BuffEvent::BeforeTrySetEpZero, id, Layer::default());
@@ -90,6 +101,15 @@ impl BattleController {
         if ep.at_most(zero) {
             unit.ep.set(element, zero);
             self.break_element(id, element);
+        }
+        let after = self.unit(id).ep.left(element);
+        if after != before {
+            self.record(Event::Ep {
+                uid,
+                element: element as u8,
+                before: before.raw_value(),
+                after: after.raw_value(),
+            });
         }
     }
 

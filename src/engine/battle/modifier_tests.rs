@@ -210,11 +210,20 @@ fn rows(b: &mut BattleController, run: impl FnOnce(&mut BattleController)) -> Ve
     run(b);
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|row| match row.event {
-        Event::Damage { amount, delta, .. } => Some((amount, delta)),
-        Event::Cancel { reason, .. } => Some((-1, i64::from(reason))),
+        Event::Modify {
+            target_type,
+            amount,
+            real,
+            applied,
+            reason,
+            ..
+        } => Some([
+            (target_type == 0).then_some((amount, real)),
+            (applied == 0).then_some((-1, i64::from(reason))),
+        ]),
         _ => None,
     });
-    rows.collect()
+    rows.flatten().flatten().collect()
 }
 
 const WHOLE: &str = "T5 eT5 g5 S8 eS8 S11 eS11 T6 eT6 g6 T10 finalize eT10 S61 apply T7 eT7 g7 S21";
@@ -1322,7 +1331,7 @@ fn a_write_compares_with_the_tolerance() {
             let (log, name) = (log.clone(), format!("T{}", event as u32));
             does(&mut b, target, event, move |_, _| log.say(name.clone()));
         }
-        b.set_hp(target, hp, HpSwitches::default(), &mut |_, _| {});
+        b.set_hp(target, hp, HpSwitches::default());
         (b.unit(target).hp.raw_value(), log.take())
     };
     assert_eq!(written(Fp::from_raw(42_949)), (0, "T27".into()));

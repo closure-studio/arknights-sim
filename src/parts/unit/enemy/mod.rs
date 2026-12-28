@@ -3,8 +3,8 @@ mod state;
 
 use crate::engine::context::Layer;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffEvent, BuffId, EnemyState, Fp, InstanceId, Reason,
-    UnitClass, UnitEvent,
+    Arg, BattleController, BattleEvent, BuffEvent, EnemyState, Fp, InstanceId, Reason, UnitClass,
+    UnitEvent,
 };
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Attribute, Flag};
@@ -27,20 +27,11 @@ impl BattleController {
     /// OnEnemyReachedExit 26E7B90 from `tile`.
     fn enemy_reached_exit(&mut self, id: InstanceId, tile: Option<GridPosition>) {
         let mode = self.mode.clone();
-        let (x, y) = self.enemy(id).map_position();
         mode.on_enemy_reach_exit(self, id, tile);
         self.emit(BattleEvent::EnemyReachedExit, id, Arg::Nothing);
         if !mode.hook_exit_audio(self, id) {
             mode.exit_audio(self, id);
         }
-        let g = self.running_game();
-        let (counts, life) = (g.counts(), g.life_point());
-        self.record(Event::Finish {
-            uid: self.instance_uid(id),
-            position: (x.to_bits(), y.to_bits()),
-            counts,
-            life,
-        });
     }
 }
 
@@ -69,9 +60,8 @@ impl UnitClass for EnemyClass {
         id: InstanceId,
         attribute: Attribute,
         old: Fp,
-        by: Option<BuffId>,
     ) {
-        battle.common_attribute_changed(id, attribute, old, by);
+        battle.common_attribute_changed(id, attribute, old);
         if attribute == Attribute::BlockCnt {
             // 2B88758-70.
             battle.limit_blockees(id);
@@ -112,7 +102,6 @@ impl UnitClass for EnemyClass {
 
     /// 2B8D4C0.
     fn tick_unit(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
-        let uid = battle.instance_uid(id);
         battle.common_tick(id, dt);
         battle.update_height(id);
         // 2B8D5D8.
@@ -127,18 +116,6 @@ impl UnitClass for EnemyClass {
                 battle.move_along(id, direction, dt);
             }
         }
-        let enemy = battle.enemy(id);
-        let position = enemy.map_position();
-        let cursor_index = enemy.cursor_index();
-        let velocity = battle.velocity(id);
-        battle.record(Event::Tick {
-            uid,
-            // FinishMe stops the native state machine, which then reads -1.
-            state: battle.unit(id).machine.current(),
-            cursor_index,
-            position: (position.0.to_bits(), position.1.to_bits()),
-            velocity: (velocity.0.to_bits(), velocity.1.to_bits()),
-        });
     }
 
     fn enter_state(&self, battle: &mut BattleController, id: InstanceId, last: i32) {
@@ -159,16 +136,6 @@ impl UnitClass for EnemyClass {
     fn finish_me(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         if !battle.unfinished(id) {
             return;
-        }
-        // The capture has one end.
-        if reason.is_death() {
-            let (x, y) = battle.enemy(id).map_position();
-            let counts = battle.running_game().counts();
-            battle.record(Event::Death {
-                uid: battle.instance_uid(id),
-                position: (x.to_bits(), y.to_bits()),
-                counts,
-            });
         }
         if reason.is_hp_zero() {
             battle.request_state(id, EnemyState::Dead as i32);
@@ -195,12 +162,12 @@ impl UnitClass for EnemyClass {
     /// 2B8D364.
     fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
+        battle.record(Event::Recycle3 { uid });
         battle.common_recycle(id);
         battle.emit(BattleEvent::EnemyRecycled, id, Arg::Nothing);
         let kept = battle.unit(id).kept(battle.ability_position(id));
         let prefab_key = battle.enemy(id).prefab_key().to_owned();
-        let counts = battle.pool_enemy(&prefab_key, kept);
-        battle.record(Event::Recycle { uid, counts });
+        battle.pool_enemy(&prefab_key, kept);
     }
     /// 2B8B464. Only an enemy whose state changes moves on.
     fn reach_exit(&self, battle: &mut BattleController, id: InstanceId, switches: bool) {

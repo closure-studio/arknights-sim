@@ -223,7 +223,7 @@ fn a_buff_triggers_before_the_same_update_ends_it() {
 }
 
 /// A trigger can end its own buff, whose finish the event of the next node brings (27A9F3C). The nodes go on,
-/// and the end of its time in the same update adds nothing (2741A2C).
+/// and the end of its time in the same update adds nothing (2741A2C). A request has its row before it is heard.
 #[test]
 fn a_trigger_can_end_its_buff() {
     let (mut b, _, rangers) = neighbours();
@@ -235,7 +235,7 @@ fn a_trigger_can_end_its_buff() {
     given.edit().lifetime = steps(3);
     given.edit().trigger = Some(EACH_THIRD());
     b.put(rangers, None, given);
-    assert_eq!(paid(&mut b, 8), [(3, 1), (3, 2), (3, 3)]);
+    assert_eq!(paid(&mut b, 8), [(3, 1), (3, 3), (3, 2)]);
 }
 
 /// 2744734 and 27447C0: a buff that waits for another one of its group does not trigger, and its timer

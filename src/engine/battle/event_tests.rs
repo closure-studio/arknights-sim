@@ -616,18 +616,13 @@ fn the_battle_hears_of_every_unit() {
         let rows = b.trace().unwrap().iter();
         rows.filter(|row| is(&row.event)).count()
     };
-    let born = rows(|e| matches!(e, Event::Deploy { .. } | Event::Spawn { .. }));
+    let born = rows(|e| matches!(e, Event::Deploy3 { .. } | Event::Create { .. }));
     assert!(born > 0);
     assert_eq!([count(UnitBorn), count(UnitPostBorn)], [born, born]);
-    let left = rows(|e| {
-        matches!(
-            e,
-            Event::CharFinish { .. } | Event::Death { .. } | Event::Finish { .. }
-        )
-    });
+    let left = rows(|e| matches!(e, Event::Log { log_type: 3, .. }));
     assert_eq!(count(UnitFinish), left);
-    let exits = rows(|e| matches!(e, Event::Finish { .. }));
+    let exits = rows(|e| matches!(e, Event::Log { log_type: 3, extra, .. } if extra == "1"));
     assert_eq!(count(EnemyReachedExit), exits);
-    let recycled = rows(|e| matches!(e, Event::Recycle { .. }));
+    let recycled = rows(|e| matches!(e, Event::Recycle3 { .. }));
     assert_eq!(count(EnemyRecycled), recycled);
 }

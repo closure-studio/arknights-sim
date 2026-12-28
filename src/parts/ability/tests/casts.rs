@@ -570,9 +570,10 @@ fn hit(b: &BattleController, a: &AbilityRef, target: InstanceId, start: usize) -
     b.trace().unwrap()[start..]
         .iter()
         .find_map(|row| match row.event {
-            Event::Damage {
+            Event::Modify {
                 uid,
                 source,
+                target_type: 0,
                 amount,
                 ..
             } if (uid, source) == (to, from) => Some(Fp::from_raw(amount)),

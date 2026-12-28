@@ -157,6 +157,15 @@ impl B {
         for callback in std::mem::take(&mut self.running_game().settlement.ready) {
             callback(self);
         }
+        let player = self.game().unwrap().player(Side::Default);
+        let start = Event::Start3 {
+            cost: player.cost,
+            cost_max: player.max_cost,
+            cost_min: player.min_cost,
+            limit: player.limit,
+            life: player.life_point,
+        };
+        self.record(start);
         mode.start_game(self, Self::default_start);
     }
 
@@ -199,16 +208,11 @@ impl B {
         let mode = self.mode.clone();
         mode.release_bgm(self);
         mode.on_game_over(self, &mut result);
-        let g = self.running_game();
-        g.result = Some(result);
-        let record = Event::FinishGame {
-            result,
-            life: g.life_point(),
-            counts: g.counts(),
-        };
-        self.record(record);
+        self.running_game().result = Some(result);
         self.tiles(ModuleEvent::Over(result));
         self.game_over_units();
+        // The recorder is the first module of the battle.
+        self.log_finish();
         self.modules(ModuleEvent::Over(result));
         for index in 0..self.tables().of_type(false).len() {
             let Some(&id) = self.tables().of_type(false).get(index) else {
@@ -231,6 +235,7 @@ impl B {
     /// GiveUpGame 26D40B4 neither settles nor stops the scheduler.
     pub(crate) fn give_up_game(&mut self) {
         self.set_state(BattleState::Finished);
+        self.log_finish();
         self.emit(
             BattleEvent::GiveUp,
             None,

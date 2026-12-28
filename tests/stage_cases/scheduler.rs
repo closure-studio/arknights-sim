@@ -70,7 +70,7 @@ fn e3_map_draws_both_axes_even_for_zero_jitter() {
     advance_to(&mut battle, MAIN_WINDOW);
     let positions: Vec<_> = records(&battle)
         .filter_map(|r| match r.event {
-            Event::Spawn { position, .. } => Some(position),
+            Event::Create { position, .. } => Some(position),
             _ => None,
         })
         .collect();
@@ -135,23 +135,22 @@ fn d2_counter_changes_only_the_state_counter_and_uids() {
             Event::Init { uid, .. }
             | Event::Panel { uid, .. }
             | Event::CostMod { uid, .. }
-            | Event::CharState { uid, .. }
-            | Event::CharFinish { uid, .. }
-            | Event::CharRecycle { uid }
-            | Event::Deploy { uid, .. }
-            | Event::Preset { uid, .. }
+            | Event::UnitState { uid, .. }
             | Event::Allocate { uid, .. }
             | Event::Foot { uid, .. }
-            | Event::Spawn { uid, .. }
-            | Event::Tick { uid, .. }
-            | Event::Finish { uid, .. }
-            | Event::Recycle { uid, .. } => *uid += 47,
-            Event::Start { .. }
-            | Event::Cost { .. }
+            | Event::Create { uid, .. }
+            | Event::Recycle3 { uid }
+            | Event::UnitEnd { uid, .. } => *uid += 47,
+            Event::Log { source, .. } if source.uid != 0 => source.uid += 47,
+            Event::Start3 { .. }
             | Event::Card { .. }
-            | Event::Wave { .. }
-            | Event::Action { .. }
-            | Event::FinishGame { .. } => {}
+            | Event::Wave3 { .. }
+            | Event::Fragment { .. }
+            | Event::Action3 { .. }
+            | Event::Spawn3 { .. }
+            | Event::Ledger { .. }
+            | Event::Log { .. }
+            | Event::Snap { .. } => {}
             other => panic!("combat in an empty-squad run: {other:?}"),
         }
     }

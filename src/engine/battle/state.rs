@@ -1,5 +1,5 @@
-//! The state machine of a unit. What its states do is a matter of its class. OnStateChanged 462C8E0 tells nobody
-//! in a battle.
+//! The state machine of a unit. What its states do is a matter of its class. OnStateChanged 462C8E0 and
+//! OnTerminate 462CA58 tell nobody in a battle; the first one follows the entry of the new state (462C4BC).
 use super::{BattleController, ability::Channel};
 use crate::engine::InstanceId;
 use crate::entity::StateMachine;
@@ -59,19 +59,6 @@ impl BattleController {
         };
         self.unit_mut(id).machine.enter(next);
         let uid = self.instance_uid(id);
-        let event = if self.is_enemy(id) {
-            Event::enemy_state(uid, last, next)
-        } else {
-            // References hold no row for the state in which an operator is born.
-            (runs || self.borned(id)).then_some(Event::CharState {
-                uid,
-                from: last,
-                to: next,
-            })
-        };
-        if let Some(event) = event {
-            self.record(event);
-        }
         if next == StateMachine::STOPPED {
             // An FSM restart keeps the track left by the exit callback, including an end clip.
             let unit = self.unit_mut(id);
@@ -81,6 +68,11 @@ impl BattleController {
         } else {
             self.enter_state(id, last);
         }
+        self.record(Event::UnitState {
+            uid,
+            from: last,
+            to: next,
+        });
     }
     /// The first cast of ATTACK, on what the state before it has found. One that starts again searches by
     /// itself (2B7351C, 2B926E4), and without any target the state ends at once.

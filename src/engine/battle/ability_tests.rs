@@ -229,7 +229,7 @@ op 4286aaa2 2 2147483871 3 2 0
         "{rows:?}"
     );
     assert!(
-        rows.contains(&"2253 3 char_state 222 2 1".into()),
+        rows.contains(&"2253 3 unit_state 222 2 1".into()),
         "{rows:?}"
     );
 }
@@ -296,7 +296,7 @@ fn switching_mode_restarts_the_skill_and_queues_idle_after_the_exit_clip() {
         .unwrap()
         .iter()
         .filter_map(|r| match r.event {
-            Event::CharState { uid: 245, from, to } if r.frame == 1039 => Some((from, to)),
+            Event::UnitState { uid: 245, from, to } if r.frame == 1039 => Some((from, to)),
             _ => None,
         })
         .collect();
@@ -527,7 +527,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
             Event::CastEnd {
                 uid: u, reason: 3, ..
             } if u == uid => Some((r.frame - lost, "end")),
-            Event::CharState { uid: u, to, .. } if u == uid => {
+            Event::UnitState { uid: u, to, .. } if u == uid => {
                 Some((r.frame - lost, if to == 1 { "IDLE" } else { "ATTACK" }))
             }
             _ => None,
@@ -535,7 +535,7 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
         words.collect::<Vec<_>>()
     };
     assert_eq!(play(false), [(0, "cast"), (0, "end")]);
-    let expected = [(0, "IDLE"), (0, "end"), (1, "ATTACK"), (1, "cast")];
+    let expected = [(0, "IDLE"), (0, "end"), (1, "cast"), (1, "ATTACK")];
     assert_eq!(play(true), expected);
 }
 
@@ -691,7 +691,7 @@ fn a_cast_that_has_waited_in_vain_no_longer_listens() {
     let mut battle = start(run);
     let count = |b: &BattleController| {
         let slimes =
-            |uid: u32| events(b).any(|e| matches!(e, Event::Spawn { uid: u, .. } if *u == uid));
+            |uid: u32| events(b).any(|e| matches!(e, Event::Create { uid: u, .. } if *u == uid));
         let effects = events(b).filter(|e| matches!(e, Event::Effect { uid, .. } if slimes(*uid)));
         let received = events(b).filter(|e| matches!(e, Event::AnimEvent { uid } if slimes(*uid)));
         (effects.count(), received.count())
@@ -828,12 +828,12 @@ fn a_unit_with_no_more_than_the_tolerance_left_is_no_target() {
     ] {
         let mut b = b.clone();
         let from = b.trace().unwrap().len();
-        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default(), &mut |_, _| {});
+        b.set_hp(id, Fp::from_raw(raw), HpSwitches::default());
         assert_eq!(b.unit(id).hp.raw_value(), written);
         let changes: Vec<_> = b.trace().unwrap()[from..]
             .iter()
             .filter_map(|row| match row.event {
-                crate::trace::Event::EnemyState { uid, to, .. } if uid == b.instance_uid(id) => {
+                crate::trace::Event::UnitState { uid, to, .. } if uid == b.instance_uid(id) => {
                     Some(to)
                 }
                 _ => None,
@@ -898,7 +898,12 @@ fn a_shooter_that_lies_dead_is_still_an_object() {
         run_for(&mut b, 20);
         assert_eq!((b.instance_uid(id), b.alive_or_reborn(id)), (uid, false));
         let hits = events(&b).filter_map(|e| match *e {
-            Event::Damage { source, amount, .. } => Some((source, amount)),
+            Event::Modify {
+                target_type: 0,
+                source,
+                amount,
+                ..
+            } => Some((source, amount)),
             _ => None,
         });
         let expected = (atk + Fp::from(bonus)).raw_value();
@@ -933,7 +938,8 @@ fn a_hit_finishes_the_ended_buffs_of_its_shooter_first() {
         b.apply_modifier(enemy, &mut hit, false);
         assert_eq!(b.unit(id).hp, Fp::from(11));
         let rows = b.trace().unwrap()[count..].iter().map(|r| &r.event);
-        let rows = rows.map(|e| matches!(e, Event::Recover { .. }));
-        assert_eq!(rows.collect::<Vec<_>>(), [true, false]);
+        let own = b.instance_uid(id);
+        let rows = rows.map(|e| matches!(e, Event::Hp { uid, .. } if *uid == own));
+        assert_eq!(rows.collect::<Vec<_>>(), [true, false, false]);
     }
 }

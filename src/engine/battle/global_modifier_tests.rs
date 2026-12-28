@@ -226,17 +226,17 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
         let rows = b.trace().unwrap()[from..].iter();
         let rows: Vec<_> = rows
             .filter_map(|row| match row.event {
-                Event::Cost { cost } => Some(("cost", cost)),
+                Event::Log {
+                    log_type: 9, after, ..
+                } => Some(("cost", f32::from_bits(after) as i32)),
                 Event::CostMod { delta, .. } => Some(("change", delta)),
                 _ => None,
             })
             .collect();
-        let mut wanted = Vec::new();
-        if by != 0 {
+        // The request comes first. What the battle hears of has its row even if it changed nothing.
+        let mut wanted = vec![("change", change)];
+        if expected.contains("g7") {
             wanted.push(("cost", 10 + by));
-        }
-        if playing {
-            wanted.push(("change", change));
         }
         assert_eq!(rows, wanted, "{case}");
         if !playing {
@@ -493,4 +493,139 @@ fn an_enemy_that_leaves_through_the_exit_takes_life_points() {
     b.finish_me(enemy, Reason::ReachExit);
     assert_eq!(log.take(), "mode E0 E-1 g7 life-1");
     assert_eq!(b.game().unwrap().life_point(), life - 1);
+}
+
+fn logs(b: &BattleController, from: usize) -> Vec<(u8, u8, String, u32, f32, f32)> {
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|r| match &r.event {
+        Event::Log {
+            log_type,
+            source,
+            delta,
+            after,
+            ..
+        } => Some((
+            *log_type,
+            source.kind,
+            source.key.clone(),
+            source.uid,
+            f32::from_bits(*delta),
+            f32::from_bits(*after),
+        )),
+        _ => None,
+    });
+    rows.collect()
+}
+
+/// _OnAppliedModifier 27DAFA0 and _AnalyzeComplexSource 27DB8B8: the source of a change is the unit, or else the
+/// tile or the buff whose node it is. That of the cost has none, and a change of nothing no row.
+#[test]
+fn the_official_row_of_a_change_names_its_source() {
+    let (mut b, [unit, _], _) = told(|_, _, _, _| {}, true);
+    let side = PlayerSide::Default;
+    let player = b.running_game().player_mut(side);
+    (player.cost, player.life_point, player.limit) = (10, 6, 8);
+    let uid = b.instance_uid(unit);
+    let tile = crate::stage::GridPosition { row: 3, col: 5 };
+    let ground = b.stage().map.tile(tile).key.to_string();
+    let own = super::buff_tests::buff("own", &[]);
+    let own = b.add_buff(unit, None, own).unwrap();
+    let from = b.trace().unwrap().len();
+    b.modify_cost(Some(unit), -3);
+    b.modify_cost(None, 0);
+    let lose = |b: &mut BattleController, source| {
+        assert!(b.modify_life_point(source, -1, side, false));
+    };
+    lose(&mut b, Some(unit));
+    b.within(
+        |top| (top.tile, top.buff) = (Some(tile), own),
+        |b| lose(b, None),
+    );
+    b.within(|top| top.buff = own, |b| lose(b, None));
+    lose(&mut b, None);
+    assert!(b.modify_character_limit(Some(unit), 1, false));
+    let croissant = || "char_201_moeshd".to_owned();
+    let expected = [
+        (9, 0, "-".into(), 0, -3., 7.),
+        (10, 1, croissant(), uid, -1., 5.),
+        (10, 3, ground, 305, -1., 4.),
+        (10, 4, "own".into(), 0, -1., 3.),
+        (10, 0, "-".into(), 0, -1., 2.),
+        (13, 1, croissant(), uid, 1., 9.),
+    ];
+    assert_eq!(logs(&b, from), expected);
+}
+
+/// The two sides of a battle have types of their own.
+#[test]
+fn the_official_row_of_a_change_tells_its_side() {
+    use PlayerSide::{SideA, SideB};
+    let spot = [(super::ability_tests::SPOT, 160, (2, 2), 1)];
+    let mut run = super::ability_tests::load("main_00-01", &spot);
+    run.current = SideA;
+    run.squad[0].side = SideB;
+    run.operations.clear();
+    let mut b = super::side_tests::start(run);
+    let from = b.trace().unwrap().len();
+    for side in [SideA, SideB] {
+        assert!(b.modify_cost_on(side, None, -1, 0));
+        assert!(b.modify_life_point(None, -1, side, false));
+    }
+    // Every side has this one.
+    assert!(b.modify_character_limit(None, 1, false));
+    let types: Vec<_> = logs(&b, from).iter().map(|row| row.0).collect();
+    assert_eq!(types, [17, 11, 18, 12, 20, 21]);
+}
+
+/// SetMaxCost 2732DE8 and SetTempLifePoint 26CDFF4.
+#[test]
+fn what_stays_as_it_was_has_no_row() {
+    let (mut b, ..) = told(|_, _, _, _| {}, true);
+    let side = PlayerSide::Default;
+    let max = b.game().unwrap().player(side).max_cost;
+    let from = b.trace().unwrap().len();
+    for max in [max, max - 1, max - 1] {
+        b.set_max_cost(side, max);
+    }
+    for points in [0, 2, 2] {
+        b.set_temp_life_point(side, points);
+    }
+    let rows: Vec<_> = b.trace().unwrap()[from..]
+        .iter()
+        .map(|r| &r.event)
+        .collect();
+    let (max, temporary) = (
+        Event::CostMax {
+            side: 0,
+            value: max - 1,
+        },
+        Event::LifeTemp { side: 0, value: 2 },
+    );
+    assert_eq!(rows, [&max, &temporary]);
+}
+
+/// OnGameOver 27DD52C comes before the state, _OnGiveUpGame 27DCFC8 after it and without a result.
+#[test]
+fn the_end_of_a_battle_has_its_official_row() {
+    for (result, expected) in [
+        (Some(GameResult::Win), ["log 1", "state"]),
+        (Some(GameResult::Lose), ["log 2", "state"]),
+        (None, ["state", "log 0"]),
+    ] {
+        let (mut b, ..) = neighbours();
+        let from = b.trace().unwrap().len();
+        match result {
+            Some(result) => b.finish_game(result, false, None),
+            None => b.give_up_game(),
+        }
+        let rows = b.trace().unwrap()[from..].iter();
+        let rows = rows.filter_map(|r| match &r.event {
+            Event::Log {
+                log_type: 1, extra, ..
+            } => Some(format!("log {extra}")),
+            Event::State { to: 3, .. } => Some("state".into()),
+            _ => None,
+        });
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
+    }
 }

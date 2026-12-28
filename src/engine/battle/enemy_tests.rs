@@ -1181,7 +1181,8 @@ fn a_follower_is_where_its_host_is_and_dies_with_it_once() {
         run_for(&mut b, 2);
         assert!(!b.alive(id), "{key}");
         let deaths = super::side_tests::events(&b);
-        let deaths = deaths.filter(|e| matches!(e, Event::Death { uid: own, .. } if *own == uid));
+        let deaths = deaths
+            .filter(|e| matches!(e, Event::UnitState { uid: own, to: -1, .. } if *own == uid));
         assert_eq!(deaths.count(), 1, "{key}");
     }
 }
