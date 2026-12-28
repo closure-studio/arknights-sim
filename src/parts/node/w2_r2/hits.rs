@@ -13,18 +13,20 @@ fn pair(loaded: Loaded) -> (Battle, Id, Id) {
     (b, a, r)
 }
 
-#[test]
-fn bleeding_dragon_fire_extends_the_timer_without_resetting_the_damage() {
-    let key = "dragon_fire[damage]";
-    let loaded = read("dragon_fire[timer]", Event::BuffStart, &[key], |_| {}).unwrap();
-    let tick = loaded[key].lists[&Event::BuffTrigger].clone();
-    let data = enemy_data("enemy_3002_ftrtal");
-    let skill = data
+fn dragon_fire() -> (Loaded, Arc<BuffData>, Blackboard) {
+    let loaded = read(
+        "dragon_fire[timer]",
+        Event::BuffStart,
+        &["dragon_fire[damage]"],
+        |_| {},
+    )
+    .unwrap();
+    let skill = enemy_data("enemy_3002_ftrtal")
         .skills
-        .iter()
+        .into_iter()
         .find(|s| s.prefab_key == "DragonFire")
         .unwrap();
-    let board = &skill.board.as_ref().unwrap().blackboard;
+    let board = skill.board.unwrap().blackboard;
     let timer = Log::load(|log| {
         let user = User {
             log,
@@ -39,6 +41,51 @@ fn bleeding_dragon_fire_extends_the_timer_without_resetting_the_damage() {
         )
     })
     .unwrap();
+    (loaded, timer, board)
+}
+
+#[test]
+fn bleeding_dragon_fire_only_grants_hit_sp_when_not_ignored() {
+    let key = "dragon_fire[damage]";
+    let (shipped, timer, board) = dragon_fire();
+    let mut control = shipped.clone();
+    let changed = read(key, Event::BuffTrigger, &[], |l| {
+        assert_eq!(l[0]["_ignoreForSp"], true);
+        l[0]["_ignoreForSp"] = json!(false);
+    })
+    .unwrap();
+    Arc::make_mut(&mut control.get_mut(key).unwrap().lists).insert(
+        Event::BuffTrigger,
+        changed[key].lists[&Event::BuffTrigger].clone(),
+    );
+
+    for (loaded, points) in [(control, 1), (shipped, 0)] {
+        let (mut b, target, source) = pair(loaded);
+        let sp = &mut b.unit_mut(target).sp;
+        // The pair deploys without skills, so its SP capacity starts at zero.
+        sp.max = 2;
+        sp.kinds = crate::stage::SpSource::Hit as i32;
+        assert_eq!(sp.value(), Fp::from(0));
+        b.create_buff(
+            (target, Some(source)),
+            &timer,
+            timer.join(&board),
+            None,
+            None,
+        )
+        .unwrap();
+        let before = b.unit(target).hp;
+        assert!(b.trigger_buffs(target, &[key.into()], None, (false, false)));
+        assert_eq!(before - b.unit(target).hp, Fp::from_raw(901_943_132_200));
+        assert_eq!(b.unit(target).sp.value(), Fp::from(points));
+    }
+}
+
+#[test]
+fn bleeding_dragon_fire_extends_the_timer_without_resetting_the_damage() {
+    let key = "dragon_fire[damage]";
+    let (loaded, timer, ref board) = dragon_fire();
+    let tick = loaded[key].lists[&Event::BuffTrigger].clone();
     let (mut b, one, two) = pair(loaded);
     let give = |b: &mut Battle, to, from, board: &Blackboard| {
         b.create_buff((to, Some(from)), &timer, timer.join(board), None, None)
@@ -121,6 +168,7 @@ fn bleeding_dragon_fire_rejects_other_damage_rules() {
         ("_isIncreasingToCap", json!(false)),
         ("_isEnvDamage", json!(true)),
         ("_skipModifierEvent", json!(true)),
+        ("_ignoreForSp", json!("true")),
         ("_baseDamageKey", json!(null)),
         ("_damageKey", json!("")),
         ("_durationToIncreaseKey", json!("")),
