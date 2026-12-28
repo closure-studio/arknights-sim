@@ -99,6 +99,135 @@ enum Base {
     },
 }
 
+/// BleedingDamageIncreasingReset.Execute 32318F0.
+#[derive(Debug)]
+struct BleedingReset;
+
+pub(in crate::parts) fn bleeding_reset(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(BleedingReset))
+}
+
+impl ActionNode for BleedingReset {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        if board.is_none() {
+            return false;
+        }
+        b.write(board, "dynamic", BlackboardValue::Number(-1.));
+        true
+    }
+}
+
+/// BleedingDamagePerSec.Execute 3231AF8.
+#[derive(Debug)]
+struct Bleeding {
+    damage: String,
+    base: String,
+    duration: String,
+}
+
+pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let (kind, attack) = damage_fields(n)?;
+    if kind != DamageType::Pure {
+        return Err(n.reject("_damageType", Data("require PURE")));
+    }
+    if attack != BUFF_ATTACK {
+        return Err(n.reject("_attackType", Data("require BUFF")));
+    }
+    if n.string("_elementDamageType")? != "NONE" {
+        return Err(n.reject("_elementDamageType", Data("require NONE")));
+    }
+    if !n.bool("_isIncreasingToCap")? {
+        return Err(n.reject("_isIncreasingToCap", Data("require increasing damage")));
+    }
+    for flag in ["_isRatioToMaxHp", "_isEnvDamage", "_skipModifierEvent"] {
+        if n.bool(flag)? {
+            return Err(n.reject(flag, Data("require false")));
+        }
+    }
+    // 3231F78–323200C does not copy the serialized SP switch into the hit.
+    n.ignore(Unused::Native, &["_ignoreForSp"]);
+    let mut key = |field| {
+        let key = optional_key(n, field)?
+            .ok_or_else(|| n.reject(field, Data("require a nonempty damage parameter key")))?;
+        if site
+            .board
+            .number(&key)
+            .is_some_and(|v| !crate::parts::buff::in_range(v))
+        {
+            return Err(n.reject(field, Data("require binary32 within FP range")));
+        }
+        Ok(key)
+    };
+    Ok(Box::new(Bleeding {
+        damage: key("_damageKey")?,
+        base: key("_baseDamageKey")?,
+        duration: key("_durationToIncreaseKey")?,
+    }))
+}
+
+impl ActionNode for Bleeding {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn purpose(&self) -> u8 {
+        1
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(buff), Some(target), Some(_)) = (s.buff, s.target, board) else {
+            return false;
+        };
+        let Some(state) = b
+            .any_unit(buff.target)
+            .and_then(|u| u.buffs.state(buff.uid))
+        else {
+            return false;
+        };
+        let period = state.trigger_interval();
+        let mut elapsed = b.fp(board, "dynamic", -1.);
+        if elapsed.near(Fp::from(-1)) {
+            elapsed = Fp::from(0);
+            b.write(board, "dynamic", BlackboardValue::Number(0.));
+        }
+        let damage = b.fp(board, &self.damage, 0.);
+        elapsed = elapsed + period;
+        // 4351278 rounds the saved value to float, not the current tick's ratio.
+        b.write(
+            board,
+            "dynamic",
+            BlackboardValue::Number(elapsed.as_float()),
+        );
+        let ratio = (elapsed / b.fp(board, &self.duration, 0.)).clamp(Fp::from(0), Fp::from(1));
+        let atk = (damage * ratio + b.fp(board, &self.base, 0.)) * period;
+        let info = AttackInfo::new(atk, DamageType::Pure, Fp::from(1));
+        let mut hit = b.damage_by_atk(None, target, info, false);
+        hit.attack_type = BUFF_ATTACK;
+        if b.board(board)
+            .truth("environment_dmage_flag")
+            .unwrap_or(false)
+        {
+            hit.flags |= ENVIRONMENT;
+        }
+        b.apply_modifier(target, &mut hit, false)
+    }
+}
+
 /// NoSourceDamage.Execute 3224604.
 pub(in crate::parts) fn no_source(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
