@@ -866,6 +866,69 @@ fn a_flying_enemy_never_casts_an_empty_ability() {
     assert_timed(&b, ENEMY, 0, &[]);
 }
 
+/// The same switch_mode board is harmless until Spot actually uses the skill.
+#[test]
+fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
+    use arknights_sim::trace::{Trace, replay};
+    let mut r = record("character", SPOT);
+    let unit = r
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|o| o[1] == "Torappu.Battle.Character")
+        .unwrap();
+    let second = field(unit, "_modes")[1][1].as_i64().unwrap();
+    let invalid = r[0][0].clone();
+    *field(object(&mut r, second), "_animatorHooker") = json!([0, invalid]);
+    let root = exported(&[], |kind, key| {
+        ((kind, key) == ("character", SPOT)).then(|| r.clone())
+    });
+    let prefabs = PrefabData::open_over(&root.0, &PREFABS).unwrap();
+    let reference = Trace::parse(include_str!("../references/70-p54.0.main_00-01.trace")).unwrap();
+    let h = &reference.header;
+    let start = |input| {
+        let run = Run::load(&MIRROR, &h.stage_id, &prefabs, input).unwrap();
+        let mut b = BattleController::new(h.seed);
+        b.start_game(Arc::new(run));
+        b
+    };
+    let mut uncast = h.input.clone();
+    uncast.operations.retain(|op| op.op != 2);
+    let mut control = start(&uncast);
+    for _ in 0..5000 {
+        if control.game().unwrap().checked_result().unwrap().is_some() {
+            break;
+        }
+        control.on_tick(|_, _| {});
+    }
+    assert!(control.game().unwrap().checked_result().unwrap().is_some());
+
+    let mut b = start(&h.input);
+    crate::common::replay::advance_to(&mut b, 962);
+    let id = b.operators().find(|(_, m)| m.character == SPOT).unwrap().0;
+    let manual = b.switch_mode(id, 1).unwrap_err();
+    assert!(b.game().unwrap().checked_result().unwrap().is_none());
+    let before = b.clone();
+    b.on_tick(|_, _| {});
+    let first = b.game().unwrap().checked_result().unwrap_err();
+    assert_eq!(
+        (first.frame, first.uid, first.unit.as_str(), first.mode),
+        (963, b.instance_uid(id), SPOT, 1)
+    );
+    assert_eq!(first.reason().to_string(), manual.to_string());
+    assert!(before.game().unwrap().checked_result().unwrap().is_none());
+    crate::common::replay::advance_to(&mut b, 970);
+    assert_eq!(b.game().unwrap().checked_result().unwrap_err().frame, 963);
+
+    let error = replay(&reference, &MIRROR, &prefabs).unwrap_err();
+    assert!(matches!(error, arknights_sim::trace::ReplayError::Mode(_)));
+    let message = error.to_string();
+    for field in [SPOT, "mode 1", "F963", "_animatorHooker"] {
+        assert!(message.contains(field), "{message}");
+    }
+    replay(&reference, &MIRROR, &PREFABS).unwrap();
+}
+
 /// The reason for refusing a mode, which leaves the unit as it was.
 fn refused(b: &mut BattleController, uid: u32, mode: usize) -> String {
     let id = find(b, uid);
