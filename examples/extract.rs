@@ -182,6 +182,7 @@ const KINDS: &[&str] = &[
     "node56",
     "list57",
     "node57",
+    "gate57",
     "return57",
     "child57",
     "childOut57",
@@ -817,6 +818,8 @@ const SP: u32 = 1;
 const CLEAR: &str = "ClearCharacterSp";
 /// FinishReason of a cast whose target is gone before its spell.
 const LOST: u32 = 3;
+/// FinishReason of a cast that something else has cut.
+const INTERRUPTED: u32 = 1;
 
 /// OnTick 29E7180: StopMe (29E22F4) recycles at once a projectile whose time is over or whose source is
 /// gone, whether or not it has reached its target.
@@ -1144,7 +1147,8 @@ struct UnitSkill<'a> {
     sp_seq: u64,
 }
 
-/// 30AB660: the selected attack starts the group, whose callback ends before the child returns.
+/// 30AB660: the selected attack starts the group, whose callback ends before the child returns. But the
+/// end of an interrupted group interrupts its child (30AC268), which then returns first.
 fn selected_attack<'a>(
     b: &'a Battle,
     slot: &Row,
@@ -1169,11 +1173,15 @@ fn selected_attack<'a>(
         return Ok(false);
     }
     // A reentrant cast starts just before the previous pair returns (120-r2a.4 #441574).
-    let after = if let Some((first, last)) = pending.last() {
-        if first.at() != group.at() || first.get(5)? != parent || last.get(5)? != child {
+    let after = if let Some((own, sub)) = pending.last() {
+        if own.at() != group.at()
+            || own.get(5)? != parent
+            || sub.get(5)? != child
+            || sub.seq() < own.seq()
+        {
             return Ok(false);
         }
-        last.seq()
+        sub.seq()
     } else {
         group.seq()
     };
@@ -1185,15 +1193,17 @@ fn selected_attack<'a>(
     let (Some(first), Some(last)) = (pair.next(), pair.next()) else {
         return Ok(false);
     };
+    let cut = first.get(5)? == child && first.num::<u32>(7)? == INTERRUPTED;
+    let (own, sub) = if cut { (last, first) } else { (first, last) };
     if !in_battle(last)
-        || first.get(5)? != parent
-        || last.get(5)? != child
+        || own.get(5)? != parent
+        || sub.get(5)? != child
         || first.at() != last.at()
         || first.get(7)? != last.get(7)?
     {
         return Ok(false);
     }
-    pending.push((first, last));
+    pending.push((own, sub));
     Ok(true)
 }
 
@@ -1284,6 +1294,41 @@ fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
             && row.0.get(7) == Some(&json!(uid))
             && row.0.get(10) == Some(&json!(1))
     })
+}
+
+/// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
+/// target, and the actions of that call are the only such list before the next effect of the ability.
+fn passive(
+    b: &Battle,
+    effect: &Row,
+    uid: u32,
+    ability: u32,
+    in_battle: impl Fn(&Row) -> bool,
+) -> bool {
+    let of = |row: &Row, at: usize| row.0.get(at) == Some(&json!(ability));
+    let mut kinds = [("castSlot", 7), ("cast", 5), ("castEnd", 5)].into_iter();
+    let casts = kinds.any(|(kind, at)| b.rows(kind).iter().any(|row| of(row, at)));
+    let before = b.rows("abilityIn").iter().rev();
+    let mut before = before.filter(|row| row.seq() < effect.seq() && of(row, 7));
+    let attached = before
+        .next()
+        .is_some_and(|row| row.0.get(5..7) == Some(&[json!("DoAttach"), json!(uid)][..]));
+    let mut effects = b.rows("effect").iter();
+    let next = effects.find(|row| row.seq() > effect.seq() && of(row, 5));
+    let lists = b.rows("list57");
+    let lists = &lists[lists.partition_point(|row| row.seq() < effect.seq())..];
+    let lists = lists.iter().take_while(|row| {
+        row.at() == effect.at() && in_battle(row) && next.is_none_or(|next| row.seq() < next.seq())
+    });
+    let apply = "DoApplyActionsOnTarget";
+    let mut lists = lists.filter(|row| row.0.get(8) == Some(&json!(apply)) && of(row, 10));
+    let class = "TriggerWhenTakenDamageAbility";
+    let target = effect.0.get(7);
+    let proof = json!([2, apply, class, ability, uid, target, 0, ability]);
+    let proved = lists.next().is_some_and(|row| {
+        row.num::<u64>(5).ok() == Some(row.seq()) && row.slice(7..15).ok() == Some(proof)
+    });
+    !casts && attached && proved && lists.next().is_none()
 }
 
 /// One step for each kind of row. `replacing` holds every ability that has replaced an attack.
@@ -1523,7 +1568,7 @@ impl<'a> UnitSkill<'a> {
         let interrupted = if let Some(payment) = skill.payment {
             skill.grants.is_empty()
                 && matches!(updates, 0 | 1)
-                && row.num::<u32>(7)? == 1
+                && row.num::<u32>(7)? == INTERRUPTED
                 && (updates != 0 || row.str(9)? == row.str(11)?)
                 && interrupted_grant(b, row, uid, payment, in_battle)?.is_some_and(|time| {
                     if updates == 0 {
@@ -1691,6 +1736,29 @@ impl<'a> Calls<'a> {
         Ok(())
     }
 
+    /// CheckExecute has let the node run or not (33774D4), and one that does not run has no `return57`.
+    fn gate(&mut self, b: &Battle, row: &Row) -> Result<()> {
+        let name = row.slice(5..7)?;
+        let call = self.0.last().map(|&(call, _)| call);
+        let call = call.filter(|call| call.kind() == "node57" && json!(call.0[5..7]) == name);
+        let Some(call) = call else {
+            return Ok(());
+        };
+        let runs = row.num::<u8>(8)?;
+        let returns =
+            || (b.rows("return57").iter()).any(|end| end.slice(5..7).ok().as_ref() == Some(&name));
+        row.check(
+            row.seq() == call.seq() + 1
+                && row.at() == call.at()
+                && (runs == 1 || runs == 0 && !returns()),
+            format_args!("expected whether the node of seq {} runs", call.seq()),
+        )?;
+        if runs == 0 {
+            self.0.pop();
+        }
+        Ok(())
+    }
+
     /// Any other node ends here too, and leaves the innermost call as it is.
     fn leave(&mut self, row: &Row) -> Result<()> {
         let name = row.slice(5..7)?;
@@ -1735,6 +1803,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
         "buff56",
         "replace55",
         "node57",
+        "gate57",
         "return57",
         "child57",
         "childOut57",
@@ -1758,6 +1827,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 }
             }
             "node57" => calls.enter(row)?,
+            "gate57" => calls.gate(b, row)?,
             "return57" | "childOut57" => calls.leave(row)?,
             // Both attack groups report their own slot only after their chosen child starts.
             "castSlot"
@@ -1845,7 +1915,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     *fired = true;
                 } else {
                     row.check(
-                        unit.called.contains(&ability) || unit.strikes(ability),
+                        unit.called.contains(&ability)
+                            || unit.strikes(ability)
+                            || passive(b, row, uid, ability, &in_battle),
                         format_args!("ability {ability} of uid {uid} takes effect without a cast"),
                     )?;
                 }
@@ -2046,6 +2118,33 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
     Ok(records)
 }
 
+/// Where BattleRandomWrapper.Range returns to AbilityRandomGroup._SelectAbilityForRandom,
+/// UberAnimationEffectEmitter._CalculatePlayIndex and TileSelector.OnPostFilter.
+const RANGES: [u32; 3] = [0x30666b0, 0x3136f30, 0x2b3b6e4];
+
+/// AbstractBasicAttack.OnCastStart (30194E0) draws while its cast starts, so the rows of that cast stand
+/// right beside the two of the draw.
+fn draws_hit(b: &Battle, draw: &Row) -> bool {
+    let beside = |kind: &str, seq: u64| {
+        let mut rows = b.rows(kind).iter();
+        rows.find(|row| row.seq() == seq && row.at() == draw.at())
+    };
+    let seq = draw.seq();
+    let slot = beside("castSlot", seq - 1);
+    let (Some(slot), Some(next)) = (slot, beside("rng", seq + 1)) else {
+        return false;
+    };
+    beside("cast", seq + 2).is_some_and(|cast| {
+        matches!(slot.str(10), Ok("MeleeAttack" | "RangedAttack"))
+            && next.0.get(5..7) == Some(&[json!(0), json!("NextDouble")][..])
+            && next.0.get(8) == draw.0.get(8)
+            && next.0.get(10..13) == draw.0.get(10..13)
+            && [slot.0.get(7), slot.0.get(10), slot.0.get(5)]
+                == [cast.0.get(5), cast.0.get(6), cast.0.get(7)]
+            && cast.0.get(10..12) == Some(&[json!(1), json!(draw.frame())][..])
+    })
+}
+
 /// The draws of `randomImp`, the stream 0 of the probe. The simulator has no use for the numbers of
 /// `randomTrivial` (1), and its rows of the enemies show those of the map (2). Every method of the
 /// stream takes its number from one `Sample`, whose row shows its slot: 0, then 1 to 55 in turn
@@ -2069,16 +2168,25 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let (low, high) = row.words(8)?;
         let value = f64::from_bits((u64::from(high) << 32) | u64::from(low));
         // Group selection and shuffling use Next, not a traced Dice roll. Verify the raw result.
-        if row.num::<u32>(9)? == 0x981691c && row.get(10)? == &json!([]) {
+        let by = row.get(10)?;
+        let range = (RANGES.iter()).any(|at| *by == json!([format!("Range:{at}")]));
+        if row.num::<u32>(9)? == 0x981691c && (range || *by == json!([])) {
             if let Some(next) = rng
                 .get(i + 1)
                 .filter(|r| r.seq() == row.seq() + 1 && r.at() == row.at())
             {
-                if next.str(6)? == "Next" && matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c) {
+                if next.str(6)? == "Next"
+                    && (range || matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c))
+                {
                     let (lo, hi) = next.words(7)?;
+                    let twin = rng.get(i + 2).is_some_and(|other| {
+                        other.0.get(5..7) == next.0.get(5..7)
+                            && other.0.get(10..13) == next.0.get(10..13)
+                    });
                     row.check(
                         next.num::<u8>(5)? == 0
-                            && next.num::<u32>(11)? == slot
+                            && next.0.get(10..13) == row.0.get(10..13)
+                            && !twin
                             && lo < hi
                             && (0.0..1.0).contains(&value)
                             && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32,
@@ -2093,6 +2201,8 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             Some("Dice:52268476") => "evade",
             // ProbAdditionNextAtkTalent and ProbReplaceNextAtkTalent (2A81934, 2A822F8).
             Some("Dice:44570936" | "Dice:44573436") => "talent",
+            // 30196CC, for a hit rate below 1.
+            Some("Dice:50435792") if draws_hit(b, row) => "AbstractBasicAttack",
             // The probe's Dice trampoline moves between launches; identify its direct caller.
             Some(name)
                 if name.starts_with("Dice:")
@@ -3136,6 +3246,115 @@ mod tests {
         refused(&[rows[0], rows[1], rows[8]], "a draw for something");
     }
 
+    /// 120-cla battle 0.
+    const HIT: [&str; 4] = [
+        r#"[3395,0,897,3,"castSlot",24,0,87,84,["combat"],"MeleeAttack"]"#,
+        r#"[3396,0,897,3,"rng",0,"Sample",[],[1076101212,1070727214],226066192,["Dice:50435792"],0,1]"#,
+        r#"[3397,0,897,3,"rng",0,"NextDouble",[],[1076101212,1070727214],62097728,["Dice:50435792"],0,1]"#,
+        r#"[3398,0,897,3,"cast",87,"MeleeAttack",24,23,0,1,897,"6012954112"]"#,
+    ];
+
+    #[test]
+    fn a_basic_attack_draws_its_hit_between_the_rows_of_its_cast() {
+        assert_eq!(
+            projected(897, &HIT).unwrap(),
+            "F 897\n3 draw 0 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
+        );
+        let expected = "seq 3396 rng: a draw for something";
+        for missing in [0, 2, 3] {
+            let rows = [&HIT[..missing], &HIT[missing + 1..]].concat();
+            refused(&rows, expected);
+        }
+        for (rows, from, to) in [
+            // The call of the other random class, 30196F0.
+            (1..3, "50435792", "50435828"),
+            (0..1, "897,3", "897,2"),
+            (0..1, "\"castSlot\",24", "\"castSlot\",25"),
+            (2..3, "1070727214", "1070727215"),
+            (2..3, "\"rng\",0", "\"rng\",1"),
+            (2..3, "],0,1]", "],1,2]"),
+            (3..4, "\"cast\",87", "\"cast\",88"),
+            (3..4, "MeleeAttack", "RangedAttack"),
+            (3..4, "[3398", "[3399"),
+            (0..4, "MeleeAttack", "Heal"),
+        ] {
+            let mut other = HIT.map(String::from);
+            for row in &mut other[rows] {
+                *row = row.replace(from, to);
+            }
+            let other = other.each_ref().map(String::as_str);
+            assert_ne!(other, HIT);
+            refused(&other, expected);
+        }
+    }
+
+    /// 120-r1a battle 7, 120-r2b battles 8 and 7, each as the first draw.
+    #[test]
+    fn an_integer_draw_of_a_known_caller_takes_one_slot() {
+        let pairs = [
+            [
+                r#"[524263,7,2524,3,"rng",0,"Sample",[],[1478557533,1066434478],159475996,["Range:50751152"],0,1]"#,
+                r#"[524264,7,2524,3,"rng",0,"Next",[0,2],0,4282375440,["Range:50751152"],0,1]"#,
+            ],
+            [
+                r#"[1104069,8,1730,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:51605296"],0,1]"#,
+                r#"[1104070,8,1730,3,"rng",0,"Next",[0,2],0,4294956560,["Range:51605296"],0,1]"#,
+            ],
+            [
+                r#"[994746,7,993,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,["Range:45332196"],0,1]"#,
+                r#"[994747,7,993,3,"rng",0,"Next",[0,6],1,4294956560,["Range:45332196"],0,1]"#,
+            ],
+        ];
+        for (pair, frame) in pairs.iter().zip([2524, 1730, 993]) {
+            assert_eq!(projected(frame, pair).unwrap(), format!("F {frame}\n"));
+        }
+        let pair = pairs[2];
+        // The next draw is the second.
+        let hit = HIT.map(|row| row.replace("[339", "[99499").replace("897", "993"));
+        let hit = hit.map(|row| row.replace("],0,1]", "],1,2]"));
+        let both: Vec<_> = pair
+            .into_iter()
+            .chain(hit.iter().map(String::as_str))
+            .collect();
+        assert_eq!(
+            projected(993, &both).unwrap(),
+            "F 993\n3 draw 1 1049624946 AbstractBasicAttack\n3 cast 24 23 6012954112\n"
+        );
+        refused(&both[2..], "draw 0 in slot 1, expected 0");
+        let unknown = "seq 994746 rng: a draw for something";
+        let differs = "seq 994746 rng: integer choice disagrees with Sample";
+        refused(&pair[..1], unknown);
+        for (rows, from, to, expected) in [
+            (0..2, "45332196", "44296148", unknown),
+            (0..1, "159475996", "226066192", unknown),
+            (1..2, "993,3", "993,5", unknown),
+            (1..2, "[994747", "[994748", unknown),
+            (1..2, "45332196", "51605296", differs),
+            (1..2, "\"rng\",0", "\"rng\",1", differs),
+            (1..2, "],0,1]", "],0,2]", differs),
+            (1..2, "],0,1]", "],1,1]", differs),
+            (1..2, "[0,6],1", "[0,6],2", differs),
+            (1..2, "[0,6],1", "[0,0],0", differs),
+        ] {
+            let mut other = pair.map(String::from);
+            for row in &mut other[rows] {
+                *row = row.replace(from, to);
+            }
+            let other = other.each_ref().map(String::as_str);
+            assert_ne!(other, pair);
+            refused(&other, expected);
+        }
+        // One number of the stream makes one choice.
+        let again = pair[1].replace("[994747", "[994748");
+        refused(&[pair[0], pair[1], &again], differs);
+        // The generic caller 68E42C0 has no name in the library.
+        let shuffle = [
+            r#"[41983,1,1550,3,"rng",0,"Sample",[],[1076101212,1070727214],159475996,[],0,1]"#,
+            r#"[41984,1,1550,3,"rng",0,"Next",[0,2],0,109986496,[],0,1]"#,
+        ];
+        refused(&shuffle, "seq 41983 rng: a draw for something");
+    }
+
     #[test]
     fn selectable_attack_needs_its_own_child_cast_in_the_same_step() {
         let rows = [
@@ -3202,6 +3421,99 @@ mod tests {
         let text = projected(1442, &rows).unwrap();
         assert_eq!(text.matches("cast_end 590").count(), 4);
         refused(&rows[..10], "without a child");
+    }
+
+    /// 120-r2b battle 8: the end of an interrupted group interrupts its child.
+    #[test]
+    fn an_interrupted_group_ends_after_its_child() {
+        let rows = [
+            r#"[1104068,8,1730,3,"castSlot",1391,0,110,21,[],"MeleeAttack"]"#,
+            r#"[1104071,8,1730,3,"cast",110,"MeleeAttack",1391,1396,1,1,1730,"12025908224"]"#,
+            r#"[1104072,8,1730,3,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1104170,8,1745,7,"effect",110,1391,1396]"#,
+            r#"[1104189,8,1747,5,"castEnd",110,1391,1,0,"0",1,"0"]"#,
+            r#"[1104190,8,1747,5,"castEnd",109,1391,1,0,"9592095744",1,"9592095744"]"#,
+        ];
+        assert_eq!(
+            projected(1747, &rows).unwrap(),
+            "F 1730\n3 cast 1391 1396 12025908224\nF 1745\n7 effect 1391 1396\n\
+             F 1747\n5 cast_end 1391 1 0 0\n5 cast_end 1391 1 9592095744 9592095744\n"
+        );
+        // No other reason ends the child first, and both rows are of one unit, step and reason.
+        for (ends, from, to) in [
+            (4..6, "1391,1,", "1391,0,"),
+            (4..6, "1391,1,", "1391,3,"),
+            (4..5, "1391,1,", "1391,0,"),
+            (5..6, "1391,1,", "1391,0,"),
+            (5..6, "1391,1,", "1392,1,"),
+            (5..6, "1747,5", "1747,7"),
+        ] {
+            let mut other = rows.map(String::from);
+            for row in &mut other[ends] {
+                assert!(row.contains(from));
+                *row = row.replace(from, to);
+            }
+            refused(&other.each_ref().map(String::as_str), "without a child");
+        }
+        refused(&rows[..5], "without a child");
+        // A second cast in the step of the ends cannot use the end of the group again.
+        let first = [rows[0], rows[1], rows[2]].map(|row| row.replace("1730", "1747"));
+        let first = first.map(|row| row.replace("1747,3,", "1747,5,"));
+        let again = [("068,", "073,"), ("071,", "074,"), ("072,", "075,")];
+        let again: [_; 3] = std::array::from_fn(|i| first[i].replacen(again[i].0, again[i].1, 1));
+        let last = rows[4].replace("1104189", "1104191");
+        let calls = first.iter().chain(&again).map(String::as_str);
+        let ends = [rows[4], rows[5], &last];
+        let repeated: Vec<_> = calls.chain(ends).collect();
+        refused(
+            &repeated,
+            "seq 1104075 castSlot: group attack without a child",
+        );
+    }
+
+    /// 120-r2b battle 7: the condition stops a node of UID 1224, and UID 1241 casts 118 updates later.
+    #[test]
+    fn a_node_that_does_not_run_casts_nothing() {
+        let rows = [
+            r#"[1007510,7,2143,3,"node57",1007503,2,"TriggerAbility",41,0,63,1224,1224]"#,
+            r#"[1007511,7,2143,3,"gate57",1007503,2,1,0]"#,
+            r#"[1008723,7,2250,3,"sp52",1241,"0x800000000"]"#,
+            r#"[1008893,7,2261,3,"sp52",1241,"0x100000000"]"#,
+            r#"[1008894,7,2261,3,"damage",1241,"6927782248448","0",1241,"30064771072",1,2,0,0,"30064771072","30064771072",1,"-30064771072",0,"6927782248448","0"]"#,
+            r#"[1008895,7,2261,3,"abilityIn","DoAttach",1241,204,56,0,0,"0"]"#,
+            r#"[1008896,7,2261,3,"replace55",1241,204,"Heal","4294967296","10200546987","0",null]"#,
+            r#"[1008897,7,2261,3,"castSlot",1241,0,204,56,[],"Heal"]"#,
+            r#"[1008898,7,2261,3,"cast",204,"Heal",1241,1224,0,1,2261,"10200546987"]"#,
+            r#"[1009118,7,2277,7,"effect",204,1241,1224]"#,
+            r#"[1009422,7,2291,7,"abilityIn","DoDetach",1241,204,56,0,0,"5917514242"]"#,
+            r#"[1009423,7,2291,7,"castEnd",204,1241,0,0,"5917514242",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(2291, &rows).unwrap(),
+            "F 2261\n3 skill 1241 34359738368\n3 cast 1241 1224 10200546987\n\
+             F 2277\n7 effect 1241 1224\nF 2291\n7 cast_end 1241 0 5917514242 0\n"
+        );
+        // Without its own gate, or with one that lets it run, the node still runs.
+        let within = "ability 204 of uid 1241 casts within seq 1007510 of uid 1224";
+        refused(&[&rows[..1], &rows[2..]].concat(), within);
+        let gate = "expected whether the node of seq 1007510 runs";
+        for (from, to, expected) in [
+            ("2,1,0]", "2,1,1]", within),
+            ("1007503,2", "1007503,1", within),
+            ("1007503,2", "1007500,2", within),
+            ("2,1,0]", "2,1,2]", gate),
+            ("2143,3", "2143,5", gate),
+            ("1007511", "1007512", gate),
+            ("2,1,0]", "2,1]", "missing field 8"),
+        ] {
+            let other = rows[1].replacen(from, to, 1);
+            assert_ne!(other, rows[1]);
+            let mut rows = rows;
+            rows[1] = &other;
+            refused(&rows, expected);
+        }
+        let returned = r#"[1007512,7,2143,3,"return57",1007503,2,0]"#;
+        refused(&[&rows[..2], &[returned], &rows[2..]].concat(), gate);
     }
 
     #[test]
@@ -3965,6 +4277,60 @@ mod tests {
             let error = records(&rows).err().unwrap().to_string();
             assert!(error.contains(expected), "{expected}\n{error}");
         }
+    }
+
+    /// 120-r2b battle 1 and 120-cla battle 7, there by a projectile.
+    #[test]
+    fn a_passive_takes_effect_on_the_target_of_its_own_actions() {
+        let shot = [
+            r#"[985042,7,2760,5,"abilityIn","DoAttach",1396,289,82,0,0,"0"]"#,
+            r#"[988035,7,2814,3,"effect",289,1396,1396]"#,
+            r#"[988048,7,2814,3,"list57",988048,988025,2,"DoApplyActionsOnTarget","TriggerWhenTakenDamageAbility",289,1396,1396,0,289,1398,53966532]"#,
+        ];
+        assert_eq!(
+            projected(2814, &shot).unwrap(),
+            "F 2814\n3 effect 1396 1396\n"
+        );
+        let rows = [
+            r#"[62465,1,810,5,"abilityIn","DoAttach",117,116,20,0,0,"0"]"#,
+            r#"[63240,1,825,7,"effect",116,117,117]"#,
+            r#"[63253,1,825,7,"list57",63253,63236,2,"DoApplyActionsOnTarget","TriggerWhenTakenDamageAbility",116,117,117,0,116,0,53966532]"#,
+        ];
+        assert_eq!(projected(825, &rows).unwrap(), "F 825\n7 effect 117 117\n");
+        let expected = "seq 63240 effect: ability 116 of uid 117 takes effect without a cast";
+        for (at, from, to) in [
+            (0, "117,116", "118,116"),
+            (0, "117,116", "117,115"),
+            (0, "DoAttach", "DoDetach"),
+            (0, "62465", "63241"),
+            (2, "TakenDamage", "DealDamage"),
+            (2, "OnTarget", "OnTile"),
+            (2, "116,117,117", "115,117,117"),
+            (2, "116,117,117", "116,118,117"),
+            (2, "116,117,117", "116,117,118"),
+            (2, "0,116,0", "0,115,0"),
+            (2, "825,7", "825,9"),
+            (2, "63253,63236", "63252,63236"),
+            (2, "63253", "63239"),
+        ] {
+            let other = rows[at].replace(from, to);
+            assert_ne!(other, rows[at]);
+            let mut rows = rows;
+            rows[at] = &other;
+            refused(&rows, expected);
+        }
+        refused(&rows[..2], expected);
+        refused(&rows[1..], expected);
+        // An ability that casts at any time is none.
+        let cast = r#"[62500,1,811,3,"castSlot",117,0,116,20,["attack"],"MeleeAttack"]"#;
+        refused(&[rows[0], cast, rows[1], rows[2]], expected);
+        // One list is of one effect.
+        let early = rows[1].replace("63240", "63241");
+        refused(&[rows[0], rows[1], &early, rows[2]], expected);
+        let late = rows[1].replace("63240", "63254");
+        refused(&[&rows[..], &[&late]].concat(), "seq 63254 effect");
+        let twice = rows[2].replace("63253", "63254");
+        refused(&[&rows[..], &[&twice]].concat(), expected);
     }
 
     /// 120-r2b battle 4 and 120-r2a battle 6.
