@@ -185,6 +185,7 @@ const KINDS: &[&str] = &[
     "node57",
     "gate57",
     "return57",
+    "result57",
     "child57",
     "childOut57",
     "replace55",
@@ -405,20 +406,40 @@ impl Battle {
     }
 }
 
-/// _DoSpawn 2A3C808 keeps an enemy out of the list of the wave if its route is an extra one. The mark that
-/// forces it in, or that keeps an enemy of the level out, has no row.
-fn spawn_delta(b: &Battle, out: &Row) -> [i64; 9] {
+/// _DoSpawn 2A3C8AC-8EC and 2A3CAF4 put an enemy in the list of the wave if its action does not opt out and,
+/// on an extra route, only if that forces it in. Every action of a branch that can be this one must agree.
+fn spawn_delta(b: &Battle, out: &Row) -> Result<[i64; 9]> {
     let created = b.rows("CreateEnemy").iter().rev();
     let mut created = created.filter(|row| row.0.get(7) == Some(&json!(5)));
-    let route = created
-        .find(|row| row.0.get(5) == out.0.get(5))
-        .and_then(|row| row.0.get(8));
     let mut routes = b.rows("routeIndex").iter();
-    if routes.any(|row| route.is_some() && row.0.get(5) == route && row.0[6] == json!(true)) {
-        [0, 1, 0, 0, 0, 0, 0, 0, 0]
-    } else {
-        SPAWN_DELTA
+    let Some(create) = created.find(|row| row.0.get(5) == out.0.get(5)) else {
+        return Ok(SPAWN_DELTA);
+    };
+    let Some(route) = routes.find(|row| row.0.get(5) == create.0.get(8)) else {
+        return Ok(SPAWN_DELTA);
+    };
+    if *route.get(6)? == json!(false) {
+        return Ok(SPAWN_DELTA);
     }
+    let (key, index) = (create.get(6)?, route.get(7)?);
+    let level = level(b.one("StartGame")?)?;
+    let branches = level["branches"].as_object().into_iter().flatten();
+    let list = |value: &Value, field: &str| value[field].as_array().cloned().unwrap_or_default();
+    let actions = branches.flat_map(|(_, branch)| list(branch, "phases"));
+    let actions = actions.flat_map(|phase| list(&phase, "actions"));
+    // ActionType SPAWN.
+    let actions: Vec<_> = actions
+        .filter(|a| a["actionType"] == 0 && a["key"] == *key && a["routeIndex"] == *index)
+        .collect();
+    route.check(
+        *route.get(6)? == json!(true)
+            && !actions.is_empty()
+            && actions.iter().all(|a| a["forceBlockWaveInBranch"] == false),
+        format_args!(
+            "expected an action of a branch with {key} on route {index}, none forced into the wave"
+        ),
+    )?;
+    Ok([0, 1, 0, 0, 0, 0, 0, 0, 0])
 }
 
 /// The classes of `allocate` that the scheduler makes for an enemy.
@@ -538,8 +559,8 @@ fn read_run(reader: impl BufRead, first: usize, stages: &[&str]) -> Result<Vec<R
         if let Some((i, before)) = spawn_out.take_if(|_| !offset) {
             let expected = battles[i]
                 .as_ref()
-                .map_or(SPAWN_DELTA, |battle| spawn_delta(battle, &before));
-            if let Err(e) = spawn_return(&before, &row, expected) {
+                .map_or(Ok(SPAWN_DELTA), |battle| spawn_delta(battle, &before));
+            if let Err(e) = expected.and_then(|delta| spawn_return(&before, &row, delta)) {
                 battles[i] = Err(e);
             }
             if listed == Some(i) {
@@ -709,13 +730,17 @@ fn inputs(b: &Battle, case: &Value, task: &Value) -> Result<Input> {
     Ok(input)
 }
 
-/// How many token cards the level brings. _GetUniqueIdByPlayerId (2BDC26C) numbers them from 1, for they are
-/// of no player instance, unless the level has other cards of that kind.
-fn level_tokens(start: &Row) -> Result<usize> {
+fn level(start: &Row) -> Result<Value> {
     let name = format!("{}.json", start.str(5)?.to_lowercase());
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/levels");
     let text = fs::read_to_string(path.join(&name)).map_err(|e| format!("{name}: {e}"))?;
-    let level: Value = serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))?;
+    Ok(serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))?)
+}
+
+/// How many token cards the level brings. _GetUniqueIdByPlayerId (2BDC26C) numbers them from 1, for they are
+/// of no player instance, unless the level has other cards of that kind.
+fn level_tokens(start: &Row) -> Result<usize> {
+    let level = level(start)?;
     let count = |kind: &str| level["predefines"][kind].as_array().map_or(0, Vec::len);
     start.check(
         ["characterCards", "characterInsts", "tokenInsts"].map(count) == [0; 3],
@@ -905,7 +930,6 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
 const MODIFIED: usize = 10;
 const HP: u32 = 0;
 const SP: u32 = 1;
-const EP: u32 = 5;
 /// Modifier.DeltaType, field 11.
 const MINUS: u32 = 2;
 const CLEAR: &str = "ClearCharacterSp";
@@ -930,42 +954,6 @@ fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
             && last("projRecycle", recycle).is_none()
             && last("fly", fly).is_none_or(|fly| fly.seq() < stop.seq())
     }))
-}
-
-/// DoApplyModifier (27C267C-2704, 27C28B8-930) takes EP and returns 1, or 0 before it does anything. A row
-/// does not tell the element or what is left of it. Returns whether it was applied.
-fn element_loss(b: &Battle, row: &Row) -> Result<bool> {
-    let (amount, delta): (i64, i64) = (row.str(9)?.parse()?, row.str(17)?.parse()?);
-    let applied = row.num::<u8>(16)?;
-    let changes = match applied {
-        0 => delta == 0,
-        // The last EP cut it (27C2AF8).
-        1 => row.num::<u32>(18)? == 0 && delta <= 0 && delta.checked_add(amount) >= Some(0),
-        _ => false,
-    };
-    row.check(
-        row.num::<u32>(11)? == MINUS && changes,
-        format_args!("expected a loss of EP of up to {amount}, or none"),
-    )?;
-    let (before, after) = (row.get(6)?, row.get(19)?);
-    if applied == 1 && before != after {
-        // A break within the call (27BE174-2B0) can hurt. SetHpInternal is the only way to the HP.
-        let write = |kind: &str, end: &Row| {
-            let rows = b.rows(kind);
-            let rows = rows[..rows.partition_point(|r| r.seq() < end.seq())].iter();
-            let mut rows = rows.rev().take_while(|r| r.at() == row.at());
-            rows.any(|r| r.0.get(5) == row.0.get(5) && r.0.get(6) == Some(before))
-        };
-        let last = b.rows("hpOut56");
-        let last = last[..last.partition_point(|r| r.seq() < row.seq())].iter();
-        let mut last = last.rev().take_while(|r| r.at() == row.at());
-        let last = last.find(|r| r.0.get(5) == row.0.get(5));
-        row.check(
-            last.is_some_and(|last| last.0.get(6) == Some(after) && write("hpIn56", last)),
-            "expected the writes of the HP within a loss of EP",
-        )?;
-    }
-    Ok(applied == 1)
 }
 
 /// `characters` holds the last state of every operator.
@@ -1092,11 +1080,8 @@ fn unit_event(
             target: row.num(7)?,
         },
         UnitKind::HpZero => Event::HpZero { uid: row.num(5)? },
-        UnitKind::Damage if row.num::<u32>(MODIFIED)? == EP && !element_loss(b, row)? => {
-            return Ok(None);
-        }
         // `skill_records` reads the others.
-        UnitKind::Damage if ![HP, EP].contains(&row.num(MODIFIED)?) => return Ok(None),
+        UnitKind::Damage if row.num::<u32>(MODIFIED)? != HP => return Ok(None),
         UnitKind::Damage => Event::Damage {
             uid: row.num(5)?,
             source: row.num(8)?,
@@ -1326,7 +1311,9 @@ struct UnitSkill<'a> {
     refunded: Option<(&'a Row, u32)>,
     /// The last three writes: a single SP grant can write a value and then clamp it.
     sp: [i64; 3],
-    sp_seq: u64,
+    /// The last of them, and the row whose change has taken what was written until then.
+    written: Option<&'a Row>,
+    changed: u64,
 }
 
 /// StartCastingInternal (268C370) writes the row of a slot, and CastToTarget (268D79C) that of the cast when
@@ -1497,7 +1484,7 @@ fn ending(b: &Battle, row: &Row, uid: u32, ability: u32) -> bool {
 /// (2A82420), which CastToTarget then starts. The ability of a skill has been attached before. All three
 /// rows are of one instance or class. What a group selects next (30AB660) is no such attack.
 fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
-    let slots = slots_of(b, slot);
+    let slots = slots_of(b, slot, 5);
     let selected = slots.iter().find(|row| row.seq() > slot.seq());
     if selected.is_some_and(|row| {
         row.0.get(9..11) == Some(&[json!(["attack"]), json!("AbilitySelectableGroup")][..])
@@ -1514,43 +1501,14 @@ fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
     }) && cast_of(b, slot).is_some()
 }
 
-/// The casts that the unit of this one starts in its step.
-fn slots_of<'a>(b: &'a Battle, slot: &Row) -> Vec<&'a Row> {
+/// The casts that the unit in the field `at` of the row starts in its step.
+fn slots_of<'a>(b: &'a Battle, slot: &Row, at: usize) -> Vec<&'a Row> {
     let rows = b.rows("castSlot");
     let from = rows.partition_point(|row| row.frame() < slot.frame());
     let rows = rows[from..].iter();
     let rows = rows.take_while(|row| row.frame() == slot.frame());
-    rows.filter(|row| row.at() == slot.at() && row.0.get(5) == slot.0.get(5))
+    rows.filter(|row| row.at() == slot.at() && row.0.get(5) == slot.0.get(at))
         .collect()
-}
-
-/// An attack can be an AbilityParallelGroup, which starts its children and then itself. Either a random group
-/// starts right after it, for it has chosen it (3066B00), or `replace55` has registered it. `child57` tells
-/// its children. Whether the cast is that group or one of these.
-fn parallel_attack(b: &Battle, slot: &Row, replacing: &HashSet<u32>) -> Result<bool> {
-    let slots = slots_of(b, slot);
-    let group = |row: &&Row| row.seq() >= slot.seq() && row.str(10).ok() == Some(GROUPED[1]);
-    let Some(at) = slots.iter().position(group) else {
-        return Ok(false);
-    };
-    let (own, id) = (slots[at], slots[at].num(7)?);
-    let chosen = slots.get(at + 1).is_some_and(|next| {
-        next.0.get(9) == Some(&json!(["attack"])) && next.str(10).ok() == Some("AbilityRandomGroup")
-    });
-    let child = |row: &&&Row| {
-        let mut heard = b.rows("child57").iter();
-        row.0.get(9) == Some(&json!([]))
-            && heard.any(|end| {
-                end.0.get(5..7) == Some(&[own.0[5].clone(), own.0[7].clone()][..])
-                    && end.0.get(8) == row.0.get(7)
-            })
-            && cast_of(b, row).is_some_and(|cast| cast.seq() < own.seq())
-    };
-    let children: Vec<_> = slots[..at].iter().rev().take_while(child).collect();
-    let mut all = children.iter().map(|row| row.seq()).chain([own.seq()]);
-    Ok((chosen || replacing.contains(&id))
-        && !children.is_empty()
-        && all.any(|at| at == slot.seq()))
 }
 
 /// NextAtkAdditionSkill (2A6E7AC) attaches its ability right after the payment, and then the attack of the
@@ -1562,7 +1520,7 @@ fn adds(b: &Battle, paid: &Row, slot: &Row) -> bool {
             && row.0.get(5) == Some(&json!("DoAttach"))
             && row.0.get(6) == paid.0.get(5)
     });
-    let slots = slots_of(b, paid);
+    let slots = slots_of(b, paid, 5);
     let next = slots.iter().find(|row| row.seq() > paid.seq());
     attached && next.is_some_and(|next| next.seq() == slot.seq())
 }
@@ -1576,7 +1534,7 @@ fn restarts(b: &Battle, paid: &Row, until: &Row, uid: u32) -> bool {
     let (left, entered) = (states.next(), states.next());
     left.is_some_and(|left| {
         left.0.get(7) == Some(&json!(-1))
-            && entered.is_none_or(|entered| {
+            && entered.map_or(left.0.get(6) == Some(&json!(4)), |entered| {
                 entered.0.get(6) == Some(&json!(-1)) && entered.0.get(7) == left.0.get(6)
             })
     })
@@ -1608,7 +1566,9 @@ fn passive(
         let outer = outer
             .binary_search_by_key(&id, Row::seq)
             .map(|at| &outer[at]);
+        let mut ends = b.rows("result57").iter();
         outer.is_ok_and(|row| row.at() == effect.at() && row.num::<u64>(5).ok() == Some(id))
+            && !ends.any(|end| end.seq() < effect.seq() && end.0.get(5) == Some(&json!(id)))
     };
     let lists = lists.iter().take_while(|row| {
         row.at() == effect.at() && in_battle(row) && next.is_none_or(|next| row.seq() < next.seq())
@@ -1641,7 +1601,7 @@ impl<'a> UnitSkill<'a> {
         let begun = self.cast.iter().any(|cast| cast.slot.at() == row.at());
         let alone = row.str(10)? == GROUPED[0]
             && !begun
-            && slots_of(b, row)
+            && slots_of(b, row, 5)
                 .last()
                 .is_some_and(|last| last.seq() == row.seq());
         if GROUPED.contains(&row.str(10)?) && !alone {
@@ -1700,26 +1660,14 @@ impl<'a> UnitSkill<'a> {
     }
 
     /// A group hears of the end of a child, `child57`, only in a cast that has both.
-    fn hears(&self, b: &Battle, row: &Row) -> Result<()> {
+    fn hears(&self, row: &Row) -> Result<()> {
         let (uid, group, child): (u32, u32, u32) = (row.num(5)?, row.num(6)?, row.num(8)?);
         let mut casts = self
             .cast
             .iter()
-            .filter(|cast| cast.group.last() == Some(&group));
-        // The end of the other child can have detached the group (268A328-50).
-        let detached = || {
-            let mut rows = b.rows("abilityIn").iter();
-            rows.any(|gone| {
-                gone.at() == row.at()
-                    && gone.seq() < row.seq()
-                    && gone.0.get(5) == Some(&json!("DoDetach"))
-                    && gone.0.get(6..8) == row.0.get(5..7)
-                    && gone.0.get(9..11) == Some(&[json!(0), json!(1)][..])
-            })
-        };
-        let attack = self.called.contains(&child) && (self.called.contains(&group) || detached());
+            .filter(|cast| child != group && cast.group.last() == Some(&group));
         row.check(
-            attack || casts.any(|cast| cast.ability == child || cast.group.contains(&child)),
+            casts.any(|cast| cast.ability == child || cast.group.contains(&child)),
             format_args!("group {group} of uid {uid} hears of {child} without their casts"),
         )
     }
@@ -1934,6 +1882,13 @@ impl<'a> UnitSkill<'a> {
         Ok(())
     }
 
+    /// Whether the unit has a new value of its SP in the step of this change, which takes it.
+    fn takes(&mut self, row: &Row) -> bool {
+        let fresh = (self.written).is_some_and(|sp| sp.at() == row.at() && sp.seq() > self.changed);
+        self.changed = row.seq();
+        fresh
+    }
+
     /// The record of a payment. The SP that a replaced attack gives back have none.
     fn pay(&mut self, row: &'a Row, uid: u32) -> Result<Option<(u64, Record)>> {
         let [_, before, after] = self.sp;
@@ -1941,7 +1896,8 @@ impl<'a> UnitSkill<'a> {
         let changes = row.num::<u32>(MODIFIED)? == SP
             && row.num::<u32>(8)? == uid
             && row.num::<u8>(16)? == 1
-            && before.checked_add(delta) == Some(after);
+            && before.checked_add(delta) == Some(after)
+            && self.takes(row);
         if !changes {
             return Err(unexplained(row));
         }
@@ -1992,7 +1948,7 @@ impl<'a> UnitSkill<'a> {
     }
 
     /// A node's SP change is not a payment or refund. A refused clear still produces Cancel.
-    fn node_sp(&self, b: &Battle, node: &Row, row: &Row, uid: u32) -> Result<()> {
+    fn node_sp(&mut self, b: &Battle, node: &Row, row: &Row, uid: u32) -> Result<()> {
         let [prior, before, after] = self.sp;
         let delta: i64 = row.str(17)?.parse()?;
         let applied = row.num::<u8>(16)?;
@@ -2004,21 +1960,11 @@ impl<'a> UnitSkill<'a> {
                     && after == 0
                     && match applied {
                         0 => delta == 0,
-                        1 => delta < 0 && before.checked_add(delta) == Some(0),
+                        1 => delta < 0 && before.checked_add(delta) == Some(0) && self.takes(row),
                         _ => false,
                     }
             }
             // ModifySp (31D6738): at the cap or at 0, only part of the change takes effect.
-            // A unit that has left gets nothing, and then neither has the node any success.
-            "ModifySp" if applied == 0 => {
-                let mut returns = b.rows("return57").iter().filter(|r| r.seq() > row.seq());
-                let returned = returns.find(|r| r.0.get(5..7) == node.0.get(5..7));
-                node.num::<u32>(11)? == source
-                    && receives(b, node, uid)?
-                    && delta == 0
-                    && self.sp_seq < node.seq()
-                    && returned.is_some_and(|r| r.0.get(7) == Some(&json!(0)))
-            }
             "ModifySp" => {
                 let amount: i64 = row.str(9)?.parse()?;
                 let taken = row.num::<u32>(11)? == MINUS;
@@ -2036,11 +1982,13 @@ impl<'a> UnitSkill<'a> {
                     && [1, MINUS].contains(&row.num(11)?)
                     && applied == 1
                     && if taken { delta <= 0 } else { delta >= 0 }
-                    && if self.sp_seq < node.seq() {
+                    && if self.written.is_none_or(|sp| sp.seq() < node.seq()) {
                         delta == 0 && amount > 0
                     } else {
-                        clamped || delta == amount && before.checked_add(delta) == Some(after)
+                        (clamped || delta == amount && before.checked_add(delta) == Some(after))
+                            && self.takes(row)
                     }
+                    && succeeds(b, node)
             }
             _ => false,
         };
@@ -2050,36 +1998,73 @@ impl<'a> UnitSkill<'a> {
     }
 }
 
-/// Whether GetActionTarget (315CB7C) can give this ModifySp the unit: as the target or the source of the
-/// node, or as the target of the modifier whose events its list hears, which an outer node still applies.
-fn receives(b: &Battle, node: &Row, uid: u32) -> Result<bool> {
-    if [node.num(11)?, node.num(12)?].contains(&uid) {
-        return Ok(true);
-    }
-    let lists = b.rows("list57");
-    let Ok(at) = lists.binary_search_by_key(&node.num(5)?, Row::seq) else {
-        return Ok(false);
-    };
-    let (list, outer) = (&lists[at], lists[at].get(6)?);
-    let mut nodes = b.rows("node57").iter().rev();
-    let applies = nodes.find(|row| row.seq() < list.seq() && row.0.get(5) == Some(outer));
-    Ok(applies.is_some_and(|row| {
-        let name = row.0.get(5..7);
-        let returned = |end: &Row| end.seq() < list.seq() && end.0.get(5..7) == name;
-        row.at() == node.at()
-            && matches!(row.str(7), Ok("ApplyDamage" | "ApplyHeal"))
-            && row.0.get(11) == node.0.get(11)
-            && row.0.get(12) == Some(&json!(uid))
-            && !b.rows("return57").iter().any(returned)
-    }))
+/// ModifySp returns what ApplyModifier has (31D6A90).
+fn succeeds(b: &Battle, node: &Row) -> bool {
+    let mut returns = b.rows("return57").iter().filter(|r| r.seq() > node.seq());
+    let returned = returns.find(|r| r.0.get(5..7) == node.0.get(5..7));
+    returned.is_none_or(|r| r.at() == node.at() && r.0.get(7) == Some(&json!(1)))
 }
 
-/// The nodes that cast an ability of a unit, 3302554, 330355C and 3368540.
-const CASTS: [&str; 3] = [
-    "TriggerAbility",
-    "TriggerAbilityUseSelector",
-    "TriggerEnemySkill",
-];
+/// Whether GetActionTarget (315CB7C) gives this ModifySp the unit. The template of the buff tells which it
+/// is. The target of a modifier or a projectile has no row.
+fn receives(b: &Battle, node: &Row, uid: u32) -> Result<bool> {
+    let (source, target): (u32, u32) = (node.num(11)?, node.num(12)?);
+    let lists = b.rows("list57");
+    let Ok(at) = lists.binary_search_by_key(&node.num(5)?, Row::seq) else {
+        return Ok(target == uid);
+    };
+    let list = &lists[at];
+    if list.at() != node.at() || list.num::<u32>(7)? != 1 {
+        return Ok(false);
+    }
+    let buff = Some(list.get(13)?);
+    let owns = || {
+        let owners = [("add54", 5, 6), ("buff56", 6, 7)];
+        owners.into_iter().any(|(kind, id, owner)| {
+            let mut rows = b.rows(kind).iter();
+            rows.any(|r| r.0.get(id) == buff && r.0.get(owner) == Some(&json!(uid)))
+        })
+    };
+    Ok(match sp_target(list.str(9)?)? {
+        Some("TARGET") => target == uid,
+        Some("SOURCE") => source == uid,
+        Some("BUFF_OWNER") => target == uid && owns(),
+        _ => false,
+    })
+}
+
+/// The `_targetType` of ModifySp in a template, if all of them there agree: the index of a node counts the
+/// nested ones too.
+fn sp_target(template: &str) -> Result<Option<&'static str>> {
+    static TEMPLATES: LazyLock<std::result::Result<Value, String>> = LazyLock::new(|| {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/data/battle/buff_template_data.json"
+        );
+        let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))
+    });
+    fn nodes<'v>(value: &'v Value, found: &mut Vec<Option<&'v str>>) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| nodes(item, found)),
+            Value::Object(fields) => {
+                let class = fields.get("$type").and_then(Value::as_str);
+                if class.is_some_and(|c| c.starts_with("Torappu.Battle.Action.Nodes+ModifySp,")) {
+                    found.push(fields.get("_targetType").and_then(Value::as_str));
+                }
+                fields.values().for_each(|field| nodes(field, found));
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    nodes(
+        &TEMPLATES.as_ref().map_err(Clone::clone)?[template],
+        &mut found,
+    );
+    let first = found.first().copied().flatten();
+    Ok(first.filter(|_| found.iter().all(|other| *other == first)))
+}
 
 /// The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as long
 /// as they run, each with the unit whose buff or group it is.
@@ -2089,7 +2074,7 @@ struct Calls<'a>(Vec<(&'a Row, u32)>);
 impl<'a> Calls<'a> {
     fn enter(&mut self, row: &'a Row) -> Result<()> {
         let node = row.kind() == "node57";
-        if !node || CASTS.contains(&row.str(7)?) || [CLEAR, "ModifySp"].contains(&row.str(7)?) {
+        if !node || ["TriggerAbility", CLEAR, "ModifySp"].contains(&row.str(7)?) {
             self.0.push((row, row.num(if node { 12 } else { 5 })?));
         }
         Ok(())
@@ -2143,10 +2128,7 @@ impl<'a> Calls<'a> {
         self.0.last().map_or(Ok(false), |&(call, own)| {
             let at = call.seq();
             let text = format!("ability {ability} of uid {uid} casts within seq {at} of uid {own}");
-            // The source can cast at the target: _ownerType 3302620, _sourceType 3303660.
-            let source = || Ok::<_, Box<dyn Error>>(call.num::<u32>(11)? == uid);
-            let own = uid == own || CASTS.contains(&call.str(7)?) && source()?;
-            row.check(own, text).map(|()| true)
+            row.check(uid == own, text).map(|()| true)
         })
     }
 
@@ -2187,6 +2169,10 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let mut units: HashMap<u32, UnitSkill> = HashMap::new();
     let mut replacing = HashSet::new();
     let mut enemies = HashSet::new();
+    // The last node that has changed SP, which it does once.
+    let mut modified = 0;
+    // The first cast or end that nothing else refuses but its own rows contradict.
+    let mut doubt = None;
     for row in merged(b, &kinds, &in_battle) {
         match row.kind() {
             "allocate" if ENEMIES.contains(&row.str(6)?) => {
@@ -2198,7 +2184,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "child57" => {
                 calls.enter(row)?;
                 if row.str(7)? == GROUPED[1] {
-                    units.entry(row.num(5)?).or_default().hears(b, row)?;
+                    units.entry(row.num(5)?).or_default().hears(row)?;
                 }
             }
             "node57" => {
@@ -2216,18 +2202,6 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             {
                 let (uid, group) = (row.num(5)?, row.num(7)?);
                 let unit = units.entry(uid).or_default();
-                let slots = slots_of(b, row);
-                let before = slots.iter().rev().find(|slot| slot.seq() < row.seq());
-                if let Some(slot) = before.filter(|slot| slot.str(10).ok() == Some(GROUPED[1])) {
-                    if row.str(10)? == "AbilityRandomGroup"
-                        && parallel_attack(b, slot, &replacing)?
-                        && unit.called.contains(&slot.num(7)?)
-                    {
-                        unit.called.push(group);
-                        unit.slots.insert(group, row);
-                        continue;
-                    }
-                }
                 let child = unit.cast.take().filter(|cast| {
                     cast.slot.at() == row.at()
                         && !cast.buffs
@@ -2282,7 +2256,6 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 });
                 let starts = if calls.within(row, uid, ability)?
                     || deployed && row.str(10)? != "ActiveBuffAbility"
-                    || parallel_attack(b, row, &replacing)?
                 {
                     units.entry(uid).or_default().called.push(ability);
                     true
@@ -2322,6 +2295,15 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 if row.num::<u8>(10)? == 0 {
                     unit.refuse(b, row, uid, ability)?;
                 } else {
+                    // 268C370 writes the slot of a cast before 268D79C returns.
+                    let mut slots = slots_of(b, row, 7);
+                    slots.retain(|slot| slot.seq() < row.seq());
+                    let own = |slot: &&Row| {
+                        [7, 10].map(|at| slot.0.get(at)) == [5, 6].map(|at| row.0.get(at))
+                    };
+                    if (!slots.is_empty() || !calls.0.is_empty()) && !slots.iter().any(own) {
+                        doubt.get_or_insert_with(|| row.error("expected the slot of this cast"));
+                    }
                     unit.slots
                         .retain(|&other, slot| other != ability || slot.at() == row.at());
                     unit.cast(row, uid, ability, &replacing)?;
@@ -2347,6 +2329,10 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             }
             "castEnd" => {
                 let (ability, uid) = (row.num(5)?, row.num(6)?);
+                // FinishIfNot (268B92C) returns 0 if there was nothing to end.
+                if row.num::<u8>(10)? != 1 {
+                    doubt.get_or_insert_with(|| row.error("expected the end of a cast"));
+                }
                 let unit = units.entry(uid).or_default();
                 unit.end(b, row, uid, ability, &replacing, &in_battle)?;
             }
@@ -2363,7 +2349,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     unit.sp[2],
                     u64::from_str_radix(digits, 16)? as i64,
                 ];
-                unit.sp_seq = row.seq();
+                unit.written = Some(row);
             }
             // 303C144: a zero-lifetime grant ends during OnStart, before add54 can observe it.
             "buff56" if row.str(5)? == "OnStart" && row.str(13)? == "0" => {
@@ -2399,10 +2385,13 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 units.entry(uid).or_default().replace(row, uid, ability)?;
                 replacing.insert(ability);
             }
-            "damage" if ![HP, EP].contains(&row.num(MODIFIED)?) => {
+            "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
                 let unit = units.entry(uid).or_default();
                 if let Some(node) = calls.sp_node() {
+                    if std::mem::replace(&mut modified, node.seq()) == node.seq() {
+                        return Err(unexplained(row));
+                    }
                     unit.node_sp(b, node, row, uid)?;
                 } else {
                     records.extend(unit.pay(row, uid)?);
@@ -2423,7 +2412,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let casts = casts.filter(|cast| !cast.outlasts(b, finish));
     let first = casts.min_by_key(|cast| cast.slot.seq());
     let error = first.map(|cast| cast.slot.error("the cast of a skill does not end"));
-    error.map_or(Ok(records), Err)
+    error.or(doubt).map_or(Ok(records), Err)
 }
 
 /// The changes of the HP by Entity.OnAttributeDirty 27C383C, which brings them below a maximum that has
@@ -2581,11 +2570,21 @@ fn in_turn(rng: &[Row], i: usize, lo: u32, hi: u32, whole: bool) -> bool {
                 && other.0.get(10) == row.0.get(10)
                 && if at % 2 == 1 || place == last {
                     other.0.get(6..8) == Some(&[json!("Next"), json!([place, hi])][..])
+                        && other.0.get(9) == row.0.get(9)
                 } else {
                     other.0.get(6) == Some(&json!("Sample"))
                 }
         })
     })
+}
+
+/// Whether the caller of this Next chooses by group or shuffles: through the wrapper, whose own caller tells
+/// it, or directly.
+fn chooses(row: &Row) -> Result<bool> {
+    let by = row.get(10)?;
+    let mut callers = FROM_ZERO.into_iter().chain([SHUFFLES]);
+    Ok(callers.any(|at| *by == json!([format!("Range:{at}")]))
+        || *by == json!([]) && [0x68e5a94, 0x68e2d4c, SHUFFLES_FIRST].contains(&row.num(9)?))
 }
 
 /// Next (98168D4) and NextDouble (9816A84) get their number from Sample, whose row is the one before. Next
@@ -2598,7 +2597,10 @@ fn sampled(rng: &[Row], i: usize, slot: u32) -> Result<()> {
         let whole = *row.get(10)? == json!([format!("Range:{SHUFFLES}")]);
         let shuffles = whole || row.num::<u32>(9)? == SHUFFLES_FIRST;
         row.check(
-            (!only || row.num::<u32>(8)? == lo && row.slice(11..13)? == json!([slot, slot]))
+            (!only
+                || chooses(row)?
+                    && row.num::<u32>(8)? == lo
+                    && row.slice(11..13)? == json!([slot, slot]))
                 && (!shuffles || in_turn(rng, i, lo, hi, whole)),
             "integer choice disagrees with Sample",
         )?;
@@ -2641,25 +2643,6 @@ fn draws_hit(b: &Battle, draw: &Row) -> bool {
     })
 }
 
-/// AbilityRandomGroup._SelectAbilityForRandomWithConfigurableProb (30667B8) draws for its weights by
-/// UniformWithWeight (68E6788), whose RandomExtensions.Value returns the number (3B38940). Then the choice
-/// starts its cast at once, and after it that of the group.
-fn weighs(b: &Battle, draw: &Row, value: &Row) -> bool {
-    const VALUE: u32 = 0x3b38940;
-    let mut slots = b.rows("castSlot").iter();
-    let first = slots.find(|slot| slot.seq() == value.seq() + 1 && slot.at() == draw.at());
-    first.is_some_and(|first| {
-        let slots = slots_of(b, first);
-        let mut slots = slots.iter().filter(|slot| slot.seq() > first.seq());
-        let chosen = slots.find(|slot| slot.0.get(9) != Some(&json!([])));
-        value.num::<u32>(9).ok() == Some(VALUE)
-            && [draw, value].map(|row| row.0.get(10)) == [Some(&json!([])); 2]
-            && chosen.is_some_and(|slot| {
-                slot.0.get(9..11) == Some(&[json!(["attack"]), json!("AbilityRandomGroup")][..])
-            })
-    })
-}
-
 /// The draws for the delay and the position of a summoned enemy: BattleRandomWrapper.Range in the node that
 /// starts its coroutine, and in that coroutine after its `spawnOut`.
 fn summons(b: &Battle, draw: &Row) -> bool {
@@ -2667,7 +2650,16 @@ fn summons(b: &Battle, draw: &Row) -> bool {
         let nodes = b.rows("node57");
         let node = nodes[..nodes.partition_point(|row| row.seq() < draw.seq())].last();
         let mut starts = b.rows("iterOut").iter();
-        let node = node.filter(|node| node.at() == draw.at());
+        let during = |kind: &str, node: &Row| {
+            let mut rows = b.rows(kind).iter();
+            let name = node.0.get(5..7);
+            rows.find(|r| node.seq() < r.seq() && r.seq() < draw.seq() && r.0.get(5..7) == name)
+        };
+        let node = node.filter(|node| {
+            node.at() == draw.at()
+                && during("gate57", node).is_some_and(|gate| gate.0.get(8) == Some(&json!(1)))
+                && during("return57", node).is_none()
+        });
         return node.is_some_and(|node| node.str(7).ok() == Some("SummonEnemiesFollowMyRoute"))
             && starts.any(|row| {
                 row.seq() == draw.seq() + 2 && row.at() == draw.at() && is_summon(row, [0, 1, 1])
@@ -2721,16 +2713,12 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
         let by = row.get(10)?;
         let from = |at: u32| *by == json!([format!("Range:{at}")]);
         let zero = FROM_ZERO.into_iter().any(from);
-        let range = zero || from(SHUFFLES);
-        if row.num::<u32>(9)? == 0x981691c && (range || *by == json!([])) {
+        if row.num::<u32>(9)? == 0x981691c && (zero || from(SHUFFLES) || *by == json!([])) {
             if let Some(next) = rng
                 .get(i + 1)
                 .filter(|r| r.seq() == row.seq() + 1 && r.at() == row.at())
             {
-                if next.str(6)? == "Next"
-                    && (range
-                        || matches!(next.num::<u32>(9)?, 0x68e5a94 | 0x68e2d4c | SHUFFLES_FIRST))
-                {
+                if next.str(6)? == "Next" && chooses(next)? {
                     let (lo, hi) = next.words(7)?;
                     let twin = rng.get(i + 2).is_some_and(|other| {
                         other.0.get(5..7) == next.0.get(5..7)
@@ -2742,6 +2730,7 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                             && !twin
                             // Next takes no sample for fewer than two numbers (98168E8).
                             && hi.checked_sub(lo).is_some_and(|width| width >= 2)
+                            && i32::try_from(hi).is_ok()
                             && next.num::<u32>(8)? == lo + (value * f64::from(hi - lo)) as u32
                             && (!zero || lo == 0),
                         "integer choice disagrees with Sample",
@@ -2756,7 +2745,7 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                 && next.at() == row.at()
                 && next.0.get(5..7) == Some(&[json!(0), json!("NextDouble")][..])
         });
-        if value_row.is_some_and(|next| weighs(b, row, next) || summons(b, row)) {
+        if value_row.is_some() && summons(b, row) {
             continue;
         }
         let consumer = match row.get(10)?.get(0).and_then(Value::as_str) {
@@ -3635,36 +3624,66 @@ mod tests {
         );
     }
 
-    /// 120-r1a.8 #687250 and #953975: _DoSpawn 2A3CAF4 keeps an enemy of an extra route out of the wave.
+    /// 120-r1a.8 #687250 and #953975: _DoSpawn 2A3C8AC-8EC and 2A3CAF4 keep the enemy of a branch out of the
+    /// wave, unless its action forces it in.
     #[test]
-    fn an_enemy_of_an_extra_route_counts_only_in_the_final_list() {
-        let run = |extra: bool, wave: i64| {
+    fn an_enemy_of_a_branch_counts_only_in_the_final_list() {
+        const LEVEL: &str = "Activities/ACT21side/level_act21side_05";
+        let run = |level: &str, route: &str, key: &str, wave: i64| {
+            let index = route.rsplit(',').next().unwrap();
             let rows = format!(
-                r#"[1,0,0,"pre","routeIndex",0,false,0]
-[2,0,0,"pre","routeIndex",25,{extra},{}]
-[3,0,1,7,"allocate",1908,"Enemy"]
-[4,0,1,7,"foot",1908,0,0,[0,0]]
-[5,0,1,7,"CreateEnemy",1908,"enemy_1283_sgkill",5,25,[0,0]]
-[6,0,1,7,"CreateEnemy",1908,"enemy_1283_sgkill",6,{},[0,0]]
-[7,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
-[8,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]]"#,
-                u8::from(!extra),
-                u8::from(!extra),
+                r#"[1,0,0,"pre","StartGame","{level}",1,0,"0"]
+[2,0,0,"pre","routeIndex",0,{},0]
+[3,0,0,"pre","routeIndex",25,{route}]
+[4,0,1,7,"allocate",1908,"Enemy"]
+[5,0,1,7,"foot",1908,0,0,[0,0]]
+[6,0,1,7,"CreateEnemy",1908,"{key}",5,25,[0,0]]
+[7,0,1,7,"CreateEnemy",1908,"{key}",6,{index},[0,0]]
+[8,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
+[9,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]]"#,
+                !route.starts_with("true"),
             );
             let battle = read_run(rows.as_bytes(), 0, &["a"])?.remove(0)?;
             spawn_records(&battle, |row| row.frame() > 0, &mut HashMap::new())
         };
-        let records = run(true, 12).unwrap();
+        let error = |level: &str, route: &str, key: &str, wave: i64| {
+            run(level, route, key, wave).err().map(|e| e.to_string())
+        };
+        let (enemy, other) = ("enemy_1283_sgkill", "enemy_1000_gopro");
+        let records = run(LEVEL, "true,0", enemy, 12).unwrap();
         assert!(records.iter().any(|(_, record)| matches!(
             &record.event,
             Event::Spawn { uid: 1908, route_index: 0, counts, .. }
                 if (counts.wave_enemies, counts.final_enemies) == (12, 13)
         )));
-        assert!(run(false, 13).is_ok());
-        for (extra, wave) in [(true, 13), (false, 12)] {
-            let error = run(extra, wave).err().unwrap().to_string();
-            assert!(error.contains("counts - spawnOut"), "{error}");
+        assert!(run(LEVEL, "false,1", enemy, 13).is_ok());
+        let forced = "Obt/Roguelike/ro4/level_rogue4_b-7";
+        for (level, route, key, wave, expected) in [
+            (LEVEL, "true,0", enemy, 13, "counts - spawnOut"),
+            (LEVEL, "false,1", enemy, 12, "counts - spawnOut"),
+            (
+                LEVEL,
+                "true",
+                enemy,
+                12,
+                "seq 3 routeIndex: missing field 7",
+            ),
+            (LEVEL, "true,0", other, 12, "expected an action of a branch"),
+            (LEVEL, "true,1", enemy, 12, "expected an action of a branch"),
+            (
+                forced,
+                "true,20",
+                "enemy_1430_lrrook",
+                12,
+                "expected an action of a branch",
+            ),
+        ] {
+            let error = error(level, route, key, wave).unwrap_or_default();
+            assert!(error.contains(expected), "{expected}\n{error}");
         }
+        // The probe's row of a route can be cut short.
+        let error = error(LEVEL, "0", enemy, 13).unwrap_or_default();
+        assert!(error.contains("seq 3 routeIndex"), "{error}");
     }
 
     /// The trace text between `start` and `finish_game` of a battle that ends on `frame`.
@@ -4046,6 +4065,10 @@ mod tests {
             (2..4, "993,3", "993,5", differs),
             (3..4, "[994749", "[994750", unknown),
             (3..4, "],1,2]", "],1,3]", differs),
+            // The places before it are those of another call.
+            (1..2, "109986496", "109992596", differs),
+            // Next(int, int) has no such bound.
+            (1..2, "[0,6],1", "[0,2147483648],604003456", differs),
             // The other callers of Next without a wrapper are not known.
             (1..2, "109986496", "109986500", unknown),
         ];
@@ -4060,6 +4083,8 @@ mod tests {
         refused(&[&last], differs);
         let alone = last.replace("[5,6],5", "[0,1],0");
         assert_eq!(projected(993, &[&alone]).unwrap(), "F 993\n");
+        let unknown = alone.replace("109986496", "109986500");
+        refused(&[&unknown], differs);
     }
 
     /// Next takes no sample for fewer than two numbers (98168E8), both choices start at 0 (30666A0,
@@ -4713,6 +4738,10 @@ mod tests {
                 "ends without the add54",
             );
         }
+        let mut other = rows;
+        let nothing = rows[5].replace(r#"114560",1,"#, r#"114560",0,"#);
+        other[5] = &nothing;
+        refused(&other, "seq 1028565 castEnd: expected the end of a cast");
     }
 
     #[test]
@@ -4814,6 +4843,19 @@ mod tests {
             let rows = rows.filter(|(at, _)| !missing.contains(at));
             refused(&rows.map(|(_, &row)| row).collect::<Vec<_>>(), expected);
         }
+    }
+
+    /// 3064448: a group hears of its children, not of itself.
+    #[test]
+    fn a_group_is_no_child_of_its_own() {
+        let rows = [
+            r#"[83693,0,1621,3,"sp52",20,"0x2000000000"]"#,
+            r#"[87715,0,1650,5,"castSlot",20,0,34,9,[],"ActiveBuffAbility"]"#,
+            r#"[87724,0,1650,5,"castSlot",20,0,35,10,[],"AnimatedActionToTargetAbility"]"#,
+            r#"[87732,0,1650,5,"castSlot",20,0,33,11,[],"AbilityParallelGroup"]"#,
+            r#"[87923,0,1651,7,"child57",20,33,"AbilityParallelGroup",33,0,0,2]"#,
+        ];
+        refused(&rows, "group 33 of uid 20 hears of 33 without");
     }
 
     /// 100-p57-m battle 0, F1759 to F2359: the same skill marks UID 32.
@@ -4948,10 +4990,10 @@ mod tests {
         refused(&[rows[0], rows[2]], "seq 444620 damage");
     }
 
-    /// GetActionTarget (315CB7C) gives ModifySp the source of the node (120-r2a.4 #465871), or the target of
-    /// the modifier that its list runs for (120-r1b.9 #849222).
+    /// GetActionTarget (315CB7C) gives ModifySp what the `_targetType` of the template says: the source of the
+    /// node for `puzzle_t_1` (120-r2a.4 #465871), the target of the modifier for `demkni_t_2` (120-r1b.9).
     #[test]
-    fn a_node_may_grant_sp_to_its_source_or_to_the_target_of_the_modifier() {
+    fn a_node_grants_sp_once_to_the_target_of_its_template() {
         let source = [
             r#"[465871,4,2970,3,"list57",465871,0,4,0,"projectile_chr_puzzle_1",650,645,647,0,281,650,53966532]"#,
             r#"[465872,4,2970,3,"node57",465871,0,"ApplyDamage",70,1,63,645,647]"#,
@@ -4975,58 +5017,33 @@ mod tests {
             r#"[849240,9,1529,3,"return57",849225,1,1]"#,
         ];
         assert_eq!(projected(2970, &source).unwrap(), "F 2970\n");
-        assert_eq!(projected(1529, &modified).unwrap(), "F 1529\n");
-        for (rows, changes) in [
-            (
-                source,
-                &[
-                    (
-                        6,
-                        r#""sp52",645"#,
-                        r#""sp52",646"#,
-                        7,
-                        r#""damage",645"#,
-                        r#""damage",646"#,
-                    ),
-                    (7, r#""0",645"#, r#""0",647"#, 7, "", ""),
-                ][..],
-            ),
-            (
-                modified,
-                &[
-                    (
-                        6,
-                        r#""sp52",1684"#,
-                        r#""sp52",1685"#,
-                        7,
-                        r#""damage",1684"#,
-                        r#""damage",1685"#,
-                    ),
-                    (1, "ApplyHeal", "IsHeal", 1, "", ""),
-                    (1, "1693,1684]", "1692,1684]", 1, "", ""),
-                    (3, "849225,849222", "849225,0", 3, "", ""),
-                    (7, r#""0",1693"#, r#""0",1684"#, 7, "", ""),
-                ][..],
-            ),
-        ] {
-            for &(i, from, to, j, also, then) in changes {
-                let mut rows = rows.map(String::from);
-                for (at, from, to) in [(i, from, to), (j, also, then)] {
-                    let other = rows[at].replacen(from, to, 1);
-                    assert!(from.is_empty() || other != rows[at], "{from}");
-                    rows[at] = other;
-                }
-                refused(
-                    &rows.each_ref().map(String::as_str),
-                    "damage: target type 1",
-                );
-            }
-        }
+        let damage = "damage: target type 1";
+        refused(&modified, damage);
+        let again = source[7].replace("465884", "465885");
+        let last = source[8].replace("465885", "465886");
+        refused(&[&source[..8], &[&again, &last]].concat(), damage);
+        let wrong = unrefused(
+            &source,
+            &[
+                // The target of the node, a third unit, and another source.
+                (6..8, ",645,\"", ",647,\"", damage),
+                (6..8, ",645,\"", ",646,\"", damage),
+                (7..8, r#""0",645"#, r#""0",647"#, damage),
+                // Another template, or a list that is of no buff.
+                (3..4, "puzzle_t_1", "demkni_t_2", damage),
+                (3..4, "465871,1,14", "465871,2,14", damage),
+                (8..9, "2,1]", "2,0]", damage),
+                (6..7, "2970,3", "2969,3", damage),
+                (5..6, "2,1,1]", "2,1,0]", "expected whether the node"),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
     }
 
-    /// TriggerAbility 3302554: _ownerType can name the source, which casts at the target (120-r2b.8).
+    /// TriggerAbility 3302554: _ownerType can name the source, but nothing tells which for the list of a
+    /// projectile (120-r2b.8).
     #[test]
-    fn a_node_may_let_its_source_cast() {
+    fn a_node_lets_only_its_target_cast() {
         let rows = [
             r#"[1104391,8,1773,7,"node57",1104390,0,"TriggerAbility",32,1,63,1391,1396]"#,
             r#"[1104392,8,1773,7,"gate57",1104390,0,1,1]"#,
@@ -5034,20 +5051,28 @@ mod tests {
             r#"[1104394,8,1773,7,"cast",105,"RangedAttack",1391,1396,1,1,1773,"0"]"#,
             r#"[1104395,8,1773,7,"return57",1104390,0,1]"#,
         ];
-        assert_eq!(
-            projected(1773, &rows).unwrap(),
-            "F 1773\n7 cast 1391 1396 0\n"
-        );
-        let third = rows[2].replace("1391", "1392");
         refused(
-            &[rows[0], rows[1], &third, rows[3], rows[4]],
-            "ability 105 of uid 1392 casts within seq 1104391 of uid 1396",
-        );
-        let child = r#"[1104391,8,1773,7,"child57",1396,99,"AbilityParallelGroupX",98,0,1,0]"#;
-        refused(
-            &[&[child], &rows[2..4]].concat(),
+            &rows,
             "ability 105 of uid 1391 casts within seq 1104391 of uid 1396",
         );
+        let own = rows[0].replace("1391,1396]", "1396,1391]");
+        let own = [&own, rows[1], rows[2], rows[3], rows[4]];
+        assert_eq!(
+            projected(1773, &own).unwrap(),
+            "F 1773\n7 cast 1391 1396 0\n"
+        );
+        // A cast is that of its own slot.
+        let slot = "expected the slot of this cast";
+        let wrong = unrefused(
+            &own,
+            &[
+                (3..4, r#""cast",105"#, r#""cast",106"#, slot),
+                (3..4, "RangedAttack", "MeleeAttack", slot),
+                (3..4, "1391,1396", "1392,1396", slot),
+                (3..4, "1773,7", "1773,9", slot),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
     }
 
     /// ModifySp (31D6738) takes SP too, at 0 only what there is (120-r1a.8 #687746 and #687832).
@@ -5233,7 +5258,7 @@ mod tests {
 
     /// 120-r1a.2: the attack that a random group chooses can be a group, whose children start first.
     #[test]
-    fn a_random_attack_can_be_a_parallel_group() {
+    fn a_random_attack_that_is_a_parallel_group_is_refused() {
         const NESTED: [&str; 27] = [
             r#"[110382,2,1769,3,"castSlot",275,0,142,42,[],"RangedAttack"]"#,
             r#"[110383,2,1769,3,"cast",142,"RangedAttack",275,286,1,1,1769,"9019430912"]"#,
@@ -5263,28 +5288,12 @@ mod tests {
             r#"[112999,2,1895,7,"child57",275,147,"AbilityParallelGroup",149,0,0,1]"#,
             r#"[113010,2,1895,7,"childOut57",275,147,"AbilityParallelGroup",149,0,0,0]"#,
         ];
-        let written = projected(1895, &NESTED).unwrap();
-        assert_eq!(written.matches(" cast 275 286").count(), 4, "{written}");
-        assert_eq!(written.matches("effect 275 286").count(), 2, "{written}");
-        let beside = "uid 275 casts a skill beside another";
-        let wrong = unrefused(
-            &NESTED,
-            &[
-                // Without the random group nothing has chosen it.
-                (5..6, r#""castSlot""#, r#""gone""#, beside),
-                (5..6, "1769,3", "1769,5", beside),
-                (4..5, r#""castSlot""#, r#""gone""#, beside),
-                // Each child has a cast, and its end is heard by this group.
-                (3..4, "1,1,1769", "1,0,0", beside),
-                (10..11, "141,", "140,", beside),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
+        refused(&NESTED, "uid 275 casts a skill beside another");
     }
 
     /// 120-r2b.2: the attack that a skill registers in the place of another can be a group.
     #[test]
-    fn a_replaced_attack_can_be_a_parallel_group() {
+    fn a_replaced_attack_that_is_a_parallel_group_is_refused() {
         let rows = [
             r#"[262700,2,2200,3,"sp52",222,"0x300000000"]"#,
             r#"[262760,2,2213,3,"sp52",222,"0x0"]"#,
@@ -5304,31 +5313,7 @@ mod tests {
             r#"[262868,2,2222,7,"effect",167,222,211]"#,
             r#"[262990,2,2234,7,"child57",222,165,"AbilityParallelGroup",167,0,0,1]"#,
         ];
-        let written = projected(2234, &rows).unwrap();
-        assert_eq!(written.matches(" cast 222 211").count(), 2, "{written}");
-        assert!(written.contains("7 effect 222 211"), "{written}");
-        let other = "ability 166 of uid 222 casts, expected its replaced attack to be Some(165)";
-        let wrong = unrefused(
-            &rows,
-            &[
-                (
-                    16..17,
-                    r#""child57""#,
-                    r#""gone""#,
-                    "casts, expected its replaced attack",
-                ),
-                (11..12, r#""castSlot""#, r#""gone""#, other),
-                (11..12, "165,37", "164,37", other),
-                (
-                    9..10,
-                    r#""castSlot""#,
-                    r#""gone""#,
-                    "casts, expected its replaced attack",
-                ),
-                (10..11, "1,2213,", "0,0,", other),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
+        refused(&rows, "casts, expected its replaced attack to be Some(165)");
     }
 
     /// SwitchMode detaches a selected attack that still casts, which then never ends (120-r2a.5).
@@ -5359,9 +5344,9 @@ mod tests {
         refused(&[&rows[..4], &[end], &rows[4..]].concat(), missing);
     }
 
-    /// 120-r2a.6 and 120-r2b.6: two more nodes cast what belongs to no skill.
+    /// 120-r2a.6 and 120-r2b.6: two more nodes cast, at others or with a parallel group.
     #[test]
-    fn a_node_can_cast_at_selected_targets_or_an_enemy_skill() {
+    fn a_cast_within_another_class_of_node_is_not_explained() {
         let selects = [
             r#"[597621,6,3155,7,"node57",597620,0,"TriggerAbilityUseSelector",79,1,63,907,885]"#,
             r#"[597622,6,3155,7,"gate57",597620,0,1,1]"#,
@@ -5382,107 +5367,19 @@ mod tests {
             r#"[727551,6,2908,7,"childOut57",846,220,"AbilityParallelGroup",223,0,0,4]"#,
             r#"[727552,6,2908,7,"castEnd",223,846,0,0,"4096",1,"0"]"#,
         ];
-        assert!(projected(3155, &selects).unwrap().contains("cast 907 882"));
-        assert_eq!(
-            projected(2908, &enemy)
-                .unwrap()
-                .matches("cast 846 846")
-                .count(),
-            2
-        );
-        let wrong = [
-            unrefused(
-                &selects,
-                &[
-                    (0..1, "907,885]", "908,885]", "casts within seq 597621"),
-                    (0..1, "TriggerAbilityUse", "FindUse", "does not end"),
-                ],
-            ),
-            unrefused(
-                &enemy,
-                &[
-                    (0..1, "846,846]", "847,847]", "casts within seq 724880"),
-                    (
-                        0..1,
-                        "TriggerEnemySkill",
-                        "LogEnemySkill",
-                        "casts without its group",
-                    ),
-                ],
-            ),
-        ];
-        assert_eq!(wrong.concat(), [""; 0]);
+        refused(&selects, "does not end");
+        refused(&enemy, "casts without its group");
     }
 
-    /// 120-r1b.8: what the end of one child starts detaches the group, which still hears of the other one.
+    /// AbilityRandomGroup._SelectAbilityForRandomWithConfigurableProb (30667B8), 120-r1b.2: all of its real
+    /// draws choose a parallel group, which has no cast to compare.
     #[test]
-    fn a_detached_group_hears_of_its_other_child() {
-        let rows = [
-            r#"[110382,2,1769,3,"castSlot",275,0,142,42,[],"RangedAttack"]"#,
-            r#"[110383,2,1769,3,"cast",142,"RangedAttack",275,286,1,1,1769,"9019430912"]"#,
-            r#"[110384,2,1769,3,"castSlot",275,0,143,43,[],"RangedAttack"]"#,
-            r#"[110386,2,1769,3,"cast",143,"RangedAttack",275,286,1,1,1769,"9019430912"]"#,
-            r#"[110387,2,1769,3,"castSlot",275,0,141,44,[],"AbilityParallelGroup"]"#,
-            r#"[110388,2,1769,3,"castSlot",275,0,137,51,["attack"],"AbilityRandomGroup"]"#,
-            r#"[111635,2,1832,7,"child57",275,141,"AbilityParallelGroup",142,0,0,2]"#,
-            r#"[111636,2,1832,7,"childOut57",275,141,"AbilityParallelGroup",142,0,0,1]"#,
-            r#"[111637,2,1832,7,"castEnd",142,275,0,0,"8192",1,"0"]"#,
-            r#"[111640,2,1832,7,"abilityIn","DoDetach",275,137,51,0,1,"8192"]"#,
-            r#"[111641,2,1832,7,"abilityIn","DoDetach",275,141,44,0,1,"8192"]"#,
-            r#"[111642,2,1832,7,"abilityIn","DoDetach",275,143,43,0,0,"8192"]"#,
-            r#"[111650,2,1832,7,"child57",275,141,"AbilityParallelGroup",143,0,0,1]"#,
-            r#"[111661,2,1832,7,"childOut57",275,141,"AbilityParallelGroup",143,0,0,0]"#,
-            r#"[111662,2,1832,7,"castEnd",143,275,0,0,"8192",1,"0"]"#,
-        ];
-        let written = projected(1832, &rows).unwrap();
-        assert_eq!(written.matches("cast_end 275 0").count(), 2, "{written}");
-        let alone = "group 141 of uid 275 hears of 143 without their casts";
-        let wrong = unrefused(
-            &rows,
-            &[
-                (10..11, "1832,7", "1831,7", alone),
-                (11..12, "0,0,", "0,1,", alone),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
-    }
-
-    /// AbilityRandomGroup._SelectAbilityForRandomWithConfigurableProb (30667B8), 120-r1b.2.
-    #[test]
-    fn a_weighted_choice_of_an_attack_has_no_record() {
+    fn a_weighted_choice_of_an_attack_is_refused() {
         let rows = [
             r#"[278798,2,887,3,"rng",0,"Sample",[],[1076101212,1070727214],226066192,[],0,1]"#,
             r#"[278799,2,887,3,"rng",0,"NextDouble",[],[1076101212,1070727214],62097728,[],0,1]"#,
-            r#"[278800,2,887,3,"castSlot",465,0,143,42,[],"RangedAttack"]"#,
-            r#"[278801,2,887,3,"cast",143,"RangedAttack",465,464,1,1,887,"9019430912"]"#,
-            r#"[278802,2,887,3,"castSlot",465,0,144,43,[],"RangedAttack"]"#,
-            r#"[278804,2,887,3,"cast",144,"RangedAttack",465,464,1,1,887,"9019430912"]"#,
-            r#"[278805,2,887,3,"castSlot",465,0,142,44,[],"AbilityParallelGroup"]"#,
-            r#"[278806,2,887,3,"castSlot",465,0,138,51,["attack"],"AbilityRandomGroup"]"#,
         ];
-        let records = |rows: &[String]| {
-            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-            let battle = sample(950, &rows).unwrap();
-            draw_records(&battle, |_| true)
-                .map(|records| records.len())
-                .map_err(|e| e.to_string())
-        };
-        assert_eq!(records(&rows.map(String::from)), Ok(0));
-        for (at, from, to) in [
-            (7, "AbilityRandomGroup", "AbilitySelectableGroup"),
-            (7, "465,0,138", "466,0,138"),
-            (7, "887,3", "887,5"),
-            (2, "278800", "278797"),
-            (2, "castSlot", "gone"),
-            (1, "62097728", "62097732"),
-            (1, "[],0,1", r#"["Range:1"],0,1"#),
-            (0, "[],0,1", r#"["Range:1"],0,1"#),
-        ] {
-            let mut other = rows.map(String::from);
-            other[at] = rows[at].replacen(from, to, 1);
-            assert_ne!(other[at], rows[at]);
-            assert!(records(&other).is_err(), "{from} -> {to}");
-        }
+        refused(&rows, "seq 278798 rng: a draw for something");
     }
 
     /// SummonEnemiesFollowMyRoute and its coroutine (120-r1b.6, F1166 and F1167).
@@ -5551,6 +5448,15 @@ mod tests {
             assert_ne!(other[at], rows[at]);
             assert!(run(&other).is_err(), "{at}: {from} -> {to}");
         }
+        // The node has returned before the draw, or does not run.
+        let mut returned = rows.clone();
+        returned.swap(5, 6);
+        returned.swap(4, 5);
+        returned.swap(3, 4);
+        assert!(run(&returned).is_err());
+        let mut stopped = rows;
+        stopped[2] = stopped[2].replace("2,1,1", "2,1,0");
+        assert!(run(&stopped).is_err());
     }
 
     /// 120-r2a.1 and 120-r1a.8: a battle can end before a cast does.
@@ -5694,31 +5600,16 @@ mod tests {
         assert!(convert(&b, &case, &troop).is_err());
     }
 
-    /// 120-r1b.6: ApplyModifier refuses the SP of a unit that has left, and so does the node (31D6A90).
+    /// 120-r1b.6: ApplyModifier refuses these SP (31D6A90), but no row tells why.
     #[test]
-    fn a_node_can_fail_to_grant_sp() {
+    fn a_node_that_fails_to_grant_sp_is_refused() {
         let rows = [
             r#"[556126,6,3240,5,"node57",556125,0,"ModifySp",148,1,63,1073,1073]"#,
             r#"[556127,6,3240,5,"gate57",556125,0,1,1]"#,
             r#"[556128,6,3240,5,"damage",1073,"7322919239680","0",1073,"38654705664",1,1,0,0,"38654705664","38654705664",0,"0",0,"7322919239680","0"]"#,
             r#"[556129,6,3240,5,"return57",556125,0,0]"#,
         ];
-        assert_eq!(
-            projected(3240, &rows).unwrap(),
-            "F 3240\n5 cancel 1073 1073 0\n"
-        );
-        let damage = "seq 556128 damage: target type 1";
-        let wrong = unrefused(
-            &rows,
-            &[
-                (3..4, "0,0]", "0,1]", damage),
-                (3..4, r#""return57""#, r#""gone""#, damage),
-                (2..3, r#"0,"0",0"#, r#"0,"4294967296",0"#, damage),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
-        let written = r#"[556127,6,3240,5,"sp52",1073,"0x900000000"]"#;
-        refused(&[rows[0], written, rows[2], rows[3]], damage);
+        refused(&rows, "seq 556128 damage: target type 1");
     }
 
     /// 120-r2a.5: SwitchMode restarts the state in which the payment has found its unit.
@@ -5744,6 +5635,7 @@ mod tests {
             &[
                 (4..5, "2,-1", "2,1", unpaid),
                 (5..6, "-1,2", "-1,1", unpaid),
+                (5..6, r#""state""#, r#""gone""#, unpaid),
                 (4..6, "792", "793", unpaid),
             ],
         );
@@ -5937,7 +5829,7 @@ mod tests {
     #[test]
     fn a_modifier_that_is_neither_hp_nor_a_skill_payment_is_refused_by_its_type() {
         // DoApplyModifier writes only HP, SP and EP (27C2934).
-        for kind in [2, 3, 4, 6, 7, 8] {
+        for kind in 2..=8 {
             let other = ELEMENT_LOSS.replace(",5,2,", &format!(",{kind},2,"));
             let expected = format!("seq 232875 damage: target type {kind}, expected HP (0)");
             refused(&[&other], &expected);
@@ -5960,6 +5852,11 @@ mod tests {
             let rows = [SKILL[0], &other, SKILL[2], SKILL[3], SKILL[4]];
             refused(&rows, "seq 46351 damage: target type 1");
         }
+        for (of, to) in [("965,5", "964,5"), ("965,5", "965,3")] {
+            let stale = SKILL[2].replace(of, to);
+            let rows = [SKILL[0], SKILL[1], &stale, SKILL[3], SKILL[4]];
+            refused(&rows, "seq 46351 damage: target type 1");
+        }
         let short = SKILL[0].replace("0x28", "0x27");
         let rows = [&short, SKILL[1], SKILL[2], SKILL[3], SKILL[4]];
         refused(&rows, "seq 46351 damage: target type 1");
@@ -5968,65 +5865,13 @@ mod tests {
     /// 60-p53 battle 1.
     const ELEMENT_LOSS: &str = r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-424729304106",0,"9882719834400","0"]"#;
 
-    /// 27C267C-2704: the row of a loss of EP has the HP that ApplyModifier has met and left.
+    /// A shield that takes a hit (27C2554-25F4) and a loss of EP (27C2AF8) would have the same record.
     #[test]
-    fn a_loss_of_ep_is_a_damage_with_the_hp_around_it() {
-        assert_eq!(
-            projected(844, &[ELEMENT_LOSS]).unwrap(),
-            "F 844\n7 damage 84 88 9882719834400 424729304106 -424729304106 9882719834400\n"
-        );
-        // At an immune unit it returns 0 before the write (27C2684).
+    fn a_loss_of_ep_is_refused_applied_or_not() {
         let immune = ELEMENT_LOSS.replace(r#"1,"-424729304106",0,"98"#, r#"0,"0",0,"98"#);
-        assert_eq!(
-            projected(844, &[&immune]).unwrap(),
-            "F 844\n7 cancel 84 88 0\n"
-        );
-        let differs = "seq 232875 damage: expected a loss of EP";
-        let changes = [
-            (0..1, ",5,2,", ",5,1,", differs),
-            (0..1, ",5,2,", ",5,0,", differs),
-            (0..1, r#""-424729304106""#, r#""424729304106""#, differs),
-            (0..1, r#""-424729304106""#, r#""-424729304107""#, differs),
-            (
-                0..1,
-                r#""-424729304106",0"#,
-                r#""-424729304106",1"#,
-                differs,
-            ),
-        ];
-        assert_eq!(unrefused(&[ELEMENT_LOSS], &changes), [""; 0]);
-        let changes = [
-            (0..1, r#"0,"0",0,"98"#, r#"0,"-1",0,"98"#, differs),
-            (0..1, ",5,2,", ",5,1,", differs),
-        ];
-        assert_eq!(unrefused(&[&immune], &changes), [""; 0]);
-    }
-
-    /// 27BE174-2B0: the loss that takes the last EP is cut there, and the break within the call hurts.
-    #[test]
-    fn a_loss_of_ep_changes_the_hp_only_by_a_write_within_it() {
-        let rows = [
-            r#"[232871,1,844,7,"hpIn56",84,"9882719834400","9878424867104",0,0,0,41690700]"#,
-            r#"[232872,1,844,7,"hpOut56",84,"9878424867104"]"#,
-            r#"[232873,1,844,7,"damage",84,"9882719834400","0",0,"4294967296",0,2,2,0,"4294967296","4294967296",1,"-4294967296",0,"9878424867104","0"]"#,
-            r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-4294967296",0,"9878424867104","0"]"#,
-        ];
-        assert_eq!(
-            projected(844, &rows).unwrap(),
-            "F 844\n\
-             7 damage 84 0 9882719834400 4294967296 -4294967296 9878424867104\n\
-             7 damage 84 88 9882719834400 424729304106 -4294967296 9878424867104\n"
-        );
-        let unseen = "seq 232875 damage: expected the writes of the HP within a loss of EP";
-        refused(&rows[2..], unseen);
-        refused(&rows[1..], unseen);
-        let changes = [
-            (0..2, r#"56",84"#, r#"56",85"#, unseen),
-            (0..2, "844,7", "843,7", unseen),
-            (0..1, r#""9882719834400""#, r#""9882719834401""#, unseen),
-            (1..2, r#""9878424867104""#, r#""9878424867103""#, unseen),
-        ];
-        assert_eq!(unrefused(&rows, &changes), [""; 0]);
+        for loss in [ELEMENT_LOSS, &immune] {
+            refused(&[loss], "seq 232875 damage: target type 5, expected HP (0)");
+        }
     }
 
     /// Buff.Reset 273F364 copies the key of an inline BuffData as it is. An empty one is no missing one.
@@ -6517,6 +6362,11 @@ mod tests {
         assert_eq!(
             projected(2814, &shot).unwrap(),
             "F 2814\n3 effect 1396 1396\n"
+        );
+        let returned = r#"[988030,7,2814,3,"result57",988025,1]"#;
+        refused(
+            &[&shot[..2], &[returned], &shot[2..]].concat(),
+            "takes effect without a cast",
         );
         let rows = [
             r#"[62465,1,810,5,"abilityIn","DoAttach",117,116,20,0,0,"0"]"#,
