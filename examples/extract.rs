@@ -405,20 +405,40 @@ impl Battle {
     }
 }
 
-/// _DoSpawn 2A3C808 keeps an enemy out of the list of the wave if its route is an extra one. The mark that
-/// forces it in, or that keeps an enemy of the level out, has no row.
-fn spawn_delta(b: &Battle, out: &Row) -> [i64; 9] {
+/// _DoSpawn 2A3C8AC-8EC and 2A3CAF4 put an enemy in the list of the wave if its action does not opt out and,
+/// on an extra route, only if that forces it in. Every action of a branch that can be this one must agree.
+fn spawn_delta(b: &Battle, out: &Row) -> Result<[i64; 9]> {
     let created = b.rows("CreateEnemy").iter().rev();
     let mut created = created.filter(|row| row.0.get(7) == Some(&json!(5)));
-    let route = created
-        .find(|row| row.0.get(5) == out.0.get(5))
-        .and_then(|row| row.0.get(8));
     let mut routes = b.rows("routeIndex").iter();
-    if routes.any(|row| route.is_some() && row.0.get(5) == route && row.0[6] == json!(true)) {
-        [0, 1, 0, 0, 0, 0, 0, 0, 0]
-    } else {
-        SPAWN_DELTA
+    let Some(create) = created.find(|row| row.0.get(5) == out.0.get(5)) else {
+        return Ok(SPAWN_DELTA);
+    };
+    let Some(route) = routes.find(|row| row.0.get(5) == create.0.get(8)) else {
+        return Ok(SPAWN_DELTA);
+    };
+    if *route.get(6)? == json!(false) {
+        return Ok(SPAWN_DELTA);
     }
+    let (key, index) = (create.get(6)?, route.get(7)?);
+    let level = level(b.one("StartGame")?)?;
+    let branches = level["branches"].as_object().into_iter().flatten();
+    let list = |value: &Value, field: &str| value[field].as_array().cloned().unwrap_or_default();
+    let actions = branches.flat_map(|(_, branch)| list(branch, "phases"));
+    let actions = actions.flat_map(|phase| list(&phase, "actions"));
+    // ActionType SPAWN.
+    let actions: Vec<_> = actions
+        .filter(|a| a["actionType"] == 0 && a["key"] == *key && a["routeIndex"] == *index)
+        .collect();
+    route.check(
+        *route.get(6)? == json!(true)
+            && !actions.is_empty()
+            && actions.iter().all(|a| a["forceBlockWaveInBranch"] == false),
+        format_args!(
+            "expected an action of a branch with {key} on route {index}, none forced into the wave"
+        ),
+    )?;
+    Ok([0, 1, 0, 0, 0, 0, 0, 0, 0])
 }
 
 /// The classes of `allocate` that the scheduler makes for an enemy.
@@ -538,8 +558,8 @@ fn read_run(reader: impl BufRead, first: usize, stages: &[&str]) -> Result<Vec<R
         if let Some((i, before)) = spawn_out.take_if(|_| !offset) {
             let expected = battles[i]
                 .as_ref()
-                .map_or(SPAWN_DELTA, |battle| spawn_delta(battle, &before));
-            if let Err(e) = spawn_return(&before, &row, expected) {
+                .map_or(Ok(SPAWN_DELTA), |battle| spawn_delta(battle, &before));
+            if let Err(e) = expected.and_then(|delta| spawn_return(&before, &row, delta)) {
                 battles[i] = Err(e);
             }
             if listed == Some(i) {
@@ -709,13 +729,17 @@ fn inputs(b: &Battle, case: &Value, task: &Value) -> Result<Input> {
     Ok(input)
 }
 
-/// How many token cards the level brings. _GetUniqueIdByPlayerId (2BDC26C) numbers them from 1, for they are
-/// of no player instance, unless the level has other cards of that kind.
-fn level_tokens(start: &Row) -> Result<usize> {
+fn level(start: &Row) -> Result<Value> {
     let name = format!("{}.json", start.str(5)?.to_lowercase());
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/levels");
     let text = fs::read_to_string(path.join(&name)).map_err(|e| format!("{name}: {e}"))?;
-    let level: Value = serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))?;
+    Ok(serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))?)
+}
+
+/// How many token cards the level brings. _GetUniqueIdByPlayerId (2BDC26C) numbers them from 1, for they are
+/// of no player instance, unless the level has other cards of that kind.
+fn level_tokens(start: &Row) -> Result<usize> {
+    let level = level(start)?;
     let count = |kind: &str| level["predefines"][kind].as_array().map_or(0, Vec::len);
     start.check(
         ["characterCards", "characterInsts", "tokenInsts"].map(count) == [0; 3],
@@ -3635,36 +3659,66 @@ mod tests {
         );
     }
 
-    /// 120-r1a.8 #687250 and #953975: _DoSpawn 2A3CAF4 keeps an enemy of an extra route out of the wave.
+    /// 120-r1a.8 #687250 and #953975: _DoSpawn 2A3C8AC-8EC and 2A3CAF4 keep the enemy of a branch out of the
+    /// wave, unless its action forces it in.
     #[test]
-    fn an_enemy_of_an_extra_route_counts_only_in_the_final_list() {
-        let run = |extra: bool, wave: i64| {
+    fn an_enemy_of_a_branch_counts_only_in_the_final_list() {
+        const LEVEL: &str = "Activities/ACT21side/level_act21side_05";
+        let run = |level: &str, route: &str, key: &str, wave: i64| {
+            let index = route.rsplit(',').next().unwrap();
             let rows = format!(
-                r#"[1,0,0,"pre","routeIndex",0,false,0]
-[2,0,0,"pre","routeIndex",25,{extra},{}]
-[3,0,1,7,"allocate",1908,"Enemy"]
-[4,0,1,7,"foot",1908,0,0,[0,0]]
-[5,0,1,7,"CreateEnemy",1908,"enemy_1283_sgkill",5,25,[0,0]]
-[6,0,1,7,"CreateEnemy",1908,"enemy_1283_sgkill",6,{},[0,0]]
-[7,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
-[8,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]]"#,
-                u8::from(!extra),
-                u8::from(!extra),
+                r#"[1,0,0,"pre","StartGame","{level}",1,0,"0"]
+[2,0,0,"pre","routeIndex",0,{},0]
+[3,0,0,"pre","routeIndex",25,{route}]
+[4,0,1,7,"allocate",1908,"Enemy"]
+[5,0,1,7,"foot",1908,0,0,[0,0]]
+[6,0,1,7,"CreateEnemy",1908,"{key}",5,25,[0,0]]
+[7,0,1,7,"CreateEnemy",1908,"{key}",6,{index},[0,0]]
+[8,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
+[9,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]]"#,
+                !route.starts_with("true"),
             );
             let battle = read_run(rows.as_bytes(), 0, &["a"])?.remove(0)?;
             spawn_records(&battle, |row| row.frame() > 0, &mut HashMap::new())
         };
-        let records = run(true, 12).unwrap();
+        let error = |level: &str, route: &str, key: &str, wave: i64| {
+            run(level, route, key, wave).err().map(|e| e.to_string())
+        };
+        let (enemy, other) = ("enemy_1283_sgkill", "enemy_1000_gopro");
+        let records = run(LEVEL, "true,0", enemy, 12).unwrap();
         assert!(records.iter().any(|(_, record)| matches!(
             &record.event,
             Event::Spawn { uid: 1908, route_index: 0, counts, .. }
                 if (counts.wave_enemies, counts.final_enemies) == (12, 13)
         )));
-        assert!(run(false, 13).is_ok());
-        for (extra, wave) in [(true, 13), (false, 12)] {
-            let error = run(extra, wave).err().unwrap().to_string();
-            assert!(error.contains("counts - spawnOut"), "{error}");
+        assert!(run(LEVEL, "false,1", enemy, 13).is_ok());
+        let forced = "Obt/Roguelike/ro4/level_rogue4_b-7";
+        for (level, route, key, wave, expected) in [
+            (LEVEL, "true,0", enemy, 13, "counts - spawnOut"),
+            (LEVEL, "false,1", enemy, 12, "counts - spawnOut"),
+            (
+                LEVEL,
+                "true",
+                enemy,
+                12,
+                "seq 3 routeIndex: missing field 7",
+            ),
+            (LEVEL, "true,0", other, 12, "expected an action of a branch"),
+            (LEVEL, "true,1", enemy, 12, "expected an action of a branch"),
+            (
+                forced,
+                "true,20",
+                "enemy_1430_lrrook",
+                12,
+                "expected an action of a branch",
+            ),
+        ] {
+            let error = error(level, route, key, wave).unwrap_or_default();
+            assert!(error.contains(expected), "{expected}\n{error}");
         }
+        // The probe's row of a route can be cut short.
+        let error = error(LEVEL, "0", enemy, 13).unwrap_or_default();
+        assert!(error.contains("seq 3 routeIndex"), "{error}");
     }
 
     /// The trace text between `start` and `finish_game` of a battle that ends on `frame`.
