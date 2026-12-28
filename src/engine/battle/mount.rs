@@ -4,6 +4,9 @@ use crate::engine::{InstanceId, ObjectPtr};
 use crate::entity::{Aim, MountKind};
 use crate::stage::GridPosition;
 
+#[cfg(test)]
+mod tests;
+
 impl BattleController {
     /// Entity.mapPositionV3.
     pub(crate) fn root_position(&self, id: InstanceId) -> [f32; 3] {
@@ -43,7 +46,16 @@ impl BattleController {
         let pose = unit.pose();
         let playing = unit.playback.as_ref().and_then(|play| {
             let track = play.clip.mounts.get(&kind)?;
-            track.point(play.elapsed, pose, unit.animation_face() == 2)
+            let down = unit.animation_face() == 2;
+            let face = if down { 2 } else { usize::from(pose.back) };
+            let Some((from, time, weight)) = play.mix(face) else {
+                return track.point(play.elapsed, pose, down);
+            };
+            // 27064BC/64C4, 27066DC–6714: only blend a pair of local samples, then pose once.
+            let a = from.mounts.get(&kind)?.faces[face].as_ref()?.at(time);
+            let b = track.faces[face].as_ref()?.at(play.elapsed);
+            let local = [0, 1, 2].map(|i| a[i] + weight * (b[i] - a[i]));
+            Some(track.graphic.point(local, pose))
         });
         let still = || {
             let body = unit.body.as_ref()?;

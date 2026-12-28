@@ -515,7 +515,9 @@ impl BattleController {
             };
             (clip, face, None)
         };
-        self.unit_mut(id).playback = Some(Playback {
+        let unit = self.unit_mut(id);
+        let mut next = Playback {
+            spine: unit.playback.as_mut().and_then(|old| old.spine.take()),
             by,
             queued,
             front_only,
@@ -525,7 +527,9 @@ impl BattleController {
             speed,
             elapsed: 0.,
             next: 0,
-        });
+        };
+        next.start_spine(&unit.clips, index);
+        unit.playback = Some(next);
         true
     }
     pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
@@ -536,7 +540,7 @@ impl BattleController {
             return;
         };
         play.just_handed_off = false;
-        play.elapsed += dt * play.speed;
+        play.advance(dt);
         // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.
         if play.queued.is_some() && play.elapsed >= play.face.duration {
             play.start_queued(index, play.elapsed - play.face.duration);
@@ -556,6 +560,9 @@ impl BattleController {
                 Marker::End => UnitEvent::AnimationEnd,
             };
             self.emit(event, id, arg);
+        }
+        if let Some(play) = &mut self.unit_mut(id).playback {
+            play.apply_spine(dt);
         }
     }
 }
