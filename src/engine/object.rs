@@ -207,7 +207,7 @@ impl BattleController {
     /// BattleController.RegisterBObject (RVA 0x26D9EA0) → ObjectManager.Register (RVA 0x29D5F58) →
     /// PriorityQueue.Add (RVA 0x800DCF0). NONE skips registration, not allocation (26D9F20).
     pub fn register_b_object(&mut self, id: InstanceId) {
-        if self.loading() {
+        if self.in_none_state() {
             return;
         }
         let uid = self.instance_uid(id);
@@ -221,7 +221,7 @@ impl BattleController {
 
     /// BattleController.UnregisterBObject (RVA 0x26D9F58) → ObjectManager.Unregister (RVA 0x29D6088).
     pub fn unregister_b_object(&mut self, id: InstanceId) {
-        if self.loading() {
+        if self.in_none_state() {
             return;
         }
         let objects = &mut self.object_manager.objects;
