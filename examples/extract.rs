@@ -387,7 +387,23 @@ impl Battle {
     }
 }
 
-fn spawn_return(before: &Row, row: &Row) -> Result<()> {
+/// _DoSpawn 2A3C808 keeps an enemy out of the list of the wave if its route is an extra one. The mark that
+/// forces it in, or that keeps an enemy of the level out, has no row.
+fn spawn_delta(b: &Battle, out: &Row) -> [i64; 9] {
+    let created = b.rows("CreateEnemy").iter().rev();
+    let mut created = created.filter(|row| row.0.get(7) == Some(&json!(5)));
+    let route = created
+        .find(|row| row.0.get(5) == out.0.get(5))
+        .and_then(|row| row.0.get(8));
+    let mut routes = b.rows("routeIndex").iter();
+    if routes.any(|row| route.is_some() && row.0.get(5) == route && row.0[6] == json!(true)) {
+        [0, 1, 0, 0, 0, 0, 0, 0, 0]
+    } else {
+        SPAWN_DELTA
+    }
+}
+
+fn spawn_return(before: &Row, row: &Row, expected: [i64; 9]) -> Result<()> {
     row.check(
         is_spawn_return(row)
             && row.0[1..4] == before.0[1..4]
@@ -407,8 +423,8 @@ fn spawn_return(before: &Row, row: &Row) -> Result<()> {
         })?;
     }
     row.check(
-        delta == SPAWN_DELTA,
-        format_args!("counts - spawnOut counts = {delta:?}, expected {SPAWN_DELTA:?}"),
+        delta == expected,
+        format_args!("counts - spawnOut counts = {delta:?}, expected {expected:?}"),
     )?;
     Ok(())
 }
@@ -477,7 +493,10 @@ fn read_run(reader: impl BufRead, first: usize, stages: &[&str]) -> Result<Vec<R
         }
         let listed = row.num::<usize>(1)?.checked_sub(first);
         if let Some((i, before)) = spawn_out.take() {
-            if let Err(e) = spawn_return(&before, &row) {
+            let expected = battles[i]
+                .as_ref()
+                .map_or(SPAWN_DELTA, |battle| spawn_delta(battle, &before));
+            if let Err(e) = spawn_return(&before, &row, expected) {
                 battles[i] = Err(e);
             }
             if listed == Some(i) {
@@ -1648,6 +1667,8 @@ impl<'a> UnitSkill<'a> {
                 && row.num::<u32>(7)? == INTERRUPTED
                 && (updates != 0 || row.str(9)? == row.str(11)?)
                 && interrupted_grant(b, row, uid, payment, in_battle)?.is_some_and(|time| {
+                    let permanent = time == Fp::from(-1).raw_value();
+                    let time = if permanent { INFINITY_TIME } else { time };
                     if updates == 0 {
                         time > 0 && left == time
                     } else {
@@ -1762,7 +1783,7 @@ impl<'a> UnitSkill<'a> {
     }
 
     /// A node's SP change is not a payment or refund. A refused clear still produces Cancel.
-    fn node_sp(&self, node: &Row, row: &Row, uid: u32) -> Result<()> {
+    fn node_sp(&self, b: &Battle, node: &Row, row: &Row, uid: u32) -> Result<()> {
         let [prior, before, after] = self.sp;
         let delta: i64 = row.str(17)?.parse()?;
         let applied = row.num::<u8>(16)?;
@@ -1770,6 +1791,7 @@ impl<'a> UnitSkill<'a> {
         let valid = match node.str(7)? {
             CLEAR => {
                 source == uid
+                    && node.num::<u32>(12)? == uid
                     && after == 0
                     && match applied {
                         0 => delta == 0,
@@ -1784,6 +1806,7 @@ impl<'a> UnitSkill<'a> {
                     && before > after
                     && prior.checked_add(delta) == Some(after);
                 node.num::<u32>(11)? == source
+                    && receives(b, node, uid)?
                     && row.num::<u8>(11)? == 1
                     && applied == 1
                     && delta >= 0
@@ -1795,13 +1818,34 @@ impl<'a> UnitSkill<'a> {
             }
             _ => false,
         };
-        (valid
-            && node.at() == row.at()
-            && node.num::<u32>(12)? == uid
-            && row.num::<u32>(MODIFIED)? == SP)
+        (valid && node.at() == row.at() && row.num::<u32>(MODIFIED)? == SP)
             .then_some(())
             .ok_or_else(|| unexplained(row))
     }
+}
+
+/// Whether GetActionTarget (315CB7C) can give this ModifySp the unit: as the target or the source of the
+/// node, or as the target of the modifier whose events its list hears, which an outer node still applies.
+fn receives(b: &Battle, node: &Row, uid: u32) -> Result<bool> {
+    if [node.num(11)?, node.num(12)?].contains(&uid) {
+        return Ok(true);
+    }
+    let lists = b.rows("list57");
+    let Ok(at) = lists.binary_search_by_key(&node.num(5)?, Row::seq) else {
+        return Ok(false);
+    };
+    let (list, outer) = (&lists[at], lists[at].get(6)?);
+    let mut nodes = b.rows("node57").iter().rev();
+    let applies = nodes.find(|row| row.seq() < list.seq() && row.0.get(5) == Some(outer));
+    Ok(applies.is_some_and(|row| {
+        let name = row.0.get(5..7);
+        let returned = |end: &Row| end.seq() < list.seq() && end.0.get(5..7) == name;
+        row.at() == node.at()
+            && matches!(row.str(7), Ok("ApplyDamage" | "ApplyHeal"))
+            && row.0.get(11) == node.0.get(11)
+            && row.0.get(12) == Some(&json!(uid))
+            && !b.rows("return57").iter().any(returned)
+    }))
 }
 
 /// The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as long
@@ -1866,7 +1910,10 @@ impl<'a> Calls<'a> {
         self.0.last().map_or(Ok(false), |&(call, own)| {
             let at = call.seq();
             let text = format!("ability {ability} of uid {uid} casts within seq {at} of uid {own}");
-            row.check(uid == own, text).map(|()| true)
+            // Its _ownerType can be the source, which casts at the target (3302554).
+            let source = || Ok::<_, Box<dyn Error>>(call.num::<u32>(11)? == uid);
+            let own = uid == own || call.str(7)? == "TriggerAbility" && source()?;
+            row.check(own, text).map(|()| true)
         })
     }
 
@@ -2105,7 +2152,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 let uid = row.num(5)?;
                 let unit = units.entry(uid).or_default();
                 if let Some(node) = calls.sp_node() {
-                    unit.node_sp(node, row, uid)?;
+                    unit.node_sp(b, node, row, uid)?;
                 } else {
                     records.extend(unit.pay(row, uid)?);
                 }
@@ -2466,9 +2513,10 @@ fn spawn_records(
     let mut levels = HashSet::new();
     for row in b.rows("routeIndex") {
         let (id, index): (i64, usize) = (row.num(5)?, row.num(7)?);
+        let extra = row.get(6)?.as_bool();
         row.check(
-            row.get(6)? == &json!(false) && !routes.contains_key(&id) && levels.insert(index),
-            "routeIndex must map a unique route to a unique non-extra level index",
+            extra.is_some() && !routes.contains_key(&id) && levels.insert((extra, index)),
+            "routeIndex must map a unique route to a unique index of the level or extra routes",
         )?;
         routes.insert(id, index);
     }
@@ -3188,7 +3236,9 @@ mod tests {
         let counts = [i64::MAX, 0, 0, 0, 0, 0, 0, 0, 0];
         let before = row(json!([1, 0, 1, 1, "spawnOut", 7, counts]));
         let after = resume(2, [i64::MIN, 1, 0, 0, 0, 0, 0, 0, 0]);
-        let error = spawn_return(&before, &after).unwrap_err().to_string();
+        let error = spawn_return(&before, &after, SPAWN_DELTA)
+            .unwrap_err()
+            .to_string();
         assert!(
             error.contains("seq 2 iterOut") && error.contains("overflow"),
             "{error}"
@@ -3233,6 +3283,38 @@ mod tests {
             error.contains("Enemy allocation") && error.contains("uid 7"),
             "{error}"
         );
+    }
+
+    /// 120-r1a.8 #687250 and #953975: _DoSpawn 2A3CAF4 keeps an enemy of an extra route out of the wave.
+    #[test]
+    fn an_enemy_of_an_extra_route_counts_only_in_the_final_list() {
+        let run = |extra: bool, wave: i64| {
+            let rows = format!(
+                r#"[1,0,0,"pre","routeIndex",0,false,0]
+[2,0,0,"pre","routeIndex",25,{extra},{}]
+[3,0,1,7,"allocate",1908,"Enemy"]
+[4,0,1,7,"foot",1908,0,0,[0,0]]
+[5,0,1,7,"CreateEnemy",1908,"enemy_1283_sgkill",5,25,[0,0]]
+[6,0,1,7,"CreateEnemy",1908,"enemy_1283_sgkill",6,{},[0,0]]
+[7,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
+[8,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]]"#,
+                u8::from(!extra),
+                u8::from(!extra),
+            );
+            let battle = read_run(rows.as_bytes(), 0, &["a"])?.remove(0)?;
+            spawn_records(&battle, |row| row.frame() > 0, &mut HashMap::new())
+        };
+        let records = run(true, 12).unwrap();
+        assert!(records.iter().any(|(_, record)| matches!(
+            &record.event,
+            Event::Spawn { uid: 1908, route_index: 0, counts, .. }
+                if (counts.wave_enemies, counts.final_enemies) == (12, 13)
+        )));
+        assert!(run(false, 13).is_ok());
+        for (extra, wave) in [(true, 13), (false, 12)] {
+            let error = run(extra, wave).err().unwrap().to_string();
+            assert!(error.contains("counts - spawnOut"), "{error}");
+        }
     }
 
     /// The trace text between `start` and `finish_game` of a battle that ends on `frame`.
@@ -4200,6 +4282,44 @@ mod tests {
         refused(&nested, "ends without the add54");
     }
 
+    /// 120-r2b.7: a permanent grant whose OnStart switches the mode cuts the cast that brings it.
+    #[test]
+    fn a_permanent_grant_can_interrupt_its_cast() {
+        let rows = [
+            r#"[1028500,7,3252,7,"sp52",1217,"0x5000000000"]"#,
+            r#"[1028501,7,3252,7,"castSlot",1217,0,155,26,[],"ActiveBuffAbility"]"#,
+            r#"[1028502,7,3252,7,"sp52",1217,"0x0"]"#,
+            r#"[1028503,7,3252,7,"damage",1217,"10110353005376","0",1217,"343597383680",1,2,0,0,"343597383680","343597383680",1,"-343597383680",0,"10110353005376","0"]"#,
+            r#"[1028558,7,3253,7,"buff56","OnStart",1,1217,1217,1217,0,"huang_s_2_switch","huang_s_2_switch","-4294967296","-4294967296"]"#,
+            r#"[1028565,7,3253,7,"castEnd",155,1217,1,0,"773093970114560",1,"773093970114560"]"#,
+            r#"[1028574,7,3253,7,"add54",1,1217,1217,"huang_s_2_switch","huang_s_2_switch","-4294967296","-4294967296",1,1217]"#,
+        ];
+        assert_eq!(
+            projected(3253, &rows).unwrap(),
+            "F 3252\n7 skill 1217 343597383680\n\
+             F 3253\n7 cast_end 1217 1 773093970114560 773093970114560\n\
+             7 buff_on 1217 1 1217 huang_s_2_switch\n"
+        );
+        refused(&rows[..6], "ends without the add54");
+        for (at, from, to) in [
+            (&[4, 6][..], "-4294967296", "-8589934592"),
+            (&[4], "OnStart", "OnEnable"),
+            (&[5], "155,1217,1", "155,1217,0"),
+            (&[5], "773093970114560", "64281344000"),
+            (&[6], "1,1217]", "1,1218]"),
+        ] {
+            let mut other = rows.map(String::from);
+            for &i in at {
+                other[i] = rows[i].replace(from, to);
+                assert_ne!(other[i], rows[i]);
+            }
+            refused(
+                &other.each_ref().map(String::as_str),
+                "ends without the add54",
+            );
+        }
+    }
+
     #[test]
     fn permanent_grant_requires_the_infinite_timer_and_its_own_payment() {
         let rows = [
@@ -4431,6 +4551,108 @@ mod tests {
         let stopped = rows[2].replace(r#"1,"4294967296",0"#, r#"1,"0",0"#);
         assert_eq!(projected(1515, &[rows[0], &stopped]).unwrap(), "F 1515\n");
         refused(&[rows[0], rows[2]], "seq 444620 damage");
+    }
+
+    /// GetActionTarget (315CB7C) gives ModifySp the source of the node (120-r2a.4 #465871), or the target of
+    /// the modifier that its list runs for (120-r1b.9 #849222).
+    #[test]
+    fn a_node_may_grant_sp_to_its_source_or_to_the_target_of_the_modifier() {
+        let source = [
+            r#"[465871,4,2970,3,"list57",465871,0,4,0,"projectile_chr_puzzle_1",650,645,647,0,281,650,53966532]"#,
+            r#"[465872,4,2970,3,"node57",465871,0,"ApplyDamage",70,1,63,645,647]"#,
+            r#"[465873,4,2970,3,"gate57",465871,0,1,1]"#,
+            r#"[465874,4,2970,3,"list57",465874,465871,1,14,"puzzle_t_1",513,645,647,513,281,650,41196724]"#,
+            r#"[465881,4,2970,3,"node57",465874,2,"ModifySp",73,1,63,645,647]"#,
+            r#"[465882,4,2970,3,"gate57",465874,2,1,1]"#,
+            r#"[465883,4,2970,3,"sp52",645,"0x200000000"]"#,
+            r#"[465884,4,2970,3,"damage",645,"7988639170560","0",645,"8589934592",1,1,0,0,"8589934592","8589934592",1,"8589934592",0,"7988639170560","0"]"#,
+            r#"[465885,4,2970,3,"return57",465874,2,1]"#,
+        ];
+        let modified = [
+            r#"[849222,9,1529,3,"list57",849222,0,4,0,"projectile_chr_quercu_s2",1707,1693,1684,0,166,1707,53966532]"#,
+            r#"[849223,9,1529,3,"node57",849222,0,"ApplyHeal",60,1,63,1693,1684]"#,
+            r#"[849224,9,1529,3,"gate57",849222,0,1,1]"#,
+            r#"[849225,9,1529,3,"list57",849225,849222,1,8,"demkni_t_2",2249,1693,1693,2249,166,1707,41196724]"#,
+            r#"[849229,9,1529,3,"node57",849225,1,"ModifySp",62,1,63,1693,1693]"#,
+            r#"[849230,9,1529,3,"gate57",849225,1,1,1]"#,
+            r#"[849238,9,1529,3,"sp52",1684,"0x100000000"]"#,
+            r#"[849239,9,1529,3,"damage",1684,"6455834027581","0",1693,"4294967296",1,1,0,0,"4294967296","4294967296",1,"4294967296",0,"6455834027581","0"]"#,
+            r#"[849240,9,1529,3,"return57",849225,1,1]"#,
+        ];
+        assert_eq!(projected(2970, &source).unwrap(), "F 2970\n");
+        assert_eq!(projected(1529, &modified).unwrap(), "F 1529\n");
+        for (rows, changes) in [
+            (
+                source,
+                &[
+                    (
+                        6,
+                        r#""sp52",645"#,
+                        r#""sp52",646"#,
+                        7,
+                        r#""damage",645"#,
+                        r#""damage",646"#,
+                    ),
+                    (7, r#""0",645"#, r#""0",647"#, 7, "", ""),
+                ][..],
+            ),
+            (
+                modified,
+                &[
+                    (
+                        6,
+                        r#""sp52",1684"#,
+                        r#""sp52",1685"#,
+                        7,
+                        r#""damage",1684"#,
+                        r#""damage",1685"#,
+                    ),
+                    (1, "ApplyHeal", "IsHeal", 1, "", ""),
+                    (1, "1693,1684]", "1692,1684]", 1, "", ""),
+                    (3, "849225,849222", "849225,0", 3, "", ""),
+                    (7, r#""0",1693"#, r#""0",1684"#, 7, "", ""),
+                ][..],
+            ),
+        ] {
+            for &(i, from, to, j, also, then) in changes {
+                let mut rows = rows.map(String::from);
+                for (at, from, to) in [(i, from, to), (j, also, then)] {
+                    let other = rows[at].replacen(from, to, 1);
+                    assert!(from.is_empty() || other != rows[at], "{from}");
+                    rows[at] = other;
+                }
+                refused(
+                    &rows.each_ref().map(String::as_str),
+                    "damage: target type 1",
+                );
+            }
+        }
+    }
+
+    /// TriggerAbility 3302554: _ownerType can name the source, which casts at the target (120-r2b.8).
+    #[test]
+    fn a_node_may_let_its_source_cast() {
+        let rows = [
+            r#"[1104391,8,1773,7,"node57",1104390,0,"TriggerAbility",32,1,63,1391,1396]"#,
+            r#"[1104392,8,1773,7,"gate57",1104390,0,1,1]"#,
+            r#"[1104393,8,1773,7,"castSlot",1391,1,105,15,[],"RangedAttack"]"#,
+            r#"[1104394,8,1773,7,"cast",105,"RangedAttack",1391,1396,1,1,1773,"0"]"#,
+            r#"[1104395,8,1773,7,"return57",1104390,0,1]"#,
+        ];
+        assert_eq!(
+            projected(1773, &rows).unwrap(),
+            "F 1773\n7 cast 1391 1396 0\n"
+        );
+        let third = rows[2].replace("1391", "1392");
+        refused(
+            &[rows[0], rows[1], &third, rows[3], rows[4]],
+            "ability 105 of uid 1392 casts within seq 1104391 of uid 1396",
+        );
+        let child = r#"[1104391,8,1773,7,"child57",1396,99,"AbilityParallelGroupX",98,0,1,0]"#;
+        refused(
+            &[&[child], &rows[2..4]].concat(),
+            "ability 105 of uid 1391 casts within seq 1104391 of uid 1396",
+        );
     }
 
     /// 100-p57-k: ClearCharacterSp of an operator without a skill.
