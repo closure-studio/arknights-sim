@@ -82,14 +82,13 @@ impl BattleController {
         force: bool,
     ) -> bool {
         let (before, amount) = (self.unit(id).hp, modifier.value());
-        let ep_loss = modifier.is_element_damage();
         let applied =
             self.admit_modifier(id, modifier, force) && self.write_modifier(id, modifier, force);
         // Read again (27AA23C).
         if applied && !modifier.has(Modifier::SKIP_MODIFIER_EVENT) {
             self.applied_modifier(id, modifier);
         }
-        self.record_modifier(id, before, amount, modifier, applied, ep_loss);
+        self.record_modifier(id, before, amount, modifier, applied);
         applied
     }
 
@@ -257,7 +256,8 @@ impl BattleController {
         }
     }
 
-    /// An applied EP loss reports its own delta (27C2AF8), but HP brackets the entire call, including a break.
+    /// The rows of a modifier as its call ends: one for each of the HP, with those that it began with and
+    /// those that it leaves, and one more for any that has not been applied.
     fn record_modifier(
         &mut self,
         id: InstanceId,
@@ -265,13 +265,12 @@ impl BattleController {
         amount: Fp,
         modifier: &Modifier,
         applied: bool,
-        ep_loss: bool,
     ) {
         let uid = self.instance_uid(id);
         let source = modifier
             .source
             .map_or(0, |source| source.instance_uid(self));
-        if modifier.target_type() == TargetType::Hp || applied && ep_loss {
+        if modifier.target_type() == TargetType::Hp {
             self.record(Event::Damage {
                 uid,
                 source,
