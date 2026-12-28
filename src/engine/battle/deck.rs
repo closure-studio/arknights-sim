@@ -411,9 +411,11 @@ impl BattleController {
             if self.inactive_players.contains(&side) {
                 break;
             }
-            let up = self.stage().rules.deck_limit(side);
+            // 26EBA10: add the deck offset to the signed level option, not the bounded preview.
+            let rules = &self.stage().rules;
+            let limit = rules.limit.wrapping_add(rules.deck_limit(side));
             let player = self.running_game().player_mut(side);
-            player.limit = player.limit.wrapping_add(up);
+            player.limit = limit.clamp(0, 99);
             player.min_cost = init.minimum().min(player.max_cost);
             player.cost = (player.cost + init.initial).clamp(player.min_cost, player.max_cost);
             if let Some(cap) = init.cap {

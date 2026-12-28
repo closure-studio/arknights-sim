@@ -96,6 +96,36 @@ fn a_rune_creates_one_charge_for_an_enemy_without_sp_data() {
 }
 
 #[test]
+fn the_deck_offset_precedes_both_character_limit_bounds() {
+    use serde_json::json;
+    // The level starts at 8. The final case crosses i32::MAX with exact binary32 inputs.
+    let cases = [
+        (0, -1),
+        (99, 1),
+        (-1, 2),
+        (100, -2),
+        (8, 1),
+        (128, 2_147_483_520),
+    ];
+    let actual = cases.map(|(base, offset)| {
+        let rune =
+            |key: &str, value| json!({"key":key,"blackboard":[{"key":"value","value":value}]});
+        let run = open(BattleInput {
+            runes: &[
+                rune("global_placable_char_num_add", base - 8),
+                rune("global_deck_placeable_char_num_add", offset),
+            ],
+            ..BattleInput::replay(&Input::default(), &StoryState::cleared(STAGE))
+        })
+        .unwrap();
+        let b = side_tests::start(run);
+        let side = PlayerSide::Default;
+        (b.game().unwrap().player(side).limit, b.remaining(side))
+    });
+    assert_eq!(actual, [0, 99, 1, 98, 9, 0].map(|n| (n, n)));
+}
+
+#[test]
 fn opening_shipped_pack_changes_initial_cost_without_changing_the_replay() {
     // External rows have already been selected. Their original difficulty mask is not applied twice.
     let input = Input::default();
