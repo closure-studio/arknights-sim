@@ -14,6 +14,129 @@ fn pair(loaded: Loaded) -> (Battle, Id, Id) {
 }
 
 #[test]
+fn bleeding_dragon_fire_extends_the_timer_without_resetting_the_damage() {
+    let key = "dragon_fire[damage]";
+    let loaded = read("dragon_fire[timer]", Event::BuffStart, &[key], |_| {}).unwrap();
+    let tick = loaded[key].lists[&Event::BuffTrigger].clone();
+    let data = enemy_data("enemy_3002_ftrtal");
+    let skill = data
+        .skills
+        .iter()
+        .find(|s| s.prefab_key == "DragonFire")
+        .unwrap();
+    let board = &skill.board.as_ref().unwrap().blackboard;
+    let timer = Log::load(|log| {
+        let user = User {
+            log,
+            file: Path::new("data/buff_table.json"),
+            path: "DragonFire",
+        };
+        BuffTable::new(Path::new("data")).entry(
+            user,
+            "dragon_fire",
+            &Blackboard::default(),
+            |_, _| {},
+        )
+    })
+    .unwrap();
+    let (mut b, one, two) = pair(loaded);
+    let give = |b: &mut Battle, to, from, board: &Blackboard| {
+        b.create_buff((to, Some(from)), &timer, timer.join(board), None, None)
+    };
+    let child = |b: &Battle, id| b.enabled_buffs(id, key, By::Anyone).next().unwrap();
+    let trigger = |b: &mut Battle, id| {
+        let hp = b.unit(id).hp;
+        assert!(b.trigger_buffs(id, &[key.into()], None, (false, false)));
+        hp - b.unit(id).hp
+    };
+    let parent = give(&mut b, one, two, board).unwrap();
+    let damage = child(&b, one);
+    let h = b.unit(one).buffs.board(damage.uid).unwrap().clone();
+    let params = b.board(Some(&h));
+    assert_eq!(params.number("baseDamage"), Some(200.));
+    assert_eq!(params.number("addOnDamage"), Some(200.));
+    assert_eq!(params.number("addOnDuration"), Some(20.));
+    let mut s = b.snapshot();
+    s.target = Some(one);
+    assert!(!b.run_actions(&tick, Some(&h), BUFF, &mut s));
+    s.buff = Some(damage);
+    assert!(!b.run_actions(&tick, None, BUFF, &mut s));
+    s.target = None;
+    assert!(!b.run_actions(&tick, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number("dynamic"), Some(-1.));
+    for _ in 0..29 {
+        b.on_tick(|_, _| {});
+    }
+    assert_eq!(b.board(Some(&h)).number("dynamic"), Some(-1.));
+    let before = b.unit(one).hp;
+    let records = b.trace().unwrap().len();
+    b.on_tick(|_, _| {});
+    // 200 + 200 × FP(1 / 20), not FP(210): the division rounds first.
+    let first = Fp::from_raw(901_943_132_200);
+    assert_eq!(before - b.unit(one).hp, first);
+    assert!(
+        b.trace().unwrap()[records..]
+            .iter()
+            .any(|r| matches!(r.event,
+                crate::trace::Event::Damage { uid, source: 0, amount, .. }
+                if uid == b.instance_uid(one) && amount == first.raw_value()
+            ))
+    );
+    let left = |b: &Battle| b.unit(one).buffs.state(parent.uid).unwrap().remaining;
+    assert!(left(&b) < Fp::from_float(30.5));
+    give(&mut b, one, one, board);
+    assert_eq!(left(&b), Fp::from_float(30.5));
+    assert_eq!(child(&b, one), damage);
+    assert_eq!(trigger(&mut b, one), Fp::from_raw(944_892_805_200));
+
+    let mut fast = board.clone();
+    fast.put("dragon_fire.interval", V::Number(0.5));
+    fast.put("dragon_fire.first_trigger_interval", V::Number(0.25));
+    give(&mut b, two, one, &fast);
+    let other = child(&b, two);
+    let other_board = b.unit(two).buffs.board(other.uid).unwrap().clone();
+    b.write(Some(&other_board), "interval", V::Number(2.));
+    assert_eq!(trigger(&mut b, two), Fp::from_raw(440_234_147_800));
+    assert_eq!(b.board(Some(&other_board)).number("dynamic"), Some(0.5));
+    assert_eq!(b.board(Some(&h)).number("dynamic"), Some(2.));
+    assert!(b.remove_buff(parent));
+    assert!(b.enabled_buffs(one, key, By::Anyone).next().is_none());
+    give(&mut b, one, two, board).unwrap();
+    assert_ne!(child(&b, one), damage);
+    assert_eq!(trigger(&mut b, one), first);
+    assert_eq!(child(&b, two), other);
+    b.write(Some(&other_board), "dynamic", V::Number(20.));
+    assert_eq!(trigger(&mut b, two), Fp::from(200));
+    assert_eq!(b.board(Some(&other_board)).number("dynamic"), Some(20.5));
+}
+
+#[test]
+fn bleeding_dragon_fire_rejects_other_damage_rules() {
+    let key = "dragon_fire[damage]";
+    for (field, invalid) in [
+        ("_damageType", json!("MAGICAL")),
+        ("_attackType", json!("NORMAL")),
+        ("_elementDamageType", json!("FIRE")),
+        ("_isRatioToMaxHp", json!(true)),
+        ("_isIncreasingToCap", json!(false)),
+        ("_isEnvDamage", json!(true)),
+        ("_skipModifierEvent", json!(true)),
+        ("_baseDamageKey", json!(null)),
+        ("_damageKey", json!("")),
+        ("_durationToIncreaseKey", json!("")),
+    ] {
+        reject(key, Event::BuffTrigger, field, |l| l[0][field] = invalid);
+    }
+    let loaded = read(key, Event::BuffTrigger, &[], |l| {
+        l[0]["_ignoreForSp"] = json!(false)
+    })
+    .unwrap();
+    let node = loaded[key].lists[&Event::BuffTrigger].shared(0);
+    assert_eq!(node.allowed_source(), BUFF);
+    assert_eq!(node.purpose(), 1);
+}
+
+#[test]
 fn hsguma_reflects_her_attack_or_the_incoming_value() {
     let key = "inverse_damage";
     for sourced in [true, false] {

@@ -506,6 +506,8 @@ nodes! {
     ("DamageViaAttr", super::node::damage::via_attr),
     ("FixedValueDamage", super::node::damage::fixed),
     ("FixedValueHeal", super::node::damage::fixed_heal),
+    ("BleedingDamageIncreasingReset", super::node::damage::bleeding_reset),
+    ("BleedingDamagePerSec", super::node::damage::bleeding),
     ("NoSourceDamage", super::node::damage::no_source),
     ("DamageViaMaxHpRatio", super::node::damage::max_hp),
     ("FilterDamageModifer", super::node::damage::filter),
