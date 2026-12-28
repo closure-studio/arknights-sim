@@ -412,7 +412,8 @@ fn a_stun_with_the_key_of_the_push_before_it_acts() {
     let path = "_activeBuffs.1.buffKey";
     let (_export, prefabs) = prefab_with(S2, MELEE, path, json!("moeshd_s_2"));
     let shared = told(&prefabs);
-    let stuns = |story: &[(u32, String)]| story.iter().filter(|s| s.1.starts_with("stun ")).count();
+    let stuns =
+        |story: &[(u32, String)]| story.iter().filter(|s| s.1.starts_with("stun on ")).count();
     assert!(stuns(&own) >= 2);
     let own = own.into_iter();
     let own = own.map(|(frame, s)| {
