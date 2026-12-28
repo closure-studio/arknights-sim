@@ -20,6 +20,53 @@ pub(super) fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceI
     b.emit(UnitEvent::Attack, id, Arg::Nothing);
     frames(b, 1);
 }
+/// 3116640, 26B8798: an attack already playing slows in place, but never catches up.
+#[test]
+fn mounted_oneshot_retimes_only_a_slowing_cast() {
+    let from = (Character, "char_4077_palico", "AbilityParallelGroup");
+    let class = "ThreePartOneshotAnimation";
+    let fix = "_fixAnimWhenCooldownSlow";
+    for enabled in [true, false] {
+        let without;
+        let shipped = if enabled {
+            &*SHIPPED
+        } else {
+            without = changed(from, class, &[(fix, json!(0))]);
+            &without
+        };
+        let (mut b, id, target) = both();
+        b.unit_mut(id).clips = Shipped::clips(from.1);
+        let group = attach_of(shipped, &mut b, id, from, &[]);
+        let a = b.ability(&group).children[1].0.clone();
+        cast(&mut b, &a, target);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(play.face.name.as_ref(), "Attack_Loop");
+        let speed = play.speed;
+        let marker = play.face.markers[0].0;
+        b.tick_animation(id, marker * 0.5 / speed);
+        let elapsed = b.unit(id).playback.as_ref().unwrap().elapsed;
+        let period = b.unit(id).get(Attribute::BaseAttackTime);
+        b.overwrite_raw(id, Attribute::BaseAttackTime, period * Fp::from(2), true);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(play.elapsed, elapsed);
+        assert_eq!(play.speed, if enabled { speed * 0.5 } else { speed });
+        b.overwrite_raw(id, Attribute::BaseAttackTime, period, true);
+        let before = b.ability(&a).cast.attack_events;
+        b.tick_animation(id, marker * 0.75 / speed);
+        assert_eq!(
+            b.ability(&a).cast.attack_events - before,
+            if enabled { 0 } else { 1 }
+        );
+        b.tick_animation(id, marker * 0.5 / speed);
+        assert_eq!(b.ability(&a).cast.attack_events - before, 1);
+        b.interrupt_ability(&a);
+        b.detach_ability(&a);
+    }
+    let bad = changed(from, class, &[(fix, json!(2))]);
+    let error = bad.ability(from.0, from.1, from.2).err().unwrap();
+    assert!(error.to_string().contains(fix), "{error}");
+}
+
 fn attack_speed(b: &BattleController, id: InstanceId) -> Fp {
     b.unit(id).get(Attribute::AttackSpeed)
 }

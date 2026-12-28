@@ -1033,8 +1033,7 @@ fn bundle(r: &mut Row<'_>, key: &'static str, middle: &'static str) -> Result<[A
     Ok(names.try_into().expect("one for each of the three"))
 }
 pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
-    // It would retime the clip that is playing (3116640).
-    r.flags(Abilities, &[("_fixAnimWhenCooldownSlow", 0)]);
+    let slow_playing = r.truth("_fixAnimWhenCooldownSlow")?;
     let default: [Arc<str>; 3] = [
         r.text("_beginAnim")?.into(),
         r.text("_oneshotAnim")?.into(),
@@ -1060,6 +1059,7 @@ pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
     let rule = Data("require a scale other than zero");
     r.check(most != 0., "_maxAnimScale", rule);
     Ok(Arc::new(animation::Oneshot {
+        slow_playing,
         default,
         down,
         face: r.truth("_faceToTarget")?,

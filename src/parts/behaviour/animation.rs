@@ -285,6 +285,7 @@ pub(crate) struct Oneshot {
     pub least: f32,
     pub most: f32,
     pub first_only: bool,
+    pub slow_playing: bool,
 }
 #[derive(Clone)]
 struct Parts {
@@ -320,7 +321,7 @@ impl BehaviourClass for Oneshot {
             run: CoroutineId::NULL,
         })
     }
-    /// 3116640, 311675C. The playing clip keeps its speed.
+    /// 3116640, 311675C: compare the bundle speeds before the ability clamps its result.
     fn speed(
         &self,
         b: &mut BattleController,
@@ -345,8 +346,16 @@ impl BehaviourClass for Oneshot {
         }
         let (begin, end, speed) = (begin.is_some(), end.is_some(), 1. / scale);
         let state = b.behaviour_mut::<Parts>(a, i);
+        let slower = speed < state.speed;
         (state.begin, state.end, state.speed) = (begin, end, speed);
-        Some(rate * speed)
+        let playback = rate * speed;
+        if self.slow_playing && slower && b.ability(a).cast.active {
+            // 26B8854–26B8940: retime the current track and its baked markers, not the coroutine wait.
+            if let Some(play) = &mut b.unit_mut(id).playback {
+                play.speed = play.clip.speed * playback;
+            }
+        }
+        Some(playback)
     }
     /// 3116238, 3116B50
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
