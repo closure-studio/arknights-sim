@@ -24,8 +24,9 @@ pub(crate) struct SkillPart {
     pub fields: Arc<SkillFields>,
     pub(in crate::stage) trigger: Option<TriggerPrefab>,
     pub main: i64,
-    pub extra: Vec<i64>,
-    pub retrigger: Option<i64>,
+    /// Each with what its signal has behind that of the skill, or without a signal.
+    pub extra: Vec<(i64, Option<String>)>,
+    pub retrigger: Option<(i64, Option<String>)>,
     pub(in crate::stage) tiles: Vec<(usize, search::SelectorPrefab)>,
     pub behaviours: Vec<(Arc<dyn SkillBehaviour>, Range<usize>)>,
     pub requests: Vec<Request>,
@@ -224,19 +225,19 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let invalid = || own.reject("_extraAbilities", Data("require local abilities"));
     let mut extra = Vec::new();
     let links = d.get("_extraAbilities").map_err(|_| invalid())?;
-    for link in links.elements().map_err(|_| invalid())? {
+    let numbered = flag("_attachSignalIds")?;
+    for (i, link) in links.elements().map_err(|_| invalid())?.enumerate() {
         let Some(k) = link.target(&h.ids).map_err(|_| invalid())? else {
             continue;
         };
-        extra.push(
-            h.components
-                .get(&k)
-                .filter(|c| is_ability(c))
-                .ok_or_else(invalid)?
-                .id,
-        );
+        let c = h.components.get(&k).filter(|c| is_ability(c));
+        // 2A51C38, which counts the empty links too.
+        let signal = numbered.then(|| format!(".extra.{i}"));
+        extra.push((c.ok_or_else(invalid)?.id, signal));
     }
-    let retrigger = reference("_retriggerAbility")?.map(|c| c.id);
+    // 2A71D84
+    let signal = flag("_emitRetriggerSignal")?.then(|| ".retrigger.1".to_owned());
+    let retrigger = reference("_retriggerAbility")?.map(|c| (c.id, signal));
     let mut roots = h
         .components
         .values()
@@ -244,7 +245,8 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let main = roots
         .next()
         .ok_or_else(|| own.reject("ability", Data("require a main ability on the root")))?;
-    if let Some(other) = roots.find(|c| !extra.contains(&c.id) && Some(c.id) != retrigger) {
+    let beside: Vec<_> = extra.iter().chain(&retrigger).map(|own| own.0).collect();
+    if let Some(other) = roots.find(|c| !beside.contains(&c.id)) {
         return Err(own.reject(
             &format!("_abilities.{}", other.name),
             Data("require one unambiguous main ability"),
@@ -276,8 +278,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         if c.owner != 0
             && is_ability(c)
             && !referenced.contains(&k)
-            && !extra.contains(&c.id)
-            && Some(c.id) != retrigger
+            && !beside.contains(&c.id)
             && !h
                 .components
                 .values()
@@ -345,7 +346,6 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         }
     }
     let scale = ability::preview(main).1;
-    d.ignore(Unused::Battle, &["_attachSignalIds"]);
     d.close(&own);
     Ok(SkillPart {
         class,

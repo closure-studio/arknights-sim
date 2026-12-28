@@ -188,6 +188,30 @@ pub(super) fn install(b: &mut BattleController, id: InstanceId, spec: AbilitySpe
     b.attach_ability(&a, id, false);
     a
 }
+/// 2689A08
+#[test]
+fn an_own_signal_stands_behind_the_given_one() {
+    let (mut b, id) = owner();
+    let mut own = spec(animated());
+    Arc::make_mut(&mut own.meta).signal = Some("own".into());
+    let a = install(&mut b, id, own);
+    for (given, expected) in [
+        (Some("given"), "given.own"),
+        (Some(""), "own"),
+        (None, "own"),
+    ] {
+        let signal = given.map(Arc::from);
+        b.give_ability(
+            &a,
+            id,
+            &Assignment {
+                signal,
+                ..assignment()
+            },
+        );
+        assert_eq!(b.ability(&a).signal.as_deref(), Some(expected));
+    }
+}
 pub(super) fn easy() -> EasyToStart {
     EasyToStart {
         event: false,
@@ -1020,7 +1044,7 @@ fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remaind
     };
     let index = b.unit(id).modes.len();
     b.unit_mut(id).modes.push(mode);
-    b.assign_mode(id, index, &assignment());
+    b.assign_mode(id, index, &assignment(), [None, None]);
     let direction = b.unit(id).direction;
     let seen = Arc::new(Mutex::new(false));
     let check = seen.clone();

@@ -946,3 +946,28 @@ fn a_hit_finishes_the_ended_buffs_of_its_shooter_first() {
         assert_eq!(rows.collect::<Vec<_>>(), [true, false, false]);
     }
 }
+
+/// `log 9` has recorded those of the modes and of the skill. A trait has none (2B6D824).
+#[test]
+fn an_ability_has_the_signal_of_its_mode_skill_or_talent() {
+    let mut input = input(&[("char_222_bpipe", 1, (3, 5), 0)]);
+    let member = &mut input.squad[0];
+    (member.phase, member.skill, member.skill_level) = (2, 1, 1);
+    let (data, prefabs) = &*DATA;
+    let mut b = start(Run::load(data, "main_00-01", prefabs, &input).unwrap());
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let unit = b.unit(b.operators().next().unwrap().0);
+    let signals: Vec<_> = unit
+        .parts
+        .iter()
+        .map(|a| b.ability(a).signal.as_deref())
+        .collect();
+    let expected = [
+        "char_222_bpipe.attack",
+        "char_222_bpipe.attack.1",
+        "skchr_bpipe_2",
+        "char_222_bpipe.T.1",
+        "char_222_bpipe.T.2",
+    ];
+    assert_eq!(signals.split_last(), Some((&None, &expected.map(Some)[..])));
+}

@@ -42,6 +42,19 @@ fn behaviour(
 }
 
 #[test]
+fn a_skill_numbers_the_signals_of_its_extra_abilities_only_if_it_says_so() {
+    let signals = |key, numbered| {
+        let part = skill_part(key, &[("_attachSignalIds", json!(numbered))]);
+        let own = part.extra.into_iter().chain(part.retrigger);
+        own.map(|(_, signal)| signal).collect::<Vec<_>>()
+    };
+    assert_eq!(signals("skchr_cello_3", 0), [None, None, None]);
+    let numbered = [".extra.0", ".extra.1", ".extra.2"].map(|own| Some(own.to_owned()));
+    assert_eq!(signals("skchr_cello_3", 1), numbered);
+    assert_eq!(signals("skchr_hadiya_1", 0), [Some(".retrigger.1".into())]);
+}
+
+#[test]
 fn dummy_attachment_is_opt_in() {
     for dummy in [false, true] {
         let (mut b, id) = charged();

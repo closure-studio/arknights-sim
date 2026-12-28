@@ -75,7 +75,7 @@ impl Loader<'_> {
             let range = reach(range, board.number("range_radius").unwrap_or(radius))?;
             let data = Assignment {
                 family: Family::Talent,
-                signal: None,
+                signal: Some(format!("{key}.T.{}", t.def.key).into()), // 2BCA014
                 board: Arc::new(board.clone()),
                 range,
             };
@@ -101,9 +101,9 @@ impl Loader<'_> {
                     } else {
                         Family::Skill
                     };
-                    // 27AB784. Without the switch it is the name alone.
+                    // 27AB784, with EnemyData.key, which is the prefab key. Without the switch it is the name alone.
                     let signal = match prefab.signals {
-                        true => format!("{}.{}", entry.level_key, part.key),
+                        true => format!("{key}.{}", part.key),
                         false => part.key.clone(),
                     };
                     let data = Assignment {

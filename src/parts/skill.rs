@@ -609,11 +609,7 @@ pub(super) fn cost(_: &mut dyn Fields) -> Result<Class> {
 pub(super) fn retrigger(d: &mut dyn Fields) -> Result<Class> {
     d.ignore(
         Unused::Battle,
-        &[
-            "_emitRetriggerSignal",
-            "_showRetriggerAbilityRange",
-            "_logSimpleEventWhenRetrigger",
-        ],
+        &["_showRetriggerAbilityRange", "_logSimpleEventWhenRetrigger"],
     );
     let modes = if d.truth("_canRetriggerInSpecificMode")? {
         Some(d.members("_modes", &[], Skills("require mode indices"))?)

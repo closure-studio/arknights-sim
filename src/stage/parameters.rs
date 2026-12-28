@@ -270,6 +270,8 @@ pub struct SkillParameters {
     pub skill_type: SkillType,
     /// The skill's own prefab: `overridePrefabKey`, else the level's `prefabId` (452CCE8).
     pub prefab_key: Option<String>,
+    /// `overridePrefabKey`, else the ID of the skill (2A4E51C).
+    pub signal: String,
     pub duration: f32,
     /// SkillDurationType: 1 counts ammunition.
     pub duration_type: i32,
@@ -968,10 +970,12 @@ impl MemberTables {
         if duration >= -1e-5 {
             blackboard.put("duration", BlackboardValue::Number(duration));
         }
+        let prefab = prefab?.filter(|k| !k.is_empty());
         Ok(SkillParameters {
             index: m.skill,
             skill_type: skill_type?,
-            prefab_key: prefab?.filter(|k| !k.is_empty()).or(own?).map(Into::into),
+            prefab_key: prefab.or(own?).map(Into::into),
+            signal: prefab.unwrap_or(id).into(),
             duration,
             duration_type: duration_type?,
             sp: sp?,

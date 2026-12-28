@@ -867,9 +867,17 @@ fn read_mode(
     src: &mut Sources<'_, '_>,
     mode: &UnitMode,
     range: RangeOptions,
+    (key, index): (&str, usize),
 ) -> Checked<ModeSpec> {
     let h = src.hierarchy;
     let own = &h.components[&h.ids[&mode.path_id]].data;
+    // GenerateSignalId 2BC9F10.
+    let zero = own.on(f, Abilities, "_includeIndexZero")?;
+    let number = match own.on(f, Abilities, "_addIndexToSignalId")? && (index > 0 || zero) {
+        true => format!(".{index}"),
+        false => String::new(),
+    };
+    let signals = ["combat", "attack"].map(|slot| Some(format!("{key}.{slot}{number}").into()));
     parts.in_mode = true;
     let mut read = |slot: &str, a: &Arc<Ability>| {
         parts.read(&f.below(&format!("{slot}.")), src, h.ids[&a.path_id])
@@ -981,9 +989,10 @@ fn read_mode(
         trigger,
         generals: generals?,
         animations,
+        signals,
         data: Assignment {
             family: Family::General,
-            signal: None,
+            signal: Some("".into()), // 2BCAA5C, and of the common ones 2BCAE1C
             board: Arc::new(src.board.clone()),
             range,
         },
@@ -1220,6 +1229,7 @@ impl PrefabData {
                                         id: None,
                                         radius: -1.,
                                     },
+                                    (key, i),
                                 )
                             })?;
                             self.check_clips(log, key, h, &mut parts, &spec)
@@ -1281,7 +1291,7 @@ impl PrefabData {
                         skill: None,
                     };
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
-                        read_mode(f, &mut parts, &mut src, def, range.clone())
+                        read_mode(f, &mut parts, &mut src, def, range.clone(), (key, i))
                     })?;
                     self.check_clips(log, key, h, &mut parts, &spec)?;
                     Ok(spec)
@@ -1300,6 +1310,7 @@ impl PrefabData {
                         trigger: None,
                         generals: vec![],
                         animations: Arc::default(),
+                        signals: [None, None],
                         data: Assignment {
                             family: Family::General,
                             signal: None,
@@ -1414,7 +1425,7 @@ impl PrefabData {
         let record = self.dynamic_record(user.log, key)?;
         let data = Assignment {
             family: Family::General,
-            signal: None,
+            signal: Some("".into()), // 2BCC3E0, 2BD6064
             board: Arc::new(board.clone()),
             range: RangeOptions {
                 id: None,

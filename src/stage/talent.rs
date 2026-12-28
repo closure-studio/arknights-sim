@@ -80,19 +80,22 @@ impl Talents {
             let data = Assignment {
                 board: board.clone(),
                 family: Family::Skill,
-                signal: None,
+                signal: Some("".into()),
                 range: reach(
                     plan.skill_range.as_deref().filter(|s| !s.is_empty()),
                     plan.radius,
                 )?,
             };
             let mut keys = std::collections::BTreeMap::new();
-            let mut add = |path| {
+            let mut add = |&(path, ref signal): &(i64, Option<String>)| {
                 if let Some(&known) = keys.get(&path) {
                     return Ok(known);
                 }
                 let mut assignment = data.clone();
-                if part.retrigger == Some(path) {
+                if let Some(more) = signal {
+                    assignment.signal = Some(format!("{}{more}", s.signal).into());
+                }
+                if part.retrigger.as_ref().is_some_and(|own| own.0 == path) {
                     let range = board.text("extra_range_id").or(data.range.id.as_deref());
                     let radius = board
                         .number("extra_range_radius")
@@ -110,9 +113,9 @@ impl Talents {
                 keys.insert(path, a);
                 Ok(a)
             };
-            let main = add(part.main)?;
-            let extra = every(part.extra.iter().copied().map(&mut add))?;
-            let retrigger = part.retrigger.map(add).transpose()?;
+            let main = add(&(part.main, Some(String::new())))?;
+            let extra = every(part.extra.iter().map(&mut add))?;
+            let retrigger = part.retrigger.as_ref().map(add).transpose()?;
             combat.strike = Some(main);
             let trigger = part
                 .trigger
@@ -162,7 +165,7 @@ impl Talents {
                 let data = Assignment {
                     board: Arc::new(raw),
                     family: Family::Talent,
-                    signal: None,
+                    signal: Some(format!("{}.T.{}", m.character, sub.key).into()), // 2BCA014
                     range: reach(range.as_deref(), radius)?,
                 };
                 let Some((_, own)) = behaviours.iter_mut().find(|(b, _)| b.owns_subtalents())
@@ -217,7 +220,7 @@ impl Talents {
             let range = reach(t.range.as_deref(), radius)?;
             let data = Assignment {
                 family: Family::Talent,
-                signal: None,
+                signal: Some(format!("{}.T.{}", m.character, t.def.key).into()), // 2BCA014
                 board: Arc::new(t.working.clone()),
                 range,
             };
@@ -256,7 +259,7 @@ impl Talents {
             combat.trait_board = Some(board.clone());
             let data = Assignment {
                 family: Family::General,
-                signal: None,
+                signal: None, // 2B6D824
                 range: match plan.trait_range.as_deref() {
                     Some(id) => reach(Some(id), -1.)?,
                     None => RangeOptions {

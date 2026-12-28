@@ -429,18 +429,25 @@ impl BattleController {
         }
         range
     }
-    pub(crate) fn assign_mode(&mut self, id: InstanceId, index: usize, given: &Assignment) {
+    pub(crate) fn assign_mode(
+        &mut self,
+        id: InstanceId,
+        index: usize,
+        given: &Assignment,
+        [combat, attack]: [Option<Arc<str>>; 2],
+    ) {
         let mode = self.unit(id).modes[index].clone();
         let mut data = given.clone();
         if let Some(a) = &mode.combat {
-            data.family = Family::Combat;
+            (data.family, data.signal) = (Family::Combat, combat);
             self.give_ability(a, id, &data);
         }
-        data.family = Family::Attack;
         if let Some(a) = &mode.attack {
+            (data.family, data.signal) = (Family::Attack, attack);
             self.give_ability(a, id, &data);
         }
         data.family = Family::General;
+        data.signal.clone_from(&given.signal);
         data.range = self.general_range(id, index);
         for a in &mode.generals {
             self.give_ability(a, id, &data);

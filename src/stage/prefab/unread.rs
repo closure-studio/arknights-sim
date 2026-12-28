@@ -155,11 +155,9 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         "_generalAbilities",
         Battle,
         &[
-            "_addIndexToSignalId", // The name of a sound (2BC9F10).
             "_alwaysHideHp",
             "_alwaysHideSp",
             "_hideUIAttackRange",
-            "_includeIndexZero",
             "_overrideDeadEffect",
             "_overrideStartEffect",
         ],

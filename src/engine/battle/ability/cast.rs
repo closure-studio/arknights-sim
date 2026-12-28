@@ -171,7 +171,13 @@ impl BattleController {
         let own = self.ability_mut(a);
         (own.owner, own.board, own.range) = (owner, board, data.range.clone());
         own.family = data.family;
-        own.signal = own.meta.signal.clone().or_else(|| data.signal.clone());
+        // 26899B0
+        own.signal = match (data.signal.as_deref(), &own.meta.signal) {
+            (Some(given), Some(more)) if !given.is_empty() => {
+                Some(format!("{given}.{more}").into())
+            }
+            (_, more) => more.clone().or_else(|| data.signal.clone()),
+        };
         self.update_selector(a);
         self.behaviours(a, |b, class, i| class.set_data(b, a, i));
         self.ability_mut(a).purpose = self.purpose(a);

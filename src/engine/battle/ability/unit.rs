@@ -38,7 +38,7 @@ impl BattleController {
             self.assign_dynamic(id, &[]);
         }
         for (i, spec) in combat.modes.iter().enumerate() {
-            self.assign_mode(id, i, &spec.data);
+            self.assign_mode(id, i, &spec.data, spec.signals.clone());
         }
         let mut common = combat.modes[combat.default_mode].data.clone();
         // 2BCAD70: GetModeRangeRadius, not the board-scaled attack reach.

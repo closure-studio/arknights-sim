@@ -86,6 +86,8 @@ pub(crate) struct ModeSpec {
     pub extra_display: Vec<crate::entity::SelectorId>,
     pub generals: Vec<ComponentKey>,
     pub animations: Arc<[super::AnimationHook]>,
+    /// The signals of its combat and its attack.
+    pub signals: [Option<Arc<str>>; 2],
     pub data: Assignment,
 }
 /// Why a run cannot execute a mode.
