@@ -262,14 +262,14 @@ fn read_selector(
     })
 }
 
-/// The colliders below the object `owner` of the aura `id`, which it takes itself (3071CE8-D58), as its range has them
-/// if there is one beside it (3071CDC).
+/// An aura takes the range beside it or the colliders below it (3071CE8–3071D58).
 pub(super) fn touched(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
-    owner: usize,
-    id: i64,
+    aura: &Component<'_>,
+    selector: Option<&SelectorPrefab>,
 ) -> Checked<(i64, RangeData)> {
+    let owner = aura.owner;
     let below = common::subtree(h, owner).filter(|c| enemy::is_solid(c));
     let mut solids = below.map(|c| (h.nodes[c.owner].layer, c));
     let solid = solids.next();
@@ -284,13 +284,51 @@ pub(super) fn touched(
         return Ok((id, RangeData { solid, ..own }));
     }
     let own = colliders(f, h, owner, true, true)?;
+    // Only the bound selector resets its range (268AE94, 2B1520C), creating triggers after Awake (2A9453C–550).
+    if let Some((path, data)) = selector.and_then(|s| s.range.as_ref()) {
+        let child = &h.components[&h.ids[path]];
+        let body = |n| {
+            h.components.values().find_map(|c| match &c.kind {
+                Kind::Rigidbody2D(body) if c.owner == n => Some((n, body.simulated)),
+                _ => None,
+            })
+        };
+        if short(aura.name) != "ProjectileAuraAbility"
+            && matches!(short(child.name), "AutoLoadBoxRange" | "ConstBoxRange")
+            && h.chain(child.owner).find_map(body) == Some((owner, true))
+        {
+            let mut below = h.chain(child.owner).take_while(|&n| n != owner);
+            f.check(
+                below.all(|n| h.nodes[n].position.map(f32::from_bits) == [0.; 3]),
+                "m_LocalPosition",
+                Scope("require a child range centred on its aura"),
+            );
+            let another = common::subtree(h, owner).any(|c| {
+                c.id != *path
+                    && modes::is_range(c.name)
+                    && h.chain(c.owner).all(|n| h.nodes[n].active)
+                    && h.chain(c.owner).find_map(body) == Some((owner, true))
+            });
+            f.check(
+                !another,
+                "range",
+                Scope("require a single child range on the aura body"),
+            );
+            f.check(
+                own.shapes.is_empty(),
+                "Collider2D",
+                Scope("require no other colliders beside generated aura boxes"),
+            );
+            return Ok((*path, data.clone()));
+        }
+    }
     let data = RangeData {
         class: crate::parts::target::range::bare(own),
         turns: turns(h, owner),
         reads_board: false,
         solid,
     };
-    Ok((id, data))
+    Ok((aura.id, data))
 }
 
 /// The range on the object `owner`, which a selector (2B18FF4) or an aura (3071C40) takes there.

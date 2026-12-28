@@ -5,8 +5,7 @@ use crate::engine::ability::BuffList;
 use crate::engine::action::ActionList;
 use crate::engine::{Blackboard, Fp, Validator};
 use crate::entity::{
-    AbilitySpec, Clips, ComponentKey, Metadata, ProjectileData, RangeId, Searches, SelectorId,
-    TriggerId,
+    AbilitySpec, Clips, ComponentKey, Metadata, ProjectileData, Searches, SelectorId, TriggerId,
 };
 use crate::parts::ability::group;
 use crate::parts::ability::listener::{Conveyor, LISTENERS};
@@ -49,7 +48,7 @@ struct Row<'r, 'a, 't> {
     ability: i64,
     children: Vec<(ComponentKey, Option<TriggerId>)>,
     passive: BuffList,
-    range: Option<RangeId>,
+    touches: bool,
 }
 #[cfg(test)]
 pub(in crate::stage) fn registered(name: &str) -> bool {
@@ -301,25 +300,31 @@ impl Components {
             ability: c.id,
             children: Vec::new(),
             passive: Arc::default(),
-            range: None,
+            touches: false,
         };
         let built = read(&mut row);
         let meta = row.metadata(h.nodes[c.owner].name);
-        let selector = reference(f, h, &c.data, "_selector").and_then(|v| {
-            v.map(|k| {
-                let component = h
-                    .components
-                    .get(&k)
-                    .ok_or_else(|| f.reject("_selector", Data("require a selector component")))?;
-                let selector = super::search::selector(
-                    &f.below("_selector."),
-                    h,
-                    Some(component.id),
-                    built.as_ref().is_ok_and(|class| class.targets_tiles()),
-                )?;
-                Ok(selector.set_up(row.sources.searches))
-            })
-            .transpose()
+        let binding = reference(f, h, &c.data, "_selector").and_then(|v| {
+            let selector = v
+                .map(|k| {
+                    let component = h.components.get(&k).ok_or_else(|| {
+                        f.reject("_selector", Data("require a selector component"))
+                    })?;
+                    super::search::selector(
+                        &f.below("_selector."),
+                        h,
+                        Some(component.id),
+                        built.as_ref().is_ok_and(|class| class.targets_tiles()),
+                    )
+                })
+                .transpose()?;
+            let range = if row.touches {
+                let own = super::search::touched(f, h, c, selector.as_ref())?;
+                Some(row.sources.searches.range(own))
+            } else {
+                None
+            };
+            Ok((selector.map(|s| s.set_up(row.sources.searches)), range))
         });
         let mut behaviours = Vec::new();
         let mut errors = None;
@@ -362,7 +367,7 @@ impl Components {
                 ability: c.id,
                 children: Vec::new(),
                 passive: Arc::default(),
-                range: None,
+                touches: false,
             };
             let read = read(&mut neighbour);
             let children = neighbour.children;
@@ -389,12 +394,13 @@ impl Components {
         if let Some(e) = errors {
             return Err(e);
         }
+        let (selector, range) = binding?;
         Ok(AbilitySpec {
             path: c.id,
             class: built?,
             meta: Arc::new(meta?),
-            selector: selector?,
-            range: row.range,
+            selector,
+            range,
             behaviours,
             children: row.children,
             active: h.chain(c.owner).all(|n| h.nodes[n].active),
@@ -685,7 +691,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             ability: self.ability,
             children: Vec::new(),
             passive: Arc::default(),
-            range: None,
+            touches: false,
         });
         c.data.close(&f);
         checker
@@ -719,9 +725,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         Ok(self.sources.searches.range(range))
     }
     fn range(&mut self) -> Checked<()> {
-        let h = self.sources.hierarchy;
-        let range = super::search::touched(self.f, h, self.c.owner, self.c.id)?;
-        self.range = Some(self.sources.searches.range(range));
+        self.touches = true;
         Ok(())
     }
     fn add_children(&mut self, name: &'static str) -> Checked<Vec<group::Selection>> {

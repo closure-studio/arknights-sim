@@ -425,7 +425,7 @@ fn shipped_component_readers() {
                         graph: &mut graph,
                         children: Vec::new(),
                         passive: Arc::default(),
-                        range: None,
+                        touches: false,
                     };
                     if let Some(Plain(read)) = find(ABILITIES, name) {
                         // The adjacent BuffToCharacterTileListener and TargetRootTileSelector belong to P6.
