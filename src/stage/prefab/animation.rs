@@ -341,12 +341,15 @@ impl Animations {
                         None => skeleton,
                     };
                     // 270501C–27050B8: resolve the mount on the playing face, not across skeletons.
-                    let tracks = std::array::from_fn(|i| {
+                    let mut tracks = std::array::from_fn(|i| {
                         if i >= count || faces[i].is_none() {
                             return None;
                         }
                         self.face(&row.name, i)?.mounts.get(&kind)?.clone()
                     });
+                    if count == 1 {
+                        tracks[1] = tracks[0].clone();
+                    }
                     if tracks.iter().all(Option::is_none) {
                         return None;
                     }

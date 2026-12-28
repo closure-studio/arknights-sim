@@ -1468,3 +1468,41 @@ impl PrefabData {
         self.missing_bake(log, key);
     }
 }
+
+#[test]
+fn a_single_skeleton_shares_each_clips_muzzle_with_its_back_timeline() {
+    let (clips, body, _) = shipped::LEVEL_INPUTS
+        .stand(&Log::default(), "token_10036_lasher_mcbird")
+        .unwrap();
+    assert!(body.mounts[2].is_none());
+    let pose = |back| crate::entity::Pose {
+        left: false,
+        back,
+        turn: None,
+    };
+    let [attack, skill] = ["Attack", "Skill"].map(|key| {
+        let clip = &clips.0[key];
+        assert_eq!(clip.face(1, clips.1), Some(1));
+        let muzzle = &clip.mounts[&MountKind(2)];
+        let front = muzzle.point(0., pose(false), false).unwrap();
+        assert_eq!(muzzle.point(0., pose(true), false), Some(front), "{key}");
+        front
+    });
+    assert_ne!(attack, skill);
+}
+
+#[test]
+fn a_second_skeleton_does_not_borrow_a_front_only_muzzle() {
+    let (clips, ..) = shipped::LEVEL_INPUTS
+        .stand(&Log::default(), "char_194_leto")
+        .unwrap();
+    assert!(clips.0["Attack"].faces[1].is_some());
+    let down = &clips.0["Attack_Down"];
+    assert!(down.faces[1].is_none());
+    let back = crate::entity::Pose {
+        left: false,
+        back: true,
+        turn: None,
+    };
+    assert_eq!(down.mounts[&MountKind(2)].point(0., back, false), None);
+}
