@@ -403,7 +403,8 @@ impl<G: Plan> AbilityClass for Group<G> {
             b.reset_cooldown(&child(b, a, jobs(b, a).burst.unwrap()), wait);
             return;
         }
-        b.update_cooldown(a, b.cooldown(a), wait, false);
+        // 3063D58 calls ResetCooldown, keeping the period borrowed by a replacement (268AAF8).
+        b.ability_mut(a).cooldown.reset(wait);
         if self.plan.reset_children() {
             for c in children(b, a) {
                 b.reset_cooldown(&c, wait);

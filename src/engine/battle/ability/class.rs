@@ -159,7 +159,7 @@ steps! {
         finish_cast(reason: FinishReason, reset: bool) -> bool = |b,a| b.common_finish_cast(a, reason, reset);
         cast_start() = |b,a| b.standard_cast_start(a);
         cast_end(reason: FinishReason) = |b,a| b.standard_cast_end(a, reason);
-        reset_cooldown(wait: bool) = |b,a| b.update_cooldown(a, b.cooldown(a), wait, false);
+        reset_cooldown(wait: bool) = |b,a| b.ability_mut(a).cooldown.reset(wait);
         update_cooldown(period: Fp, wait: bool, keep_past: bool) = |b,a| b.change_cooldown(a, period, wait, keep_past);
         clean() = |b,a| b.clean_cast(a);
         stop_affect() = |b,a| b.standard_stop_affect(a);

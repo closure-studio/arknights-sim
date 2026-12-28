@@ -771,6 +771,46 @@ fn hit(b: &mut BattleController, id: InstanceId) {
     struck(b, None, id, Fp::from(100), DamageType::Physical);
 }
 
+// 3302620, 3302790 and seq 1099507: use the modifier, not the buff's recipient.
+#[test]
+fn trigger_ability_casts_from_modifier_source_to_modifier_target() {
+    let (mut b, owner, target) = neighbours();
+    let ability =
+        super::ability_component_tests::install(&mut b, owner, super::sequence_tests::gives("one"));
+    let node = shipped_act("tomimi_s_2[aoe_attack]", "TriggerAbility")
+        .but("_abilityName", json!("ability"));
+    for (field, invalid) in [
+        ("_ownerType", json!("TARGET")),
+        ("_targetType", json!("BUFF_OWNER")),
+        ("_triggerHostAbility", json!(true)),
+        ("_castDirectly", json!(true)),
+        ("_useFirstActiveAbility", json!(true)),
+    ] {
+        assert_eq!(refused(node.clone().but(field, invalid)).0, field);
+    }
+    let mut snap = b.snapshot();
+    snap.buff = Some(BuffId { target, uid: 0 });
+    snap.modifier.target = Some(ObjectPtr::new(&b, target));
+    let nodes = &[node];
+    assert!(!run_as(&mut b, nodes, BUFF, &mut snap));
+    snap.modifier.source = Some(ObjectPtr::new(&b, owner));
+    assert!(run_as(&mut b, nodes, BUFF, &mut snap));
+    assert_eq!(
+        b.ability(&ability).cast.input.unwrap().lock(&b),
+        Some(target)
+    );
+    let from = b.instance_uid(owner);
+    let to = b.instance_uid(target);
+    assert!(b.trace().unwrap().iter().any(|r| matches!(r.event,
+        Event::Cast { uid, target, .. } if uid == from && target == to)));
+    // A missing target goes to CastToTarget, not to the buff owner. This ability allows a direct cast.
+    snap.modifier.target = None;
+    assert!(run_as(&mut b, nodes, BUFF, &mut snap));
+    assert!(b.ability(&ability).cast.input.is_none());
+    assert!(matches!(b.trace().unwrap().last().unwrap().event,
+        Event::Cast { uid, target: 0, .. } if uid == from));
+}
+
 /// Chapter 7: a class of its own takes one line in the table and changes neither the events nor what runs the
 /// nodes. The event reaches it, its board lasts, and it hears twice of its event within itself (2741C84).
 #[test]

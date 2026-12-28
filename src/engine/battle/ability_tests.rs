@@ -190,6 +190,43 @@ pub(in crate::engine) fn captured_battle(trace: &str) -> BattleController {
     battle
 }
 
+/// 120-r2b:2 seq 262767–72, 263021–23, 263192. The group inherits the attack clock,
+/// not the 180000 s period of the first child.
+#[test]
+fn a_replacement_group_starts_on_the_period_it_borrowed() {
+    use super::skill_tests::{rows, run_to};
+    let mut b = captured_battle(
+        "stage act25side_01
+run seed=78182649 counter=188
+member 2147483875 char_401_elysm 2 80 0 0 0 7
+member 2147483868 char_107_liskam 2 80 0 0 0 7
+member 2147483871 char_204_platnm 2 80 0 0 0 7
+member 2147483864 char_252_bibeak 2 80 0 0 0 7
+op 3ffffff0 0 2147483875 4 4 1
+op 41bffff4 0 2147483868 4 2 1
+op 41c1ddd2 2 2147483875 4 4 0
+op 4213fff7 0 2147483871 3 2 1
+op 426bfff1 0 2147483864 3 3 2
+op 4286776f 2 2147483875 4 4 0
+op 4286aaa2 2 2147483871 3 2 0
+",
+    );
+    run_to(&mut b, 2253);
+    let rows = rows(&b, 222, 2213);
+    assert!(
+        rows.contains(&"2214 7 cast_end 222 0 773093970114560 773093970114560".into()),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&"2234 7 cast_end 222 0 2576983040 0".into()),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&"2253 3 char_state 222 2 1".into()),
+        "{rows:?}"
+    );
+}
+
 // R1 c2 through the first activation of skill 3.
 const RANDOM_GROUP: &str = "stage main_02-10
 run seed=78182649 counter=237

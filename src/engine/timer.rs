@@ -15,6 +15,14 @@ impl PeriodicTimer {
             remaining: Fp::from(0),
         }
     }
+    /// Reset(bool) 3E6EBD4 leaves the current period intact.
+    pub fn reset(&mut self, wait: bool) {
+        if wait {
+            self.restart();
+        } else {
+            self.make_ready();
+        }
+    }
     /// Reset(true) 3E6EBD4 and Next 3E6F188.
     pub fn restart(&mut self) {
         self.remaining = self.period;
