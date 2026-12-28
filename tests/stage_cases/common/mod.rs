@@ -201,6 +201,7 @@ pub(super) mod replay {
     use super::*;
     use arknights_sim::engine::BattleController;
     use arknights_sim::stage::{Input, Run};
+    use arknights_sim::trace::Event;
     use std::sync::Arc;
 
     // The battle seed of every reference.
@@ -224,6 +225,18 @@ pub(super) mod replay {
         for _ in battle.fixed_frame_cnt()..frame {
             battle.on_tick(|_, _| {});
         }
+    }
+
+    /// The source and the key of each buff by its number. That it stays says its `buff_on` alone.
+    pub fn buffs(battle: &BattleController) -> BTreeMap<u32, (u32, &str)> {
+        let new = battle.trace().unwrap().iter();
+        let new = new.filter_map(|r| match &r.event {
+            Event::BuffNew {
+                buff, source, key, ..
+            } => Some((*buff, (*source, key.as_str()))),
+            _ => None,
+        });
+        new.collect()
     }
 
     pub fn slime(route: usize, delay: u32, count: u32, preview: bool) -> Value {

@@ -151,7 +151,8 @@ fn outcome(name: &str, battle: &BattleController, result: GameResult, life: i32,
 }
 
 // Each sorted queue entry emits action before the executor, even S1's second slime.
-// Previews are type 1, SPAWN 0 and STORY 2. Of the rows that `keep` drops the body can still name some.
+// Previews are type 1, SPAWN 0 and STORY 2. Of the rows that `keep` drops, those of a frame, kind and unit that
+// the body names are under test too, whatever they say.
 fn check_records(
     name: &str,
     battle: &BattleController,
@@ -163,7 +164,15 @@ fn check_records(
         "trace 3 test\nstage scenario\nrun seed=0\n{body}\n"
     ))
     .unwrap_or_else(|e| panic!("{name} expected records: {e}"));
-    let kept = |r: &&Record| keep(r) || expected.records.contains(r);
+    let slot = |r: &Record| {
+        let unit = match r.event {
+            Event::UnitEnd { uid, .. } => uid,
+            _ => 0,
+        };
+        (r.frame, std::mem::discriminant(&r.event), unit)
+    };
+    let named: Vec<_> = expected.records.iter().map(slot).collect();
+    let kept = |r: &&Record| keep(r) || named.contains(&slot(r));
     let mut actual = battle.trace().unwrap().iter().filter(kept);
     for r in &expected.records {
         assert_eq!(actual.next(), Some(r), "{name} F{}", r.frame);

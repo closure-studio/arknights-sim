@@ -105,18 +105,23 @@ fn bait(character: &str) -> Input {
 }
 
 /// What became of the hits on `unit` until `end`: the reason that cancelled each, and the draw that
-/// came before it.
-type Hit = (Option<i32>, Option<(u32, u32)>);
+/// came before it, with the chance of its dice.
+type Hit = (Option<i32>, Option<(u32, u32, f32)>);
 fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
     replay::advance_to(b, end);
     let mut hits: Vec<Hit> = Vec::new();
     let mut draw = None;
     let mut written = 0;
-    for r in b.trace().unwrap() {
-        match &r.event {
+    let mut rows = b.trace().unwrap().iter().map(|r| &r.event);
+    while let Some(event) = rows.next() {
+        match event {
             Event::Draw { index, value } => {
+                let Some(&Event::Dice { prob, hit }) = rows.next() else {
+                    panic!("a draw for something else");
+                };
                 let roll = (f64::from_bits(*value) as f32).to_bits();
-                assert_eq!(draw.replace((*index as u32 - 1, roll)), None);
+                let drawn = (*index as u32 - 1, roll, f32::from_bits(prob));
+                assert_eq!(draw.replace((drawn, hit)), None);
             }
             Event::Hp { uid, before, after } if *uid == unit => written = after - before,
             Event::Modify {
@@ -128,7 +133,12 @@ fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
                 ..
             } if *uid == unit => {
                 assert_eq!(*real, std::mem::take(&mut written));
-                hits.push(((*applied == 0).then_some(*reason), draw.take()));
+                let reason = (*applied == 0).then_some(*reason);
+                let drawn = draw.take().map(|(drawn, hit)| {
+                    assert_eq!(hit == 1, reason == Some(2));
+                    drawn
+                });
+                hits.push((reason, drawn));
             }
             _ => {}
         }
@@ -138,14 +148,16 @@ fn hits(b: &mut BattleController, unit: u32, end: u32) -> Vec<Hit> {
 }
 
 fn buffs(b: &BattleController) -> Vec<(u32, u32, u32, &str)> {
+    let buffs = replay::buffs(b);
     let records = b.trace().unwrap().iter();
-    let on = records.filter_map(|r| match &r.event {
-        Event::BuffNew {
+    let on = records.filter_map(|r| match r.event {
+        Event::BuffOn {
             uid,
-            buff,
-            source,
-            key,
-        } => Some((*uid, *buff, *source, key.as_str())),
+            buff: buff @ 1..,
+        } => {
+            let (source, key) = buffs[&buff];
+            Some((uid, buff, source, key))
+        }
         _ => None,
     });
     on.collect()
@@ -170,7 +182,7 @@ fn durin_evades_arts_damage_from_the_level_that_unlocks_his_talent() {
     let expected = FIRST.map(|value| (f32::from_bits(value) <= 0.5).then_some(2));
     let expected = (0..).zip(FIRST).zip(expected);
     let expected: Vec<Hit> = expected
-        .map(|(draw, reason)| (reason, Some(draw)))
+        .map(|((index, value), reason)| (reason, Some((index, value, 0.5))))
         .collect();
     assert_eq!(hits(&mut b, OPERATOR, 240)[..5], expected);
     assert_eq!(buffs(&b), [(OPERATOR, 1, OPERATOR, "durin_t_1")]);
@@ -230,16 +242,17 @@ fn a_template_evades_only_its_types_of_damage() {
 #[test]
 fn a_chance_is_compared_with_the_tolerance_of_dice() {
     let first = f32::from_bits(FIRST[0]);
-    let draw = Some((0, FIRST[0]));
-    for (board, expected) in [
-        (vec![], (None, None)),
-        (vec![("prob", 0.)], (None, None)),
-        (vec![("prob", 0.9e-5)], (None, None)),
-        (vec![("prob", 1.1e-5)], (None, draw)),
-        (vec![("prob", first - 1.1e-5)], (None, draw)),
-        (vec![("prob", first - 0.9e-5)], (Some(2), draw)),
-        (vec![("prob", 1.)], (Some(2), draw)),
+    for (board, reason, draws) in [
+        (vec![], None, false),
+        (vec![("prob", 0.)], None, false),
+        (vec![("prob", 0.9e-5)], None, false),
+        (vec![("prob", 1.1e-5)], None, true),
+        (vec![("prob", first - 1.1e-5)], None, true),
+        (vec![("prob", first - 0.9e-5)], Some(2), true),
+        (vec![("prob", 1.)], Some(2), true),
     ] {
+        let chance = |prob| Fp::from_float(prob).as_float();
+        let expected = (reason, draws.then(|| (0, FIRST[0], chance(board[0].1))));
         let (_root, data) = duel(NCBOW, 10, RANG, &board);
         let (_export, prefabs) = with_passive(RANG, "rang_t_1", "evade_physical");
         let hits = hits(&mut begin(&data, &prefabs, &bait(RANG)), OPERATOR, 100);
@@ -251,7 +264,7 @@ fn a_chance_is_compared_with_the_tolerance_of_dice() {
 /// (4351C7C-CF0), also where the buff adds none of its own (4350C48).
 #[test]
 fn the_first_of_two_entries_of_a_talent_counts() {
-    let draw = Some((0, FIRST[0]));
+    let draw = Some((0, FIRST[0], 1.));
     for (board, expected) in [
         ([("prob", 0.), ("PROB", 1.)], (None, None)),
         ([("PROB", 1.), ("prob", 0.)], (Some(2), draw)),
@@ -326,7 +339,7 @@ fn passive_modifiers_change_the_hp_at_birth_but_not_the_recorded_panel() {
     replay::advance_to(&mut b, 100);
     let words: Vec<_> = b.trace().unwrap().iter().collect();
     let at = |wanted: &dyn Fn(&Event) -> bool| words.iter().position(|r| wanted(&r.event));
-    let first = at(&|e| matches!(e, Event::BuffNew { buff: 1, .. })).unwrap();
+    let first = at(&|e| matches!(e, Event::BuffOn { buff: 1, .. })).unwrap();
     let init = at(&|e| matches!(e, Event::Init { uid: OPERATOR, .. })).unwrap();
     let on = buffs(&b);
     assert_eq!(
@@ -615,12 +628,16 @@ fn countered(nodes: &[&Value], prob: f32) -> Vec<Vec<String>> {
     let data = act(&root, "bubble_t_1", &events);
     let mut b = begin(&data, &PREFABS, &input(&[(BUBBLE, 1, (1, 1), 1)]));
     replay::advance_to(&mut b, 200);
+    let buffs = replay::buffs(&b);
     let mut hits: Vec<Vec<String>> = Vec::new();
     let mut before = Vec::new();
     for r in b.trace().unwrap() {
         match &r.event {
             Event::Draw { .. } => before.push("draw".into()),
-            Event::BuffNew { uid, key, .. } if *uid == ENEMY => before.push(key.clone()),
+            Event::BuffOn {
+                uid: ENEMY,
+                buff: buff @ 1..,
+            } => before.push(buffs[buff].1.into()),
             Event::Modify {
                 uid: OPERATOR,
                 target_type: 0,
@@ -1117,9 +1134,11 @@ fn the_lifetime_of_a_buff_that_strips_the_board_falls_back_to_the_whole_board() 
         replay::advance_to(&mut b, 70);
         b.switch_mode(find(&b, OPERATOR), 1).unwrap();
         replay::advance_to(&mut b, 230);
-        let records = b.trace().unwrap();
+        let (records, buffs) = (b.trace().unwrap(), replay::buffs(&b));
         let on = records.iter().find_map(|r| match r.event {
-            Event::BuffNew { buff, ref key, .. } if key == "spot_t_1" => Some((r.frame, buff)),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } if buffs[&buff].1 == "spot_t_1" => Some((r.frame, buff)),
             _ => None,
         });
         let (start, first) = on.unwrap();
@@ -1313,7 +1332,9 @@ fn the_break_of_an_element_brings_the_buffs_of_the_tables() {
     let (_export, prefabs) = with_passive(RANG, "one", "evade");
     let mut b = begin(&data, &prefabs, &bait(RANG));
     replay::advance_to(&mut b, 400);
-    let on = buffs(&b);
+    // Each is written after those that its start brings.
+    let mut on = buffs(&b);
+    on.sort_by_key(|on| on.1);
     let keys: Vec<_> = on.iter().map(|on| on.3).collect();
     let expected = [
         "one",

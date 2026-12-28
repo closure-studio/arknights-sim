@@ -96,6 +96,7 @@ fn entry<'a>(row: &'a mut Value, key: &str) -> &'a mut Value {
 
 /// What each of her hits takes, and when her own buffs come and go, from the end of F100 on.
 fn dealt(b: &BattleController) -> Vec<(u32, String)> {
+    let buffs = replay::buffs(b);
     let mut rows = story(b, |event| match event {
         Event::Modify {
             source: OPERATOR,
@@ -103,9 +104,10 @@ fn dealt(b: &BattleController) -> Vec<(u32, String)> {
             amount,
             ..
         } => Some(format!("{}", amount / SECOND)),
-        Event::BuffNew {
-            uid: OPERATOR, key, ..
-        } => Some(format!("on {key}")),
+        Event::BuffOn {
+            uid: OPERATOR,
+            buff: buff @ 1..,
+        } => Some(format!("on {}", buffs[buff].1)),
         Event::BuffOff { uid: OPERATOR, .. } => Some("off".into()),
         _ => None,
     });

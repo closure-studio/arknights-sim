@@ -198,14 +198,17 @@ fn a_cast_that_waits_ends_with_the_lifetime_and_holds_the_sp_until_then() {
         let after = if waits == 1 { 0 } else { left };
         let expected = [(100, None), (ends, Some((0, left, after))), (again, None)];
         assert_eq!(casts[..3], expected, "{seconds} s, _waitForCasting {waits}");
+        let keys = replay::buffs(&b);
         let buffs = story(&b, |event| match event {
-            Event::BuffNew { key, .. } => Some(key.clone()),
-            Event::BuffOff { .. } => Some("off".into()),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } => Some(keys[buff].1),
+            Event::BuffOff { .. } => Some("off"),
             _ => None,
         });
         let over = 101 + 30 * seconds;
         let own = "toddi_s_1[switch]";
-        assert_eq!(buffs[..2], [(100, own.into()), (over, "off".into())]);
+        assert_eq!(buffs[..2], [(100, own), (over, "off")]);
     }
 }
 
@@ -317,13 +320,16 @@ fn a_mark_goes_to_the_tag_first_and_draws_the_attacks_while_it_lasts() {
         });
         let mut b = begin(&data, &prefabs, [(150, 2)]);
         replay::advance_to(&mut b, 950);
+        let keys = replay::buffs(&b);
         let marks = story(&b, |event| match event {
-            Event::BuffNew { key, .. } => Some(key.clone()),
-            Event::BuffOff { .. } => Some("off".into()),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } => Some(keys[buff].1),
+            Event::BuffOff { .. } => Some("off"),
             _ => None,
         });
         let own = "toddi_s_1[mark]";
-        assert_eq!(marks, [(202, own.into()), (803, "off".into())]);
+        assert_eq!(marks, [(202, own), (803, "off")]);
         // The cast of F799 keeps the target that it has chosen then.
         let mut expected = vec![(75, SLIME), (147, SLIME), (192, GOPRO)];
         expected.extend((0..9).map(|i| (265 + 72 * i, drawn)));

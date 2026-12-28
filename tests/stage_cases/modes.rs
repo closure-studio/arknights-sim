@@ -12,8 +12,9 @@ use crate::talents::passive;
 use crate::unit_modes::{YOKAI, edited, exported, field, mode0, record, squad_cut};
 use arknights_sim::engine::{BattleController, EnemyState, Phase, TickEvent};
 use arknights_sim::stage::{GameData, Operation, PrefabData, Run};
-use arknights_sim::trace::{Event, Record};
+use arknights_sim::trace::{Event, Record, Trace};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -862,11 +863,105 @@ fn a_flying_enemy_never_casts_an_empty_ability() {
     assert_timed(&b, ENEMY, 0, &[]);
 }
 
+/// 70-p54 battle 0 as the client played it: its input, and of its rows what comes, goes and is logged.
+fn captured() -> Trace {
+    // Those of an operator behind the time of its attack.
+    const SLOTS: &str = "0 0 0 0 0 4294967296 0 4294967296 0 0 0 0 300647710720 0 0 0 0 4294967296 0 \
+        4294967296000 0 4294967296 0 0 4294967296 4294967296 4294967296 4294967296 4294967296";
+    let rows = format!(
+        "trace 3 26-12-23-16-37-55-81331393
+stage main_00-01
+run seed=78182649
+member 2147483695 char_284_spot 0 1 4 0 0 1
+member 2147483784 char_381_bubble 0 1 8 0 0 1
+member 2147483652 char_503_rang 0 1 0 0 -1 0
+member 2147483667 char_501_durin 0 1 19 0 -1 0
+op 40bffff4 0 2147483695 2 2 1
+op 41baaa9f 0 2147483784 2 3 1
+op 41f26657 0 2147483652 1 2 1
+op 4200665e 2 2147483695 2 2 0
+op 4224aaa0 0 2147483667 1 3 0
+F 0
+- state 0 1 0 0
+- state 1 2 0 0
+F 156
+7 create 3 enemy_1007_slime 0 2 41000000 40000000
+F 180
+5 deploy 4 2147483695 char_284_spot 40000000 40000000 1
+5 panel 4 4539780431872 4539780431872 717259538432 974957576192 42949672960 64424509440 8589934592 4294967296 429496729600 5153960960 {SLOTS}
+5 log 9 0 - 0 0 0 0 - 0 0 0 c1700000 3f800000 - -
+F 490
+7 create 7 enemy_1007_slime 0 3 4104b296 3ff2d42c
+F 551
+7 create 8 enemy_1007_slime 0 3 4100559b 3fe5e69b
+F 679
+7 log 3 2 enemy_1007_slime 3 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 700
+5 deploy 9 2147483784 char_381_bubble 40400000 40000000 1
+5 panel 9 5772436045824 5772436045824 837518622720 1047972020224 0 73014444032 12884901888 4294967296 429496729600 5153960960 {SLOTS}
+5 log 9 0 - 0 0 0 0 - 0 0 0 c1880000 3f800000 - -
+F 885
+7 create 12 enemy_1007_slime 0 4 4100c505 3fe59b3d
+F 907
+7 create 13 enemy_1007_slime 0 4 41023a93 400e8588
+F 908
+7 log 3 2 enemy_1007_slime 7 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 909
+5 deploy 14 2147483652 char_503_rang 40000000 3f800000 1
+5 panel 14 2345052143616 2345052143616 691489734656 197568495616 0 30064771072 4294967296 4294967296 429496729600 4294967296 {SLOTS}
+5 log 9 0 - 0 0 0 0 - 0 0 0 c0e00000 3f800000 - -
+F 963
+7 buff_new 4 1 4 spot_s_1
+7 buff_on 4 1
+F 1016
+7 log 3 2 enemy_1007_slime 8 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1037
+7 create 16 enemy_1007_slime 0 5 40f74880 400c816f
+F 1235
+5 deploy 19 2147483667 char_501_durin 40400000 3f800000 0
+5 panel 19 2452426326016 2452426326016 1069446856704 154618822656 42949672960 51539607552 4294967296 4294967296 429496729600 6871947776 {SLOTS}
+5 log 9 0 - 0 0 0 0 - 0 0 0 c1400000 00000000 - -
+F 1295
+7 log 3 2 enemy_1007_slime 12 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1344
+3 log 3 2 enemy_1007_slime 13 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1371
+7 create 26 enemy_1007_slime 0 6 4101b22d 4004a71e
+F 1393
+7 create 28 enemy_1007_slime 0 6 40fbfbe7 3ff71759
+F 1414
+3 buff_off 4 1
+F 1433
+7 log 3 2 enemy_1007_slime 16 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1583
+7 create 29 enemy_1007_slime 0 7 40fb59b4 3ff4fdf4
+F 1605
+7 create 30 enemy_1007_slime 0 7 40fd81d8 400ff141
+F 1720
+3 log 3 2 enemy_1007_slime 26 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1774
+7 log 3 2 enemy_1007_slime 28 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1916
+3 log 3 2 enemy_1007_slime 29 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 1940
+7 create 40 enemy_1002_nsabr 0 9 41000000 40000000
+F 2004
+7 log 3 2 enemy_1007_slime 30 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 2456
+3 log 3 2 enemy_1002_nsabr 40 0 0 0 - 0 0 0 00000000 00000000 2 -
+F 2486
+7 log 1 0 - 0 0 0 0 - 0 0 0 00000000 00000000 1 -
+7 state 2 3 46 1
+"
+    );
+    Trace::parse(&rows).unwrap()
+}
+
 /// The same switch_mode board is harmless until Spot actually uses the skill.
 #[test]
 fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
     use arknights_sim::engine::BattleError;
-    use arknights_sim::trace::{ReplayError::Refused, Trace, replay};
+    use arknights_sim::trace::{ReplayError::Refused, Trace, relative, replay};
     let mut r = record("character", SPOT);
     let unit = r
         .as_array_mut()
@@ -881,22 +976,7 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
         ((kind, key) == ("character", SPOT)).then(|| r.clone())
     });
     let prefabs = PrefabData::open_over(&root.0, &PREFABS).unwrap();
-    let mut reference = Trace::parse(
-        "trace 3 test
-stage main_00-01
-run seed=78182649
-member 2147483695 char_284_spot 0 1 4 0 0 1
-member 2147483784 char_381_bubble 0 1 8 0 0 1
-member 2147483652 char_503_rang 0 1 0 0 -1 0
-member 2147483667 char_501_durin 0 1 19 0 -1 0
-op 40bffff4 0 2147483695 2 2 1
-op 41baaa9f 0 2147483784 2 3 1
-op 41f26657 0 2147483652 1 2 1
-op 4200665e 2 2147483695 2 2 0
-op 4224aaa0 0 2147483667 1 3 0
-",
-    )
-    .unwrap();
+    let mut reference = captured();
     let h = &reference.header;
     let start = |input| {
         let run = Run::load(&MIRROR, &h.stage_id, &prefabs, input).unwrap();
@@ -950,13 +1030,20 @@ op 4224aaa0 0 2147483667 1 3 0
         assert!(control.fixed_frame_cnt() < 5000);
         control.on_tick(|_, _| {});
     }
-    assert_eq!(control.fixed_frame_cnt(), 2486);
-    assert_eq!(
-        control.game().unwrap().checked_result().unwrap(),
-        Some(arknights_sim::engine::GameResult::Win)
-    );
-    reference.records = control.trace().unwrap().to_vec();
-    arknights_sim::trace::relative(&mut reference.records);
+    let mut records = control.trace().unwrap().to_vec();
+    relative(&mut records);
+    // Every row of a kind that is told there, and of the panels those of the units that are.
+    let kind = |r: &Record| {
+        let unit = match r.event {
+            Event::Panel { uid, .. } => uid,
+            _ => 0,
+        };
+        (std::mem::discriminant(&r.event), unit)
+    };
+    let shown: HashSet<_> = reference.records.iter().map(kind).collect();
+    let told = records.iter().filter(|r| shown.contains(&kind(r)));
+    assert_eq!(told.cloned().collect::<Vec<_>>(), reference.records);
+    reference.records = records;
     let error = replay(&reference, &MIRROR, &prefabs).unwrap_err();
     assert!(matches!(error, Refused(BattleError::Mode(_), _)));
     let message = error.to_string();

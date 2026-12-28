@@ -280,7 +280,10 @@ fn a_stun_leaves_an_immune_enemy_alone_but_its_buff_runs() {
         let (b, control) = (play(true), play(false));
         assert_eq!(rows(&b, 99) == rows(&control, 99), immune, "{database}");
         let on = |r: &&arknights_sim::trace::Record| {
-            matches!(r.event, Event::BuffNew { .. } | Event::BuffOff { .. })
+            matches!(
+                r.event,
+                Event::BuffOn { buff: 1.., .. } | Event::BuffOff { .. }
+            )
         };
         let buffs = b.trace().unwrap().iter().filter(on);
         let frames: Vec<_> = buffs.map(|r| r.frame).collect();

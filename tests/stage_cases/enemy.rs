@@ -6,9 +6,7 @@ use crate::common::{
 use crate::slots::{Deploy, NCBOW, RANG, arena, input};
 use crate::stun::BLOCKER;
 use crate::unit_modes::{edited, field, mode0, read, record, whole_export};
-use arknights_sim::engine::{
-    BattleController, Enemy, EnemyState, Phase, SchedulerCounts, TickEvent,
-};
+use arknights_sim::engine::{BattleController, Enemy, Phase, SchedulerCounts, TickEvent};
 use arknights_sim::stage::{PrefabData, Run};
 use arknights_sim::trace::{Event, Record};
 use serde_json::json;
@@ -270,11 +268,10 @@ fn a_death_clip_says_how_long_an_enemy_stays() {
         let mut b = recorded(Arc::new(run), 0);
         let dies = |b: &BattleController| {
             let mut rows = b.trace().unwrap().iter();
-            rows.any(
-                |r| matches!(r.event, Event::UnitState { to, .. } if to == EnemyState::Dead as i32),
-            )
+            rows.any(|r| matches!(&r.event, Event::Log { log_type: 3, source, extra, .. } if source.kind == 2 && extra == "2"))
         };
         while !dies(&b) {
+            assert!(b.fixed_frame_cnt() < 1000);
             b.on_tick(|_, _| {});
         }
         let from = b.fixed_frame_cnt();

@@ -10,7 +10,6 @@ use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{GameData, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 const KAZEMARU: &str = "char_4016_kazema";
@@ -62,23 +61,18 @@ fn load(data: &GameData, prefabs: &PrefabData) -> Result<Run, String> {
 
 /// What becomes of her from the frame `from` on, by the frames since then.
 fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
-    let mut keys = BTreeMap::new();
+    let buffs = replay::buffs(b);
     let mut found = Vec::new();
     for r in b.trace().unwrap() {
         let row = match &r.event {
-            Event::BuffNew {
+            Event::BuffOn {
                 uid: OPERATOR,
-                buff,
-                key,
-                ..
-            } => {
-                keys.insert(*buff, key.clone());
-                format!("on {key}")
-            }
+                buff: buff @ 1..,
+            } => format!("on {}", buffs[buff].1),
             Event::BuffOff {
                 uid: OPERATOR,
                 buff,
-            } => format!("off {}", keys[buff]),
+            } => format!("off {}", buffs[buff].1),
             Event::CastEnd {
                 uid: OPERATOR,
                 reason,

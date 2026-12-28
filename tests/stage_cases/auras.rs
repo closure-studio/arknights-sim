@@ -70,7 +70,7 @@ fn story(b: &BattleController, names: &[&str]) -> Vec<String> {
     }
     let line = |r: &arknights_sim::trace::Record| {
         let (word, uid, buff) = match r.event {
-            Event::BuffNew { uid, buff, .. } => ("on", uid, buff),
+            Event::BuffOn { uid, buff } => ("on", uid, buff),
             Event::BuffOff { uid, buff } => ("off", uid, buff),
             _ => return None,
         };
@@ -141,10 +141,10 @@ fn an_aura_leaves_the_fallen_alone() {
         "3740 6 on 9 R1 t_1[aura]",
         "3740 6 on 10 N1 t_1[aura]",
         "3962 3 off 9 R1 t_1[aura]",
-        "3980 7 on 11 C2 s_1",
         "3980 7 off 8 C2 t_1[self]",
         "3980 7 off 10 N1 t_1[aura]",
         "3980 7 on 12 C2 t_1[self]",
+        "3980 7 on 11 C2 s_1",
         "3981 6 on 13 N1 t_1[aura]",
     ];
     let story = story(&b, &["R", "C", "N", "D"]);

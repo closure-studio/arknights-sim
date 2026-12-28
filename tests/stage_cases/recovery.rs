@@ -121,25 +121,40 @@ fn an_enemy_recovers_in_the_tick_of_its_exit_but_not_after_its_end() {
                 after,
             } if after > before => Some("recover"),
             Event::Log {
-                log_type: 3, extra, ..
-            } if extra == "1" => Some("finish"),
-            Event::Log { log_type: 3, .. } => Some("death"),
+                log_type: 3,
+                source,
+                extra,
+                ..
+            } if source.uid == ENEMY => Some(if extra == "1" { "finish" } else { "death" }),
             Event::UnitEnd { uid: ENEMY, .. } => Some("end"),
             _ => None,
         };
         let since = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
-        let words = since.filter_map(|r| Some((r.frame - frame, word(&r.event)?)));
+        let words = since.filter_map(|r| {
+            let phase = r.phase.map_or(0, |phase| phase as u8 + 1);
+            Some((r.frame - frame, phase, word(&r.event)?))
+        });
         let mut words: Vec<_> = words.collect();
         // Several points a tick.
-        words.dedup();
+        words.dedup_by(|next, last| next == last && next.2 == "recover");
         words
     };
     // Beside the last tiles of the route.
     let shooter = (RANG, 1, (2, 8), 0);
-    let exit = [(0, "recover"), (0, "finish"), (0, "end"), (1, "end")];
+    let exit = [
+        (0, 3, "recover"),
+        (0, 3, "finish"),
+        (0, 0, "end"),
+        (1, 0, "end"),
+    ];
     assert_eq!(end(100_000, &[shooter]), exit);
     // The strike of P7 comes after its update.
-    let death = [(0, "recover"), (0, "death"), (0, "end"), (1, "end")];
+    let death = [
+        (0, 3, "recover"),
+        (0, 7, "death"),
+        (0, 0, "end"),
+        (1, 0, "end"),
+    ];
     assert_eq!(end(1000, &[BLOCKER]), death);
 }
 

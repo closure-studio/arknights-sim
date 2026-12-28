@@ -60,12 +60,15 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
     let run = crate::operators::run(&FIXTURE, &pair(), &PREFABS).unwrap();
     let mut battle = crate::common::replay::recorded(std::sync::Arc::new(run), 0);
     crate::common::replay::advance_to(&mut battle, 3);
+    let buffs = crate::common::replay::buffs(&battle);
     let starts: Vec<_> = battle
         .trace()
         .unwrap()
         .iter()
-        .filter_map(|row| match &row.event {
-            arknights_sim::trace::Event::BuffNew { key, .. } => Some(key.as_str()),
+        .filter_map(|row| match row.event {
+            arknights_sim::trace::Event::BuffOn {
+                buff: buff @ 1.., ..
+            } => Some(buffs[&buff].1),
             _ => None,
         })
         .collect();

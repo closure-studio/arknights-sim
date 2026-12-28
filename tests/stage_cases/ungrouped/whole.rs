@@ -9,21 +9,18 @@ const MARKED: &str = "toddi_s_1[mark]";
 
 /// Each buff that comes, by its key, and each that ends, both with their unit.
 fn buffs_of(b: &BattleController) -> Vec<(u32, (u32, String))> {
-    let mut keys = std::collections::BTreeMap::new();
-    let mut found = Vec::new();
-    for r in b.trace().unwrap() {
-        match &r.event {
-            Event::BuffNew { uid, buff, key, .. } => {
-                keys.insert(*buff, key.clone());
-                found.push((r.frame, (*uid, format!("+{key}"))));
-            }
-            Event::BuffOff { uid, buff } => {
-                found.push((r.frame, (*uid, format!("-{}", keys[buff]))));
-            }
-            _ => {}
-        }
-    }
-    found
+    let buffs = replay::buffs(b);
+    story(b, |event| {
+        let (uid, sign, buff) = match event {
+            Event::BuffOn {
+                uid,
+                buff: buff @ 1..,
+            } => (uid, '+', buff),
+            Event::BuffOff { uid, buff } => (uid, '-', buff),
+            _ => return None,
+        };
+        Some((*uid, format!("{sign}{}", buffs[buff].1)))
+    })
 }
 
 fn told(rows: &[(u32, u32, &str)]) -> Vec<(u32, (u32, String))> {

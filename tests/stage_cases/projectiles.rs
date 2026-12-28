@@ -391,22 +391,30 @@ fn a_cached_hit_without_a_source_still_brings_the_buffs_of_its_shooter() {
         let (_export, prefabs) = edited(&[SLIME], "skill", SKILL, &skill);
         let mut b = begin(&data, &prefabs, &squad);
         replay::advance_to(&mut b, 400);
-        let rows = b.trace().unwrap().iter().map(|r| &r.event);
-        let mut rows = rows.filter(|e| !matches!(e, Event::BuffOn { .. } | Event::Hp { .. }));
-        let buff = |e: &&Event| matches!(e, Event::BuffNew { key, .. } if key == "shotst_s_1");
-        let Some(&Event::BuffNew { source, .. }) = rows.find(buff) else {
-            panic!("the skill never hits");
-        };
+        let buffs = replay::buffs(&b);
+        let mut rows = b.trace().unwrap().iter().map(|r| &r.event);
+        let source = rows.find_map(|e| match e {
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } if buffs[buff].1 == "shotst_s_1" => Some(buffs[buff].0),
+            _ => None,
+        });
+        let source = source.expect("the skill never hits");
         assert_ne!(source, 0);
-        let Some(&Event::Modify {
-            source: by,
-            target_type: 0,
-            amount,
-            ..
-        }) = rows.next()
+        let (
+            Some(&Event::Hp { before, after, .. }),
+            Some(&Event::Modify {
+                source: by,
+                target_type: 0,
+                amount,
+                real,
+                ..
+            }),
+        ) = (rows.next(), rows.next())
         else {
             panic!("the damage follows");
         };
+        assert_eq!(after - before, real);
         let nobody = (cached, transfer) == (1, 0);
         assert_eq!(by, if nobody { 0 } else { source });
         // His attack stays as it is, so they are the same, with the scale of the skill.

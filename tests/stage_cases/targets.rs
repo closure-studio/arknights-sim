@@ -77,6 +77,7 @@ fn battle_with((data, prefabs): (&GameData, &PrefabData), ops: &[(u32, u8)]) -> 
 
 /// What Croissant does and what happens to the enemies, each behind its frame.
 fn story(b: &BattleController) -> Vec<(u32, String)> {
+    let buffs = replay::buffs(b);
     let word = |r: &Record| {
         Some(match &r.event {
             Event::Sp { before, after, .. } if after < before => format!("pay {}", before >> 32),
@@ -90,8 +91,11 @@ fn story(b: &BattleController) -> Vec<(u32, String)> {
                 target,
                 ..
             } => format!("effect {target}"),
-            Event::BuffNew { uid, key, .. } => format!("{key} on {uid}"),
-            Event::BuffOff { uid, .. } => format!("off {uid}"),
+            Event::BuffOn {
+                uid,
+                buff: buff @ 1..,
+            } => format!("{} on {uid}", buffs[buff].1),
+            Event::BuffOff { uid, buff } => format!("{} off {uid}", buffs[buff].1),
             Event::Modify {
                 uid,
                 target_type: 0,
@@ -133,7 +137,7 @@ fn a_strike_hits_whoever_is_around_at_its_event() {
         for uid in targets {
             // The push, whose buff is over with its start (274D730), and the stun come before the damage, one
             // target after the other.
-            let hit = ["effect", "moeshd_s_2 on", "off", "stun on", "hit"];
+            let hit = ["effect", "moeshd_s_2 off", "stun on", "hit"];
             expected.extend(hit.map(|word| (cast + EVENT, format!("{word} {uid}"))));
             // It shows when the push is over, which the end of the frame of the event shows already.
             let slides = |r: &&Record| matches!(r.event, Event::UnitEnd { uid: u, state: 9, .. } if u == *uid);
@@ -145,7 +149,7 @@ fn a_strike_hits_whoever_is_around_at_its_event() {
         let each = |word: &'static str| targets.iter().map(move |uid| format!("{word} {uid}"));
         // It ends with its clip, long before its cooldown.
         expected.push((cast + LENGTH, "end 0".to_owned()));
-        expected.extend(each("off").map(|word| (cast + EVENT + 76, word)));
+        expected.extend(each("stun off").map(|word| (cast + EVENT + 76, word)));
         expected.sort_by_key(|&(frame, _)| frame);
         assert_eq!(story(&b), expected);
     }
@@ -385,11 +389,11 @@ fn a_push_can_last_and_need_no_group() {
     let mut b = battle_with((&data, &prefabs), &[(142, 2)]);
     replay::advance_to(&mut b, 142 + EVENT + 76);
     let mut story = story(&b);
-    story.retain(|(_, word)| word.contains(" on ") || word.starts_with("off"));
+    story.retain(|(_, word)| word.contains(" on ") || word.contains(" off "));
     let expected = [
         (142 + EVENT, format!("moeshd_s_2 on {FIRST}")),
         (142 + EVENT, format!("stun on {FIRST}")),
-        (142 + EVENT + 76, format!("off {FIRST}")),
+        (142 + EVENT + 76, format!("stun off {FIRST}")),
     ];
     assert_eq!(story, expected);
 }
@@ -411,7 +415,10 @@ fn a_stun_with_the_key_of_the_push_before_it_acts() {
     let stuns = |story: &[(u32, String)]| story.iter().filter(|s| s.1.starts_with("stun ")).count();
     assert!(stuns(&own) >= 2);
     let own = own.into_iter();
-    let own = own.map(|(frame, s)| (frame, s.replace("stun on", "moeshd_s_2 on")));
+    let own = own.map(|(frame, s)| {
+        let s = s.replace("stun on", "moeshd_s_2 on");
+        (frame, s.replace("stun off", "moeshd_s_2 off"))
+    });
     assert_eq!(shared, own.collect::<Vec<_>>());
 }
 

@@ -23,9 +23,11 @@ fn a_skill_wrapper_grants_its_child_aura_only_during_the_cast() {
     let run = Run::load(&data, ID, &PREFABS, &squad).unwrap_or_else(|e| panic!("{e}"));
     let mut b = replay::recorded(run.into(), 0);
     replay::advance_to(&mut b, 2450);
-    let records = b.trace().unwrap();
-    let mut aura = records.iter().filter_map(|r| match &r.event {
-        Event::BuffNew { key, buff, .. } if key == "acast_s_1[aura]" => Some((r.frame, *buff)),
+    let (records, buffs) = (b.trace().unwrap(), replay::buffs(&b));
+    let mut aura = records.iter().filter_map(|r| match r.event {
+        Event::BuffOn {
+            buff: buff @ 1.., ..
+        } if buffs[&buff].1 == "acast_s_1[aura]" => Some((r.frame, buff)),
         _ => None,
     });
     let (start, id) = aura.next().unwrap();

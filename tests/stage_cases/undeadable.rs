@@ -69,7 +69,9 @@ fn begin_with(
 
 /// What becomes of the first Spot from `from` on: frame, phase, or 0 outside a tick, and event.
 fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
-    let mut hp = 0;
+    let buffs = replay::buffs(b);
+    // Before and after the last write. A hit that changes nothing has none.
+    let mut hp = (0, 0);
     let mut word = |r: &Record| {
         Some(match &r.event {
             Event::Sp {
@@ -77,22 +79,32 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
                 before,
                 after,
             } if after < before => "skill".into(),
-            Event::BuffNew {
+            Event::BuffOn {
                 uid: OPERATOR,
-                source,
-                key,
-                ..
-            } => format!("{key} by {source}"),
+                buff: buff @ 1..,
+            } => {
+                let (source, key) = buffs[buff];
+                format!("{key} by {source}")
+            }
             Event::BuffOff {
                 uid: OPERATOR,
                 buff,
             } => format!("off {buff}"),
-            Event::Hp {
+            Event::Panel {
                 uid: OPERATOR,
-                after,
+                hp: own,
                 ..
             } => {
-                hp = *after;
+                hp = (*own, *own);
+                return None;
+            }
+            Event::Hp {
+                uid: OPERATOR,
+                before,
+                after,
+            } => {
+                assert_eq!(*before, hp.1);
+                hp.1 = *after;
                 return None;
             }
             Event::Modify {
@@ -101,7 +113,11 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
                 real,
                 applied: 1,
                 ..
-            } => format!("{} to {}", (hp - real) >> 32, hp >> 32),
+            } => {
+                let before = std::mem::replace(&mut hp.0, hp.1);
+                assert_eq!(hp.1 - before, *real);
+                format!("{} to {}", before >> 32, hp.1 >> 32)
+            }
             Event::Modify {
                 uid: OPERATOR,
                 applied: 0,
@@ -256,8 +272,9 @@ fn nothing_follows_a_skill_whose_operator_has_left() {
     assert_story(&b, 200, &expected);
     replay::advance_to(&mut b, 700);
     let stunned = |b: &BattleController| {
+        let buffs = replay::buffs(b);
         let mut records = b.trace().unwrap().iter();
-        records.any(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "stun"))
+        records.any(|r| matches!(r.event, Event::BuffOn { buff: buff @ 1.., .. } if buffs[&buff].1 == "stun"))
     };
     assert_eq!(b.operators().count(), 1);
     assert!(!stunned(&b));
@@ -377,7 +394,7 @@ fn a_stun_without_a_lifetime_is_over_at_its_start() {
     replay::advance_to(&mut b, 420);
     let mut story = story(&b, 100);
     story.retain(|(_, _, word)| !word.contains(" to "));
-    let expected = ["off 1", "stun by 4", "off 2"].map(|word| (391, 3, word.to_owned()));
+    let expected = ["off 1", "off 2"].map(|word| (391, 3, word.to_owned()));
     assert_eq!(story, expected);
 }
 

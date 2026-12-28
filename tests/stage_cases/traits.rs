@@ -66,9 +66,12 @@ fn play(cut: &Value, input: &Input, end: u32) -> BattleController {
 
 /// The keys of the buffs that start, in order.
 fn started(b: &BattleController) -> Vec<&str> {
+    let buffs = replay::buffs(b);
     let records = b.trace().unwrap().iter();
-    let keys = records.filter_map(|r| match &r.event {
-        Event::BuffNew { key, .. } => Some(key.as_str()),
+    let keys = records.filter_map(|r| match r.event {
+        Event::BuffOn {
+            buff: buff @ 1.., ..
+        } => Some(buffs[&buff].1),
         _ => None,
     });
     keys.collect()
@@ -382,6 +385,9 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
     let rows = rows.filter_map(|r| {
         let what = match &r.event {
             Event::BuffNew { buff, key, .. } => format!("{} {key}", buff - base),
+            Event::BuffOn {
+                buff: buff @ 1.., ..
+            } => (buff - base).to_string(),
             Event::BuffOff { buff, .. } => format!("off {}", buff - base),
             Event::Modify {
                 uid: hit, source, ..
@@ -395,8 +401,12 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
         "325 4 gyuki_e_muso[reborn_effect]",
         "325 heal",
         "325 5 horn_t_1[effect_01]",
+        "325 5",
         "325 6 horn_t_1[effect_02]",
+        "325 6",
         "325 7 horn_t_1[effect_03]",
+        "325 7",
+        "325 4",
         "325 off 2",
         "446 off 5",
         "446 off 6",

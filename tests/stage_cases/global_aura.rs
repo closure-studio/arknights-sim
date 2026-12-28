@@ -13,7 +13,7 @@ use arknights_sim::engine::{BattleController, Buff, Flag};
 use arknights_sim::stage::{GameData, Input, Member, Module, Operation, PrefabData, Run};
 use arknights_sim::trace::Event;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
 const SPECTER: &str = "char_143_ghost";
@@ -115,26 +115,20 @@ fn cards(b: &BattleController) -> Vec<(u32, u32)> {
 fn story(b: &BattleController) -> Vec<(u32, String)> {
     let cards = cards(b);
     let card = |uid: u32| cards.iter().find(|c| c.0 == uid).unwrap().1;
-    let mut names = Vec::new();
+    let buffs = replay::buffs(b);
     let mut story = Vec::new();
     for r in b.trace().unwrap() {
-        match &r.event {
-            Event::BuffNew {
+        let (word, uid, buff) = match r.event {
+            Event::BuffOn {
                 uid,
-                buff,
-                source,
-                key,
-            } => {
-                let name = format!("{key} on {} by {}", card(*uid), card(*source));
-                names.push((*buff, name.clone()));
-                story.push((r.frame, name));
-            }
-            Event::BuffOff { buff, .. } => {
-                let name = &names.iter().find(|n| n.0 == *buff).unwrap().1;
-                story.push((r.frame, format!("no {name}")));
-            }
-            _ => {}
-        }
+                buff: buff @ 1..,
+            } => ("", uid, buff),
+            Event::BuffOff { uid, buff } => ("no ", uid, buff),
+            _ => continue,
+        };
+        let (source, key) = buffs[&buff];
+        let name = format!("{word}{key} on {} by {}", card(uid), card(source));
+        story.push((r.frame, name));
     }
     story
 }
@@ -143,20 +137,21 @@ fn story(b: &BattleController) -> Vec<(u32, String)> {
 fn hits(b: &BattleController, card: u32, from: u32) -> Vec<(i64, i64)> {
     let cards = cards(b);
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= from);
-    // Of the unit that is hit: its write stands before the row of the hit.
-    let mut left = 0;
+    // The last write of each unit: that of a hit stands before its row.
+    let mut left = BTreeMap::new();
     let hit = records.filter_map(|r| match r.event {
-        Event::Hp { after, .. } => {
-            left = after;
+        Event::Hp { uid, after, .. } => {
+            left.insert(uid, after);
             None
         }
         Event::Modify {
+            uid,
             source,
             target_type: 0,
             amount,
             real,
             ..
-        } if cards.contains(&(source, card)) && left > 0 => Some((amount, -real)),
+        } if cards.contains(&(source, card)) && left.get(&uid) != Some(&0) => Some((amount, -real)),
         _ => None,
     });
     hit.collect()
@@ -326,7 +321,9 @@ fn a_dead_operator_gives_its_global_aura_to_no_one() {
     }
     let fallen = |b: &BattleController| {
         let mut rows = b.trace().unwrap().iter();
-        let row = rows.find(|r| matches!(r.event, Event::Log { log_type: 3, .. }));
+        let row = rows.find(
+            |r| matches!(&r.event, Event::Log { log_type: 3, source, .. } if source.kind == 1),
+        );
         row.map(|r| r.frame)
     };
     let specter = (SPECTER, 1, (3, 5), 1);
