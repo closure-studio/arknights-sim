@@ -822,16 +822,20 @@ const LOST: u32 = 3;
 const INTERRUPTED: u32 = 1;
 
 /// OnTick 29E7180: StopMe (29E22F4) recycles at once a projectile whose time is over or whose source is
-/// gone, whether or not it has reached its target. One recycling ends one flight.
+/// gone, whether or not it has reached its target. Recycling takes the UID away (273C2A8), so it comes once.
 fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
     let uid = fly.get(5)?;
-    let last = |kind: &str, before: u64| {
-        let rows = b.rows(kind).iter().rev();
-        let mut rows = rows.filter(|r| r.seq() < before && r.at() == fly.at());
-        rows.find(|r| r.0.get(5) == Some(uid)).map(Row::seq)
+    let last = |kind: &str, before: &Row| {
+        let mut rows = b.rows(kind).iter().rev();
+        rows.find(|r| r.seq() < before.seq() && r.0.get(5) == Some(uid))
     };
-    Ok(last("projRecycle", fly.seq()).is_some_and(|recycle| {
-        last("projStop", recycle).is_some() && last("fly", fly.seq()).is_none_or(|r| r < recycle)
+    let recycle = last("projRecycle", fly);
+    let stop = recycle.and_then(|recycle| last("projStop", recycle));
+    Ok(recycle.zip(stop).is_some_and(|(recycle, stop)| {
+        recycle.at() == fly.at()
+            && stop.at() == fly.at()
+            && last("projRecycle", recycle).is_none()
+            && last("fly", fly).is_none_or(|fly| fly.seq() < stop.seq())
     }))
 }
 
@@ -5033,6 +5037,47 @@ mod tests {
             &[stop, recycle, fly, &again],
             &format!("seq 503 fly: {expected}"),
         );
+    }
+
+    /// BObject.OnRecycle takes the UID away (273C2A8), so it stops and goes only once.
+    #[test]
+    fn a_stop_ends_one_flight() {
+        let rows = [
+            r#"[500,0,40,3,"projStop",301]"#,
+            r#"[501,0,40,3,"projRecycle",301]"#,
+            r#"[502,0,40,3,"fly",301,[0,0],1,0,"4294967296"]"#,
+            r#"[503,0,40,3,"projRecycle",301]"#,
+            r#"[504,0,40,3,"fly",301,[0,0],1,0,"4294967296"]"#,
+        ];
+        let first = "seq 502 fly: expected live or stopped and reached projectile";
+        let second = "seq 504 fly: expected live or stopped and reached projectile";
+        let stopped = rows[0].replace("[500", "[503");
+        let recycled = rows[3].replace("[503", "[504");
+        let ended = rows[4].replace("[504", "[505");
+        let fly = rows[2].replace("[502", "[501").replace("],1,0,", "],0,0,");
+        let recycle = rows[1].replace("[501", "[502");
+        let end = rows[4].replace("[504", "[503");
+        let wrong = [
+            unrefused(&rows, &[(0..0, "", "", second)]),
+            unrefused(
+                &[rows[0], rows[1], rows[2], &stopped, &recycled, &ended],
+                &[(0..0, "", "", "seq 505 fly: expected live or stopped")],
+            ),
+            unrefused(
+                &[rows[0], &fly, &recycle, &end],
+                &[(0..0, "", "", "seq 503 fly: expected live or stopped")],
+            ),
+            unrefused(
+                &[
+                    rows[0],
+                    rows[1],
+                    &rows[1].replace("[501", "[5015"),
+                    &rows[2].replace("[502", "[5020"),
+                ],
+                &[(0..0, "", "", &first.replace("502", "5020"))],
+            ),
+        ];
+        assert_eq!(wrong.concat(), [""; 0]);
     }
 
     #[test]
