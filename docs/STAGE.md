@@ -51,7 +51,7 @@ awk '
 
 ## 支持集和加载失败
 
-**黑板切换。** 默认模式和字面目标仍在加载时检查。黑板选出的模式在节点实际执行时检查；不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
+**自动切换。** 默认模式和 `SwitchMode` 节点的字面目标在加载时检查。黑板选出的模式、开关技能和复活指定的模式在切换时检查。`SwitchMode` 指定的模式不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
 
 **单位动作特效。** 有全局 `effect_index.json` 时只用它；否则仅 `CreateEffect` 可用 [actions/effect_index.json](../prefab_data/actions/effect_index.json)，不用于地块、弹道或监听器。覆盖目录中的同类索引整份替换，不合并。`_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../tools/prefab-export/README.md#单位动作特效)。
 
@@ -323,7 +323,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 对象 | 规则 |
 |---|---|
 | 技能 | 取 `levels[skill_level - 1]`（`0x452CC1C`）。客户端把过大的等级截到末档，这里拒绝。`rangeId` 为 `null` 或空时沿用干员范围。 |
-| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。客户端排序不稳定，条件相同则拒绝。`validModeIndices` 非 `null` 则拒绝。 |
+| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。模组天赋按原生顺序对全部候选排序后取首个已解锁项（`0x4428C48`）；其他来源的首选解锁条件并列时拒绝。`validModeIndices` 非 `null` 则拒绝。 |
 | 潜能 | 前 `potential` 项依次相加（`0x3B35428`）。只接受最大生命、攻击、防御、法抗、费用、阻挡数、攻速和再部署时间的 ADDITION，没有标志，不取黑板值；其他情形按路径拒绝。CUSTOM（1）本身不加属性，只供 `requiredPotentialRank` 比较。 |
 | 模组 | 见下文「模组」。 |
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
@@ -522,7 +522,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
-**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/attributes.rs](../src/entity/attributes.rs) 的 `Attribute`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Attribute::clamp`），范围见 `P5_BATTLE_FRAMEWORK.md` 附录 C.1。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
+**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/attributes.rs](../src/entity/attributes.rs) 的 `Attribute`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；敌人取合并后的技力数据的时间回复槽（`0x2B86B80`、`0x27BCC84`）。客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Attribute::clamp`），范围见 `P5_BATTLE_FRAMEWORK.md` 附录 C.1。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
 
 潜能增量与设备记录一致。回放用的等级、潜能和信赖来自任务阵容，不是关卡日志中的阵容，下表的等级、潜能和信赖是由面板反推的；生命、攻击、防御、费用、阻挡数和再部署时间依次列出（`.agent-tools/probe/p55-native/raw/30-p50`）：
 
