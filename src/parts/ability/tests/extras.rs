@@ -379,7 +379,7 @@ fn plant(b: &mut BattleController, at: GridPosition, key: &str) {
 #[test]
 fn a_toggle_searches_a_range_for_tiles() {
     let duskls = (Enemy, "enemy_1288_duskls", TOGGLE);
-    // The nodes of its own buff are not registered.
+    // Isolate the checker from the damage template, which is not installed by two().
     let own = changed(duskls, TOGGLE, &[("_buffs", json!([plain("ep_damage")]))]);
     // It stands on reed, beside which there is one more.
     for (key, mode, radius, least, on) in [
@@ -558,6 +558,24 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         "{why}"
     );
 }
+#[test]
+fn duskls_loads_its_fire_passive_and_checks_the_ratio() {
+    let key = "enemy_1288_duskls";
+    let loaded = SHIPPED.ability(Enemy, key, TOGGLE).unwrap();
+    let buffs = &loaded.specs.last().unwrap().meta.passive;
+    assert_eq!(buffs[0].template.as_deref(), Some("enemy_duskls_ep_damage"));
+    let bad = data(&[("ep_damage_ratio", f32::MAX)]);
+    let why = SHIPPED
+        .ability_on(Enemy, key, TOGGLE, &bad.board)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        why.contains("enemy_duskls_ep_damage") && why.contains("blackboard[ep_damage_ratio]"),
+        "{why}"
+    );
+}
+
 /// What keeps these shipped ones from loading.
 #[test]
 fn an_extra_part_names_what_its_shipped_users_lack() {
@@ -572,10 +590,6 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         ((Skill, "sktok_fcanon", ACTIONS), area),
         ((Skill, "sktok_fxdtwr_1", ACTIONS), area),
         ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
-        (
-            (Enemy, "enemy_1288_duskls", TOGGLE),
-            &["ApplyElementDamage"],
-        ),
     ] {
         let why = SHIPPED.ability(kind, key, class).err();
         let why = why.unwrap_or_else(|| panic!("{key} loads")).to_string();

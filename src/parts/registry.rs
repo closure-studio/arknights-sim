@@ -382,6 +382,7 @@ nodes! {
     ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysNext", always_next),
     ("ApplyElementHeal", element_heal),
+    ("ApplyElementDamage", super::node::element::apply_element_damage),
     ("ApplyFixedElementDamage", element_damage),
     ("AssignBuffBlackboard", assign_board),
     ("AssignBuffBlackboardFromOthers",super::node::query::from_others),
