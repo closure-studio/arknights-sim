@@ -34,7 +34,7 @@ Android ARM64，Unity 2021.3.39f1，Frida 17.23.3，ArkHook `921fb54`。安装�
 
 ## Rust 接口与 P1 取舍
 
-- `src/engine/object.rs` 中，`InstanceId` 标识可复用的实例。`allocate(player_side, reuse)` 对应 `OnAllocate`：分配新 UID，重置出生标志并自动调用 `register_b_object` 按 UID 插入。`unregister_b_object` 只移除首个匹配项，不清 UID。`born(id, on_born)` 对应基类 `Born`，在回调返回后置位；`recycle` 对应 `OnRecycle`，先注销再清 UID。
+- `src/engine/object.rs` 中，`InstanceId` 标识可复用的实例。`allocate(player_side, reuse, class)` 对应 `OnAllocate`，`class` 是登记的类名（如 `"BObject"`），写进 `allocate` 行：分配新 UID，重置出生标志并自动调用 `register_b_object` 按 UID 插入。`unregister_b_object` 只移除首个匹配项，不清 UID。`born(id, on_born)` 对应基类 `Born`，在回调返回后置位；`recycle` 对应 `OnRecycle`，先注销再清 UID。
 - `ObjectPtr::new` 在实例当前 UID 为 0（已回收或分配时计数器回绕到 0）时返回空指针，否则保存实例和当前 UID。对空指针，以及实例回收或复用为不同 UID 后的旧引用，`lock` 返回 `None`，`instance_uid` 返回 0。调度快照直接保存 `InstanceId`，不通过 `ObjectPtr` 取对象。
 - `src/engine/frame.rs` 中，`BattleController::on_tick` 先推进时钟，再同步发出 `TickEvent`。`TickEvent::Phase` 的 `ObjectFixedUpdate` 和 `ObjectLateFixedUpdate` 回调均在对应轮建表**之前**执行。建表后依次发出 `TickEvent::Tick(id)` 或 `TickEvent::LateTick(id)`。两轮共用缓存，回调不得重入 `on_tick`。要模拟帧间创建，在两次 `on_tick` 调用之间依次调用 `allocate` 和 `born` 即可。
 - `src/engine/battle.rs` 中，`mark_player_active` 修改两轮建表时读取的集合。`BattleController::new` 从计数器 0 开始；跨局可将 `global_counter()` 返回的最后一个 UID 传给 `BattleController::with_global_counter`。

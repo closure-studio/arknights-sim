@@ -1,6 +1,6 @@
 # 关卡、干员部署、普攻与回放验收
 
-Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏数据（镜像 `eac2158d`）、预制体数据和设备使用同一资源版本 `Res:26-12-16-16-43-14-34448931`。**18 个关卡行能加载并跑到胜负，逐帧校准仅覆盖这些条件下提交的原生参考所记录的事件。**（[资源包清单](evidence/stage/bundles.txt)第 1–2 行为资源版本和 `libil2cpp.so`）
+Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏数据（镜像 `e21283f9`）、预制体数据和设备使用同一资源版本 `Res:26-12-23-16-37-55-81331393`。**18 个关卡行能加载并跑到胜负，逐帧校准仅覆盖这些条件下的录像所记录的事件。**（[资源包清单](evidence/stage/bundles.txt)第 1–2 行为资源版本和 `libil2cpp.so`）
 
 ## 构建与证据
 
@@ -24,9 +24,9 @@ for f in tests/references/*.trace.gz; do
 done
 ```
 
-**可加载不等于已回放。** 将下文 `support_census` 输出的可加载关卡与 `zcat tests/references/*.trace.gz | awk '$1 == "stage" {print $2}' | sort -u` 比较，即可找出没有原生参考的关卡。
+**可加载不等于已回放。** 将下文 `support_census` 输出的可加载关卡与 `zcat tests/references/*.trace.gz | awk '$1 == "stage" {print $2}' | sort -u` 比较，即可找出日常参考没有的关卡。这条命令和下一条都只看日常参考；全部录像是 `../battle-recordings/batch-*/*.trace.gz`，其中有的加载失败或与模拟器不同。
 
-**回放见过的只是一部分。** 用 `zcat tests/references/*.trace.gz | awk '$2 == "create" {print $4}' | sort -u` 取实际生成的敌人键，`stage_replay.rs` 的 `every_enemy_of_the_references_is_admitted` 核对它们的个数。其余准入的预制体每个字段都有读取者，但没有原生参考。`Abilities.NoPreOneshotAnimation` 的见证仅来自 `main_04-02`。
+**回放见过的只是一部分。** 用 `zcat tests/references/*.trace.gz | awk '$2 == "create" {print $4}' | sort -u` 取日常参考实际生成的敌人键，`stage_replay.rs` 的 `every_enemy_of_the_references_is_admitted` 核对它们的个数。其余准入的预制体每个字段都有读取者，但日常参考中没有。`Abilities.NoPreOneshotAnimation` 的见证仅来自 `main_04-02`。
 
 参考轨迹之外的校准数据和 Python 模型的比对不属于 Rust 回归测试，不能据此扩展支持范围。
 
@@ -41,9 +41,9 @@ done
 | `arknights_sim::stage` | `GameData::open` 读取数据根，`GameData::over(&base)` 让它缺的干员、技能、模组、敌人、buff 模板和 buff 行取自另一份已打开的数据，`PrefabData::open` 读取预制体数据目录，`PrefabData::open_over(dir, &base)` 只需目录里有与 `base` 不同的记录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`GameData::assemble(&prefabs, UnitRef)` 返回一个单位的参数、模式和缺失资源，见「单位装配」；`PrefabData::modes(key)` 只返回模式引用。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
 | `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，开局和每帧结束后查询 `game().unwrap().checked_result()`：`Ok(None)` 继续，`Ok(Some(result))` 为胜负，`Err(BattleError)` 表示本局不支持，应停止并报告原因。旧 `result()` 只读原始结算，不校验本局是否受支持。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆各有自己的关卡副本（地块会被改写），局内状态、回收计数、敌人和已有轨迹各自复制。 |
-| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。黑板模式无法执行或遇到其他未支持的动作时返回 `ReplayError::Refused`，附上拒绝之前各帧的差异，不把后续差异当作比对结果。 |
+| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽均 panic。终局帧后再 `on_tick` 不 panic，照样多跑一帧（26D90E8），调用方要在 `checked_result` 给出结果或错误时停止。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。黑板模式无法执行或遇到其他未支持的动作时返回 `ReplayError::Refused`，附上拒绝之前各帧的差异，不把后续差异当作比对结果。 |
 
-[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。[read.rs](../src/read.rs) 是读字段、记失败的公共层，供各模块使用。[parts](../src/parts/mod.rs) 按类名登记战斗零件并读它们的原始字段，依赖 `engine` 和 `entity`，不认识关卡、阵容和预制体；`stage` 用它构造战斗数据。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
+[调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。[read.rs](../src/read.rs) 是读字段、记失败的公共层，供各模块使用。[parts](../src/parts/mod.rs) 按类名登记战斗零件并读它们的原始字段，依赖 `engine` 和 `entity`，不认识关卡、阵容和预制体；`stage` 用它构造战斗数据。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 [state.rs](../src/engine/battle/state.rs) 的 `change_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
 **只实现确定性模式。** Manual 驱动置 `BattleController.isDeterministic = true`。位置存储和回收时的图形挂点按四位小数舍入；没有非确定性选项。阶段 6 的物理回写不是一次位置存储。干员、敌人和预览游标的玩家归属均为 `PlayerSide.DEFAULT`；标为不活跃会把敌人从主、晚两轮更新名单中排除。此过滤分支只有静态依据，参考局不这样运行（RVA `0x2B8667C`、`0x2C04954`、`0x29D63F4`、`0x29D667C`）。
 
@@ -421,7 +421,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *事件的遍历。* 除 `ON_BUFF_START` 和 `ON_BUFF_FINISH` 外，事件都由 `raise` 发起（`0x27614C8`、`0x2762CA0`、`0x2764230`、`0x2763964`、`0x276B8F8`、`0x276BDF4`）：取增益列表的副本，按 UID 次序，轮到时再查该增益是否生效（`0x27616EC`、`0x2762EC4`、`0x276446C`、`0x2763BAC`、`0x276BB40`、`0x276C038`），所以在遍历中失效的不再收到；倍率、伤害和取消原因依次传给下一个节点和下一个增益，下一次命中重新开始。已失效的增益在遍历之后收尾，没有任何节点时也一样，只有 `ON_POST_TRY_SET_HP_ZERO` 在没有生效的增益有非空列表时不收尾（`0x276BEC4`、`0x273F13C`）。每个增益对每个事件各记一个深度：在自己的节点中再次收到同一事件最多到两层，`ON_TARGET_KILLED` 为十层，再深就跳过它的节点（`0x2741C84`、`0x274B2E8`）；别的增益和别的事件不受影响。
 - *开始和收尾。* 这两个事件只属于增益自己，由 `run_buff` 执行，不问它是否生效。NewBuff（`0x274D45C`）依次为：已失效的增益收尾，分配 UID，列入，执行开始（`0x274D708`），然后才生效或入组（`0x274D7A4`）。所以开始所带来的增益编号在后而 `buff_on` 在前，`buff_new` 则按编号次序。时长为零的增益在开始之后立即离开，有 `buff_new` 和 `buff_off`，`buff_on` 的编号为 0（`0x274D730`）。目标已死亡而未回收时照样执行开始：`0x274D6F8` 只问单位是否已初始化（95-p56d 第 1 局 UID 50 死亡于 seq 412389，增益的开始和生效在 412737、412738）。收尾的节点在增益离开列表之后、第二次更新属性之前执行（`0x2744500`）；由它派生的增益在它失效时就一起失效，早于同组的下一个生效（`0x2741ABC`、`0x2741E60`），也可以先自己结束，不影响它。单位离场时逐个失效并收尾（`0x275A30C`；100-p57-death 第 0 局 F1445，seq 142274–142276），所以前一个的收尾仍读到后面的增益给出的攻击；收尾带来的增益随单位离开，没有自己的结束。
 - *附带的增益。* PassiveAttachmentAbility 把增益附在干员的治疗上（`0x3094A78`）。弹道命中时先给目标加增益，再治疗，与治疗量无关，治疗被取消时也加（目标已满血见 95-p56d 第 5 局 F1623，seq 1289863–1289876；被取消只有静态依据）。目标按 UID 核对，已离场就什么都不发生。来源已离场时治疗照常，但不再带增益（93-p56b 第 0 局 F1696–F1699）；已经加上的增益不受影响。
-- *同键增益。* 每次添加都是单独的一个，按 `overrideKey` 成组，它为空则按 `buffKey`（`0x4354718`；`disableOverride` 为 1 时不入组）：只有组内优先级最高、相同时最早的那个未结束的增益生效（`0x273ED1C`、`0x274C914`），其余照常倒计时，它结束或被移除后由下一个接上，用剩下的时间（`0x274CB74`、`0x274E910`、`0x2742010`）。依据是 93-p56b 第 0 局 F494–F598。后来的增益优先级更高时，先使它生效，再使原来的失效（`0x274CC30`–`48`）；后者不结束，之后还能接上（100-p57-c 第 0 局 seq 24098–24104、27675–27681）。以上是 `overrideType` DEFAULT。UNIQUE 的组同时只收一个增益（`0x274C900`–`10`）：已有一个时，新的那个占用一个 UID，照常执行开始，但不生效，随即收尾，`buff_on` 的编号为 0（`0x274D7B4`）；已结束的那个在自己的收尾之后才离开组（`0x274DA1C`–`70`）。天赋、附带的增益、光环和模式切换时挂上的增益都走这一条，不论来自哪个干员。优先级是 `priority`；它为 −1 时由 ADDITION、MULTIPLIER 和 FINAL_ADDITION 的值之和乘 1000 取整得到，FINAL_SCALER 和概率不计（`0x2742CE0`）；增益有 `priorityBBKeys` 时改为黑板中这些条目的绝对值之和（`0x2742DEC`），例如 `ghost_t_2[e_002]` 的 `damage_scale`。`overrideKey` 只在 PassiveBuffAbility 和 ToggleablePassiveBuffAbility 的增益上可以非空，此时 `disableOverride` 和 `independentCharacterSource` 须为 0。加载时检查整个阵容（[grant.rs](../src/stage/grant.rs)）：能落到同一单位的同组增益，只有都用 `overrideKey` 指明这一组时优先级才可以不同，否则拒绝并报出两个来源。技能的命中附带的增益（落到敌人）和共用能力的增益（落到自己）也在检查之内。`independentCharacterSource` 为 1 的增益，原生的键后面还有来源的卡号（`0x273FB18`、`0x273FDD8`），不同干员的不成组；这里只认 `buffKey`，所以这样的增益与别的来源或该字段为 0 的同键增益能相遇时也拒绝。原生的键写作 `<buffKey>^<卡号>`（94-p56c 第 4 局 seq 2585192），所以该字段为 0 的增益，`buffKey` 或 `overrideKey` 含 `^` 时一律拒绝，按来源和键报出；`add_buff` 也拒绝含 `^` 的键。推动的增益也占用它的 `buffKey`，见「推动的增益」。单位离场时，原生逐个标记结束而不更新各组（`0x275A53C`、`0x2741AC0`），所以等待中的增益按次序结束，从不生效。技能自己的增益（含后续增益）不得与能落到该干员的任何天赋增益同键，也不论来自哪个干员：它开始时切换模式，会带来别的增益，而它自己随后才入组（`0x274D708`、`0x274D7A4`）。公开的 `add_buff` 拒绝目标已有的键，也拒绝阵容还能给这样的单位的键和组名（`Run::gives`，用同一张表）：否则先加上的公开增益占住这一组，而原生按优先级决定谁生效。
+- *同键增益。* 每次添加都是单独的一个，按 `overrideKey` 成组，它为空则按 `buffKey`（`0x4354718`；`disableOverride` 为 1 时不入组）：只有组内优先级最高、相同时最早的那个未结束的增益生效（`0x273ED1C`、`0x274C914`），其余照常倒计时，它结束或被移除后由下一个接上，用剩下的时间（`0x274CB74`、`0x274E910`、`0x2742010`）。依据是 93-p56b 第 0 局 F494–F598。后来的增益优先级更高时，先使它生效，再使原来的失效（`0x274CC30`–`48`）；后者不结束，之后还能接上（100-p57-c 第 0 局 seq 24098–24104、27675–27681）。以上是 `overrideType` DEFAULT。UNIQUE 的组同时只收一个增益（`0x274C900`–`10`）：已有一个时，新的那个占用一个 UID，照常执行开始，但不生效，随即收尾，`buff_on` 的编号为 0（`0x274D7B4`）；已结束的那个在自己的收尾之后才离开组（`0x274DA1C`–`70`）。天赋、附带的增益、光环和模式切换时挂上的增益都走这一条，不论来自哪个干员。优先级是 `priority`；它为 −1 时由 ADDITION、MULTIPLIER 和 FINAL_ADDITION 的值之和乘 1000 取整得到，FINAL_SCALER 和概率不计（`0x2742CE0`）；增益有 `priorityBBKeys` 时改为黑板中这些条目的绝对值之和（`0x2742DEC`），例如 `ghost_t_2[e_002]` 的 `damage_scale`。分组见 [entity/buff.rs](../src/entity/buff.rs) 的 `Buffs::join`：类型和上限取自组中的第一个增益，组空了才换（`0x274C574`、`0x274C82C`），STACK、EXTEND 和 EXTEND_TIME 也执行，加载不因同组增益的类型或优先级不同而拒绝。`independentCharacterSource` 为 1 的增益，组名后面还有来源的卡号（`0x273FB18`、`0x273FDD8`），写作 `<组名>^<卡号>`（94-p56c 第 4 局 seq 2585192），所以不同干员的不成组；来源不是干员的进入第一个这样的组（`0x27543E0`）。增益先开始再入组（`0x274D708`、`0x274D7A4`），所以它的开始带来的同组增益先入组。单位离场时，原生逐个标记结束而不更新各组（`0x275A53C`、`0x2741AC0`），所以等待中的增益按次序结束，从不生效。
 - *剩余时间。* 黑板的 `buff_remaining_time` 在原生中直接代替新增益的剩余时间，不改名义时长（`0x273F6FC`、`0x273F898`）。天赋的增益收到它就按该键拒绝，技能黑板含有它也拒绝，见「技能准入」。
 - *挂载。* 干员每次部署时，在切换到默认模式之后、写 HP 之前，按天赋和 `_buffs` 的顺序各加一个新增益，来源是自己（`0x2B6926C`、`0x27BD0E8`）。这时读到的 HP 是这张卡上一个对象留下的：写 HP 的请求在单位出生前一律被拒（`0x27BD378`），第一次部署读到加载时临时对象的 HP，那个对象只挂 `_attachInDummy` 为 1 的天赋（`0x2B694A0`–`C4`），天赋的能力还须 `_attachPassiveBuffsOnDummy` 为 1 才加增益（`0x268A21C`）。增益的开始等到单位的第一次更新，启用、反制当场生效（`0x274D6FC`、`0x274D720`）。因此出生时的 HP 已是修改后的最大值，而 `init` 和 `panel` 行仍是未修改的属性，与 70-p54 第 1 局 F600 相同。根天赋的增益随干员离场。
 - *模式天赋。* 位于某模式节点之下的天赋与该模式同时存在：部署时只挂默认模式的（`0x2A78964`），切换时先卸旧模式的、再挂新模式的，见「模式切换」。
@@ -802,13 +802,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 一次收尾处理全部已失效的增益，从最后添加的到最先添加的（`GetInversedEnumerator` 8C9C8FC、86C471C）。第二次更新不总是没有效果：按进度换算在周期小于 2 秒时可使剩余冷却差 1 raw，HP 比例在最大生命小于 2 时可少 1 raw，不会因此死亡；第一次更新使恢复点到期时，第二次发放它。单位离场时逐个增益照样更新两次，只是 HP 因停机不变（27BD47C）。
 
-*拒绝。* 以下输入返回 `BuffError`（键、字段、规则），不改变任何状态；目标不在场则 panic。
-
-| 字段 | 规则 |
-|---|---|
-| `key` | 须为一个不含空白、控制字符和 `^` 的词。目标已有同键增益，或阵容（技能、天赋、特性、共用能力、光环、治疗和命中附带的增益）能给这样的单位同键增益时拒绝，不论现在是否已给：原生的叠加方式取决于增益的类型和优先级，这里只实现天赋用到的一种，见「天赋」中的同键增益。 |
-| `lifetime` | 须不小于 42950 raw，或为空。原生以 `IsZero` 判断初始时长，更短的在启用之前就结束（273E870–8A4、274D72C）；计时中的余量没有这一容差。 |
-| `modifiers` | 单位有可执行的模式，其中的攻击带 `_endAnim` 时，不得改变攻速或基础攻击时间，其他属性不限。这样的单位始终使用加载时检查过的攻击时间（见「收尾动画」）。这样的单位只能是敌人：干员带 NoPreOneshotAnimation 的模式不能执行，技能用到这样的模式或自己的能力带它时，加载即按名拒绝，所以技能自己的增益不必再查。 |
+*拒绝。* `key` 须为一个词（不空，只含 21–7E 的 ASCII），否则返回 `BuffError`（键、字段、规则），不改变任何状态；目标不在场则 panic。目标或它的组不收这个增益时返回 `None`，时长与零相差不到 42950 raw 的也一样：原生以 `IsZero` 判断初始时长，它开始后就已结束（273E870–8A4、274D72C）。负的时长没有终点，计时中的余量没有这一容差。
 
 *依据。* 进度换算有三处抓取，raw 完全一致：周期由 10737418240 变为 5153960960 时，60-p53 第 0 局的剩余冷却由 6442455040 变为 3092378543（seq 81683、81701），55-a 第 3 局由施放后第 64 帧的余量变为 755918469（seq 775207），70-p54 第 0 局在施放仍在进行时由 8303605760 变为 3985730924（seq 81438）。两次更新见 70-p54 第 0 局 F1414 的到期（第一次 seq 81434–81438，第二次 81451–81453，其间技能切换了模式，因此第二次作用于新装上的能力，冷却仍为 0）和第 2 局 F950 的撤退（seq 448768–448774）。70-p54 第 2 局另证实：
 
@@ -1029,7 +1023,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 看的是能力的计时器，不是增益：增益被提前移除，晕眩仍在原定时刻到来；时长为 10 秒时，晕眩比增益的结束早一帧，这一帧里保护还在。干员撤退或死亡后不再更新，没有晕眩。SP 从 F+1 起恢复，不受晕眩影响。
 
-*共用能力的施放。* 根单位 `_commonAbilities` 中的 ActiveBuffAbility、AnimatedActionToOwnerAbility 和 AbilitySequenceGroup 以及天赋的 ActiveBuffAbility，只由 `TriggerAbility` 施放（[prefab/common.rs](../src/stage/prefab/common.rs)、[attack.rs](../src/engine/battle/attack.rs) 的 `cast_directly`），与普攻和技能共用一条施放路径，在每个模式下都计时，与普攻互不影响，晕眩也不打断：
+*共用能力的施放。* 根单位 `_commonAbilities` 中的 ActiveBuffAbility、AnimatedActionToOwnerAbility 和 AbilitySequenceGroup 以及天赋的 ActiveBuffAbility，只由 `TriggerAbility` 施放（[node/unit.rs](../src/parts/node/unit.rs)，直接施放见 [ability/cast.rs](../src/engine/battle/ability/cast.rs) 的 `cast_at`），与普攻和技能共用一条施放路径，在每个模式下都计时，与普攻互不影响，晕眩也不打断：
 
 | 能力 | 施放 |
 |---|---|
@@ -1045,7 +1039,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - 施放中再次施放组，从第一个子能力重新开始，正在施放的子能力继续（3068F84）。
 - 干员离场时，先逐个收尾增益，其中的 `TriggerAbility` 仍被接受；随后全部能力卸下，施放直接丢弃，没有 `cast_end`、效果和下一个子能力（100-p57-death，seq 142211–142276）。
 
-其他字段须为 [prefab/common.rs](../src/stage/prefab/common.rs) 各表所列的值，按 `<干员>._commonAbilities[i].<类>.…` 拒绝；组内的写成 `AbilitySequenceGroup._abilities[j].…`。依据是 100-p57-k 第 0 局风丸的 `kazema[switch2stand]`（F1006–F1069）和 `kazema[switch2normal]`（F1670–F1733）。该局整局比对，含她的两次部署。她在模式 1 中受到致命伤害只见于 100-p57-death；该局的 `char_225_haak` 没有预制体数据，不能整局比对，由 [sequences.rs](../tests/stage_cases/sequences.rs) 用她未经删改的记录固定。
+其他字段须为 [ability/read.rs](../src/parts/ability/read.rs) 中该类的读取函数接受的值，按 `<干员>._commonAbilities[i].<类>.…` 拒绝；组内的写成 `AbilitySequenceGroup._abilities[j].…`。依据是 100-p57-k 第 0 局风丸的 `kazema[switch2stand]`（F1006–F1069）和 `kazema[switch2normal]`（F1670–F1733）。这一局是历史样本，不在日常参考中：格式二时整局比对，含她的两次部署；格式三的录像到 F3814 才有首差（见「光环的进入次序」），这两段都在它之前。她在模式 1 中受到致命伤害只见于 100-p57-death；该局的 `skchr_haak_3` 不能加载，不能整局比对，由 [sequences.rs](../tests/stage_cases/sequences.rs) 用她未经删改的记录固定。
 
 *治疗自己。* 卡缇和缠丸的一技能。施放与普攻走同一条路径（`start_cast`、`end_cast`），只是没有动画、不等事件，目标是自己：
 
@@ -1068,7 +1062,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 后两种，以及阵亡时才还原模式，只在调用方于两次更新之间移除技能的增益时出现。
 
-*依据。* SP：60-p53、70-p54、71-p54c 三场第 0 局中斑点和泡泡的全部 318 次变化，帧和数值都相同，包括满 SP 后停住和效果结束后第 30 帧的第一点。施放、模式、治疗和到期由两局参考逐条比对；打断普攻见 55-a 第 3 局 F912–F931（seq 697451–697582、699082–699083）。另有 80-p55 的四处：
+*依据。* SP：60-p53、70-p54、71-p54c 三场第 0 局中斑点和泡泡的全部 318 次变化，帧和数值都相同，包括满 SP 后停住和效果结束后第 30 帧的第一点。施放、模式、治疗和到期由 70-p54 和 71-p54c 第 0 局的录像逐行比对，两局是历史样本，不在日常参考中；打断普攻见 55-a 第 3 局 F912–F931（seq 697451–697582、699082–699083）。另有 80-p55 的四处：
 
 | 规则 | 原生记录 |
 |---|---|
@@ -1079,7 +1073,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 94-p56c 第 0 局的 UID 12 见证了效果之后的晕眩，`skchr_ghost_2` 7 级，12 秒：F2010 阶段 5 施放并登记（seq 191664–191678），阶段 7 加上 `ghost_s_2`；F2371 阶段 3 依次为 `ghost_s_2` 失效和收尾、加上 `stun`（42949672960 raw）、撤销登记、解除阻挡（seq 224929–224944）；F2372 打断普攻，由 2 到 5（seq 225050–225052）；F2401 得到第一点 SP（seq 228219）。10 秒时早一帧由 95-p56d 第 0 局证实（1 级）：F1600 加上晕眩，F1601 增益才失效并进入 STUN（seq 155637、155736）。同一帧内的致命命中和技能期间的撤退只有静态依据和测试。
 
-80-p55 第 2 局另有自动施放和替换的记录，整局为参考，三名干员的全部 SP 变化逐帧比对：
+80-p55 第 2 局另有自动施放和替换的记录，它是日常参考，整局逐行比对，含三名干员的全部 SP 变化：
 
 | 规则 | 原生记录 |
 |---|---|
@@ -1133,7 +1127,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。敌人的挂点随它所在的节点转：FaceSwitcher 的 x 取反，骨架绕 y 转 180°。
 
-*依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。46 份参考中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
+*依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。当时的 46 份格式二参考（历史样本）中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
 
 **投射物的增益。** 记录的 `_actionController` 决定命中时给谁加哪些增益、何时收回、结束时另加哪些（29EC29C、29EC344、29EB8A8、29EF344）。十个开关和 `_extraBuffsInTheEnd` 都照读，规则见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 27 章；已导出的 18 个投射物的开关都为 0，`_extraBuffsInTheEnd` 都为空，所以只有测试（[projectile_rule_tests.rs](../src/engine/battle/projectile_rule_tests.rs)）。
 
@@ -1237,7 +1231,7 @@ member <card> <character> <phase> <level> <favor> <potential> <skill> <skill_lev
 op <stamp> <op> <card> <row> <col> <direction>
 ```
 
-`skill` 为 −1 时 `skill_level` 须为 0，否则须为正。没有模组时省略末两项。`stamp` 是 f32 的位型；`op` 为 0 部署、1 撤退、2 技能；方向依次为上右下左；行从下向上计。战斗种子不是 Map 种子。
+`skill` 为 −1 时 `skill_level` 须为 0，否则须为正。没有模组时省略末两项。`favor` 是信赖的战斗阶段 favorBattlePhase（BattleCharacterData +4C），不是信赖点数。`stamp` 是 f32 的位型；`op` 为 0 部署、1 撤退、2 技能；方向依次为上右下左；行从下向上计。战斗种子不是 Map 种子。
 
 ### 行和采样点
 
@@ -1245,7 +1239,7 @@ op <stamp> <op> <card> <row> <col> <direction>
 
 - *值。* 整数为十进制，定点数写 raw。`f` 是 f32 的位型（8 位小写十六进制），`d` 是 f64 的位型（16 位），`b` 为 0 或 1，`slots` 是 38 个属性的 raw。`C` 是以逗号分隔的八项计数：波次名单、最终名单、阻塞、已出怪、已放波次、已完成、击杀、有效漏怪。状态、原因和类型写原生枚举的值，例如 [EnemyState](../src/entity/enemy.rs)、`unit.rs` 的干员状态、[TargetType 和 CancelReason](../src/engine/modifier.rs)。
 - *编号。* 第一条 `state 0 1` 时的两个计数器是零点，对象和增益的编号都减去各自的零点，0 表示没有。卡片编号不换算。模拟器在战斗结束后由 `trace::relative` 做同样的换算；不为 0 又不大于零点的编号，两边都当场停止。
-- *入口和返回。* “入口”的行在这次调用所做的一切之前，“返回”的行在之后。所以返回处的行排在内层调用的行后面，内层的 `hp` 可以从没有行写过的值开始（94-p56c 第 3 局 F1480）。
+- *入口和返回。* “入口”的行在这次调用所做的一切之前，“返回”的行在之后。所以返回处的行排在内层调用的行后面，内层的 `hp` 可以从没有行写过的值开始（94-p56c 第 3 局 F1480）。本帧结束的单位，手上的增益可以比它的行所说的少。
 
 | 类型和字段 | 采样点 |
 |---|---|
@@ -1272,13 +1266,13 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `hp`、`sp`、`es` uid before after | SetHpInternal 27BD378、DoSetSpInternal 27BDD18、SetEsInternal 27B2E28 返回，只在改变时 |
 | `ep` uid element before after | SetEpInternal 27BDFF4 返回，只在改变时 |
 | `hp_zero` uid no_source:b skip_reborn:b | Unit.OnHpZero 2BD05B0 入口 |
-| `cast` uid class target cooldown | StartCastingInternal 268C370 入口。技能和能力组的 target 为 0 |
+| `cast` uid class target cooldown | StartCastingInternal 268C370 入口。target 是这次施放的输入目标，没有则为 0；能力组总是没有 |
 | `effect` uid class target | AbilityStandard.OnCastOnTarget 2691904 入口 |
 | `cast_end` uid class reason before after | FinishIfNot 268B800 返回 true |
 | `anim_event` uid class | _OnReceiveEvent 306E964 入口 |
 | `buff_new` uid buff source key | Buff.Reset 273F160 返回 |
 | `buff_on` uid buff | NewBuff 274D45C 返回。没有留下增益时 buff 为 0 |
-| `buff_off` uid buff | MarkFinish 274199C 入口，尚未结束，也不在结束前的动作中。失效的动作又结束自己的增益有两行（2741AA4 早于 2741AAC，如 `enemy_duspfr_flame[cd]`） |
+| `buff_off` uid buff | MarkFinish 274199C 入口，尚未结束，也不在结束前的动作中。uid 是 `buff_new` 写的单位，它离场之后也一样。失效的动作又结束自己的增益有两行（2741AA4 早于 2741AAC，如 `enemy_duspfr_flame[cd]`） |
 | `draw` index value:d、`dice` prob:f hit:b、`range` lo hi result | Sample 9816734、Dice 3B38E30、Next 98168D4 返回，只限 `randomImp`。index 是抽取之后的 `inext`，1–55 循环 |
 | `launch` uid source launch_type key | Projectile._InitInline 29E4678 入口 |
 | `fly` uid x:f y:f reached:b time | Projectile.OnTick 29E6F8C 返回，未停止、编号未变 |
@@ -1291,7 +1285,9 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `touch`、`untouch` uid class index target | 见下 |
 | `touch_clear` uid class index | 两个处理器的 Clear 30723AC、3073264 入口，表中还有目标 |
 
-**接触。** 每个被接受的碰撞体对一行，uid 是所有者。光环在 OnTargetEnter（3072430、307330C）和 OnTargetExit（30724D4、30733B0）的入口写，离开只在目标仍在表中时写。投射物在排队时写（26D8DF4），进入的回调是 2EAC150、2EADA88、2EA3AD8，离开的是 2EAC3CC、2EADC7C、2EA3CF4。光环的 `index` 是这个单位此前装上过几个光环（DoAttach 3070028，从 0 起，再次装上得到新的号），投射物的是监听器在 `m_behaviours`（+150）中的位置。投射物碰到边界而停止时，`proj_stop` 之前有一行 target 为 0 的 `touch`。`touch_clear` 可以在所有者的 `recycle` 之后。
+**接触。** 每个被接受的碰撞体对一行，uid 是所有者。光环在 OnTargetEnter（3072430、307330C）和 OnTargetExit（30724D4、30733B0）的入口写，离开只在目标仍在表中时写，目标取表中缓存的 uid。投射物在排队时写（26D8DF4），进入的回调是 2EAC150、2EADA88、2EA3AD8，离开的是 2EAC3CC、2EADC7C、2EA3CF4；所有者的 uid 已为 0 时不写。光环的 `index` 是这个单位此前装上过几个光环（DoAttach 3070028，从 0 起，再次装上得到新的号），投射物的是监听器在 `m_behaviours`（+150）中的位置。投射物碰到边界而停止时，`proj_stop` 之前有一行 target 为 0 的 `touch`。`touch_clear` 可以在所有者的 `recycle` 之后。
+
+**跟随单位的投射物。** `fly` 的 x、y 是客户端中该单位挂点的位置。敌人处于状态 14（LEVITATE）时，客户端按 Unity 的帧和随机数抖动这个挂点，x、y 各至多 0.02（2B97044），所以同一局的两次录像中这两个字段可以不同，`reached` 和 `time` 不会。比较没有为此豁免。
 
 **官方日志。** `log` type、来源、目标、delta:f after:f extra extra2，在 _AppendLog（27DBCEC）入口写。来源和目标各五个字段：kind key uid side layer。kind 为 0 空、1 干员、2 敌人、3 地块、4 增益；1、2 的 uid 是单位的编号（原值是卡片号和出怪序号），3 的是 行×100＋列，4 的总是 0。`key` 和 `extra` 中 `-` 是空值，`%` 是空字符串，`%002D` 是内容为 `-` 的字符串，21–7E 之外的 UTF-16 单元和 `%` 写成 `%XXXX`。
 
@@ -1313,28 +1309,25 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `block_end` uid volume enemies | 阻挡名单非空时，按名单次序 |
 | `snap` hash life cost limit finished killed rest | TakeSnapshotAsHashCode 26E4958 的官方快照。rest 为六项：波次名单、最终名单、阻塞、已出怪、已放波次、有效漏怪。hash 不比较，模拟器写 `-` |
 
-**只写完整的一局。** 只在帧末写文件，条件是：状态为 FINISHED，本局唯一的 `log 1` 就在这一帧，`state 0 1` 和 `start` 各一条，没有未返回的调用，每帧恰有一个 `snap` 且帧号连续，没有钩子出错。所以终局帧总是全帧，包括阶段 9 和帧末。`ON_GAME_START` 产生的对象在 `F 0`，阶段 `-`，排在 `state 1 2` 之后。异常、超时或取消的局没有文件。
+**只写完整的一局。** 只在帧末写文件，条件是：状态为 FINISHED，本局唯一的 `log 1` 就在这一帧，`state 0 1` 和 `start` 各一条，没有未返回的调用，每帧恰有一个 `snap`，`unit_end` 与 `allUnits` 一样多，帧号连续，没有钩子出错。所以终局帧总是全帧，包括阶段 9 和帧末。PLAYING 时 `on_tick` 之外只有帧末的行和 StartGame 之内的行：关卡在 `ON_GAME_START` 产生的对象（如 2836DD4）在 `F 0`，阶段 `-`，排在 `state 1 2` 之后。异常、超时或取消的局没有文件。
 
 ### 比较和首差
 
 `trace::replay` 按头加载关卡、开局，逐帧推进到终局或参考末帧，再比较全部行；行都相同而仍未终局时报 `Unfinished`。对局中途被拒绝时只比较拒绝之前的各帧，首差写在拒绝之前。`Trace::open` 要求文件是上述完整的一局，`Trace::parse` 也接受片段。`trace::compare` 按次序逐行比较，返回首个 `Difference`：从 1 起的序号、帧、阶段、类型、uid（该类型有时）、字段、expected 和 actual。同一位置先比帧，再比阶段、类型和各字段。字段名就是 `events!` 中的名称，向量加 `.x`、`.y`（如 `position.x`，`foot` 为 `offset.x`），计数加 `counts.`，`slots` 给出槽的下标。只有一侧有行时 `field=record`，另一侧为 `absent`。其后列出每个单位自己的首差，因为少一行会使后面全部错位。
 
-除 `snap` 的 hash 和上表丢弃的 `log` 类型外，没有不比较的行，也没有豁免：模拟器不写的 `cost_min`（没有途径改变最低费用）和同一步内的接触次序，都是普通的差异。
+除 `snap` 的 hash 和上表丢弃的 `log` 类型外，没有不比较的行，也没有豁免：模拟器不写的 `cost_min`（没有途径改变最低费用）和同一步内的接触次序，都是普通的差异。模拟器按 uid 派发同一步的接触，这只是推测，客户端可以是别的次序（120-r2b.6 F300，目标 4 先于 1），见「光环的进入次序」。
 
 ### 参考和回归
 
 两个入口走同一条路径 `trace::replay_all`：各局在标准库线程上并行，每个线程一次只有一局在内存中，`GameData` 和 `PrefabData` 共用。它先核对目录中的文件名，再回放每一局。失败在该局结束时立即输出，次序是完成的次序，不是文件名的次序；份数不符排在各局的失败之后，汇总行在最后。一局 panic 只算这一局失败，没有跳过的选项。录像与预制体数据的资源版本不同时，失败信息附上两者。
 
-| 用途 | 命令 | 录像 |
-|---|---|---|
-| 日常 | `cargo test --locked --offline --test stage_cases stage_replay::` | `tests/references/` 中的几份，随仓库提交。份数不符时失败 |
-| 全部 | `cargo run --release --locked --offline --example stage_replay -- data prefab_data <目录> <份数>` | 仓库外的目录，也可以是符号链接，其中只有录像和 `batch-NNNN/` 子目录。份数不符或有别的文件时失败 |
+全部录像在 `/root/closure-hook/battle-recordings/batch-NNNN/`，即仓库旁的 `../battle-recordings`，不进 git：日常用 `cargo test --locked --offline --test stage_cases stage_replay::` 只回放随仓库提交的 `tests/references/`，全部用 `cargo run --release --locked --offline --example stage_replay -- data prefab_data ../battle-recordings <份数>`，失败的一份把末两项换成它的路径即可单独回放，如 `../battle-recordings/batch-0001/100-p57-k.0.main_02-01.trace.gz`。
 
-后者任何一局失败时退出码为 1；`<目录> <份数>` 换成一个文件即可只看一局。更换日常参考就是从全部录像中复制没有差异的文件，`stage_replay.rs` 中的份数和敌人键的个数随之修改。验收只指模拟器与当前参考一致。
+目录也可以是符号链接，其中只能有录像和 `batch-NNNN/` 子目录；份数不符、有别的文件或任何一局失败时退出码为 1。更换日常参考就是从全部录像中复制没有差异的文件，`stage_replay.rs` 中的份数和敌人键的个数随之修改。验收只指模拟器与当前参考一致。
 
 [tests/stage_cases/stage_route.rs](../tests/stage_cases/stage_route.rs) 另核对 14 个关卡的路线表数，每张表在地图每格都有节点。
 
-**数据更新可能使回归失败。** `data` 是外部仓库，链接不锁定提交。遇到以下情况先核对 `eac2158d`，新增成员要明确分类，不能用模拟结果重写期望。
+**数据更新可能使回归失败。** `data` 是外部仓库，链接不锁定提交。遇到以下情况先核对 `e21283f9`，新增成员要明确分类，不能用模拟结果重写期望。
 
 | 变化 | 报告位置 |
 |---|---|
