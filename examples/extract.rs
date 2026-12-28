@@ -929,7 +929,6 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
 const MODIFIED: usize = 10;
 const HP: u32 = 0;
 const SP: u32 = 1;
-const EP: u32 = 5;
 /// Modifier.DeltaType, field 11.
 const MINUS: u32 = 2;
 const CLEAR: &str = "ClearCharacterSp";
@@ -954,42 +953,6 @@ fn stopped_early(b: &Battle, fly: &Row) -> Result<bool> {
             && last("projRecycle", recycle).is_none()
             && last("fly", fly).is_none_or(|fly| fly.seq() < stop.seq())
     }))
-}
-
-/// DoApplyModifier (27C267C-2704, 27C28B8-930) takes EP and returns 1, or 0 before it does anything. A row
-/// does not tell the element or what is left of it. Returns whether it was applied.
-fn element_loss(b: &Battle, row: &Row) -> Result<bool> {
-    let (amount, delta): (i64, i64) = (row.str(9)?.parse()?, row.str(17)?.parse()?);
-    let applied = row.num::<u8>(16)?;
-    let changes = match applied {
-        0 => delta == 0,
-        // The last EP cut it (27C2AF8).
-        1 => row.num::<u32>(18)? == 0 && delta <= 0 && delta.checked_add(amount) >= Some(0),
-        _ => false,
-    };
-    row.check(
-        row.num::<u32>(11)? == MINUS && changes,
-        format_args!("expected a loss of EP of up to {amount}, or none"),
-    )?;
-    let (before, after) = (row.get(6)?, row.get(19)?);
-    if applied == 1 && before != after {
-        // A break within the call (27BE174-2B0) can hurt. SetHpInternal is the only way to the HP.
-        let write = |kind: &str, end: &Row| {
-            let rows = b.rows(kind);
-            let rows = rows[..rows.partition_point(|r| r.seq() < end.seq())].iter();
-            let mut rows = rows.rev().take_while(|r| r.at() == row.at());
-            rows.any(|r| r.0.get(5) == row.0.get(5) && r.0.get(6) == Some(before))
-        };
-        let last = b.rows("hpOut56");
-        let last = last[..last.partition_point(|r| r.seq() < row.seq())].iter();
-        let mut last = last.rev().take_while(|r| r.at() == row.at());
-        let last = last.find(|r| r.0.get(5) == row.0.get(5));
-        row.check(
-            last.is_some_and(|last| last.0.get(6) == Some(after) && write("hpIn56", last)),
-            "expected the writes of the HP within a loss of EP",
-        )?;
-    }
-    Ok(applied == 1)
 }
 
 /// `characters` holds the last state of every operator.
@@ -1116,11 +1079,8 @@ fn unit_event(
             target: row.num(7)?,
         },
         UnitKind::HpZero => Event::HpZero { uid: row.num(5)? },
-        UnitKind::Damage if row.num::<u32>(MODIFIED)? == EP && !element_loss(b, row)? => {
-            return Ok(None);
-        }
         // `skill_records` reads the others.
-        UnitKind::Damage if ![HP, EP].contains(&row.num(MODIFIED)?) => return Ok(None),
+        UnitKind::Damage if row.num::<u32>(MODIFIED)? != HP => return Ok(None),
         UnitKind::Damage => Event::Damage {
             uid: row.num(5)?,
             source: row.num(8)?,
@@ -2423,7 +2383,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 units.entry(uid).or_default().replace(row, uid, ability)?;
                 replacing.insert(ability);
             }
-            "damage" if ![HP, EP].contains(&row.num(MODIFIED)?) => {
+            "damage" if row.num::<u32>(MODIFIED)? != HP => {
                 let uid = row.num(5)?;
                 let unit = units.entry(uid).or_default();
                 if let Some(node) = calls.sp_node() {
@@ -5979,7 +5939,7 @@ mod tests {
     #[test]
     fn a_modifier_that_is_neither_hp_nor_a_skill_payment_is_refused_by_its_type() {
         // DoApplyModifier writes only HP, SP and EP (27C2934).
-        for kind in [2, 3, 4, 6, 7, 8] {
+        for kind in 2..=8 {
             let other = ELEMENT_LOSS.replace(",5,2,", &format!(",{kind},2,"));
             let expected = format!("seq 232875 damage: target type {kind}, expected HP (0)");
             refused(&[&other], &expected);
@@ -6010,65 +5970,13 @@ mod tests {
     /// 60-p53 battle 1.
     const ELEMENT_LOSS: &str = r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-424729304106",0,"9882719834400","0"]"#;
 
-    /// 27C267C-2704: the row of a loss of EP has the HP that ApplyModifier has met and left.
+    /// A shield that takes a hit (27C2554-25F4) and a loss of EP (27C2AF8) would have the same record.
     #[test]
-    fn a_loss_of_ep_is_a_damage_with_the_hp_around_it() {
-        assert_eq!(
-            projected(844, &[ELEMENT_LOSS]).unwrap(),
-            "F 844\n7 damage 84 88 9882719834400 424729304106 -424729304106 9882719834400\n"
-        );
-        // At an immune unit it returns 0 before the write (27C2684).
+    fn a_loss_of_ep_is_refused_applied_or_not() {
         let immune = ELEMENT_LOSS.replace(r#"1,"-424729304106",0,"98"#, r#"0,"0",0,"98"#);
-        assert_eq!(
-            projected(844, &[&immune]).unwrap(),
-            "F 844\n7 cancel 84 88 0\n"
-        );
-        let differs = "seq 232875 damage: expected a loss of EP";
-        let changes = [
-            (0..1, ",5,2,", ",5,1,", differs),
-            (0..1, ",5,2,", ",5,0,", differs),
-            (0..1, r#""-424729304106""#, r#""424729304106""#, differs),
-            (0..1, r#""-424729304106""#, r#""-424729304107""#, differs),
-            (
-                0..1,
-                r#""-424729304106",0"#,
-                r#""-424729304106",1"#,
-                differs,
-            ),
-        ];
-        assert_eq!(unrefused(&[ELEMENT_LOSS], &changes), [""; 0]);
-        let changes = [
-            (0..1, r#"0,"0",0,"98"#, r#"0,"-1",0,"98"#, differs),
-            (0..1, ",5,2,", ",5,1,", differs),
-        ];
-        assert_eq!(unrefused(&[&immune], &changes), [""; 0]);
-    }
-
-    /// 27BE174-2B0: the loss that takes the last EP is cut there, and the break within the call hurts.
-    #[test]
-    fn a_loss_of_ep_changes_the_hp_only_by_a_write_within_it() {
-        let rows = [
-            r#"[232871,1,844,7,"hpIn56",84,"9882719834400","9878424867104",0,0,0,41690700]"#,
-            r#"[232872,1,844,7,"hpOut56",84,"9878424867104"]"#,
-            r#"[232873,1,844,7,"damage",84,"9882719834400","0",0,"4294967296",0,2,2,0,"4294967296","4294967296",1,"-4294967296",0,"9878424867104","0"]"#,
-            r#"[232875,1,844,7,"damage",84,"9882719834400","0",88,"424729304106",5,2,0,0,"424729304106","424729304106",1,"-4294967296",0,"9878424867104","0"]"#,
-        ];
-        assert_eq!(
-            projected(844, &rows).unwrap(),
-            "F 844\n\
-             7 damage 84 0 9882719834400 4294967296 -4294967296 9878424867104\n\
-             7 damage 84 88 9882719834400 424729304106 -4294967296 9878424867104\n"
-        );
-        let unseen = "seq 232875 damage: expected the writes of the HP within a loss of EP";
-        refused(&rows[2..], unseen);
-        refused(&rows[1..], unseen);
-        let changes = [
-            (0..2, r#"56",84"#, r#"56",85"#, unseen),
-            (0..2, "844,7", "843,7", unseen),
-            (0..1, r#""9882719834400""#, r#""9882719834401""#, unseen),
-            (1..2, r#""9878424867104""#, r#""9878424867103""#, unseen),
-        ];
-        assert_eq!(unrefused(&rows, &changes), [""; 0]);
+        for loss in [ELEMENT_LOSS, &immune] {
+            refused(&[loss], "seq 232875 damage: target type 5, expected HP (0)");
+        }
     }
 
     /// Buff.Reset 273F364 copies the key of an inline BuffData as it is. An empty one is no missing one.
