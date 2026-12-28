@@ -690,10 +690,12 @@ impl ActionNode for InterruptEnemy {
 /// TriggerAbility 3302554.
 #[derive(Debug)]
 struct TriggerAbility {
+    owner: ActionTargetType,
+    target: ActionTargetType,
     host: bool,
     /// The search name, unless the board has one (33027B8).
     name: Option<String>,
-    /// `_castDirectly`. Without it the cast is one on the owner as its target.
+    /// `_castDirectly` bypasses CastToTarget.
     directly: bool,
     /// `_useCastResult`: a cast that is refused counts as a failure.
     counts: bool,
@@ -708,13 +710,15 @@ pub(in crate::parts) fn trigger_ability(
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     // 33027EC resolves the attached ability on the actual owner, including a newborn summon.
-    let wants = wants! {
-        "_ownerType": "\"BUFF_OWNER\"",
-        "_targetType": "\"BUFF_OWNER\"",
-        "_useFirstActiveAbility": "false",
-    };
+    use ActionTargetType::{BuffOwner, ModifierSource, ModifierTarget};
+    let owner = target(node, "_ownerType")?;
+    let target = target(node, "_targetType")?;
     let host = node.bool("_triggerHostAbility")?;
-    require(node, Abilities, wants);
+    require(
+        node,
+        Abilities,
+        wants! { "_useFirstActiveAbility": "false" },
+    );
     let (counts, waits) = (
         node.bool("_useCastResult"),
         node.bool("_notInterruptAbilityIfCasting"),
@@ -722,7 +726,35 @@ pub(in crate::parts) fn trigger_ability(
     let asks = node.bool("_checkCanUseAblityFlag");
     let direct = node.bool("_castDirectly")?;
     let name = node.get("_abilityName")?.nullable_string()?;
+    let expected = match owner {
+        BuffOwner => BuffOwner,
+        ModifierSource => {
+            for (flag, set) in [("_castDirectly", direct), ("_triggerHostAbility", host)] {
+                if set {
+                    return Err(node.reject(flag, Abilities("require false for a modifier cast")));
+                }
+            }
+            ModifierTarget
+        }
+        _ => {
+            return Err(node.reject(
+                "_ownerType",
+                Abilities("require BUFF_OWNER or MODIFIER_SOURCE"),
+            ));
+        }
+    };
+    if target != expected {
+        return Err(node.reject(
+            "_targetType",
+            Abilities(match expected {
+                ModifierTarget => "require MODIFIER_TARGET for MODIFIER_SOURCE",
+                _ => "require BUFF_OWNER for BUFF_OWNER",
+            }),
+        ));
+    }
     Ok(Box::new(TriggerAbility {
+        owner,
+        target,
         host,
         name: name.map(str::to_owned),
         directly: direct,
@@ -746,10 +778,12 @@ impl ActionNode for TriggerAbility {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(owner) = battle.action_target(snapshot, ActionTargetType::BuffOwner) else {
+        let Some(owner) = battle
+            .action_target(snapshot, self.owner)
+            .filter(|&id| battle.any_unit(id).is_some())
+        else {
             return false;
         };
-        let target = owner;
         let owner = if self.host && battle.is_character(owner) {
             battle
                 .first_character(battle.character_data(owner).linked)
@@ -774,13 +808,14 @@ impl ActionNode for TriggerAbility {
         let casts = if self.directly {
             battle.cast_direct(&ability, None, true)
         } else {
-            let cast = battle.cast_on(&ability, Some(target), None, true);
+            let target = battle.action_target(snapshot, self.target);
+            let cast = battle.cast_on(&ability, target, None, true);
             if cast {
                 let uid = battle.instance_uid(owner);
                 let cooldown = battle.ability(&ability).cooldown.remaining.raw_value();
                 battle.record(crate::trace::Event::Cast {
                     uid,
-                    target: battle.instance_uid(target),
+                    target: target.map_or(0, |id| battle.instance_uid(id)),
                     cooldown,
                 });
             }
