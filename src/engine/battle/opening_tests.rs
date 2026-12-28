@@ -126,6 +126,39 @@ fn the_deck_offset_precedes_both_character_limit_bounds() {
 }
 
 #[test]
+fn a_deck_talent_adds_to_the_unclamped_initial_cost() {
+    let mut input = ability_tests::input(&[("char_102_texas", 1, (2, 6), 0)]);
+    input.operations.clear();
+    input.squad[0].phase = 2;
+    let cost = |changes: &[i32]| {
+        let runes: Vec<_> = changes
+            .iter()
+            .map(|n| {
+                serde_json::json!({
+                    "key":"global_initial_cost_add", "blackboard":[{"key":"cost","value":n}]
+                })
+            })
+            .collect();
+        let run = open(BattleInput {
+            runes: &runes,
+            ..BattleInput::replay(&input, &StoryState::cleared(STAGE))
+        })
+        .unwrap();
+        (run.initial, side_tests::start(run).game().unwrap().cost())
+    };
+    // Texas adds two. Two exact binary32 deltas bring the last opening to i32::MAX.
+    assert_eq!(
+        [
+            cost(&[-11]),
+            cost(&[]),
+            cost(&[88]),
+            cost(&[2_147_483_520, 117]),
+        ],
+        [(-1, 1), (10, 12), (98, 99), (i32::MAX, 0)]
+    );
+}
+
+#[test]
 fn opening_shipped_pack_changes_initial_cost_without_changing_the_replay() {
     // External rows have already been selected. Their original difficulty mask is not applied twice.
     let input = Input::default();
