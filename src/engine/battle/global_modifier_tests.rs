@@ -226,17 +226,17 @@ fn a_change_of_the_cost_goes_by_the_mode_and_its_source() {
         let rows = b.trace().unwrap()[from..].iter();
         let rows: Vec<_> = rows
             .filter_map(|row| match row.event {
-                Event::Cost { cost } => Some(("cost", cost)),
+                Event::Log {
+                    log_type: 9, after, ..
+                } => Some(("cost", f32::from_bits(after) as i32)),
                 Event::CostMod { delta, .. } => Some(("change", delta)),
                 _ => None,
             })
             .collect();
-        let mut wanted = Vec::new();
-        if by != 0 {
+        // The request comes first, and what has been applied has its row even if it changed nothing.
+        let mut wanted = vec![("change", change)];
+        if by != 0 || !playing {
             wanted.push(("cost", 10 + by));
-        }
-        if playing {
-            wanted.push(("change", change));
         }
         assert_eq!(rows, wanted, "{case}");
         if !playing {

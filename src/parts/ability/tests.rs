@@ -892,6 +892,8 @@ fn only_an_active_empty_ability_is_ever_ready() {
         assert!(b.ready(&a));
         let uid = b.instance_uid(id);
         let mut rows = b.trace().unwrap()[start..].iter();
-        assert!(!rows.any(|r| matches!(r.event, Event::Damage { source, .. } if source == uid)));
+        assert!(!rows.any(
+            |r| matches!(r.event, Event::Modify { source, target_type: 0, .. } if source == uid)
+        ));
     }
 }

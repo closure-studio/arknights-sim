@@ -259,7 +259,7 @@ fn a_push_ends_the_cast_and_the_block_until_it_is_over() {
     let uid = b.instance_uid(id);
     let hits = |b: &BattleController| {
         events(b)
-            .filter(|e| matches!(e, Event::Damage { source, .. } if *source == uid))
+            .filter(|e| matches!(e, Event::Modify { target_type: 0, source, .. } if *source == uid))
             .count()
     };
     push(&mut b, spot, id, -1);

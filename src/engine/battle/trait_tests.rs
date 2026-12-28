@@ -70,29 +70,33 @@ fn told(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> Ve
     act(b);
     let word = |event: &Event| {
         Some(match event {
-            Event::Damage {
+            Event::Modify {
+                applied: 0, reason, ..
+            } => format!("cancel {reason}"),
+            Event::Modify {
                 source,
-                before,
+                target_type: 0,
                 amount,
-                delta,
-                after,
+                real,
                 ..
             } => {
                 let own = units.contains(source);
                 let by = if own { "own" } else { "enemy" };
-                format!("{by} {before} {amount} {delta} {after}")
+                format!("{by} {amount} {real}")
             }
-            Event::Recover { before, after, .. } => format!("share {before} {after}"),
+            Event::Hp { before, after, .. } => format!("hp {before} {after}"),
             Event::BuffOn { key, .. } => format!("on {key}"),
             Event::BuffOff { .. } => "off".into(),
-            Event::HpZero { .. } => "zero".into(),
-            Event::CharFinish { reason, .. } => format!("finish {reason}"),
+            Event::HpZero3 { .. } => "zero".into(),
+            Event::Log {
+                log_type: 3, extra, ..
+            } => format!("finish {extra}"),
             Event::Card { to, .. } => format!("card {to}"),
-            Event::Cancel { reason, .. } => format!("cancel {reason}"),
-            Event::Cost { cost } => format!("cost {cost}"),
+            Event::Log {
+                log_type: 9, after, ..
+            } => format!("cost {}", f32::from_bits(*after)),
             Event::CostMod { delta, .. } => format!("change {delta}"),
-            Event::EnemyState { to, .. } => format!("state {to}"),
-            Event::Die { .. } => "die".into(),
+            Event::UnitState { to, .. } => format!("state {to}"),
             _ => return None,
         })
     };
@@ -302,7 +306,11 @@ fn an_attempt_within_the_walk_over_the_buffs_skips_and_doubles_none() {
     assert_eq!(rows.iter().filter(|r| on(r)).count(), 1);
     assert!(larger.0 == taken.0 && taken.0 == other.0, "{ends:?}");
     assert!(taken.1 < larger.1 && larger.1 < other.1, "{ends:?}");
-    assert!(!rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r.event, Event::HpZero3 { .. }))
+    );
     assert!(!b.remove_buff(first) && !b.remove_buff(last));
     assert_eq!(b.unit(id).hp.raw_value(), 7211422014044);
 }

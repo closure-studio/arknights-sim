@@ -208,10 +208,17 @@ fn rows(b: &BattleController, own: u32, from: usize) -> Vec<(u32, String)> {
                 before,
                 after,
             } if *uid == own => format!("end {reason} {before} {after}"),
-            Event::CharState { uid, from, to } if *uid == own => format!("{from} -> {to}"),
-            Event::Damage { uid, delta, .. } if *uid == own => format!("hp {delta}"),
+            Event::UnitState { uid, from, to } if *uid == own => format!("{from} -> {to}"),
+            Event::Modify {
+                uid, applied: 0, ..
+            } if *uid == own => "unchanged".into(),
+            Event::Modify {
+                uid,
+                target_type: 0,
+                real,
+                ..
+            } if *uid == own => format!("hp {real}"),
             Event::Cast { uid, target, .. } if *uid == own && *target == own => "to itself".into(),
-            Event::Cancel { uid, .. } if *uid == own => "unchanged".into(),
             _ => continue,
         };
         if i >= from {
@@ -441,8 +448,12 @@ fn an_attack_goes_on_without_the_group() {
         }
         let rows = b.trace().unwrap()[from..].iter();
         let rows = rows.filter(|r| {
-            let state = matches!(r.event, Event::CharState { .. } | Event::EnemyState { .. });
-            state || matches!(r.event, Event::Cast { .. } | Event::Damage { .. })
+            let state = matches!(r.event, Event::UnitState { .. });
+            state
+                || matches!(
+                    r.event,
+                    Event::Cast { .. } | Event::Modify { target_type: 0, .. }
+                )
         });
         rows.map(|r| format!("{} {:?}", r.frame, r.event))
             .collect::<Vec<_>>()
@@ -749,9 +760,10 @@ fn an_area_hits_everyone_in_it() {
         let result = run(b, spot, buff, &[area(0.25)]);
         let rows = b.trace().unwrap()[from..].iter();
         let hits = rows.filter_map(|r| match r.event {
-            Event::Damage {
+            Event::Modify {
                 uid,
                 source,
+                target_type: 0,
                 amount,
                 ..
             } => Some((uid, source, amount)),
@@ -950,7 +962,7 @@ fn what_a_buff_has_derived_goes_before_the_next_of_its_group_acts() {
     let rows = b.trace().unwrap()[from..].iter();
     let written: Vec<_> = rows
         .filter_map(|r| match r.event {
-            Event::Recover { after, .. } => Some(Fp::from_raw(after)),
+            Event::Hp { after, .. } => Some(Fp::from_raw(after)),
             _ => None,
         })
         .collect();
@@ -976,7 +988,7 @@ fn a_clear_lets_none_that_waits_act() {
     let mut kept = b.clone();
     b.clear_buffs(id);
     let mut rows = b.trace().unwrap()[from..].iter();
-    assert!(!rows.any(|r| matches!(r.event, Event::Recover { .. })));
+    assert!(!rows.any(|r| matches!(r.event, Event::Hp { .. })));
 
     kept.clear_buffs_but(id, &["waits".into()], false);
     kept.put(id, Some(id), plain("other"));
@@ -1010,14 +1022,19 @@ fn the_finish_of_a_buff_of_a_unit_that_leaves_has_what_the_later_ones_give() {
     let rows = b.trace().unwrap()[from..].iter();
     let hits: Vec<_> = rows
         .filter_map(|r| match r.event {
-            Event::Damage { uid, amount, .. } if uid == other => Some(Fp::from_raw(amount)),
+            Event::Modify {
+                target_type: 0,
+                uid,
+                amount,
+                ..
+            } if uid == other => Some(Fp::from_raw(amount)),
             _ => None,
         })
         .collect();
     assert_eq!(hits, [hit]);
     // SetHpInternal 27BD47C writes no HP of a unit that is not alive, whose maximum goes back all the same.
     let mut rows = b.trace().unwrap()[from..].iter();
-    assert!(!rows.any(|r| matches!(r.event, Event::Recover { uid, .. } if uid == own)));
+    assert!(!rows.any(|r| matches!(r.event, Event::Hp { uid, .. } if uid == own)));
 }
 
 /// 275AB90 in the order of addition, each with its finish list before the next one ends. What those lists

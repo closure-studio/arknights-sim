@@ -184,10 +184,14 @@ fn a_class_replaces_a_step_and_extends_another() {
         for _ in 0..10 {
             b.on_tick(|_, _| {});
         }
-        // The row at the end of the step of an enemy.
+        // The step of an enemy brings it to another place in each frame.
         let rows = b.trace().unwrap()[from..].iter();
-        let rows = rows.filter(|r| matches!(r.event, Event::Tick { uid, .. } if uid == own));
-        (hit, rows.count(), b.unit(id).es.as_int())
+        let rows = rows.filter_map(|r| match r.event {
+            Event::UnitEnd { uid, position, .. } if uid == own => Some(position),
+            _ => None,
+        });
+        let rows = rows.collect::<std::collections::BTreeSet<_>>();
+        (hit, rows.len(), b.unit(id).es.as_int())
     };
     assert_eq!(run(table, "Clock"), ((false, 5, 0), 10, 10));
     let common = run(UNITS, "Torappu.Battle.Enemy");

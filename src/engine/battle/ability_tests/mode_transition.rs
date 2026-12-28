@@ -212,8 +212,8 @@ op 41c9ddd1 2 2147483823 1 2 0
         rows(&b, 1481, 758),
         [
             "758 7 old_cast_end 1481 0 85756180480 85756180480",
-            "818 3 char_state 1481 1 2",
             "818 3 old_cast 1481 1484 4294967296",
+            "818 3 unit_state 1481 1 2",
             "830 9 old_anim_event 1481",
             "831 7 old_effect 1481 1484",
         ]
@@ -226,9 +226,10 @@ op 41c9ddd1 2 2147483823 1 2 0
     assert!(b.trace().unwrap().iter().any(|r| r.frame == 831
         && matches!(
             r.event,
-            Event::Damage {
+            Event::Modify {
                 uid: 1484,
                 source: 1481,
+                target_type: 0,
                 amount: 3405050129408,
                 ..
             }
@@ -248,7 +249,7 @@ op 41c9ddd1 2 2147483823 1 2 0
     assert!(b.trace().unwrap().iter().any(|r| r.frame == 838
         && matches!(
             r.event,
-            Event::Tick {
+            Event::UnitEnd {
                 uid: 1484,
                 state: 1,
                 position: (0xbeca3d71, 0x3f800000),
@@ -282,10 +283,10 @@ fn halo_returns_to_idle_before_searching_when_the_previous_target_is_gone() {
         rows(&b, 357, 3698),
         [
             "3698 3 buff_off 357 34",
-            "3698 3 char_state 357 2 -1",
-            "3698 3 char_state 357 -1 2",
-            "3698 3 char_state 357 2 1",
-            "3699 3 char_state 357 1 2",
+            "3698 3 unit_state 357 2 -1",
+            "3698 3 unit_state 357 -1 2",
+            "3698 3 unit_state 357 2 1",
+            "3699 3 unit_state 357 1 2",
             "3699 3 old_cast 357 390 8820021942",
         ]
     );
@@ -308,14 +309,14 @@ fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
         rows(&b, 357, 2947),
         [
             "2947 5 old_cast_end 357 1 4917191089 4917191089",
-            "2947 5 char_state 357 2 4",
-            "2947 5 skill 357 171798691840",
+            "2947 5 unit_state 357 2 4",
+            "2947 5 sp 357 171798691840 0",
             "2947 7 old_cast_end 357 1 107374182400 107374182400",
-            "2947 7 char_state 357 4 -1",
-            "2947 7 char_state 357 -1 4",
-            "2947 7 char_state 357 4 1",
+            "2947 7 unit_state 357 4 -1",
+            "2947 7 unit_state 357 -1 4",
+            "2947 7 unit_state 357 4 1",
             "2947 7 old_buff_on 357 34 357 halo_s_2",
-            "2948 3 char_state 357 1 2",
+            "2948 3 unit_state 357 1 2",
             "2948 3 old_cast 357 354 9498485169",
             "2969 9 old_anim_event 357",
             "2970 7 old_effect 357 354",
@@ -374,8 +375,8 @@ op 4244eee3 2 2147483824 1 9 0
         [
             "1753 3 buff_off 98 50",
             "1753 3 buff_off 98 51",
-            "1753 3 char_state 98 3 -1",
-            "1753 3 char_state 98 -1 3",
+            "1753 3 unit_state 98 3 -1",
+            "1753 3 unit_state 98 -1 3",
             "1753 3 old_cast 98 83 4294967296",
             "1775 9 old_anim_event 98",
             "1775 9 old_anim_event 98",
@@ -428,7 +429,7 @@ op 42c5fff4 0 2147483817 3 2 2
     assert_eq!(
         rows(&b, 562, 2541),
         [
-            "2541 3 char_state 562 1 2",
+            "2541 3 unit_state 562 1 2",
             "2541 3 old_cast 562 538 4805557886",
             "2551 9 old_anim_event 562",
             "2552 7 old_effect 562 538",

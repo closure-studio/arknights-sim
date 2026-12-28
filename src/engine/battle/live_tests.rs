@@ -684,11 +684,10 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
     assert_eq!(grants, [(uid, uid)], "enemy {}", b.instance_uid(enemy));
     {
         let mut birth = events(&b)
-            .skip_while(|row| !matches!(row, Event::Init { uid: own, .. } if *own == uid));
-        assert!(matches!(birth.nth(1), Some(Event::BuffOn { key, .. }) if key == "tile_healing"));
-        assert!(matches!(birth.next(), Some(Event::Preset { .. })));
+            .skip_while(|row| !matches!(row, Event::Deploy3 { uid: own, .. } if *own == uid));
+        assert!(matches!(birth.nth(1), Some(Event::Init { .. })));
+        assert!(matches!(birth.next(), Some(Event::BuffOn { key, .. }) if key == "tile_healing"));
         assert!(matches!(birth.next(), Some(Event::Panel { .. })));
-        assert!(matches!(birth.next(), Some(Event::Deploy { .. })));
     }
     b.leave_character_tiles(id);
     assert_eq!(

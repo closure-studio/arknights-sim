@@ -3,6 +3,7 @@ use super::node_tests::learn;
 use super::search_tests::{Finder, selector, triggers};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId, Operation as Op, OptionsData};
+use crate::entity::EnemyState;
 use crate::entity::{BattleSide, Character};
 use crate::stage::map::MotionMode;
 use crate::stage::schedule::{Action, Fragment, Wave};
@@ -139,7 +140,7 @@ pub(super) fn targets(battle: &BattleController, source: u32) -> Vec<u32> {
 }
 
 fn leaked(battle: &BattleController, unit: u32) -> bool {
-    events(battle).any(|e| matches!(e, Event::Finish { uid, .. } if *uid == unit))
+    events(battle).any(|e| matches!(e, Event::UnitState { uid, to, .. } if *uid == unit && *to == EnemyState::ReachExit as i32))
 }
 
 /// A melee operator with one block slot and a ranged operator, both beside the route.
@@ -401,7 +402,7 @@ fn a_moving_unit_attacks_whatever_stands_on_the_opposite_side() {
             by_enemy,
             "{side:?} {deployed}"
         );
-        let hit = |e: &Event| matches!(e, Event::Damage { uid, source, .. } if (*uid, *source) == (decoy, enemy));
+        let hit = |e: &Event| matches!(e, Event::Modify { target_type: 0, uid, source, .. } if (*uid, *source) == (decoy, enemy));
         assert_eq!(events(&battle).any(hit), side == BattleSide::Neutral);
     }
 }

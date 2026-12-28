@@ -165,7 +165,7 @@ fn a_shot_can_bring_more_actions() {
         frames(&mut b, 60);
         let (from, to) = (b.instance_uid(id), b.instance_uid(target));
         let rows = b.trace().unwrap()[start..].iter();
-        let hit = |row: &&Record| matches!(row.event, Event::Damage { uid, source, .. } if (uid, source) == (to, from));
+        let hit = |row: &&Record| matches!(row.event, Event::Modify { uid, source, target_type: 0, .. } if (uid, source) == (to, from));
         assert_eq!(rows.filter(hit).count(), hits, "{hits} {mode}");
         assert_eq!(tiles.map(|at| b.tile_mode(at)), [Some(mode), Some(0)]);
     }

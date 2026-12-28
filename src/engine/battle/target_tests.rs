@@ -6,6 +6,7 @@ use super::search_tests::{Finder, selector};
 use super::side_tests::{DATA, start};
 use super::*;
 use crate::engine::{Attribute, Flag, InstanceId};
+use crate::entity::EnemyState;
 use crate::parts::sorts;
 use crate::stage::SpSource;
 use crate::trace::Trace;
@@ -64,12 +65,19 @@ fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
                 key,
                 ..
             } if *of == source => format!("{key} on {uid}"),
-            Event::Damage {
-                uid, source: of, ..
+            Event::Modify {
+                uid,
+                source: of,
+                target_type: 0,
+                ..
             } if *of == source => format!("hit {uid}"),
-            Event::Skill { uid, sp } if *uid == source => format!("pay {}", sp >> 32),
+            Event::Sp { uid, before, after } if *uid == source && after < before => {
+                format!("pay {}", before >> 32)
+            }
             Event::CastEnd { uid, reason, .. } if *uid == source => format!("end {reason}"),
-            Event::Die { uid } => format!("die {uid}"),
+            Event::UnitState { uid, to, .. } if *to == EnemyState::Dead as i32 => {
+                format!("die {uid}")
+            }
             _ => return None,
         })
     };
@@ -185,7 +193,12 @@ fn a_ranged_hit_and_its_taken_damage_passive_record_each_target_once() {
         let rows = events(&b).filter_map(|e| match *e {
             Event::Effect { uid, target } => Some(("effect", uid, target)),
             Event::Launch { source, .. } => Some(("launch", source, 0)),
-            Event::Damage { uid, source, .. } => Some(("damage", source, uid)),
+            Event::Modify {
+                uid,
+                source,
+                target_type: 0,
+                ..
+            } => Some(("damage", source, uid)),
             Event::CastEnd { uid, .. } if uid == owner => Some(("end", uid, 0)),
             _ => None,
         });
@@ -363,7 +376,7 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
     let paid = |b: &BattleController| {
         let mut records = b.trace().unwrap().iter();
         records.find_map(|r| match r.event {
-            Event::Skill { uid, sp } => Some((r.frame, uid, sp)),
+            Event::Sp { uid, before, after } if after < before => Some((r.frame, uid, before)),
             _ => None,
         })
     };
@@ -398,7 +411,12 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
             Event::BuffOn {
                 uid, source, key, ..
             } if *source == meteor && *uid != meteor => Some(key.clone()),
-            Event::Damage { source, delta, .. } if *source == meteor => Some(delta.to_string()),
+            Event::Modify {
+                source,
+                target_type: 0,
+                real,
+                ..
+            } if *source == meteor => Some(real.to_string()),
             _ => None,
         })
         .collect();

@@ -3,6 +3,7 @@ use super::buff_tests::{buff, flagged, stunning};
 use super::side_tests::{DATA, advance_until, start, targets};
 use super::*;
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation, Shape};
+use crate::entity::DamageType;
 use crate::trace::Trace;
 
 const BUBBLE: &str = "char_381_bubble";
@@ -68,10 +69,10 @@ fn log(battle: &BattleController, id: InstanceId, from: u32) -> Vec<(u32, String
     let unit = battle.instance_uid(id);
     let word = |event: &Event| {
         Some(match *event {
-            Event::CharState { uid, from, to } if uid == unit => format!("{from}>{to}"),
+            Event::UnitState { uid, from, to } if uid == unit => format!("{from}>{to}"),
             Event::Cast { uid, .. } if uid == unit => "cast".into(),
             Event::Effect { uid, .. } if uid == unit => "effect".into(),
-            Event::Damage { .. } => "hp".into(),
+            Event::Modify { target_type: 0, .. } => "hp".into(),
             Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
             _ => return None,
         })
@@ -138,11 +139,11 @@ fn heals_follow_the_captured_ones() {
             expected += &format!("F {}\n{rows}", cast + after);
         };
         let entered = if cast == first {
-            format!("3 char_state {uid} 1 2\n")
+            format!("3 unit_state {uid} 1 2\n")
         } else {
             String::new()
         };
-        row(0, format!("{entered}3 old_cast {uid} {uid} 10737418240\n"));
+        row(0, format!("3 old_cast {uid} {uid} 10737418240\n{entered}"));
         row(17, format!("9 old_anim_event {uid}\n"));
         row(
             18,
@@ -157,7 +158,8 @@ fn heals_follow_the_captured_ones() {
         row(
             21,
             format!(
-                "3 proj_reached {ball}\n3 damage {uid} {uid} {before} {atk} {delta} {max}\n\
+                "3 proj_reached {ball}\n3 hp {uid} {before} {max}\n\
+                 3 modify {uid} {uid} 0 4 {atk} {delta} 1 0\n\
                  3 old_proj_stop {ball}\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n\
                  3 fly_end {ball} 429496320\n"
             ),
@@ -169,9 +171,9 @@ fn heals_follow_the_captured_ones() {
         cast += 76;
     }
     // Then no one is hurt, and the escape time ran out before the cooldown.
-    expected += &format!("F {cast}\n3 char_state {uid} 2 1\n");
+    expected += &format!("F {cast}\n3 unit_state {uid} 2 1\n");
     let rows = b.trace().unwrap()[count..].iter();
-    let rows = rows.filter(|r| !matches!(r.event, Event::Search { .. } | Event::Cost { .. }));
+    let rows = rows.filter(|r| r.phase.is_some() && !matches!(r.event, Event::Search { .. }));
     let expected = Trace::parse(&expected).unwrap().records;
     assert_eq!(rows.cloned().collect::<Vec<_>>(), expected);
 }
@@ -365,11 +367,11 @@ fn an_operator_turns_from_attack_to_heal_and_back_and_blocks_all_along() {
     assert!(targets(&healer, uid).is_empty());
 }
 
-/// The `damage` and `cancel` rows after `from`.
+/// The writes and the modifiers of HP after `from`.
 fn settled(b: &BattleController, from: u32) -> Vec<Event> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame > from);
     let rows = records.map(|r| r.event.clone());
-    rows.filter(|e| matches!(e, Event::Damage { .. } | Event::Cancel { .. }))
+    rows.filter(|e| matches!(e, Event::Hp { .. } | Event::Modify { target_type: 0, .. }))
         .collect()
 }
 
@@ -479,17 +481,24 @@ fn a_projectile_counts_the_atk_of_its_shooter_at_the_impact_or_at_the_launch() {
             };
             let max = b.unit(bubble).max_hp().raw_value();
             let missing = Fp::from(13).raw_value();
-            let expected = Event::Damage {
+            let write = Event::Hp {
                 uid,
-                source: if *known { shooter } else { 0 },
                 before: max - missing,
-                amount: atk + Fp::from(more).raw_value(),
-                delta: missing,
                 after: max,
             };
-            assert_eq!(settled(&b, frame), [expected]);
+            let end = Event::Modify {
+                uid,
+                source: if *known { shooter } else { 0 },
+                target_type: 0,
+                damage_type: DamageType::Heal as i32,
+                amount: atk + Fp::from(more).raw_value(),
+                real: missing,
+                applied: 1,
+                reason: 0,
+            };
+            assert_eq!(settled(&b, frame), [write, end]);
             let mut rows = b.trace().unwrap().iter();
-            let hit = rows.find(|r| matches!(r.event, Event::Damage { .. }));
+            let hit = rows.find(|r| matches!(r.event, Event::Modify { target_type: 0, .. }));
             assert_eq!(hit.unwrap().frame, frame + impact as u32);
         }
     }
@@ -508,23 +517,22 @@ fn a_heal_that_reaches_a_heal_free_unit_is_cancelled() {
             run_for(&mut b, 100 - after);
             let [uid, source] = [bubble, spot].map(|id| b.instance_uid(id));
             let missing = Fp::from(13).raw_value();
-            let delta = if cancelled { 0 } else { missing };
-            let mut expected = vec![Event::Damage {
+            let write = Event::Hp {
+                uid,
+                before: max - missing,
+                after: max,
+            };
+            let mut expected = Vec::from_iter((!cancelled).then_some(write));
+            expected.push(Event::Modify {
                 uid,
                 source,
-                before: max - missing,
+                target_type: 0,
+                damage_type: DamageType::Heal as i32,
                 amount: atk,
-                delta,
-                after: max - missing + delta,
-            }];
-            if cancelled {
-                let reason = 0;
-                expected.push(Event::Cancel {
-                    uid,
-                    source,
-                    reason,
-                });
-            }
+                real: if cancelled { 0 } else { missing },
+                applied: (!cancelled).into(),
+                reason: 0,
+            });
             assert_eq!(settled(&b, frame), expected);
             // Still hurt, it is not healed again.
             let expected = [(18, "effect"), (21, "hp"), (30, "end 0"), (64, "2>1")];

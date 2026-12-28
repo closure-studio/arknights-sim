@@ -1498,23 +1498,17 @@ mod tests {
             assert!(!fork.run_actions(list, Some(board), BUFF, &mut s));
             assert_eq!(fork.unit(target).hp, before);
             let rows = &fork.trace().unwrap()[start..];
-            assert_eq!(rows.len(), 2);
+            assert_eq!(rows.len(), 1);
             assert_eq!(
                 rows[0].event,
-                Event::Damage {
+                Event::Modify {
                     uid,
                     source: 0,
-                    before: before.raw_value(),
+                    target_type: 0,
+                    damage_type: DamageType::Physical as i32,
                     amount: 0,
-                    delta: 0,
-                    after: before.raw_value(),
-                }
-            );
-            assert_eq!(
-                rows[1].event,
-                Event::Cancel {
-                    uid,
-                    source: 0,
+                    real: 0,
+                    applied: 0,
                     reason: CancelReason::None as i32,
                 }
             );
@@ -1529,7 +1523,7 @@ mod tests {
             assert!(b.run_actions(list, Some(&other), BUFF, &mut s));
             assert_eq!(before - b.unit(target).hp, expected);
             let mut rows = b.trace().unwrap()[start..].iter();
-            assert!(rows.any(|r| matches!(r.event, Event::Damage { uid: to, source: 0, amount, .. } if to == uid && amount == expected.raw_value())));
+            assert!(rows.any(|r| matches!(r.event, Event::Modify { uid: to, source: 0, target_type: 0, amount, .. } if to == uid && amount == expected.raw_value())));
         }
         for (field, value) in [
             ("_getCachedAtkFromBlackboard", false.into()),

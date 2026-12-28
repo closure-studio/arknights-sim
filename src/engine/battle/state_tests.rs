@@ -391,7 +391,15 @@ fn an_operator_that_dies_at_its_birth_leaves_its_card_ready() {
     let paid = costs(&mut b, |b| advance_until(b, |b| b.fixed_frame_cnt() == 120));
     assert_eq!(paid, [-cost]);
     let rows = b.trace().unwrap().iter();
-    let dead = |row: &&Record| matches!(row.event, Event::Die { .. });
+    let dead = |row: &&Record| {
+        matches!(
+            row.event,
+            Event::UnitState {
+                to: Character::DEAD,
+                ..
+            }
+        )
+    };
     assert_eq!(rows.clone().filter(dead).count(), 1);
     assert!(
         !rows

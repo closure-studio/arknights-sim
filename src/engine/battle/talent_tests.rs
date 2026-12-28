@@ -11,6 +11,7 @@ use super::*;
 use crate::engine::action::{BUFF, SourceType};
 use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::{Attribute, Buff, Flag, InstanceId, Operation as Op, TickEvent};
+use crate::entity::Character;
 use crate::entity::{AbilityBuff, DamageType, Lists, OverrideType};
 use crate::stage::{GridPosition, Input, Member, Operation};
 use crate::trace::{Event, Record};
@@ -120,24 +121,28 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
     }
     let unit = b.instance_uid(spot);
     let (mut hits, mut drawn) = (Vec::<Hit>::new(), None);
-    let mut sources = Vec::new();
+    let (mut sources, mut hp) = (Vec::new(), 0);
     for r in b.trace().unwrap() {
         match r.event {
             Event::Draw { value, .. } => assert_eq!(
                 drawn.replace((f64::from_bits(value) as f32).to_bits()),
                 None
             ),
-            Event::Damage {
-                uid, source, after, ..
+            Event::Panel { uid, hp: born, .. } if uid == unit => hp = born,
+            Event::Hp { uid, after, .. } if uid == unit => hp = after,
+            Event::Modify {
+                uid,
+                source,
+                target_type: 0,
+                applied,
+                reason,
+                ..
             } if uid == unit => {
-                hits.push((r.frame, drawn.take(), false, after));
+                assert_eq!(reason, if applied == 0 { 2 } else { 0 });
+                hits.push((r.frame, drawn.take(), applied == 0, hp));
                 if r.frame == 1707 {
                     sources.push(source);
                 }
-            }
-            Event::Cancel { uid, reason, .. } if uid == unit => {
-                assert_eq!(reason, 2);
-                hits.last_mut().unwrap().2 = true;
             }
             _ => {}
         }
@@ -226,8 +231,17 @@ fn an_evaded_hit_of_a_skill_gives_its_attacker_sp() {
     };
     let cancels = |b: &BattleController| {
         let rows = b.trace().unwrap().iter();
-        rows.filter(|r| matches!(r.event, Event::Cancel { reason: 2, .. }))
-            .count()
+        rows.filter(|r| {
+            matches!(
+                r.event,
+                Event::Modify {
+                    applied: 0,
+                    reason: 2,
+                    ..
+                }
+            )
+        })
+        .count()
     };
     let sp = |b: &BattleController| b.unit(steward).sp.value();
     for count in 1..=3 {
@@ -273,8 +287,14 @@ fn arrivals(b: &mut BattleController, unit: u32) -> Vec<String> {
         Event::BuffOn {
             uid, source, key, ..
         } if *uid == unit => Some(format!("{key} of {source}")),
-        Event::Damage { uid, .. } if *uid == unit => Some("hp".into()),
-        Event::Cancel { uid, .. } if *uid == unit => Some("cancel".into()),
+        Event::Modify {
+            uid, applied: 0, ..
+        } if *uid == unit => Some("cancel".into()),
+        Event::Modify {
+            target_type: 0,
+            uid,
+            ..
+        } if *uid == unit => Some("hp".into()),
         _ => None,
     });
     rows.collect()
@@ -414,8 +434,9 @@ fn rangers_scales_his_attack_on_flyers_only() {
         let shooter = b.instance_uid(rangers);
         for r in &b.trace().unwrap()[from..] {
             match r.event {
-                Event::Damage {
+                Event::Modify {
                     uid,
+                    target_type: 0,
                     source,
                     amount,
                     ..
@@ -619,8 +640,11 @@ fn end_of_a_mode(kept: bool) -> (BattleController, InstanceId, Vec<String>) {
                 format!("on {key}")
             }
             Event::BuffOff { uid: on, buff } if *on == uid => format!("off {}", keys[buff]),
-            Event::HpZero { .. } => "zero".into(),
-            Event::Die { .. } => "die".into(),
+            Event::HpZero3 { .. } => "zero".into(),
+            Event::UnitState {
+                to: Character::DEAD,
+                ..
+            } => "die".into(),
             _ => continue,
         };
         if i >= from {
@@ -696,8 +720,8 @@ fn changes(
     let rows = rows.filter_map(|r| match &r.event {
         Event::BuffOn { uid, key, .. } if *uid == own => Some(format!("on {key}")),
         Event::BuffOff { uid, buff } if *uid == own => Some(format!("off {buff}")),
-        Event::Recover { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
-        Event::HpZero { uid, .. } if *uid == own => Some("zero".into()),
+        Event::Hp { uid, after, .. } if *uid == own => Some(format!("hp {after}")),
+        Event::HpZero3 { uid, .. } if *uid == own => Some("zero".into()),
         _ => None,
     });
     rows.collect()
@@ -867,7 +891,10 @@ fn a_death_within_the_walk_over_the_buffs_ends_none_that_came_in_it() {
         let next = started(&mut b, act);
         assert_eq!(next[0].1, "next");
         let rows = &b.trace().unwrap()[from..];
-        assert!(rows.iter().any(|r| matches!(r.event, Event::HpZero { .. })));
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r.event, Event::HpZero3 { .. }))
+        );
         let off = |r: &&Record| matches!(r.event, Event::BuffOff { buff, .. } if buff == next[0].0);
         rows.iter().filter(off).count()
     };
@@ -980,7 +1007,12 @@ fn hit(
     struck(b, source, target, Fp::from_raw(atk), damage);
     let mut rows = b.trace().unwrap()[from..].iter();
     let hit = rows.find_map(|r| match r.event {
-        Event::Damage { amount, delta, .. } => Some((amount, delta)),
+        Event::Modify {
+            target_type: 0,
+            amount,
+            real,
+            ..
+        } => Some((amount, real)),
         _ => None,
     });
     hit.unwrap()

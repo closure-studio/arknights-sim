@@ -125,7 +125,7 @@ fn bleeding_dragon_fire_extends_the_timer_without_resetting_the_damage() {
         b.trace().unwrap()[records..]
             .iter()
             .any(|r| matches!(r.event,
-                crate::trace::Event::Damage { uid, source: 0, amount, .. }
+                crate::trace::Event::Modify { uid, source: 0, target_type: 0, amount, .. }
                 if uid == b.instance_uid(one) && amount == first.raw_value()
             ))
     );

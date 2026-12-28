@@ -404,12 +404,14 @@ op 42c9fff3 0 2147483819 4 5 2
         birth_effects(&b, 173),
         [113, 141, 168, 172, 173].map(|id| (3030, id))
     );
+    let mut rows = b.trace().unwrap().iter();
     assert!(matches!(
-        b.trace().unwrap().last().unwrap().event,
-        Event::Damage {
+        rows.rfind(|row| row.phase.is_some()).unwrap().event,
+        Event::Modify {
             uid: 173,
             source: 173,
-            delta: 0,
+            target_type: 0,
+            real: 0,
             ..
         }
     ));
