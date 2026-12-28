@@ -1263,7 +1263,10 @@ fn selected_attack<'a>(
     let casts = b.rows("cast");
     let next = casts.partition_point(|r| r.seq() < slot.seq());
     if child == parent
-        || !matches!(slot.str(10)?, "MeleeAttack" | "RangedAttack")
+        || !matches!(
+            slot.str(10)?,
+            "MeleeAttack" | "RangedAttack" | "RangedAttackWithExtraActions"
+        )
         || casts.get(next).and_then(|cast| cast.0.get(5)) != Some(child)
     {
         return Ok(false);
@@ -1392,6 +1395,59 @@ fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
     }) && cast_of(b, slot).is_some()
 }
 
+/// The casts that the unit of this one starts in its step.
+fn slots_of<'a>(b: &'a Battle, slot: &Row) -> Vec<&'a Row> {
+    let rows = b.rows("castSlot");
+    let from = rows.partition_point(|row| row.frame() < slot.frame());
+    let rows = rows[from..].iter();
+    let rows = rows.take_while(|row| row.frame() == slot.frame());
+    rows.filter(|row| row.at() == slot.at() && row.0.get(5) == slot.0.get(5))
+        .collect()
+}
+
+/// An attack can be an AbilityParallelGroup, which starts its children and then itself. Either a random group
+/// starts right after it, for it has chosen it (3066B00), or `replace55` has registered it. `child57` tells
+/// its children. Whether the cast is that group or one of these.
+fn parallel_attack(b: &Battle, slot: &Row, replacing: &HashSet<u32>) -> Result<bool> {
+    let slots = slots_of(b, slot);
+    let group = |row: &&Row| row.seq() >= slot.seq() && row.str(10).ok() == Some(GROUPED[1]);
+    let Some(at) = slots.iter().position(|row| group(row)) else {
+        return Ok(false);
+    };
+    let (own, id) = (slots[at], slots[at].num(7)?);
+    let chosen = slots.get(at + 1).is_some_and(|next| {
+        next.0.get(9) == Some(&json!(["attack"])) && next.str(10).ok() == Some("AbilityRandomGroup")
+    });
+    let child = |row: &&&Row| {
+        let mut heard = b.rows("child57").iter();
+        row.0.get(9) == Some(&json!([]))
+            && heard.any(|end| {
+                end.0.get(5..7) == Some(&[own.0[5].clone(), own.0[7].clone()][..])
+                    && end.0.get(8) == row.0.get(7)
+            })
+            && cast_of(b, row).is_some_and(|cast| cast.seq() < own.seq())
+    };
+    let children: Vec<_> = slots[..at].iter().rev().take_while(child).collect();
+    let mut all = children.iter().map(|row| row.seq()).chain([own.seq()]);
+    Ok((chosen || replacing.contains(&id))
+        && !children.is_empty()
+        && all.any(|at| at == slot.seq()))
+}
+
+/// NextAtkAdditionSkill (2A6E7AC) attaches its ability right after the payment, and then the attack of the
+/// unit starts as it is.
+fn adds(b: &Battle, paid: &Row, slot: &Row) -> bool {
+    let attached = b.rows("abilityIn").iter().any(|row| {
+        row.seq() == paid.seq() + 1
+            && row.at() == paid.at()
+            && row.0.get(5) == Some(&json!("DoAttach"))
+            && row.0.get(6) == paid.0.get(5)
+    });
+    let slots = slots_of(b, paid);
+    let next = slots.iter().find(|row| row.seq() > paid.seq());
+    attached && next.is_some_and(|next| next.seq() == slot.seq())
+}
+
 /// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
 /// target, and the actions of that call (33776C4) are the only such list before the next effect of the
 /// ability, within none or a list of the step from before this one (3377290).
@@ -1447,7 +1503,14 @@ impl<'a> UnitSkill<'a> {
         ability: u32,
         enemy: bool,
     ) -> Result<()> {
-        if GROUPED.contains(&row.str(10)?) {
+        // A skill can be the action alone. Within a group, that comes after it (2A62C4C).
+        let begun = self.cast.iter().any(|cast| cast.slot.at() == row.at());
+        let alone = row.str(10)? == GROUPED[0]
+            && !begun
+            && slots_of(b, row)
+                .last()
+                .is_some_and(|last| last.seq() == row.seq());
+        if GROUPED.contains(&row.str(10)?) && !alone {
             return self.join(row, uid, ability);
         }
         let cast = SkillCast {
@@ -1509,8 +1572,9 @@ impl<'a> UnitSkill<'a> {
             .cast
             .iter()
             .filter(|cast| cast.group.last() == Some(&group));
+        let attack = [group, child].iter().all(|id| self.called.contains(id));
         row.check(
-            casts.any(|cast| cast.ability == child || cast.group.contains(&child)),
+            attack || casts.any(|cast| cast.ability == child || cast.group.contains(&child)),
             format_args!("group {group} of uid {uid} hears of {child} without their casts"),
         )
     }
@@ -1799,17 +1863,24 @@ impl<'a> UnitSkill<'a> {
                         _ => false,
                     }
             }
-            // ModifySp (31D6738): at the cap, only part of the grant takes effect.
+            // ModifySp (31D6738): at the cap or at 0, only part of the change takes effect.
             "ModifySp" => {
-                let amount = row.str(9)?.parse()?;
+                let amount: i64 = row.str(9)?.parse()?;
+                let taken = row.num::<u32>(11)? == MINUS;
+                let amount = if taken { -amount } else { amount };
+                let over = if taken {
+                    before < 0 && after == 0
+                } else {
+                    before > after
+                };
                 let clamped = prior.checked_add(amount) == Some(before)
-                    && before > after
+                    && over
                     && prior.checked_add(delta) == Some(after);
                 node.num::<u32>(11)? == source
                     && receives(b, node, uid)?
-                    && row.num::<u8>(11)? == 1
+                    && [1, MINUS].contains(&row.num(11)?)
                     && applied == 1
-                    && delta >= 0
+                    && if taken { delta <= 0 } else { delta >= 0 }
                     && if self.sp_seq < node.seq() {
                         delta == 0 && amount > 0
                     } else {
@@ -1983,6 +2054,18 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             {
                 let (uid, group) = (row.num(5)?, row.num(7)?);
                 let unit = units.entry(uid).or_default();
+                let slots = slots_of(b, row);
+                let before = slots.iter().rev().find(|slot| slot.seq() < row.seq());
+                if let Some(slot) = before.filter(|slot| slot.str(10).ok() == Some(GROUPED[1])) {
+                    if row.str(10)? == "AbilityRandomGroup"
+                        && parallel_attack(b, slot, &replacing)?
+                        && unit.called.contains(&slot.num(7)?)
+                    {
+                        unit.called.push(group);
+                        unit.slots.insert(group, row);
+                        continue;
+                    }
+                }
                 let child = unit.cast.take().filter(|cast| {
                     cast.slot.at() == row.at()
                         && !cast.buffs
@@ -2012,6 +2095,10 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     "expected its own successful cast in this step",
                 )?;
                 let unit = units.entry(row.num(5)?).or_default();
+                let paid = unit.replaced.filter(|(_, by)| by.is_none());
+                if paid.is_some_and(|(paid, _)| adds(b, paid, row)) {
+                    unit.replaced = None;
+                }
                 unit.slots.insert(row.num(7)?, row);
             }
             // An ability in no slot that nothing else casts is that of a skill. The attack of a
@@ -2023,31 +2110,35 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     "Heal",
                     "MeleeAttack",
                     "RangedAttack",
+                    "RangedAttackWithExtraActions",
+                    "RangedHeal",
                     OWNER_ACTION,
                     WRAPPER,
                 ];
                 let deployed = b.rows("deploy").iter().any(|d| {
                     d.at() == row.at() && d.seq() > row.seq() && d.num::<u32>(10).ok() == Some(uid)
                 });
-                let starts =
-                    if calls.within(row, uid, ability)? || deployed && row.str(10)? == GROUPED[0] {
-                        units.entry(uid).or_default().called.push(ability);
-                        true
-                    } else if GROUPED.contains(&row.str(10)?)
-                        || classes.contains(&row.str(10)?)
-                            && !replacing.contains(&ability)
-                            && !stands_in(b, row, uid, ability)
-                    {
-                        let unit = units.entry(uid).or_default();
-                        unit.cast_slot(b, row, uid, ability, enemies.contains(&uid))?;
-                        if let Some(cast) = &mut unit.cast {
-                            cast.appeared =
-                                cast.buffs && (deployed || unit.appear_skill == Some(ability));
-                        }
-                        true
-                    } else {
-                        cast_of(b, row).is_some()
-                    };
+                let starts = if calls.within(row, uid, ability)?
+                    || deployed && row.str(10)? == GROUPED[0]
+                    || parallel_attack(b, row, &replacing)?
+                {
+                    units.entry(uid).or_default().called.push(ability);
+                    true
+                } else if GROUPED.contains(&row.str(10)?)
+                    || classes.contains(&row.str(10)?)
+                        && !replacing.contains(&ability)
+                        && !stands_in(b, row, uid, ability)
+                {
+                    let unit = units.entry(uid).or_default();
+                    unit.cast_slot(b, row, uid, ability, enemies.contains(&uid))?;
+                    if let Some(cast) = &mut unit.cast {
+                        cast.appeared =
+                            deployed || cast.buffs && unit.appear_skill == Some(ability);
+                    }
+                    true
+                } else {
+                    cast_of(b, row).is_some()
+                };
                 if starts {
                     units.entry(uid).or_default().slots.insert(ability, row);
                 }
@@ -2105,7 +2196,11 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "sp52" => {
                 let digits = row.str(6)?.trim_start_matches("0x");
                 let unit = units.entry(row.num(5)?).or_default();
-                unit.sp = [unit.sp[1], unit.sp[2], i64::from_str_radix(digits, 16)?];
+                unit.sp = [
+                    unit.sp[1],
+                    unit.sp[2],
+                    u64::from_str_radix(digits, 16)? as i64,
+                ];
                 unit.sp_seq = row.seq();
             }
             // 303C144: a zero-lifetime grant ends during OnStart, before add54 can observe it.
@@ -4158,7 +4253,10 @@ mod tests {
             r#"[164768,3,3116,7,"castEnd",228,472,0,0,"0",1,"0"]"#,
         ];
         assert!(projected(3116, &rows).unwrap().contains("cast_end 472"));
-        refused(&[rows[0], rows[2]], "without its group");
+        refused(
+            &[rows[0], rows[2]],
+            "ability 228 of uid 472 ends without a payment",
+        );
     }
 
     #[test]
@@ -4655,6 +4753,287 @@ mod tests {
         );
     }
 
+    /// ModifySp (31D6738) takes SP too, at 0 only what there is (120-r1a.8 #687746 and #687832).
+    #[test]
+    fn a_node_may_take_sp_down_to_zero() {
+        let rows = [
+            r#"[687740,8,30,3,"sp52",1598,"0x300000000"]"#,
+            r#"[687747,8,31,3,"node57",687746,0,"ModifySp",15,1,63,1599,1598]"#,
+            r#"[687749,8,31,3,"sp52",1598,"0x200000000"]"#,
+            r#"[687750,8,31,3,"damage",1598,"429496729600","0",1599,"4294967296",1,2,0,0,"4294967296","4294967296",1,"-4294967296",0,"429496729600","0"]"#,
+            r#"[687751,8,31,3,"return57",687746,0,1]"#,
+        ];
+        let empty = [
+            r#"[687808,8,33,3,"sp52",1598,"0x0"]"#,
+            r#"[687833,8,34,3,"node57",687832,0,"ModifySp",15,1,63,1602,1598]"#,
+            r#"[687835,8,34,3,"sp52",1598,"0xffffffff00000000"]"#,
+            r#"[687836,8,34,3,"sp52",1598,"0x0"]"#,
+            r#"[687837,8,34,3,"damage",1598,"429496729600","0",1602,"4294967296",1,2,0,0,"4294967296","4294967296",1,"0",0,"429496729600","0"]"#,
+        ];
+        assert_eq!(projected(31, &rows).unwrap(), "F 31\n");
+        assert_eq!(projected(34, &empty).unwrap(), "F 34\n");
+        let damage = "damage: target type 1";
+        let wrong = [
+            unrefused(
+                &rows,
+                &[
+                    (3..4, ",1,2,0,0", ",1,1,0,0", damage),
+                    (3..4, r#""-4294967296""#, r#""4294967296""#, damage),
+                    (3..4, r#""-4294967296""#, r#""0""#, damage),
+                    (2..3, "0x2", "0x1", damage),
+                    (1..2, "1599,1598", "1598,1598", damage),
+                ],
+            ),
+            unrefused(
+                &empty,
+                &[
+                    (3..4, "0x0", "0x100000000", damage),
+                    (2..3, "0xffffffff", "0xfffffffe", damage),
+                    (3..4, r#""sp52""#, r#""gone""#, damage),
+                    (4..5, r#"1,"0",0"#, r#"1,"-4294967296",0"#, damage),
+                ],
+            ),
+        ];
+        assert_eq!(wrong.concat(), [""; 0]);
+    }
+
+    /// NextAtkAdditionSkill (2A6E7AC) attaches an ability beside the attack, which stays (120-r2a.7).
+    #[test]
+    fn a_skill_may_add_an_ability_to_the_next_attack() {
+        let rows = [
+            r#"[927819,7,2370,3,"sp52",1326,"0x900000000"]"#,
+            r#"[928022,7,2393,3,"sp52",1326,"0x0"]"#,
+            r#"[928023,7,2393,3,"damage",1326,"7086696038400","0",1326,"38654705664",1,2,0,0,"38654705664","38654705664",1,"-38654705664",0,"7086696038400","0"]"#,
+            r#"[928024,7,2393,3,"abilityIn","DoAttach",1326,149,38,0,0,"0"]"#,
+            r#"[928025,7,2393,3,"castSlot",1326,0,152,43,["attack"],"Heal"]"#,
+            r#"[928026,7,2393,3,"cast",152,"Heal",1326,1319,0,1,2393,"12240656384"]"#,
+            r#"[928169,7,2408,7,"effect",152,1326,1319]"#,
+            r#"[928364,7,2428,7,"abilityIn","DoDetach",1326,149,38,0,0,"0"]"#,
+            r#"[928365,7,2428,7,"castEnd",152,1326,0,0,"7229865984",1,"7229865984"]"#,
+        ];
+        assert_eq!(
+            projected(2428, &rows).unwrap(),
+            "F 2393\n3 skill 1326 38654705664\n3 cast 1326 1319 12240656384\n\
+             F 2408\n7 effect 1326 1319\n\
+             F 2428\n7 cast_end 1326 0 7229865984 7229865984\n"
+        );
+        let unpaid = "seq 928023 damage: target type 1";
+        let wrong = unrefused(
+            &rows,
+            &[
+                (3..4, r#""abilityIn""#, r#""gone""#, unpaid),
+                (3..4, "DoAttach", "DoDetach", unpaid),
+                (3..4, "1326,149", "1327,149", unpaid),
+                (3..4, "928024,7,2393", "928027,7,2393", unpaid),
+                (3..4, "2393,3", "2393,5", unpaid),
+                (4..6, "2393,3", "2393,5", unpaid),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+    }
+
+    /// AppearSkill (2A4ED10) casts an attack as its unit is deployed, and takes no SP (120-r2b.4).
+    #[test]
+    fn a_deployment_may_cast_an_attack_without_a_payment() {
+        let slot = r#"[361908,4,60,5,"castSlot",559,0,111,2,[],"MeleeAttack"]"#;
+        let deploy = r#"[361909,4,60,5,"deploy",2147483866,3,[3,6],1,0,559,"Character",[0,0,0,1056964608,1065353216,1065353216]]"#;
+        let end = r#"[361994,4,88,7,"castEnd",111,559,0,0,"0",1,"0"]"#;
+        let run = |rows: &[&str]| {
+            skill_records(&sample(88, rows).unwrap(), |_| true)
+                .map(|records| records.len())
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(run(&[slot, deploy, end]), Ok(0));
+        let unpaid = "ability 111 of uid 559 ends without a payment";
+        for other in [
+            deploy.replace(",559,", ",560,"),
+            deploy.replace("60,5", "61,5"),
+            deploy.replace("361909", "361907"),
+        ] {
+            assert!(run(&[slot, &other, end]).unwrap_err().contains(unpaid));
+        }
+    }
+
+    /// 120-r2a.6: RangedHeal is a Heal, and as a skill it pays like one.
+    #[test]
+    fn a_ranged_heal_can_be_a_skill() {
+        let rows = [
+            r#"[581757,6,2731,3,"sp52",888,"0xd00000000"]"#,
+            r#"[586088,6,2890,5,"castSlot",888,0,164,51,[],"RangedHeal"]"#,
+            r#"[586089,6,2890,5,"sp52",888,"0x0"]"#,
+            r#"[586090,6,2890,5,"damage",888,"6657199308800","0",888,"55834574848",1,2,0,0,"55834574848","55834574848",1,"-55834574848",0,"6657199308800","0"]"#,
+            r#"[586537,6,2904,7,"effect",164,888,873]"#,
+            r#"[587208,6,2920,7,"castEnd",164,888,0,0,"4096",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(2920, &rows).unwrap(),
+            "F 2890\n5 skill 888 55834574848\nF 2904\n7 effect 888 873\n\
+             F 2920\n7 cast_end 888 0 4096 0\n"
+        );
+        refused(
+            &[&rows[..2], &rows[4..]].concat(),
+            "ability 164 of uid 888 ends without a payment",
+        );
+        refused(&rows[..5], "the cast of a skill does not end");
+    }
+
+    /// 120-r2a.5: the attack that a group selects can be a RangedAttackWithExtraActions.
+    #[test]
+    fn a_selected_attack_can_have_extra_actions() {
+        let rows = [
+            r#"[502857,5,1788,3,"castSlot",760,1,150,37,[],"RangedAttackWithExtraActions"]"#,
+            r#"[502858,5,1788,3,"cast",150,"RangedAttackWithExtraActions",760,759,1,1,1788,"10932643839"]"#,
+            r#"[502859,5,1788,3,"castSlot",760,1,148,39,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[502979,5,1802,7,"effect",150,760,759]"#,
+            r#"[503743,5,1864,7,"castEnd",148,760,0,0,"52070399",1,"52070399"]"#,
+            r#"[503744,5,1864,7,"castEnd",150,760,0,0,"52070399",1,"0"]"#,
+        ];
+        assert!(projected(1864, &rows).unwrap().contains("7 effect 760 759"));
+        let missing = "group attack without a child cast in this step";
+        let wrong = unrefused(
+            &rows,
+            &[
+                (0..1, r#""castSlot""#, r#""gone""#, missing),
+                (
+                    1..2,
+                    "1,1,1788",
+                    "1,0,0",
+                    "ability 150 of uid 760 refuses a cast",
+                ),
+                (4..5, "148,760", "149,760", missing),
+                (5..6, r#""castEnd""#, r#""gone""#, missing),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+    }
+
+    /// 120-r1b.9: a skill can be a target action alone, without a buff and a group.
+    #[test]
+    fn a_target_action_alone_can_be_a_skill() {
+        let rows = [
+            r#"[949068,9,3211,3,"sp52",1723,"0x2200000000"]"#,
+            r#"[953355,9,3255,5,"castSlot",1723,0,224,49,[],"AnimatedActionToTargetAbility"]"#,
+            r#"[953367,9,3255,5,"sp52",1723,"0x0"]"#,
+            r#"[953368,9,3255,5,"damage",1723,"5441723564032","0",1723,"146028888064",1,2,0,0,"146028888064","146028888064",1,"-146028888064",0,"5441723564032","0"]"#,
+            r#"[955919,9,3281,7,"effect",224,1723,1676]"#,
+            r#"[958499,9,3305,7,"castEnd",224,1723,0,0,"6656",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(3305, &rows).unwrap(),
+            "F 3255\n5 skill 1723 146028888064\nF 3281\n7 effect 1723 1676\n\
+             F 3305\n7 cast_end 1723 0 6656 0\n"
+        );
+        refused(
+            &[&rows[..2], &rows[4..]].concat(),
+            "ability 224 of uid 1723 ends without a payment",
+        );
+        let group = r#"[953356,9,3255,5,"castSlot",1723,0,226,50,[],"AbilityParallelGroup"]"#;
+        refused(
+            &[&rows[..2], &[group], &rows[2..]].concat(),
+            "ability 224 of uid 1723 casts without its group",
+        );
+    }
+
+    /// 120-r1a.2: the attack that a random group chooses can be a group, whose children start first.
+    #[test]
+    fn a_random_attack_can_be_a_parallel_group() {
+        const NESTED: [&str; 27] = [
+            r#"[110382,2,1769,3,"castSlot",275,0,142,42,[],"RangedAttack"]"#,
+            r#"[110383,2,1769,3,"cast",142,"RangedAttack",275,286,1,1,1769,"9019430912"]"#,
+            r#"[110384,2,1769,3,"castSlot",275,0,143,43,[],"RangedAttack"]"#,
+            r#"[110386,2,1769,3,"cast",143,"RangedAttack",275,286,1,1,1769,"9019430912"]"#,
+            r#"[110387,2,1769,3,"castSlot",275,0,141,44,[],"AbilityParallelGroup"]"#,
+            r#"[110388,2,1769,3,"castSlot",275,0,137,51,["attack"],"AbilityRandomGroup"]"#,
+            r#"[110888,2,1795,7,"effect",142,275,286]"#,
+            r#"[111635,2,1832,7,"child57",275,141,"AbilityParallelGroup",142,0,0,2]"#,
+            r#"[111636,2,1832,7,"childOut57",275,141,"AbilityParallelGroup",142,0,0,1]"#,
+            r#"[111637,2,1832,7,"castEnd",142,275,0,0,"8192",1,"0"]"#,
+            r#"[111650,2,1832,7,"child57",275,141,"AbilityParallelGroup",143,0,0,1]"#,
+            r#"[111653,2,1832,7,"castSlot",275,0,148,48,[],"RangedAttack"]"#,
+            r#"[111654,2,1832,7,"cast",148,"RangedAttack",275,286,0,1,1832,"9019430912"]"#,
+            r#"[111655,2,1832,7,"castSlot",275,0,149,49,[],"RangedAttack"]"#,
+            r#"[111656,2,1832,7,"cast",149,"RangedAttack",275,286,0,1,1832,"9019430912"]"#,
+            r#"[111657,2,1832,7,"castSlot",275,0,147,50,[],"AbilityParallelGroup"]"#,
+            r#"[111658,2,1832,7,"castSlot",275,0,137,51,["attack"],"AbilityRandomGroup"]"#,
+            r#"[111659,2,1832,7,"castEnd",137,275,0,0,"8192",1,"9019430912"]"#,
+            r#"[111660,2,1832,7,"castEnd",141,275,0,0,"8192",1,"0"]"#,
+            r#"[111661,2,1832,7,"childOut57",275,141,"AbilityParallelGroup",143,0,0,0]"#,
+            r#"[111662,2,1832,7,"castEnd",143,275,0,0,"8192",1,"0"]"#,
+            r#"[111786,2,1839,7,"effect",148,275,286]"#,
+            r#"[112984,2,1895,7,"child57",275,147,"AbilityParallelGroup",148,0,0,2]"#,
+            r#"[112985,2,1895,7,"childOut57",275,147,"AbilityParallelGroup",148,0,0,1]"#,
+            r#"[112986,2,1895,7,"castEnd",148,275,0,0,"8192",1,"0"]"#,
+            r#"[112999,2,1895,7,"child57",275,147,"AbilityParallelGroup",149,0,0,1]"#,
+            r#"[113010,2,1895,7,"childOut57",275,147,"AbilityParallelGroup",149,0,0,0]"#,
+        ];
+        let written = projected(1895, &NESTED).unwrap();
+        assert_eq!(written.matches(" cast 275 286").count(), 4, "{written}");
+        assert_eq!(written.matches("effect 275 286").count(), 2, "{written}");
+        let beside = "uid 275 casts a skill beside another";
+        let wrong = unrefused(
+            &NESTED,
+            &[
+                // Without the random group nothing has chosen it.
+                (5..6, r#""castSlot""#, r#""gone""#, beside),
+                (5..6, "1769,3", "1769,5", beside),
+                (4..5, r#""castSlot""#, r#""gone""#, beside),
+                // Each child has a cast, and its end is heard by this group.
+                (3..4, "1,1,1769", "1,0,0", beside),
+                (10..11, "141,", "140,", beside),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+    }
+
+    /// 120-r2b.2: the attack that a skill registers in the place of another can be a group.
+    #[test]
+    fn a_replaced_attack_can_be_a_parallel_group() {
+        let rows = [
+            r#"[262700,2,2200,3,"sp52",222,"0x300000000"]"#,
+            r#"[262760,2,2213,3,"sp52",222,"0x0"]"#,
+            r#"[262761,2,2213,3,"damage",222,"0","0",222,"12884901888",1,2,0,0,"12884901888","12884901888",1,"-12884901888",0,"0","0"]"#,
+            r#"[262762,2,2213,3,"abilityIn","DoAttach",222,165,37,0,0,"0"]"#,
+            r#"[262763,2,2213,3,"abilityIn","DoAttach",222,166,35,0,0,"0"]"#,
+            r#"[262765,2,2213,3,"abilityIn","DoAttach",222,167,36,0,0,"0"]"#,
+            r#"[262767,2,2213,3,"replace55",222,165,"AbilityParallelGroup","0","5583457280","5120",null]"#,
+            r#"[262768,2,2213,3,"castSlot",222,0,166,35,[],"ActiveBuffAbility"]"#,
+            r#"[262769,2,2213,3,"cast",166,"ActiveBuffAbility",222,211,0,1,2213,"773094113280000"]"#,
+            r#"[262770,2,2213,3,"castSlot",222,0,167,36,[],"MultiMeleeAttack"]"#,
+            r#"[262771,2,2213,3,"cast",167,"MultiMeleeAttack",222,211,0,1,2213,"3006477056"]"#,
+            r#"[262772,2,2213,3,"castSlot",222,0,165,37,[],"AbilityParallelGroup"]"#,
+            r#"[262794,2,2214,7,"child57",222,165,"AbilityParallelGroup",166,0,0,2]"#,
+            r#"[262795,2,2214,7,"childOut57",222,165,"AbilityParallelGroup",166,0,0,1]"#,
+            r#"[262796,2,2214,7,"castEnd",166,222,0,0,"773093970114560",1,"773093970114560"]"#,
+            r#"[262868,2,2222,7,"effect",167,222,211]"#,
+            r#"[262990,2,2234,7,"child57",222,165,"AbilityParallelGroup",167,0,0,1]"#,
+        ];
+        let written = projected(2234, &rows).unwrap();
+        assert_eq!(written.matches(" cast 222 211").count(), 2, "{written}");
+        assert!(written.contains("7 effect 222 211"), "{written}");
+        let other = "ability 166 of uid 222 casts, expected its replaced attack to be Some(165)";
+        let wrong = unrefused(
+            &rows,
+            &[
+                (
+                    16..17,
+                    r#""child57""#,
+                    r#""gone""#,
+                    "casts, expected its replaced attack",
+                ),
+                (11..12, r#""castSlot""#, r#""gone""#, other),
+                (11..12, "165,37", "164,37", other),
+                (
+                    9..10,
+                    r#""castSlot""#,
+                    r#""gone""#,
+                    "casts, expected its replaced attack",
+                ),
+                (10..11, "1,2213,", "0,0,", other),
+            ],
+        );
+        assert_eq!(wrong, [""; 0]);
+    }
+
     /// 100-p57-k: ClearCharacterSp of an operator without a skill.
     #[test]
     fn a_node_that_clears_the_sp_changes_nothing_without_any() {
@@ -4723,7 +5102,10 @@ mod tests {
         let mut rows = SKILL;
         rows[1] = rows[7];
         refused(&rows[..4], "seq 46351 damage: target type 1");
-        for (of, to) in [("ActiveBuffAbility", "RangedHeal"), ("14,0,18", "15,0,18")] {
+        for (of, to) in [
+            ("ActiveBuffAbility", "AbilitySequenceGroup"),
+            ("14,0,18", "15,0,18"),
+        ] {
             let other = SKILL[1].replace(of, to);
             let rows = [SKILL[0], &other, SKILL[2], SKILL[3], SKILL[4]];
             refused(&rows, "seq 46351 damage: target type 1");
@@ -5045,7 +5427,7 @@ mod tests {
             r#"[233999,1,832,7,"castSlot",88,0,76,14,["combat"],"RangedHeal"]"#,
             r#"[234000,1,832,7,"cast",76,"RangedHeal",88,84,1,1,832,"5153960960"]"#,
         ];
-        let direct = r#"[234050,1,840,7,"castSlot",88,0,76,15,[],"RangedHeal"]"#;
+        let direct = r#"[234050,1,840,7,"castSlot",88,0,76,15,[],"MultiRangedAttack"]"#;
         let refusal = r#"[234100,1,841,7,"cast",76,"RangedHeal",88,84,0,0,840,"5120"]"#;
         let detach = r#"[234200,1,842,7,"abilityIn","DoDetach",88,76,15,0,1,"5120"]"#;
         let refuses = "seq 234100 cast: ability 76 of uid 88 refuses a cast";
