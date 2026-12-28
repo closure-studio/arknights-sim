@@ -123,12 +123,12 @@ fn uid(records: &[Record], key: &str) -> u32 {
 fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
     let word = |r: &Record| {
         Some(match r.event {
-            Event::Cast { uid, .. } if uid == unit => "cast",
-            Event::AnimEvent { uid } if uid == unit => "event",
-            Event::Launch { source, .. } if source == unit => "launch",
+            Event::Cast3 { uid, .. } if uid == unit => "cast",
+            Event::AnimEvent3 { uid, .. } if uid == unit => "event",
+            Event::Launch3 { source, .. } if source == unit => "launch",
             Event::Damage { source, .. } if source == unit => "damage",
-            Event::CastEnd { uid, reason: 0, .. } if uid == unit => "end",
-            Event::CastEnd { uid, .. } if uid == unit => "cut",
+            Event::CastEnd3 { uid, reason: 0, .. } if uid == unit => "end",
+            Event::CastEnd3 { uid, .. } if uid == unit => "cut",
             Event::Block { enemy, .. } if enemy == unit => "block",
             Event::EnemyState { uid, to, .. } if uid == unit => match to {
                 1 => "MOVE",
@@ -148,13 +148,13 @@ fn story(records: &[Record], unit: u32) -> Vec<(u32, &'static str)> {
 pub(super) fn timed(b: &BattleController, unit: u32, from: u32) -> Vec<(u32, usize, String)> {
     let word = |r: &Record| {
         Some(match r.event {
-            Event::Cast { uid, .. } if uid == unit => "cast".into(),
-            Event::AnimEvent { uid } if uid == unit => "event".into(),
-            Event::Effect { uid, .. } if uid == unit => "effect".into(),
-            Event::Launch { source, .. } | Event::Damage { source, .. } if source == unit => {
+            Event::Cast3 { uid, .. } if uid == unit => "cast".into(),
+            Event::AnimEvent3 { uid, .. } if uid == unit => "event".into(),
+            Event::Effect3 { uid, .. } if uid == unit => "effect".into(),
+            Event::Launch3 { source, .. } | Event::Damage { source, .. } if source == unit => {
                 "hit".into()
             }
-            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::CastEnd3 { uid, reason, .. } if uid == unit => format!("end {reason}"),
             Event::EnemyState { uid, from, to } if uid == unit => format!("{from}>{to}"),
             _ => return None,
         })
@@ -378,7 +378,7 @@ fn first_cast(data: &GameData, prefabs: &PrefabData, input: &Input) -> (BattleCo
 /// The cooldown before and after each cast end of the yokai.
 fn cooldowns(b: &BattleController) -> Vec<(i64, i64)> {
     let ends = b.trace().unwrap().iter().filter_map(|r| match r.event {
-        Event::CastEnd {
+        Event::CastEnd3 {
             uid: ENEMY,
             before,
             after,
@@ -415,7 +415,7 @@ fn a_blocked_enemy_casts_an_empty_ability_that_does_nothing_for_a_whole_period()
         let touched = |r: &Record| {
             matches!(
                 r.event,
-                Event::Damage { uid: OPERATOR, .. } | Event::Launch { .. }
+                Event::Damage { uid: OPERATOR, .. } | Event::Launch3 { .. }
             )
         };
         assert!(!b.trace().unwrap().iter().any(touched));
@@ -527,10 +527,12 @@ fn a_cast_keeps_its_target_when_another_operator_takes_the_block_over() {
         replay::advance_to(&mut b, expected.last().unwrap().0);
         let records = b.trace().unwrap().iter();
         let targets = records.filter_map(|r| match r.event {
-            Event::Cast { uid, target, .. } | Event::Effect { uid, target } if uid == ENEMY => {
+            Event::Cast3 { uid, target, .. } | Event::Effect3 { uid, target, .. }
+                if uid == ENEMY =>
+            {
                 Some(target)
             }
-            Event::CastEnd { uid: ENEMY, .. } => Some(0),
+            Event::CastEnd3 { uid: ENEMY, .. } => Some(0),
             _ => None,
         });
         let mut casts = timed(&b, ENEMY, 0);
@@ -713,11 +715,11 @@ fn every_cast_from_move_is_a_first_one() {
 fn launched_from(records: &[Record], unit: u32) -> f32 {
     let mut events = records.iter().map(|r| &r.event);
     let shot = events.find_map(|e| match e {
-        Event::Launch { uid, source, .. } if *source == unit => Some(*uid),
+        Event::Launch3 { uid, source, .. } if *source == unit => Some(*uid),
         _ => None,
     });
     let start = events.find_map(|e| match e {
-        Event::Fly { uid, position, .. } if Some(*uid) == shot => Some(position.0),
+        Event::Fly3 { uid, position, .. } if Some(*uid) == shot => Some(position.0),
         _ => None,
     });
     f32::from_bits(start.unwrap())

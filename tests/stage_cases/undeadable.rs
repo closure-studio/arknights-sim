@@ -72,7 +72,7 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
     let word = |r: &Record| {
         Some(match &r.event {
             Event::Skill { uid: OPERATOR, .. } => "skill".into(),
-            Event::BuffOn {
+            Event::BuffNew {
                 uid: OPERATOR,
                 source,
                 key,
@@ -94,15 +94,16 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, usize, String)> {
                 to,
             } if [*from, *to].contains(&5) => format!("{from}>{to}"),
             Event::Block { uid: OPERATOR, .. } => "block".into(),
-            Event::Unblock { uid: OPERATOR, .. } | Event::UnblockAll { uid: OPERATOR, .. } => {
+            Event::Unblock3 { uid: OPERATOR, .. } | Event::UnblockAll { uid: OPERATOR, .. } => {
                 "release".into()
             }
             Event::HpZero { uid: OPERATOR } => "zero".into(),
-            Event::CharFinish {
-                uid: OPERATOR,
-                reason,
+            Event::Log {
+                log_type: 3,
+                source,
+                extra,
                 ..
-            } => format!("finish {reason}"),
+            } if source.uid == OPERATOR => format!("finish {extra}"),
             Event::Cancel { uid: OPERATOR, .. } => "cancel".into(),
             _ => return None,
         })
@@ -170,7 +171,7 @@ fn a_hit_in_the_frame_of_the_expiry_kills_once() {
         );
         story.retain(|(_, _, word)| word != "release" && !word.contains('>'));
         let words: Vec<_> = story.iter().map(|(_, _, word)| word.as_str()).collect();
-        let expected = ["off 1", "stun by 4", "zero", "finish 2", "off 2", "1 to 0"];
+        let expected = ["off 1", "stun by 4", "zero", "off 2", "finish 2", "1 to 0"];
         assert_eq!(words, expected);
     }
 }
@@ -232,12 +233,12 @@ fn nothing_follows_a_skill_whose_operator_has_left() {
     // The second one comes in time for the stun of the first, but has cast nothing.
     let mut b = begin(&data, 7, &[(30, 2), (200, 1), (240, 0)]);
     replay::advance_to(&mut b, 236);
-    let expected = [(200, 5, "finish 4"), (200, 5, "off 1"), (200, 5, "release")];
+    let expected = [(200, 5, "off 1"), (200, 5, "finish 4"), (200, 5, "release")];
     assert_story(&b, 200, &expected);
     replay::advance_to(&mut b, 700);
     let stunned = |b: &BattleController| {
         let mut records = b.trace().unwrap().iter();
-        records.any(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "stun"))
+        records.any(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "stun"))
     };
     assert_eq!(b.operators().count(), 1);
     assert!(!stunned(&b));
@@ -357,7 +358,8 @@ fn a_stun_without_a_lifetime_is_over_at_its_start() {
     replay::advance_to(&mut b, 420);
     let mut story = story(&b, 100);
     story.retain(|(_, _, word)| !word.contains(" to "));
-    assert_eq!(story, [(391, 3, "off 1".to_owned())]);
+    let expected = ["off 1", "stun by 4", "off 2"].map(|word| (391, 3, word.to_owned()));
+    assert_eq!(story, expected);
 }
 
 /// The buff of the cast and the stun after it, each at its start.

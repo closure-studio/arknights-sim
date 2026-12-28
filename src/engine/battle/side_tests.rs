@@ -133,7 +133,7 @@ fn blocked(battle: &BattleController) -> Vec<u32> {
 pub(super) fn targets(battle: &BattleController, source: u32) -> Vec<u32> {
     events(battle)
         .filter_map(|e| match e {
-            Event::Cast { uid, target, .. } if *uid == source => Some(*target),
+            Event::Cast3 { uid, target, .. } if *uid == source => Some(*target),
             _ => None,
         })
         .collect()
@@ -659,7 +659,7 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
         let ends = |b: &BattleController| {
             let mut events = b.trace().unwrap()[from..].iter().map(|r| &r.event);
             events.find_map(|e| match e {
-                Event::CastEnd {
+                Event::CastEnd3 {
                     uid, reason, after, ..
                 } if *uid == source => Some((*reason, *after)),
                 _ => None,
@@ -668,7 +668,7 @@ fn a_late_attack_keeps_its_living_target_and_chooses_again_without_it() {
         advance_until(&mut b, |b| ends(b).is_some());
         assert!(!b.ability(&ability).cast.active);
         let reached = events(&b).skip(from).filter_map(|e| match e {
-            Event::Effect { uid, target } if *uid == source => Some(*target),
+            Event::Effect3 { uid, target, .. } if *uid == source => Some(*target),
             _ => None,
         });
         (reached.collect::<Vec<_>>(), ends(&b).unwrap())

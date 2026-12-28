@@ -17,6 +17,8 @@ use std::sync::Arc;
 const TODDIFONS: &str = "char_363_toddi";
 const COST: i64 = 35 << 32;
 const STEP: i64 = 143_165_440;
+/// The 20 s of the switch.
+const PERIOD: i64 = 20 << 32;
 /// What the timer of the group and of the switch has left of 20 s when they end.
 const LEFT: i64 = 81_920;
 
@@ -72,21 +74,16 @@ fn a_group_whose_children_end_in_one_frame_ends_once() {
     run_to(&mut b, 82);
     assert_eq!(sp(&b, id), 1 << 32);
     run_to(&mut b, 651);
-    let period = 20 << 32;
+    let left = PERIOD - STEP;
     let expected = [
+        format!("50 5 cast {uid} ActiveBuffAbility 0 {PERIOD}"),
+        format!("50 5 cast {uid} AnimatedActionToTargetAbility 0 0"),
+        format!("50 5 cast {uid} AbilityParallelGroup 0 0"),
         format!("50 5 sp {uid} {COST} 0"),
-        format!("50 7 old_buff_on {uid} 1 {uid} toddi_s_1[switch]"),
-        format!(
-            "51 7 old_cast_end {uid} 0 {} {}",
-            period - STEP,
-            period - STEP
-        ),
-        format!(
-            "51 7 old_cast_end {uid} 0 {} {}",
-            period - STEP,
-            period - STEP
-        ),
-        format!("51 7 old_cast_end {uid} 0 0 0"),
+        format!("50 7 buff_new {uid} 1 {uid} toddi_s_1[switch]"),
+        format!("51 7 cast_end {uid} ActiveBuffAbility 0 {left} {left}"),
+        format!("51 7 cast_end {uid} AbilityParallelGroup 0 {left} {left}"),
+        format!("51 7 cast_end {uid} AnimatedActionToTargetAbility 0 0 0"),
         format!("651 3 buff_off {uid} 1"),
     ];
     assert_eq!(rows(&b, uid, 50), expected);
@@ -109,22 +106,30 @@ fn children_with_one_target_act_and_end_in_their_order() {
         run_to(&mut b, 60);
         let seen = rows(&b, uid, 50);
         let starts = |row: &String, start: &str| row.starts_with(start);
-        assert_eq!(seen.len(), 6, "{seen:#?}");
-        assert!(starts(&seen[0], "50 5 sp"), "{seen:#?}");
-        for (i, key) in keys.iter().enumerate() {
-            assert_eq!(
-                seen[1 + i],
-                format!("50 7 old_buff_on {uid} {} {uid} {key}", i + 1)
+        assert_eq!(seen.len(), 9, "{seen:#?}");
+        // The group starts after both, with its own cooldown still to come (3063CEC-3063D58).
+        for (row, class) in seen.iter().zip(["TestAbility"; 2]) {
+            assert!(
+                starts(row, &format!("50 5 cast {uid} {class} 0 ")),
+                "{seen:#?}"
             );
         }
-        let ends = seen[3..].iter();
-        assert!(
-            ends.clone()
-                .all(|row| starts(row, &format!("51 7 old_cast_end {uid} 0 "))),
-            "{seen:#?}"
-        );
+        let group = "AbilityParallelGroup";
+        assert_eq!(seen[2], format!("50 5 cast {uid} {group} 0 0"));
+        assert!(starts(&seen[3], "50 5 sp"), "{seen:#?}");
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(
+                seen[4 + i],
+                format!("50 7 buff_new {uid} {} {uid} {key}", i + 1)
+            );
+        }
         let left = ENDLESS - STEP;
-        assert_eq!(seen[4], format!("51 7 old_cast_end {uid} 0 {left} {left}"));
+        for at in [6, 8] {
+            let end = format!("51 7 cast_end {uid} TestAbility 0 ");
+            assert!(starts(&seen[at], &end), "{seen:#?}");
+        }
+        let end = format!("51 7 cast_end {uid} {group} 0 {left} {left}");
+        assert_eq!(seen[7], end);
         assert_eq!(casts(&b, id, abilities), [false; 3]);
     }
 }
@@ -200,14 +205,17 @@ fn a_group_goes_on_through_a_stun() {
     b.add_buff(id, None, stun).unwrap();
     run_to(&mut b, 651);
     let mut seen = rows(&b, uid, 50);
-    seen.retain(|row| !row.contains("unit_state") && !row.contains(&format!("buff_on {uid} 2")));
+    seen.retain(|row| !row.contains("unit_state") && !row.contains(&format!("buff_new {uid} 2")));
     let expected = [
+        format!("50 5 cast {uid} ActiveBuffAbility 0 {PERIOD}"),
+        format!("50 5 cast {uid} AnimatedActionToTargetAbility 0 0"),
+        format!("50 5 cast {uid} AbilityParallelGroup 0 0"),
         format!("50 5 sp {uid} {COST} 0"),
-        format!("50 7 old_buff_on {uid} 1 {uid} toddi_s_1[switch]"),
-        format!("51 7 old_cast_end {uid} 0 0 0"),
+        format!("50 7 buff_new {uid} 1 {uid} toddi_s_1[switch]"),
+        format!("51 7 cast_end {uid} AnimatedActionToTargetAbility 0 0 0"),
         format!("91 3 buff_off {uid} 2"),
-        format!("650 7 old_cast_end {uid} 0 {LEFT} {LEFT}"),
-        format!("650 7 old_cast_end {uid} 0 {LEFT} 0"),
+        format!("650 7 cast_end {uid} AbilityParallelGroup 0 {LEFT} {LEFT}"),
+        format!("650 7 cast_end {uid} ActiveBuffAbility 0 {LEFT} 0"),
         format!("651 3 buff_off {uid} 1"),
     ];
     assert_eq!(seen, expected);
@@ -236,11 +244,11 @@ fn a_unit_that_leaves_ends_the_group_and_drops_its_children() {
             let ends: Vec<_> = all.iter().filter(|row| row.contains("cast_end")).collect();
             assert_eq!(ends.len(), 1 + ended);
             assert!(
-                ends[ended].contains(&format!("cast_end {uid} 1 ")),
+                ends[ended].contains(&format!("cast_end {uid} AbilityParallelGroup 1 ")),
                 "{ends:?}"
             );
             let kinds = |kind: &str| all.iter().filter(|row| row.contains(kind)).count();
-            assert_eq!(kinds("buff_on"), 1);
+            assert_eq!(kinds("buff_new"), 1);
             assert_eq!(kinds("buff_off"), 1);
         }
     }
@@ -316,13 +324,13 @@ fn a_unit_that_leaves_before_its_spells_or_between_them_marks_no_one() {
         run_to(&mut b, 710);
         let rows = &b.trace().unwrap()[from..];
         let ended = rows.iter().filter_map(|r| match r.event {
-            Event::CastEnd {
+            Event::CastEnd3 {
                 uid: own, reason, ..
             } if own == uid => Some(reason),
             _ => None,
         });
         assert_eq!(ended.collect::<Vec<_>>(), ends, "{scale} {rows:#?}");
-        let marked = |r: &&crate::trace::Record| matches!(&r.event, Event::BuffOn { key, .. } if key == "mark");
+        let marked = |r: &&crate::trace::Record| matches!(&r.event, Event::BuffNew { key, .. } if key == "mark");
         assert_eq!(
             rows.iter().filter(marked).count(),
             marks,
@@ -365,7 +373,7 @@ fn a_group_and_another_ability_do_not_hear_of_each_other() {
         // The number of a buff counts those of both.
         let seen = rows(&b, uid, 50).into_iter().map(|row| {
             let number = row
-                .contains("buff_o")
+                .contains("buff_")
                 .then(|| row.split(' ').nth(4))
                 .flatten();
             let number = number.map(|number| format!(" {uid} {number}"));
@@ -383,7 +391,7 @@ fn a_group_and_another_ability_do_not_hear_of_each_other() {
             both.remove(at.unwrap_or_else(|| panic!("F{frame} {row}\n{both:#?}")));
         }
         assert!(both.is_empty(), "F{frame} {both:#?}");
-        assert_eq!(other.len(), 5, "{other:#?}");
+        assert_eq!(other.len(), 6, "{other:#?}");
     }
 }
 
@@ -418,7 +426,7 @@ fn another_ability_goes_on_when_the_group_is_cancelled() {
         // Without the number of a buff, which counts those of both.
         let row = |row: String| {
             let words = row.split(' ').enumerate();
-            let numbered = row.contains("buff_o");
+            let numbered = row.contains("buff_");
             let words = words.filter(|&(at, _)| !numbered || at != 4);
             words.map(|word| word.1).collect::<Vec<_>>().join(" ")
         };
@@ -436,5 +444,6 @@ fn another_ability_goes_on_when_the_group_is_cancelled() {
     }
     // All that is left is the end of the group.
     assert_eq!(both.len(), 1, "{both:#?}");
-    assert!(both[0].contains(&format!("cast_end {uid} 1 ")), "{both:#?}");
+    let end = format!("cast_end {uid} AbilityParallelGroup 1 ");
+    assert!(both[0].contains(&end), "{both:#?}");
 }

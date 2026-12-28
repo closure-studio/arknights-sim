@@ -122,7 +122,7 @@ fn a_global_aura_leaves_its_unit_before_it_clears_the_others() {
     let (mut keys, mut off) = (BTreeMap::new(), Vec::new());
     for row in &b.trace().unwrap()[start..] {
         match &row.event {
-            Event::BuffOn { buff, key, .. } => drop(keys.insert(*buff, key.as_str())),
+            Event::BuffNew { buff, key, .. } => drop(keys.insert(*buff, key.as_str())),
             Event::BuffOff { buff, .. } => off.push(keys[buff]),
             _ => {}
         }

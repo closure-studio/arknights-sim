@@ -211,11 +211,11 @@ op 41c9ddd1 2 2147483823 1 2 0
     assert_eq!(
         rows(&b, 1481, 758),
         [
-            "758 7 old_cast_end 1481 0 85756180480 85756180480",
-            "818 3 old_cast 1481 1484 4294967296",
+            "758 7 cast_end 1481 ActiveBuffAbility 0 85756180480 85756180480",
+            "818 3 cast 1481 MeleeAttack 1484 4294967296",
             "818 3 unit_state 1481 1 2",
-            "830 9 old_anim_event 1481",
-            "831 7 old_effect 1481 1484",
+            "830 9 anim_event 1481 MeleeAttack",
+            "831 7 effect 1481 MeleeAttack 1484",
         ]
     );
     let (pushed, enemy) = b
@@ -285,7 +285,7 @@ fn halo_returns_to_idle_before_searching_when_the_previous_target_is_gone() {
             "3698 3 unit_state 357 2 -1",
             "3698 3 unit_state 357 -1 2",
             "3698 3 unit_state 357 2 1",
-            "3699 3 old_cast 357 390 8820021942",
+            "3699 3 cast 357 RangedAttack 390 8820021942",
             "3699 3 unit_state 357 1 2",
         ]
     );
@@ -307,26 +307,28 @@ fn halo_restarts_before_the_grant_and_casts_without_a_second_intro() {
     assert_eq!(
         rows(&b, 357, 2947),
         [
-            "2947 5 old_cast_end 357 1 4917191089 4917191089",
+            "2947 5 cast_end 357 RangedAttack 1 4917191089 4917191089",
+            "2947 5 cast 357 ActiveBuffAbility 0 107374182400",
             "2947 5 sp 357 171798691840 0",
             "2947 5 unit_state 357 2 4",
-            "2947 7 old_cast_end 357 1 107374182400 107374182400",
+            "2947 7 buff_new 357 34 357 halo_s_2",
+            "2947 7 cast_end 357 ActiveBuffAbility 1 107374182400 107374182400",
             "2947 7 unit_state 357 4 -1",
             "2947 7 unit_state 357 -1 4",
             "2947 7 unit_state 357 4 1",
-            "2947 7 old_buff_on 357 34 357 halo_s_2",
-            "2948 3 old_cast 357 354 9498485169",
+            "2948 3 cast 357 RangedAttack 354 9498485169",
             "2948 3 unit_state 357 1 2",
-            "2969 9 old_anim_event 357",
-            "2970 7 old_effect 357 354",
-            "2970 7 old_effect 357 359",
+            "2969 9 anim_event 357 RangedAttack",
+            "2970 7 effect 357 RangedAttack 354",
+            "2970 7 effect 357 RangedAttack 359",
         ]
     );
     let launches = b.trace().unwrap().iter().filter_map(|r| match &r.event {
-        Event::Launch {
+        Event::Launch3 {
             source: 357,
             uid,
             key,
+            ..
         } if r.frame == 2970 && r.phase == Some(Phase::CoroutineSimulateTick) => {
             Some((*uid, key.as_str()))
         }
@@ -375,11 +377,11 @@ op 4244eee3 2 2147483824 1 9 0
             "1753 3 buff_off 98 50",
             "1753 3 buff_off 98 51",
             "1753 3 unit_state 98 3 -1",
-            "1753 3 old_cast 98 83 4294967296",
+            "1753 3 cast 98 MeleeAttack 83 4294967296",
             "1753 3 unit_state 98 -1 3",
-            "1775 9 old_anim_event 98",
-            "1775 9 old_anim_event 98",
-            "1776 7 old_effect 98 83",
+            "1775 9 anim_event 98 MeleeAttack",
+            "1775 9 anim_event 98 MeleeAttack",
+            "1776 7 effect 98 MeleeAttack 83",
         ]
     );
 }
@@ -428,10 +430,10 @@ op 42c5fff4 0 2147483817 3 2 2
     assert_eq!(
         rows(&b, 562, 2541),
         [
-            "2541 3 old_cast 562 538 4805557886",
+            "2541 3 cast 562 RangedHeal 538 4805557886",
             "2541 3 unit_state 562 1 2",
-            "2551 9 old_anim_event 562",
-            "2552 7 old_effect 562 538",
+            "2551 9 anim_event 562 RangedHeal",
+            "2552 7 effect 562 RangedHeal 538",
         ]
     );
     run_to(&mut b, 3321);

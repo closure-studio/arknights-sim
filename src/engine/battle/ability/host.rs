@@ -6,7 +6,6 @@ use crate::engine::{
 use crate::entity::{
     AbilityRef, Assignment, Dynamic, Family, FinishReason, Finished, Mode, Replaced, StateMachine,
 };
-use crate::trace::Event;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
@@ -339,11 +338,6 @@ impl BattleController {
             self.after_channel(id, kind, &a, FinishReason::Interrupted);
             return false;
         }
-        self.record(Event::Cast {
-            uid: self.instance_uid(id),
-            target: target.map_or(0, |id| self.instance_uid(id)),
-            cooldown: self.ability(&a).cooldown.remaining.raw_value(),
-        });
         true
     }
     pub(crate) fn next_channel(&mut self, id: InstanceId, kind: Channel) {

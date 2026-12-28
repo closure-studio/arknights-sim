@@ -322,7 +322,7 @@ fn a_buff_of_a_talent_starts_in_the_first_update_of_its_unit() {
     let rows = b.trace().unwrap().iter();
     let rows = rows.filter_map(|r| {
         let row = match &r.event {
-            Event::BuffOn { key, .. } => key.clone(),
+            Event::BuffNew { key, .. } => key.clone(),
             Event::BuffOff { .. } => "off".to_owned(),
             Event::CostMod { delta, .. } => delta.to_string(),
             _ => return None,
@@ -335,8 +335,8 @@ fn a_buff_of_a_talent_starts_in_the_first_update_of_its_unit() {
         (690, "second"),
         (690, "over"),
         (690, "-7"),
-        (690, "10"),
         (690, "moeshd_t_1[aura]"),
+        (690, "10"),
         (691, "1"),
         (691, "2"),
         (691, "10"),

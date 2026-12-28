@@ -674,7 +674,7 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
     let id = b.bottom(Grid { row: 2, col: 6 }).unwrap();
     let grants: Vec<_> = events(&b)
         .filter_map(|row| match row {
-            Event::BuffOn {
+            Event::BuffNew {
                 uid, source, key, ..
             } if key == "tile_healing" => Some((*uid, *source)),
             _ => None,
@@ -686,7 +686,8 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
         let mut birth = events(&b)
             .skip_while(|row| !matches!(row, Event::Deploy3 { uid: own, .. } if *own == uid));
         assert!(matches!(birth.nth(1), Some(Event::Init { .. })));
-        assert!(matches!(birth.next(), Some(Event::BuffOn { key, .. }) if key == "tile_healing"));
+        assert!(matches!(birth.next(), Some(Event::BuffNew { key, .. }) if key == "tile_healing"));
+        assert!(matches!(birth.next(), Some(Event::BuffOn3 { .. })));
         assert!(matches!(birth.next(), Some(Event::Panel { .. })));
     }
     b.leave_character_tiles(id);
@@ -734,7 +735,7 @@ fn enemy_tile_entry_and_born_listeners_straddle_the_panel_and_foot() {
                 Event::Init { uid: own, .. } if *own == uid => Some("init"),
                 Event::Panel { uid: own, .. } if *own == uid => Some("panel"),
                 Event::Foot { uid: own, .. } if *own == uid => Some("foot"),
-                Event::BuffOn { uid: own, key, .. } if *own == uid => Some(key.as_str()),
+                Event::BuffNew { uid: own, key, .. } if *own == uid => Some(key.as_str()),
                 _ => None,
             })
             .collect();

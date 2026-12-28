@@ -78,13 +78,13 @@ fn log(b: &BattleController, unit: u32, from: u32) -> Vec<(u32, String)> {
             {
                 format!("{from}>{to}")
             }
-            Event::CastEnd { uid, reason, .. } if uid == unit => format!("end {reason}"),
-            Event::Cast { uid, .. } if uid == unit => "cast".into(),
-            Event::AnimEvent { uid } if uid == unit => "event".into(),
-            Event::Launch { source, .. } if source == unit => "launch".into(),
+            Event::CastEnd3 { uid, reason, .. } if uid == unit => format!("end {reason}"),
+            Event::Cast3 { uid, .. } if uid == unit => "cast".into(),
+            Event::AnimEvent3 { uid, .. } if uid == unit => "event".into(),
+            Event::Launch3 { source, .. } if source == unit => "launch".into(),
             Event::Damage { source, .. } if source == unit => "damage".into(),
             Event::Block { uid, enemy, .. } if uid == unit || enemy == unit => "block".into(),
-            Event::Unblock { uid, enemy, .. } if uid == unit || enemy == unit => "free".into(),
+            Event::Unblock3 { uid, enemy, .. } if uid == unit || enemy == unit => "free".into(),
             Event::UnblockAll { uid, ref enemies } if uid == unit || enemies.contains(&unit) => {
                 "free all".into()
             }
@@ -476,7 +476,12 @@ fn a_flag_never_seen_changes_nothing_and_clones_keep_their_own() {
         replay::advance_to(battle, 170);
     }
     let calm = b.trace().unwrap().iter();
-    let calm = calm.filter(|r| !matches!(r.event, Event::BuffOn { .. } | Event::BuffOff { .. }));
+    let calm = calm.filter(|r| {
+        !matches!(
+            r.event,
+            Event::BuffNew { .. } | Event::BuffOn3 { .. } | Event::BuffOff { .. }
+        )
+    });
     assert!(calm.eq(plain.trace().unwrap()));
     assert_eq!(other.trace(), stunned.trace());
     let states = |b: &BattleController| b.enemies().next().unwrap().1.state();
@@ -547,10 +552,10 @@ fn an_exit_ends_the_cast_and_the_move_to_the_block_position() {
         let mut left = None;
         for r in b.trace().unwrap() {
             match r.event {
-                Event::Cast { uid, cooldown, .. } if uid != OPERATOR || frames == 3 => {
+                Event::Cast3 { uid, cooldown, .. } if uid != OPERATOR || frames == 3 => {
                     full = Some(cooldown);
                 }
-                Event::CastEnd {
+                Event::CastEnd3 {
                     reason: 1, before, ..
                 } => left = Some(before),
                 _ => {}

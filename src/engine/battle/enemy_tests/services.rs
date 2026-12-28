@@ -288,7 +288,7 @@ fn triggered_skill_uses_the_block_state_not_the_attack_state() {
         b.emit(UnitEvent::Attack, id, crate::engine::Arg::Nothing);
         run_for(&mut b, 2);
         assert_eq!(
-            events(&b).any(|e| matches!(e, Event::Launch { key, .. } if key == "windup")),
+            events(&b).any(|e| matches!(e, Event::Launch3 { key, .. } if key == "windup")),
             blocked
         );
     }

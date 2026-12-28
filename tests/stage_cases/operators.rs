@@ -862,7 +862,7 @@ fn an_enemy_reaches_as_far_as_its_data_say() {
         let enemy = spawns.next().unwrap();
         let mut casts = rows.iter();
         casts.find_map(|r| match r.event {
-            Event::Cast { uid, .. } if uid == enemy => Some(r.frame),
+            Event::Cast3 { uid, .. } if uid == enemy => Some(r.frame),
             _ => None,
         })
     };
@@ -1237,7 +1237,7 @@ fn only_the_selector_class_makes_a_ranged_operator_prefer_flyers() {
                 Event::Spawn {
                     uid, prefab_key, ..
                 } if prefab_key == YOKAI => flyers.push(*uid),
-                Event::Cast { uid, target, .. } if *uid == operator && r.frame > 2280 => {
+                Event::Cast3 { uid, target, .. } if *uid == operator && r.frame > 2280 => {
                     casts.push((r.frame, flyers.contains(target)));
                 }
                 _ => {}

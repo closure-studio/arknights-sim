@@ -34,7 +34,6 @@ impl BattleController {
             self.mark_attribute(target, attribute);
         }
         self.masks_changed(target, &masks);
-        self.show_buff(own);
     }
 
     fn masks_changed(&mut self, target: InstanceId, masks: &Masks) {

@@ -65,7 +65,7 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         .unwrap()
         .iter()
         .filter_map(|row| match &row.event {
-            arknights_sim::trace::Event::BuffOn { key, .. } => Some(key.as_str()),
+            arknights_sim::trace::Event::BuffNew { key, .. } => Some(key.as_str()),
             _ => None,
         })
         .collect();

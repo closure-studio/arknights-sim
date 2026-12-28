@@ -7,7 +7,7 @@ use crate::engine::{
     TargetOptions, Validator,
 };
 use crate::engine::{BattleEvent::AttackTilesUpdated, Listener, RangeData, RangeOptions};
-use crate::entity::{Aim, PartRef, States};
+use crate::entity::{Aim, PartRef, States, Toucher};
 use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
@@ -185,7 +185,7 @@ impl ProjectilePart for Respawn {
                 .collect::<Vec<_>>();
             for id in targets {
                 if !Self::valid(b, me, id) {
-                    self.base.touch(b, me, Touch::Exit(id));
+                    AuraHit::leave(b, me, id);
                     let ptr = ObjectPtr::new(b, id);
                     b.shot_part_mut::<Waiting>(me).refused.push(ptr);
                 }
@@ -257,6 +257,16 @@ impl AuraHit {
         b.hit_with(id, target, false);
         true
     }
+    /// _DoTargetExit 2E985F0.
+    fn leave(b: &mut BattleController, me: PartRef, id: InstanceId) {
+        if !b.shot(me.projectile).stopped {
+            let ptr = ObjectPtr::new(b, id);
+            b.shot_part_mut::<Waiting>(me)
+                .refused
+                .retain(|own| *own != ptr);
+            b.hit_target_left(me.projectile, id);
+        }
+    }
 }
 impl ProjectilePart for AuraHit {
     fn init_state(&self, own: &mut States) {
@@ -308,33 +318,32 @@ impl ProjectilePart for AuraHit {
     }
     /// 2E994DC: nobody leaves it after its end.
     fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        b.clear_part(me);
         b.shot_part_mut::<Waiting>(me).refused.clear();
     }
     fn colliders(&self, b: &BattleController, me: PartRef) -> Vec<Shape> {
         self.around
             .shapes(b, b.shot_part::<Waiting>(me).range.as_ref())
     }
-    /// 2E98898, 2E98B80. The handler calls back at once.
+    /// 2E98898, 2E98B80.
     fn touch(&self, b: &mut BattleController, me: PartRef, what: Touch) {
         let (Touch::Enter(id) | Touch::Exit(id)) = what else {
             if what == Touch::Border {
-                b.stop_shot(me.projectile);
+                b.stop_at_border(me);
             }
             return;
         };
         if !Self::options(b, me).admits(b.unit(id).side) {
             return;
         }
-        let ptr = ObjectPtr::new(b, id);
-        if what == Touch::Enter(id) {
-            if !self.enter(b, me, id) {
+        let entered = what == Touch::Enter(id);
+        b.handle_contact(&Toucher::Part(me), id, entered, |b, id| {
+            if !entered {
+                Self::leave(b, me, id);
+            } else if !self.enter(b, me, id) {
+                let ptr = ObjectPtr::new(b, id);
                 b.shot_part_mut::<Waiting>(me).refused.push(ptr);
             }
-        } else if !b.shot(me.projectile).stopped {
-            b.shot_part_mut::<Waiting>(me)
-                .refused
-                .retain(|own| *own != ptr);
-            b.hit_target_left(me.projectile, id);
-        }
+        });
     }
 }

@@ -37,7 +37,10 @@ fn rows(b: &BattleController, from: u32) -> Vec<(u32, Event)> {
     let kept = records.filter(|r| {
         !matches!(
             r.event,
-            Event::BuffOn { .. } | Event::BuffOff { .. } | Event::Search { .. }
+            Event::BuffNew { .. }
+                | Event::BuffOn3 { .. }
+                | Event::BuffOff { .. }
+                | Event::Search3 { .. }
         )
     });
     kept.map(|r| (r.frame, r.event.clone())).collect()
@@ -84,7 +87,7 @@ fn damage_on_an_invincible_unit_is_cancelled_and_leaves_the_fight_as_it_is() {
                 Event::HpZero { .. } => Some("zero".into()),
                 Event::ProjRecycle { .. } => Some("recycle".into()),
                 Event::Impact { result, .. } => Some(format!("impact {result}")),
-                Event::FlyEnd { .. } => Some("fly_end".into()),
+                Event::ProjStop3 { .. } => Some("stop".into()),
                 _ => None,
             };
             rows.filter_map(|(_, e)| word(e)).collect::<Vec<String>>()
@@ -127,7 +130,7 @@ fn whoever_holds_or_shoots_an_invincible_unit_finds_no_target() {
     let (b, control) = (play(Flag::Invincible), play(Flag::HealFree));
     let casts = |b: &BattleController, unit| {
         let casts = rows(b, 90).into_iter();
-        let casts = casts.filter(|(_, e)| matches!(e, Event::Cast { uid, .. } if *uid == unit));
+        let casts = casts.filter(|(_, e)| matches!(e, Event::Cast3 { uid, .. } if *uid == unit));
         casts.map(|(frame, _)| frame).collect::<Vec<_>>()
     };
     assert_eq!(casts(&control, OPERATOR), [90, 127, 164]);
@@ -263,7 +266,7 @@ fn a_stun_leaves_an_immune_enemy_alone_but_its_buff_runs() {
         let (b, control) = (play(true), play(false));
         assert_eq!(rows(&b, 99) == rows(&control, 99), immune, "{database}");
         let on = |r: &&arknights_sim::trace::Record| {
-            matches!(r.event, Event::BuffOn { .. } | Event::BuffOff { .. })
+            matches!(r.event, Event::BuffNew { .. } | Event::BuffOff { .. })
         };
         let buffs = b.trace().unwrap().iter().filter(on);
         let frames: Vec<_> = buffs.map(|r| r.frame).collect();

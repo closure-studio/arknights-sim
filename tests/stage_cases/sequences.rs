@@ -66,7 +66,7 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
     let mut found = Vec::new();
     for r in b.trace().unwrap() {
         let row = match &r.event {
-            Event::BuffOn {
+            Event::BuffNew {
                 uid: OPERATOR,
                 buff,
                 key,
@@ -79,14 +79,15 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
                 uid: OPERATOR,
                 buff,
             } => format!("off {}", keys[buff]),
-            Event::CastEnd {
+            Event::CastEnd3 {
                 uid: OPERATOR,
                 reason,
                 ..
             } => format!("end {reason}"),
-            Event::Effect {
+            Event::Effect3 {
                 uid: OPERATOR,
                 target: OPERATOR,
+                ..
             } => "effect".into(),
             Event::CharState {
                 uid: OPERATOR,
@@ -103,11 +104,12 @@ fn story(b: &BattleController, from: u32) -> Vec<(u32, String)> {
                 reason,
                 ..
             } => format!("cancel {reason}"),
-            Event::CharFinish {
-                uid: OPERATOR,
-                reason,
+            Event::Log {
+                log_type: 3,
+                source,
+                extra,
                 ..
-            } => format!("finish {reason}"),
+            } if source.uid == OPERATOR => format!("finish {extra}"),
             Event::CharRecycle { uid: OPERATOR } => "recycle".into(),
             _ => continue,
         };
@@ -140,7 +142,6 @@ fn a_lethal_hit_in_her_second_mode_ends_kazemaru() {
         at("on kazema_tr_undead") + 62
     );
     let expected = [
-        (0, "finish 2"),
         // The attack of the mode.
         (0, "end 1"),
         (0, "2 -> 6"),
@@ -148,6 +149,7 @@ fn a_lethal_hit_in_her_second_mode_ends_kazemaru() {
         (0, "off kazema_tr"),
         (0, "off kazema_stand[block_zero]"),
         (0, "off kazema_standin[switch]"),
+        (0, "finish 2"),
         (0, "hp 0"),
         (29, "recycle"),
     ];

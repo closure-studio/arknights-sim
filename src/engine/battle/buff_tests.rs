@@ -1,5 +1,6 @@
 use super::ability_tests::{SPOT, load};
 use super::buff_service_tests::alone;
+use super::flag_tests::masked;
 use super::push_tests::{push, put};
 use super::recovery_tests::{gains, hurt};
 use super::side_tests::{advance_until, start};
@@ -9,7 +10,7 @@ use crate::engine::{
     Attribute, AttributeModifier, Buff, EnemyState, Flag, InstanceId, Modifier, ObjectPtr,
     Operation, TickEvent,
 };
-use crate::entity::{Character, DamageType};
+use crate::entity::{Character, DamageType, Masks};
 use crate::math::nds;
 use crate::stage::map::MotionMode;
 use Attribute::*;
@@ -357,7 +358,7 @@ fn the_end_of_a_cast_compares_its_own_duration_with_the_current_period() {
     let end = |b: &BattleController| {
         let last = b.trace().unwrap().iter().rev();
         let mut ends = last.filter_map(|r| match r.event {
-            Event::CastEnd { reason, after, .. } => Some((r.frame, reason, after)),
+            Event::CastEnd3 { reason, after, .. } => Some((r.frame, reason, after)),
             _ => None,
         });
         ends.next()
@@ -428,7 +429,7 @@ fn a_change_of_the_maximum_keeps_the_share_of_hp() {
     // The change comes while the buff starts, before NewBuff returns, and after MarkFinish begins.
     let rows = events(&b).filter_map(|e| match *e {
         Event::Hp { before, after, .. } => Some((before / ONE, after / ONE)),
-        Event::BuffOn { .. } => Some((1, 1)),
+        Event::BuffOn3 { .. } => Some((1, 1)),
         Event::BuffOff { .. } => Some((0, 0)),
         _ => None,
     });
@@ -534,6 +535,42 @@ fn a_refused_buff_changes_nothing() {
     assert_eq!(b.trace().unwrap().len(), count);
 }
 
+/// NewBuff 274D45C asks the antis of its target before it resets the buff, and AntiStatusResistable after that.
+#[test]
+fn a_buff_that_its_target_refuses_has_the_rows_until_then() {
+    let (b, id) = hurt(&[], 10);
+    let uid = b.instance_uid(id);
+    let stun = Masks {
+        flags: Flag::Stunned.bit(),
+        ..Masks::default()
+    };
+    let rows = |masks| {
+        let mut b = b.clone();
+        let held = b.bring(id, None, masked("held", masks)).unwrap();
+        let from = b.trace().unwrap().len();
+        assert_eq!(b.bring(id, None, masked("stun", stun)), None);
+        let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
+        (held.uid + 1, rows.collect::<Vec<_>>())
+    };
+    let none = Event::BuffOn3 { uid, buff: 0 };
+    let (_, found) = rows(Masks {
+        antis: Flag::Stunned.bit(),
+        ..Masks::default()
+    });
+    assert_eq!(found, [none.clone()]);
+    let (buff, found) = rows(Masks {
+        flags: Flag::AntiStatusResistable.bit(),
+        ..Masks::default()
+    });
+    let new = Event::BuffNew {
+        uid,
+        buff,
+        source: 0,
+        key: "stun".into(),
+    };
+    assert_eq!(found, [new, none]);
+}
+
 #[test]
 fn buffs_that_end_in_one_tick_leave_the_next_one_its_turn() {
     let (mut b, id) = hurt(&[], 10);
@@ -600,8 +637,8 @@ fn a_buff_that_ends_rescales_the_cooldown_once_more_after_the_others_have_ticked
     run_for(&mut b, 34);
     let uid = b.instance_uid(id);
     let casts = b.trace().unwrap().iter().filter_map(|r| match r.event {
-        Event::Cast { uid: u, .. } if u == uid => Some((r.frame, None)),
-        Event::CastEnd {
+        Event::Cast3 { uid: u, .. } if u == uid => Some((r.frame, None)),
+        Event::CastEnd3 {
             uid: u,
             before,
             after,
@@ -805,7 +842,7 @@ fn a_buff_goes_with_its_target_and_not_with_its_source() {
     b.finish_me(ids[1], Reason::Withdraw);
     assert!(!b.remove_buff(lost));
     let rows = events(&b).filter_map(|e| match e {
-        Event::BuffOn {
+        Event::BuffNew {
             uid, buff, source, ..
         } => Some((*uid, *buff, Some(*source))),
         Event::BuffOff { uid, buff, .. } => Some((*uid, *buff, None)),
@@ -883,7 +920,7 @@ fn a_maximum_that_falls_can_kill_in_the_tick_of_the_unit() {
     assert_eq!(rows[..2], [off(1), zero]);
     assert!(rows.contains(&off(2)) && b.operators().count() == 0);
     // It neither recovers nor looks for someone to block (2B68C7C).
-    let after = |e: &&Event| matches!(e, Event::Hp { .. } | Event::Search { .. });
+    let after = |e: &&Event| matches!(e, Event::Hp { .. } | Event::Search3 { .. });
     let lost = Event::Hp {
         uid,
         before,
@@ -924,9 +961,9 @@ fn an_enemy_that_its_own_buff_kills_leaves_its_cursor_alone() {
     });
     let (x, y) = ahead.enemy(id).map_position();
     assert_eq!(row.last(), Some((-1, 0, (x.to_bits(), y.to_bits()))));
-    // It has no OnOwnerDying (2B88870), and what is cleared later has ended already.
+    // It has no OnOwnerDying (2B88870). Clear finds the buff before its mark (2741AA4-AAC), and ends it as well.
     let off = events(&b).filter(|e| matches!(e, Event::BuffOff { .. }));
-    assert_eq!(off.count(), 1);
+    assert_eq!(off.count(), 2);
 }
 
 #[test]
@@ -951,13 +988,14 @@ fn a_change_of_the_maximum_can_kill_in_the_call() {
     assert!(b.operators().count() == 0 && !b.remove_buff(kills));
     let rows: Vec<_> = events(&b)
         .filter_map(|e| match *e {
-            Event::BuffOn { .. } => Some("on"),
+            Event::BuffNew { .. } => Some("new"),
+            Event::BuffOn3 { .. } => Some("on"),
             Event::BuffOff { .. } => Some("off"),
             Event::HpZero3 { .. } => Some("zero"),
             _ => None,
         })
         .collect();
-    assert_eq!(rows, ["on", "zero", "off"]);
+    assert_eq!(rows, ["new", "zero", "off", "on"]);
 
     let (mut b, id) = hurt(&[(Attribute::MaxHp, Fp::from(1))], 1);
     let grown = add(&mut b, id, buff("max", &[(MaxHp, Addition, 199_999.)]));
@@ -1103,11 +1141,17 @@ fn a_buff_with_a_lifetime_within_the_tolerance_of_zero_does_not_stay() {
         lifetime: Some(Fp::from_raw(raw)),
         ..stunning()
     };
-    let count = b.trace().unwrap().len();
+    let from = b.trace().unwrap().len();
     for raw in [0, 42_949, -42_949] {
         assert_eq!(b.add_buff(id, None, stun(raw)), Ok(None));
     }
-    assert_eq!(b.trace().unwrap().len(), count);
+    let rows = b.trace().unwrap()[from..].iter().map(|r| match r.event {
+        Event::BuffNew { .. } => "new",
+        Event::BuffOff { .. } => "off",
+        Event::BuffOn3 { buff: 0, .. } => "none",
+        ref other => panic!("{other:?}"),
+    });
+    assert_eq!(rows.collect::<Vec<_>>(), ["new", "off", "none"].repeat(3));
     assert!(keys(&b, id).is_empty() && !b.unit(id).stunned());
     let short = add(&mut b, id, stun(42_950));
     assert!(b.unit(id).stunned() && b.remove_buff(short));
@@ -1208,13 +1252,13 @@ fn the_end_of_a_cast_finishes_ended_buffs_before_it_looks_at_the_cooldown() {
     let rows = b.trace().unwrap()[from..]
         .iter()
         .filter_map(|r| match r.event {
-            Event::CastEnd {
+            Event::CastEnd3 {
                 uid: u,
                 before,
                 after,
                 ..
             } if u == uid => Some((before, after)),
-            Event::Cast { uid: u, .. } if u == uid => Some((0, 0)),
+            Event::Cast3 { uid: u, .. } if u == uid => Some((0, 0)),
             _ => None,
         });
     assert!(rows.eq([(71_539_769, 71_539_770)]));
@@ -1470,9 +1514,9 @@ fn acts(b: &BattleController, from: usize, id: InstanceId) -> Vec<(u32, String)>
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|r| {
         let word = match r.event {
-            Event::Cast { uid, .. } if uid == own => "cast".into(),
-            Event::Effect { uid, .. } if uid == own => "effect".into(),
-            Event::CastEnd { uid, reason, .. } if uid == own => format!("end {reason}"),
+            Event::Cast3 { uid, .. } if uid == own => "cast".into(),
+            Event::Effect3 { uid, .. } if uid == own => "effect".into(),
+            Event::CastEnd3 { uid, reason, .. } if uid == own => format!("end {reason}"),
             Event::UnitState { uid, from, to } if uid == own => format!("{from}>{to}"),
             _ => return None,
         };
@@ -1553,7 +1597,7 @@ fn a_lower_block_count_releases_the_last_enemies_at_once() {
         let count = add(&mut b, spot, buff("count", &[(BlockCnt, operation, value)]));
         let rows = b.trace().unwrap()[from..].iter();
         let released = rows.filter_map(|r| match r.event {
-            Event::Unblock { enemy, volume, .. } => Some((enemy, volume)),
+            Event::Unblock3 { enemy, volume, .. } => Some((enemy, volume)),
             _ => None,
         });
         let released: Vec<_> = released.collect();

@@ -648,7 +648,7 @@ fn a_random_aura_counts_whoever_came_in_twice_as_two() {
         frames(&mut b, 1);
         let rows = b.trace().unwrap()[from..].iter();
         let given =
-            rows.filter(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "angel_t_2"));
+            rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "angel_t_2"));
         assert_eq!(given.count(), 1 + usize::from(twice));
         b.contact(&a, last, true);
         assert_eq!(buffs(&b, last, "angel_t_2"), room);
@@ -679,7 +679,7 @@ fn a_random_aura_settles_its_first_batch_once() {
     early.detach_ability(&a);
     let rows = early.trace().unwrap()[from..].iter();
     let given =
-        rows.filter(|r| matches!(&r.event, Event::BuffOn { key, .. } if key == "angel_t_2"));
+        rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == "angel_t_2"));
     assert_eq!(given.count(), 1);
     assert_eq!([own, next].map(|id| has(&early, id)), [0; 2]);
     frames(&mut early, 2);

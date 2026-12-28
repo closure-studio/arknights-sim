@@ -55,11 +55,11 @@ fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
     let records = b.trace().unwrap().iter().filter(|r| r.frame >= frame);
     let word = |r: &Record| {
         Some(match &r.event {
-            Event::Effect { uid, target } if *uid == source => format!("effect {target}"),
-            Event::Launch {
+            Event::Effect3 { uid, target, .. } if *uid == source => format!("effect {target}"),
+            Event::Launch3 {
                 source: of, key, ..
             } if *of == source => format!("launch {key}"),
-            Event::BuffOn {
+            Event::BuffNew {
                 uid,
                 source: of,
                 key,
@@ -74,7 +74,7 @@ fn story(b: &BattleController, source: u32, frame: u32) -> Vec<(u32, String)> {
             Event::Sp { uid, before, after } if *uid == source && after < before => {
                 format!("pay {}", before >> 32)
             }
-            Event::CastEnd { uid, reason, .. } if *uid == source => format!("end {reason}"),
+            Event::CastEnd3 { uid, reason, .. } if *uid == source => format!("end {reason}"),
             // The operator herself has STUN there.
             Event::UnitState { uid, to, .. }
                 if *to == EnemyState::Dead as i32 && *uid != source =>
@@ -194,15 +194,15 @@ fn a_ranged_hit_and_its_taken_damage_passive_record_each_target_once() {
         assert_eq!(targets(&b, source), [owner]);
         assert!(targets(&b, owner).is_empty());
         let rows = events(&b).filter_map(|e| match *e {
-            Event::Effect { uid, target } => Some(("effect", uid, target)),
-            Event::Launch { source, .. } => Some(("launch", source, 0)),
+            Event::Effect3 { uid, target, .. } => Some(("effect", uid, target)),
+            Event::Launch3 { source, .. } => Some(("launch", source, 0)),
             Event::Modify {
                 uid,
                 source,
                 target_type: 0,
                 ..
             } => Some(("damage", source, uid)),
-            Event::CastEnd { uid, .. } if uid == owner => Some(("end", uid, 0)),
+            Event::CastEnd3 { uid, .. } if uid == owner => Some(("end", uid, 0)),
             _ => None,
         });
         let mut expected = vec![("effect", source, owner), ("launch", source, 0)];
@@ -411,7 +411,7 @@ fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
         .unwrap()
         .iter()
         .filter_map(|r| match &r.event {
-            Event::BuffOn {
+            Event::BuffNew {
                 uid, source, key, ..
             } if *source == meteor && *uid != meteor => Some(key.clone()),
             Event::Modify {

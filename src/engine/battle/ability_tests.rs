@@ -221,11 +221,13 @@ op 4286aaa2 2 2147483871 3 2 0
     run_to(&mut b, 2253);
     let rows = rows(&b, 222, 2213);
     assert!(
-        rows.contains(&"2214 7 old_cast_end 222 0 773093970114560 773093970114560".into()),
+        rows.contains(
+            &"2214 7 cast_end 222 ActiveBuffAbility 0 773093970114560 773093970114560".into()
+        ),
         "{rows:?}"
     );
     assert!(
-        rows.contains(&"2234 7 old_cast_end 222 0 2576983040 0".into()),
+        rows.contains(&"2234 7 cast_end 222 AbilityParallelGroup 0 2576983040 0".into()),
         "{rows:?}"
     );
     assert!(
@@ -374,7 +376,7 @@ fn arrow_tracks_the_recycled_graphic_holder() {
     let mut battle = captured_battle(274, MAIN_01_01);
     advance_until(&mut battle, |b| b.fixed_frame_cnt() == 4594);
     let arrow = battle.trace().unwrap().iter().find_map(|r| match r.event {
-        Event::Fly {
+        Event::Fly3 {
             uid: 504, position, ..
         } if r.frame == 4594 => Some(position),
         _ => None,
@@ -405,7 +407,7 @@ op 42acaaa0 0 2147483695 1 8 0
         .unwrap()
         .iter()
         .filter_map(|r| match r.event {
-            Event::Cast {
+            Event::Cast3 {
                 uid, target: 305, ..
             } => Some((r.frame, uid)),
             _ => None,
@@ -450,7 +452,7 @@ fn a_released_enemy_finishes_its_cast_before_it_moves() {
     let mut battle = start(load("main_00-01", &[(SPOT, 160, (2, 2), 1)]));
     let slime = |b: &BattleController| {
         let uid = events(b).find_map(|e| match e {
-            Event::Effect { uid, .. } => Some(*uid),
+            Event::Effect3 { uid, .. } => Some(*uid),
             _ => None,
         })?;
         b.enemies()
@@ -465,7 +467,7 @@ fn a_released_enemy_finishes_its_cast_before_it_moves() {
     assert!(battle.blocker(id).is_none());
 
     let ended = |b: &BattleController| {
-        events(b).any(|e| matches!(e, Event::CastEnd { uid: u, reason: 0, .. } if *u == uid))
+        events(b).any(|e| matches!(e, Event::CastEnd3 { uid: u, reason: 0, .. } if *u == uid))
     };
     let position = battle.enemy(id).map_position();
     while !ended(&battle) {
@@ -523,8 +525,8 @@ fn a_stunned_operator_that_loses_its_target_goes_idle_and_leaves_its_trigger_alo
         b.on_tick(|_, _| {});
         let records = b.trace().unwrap().iter().filter(|r| r.frame >= lost);
         let words = records.filter_map(|r| match r.event {
-            Event::Cast { uid: u, .. } if u == uid => Some((r.frame - lost, "cast")),
-            Event::CastEnd {
+            Event::Cast3 { uid: u, .. } if u == uid => Some((r.frame - lost, "cast")),
+            Event::CastEnd3 {
                 uid: u, reason: 3, ..
             } if u == uid => Some((r.frame - lost, "end")),
             Event::UnitState { uid: u, to, .. } if u == uid => {
@@ -692,8 +694,9 @@ fn a_cast_that_has_waited_in_vain_no_longer_listens() {
     let count = |b: &BattleController| {
         let slimes =
             |uid: u32| events(b).any(|e| matches!(e, Event::Create { uid: u, .. } if *u == uid));
-        let effects = events(b).filter(|e| matches!(e, Event::Effect { uid, .. } if slimes(*uid)));
-        let received = events(b).filter(|e| matches!(e, Event::AnimEvent { uid } if slimes(*uid)));
+        let effects = events(b).filter(|e| matches!(e, Event::Effect3 { uid, .. } if slimes(*uid)));
+        let received =
+            events(b).filter(|e| matches!(e, Event::AnimEvent3 { uid, .. } if slimes(*uid)));
         (effects.count(), received.count())
     };
     advance_until(&mut battle, |b| count(b).0 > 0);
@@ -754,7 +757,7 @@ fn a_cut_cast_plays_its_end_animation_unless_it_could_be_followed_at_once() {
             }
         });
         let uid = battle.instance_uid(id);
-        let received = |e: &&Event| matches!(e, Event::AnimEvent { uid: u } if *u == uid);
+        let received = |e: &&Event| matches!(e, Event::AnimEvent3 { uid: u, .. } if *u == uid);
         super::side_tests::events(&battle).filter(received).count()
     };
     assert_eq!(events(true, false, 60., 30., 10), 0);
@@ -891,7 +894,7 @@ fn a_shooter_that_lies_dead_is_still_an_object() {
         let more = buff("more", &[(Attribute::Atk, Op::Addition, 5.)]);
         b.add_buff(id, None, more).unwrap();
         advance_until(&mut b, |b| {
-            events(b).any(|e| matches!(e, Event::Launch { .. }))
+            events(b).any(|e| matches!(e, Event::Launch3 { .. }))
         });
         b.unit_mut(id).hp = Fp::from(0);
         b.finish_me(id, Reason::HpZero);

@@ -1041,9 +1041,9 @@ fn the_buffs_of_a_block_come_before_its_row() {
     let rows = b.trace().unwrap()[from..].iter();
     let rows: Vec<_> = rows
         .filter_map(|r| match &r.event {
-            Event::BuffOn { key, .. } => Some((key.as_str(), 0)),
+            Event::BuffNew { key, .. } => Some((key.as_str(), 0)),
             Event::Block { volume, .. } => Some(("block", *volume)),
-            Event::Unblock { volume, .. } => Some(("unblock", *volume)),
+            Event::Unblock3 { volume, .. } => Some(("unblock", *volume)),
             _ => None,
         })
         .collect();
@@ -1051,6 +1051,33 @@ fn the_buffs_of_a_block_come_before_its_row() {
         rows,
         [("heard", 0), ("block", 1), ("heard", 0), ("unblock", 0)]
     );
+}
+
+/// AddBlockee 2BB1FD4 and RemoveBlockee 2BB2630 have their rows as well when they change nothing.
+#[test]
+fn a_refused_block_and_an_idle_release_have_their_rows() {
+    let (mut b, spot, id) = fight(|_, _| {});
+    let [uid, enemy] = [spot, id].map(|id| b.instance_uid(id));
+    let from = b.trace().unwrap().len();
+    // It has a blocker already.
+    b.add_blockee(spot, id);
+    b.remove_blockee(spot, id);
+    b.remove_blockee(spot, id);
+    let rows = b.trace().unwrap()[from..].iter().map(|r| r.event.clone());
+    let released = Event::Unblock3 {
+        uid,
+        enemy,
+        volume: 0,
+        count: 0,
+    };
+    let refused = Event::Block {
+        uid,
+        enemy,
+        volume: 1,
+        count: 1,
+    };
+    let expected = [refused, released.clone(), released];
+    assert_eq!(rows.collect::<Vec<_>>(), expected);
 }
 
 /// 2BB2630, 2B67FC4, 2BB2ACC, 2B8097C: whoever is let go of is told of it, listed or not; a check goes from the

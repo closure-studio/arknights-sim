@@ -764,8 +764,10 @@ fn the_input_is_not_the_trigger_list_and_a_standalone_hit_is_not_a_cast() {
     assert_eq!(costs(&mut b, |b| taken.trigger(b, &solo)), [1]);
     let uid = b.instance_uid(id);
     let mut rows = super::side_tests::events(&b).skip(from);
-    assert_eq!(rows.next(), Some(&Event::Effect { uid, target: uid }));
-    assert!(matches!(rows.next(), Some(Event::BuffOn { key, .. }) if key == "solo"));
+    assert!(
+        matches!(rows.next(), Some(Event::Effect3 { uid: from, target, .. }) if [*from, *target] == [uid; 2])
+    );
+    assert!(matches!(rows.next(), Some(Event::BuffNew { key, .. }) if key == "solo"));
     assert!(keys(&b, id).contains(&"solo"));
     let calls = b.behaviour::<Calls>(&solo, 0);
     assert_eq!((calls.targets, calls.spells, calls.finishes), (1, 0, 0));
@@ -1133,12 +1135,9 @@ fn multiple_colliders_only_notify_on_zero_crossings() {
     let a = b.channel(id, Channel::Attack).unwrap();
     let range = b.unit(id).ranges.first().unwrap().clone();
     let mut watch = Contacts::new(Toucher::Aura(a, range), 0);
-    let ptr = ObjectPtr::new(&b, id);
-    let events: Vec<_> = [0, 1, 2, 1, 0, 0]
-        .into_iter()
-        .filter_map(|n| watch.update(ptr, n))
-        .collect();
-    assert_eq!(events, [true, false]);
+    let notifies = [true, true, false, false].map(|entered| watch.count(1, entered));
+    assert_eq!(notifies, [true, false, false, true]);
+    assert!(watch.inside.is_empty());
 }
 
 #[derive(Debug)]
@@ -1698,7 +1697,13 @@ fn no_selector_does_not_make_the_owner_a_target() {
     assert!(b.ability(&a).cast.targets.is_empty());
     let from = b.trace().unwrap().len();
     b.cast_on_target(&a, None, &Default::default());
-    assert_eq!(b.trace().unwrap().len(), from);
+    let rows = b.trace().unwrap()[from..].iter().map(|r| &r.event);
+    let nobody = crate::trace::Event::Effect3 {
+        uid: b.instance_uid(id),
+        class: b.ability(&a).name.into(),
+        target: 0,
+    };
+    assert_eq!(rows.collect::<Vec<_>>(), [&nobody]);
 }
 
 #[test]

@@ -46,7 +46,7 @@ fn a_running_cast_keeps_its_event_and_end_when_the_attack_speed_changes() {
         // The cooldown is over by then, and the next cast lasts 0.6 s, which are 18 ticks.
         let log: Vec<_> = b.trace().unwrap().iter().collect();
         let casts = log.iter().filter_map(|r| match r.event {
-            Event::Cast {
+            Event::Cast3 {
                 uid: OPERATOR,
                 cooldown,
                 ..
@@ -56,7 +56,7 @@ fn a_running_cast_keeps_its_event_and_end_when_the_attack_speed_changes() {
         let casts: Vec<_> = casts.take(2).collect();
         assert_eq!(casts, [(90, 5_153_960_960), (123, 2_576_980_480)], "{on}");
         let ends = log.iter().filter_map(|r| match r.event {
-            Event::CastEnd {
+            Event::CastEnd3 {
                 uid: OPERATOR,
                 reason: 0,
                 ..

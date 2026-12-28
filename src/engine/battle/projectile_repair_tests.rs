@@ -701,16 +701,28 @@ fn archetto(key: &str, board: &[(&str, f32)]) -> (Vec<Fp>, Impacts, [u32; 3]) {
     let launches: Vec<_> = rows
         .iter()
         .filter_map(|row| match &row.event {
-            Event::Launch { uid, source, key } => Some((*uid, *source, key.as_str())),
+            Event::Launch3 {
+                uid,
+                source,
+                launch_type: 0,
+                key,
+            } => Some((*uid, *source, key.as_str())),
             _ => None,
         })
         .collect();
-    assert_eq!(launches, [(uid, b.instance_uid(own), key)]);
-    if let Some(&(_, count)) = board.iter().find(|(k, _)| *k == "max_target") {
-        for child in uid + 1..uid + count as u32 {
+    let split = board.iter().find(|(k, _)| *k == "max_target");
+    let count = split.map_or(1, |&(_, count)| count as u32);
+    // The `_projectileKey` of the part that splits it.
+    let next = format!("{key}_2");
+    let keys = std::iter::once(key).chain(std::iter::repeat(&*next));
+    let shots = (uid..uid + count).zip(keys);
+    let expected = shots.map(|(uid, key)| (uid, b.instance_uid(own), key));
+    assert_eq!(launches, expected.collect::<Vec<_>>());
+    if split.is_some() {
+        for child in uid + 1..uid + count {
             let mut events = rows.iter().map(|row| &row.event);
             assert!(events.any(|e| matches!(e, Event::Allocate { uid, .. } if *uid == child)));
-            assert!(events.any(|e| matches!(e, Event::Fly { uid, .. } if *uid == child)));
+            assert!(events.any(|e| matches!(e, Event::Fly3 { uid, .. } if *uid == child)));
             assert!(events.any(|e| matches!(e, Event::Impact { uid, .. } if *uid == child)));
         }
     }

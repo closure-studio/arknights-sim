@@ -301,7 +301,7 @@ fn an_enemy_keeps_its_place_its_holder_and_its_move_to_the_block_position() {
             let kept = b.trace().unwrap().iter().filter(|r| match r.event {
                 Event::Tick { .. } => true,
                 Event::Damage { uid, .. } => uid == ENEMY,
-                Event::Block { .. } | Event::Unblock { .. } | Event::UnblockAll { .. } => true,
+                Event::Block { .. } | Event::Unblock3 { .. } | Event::UnblockAll { .. } => true,
                 _ => false,
             });
             kept.cloned().collect::<Vec<_>>()
@@ -327,10 +327,10 @@ fn the_next_search_uses_the_selector_of_the_new_mode() {
                 Event::Spawn {
                     uid, prefab_key, ..
                 } if prefab_key == YOKAI => flyers.push(*uid),
-                Event::Cast { uid, target, .. } if *uid == ranger => {
+                Event::Cast3 { uid, target, .. } if *uid == ranger => {
                     casts.push((r.frame, flyers.contains(target), false));
                 }
-                Event::Launch { source, .. } if *source == ranger => {
+                Event::Launch3 { source, .. } if *source == ranger => {
                     casts.last_mut().unwrap().2 = true;
                 }
                 _ => {}
@@ -412,7 +412,7 @@ fn an_ability_of_both_modes_is_detached_and_ready_again() {
     // It is detached with what is left of its cooldown, before it is attached with none.
     let end = b.trace().unwrap().last().unwrap();
     assert!(
-        matches!(end.event, Event::CastEnd { before, after, .. } if before > 0 && after == before)
+        matches!(end.event, Event::CastEnd3 { before, after, .. } if before > 0 && after == before)
     );
     replay::advance_to(&mut b, 167);
     let expected = [
@@ -709,7 +709,7 @@ fn a_held_enemy_stays_held_without_a_combat_ability_and_walks_on_when_released()
         };
         assert_eq!(calm(&b), words(cut), "{on}");
         let freed =
-            |r: &Record| matches!(r.event, Event::Unblock { .. } | Event::UnblockAll { .. });
+            |r: &Record| matches!(r.event, Event::Unblock3 { .. } | Event::UnblockAll { .. });
         assert!(!b.trace().unwrap().iter().any(freed));
 
         // A mode with a Combat ability strikes in the next tick, not as a first attack.

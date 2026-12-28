@@ -807,17 +807,7 @@ impl ActionNode for TriggerAbility {
             battle.cast_direct(&ability, None, true)
         } else {
             let target = battle.action_target(snapshot, self.target);
-            let cast = battle.cast_on(&ability, target, None, true);
-            if cast {
-                let uid = battle.instance_uid(owner);
-                let cooldown = battle.ability(&ability).cooldown.remaining.raw_value();
-                battle.record(crate::trace::Event::Cast {
-                    uid,
-                    target: target.map_or(0, |id| battle.instance_uid(id)),
-                    cooldown,
-                });
-            }
-            cast
+            battle.cast_on(&ability, target, None, true)
         };
         casts || !self.counts
     }

@@ -68,7 +68,7 @@ fn play(cut: &Value, input: &Input, end: u32) -> BattleController {
 fn started(b: &BattleController) -> Vec<&str> {
     let records = b.trace().unwrap().iter();
     let keys = records.filter_map(|r| match &r.event {
-        Event::BuffOn { key, .. } => Some(key.as_str()),
+        Event::BuffNew { key, .. } => Some(key.as_str()),
         _ => None,
     });
     keys.collect()
@@ -357,6 +357,16 @@ fn weaken(b: &mut BattleController) -> InstanceId {
     id
 }
 
+/// How many buffs the load has made: those of the battle are numbered after them.
+fn loaded(b: &BattleController) -> u32 {
+    let mut rows = b.trace().unwrap().iter();
+    let first = rows.find_map(|r| match r.event {
+        Event::State { from: 0, buffs, .. } => Some(buffs),
+        _ => None,
+    });
+    first.unwrap()
+}
+
 /// The template of a talent of Horn that no reader knows as a whole: a heal and three buffs. It starts
 /// here with the buff that averts the end of Matoimaru.
 #[test]
@@ -368,12 +378,13 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
     let id = weaken(&mut b);
     let (from, uid) = (b.trace().unwrap().len(), b.instance_uid(id));
     replay::advance_to(&mut b, 500);
+    let base = loaded(&b);
     let rows = b.trace().unwrap()[from..].iter();
     // The 4 s are 64 raw more than 120 steps.
     let rows = rows.filter_map(|r| {
         let what = match &r.event {
-            Event::BuffOn { buff, key, .. } => format!("{buff} {key}"),
-            Event::BuffOff { buff, .. } => format!("off {buff}"),
+            Event::BuffNew { buff, key, .. } => format!("{} {key}", buff - base),
+            Event::BuffOff { buff, .. } => format!("off {}", buff - base),
             Event::Damage {
                 uid: hit, source, ..
             } if *hit == uid && *source == uid => "heal".into(),
@@ -383,11 +394,11 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
         Some(format!("{} {what}", r.frame))
     });
     let expected = [
+        "325 4 gyuki_e_muso[reborn_effect]",
         "325 heal",
         "325 5 horn_t_1[effect_01]",
         "325 6 horn_t_1[effect_02]",
         "325 7 horn_t_1[effect_03]",
-        "325 4 gyuki_e_muso[reborn_effect]",
         "325 off 2",
         "446 off 5",
         "446 off 6",
@@ -428,15 +439,24 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
         let mut b = play(&run(second), &with_module(1), 300);
         weaken(&mut b);
         replay::advance_to(&mut b, 330);
-        let rows = b.trace().unwrap().iter();
+        let base = loaded(&b);
+        let rows = b.trace().unwrap().iter().filter(|r| r.frame > 300);
+        // Each buff, and then what its NewBuff returns.
         let rows = rows.filter_map(|r| match &r.event {
-            Event::BuffOn { buff, key, .. } if r.frame > 300 => Some((*buff, key.as_str())),
+            Event::BuffNew { buff, key, .. } => Some(format!("{} {key}", buff - base)),
+            Event::BuffOn3 { buff: 0, .. } => Some("none".into()),
+            Event::BuffOn3 { buff, .. } => Some((buff - base).to_string()),
             _ => None,
         });
         let expected = [
-            (5, "kazema_tr_undead"),
-            (7, "horn_t_1[effect_03]"),
-            (4, "gyuki_e_muso[reborn_effect]"),
+            "4 gyuki_e_muso[reborn_effect]",
+            "5 kazema_tr_undead",
+            "5",
+            "6 kazema_tr_undead",
+            "none",
+            "7 horn_t_1[effect_03]",
+            "7",
+            "4",
         ];
         assert_eq!(rows.collect::<Vec<_>>(), expected);
     }

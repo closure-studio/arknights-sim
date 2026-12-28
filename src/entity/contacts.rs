@@ -1,6 +1,7 @@
 //! MultiEnterExitHandler: a unit may overlap several fixtures of the same range.
-use crate::engine::{ObjectPtr, RangeRef};
+use crate::engine::RangeRef;
 use crate::entity::{AbilityRef, PartRef};
+use std::collections::BTreeMap;
 
 /// Whose colliders they are.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,7 +18,10 @@ pub(crate) struct Contacts {
     pub index: u32,
     /// Whether a projectile touches the frame around the map.
     pub border: bool,
-    pub inside: Vec<(ObjectPtr, usize)>,
+    /// How many pairs of colliders touch, by the UID of the unit.
+    pub pairs: BTreeMap<u32, usize>,
+    /// m_targetMap: TargetRef.refCnt by the UID of the key. Nobody exits once dead, so those stay until the clear.
+    pub inside: BTreeMap<u32, u32>,
 }
 
 impl Contacts {
@@ -26,28 +30,18 @@ impl Contacts {
             owner,
             index,
             border: false,
-            inside: Vec::new(),
+            pairs: BTreeMap::new(),
+            inside: BTreeMap::new(),
         }
     }
-    /// Inference from TargetRef.refCnt: count collider pairs, notify only on zero crossings.
-    pub fn update(&mut self, target: ObjectPtr, count: usize) -> Option<bool> {
-        match self.inside.iter().position(|&(ptr, _)| ptr == target) {
-            None if count == 0 => None,
-            None => {
-                self.inside.push((target, count));
-                Some(true)
-            }
-            Some(i) if count == 0 => {
-                self.inside.remove(i);
-                Some(false)
-            }
-            Some(i) => {
-                self.inside[i].1 = count;
-                None
-            }
+    /// DoMultiEnter 7DB5018 and DoMultiExit 7DB51BC: whether it is the first pair with this target, or was the last.
+    pub fn count(&mut self, target: u32, entered: bool) -> bool {
+        let pairs = self.inside.entry(target).or_default();
+        if entered {
+            *pairs += 1;
+            return *pairs == 1;
         }
-    }
-    pub fn retain(&mut self, mut live: impl FnMut(ObjectPtr) -> bool) {
-        self.inside.retain(|&(ptr, _)| live(ptr));
+        *pairs -= 1;
+        *pairs == 0 && self.inside.remove(&target).is_some()
     }
 }

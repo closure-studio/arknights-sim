@@ -661,7 +661,7 @@ fn a_unit_that_never_attacks_needs_no_attack_clip() {
         events().any(|e| matches!(e, Event::Damage { uid, .. } if yokai.contains(uid))),
         "yokai must stay hittable"
     );
-    assert!(!events().any(|e| matches!(e, Event::Cast { uid, .. } if yokai.contains(uid))));
+    assert!(!events().any(|e| matches!(e, Event::Cast3 { uid, .. } if yokai.contains(uid))));
 
     // A clip with no markers is distinct from a missing skeleton.
     let mut bake = record("bake", SLIME);

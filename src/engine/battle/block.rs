@@ -261,6 +261,7 @@ impl BattleController {
     }
     /// BlockManager.SearchBlockee 2BB13B8 once its period is over, which begins anew when it is forced.
     pub(crate) fn common_search_blockee(&mut self, id: InstanceId, force: bool) {
+        let uid = self.instance_uid(id);
         let search = &mut self.unit_mut(id).block.search;
         if force {
             search.restart();
@@ -299,14 +300,25 @@ impl BattleController {
                 self.add_blockee(id, enemy);
             }
         }
-        self.record(Event::Search {
-            uid: self.instance_uid(id),
-            volume: self.blocked_volume(id),
-            count: self.unit(id).block.list.len(),
+        self.record(Event::Search3 {
+            uid,
+            force: force.into(),
         });
     }
-    /// AddBlockee 2BB1FD4, which asks for the room and the conditions once more.
+    /// AddBlockee 2BB1FD4.
     pub(crate) fn add_blockee(&mut self, owner: InstanceId, enemy: InstanceId) {
+        let (uid, enemy_uid) = (self.instance_uid(owner), self.instance_uid(enemy));
+        self.try_block(owner, enemy);
+        let block = &self.unit(owner).block;
+        self.record(Event::Block {
+            uid,
+            enemy: enemy_uid,
+            volume: block.total,
+            count: block.list.len(),
+        });
+    }
+    /// It asks for the room and the conditions once more.
+    fn try_block(&mut self, owner: InstanceId, enemy: InstanceId) {
         if owner == enemy || !self.has_block_room(owner, enemy) {
             return;
         }
@@ -316,9 +328,7 @@ impl BattleController {
         let (at, least) = (self.enemy(enemy).map_position(), self.block_least(owner));
         let offset = slot((x, y), at, least, others.into_iter());
         let offset = self.block_offset(owner, offset, enemy);
-        let (uid, blocked) = (self.instance_uid(owner), self.instance_uid(enemy));
-        let added = self.register_blocker(owner, enemy, offset) && self.alive(enemy);
-        if added {
+        if self.register_blocker(owner, enemy, offset) && self.alive(enemy) {
             let own = self.enemy(enemy);
             let own = Blockee {
                 enemy,
@@ -330,15 +340,6 @@ impl BattleController {
             block.list.push(own);
         }
         self.blockee_changed(owner);
-        // The recording has AddBlockee as it returns, after all that its listeners did (2BB226C, 2BB2290).
-        if added {
-            self.record(Event::Block {
-                uid,
-                enemy: blocked,
-                volume: self.blocked_volume(owner),
-                count: self.unit(owner).block.list.len(),
-            });
-        }
     }
     /// Enemy.RegisterBlocker 2B806EC.
     fn register_blocker(&mut self, owner: InstanceId, enemy: InstanceId, offset: Vec2) -> bool {
@@ -380,21 +381,24 @@ impl BattleController {
 
     /// BlockManager.RemoveBlockee 2BB2630, which tells of it whether it had the enemy or not.
     pub(crate) fn remove_blockee(&mut self, owner: InstanceId, enemy: InstanceId) {
-        let (uid, blocked) = (self.instance_uid(owner), self.instance_uid(enemy));
-        let removed = self.forget_blockee(owner, enemy);
+        let (uid, enemy_uid) = (self.instance_uid(owner), self.instance_uid(enemy));
+        self.forget_blockee(owner, enemy);
         self.unregister_blocker(owner, enemy);
+        self.unblocked(owner, uid, enemy_uid);
+    }
+    /// The end of RemoveBlockee (2BB26A4, 2BB26B8).
+    fn unblocked(&mut self, owner: InstanceId, uid: u32, enemy: u32) {
         self.blockee_changed(owner);
-        // Recorded at the return too (2BB26A4, 2BB26B8).
-        if removed {
-            self.record(Event::Unblock {
-                uid,
-                enemy: blocked,
-                volume: self.blocked_volume(owner),
-            });
-        }
+        let block = &self.unit(owner).block;
+        self.record(Event::Unblock3 {
+            uid,
+            enemy,
+            volume: block.total,
+            count: block.list.len(),
+        });
     }
     /// BlockedEnemyManager.Remove 2BB0F28: the first entry alone, and as much as the enemy counts now.
-    fn forget_blockee(&mut self, owner: InstanceId, enemy: InstanceId) -> bool {
+    fn forget_blockee(&mut self, owner: InstanceId, enemy: InstanceId) {
         let own = self.enemy(enemy);
         let (object, volume) = (own.unit.object, own.block_volume());
         let block = &mut self.unit_mut(owner).block;
@@ -403,7 +407,6 @@ impl BattleController {
             block.list.remove(at);
             block.total -= volume;
         }
-        at.is_some()
     }
     /// Enemy.ReleaseFromBlocker 2B89B80: with or without a blocker, the way to its place is killed where it is,
     /// after everybody has heard (2B89CD4-D1C).
@@ -442,7 +445,7 @@ impl BattleController {
                     let block = &mut self.unit_mut(id).block;
                     block.list.pop();
                     block.total -= last.volume;
-                    self.blockee_changed(id);
+                    self.unblocked(id, self.instance_uid(id), 0);
                 }
             }
         }
@@ -459,9 +462,13 @@ impl BattleController {
     }
     /// BlockManager.ClearAllBlockees 2BB2ACC, which also tells of none.
     pub(crate) fn clear_blockees(&mut self, id: InstanceId) {
-        let list = self.blocked_by(id);
+        let list = &self.unit(id).block.list;
         if !list.is_empty() && self.trace().is_some() {
-            let enemies = list.iter().map(|&e| self.instance_uid(e)).collect();
+            let uid = |own| {
+                self.blockee(own)
+                    .map_or(0, |enemy| self.instance_uid(enemy))
+            };
+            let enemies = list.iter().map(uid).collect();
             self.record(Event::UnblockAll {
                 uid: self.instance_uid(id),
                 enemies,

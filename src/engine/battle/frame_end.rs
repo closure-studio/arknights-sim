@@ -95,16 +95,11 @@ impl BattleController {
         let Some(id) = id else {
             return nobody();
         };
-        // Entity.id: BattleCharacterData.id (2B5FC98) or EnemyData.key (2B868AC).
-        let (kind, key) = if self.is_enemy(id) {
-            (2, self.enemy(id).prefab_key())
-        } else {
-            (1, self.character_data(id).member.character.as_str())
-        };
         let unit = self.unit(id);
         Ref {
-            kind,
-            key: log_string(Some(key)),
+            kind: if self.is_enemy(id) { 2 } else { 1 },
+            // Entity.id: BattleCharacterData.id (2B5FC98) or EnemyData.key (2B868AC).
+            key: log_string(Some(self.unit_key(id))),
             uid: self.instance_uid(id),
             side: unit.player_side as i32,
             layer: unit.map_layer as i32,

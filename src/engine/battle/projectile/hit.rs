@@ -6,7 +6,7 @@ use crate::engine::{
     BlackboardValue, BuffEvent, BuffId, Checks, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
     TargetOptions, Validator,
 };
-use crate::entity::{PartRef, ProjectileEvent};
+use crate::entity::{PartRef, ProjectileEvent, Toucher};
 use crate::stage::GridPosition;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -14,9 +14,6 @@ use std::sync::Arc;
 impl BattleController {
     /// DealHitTarget 29E23A8. With `force` the most hits do not count.
     pub(crate) fn hit_with(&mut self, id: InstanceId, target: InstanceId, force: bool) -> bool {
-        if self.shot(id).only_graphic {
-            return false;
-        }
         let (uid, target_uid) = (self.instance_uid(id), self.instance_uid(target));
         let result = self.try_hit(id, target, force);
         self.record(Event::Impact {
@@ -49,6 +46,10 @@ impl BattleController {
     pub(crate) fn common_shot_hit(&mut self, id: InstanceId, target: InstanceId) {
         self.remember_hit(id, target);
         self.each_part(id, |battle, class, me| class.hit(battle, me, target));
+        // 29EBE04, 29EC288.
+        if self.shot(id).only_graphic {
+            return;
+        }
         if let Some(source) = self.shot_source(id) {
             let given = Layer {
                 projectile: Some(ObjectPtr::new(self, id)),
@@ -162,6 +163,11 @@ impl BattleController {
     }
     /// TrigOrQueueFixedPtrEvent of a contact: by the UID of the unit, then by that of the part.
     pub(crate) fn queue_touch(&mut self, me: PartRef, what: Touch, id: InstanceId, weight: u32) {
+        if let Touch::Enter(_) | Touch::Exit(_) = what {
+            let entered = what == Touch::Enter(id);
+            let target = self.instance_uid(id);
+            self.record_touch(&Toucher::Part(me), me.index as u32, target, entered);
+        }
         let (target, uid) = (
             ObjectPtr::new(self, id),
             self.shot(me.projectile).parts[me.index].uid,

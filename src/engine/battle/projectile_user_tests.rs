@@ -6,7 +6,7 @@ use super::buff_tests::{buff, run_for, struck};
 use super::event_tests::{costs, heard};
 use super::modifier_tests::Log;
 use super::node_tests::{act, refused, run, run_as};
-use super::projectile_rule_tests::{Spy, field, fire_at, listed};
+use super::projectile_rule_tests::{Spy, field, fire_at, impacts, listed};
 use super::projectile_tests::*;
 use super::skill_tests::{alone, fill, only, run_to};
 use crate::engine::action::{ActionList, FROM_PROJECTILE};
@@ -568,7 +568,7 @@ fn a_node_launches_with_the_ability_of_its_buff_and_the_given_source() {
 /// 26DF3B8 allocates the pair before running Init on either part.
 #[test]
 fn a_skin_launches_the_logic_then_an_independent_graphic() {
-    let (mut b, owner, buff, _) = carrier();
+    let (mut b, owner, buff, [enemy, ..]) = carrier();
     let data = b.character(owner).data;
     b.unit_mut(owner).body.as_mut().unwrap().mounts[5] = Some([[0., 3., 0.]; 2]);
     let high = crate::math::round4(b.mount_point(owner, MountKind(5))[1]);
@@ -599,6 +599,14 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
     assert_eq!(b.instance_uid(main) + 1, b.instance_uid(graphic));
     assert_eq!(b.shot(main).graphic.lock(&b), Some(graphic));
     assert!(b.shot(graphic).only_graphic && !b.shot(main).only_graphic);
+    let launched = b.trace().unwrap().iter().filter_map(|r| match r.event {
+        crate::trace::Event::Launch3 {
+            uid, launch_type, ..
+        } => Some((uid, launch_type)),
+        _ => None,
+    });
+    let [own, visual] = [main, graphic].map(|id| b.instance_uid(id));
+    assert!(launched.eq([(own, 1), (visual, 2)]));
     assert!(flying(&b, "projectile_arrow").is_empty());
     assert_eq!(b.shot(main).position[1], high);
     assert_ne!(b.shot(graphic).position[1], high);
@@ -632,6 +640,10 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
     let graphic = b.shot(logic).graphic.lock(&b).unwrap();
     assert!(b.shot(logic).shared_board.is_some());
     assert!(b.shot(graphic).shared_board.is_none());
+    // DealHitTarget 29E23A8 of the graphic has its row, though it gives nothing.
+    let (visual, target) = (b.instance_uid(graphic), b.instance_uid(enemy));
+    assert!(b.hit_with(graphic, enemy, true));
+    assert_eq!(impacts(&b, visual), [(target, 1, 1)]);
     b.stop_shot(logic);
     assert!(b.shot(logic).shared_board.is_none());
 }

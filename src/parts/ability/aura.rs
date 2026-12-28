@@ -175,9 +175,9 @@ impl AbilityClass for Aura {
         }
     }
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
-        Passive.attach(b, a, owner, dummy);
         let range = b.ability(a).collider.clone().expect("an aura has a range");
-        b.watch_range(a, &range);
+        b.watch_range(a, owner, &range);
+        Passive.attach(b, a, owner, dummy);
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         // 307035C: INCLUDE on attachment bypasses the advanced validator, not motion or category.
         let options = &self.grants.check.options;
@@ -194,27 +194,28 @@ impl AbilityClass for Aura {
             self.grants.grant(b, a, owner);
         }
     }
+    /// OnTriggerEnter2D 3071648, OnTriggerExit2D 3071944.
+    fn meets(&self, b: &BattleController, a: &AbilityRef, id: InstanceId, entered: bool) -> bool {
+        let owner = b.ability(a).owner.lock(b);
+        b.ability(a).attached
+            && owner.is_some_and(|owner| {
+                (self.fake_death || b.alive(owner))
+                    && self.admits(b, a, id)
+                    && b.unit(owner).map_layer == b.unit(id).map_layer
+            })
+            && match entered {
+                true => b.alive(id),
+                false => b.alive_or_dying(id),
+            }
+    }
     fn contact(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, entered: bool) {
-        if !b.ability(a).attached
-            || !b
-                .ability(a)
-                .owner
-                .lock(b)
-                .is_some_and(|o| self.fake_death || b.alive(o))
-            || !self.admits(b, a, id)
-        {
-            return;
-        }
         let ptr = ObjectPtr::new(b, id);
         if entered {
-            if !b.alive(id) {
-                return;
-            }
             let valid = self.enter(b, a, id);
             if b.ability(a).attached && (self.real_check || !valid) {
                 b.ability_mut(a).own.get_mut::<Overlaps>().checked.push(ptr);
             }
-        } else if b.alive_or_dying(id) {
+        } else {
             b.ability_mut(a)
                 .own
                 .get_mut::<Overlaps>()
@@ -253,12 +254,12 @@ impl AbilityClass for Aura {
             }
         }
     }
+    /// 3070838.
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
-        b.clear_passives(a);
+        Passive.detach(b, a);
         self.grants.clear(b, a, false, false);
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         b.unwatch_range(a);
-        Passive.detach(b, a);
     }
 }
 
