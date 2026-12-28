@@ -7,6 +7,7 @@ import json
 import re
 import sys
 from collections import Counter
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 MANIFEST = ['format', 'resource', 'source', 'schema', 'bundles', 'unread', 'absent', 'prefabs']
@@ -51,6 +52,9 @@ class Check:
         self.bundles = {(p['kind'], p['key']): p['bundle'] for p in manifest['prefabs']}
         expect(increasing([(p['kind'], p['key']) for p in manifest['prefabs']]), 'manifest.json: prefabs strictly increasing')
         files = {'manifest.json', 'schema.json', 'unread.json', *(f'{kind}/{key}.json' for kind, key in self.bundles)}
+        actions = 'actions/effect_index.json'
+        if (root / actions).is_file():
+            files.update((actions, 'actions/sources.json'))
         found = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
         expect(found == files, f'files that only the directory or only the manifest has: {sorted(found ^ files)}')
 
@@ -59,6 +63,8 @@ class Check:
         self.absent = {(a['cab'], a['pathID']) for a in manifest['absent']}
         self.spines = {}
         records = {(p['kind'], p['key']): self.load(f'{p["kind"]}/{p["key"]}.json', p['fnv1a64']) for p in manifest['prefabs']}
+        if actions in files:
+            self.actions(self.load(actions), self.load('actions/sources.json'), manifest['resource'], records)
         for (kind, key), record in records.items():
             self.n[kind] += 1
             # A decoded asset is a record instead of a row of unread.json.
@@ -85,6 +91,38 @@ class Check:
                     self.n['bakes without owner'] += 1
                     continue
                 self.events(record, records[owner], self.bundles[owner], f'bake/{key}')
+
+    def actions(self, index, sources, resource, records):
+        rows, pins = sources['effects'], sources['pins']
+        expect(resource == sources['resource'] and rows and set(index) == {'effects', 'whitelist'}
+               and index['effects'] == {key: [] for key in rows}, 'actions: version or effect list differs')
+        expect({name for name in pins if not name.endswith('.idx')} == {r['bundle'] for r in rows.values()}
+               and sum(k.endswith('.idx') for k in pins) == 1, 'actions: missing or unused source')
+        for name, (size, digest) in pins.items():
+            expect(type(size) is int and size > 0 and re.fullmatch('[0-9a-f]{64}', digest), f'actions: bad pin {name}')
+        for key, row in rows.items():
+            scripts, children = row['scripts'], row['children']
+            expect(key and isinstance(children, list) and all(k in rows for k in children)
+                   and bool(children) == ('OnPlayEmitter' in scripts)
+                   and scripts.count('ParticleEffect') + scripts.count('EmptyEffect') == 1
+                   and set(scripts) <= {'ParticleEffect', 'EmptyEffect', 'FollowMountPoint', 'FxUVTweener', 'OnPlayEmitter'},
+                   f'actions: unverified component or missing child of {key}')
+        TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
+        whitelist = {}
+        for (kind, key), record in records.items():
+            if kind not in ('skin', 'enemy', 'token', 'character'):
+                continue
+            for _, name, values in record:
+                if name == 'Torappu.Battle.CharacterSkinHooker':
+                    pairs = [f[1] for f in self.trees[name][3]].index('_replaceEffectPairs')
+                    expect(all(a == b or a not in rows for a, b in values[pairs]), f'actions: replacement in {key}')
+                elif name == 'Torappu.Battle.EmptyAnimator':
+                    allowed = values[[f[1] for f in self.trees[name][3]].index('_effectWhiteList')]
+                    if allowed:
+                        expect(kind in ('enemy', 'token') and key not in whitelist and 'common_empty' in rows
+                               and all(allowed), f'actions: bad whitelist for {key}')
+                        whitelist[key] = allowed
+        expect(index['whitelist'] == whitelist, 'actions: whitelist differs from the prefabs')
 
     def load(self, name, digest=None):
         data = (self.root / name).read_bytes()
