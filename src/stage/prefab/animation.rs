@@ -1,7 +1,7 @@
 //! Animation rows resolve to one timeline and set of mount tracks per face.
 use super::*;
 use crate::entity::{
-    Animation, Body, Clips, Graphic, Marker, MountKind, MountTrack, Timeline, Track,
+    Animation, Body, Clips, Graphic, Marker, MountKind, MountTrack, Refusal, Timeline, Track,
 };
 
 #[derive(Default)]
@@ -87,6 +87,7 @@ impl Face {
 struct Mix {
     pair: [Option<String>; 2],
     between: Option<String>,
+    down: Option<(i64, Refusal)>,
 }
 fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
     let text = |name| Some(entry.value(name)?.as_str()?.to_owned());
@@ -97,6 +98,7 @@ fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
     ]
     .map(|[source, target]| Mix {
         pair: [text(source).filter(|_| named), text(target)],
+        down: None,
         between: (source == "sourceAnimName")
             .then(|| text("mixAnimName"))
             .flatten(),
@@ -106,6 +108,122 @@ fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
 pub(super) const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
 
 impl Animations {
+    /// Check the unfiltered records too: Face::event deliberately drops audio and other markers.
+    pub(super) fn down_mixes(
+        &mut self,
+        file: &Path,
+        attacks: &BTreeMap<String, (i64, String)>,
+        spines: [&Value; 2],
+        bake: &Value,
+    ) {
+        let sides = ["Front", "Back"];
+        let Some(faces) = bake["faces"].as_array() else {
+            return;
+        };
+        let Some([front, back]) = self.fixed[usize::from(MountKind::HIT.0)] else {
+            return;
+        };
+        if front != back
+            || faces.len() != 2
+            || !sides.iter().all(|&side| {
+                faces
+                    .iter()
+                    .any(|f| f["face"] == side && f["skipZeroFrameUpdate"] == false)
+            })
+        {
+            return;
+        }
+        let admit = |mix: &Mix| {
+            let [Some(from), Some(to)] = &mix.pair else {
+                return None;
+            };
+            let via = mix.between.as_deref()?;
+            let &(path, ref base) = attacks.get(to)?;
+            let [target, absent, _] = self.clips.get(to)?;
+            let [(time, Marker::Attack)] = target.events.as_slice() else {
+                return None;
+            };
+            let duration = target.duration?;
+            if from.is_empty()
+                || via.is_empty()
+                || base.is_empty()
+                || base == via
+                || *time > duration
+                || !target.mounts.contains_key(&MountKind::HIT)
+                || absent.duration.is_some()
+                || absent.invalid.is_some()
+                || !absent.events.is_empty()
+                || !absent.mounts.is_empty()
+                || spines[1]["animations"]
+                    .as_array()?
+                    .iter()
+                    .any(|r| r[0] == *to)
+            {
+                return None;
+            }
+            let events = bake["events"].as_array()?;
+            let mounts = bake["mountPoints"].as_array()?;
+            if events
+                .iter()
+                .chain(mounts)
+                .any(|r| r[0] == "Back" && r[1] == *to)
+            {
+                return None;
+            }
+            let intro = self.clips.get(via)?[0].duration?;
+            // 306C320–306C5BC times the default key, not the directional one.
+            for (key, i) in [(via, 0), (via, 1), (base.as_str(), 0), (base, 1), (to, 0)] {
+                let row = self.rows.get(key)?.as_ref()?;
+                let face = &self.clips.get(key)?[i];
+                let raw = spines[i]["animations"]
+                    .as_array()?
+                    .iter()
+                    .find(|r| r[0] == key)?;
+                let labels = raw[2].as_array()?;
+                let matches = |r: &&Value| r[0] == sides[i] && r[1] == key;
+                let mut baked = events.iter().filter(matches);
+                if row.name != key
+                    || row.looping
+                    || row.speed != 1.
+                    || face.invalid.is_some()
+                    || !target.mounts.keys().eq(face.mounts.keys())
+                    || face.mounts.values().any(Option::is_none)
+                    || mounts.iter().filter(matches).count() != face.mounts.len()
+                {
+                    return None;
+                }
+                if key == via {
+                    if face.duration? != intro || !labels.is_empty() || baked.next().is_some() {
+                        return None;
+                    }
+                } else {
+                    let [event] = labels.as_slice() else {
+                        return None;
+                    };
+                    let track = baked.next()?;
+                    if face.duration? != duration
+                        || face.events != target.events
+                        || event[1] != "OnAttack"
+                        || track[2].as_array()?.len() != 1
+                        || event[0] != track[2][0]
+                        || baked.next().is_some()
+                    {
+                        return None;
+                    }
+                }
+            }
+            let edge = format!("_mixSettings {from} -> {via} -> {to}");
+            let rule = Abilities(
+                "require a direct down attack on the front, without a back turn or a second mix at handoff",
+            );
+            let error = Log::load::<()>(|log| Err(log.refuse(file, edge, rule))).err()?;
+            Some((path, Refusal(Arc::new(error))))
+        };
+        for mix in &mut self.mixes {
+            mix.down = admit(mix);
+        }
+    }
+
     /// Queue the target after a silent one-shot (26BBA48–26BBAC8). AddAnimation subtracts the
     /// Spine crossfade from the delay (93FB380), so require zero on both skeletons.
     fn transition<'a>(&self, mix: &'a Mix) -> Option<[&'a str; 3]> {
@@ -115,6 +233,9 @@ impl Animations {
         let via = mix.between.as_deref()?;
         if self.zero_mix_faces != 2 || self.face_count() != 2 || from.is_empty() {
             return None;
+        }
+        if mix.down.is_some() {
+            return Some([from, to, via]);
         }
         for (key, intro) in [(via, true), (to.as_str(), false)] {
             let row = self.rows.get(key)?.as_ref()?;
@@ -280,6 +401,7 @@ impl Animations {
             _ => self.mixes.push(Mix {
                 pair: [None, None],
                 between: None,
+                down: None,
             }),
         }
         for row in animator.get("_animations")?.elements()? {
@@ -315,8 +437,7 @@ impl Animations {
                 }),
             self.mixes
                 .iter()
-                .filter_map(|m| self.transition(m))
-                .map(|pair| pair.map(str::to_owned))
+                .filter_map(|m| Some((self.transition(m)?.map(str::to_owned), m.down.clone())))
                 .collect(),
         );
         for (key, row) in &self.rows {
@@ -486,10 +607,193 @@ fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
 }
 
 #[test]
+fn down_melee_mixes_only_admit_the_six_retained_attack_edges() {
+    let p = &*shipped::LEVEL_INPUTS;
+    for key in [
+        "char_1034_jesca2",
+        "char_2012_typhon",
+        "char_225_haak",
+        "char_265_sophia",
+        "char_356_broca",
+        "char_4055_bgsnow",
+        "char_422_aurora",
+        "char_430_fartth",
+        "char_493_firwhl",
+        "char_497_ctable",
+        "char_4051_akkord",
+    ] {
+        let a = &p.fighter(key).animations;
+        let edges = a.mixes.iter().filter_map(|m| a.transition(m));
+        let down: Vec<_> = edges
+            .filter(|[_, to, _]| a.clips[*to][1].duration.is_none())
+            .collect();
+        if key != "char_4051_akkord" {
+            assert!(down.is_empty(), "{key}: {down:?}");
+            continue;
+        }
+        assert_eq!(
+            down,
+            [
+                ["Idle", "Skill_Down_2_Loop", "Skill_2_Begin"],
+                ["Attack", "Skill_Down_2_Loop", "Skill_2_Begin"],
+                ["Attack_Down", "Skill_Down_2_Loop", "Skill_2_Begin"],
+                ["Skill_2_Idle", "Attack_Down", "Skill_2_End"],
+                ["Skill_2_Loop", "Attack_Down", "Skill_2_End"],
+                ["Skill_Down_2_Loop", "Attack_Down", "Skill_2_End"],
+            ]
+        );
+    }
+}
+
+#[test]
+fn down_melee_requires_an_absent_back_and_matching_raw_tracks() {
+    use AssetKind::{Bake, Character, Spine};
+    use serde_json::json;
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let key = "char_4051_akkord";
+    let skin = "char_4051_akkord_defaultskin";
+    let front = "CAB-18927cb2e5710f054e757f4577aa032f_-1306007708105463229";
+    let back = "CAB-18927cb2e5710f054e757f4577aa032f_4083508831568830495";
+    let log = Log::default();
+    let character = p.value(&log, Character, key).unwrap().unwrap().clone();
+    let admitted = |p: &PrefabData, character: &Value| {
+        let record = p.entry(Character, key).unwrap();
+        let Part::Unit(unit) = p.decode(&log, Character, key, record, character).unwrap() else {
+            unreachable!()
+        };
+        let a = &unit.animations;
+        a.mixes.iter().any(|m| {
+            matches!(
+                a.transition(m),
+                Some(["Skill_2_Idle", "Attack_Down", "Skill_2_End"])
+            )
+        })
+    };
+    assert!(admitted(&p, &character));
+    let mut reject = |kind, name: &str, change: fn(&mut Value)| {
+        p.load(&log, kind, name).unwrap().unwrap();
+        let record = p.records.get_mut(&kind).unwrap().get_mut(name).unwrap();
+        change(&mut record.loaded.get_mut().unwrap().as_mut().unwrap().value);
+        assert!(!admitted(&p, &character), "{name}");
+        p.records
+            .get_mut(&kind)
+            .unwrap()
+            .get_mut(name)
+            .unwrap()
+            .loaded
+            .take();
+    };
+    reject(Spine, back, |v| {
+        v["animations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["Attack_Down", "00000000", []]))
+    });
+    reject(Spine, back, |v| {
+        v["animations"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r[0] != "Skill_2_End");
+    });
+    reject(Spine, back, |v| {
+        let rows = v["animations"].as_array_mut().unwrap();
+        rows.iter_mut().find(|r| r[0] == "Skill_2_End").unwrap()[2] =
+            json!([["00000000", "OnPlayAudio"]]);
+    });
+    reject(Spine, front, |v| {
+        let rows = v["animations"].as_array_mut().unwrap();
+        rows.iter_mut().find(|r| r[0] == "Attack").unwrap()[1] = json!("40399999");
+    });
+    reject(Spine, front, |v| {
+        let row = v["animations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r[0] == "Attack_Down")
+            .unwrap();
+        row[2]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["00000000", "OnPlayAudio"]));
+    });
+    reject(Bake, skin, |v| {
+        let row = v["events"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r[1] == "Attack_Down")
+            .unwrap();
+        row[2].as_array_mut().unwrap().push(json!("00000000"));
+        row[3].as_array_mut().unwrap().push(json!("OnPlayAudio"));
+    });
+    reject(Bake, skin, |v| {
+        v["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["Back", "Attack_Down", [], []]));
+    });
+    reject(Bake, skin, |v| {
+        let rows = v["events"].as_array_mut().unwrap();
+        rows.iter_mut().find(|r| r[1] == "Attack_Down").unwrap()[2][0] = json!("3f2aaaaa");
+    });
+    reject(Bake, skin, |v| {
+        v["mountPoints"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r[2] != 1);
+    });
+    reject(Bake, skin, |v| {
+        let rows = v["mountPoints"].as_array_mut().unwrap();
+        let mut row = rows.iter().find(|r| r[1] == "Attack_Down").unwrap().clone();
+        row[0] = json!("Back");
+        rows.push(row);
+    });
+    reject(Bake, skin, |v| {
+        v["mountPoints"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r[1] != "Attack_Down" || r[2] != 2)
+    });
+    p.records
+        .get_mut(&Spine)
+        .unwrap()
+        .get_mut(back)
+        .unwrap()
+        .zero_mix = false;
+    assert!(!admitted(&p, &character));
+    p.records
+        .get_mut(&Spine)
+        .unwrap()
+        .get_mut(back)
+        .unwrap()
+        .zero_mix = true;
+    assert!(admitted(&p, &character));
+    for (field, value) in [
+        ("_animKey", json!("Skill_2_End")),
+        ("_faceToTarget", json!(1)),
+        ("_faceToDefault", json!(1)),
+        ("_faceToFront", json!(1)),
+        ("_faceToFirstCastTarget", json!(1)),
+        ("_forceFaceToDirection", json!(1)),
+    ] {
+        let mut changed = character.clone();
+        shipped::set_field(
+            &p.schema,
+            changed.as_array_mut().unwrap(),
+            Some("MeleeAttack"),
+            field,
+            value,
+        );
+        assert!(!admitted(&p, &changed), "{field}");
+    }
+}
+
+#[test]
 fn mode_transition_requires_two_complete_faces_and_a_silent_intro() {
     let pair = Mix {
         pair: [Some("Idle".into()), Some("Attack".into())],
         between: Some("Begin".into()),
+        down: None,
     };
     let mut data = Animations {
         faces: Some(&["Front", "Back"]),

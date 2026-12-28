@@ -1,5 +1,5 @@
 //! Runtime animation rows. Logical keys and animation names are different (26B041C).
-use crate::entity::{AbilityRef, MountKind, MountTrack};
+use crate::entity::{AbilityRef, MountKind, MountTrack, Refusal};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -60,12 +60,13 @@ pub(crate) enum Faces {
         fallback: bool,
     },
 }
+/// [source, target, intro], plus the attack path and turn refusal for a front-only target.
+type Transition = ([String; 3], Option<(i64, Refusal)>);
 #[derive(Clone, Default)]
 pub(crate) struct Clips(
     pub BTreeMap<Arc<str>, Arc<Animation>>,
     pub Faces,
-    /// [source name, target name, intermediate clip key], in animator order.
-    pub Vec<[String; 3]>,
+    pub Vec<Transition>,
 );
 impl Clips {
     pub fn three(&self) -> bool {
@@ -121,16 +122,19 @@ pub(crate) struct Playback {
     pub elapsed: f32,
     pub next: usize,
     pub queued: Option<Arc<Animation>>,
+    /// Only this playback, including its queued target, needs the front skeleton.
+    pub front_only: Option<Refusal>,
+    pub just_handed_off: bool,
 }
 impl Playback {
     pub fn start_queued(&mut self, index: usize, elapsed: f32) {
-        let Some(clip) = self.queued.take() else {
+        let Some(clip) = &self.queued else { return };
+        let Some(face) = &clip.faces[index] else {
             return;
         };
-        self.face = clip.faces[index]
-            .clone()
-            .expect("queued targets have both faces");
-        self.clip = clip;
+        self.face = face.clone();
+        self.clip = clip.clone();
+        self.queued = None;
         self.elapsed = elapsed;
         self.next = 0;
     }
