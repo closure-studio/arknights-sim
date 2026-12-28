@@ -163,7 +163,6 @@ const KINDS: &[&str] = &[
     "CreateEnemy",
     "foot",
     "spawnOut",
-    "iterOut",
     "sample",
     "FinishMe",
     "OnFinish",
@@ -284,6 +283,25 @@ impl Row {
         .ok_or_else(|| self.error(format_args!("field {i}: expected two u32 words")))
     }
 
+    /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
+    fn counts(&self) -> Result<SchedulerCounts> {
+        let c = self.nine(self.0.len() - 1)?;
+        self.check(
+            c[2] == 0 && c[6].checked_add(c[7]) == Some(c[5]),
+            format_args!("counts {c:?}: expected block = 0 and killed + validMissed = finished"),
+        )?;
+        let slot = |i: usize| {
+            u32::try_from(c[i]).map_err(|_| self.error(format_args!("counts {c:?}: slot {i}")))
+        };
+        Ok(SchedulerCounts {
+            wave_enemies: slot(0)? as usize,
+            final_enemies: slot(1)? as usize,
+            spawned_enemies_cnt: slot(3)?,
+            spawned_waves_cnt: slot(4)?,
+            finished_enemies_cnt: slot(5)?,
+        })
+    }
+
     fn nine(&self, i: usize) -> Result<[i64; 9]> {
         let values = self.get(i)?.as_array();
         let ints = values.and_then(|v| v.iter().map(Value::as_i64).collect::<Option<Vec<_>>>());
@@ -362,42 +380,6 @@ impl Battle {
         Ok(start.seq() + 1..last.seq())
     }
 
-    /// The native nine-slot scheduler counts in the last field, projected to indices 0,1,3,4,5.
-    fn counts(&self, row: &Row) -> Result<SchedulerCounts> {
-        let c = row.nine(row.0.len() - 1)?;
-        // 2A36748-2A367F8: the exit of a harmful summoned enemy raises validMissed alone.
-        let finishes = self.rows("OnFinish").iter();
-        let summoned = finishes
-            .take_while(|finish| finish.seq() < row.seq())
-            .filter(|finish| finish.0.get(6) == Some(&json!(1)) && self.harmful_summon(finish))
-            .count() as i64;
-        row.check(
-            c[2] == 0 && c[6].checked_add(c[7]) == c[5].checked_add(summoned),
-            format_args!(
-                "counts {c:?}: expected block = 0 and killed + validMissed = finished + {summoned} summoned"
-            ),
-        )?;
-        let slot = |i: usize| {
-            u32::try_from(c[i]).map_err(|_| row.error(format_args!("counts {c:?}: slot {i}")))
-        };
-        Ok(SchedulerCounts {
-            wave_enemies: slot(0)? as usize,
-            final_enemies: slot(1)? as usize,
-            spawned_enemies_cnt: slot(3)?,
-            spawned_waves_cnt: slot(4)?,
-            finished_enemies_cnt: slot(5)?,
-        })
-    }
-
-    /// EnemyOptions of the unit of this row: isSummon, and not unharmful.
-    fn harmful_summon(&self, row: &Row) -> bool {
-        let mut created = self.rows("CreateEnemy").iter();
-        created
-            .find(|create| create.0.get(5) == row.0.get(5))
-            .and_then(|create| create.0.get(12))
-            .is_some_and(|options| options[0] == 0 && options[5] == 1)
-    }
-
     fn one(&self, kind: &str) -> Result<&Row> {
         match self.rows(kind) {
             [row] => Ok(row),
@@ -406,71 +388,11 @@ impl Battle {
     }
 }
 
-/// _DoSpawn 2A3C8AC-8EC and 2A3CAF4 put an enemy in the list of the wave if its action does not opt out and,
-/// on an extra route, only if that forces it in. Every action of a branch that can be this one must agree.
-fn spawn_delta(b: &Battle, out: &Row) -> Result<[i64; 9]> {
-    let created = b.rows("CreateEnemy").iter().rev();
-    let mut created = created.filter(|row| row.0.get(7) == Some(&json!(5)));
-    let mut routes = b.rows("routeIndex").iter();
-    let Some(create) = created.find(|row| row.0.get(5) == out.0.get(5)) else {
-        return Ok(SPAWN_DELTA);
-    };
-    let Some(route) = routes.find(|row| row.0.get(5) == create.0.get(8)) else {
-        return Ok(SPAWN_DELTA);
-    };
-    if *route.get(6)? == json!(false) {
-        return Ok(SPAWN_DELTA);
-    }
-    let (key, index) = (create.get(6)?, route.get(7)?);
-    let level = level(b.one("StartGame")?)?;
-    let branches = level["branches"].as_object().into_iter().flatten();
-    let list = |value: &Value, field: &str| value[field].as_array().cloned().unwrap_or_default();
-    let actions = branches.flat_map(|(_, branch)| list(branch, "phases"));
-    let actions = actions.flat_map(|phase| list(&phase, "actions"));
-    // ActionType SPAWN.
-    let actions: Vec<_> = actions
-        .filter(|a| a["actionType"] == 0 && a["key"] == *key && a["routeIndex"] == *index)
-        .collect();
-    route.check(
-        *route.get(6)? == json!(true)
-            && !actions.is_empty()
-            && actions.iter().all(|a| a["forceBlockWaveInBranch"] == false),
-        format_args!(
-            "expected an action of a branch with {key} on route {index}, none forced into the wave"
-        ),
-    )?;
-    Ok([0, 1, 0, 0, 0, 0, 0, 0, 0])
-}
-
-/// The classes of `allocate` that the scheduler makes for an enemy.
-const ENEMIES: [&str; 2] = ["Enemy", "PropLikeEnemy"];
-/// The coroutine of an enemy that another one summons, and where its two draws of the position
-/// (2A3E7D0, 2A3E950) return to. Those stand between its `spawnOut` and its end.
-const SUMMONS: &str = "SpawnSummonedEnemyTrackedInGameMode";
-const SUMMON_OFFSET: [u32; 2] = [0x2a3e7d4, 0x2a3e954];
-/// Where the draw of the delay returns to SummonEnemiesFollowMyRoute (32AEC34), which starts it.
-const SUMMON_DELAY: u32 = 0x32aec38;
-
-/// Whether BattleRandomWrapper.Range has drawn this number of randomImp for that caller.
-fn drawn_for(row: &Row, at: u32) -> bool {
-    row.kind() == "rng"
-        && row.0.get(5) == Some(&json!(0))
-        && row.0.get(10) == Some(&json!([format!("Range:{at}")]))
-}
-
-fn is_summon(row: &Row, states: [i64; 3]) -> bool {
-    row.kind() == "iterOut"
-        && row.0.get(7) == Some(&json!(SUMMONS))
-        && row.0.get(8..11) == Some(&states.map(|state| json!(state))[..])
-}
-
-fn spawn_return(before: &Row, row: &Row, expected: [i64; 9]) -> Result<()> {
-    let resumes = is_spawn_return(row)
-        && row.seq() == before.seq() + 1
-        && row.slice(9..12)? == json!([2, 1, "WaitForFixedUpdate"]);
-    let summoned = is_summon(row, [1, -1, 0]) && row.seq() == before.seq() + 5;
+fn spawn_return(before: &Row, row: &Row) -> Result<()> {
     row.check(
-        (resumes || summoned) && row.0[1..4] == before.0[1..4],
+        is_spawn_return(row)
+            && row.0[1..4] == before.0[1..4]
+            && row.slice(9..12)? == json!([2, 1, "WaitForFixedUpdate"]),
         format_args!(
             "expected the _DoSpawn resume 0 -> 2, return 1, WaitForFixedUpdate right after spawnOut seq {} in its battle, frame and phase",
             before.seq()
@@ -486,8 +408,8 @@ fn spawn_return(before: &Row, row: &Row, expected: [i64; 9]) -> Result<()> {
         })?;
     }
     row.check(
-        delta == expected,
-        format_args!("counts - spawnOut counts = {delta:?}, expected {expected:?}"),
+        delta == SPAWN_DELTA,
+        format_args!("counts - spawnOut counts = {delta:?}, expected {SPAWN_DELTA:?}"),
     )?;
     Ok(())
 }
@@ -555,12 +477,8 @@ fn read_run(reader: impl BufRead, first: usize, stages: &[&str]) -> Result<Vec<R
             buffs = buffs.max(row.num::<u32>(5)?);
         }
         let listed = row.num::<usize>(1)?.checked_sub(first);
-        let offset = SUMMON_OFFSET.iter().any(|&at| drawn_for(&row, at));
-        if let Some((i, before)) = spawn_out.take_if(|_| !offset) {
-            let expected = battles[i]
-                .as_ref()
-                .map_or(Ok(SPAWN_DELTA), |battle| spawn_delta(battle, &before));
-            if let Err(e) = expected.and_then(|delta| spawn_return(&before, &row, delta)) {
+        if let Some((i, before)) = spawn_out.take() {
+            if let Err(e) = spawn_return(&before, &row) {
                 battles[i] = Err(e);
             }
             if listed == Some(i) {
@@ -616,11 +534,8 @@ fn read_run(reader: impl BufRead, first: usize, stages: &[&str]) -> Result<Vec<R
 struct Spawn {
     frame: u32,
     key: String,
-    /// None for a runtime route, which only a summoned enemy has.
-    route_index: Option<usize>,
+    route_index: usize,
     position: (u32, u32),
-    /// EnemyOptions.unharmful, the first of them.
-    unharmful: bool,
 }
 
 // Deck generation visits the whole squad twice (27850A0), whether or not a member is deployed.
@@ -928,8 +843,6 @@ fn header(b: &Battle, input: Input) -> Result<(Header, &Row, &Row, GameResult)> 
 const MODIFIED: usize = 10;
 const HP: u32 = 0;
 const SP: u32 = 1;
-/// Modifier.DeltaType, field 11.
-const MINUS: u32 = 2;
 const CLEAR: &str = "ClearCharacterSp";
 /// FinishReason of a cast whose target is gone before its spell.
 const LOST: u32 = 3;
@@ -1235,18 +1148,6 @@ impl SkillCast<'_> {
         self.slot.str(10).ok() == Some(WRAPPER)
     }
 
-    /// Whether it still runs when the battle finishes: its timer has not gone down (268DEDC). Nothing tells
-    /// how long a wrapper lasts (306D824-850).
-    fn outlasts(&self, finish: &Row) -> bool {
-        if self.payment.is_none() {
-            return false;
-        }
-        let step = BattleController::new(0).delta_play_time_fp().raw_value();
-        let ran = step * (i64::from(finish.frame()) - i64::from(self.slot.frame()));
-        let longest = self.grants.values().copied().max();
-        self.buffs && (self.permanent || longest.is_some_and(|lifetime| lifetime > ran))
-    }
-
     /// Whether its ability takes effect itself, so that its end needs no more proof than the payment.
     fn strikes(&self) -> bool {
         !self.buffs && !self.wraps() && self.slot.str(10).ok() != Some(OWNER_ACTION)
@@ -1349,29 +1250,12 @@ fn selected_attack<'a>(
     } else {
         group.seq()
     };
-    // 268A328-50: neither ends if SwitchMode detaches both while they cast.
-    let gone = |id: &Value| {
-        let mut rows = b.rows("abilityIn").iter().filter(|r| r.seq() > after);
-        rows.find(|r| r.0.get(5) == Some(&json!("DoDetach")) && r.0.get(7) == Some(id))
-            .filter(|r| {
-                r.0.get(6) == Some(uid) && r.0.get(9..11) == Some(&[json!(0), json!(1)][..])
-            })
-            .filter(|r| in_battle(r))
-    };
-    let gone = gone(parent).zip(gone(child));
-    let gone = gone
-        .filter(|(own, sub)| own.at() == sub.at())
-        .map(|(own, _)| own);
     let ends = b.rows("castEnd");
     let next = ends.partition_point(|r| r.seq() <= after);
     let mut pair = ends[next..].iter().filter(|r| {
         r.0.get(6) == Some(uid) && r.0.get(5).is_some_and(|id| id == parent || id == child)
     });
-    let first = pair.next();
-    if gone.is_some_and(|gone| first.is_none_or(|end| gone.seq() < end.seq())) {
-        return Ok(true);
-    }
-    let (Some(first), Some(last)) = (first, pair.next()) else {
+    let (Some(first), Some(last)) = (pair.next(), pair.next()) else {
         return Ok(false);
     };
     let cut = first.get(5)? == child && first.num::<u32>(7)? == INTERRUPTED;
@@ -1465,15 +1349,8 @@ fn ending(b: &Battle, row: &Row, uid: u32, ability: u32) -> bool {
 
 /// RegisterReplacement attaches at once (2B67194) what a talent puts in the place of the next attack
 /// (2A82420), which CastToTarget then starts. The ability of a skill has been attached before. All three
-/// rows are of one instance or class. What a group selects next (30AB660) is no such attack.
+/// rows are of one instance or class.
 fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
-    let slots = slots_of(b, slot, 5);
-    let selected = slots.iter().find(|row| row.seq() > slot.seq());
-    if selected.is_some_and(|row| {
-        row.0.get(9..11) == Some(&[json!(["attack"]), json!("AbilitySelectableGroup")][..])
-    }) {
-        return false;
-    }
     let of = |row: &&Row, at: usize| row.0.get(at) == Some(&json!(ability));
     let before = b.rows("abilityIn").iter().rev();
     let mut before = before.filter(|row| row.seq() < slot.seq() && of(row, 7));
@@ -1492,37 +1369,6 @@ fn slots_of<'a>(b: &'a Battle, slot: &Row, at: usize) -> Vec<&'a Row> {
     let rows = rows.take_while(|row| row.frame() == slot.frame());
     rows.filter(|row| row.at() == slot.at() && row.0.get(5) == slot.0.get(at))
         .collect()
-}
-
-/// NextAtkAdditionSkill (2A6E7AC) attaches its ability right after the payment, and then the attack of the
-/// unit starts as it is.
-fn adds(b: &Battle, paid: &Row, slot: &Row) -> bool {
-    let attached = b.rows("abilityIn").iter().any(|row| {
-        row.seq() == paid.seq() + 1
-            && row.at() == paid.at()
-            && row.0.get(5) == Some(&json!("DoAttach"))
-            && row.0.get(6) == paid.0.get(5)
-            && (row.0.get(7..9)).is_some_and(|ids| ids.iter().all(Value::is_u64))
-            && row.0.len() == 12
-    });
-    let slots = slots_of(b, paid, 5);
-    let next = slots.iter().find(|row| row.seq() > paid.seq());
-    attached && next.is_some_and(|next| next.seq() == slot.seq())
-}
-
-/// Whether SwitchMode makes the unit leave its state between these rows, and then enter only that one again.
-fn restarts(b: &Battle, paid: &Row, until: &Row, uid: u32) -> bool {
-    let states = b.rows("state").iter();
-    let mut states = states
-        .filter(|s| s.seq() > paid.seq() && s.seq() < until.seq() && s.at() == paid.at())
-        .filter(|s| s.0.get(5) == Some(&json!(uid)));
-    let (left, entered) = (states.next(), states.next());
-    left.is_some_and(|left| {
-        left.0.get(7) == Some(&json!(-1))
-            && entered.map_or(left.0.get(6) == Some(&json!(4)), |entered| {
-                entered.0.get(6) == Some(&json!(-1)) && entered.0.get(7) == left.0.get(6)
-            })
-    })
 }
 
 /// TriggerWhenTakenDamageAbility never casts. OnTrigger (30A8D6C) calls OnCastOnTarget (2691904) for each
@@ -1582,14 +1428,7 @@ impl<'a> UnitSkill<'a> {
         ability: u32,
         enemy: bool,
     ) -> Result<()> {
-        // A skill can be the action alone. Within a group, that comes after it (2A62C4C).
-        let begun = self.cast.iter().any(|cast| cast.slot.at() == row.at());
-        let alone = row.str(10)? == GROUPED[0]
-            && !begun
-            && slots_of(b, row, 5)
-                .last()
-                .is_some_and(|last| last.seq() == row.seq());
-        if GROUPED.contains(&row.str(10)?) && !alone {
+        if GROUPED.contains(&row.str(10)?) {
             return self.join(row, uid, ability);
         }
         let cast = SkillCast {
@@ -1809,8 +1648,6 @@ impl<'a> UnitSkill<'a> {
                 && row.num::<u32>(7)? == INTERRUPTED
                 && (updates != 0 || row.str(9)? == row.str(11)?)
                 && interrupted_grant(b, row, uid, payment, in_battle)?.is_some_and(|time| {
-                    let permanent = time == Fp::from(-1).raw_value();
-                    let time = if permanent { INFINITY_TIME } else { time };
                     if updates == 0 {
                         time > 0 && left == time
                     } else {
@@ -1949,28 +1786,21 @@ impl<'a> UnitSkill<'a> {
                         _ => false,
                     }
             }
-            // ModifySp (31D6738): at the cap or at 0, only part of the change takes effect.
+            // ModifySp (31D6738): at the cap, only part of the grant takes effect.
             "ModifySp" => {
                 let amount: i64 = row.str(9)?.parse()?;
                 // NewSp takes it without a sign (29D1E38).
                 if amount < 0 {
                     return Err(unexplained(row));
                 }
-                let taken = row.num::<u32>(11)? == MINUS;
-                let amount = if taken { -amount } else { amount };
-                let over = if taken {
-                    before < 0 && after == 0
-                } else {
-                    before > after
-                };
                 let clamped = prior.checked_add(amount) == Some(before)
-                    && over
+                    && before > after
                     && prior.checked_add(delta) == Some(after);
                 node.num::<u32>(11)? == source
                     && receives(b, node, uid)?
-                    && [1, MINUS].contains(&row.num(11)?)
+                    && row.num::<u8>(11)? == 1
                     && applied == 1
-                    && if taken { delta <= 0 } else { delta >= 0 }
+                    && delta >= 0
                     && if self.written.is_none_or(|sp| sp.seq() < node.seq()) {
                         delta == 0 && amount > 0
                     } else {
@@ -2164,7 +1994,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let mut doubt = None;
     for row in merged(b, &kinds, &in_battle) {
         match row.kind() {
-            "allocate" if ENEMIES.contains(&row.str(6)?) => {
+            "allocate" if row.str(6)? == "Enemy" => {
                 enemies.insert(row.num::<u32>(5)?);
             }
             "OnRecycle" => {
@@ -2220,10 +2050,6 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     "expected its own successful cast in this step",
                 )?;
                 let unit = units.entry(row.num(5)?).or_default();
-                let paid = unit.replaced.filter(|(_, by)| by.is_none());
-                if paid.is_some_and(|(paid, _)| adds(b, paid, row)) {
-                    unit.replaced = None;
-                }
                 unit.slots.insert(row.num(7)?, row);
             }
             // An ability in no slot that nothing else casts is that of a skill. The attack of a
@@ -2244,8 +2070,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     d.at() == row.at() && d.seq() > row.seq() && d.num::<u32>(10).ok() == Some(uid)
                 });
                 let starts = if calls.within(row, uid, ability)?
-                    || deployed
-                        && [GROUPED[0], "PassiveBuffAbility", "MeleeAttack"].contains(&row.str(10)?)
+                    || deployed && [GROUPED[0], "MeleeAttack"].contains(&row.str(10)?)
                 {
                     units.entry(uid).or_default().called.push(ability);
                     true
@@ -2334,11 +2159,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
             "sp52" => {
                 let digits = row.str(6)?.trim_start_matches("0x");
                 let unit = units.entry(row.num(5)?).or_default();
-                unit.sp = [
-                    unit.sp[1],
-                    unit.sp[2],
-                    u64::from_str_radix(digits, 16)? as i64,
-                ];
+                unit.sp = [unit.sp[1], unit.sp[2], i64::from_str_radix(digits, 16)?];
                 unit.written = Some(row);
             }
             // 303C144: a zero-lifetime grant ends during OnStart, before add54 can observe it.
@@ -2363,7 +2184,13 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                                 && a.str(5).ok() == Some("DoAttach")
                                 && a.num::<u32>(6).ok() == Some(uid)
                         })
-                        && restarts(b, paid, row, uid)
+                        && b.rows("state").iter().any(|s| {
+                            s.seq() > paid.seq()
+                                && s.seq() < row.seq()
+                                && s.at() == paid.at()
+                                && s.num::<u32>(5).ok() == Some(uid)
+                                && s.0.get(6..8) == Some(&[json!(4), json!(-1)][..])
+                        })
                     {
                         unit.replaced = None;
                     }
@@ -2397,9 +2224,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
     let unregistered = replaced.filter(|(_, by)| by.is_none());
     let first = unregistered.min_by_key(|(paid, _)| paid.seq());
     first.map_or(Ok(()), |(paid, _)| Err(unexplained(paid)))?;
-    let finish = b.one("FinishGame")?;
     let casts = units.values().filter_map(|unit| unit.cast.as_ref());
-    let casts = casts.filter(|cast| !cast.outlasts(finish));
     let first = casts.min_by_key(|cast| cast.slot.seq());
     let error = first.map(|cast| cast.slot.error("the cast of a skill does not end"));
     error.or(doubt).map_or(Ok(records), Err)
@@ -2453,18 +2278,6 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
     for r in b.rows("buff56") {
         if r.str(5)? == "OnFinish" {
             finished.insert(r.num::<u32>(6)?, r);
-        }
-    }
-    // Those of loading that have not ended yet. Their numbers wrap below that of the last one, as in
-    // `BattleController::record`.
-    let start = b.rows("StartGame").first().map_or(0, Row::seq);
-    let mut loaded = HashMap::new();
-    for row in merged(b, &["add54", "mark54"], |row| row.seq() < start) {
-        let id = row.num::<u32>(5)?;
-        if row.kind() == "add54" {
-            loaded.insert(id, Some(row.num::<u32>(6)?));
-        } else {
-            loaded.remove(&id);
         }
     }
     for row in merged(b, &["add54", "mark54", "node56", "buff56"], in_battle) {
@@ -2521,11 +2334,7 @@ fn buff_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
             })?);
             continue;
         }
-        let target = if native <= b.buffs {
-            loaded.get_mut(&native)
-        } else {
-            targets.get_mut(&buff)
-        };
+        let target = targets.get_mut(&buff);
         let target =
             target.ok_or_else(|| row.error(format_args!("buff {native} without add54")))?;
         if let Some(uid) = target.take() {
@@ -2633,37 +2442,6 @@ fn draws_hit(b: &Battle, draw: &Row) -> bool {
     })
 }
 
-/// The draws for the delay and the position of a summoned enemy: BattleRandomWrapper.Range in the node that
-/// starts its coroutine, and in that coroutine after its `spawnOut`.
-fn summons(b: &Battle, draw: &Row) -> bool {
-    if drawn_for(draw, SUMMON_DELAY) {
-        let nodes = b.rows("node57");
-        let node = nodes[..nodes.partition_point(|row| row.seq() < draw.seq())].last();
-        let mut starts = b.rows("iterOut").iter();
-        let during = |kind: &str, node: &Row| {
-            let mut rows = b.rows(kind).iter();
-            let name = node.0.get(5..7);
-            rows.find(|r| node.seq() < r.seq() && r.seq() < draw.seq() && r.0.get(5..7) == name)
-        };
-        let node = node.filter(|node| {
-            node.at() == draw.at()
-                && during("gate57", node).is_some_and(|gate| gate.0.get(8) == Some(&json!(1)))
-                && during("return57", node).is_none()
-        });
-        return node.is_some_and(|node| node.str(7).ok() == Some("SummonEnemiesFollowMyRoute"))
-            && starts.any(|row| {
-                row.seq() == draw.seq() + 2 && row.at() == draw.at() && is_summon(row, [0, 1, 1])
-            });
-    }
-    let at = SUMMON_OFFSET.iter().position(|&at| drawn_for(draw, at));
-    at.is_some_and(|at| {
-        let mut outs = b.rows("spawnOut").iter();
-        let seq = draw.seq() - 1 - 2 * at as u64;
-        outs.any(|out| out.seq() == seq && out.at() == draw.at())
-            && (b.spawn_returns.iter()).any(|row| row.seq() == seq + 5)
-    })
-}
-
 /// The draws of `randomImp`, the stream 0 of the probe. The simulator has no use for the numbers of
 /// `randomTrivial` (1), and its rows of the enemies show those of the map (2). Every method of the
 /// stream takes its number from one `Sample`, whose row shows its slot and the next: 0, then 1 to 55 in
@@ -2729,15 +2507,6 @@ fn draw_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records>
                 }
             }
         }
-        // The simulator records only what Dice draws.
-        let value_row = rng.get(i + 1).filter(|next| {
-            next.seq() == row.seq() + 1
-                && next.at() == row.at()
-                && next.0.get(5..7) == Some(&[json!(0), json!("NextDouble")][..])
-        });
-        if value_row.is_some() && summons(b, row) {
-            continue;
-        }
         let consumer = match row.get(10)?.get(0).and_then(Value::as_str) {
             // The call in Nodes.Evade.Execute (31D8D70).
             Some("Dice:52268476") => "evade",
@@ -2780,7 +2549,7 @@ fn spawn_records(
             continue;
         }
         match row.str(6)? {
-            class if ENEMIES.contains(&class) => {
+            "Enemy" => {
                 let uid: u32 = row.num(5)?;
                 row.check(
                     enemies.insert(uid),
@@ -2788,16 +2557,6 @@ fn spawn_records(
                 )?;
             }
             "Character" | "PreviewCursor" => {
-                records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
-            }
-            // _BuildAtInternal (2B5ED40) then presets it in the same step.
-            "Trap" => {
-                let mut presets = b.rows("preset").iter();
-                let own = |preset: &Row| preset.0.get(5..7) == row.0.get(5..7);
-                row.check(
-                    presets.any(|p| p.seq() > row.seq() && p.at() == row.at() && own(p)),
-                    "expected the preset of the trap in its step",
-                )?;
                 records.push(row.record(Event::Allocate { uid: row.num(5)? })?)
             }
             class if PROJECTILES.contains(&class) => {
@@ -2821,19 +2580,13 @@ fn spawn_records(
     let mut levels = HashSet::new();
     for row in b.rows("routeIndex") {
         let (id, index): (i64, usize) = (row.num(5)?, row.num(7)?);
-        let extra = row.get(6)?.as_bool();
         row.check(
-            extra.is_some() && !routes.contains_key(&id) && levels.insert((extra, index)),
-            "routeIndex must map a unique route to a unique index of the level or extra routes",
+            row.get(6)? == &json!(false) && !routes.contains_key(&id) && levels.insert(index),
+            "routeIndex must map a unique route to a unique non-extra level index",
         )?;
         routes.insert(id, index);
     }
 
-    let returns = b.rows("spawnOut").iter().zip(&b.spawn_returns);
-    let summoned: HashSet<_> = returns
-        .filter(|(_, after)| after.0.get(7) == Some(&json!(SUMMONS)))
-        .map(|(out, _)| out.num::<u32>(5))
-        .collect::<Result<_>>()?;
     let mut order = Vec::new();
     let mut inner = HashMap::new();
     let mut outer = HashMap::new();
@@ -2842,17 +2595,9 @@ fn spawn_records(
         let (key, route, position) = (row.str(6)?, row.num::<i64>(8)?, row.words(9)?);
         match row.num::<i64>(7)? {
             5 => {
-                let route_index = routes.get(&route).copied();
-                row.check(
-                    route_index.is_some() != summoned.contains(&uid),
-                    format_args!("unmapped route {route}, or a summoned enemy on one of the level"),
-                )?;
-                // EnemyOptions.isSummon, which both ways to its coroutine set (2A3E494, 2A3E6BC).
-                row.check(
-                    route_index.is_some()
-                        || row.0.get(12).and_then(|options| options.get(5)) == Some(&json!(1)),
-                    "expected the options of a summoned enemy",
-                )?;
+                let route_index = *routes
+                    .get(&route)
+                    .ok_or_else(|| row.error(format_args!("unmapped route {route}")))?;
                 row.check(!spawns.contains_key(&uid), "duplicate uid")?;
                 row.check(
                     enemies.contains(&uid),
@@ -2866,8 +2611,6 @@ fn spawn_records(
                         key: key.into(),
                         route_index,
                         position,
-                        unharmful: row.0.get(12).and_then(|options| options.get(0))
-                            == Some(&json!(1)),
                     },
                 );
                 inner.insert(uid, row);
@@ -2880,9 +2623,9 @@ fn spawn_records(
                     (
                         spawn.frame,
                         spawn.key.as_str(),
-                        spawn.route_index.map(|index| index as i64),
+                        spawn.route_index as i64,
                         spawn.position,
-                    ) == (row.frame(), key, Some(route), position)
+                    ) == (row.frame(), key, route, position)
                         && inner[&uid].at() == row.at()
                         && outer.insert(uid, row).is_none(),
                     "expected one matching 6-argument CreateEnemy",
@@ -2891,7 +2634,7 @@ fn spawn_records(
             n => return Err(row.error(format_args!("arity {n}"))),
         }
     }
-    if outer.len() + summoned.len() != spawns.len() || spawns.len() != enemies.len() {
+    if outer.len() != spawns.len() || spawns.len() != enemies.len() {
         return Err(format!(
             "{} CreateEnemy pairs for {} of {} Enemy allocations",
             outer.len(),
@@ -2931,12 +2674,8 @@ fn spawn_records(
         .into());
     }
     for ((row, after), uid) in spawn_outs.iter().zip(&b.spawn_returns).zip(&order) {
-        let create = if summoned.contains(uid) {
-            inner.get(uid)
-        } else {
-            outer.get(uid)
-        };
-        let create = create
+        let create = outer
+            .get(uid)
             .ok_or_else(|| row.error(format_args!("expected the CreateEnemy pair of uid {uid}")))?;
         row.check(
             row.num::<u32>(5)? == *uid && create.at() == row.at() && create.seq() < row.seq(),
@@ -2946,15 +2685,12 @@ fn spawn_records(
             ),
         )?;
         let spawn = &spawns[uid];
-        let Some(route_index) = spawn.route_index else {
-            continue;
-        };
         records.push(after.record(Event::Spawn {
             uid: *uid,
             prefab_key: spawn.key.clone(),
-            route_index,
+            route_index: spawn.route_index,
             position: spawn.position,
-            counts: b.counts(after)?,
+            counts: after.counts()?,
         })?);
     }
 
@@ -3001,12 +2737,8 @@ fn finish_records(b: &Battle, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
             records.push(finish.record(Event::Death {
                 uid,
                 position,
-                counts: b.counts(finish)?,
+                counts: finish.counts()?,
             })?);
-            continue;
-        }
-        // 2B8D194: it takes no life, and nothing hears of its exit.
-        if spawns[&uid].unharmful {
             continue;
         }
         let change = changes
@@ -3026,7 +2758,7 @@ fn finish_records(b: &Battle, spawns: &HashMap<u32, Spawn>) -> Result<Records> {
         records.push(after.record(Event::Finish {
             uid,
             position,
-            counts: b.counts(after)?,
+            counts: after.counts()?,
             life,
         })?);
     }
@@ -3049,7 +2781,7 @@ fn recycle_records(b: &Battle, start: &Row, spawns: &HashMap<u32, Spawn>) -> Res
             last < row.seq()
                 && row.seq() < after.seq()
                 && row.at() == after.at()
-                && ENEMIES.contains(&after.str(7)?),
+                && after.str(7)? == "Enemy",
             format_args!(
                 "expected OnRecycle seq {} then _OnEnemyRecycled for an Enemy",
                 row.seq()
@@ -3071,7 +2803,7 @@ fn recycle_records(b: &Battle, start: &Row, spawns: &HashMap<u32, Spawn>) -> Res
         )?;
         records.push(after.record(Event::Recycle {
             uid,
-            counts: b.counts(after)?,
+            counts: after.counts()?,
         })?);
     }
     Ok(records)
@@ -3135,7 +2867,7 @@ fn project(b: &Battle, input: Input) -> Result<Trace> {
     records.push(end.record(Event::FinishGame {
         result,
         life: end.life(7)?,
-        counts: b.counts(end)?,
+        counts: end.counts()?,
     })?);
 
     // Stable: a damage and its cancel share one row.
@@ -3574,9 +3306,7 @@ mod tests {
         let counts = [i64::MAX, 0, 0, 0, 0, 0, 0, 0, 0];
         let before = row(json!([1, 0, 1, 1, "spawnOut", 7, counts]));
         let after = resume(2, [i64::MIN, 1, 0, 0, 0, 0, 0, 0, 0]);
-        let error = spawn_return(&before, &after, SPAWN_DELTA)
-            .unwrap_err()
-            .to_string();
+        let error = spawn_return(&before, &after).unwrap_err().to_string();
         assert!(
             error.contains("seq 2 iterOut") && error.contains("overflow"),
             "{error}"
@@ -3623,66 +3353,35 @@ mod tests {
         );
     }
 
-    /// 120-r1a.8 #687250 and #953975: _DoSpawn 2A3C8AC-8EC and 2A3CAF4 keep the enemy of a branch out of the
-    /// wave, unless its action forces it in.
+    /// 120-r1a.8 #687250 and #953975: only an extra route tells the enemy of a branch, which _DoSpawn keeps out
+    /// of the wave (2A3C8AC-8EC, 2A3CAF4), wherever its row is.
     #[test]
-    fn an_enemy_of_a_branch_counts_only_in_the_final_list() {
-        const LEVEL: &str = "Activities/ACT21side/level_act21side_05";
-        let run = |level: &str, route: &str, key: &str, wave: i64| {
-            let index = route.rsplit(',').next().unwrap();
-            let rows = format!(
-                r#"[1,0,0,"pre","StartGame","{level}",1,0,"0"]
-[2,0,0,"pre","routeIndex",0,{},0]
-[3,0,0,"pre","routeIndex",25,{route}]
-[4,0,1,7,"allocate",1908,"Enemy"]
-[5,0,1,7,"foot",1908,0,0,[0,0]]
-[6,0,1,7,"CreateEnemy",1908,"{key}",5,25,[0,0]]
-[7,0,1,7,"CreateEnemy",1908,"{key}",6,{index},[0,0]]
-[8,0,1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]]
-[9,0,1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]]"#,
-                !route.starts_with("true"),
+    fn an_enemy_of_a_branch_is_refused() {
+        let run = |extra: bool, late: bool, wave: i64| {
+            let route = format!(r#"0,"pre","routeIndex",25,{extra},0"#);
+            let wave = format!(
+                r#"1,7,"iterOut",0,4,"_DoSpawn",0,2,1,"WaitForFixedUpdate",[{wave},13,0,44,0,31,31,0,0]"#
             );
-            let battle = read_run(rows.as_bytes(), 0, &["a"])?.remove(0)?;
+            let mut rows = vec![
+                r#"0,"pre","StartGame","Activities/ACT21side/level_act21side_05",1,0,"0""#,
+                &*route,
+                r#"1,7,"allocate",1908,"Enemy""#,
+                r#"1,7,"foot",1908,0,0,[0,0]"#,
+                r#"1,7,"CreateEnemy",1908,"enemy_1283_sgkill",5,25,[0,0]"#,
+                r#"1,7,"CreateEnemy",1908,"enemy_1283_sgkill",6,0,[0,0]"#,
+                r#"1,7,"spawnOut",1908,[12,12,0,44,0,31,31,0,0]"#,
+                &*wave,
+            ];
+            if late {
+                rows[1..].rotate_left(1);
+            }
+            let battle = read_run(numbered(&rows).as_bytes(), 0, &["a"])?.remove(0)?;
             spawn_records(&battle, |row| row.frame() > 0, &mut HashMap::new())
         };
-        let error = |level: &str, route: &str, key: &str, wave: i64| {
-            run(level, route, key, wave).err().map(|e| e.to_string())
-        };
-        let (enemy, other) = ("enemy_1283_sgkill", "enemy_1000_gopro");
-        let records = run(LEVEL, "true,0", enemy, 12).unwrap();
-        assert!(records.iter().any(|(_, record)| matches!(
-            &record.event,
-            Event::Spawn { uid: 1908, route_index: 0, counts, .. }
-                if (counts.wave_enemies, counts.final_enemies) == (12, 13)
-        )));
-        assert!(run(LEVEL, "false,1", enemy, 13).is_ok());
-        let forced = "Obt/Roguelike/ro4/level_rogue4_b-7";
-        for (level, route, key, wave, expected) in [
-            (LEVEL, "true,0", enemy, 13, "counts - spawnOut"),
-            (LEVEL, "false,1", enemy, 12, "counts - spawnOut"),
-            (
-                LEVEL,
-                "true",
-                enemy,
-                12,
-                "seq 3 routeIndex: missing field 7",
-            ),
-            (LEVEL, "true,0", other, 12, "expected an action of a branch"),
-            (LEVEL, "true,1", enemy, 12, "expected an action of a branch"),
-            (
-                forced,
-                "true,20",
-                "enemy_1430_lrrook",
-                12,
-                "expected an action of a branch",
-            ),
-        ] {
-            let error = error(level, route, key, wave).unwrap_or_default();
-            assert!(error.contains(expected), "{expected}\n{error}");
-        }
-        // The probe's row of a route can be cut short.
-        let error = error(LEVEL, "0", enemy, 13).unwrap_or_default();
-        assert!(error.contains("seq 3 routeIndex"), "{error}");
+        assert!(run(false, false, 13).is_ok());
+        let mut accepted = vec![(false, 12), (false, 13), (true, 12), (true, 13)];
+        accepted.retain(|&(late, wave)| run(true, late, wave).is_ok());
+        assert_eq!(accepted, []);
     }
 
     /// The trace text between `start` and `finish_game` of a battle that ends on `frame`.
@@ -3848,6 +3547,15 @@ mod tests {
         // The same call without a change has nothing to describe.
         let unchanged = full.replace("0x8888800", "0x0");
         assert_eq!(projected(1819, &[&unchanged]).unwrap(), "F 1819\n");
+    }
+
+    /// The rows of battle 0, numbered from 1.
+    fn numbered(rows: &[&str]) -> String {
+        let lines = rows.iter().enumerate();
+        let lines: Vec<_> = lines
+            .map(|(at, row)| format!("[{},0,{row}]", at + 1))
+            .collect();
+        lines.join("\n")
     }
 
     /// 71-p54c battle 0: Spot casts its skill at F965, which ends as a cast at F966 and as a buff at
@@ -4574,10 +4282,7 @@ mod tests {
             r#"[164768,3,3116,7,"castEnd",228,472,0,0,"0",1,"0"]"#,
         ];
         assert!(projected(3116, &rows).unwrap().contains("cast_end 472"));
-        refused(
-            &[rows[0], rows[2]],
-            "ability 228 of uid 472 ends without a payment",
-        );
+        refused(&[rows[0], rows[2]], "without its group");
     }
 
     #[test]
@@ -4701,9 +4406,9 @@ mod tests {
         refused(&nested, "ends without the add54");
     }
 
-    /// 120-r2b.7: a permanent grant whose OnStart switches the mode cuts the cast that brings it.
+    /// 120-r2b.7: the cast that brings a permanent grant ends with none of its time.
     #[test]
-    fn a_permanent_grant_can_interrupt_its_cast() {
+    fn a_permanent_grant_that_interrupts_its_cast_is_refused() {
         let rows = [
             r#"[1028500,7,3252,7,"sp52",1217,"0x5000000000"]"#,
             r#"[1028501,7,3252,7,"castSlot",1217,0,155,26,[],"ActiveBuffAbility"]"#,
@@ -4713,34 +4418,16 @@ mod tests {
             r#"[1028565,7,3253,7,"castEnd",155,1217,1,0,"773093970114560",1,"773093970114560"]"#,
             r#"[1028574,7,3253,7,"add54",1,1217,1217,"huang_s_2_switch","huang_s_2_switch","-4294967296","-4294967296",1,1217]"#,
         ];
-        assert_eq!(
-            projected(3253, &rows).unwrap(),
-            "F 3252\n7 skill 1217 343597383680\n\
-             F 3253\n7 cast_end 1217 1 773093970114560 773093970114560\n\
-             7 buff_on 1217 1 1217 huang_s_2_switch\n"
-        );
-        refused(&rows[..6], "ends without the add54");
-        for (at, from, to) in [
-            (&[4, 6][..], "-4294967296", "-8589934592"),
-            (&[4], "OnStart", "OnEnable"),
-            (&[5], "155,1217,1", "155,1217,0"),
-            (&[5], "773093970114560", "64281344000"),
-            (&[6], "1,1217]", "1,1218]"),
-        ] {
-            let mut other = rows.map(String::from);
-            for &i in at {
-                other[i] = rows[i].replace(from, to);
-                assert_ne!(other[i], rows[i]);
-            }
-            refused(
-                &other.each_ref().map(String::as_str),
-                "ends without the add54",
-            );
-        }
-        let mut other = rows;
-        let nothing = rows[5].replace(r#"114560",1,"#, r#"114560",0,"#);
-        other[5] = &nothing;
-        refused(&other, "seq 1028565 castEnd: expected the end of a cast");
+        refused(&rows, "ends without the add54");
+    }
+
+    /// FinishIfNot (268B92C) returns 0 if there was nothing to end.
+    #[test]
+    fn a_cast_end_that_ends_nothing_is_refused() {
+        let mut rows = SKILL;
+        let nothing = SKILL[5].replace(r#"344000",1,"#, r#"344000",0,"#);
+        rows[5] = &nothing;
+        refused(&rows, "seq 46454 castEnd: expected the end of a cast");
     }
 
     #[test]
@@ -5074,9 +4761,10 @@ mod tests {
         assert_eq!(wrong, [""; 0]);
     }
 
-    /// ModifySp (31D6738) takes SP too, at 0 only what there is (120-r1a.8 #687746 and #687832).
+    /// 120-r1a.8 #687746 and #687832. The last write is within 0 and the maximum (27BDE5C), only one before it
+    /// can be below.
     #[test]
-    fn a_node_may_take_sp_down_to_zero() {
+    fn a_node_that_takes_sp_is_refused() {
         let rows = [
             r#"[687740,8,30,3,"sp52",1598,"0x300000000"]"#,
             r#"[687747,8,31,3,"node57",687746,0,"ModifySp",15,1,63,1599,1598]"#,
@@ -5091,44 +4779,25 @@ mod tests {
             r#"[687836,8,34,3,"sp52",1598,"0x0"]"#,
             r#"[687837,8,34,3,"damage",1598,"429496729600","0",1602,"4294967296",1,2,0,0,"4294967296","4294967296",1,"0",0,"429496729600","0"]"#,
         ];
-        assert_eq!(projected(31, &rows).unwrap(), "F 31\n");
-        assert_eq!(projected(34, &empty).unwrap(), "F 34\n");
+        let below = empty[4].replace(r#"1,"0",0"#, r#"1,"-4294967296",0"#);
+        let below = [empty[0], empty[1], empty[2], &below];
+        let written = [(31, &rows[..]), (34, &empty), (34, &below)]
+            .map(|(at, rows)| projected(at, rows).ok());
+        assert_eq!(written, [const { None::<String> }; 3]);
         let damage = "damage: target type 1";
-        let wrong = [
-            unrefused(
-                &rows,
-                &[
-                    (3..4, ",1,2,0,0", ",1,1,0,0", damage),
-                    (3..4, r#""-4294967296""#, r#""4294967296""#, damage),
-                    (3..4, r#""-4294967296""#, r#""0""#, damage),
-                    (2..3, "0x2", "0x1", damage),
-                    (1..2, "1599,1598", "1598,1598", damage),
-                    // NewSp takes the amount without a sign (29D1E38).
-                    (
-                        3..4,
-                        r#"1599,"4294967296""#,
-                        r#"1599,"-9223372036854775808""#,
-                        damage,
-                    ),
-                ],
-            ),
-            unrefused(
-                &empty,
-                &[
-                    (3..4, "0x0", "0x100000000", damage),
-                    (2..3, "0xffffffff", "0xfffffffe", damage),
-                    (3..4, r#""sp52""#, r#""gone""#, damage),
-                    (4..5, r#"1,"0",0"#, r#"1,"-4294967296",0"#, damage),
-                ],
-            ),
-        ];
-        assert_eq!(wrong.concat(), [""; 0]);
+        refused(&rows, damage);
+        let negative = rows[3].replace(
+            r#"1599,"4294967296",1,2"#,
+            r#"1599,"-9223372036854775808",1,2"#,
+        );
+        refused(&[rows[0], rows[1], rows[2], &negative], damage);
     }
 
-    /// NextAtkAdditionSkill (2A6E7AC) attaches an ability beside the attack, which stays (120-r2a.7).
+    /// Neither an ability that a payment attaches beside the attack (2A6E7AC, 120-r2a.7), whichever it is, nor
+    /// one that restarts another state than the attack (120-r2a.5) is told apart from any other.
     #[test]
-    fn a_skill_may_add_an_ability_to_the_next_attack() {
-        let rows = [
+    fn a_payment_for_another_attachment_is_refused() {
+        let adds = [
             r#"[927819,7,2370,3,"sp52",1326,"0x900000000"]"#,
             r#"[928022,7,2393,3,"sp52",1326,"0x0"]"#,
             r#"[928023,7,2393,3,"damage",1326,"7086696038400","0",1326,"38654705664",1,2,0,0,"38654705664","38654705664",1,"-38654705664",0,"7086696038400","0"]"#,
@@ -5139,30 +4808,21 @@ mod tests {
             r#"[928364,7,2428,7,"abilityIn","DoDetach",1326,149,38,0,0,"0"]"#,
             r#"[928365,7,2428,7,"castEnd",152,1326,0,0,"7229865984",1,"7229865984"]"#,
         ];
-        assert_eq!(
-            projected(2428, &rows).unwrap(),
-            "F 2393\n3 skill 1326 38654705664\n3 cast 1326 1319 12240656384\n\
-             F 2408\n7 effect 1326 1319\n\
-             F 2428\n7 cast_end 1326 0 7229865984 7229865984\n"
-        );
-        let unpaid = "seq 928023 damage: target type 1";
-        let wrong = unrefused(
-            &rows,
-            &[
-                (3..4, r#""abilityIn""#, r#""gone""#, unpaid),
-                (3..4, "DoAttach", "DoDetach", unpaid),
-                (3..4, "1326,149", "1327,149", unpaid),
-                (3..4, "928024,7,2393", "928027,7,2393", unpaid),
-                (3..4, "2393,3", "2393,5", unpaid),
-                (4..6, "2393,3", "2393,5", unpaid),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
-        let short = r#"[928024,7,2393,3,"abilityIn","DoAttach",1326]"#;
-        refused(
-            &[&rows[..3], &[short], &rows[4..]].concat(),
-            "damage: target type 1",
-        );
+        let restarts = [
+            r#"[514205,5,2961,3,"sp52",792,"0x1e00000000"]"#,
+            r#"[514206,5,2961,3,"sp52",792,"0x0"]"#,
+            r#"[514207,5,2961,3,"damage",792,"9448928051200","0",792,"128849018880",1,2,0,0,"128849018880","128849018880",1,"-128849018880",0,"9448928051200","0"]"#,
+            r#"[514208,5,2961,3,"abilityIn","DoAttach",792,221,65,0,0,"0"]"#,
+            r#"[514216,5,2961,3,"state",792,2,-1]"#,
+            r#"[514217,5,2961,3,"state",792,-1,2]"#,
+            r#"[514224,5,2961,3,"add54",1,792,792,"pinecn_s_2[a]","pinecn_s_2[a]","85899345920","85899345920",1,792]"#,
+        ];
+        let other = adds[3].replace("149,38", "152,999");
+        let other = [&adds[..3], &[&*other], &adds[4..]].concat();
+        let written = [&adds[..], &other, &restarts].map(|rows| projected(9999, rows).ok());
+        assert_eq!(written, [const { None::<String> }; 3]);
+        refused(&adds, "seq 928023 damage: target type 1");
+        refused(&restarts, "seq 514207 damage: target type 1");
     }
 
     /// AppearSkill (2A4ED10) casts an attack as its unit is deployed, and takes no SP (120-r2b.4).
@@ -5185,6 +4845,13 @@ mod tests {
         ] {
             assert!(run(&[slot, &other, end]).unwrap_err().contains(unpaid));
         }
+        // 120-r2a.7: a passive.
+        let passive = [
+            r#"[961061,7,4380,5,"castSlot",1391,0,253,72,[],"PassiveBuffAbility"]"#,
+            r#"[961062,7,4380,5,"deploy",2147483850,0,[2,7],1,0,1391,"Character",[0,0,0,1056964608,1065353216,1065353216]]"#,
+            r#"[961125,7,4381,7,"castEnd",253,1391,0,0,"0",1,"0"]"#,
+        ];
+        refused(&passive, "ability 253 of uid 1391 ends without a cast");
     }
 
     /// 120-r2a.6: RangedHeal is a Heal, and as a skill it pays like one.
@@ -5240,9 +4907,9 @@ mod tests {
         assert_eq!(wrong, [""; 0]);
     }
 
-    /// 120-r1b.9: a skill can be a target action alone, without a buff and a group.
+    /// 120-r1b.9: a target action without a buff and a group.
     #[test]
-    fn a_target_action_alone_can_be_a_skill() {
+    fn a_target_action_alone_is_refused() {
         let rows = [
             r#"[949068,9,3211,3,"sp52",1723,"0x2200000000"]"#,
             r#"[953355,9,3255,5,"castSlot",1723,0,224,49,[],"AnimatedActionToTargetAbility"]"#,
@@ -5251,20 +4918,7 @@ mod tests {
             r#"[955919,9,3281,7,"effect",224,1723,1676]"#,
             r#"[958499,9,3305,7,"castEnd",224,1723,0,0,"6656",1,"0"]"#,
         ];
-        assert_eq!(
-            projected(3305, &rows).unwrap(),
-            "F 3255\n5 skill 1723 146028888064\nF 3281\n7 effect 1723 1676\n\
-             F 3305\n7 cast_end 1723 0 6656 0\n"
-        );
-        refused(
-            &[&rows[..2], &rows[4..]].concat(),
-            "ability 224 of uid 1723 ends without a payment",
-        );
-        let group = r#"[953356,9,3255,5,"castSlot",1723,0,226,50,[],"AbilityParallelGroup"]"#;
-        refused(
-            &[&rows[..2], &[group], &rows[2..]].concat(),
-            "ability 224 of uid 1723 casts without its group",
-        );
+        refused(&rows, "ability 224 of uid 1723 casts without its group");
     }
 
     /// 120-r1a.2: the attack that a random group chooses can be a group, whose children start first.
@@ -5327,10 +4981,11 @@ mod tests {
         refused(&rows, "casts, expected its replaced attack to be Some(165)");
     }
 
-    /// SwitchMode detaches a selected attack that still casts, which then never ends (120-r2a.5).
+    /// SwitchMode detaches a selected attack that still casts (120-r2a.5), or attaches it in the same step
+    /// (120-r2b.8).
     #[test]
-    fn a_selected_attack_can_go_with_its_mode() {
-        let rows = [
+    fn a_selected_attack_that_switches_with_its_mode_is_refused() {
+        let gone = [
             r#"[506891,5,2223,3,"castSlot",760,1,150,37,[],"RangedAttackWithExtraActions"]"#,
             r#"[506892,5,2223,3,"cast",150,"RangedAttackWithExtraActions",760,768,0,1,2223,"10932643839"]"#,
             r#"[506893,5,2223,3,"castSlot",760,1,148,39,["attack"],"AbilitySelectableGroup"]"#,
@@ -5338,21 +4993,19 @@ mod tests {
             r#"[507729,5,2298,3,"abilityIn","DoDetach",760,148,39,0,1,"351416321"]"#,
             r#"[507731,5,2298,3,"abilityIn","DoDetach",760,150,37,0,1,"351416321"]"#,
         ];
-        assert!(projected(2298, &rows).unwrap().contains("7 effect 760 768"));
-        let missing = "group attack without a child cast in this step";
-        let wrong = unrefused(
-            &rows,
-            &[
-                (4..5, r#""abilityIn""#, r#""gone""#, missing),
-                (5..6, r#""abilityIn""#, r#""gone""#, missing),
-                (5..6, "37,0,1", "37,0,0", missing),
-                (4..5, "39,0,1", "39,1,1", missing),
-                (5..6, "2298,3", "2298,5", missing),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
-        let end = r#"[507700,5,2290,7,"castEnd",150,760,0,0,"0",1,"0"]"#;
-        refused(&[&rows[..4], &[end], &rows[4..]].concat(), missing);
+        let attached = [
+            r#"[1107841,8,2268,3,"abilityIn","DoAttach",1391,109,24,0,0,"8160441344"]"#,
+            r#"[1107843,8,2268,3,"abilityIn","DoAttach",1391,111,22,0,0,"0"]"#,
+            r#"[1107849,8,2268,3,"castSlot",1391,0,111,22,[],"RangedAttack"]"#,
+            r#"[1107852,8,2268,3,"cast",111,"RangedAttack",1391,1395,1,1,2268,"12025908224"]"#,
+            r#"[1107853,8,2268,3,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
+            r#"[1108126,8,2293,7,"effect",111,1391,1395]"#,
+            r#"[1108762,8,2352,7,"castEnd",109,1391,0,0,"11264",1,"12025908224"]"#,
+            r#"[1108763,8,2352,7,"castEnd",111,1391,0,0,"11264",1,"12025908224"]"#,
+        ];
+        for rows in [&gone[..], &attached] {
+            refused(rows, "group attack without a child cast in this step");
+        }
     }
 
     /// 120-r2a.6 and 120-r2b.6: two more nodes cast, at others or with a parallel group.
@@ -5393,9 +5046,9 @@ mod tests {
         refused(&rows, "seq 278798 rng: a draw for something");
     }
 
-    /// SummonEnemiesFollowMyRoute and its coroutine (120-r1b.6, F1166 and F1167).
+    /// SummonEnemiesFollowMyRoute and its coroutine (120-r1b.6, F1166 and F1167), with four draws of its own.
     #[test]
-    fn a_summoned_enemy_has_a_runtime_route_and_no_spawn() {
+    fn a_summoned_enemy_is_refused() {
         let rows = [
             r#"0,"pre","routeIndex",15,false,17"#,
             r#"1166,7,"node57",530204,2,"SummonEnemiesFollowMyRoute",42,1,63,1051,1051"#,
@@ -5413,75 +5066,39 @@ mod tests {
             r#"1167,7,"rng",0,"Sample",[],[2679152759,1071140923],226066192,["Range:44296532"],2,3"#,
             r#"1167,7,"rng",0,"NextDouble",[],[2679152759,1071140923],62097728,["Range:44296532"],2,3"#,
             r#"1167,7,"iterOut",0,1,"SpawnSummonedEnemyTrackedInGameMode",1,-1,0,"<WaitForFixedSeconds>d__5",[4,5,0,5,0,1,1,0,0]"#,
-            r#"1231,7,"OnRecycle",1065,null,-1,4,[1090364480,1064615016],[3,6,0,7,0,1,1,0,0]"#,
-            r#"1231,7,"_OnEnemyRecycled",0,1,"PropLikeEnemy",null,[3,6,0,7,0,1,1,0,0],[3,5,0,7,0,1,1,0,0]"#,
         ];
-        let run = |rows: &[String]| -> Result<Records> {
-            let lines = rows.iter().enumerate();
-            let text: Vec<_> = lines
-                .map(|(at, row)| format!("[{},0,{row}]", at + 1))
-                .collect();
-            let b = read_run(text.join("\n").as_bytes(), 0, &["a"])?.remove(0)?;
+        let run = |text: &str| {
+            let b = read_run(text.as_bytes(), 0, &["a"])?.remove(0)?;
             let in_battle = |row: &Row| row.frame() > 0;
-            let mut spawns = HashMap::new();
-            let mut records = spawn_records(&b, in_battle, &mut spawns)?;
-            let start = row(json!([1, 0, 0, "pre", "StartGame"]));
-            records.extend(recycle_records(&b, &start, &spawns)?);
-            assert!(draw_records(&b, in_battle)?.is_empty());
-            Ok(records)
+            spawn_records(&b, in_battle, &mut HashMap::new())?;
+            draw_records(&b, in_battle)
         };
-        let rows = rows.map(String::from);
-        let records = run(&rows).unwrap();
-        let events: Vec<_> = records.iter().map(|(_, record)| &record.event).collect();
-        assert!(matches!(
-            events[..],
-            [
-                Event::Foot { uid: 1065, .. },
-                Event::Recycle { uid: 1065, .. }
-            ]
-        ));
-        let counts = "[4,5,0,5,0,1,1,0,0]";
-        for (at, from, to) in [
-            (15, counts, "[3,5,0,5,0,1,1,0,0]"),
-            (15, counts, "[3,4,0,5,0,1,1,0,0]"),
-            (15, "1,-1,0", "1,1,1"),
-            (15, "SpawnSummonedEnemyTrackedInGameMode", "_DoSpawn"),
-            (15, "1167", "1168"),
-            (1, "SummonEnemiesFollowMyRoute", "SummonEnemies"),
-            (5, "0,1,1", "1,-1,0"),
-            (10, "spawnOut", "gone"),
-            (13, "44296532", "44296148"),
-            (14, "[2679152759", "[2679152758"),
-            (17, "PropLikeEnemy", "Character"),
-        ] {
-            let mut other = rows.clone();
-            other[at] = rows[at].replacen(from, to, 1);
-            assert_ne!(other[at], rows[at]);
-            assert!(run(&other).is_err(), "{at}: {from} -> {to}");
+        let text = numbered(&rows);
+        // The second pair of draws for the position is of another battle.
+        let mut other = text.clone();
+        for seq in [14, 15] {
+            other = other.replace(&format!("[{seq},0,"), &format!("[{seq},1,"));
         }
-        // One that the scheduler does not know, though the numbers of rows agree.
-        let mut unknown = rows.clone();
-        unknown[0] = unknown[0].replace("15,false", "17,false");
-        unknown[10] = unknown[10].replace("1065", "1066");
-        assert!(run(&unknown).is_err());
-        // 2A3E494 and 2A3E6BC: isSummon.
-        let mut own = rows.clone();
-        own[9] = own[9].replace("5,1,null", "5,0,null");
-        assert!(run(&own).is_err());
-        // The node has returned before the draw, or does not run.
-        let mut returned = rows.clone();
-        returned.swap(5, 6);
-        returned.swap(4, 5);
-        returned.swap(3, 4);
-        assert!(run(&returned).is_err());
-        let mut stopped = rows;
-        stopped[2] = stopped[2].replace("2,1,1", "2,1,0");
-        assert!(run(&stopped).is_err());
+        assert_ne!(other, text);
+        assert_eq!([&text, &other].map(|text| run(text).is_ok()), [false; 2]);
     }
 
-    /// 120-r2a.1 and 120-r1a.8: a battle can end before a cast does.
+    /// The draws of 2A3E950 alone, right after StartGame.
     #[test]
-    fn a_skill_can_outlast_the_battle() {
+    fn a_draw_for_a_summoned_enemy_alone_is_refused() {
+        let alone = [
+            r#"[2,0,1167,7,"rng",0,"Sample",[],[2679152759,1071140923],226066192,["Range:44296532"],0,1]"#,
+            r#"[3,0,1167,7,"rng",0,"NextDouble",[],[2679152759,1071140923],62097728,["Range:44296532"],0,1]"#,
+        ];
+        let error = draw_records(&sample(1167, &alone).unwrap(), |_| true).err();
+        let error = error.map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains("a draw for something"), "{error}");
+    }
+
+    /// A cast lasts as long as its buffs only with `_waitForCasting` (303CA40, 303CB74), which no row has: that
+    /// of SKILL ends one frame later. So one without its end is refused (120-r2a.1, 120-r1a.8).
+    #[test]
+    fn a_cast_without_its_end_is_refused_however_long_its_buffs_last() {
         let buffs = [
             r#"[189211,1,2551,3,"sp52",135,"0x1d00000000"]"#,
             r#"[210881,1,2707,5,"castSlot",135,0,204,47,[],"ActiveBuffAbility"]"#,
@@ -5496,74 +5113,33 @@ mod tests {
             r#"[948203,8,5751,3,"damage",1598,"429496729600","0",1598,"2147483648000",1,2,0,0,"2147483648000","2147483648000",1,"-2147483648000",0,"429496729600","0"]"#,
             r#"[948256,8,5751,7,"abilityIn","DoAttach",1598,98,119,0,0,"0"]"#,
         ];
-        assert!(projected(2719, &buffs).unwrap().contains("skill 135"));
-        let running = "the cast of a skill does not end";
-        let until = |frame, rows: &[&str]| {
-            let error = projected(frame, rows).unwrap_err().to_string();
-            assert!(error.contains(running), "{error}");
-        };
-        // 36 seconds are 1080 frames.
-        assert!(projected(2707 + 1079, &buffs).is_ok());
-        until(2707 + 1081, &buffs);
-        until(2719, &buffs[..4]);
-        until(2719, &[buffs[1], buffs[4]]);
-        // Nothing tells how long a wrapper lasts (306D824-850).
-        for frame in [6760, 7000] {
-            until(frame, &wraps);
+        for (frame, rows) in [
+            (965, &SKILL[..5]),
+            (1000, &SKILL[..5]),
+            (2719, &buffs),
+            (5751, &wraps),
+        ] {
+            let result = projected(frame, rows).map_err(|e| e.to_string());
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("the cast of a skill does not end"),
+                "{error}"
+            );
         }
     }
 
-    /// 120-r2a.7: what a deployment casts can be a passive.
+    /// 120-r1a.9.
     #[test]
-    fn a_deployment_may_cast_a_passive() {
+    fn a_buff_of_loading_that_ends_in_the_battle_is_refused() {
         let rows = [
-            r#"[961061,7,4380,5,"castSlot",1391,0,253,72,[],"PassiveBuffAbility"]"#,
-            r#"[961062,7,4380,5,"deploy",2147483850,0,[2,7],1,0,1391,"Character",[0,0,0,1056964608,1065353216,1065353216]]"#,
-            r#"[961125,7,4381,7,"castEnd",253,1391,0,0,"0",1,"0"]"#,
+            r#"[991577,9,0,"pre","add54",2349,2013,2013,"bell_inactive","bell_inactive","-4294967296","-4294967296",1,2013]"#,
+            r#"[1002281,9,243,3,"mark54",2349,"-4294967296"]"#,
         ];
-        assert!(
-            projected(4381, &rows)
-                .unwrap()
-                .contains("7 cast_end 1391 0 0 0")
-        );
-        refused(
-            &[rows[0], rows[2]],
-            "ability 253 of uid 1391 ends without a cast",
-        );
-        let other = rows[0].replace("PassiveBuffAbility", "NoSuchAbility");
-        refused(
-            &[&other, rows[1], rows[2]],
-            "ability 253 of uid 1391 ends without a cast",
-        );
-    }
-
-    /// 120-r1a.9: a buff of loading has a number at or below that of the last one before StartGame.
-    #[test]
-    fn a_buff_of_loading_can_end_in_the_battle() {
-        let on = r#"[991577,9,0,"pre","add54",2349,2013,2013,"bell_inactive","bell_inactive","-4294967296","-4294967296",1,2013]"#;
-        let off = r#"[1002281,9,243,3,"mark54",2349,"-4294967296"]"#;
-        let again = r#"[1002286,9,243,3,"mark54",2349,"-4294967296"]"#;
-        let run = |rows: &[&str]| {
-            let mut b = sample(243, rows)?;
-            b.rows.get_mut("StartGame").unwrap()[0].0[0] = json!(991628);
-            b.buffs = 2362;
-            Ok::<_, Box<dyn Error>>(project(&b, Input::default())?.to_string())
-        };
-        let written = run(&[on, off, again]).unwrap();
-        let number = 2349u32.wrapping_sub(2362);
-        assert_eq!(
-            written
-                .matches(&format!("buff_off 2013 {number}\n"))
-                .count(),
-            1,
-            "{written}"
-        );
-        assert!(!written.contains("buff_on"), "{written}");
-        let gone = r#"[991600,9,0,"pre","mark54",2349,"-4294967296"]"#;
-        for rows in [&[off][..], &[on, gone, off]] {
-            let error = run(rows).unwrap_err().to_string();
-            assert!(error.contains("buff 2349 without add54"), "{error}");
-        }
+        let mut b = sample(243, &rows).unwrap();
+        b.rows.get_mut("StartGame").unwrap()[0].0[0] = json!(991628);
+        b.buffs = 2362;
+        let error = project(&b, Input::default()).err().unwrap().to_string();
+        assert!(error.contains("buff 2349 without add54"), "{error}");
     }
 
     /// _GetUniqueIdByPlayerId 2BDC26C counts the cards of the level from 1 (120-r1b.1, a trap_001_crate).
@@ -5635,41 +5211,10 @@ mod tests {
         refused(&rows, "seq 556128 damage: target type 1");
     }
 
-    /// 120-r2a.5: SwitchMode restarts the state in which the payment has found its unit.
+    /// IfReasonIsDeath (2B88AB0) holds for HP_ZERO_WITH_NO_SOURCE too (120-r2a.6).
     #[test]
-    fn an_attachment_can_switch_the_mode_in_any_state() {
-        let rows = [
-            r#"[514205,5,2961,3,"sp52",792,"0x1e00000000"]"#,
-            r#"[514206,5,2961,3,"sp52",792,"0x0"]"#,
-            r#"[514207,5,2961,3,"damage",792,"9448928051200","0",792,"128849018880",1,2,0,0,"128849018880","128849018880",1,"-128849018880",0,"9448928051200","0"]"#,
-            r#"[514208,5,2961,3,"abilityIn","DoAttach",792,221,65,0,0,"0"]"#,
-            r#"[514216,5,2961,3,"state",792,2,-1]"#,
-            r#"[514217,5,2961,3,"state",792,-1,2]"#,
-            r#"[514224,5,2961,3,"add54",1,792,792,"pinecn_s_2[a]","pinecn_s_2[a]","85899345920","85899345920",1,792]"#,
-        ];
-        assert!(
-            projected(2961, &rows)
-                .unwrap()
-                .contains("3 skill 792 128849018880")
-        );
-        let unpaid = "seq 514207 damage: target type 1";
-        let wrong = unrefused(
-            &rows,
-            &[
-                (4..5, "2,-1", "2,1", unpaid),
-                (5..6, "-1,2", "-1,1", unpaid),
-                (5..6, r#""state""#, r#""gone""#, unpaid),
-                (4..6, "792", "793", unpaid),
-            ],
-        );
-        assert_eq!(wrong, [""; 0]);
-    }
-
-    /// IfReasonIsDeath (2B88AB0) holds for HP_ZERO_WITH_NO_SOURCE too (120-r2a.6). And 2B8D194: an enemy that
-    /// harms nobody (Options.unharmful) takes no life at its exit (120-r1a.8).
-    #[test]
-    fn an_enemy_can_die_without_a_source_or_leave_without_harm() {
-        let run = |reason: u8, unharmful: bool, life: bool| {
+    fn an_enemy_can_die_without_a_source_but_not_leave_without_a_life() {
+        let run = |reason: u8, life: bool| {
             let mut rows = vec![
                 format!(r#"[10,0,5,7,"FinishMe",882,{reason},3,2,[1,2],[7,8,0,24,0,17,17,0,0]]"#),
                 format!(r#"[11,0,5,7,"OnFinish",882,{reason},-1,2,[1,2],[7,8,0,24,0,17,17,0,0]]"#),
@@ -5682,121 +5227,33 @@ mod tests {
             let spawn = Spawn {
                 frame: 1,
                 key: "enemy".into(),
-                route_index: Some(0),
+                route_index: 0,
                 position: (0, 0),
-                unharmful,
             };
             finish_records(&sample(5, &rows)?, &HashMap::from([(882, spawn)]))
         };
         for reason in [2, 8] {
-            let records = run(reason, false, false).unwrap();
+            let records = run(reason, false).unwrap();
             assert!(matches!(records[0].1.event, Event::Death { uid: 882, .. }));
         }
         for reason in [0, 3, 4, 5, 6, 7, 9, 10, 11, 12] {
-            assert!(run(reason, false, false).is_err(), "{reason}");
+            assert!(run(reason, false).is_err(), "{reason}");
         }
-        let records = run(1, false, true).unwrap();
+        let records = run(1, true).unwrap();
         assert!(matches!(records[0].1.event, Event::Finish { life: 2, .. }));
-        assert!(run(1, true, false).unwrap().is_empty());
-        for (unharmful, life, expected) in [
-            (false, false, "missing SetLifePoint"),
-            (true, true, "unmatched life change"),
-        ] {
-            let error = run(1, unharmful, life).err().unwrap().to_string();
-            assert!(error.contains(expected), "{error}");
-        }
+        let error = run(1, false).err().unwrap().to_string();
+        assert!(error.contains("missing SetLifePoint"), "{error}");
     }
 
-    /// 2A36748-2A367F8: the exit of a harmful summoned enemy raises validMissed alone (120-r1b.6).
+    /// 120-r2b.7.
     #[test]
-    fn a_summoned_enemy_that_leaves_is_missed_but_not_finished() {
+    fn a_trap_placed_in_the_battle_is_refused() {
         let rows = [
-            r#"[583991,6,4908,7,"CreateEnemy",1245,"enemy_1198_msfshu",5,67,[0,1065353216],[1,0],[3,7],[0,0,1,0,70,1,null,0],6,0]"#,
-            r#"[592185,6,5150,3,"FinishMe",1245,1,7,5,[1088422098,1077742351],[19,21,0,73,0,14,14,0,0]]"#,
-            r#"[592187,6,5150,3,"OnFinish",1245,1,-1,5,[1088422098,1077742351],[19,21,0,73,0,14,14,0,0]]"#,
-            r#"[592188,6,5150,3,"SetLifePoint",2,0,0,[0,[[0,3]]],40819064]"#,
-            r#"[592189,6,5150,3,"lifeOut",[0,[[0,2]]],[18,21,0,73,0,14,14,1,0]]"#,
+            r#"[995552,7,1049,7,"allocate",1220,"Trap",false,true,109942440]"#,
+            r#"[995554,7,1049,7,"preset",1220,"Trap","trap_004_iceblock"]"#,
         ];
-        let run = |rows: &[&str]| {
-            let spawn = Spawn {
-                frame: 4908,
-                key: "enemy_1198_msfshu".into(),
-                route_index: None,
-                position: (0, 1065353216),
-                unharmful: false,
-            };
-            finish_records(&sample(5150, rows)?, &HashMap::from([(1245, spawn)]))
-        };
-        let records = run(&rows).unwrap();
-        assert!(
-            matches!(&records[0].1.event, Event::Finish { life: 2, counts, .. } if counts.finished_enemies_cnt == 14)
-        );
-        for (i, from, to) in [
-            (0, "70,1,null", "70,0,null"),
-            (0, "[0,0,1,0,70", "[1,0,1,0,70"),
-            (0, "1245", "1246"),
-            (4, "14,14,1,0", "14,14,0,0"),
-            (4, "14,14,1,0", "15,14,1,0"),
-        ] {
-            assert!(rows[i].contains(from));
-            let changed = rows[i].replace(from, to);
-            let mut other = rows;
-            other[i] = &changed;
-            let error = run(&other).err().unwrap().to_string();
-            assert!(error.contains("validMissed"), "{from} -> {to}: {error}");
-        }
-        // The exit counts from its own row on, not before.
-        let death = |seq: u32| {
-            let finish =
-                format!(r#"[{seq},6,5150,3,"FinishMe",1245,2,7,5,[0,0],[18,21,0,73,0,14,14,1,0]]"#);
-            let battle = sample(5150, &[rows[0], rows[2], &finish]).unwrap();
-            battle.counts(&battle.rows("FinishMe")[0]).is_ok()
-        };
-        assert_eq!([592186, 592190].map(death), [false, true]);
-    }
-
-    /// _BuildAtInternal (2B5ED40) makes the trap that a stage places like an operator (120-r2b.7).
-    #[test]
-    fn a_trap_placed_in_the_battle_is_allocated() {
-        let allocate = r#"[995552,7,1049,7,"allocate",1220,"Trap",false,true,109942440]"#;
-        let preset = r#"[995554,7,1049,7,"preset",1220,"Trap","trap_004_iceblock"]"#;
-        let run = |rows: &[&str]| {
-            let battle = sample(1049, rows).unwrap();
-            spawn_records(&battle, |_| true, &mut HashMap::new())
-        };
-        let records = run(&[allocate, preset]).unwrap();
-        assert!(matches!(records[0].1.event, Event::Allocate { uid: 1220 }));
-        for other in [
-            preset.replace("1220", "1221"),
-            preset.replace(r#"1220,"Trap""#, r#"1220,"Token""#),
-            preset.replace("1049,7", "1050,7"),
-        ] {
-            assert!(run(&[allocate, &other]).is_err(), "{other}");
-        }
-        assert!(run(&[&allocate.replace("Trap", "BossHudTrap"), preset]).is_err());
-    }
-
-    /// 120-r2b.8: SwitchMode attaches the attack that a group selects in the same step.
-    #[test]
-    fn a_selected_attack_can_have_just_been_attached() {
-        let rows = [
-            r#"[1107841,8,2268,3,"abilityIn","DoAttach",1391,109,24,0,0,"8160441344"]"#,
-            r#"[1107843,8,2268,3,"abilityIn","DoAttach",1391,111,22,0,0,"0"]"#,
-            r#"[1107849,8,2268,3,"castSlot",1391,0,111,22,[],"RangedAttack"]"#,
-            r#"[1107852,8,2268,3,"cast",111,"RangedAttack",1391,1395,1,1,2268,"12025908224"]"#,
-            r#"[1107853,8,2268,3,"castSlot",1391,0,109,24,["attack"],"AbilitySelectableGroup"]"#,
-            r#"[1108126,8,2293,7,"effect",111,1391,1395]"#,
-            r#"[1108762,8,2352,7,"castEnd",109,1391,0,0,"11264",1,"12025908224"]"#,
-            r#"[1108763,8,2352,7,"castEnd",111,1391,0,0,"11264",1,"12025908224"]"#,
-        ];
-        let written = projected(2352, &rows).unwrap();
-        assert!(written.contains("3 cast 1391 1395"), "{written}");
-        assert_eq!(written.matches("cast_end 1391").count(), 2, "{written}");
-        let other = rows[4].replace("1391,0,109", "1392,0,109");
-        refused(
-            &[&rows[..4], &[&*other], &rows[5..]].concat(),
-            "group attack without a child cast",
-        );
+        let battle = sample(1049, &rows).unwrap();
+        assert!(spawn_records(&battle, |_| true, &mut HashMap::new()).is_err());
     }
 
     /// 100-p57-k: ClearCharacterSp of an operator without a skill.
