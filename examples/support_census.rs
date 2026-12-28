@@ -127,6 +127,8 @@ fn fitted(id: &str, row: &Value, battle: &Value) -> Option<Vec<Fitted>> {
 /// every level of every skill at the last level and the first, and every level of every module.
 fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member>> {
     let ranks = ranks(row)?;
+    // Some have no potential to raise.
+    let top = row["maxPotentialLevel"].as_u64()? as u32;
     let mut all = Vec::new();
     for (phase, data) in row["phases"].as_array()?.iter().enumerate() {
         let last = data["maxLevel"].as_i64()? as i32;
@@ -153,7 +155,7 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
             });
         };
         for pick in picks(last) {
-            add(last, 5, pick, None, 0);
+            add(last, top, pick, None, 0);
         }
         let mut first = picks(1);
         first.retain(|(_, rank)| [0, 1, 7, 9].contains(rank));
@@ -164,7 +166,7 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
         with.retain(|(_, rank)| [0, 1, 7, 10].contains(rank));
         for (module, _, trust) in modules.iter().filter(|(_, need, _)| *need <= (phase, last)) {
             for &pick in &with {
-                add(last, 5, pick, Some(module.clone()), *trust);
+                add(last, top, pick, Some(module.clone()), *trust);
             }
         }
     }
@@ -325,8 +327,10 @@ mod tests {
             skill
         };
         let shared = json!([at(0, 1), at(0, 1), at(0, 1), at(1, 1), at(1, 1), at(1, 1)]);
-        let row =
-            json!({ "phases": phases, "skills": [skill(0), skill(2)], "allSkillLvlup": shared });
+        let row = json!({
+            "maxPotentialLevel": 5, "phases": phases,
+            "skills": [skill(0), skill(2)], "allSkillLvlup": shared
+        });
         let module =
             json!({ "unlockEvolvePhase": 2, "unlockLevel": 60, "unlockFavors": { "3": 9 } });
         let module = fitted("m", &module, &json!({ "phases": [{}, {}, {}] })).unwrap();
@@ -341,12 +345,16 @@ mod tests {
         );
         assert_eq!([0, 1, 2].map(|phase| top(phase, 1)), [None, None, Some(10)]);
         assert!(all.iter().all(|m| m.skill >= 0));
+        assert_eq!(all.iter().map(|m| m.potential).max(), Some(5));
         let with: Vec<_> = all.iter().filter(|m| m.module.is_some()).collect();
         assert!(with.iter().all(|m| (m.phase, m.level) == (2, 90)));
         assert_eq!(with.iter().map(|m| m.favor).max(), Some(9));
 
-        let none = json!({ "phases": [{ "maxLevel": 30 }], "skills": [], "allSkillLvlup": [] });
+        let none = json!({
+            "maxPotentialLevel": 0, "phases": [{ "maxLevel": 30 }],
+            "skills": [], "allSkillLvlup": []
+        });
         let all = builds("c", &none, &[]).unwrap();
-        assert!(!all.is_empty() && all.iter().all(|m| m.skill == -1));
+        assert!(!all.is_empty() && all.iter().all(|m| (m.skill, m.potential) == (-1, 0)));
     }
 }
