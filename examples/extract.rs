@@ -1086,11 +1086,17 @@ impl SkillCast<'_> {
     fn paid(&self) -> bool {
         self.payment.is_some() || self.enemy && self.targeted
     }
+
+    fn wraps(&self) -> bool {
+        self.slot.str(10).ok() == Some(WRAPPER)
+    }
 }
 
 /// What casts within the skill cast of a group after its ActiveBuffAbility, in this order.
 const GROUPED: [&str; 2] = ["AnimatedActionToTargetAbility", "AbilityParallelGroup"];
 const OWNER_ACTION: &str = "InstantActionToOwnerAbility";
+/// Its cast lasts as long as the abilities that OnSpellStart 306D6E4 attaches and OnCastEnd 306D884 detaches.
+const WRAPPER: &str = "ActiveAbilityWrapper";
 /// ActiveBuffAbility.SetLifeTime (303BF40): Consts.INFINITY_TIME (268611C), not Buff.INFINITY_TIME.
 const INFINITY_TIME: i64 = Fp::from_float(180_000.).raw_value();
 
@@ -1251,6 +1257,23 @@ fn ending(b: &Battle, row: &Row, uid: u32, ability: u32) -> bool {
     ends.any(|end| end.0.get(5) == Some(&json!(ability)) && end.0.get(6) == Some(&json!(uid)))
 }
 
+/// RegisterReplacement attaches at once (2B67194) what a talent puts in the place of the next attack
+/// (2A82420), which CastToTarget then starts. The ability of a skill has been attached before.
+fn stands_in(b: &Battle, slot: &Row, uid: u32, ability: u32) -> bool {
+    let of = |row: &&Row, at: usize| row.0.get(at) == Some(&json!(ability));
+    let before = b.rows("abilityIn").iter().rev();
+    let mut before = before.filter(|row| row.seq() < slot.seq() && of(row, 7));
+    let after = b.rows("cast").iter();
+    let mut after = after.filter(|row| row.seq() > slot.seq() && of(row, 5));
+    before.next().is_some_and(|row| {
+        row.at() == slot.at() && row.0.get(5..7) == Some(&[json!("DoAttach"), json!(uid)][..])
+    }) && after.next().is_some_and(|row| {
+        row.at() == slot.at()
+            && row.0.get(7) == Some(&json!(uid))
+            && row.0.get(10) == Some(&json!(1))
+    })
+}
+
 /// One step for each kind of row. `replacing` holds every ability that has replaced an attack.
 impl<'a> UnitSkill<'a> {
     fn cast_slot(
@@ -1391,7 +1414,10 @@ impl<'a> UnitSkill<'a> {
                 .group
                 .split_last()
                 .is_some_and(|(_, own)| own == [ability]);
-            cast.ability == ability && !cast.buffs && cast.slot.str(10).ok() != Some(OWNER_ACTION)
+            cast.ability == ability
+                && !cast.buffs
+                && !cast.wraps()
+                && cast.slot.str(10).ok() != Some(OWNER_ACTION)
                 || child
         })
     }
@@ -1454,7 +1480,7 @@ impl<'a> UnitSkill<'a> {
         )?;
         if !skill.buffs {
             row.check(
-                skill.paid(),
+                skill.paid() || skill.appeared,
                 format_args!("ability {ability} of uid {uid} ends without a payment"),
             )?;
             if skill.slot.str(10)? == OWNER_ACTION {
@@ -1587,7 +1613,9 @@ impl<'a> UnitSkill<'a> {
         if row.num::<u8>(9)? == 0 && row.num::<u8>(10)? == 1 {
             self.casting.retain(|&(a, _)| a != ability);
             self.called.retain(|&a| a != ability);
-            if (self.cast.iter()).any(|cast| cast.ability == ability && cast.paid()) {
+            if (self.cast.iter())
+                .any(|cast| cast.ability == ability && (cast.paid() || cast.appeared))
+            {
                 self.cast = None;
             }
         }
@@ -1758,6 +1786,7 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     "MeleeAttack",
                     "RangedAttack",
                     OWNER_ACTION,
+                    WRAPPER,
                 ];
                 let deployed = b.rows("deploy").iter().any(|d| {
                     d.at() == row.at() && d.seq() > row.seq() && d.num::<u32>(10).ok() == Some(uid)
@@ -1765,7 +1794,9 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 if calls.within(row, uid, ability)? || deployed && row.str(10)? == GROUPED[0] {
                     units.entry(uid).or_default().called.push(ability);
                 } else if GROUPED.contains(&row.str(10)?)
-                    || classes.contains(&row.str(10)?) && !replacing.contains(&ability)
+                    || classes.contains(&row.str(10)?)
+                        && !replacing.contains(&ability)
+                        && !stands_in(b, row, uid, ability)
                 {
                     let unit = units.entry(uid).or_default();
                     unit.cast_slot(b, row, uid, ability, enemies.contains(&uid))?;
@@ -1775,11 +1806,12 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                     }
                 }
             }
-            // AppearSkill grants a buff on leaving the born state, without paying SP.
+            // AppearSkill casts on leaving the born state, without paying SP (2A4ED10).
             "state" if row.slice(6..8)? == json!([7, 1]) => {
                 let unit = units.entry(row.num(5)?).or_default();
                 if let Some(cast) = &mut unit.cast {
-                    if cast.buffs && cast.payment.is_none() && cast.slot.at() == row.at() {
+                    let appears = cast.buffs || cast.wraps();
+                    if appears && cast.payment.is_none() && cast.slot.at() == row.at() {
                         unit.appear_skill = Some(cast.ability);
                         cast.appeared = true;
                     }
@@ -3796,6 +3828,124 @@ mod tests {
             ),
             // The row `cast` tells that EnemySkill has cast it.
             (vec![enemy, free[0], free[3]], "ends without a payment"),
+        ] {
+            let error = records(&rows).err().unwrap().to_string();
+            assert!(error.contains(expected), "{expected}\n{error}");
+        }
+    }
+
+    /// 120-r2b battle 0: a node casts the ability at F2437 and finds it still casting at F2458.
+    #[test]
+    fn a_node_refuses_to_cast_what_still_runs() {
+        let rows = [
+            r#"[33641,0,2437,7,"node57",33634,2,"TriggerAbility",39,1,63,38,38]"#,
+            r#"[33643,0,2437,7,"castSlot",38,1,122,26,[],"MeleeAttack"]"#,
+            r#"[33651,0,2437,7,"cast",122,"MeleeAttack",38,38,1,1,2437,"3221225472"]"#,
+            r#"[33652,0,2437,7,"return57",33634,2,1]"#,
+            r#"[33964,0,2452,7,"effect",122,38,58]"#,
+            r#"[34129,0,2458,7,"node57",34122,2,"TriggerAbility",39,1,63,38,38]"#,
+            r#"[34131,0,2458,7,"cast",122,"MeleeAttack",38,38,1,0,2437,"214751232"]"#,
+            r#"[34132,0,2458,7,"return57",34122,2,1]"#,
+            r#"[34172,0,2460,7,"castEnd",122,38,0,0,"0",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(2460, &rows).unwrap(),
+            "F 2437\n7 cast 38 38 3221225472\nF 2452\n7 effect 38 58\n\
+             F 2460\n7 cast_end 38 0 0 0\n"
+        );
+        let mut other = rows;
+        let started = rows[6].replace(",2437,", ",2436,");
+        other[6] = &started;
+        refused(
+            &other,
+            "seq 34131 cast: ability 122 of uid 38 refuses a cast",
+        );
+    }
+
+    /// 120-r1b battle 0: a talent replaces one attack of UID 48.
+    #[test]
+    fn an_attack_that_a_talent_replaces_is_no_skill() {
+        let rows = [
+            r#"[13055,0,1568,3,"abilityIn","DoAttach",48,192,40,0,0,"0"]"#,
+            r#"[13056,0,1568,3,"castSlot",48,0,192,40,[],"RangedAttack"]"#,
+            r#"[13057,0,1568,3,"cast",192,"RangedAttack",48,37,1,1,1568,"4294967296"]"#,
+            r#"[13178,0,1580,7,"effect",192,48,37]"#,
+            r#"[13443,0,1598,7,"abilityIn","DoDetach",48,192,40,0,0,"0"]"#,
+            r#"[13446,0,1598,7,"castSlot",48,0,196,44,["attack"],"RangedAttack"]"#,
+            r#"[13447,0,1598,7,"cast",196,"RangedAttack",48,37,0,1,1598,"4294967296"]"#,
+            r#"[13448,0,1598,7,"castEnd",192,48,0,0,"4096",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(1598, &rows).unwrap(),
+            "F 1568\n3 cast 48 37 4294967296\nF 1580\n7 effect 48 37\n\
+             F 1598\n7 cast 48 37 4294967296\n7 cast_end 48 0 4096 0\n"
+        );
+        // Attached before, for another unit, another ability, or gone again; and without its own cast.
+        let expected = "seq 13056 castSlot: the cast of a skill does not end";
+        for (at, of, to) in [
+            (0, "1568,3", "1567,3"),
+            (0, "1568,3", "1568,2"),
+            (0, "48,192", "49,192"),
+            (0, "48,192", "48,193"),
+            (0, "DoAttach", "DoDetach"),
+            (2, "1568,3", "1568,5"),
+        ] {
+            let other = rows[at].replace(of, to);
+            assert_ne!(other, rows[at]);
+            let mut rows = rows;
+            rows[at] = &other;
+            refused(&rows, expected);
+        }
+        refused(&rows[..2], expected);
+        let unended = [&rows[..7], &[]].concat();
+        refused(&unended, "ability 196 of uid 48 casts beside 192");
+    }
+
+    /// 120-r1a battle 3 and 120-r2a battle 3: AppearSkill and a paid skill cast the wrapper of others.
+    #[test]
+    fn a_wrapper_casts_until_the_abilities_it_attaches_go() {
+        let appear = [
+            r#"[166020,3,3271,3,"castSlot",479,0,240,110,[],"ActiveAbilityWrapper"]"#,
+            r#"[166021,3,3271,3,"state",479,7,1]"#,
+            r#"[166024,3,3271,7,"abilityIn","DoAttach",479,241,109,1,0,"0"]"#,
+            r#"[169126,3,3571,7,"abilityIn","DoDetach",479,241,109,1,0,"0"]"#,
+            r#"[169127,3,3571,7,"castEnd",240,479,0,0,"40960",1,"0"]"#,
+        ];
+        let text = projected(3571, &appear).unwrap();
+        assert!(text.ends_with("7 cast_end 479 0 40960 0\n"), "{text}");
+        let paid = [
+            r#"[344320,3,4056,3,"sp52",451,"0x4600000000"]"#,
+            r#"[344323,3,4057,5,"castSlot",451,0,231,50,[],"ActiveAbilityWrapper"]"#,
+            r#"[344324,3,4057,5,"sp52",451,"0x0"]"#,
+            r#"[344325,3,4057,5,"damage",451,"3818225947744","0",451,"300647710720",1,2,0,0,"300647710720","300647710720",1,"-300647710720",0,"3818225947744","0"]"#,
+            r#"[415240,3,4927,7,"castEnd",231,451,0,0,"118784",1,"0"]"#,
+        ];
+        assert_eq!(
+            projected(4927, &paid).unwrap(),
+            "F 4057\n5 skill 451 300647710720\nF 4927\n7 cast_end 451 0 118784 0\n"
+        );
+        let records = |rows: &[&str]| skill_records(&sample(5000, rows).unwrap(), |_| true);
+        for (rows, expected) in [
+            // Neither appears nor pays, appears in another step, and never starts or ends.
+            (vec![appear[0], appear[4]], "ends without a payment"),
+            (
+                vec![appear[0], &appear[1].replace("3271,3", "3271,5"), appear[4]],
+                "ends without a payment",
+            ),
+            (
+                appear[1..].to_vec(),
+                "ability 240 of uid 479 ends without a cast",
+            ),
+            (appear[..4].to_vec(), "the cast of a skill does not end"),
+            // Only what it wraps can take effect.
+            (
+                vec![
+                    appear[0],
+                    appear[1],
+                    r#"[166100,3,3300,7,"effect",240,479,477]"#,
+                ],
+                "ability 240 of uid 479 takes effect without a cast",
+            ),
         ] {
             let error = records(&rows).err().unwrap().to_string();
             assert!(error.contains(expected), "{expected}\n{error}");
