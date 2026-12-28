@@ -43,6 +43,33 @@ const BREAK: [BuffEvent; 7] = [
     BuffEvent::TakeEpDamage,
 ];
 
+/// main_09-11: the Flame projectile can exhaust FIRE without an ApplyFixedElementDamage node.
+#[test]
+fn a_basic_attack_must_not_silently_omit_an_unloaded_break_buff() {
+    use super::ability_tests::{SPOT, load};
+    use super::side_tests::{advance_until, start};
+    let mut run = load("main_09-11", &[(SPOT, 1, (2, 2), 1)]);
+    assert_eq!(run.stage.breaks[&Element::Fire].buffs, ["ep_break_fire"]);
+    assert!(!run.breaks.contains_key("ep_break_fire"));
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let id = b.operators().next().unwrap().0;
+    let mut damage = b.element_damage(Fp::from(1), Element::Fire, None, id);
+    b.unit_mut(id).ep.set(Element::Fire, Fp::from(2));
+    assert!(b.apply_modifier(id, &mut damage, false));
+    assert!(b.game().unwrap().checked_result().unwrap().is_none());
+    let mut damage = b.element_damage(Fp::from(1), Element::Fire, None, id);
+    b.apply_modifier(id, &mut damage, false);
+    let error = b.game().unwrap().checked_result().unwrap_err();
+    assert!(
+        matches!(error, BattleError::ElementBreak { frame, ref key } if frame == b.fixed_frame_cnt() && key == "ep_break_fire")
+    );
+    assert!(error.to_string().contains("ep_break_fire"));
+    assert!(!b.unit(id).ep.recovering);
+    assert!(b.unit(id).ep.element.is_none());
+}
+
 /// The row of WATER in ep_breakbuff_table.json, with a buff of the test.
 fn water(b: &mut BattleController, [ally, other]: [f32; 2]) {
     let data = BuffData {

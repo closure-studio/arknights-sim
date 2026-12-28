@@ -239,6 +239,7 @@ impl std::error::Error for ModeError {
 pub enum BattleError {
     Mode(ModeError),
     Effect { frame: u32, key: String },
+    ElementBreak { frame: u32, key: String },
 }
 
 impl std::fmt::Display for BattleError {
@@ -248,6 +249,12 @@ impl std::fmt::Display for BattleError {
             Self::Effect { frame, key } => {
                 write!(f, "F{frame} effect_index.json: unindexed effect {key}")
             }
+            Self::ElementBreak { frame, key } => {
+                write!(
+                    f,
+                    "F{frame} ep_breakbuff_table.json: unloaded break buff {key}"
+                )
+            }
         }
     }
 }
@@ -256,7 +263,7 @@ impl std::error::Error for BattleError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Mode(error) => Some(error),
-            Self::Effect { .. } => None,
+            Self::Effect { .. } | Self::ElementBreak { .. } => None,
         }
     }
 }
