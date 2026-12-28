@@ -79,45 +79,93 @@ fn table(root: &Path, name: &str) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_slice(&text)?)
 }
 
-/// The configurations of an operator with these phases, this number of skills and these modules: in each
-/// phase every level of every skill at the last level and the first, and every level of every module.
-fn builds(character: &str, levels: &[i32], skills: i32, modules: &[&str]) -> Vec<Member> {
+/// The phase and level that something takes.
+type Need = (usize, i32);
+
+fn unlock(condition: &Value) -> Option<Need> {
+    let level = condition["level"].as_i64()?;
+    Some((condition["phase"].as_u64()? as usize, level as i32))
+}
+
+/// Every level of every skill (index, level), with what it takes: levels 2 to 7 are shared by the
+/// skills, and those above are the masteries of each.
+fn ranks(row: &Value) -> Option<Vec<((i32, i32), Need)>> {
+    let shared = row["allSkillLvlup"].as_array()?;
     let mut all = Vec::new();
-    for (phase, &last) in levels.iter().enumerate() {
-        let mut add = |level, potential, (skill, skill_level), module| {
+    for (skill, slot) in row["skills"].as_array()?.iter().enumerate() {
+        let mut need = unlock(&slot["unlockCond"])?;
+        all.push(((skill as i32, 1), need));
+        let ups = shared.iter().chain(slot["levelUpCostCond"].as_array()?);
+        for (rank, up) in (2..).zip(ups) {
+            need = need.max(unlock(&up["unlockCond"])?);
+            all.push(((skill as i32, rank), need));
+        }
+    }
+    Some(all)
+}
+
+/// A module at one level, with what it takes and the trust.
+type Fitted = (Module, Need, i32);
+
+/// Every level of a module. One without battle data has only the first.
+fn fitted(id: &str, row: &Value, battle: &Value) -> Option<Vec<Fitted>> {
+    let phase = row["unlockEvolvePhase"].as_u64()? as usize;
+    let need = (phase, row["unlockLevel"].as_i64()? as i32);
+    let count = battle["phases"].as_array().map_or(1, Vec::len) as i32;
+    let one = |level: i32| {
+        let trust = row["unlockFavors"][level.to_string()].as_i64();
+        let id = id.to_owned();
+        (Module { id, level }, need, trust.unwrap_or(0) as i32)
+    };
+    Some((1..=count).map(one).collect())
+}
+
+/// The configurations of an operator that a player can bring, from its row and its modules: in each phase
+/// every level of every skill at the last level and the first, and every level of every module.
+fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member>> {
+    let ranks = ranks(row)?;
+    let mut all = Vec::new();
+    for (phase, data) in row["phases"].as_array()?.iter().enumerate() {
+        let last = data["maxLevel"].as_i64()? as i32;
+        // An operator goes without a skill only while it has none unlocked (35BD8A0).
+        let picks = |level| {
+            let open = ranks.iter().filter(|(_, need)| *need <= (phase, level));
+            let mut open: Vec<_> = open.map(|&(pick, _)| pick).collect();
+            if open.is_empty() {
+                open.push((-1, 0));
+            }
+            open
+        };
+        let mut add = |level, potential, (skill, skill_level), module, favor| {
             all.push(Member {
                 card: 1,
                 character: character.into(),
                 phase,
                 level,
-                favor: 0,
+                favor,
                 potential,
                 skill,
                 skill_level,
                 module,
             });
         };
-        let ranks = (0..skills).flat_map(|skill| (1..=10).map(move |rank| (skill, rank)));
-        let picks: Vec<_> = [(-1, 0)].into_iter().chain(ranks).collect();
-        for &pick in &picks {
-            add(last, 5, pick, None);
+        for pick in picks(last) {
+            add(last, 5, pick, None, 0);
         }
-        for &pick in picks.iter().filter(|(_, rank)| [0, 1, 7, 9].contains(rank)) {
-            add(1, 0, pick, None);
+        let mut first = picks(1);
+        first.retain(|(_, rank)| [0, 1, 7, 9].contains(rank));
+        for pick in first {
+            add(1, 0, pick, None, 0);
         }
-        for id in modules {
-            for level in 1..=3 {
-                for &pick in picks
-                    .iter()
-                    .filter(|(_, rank)| [0, 1, 7, 10].contains(rank))
-                {
-                    let id = (*id).to_owned();
-                    add(last, 5, pick, Some(Module { id, level }));
-                }
+        let mut with = picks(last);
+        with.retain(|(_, rank)| [0, 1, 7, 10].contains(rank));
+        for (module, _, trust) in modules.iter().filter(|(_, need, _)| *need <= (phase, last)) {
+            for &pick in &with {
+                add(last, 5, pick, Some(module.clone()), *trust);
             }
         }
     }
-    all
+    Some(all)
 }
 
 /// What `load` makes of each of these, in their order. Every core takes the next one when it is done with its own.
@@ -168,6 +216,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let characters = table(root, "excel/character_table.json")?;
     let modules = table(root, "excel/uniequip_table.json")?;
     let modules = modules["equipDict"].as_object().ok_or("equipDict")?;
+    let battle = table(root, "excel/battle_equip_table.json")?;
     let mut operators = Vec::new();
     for (character, row) in characters.as_object().ok_or("character_table")? {
         // The others are tokens and traps, which no squad has.
@@ -175,12 +224,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             continue;
         }
         let own = modules.iter().filter(|(_, m)| m["charId"] == **character);
-        let own: Vec<_> = own.map(|(id, _)| id.as_str()).collect();
-        let phases = row["phases"].as_array().ok_or("phases")?.iter();
-        let levels = phases.map(|phase| Some(phase["maxLevel"].as_i64()? as i32));
-        let levels: Option<Vec<_>> = levels.collect();
-        let skills = row["skills"].as_array().ok_or("skills")?.len() as i32;
-        let mut all = builds(character, &levels.ok_or("maxLevel")?, skills, &own);
+        let own: Option<Vec<_>> = own.map(|(id, m)| fitted(id, m, &battle[id])).collect();
+        let own = own.ok_or_else(|| format!("{character}: modules"))?.concat();
+        let mut all =
+            builds(character, row, &own).ok_or_else(|| format!("{character}: unlocks"))?;
         // Without a prefab none of them loads, all for this reason.
         if prefabs
             .asset_record(AssetKind::Character, character)
@@ -232,4 +279,48 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("{key}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn at(phase: i32, level: i32) -> Value {
+        json!({ "unlockCond": { "phase": phase, "level": level } })
+    }
+
+    #[test]
+    fn a_player_brings_only_what_is_unlocked() {
+        let phases = json!([{ "maxLevel": 50 }, { "maxLevel": 80 }, { "maxLevel": 90 }]);
+        let skill = |phase| {
+            let mut skill = at(phase, 1);
+            skill["levelUpCostCond"] = json!([at(2, 1), at(2, 1), at(2, 1)]);
+            skill
+        };
+        let shared = json!([at(0, 1), at(0, 1), at(0, 1), at(1, 1), at(1, 1), at(1, 1)]);
+        let row =
+            json!({ "phases": phases, "skills": [skill(0), skill(2)], "allSkillLvlup": shared });
+        let module =
+            json!({ "unlockEvolvePhase": 2, "unlockLevel": 60, "unlockFavors": { "3": 9 } });
+        let module = fitted("m", &module, &json!({ "phases": [{}, {}, {}] })).unwrap();
+        let all = builds("c", &row, &module).unwrap();
+        let top = |phase, skill| {
+            let own = all.iter().filter(|m| (m.phase, m.skill) == (phase, skill));
+            own.map(|m| m.skill_level).max()
+        };
+        assert_eq!(
+            [0, 1, 2].map(|phase| top(phase, 0)),
+            [Some(4), Some(7), Some(10)]
+        );
+        assert_eq!([0, 1, 2].map(|phase| top(phase, 1)), [None, None, Some(10)]);
+        assert!(all.iter().all(|m| m.skill >= 0));
+        let with: Vec<_> = all.iter().filter(|m| m.module.is_some()).collect();
+        assert!(with.iter().all(|m| (m.phase, m.level) == (2, 90)));
+        assert_eq!(with.iter().map(|m| m.favor).max(), Some(9));
+
+        let none = json!({ "phases": [{ "maxLevel": 30 }], "skills": [], "allSkillLvlup": [] });
+        let all = builds("c", &none, &[]).unwrap();
+        assert!(!all.is_empty() && all.iter().all(|m| m.skill == -1));
+    }
 }

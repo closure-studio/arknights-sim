@@ -7,6 +7,10 @@ edition = "2024"
 name = "extract"
 test = true
 
+[[example]]
+name = "support_census"
+test = true
+
 [dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
