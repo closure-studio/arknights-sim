@@ -465,6 +465,36 @@ fn a_skill_that_is_asked_for_is_cast_in_its_state_or_with_the_next_attack() {
     assert!(!b.trigger_enemy_skill(id, near, Some(spot), true));
 }
 
+/// Like Flame: the target dies during the pre-delay while the ability's period is overridden.
+#[test]
+fn losing_the_target_preserves_the_skill_and_main_periods() {
+    let (mut b, spot, id) = fight(|run, own| {
+        let mut attack = animated();
+        attack.delay = 0.5;
+        attack.source = crate::entity::TargetSource::Input;
+        attack.include = true;
+        teach(run, own, spec(attack), |_| {});
+    });
+    let skill = b.enemy(id).skills[0].ability.clone();
+    let main = b.raw_channel(id, super::ability::Channel::Combat).unwrap();
+    advance_until(&mut b, |b| b.ability(&skill).cast.predelay);
+    b.update_cooldown(&skill, Fp::from(0), true, false);
+    b.update_cooldown(&main, Fp::from(7), true, false);
+    b.suicide(spot, false, true);
+    advance_until(&mut b, |b| !b.ability(&skill).cast.active);
+    assert_eq!(
+        b.ability(&skill).cast.reason,
+        Some(crate::entity::FinishReason::TargetDead)
+    );
+    for (a, period) in [(skill, 0), (main, 7)] {
+        let timer = &b.ability(&a).cooldown;
+        assert_eq!(
+            (timer.period, timer.remaining),
+            (Fp::from(period), Fp::from(0))
+        );
+    }
+}
+
 /// 27AC364, 27AE778 and 27ADF10: the period after each cast, how often it can be cast, and whether its end
 /// keeps the strike waiting once more.
 #[test]

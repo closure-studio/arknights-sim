@@ -574,6 +574,31 @@ fn a_group_that_starts_again_renews_the_timers_of_its_children() {
     assert_eq!([after(false), after(true)], [31 + 15, 40 + 15]);
 }
 
+/// 268ABBC resets the group's own timer, not the children that ResetCooldown would visit.
+#[test]
+fn finishing_a_group_restarts_only_its_current_period() {
+    let (mut b, id, first) = with_group(stand(), true, vec![]);
+    let group = b.unit(id).parts[first + 3].clone();
+    let child = b.unit(id).parts[first + 1].clone();
+    assert!(b.cast_direct(&group, None, true));
+    b.update_cooldown(&group, Fp::from(7), false, false);
+    b.update_cooldown(&child, Fp::from(5), true, false);
+    let reason = crate::entity::FinishReason::Interrupted;
+    b.end_cooldown(&group, reason, true);
+    for (a, period) in [(&child, 5), (&group, 7)] {
+        let timer = &b.ability(a).cooldown;
+        assert_eq!(
+            (timer.period, timer.remaining),
+            (Fp::from(period), Fp::from(period))
+        );
+    }
+    // In a full finish this group's explicit `clear` runs first and leaves each child ready.
+    b.update_cooldown(&group, Fp::from(7), false, false);
+    assert!(b.finish_cast(&group, reason, true));
+    assert_eq!(b.ability(&child).cooldown.remaining, Fp::from(0));
+    assert_eq!(b.ability(&group).cooldown.remaining, Fp::from(7));
+}
+
 /// 306AE3C: a change of the attack time does not reach an ability that lasts as long as its clip.
 #[test]
 fn a_group_keeps_its_time_whatever_the_attack_speed() {

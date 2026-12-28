@@ -462,12 +462,12 @@ impl BattleController {
         });
         true
     }
-    /// UpdateCooldownWhenFinish 268ABBC.
+    /// UpdateCooldownWhenFinish 268ABBC resets only the remaining time, not the period or child timers.
     pub(crate) fn end_cooldown(&mut self, a: &AbilityRef, reason: FinishReason, reset: bool) {
         if reset {
-            self.reset_cooldown(a, true);
+            self.ability_mut(a).cooldown.restart();
         } else if reason == FinishReason::TargetDead && self.at_precast(a) {
-            self.reset_cooldown(a, false);
+            self.ability_mut(a).cooldown.make_ready();
         }
     }
     pub(crate) fn owner_can_spell(&self, a: &AbilityRef) -> bool {
