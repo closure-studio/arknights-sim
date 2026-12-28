@@ -236,6 +236,40 @@ fn the_highest_unlocked_candidate_is_selected_whatever_the_table_order() {
     );
 }
 
+/// 4428C48–CF8: in this four-row bundle the two empty `#` candidates sort behind their peers.
+#[test]
+fn a_tied_module_talent_uses_the_first_unlocked_candidate() {
+    let module = "uniequip_004_pasngr";
+    for (level, phase) in [(2, 1), (3, 2)] {
+        for (potential, candidate, scale) in [(0, 0, 1.20), (4, 0, 1.20), (5, 1, 1.25)] {
+            let mut m = member("char_472_pasngr", 2, 60, 0, 7);
+            m.potential = potential;
+            m.module = Some(arknights_sim::stage::Module {
+                id: module.into(),
+                level,
+            });
+            let p = parameters(&MIRROR, &m).unwrap();
+            let talent = p
+                .talents
+                .iter()
+                .find(|t| t.prefab_key.as_deref() == Some("1"))
+                .unwrap();
+            assert_eq!(
+                talent.board.source,
+                Source::Module {
+                    module: module.into(),
+                    phase,
+                    part: 2,
+                    of_trait: false,
+                    candidate,
+                }
+            );
+            let key = "pasngr_t_1[enhance].damage_scale";
+            assert_eq!(talent.board.blackboard.number(key), Some(scale));
+        }
+    }
+}
+
 #[test]
 fn missing_zero_and_string_values_are_distinct() {
     let mut cut = FIXTURE.clone();
