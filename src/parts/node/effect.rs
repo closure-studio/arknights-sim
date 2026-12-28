@@ -38,23 +38,37 @@ fn coords(o: &mut Object<'_>) -> Result<Option<(String, String)>> {
 fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn ActionNode>> {
     let prefabs = site.t.prefabs;
     let key = o.string("_effectKey")?;
-    let file = prefabs.manifest.with_file_name(FILE);
-    let index = prefabs.effects.clone().ok_or_else(|| {
-        site.user.log.refuse(
-            &file,
-            format!("{}._effectKey ({key})", site.user.path),
-            Data("require effect_index.json"),
+    let unit = matches!(at, Where::Unit { .. });
+    // 31D9C40. Check each user's joined board, but keep the original key on the shared template.
+    let requested = if unit && key.is_empty() {
+        site.board.text("effect").unwrap_or_default()
+    } else {
+        key
+    };
+    let (index, file) = if unit && prefabs.effects.is_none() {
+        (
+            &prefabs.action_effects,
+            prefabs.manifest.with_file_name("actions").join(FILE),
         )
-    })?;
-    if !key.is_empty() && !index.knows(key) {
+    } else {
+        (&prefabs.effects, prefabs.manifest.with_file_name(FILE))
+    };
+    let missing = match index {
+        None if !unit || !requested.is_empty() => Some("require effect_index.json"),
+        Some(i) if !requested.is_empty() && !i.knows(requested) => {
+            Some("require an effect or explicit null")
+        }
+        _ => None,
+    };
+    if let Some(rule) = missing {
         return Err(site.user.log.refuse(
             &file,
-            format!("effects.{key}"),
-            Data("require an effect or explicit null"),
+            format!("{}._effectKey ({requested})", site.user.path),
+            Data(rule),
         ));
     }
     Ok(Box::new(Create {
-        index,
+        index: index.clone().unwrap_or_default(),
         key: key.into(),
         at,
     }))
@@ -138,13 +152,21 @@ impl ActionNode for Create {
             }
             None => default,
         };
-        let key = if self.key.is_empty() {
-            board
-                .and_then(|v| b.board(Some(v)).text("effect"))
-                .unwrap_or_default()
-                .to_owned()
-        } else {
-            self.key.clone()
+        let key = |b: &mut B| {
+            if !self.key.is_empty() {
+                return Some(self.key.clone());
+            }
+            let key = b
+                .board(Some(board?))
+                .text("effect")
+                .filter(|k| !k.is_empty())?
+                .to_owned();
+            // A target whitelist must not disguise an unindexed board value as common_empty.
+            if !self.index.knows(&key) {
+                b.refuse_effect(key);
+                return None;
+            }
+            Some(key)
         };
         match &self.at {
             Where::Unit {
@@ -156,18 +178,19 @@ impl ActionNode for Create {
                 let Some(target) = b.action_target(s, *target) else {
                     return false;
                 };
+                let Some(key) = key(b) else {
+                    return false;
+                };
                 let source = b.action_target(s, *source);
-                !key.is_empty()
-                    && self
-                        .index
-                        .create(
-                            b,
-                            &key,
-                            source,
-                            Some(target),
-                            *hold && !*directed && source.is_some(),
-                        )
-                        .is_some()
+                self.index
+                    .create(
+                        b,
+                        &key,
+                        source,
+                        Some(target),
+                        *hold && !*directed && source.is_some(),
+                    )
+                    .is_some()
             }
             Where::Map {
                 coords,
@@ -178,9 +201,9 @@ impl ActionNode for Create {
                 let Some(g) = grid(coords, s.tile) else {
                     return false;
                 };
-                if key.is_empty() {
+                let Some(key) = key(b) else {
                     return false;
-                }
+                };
                 if *verify && b.has_tile_effect(g, &key) {
                     return true;
                 }

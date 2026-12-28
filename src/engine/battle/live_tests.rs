@@ -33,6 +33,8 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+mod action_effects;
+
 const G: Grid = Grid { row: 2, col: 2 };
 const H: Grid = Grid { row: 2, col: 3 };
 const FX: &str = "enemy_nhapos_attack_range_end";

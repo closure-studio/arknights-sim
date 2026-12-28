@@ -5,7 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::engine::{BattleController, GameResult, ModeError, Panel, Phase, SchedulerCounts};
+use crate::engine::{
+    BattleController, BattleError, GameResult, ModeError, Panel, Phase, SchedulerCounts,
+};
 use crate::stage::{
     GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
 };
@@ -685,6 +687,10 @@ fn unit_differences(expected: &[Record], actual: &[Record]) -> Vec<Difference> {
 pub enum ReplayError {
     Load(LoadError),
     Mode(ModeError),
+    Effect {
+        frame: u32,
+        key: String,
+    },
     Difference(Difference),
     /// The game had no result after the reference's last frame.
     Unfinished {
@@ -697,6 +703,9 @@ impl fmt::Display for ReplayError {
         match self {
             Self::Load(error) => write!(f, "stage load failed: {error}"),
             Self::Mode(error) => write!(f, "{error}"),
+            Self::Effect { frame, key } => {
+                write!(f, "F{frame} effect_index.json: unindexed effect {key}")
+            }
             Self::Difference(difference) => write!(f, "{difference}"),
             Self::Unfinished { frame } => write!(f, "no game result after the last frame F{frame}"),
         }
@@ -708,12 +717,12 @@ impl std::error::Error for ReplayError {
         match self {
             Self::Load(error) => Some(error),
             Self::Mode(error) => Some(error),
-            Self::Difference(_) | Self::Unfinished { .. } => None,
+            Self::Effect { .. } | Self::Difference(_) | Self::Unfinished { .. } => None,
         }
     }
 }
 
-/// Plays until settlement, a refused mode, or the reference's last frame. Only supported runs are compared.
+/// Plays until settlement, a refused action, or the reference's last frame. Only supported runs are compared.
 pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Result<(), ReplayError> {
     let Header {
         stage_id,
@@ -744,7 +753,10 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
             .game()
             .unwrap()
             .checked_result()
-            .map_err(ReplayError::Mode)?;
+            .map_err(|error| match error {
+                BattleError::Mode(error) => ReplayError::Mode(error),
+                BattleError::Effect { frame, key } => ReplayError::Effect { frame, key },
+            })?;
         if result.is_some() || battle.fixed_frame_cnt() >= end {
             break result.is_some();
         }

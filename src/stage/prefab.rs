@@ -119,6 +119,8 @@ const KIND_NAMES: &str = "bake, character, dynamicability, enemy, envsystem, glo
 
 pub struct PrefabData {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
+    // A selected unit action says nothing about a projectile's main effect.
+    pub(crate) action_effects: Option<Arc<crate::parts::effect::Index>>,
     schema: Arc<BTreeMap<String, Type>>,
     schema_digest: String,
     pub(crate) manifest: PathBuf,
@@ -410,6 +412,7 @@ impl PrefabData {
             all.extend(own.into_iter().flatten());
         }
         let effects = crate::parts::effect::Index::open(log, dir)?;
+        let action_effects = crate::parts::effect::Index::open(log, &dir.join("actions"))?;
         Ok(Self {
             manifest,
             schema,
@@ -418,6 +421,7 @@ impl PrefabData {
             externals: over(externals, base.map(|base| &base.externals)),
             local: over(local, base.map(|base| &base.local)),
             effects: effects.or_else(|| base?.effects.clone()),
+            action_effects: action_effects.or_else(|| base?.action_effects.clone()),
         })
     }
 
