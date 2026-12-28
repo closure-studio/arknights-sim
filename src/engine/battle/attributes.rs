@@ -33,6 +33,11 @@ impl BattleController {
         for attribute in attributes {
             self.mark_attribute(target, attribute, Some(own));
         }
+        self.masks_changed(target, &masks);
+        self.show_buff(own);
+    }
+
+    fn masks_changed(&mut self, target: InstanceId, masks: &Masks) {
         for (flags, combos) in [
             (masks.flags, masks.combos),
             (masks.immunes, masks.combo_immunes),
@@ -41,10 +46,11 @@ impl BattleController {
                 self.flag_changed(target, flag);
             }
             for _ in 0..combos.count_ones() {
-                self.combo_changed(target);
+                self.raise(BuffEvent::AbnormalFlagDirty, target, Layer::default());
+                // 27C3F1C runs before the checker (3097F48), not via a synthetic flag.
+                self.emit(UnitEvent::AbnormalComboDirty, target, Arg::Nothing);
             }
         }
-        self.show_buff(own);
     }
 
     /// The modifier `by`, which only gives these `flags`, comes or goes.
@@ -65,9 +71,7 @@ impl BattleController {
             true => own.add(by, masks),
             false => own.remove(by, masks),
         }
-        for flag in flags_in(masks.flags).chain(flags_in(masks.immunes)) {
-            self.flag_changed(id, flag);
-        }
+        self.masks_changed(id, masks);
     }
 
     /// BasicSkill.set_registeredAsModifier 2A56300, of a skill that stops the SP of its operator (2A53A68).
@@ -79,16 +83,11 @@ impl BattleController {
     fn flag_changed(&mut self, id: InstanceId, flag: Flag) {
         self.unit_mut(id).attributes.flags.rank(flag);
         self.emit(UnitEvent::AbnormalFlagDirty, id, Arg::Flag(flag));
-        self.combo_changed(id);
+        self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
         // GroundBoundController.OnAbnormalFlagDirty 2BB02A4, which hears of it last.
         if self.is_enemy(id) {
             self.bind_to_ground(id, flag);
         }
-    }
-
-    /// Entity._OnAbnormalComboDirty 27C3F1C.
-    fn combo_changed(&mut self, id: InstanceId) {
-        self.raise(BuffEvent::AbnormalFlagDirty, id, Layer::default());
     }
 
     /// Attributes.MarkAttributesDirty 2700FB0 for all that the buff `own` modifies, after its stack has

@@ -191,6 +191,32 @@ fn each_flag_of_a_buff_is_heard_by_itself() {
     assert_eq!(end, expected);
 }
 
+/// 27C3F1C precedes the combination callback. A flag never fires that callback.
+#[test]
+fn only_combinations_notify_the_checker_after_the_buff() {
+    let (mut b, id, _) = neighbours();
+    heard(
+        &mut b,
+        id,
+        &[(BuffEvent::AbnormalFlagDirty, 3)],
+        &[(UnitEvent::AbnormalComboDirty, 4)],
+        &[],
+    );
+    let masks = Masks {
+        flags: Flag::BlockFree.bit(),
+        combos: SLEEPING | NIGHTMARE,
+        combo_immunes: SLEEPING,
+        ..Masks::default()
+    };
+    let mut uid = 0;
+    let expected = [3, 3, 14, 3, 14, 3, 14];
+    assert_eq!(
+        costs(&mut b, |b| uid = b.put(id, None, masked("all", masks))),
+        expected
+    );
+    assert_eq!(costs(&mut b, |b| _ = b.end_buff(id, uid)), expected);
+}
+
 /// 27C3E00: the pool of the unit is told which flag it is, also as a buff goes and another one still gives it.
 #[test]
 fn the_unit_is_told_which_flag_has_changed() {

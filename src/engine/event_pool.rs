@@ -44,6 +44,8 @@ pub(crate) enum UnitEvent {
     Frozen(bool),
     BeforeAppearOrDisappear,
     AbnormalFlagDirty,
+    /// Attributes.onAbnormalComboDirty, distinct from a change of an individual flag.
+    AbnormalComboDirty,
     EpBreakStart,
     EpBreakFinish,
     SideSwitch,

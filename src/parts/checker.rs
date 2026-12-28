@@ -714,17 +714,26 @@ impl Checker for HasBuff {
         due.then(|| self.initial(b, a))
     }
 }
-/// AbnormalFlagsToggleChecker (3097BF0) without `_abnormalCombos`.
+/// AbnormalFlagsToggleChecker (3097BF0).
 #[derive(Clone, Debug)]
 pub(crate) struct HasFlag {
     pub flags: Vec<Flag>,
+    pub combos: Vec<u64>,
     /// `_disableWhenAbnormalFlag`
     pub disable: bool,
 }
 impl HasFlag {
     fn holds(&self, b: &BattleController, a: &AbilityRef) -> bool {
         let owner = b.ability(a).owner.lock(b);
-        owner.is_some_and(|id| self.flags.iter().any(|&flag| b.unit(id).has(flag)) != self.disable)
+        owner.is_some_and(|id| {
+            let unit = b.unit(id);
+            let found = self.flags.iter().any(|&flag| unit.has(flag))
+                || self
+                    .combos
+                    .iter()
+                    .any(|&mask| unit.attributes.flags.combo(mask, false));
+            found != self.disable
+        })
     }
 }
 impl Checker for HasFlag {
@@ -748,6 +757,7 @@ impl Checker for HasFlag {
         let owner = b.ability_owner(a);
         let events = &mut b.unit_mut(owner).events;
         events.listen(UnitEvent::AbnormalFlagDirty, false, &listener);
+        events.listen(UnitEvent::AbnormalComboDirty, false, &listener);
         b.ability_mut(a).own.get_mut::<Heard>().0 = Some(listener);
     }
     /// 3097968
@@ -756,6 +766,7 @@ impl Checker for HasFlag {
         if let Some((id, listener)) = b.ability(a).owner.lock(b).zip(listener) {
             let events = &mut b.unit_mut(id).events;
             events.forget(UnitEvent::AbnormalFlagDirty, &listener);
+            events.forget(UnitEvent::AbnormalComboDirty, &listener);
         }
     }
     fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {

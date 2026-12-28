@@ -1524,22 +1524,23 @@ pub(in crate::parts) fn extra(r: &mut Row<'_>) -> Result<Behaviour> {
 }
 pub(in crate::parts) fn has_flag(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     let field = "_abnormalCombos";
-    let alone = r.numbers(field)?.is_empty();
-    r.check(alone, field, Abilities("require flags alone"));
+    let combos = r.numbers(field)?.into_iter().map(|number| {
+        if (0..COMBOS.len() as i32).contains(&number) {
+            Ok(1u64 << number)
+        } else {
+            Err(r.reject(field, Data("require members of AbnormalCombo")))
+        }
+    });
+    let combos = every(combos)?;
     let field = "_abnormalFlags";
-    // 3097620 also hears of the combinations, for which the unit has no event (27C3F1C).
-    let combined = COMBOS.iter().fold(0, |bits, (_, own)| bits | own);
     let flags = r.numbers(field)?.into_iter().map(|number| {
         let row = usize::try_from(number).ok().and_then(|i| FLAGS.get(i));
-        let row = row.ok_or_else(|| r.reject(field, Data("require members of AbnormalFlag")))?;
-        if row.flag.bit() & combined != 0 {
-            let rule = "require flags that no AbnormalCombo brings, as that has no event";
-            return Err(r.reject(field, Abilities(rule)));
-        }
-        Ok(row.flag)
+        row.map(|row| row.flag)
+            .ok_or_else(|| r.reject(field, Data("require members of AbnormalFlag")))
     });
     Ok(Arc::new(checker::HasFlag {
         flags: every(flags)?,
+        combos,
         disable: r.truth("_disableWhenAbnormalFlag")?,
     }))
 }

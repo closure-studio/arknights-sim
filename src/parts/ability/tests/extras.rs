@@ -233,6 +233,105 @@ fn a_toggle_follows_the_flags_of_its_owner() {
     }
 }
 
+fn combo(
+    b: &mut BattleController,
+    id: InstanceId,
+    key: &str,
+    combos: u64,
+    immune: u64,
+) -> crate::engine::BuffId {
+    let mut data = crate::entity::BuffData::from(Buff {
+        key: key.into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    });
+    data.masks.combos = combos;
+    data.masks.combo_immunes = immune;
+    b.create_buff(
+        (id, None),
+        &Arc::new(data),
+        Blackboard::default(),
+        None,
+        None,
+    )
+    .unwrap()
+}
+
+/// 3097F48: sleep alone brings flag 19. Removing one provider need not remove the flag.
+#[test]
+fn a_toggle_follows_a_flag_brought_by_sleep() {
+    let (mut b, _, id) = both();
+    let a = attach(&mut b, id, (Enemy, "enemy_1529_dsdevr", TOGGLE), &[]);
+    let on = |b: &BattleController| buffs(b, id, "dsdevr_dsrunr_evade");
+    assert_eq!(on(&b), 1);
+    let first = combo(&mut b, id, "first", 1, 0);
+    assert_eq!(on(&b), 0);
+    let last = combo(&mut b, id, "last", 1, 0);
+    b.remove_buff(first);
+    assert_eq!(on(&b), 0);
+    let immune = combo(&mut b, id, "awake", 0, 1);
+    assert_eq!(on(&b), 1);
+    b.remove_buff(immune);
+    assert_eq!(on(&b), 0);
+    b.remove_buff(last);
+    assert_eq!(on(&b), 1);
+    b.detach_ability(&a);
+    let sleep = combo(&mut b, id, "sleep", 1, 0);
+    b.remove_buff(sleep);
+    assert_eq!(on(&b), 0);
+}
+
+/// 3097BF0: BLOCK_FREE also comes from shelter, but not from nightmare.
+#[test]
+fn a_toggle_watches_block_free_without_matching_every_combo() {
+    let from = (Character, "char_4015_spuria", TOGGLE);
+    let own = changed(
+        from,
+        "AbnormalFlagsToggleChecker",
+        &[("_abnormalFlags", json!([3]))],
+    );
+    let (mut b, id, _) = two();
+    attach_of(&own, &mut b, id, from, &[]);
+    let has = |b: &BattleController| buffs(b, id, "spuria_s_2[no_effect]");
+    combo(&mut b, id, "dream", 8, 0);
+    assert_eq!(has(&b), 0);
+    let shelter = combo(&mut b, id, "shelter", 2, 0);
+    assert_eq!(has(&b), 1);
+    b.remove_buff(shelter);
+    assert_eq!(has(&b), 0);
+}
+
+/// 3097BF0 calls GetAbnormalCombo, which also counts nightmare as sleep (270063C).
+#[test]
+fn a_toggle_checks_combinations_as_alternatives_to_direct_flags() {
+    let from = (Character, "char_4015_spuria", TOGGLE);
+    let own = changed(
+        from,
+        "AbnormalFlagsToggleChecker",
+        &[("_abnormalCombos", json!([0, 2]))],
+    );
+    let (mut b, id, _) = two();
+    let a = attach_of(&own, &mut b, id, from, &[]);
+    let has = |b: &BattleController| buffs(b, id, "spuria_s_2[no_effect]");
+    assert_eq!(has(&b), 0);
+    combo(&mut b, id, "shelter", 2, 0);
+    assert_eq!(has(&b), 0);
+    let dream = combo(&mut b, id, "dream", 8, 0);
+    assert_eq!(has(&b), 1);
+    let stun = flag(&mut b, id, Flag::Stunned);
+    b.remove_buff(dream);
+    assert_eq!(has(&b), 1);
+    b.remove_buff(stun);
+    assert_eq!(has(&b), 0);
+    let isolate = combo(&mut b, id, "isolate", 4, 0);
+    assert_eq!(has(&b), 1);
+    b.remove_buff(isolate);
+    b.detach_ability(&a);
+    combo(&mut b, id, "sleep", 1, 0);
+    assert_eq!(has(&b), 0);
+}
+
 /// 30A1268: char_348_ceylon has more ATK as long as the map has the tag that it asks for, which each tick finds out. The
 /// buff takes only what is addressed to its key (273FB64), as her talent has it.
 #[test]
@@ -430,10 +529,9 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         (dqxi, UNIQUE, "_useTileSelectorForSearchCharacter", json!(1)),
         (mage, ACTIONS, "_actionEvent", json!(7)),
         (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
-        // A combination brings it without an event of the unit.
-        (spuria, flags, "_abnormalFlags", json!([3])),
+        (spuria, flags, "_abnormalCombos", json!([4])),
+        (spuria, flags, "_abnormalCombos", json!([-1])),
         (spuria, flags, "_abnormalFlags", json!([46])),
-        (spuria, flags, "_abnormalCombos", json!([0])),
         (
             aurora,
             "SpRatioToggleChecker",
@@ -474,8 +572,6 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         ((Skill, "sktok_fcanon", ACTIONS), area),
         ((Skill, "sktok_fxdtwr_1", ACTIONS), area),
         ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
-        // Its flag 19 comes with sleep alone.
-        ((Enemy, "enemy_1529_dsdevr", TOGGLE), &["_abnormalFlags"]),
         (
             (Enemy, "enemy_1288_duskls", TOGGLE),
             &["ApplyElementDamage"],
