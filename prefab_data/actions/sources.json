@@ -5,6 +5,10 @@
       176118,
       "4c508eaff9aed170d9076533ea256f775ca07a8106c6e5f12710be12d8bbad01"
     ],
+    "battle/prefabs/effects/bpipe.5e50d0.ab": [
+      759133,
+      "fcf982bfffedd89e1698a4d18c38d027ae6110e7dcbd45218ea36794b9d6a23a"
+    ],
     "battle/prefabs/effects/common.c97675.ab": [
       2330509,
       "7d85f8aaf29c5fd838120b01dfbbf0f4a4ac9be00b20ff47fb88646254868fe1"
@@ -38,6 +42,13 @@
       ],
       "children": []
     },
+    "bpipe_attack_02_hit": {
+      "bundle": "battle/prefabs/effects/bpipe.5e50d0.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "common_ resistance_01": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
@@ -49,6 +60,13 @@
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
         "EmptyEffect"
+      ],
+      "children": []
+    },
+    "common_firedamage_hit": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },
