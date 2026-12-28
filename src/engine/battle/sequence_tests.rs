@@ -1033,6 +1033,21 @@ fn a_clear_ends_each_buff_that_is_not_kept() {
     assert_eq!(keys, ["keep", "b_ends"]);
 }
 
+#[test]
+fn a_board_mode_that_is_missing_or_current_is_a_successful_no_op() {
+    let (mut b, id, _) = neighbours();
+    let switch = switch_mode(Some(1), true).but("_loadModeFromBlackboard", json!(true));
+    for mode in [-1., 0., 999.] {
+        let before = b.trace().unwrap().len();
+        assert!(run(&mut b, id, 0, &[switch.clone().with("mode", mode)]));
+        assert_eq!(b.unit(id).mode_index(), 0);
+        assert_eq!(b.trace().unwrap().len(), before);
+        assert!(b.game().unwrap().checked_result().unwrap().is_none());
+    }
+    assert!(run(&mut b, id, 0, &[switch])); // No entry: use the field, not the last board.
+    assert_eq!(b.unit(id).mode_index(), 1);
+}
+
 /// Unit.OnSwitchMode 2BCEE24: with `_restartFSM` the state ends and starts again, once the mode has
 /// changed (100-p57-k F1069.3 in IDLE). ATTACK needs a target again and is IDLE without one (2B733B8);
 /// the born time and the stun start again. A switch to the current mode does nothing at all.

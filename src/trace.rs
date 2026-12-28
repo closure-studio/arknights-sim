@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::engine::{BattleController, Game, GameResult, Panel, Phase, SchedulerCounts};
+use crate::engine::{BattleController, GameResult, ModeError, Panel, Phase, SchedulerCounts};
 use crate::stage::{
     GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
 };
@@ -684,6 +684,7 @@ fn unit_differences(expected: &[Record], actual: &[Record]) -> Vec<Difference> {
 #[derive(Debug)]
 pub enum ReplayError {
     Load(LoadError),
+    Mode(ModeError),
     Difference(Difference),
     /// The game had no result after the reference's last frame.
     Unfinished {
@@ -695,6 +696,7 @@ impl fmt::Display for ReplayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Load(error) => write!(f, "stage load failed: {error}"),
+            Self::Mode(error) => write!(f, "{error}"),
             Self::Difference(difference) => write!(f, "{difference}"),
             Self::Unfinished { frame } => write!(f, "no game result after the last frame F{frame}"),
         }
@@ -705,13 +707,13 @@ impl std::error::Error for ReplayError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Load(error) => Some(error),
+            Self::Mode(error) => Some(error),
             Self::Difference(_) | Self::Unfinished { .. } => None,
         }
     }
 }
 
-/// Plays the reference's battle until the game finishes or the reference's last frame has run,
-/// then compares every record.
+/// Plays until settlement, a refused mode, or the reference's last frame. Only supported runs are compared.
 pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Result<(), ReplayError> {
     let Header {
         stage_id,
@@ -737,10 +739,17 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
                 actual: actual.to_string(),
             })
         })?;
-    let finished = |battle: &BattleController| battle.game().and_then(Game::result).is_some();
-    while !finished(&battle) && battle.fixed_frame_cnt() < end {
+    let finished = loop {
+        let result = battle
+            .game()
+            .unwrap()
+            .checked_result()
+            .map_err(ReplayError::Mode)?;
+        if result.is_some() || battle.fixed_frame_cnt() >= end {
+            break result.is_some();
+        }
         battle.on_tick(|_, _| {});
-    }
+    };
     let actual = battle.trace().expect("recording starts before start_game");
     if let Some(difference) = compare(&reference.records, actual) {
         for unit in unit_differences(&reference.records, actual) {
@@ -748,7 +757,7 @@ pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Resul
         }
         return Err(ReplayError::Difference(difference));
     }
-    if !finished(&battle) {
+    if !finished {
         return Err(ReplayError::Unfinished { frame: end });
     }
     Ok(())

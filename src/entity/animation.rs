@@ -129,7 +129,7 @@ impl Playback {
         };
         self.face = clip.faces[index]
             .clone()
-            .expect("queued loops have both faces");
+            .expect("queued targets have both faces");
         self.clip = clip;
         self.elapsed = elapsed;
         self.next = 0;

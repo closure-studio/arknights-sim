@@ -37,9 +37,9 @@ awk '
 | 接口 | 约定 |
 |---|---|
 | `arknights_sim::stage` | `GameData::open` 读取数据根，`GameData::over(&base)` 让它缺的干员、技能、模组、敌人、buff 模板和 buff 行取自另一份已打开的数据，`PrefabData::open` 读取预制体数据目录，`PrefabData::open_over(dir, &base)` 只需目录里有与 `base` 不同的记录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`GameData::assemble(&prefabs, UnitRef)` 返回一个单位的参数、模式和缺失资源，见「单位装配」；`PrefabData::modes(key)` 只返回模式引用。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
-| `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，直至 `game().unwrap().result()` 从 `None` 变为 `Some(GameResult::Win)` 或 `Some(GameResult::Lose)`。 |
+| `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，开局和每帧结束后查询 `game().unwrap().checked_result()`：`Ok(None)` 继续，`Ok(Some(result))` 为胜负，`Err(ModeError)` 表示本局不支持，应停止并报告原因。旧 `result()` 只读原始结算，不校验本局是否受支持。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆各有自己的关卡副本（地块会被改写），局内状态、回收计数、敌人和已有轨迹各自复制。 |
-| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。 |
+| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽、终局帧后再 `on_tick` 均 panic。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。实际切换到无法执行的黑板模式时，先返回 `ReplayError::Mode`，不把后续差异当作比对结果。 |
 
 [调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。[read.rs](../src/read.rs) 是读字段、记失败的公共层，供各模块使用。[parts](../src/parts/mod.rs) 按类名登记战斗零件并读它们的原始字段，依赖 `engine` 和 `entity`，不认识关卡、阵容和预制体；`stage` 用它构造战斗数据。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 `record_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
@@ -50,6 +50,8 @@ awk '
 **忽略热更新。** 模拟的是未打热补丁的 2.8.01，绝不打开 `[uc]lua/` 下的文件。若 `[uc]lua/hotfixes/` 的模块改了模拟路径，例如修改 `Enemy.Spawn`，变的是客户端，模拟器不变，也不会报警。
 
 ## 支持集和加载失败
+
+**黑板切换。** 默认模式和字面目标仍在加载时检查。黑板选出的模式在节点实际执行时检查；不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
 
 **加载和执行的边界。** 主波次中有键的 SPAWN 即使排在预计败北之后，也要检查敌人引用和路线。分支可能只供取路，不能据此要求它的敌人也在表中。实际生成时才发现缺键或缺路的，由 `spawn_error` 报告，普通固定步暂停；这不是当场判负。缺路的预览当场完成，不阻塞片段。见 [Stage::parse](../src/stage/level.rs) 和 [spawn_enemy](../src/engine/battle/scheduler/spawn.rs)。
 
@@ -674,7 +676,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **动画事件。** 动画归单位（`Unit::playback`），一次性监听归能力（`Cast::attack_listener`），两者都不随施放协程结束。
 
-- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此运行时要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），否则按键名拒绝。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。当干员两个朝向的本地骨架均无交叉淡化时，支持指定来源、插播一次再接循环片段的过渡。中间和目标片段须键名相同、两面完整且无战斗事件。挂点先读中间片段，时间达到片长时带余量转入目标（2704554）；转面时直接进入目标（26B177C），另播则取消排队。其余未支持的组合仍在两端都可能播放时拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun，各取该模式的钩子替换后的键）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可运行的单位全部满足。
+- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此运行时要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），否则按键名拒绝。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。当干员两个朝向的本地骨架均无交叉淡化时，支持指定来源、插播一次再接循环或一次性片段的过渡。中间和目标片段须键名与片段名一致、两面完整；中间片段与循环目标不得带战斗事件，一次性目标只允许片内的 `OnAttack`。重启状态机保留退出回调结束时正在播放的混合来源。挂点先读中间片段，时间达到片长时带余量转入目标，该帧不再检查目标标记（2703A04–0C、2704554）；转面时直接从零进入目标（26B177C），另播则取消排队。其余未支持的组合仍在两端都可能播放时拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun，各取该模式的钩子替换后的键）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可运行的单位全部满足。
 
   | 时机 | 播放的键 |
   |---|---|

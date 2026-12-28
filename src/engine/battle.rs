@@ -198,6 +198,42 @@ pub struct SchedulerCounts {
     pub finished_enemies_cnt: u32,
 }
 
+/// The first mode a battle tried to enter but could not execute.
+#[derive(Clone, Debug)]
+pub struct ModeError {
+    pub frame: u32,
+    pub unit: String,
+    pub uid: u32,
+    pub mode: usize,
+    cause: crate::entity::Refusal,
+}
+
+impl ModeError {
+    pub fn reason(&self) -> &LoadError {
+        &self.cause.0
+    }
+}
+
+impl std::fmt::Display for ModeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "F{} {} uid {} mode {} refused: {}",
+            self.frame,
+            self.unit,
+            self.uid,
+            self.mode,
+            self.reason()
+        )
+    }
+}
+
+impl std::error::Error for ModeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.reason())
+    }
+}
+
 #[derive(Clone)]
 pub struct Game {
     pub(crate) run: Arc<Run>,
@@ -217,6 +253,7 @@ pub struct Game {
     /// ReplayController.Options.retryFailedLogs.
     retry_failed_logs: bool,
     result: Option<GameResult>,
+    mode_error: Option<ModeError>,
     settlement: finish::Settlement,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
@@ -233,8 +270,17 @@ impl Game {
         &self.stage
     }
 
+    /// Raw settlement, even for an unsupported battle. Use [`Self::checked_result`] to validate a run.
     pub fn result(&self) -> Option<GameResult> {
         self.result
+    }
+
+    /// Check after starting and after each tick. A refused switch invalidates even a later win or loss.
+    pub fn checked_result(&self) -> Result<Option<GameResult>, ModeError> {
+        match &self.mode_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(self.result),
+        }
     }
 
     /// The side and the place of the unit that `object` was last, while it waits in its pool.
@@ -461,6 +507,7 @@ impl BattleController {
             stage: stage.clone(),
             run: run.clone(),
             result: None,
+            mode_error: None,
             settlement: Default::default(),
             driver: scheduler::Driver::default(),
             pool_host: self.create_coroutine_host(true),
@@ -598,6 +645,26 @@ impl BattleController {
             return Err(refusal.0.clone());
         }
         Ok(self.switch_ability_mode(id, mode, false, false, false))
+    }
+
+    pub(crate) fn refuse_mode(
+        &mut self,
+        id: InstanceId,
+        mode: usize,
+        cause: crate::entity::Refusal,
+    ) {
+        if self.running_game().mode_error.is_none() {
+            let error = ModeError {
+                frame: self.fixed_frame_cnt,
+                unit: self.unit_key(id).to_owned(),
+                uid: self.instance_uid(id),
+                mode,
+                cause,
+            };
+            // Legacy callers poll result() for settlement and cannot observe an error there.
+            eprintln!("{error}");
+            self.running_game().mode_error = Some(error);
+        }
     }
 
     fn require_on_field(&self, call: &str, id: InstanceId) {

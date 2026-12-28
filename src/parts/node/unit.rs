@@ -159,7 +159,8 @@ impl ActionNode for SwitchMode {
         if let Some((mode, next)) =
             mode.and_then(|i| battle.unit(target).other_mode(i).map(|spec| (i, spec)))
         {
-            if next.refusal.is_some() {
+            if let Some(refusal) = &next.refusal {
+                battle.refuse_mode(target, mode, refusal.clone());
                 return false;
             }
             battle.switch_ability_mode(
