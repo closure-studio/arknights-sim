@@ -11,20 +11,14 @@ use arknights_sim::trace::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use Phase::CoroutineSimulateTick as P7;
 
 const REFERENCES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/references");
 
-/// Every committed reference, in file name order.
-fn references() -> Vec<PathBuf> {
-    let entries = fs::read_dir(REFERENCES).unwrap_or_else(|e| panic!("{REFERENCES}: {e}"));
-    let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
-    assert!(!paths.is_empty(), "no references in {REFERENCES}");
-    paths.sort_unstable();
-    paths
-}
+/// The smallest of them, for the tests that change one.
+const SMALLEST: &str = "40-p51-a.4.main_00-01.trace.gz";
 
 fn open(path: &Path) -> Trace {
     Trace::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -32,16 +26,15 @@ fn open(path: &Path) -> Trace {
 
 #[test]
 fn every_reference_replays_to_its_last_record_without_difference() {
-    let count = references().len();
     let mut failed = Vec::new();
     let fail = |failure| failed.push(failure);
-    replay_all(Path::new(REFERENCES), count, &MIRROR, &PREFABS, fail).unwrap();
+    replay_all(Path::new(REFERENCES), 13, &MIRROR, &PREFABS, fail).unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]
 fn a_changed_reference_bit_is_the_first_replay_difference() {
-    let path = &references()[0];
+    let path = &Path::new(REFERENCES).join(SMALLEST);
     let mut changed = open(path);
     let (index, record) = changed
         .records
@@ -77,7 +70,7 @@ fn a_changed_reference_bit_is_the_first_replay_difference() {
 
 #[test]
 fn a_battle_without_a_result_by_the_last_reference_frame_is_unfinished() {
-    let path = &references()[0];
+    let path = &Path::new(REFERENCES).join(SMALLEST);
     let mut prefix = open(path);
     // Whole frames only: the simulator also records the rest of the last frame.
     prefix.records.retain(|r| r.frame <= 100);
@@ -126,8 +119,8 @@ fn lethal_frame_still_reaches_late_update() {
 #[test]
 fn every_enemy_of_the_references_is_admitted() {
     let mut replayed = BTreeSet::new();
-    for path in references() {
-        let records = open(&path).records.into_iter();
+    for entry in fs::read_dir(REFERENCES).unwrap() {
+        let records = open(&entry.unwrap().path()).records.into_iter();
         replayed.extend(records.filter_map(|r| match r.event {
             Event::Create { key, .. } => Some(key),
             _ => None,
@@ -138,7 +131,7 @@ fn every_enemy_of_the_references_is_admitted() {
             .admit_enemy(key)
             .unwrap_or_else(|e| panic!("{key}: {e}"));
     }
-    assert_eq!(replayed.len(), 19);
+    assert_eq!(replayed.len(), 34);
 }
 
 fn finish(battle: &mut BattleController, end: u32) {

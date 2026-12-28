@@ -524,7 +524,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 运行时采集（2.8.01，8 场固定对局）已证实：`attack@`、`.`、`duration` 三个字面量，槽位黑板的内容，SetData 的顺序（模式升序，先 `_combat` 后 `_attack`），技能模式门槛，以及同键敌人不共享能力对象。只有静态依据的是：前缀不分大小写、`enemy_talent_disabled` 为真的效果（只见到查询该键）、`_extraAttackBlackboardModeIndices`、非空的 `blackboardPrefix`，以及技能与天赋黑板的互相影响。
 
-**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按 favor_table 的最大不超过信赖点的阈值取 battlePhase，再查信赖属性帧。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/attributes.rs](../src/entity/attributes.rs) 的 `Attribute`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；敌人取合并后的技力数据的时间回复槽（`0x2B86B80`、`0x27BCC84`）。客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Attribute::clamp`），范围见 `P5_BATTLE_FRAMEWORK.md` 附录 C.1。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
+**面板。** 数值取 AttributesData 构造默认值（0x434EC74），敌人逐字段应用数据库等级 0 和关卡中 m_defined 的覆盖；面板移速不乘移动控制器倍率。干员从 character_table 取阶段等级帧，按阵容中的 favorBattlePhase（3B34B50）查信赖属性帧，不经过 favor_table。两次线性插值分别用 binary32 减、乘、加，整数属性分别中点取偶再相加（0x44287CC、0x434E990、0x434E7C4）。随后一次加上潜能和模组的增量：客户端先加潜能、再乘倍率、最后加模组（3B34D30、3B35F10），而准入的潜能没有倍率，所以两者是同一个和；和以 Q32.32 累加，每个改变的属性只取整一次。槽位见 [src/entity/attributes.rs](../src/entity/attributes.rs) 的 `Attribute`。`SP_RECOVERY_PER_SEC` 取技能的 `spData.increment`，没有技能时为 1；敌人取合并后的技力数据的时间回复槽（`0x2B86B80`、`0x27BCC84`）。客户端中 `spType` 不含时间位的技能也为 1（`0x452BB78`–`D4`）。`SP_RECOVER_RATIO` 为 1。各槽转 Q32.32 时截断，再按字段的 AttributeMeta 限制在原生范围内（26FC2E8，`Attribute::clamp`），范围见 `P5_BATTLE_FRAMEWORK.md` 附录 C.1。敌人的移动用限制后的移速（27B4430）；不大于 0 的原始移速仍在加载时拒绝。初始 HP 取 `HP`，实付费用写 `COST`。
 
 潜能增量与设备记录一致。回放用的等级、潜能和信赖来自任务阵容，不是关卡日志中的阵容，下表的等级、潜能和信赖是由面板反推的；生命、攻击、防御、费用、阻挡数和再部署时间依次列出（`.agent-tools/probe/p55-native/raw/30-p50`）：
 
@@ -1317,20 +1317,20 @@ op <stamp> <op> <card> <row> <col> <direction>
 
 ### 比较和首差
 
-`trace::replay` 按头加载关卡、开局，逐帧推进到终局或参考末帧，再比较全部行；行都相同而仍未终局时报 `Unfinished`。`trace::compare` 按次序逐行比较，返回首个 `Difference`：从 1 起的序号、帧、阶段、类型、uid（该类型有时）、字段、expected 和 actual。同一位置先比帧，再比阶段、类型和各字段。字段名就是 `events!` 中的名称，向量加 `.x`、`.y`（如 `position.x`，`foot` 为 `offset.x`），计数加 `counts.`，`slots` 给出槽的下标。只有一侧有行时 `field=record`，另一侧为 `absent`。其后列出每个单位自己的首差，因为少一行会使后面全部错位。
+`trace::replay` 按头加载关卡、开局，逐帧推进到终局或参考末帧，再比较全部行；行都相同而仍未终局时报 `Unfinished`。对局中途被拒绝时只比较拒绝之前的各帧，首差写在拒绝之前。`Trace::open` 要求文件是上述完整的一局，`Trace::parse` 也接受片段。`trace::compare` 按次序逐行比较，返回首个 `Difference`：从 1 起的序号、帧、阶段、类型、uid（该类型有时）、字段、expected 和 actual。同一位置先比帧，再比阶段、类型和各字段。字段名就是 `events!` 中的名称，向量加 `.x`、`.y`（如 `position.x`，`foot` 为 `offset.x`），计数加 `counts.`，`slots` 给出槽的下标。只有一侧有行时 `field=record`，另一侧为 `absent`。其后列出每个单位自己的首差，因为少一行会使后面全部错位。
 
 除 `snap` 的 hash 和上表丢弃的 `log` 类型外，没有不比较的行，也没有豁免：模拟器不写的 `cost_min`（没有途径改变最低费用）和同一步内的接触次序，都是普通的差异。
 
 ### 参考和回归
 
-两个入口走同一条路径 `trace::replay_all`：各局在标准库线程上并行，每个线程一次只有一局在内存中，`GameData` 和 `PrefabData` 共用。它先核对目录中的文件，再回放每一局并列出全部失败，一局 panic 只算这一局失败，没有跳过的选项。录像与预制体数据的资源版本不同时，失败信息附上两者。
+两个入口走同一条路径 `trace::replay_all`：各局在标准库线程上并行，每个线程一次只有一局在内存中，`GameData` 和 `PrefabData` 共用。它先核对目录中的文件名，再回放每一局。失败在该局结束时立即输出，次序是完成的次序，不是文件名的次序；份数不符排在各局的失败之后，汇总行在最后。一局 panic 只算这一局失败，没有跳过的选项。录像与预制体数据的资源版本不同时，失败信息附上两者。
 
 | 用途 | 命令 | 录像 |
 |---|---|---|
-| 日常 | `cargo test --locked --offline --test stage_cases stage_replay::` | `tests/references/` 中的几份，随仓库提交。目录不存在或为空时失败 |
+| 日常 | `cargo test --locked --offline --test stage_cases stage_replay::` | `tests/references/` 中的几份，随仓库提交。份数不符时失败 |
 | 全部 | `cargo run --release --locked --offline --example stage_replay -- data prefab_data <目录> <份数>` | 仓库外的目录，也可以是符号链接，其中只有录像和 `batch-NNNN/` 子目录。份数不符或有别的文件时失败 |
 
-后者任何一局失败时退出码为 1；`<目录> <份数>` 换成一个文件即可只看一局。更换日常参考就是从全部录像中复制文件，`every_enemy_of_the_references_is_admitted` 中敌人键的个数随之修改。验收只指模拟器与当前参考一致。
+后者任何一局失败时退出码为 1；`<目录> <份数>` 换成一个文件即可只看一局。更换日常参考就是从全部录像中复制没有差异的文件，`stage_replay.rs` 中的份数和敌人键的个数随之修改。验收只指模拟器与当前参考一致。
 
 [tests/stage_cases/stage_route.rs](../tests/stage_cases/stage_route.rs) 另核对 14 个关卡的路线表数，每张表在地图每格都有节点。
 
