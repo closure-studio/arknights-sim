@@ -2,15 +2,18 @@
 use super::hit::BasicAttack;
 use super::ranged::{RangedKind, Shooting};
 use crate::engine::ability::{AbilityClass, BuffList};
-use crate::engine::action::ActionList;
+use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
+use crate::engine::context::Snapshot;
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{
-    BattleController, Fp, InstanceId, Listener, Routine, Step, UnitEvent, wait_for_fixed_seconds,
-    wait_while_for_fixed_seconds_fp,
+    BattleController, Fp, InstanceId, Listener, Modifier, ObjectPtr, Routine, Step, UnitEvent,
+    wait_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, Aim, Assignment, MELEE, MountKind, ProjectileData, States, TriggerId,
+    AbilityEvent, AbilityRef, Aim, Assignment, Effects, MELEE, MountKind, ProjectileData, States,
+    TriggerId,
 };
+use crate::parts::node::hit::Damage;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -51,6 +54,100 @@ impl AbilityClass for MeleeAttack {
             }
         }
         found
+    }
+}
+
+/// MultiMeleeAttack.DoAttach 301C158, OnCastStart 301CBFC, DoApplyActionsOnTarget 301CDC8.
+#[derive(Debug)]
+pub(super) struct SplitMelee(pub MultiAttack);
+
+#[derive(Clone, Default)]
+struct Splitter {
+    divisor: Option<Fp>,
+    node: Option<Damage>,
+    cached: Vec<(ObjectPtr, Modifier)>,
+    prepared: Modifier,
+}
+impl AbilityClass for SplitMelee {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.0.init_state(own);
+        own.add(Splitter::default());
+    }
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
+        self.0.attach(b, a, owner, dummy);
+        let node = b.install_split_hit(a, Arc::new(ApplySplit));
+        let own = &mut b.ability_mut(a).own;
+        let extra = own.get::<Sequence>().extra;
+        let split = own.get_mut::<Splitter>();
+        // 301C1E8: Reset rebinds the node but does not recreate the splitter.
+        split.divisor.get_or_insert_with(|| Fp::from(extra + 1));
+        split.node = Some(node);
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.0.cast_start(b, a);
+        b.ability_mut(a).own.get_mut::<Splitter>().cached.clear();
+    }
+    fn apply_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        let Some(id) = target else { return };
+        let ptr = ObjectPtr::new(b, id);
+        let ability = b.ability(a);
+        let first = ability.cast.spells == 0;
+        let split = ability.own.get::<Splitter>();
+        let mut hit = if let Some((_, hit)) = split.cached.iter().find(|(key, _)| *key == ptr) {
+            hit.clone()
+        } else {
+            // 29D28FC, 29D08CC: divide the final modifier, not ATK or the attack scale.
+            let divisor = split.divisor.expect("attached splitter");
+            let node = split.node.clone().expect("attached damage node");
+            let Some(source) = ability.owner.lock(b) else {
+                return;
+            };
+            let Some(mut hit) = node.calculate(b, Some(source), id, b.input_target(a)) else {
+                return;
+            };
+            hit.set_value(hit.value() / divisor);
+            b.ability_mut(a)
+                .own
+                .get_mut::<Splitter>()
+                .cached
+                .push((ptr, hit.clone()));
+            hit
+        };
+        hit.ignore_for_sp |= !first;
+        b.ability_mut(a).own.get_mut::<Splitter>().prepared = hit;
+        self.0.apply_on_target(b, a, target, effects);
+    }
+}
+
+/// ApplyModifier.Execute 327670C. The node is shared; each application starts from an unmodified copy.
+#[derive(Debug)]
+struct ApplySplit;
+impl ActionNode for ApplySplit {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(_), Some(target), Some(a)) = (s.source, s.target, &s.ability) else {
+            return false;
+        };
+        let mut hit = b.ability(a).own.get::<Splitter>().prepared.clone();
+        b.apply_modifier(target, &mut hit, false)
     }
 }
 
