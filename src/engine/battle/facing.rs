@@ -14,9 +14,31 @@ impl BattleController {
         }
     }
 
+    /// Ordinary turns swap skeletons only at half-time (26A9044). Check what shows before
+    /// advancing or replacing a guarded track, not just where the unit was told to turn.
+    pub(super) fn guard_front_mix(&mut self, id: InstanceId) -> bool {
+        let unit = self.unit(id);
+        let Some(cause) = unit.playback.as_ref().and_then(|p| p.front_only.as_ref()) else {
+            return false;
+        };
+        if unit.pose().back {
+            // Neither _TryGotoMixTarget (26B17A0) nor 26B4450 installs the missing back track.
+            self.refuse_mix(id, cause.clone());
+        }
+        true
+    }
+
+    pub(super) fn refuse_mix(&mut self, id: InstanceId, cause: crate::entity::Refusal) {
+        let unit = self.unit_mut(id);
+        unit.playback = None;
+        let mode = unit.mode;
+        self.refuse_mode(id, mode, cause);
+    }
+
     /// Entity.FaceTo 27B634C, the only way to turn a unit. Without `forced` one that cannot move goes on
     /// looking where it does.
     pub(crate) fn face_to(&mut self, id: InstanceId, to: Vec2, forced: bool, idle: bool) {
+        let guarded = self.guard_front_mix(id);
         let unit = self.unit_mut(id);
         if !forced && (unit.fixed || !unit.can_move()) {
             return;
@@ -24,6 +46,10 @@ impl BattleController {
         let old = unit.animation_face();
         unit.face_to = to;
         self.face_changed(id, to, forced, idle);
+        if guarded {
+            self.guard_front_mix(id);
+            return;
+        }
         let unit = self.unit_mut(id);
         let index = unit.animation_face();
         if index == old {

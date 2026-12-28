@@ -449,6 +449,7 @@ impl BattleController {
         self.play_clip(id, Some(a.clone()), key, speed);
     }
     fn play_clip(&mut self, id: InstanceId, by: Option<AbilityRef>, key: &str, speed: f32) -> bool {
+        self.guard_front_mix(id);
         let Some(clip) = self.animation(id, key, true).cloned() else {
             return false;
         };
@@ -467,27 +468,58 @@ impl BattleController {
         }
         let unit = self.unit(id);
         let index = unit.animation_face();
-        let Some(face) = clip.faces[index].clone() else {
-            return false;
-        };
-        // shortcut: the logical track can lead Spine by one update; revisit on a boundary recast capture.
         let transition = unit.playback.as_ref().and_then(|current| {
-            unit.clips.2.iter().find(|[from, to, _]| {
-                from == current.face.name.as_ref() && to == face.name.as_ref()
-            })
+            let target = clip.faces[index].as_ref().or(clip.faces[0].as_ref())?;
+            let edge = unit.clips.2.iter().find(|([from, to, _], _)| {
+                from == current.face.name.as_ref() && to == target.name.as_ref()
+            })?;
+            Some((current, edge))
         });
-        let (clip, face, queued) = if let Some([_, _, via]) = transition {
+        let mut front_only = None;
+        let (clip, face, queued) = if let Some((current, ([_, to, via], down))) = transition {
+            // Bake can lead Spine by one update (26B9A20/9A9C, 93F734C). Don't guess the
+            // source of a second mix on that boundary when either edge needs the front.
+            let guard = current
+                .front_only
+                .as_ref()
+                .or_else(|| down.as_ref().map(|(_, r)| r));
+            if let Some(cause) = guard.filter(|_| current.just_handed_off) {
+                self.refuse_mix(id, cause.clone());
+                return false;
+            }
+            let index = if let Some((path, cause)) = down {
+                if unit.pose().back
+                    || unit.direction != 2
+                    || key != to
+                    || !by.as_ref().is_some_and(|a| {
+                        Some(a) == unit.modes[unit.mode].attack.as_ref()
+                            && self.ability(a).path == *path
+                    })
+                {
+                    self.refuse_mix(id, cause.clone());
+                    return false;
+                }
+                front_only = Some(cause.clone());
+                0
+            } else {
+                index
+            };
             let middle = unit.clips.0[via.as_str()].clone();
             let face = middle.faces[index]
                 .clone()
                 .expect("transition has both faces");
             (middle, face, Some(clip))
         } else {
+            let Some(face) = clip.faces[index].clone() else {
+                return false;
+            };
             (clip, face, None)
         };
         self.unit_mut(id).playback = Some(Playback {
             by,
             queued,
+            front_only,
+            just_handed_off: false,
             clip,
             face,
             speed,
@@ -497,15 +529,18 @@ impl BattleController {
         true
     }
     pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
+        let front = self.guard_front_mix(id);
         let unit = self.unit_mut(id);
-        let index = unit.animation_face();
+        let index = if front { 0 } else { unit.animation_face() };
         let Some(play) = &mut unit.playback else {
             return;
         };
+        play.just_handed_off = false;
         play.elapsed += dt * play.speed;
         // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.
         if play.queued.is_some() && play.elapsed >= play.face.duration {
             play.start_queued(index, play.elapsed - play.face.duration);
+            play.just_handed_off = true;
             // 2703A04–0C checks markers before advancing the queue. The intro is silent.
             return;
         }

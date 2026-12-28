@@ -45,6 +45,9 @@ pub(super) struct FighterData {
     facing: Option<Judged<Facing>>,
     pub(super) animations: Animations,
     skeletons: Vec<Skeleton>,
+    /// Down key -> (direct attack path, key used for its clock), until the skin is bound.
+    down_attacks: BTreeMap<String, (i64, String)>,
+    down_skin: Option<PathBuf>,
 }
 
 struct Skeleton {
@@ -408,6 +411,47 @@ impl FighterData {
     pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, character: bool) {
         if !character {
             self.enemy = Some(Faults::read(|f| enemy::read(f, h)));
+        } else {
+            // 306C6FC–306C800: only the deployment direction selects this attack's down key.
+            for mode in &graph.modes {
+                let Some(a) = &mode.attack else { continue };
+                if mode.combat.is_some() || a.class != "Torappu.Battle.Abilities.MeleeAttack" {
+                    continue;
+                }
+                let d = &h.components[&h.ids[&a.path_id]].data;
+                let turns = [
+                    "_faceToTarget",
+                    "_faceToDefault",
+                    "_faceToFront",
+                    "_faceToFirstCastTarget",
+                    "_forceFaceToDirection",
+                    "_checkFaceToFirstCastTargetDownAttack",
+                ];
+                let key = |k| d.value(k).and_then(Value::as_str);
+                let (Some(down), Some(base)) = (key("_downAnimKey"), key("_animKey")) else {
+                    continue;
+                };
+                if !down.is_empty()
+                    && d.is("_waitForAttackEvent", 1)
+                    && d.is("_timeMode", 0)
+                    && d.bits("_maxAnimScale").ok() == Some(1f32.to_bits())
+                    && turns.iter().all(|key| d.is(key, 0))
+                    && shot_mounts(d).is_empty()
+                {
+                    let own = &h.components[&h.ids[&mode.path_id]].data;
+                    let Ok(Some(Hook(hooks))) = Faults::read(|f| Ok(Hook::read(f, h, own))) else {
+                        continue;
+                    };
+                    if hooks
+                        .iter()
+                        .any(|hook| hook.key(base) != Some(base) || hook.key(down) != Some(down))
+                    {
+                        continue;
+                    }
+                    self.down_attacks
+                        .insert(down.into(), (a.path_id, base.into()));
+                }
+            }
         }
         self.check(|this, f| {
             // What this lacks it has reported.
@@ -659,6 +703,7 @@ impl FighterData {
         bundle: &str,
         data: &PrefabData,
     ) -> Checked<()> {
+        let mut raw = [None; 2];
         for (i, face) in self.skeletons.iter_mut().enumerate() {
             let id = face.asset;
             let key = if face.file == 0 {
@@ -682,9 +727,27 @@ impl FighterData {
                 self.animations.spine(i, &record.file, &spine.value);
                 if face.file == 0 && record.zero_mix {
                     self.animations.zero_mix_faces += 1;
+                    if let Some(slot) = raw.get_mut(i) {
+                        *slot = Some(&spine.value);
+                    }
                 }
                 face.loaded = true;
             }
+        }
+        let attacks = std::mem::take(&mut self.down_attacks);
+        let ([Some(front), Some(back)], Some(file)) = (raw, self.down_skin.take()) else {
+            return Ok(());
+        };
+        let Some(skin) = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|_| self.has_faces())
+        else {
+            return Ok(());
+        };
+        if let Some(bake) = data.value(log, AssetKind::Bake, skin)? {
+            self.animations
+                .down_mixes(&file, &attacks, [front, back], bake);
         }
         Ok(())
     }
@@ -704,17 +767,16 @@ impl FighterData {
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
         let one = |c: &Component<'_>, field| c.data.bits(field).ok() == Some(1f32.to_bits());
         let three = turning(h).filter(|c| c.name == ANIMATORS[2]);
-        let order = three.map(|c| {
-            ["_front", "_back", "_down"].map(|key| {
-                c.data
-                    .get(key)
-                    .ok()?
-                    .get("skeleton")
-                    .ok()?
-                    .target(&h.ids)
-                    .ok()?
-            })
-        });
+        let skeleton = |c: &Component<'_>, key| {
+            c.data
+                .get(key)
+                .ok()?
+                .get("skeleton")
+                .ok()?
+                .target(&h.ids)
+                .ok()?
+        };
+        let order = three.map(|c| ["_front", "_back", "_down"].map(|key| skeleton(c, key)));
         let mut skeletons = Vec::new();
         for (&idx, c) in &h.components {
             if let Kind::Skeleton(file, asset) = c.kind {
@@ -778,6 +840,16 @@ impl FighterData {
                 Data("require three local skeletons"),
             );
             skeletons.sort_by_key(|(i, _)| order.iter().position(|k| *k == Some(*i)));
+        }
+        if let (Some(c), [(front, _), (back, _)]) = (turning(h), skeletons.as_slice()) {
+            if skin
+                && !self.down_attacks.is_empty()
+                && c.name == ANIMATORS[1]
+                && skeleton(c, "_front") == Some(*front)
+                && skeleton(c, "_back") == Some(*back)
+            {
+                self.down_skin = Some(c.data.field.file.into());
+            }
         }
         self.skeletons.extend(skeletons.into_iter().map(|(_, s)| s));
         let switcher = switcher(h).filter(|_| skin);

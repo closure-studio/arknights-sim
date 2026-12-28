@@ -1,4 +1,4 @@
-//! Captured openings through the relevant cast, with the original StartGame counters.
+//! Mode changes, animation queues and the first cast of a new mode.
 use super::captured_battle;
 use crate::engine::battle::skill_tests::{rows, run_to};
 use crate::engine::{BattleController, InstanceId, Phase};
@@ -11,6 +11,179 @@ fn operator(b: &BattleController, key: &str) -> InstanceId {
 
 fn playing(b: &BattleController, id: InstanceId) -> &Playback {
     b.unit(id).playback.as_ref().unwrap()
+}
+
+fn akkord(direction: u8) -> (BattleController, InstanceId) {
+    let mut input = super::input(&[("char_4051_akkord", 1, (4, 5), direction)]);
+    let member = &mut input.squad[0];
+    (member.phase, member.skill, member.skill_level) = (1, 1, 7);
+    let (data, prefabs) = &*super::DATA;
+    let mut run = crate::stage::Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = super::start(run);
+    run_to(&mut b, 50);
+    let id = operator(&b, "char_4051_akkord");
+    assert_eq!(&*playing(&b, id).face.name, "Idle");
+    assert!(b.switch_mode(id, 1).unwrap());
+    (b, id)
+}
+
+#[test]
+fn down_melee_forces_front_and_carries_both_mode_transitions_into_the_hit() {
+    use crate::engine::UnitEvent;
+    use crate::engine::battle::modifier_tests::brought;
+
+    let (mut b, id) = akkord(2);
+    b.face_to(id, (0., 1.), true, false);
+    assert!(b.unit(id).pose().back);
+    let dt = b.delta_play_time();
+    assert_eq!(dt.to_bits(), 0x3d08_8880);
+    for (mode, intro, target, handoff, hit) in [
+        (1, "Skill_2_Begin", "Skill_Down_2_Loop", 9, 29),
+        (0, "Skill_2_End", "Attack_Down", 8, 28),
+    ] {
+        let attack = b.unit(id).modes[mode].attack.clone().unwrap();
+        let events = brought(&mut b, id, &[UnitEvent::Attack]);
+        assert!(b.cast_direct(&attack, None, true));
+        assert!(!b.unit(id).pose().back);
+        assert_eq!(&*playing(&b, id).face.name, intro);
+        assert!(playing(&b, id).queued.as_ref().unwrap().faces[1].is_none());
+        for tick in 1..=hit + 1 {
+            b.tick_animation(id, dt);
+            let play = playing(&b, id);
+            assert_eq!(
+                &*play.face.name,
+                if tick < handoff { intro } else { target }
+            );
+            assert_eq!(events.lock().unwrap().len(), usize::from(tick >= hit));
+        }
+        assert!(b.interrupt_ability(&attack));
+        if mode == 1 {
+            b.play_at_speed(id, "Idle", 1.).unwrap();
+            assert_eq!(&*playing(&b, id).face.name, "Skill_2_Idle");
+            assert!(b.switch_mode(id, 0).unwrap());
+        }
+    }
+    assert!(b.game().unwrap().checked_result().is_ok());
+}
+
+#[test]
+fn down_melee_refuses_a_back_turn_only_during_its_mix_and_target() {
+    let (mut b, id) = akkord(2);
+    let attack = b.unit(id).modes[1].attack.clone().unwrap();
+    assert!(b.cast_direct(&attack, None, true));
+    let dt = b.delta_play_time();
+    for ticks in [1, 9] {
+        let mut turned = b.clone();
+        for _ in 0..ticks {
+            turned.tick_animation(id, dt);
+        }
+        assert_eq!(playing(&turned, id).queued.is_some(), ticks == 1);
+        turned.face_to(id, (0., 1.), true, false);
+        let crate::engine::BattleError::Mode(error) =
+            turned.game().unwrap().checked_result().unwrap_err()
+        else {
+            panic!("expected a refused animation turn");
+        };
+        assert_eq!((error.uid, error.mode), (b.instance_uid(id), 1));
+        assert!(error.reason().to_string().contains("_mixSettings"));
+        assert!(turned.unit(id).playback.is_none());
+        turned.tick_animation(id, dt);
+    }
+    let mut turning = b.clone();
+    turning.face_to(id, (0., 1.), false, false);
+    assert!(turning.unit(id).back && !turning.unit(id).pose().back);
+    turning.tick_animation(id, dt);
+    assert!(playing(&turning, id).queued.is_some());
+    assert!(turning.game().unwrap().checked_result().is_ok());
+    let mut cancelled = turning.clone();
+    cancelled.play_at_speed(id, "Idle", 1.).unwrap();
+    for _ in 0..3 {
+        for battle in [&mut turning, &mut cancelled] {
+            battle.tick_tweens(crate::engine::FIXED_DELTA_TIME_FP);
+            battle.tick_animation(id, dt);
+        }
+    }
+    assert!(turning.unit(id).pose().back);
+    assert!(turning.game().unwrap().checked_result().is_err());
+    assert!(turning.unit(id).playback.is_none());
+    assert!(cancelled.game().unwrap().checked_result().is_ok());
+    assert_eq!(&*playing(&cancelled, id).face.name, "Skill_2_Idle");
+    b.face_to(id, (-1., 0.), true, false);
+    assert!(playing(&b, id).queued.is_some());
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.face_to(id, (0., 1.), true, false);
+    b.tick_animation(id, 1.);
+    assert_eq!(&*playing(&b, id).face.name, "Skill_2_Idle");
+    assert!(playing(&b, id).queued.is_none());
+    assert!(b.game().unwrap().checked_result().is_ok());
+}
+
+#[test]
+fn down_melee_checks_the_marker_only_after_handoff_and_replaces_the_queue_on_reentry() {
+    let (mut b, id) = akkord(2);
+    let attack = b.unit(id).modes[1].attack.clone().unwrap();
+    let mut reentry = b.clone();
+    reentry.play_at_speed(id, "Idle", 1.).unwrap();
+    assert_eq!(&*playing(&reentry, id).face.name, "Skill_2_Begin");
+    assert!(reentry.cast_direct(&attack, None, true));
+    assert_eq!(&*playing(&reentry, id).face.name, "Skill_Down_2_Loop");
+    assert!(playing(&reentry, id).queued.is_none());
+    reentry.face_to(id, (0., 1.), true, false);
+    assert!(reentry.game().unwrap().checked_result().is_ok());
+
+    assert!(b.cast_direct(&attack, None, true));
+    let intro = playing(&b, id).face.duration;
+    let mut over = b.clone();
+    b.tick_animation(id, intro);
+    assert_eq!(playing(&b, id).elapsed, 0.);
+    let marker = playing(&b, id).face.markers[0].0;
+    b.tick_animation(id, marker);
+    assert_eq!(playing(&b, id).next, 0);
+    b.tick_animation(id, b.delta_play_time());
+    assert_eq!(playing(&b, id).next, 1);
+    over.tick_animation(id, intro + marker + over.delta_play_time());
+    assert!(playing(&over, id).elapsed > marker);
+    assert_eq!(playing(&over, id).next, 0);
+    over.tick_animation(id, over.delta_play_time());
+    assert_eq!(playing(&over, id).next, 1);
+}
+
+#[test]
+fn down_melee_does_not_guess_a_reverse_mix_on_the_handoff_tick() {
+    let (mut b, id) = akkord(2);
+    let attack = b.unit(id).modes[1].attack.clone().unwrap();
+    assert!(b.cast_direct(&attack, None, true));
+    for tick in 1..=10 {
+        b.tick_animation(id, b.delta_play_time());
+        if tick < 8 {
+            continue;
+        }
+        let mut reverse = b.clone();
+        reverse.play_at_speed(id, "Attack", 1.).unwrap();
+        assert_eq!(reverse.game().unwrap().checked_result().is_err(), tick == 9);
+        if tick != 9 {
+            assert_eq!(
+                &*playing(&reverse, id).face.name,
+                if tick == 8 { "Attack" } else { "Skill_2_End" }
+            );
+        }
+    }
+}
+
+#[test]
+fn down_melee_does_not_change_the_upward_two_face_attack() {
+    let (mut b, id) = akkord(0);
+    let attack = b.unit(id).modes[1].attack.clone().unwrap();
+    assert!(b.cast_direct(&attack, None, true));
+    assert!(b.unit(id).pose().back);
+    assert_eq!(&*playing(&b, id).face.name, "Skill_2_Begin");
+    b.face_front(id, true);
+    let play = playing(&b, id);
+    assert_eq!(&*play.face.name, "Skill_2_Loop");
+    assert!(play.queued.is_none());
+    assert_eq!(play.elapsed, 0.);
+    assert!(b.game().unwrap().checked_result().is_ok());
 }
 
 // 120-r2a:8. The only mixed attacks belong to S1, read before S2.
