@@ -1885,15 +1885,54 @@ fn sp_target(template: &str) -> Result<Option<&'static str>> {
     Ok(first.filter(|_| found.iter().all(|other| *other == first)))
 }
 
+/// Whether each node around the list of this one, all in its step, runs (33774D4) and has not returned yet.
+/// Without the row of its own list, nothing tells what is around it.
+fn enclosed(b: &Battle, node: &Row) -> bool {
+    let lists = b.rows("list57");
+    // The number of a list is that of its row.
+    let list = |id: Option<&Value>, until: &Row| {
+        let id = id.and_then(Value::as_u64).filter(|&id| id < until.seq());
+        let at = id.and_then(|id| lists.binary_search_by_key(&id, Row::seq).ok());
+        at.map(|at| &lists[at])
+    };
+    let mut inner = list(node.0.get(5), node);
+    while let Some(own) = inner {
+        let id = own.0.get(6);
+        if own.at() != node.at() || id == Some(&json!(0)) {
+            return own.at() == node.at();
+        }
+        let before = |kind: &str| {
+            let rows = b.rows(kind);
+            let rows = rows[..rows.partition_point(|row| row.seq() < own.seq())].iter();
+            rows.rev().take_while(|row| row.at() == node.at())
+        };
+        let Some(outer) = before("node57").find(|row| row.0.get(5) == id) else {
+            return false;
+        };
+        let same = |row: &Row| row.seq() > outer.seq() && row.0.get(5..7) == outer.0.get(5..7);
+        let runs = before("gate57").any(|gate| {
+            gate.seq() == outer.seq() + 1 && same(gate) && gate.0.get(8) == Some(&json!(1))
+        });
+        inner = list(id, outer);
+        if !runs || before("return57").any(same) || inner.is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 /// The nodes that cast an ability or take the SP and the groups that hear of the end of a child, as long
 /// as they run, each with the unit whose buff or group it is.
 #[derive(Default)]
 struct Calls<'a>(Vec<(&'a Row, u32)>);
 
 impl<'a> Calls<'a> {
-    fn enter(&mut self, row: &'a Row) -> Result<()> {
+    fn enter(&mut self, b: &Battle, row: &'a Row) -> Result<()> {
         let node = row.kind() == "node57";
         if !node || ["TriggerAbility", CLEAR, "ModifySp"].contains(&row.str(7)?) {
+            if node {
+                row.check(enclosed(b, row), "expected a running node around it")?;
+            }
             self.0.push((row, row.num(if node { 12 } else { 5 })?));
         }
         Ok(())
@@ -2001,13 +2040,13 @@ fn skill_records(b: &Battle, in_battle: impl Fn(&Row) -> bool) -> Result<Records
                 enemies.remove(&row.num::<u32>(5)?);
             }
             "child57" => {
-                calls.enter(row)?;
+                calls.enter(b, row)?;
                 if row.str(7)? == GROUPED[1] {
                     units.entry(row.num(5)?).or_default().hears(row)?;
                 }
             }
             "node57" => {
-                calls.enter(row)?;
+                calls.enter(b, row)?;
                 node = Some(row);
             }
             "gate57" => calls.gate(b, node.take(), row)?,
@@ -4680,6 +4719,7 @@ mod tests {
     /// node for `puzzle_t_1` (120-r2a.4 #465871), the target of the modifier for `demkni_t_2` (120-r1b.9).
     #[test]
     fn a_node_grants_sp_once_to_the_target_of_its_template() {
+        const AROUND: &str = "expected a running node around it";
         let source = [
             r#"[465871,4,2970,3,"list57",465871,0,4,0,"projectile_chr_puzzle_1",650,645,647,0,281,650,53966532]"#,
             r#"[465872,4,2970,3,"node57",465871,0,"ApplyDamage",70,1,63,645,647]"#,
@@ -4721,9 +4761,39 @@ mod tests {
                 (8..9, "2,1]", "2,0]", damage),
                 (6..7, "2970,3", "2969,3", damage),
                 (5..6, "2,1,1]", "2,1,0]", "expected whether the node"),
+                // The node around that list does not run (33774D4), or is not there.
+                (2..3, "0,1,1]", "0,1,0]", AROUND),
+                (2..3, "465871,0", "465871,1", "expected whether the node"),
+                (2..3, r#""gate57""#, r#""gone""#, AROUND),
+                (0..1, r#""list57""#, r#""gone""#, AROUND),
+                (0..1, "2970,3", "2969,3", AROUND),
+                (3..4, "465874,465871", "465874,465874", AROUND),
             ],
         );
         assert_eq!(wrong, [""; 0]);
+        refused(&[&source[..1], &source[3..]].concat(), AROUND);
+        for class in ["TriggerAbility", CLEAR] {
+            let node = source[4].replace("ModifySp", class);
+            let stopped = source[2].replace("0,1,1]", "0,1,0]");
+            let rows = [source[0], source[1], source[2], source[3], &node, source[5]];
+            assert_eq!(projected(2970, &rows).unwrap(), "F 2970\n");
+            refused(
+                &[rows[0], rows[1], &stopped, rows[3], rows[4], rows[5]],
+                AROUND,
+            );
+        }
+        // Or it has returned before.
+        let mut early = source.map(String::from);
+        for row in &mut early[..4] {
+            for seq in 465871..465874 {
+                *row = row.replace(&seq.to_string(), &(seq - 1).to_string());
+            }
+        }
+        let returned = r#"[465873,4,2970,3,"return57",465870,0,1]"#;
+        let mut early = early.each_ref().map(String::as_str).to_vec();
+        assert!(projected(2970, &early).is_ok());
+        early.insert(3, returned);
+        refused(&early, AROUND);
     }
 
     /// TriggerAbility 3302554: _ownerType can name the source, but nothing tells which for the list of a
