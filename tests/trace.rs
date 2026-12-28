@@ -774,7 +774,7 @@ fn log_keys_and_extras_keep_utf16_units_and_distinguish_empty_dash_and_null() {
         (None, "-"),
         (Some(""), "%"),
         (Some("-"), "%002D"),
-        (Some("a-% ⛄🚀\n"), "a-%0025%0020%2603%D83D%DE80%000A"),
+        (Some("a-% ⛄🚀\n"), "a-%0025%0020%26C4%D83D%DE80%000A"),
     ] {
         assert_eq!(log_string(input), word);
         let text =
