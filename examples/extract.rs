@@ -1530,7 +1530,7 @@ fn slots_of<'a>(b: &'a Battle, slot: &Row) -> Vec<&'a Row> {
 fn parallel_attack(b: &Battle, slot: &Row, replacing: &HashSet<u32>) -> Result<bool> {
     let slots = slots_of(b, slot);
     let group = |row: &&Row| row.seq() >= slot.seq() && row.str(10).ok() == Some(GROUPED[1]);
-    let Some(at) = slots.iter().position(|row| group(row)) else {
+    let Some(at) = slots.iter().position(group) else {
         return Ok(false);
     };
     let (own, id) = (slots[at], slots[at].num(7)?);
