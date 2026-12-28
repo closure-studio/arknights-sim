@@ -780,9 +780,9 @@ impl Moving for Advanced {
         c.turn(b);
         c.top.check(b, c);
     }
-    /// 2ED12F0.
+    /// 2ED1388: the hit inside CheckReached may already have recycled the projectile.
     fn check(&self, b: &mut BattleController, c: Call<'_>) {
-        if !c.reaches(b) {
+        if !c.reaches(b) || b.instance_uid(c.me.projectile) == 0 {
             return;
         }
         let after = b.shot_part::<Moved>(c.me).after;
@@ -1299,5 +1299,52 @@ impl Moving for Bounced {
     }
     fn bounces(&self) -> bool {
         true
+    }
+}
+
+#[test]
+fn advanced_arrival_delays_only_a_still_active_projectile() {
+    use crate::engine::{
+        FIXED_DELTA_TIME_FP, edited_neighbours,
+        projectile::{Launch, Origin},
+    };
+    use crate::stage::prefab::shipped::Shipped;
+
+    let shipped = Shipped::open();
+    let (b, owner, target) = edited_neighbours(|_| {});
+    let attack = b.unit(owner).modes[b.unit(owner).mode]
+        .attack
+        .clone()
+        .unwrap();
+    for (key, delay) in [
+        ("projectile_chr_kroos2_s1", 0.),
+        ("projectile_chr_kroos2", 0.3),
+    ] {
+        let data = shipped.projectile(key).unwrap();
+        for alive in [false, true] {
+            let mut b = b.clone();
+            let [x, y, z] = b.root_position(target);
+            let id = b.launch(Launch {
+                data: &data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed([x - 0.5, y, z]),
+                target: Aim::Unit(ObjectPtr::new(&b, target)),
+            });
+            if !alive {
+                b.unit_mut(target).hp = Fp::from(0);
+            }
+            b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+            let shot = b.shot(id);
+            assert!(shot.reached);
+            assert_eq!(shot.count, i32::from(alive));
+            let waits = !alive && delay > 0.;
+            assert_eq!(b.instance_uid(id) != 0, waits);
+            if waits {
+                assert_eq!(shot.time, shot.life - Fp::from_float(delay));
+                assert!(shot.trace.is_none());
+            } else {
+                assert_eq!(shot.time, FIXED_DELTA_TIME_FP, "{key}, alive={alive}");
+            }
+        }
     }
 }
