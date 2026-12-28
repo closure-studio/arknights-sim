@@ -6,8 +6,8 @@ use crate::entity::{Obstacle, ObstacleKey, Toucher};
 use crate::math::Vec2;
 
 impl BattleController {
-    /// The enabled solid colliders that no force moves: those of the auras whose prefab has no trigger there
-    /// (AuraAbility.Awake 3071C40 leaves that as it is), and those of the units in UNBALANCE with a kinematic body.
+    /// The fixed boxes of DeathArea, solid auras whose prefab has no trigger there (AuraAbility.Awake
+    /// 3071C40 leaves that as it is), and units in UNBALANCE with a kinematic body.
     /// Moving pairs are solved together in Physics2D.Simulate (58DDCC).
     pub(in crate::engine) fn obstacles(&self) -> Vec<Obstacle> {
         let pushed = |other: i32| {
@@ -16,11 +16,25 @@ impl BattleController {
                 enemy.body.dynamic && enemy.solid().is_some_and(|solid| solid.meets(other))
             })
         };
-        let anchor = self
-            .game()
-            .map_or((0., 0.), |game| game.stage().map.anchor());
+        let Some(game) = self.game() else {
+            return Vec::new();
+        };
+        let map = &game.stage().map;
+        let anchor = map.anchor();
         let world = |(x, y): Vec2| (x + anchor.0, y + anchor.1);
         let mut found = Vec::new();
+        const BORDER: i32 = 13;
+        if pushed(BORDER) {
+            for (i, (center, size)) in map.border().into_iter().enumerate() {
+                let shape = Shape::Box { center, size };
+                found.push(Obstacle::of_range(
+                    ObstacleKey::Border(i),
+                    BORDER,
+                    anchor,
+                    &shape,
+                ));
+            }
+        }
         for (id, enemy) in self.enemies() {
             let still = enemy.solid().filter(|_| !enemy.body.dynamic);
             if let Some(solid) = still.filter(|solid| pushed(solid.layer)) {

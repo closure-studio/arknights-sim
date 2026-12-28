@@ -44,7 +44,7 @@ op 41c9ddd1 2 2147483823 1 2 0
             "831 7 effect 1481 1484",
         ]
     );
-    let (_, enemy) = b
+    let (pushed, enemy) = b
         .enemies()
         .find(|&(id, _)| b.instance_uid(id) == 1484)
         .unwrap();
@@ -56,6 +56,28 @@ op 41c9ddd1 2 2147483823 1 2 0
                 uid: 1484,
                 source: 1481,
                 amount: 3405050129408,
+                ..
+            }
+        )));
+    // seq 1015847–8: the push meets the left border, not a tile wall.
+    run_to(&mut b, 837);
+    assert_eq!(
+        b.enemy(pushed).state(),
+        Some(crate::engine::EnemyState::Unbalance)
+    );
+    run_to(&mut b, 838);
+    assert_eq!(
+        b.enemy(pushed).state(),
+        Some(crate::engine::EnemyState::Move)
+    );
+    // The sample is from P3, before the next P6 world-space round trip.
+    assert!(b.trace().unwrap().iter().any(|r| r.frame == 838
+        && matches!(
+            r.event,
+            Event::Tick {
+                uid: 1484,
+                state: 1,
+                position: (0xbeca3d71, 0x3f800000),
                 ..
             }
         )));

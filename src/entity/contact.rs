@@ -375,6 +375,8 @@ impl Hull {
 pub(crate) enum ObstacleKey {
     /// By the order in which the map creates them.
     Wall(usize),
+    /// A box of DeathArea, independent of the tile colliders.
+    Border(usize),
     /// The solid collider of the unit with this UID.
     Unit(u32),
     /// Of the unit with this UID, that of its ability with this path ID, by the order of the shapes.

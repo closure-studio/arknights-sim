@@ -523,7 +523,25 @@ fn a_push_among_tiles_takes_the_native_path() {
     // What b2World::Step of libunity makes of them, run in an emulator that repeats every update of
     // 92-p56a. They show what the pushes there leave open; the last six begin inside of a tile.
     let hound = |from, direction, force, expected: &[(i32, i32)]| {
-        let path = path_of(("main_01-01", HOUND), from, direction, force);
+        // The isolated b2World contains the tile fixtures only, not the scene's DeathArea.
+        let (mut b, id) = hound();
+        put(&mut b, id, from);
+        b.knock_back(id, nds(direction), force, true);
+        let map = b.map().clone();
+        let mut path = Vec::new();
+        loop {
+            let dt = b.advance_clock();
+            b.tick_content(id, dt);
+            if b.enemy(id).state() != Some(EnemyState::Unbalance) {
+                break;
+            }
+            b.object_manager.simulate(&map, &[], dt.as_float());
+            b.enemy_mut(id).after_simulate(&map);
+            let (x, y) = b.enemy(id).map_position();
+            let whole = |v: f32| (v * 1e4).round() as i32;
+            path.push((whole(x), whole(y)));
+        }
+        assert_eq!(b.enemy(id).state(), Some(EnemyState::Move));
         assert_eq!(&path[..expected.len()], expected, "{from:?} {direction:?}");
     };
     hound(

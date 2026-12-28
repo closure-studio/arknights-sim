@@ -124,7 +124,7 @@ pub(super) struct ObjectManager {
 impl ObjectManager {
     /// The movement of Physics2D.Simulate (0x26D9650), of each allocation once, whether it is
     /// registered and updated or not.
-    fn simulate(
+    pub(super) fn simulate(
         &mut self,
         map: &TileMap,
         others: &[Obstacle],

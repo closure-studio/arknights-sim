@@ -143,6 +143,18 @@ impl TileMap {
         )
     }
 
+    /// DeathArea.UpdateToMatch 27ECA30: map-space centres and sizes, in _up, _down, _left, _right order.
+    pub(crate) fn border(&self) -> [(Vec2, Vec2); 4] {
+        let (w, h) = (self.width as f32, self.height as f32);
+        let (x, y) = (w * 0.5 - 0.5, h * 0.5 - 0.5);
+        [
+            ((x, h), (w + 2., 1.)),
+            ((x, -1.), (w + 2., 1.)),
+            ((-1., y), (1., h + 2.)),
+            ((w, y), (1., h + 2.)),
+        ]
+    }
+
     // SB3: the native invalid-cell correction also normalizes diagonal returns (0x2971B04).
     pub(crate) fn go_back(&self, p: GridPosition) -> Vec2 {
         let axis = |i: i32, size: usize| {
