@@ -157,7 +157,7 @@ pub(crate) fn buff_tiles(o: &mut Object<'_>, l: &mut Load<'_>) -> Result<Arc<dyn
 #[derive(Clone)]
 struct TileTargets {
     tile: Grid,
-    listener: Handler,
+    listener: Arc<Attach>,
     // 28023C8 walks even rejected targets; 28036F8 frees a slot only on exit.
     given: Dictionary<ObjectPtr, Option<Vec<BuffId>>>,
 }
@@ -174,39 +174,48 @@ struct Attach {
 }
 impl TileHandler for Attach {
     fn changed(&self, b: &mut B, g: Grid, id: Id, entered: bool) {
-        self.crossing(b, g, id, entered);
+        if entered {
+            self.crossing(b, g, id, true);
+        }
     }
-    fn crossing(&self, b: &mut B, g: Grid, id: Id, entered: bool) {
-        let Some(s) = b.environment(self.me.uid) else {
-            return;
-        };
-        let board = s.board.clone();
+    fn crossing(&self, b: &mut B, _: Grid, id: Id, entered: bool) {
         let ptr = ObjectPtr::new(b, id);
-        let grant = entered && self.options.verify(b, id);
-        let tiles = b.env_state(self.me).get_mut::<Tiles>();
-        let Some(row) = tiles.rows.iter_mut().find(|r| r.tile == g) else {
-            return;
-        };
+        let Some(row) = self.row(b) else { return };
         if entered {
             row.given.ensure(ptr);
         }
-        if !grant {
-            let old = row.given.get_mut(&ptr).and_then(Option::take);
-            for own in old.into_iter().flatten() {
-                b.remove_buff(own);
+        // Both OnEntityEnter and OnLocatedCharacterUpdate revoke before verifying (28035AC, 2802D14).
+        self.remove(b, ptr);
+        if entered {
+            if self.row(b).is_some() && self.options.verify(b, id) {
+                self.add(b, id);
             }
-            // 28036B4–36F8: only a departure releases the slot, after RemoveBuff.
-            if !entered && b.environment(self.me.uid).is_some() {
-                let tiles = b.env_state(self.me).get_mut::<Tiles>();
-                if let Some(row) = tiles.rows.iter_mut().find(|r| r.tile == g) {
-                    row.given.remove(&ptr);
-                }
-            }
-            return;
+        } else if let Some(row) = self.row(b) {
+            row.given.remove(&ptr);
         }
-        if row.given.get(&ptr).is_some_and(Option::is_some) {
-            return;
+    }
+}
+impl Attach {
+    fn row<'a>(&self, b: &'a mut B) -> Option<&'a mut TileTargets> {
+        b.environment(self.me.uid)?;
+        b.env_state(self.me)
+            .get_mut::<Tiles>()
+            .rows
+            .iter_mut()
+            .find(|r| std::ptr::eq(self, r.listener.as_ref()))
+    }
+    fn remove(&self, b: &mut B, ptr: ObjectPtr) {
+        let old = self
+            .row(b)
+            .and_then(|r| r.given.get_mut(&ptr))
+            .and_then(Option::take);
+        for own in old.into_iter().flatten() {
+            b.remove_buff(own);
         }
+    }
+    fn add(&self, b: &mut B, id: Id) {
+        let ptr = ObjectPtr::new(b, id);
+        let board = b.environment(self.me.uid).unwrap().board.clone();
         let mut ids = vec![];
         for buff in self.buffs.iter() {
             let bb = b.boards.insert(b.board(Some(&board)).clone());
@@ -214,12 +223,8 @@ impl TileHandler for Attach {
                 ids.push(own);
             }
         }
-        if b.environment(self.me.uid).is_some() {
-            let tiles = b.env_state(self.me).get_mut::<Tiles>();
-            let row = tiles.rows.iter_mut().find(|r| r.tile == g);
-            if let Some(value) = row.and_then(|r| r.given.get_mut(&ptr)) {
-                *value = Some(ids);
-            }
+        if let Some(value) = self.row(b).and_then(|r| r.given.get_mut(&ptr)) {
+            *value = Some(ids);
         }
     }
 }
@@ -228,7 +233,8 @@ impl BuffTiles {
         let rows = &mut b.env_state(me).get_mut::<Tiles>().rows;
         if let Some(i) = rows.iter().position(|r| r.tile == g) {
             let mut row = rows.remove(i);
-            b.tile_handler(g, &row.listener, false);
+            let listener: Handler = row.listener;
+            b.tile_handler(g, &listener, false);
             // SetEnabled(false) walks GetEntities_DISPOSE, not the tick dictionary (2803818).
             for id in b.units_on(g) {
                 if let Some(Some(ids)) = row.given.remove(&ObjectPtr::new(b, id)) {
@@ -267,12 +273,19 @@ impl Component for BuffTiles {
             let Some(mut row) = b.env_state(me).get::<Tiles>().rows.get(i) else {
                 return changed(b);
             };
-            let (g, h) = (row.tile, row.listener.clone());
+            let h = row.listener.clone();
             let mut next = row.given.enumerator();
             while let Some(entry) = next(&row.given) {
-                let Ok((p, _)) = entry else { return changed(b) };
+                let Ok((p, old)) = entry else {
+                    return changed(b);
+                };
                 if let Some(id) = p.lock(b) {
-                    h.crossing(b, g, id, true);
+                    // OnTick (2802428–24BC) acts only on a change of eligibility.
+                    match (h.options.verify(b, id), old.is_some()) {
+                        (true, false) => h.add(b, id),
+                        (false, true) => h.remove(b, p),
+                        _ => {}
+                    }
                 }
                 // Disabling or recycling the listener clears its map (28039DC).
                 if b.environment(me.uid).is_none() {
@@ -314,7 +327,7 @@ impl Executor for BuffTiles {
             b.environment(me.uid).unwrap().def.side,
             ObjectPtr::NULL,
         );
-        let h: Handler = Arc::new(Attach {
+        let h = Arc::new(Attach {
             me,
             options,
             buffs: self.buffs.clone(),
@@ -324,6 +337,7 @@ impl Executor for BuffTiles {
             listener: h.clone(),
             given: Dictionary::default(),
         });
+        let h: Handler = h;
         b.tile_handler(g, &h, true);
         for id in b.units_on(g) {
             h.crossing(b, g, id, true);
