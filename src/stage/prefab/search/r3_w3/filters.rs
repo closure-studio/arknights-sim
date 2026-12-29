@@ -1,6 +1,19 @@
 use super::*;
-use crate::stage::{GridPosition as Grid, map::MotionMode};
+use crate::stage::{
+    GameData, GridPosition as Grid, Input, Member, Operation, PrefabData, Run, map::MotionMode,
+};
 use serde_json::json;
+use std::path::Path;
+
+fn battle(level: &str, input: &Input) -> BattleController {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut run = Run::load(&data, level, &prefabs, input).unwrap();
+    run.initial = run.cap;
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    b
+}
 
 #[test]
 fn ju_includes_half_hp_but_excludes_cripple() {
@@ -108,8 +121,31 @@ fn papyrs_starts_at_the_input_tile_and_restarts_each_search() {
 #[test]
 fn inside_checks_ammo_without_requiring_an_active_cast() {
     let v = validator("character/char_498_inside", -9044766189154137248);
-    let (mut b, _, id) = edited_neighbours(|_| {});
-    b.skill_mut(id).duration_type = 1;
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_1013_chen2".into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 1,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: 0,
+            op: 0,
+            card: 1,
+            tile: Grid { row: 4, col: 5 },
+            direction: 2,
+        }],
+    };
+    let mut b = battle("main_01-01", &input);
+    for _ in 0..32 {
+        b.on_tick(|_, _| {});
+    }
+    let id = b.operators().next().unwrap().0;
     assert!(v.class.validates(&b, id));
     b.skill_mut(id).duration_type = 0;
     assert!(!v.class.validates(&b, id));
@@ -124,23 +160,30 @@ fn filtered(b: &mut BattleController, s: &SelectorRef, mut tiles: Vec<Grid>) -> 
 }
 
 #[test]
-fn kafka_shuffles_once_and_promotes_enemies_without_dropping_empty_tiles() {
+fn milu_promotes_only_matching_enemies_after_the_same_shuffle_as_kafka() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let id = enemy(&b);
-    let s = selector(&mut b, owner, "skill/skchr_kafka_2", 707390726095864463);
-    let a = Grid { row: 1, col: 1 };
-    let c = Grid { row: 1, col: 2 };
-    b.set_position(id, c.center());
-    b.update_current_tile(id, false);
+    let tiles = vec![Grid { row: 1, col: 1 }, Grid { row: 1, col: 2 }];
     let mut random = b.random_imp().clone();
-    assert_eq!(filtered(&mut b, &s, vec![a, c]), [c, a]);
-    random.next();
-    b.set_position(id, (4., 1.));
-    b.update_current_tile(id, false);
-    let mut shuffled = vec![a, c];
+    let mut shuffled = tiles.clone();
     random.shuffle(&mut shuffled, 2);
-    assert_eq!(filtered(&mut b, &s, vec![a, c]), shuffled);
-    assert_eq!(b.random_imp().next(), random.next());
+    let next = random.next();
+    b.set_position(id, shuffled[1].center());
+    b.update_current_tile(id, false);
+    // Kafka's category mask is zero (2B3AFFC, 2BF7E60), even with an enemy on the tile.
+    for (key, path, promotes) in [
+        ("skill/skchr_kafka_2", 707390726095864463, false),
+        ("skill/skchr_milu_2", 5755614623370257571, true),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, owner, key, path);
+        let mut expected = shuffled.clone();
+        if promotes {
+            expected.swap(0, 1);
+        }
+        assert_eq!(filtered(&mut b, &s, tiles.clone()), expected);
+        assert_eq!(b.random_imp().next(), next);
+    }
 }
 
 #[test]
@@ -172,38 +215,17 @@ fn ddlamb_rounds_the_input_instead_of_using_the_owner() {
         8909284416191518372,
     );
     assert_eq!(b.find_tiles_at(&s, (2.49, 1.)), [Grid { row: 1, col: 2 }]);
-    assert_eq!(b.find_tiles_at(&s, (2.5, 1.)), [Grid { row: 1, col: 3 }]);
+    assert_eq!(b.find_tiles_at(&s, (2.5, 1.)), [Grid { row: 1, col: 2 }]);
+    assert_eq!(b.find_tiles_at(&s, (2.51, 1.)), [Grid { row: 1, col: 3 }]);
     assert!(b.selector_contains(&s, (100., 100.), false));
 }
 
 #[test]
-fn nhtank_refunds_a_lost_target_only_before_its_first_spell() {
+fn nhtank_refunds_a_target_death_but_not_an_interrupted_precast() {
     use crate::entity::FinishReason;
-    use crate::stage::{GameData, PrefabData, squad::fighters};
-    use std::path::Path;
     let key = "enemy_1272_nhtank";
-    let (mut b, _, _) = edited_neighbours(|run| {
-        let data = GameData::open(Path::new("data")).unwrap();
-        let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-        crate::read::Log::load(|log| {
-            let mut entries = vec![data.database_enemy(log, &prefabs, key, 0)?];
-            let specs = fighters(
-                log,
-                &data,
-                &prefabs,
-                Default::default(),
-                &mut entries,
-                &data.enemy_file,
-            )?;
-            run.stage.enemies.0.extend(entries);
-            for spec in specs.enemies {
-                run.enemies.push(spec?);
-            }
-            Ok(())
-        })
-        .unwrap();
-    });
-    let route = b.cursor(b.main_cursor(enemy(&b))).route.clone();
+    let mut b = battle("act17mini_05", &Input::default());
+    let route = b.stage().routes.level[14].clone().unwrap();
     let id = b
         .spawn_with_route(
             crate::engine::scheduler::MAIN,
@@ -218,17 +240,18 @@ fn nhtank_refunds_a_lost_target_only_before_its_first_spell() {
     let i = b.find_enemy_skill(id, "PollutedRangedAtk", true).unwrap();
     let skill = &b.enemy(id).skills[i];
     let behaviour = skill.spec.behaviours[0].clone();
-    let ability = skill.ability.clone();
+    assert!(b.at_precast(&skill.ability));
     let cost = skill.spec.cost;
     assert!(cost > 0);
     b.clear_sp(id, true);
-    for spells in [1, 0] {
-        b.ability_mut(&ability).cast.spells = spells;
-        behaviour.cast_finish(&mut b, id, i, FinishReason::TargetDead);
-        assert_eq!(
-            b.unit(id).sp.value(),
-            Fp::from(if spells == 0 { cost } else { 0 })
-        );
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+    for (reason, expected) in [
+        (FinishReason::Interrupted, 0),
+        (FinishReason::TargetDead, cost),
+    ] {
+        let mut b = b.clone();
+        behaviour.cast_finish(&mut b, id, i, reason);
+        assert_eq!(b.unit(id).sp.value(), Fp::from(expected));
     }
 }
 
