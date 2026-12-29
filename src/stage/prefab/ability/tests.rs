@@ -343,7 +343,22 @@ fn shipped_component_readers() {
             "char_1038_whitw2",
             1782122181183635773,
         ),
-        ("MultiFunnelTrait", "char_4054_malist", -7822346840377504196),
+        (
+            "MultiFunnelRemoteAttack",
+            "char_4236_tmslot",
+            3907710977921072333,
+        ),
+        (
+            "AudioOnEventBehaviour",
+            "char_4236_tmslot",
+            6678993594089356493,
+        ),
+        (
+            "FunnelEffectEmitter",
+            "char_4236_tmslot",
+            3716932862936759501,
+        ),
+        ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
             "NoPreOneshotAnimation",
@@ -615,15 +630,6 @@ fn shipped_component_readers() {
                         && line.contains("Unity FixedUpdate")),
                 "{refusal}"
             );
-        } else if name == "MultiFunnelsNormalAttack" {
-            // One beside each funnel.
-            let missing = "Torappu.Battle.Abilities.FunnelEffectEmitter";
-            let refusal = result.unwrap_err();
-            let mut classes = refusal.failures().iter().map(|e| match e {
-                crate::read::Failure::Unregistered { class, .. } => class.as_str(),
-                _ => panic!("{e}"),
-            });
-            assert!(classes.all(|class| class == missing), "{refusal}");
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(

@@ -7,6 +7,8 @@ use crate::engine::projectile::Scaling;
 use crate::engine::{BattleController, Fp, InstanceId, ObjectPtr};
 use crate::entity::{AbilityRef, Assignment, Effects, States};
 
+pub(in crate::parts) mod remote;
+
 /// MultiFunnelTrait: how hard the funnels of its owner hit.
 #[derive(Debug)]
 pub(crate) struct FunnelTrait {
@@ -16,6 +18,12 @@ pub(crate) struct FunnelTrait {
     pub stacks: i32,
     /// `_normalAttackMultiFunnelsButSingleAbility`: only the first funnel counts the volleys.
     pub volley: bool,
+    pub by_name: bool,
+}
+#[derive(Clone, Copy, Default)]
+struct Combo {
+    count: i32,
+    last: Option<ObjectPtr>,
 }
 /// What the board says and m_mainFunnelData, with m_normalFirstFunnel.
 #[derive(Clone, Default)]
@@ -24,8 +32,7 @@ struct Streak {
     delta: f32,
     most: f32,
     stacks: i32,
-    count: i32,
-    last: Option<ObjectPtr>,
+    normal: Combo,
     leader: Option<AbilityRef>,
     volley: bool,
 }
@@ -35,6 +42,15 @@ impl AbilityClass for FunnelTrait {
     }
     fn init_state(&self, own: &mut States) {
         own.add(Streak::default());
+        own.add(remote::Flights::default());
+    }
+    /// 30F7308: SetData alone does not clear the remote names.
+    fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
+        Passive.reset(b, a);
+        b.stop_all_battle_coroutines(b.ability(a).host);
+        let flights = b.ability_mut(a).own.get_mut::<remote::Flights>();
+        *flights = remote::Flights::default();
+        flights.by_name = self.by_name;
     }
     /// 30F5DD8. Neither this nor Reset 30F7308 forgets who the first funnel is.
     fn set_data(
@@ -60,26 +76,40 @@ impl AbilityClass for FunnelTrait {
         *own = Streak { leader, ..read };
     }
 }
+impl Combo {
+    fn advance(
+        &mut self,
+        b: &BattleController,
+        talent: &AbilityRef,
+        target: Option<InstanceId>,
+        count: bool,
+    ) -> f32 {
+        let own = b.ability(talent).own.get::<Streak>();
+        if self.last.and_then(|last| last.lock(b)) != target {
+            self.last = target.map(|id| ObjectPtr::new(b, id));
+            self.count = 0;
+        } else if self.count >= own.stacks {
+            self.count = own.stacks;
+        } else if count {
+            self.count += 1;
+        }
+        (own.first + own.delta * self.count as f32).min(own.most)
+    }
+}
 /// SetNormalAtkScale 30F6504. None without a MultiFunnelTrait.
 fn next_scale(
     b: &mut BattleController,
     funnel: &AbilityRef,
     target: Option<InstanceId>,
 ) -> Option<f32> {
-    let a = b.own_trait_ability(b.ability_owner(funnel))?;
-    let last = b.ability(&a).own.find::<Streak>()?.last;
-    let same = last.and_then(|last| last.lock(b)) == target;
-    let next = target.map(|id| ObjectPtr::new(b, id));
+    let a = remote::talent(b, b.ability_owner(funnel))?;
     let own = b.ability_mut(&a).own.get_mut::<Streak>();
     let leads = own.leader.get_or_insert_with(|| funnel.clone()) == funnel;
-    if !same {
-        (own.last, own.count) = (next, 0);
-    } else if own.count >= own.stacks {
-        own.count = own.stacks;
-    } else if leads || !own.volley {
-        own.count += 1;
-    }
-    Some((own.first + own.delta * own.count as f32).min(own.most))
+    let count = leads || !own.volley;
+    let mut combo = own.normal;
+    let value = combo.advance(b, &a, target, count);
+    b.ability_mut(&a).own.get_mut::<Streak>().normal = combo;
+    Some(value)
 }
 
 /// MultiFunnelNormalAttack
