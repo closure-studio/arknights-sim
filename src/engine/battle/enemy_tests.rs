@@ -1216,6 +1216,27 @@ fn a_blocker_lets_go_from_the_last_and_checks_from_the_first() {
     assert_eq!(place(&b, other), second);
 }
 
+/// 2BA545C → 2B8AE48: the follower can tick before the host's first grounded step.
+#[test]
+fn a_follower_sees_the_bind_before_its_host_takes_a_step() {
+    let (mut b, [host, id]) = pair("enemy_1370_bmbcar2");
+    b.enemy_mut(id).host_uid = b.instance_uid(host);
+    run_for(&mut b, 3);
+    assert!(b.moves_by_itself(id));
+    // 274DE1C: a walker can be bound only while off the ground. Neither flag ticks the host.
+    for (key, flag) in [("up", Flag::Levitate), ("down", Flag::GroundBound)] {
+        assert!(
+            b.add_buff(host, None, flagged(key, flag))
+                .unwrap()
+                .is_some()
+        );
+    }
+    assert!(b.unit(host).attributes.flags.is_ground_bound());
+    b.tick_state(id, b.delta_play_time_fp());
+    assert!(b.moves_by_itself(host));
+    assert!(b.enemy(id).hanging);
+}
+
 /// 2BA5128, 2B58FA0: one that belongs to an enemy hangs as that does, the other one if it is there already.
 #[test]
 fn a_follower_is_where_its_host_is_and_dies_with_it_once() {

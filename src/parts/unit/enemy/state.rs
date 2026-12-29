@@ -57,14 +57,10 @@ pub(super) fn lets_out(battle: &BattleController, id: InstanceId, next: i32) -> 
 // 2B91854 / 2B9D474: only Move also treats a ground bind as a wait.
 pub(super) fn update_move_animation(b: &mut BattleController, id: InstanceId, state: EnemyState) {
     let enemy = b.enemy(id);
-    if enemy.hanging || (state == EnemyState::Move && enemy.unit.attributes.flags.is_ground_bound())
-    {
-        let speed = if state == EnemyState::Dialog {
-            1.
-        } else {
-            crate::engine::ability::anim_slow_down(b, id)
-        };
-        b.play_at_speed(id, "Idle", speed);
+    if state == EnemyState::Dialog && enemy.hanging {
+        b.play_at_speed(id, "Idle", 1.);
+    } else if state == EnemyState::Move && enemy.move_hanging() {
+        b.play_at_speed(id, "Idle", crate::engine::ability::anim_slow_down(b, id));
     } else {
         play_move(b, id);
     }
