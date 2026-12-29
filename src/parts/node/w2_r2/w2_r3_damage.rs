@@ -2,6 +2,51 @@ use super::*;
 use crate::entity::Element;
 
 #[test]
+fn agoat2_heals_each_element_from_the_live_stack_without_a_source() {
+    let (key, e) = ("agoat2_t_1", Event::BuffTrigger);
+    let loaded = read(key, e, &[], |l| only(l, 1)).unwrap();
+    let list = loaded[key].lists[&e].clone();
+    assert_eq!(list.purpose(), 8);
+    let (mut b, from, to) = edited_neighbours(|r| r.templates.extend(loaded));
+    let mut bb = talent("char_1016_agoat2", 1);
+    bb.put("ep_heal_ratio", V::Number(0.5));
+    bb.put("dynamic", V::Number(400.));
+    let buff = attach(&mut b, to, from, key, bb.clone());
+    let board = b.boards.insert(bb.clone());
+    let mut s = b.snapshot();
+    s.source = None;
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    s.buff = Some(buff);
+    let hp = b.unit(to).hp;
+    let scale = Fp::from_float(bb.number("heal_scale").unwrap());
+    for (count, expected) in [(2., Fp::from(400) * scale), (-2., Fp::from(0))] {
+        b.write(Some(&board), "stack_cnt", V::Number(count));
+        let before = Fp::from(100);
+        for kind in [Element::Water, Element::Fire] {
+            b.unit_mut(to).ep.set(kind, before);
+        }
+        assert_eq!(b.run_actions(&list, Some(&board), BUFF, &mut s), count > 0.);
+        for kind in [Element::Water, Element::Fire] {
+            assert_eq!(b.unit(to).ep.left(kind), before + expected);
+        }
+        assert_eq!(b.unit(to).hp, hp);
+    }
+    reject(key, e, "_scaleUpKeys", |l| {
+        only(l, 1);
+        l[0]["_scaleUpKeys"][1] = json!(1);
+    });
+}
+
+#[test]
+fn apply_element_heal_also_advertises_the_ep_heal_purpose() {
+    let key = "ep_heal_when_trigger";
+    let mut bb = Blackboard::default();
+    bb.put("ep_heal_ratio", V::Number(1.));
+    let loaded = crate::parts::node::w2_tests::templates(&[key], &bb).unwrap();
+    assert_eq!(loaded[key].lists[&Event::BuffTrigger].purpose(), 8);
+}
+
+#[test]
 fn anger_ticks_use_the_accumulator_not_elapsed_time() {
     let (key, e) = ("ep_break_anger_enemy", Event::BuffTrigger);
     let loaded = read(key, e, &[], |_| {}).unwrap();

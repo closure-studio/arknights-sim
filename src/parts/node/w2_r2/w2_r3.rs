@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "w2_r3_boards.rs"]
+mod boards;
 #[path = "w2_r3_grants.rs"]
 mod grants;
 #[path = "w2_r3_damage.rs"]

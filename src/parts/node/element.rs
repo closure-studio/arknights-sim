@@ -5,7 +5,7 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Blackboard, Fp, Modifier, ObjectPtr};
 use crate::entity::{ELEMENT_NAMES, ELEMENTS, Element};
 use crate::read::Rule::Data;
-use crate::read::{Object, Result, Unused};
+use crate::read::{Fields, Object, Result, Unused};
 
 /// What a unit can have, as a share of its maximum HP.
 #[derive(Clone, Copy, Debug)]
@@ -486,8 +486,37 @@ struct ApplyElementHeal {
     target: ActionTargetType,
     /// `_isCont`.
     continuous: bool,
-    /// `_maxEpHeal`: the whole maximum instead of `ep_heal_ratio` times the attack of the source.
-    whole: bool,
+    amount: HealAmount,
+}
+
+#[derive(Debug)]
+enum HealAmount {
+    FromSource {
+        whole: bool,
+    },
+    Fixed {
+        source: ActionTargetType,
+        key: String,
+        scales: Vec<String>,
+        force: bool,
+    },
+}
+
+/// FixedValueElementHeal 3262118; PreprocessForProjectile 3262428 does nothing.
+pub(in crate::parts) fn fixed_element_heal(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(ApplyElementHeal {
+        target: target(n, "_targetType")?,
+        continuous: n.bool("_isCont")?,
+        amount: HealAmount::Fixed {
+            source: target(n, "_sourceType")?,
+            key: n.word("_valueKey")?.unwrap_or_else(|| "value".into()),
+            scales: n.words("_scaleUpKeys")?,
+            force: n.bool("_ignoreHealFree")?,
+        },
+    }))
 }
 
 pub(in crate::parts) fn element_heal(
@@ -505,13 +534,16 @@ pub(in crate::parts) fn element_heal(
     Ok(Box::new(ApplyElementHeal {
         target: target?,
         continuous: continuous?,
-        whole,
+        amount: HealAmount::FromSource { whole },
     }))
 }
 
 impl ActionNode for ApplyElementHeal {
     fn allowed_source(&self) -> SourceType {
         ALL
+    }
+    fn purpose(&self) -> u8 {
+        8 // EP_HEAL, 32614C4 and 32620B0
     }
     fn execute(
         &self,
@@ -521,22 +553,42 @@ impl ActionNode for ApplyElementHeal {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let target = battle.action_target(snapshot, self.target);
-        // 326169C: no attack is kept for one without a source.
-        let (Some(target), Some(source)) = (target, snapshot.source) else {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
             return false;
         };
-        let value = if self.whole {
-            battle.max_ep(target)
-        } else {
-            battle.unit(source).atk() * battle.fp(board, "ep_heal_ratio", 1.)
+        let (source, value, force) = match &self.amount {
+            HealAmount::Fixed {
+                source,
+                key,
+                scales,
+                force,
+            } => {
+                let source = battle.action_target(snapshot, *source);
+                let value = battle.fp(board, key, 0.);
+                let scale = scales.iter().fold(Fp::from(1), |scale, key| {
+                    crate::parts::ability::hit::merge_scale(battle.fp(board, key, 1.), scale)
+                });
+                (source, value * scale, *force)
+            }
+            HealAmount::FromSource { whole } => {
+                // 326169C: no attack is kept for one without a source.
+                let Some(source) = snapshot.source else {
+                    return false;
+                };
+                let value = if *whole {
+                    battle.max_ep(target)
+                } else {
+                    battle.unit(source).atk() * battle.fp(board, "ep_heal_ratio", 1.)
+                };
+                (Some(source), value, false)
+            }
         };
-        let [source, own] = [source, target].map(|id| ObjectPtr::new(battle, id));
-        let mut heal = Modifier::element_heal(value, Some(source), own);
+        let by = source.map(|id| ObjectPtr::new(battle, id));
+        let mut heal = Modifier::element_heal(value, by, ObjectPtr::new(battle, target));
         if self.continuous {
             heal.flags |= Modifier::IS_CONTINUOUS;
         }
-        battle.apply_modifier(target, &mut heal, false)
+        battle.apply_modifier(target, &mut heal, force)
     }
 }
 

@@ -15,6 +15,18 @@ use crate::stage::map::MotionMode;
 pub(in crate::parts) enum CharacterAction {
     Trait(bool),
     SearchBlockee,
+    AssignSkill { from: String, to: String },
+}
+
+pub(in crate::parts) fn assign_skill(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let action = CharacterAction::AssignSkill {
+        from: n.string("_sourceBlackboardKey")?.into(),
+        to: n.string("_targetBlackboardKey")?.into(),
+    };
+    on_character(n, action)
 }
 
 #[derive(Debug)]
@@ -35,7 +47,7 @@ impl ActionNode for OnCharacter {
         &self,
         b: &mut BattleController,
         _: NodeRef<'_>,
-        _: Option<&BoardRef>,
+        board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
@@ -43,7 +55,19 @@ impl ActionNode for OnCharacter {
             // 3375244/3374FBC succeed even without a trait; 333D5D8 needs a character.
             return matches!(self.1, CharacterAction::Trait(_));
         };
-        match self.1 {
+        match &self.1 {
+            // 31A0568: a missing skill fails; a missing entry in its board writes one.
+            CharacterAction::AssignSkill { from, to } => {
+                if !b.has_skill(id) || board.is_none() {
+                    return false;
+                }
+                let value = Fp::from_float(b.skill(id).board.number(from).unwrap_or(1.));
+                b.write(
+                    board,
+                    to,
+                    crate::engine::BlackboardValue::Number(value.as_float()),
+                );
+            }
             CharacterAction::SearchBlockee => b.search_blockee_at_once(id),
             CharacterAction::Trait(true) => b.attach_trait(id),
             CharacterAction::Trait(false) => {
@@ -51,6 +75,57 @@ impl ActionNode for OnCharacter {
                     let a = b.unit(id).parts[key.0].clone();
                     b.detach_ability(&a);
                 }
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct UpdateAttack(ActionTargetType, i32);
+
+pub(in crate::parts) fn modify_attack(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(UpdateAttack(
+        target(n, "_targetType")?,
+        n.int("_modeIndex")?,
+    )))
+}
+
+impl ActionNode for UpdateAttack {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.0)
+            .filter(|&id| b.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        let Some(values) = board
+            .map(|bb| b.boards.get(bb))
+            .filter(|bb| !bb.entries().is_empty())
+        else {
+            return false;
+        };
+        let values = values.clone();
+        // 332DBA8, 2BD1588: update the attacks of the modes, not the current replacement.
+        for i in 0..b.unit(id).modes.len() {
+            if self.1 >= 0 && self.1 as usize != i {
+                continue;
+            }
+            if let Some(a) = b.unit(id).modes[i].attack.clone() {
+                b.update_board(&a, &values);
             }
         }
         true
