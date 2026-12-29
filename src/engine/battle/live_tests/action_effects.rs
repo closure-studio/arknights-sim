@@ -171,6 +171,8 @@ fn the_unit_index_does_not_license_tile_effects_or_projectiles() {
     assert!(v["whitelist"]["enemy_10009_sggem"].is_array());
     v["effects"].as_object_mut().unwrap().remove("common_empty");
     assert!(index(v).unwrap_err().to_string().contains("common_empty"));
+    let line = json!([node("create_line_effect", "/ON_BUFF_START/0")]);
+    assert!(matches!(read(&INDEXED, line), Err(e) if e.to_string().contains("sources.json")));
     let request = node("akkord_s_2[aoe_damage]", "/ON_BUFF_START/2");
     let err = read(&INDEXED, json!([request])).unwrap_err();
     assert_eq!(err.failures().len(), 1);

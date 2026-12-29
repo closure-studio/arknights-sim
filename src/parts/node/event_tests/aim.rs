@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::{Attribute, Buff, ability::Channel};
-use crate::entity::AbilityRef;
+use crate::entity::{AbilityRef, FinishReason, Registrant, Replaced};
 
 const AIM: &str = "lemuen_s2_aim_attack";
 const EFFECT: &str = "lemuen_s2_aim_attack[effect]";
@@ -40,9 +40,11 @@ fn lemuen_overwrites_the_buff_attack_but_swire_merges_with_the_original_scale() 
     assert!(!b.run_actions(&named, Some(&h), BUFF, &mut s));
     std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).name = "named".into();
     b.write(Some(&h), "ability_name", V::String("named".into()));
-    b.write(Some(&h), "atk_scale", V::Number(2.));
-    assert!(b.run_actions(&named, Some(&h), BUFF, &mut s));
-    assert_eq!(b.hit_state(&hit).scale, original * Fp::from(2));
+    for (factor, expected) in [(2., original * Fp::from(2)), (-1., Fp::from(0))] {
+        b.write(Some(&h), "atk_scale", V::Number(factor));
+        assert!(b.run_actions(&named, Some(&h), BUFF, &mut s));
+        assert_eq!(b.hit_state(&hit).scale, expected);
+    }
     b.scale_attack(&a, Fp::from(3), true);
     assert!(b.run_actions(&restore, Some(&h), BUFF, &mut s));
     assert_eq!(b.hit_state(&hit).scale, original);
@@ -50,10 +52,7 @@ fn lemuen_overwrites_the_buff_attack_but_swire_merges_with_the_original_scale() 
 
 #[test]
 fn lemuen_checks_even_dead_targets_against_current_scale_and_exact_defence() {
-    let mut raw = row(AIM, "CheckAbilityDamageDeadly");
-    let physical = checked_node(raw.clone(), "_damageType");
-    raw["_damageType"] = json!("MAGICAL");
-    let arts = checked_node(raw, "_sourceType");
+    let physical = node(AIM, "CheckAbilityDamageDeadly", "_damageType");
     let (mut b, id, other, mut s) = owner();
     let a = attack_buff(&mut b, id, &mut s);
     b.ability_mut(&a).cast.targets.clear();
@@ -69,7 +68,12 @@ fn lemuen_checks_even_dead_targets_against_current_scale_and_exact_defence() {
     b.unit_mut(other).hp = Fp::from(170);
     b.scale_attack(&a, Fp::from(2), true);
     assert!(b.run_actions(&physical, None, BUFF, &mut s));
-    assert!(!b.run_actions(&arts, None, BUFF, &mut s));
+    let absent = ("_sourceType", "MODIFIER_SOURCE");
+    for (key, value) in [("_damageType", "MAGICAL"), absent] {
+        let mut raw = row(AIM, "CheckAbilityDamageDeadly");
+        raw[key] = json!(value);
+        assert!(!b.run_actions(&checked_node(raw, key), None, BUFF, &mut s));
+    }
     b.unit_mut(other).hp = Fp::from(170) + Fp::from_raw(1);
     assert!(!b.run_actions(&physical, None, BUFF, &mut s));
     b.unit_mut(other).hp = Fp::from(1);
@@ -90,8 +94,9 @@ fn lemuen_turns_the_source_towards_the_mark_without_changing_body_direction() {
     s.buff = None;
     assert!(!b.run_actions(&face, None, BUFF, &mut s));
     s.buff = Some(attach(&mut b, other, id));
+    b.character_mut(other).tile.row += 1;
     assert!(b.run_actions(&face, None, BUFF, &mut s));
-    assert_eq!(b.unit(id).face_to, (0., 1.));
+    assert_eq!(b.unit(id).face_to, (0., 2.));
     assert_eq!(b.unit(id).direction, direction);
 }
 
@@ -127,10 +132,56 @@ fn lemuen_interrupts_combat_only_while_blocking_and_gnosis_forces_attack() {
     assert!(b.run_actions(&stop, None, BUFF, &mut s));
     assert_eq!(
         b.ability(&combat).cast.reason,
-        Some(crate::entity::FinishReason::Interrupted)
+        Some(FinishReason::Interrupted)
     );
     b.hold(id, &[]);
     assert!(b.run_actions(&stop, None, BUFF, &mut s));
+}
+
+// 2B5B0C0 / 2B5B280: both getters prefer the replacement.
+#[test]
+fn lemuen_interrupts_only_the_replacement_while_registered() {
+    let stop = node(EFFECT, "InterruptCharacterAttack", "_charFrom");
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    let original = b.channel(id, Channel::Attack).unwrap();
+    let combat = b.unit(id).combat.clone();
+    let mode = &combat.modes[b.unit(id).mode];
+    let mut spec = combat.abilities[mode.attack.unwrap().0].clone();
+    spec.active = true;
+    let replacement = b.make_abilities(id, &[spec]).pop().unwrap();
+    b.give_ability(&replacement, id, &mode.data);
+    b.attach_ability(&replacement, id, false);
+    for a in [&original, &replacement] {
+        b.interrupt_ability(a);
+        b.ability_mut(a).cooldown.make_ready();
+        assert!(b.cast_on(a, Some(enemy), None, false));
+    }
+    let by_skill = Replaced {
+        by: Registrant::Skill,
+        ability: replacement.clone(),
+        trigger: None,
+        cancel_on_miss: false,
+    };
+    for (registered, held) in [(false, &[][..]), (true, &[][..]), (true, &[enemy][..])] {
+        let mut b = b.clone();
+        b.hold(id, held);
+        let (stop_this, keep) = if registered {
+            b.register_replacement(id, by_skill.clone());
+            (&replacement, &original)
+        } else {
+            (&original, &replacement)
+        };
+        assert!(b.ability(stop_this).cast.active && b.ability(keep).cast.active);
+        assert!(b.run_actions(&stop, None, BUFF, &mut s));
+        assert!(!b.ability(stop_this).cast.active);
+        assert_eq!(
+            b.ability(stop_this).cast.reason,
+            Some(FinishReason::Interrupted)
+        );
+        assert!(b.ability(keep).cast.active);
+    }
 }
 
 #[test]
@@ -231,15 +282,79 @@ fn lemuen_marks_cast_targets_even_at_zero_hp_and_ends_the_marks_with_the_parent(
 }
 
 #[test]
-fn lemuen_second_skill_enters_its_board_selected_aim_mode() {
+fn lemuen_second_skill_aims_until_the_shot_is_lethal_or_the_mark_disappears() {
     let (mut b, id, _) = w3_r3::deployed("char_4193_lemuen", 1, 4);
     assert_ne!(b.unit(id).mode, 2);
     let sp = &mut b.unit_mut(id).sp;
     sp.set(Fp::from(sp.max));
     assert!(b.cast_skill(id, false));
-    for _ in 0..30 {
+    let tick = |b: &mut Battle| {
         b.on_tick(|_, _| {});
         assert!(b.game().unwrap().checked_result().unwrap().is_none());
+    };
+    for _ in 0..30 {
+        tick(&mut b);
     }
     assert_eq!(b.unit(id).mode, 2);
+
+    // Keep ordinary shots out of the way until the talent has marked the first enemy.
+    let attack = b.channel(id, Channel::Attack).unwrap();
+    b.ability_mut(&attack).cooldown.remaining = Fp::from(30);
+    let target = moving_enemy(&mut b);
+    // 2B4C09C: the talent's level mask admits only elites and bosses.
+    b.enemy_mut(target).level_type = 1;
+    b.overwrite_raw(target, Attribute::MoveSpeed, Fp::from(0), true);
+    b.set_position(target, (5., 2.));
+    let by = By::Only(Some(id));
+    let wanted = |b: &Battle| b.enabled_buffs(target, "char_lemuen_range_aim", by).next();
+    assert!(wanted(&b).is_none());
+    for _ in 0..450 {
+        tick(&mut b);
+        if wanted(&b).is_some() {
+            break;
+        }
+    }
+    assert!(wanted(&b).is_some());
+    assert!(b.enabled_buffs(target, EFFECT, by).next().is_none());
+    let board = &b.skill(id).board;
+    let base = board.number("attack@main_atk_scale").unwrap();
+    let raised = Fp::from_float(base + board.number("attack@ex_atk_scale").unwrap());
+    let power = b.unit(id).atk() * raised;
+    let lethal = power - b.unit(target).get(Attribute::Def);
+    b.overwrite_raw(target, Attribute::MaxHp, lethal, true);
+    b.unit_mut(target).hp = lethal;
+    b.ability_mut(&attack).cooldown.make_ready();
+    b.unit_mut(id).fixed = true;
+    assert!(b.search_attack(id));
+    assert!(b.start_channel(id, Channel::Attack, true));
+    let mark = b.enabled_buffs(target, EFFECT, by).next().unwrap();
+    let aim = b.buff_ability(mark).unwrap().lock(&b).unwrap().clone();
+    let hit = b.damage_node(&aim).unwrap();
+    assert_eq!(b.hit_state(&hit).scale, Fp::from_float(base));
+    assert_eq!(b.unit(id).face_to, (0., -2.));
+    assert!(b.ability(&attack).cast.active && b.ability(&aim).cast.active);
+
+    let mut gone = b.clone();
+    gone.set_disappeared(target, true);
+    for a in [&attack, &aim] {
+        assert!(!gone.ability(a).cast.active);
+        assert_eq!(gone.ability(a).cast.reason, Some(FinishReason::Interrupted));
+    }
+
+    // 3229760: the first check raises the scale, the next one sees lethal damage at equality.
+    tick(&mut b);
+    assert_eq!(b.hit_state(&hit).scale, raised);
+    assert!(b.ability(&aim).cast.active && !b.ability(&aim).cast.attack_finished);
+    for _ in 0..60 {
+        tick(&mut b);
+        if !b.alive(target) {
+            break;
+        }
+    }
+    assert_eq!(b.hit_state(&hit).scale, raised);
+    assert!(b.ability(&aim).cast.attack_finished);
+    assert_eq!(b.ability(&aim).cast.spells, 1);
+    let board = b.board(Some(&b.ability(&aim).board));
+    assert_eq!(board.number("current_value"), Some(power.as_float()));
+    assert!(!b.alive(target));
 }
