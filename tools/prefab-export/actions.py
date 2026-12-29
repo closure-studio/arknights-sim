@@ -1,4 +1,4 @@
-"""Export only verified cosmetic effects for unit actions, not a global index.
+"""Export or extend the verified cosmetic effects for unit actions, not a global index.
 
     actions.py APK PULLED PREFAB_DATA KEY [KEY ...]
 """
@@ -6,7 +6,9 @@ import json
 from graphlib import TopologicalSorter
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 
+from check import Check
 from export import Bundle, Bundles, KEY, check_environment, dumps, fnv1a64
 
 
@@ -31,7 +33,7 @@ def routing(root, manifest, keys):
             elif name == 'Torappu.Battle.EmptyAnimator':
                 allowed = values[fields[name].index('_effectWhiteList')]
                 if allowed:
-                    if kind not in ('enemy', 'token') or key in whitelist:
+                    if kind not in ('enemy', 'token') or key in whitelist or not all(allowed):
                         raise ValueError(f'{key}: ambiguous effect whitelist')
                     whitelist[key] = allowed
     return whitelist
@@ -63,10 +65,10 @@ def inspect(bundle, path, key):
     return dict(bundle=bundle.name, scripts=scripts, children=children)
 
 
-def closure(bundles, keys):
+def closure(bundles, keys, old):
     scripts = bundles.scripts()
     parsed, rows = {}, {}
-    pending = list(keys)
+    pending = sorted(keys | old.keys())
     while pending:
         key = pending.pop()
         if not isinstance(key, str) or not KEY.fullmatch(key):
@@ -78,17 +80,32 @@ def closure(bundles, keys):
         name = bundles.index.holder.get(path)
         if not name:
             raise ValueError(f'{key}: missing effect prefab')
+        if key in old and old[key]['bundle'] != name:
+            raise ValueError(f'{key}: recorded bundle differs from the index')
         if name not in parsed:
-            data = bundles.read(name)
-            if data is None:
-                raise ValueError(f'{name}: {bundles.missing[name]}')
             if len(bundles.listed[name]['md5']) != 32:
                 raise ValueError(f'{name}: missing bundle digest')
-            parsed[name] = Bundle(name, data, scripts)
-        rows[key] = inspect(parsed[name], path, key)
+            data = bundles.read(name)
+            # Reuse a verified row only for an absent bundle, never for a mismatched copy.
+            if data is None and next(bundles.candidates(name), None) is not None:
+                raise ValueError(f'{name}: {bundles.missing[name]}')
+            parsed[name] = Bundle(name, data, scripts) if data is not None else None
+        if parsed[name] is None:
+            if key not in old:
+                raise ValueError(f'{name}: {bundles.missing[name]}')
+            rows[key] = old[key]
+        else:
+            rows[key] = inspect(parsed[name], path, key)
         pending.extend(rows[key]['children'])
     TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
     return dict(sorted(rows.items()))
+
+
+def render(resource, pins, rows, whitelist):
+    # 3398BF0: only after checking every child may an emitter be folded to no battle steps.
+    index = dict(effects={key: [] for key in rows}, whitelist=whitelist)
+    sources = dict(resource=resource, pins=dict(sorted(pins.items())), effects=rows)
+    return (json.dumps(sources, indent=2) + '\n').encode(), (dumps(index) + '\n').encode()
 
 
 def export(apk, pulled, root, keys):
@@ -97,15 +114,36 @@ def export(apk, pulled, root, keys):
     manifest = json.loads((root / 'manifest.json').read_bytes())
     if manifest['resource'] != bundles.resource:
         raise ValueError('bundle and prefab versions differ')
-    rows = closure(bundles, set(keys) | {'common_empty'})  # whitelist fallback, 26E24E8
-    whitelist = routing(root, manifest, rows)
-    # 3398BF0: only after checking every child may an emitter be folded to no battle steps.
-    index = dict(effects={key: [] for key in rows}, whitelist=whitelist)
-    sources = dict(resource=bundles.resource, pins=dict(sorted(bundles.pins.items())), effects=rows)
     target = root / 'actions'
-    target.mkdir()
-    (target / 'sources.json').write_text(json.dumps(sources, indent=2) + '\n', encoding='utf-8')
-    (target / 'effect_index.json').write_text(dumps(index) + '\n', encoding='utf-8')
+    files = (target / 'sources.json', target / 'effect_index.json')
+    before = None
+    pins, old = {}, {}
+    if target.exists():
+        before = tuple(file.read_bytes() for file in files)
+        sources, index = map(json.loads, before)
+        Check.action_sources(index, sources, bundles.resource)
+        pins, old = sources['pins'], sources['effects']
+        if not bundles.pins.keys() <= pins.keys() or 'common_empty' not in old:
+            raise ValueError('actions: missing recorded index or whitelist fallback')
+        for name, (size, _) in pins.items():
+            if bundles.listed[name]['abSize'] != size:
+                raise ValueError(f'{name}: recorded size differs from the listing')
+    rows = closure(bundles, set(keys) | {'common_empty'}, old)  # whitelist fallback, 26E24E8
+    for name, pin in bundles.pins.items():
+        if name in pins and list(pin) != pins[name]:
+            raise ValueError(f'{name}: digest differs from the recorded pin')
+    whitelist = routing(root, manifest, rows)
+    if before is not None:
+        previous = {k: row for k, row in rows.items() if k in old}
+        if render(bundles.resource, pins, previous, whitelist) != before:
+            raise ValueError('actions: existing rows or routing would change')
+    output = render(bundles.resource, pins | bundles.pins, rows, whitelist)
+    with TemporaryDirectory(dir=root) as tmp:
+        for file, data in zip(files, output):
+            (Path(tmp) / file.name).write_bytes(data)
+        target.mkdir(exist_ok=True)
+        for file in files:
+            (Path(tmp) / file.name).replace(file)
 
 
 if __name__ == '__main__':

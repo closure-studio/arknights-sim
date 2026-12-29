@@ -38,19 +38,24 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 ## 单位动作特效
 
-`actions.py` 只读同版的安装包、资源清单、索引和已有的全量导出。以下命令要求 `<新目录>/prefab_data/actions` 尚不存在。只生成 `actions/effect_index.json` 和来源摘要 `actions/sources.json`，不启用弹道等使用的全局索引。
+`actions.py` 只读同版的安装包、资源清单、索引和已有的全量导出。只生成 `actions/effect_index.json` 和来源摘要 `actions/sources.json`，不启用弹道等使用的全局索引。首次导出时 `actions/` 不存在；已有这两个文件时，同一命令只需列出要补的键。
 
 ```sh
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
   akkord_skill_02_range_01 'common_ resistance_01' tomimi_skill_02_hit_02 pedro_skill_02_hit_01 \
   tuye_talent_01_end enemy_duspfr_2_Die_02 enemy_duspfr_2_Die_03 common_firedamage_hit bpipe_attack_02_hit
+# 已有上面的导出时，从这里补导元素爆发特效。
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
+  common_waterElementExplosion common_waterdamage_hit common_darkdamage_hit common_maniadamage_hit
 python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions
 ```
 
 只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和 `OnPlayEmitter` 的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect` 或 `EmptyEffect`；只允许根上的 `FollowMountPoint`、即时 `OnPlayEmitter` 和子物体上的 `FxUVTweener`。缺包、未知组件、环、随机延迟、子延迟配置及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
 
-本次版本 `26-12-23-16-37-55-81331393`：从同版测试安装和本地包重导全部 11 个键。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
+
+版本 `26-12-23-16-37-55-81331393`：原 11 键加 `common.c97675.ab` 中的 4 键，共 15 键。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
 ## 补导骨架混合时长
 

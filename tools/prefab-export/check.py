@@ -180,7 +180,8 @@ class Check:
                             value(x)
                 expect(increasing(times) and lo <= times[0] <= times[-1] <= hi, f'{where}: key times')
 
-    def actions(self, index, sources, resource, records):
+    @staticmethod
+    def action_sources(index, sources, resource):
         rows, pins = sources['effects'], sources['pins']
         expect(resource == sources['resource'] and rows and set(index) == {'effects', 'whitelist'}
                and index['effects'] == {key: [] for key in rows}, 'actions: version or effect list differs')
@@ -196,6 +197,10 @@ class Check:
                    and set(scripts) <= {'ParticleEffect', 'EmptyEffect', 'FollowMountPoint', 'FxUVTweener', 'OnPlayEmitter'},
                    f'actions: unverified component or missing child of {key}')
         TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
+
+    def actions(self, index, sources, resource, records):
+        self.action_sources(index, sources, resource)
+        rows = sources['effects']
         whitelist = {}
         for (kind, key), record in records.items():
             if kind not in ('skin', 'enemy', 'token', 'character'):

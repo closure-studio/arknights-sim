@@ -170,6 +170,45 @@ fn nodes(members: &serde_json::Map<String, Value>) -> Option<Value> {
 }
 
 #[test]
+fn the_unit_index_covers_effects_of_every_element_break() {
+    use super::prefab::shipped::LEVEL_INPUTS;
+    use std::iter::empty;
+
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let buffs: Vec<_> = data
+        .breaks
+        .values()
+        .flat_map(|row| &row.buffs)
+        .map(|key| Request::Entry {
+            key: key.clone(),
+            board: Blackboard::default(),
+            place: |_, _| {},
+        })
+        .collect();
+    let raw = Log::load(|log| templates(log, &data, buffs.iter(), &LEVEL_INPUTS, empty(), empty()))
+        .unwrap();
+    let index = LEVEL_INPUTS.action_effects.as_ref().unwrap();
+    let mut pending: Vec<_> = raw.values().collect();
+    let mut keys = std::collections::BTreeSet::new();
+    while let Some(node) = pending.pop() {
+        match node {
+            Value::Object(fields) => {
+                if let Some(key) = fields.get("_effectKey") {
+                    keys.insert(key.as_str().unwrap());
+                }
+                pending.extend(fields.values());
+            }
+            Value::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    keys.remove(""); // 31D9C40: a board supplies the effect of an empty key at runtime.
+    assert!(!keys.is_empty());
+    keys.retain(|key| !index.knows(key));
+    assert!(keys.is_empty(), "missing effects: {keys:?}");
+}
+
+#[test]
 fn only_fixed_grants_follow_buff_ids() {
     use super::prefab::shipped::LEVEL_INPUTS;
     let data = GameData::open(std::path::Path::new("data")).unwrap();

@@ -13,6 +13,20 @@ fn index(v: Value) -> Result<Arc<Index>, crate::stage::LoadError> {
 }
 
 #[test]
+fn a_water_attack_loads_both_break_effects() {
+    DATA.0.load_enemy(&DATA.1, "enemy_1161_tidmag", 0).unwrap();
+}
+
+#[test]
+fn a_dark_skill_loads_its_break_effect() {
+    let mut input = super::super::ability_tests::input(&[("char_4102_threye", 1, (2, 2), 1)]);
+    input.squad[0].skill = 0;
+    input.squad[0].skill_level = 1;
+    let run = Run::load(&DATA.0, "main_00-01", &DATA.1, &input).unwrap();
+    assert!(run.breaks.contains_key("ep_break_dark"));
+}
+
+#[test]
 fn a_prefab_supplies_the_effect_that_the_talent_table_lacks() {
     let mut input = super::super::ability_tests::input(&[("char_017_huang", 1, (2, 2), 1)]);
     input.squad[0].phase = 2;

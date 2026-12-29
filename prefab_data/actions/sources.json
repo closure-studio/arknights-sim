@@ -56,6 +56,13 @@
       ],
       "children": []
     },
+    "common_darkdamage_hit": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "common_empty": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
@@ -64,6 +71,29 @@
       "children": []
     },
     "common_firedamage_hit": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "common_maniadamage_hit": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "common_waterElementExplosion": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "common_waterdamage_hit": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
         "ParticleEffect"
