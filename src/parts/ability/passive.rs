@@ -22,9 +22,36 @@ pub(crate) struct Carrier {
     pub buffs: BuffList,
     pub ignored: Vec<i32>,
 }
+#[derive(Clone, Default)]
+struct CarrierState {
+    actions: ActionList,
+    hits: Vec<Option<crate::entity::HitRef>>,
+}
 impl AbilityClass for Carrier {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&Passive)
+    }
+    fn init_state(&self, own: &mut States) {
+        own.add(CarrierState::default());
+    }
+    // 26875E8, 30BF68C, 322415C: refresh the assignment, not the serialized nodes' hit caches.
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        Passive.set_data(b, a, owner, data);
+        let mut state = std::mem::take(b.ability_mut(a).own.get_mut::<CarrierState>());
+        state.actions = self.actions.clone();
+        state.hits.resize(self.actions.len(), None);
+        for (i, node) in self.actions.nodes().enumerate() {
+            if let Some(hit) = node.bind_hit(b, &mut state.hits[i]) {
+                state.actions = state.actions.with(&self.actions.shared(i), hit);
+            }
+        }
+        *b.ability_mut(a).own.get_mut() = state;
     }
     /// 30BF718
     fn active_buffs(&self, _: &BattleController, _: &AbilityRef) -> BuffList {
@@ -40,18 +67,7 @@ impl AbilityClass for Carrier {
         if event > 2 || self.ignored.contains(&event.into()) {
             return None;
         }
-        let list = if let Some(list) = b.ability(a).own.find::<ActionList>() {
-            list.clone()
-        } else {
-            let mut list = self.actions.clone();
-            for (i, node) in self.actions.nodes().enumerate() {
-                if let Some(hit) = node.bind_hit(b) {
-                    list = list.with(&self.actions.shared(i), hit);
-                }
-            }
-            b.ability_mut(a).own.add(list.clone());
-            list
-        };
+        let list = b.ability(a).own.get::<CarrierState>().actions.clone();
         b.prepare_shot(a, &list);
         Some(list)
     }

@@ -36,7 +36,11 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         None
     }
     /// Bind an instance-local projectile node; immutable nodes stay in the shared list.
-    fn bind_hit(&self, _: &mut BattleController) -> Option<Arc<dyn ActionNode>> {
+    fn bind_hit(
+        &self,
+        _: &mut BattleController,
+        _: &mut Option<crate::entity::HitRef>,
+    ) -> Option<Arc<dyn ActionNode>> {
         None
     }
     fn prepare_shot(&self, _: &mut BattleController, _: Option<super::InstanceId>) {}

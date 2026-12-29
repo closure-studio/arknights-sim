@@ -1084,12 +1084,16 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
 }
 
 impl ActionNode for Strike {
-    fn bind_hit(&self, b: &mut BattleController) -> Option<std::sync::Arc<dyn ActionNode>> {
+    fn bind_hit(
+        &self,
+        b: &mut BattleController,
+        cache: &mut Option<crate::entity::HitRef>,
+    ) -> Option<std::sync::Arc<dyn ActionNode>> {
         let mut node = self.clone();
         let Power::Advanced { shot, .. } = &mut node.power else {
             return None;
         };
-        *shot = Some(b.make_hit(Fp::from(1)));
+        *shot = Some(cache.get_or_insert_with(|| b.make_hit(Fp::from(1))).clone());
         Some(std::sync::Arc::new(node))
     }
     fn prepare_shot(&self, b: &mut BattleController, source: Option<crate::engine::InstanceId>) {
