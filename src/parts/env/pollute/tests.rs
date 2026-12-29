@@ -234,10 +234,13 @@ fn what_dies_beside_the_water_pollutes_each_area_once() {
         assert_eq!(b.water_value(START, true), Some(before + by));
     }
     assert!(b.game().unwrap().checked_result().is_ok());
-    // 294A1DC throws if the first tile in reach, here (4, 5), is no water and others are.
+    // The first tile in the circle (4,5) is a wall, not part of any area.
     b.character_mut(wall).tile = Grid { row: 4, col: 6 };
-    run(&mut b, wall, &near, &[]);
-    assert!(b.game().unwrap().checked_result().is_err());
+    let before = b.water_value(START, true).unwrap();
+    assert!(run(&mut b, wall, &near, &[("value", V::Number(5.))]).0);
+    frames(&mut b, 80);
+    assert!(b.game().unwrap().checked_result().is_ok());
+    assert_eq!(b.water_value(START, true), Some(before + 5));
 }
 
 /// EnvActionToUnit of this environment hears of everyone that is born, without a name.

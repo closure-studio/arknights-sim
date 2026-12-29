@@ -238,24 +238,18 @@ impl B {
         let Some(own) = self.pollution() else { return };
         let [x, y, _] = self.root_position(id);
         // LitePhysicsUtil.FindTilesInCircleByMapPos 2AAA788, in columns from the left.
-        let mut tiles: Vec<_> = self.all_tiles().collect();
-        tiles.retain(|at| {
-            let (a, b) = at.center();
-            ((a - x) * (a - x) + (b - y) * (b - y)).sqrt() - radius.max(0.) <= EPS
-        });
-        tiles.sort_by_key(|at| at.col);
-        // 31630C8 and the like do not look at the first one.
-        let mut first = true;
-        tiles.retain(|&at| std::mem::take(&mut first) || own.water(self, at).is_some());
-        let mut areas = Vec::new();
-        let tiles: Vec<_> = tiles
-            .into_iter()
-            .map(|at| (at, own.tiles.get(&at).map(|tile| tile.area)))
+        // 3163100 and 31629BC test every tile, including index zero.
+        let mut tiles: Vec<_> = self
+            .all_tiles()
+            .filter_map(|at| {
+                let area = own.water(self, at)?.area;
+                let (a, b) = at.center();
+                (((a - x) * (a - x) + (b - y) * (b - y)).sqrt() - radius.max(0.) <= EPS)
+                    .then_some((at, area))
+            })
             .collect();
-        if tiles.len() > 1 && tiles[0].1.is_none() {
-            // 294A1DC reads the area of nothing, and throws.
-            return self.refuse_enumeration("PollutedAreaManager.RemoveTilesInSameArea", 0);
-        }
+        tiles.sort_by_key(|(at, _)| at.col);
+        let mut areas = Vec::new();
         for (at, area) in tiles {
             // 2946A30 keeps the first tile of each area.
             if !areas.contains(&area) {
