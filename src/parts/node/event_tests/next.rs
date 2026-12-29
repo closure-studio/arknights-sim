@@ -236,6 +236,11 @@ fn jesca2_reads_direction_at_execution_and_only_notifies_a_change() {
     b.write(Some(&h), "direction", V::Number(2.));
     assert!(b.run_actions(&turn, Some(&h), BUFF, &mut s));
     assert_eq!(b.unit(id).direction, 2);
+    let mut face = row("orchd2_s_2[direction_force]", "SetBodyDirection");
+    face["_includeFace"] = Value::Null;
+    let only = checked_node(face, "_directionSourceType");
+    assert!(b.run_actions(&only, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).face_to, crate::math::DIRECTIONS[2]);
     assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
 }
 
