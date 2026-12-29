@@ -603,7 +603,10 @@ impl Unit {
             playback: None,
             animator_state: None,
             stopped_bake: None,
-            mount_sample: combat.clips.reset_mounts(kept.mount_sample),
+            // On first use Reset precedes TryInitialize (2BCBCEC, 273BCC4 → 26BADBC).
+            mount_sample: kept
+                .last
+                .and_then(|_| combat.clips.reset_mounts(kept.mount_sample)),
             moved: kept.moved,
             animation_pairs: kept.animation_pairs,
             skins: if kept.skins.is_empty() {

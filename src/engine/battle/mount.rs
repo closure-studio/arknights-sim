@@ -38,6 +38,10 @@ impl BattleController {
     }
 
     fn baked_mount(&self, id: InstanceId, kind: MountKind) -> Option<(&MountTrack, &MountSample)> {
+        // 2BC8C98: FOOT always comes from the prefab, even after the cache is populated.
+        if kind == MountKind(0) {
+            return None;
+        }
         let sample = self.unit(id).mount_sample.as_ref()?;
         Some((sample.clip.mounts.get(&kind)?, sample))
     }
@@ -45,7 +49,8 @@ impl BattleController {
     // 2705554–90 allocates missing points before 2706BC8 parents them to a skeleton.
     fn unparented_mount(&self, id: InstanceId, kind: MountKind) -> bool {
         let unit = self.unit(id);
-        unit.mount_sample.as_ref().is_none_or(|s| s.face.is_none())
+        kind != MountKind(0)
+            && unit.mount_sample.as_ref().is_none_or(|s| s.face.is_none())
             && (self.baked_mount(id, kind).is_some()
                 || unit
                     .playback
