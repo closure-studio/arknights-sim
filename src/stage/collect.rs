@@ -22,25 +22,31 @@ pub(super) fn templates<'a>(
     let mut wanted = Vec::new();
     let mut shots = Shots {
         prefabs,
+        buffs: Default::default(),
         keys: Vec::new(),
         next: 0,
         element: false,
     };
     for request in requests {
-        match request {
-            Request::Own(own) => wanted.extend(own.template.clone()),
-            Request::Entry { key, .. } => shots.buff(log, data, key, &mut wanted)?,
-        }
+        let board = match request {
+            Request::Own(own) => {
+                wanted.extend(own.template.clone());
+                &own.board
+            }
+            Request::Entry { key, board, .. } => {
+                shots.buff(log, data, key, &mut wanted)?;
+                board
+            }
+        };
+        shots.board(log, data, board, &mut wanted)?;
     }
     for record in launchers {
         let record = prefabs.named(record);
         shots.references(log, data, &record, &mut wanted)?;
         shots.launches(&record);
     }
-    for (_, value) in boards.flat_map(Blackboard::entries) {
-        if let BlackboardValue::String(text) = value {
-            shots.add(text);
-        }
+    for board in boards {
+        shots.board(log, data, board, &mut wanted)?;
     }
     shots.look_into(log, data, &mut wanted)?;
     // 3019378: an attack can create its element hit without requesting any buffs.
@@ -68,6 +74,7 @@ pub(super) fn templates<'a>(
 /// The projectiles that something launches, each once, and how many of them have been looked into.
 struct Shots<'p> {
     prefabs: &'p PrefabData,
+    buffs: std::collections::BTreeSet<String>,
     keys: Vec<String>,
     next: usize,
     element: bool,
@@ -107,6 +114,23 @@ impl Shots<'_> {
         }
         Ok(())
     }
+    fn board(
+        &mut self,
+        log: &Log,
+        data: &GameData,
+        board: &Blackboard,
+        names: &mut Vec<String>,
+    ) -> Result<()> {
+        for (key, value) in board.entries() {
+            if let BlackboardValue::String(text) = value {
+                self.add(text);
+                if key.eq_ignore_ascii_case("buff_key") {
+                    self.buff(log, data, text, names)?;
+                }
+            }
+        }
+        Ok(())
+    }
     /// Adds the template of the buff `key` of the table to `names`, and what its board launches.
     fn buff(
         &mut self,
@@ -115,8 +139,13 @@ impl Shots<'_> {
         key: &str,
         names: &mut Vec<String>,
     ) -> Result<()> {
+        // A table entry's own board can refer back to the same entry.
+        if !self.buffs.insert(key.to_owned()) {
+            return Ok(());
+        }
         if let Some(entry) = data.buffs.raw(log, key)? {
             names.extend(entry["templateKey"].as_str().map(str::to_owned));
+            self.references(log, data, &entry["blackboard"], names)?;
             self.launches(&entry);
         }
         Ok(())
@@ -145,9 +174,12 @@ impl Shots<'_> {
                 let key = if listed.is_some_and(|on| *on == true || *on == 1) {
                     text("buffKey")
                 } else if text("$type").map(crate::parts::node::node_name) == Some("CreateBuffById")
-                    && members.get("_loadFromBlackboard").and_then(Value::as_bool) == Some(false)
                 {
+                    // 31B4588 uses the literal when the board has no string.
                     text("_buffKey")
+                } else if text("key").is_some_and(|k| k.eq_ignore_ascii_case("buff_key")) {
+                    // Inline blackboard and EnsureBlackboardDefaultValue, respectively.
+                    text("valueStr").or_else(|| text("valStr"))
                 } else {
                     names.extend(text("templateKey").map(str::to_owned));
                     None
@@ -216,11 +248,12 @@ fn the_unit_index_covers_effects_of_every_element_break() {
 }
 
 #[test]
-fn only_fixed_grants_follow_buff_ids() {
+fn only_grants_follow_buff_ids_including_board_fallbacks() {
     use super::prefab::shipped::LEVEL_INPUTS;
     let data = GameData::open(std::path::Path::new("data")).unwrap();
     let mut shots = Shots {
         prefabs: &LEVEL_INPUTS,
+        buffs: Default::default(),
         keys: Vec::new(),
         next: 0,
         element: false,
@@ -228,10 +261,6 @@ fn only_fixed_grants_follow_buff_ids() {
     Log::load(|log| {
         let mut names = Vec::new();
         for (template, path) in [
-            (
-                "act3autochess_bond_eff_doc[aura]",
-                "/ON_BUFF_TRIGGER/1/_succeedNodes/2",
-            ),
             ("buff_yang", "/ON_BUFF_START/0/_succeedNodes/0"),
             ("enemy_erob_steal_energy", "/ON_BUFF_START/5/_conditionNode"),
         ] {
@@ -243,9 +272,47 @@ fn only_fixed_grants_follow_buff_ids() {
         let weak = data.templates.get(log, "weak[aura]")?.unwrap();
         shots.references(log, &data, &weak["eventToActions"], &mut names)?;
         assert_eq!(names, ["damage_scale[input]"]);
+        let aura = data
+            .templates
+            .get(log, "act3autochess_bond_eff_doc[aura]")?
+            .unwrap();
+        let grant = &aura["eventToActions"]["ON_BUFF_TRIGGER"][1]["_succeedNodes"][2];
+        shots.references(log, &data, grant, &mut names)?;
+        assert_eq!(names.last().unwrap(), "damage_resistance");
+        let inline = serde_json::json!({
+            "blackboard": [{"key": "BUFF_KEY", "valueStr": "limit_bonus[def]"}],
+            "_defaultSettings": [{"key": "buff_key", "valStr": "peak_performance[inf]"}]
+        });
+        shots.references(log, &data, &inline, &mut names)?;
+        assert!(names.iter().any(|k| k == "limit_bonus[def]"));
+        assert!(names.iter().any(|k| k == "peak_performance"));
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn a_board_buff_key_brings_its_template_into_the_run() {
+    use super::prefab::shipped::LEVEL_INPUTS;
+    // sandbox_1_food_38 gives create_buff_by_id this board entry.
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let mut board = Blackboard::default();
+    board.put(
+        "Buff_Key",
+        BlackboardValue::String("limit_bonus[def]".into()),
+    );
+    let raw = Log::load(|log| {
+        templates(
+            log,
+            &data,
+            [].iter(),
+            &LEVEL_INPUTS,
+            [].iter(),
+            [&board].into_iter(),
+        )
+    })
+    .unwrap();
+    assert!(raw.contains_key("limit_bonus[def]"));
 }
 
 #[test]
