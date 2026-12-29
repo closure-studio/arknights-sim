@@ -286,7 +286,7 @@ fn an_enemy_stands_for_the_clip_of_its_dialog() {
     b.enemy_mut(id).dialog = false;
     run_for(&mut b, 1);
     play(&mut b, key, 3);
-    assert!(b.enemy(id).dialog_left <= Fp::from(0));
+    assert!(b.unit(id).dialog_left <= Fp::from(0));
 }
 
 /// 2B99970, 2B9A998, 2B99B5C, 27AA49C: after .3 seconds its object is off with all that asks for that.

@@ -273,6 +273,8 @@ pub(crate) struct Unit {
     pub sp_countdown: bool,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
+    pub dialog_left: Fp,
+    pub dialog_ear: Option<crate::engine::Listener>,
     /// m_stateMachine.
     pub machine: StateMachine,
     /// Why it leaves, once it does: Entity.finishReason.
@@ -611,6 +613,8 @@ impl Unit {
             sp_showed_buff: None,
             sp_countdown: false,
             events: EventPool::default(),
+            dialog_left: Fp::from(-1),
+            dialog_ear: None,
             machine: StateMachine::new(),
             finish_reason: None,
             // 2B87378, 2B69F68.
@@ -843,6 +847,7 @@ impl Character {
     pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
     pub(crate) const REBORN: i32 = 10;
+    pub(crate) const DIALOG: i32 = 12;
     pub(crate) const DOZE: i32 = 13;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt

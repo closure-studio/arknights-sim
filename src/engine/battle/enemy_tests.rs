@@ -937,7 +937,7 @@ fn an_enemy_takes_its_step_in_the_update_that_ends_its_dialog() {
     };
     assert!(step(&mut b));
     // A rest of one update holds it for that one.
-    b.enemy_mut(id).dialog_left = Fp::from_raw(1);
+    b.unit_mut(id).dialog_left = Fp::from_raw(1);
     assert_eq!([step(&mut b), step(&mut b)], [false, true]);
     b.enemy_mut(id).dialog = false;
     assert!(step(&mut b));

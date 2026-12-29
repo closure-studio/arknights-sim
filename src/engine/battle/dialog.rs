@@ -18,6 +18,51 @@ use std::{
     sync::Arc,
 };
 
+#[test]
+fn dialog_interrupts_attack_but_not_combat_and_idle_enters_dialog() {
+    use crate::entity::{Character, Flag};
+    let (mut b, id) = super::ability_component_tests::owner();
+    let dt = b.delta_play_time_fp();
+    let mut missing = b.clone();
+    missing.unit_mut(id).machine.enter(Character::ATTACK);
+    missing.unit_mut(id).modes[0].attack = None;
+    missing.unit_mut(id).escape[crate::engine::ability::Channel::Attack as usize] =
+        b.fixed_play_time() + dt;
+    missing.tick_state(id, dt);
+    assert_eq!(missing.character(id).state(), Character::IDLE);
+
+    b.mark_dialog(id, None);
+    b.unit_mut(id).machine.enter(Character::ATTACK);
+    b.tick_state(id, dt);
+    assert_eq!(b.character(id).state(), Character::IDLE);
+    b.tick_state(id, dt);
+    assert_eq!(b.character(id).state(), Character::DIALOG);
+    assert!(b.unit(id).has(Flag::BlockFree) && b.unit(id).invincible());
+    b.emit(
+        crate::engine::UnitEvent::DialogAnim,
+        id,
+        crate::engine::Arg::Bundle(Arc::new(crate::engine::event_pool::AnimBundle {
+            key: "Attack".into(),
+            speed: 1.,
+            direction: 1,
+        })),
+    );
+    let left = b.unit(id).dialog_left;
+    assert!(left > Fp::default());
+    b.tick_state(id, left);
+    assert_eq!(&*b.unit(id).playback.as_ref().unwrap().face.name, "Idle");
+    b.stop_dialog();
+    b.tick_state(id, dt);
+    assert_eq!(b.character(id).state(), Character::IDLE);
+    assert!(!b.unit(id).has(Flag::BlockFree) && !b.unit(id).invincible());
+
+    b.unit_mut(id).machine.enter(Character::COMBAT);
+    b.mark_dialog(id, None);
+    b.tick_state(id, dt);
+    // No target: COMBAT still runs its own exit check.
+    assert_eq!(b.character(id).state(), Character::IDLE);
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Playback {
     normal: VecDeque<Arc<str>>,
