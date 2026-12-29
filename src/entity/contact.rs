@@ -53,20 +53,22 @@ pub(crate) fn layers_meet(one: i32, other: i32) -> bool {
 pub(crate) struct Frame {
     /// Its x and its y axis, as long as its scale makes them.
     pub(crate) axes: [Vec2; 2],
+    /// TransformVector(radius, 0, 0) also counts its depth (2A99CB4).
+    pub(crate) x_depth: f32,
     /// Its scale in the world along both (Transform::GetWorldScaleLossy 2D5164).
     pub(crate) lossy: [f32; 2],
     pub(crate) origin: Vec2,
 }
 
 impl Frame {
-    #[cfg(test)]
     pub(crate) const BODY: Self = Self {
         axes: [(1., 0.), (0., 1.)],
+        x_depth: 0.,
         lossy: [1.; 2],
         origin: (0., 0.),
     };
 
-    fn place(&self, (x, y): Vec2) -> Vec2 {
+    pub(crate) fn place(&self, (x, y): Vec2) -> Vec2 {
         let [across, up] = self.axes;
         add(self.origin, add(scale(x, across), scale(y, up)))
     }
@@ -1134,6 +1136,7 @@ mod tests {
         let frame = Frame {
             // A quarter to the left, twice as long and half as wide.
             axes: [(0., 0.5), (-2., 0.)],
+            x_depth: 0.,
             lossy: [0.5, -2.],
             origin: (1., 1.),
         };

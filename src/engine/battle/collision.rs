@@ -66,7 +66,9 @@ impl BattleController {
             };
             let range = self.ranges.get(range);
             let (layer, direction) = (range.solid()?, self.range_direction(range));
-            let shapes = range.shapes.iter().map(|shape| shape.turned(direction));
+            let shapes = range
+                .mounted(direction)
+                .map(|shape| shape.turned(direction));
             Some((ability, shapes.collect(), layer))
         })
     }

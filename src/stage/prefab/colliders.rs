@@ -133,17 +133,9 @@ impl Tree {
             };
             if bodies[c.owner].is_none_or(|(_, simulated)| simulated) {
                 if kind == AssetKind::Projectile {
-                    let mut at = (0., 0.);
-                    let mut scale = 1.;
-                    for n in h.chain(c.owner).take_while(|&n| n != 0) {
-                        let node = &h.nodes[n];
-                        let s = f32::from_bits(node.scale[0]);
-                        at.0 = at.0 * s + f32::from_bits(node.position[0]);
-                        at.1 = at.1 * s + f32::from_bits(node.position[1]);
-                        scale *= s;
-                    }
-                    if let Some(own) = super::search::shape(c, at, scale, true) {
-                        tree.shot_shapes.insert(c.id, own);
+                    if let Some(own) = super::search::shape(c, true) {
+                        let (frame, _) = h.frame(c.owner, 0, |_| None);
+                        tree.shot_shapes.insert(c.id, own.in_frame(frame));
                     }
                 }
                 nodes[c.owner]

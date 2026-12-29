@@ -1362,6 +1362,43 @@ impl Hierarchy<'_> {
     pub(super) fn chain(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(node), |&n| self.nodes[n].parent)
     }
+
+    /// Collider axes and origin relative to an ancestor (Unity 570310, 579F70).
+    fn frame(
+        &self,
+        node: usize,
+        root: usize,
+        facing: impl Fn(usize) -> Option<u8>,
+    ) -> (crate::entity::Frame, f32) {
+        let mut axes = [[1., 0., 0.], [0., 1., 0.]];
+        let mut plain = axes;
+        let mut origin = [0.; 3];
+        for n in self.chain(node).take_while(|&n| n != root) {
+            let own = &self.nodes[n];
+            let rotation = own.rotation.map(f32::from_bits);
+            let [scale, place] = [own.scale, own.position].map(|v| v.map(f32::from_bits));
+            let turn = |v: [f32; 3]| match facing(n) {
+                None => crate::entity::rotate(rotation, v),
+                Some(d) => {
+                    let (x, y) = crate::engine::turned_up((v[0], v[1]), (4 - d) % 4);
+                    [x, y, v[2]]
+                }
+            };
+            let turned = |v: [f32; 3]| turn([0, 1, 2].map(|i| v[i] * scale[i]));
+            axes = axes.map(turned);
+            plain = plain.map(turn);
+            let at = turned(origin);
+            origin = [0, 1, 2].map(|i| at[i] + place[i]);
+        }
+        let along = |i: usize| (0..3).map(|k| axes[i][k] * plain[i][k]).sum::<f32>();
+        let frame = crate::entity::Frame {
+            axes: axes.map(|[x, y, _]| (x, y)),
+            x_depth: axes[0][2],
+            lossy: [along(0), along(1)],
+            origin: (origin[0], origin[1]),
+        };
+        (frame, origin[2])
+    }
 }
 
 struct PrefabObject<'a> {

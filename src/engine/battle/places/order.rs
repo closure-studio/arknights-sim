@@ -409,6 +409,61 @@ impl Order {
 }
 
 #[test]
+fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
+    use super::super::{
+        ability_tests::input,
+        side_tests::{DATA, start},
+        skill_tests::{only, run_to},
+    };
+    use crate::stage::Run;
+    let mut setup = input(&[("char_402_tuye", 1, (1, 2), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.skill, m.skill_level) = (2, 0, 1);
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 1);
+    let id = only(&b);
+    b.character_mut(id).height = 0.;
+    b.enter_contacts();
+    let path = b.places.bodies[&id].skill.as_ref().unwrap().tree.boxes[0];
+    let range = b
+        .unit(id)
+        .ranges
+        .iter()
+        .find(|r| b.ranges.get(r).path() == path)
+        .unwrap()
+        .clone();
+    let i = b.places.colliders(id, path)[0].index;
+    let (x, y) = b.ability_position(id);
+    let proxy = b.places.stack.order.leaves[i].proxy.unwrap();
+    assert_eq!(proxy.center().0 - x, 3.5);
+    let target = |ahead| Proxy {
+        pose: Pose {
+            at: [x + ahead, y, 0.],
+            ..proxy.pose
+        },
+        shape: Shape::Circle {
+            center: (0., 0.),
+            radius: 0.1,
+        },
+        ..proxy
+    };
+    assert!(proxy.touches(&target(5.)));
+    assert!(!proxy.touches(&target(1.)));
+    for origin in [false, true] {
+        assert!(b.point_in_range(&range, (x + 5., y), origin));
+        assert!(!b.point_in_range(&range, (x + 1., y), origin));
+    }
+    let tiles = b.find_tiles_in_range(&range, (x, y));
+    assert!(tiles.iter().any(|t| t.center() == (x + 1., y)));
+    assert!(!tiles.iter().any(|t| t.center() == (x + 5., y)));
+    let selector = b.mode_selector(id).unwrap();
+    b.search_geometry(&selector, &range, (x, y)).unwrap();
+    assert!(b.places.stack.order.leaves[i].fat.is_none());
+}
+
+#[test]
 fn a_physical_search_rebuilds_an_unwatched_range_only_out_of_pose() {
     let (mut b, id) = super::super::ability_component_tests::owner();
     let selector = b.mode_selector(id).unwrap();

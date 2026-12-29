@@ -369,6 +369,7 @@ pub(super) fn aura(
     let data = RangeData {
         path: 0,
         class: Arc::new(Round(1.)),
+        frames: None,
         turns: false,
         reads_board: false,
         solid: None,

@@ -3,7 +3,7 @@ use super::super::BattleController;
 use super::{SelectorRef, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
-use crate::entity::Attribute;
+use crate::entity::{Attribute, Frame};
 use crate::math::{EPS, Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
@@ -24,6 +24,27 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
+    /// A box projects onto the two map axes; GetWorldRadius (2A99C00) uses the length of local X.
+    pub(crate) fn in_frame(self, frame: Frame) -> Self {
+        let [(a, b), (c, d)] = frame.axes;
+        match self {
+            Self::Box {
+                center,
+                size: (w, h),
+            } => Self::Box {
+                center: frame.place(center),
+                size: (a.abs() * w + c.abs() * h, b.abs() * w + d.abs() * h),
+            },
+            Self::Circle { center, radius } => {
+                let [x, y, z] = [a, b, frame.x_depth].map(|v| v * radius);
+                Self::Circle {
+                    center: frame.place(center),
+                    radius: (x * x + y * y + z * z).sqrt(),
+                }
+            }
+        }
+    }
+
     /// Whether it overlaps a circle of this `radius` around `at`.
     pub(crate) fn touches(&self, at: Vec2, radius: f32) -> bool {
         let (x, y, reach) = match *self {
@@ -156,6 +177,8 @@ pub(crate) struct RangeData {
     pub class: Arc<dyn RangeClass>,
     /// Whether it lies below what turns with its unit.
     pub turns: bool,
+    /// Per facing, relative to the facing axes. None for the identity transform.
+    pub frames: Option<Arc<[(Frame, f32); 4]>>,
     /// `_useBlackboardRangeId`.
     pub reads_board: bool,
     /// The layer of its colliders if they are no triggers. A pushed enemy runs into those of an aura.
@@ -184,6 +207,30 @@ pub(crate) struct Range {
 impl Range {
     pub(crate) fn path(&self) -> i64 {
         self.data.path
+    }
+    fn frame(&self, direction: u8) -> (Frame, f32) {
+        self.data
+            .frames
+            .as_ref()
+            .map_or((Frame::BODY, 0.), |f| f[direction as usize])
+    }
+    fn query_frame(&self, direction: u8) -> Frame {
+        Frame {
+            origin: (0., 0.),
+            ..self.frame(direction).0
+        }
+    }
+    pub(crate) fn projected(&self, direction: u8) -> impl Iterator<Item = Shape> {
+        let frame = if self.projectile.is_some() {
+            self.frame(direction).0
+        } else {
+            self.query_frame(direction)
+        };
+        self.shapes.iter().map(move |s| s.in_frame(frame))
+    }
+    pub(in crate::engine::battle) fn mounted(&self, direction: u8) -> impl Iterator<Item = Shape> {
+        let frame = self.frame(direction).0;
+        self.shapes.iter().map(move |s| s.in_frame(frame))
     }
     /// [`RangeData::solid`].
     pub(crate) fn solid(&self) -> Option<i32> {
@@ -250,7 +297,9 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn holds(&self, battle: &BattleController, range: &Range, from: Vec2, at: Vec2) -> bool {
         let direction = battle.range_direction(range);
         let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
-        range.shapes.iter().any(|shape| shape.contains(point))
+        range
+            .projected(direction)
+            .any(|shape| shape.contains(point))
     }
     /// FindTiles (slot 12) around `at`, in rows from the bottom: those whose centre is in a collider (2A9ACC0).
     fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
@@ -258,7 +307,9 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         let within = |tile: &GridPosition| {
             let (x, y) = tile.center();
             let point = turned_up((x - at.0, y - at.1), direction);
-            range.shapes.iter().any(|shape| shape.contains(point))
+            range
+                .projected(direction)
+                .any(|shape| shape.contains(point))
         };
         battle.all_tiles().filter(within).collect()
     }
@@ -415,8 +466,8 @@ impl BattleController {
             }
         }
     }
-    pub(crate) fn range_shapes(&self, range: &RangeRef) -> &[Shape] {
-        &self.ranges.get(range).shapes
+    pub(crate) fn range_shapes(&self, range: &RangeRef) -> Vec<Shape> {
+        self.ranges.get(range).mounted(0).collect()
     }
 
     fn sync_range_places(&mut self, range: &RangeRef) {
@@ -424,7 +475,7 @@ impl BattleController {
         if let Some(id) = r.projectile.or_else(|| r.owner.lock(self)) {
             self.places
                 .load(id, r.path(), r.loaded.as_ref(), r.shapes.len());
-            self.places.reshape(id, r);
+            self.places.reshape(id, r, self.range_direction(r));
             self.dispatch_contacts();
         }
     }
@@ -504,7 +555,8 @@ impl BattleController {
             (own.shapes, own.extend) = (shapes, extend);
             let owner = own.owner;
             if let Some(id) = owner.lock(self) {
-                self.places.reshape(id, self.ranges.get(range));
+                let r = self.ranges.get(range);
+                self.places.reshape(id, r, self.range_direction(r));
                 self.unit_mut(id).attack_tiles = [None, None];
             }
         }
@@ -600,11 +652,15 @@ impl BattleController {
         let Some(owner) = own.owner.lock(self) else {
             return false;
         };
-        let from = self.ability_position(owner);
+        let [x, y, _] = self.range_position(owner, own);
+        let from = (x, y);
         if let (true, Some(shapes)) = (origin && own.data.class.use_origin(), &own.origin) {
             let direction = self.range_direction(own);
-            let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
-            return shapes.iter().any(|shape| shape.contains(point));
+            let point = turned_up((at.0 - x, at.1 - y), direction);
+            let frame = own.query_frame(direction);
+            return shapes
+                .iter()
+                .any(|shape| shape.in_frame(frame).contains(point));
         }
         own.data.class.holds(self, own, from, at)
     }
@@ -629,10 +685,23 @@ impl BattleController {
         let Some(owner) = own.owner.lock(self) else {
             return false;
         };
-        let [x, y, _] = self.root_position(owner);
+        let [x, y, _] = self.range_position(owner, own);
         let direction = self.range_direction(own);
-        let mut shapes = own.shapes.iter();
-        shapes.any(|shape| self.touches(shape, (x, y), direction, target))
+        own.projected(direction)
+            .any(|shape| self.touches(&shape, (x, y), direction, target))
+    }
+
+    /// SafeBounds (2AB09A8) and contacts see the resting object; DoFindTargets moves it (2AB0548).
+    pub(in crate::engine::battle) fn range_position(
+        &self,
+        id: InstanceId,
+        range: &Range,
+    ) -> [f32; 3] {
+        let [x, y, z] = self.root_position(id);
+        let d = self.range_direction(range);
+        let (frame, dz) = range.frame(d);
+        let (dx, dy) = turned_up(frame.origin, (4 - d) % 4);
+        [x + dx, y + dy, z + dz]
     }
 
     /// The direction that turns the colliders of a range, which face up without it.
@@ -654,7 +723,7 @@ impl BattleController {
         self.sync_search(own, at);
         let direction = self.range_direction(own);
         self.overlap_by(
-            &own.shapes,
+            own.projected(direction),
             ask.options,
             |battle, shape, id| battle.touches(shape, at, direction, id),
             |battle, id| ask.takes(battle, id),
@@ -663,7 +732,7 @@ impl BattleController {
     /// The same of any colliders, by who touches one and who is taken.
     pub(crate) fn overlap_by(
         &mut self,
-        shapes: &[Shape],
+        shapes: impl Iterator<Item = Shape>,
         options: &TargetOptions,
         touches: impl Fn(&Self, &Shape, InstanceId) -> bool,
         takes: impl Fn(&mut Self, InstanceId) -> bool,
@@ -673,7 +742,7 @@ impl BattleController {
             // The layers of the sides (2A99F94).
             let touched = self
                 .active_unit_bodies()
-                .filter(|&id| options.admits(self.unit(id).side) && touches(self, shape, id));
+                .filter(|&id| options.admits(self.unit(id).side) && touches(self, &shape, id));
             let mut touched: Vec<_> = touched.collect();
             // Whoever does not pass has taken a place too. Which ones Unity leaves out beyond the last is not
             // recorded: here it is those with the highest UID.

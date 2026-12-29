@@ -231,6 +231,7 @@ fn a_respawn_aura_uses_the_active_operators_current_tiles() {
     let range = RangeData {
         path: 0,
         class: Arc::new(Empty),
+        frames: None,
         turns: false,
         reads_board: false,
         solid: None,

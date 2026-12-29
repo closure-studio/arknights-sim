@@ -159,7 +159,6 @@ impl Finder {
         let colliders = Colliders {
             validators: Default::default(),
             shapes: self.shapes.clone(),
-            scale: self.scale,
             offset: self.offset,
             plain: true,
         };
@@ -168,6 +167,17 @@ impl Finder {
             path: 0,
             class: part(&fields, |f| read(f, colliders)),
             turns: self.turns,
+            frames: Some(Arc::new(
+                [(
+                    crate::entity::Frame {
+                        axes: [(self.scale, 0.), (0., self.scale)],
+                        lossy: [self.scale; 2],
+                        x_depth: 0.,
+                        origin: (0., 0.),
+                    },
+                    0.,
+                ); 4],
+            )),
             reads_board: fields["_useBlackboardRangeId"] == true,
             solid: None,
         };
@@ -305,10 +315,10 @@ fn shapes(
     let mut b = b.clone();
     let own = finder.give(&mut b, id);
     let range = b.selector(&own).range.clone().unwrap();
-    let mut found = vec![b.ranges.get(&range).shapes.clone()];
+    let mut found = vec![b.range_shapes(&range)];
     for &extend in extends {
         b.extend_range(&range, Fp::from_float(extend), false);
-        found.push(b.ranges.get(&range).shapes.clone());
+        found.push(b.range_shapes(&range));
     }
     found
 }
@@ -1105,7 +1115,7 @@ fn operator_talent_and_skill_scale_their_own_circle() {
             .range
             .as_ref()
             .unwrap();
-        assert_eq!(b.ranges.get(range).shapes, round(expected));
+        assert_eq!(b.range_shapes(range), round(expected));
         b.detach_ability(&a);
     }
 }

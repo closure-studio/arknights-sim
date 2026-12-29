@@ -3,7 +3,6 @@ use crate::engine::{
     Ask, BattleController, Fp, InstanceId, MOST, Range, RangeClass, RangeOptions, RangeTable, Shape,
 };
 use crate::math::{EPS, Vec2, round_int};
-use crate::read::Rule::Scope;
 use crate::read::{Fields, Result};
 use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
@@ -139,23 +138,10 @@ impl RangeClass for Dminon {
 pub(crate) struct Colliders {
     pub validators: [Option<crate::engine::Validator>; 2],
     pub shapes: Vec<Shape>,
-    /// How much longer its transform makes the radius of a circle on the object itself (2A99C00).
-    pub scale: f32,
     /// The offset of the first one, if it is a circle, which only a LiteCircleRange counts.
     pub offset: Vec2,
     /// Whether nothing scales or turns that object.
     pub plain: bool,
-}
-
-impl Colliders {
-    /// Those of a range that adds boxes to its object by the table (2A942E8).
-    fn beside_boxes(self, f: &dyn Fields) -> Result<Vec<Shape>> {
-        if !self.plain {
-            let rule = Scope("require neither a scale nor a rotation");
-            return Err(f.reject("m_LocalScale", rule));
-        }
-        Ok(self.shapes)
-    }
 }
 
 /// Reads the fields of the class of a range.
@@ -249,7 +235,7 @@ pub(in crate::parts) fn boxes(f: &mut dyn Fields, own: Colliders) -> Result<Arc<
     Ok(Arc::new(Boxes {
         extendable: f.truth("_extendable")?,
         id: None,
-        own: own.beside_boxes(f)?,
+        own: own.shapes,
     }))
 }
 
@@ -261,7 +247,7 @@ pub(in crate::parts) fn const_boxes(
     Ok(Arc::new(Boxes {
         extendable: f.truth("_extendable")?,
         id: Some(id?.unwrap_or_default().into()),
-        own: own.beside_boxes(f)?,
+        own: own.shapes,
     }))
 }
 
@@ -316,7 +302,7 @@ impl Circle {
                 factor if self.factor => *own * factor,
                 whole => whole,
             };
-            *radius = given * self.own.scale;
+            *radius = given;
             if first && self.extendable {
                 *own = given;
             }
@@ -327,7 +313,7 @@ impl Circle {
     fn grown(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
         let mut shapes = self.extendable.then(|| shapes.to_vec())?;
         if let Some(Shape::Circle { radius, .. }) = shapes.first_mut() {
-            *radius = (*radius + extend.as_float()) * self.own.scale;
+            *radius += extend.as_float();
         }
         Some(shapes)
     }
@@ -378,7 +364,9 @@ impl RangeClass for LiteCircle {
         at: Vec2,
         ask: &Ask<'_>,
     ) -> Option<Vec<InstanceId>> {
-        let Some(&Shape::Circle { radius, .. }) = range.shapes.first() else {
+        let Some(Shape::Circle { radius, .. }) =
+            range.projected(battle.range_direction(range)).next()
+        else {
             return Some(Vec::new());
         };
         let own = Fp::from_float(radius);
@@ -404,7 +392,7 @@ impl RangeClass for LiteCircle {
         let Some(&Shape::Circle { radius, .. }) = range.shapes.first() else {
             return Vec::new();
         };
-        let radius = (radius / self.own.own.scale).max(0.);
+        let radius = radius.max(0.);
         let mut tiles: Vec<_> = battle.all_tiles().collect();
         tiles.retain(|tile| {
             let (x, y) = tile.center();

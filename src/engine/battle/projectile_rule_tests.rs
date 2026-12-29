@@ -661,7 +661,6 @@ fn the_board_makes_a_loaded_range_larger() {
                 center: (0., 0.),
                 radius: 0.6,
             }],
-            scale: 1.,
             offset: (0., 0.),
             plain: true,
         };
@@ -669,6 +668,7 @@ fn the_board_makes_a_loaded_range_larger() {
         RangeData {
             path: 0,
             class: part(&fields, |f| read(f, own)),
+            frames: None,
             turns: false,
             reads_board: false,
             solid: None,

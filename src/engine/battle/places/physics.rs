@@ -19,19 +19,29 @@ impl Object {
 }
 
 impl Body {
-    fn fixtures(&self, path: i64) -> impl Iterator<Item = (Place, &Node)> {
+    fn fixtures(&self, path: i64) -> impl Iterator<Item = (Place, &Node, bool)> {
         self.objects()
             .find_map(|o| Some((o, *o.tree.paths.get(&path)?)))
             .into_iter()
-            .flat_map(|(obj, n)| obj.live_fixtures(n))
-            .map(|(p, n, _)| (p, n))
+            .flat_map(|(obj, n)| {
+                let parent = obj.tree.nodes[n]
+                    .parent
+                    .and_then(|i| obj.tree.nodes[i].body);
+                obj.live_fixtures(n)
+                    .map(move |(p, node, _)| (p, node, node.body == parent))
+            })
     }
 }
 
 impl super::Places {
-    pub(in crate::engine::battle) fn reshape(&mut self, id: InstanceId, range: &Range) {
+    pub(in crate::engine::battle) fn reshape(
+        &mut self,
+        id: InstanceId,
+        range: &Range,
+        direction: u8,
+    ) {
         if let Some(body) = self.bodies.get(&id) {
-            for ((p, _), &shape) in body.fixtures(range.path()).zip(&range.shapes) {
+            for ((p, ..), shape) in body.fixtures(range.path()).zip(range.projected(direction)) {
                 self.stack.order.reshape(p.index, shape);
             }
         }
@@ -41,7 +51,7 @@ impl super::Places {
 impl BattleController {
     fn range_pose(&self, id: InstanceId, range: &Range) -> Pose {
         Pose {
-            at: self.root_position(id),
+            at: self.range_position(id, range),
             facing: turned_up((1., 0.), (4 - self.range_direction(range)) % 4),
             tilt: 1.,
         }
@@ -83,7 +93,7 @@ impl BattleController {
                     let pose = self.range_pose(id, r);
                     let path = r.path();
                     let order = &mut self.places.stack.order;
-                    for (p, node) in self.places.bodies[&id].fixtures(path) {
+                    for (p, node, _) in self.places.bodies[&id].fixtures(path) {
                         if node.body.is_none() && order.turned(p.index, pose) {
                             order.rebuild(p.index);
                         }
@@ -98,14 +108,15 @@ impl BattleController {
         let Some(id) = range.owner.lock(self) else {
             return;
         };
-        let [x, y, z] = self.root_position(id);
+        let [x, y, z] = self.range_position(id, range);
         if (at.0 - x).abs() <= EPS && (at.1 - y).abs() <= EPS && z.abs() <= EPS {
             return;
         }
         // 2AB0548/5B8: the query moves to z=0. Restoring it before Step finds no contacts to destroy.
         if let Some(body) = self.places.bodies.get(&id) {
-            for (p, node) in body.fixtures(range.path()) {
-                if node.body.is_none() {
+            // A body on the range itself moves with the query; one above it does not.
+            for (p, _, on_parent) in body.fixtures(range.path()) {
+                if on_parent {
                     self.places.stack.order.rebuild(p.index);
                 }
             }
@@ -147,7 +158,8 @@ impl BattleController {
                     continue;
                 }
                 let pose = self.range_pose(id, r);
-                for ((p, node), &shape) in body.fixtures(r.path()).zip(&r.shapes) {
+                let shapes = r.projected(self.range_direction(r));
+                for ((p, node, _), shape) in body.fixtures(r.path()).zip(shapes) {
                     order.put(
                         p.index,
                         Proxy {
@@ -183,7 +195,7 @@ impl BattleController {
             }
             for (_, r) in &self.shot(id).ranges {
                 let r = self.ranges.get(r);
-                for ((p, node), &shape) in body.fixtures(r.path()).zip(&r.shapes) {
+                for ((p, node, _), shape) in body.fixtures(r.path()).zip(r.mounted(0)) {
                     order.put(
                         p.index,
                         Proxy {
@@ -210,7 +222,7 @@ impl BattleController {
                     let r = self.ranges.get(r);
                     (
                         self.places.colliders(id, r.path()),
-                        r.shapes.clone(),
+                        r.projected(self.range_direction(r)).collect(),
                         self.range_pose(id, r),
                         Some((id, Some(r.path()))),
                         12,

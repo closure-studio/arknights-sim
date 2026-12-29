@@ -3,7 +3,7 @@ use super::animator::identity;
 use super::common::short;
 use super::*;
 use crate::engine::RangeData;
-use crate::entity::{BodySpec, Frame, Pose, Solid, rotate};
+use crate::entity::{BodySpec, Pose, Solid};
 use crate::math::Vec2;
 use crate::parts::controller::MoveControllerClass;
 use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS, MOVE_CONTROLLERS, find};
@@ -98,29 +98,6 @@ fn own<'h, 'a>(h: &'h Hierarchy<'a>, node: usize) -> impl Iterator<Item = &'h Co
 
 const SOLID: &[i32] = &[9, 19, 28, 30];
 
-/// The object of a collider in the space of the root, whose body it belongs to.
-fn frame(h: &Hierarchy<'_>, node: usize) -> Frame {
-    // Its axes with and without the scales, which leave the scale in the world along them.
-    let (mut axes, mut plain) = ([[1., 0., 0.], [0., 1., 0.]], [[1., 0., 0.], [0., 1., 0.]]);
-    let mut origin = [0.; 3];
-    for n in h.chain(node).take_while(|&n| n != 0) {
-        let own = &h.nodes[n];
-        let rotation = own.rotation.map(f32::from_bits);
-        let [scale, place] = [own.scale, own.position].map(|v| v.map(f32::from_bits));
-        let turned = |v: [f32; 3]| rotate(rotation, [0, 1, 2].map(|i| v[i] * scale[i]));
-        axes = axes.map(turned);
-        plain = plain.map(|v| rotate(rotation, v));
-        let at = turned(origin);
-        origin = [0, 1, 2].map(|i| at[i] + place[i]);
-    }
-    let along = |i: usize| (0..3).map(|k| axes[i][k] * plain[i][k]).sum::<f32>();
-    Frame {
-        axes: axes.map(|[x, y, _]| (x, y)),
-        lossy: [along(0), along(1)],
-        origin: (origin[0], origin[1]),
-    }
-}
-
 pub(super) fn is_solid(c: &Component<'_>) -> bool {
     matches!(
         c.kind,
@@ -145,7 +122,8 @@ fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
         return Ok(None);
     };
     let below = &f.below(&format!("{} {}.", h.nodes[c.owner].name, short(c.name)));
-    let (frame, layer) = (&frame(h, c.owner), h.nodes[c.owner].layer);
+    let (frame, _) = h.frame(c.owner, 0, |_| None);
+    let (frame, layer) = (&frame, h.nodes[c.owner].layer);
     let rule = Enemies("require a supported solid layer");
     below.check(SOLID.contains(&layer), "m_Layer", rule);
     let material = common::material(below, &c.data)?;

@@ -321,7 +321,7 @@ impl Around {
         Some(range)
     }
     pub(crate) fn shapes(&self, b: &BattleController, range: Option<&RangeRef>) -> Vec<Shape> {
-        range.map_or_else(|| self.own.clone(), |range| b.range_shapes(range).to_vec())
+        range.map_or_else(|| self.own.clone(), |range| b.range_shapes(range))
     }
 }
 /// The factor of a collider that a board gives.

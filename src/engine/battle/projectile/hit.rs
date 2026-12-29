@@ -139,7 +139,7 @@ impl BattleController {
     ) -> Vec<InstanceId> {
         self.sync_colliders();
         self.overlap_by(
-            shapes,
+            shapes.iter().copied(),
             options,
             |battle, shape, target| battle.shot_touches(id, shape, target),
             |battle, target| options.verify(battle, target),

@@ -297,12 +297,6 @@ pub(super) fn touched(
             && matches!(short(child.name), "AutoLoadBoxRange" | "ConstBoxRange")
             && h.chain(child.owner).find_map(body) == Some((owner, true))
         {
-            let mut below = h.chain(child.owner).take_while(|&n| n != owner);
-            f.check(
-                below.all(|n| h.nodes[n].position.map(f32::from_bits) == [0.; 3]),
-                "m_LocalPosition",
-                Scope("require a child range centred on its aura"),
-            );
             let another = common::subtree(h, owner).any(|c| {
                 c.id != *path
                     && modes::is_range(c.name)
@@ -322,10 +316,12 @@ pub(super) fn touched(
             return Ok((*path, data.clone()));
         }
     }
+    let (turns, frames) = placement(f, h, owner);
     let data = RangeData {
         path: aura.id,
         class: crate::parts::target::range::bare(own),
-        turns: turns(h, owner),
+        turns,
+        frames,
         reads_board: false,
         solid,
     };
@@ -373,6 +369,7 @@ fn read_range(
             }
         }
     }
+    let (turns, frames) = placement(own, h, owner);
     let class = read(&mut Raw(own, d), colliders)?;
     d.close(own);
     Ok((
@@ -380,17 +377,29 @@ fn read_range(
         RangeData {
             path: range.id,
             class,
-            turns: turns(h, owner),
+            turns,
+            frames,
             reads_board: reads_board?,
             solid: None,
         },
     ))
 }
 
-/// Whether the object `node` turns with its unit: below the body of a mode, its own object without another
-/// (2BD0FEC, 27B6B48, 2B66038), or below the `_directionTransform` (27B6C30), as a whole skill is (2B6C8F4).
-fn turns(h: &Hierarchy<'_>, node: usize) -> bool {
-    let below = |object: usize| h.chain(node).any(|n| n == object);
+type Frames = [(crate::entity::Frame, f32); 4];
+
+fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
+    let [(a, b), (c, d)] = frame.axes;
+    f.check(
+        (a.abs() <= EPS && d.abs() <= EPS) || (b.abs() <= EPS && c.abs() <= EPS),
+        "m_LocalRotation",
+        Scope("require range axes parallel to the map axes after projection"),
+    );
+}
+
+/// FaceTo2d replaces localRotation, not localPosition (27B6B48, 27B6C30, 2BFE904).
+/// A skill turns as a whole (2B6C8F4); a mode without a body turns its own object (2BD0FEC).
+fn placement(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) -> (bool, Option<Arc<Frames>>) {
+    let mut pivots = Vec::new();
     let mut unit = false;
     for c in h.components.values() {
         for (field, own) in [
@@ -410,12 +419,30 @@ fn turns(h: &Hierarchy<'_>, node: usize) -> bool {
             let object = object
                 .and_then(|object| Some(h.components.get(&object)?.owner))
                 .or(own);
-            if object.is_some_and(below) {
-                return true;
+            if let Some(p) = object.filter(|&o| h.chain(node).any(|n| n == o)) {
+                pivots.push(p);
             }
         }
     }
-    !unit
+    let turns = !unit || !pivots.is_empty();
+    let mut chain = h.chain(node).take_while(|&n| n != 0);
+    if chain.all(|n| {
+        animator::identity(&h.nodes[n]) && h.nodes[n].position.map(f32::from_bits) == [0.; 3]
+    }) && pivots.len() < 2
+    {
+        return (turns, None);
+    }
+    let frames = [0, 1, 2, 3].map(|d| {
+        let (mut frame, z) = h.frame(node, 0, |n| pivots.contains(&n).then_some(d));
+        check_axes(f, &frame);
+        if !pivots.is_empty() && !pivots.contains(&0) {
+            let unturn = |v| crate::engine::turned_up(v, d);
+            frame.axes = frame.axes.map(unturn);
+            frame.origin = unturn(frame.origin);
+        }
+        (frame, z)
+    });
+    (turns, Some(Arc::new(frames)))
 }
 
 #[test]
@@ -443,26 +470,16 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
 }
 
 /// Collider in the coordinates of the range or projectile that carries it.
-pub(super) fn shape(
-    c: &Component<'_>,
-    at: (f32, f32),
-    scale: f32,
-    use_offset: bool,
-) -> Option<Shape> {
-    let center = |[x, y]: [u32; 2]| {
-        (
-            at.0 + f32::from_bits(x) * scale,
-            at.1 + f32::from_bits(y) * scale,
-        )
-    };
+pub(super) fn shape(c: &Component<'_>, use_offset: bool) -> Option<Shape> {
+    let pair = |v: [u32; 2]| v.map(f32::from_bits).into();
     match c.kind {
         Kind::CircleCollider2D { radius, offset, .. } => Some(Shape::Circle {
-            center: if use_offset { center(offset) } else { at },
-            radius: f32::from_bits(radius) * scale.abs(),
+            center: if use_offset { pair(offset) } else { (0., 0.) },
+            radius: f32::from_bits(radius),
         }),
         Kind::BoxCollider2D { offset, size, .. } => Some(Shape::Box {
-            center: center(offset),
-            size: size.map(|v| f32::from_bits(v) * scale.abs()).into(),
+            center: pair(offset),
+            size: pair(size),
         }),
         _ => None,
     }
@@ -497,43 +514,23 @@ pub(super) fn colliders(
         if !below().all(|n| h.nodes[n].active) {
             continue;
         }
-        let place = |axis: usize| {
-            let own = |n: usize| f32::from_bits(h.nodes[n].position[axis]);
-            below().map(own).sum::<f32>()
-        };
+        let (frame, _) = h.frame(c.owner, owner, |_| None);
+        check_axes(f, &frame);
         // Its centre is the object, whatever its offset, but for one that this moves (2A99E38, 2A9AAAC).
         let mut near_by = h.components.values().filter(|o| o.owner == c.owner);
         let fixed = near_by.any(|o| o.name == "Torappu.Battle.CircleColliderOverlapFixed");
-        let circle = matches!(c.kind, Kind::CircleCollider2D { .. });
-        let own = c.owner == owner && shapes.is_empty() && circle && !fixed && !physics;
-        let rule =
-            Scope("require neither a scale nor a rotation, but for a circle on the object itself");
-        f.check(
-            own || plain && below().all(|n| near(n) && unscaled(n)),
-            c.name,
-            rule,
-        );
         if let (true, Kind::CircleCollider2D { offset, .. }) = (shapes.is_empty(), &c.kind) {
             first = offset.map(f32::from_bits).into();
         }
         shapes.push(
-            shape(c, (place(0), place(1)), 1., fixed || physics)
-                .ok_or_else(|| f.reject(c.name, Scope("require circles and boxes")))?,
+            shape(c, fixed || physics)
+                .ok_or_else(|| f.reject(c.name, Scope("require circles and boxes")))?
+                .in_frame(frame),
         );
     }
-    // TransformVector 2A99C44: a tilt about its own x axis leaves the radius as it is.
-    let about_x = |n: usize| {
-        let [_, y, z, _] = h.nodes[n].rotation.map(f32::from_bits);
-        y.abs() <= EPS && z.abs() <= EPS
-    };
-    let rule = Scope("require no rotation but about its x axis");
-    f.check(h.chain(owner).all(about_x), "m_LocalRotation", rule);
-    let scale = h.chain(owner).map(|n| f32::from_bits(h.nodes[n].scale[0]));
-    let scale = scale.product::<f32>();
     Ok(Colliders {
         validators: Default::default(),
         shapes,
-        scale,
         offset: first,
         plain,
     })

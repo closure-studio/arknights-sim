@@ -85,6 +85,61 @@ fn takes(b: &mut BattleController, v: &Validator, owner: InstanceId, target: Ins
 }
 
 #[test]
+fn resting_range_uses_the_aura_object_and_the_parent_of_an_enemy_circle() {
+    for (key, class, inside, outside) in [
+        (
+            "character/char_391_rosmon",
+            "RandomAuraAbility",
+            (-32., 0.),
+            (28., 0.),
+        ),
+        (
+            "enemy/enemy_1152_dsurch",
+            "CircleRange",
+            (0., 2.5),
+            (0., -1.5),
+        ),
+    ] {
+        let data = Shipped::sample(key, &[], |_, _, h| {
+            let c = h
+                .components
+                .values()
+                .find(|c| super::short(c.name) == class)
+                .unwrap();
+            Faults::read(|f| {
+                if class == "CircleRange" {
+                    super::range(f, h, c.owner)
+                } else {
+                    super::touched(f, h, c, None)
+                }
+            })
+            .unwrap()
+        });
+        let (mut b, owner, _) = edited_neighbours(|_| {});
+        b.set_direction(owner, 0);
+        let mut searches = Searches::default();
+        let slot = searches.range(data);
+        b.unit_mut(owner).searches = searches.into();
+        b.set_up_searches(owner);
+        let range = b.unit(owner).ranges[slot.0].clone();
+        b.reset_range(
+            &range,
+            &RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+            &Default::default(),
+        );
+        let (x, y) = b.ability_position(owner);
+        assert!(b.range_holds(&range, (x + inside.0, y + inside.1)), "{key}");
+        assert!(
+            !b.range_holds(&range, (x + outside.0, y + outside.1)),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn lisa_heal_aura_uses_the_two_boxes_of_its_child_selector() {
     use crate::engine::By;
     use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};

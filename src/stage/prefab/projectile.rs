@@ -451,7 +451,6 @@ impl ShotRow for Row<'_, '_, '_> {
                 .flatten()
         });
         let read = range.map(|range| {
-            self.check_place(range.owner);
             let mut rows = self.ranges.borrow_mut();
             if let Some(data) = rows.get(&range.id) {
                 return Ok(data.clone());
