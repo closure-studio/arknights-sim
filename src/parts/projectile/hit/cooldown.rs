@@ -41,7 +41,7 @@ impl ProjectilePart for Cooldown {
         if let Some(period) = period {
             clock.period = period;
         }
-        b.watch_part(me);
+        b.watch_part(me, None);
     }
     // 2EA28CC: compare before adding this tick, without the movement's scale.
     fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
