@@ -411,6 +411,7 @@ nodes! {
     ("CheckBuffAttributeModifierChanged", super::node::query::terms_changed),
     ("AddBuffBlackboard",super::node::query::add_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
+    ("AssignHpRatioToBB", super::node::calculation::hp),
     ("AtkScaleUp", atk_scale_up),
     ("AssignBBFromProjectile", super::node::buff::from_shot),
     ("ApplyCacheAtkDamageByBuffBlackBoardCnt", super::node::modifier::counted_damage),
