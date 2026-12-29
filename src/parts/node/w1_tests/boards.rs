@@ -247,6 +247,35 @@ fn execution_board_filters_observe_changes_without_a_target() {
 }
 
 #[test]
+fn ability_addition_reads_its_delta_and_cap_from_the_destination() {
+    let mut add = row("enemy_xdagt_s[summon_cnt]", "AddAbilityBlackboard");
+    let (mut b, id, mut s) = owner();
+    let a = b.named_ability(id, "Attack").unwrap();
+    s.ability = Some(a.clone());
+    let event = buff_board(&b, &s);
+    b.write(Some(&event), "ability_name", V::String("Attack".into()));
+    b.write(Some(&event), "add_cnt", V::Number(12.));
+    let own = b.ability(&a).board.clone();
+    b.write(Some(&own), "max_cnt", V::Number(3.));
+    let absent = load(&[add.clone()]).unwrap();
+    assert!(!b.run_actions(&absent, Some(&event), BUFF, &mut s));
+    assert_eq!(b.board(Some(&own)).number("summon_cnt"), None);
+    add["_abilityName"] = json!("Attack");
+    let plus = load(&[add.clone()]).unwrap();
+    assert!(b.run_actions(&plus, Some(&event), BUFF, &mut s));
+    assert_eq!(b.board(Some(&own)).number("summon_cnt"), Some(1.));
+    b.write(Some(&own), "add_cnt", V::Number(2.5));
+    assert!(b.run_actions(&plus, Some(&event), BUFF, &mut s));
+    assert_eq!(b.board(Some(&own)).number("summon_cnt"), Some(3.));
+    add["_isMinus"] = json!(true);
+    b.write(Some(&own), "max_cnt", V::Number(0.75));
+    let minus = load(&[add.clone()]).unwrap();
+    assert!(b.run_actions(&minus, Some(&event), BUFF, &mut s));
+    assert_eq!(b.board(Some(&own)).number("summon_cnt"), Some(0.75));
+    rejects(add, "_abilityOwnerType", json!("ABILITY_OWNER"));
+}
+
+#[test]
 fn local_and_other_buff_additions_have_different_missing_caps() {
     let (mut b, id, mut s) = owner();
     let board = buff_board(&b, &s);

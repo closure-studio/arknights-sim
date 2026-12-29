@@ -574,23 +574,15 @@ fn shipped_component_readers() {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(classes, expected);
-        } else if let Some((_, missing)) = [
+        } else if name == "MultiFunnelsNormalAttack" {
             // One beside each funnel.
-            (
-                "MultiFunnelsNormalAttack",
-                "Torappu.Battle.Abilities.FunnelEffectEmitter",
-            ),
-            ("MultiMeleeAttackWithSplashDmg", "AddAbilityBlackboard"),
-        ]
-        .iter()
-        .find(|(user, _)| *user == name)
-        {
+            let missing = "Torappu.Battle.Abilities.FunnelEffectEmitter";
             let refusal = result.unwrap_err();
             let mut classes = refusal.failures().iter().map(|e| match e {
                 crate::read::Failure::Unregistered { class, .. } => class.as_str(),
                 _ => panic!("{e}"),
             });
-            assert!(classes.all(|class| class == *missing), "{refusal}");
+            assert!(classes.all(|class| class == missing), "{refusal}");
         } else if name == "AroundTargetRangedAttack" {
             // Whoever ships with it has shots that circle the target.
             let refusal = result.unwrap_err().to_string();
