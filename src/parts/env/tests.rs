@@ -142,6 +142,34 @@ pub(super) fn run(b: &mut B, id: Id, list: &ActionList, board: &[(&str, V)]) -> 
     let done = b.run_actions(list, Some(&own), BUFF, &mut s);
     (done, b.board(Some(&own)).clone())
 }
+#[test]
+fn fever_ensure_creates_the_manager_once_without_a_buff_owner() {
+    let key = "env_033_fever";
+    let ensure = node("fever_ensure", "EnsureFeverSystem", &[]).unwrap();
+    let (env, _) = managers(key, &[]).unwrap();
+    let (mut b, id, _) = edited_neighbours(|r| {
+        Arc::make_mut(&mut r.stage.effects)
+            .on_demand
+            .insert(key.into(), Arc::new(env));
+    });
+    let mut s = b.snapshot();
+    assert!(b.env(key).is_none());
+    assert!(b.run_actions(&ensure, None, BUFF, &mut s));
+    let uid = b.env(key).unwrap().uid;
+    assert_eq!(b.fever(key), Some((false, false)));
+    assert!(b.change_fever(key, id, Some(Fp::from(450))));
+    assert!(b.run_actions(&ensure, None, BUFF, &mut s));
+    assert_eq!(b.env(key).unwrap().uid, uid);
+    assert_eq!(b.fever(key), Some((true, false)));
+    let wrong = node(
+        "fever_ensure",
+        "EnsureFeverSystem",
+        &[("_feverKey", Value::from("env_007_act27side"))],
+    )
+    .unwrap();
+    assert!(!b.run_actions(&wrong, None, BUFF, &mut s));
+}
+
 pub(super) fn frames(b: &mut B, count: u32) {
     for _ in 0..count {
         b.on_tick(|_, _| {});

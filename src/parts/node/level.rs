@@ -37,6 +37,7 @@ enum Op {
 }
 #[derive(Debug)]
 enum Fever {
+    Ensure,
     Add,
     Start(super::ActionTargetType),
     Full,
@@ -165,6 +166,12 @@ fn fever(o: &mut Object<'_>, site: &mut Site<'_, '_>, op: Fever) -> Result<Box<d
     let key = o.string("_feverKey")?.to_owned();
     site.t.environments.insert(key.clone());
     Ok(Box::new(Node::Fever(key, op)))
+}
+pub(in crate::parts) fn ensure_fever(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    fever(o, site, Fever::Ensure)
 }
 pub(in crate::parts) fn add_fever(
     o: &mut Object<'_>,
@@ -318,6 +325,7 @@ impl ActionNode for Node {
                 let by = Fp::from_float(local.number("cnt").unwrap_or(0.));
                 b.ensure_environment(key);
                 return match op {
+                    Fever::Ensure => b.fever(key).is_some(),
                     Fever::Add => s
                         .buff
                         .is_some_and(|p| b.change_fever(key, p.target, Some(by))),

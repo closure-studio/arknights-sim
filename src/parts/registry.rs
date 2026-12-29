@@ -384,6 +384,7 @@ nodes! {
     ("UnregisterMagicCircuitRoute",super::node::level::unregister),
     ("RefreshMagicCircuitRoute",super::node::level::refresh),
     ("RemoveGlobalBuffByAlias",super::node::level::alias),
+    ("EnsureFeverSystem",super::node::level::ensure_fever),
     ("AddFeverBySourceIfNotFull",super::node::level::add_fever),
     ("TryActiveFeverIfFull",super::node::level::start_fever),
     ("IsInFever",super::node::level::in_fever),
