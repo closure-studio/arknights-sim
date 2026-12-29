@@ -99,6 +99,7 @@ impl Hook {
                 .collect::<Option<_>>()?;
             hooker.close(&f.below("SimpleUnitAnimatorHooker."));
             Some(crate::entity::AnimationHook {
+                path: c.id,
                 when,
                 pairs,
                 excluded,
@@ -176,8 +177,88 @@ impl Slot<'_, '_> {
         }
     }
 }
+/// Requests from a single unit, checked once its abilities and all grants have been read.
+#[derive(Default)]
+pub(crate) struct AnimationPlan {
+    pub changes: Vec<crate::entity::AnimationChange>,
+    pub(super) mounts: BTreeMap<Arc<str>, Vec<MountKind>>,
+    pub(super) emitted: BTreeSet<Arc<str>>,
+}
+impl AnimationPlan {
+    pub(in crate::stage) fn check(
+        &self,
+        log: &Log,
+        p: &PrefabData,
+        key: &str,
+        combat: &Combat,
+    ) -> Checked<()> {
+        if self.changes.is_empty() && self.emitted.is_empty() {
+            return Ok(());
+        }
+        if let Some(missing) = p.missing_skeletons(log, key) {
+            return Err(missing);
+        }
+        let clips = &p.fighter(key).animations;
+        p.judge(log, key, "animations.", |f| {
+            let mut used = BTreeSet::new();
+            for (index, mode) in combat.modes.iter().enumerate() {
+                if mode.refusal.is_some() {
+                    continue;
+                }
+                let hook = mode.animations.iter().find(|h| h.when.is_none());
+                let requests = self
+                    .mounts
+                    .keys()
+                    .map(AsRef::as_ref)
+                    .chain(animation::STATES);
+                for name in requests {
+                    if let Some(to) = hook.map_or(Some(name), |h| h.key(name)) {
+                        used.insert(to);
+                        if self.emitted.contains(name) {
+                            clips.check(f, to, &self.mounts[name]);
+                        }
+                    }
+                }
+                let Some(hook) = hook else { continue };
+                for change in &self.changes {
+                    if change.mode.is_some_and(|i| i != index) {
+                        continue;
+                    }
+                    for [from, to] in &change.pairs {
+                        if hook.excluded.contains(from) {
+                            continue;
+                        }
+                        let mounts = self
+                            .mounts
+                            .get(from.as_str())
+                            .map_or(&[][..], Vec::as_slice);
+                        clips.check(f, to, mounts);
+                        used.insert(to.as_str());
+                    }
+                    // Overwriting also exposes keys which used to be replaced.
+                    if change.overwrite {
+                        for [from, _] in &hook.pairs {
+                            if hook.excluded.contains(from)
+                                || change.pairs.iter().any(|p| p[0] == *from)
+                            {
+                                continue;
+                            }
+                            if let Some(mounts) = self.mounts.get(from.as_str()) {
+                                clips.check(f, from, mounts);
+                            }
+                            used.insert(from.as_str());
+                        }
+                    }
+                }
+            }
+            clips.check_mixes(f, used.into_iter());
+            Ok(())
+        })
+    }
+}
+
 /// The mount points from which the ability `d` launches.
-fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
+pub(super) fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
     if d.value("_projectileKey").is_none() {
         return Vec::new();
     }
@@ -840,6 +921,44 @@ impl FighterData {
                         return;
                     };
                     self.animations.three = Some(rules);
+                }
+                let mut d = Raw(f, &c.data);
+                let mut keys: Vec<Arc<str>> = Vec::new();
+                let Ok(reset) = d.truth("_resetSkinToInitial") else {
+                    return;
+                };
+                let mapping = d.each("_spineSkins", &mut |row| {
+                    let key = row.word("skinKey")?.unwrap_or_default();
+                    f.check(
+                        !key.is_empty() && !keys.iter().any(|k| k.as_ref() == key),
+                        "_spineSkins.skinKey",
+                        Data("require a unique nonempty skin key"),
+                    );
+                    keys.push(key.into());
+                    row.ignore(crate::read::Unused::Battle, &["skinPaths"]);
+                    Ok(())
+                });
+                if mapping.is_err() {
+                    return;
+                }
+                if !keys.is_empty() {
+                    let initial: Vec<Arc<str>> = faces
+                        .iter()
+                        .filter_map(|(i, _)| {
+                            let c = h.components.get(i)?;
+                            Some(c.data.value("initialSkinName")?.as_str()?.into())
+                        })
+                        .collect();
+                    f.check(
+                        !initial.is_empty() && initial.len() == faces.len(),
+                        "initialSkinName",
+                        Data("require an initial skin for every skeleton"),
+                    );
+                    self.animations.skins = Some(Arc::new(crate::entity::SpineSkins {
+                        initial,
+                        keys,
+                        reset,
+                    }));
                 }
                 let rows = self.animations.animator(&c.data);
                 f.check(rows.is_ok(), "_animations", Data("require an array"));
@@ -1649,6 +1768,49 @@ fn the_hit_point_of_a_stable_mesh_is_its_animator() {
     assert_eq!(points[&MountKind::HIT], [0.; 3]);
     assert_eq!(points[&MountKind(2)], points[&MountKind(3)]);
     assert_ne!(points[&MountKind(2)], [0.; 3]);
+}
+
+#[test]
+fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
+    use crate::entity::{AnimationChange, AnimationHook};
+    let (b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let mut combat = (*b.unit(id).combat).clone();
+    combat.modes[0].animations = vec![AnimationHook::default()].into();
+    let check = |plan: &AnimationPlan| {
+        Log::load(|log| plan.check(log, &shipped::LEVEL_INPUTS, "enemy_1201_sfzhi", &combat))
+    };
+    let mut plan = AnimationPlan::default();
+    plan.changes.push(AnimationChange {
+        mode: Some(0),
+        pairs: vec![["base".into(), "Attack".into()]],
+        overwrite: false,
+    });
+    plan.mounts.insert("base".into(), vec![MountKind(2)]);
+    check(&plan).unwrap();
+    plan.mounts.get_mut("base").unwrap().push(MountKind(255));
+    assert!(
+        check(&plan)
+            .unwrap_err()
+            .to_string()
+            .contains("mountPoints")
+    );
+    plan.mounts.clear();
+    plan.changes[0].pairs[0][1] = "missing".into();
+    assert!(
+        check(&plan)
+            .unwrap_err()
+            .to_string()
+            .contains("missing.duration")
+    );
+    plan.changes.clear();
+    plan.emitted.insert("new".into());
+    plan.mounts.insert("new".into(), vec![]);
+    assert!(
+        check(&plan)
+            .unwrap_err()
+            .to_string()
+            .contains("new.duration")
+    );
 }
 
 #[test]

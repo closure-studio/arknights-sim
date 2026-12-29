@@ -236,6 +236,8 @@ pub(crate) struct Templates<'a> {
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
+    /// Per-unit requests, including those from its skills, talents and nested grants.
+    pub animation: Option<crate::stage::prefab::AnimationPlan>,
     /// A target of another unit's buff is known only after assembling both sides.
     pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
     /// Non-card instances referenced by the abilities that were actually read.
@@ -265,6 +267,7 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            animation: None,
             recipient_modes: BTreeMap::new(),
             instances: Vec::new(),
             read: BTreeMap::new(),
@@ -408,6 +411,7 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            animation: None,
             recipient_modes: BTreeMap::new(),
             instances: Vec::new(),
             read: BTreeMap::new(),

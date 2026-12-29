@@ -119,6 +119,7 @@ impl Three {
 #[derive(Default)]
 pub(super) struct Animations {
     pub(super) mesh: Option<Arc<crate::entity::Mesh>>,
+    pub(super) skins: Option<Arc<crate::entity::SpineSkins>>,
     pub(super) three: Option<Three>,
     rows: BTreeMap<String, Option<Row>>,
     clips: BTreeMap<String, [Face; 3]>,
@@ -529,6 +530,7 @@ impl Animations {
             self.skip_zero_frame.clone(),
             self.spine_mix.clone(),
             None,
+            self.skins.clone(),
         );
         if self.face_count() == 1 {
             table.4[1] = table.4[0].clone();

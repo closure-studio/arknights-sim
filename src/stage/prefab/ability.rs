@@ -512,6 +512,28 @@ impl AbilityRow for Row<'_, '_, '_> {
         ends: &[Arc<str>],
         timed: bool,
     ) {
+        if let Some(plan) = self
+            .sources
+            .templates
+            .as_deref_mut()
+            .and_then(|t| t.animation.as_mut())
+        {
+            let h = self.sources.hierarchy;
+            let host = &h.components[&h.ids[&self.ability]];
+            let mounts = super::combat::shot_mounts(&host.data);
+            let emit = class(self.c) == Some("AnimationEmitBehaviour");
+            for key in keys
+                .iter()
+                .map(|(_, key)| *key)
+                .chain(ends)
+                .filter(|k| !k.is_empty())
+            {
+                plan.mounts.entry(key.clone()).or_default().extend(&mounts);
+                if emit {
+                    plan.emitted.insert(key.clone());
+                }
+            }
+        }
         let Some(clips) = self.sources.clips else {
             return;
         };

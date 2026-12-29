@@ -290,6 +290,7 @@ mod skill;
 mod talent;
 pub(super) mod tile;
 mod unread;
+pub(crate) use combat::AnimationPlan;
 pub(in crate::stage) use combat::Beside;
 use combat::FighterData;
 pub(crate) use enemy::{BlockCondition, EnemyPrefab};
