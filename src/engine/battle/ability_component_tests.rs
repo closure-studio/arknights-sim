@@ -1433,6 +1433,41 @@ fn global_aura_rechecks_only_when_the_timer_fires_and_forgets_all_listeners() {
 }
 
 #[test]
+fn death_clears_the_last_attached_aura_first() {
+    use crate::trace::Event;
+    let (mut b, id) = owner();
+    let first = b.unit(id).aura_attachments;
+    for _ in 0..2 {
+        let mut s = spec(aura::Aura {
+            grants: aura_grants(),
+            leave: true,
+            once: false,
+            fake_death: false,
+            real_check: false,
+        });
+        s.range = Some(crate::entity::RangeId(0));
+        install(&mut b, id, s);
+    }
+    let range = b.unit(id).ranges[0].clone();
+    b.ranges.get_mut(&range).shapes = vec![crate::engine::Shape::Circle {
+        center: (0., 0.),
+        radius: 0.5,
+    }];
+    b.simulate_physics(b.delta_play_time());
+    assert_eq!(b.aura_rows(id).len(), 2);
+    let at = b.trace().unwrap().len();
+    b.suicide(id, false, true);
+    let cleared: Vec<_> = b.trace().unwrap()[at..]
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::TouchClear { index, .. } => Some(index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cleared, [first + 1, first]);
+}
+
+#[test]
 fn a_contact_callback_is_visible_to_the_next_aura_in_the_same_physics_step() {
     // D36: buff.rs:326 searched only one grant per operator; the second enter must see the first.
     #[derive(Debug)]

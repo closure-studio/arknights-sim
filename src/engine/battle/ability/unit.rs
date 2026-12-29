@@ -75,9 +75,14 @@ impl BattleController {
                 self.clear_shots(&a);
             }
         }
-        for a in self.unit(id).attached.clone() {
+        // 27BEEE0–27BEF1C: a detach can also remove earlier entries.
+        let mut end = self.unit(id).attached.len();
+        while end > 0 {
+            let a = self.unit(id).attached[end - 1].clone();
             self.detach_ability(&a);
+            end = (end - 1).min(self.unit(id).attached.len());
         }
+        self.unit_mut(id).attached.clear();
     }
 
     pub(crate) fn seek(&mut self, id: InstanceId) -> bool {

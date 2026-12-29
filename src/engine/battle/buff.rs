@@ -136,6 +136,8 @@ impl BattleController {
             if !talent.valid
                 || dummy && !talent.spec.dummy
                 || modal != talent.spec.mode.is_some()
+                // UnitMode.OnInactivate 2BCC004 checks the ability again after ClearAbilities.
+                || modal && !attach && !dummy && !talent.spec.class.attached(self, id, i)
                 || talent
                     .spec
                     .mode
@@ -662,9 +664,8 @@ impl BattleController {
     /// Unit.OnFinish 2BCEC0C, once the state machine has stopped. Entity.OnFinish 27C0148 comes first: the killer and the pool hear of a death, then
     /// the buffs of the end. In [`Self::clear_buffs`] the finish of one finds what the later ones still
     /// give, and the end of one that held a mode still
-    /// switches back, which puts the talents of the default mode on the unit until it is through. The
-    /// abilities leave last, those of the operator before those of its mode (94-p56c #1442027-38), and
-    /// the auras with them. Then the battle hears of it (26E6AAC).
+    /// switches back, which puts the talents of the default mode on the unit until it is through.
+    /// ClearAbilities removes all abilities in reverse attachment order, before ON_FINISH.
     pub(crate) fn leave(&mut self, id: InstanceId, reason: Reason) {
         // Whoever is on top (27C0220), whatever the modifier says.
         let killer = self.context.0.top.source;
@@ -681,12 +682,11 @@ impl BattleController {
         }
         self.raise_finish(id, reason, killer);
         self.clear_buffs(id);
-        self.detach_talents(id, false);
         // 27C03E4-41C.
+        self.drop_casts(id);
         self.stop_recovery(id);
         self.emit(UnitEvent::Finish, id, Arg::Nothing);
         self.detach_talents(id, true);
-        self.drop_casts(id);
         // 27DC83C-908, the first of those who hear of it.
         self.record(Event::Log {
             log_type: 3,
