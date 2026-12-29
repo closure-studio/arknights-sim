@@ -62,7 +62,7 @@ mapfile -t keys < <(python3 -c 'import json; print(*json.load(open("prefab_data/
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
-版本 `26-12-23-16-37-55-81331393`：原 11 键，加 `common.c97675.ab` 中的 4 键，再加普查里动作和天赋引用但缺索引的 263 键及其 7 个子键，共 285 键。仍拒绝 15 键：随机延迟（`common_V073_output_01`、`common_charge_cost_01`）、子延迟（`kormr_talent_hit_01` 至 `05`）、随机发射或旋转（`common_charge_cost_start_01`、`_white`、`enemy_dhtb_attack_1_hit_1`、`enemy_dhtb_attack_2_hit_1`）、飞向预定位置（`enemy_V057_common_01`、`enemy_mundr_trail_01`）、按黑板或皮肤换子特效（`trap_archook_line_03`、`yu_skill3_range_01_source`）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+版本 `26-12-23-16-37-55-81331393`：原 11 键，加 `common.c97675.ab` 中的 4 键，再加普查里动作和天赋引用但缺索引的 324 键及其 7 个子键，共 346 键。仍拒绝 17 键：随机延迟（`common_V073_output_01`、`common_charge_cost_01`）、子延迟（`kormr_talent_hit_01` 至 `05`）、随机发射或旋转（`common_charge_cost_start_01`、`_white`、`enemy_dhtb_attack_1_hit_1`、`enemy_dhtb_attack_2_hit_1`）、飞向预定位置（`enemy_V057_common_01`、`enemy_mundr_trail_01`）、按黑板或皮肤换子特效（`trap_archook_line_03`、`yu_skill3_range_01_source`）、根组件停用或延迟（`titi_skill_03_hit_02`）、可换向特效（`trap_mjcsdw_idle_01`）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
 ## 补导骨架混合时长
 

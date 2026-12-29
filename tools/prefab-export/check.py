@@ -17,9 +17,9 @@ BAKE = ['asset', 'signature', 'faces', 'events', 'mountPoints']
 SPINE = ['skeletonDataAsset', 'skeletonJSON', 'hash', 'version', 'animations']
 INTEGERS = {'SInt16', 'UInt16', 'UInt8', 'int', 'unsigned int', 'SInt64'}
 HEX8 = re.compile(r'[0-9a-f]{8}')
-# Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C
+# Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C, 3399A70
 COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
-            'FinishEffectViaOwnerBuff'}
+            'FinishEffectViaOwnerBuff', 'PauseAnotherEffect'}
 
 
 def fnv1a64(data):
