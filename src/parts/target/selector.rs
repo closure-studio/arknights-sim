@@ -364,9 +364,18 @@ struct Plain(Advanced, Filter);
 enum Filter {
     Basic,
     Enemy(EnemyOptions),
+    Height(bool),
+    Abnormal {
+        flags: Vec<crate::entity::Flag>,
+        exclude: bool,
+        immune: bool,
+    },
     Name(String),
     Blocker,
-    Extra { count: i32, random: bool },
+    Extra {
+        count: i32,
+        random: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -525,6 +534,22 @@ impl SelectorClass for StackCount {
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Basic)))
 }
+pub(in crate::parts) fn height(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let high = f.member(
+        "_heightType",
+        &[("LOWLAND", 0), ("HIGHLAND", 1)],
+        Scope("require lowland or highland"),
+    )? == 1;
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Height(high))))
+}
+pub(in crate::parts) fn abnormal(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let filter = Filter::Abnormal {
+        flags: super::options::abnormal_flags(f)?,
+        exclude: f.truth("_abnormalFlagExcluded")?,
+        immune: f.truth("_filterAbnormalImmune")?,
+    };
+    Ok(Arc::new(Plain(Advanced::read(f)?, filter)))
+}
 pub(in crate::parts) fn by_id(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(
         Advanced::read(f)?,
@@ -593,6 +618,31 @@ impl SelectorClass for Plain {
         // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
         if let Filter::Name(key) = &self.1 {
             found.retain(|&id| battle.unit_key(id).contains(key));
+        }
+        if let Filter::Height(high) = self.1 {
+            found.retain(|&id| {
+                battle
+                    .root_tile(id)
+                    .is_some_and(|t| battle.tile(t).highland == high)
+            });
+        }
+        if let Filter::Abnormal {
+            flags,
+            exclude,
+            immune,
+        } = &self.1
+        {
+            found.retain(|&id| {
+                let unit = battle.unit(id);
+                flags.is_empty()
+                    || flags.iter().any(|&flag| {
+                        if *immune {
+                            unit.attributes.flags.immune(flag)
+                        } else {
+                            unit.has(flag)
+                        }
+                    }) != *exclude
+            });
         }
         // 2AC0D08: roll even on an empty search, before filtering full-HP candidates.
         if let Filter::Extra { count, random } = self.1 {
@@ -711,6 +761,7 @@ struct Blocked {
     /// with `_allowZeroBlockCntLimit` (2BF911C).
     least: Option<i32>,
     rest: Option<Rest>,
+    sleeping: Option<bool>,
 }
 #[derive(Debug)]
 struct Rest {
@@ -734,12 +785,25 @@ pub(in crate::parts) fn rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass
         buff: f.word("_excludeBuffKey")?,
         flag,
     };
-    read_blocked(f, Some(rest))
+    read_blocked(f, Some(rest), None)
 }
 pub(in crate::parts) fn blocked_or_advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    read_blocked(f, None)
+    read_blocked(f, None, None)
 }
-fn read_blocked(f: &mut dyn Fields, rest: Option<Rest>) -> Result<Arc<dyn SelectorClass>> {
+pub(in crate::parts) fn sleeping_first(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    f.member(
+        "_abnormalComboWithHighPriority",
+        &[("SLEEPING", 0)],
+        Scope("require SLEEPING"),
+    )?;
+    let nearby = f.truth("_selectBlockRadiusSquareWithHighPrior")?;
+    read_blocked(f, None, Some(nearby))
+}
+fn read_blocked(
+    f: &mut dyn Fields,
+    rest: Option<Rest>,
+    sleeping: Option<bool>,
+) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f);
     let limited = f.truth("_limitedMaxTargetNumToBlockedCnt");
     let zero = f.truth("_allowZeroBlockCntLimit");
@@ -748,6 +812,7 @@ fn read_blocked(f: &mut dyn Fields, rest: Option<Rest>) -> Result<Arc<dyn Select
         base: base?,
         least: limited?.then_some(least),
         rest,
+        sleeping,
     }))
 }
 
@@ -779,17 +844,43 @@ impl SelectorClass for Blocked {
         if let Some(least) = self.least {
             most = most.min(battle.block_cnt(owner).max(least) as usize);
         }
+        let limit = if self.sleeping.is_some() {
+            usize::MAX
+        } else {
+            most
+        };
         let blocked = battle.alive(owner).then(|| battle.blocked_by(owner));
         for id in blocked.unwrap_or_default() {
-            if battle.selector(own).taken.len() >= most {
+            if battle.selector(own).taken.len() >= limit {
                 break;
             }
             if self.validates(battle, own, id) {
                 battle.selector_mut(own).taken.push(id);
             }
         }
+        if self.sleeping == Some(true) && battle.is_character(owner) {
+            let mut nearby = battle
+                .tables()
+                .of_type(true)
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    battle.within_block_range(owner, id, 0.)
+                        && battle.on_ground(owner) == battle.on_ground(id)
+                        && super::sort::sleeping(battle, id)
+                })
+                .collect();
+            // 2AC5BB0/67EDD30: the budget counts volume, which is zero for every entry.
+            let by = battle.reference(owner);
+            battle.rank(&mut nearby, sorts(29).unwrap(), &by, usize::MAX);
+            for id in nearby {
+                if self.validates(battle, own, id) {
+                    battle.selector_mut(own).taken.push(id);
+                }
+            }
+        }
         // 2AC66A4.
-        if battle.selector(own).taken.len() < most {
+        if battle.selector(own).taken.len() < limit {
             let mut others = battle.search_range(own, at).unwrap_or_default();
             if self.rest.is_some() {
                 self.post_filter(battle, own, &mut others);
@@ -798,9 +889,13 @@ impl SelectorClass for Blocked {
             }
             battle.selector_mut(own).taken.extend(others);
         }
-        let taken = &mut battle.selector_mut(own).taken;
+        let mut taken = std::mem::take(&mut battle.selector_mut(own).taken);
+        if self.sleeping.is_some() {
+            // 2AC5474: stable across blocked, blockable and ordinary range, before truncation.
+            taken.sort_by_key(|&id| !super::sort::sleeping(battle, id));
+        }
         taken.truncate(most);
-        Some(std::mem::take(taken))
+        Some(taken)
     }
     /// 2AC8AEC: these stable passes apply only to the non-blocked tail.
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
@@ -965,6 +1060,8 @@ impl SelectorClass for Preferring {
 #[derive(Debug)]
 struct WithinHpRatio {
     base: Advanced,
+    tag: Option<(String, bool)>,
+    buff: Option<(String, bool)>,
     /// `_filerMaxHp`, as native has it, and `_filterMinHp`.
     most: Option<Bound>,
     least: Option<Bound>,
@@ -990,6 +1087,19 @@ impl Bound {
 }
 
 pub(in crate::parts) fn within_hp_ratio(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(read_ratio(f)?))
+}
+
+pub(in crate::parts) fn tagged_ratio(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let mut own = read_ratio(f)?;
+    let except = f.truth("_tagExcluded")?;
+    let exclude = f.truth("_buffKeyExcluded")?;
+    own.tag = f.word("_filterTag")?.map(|tag| (tag, except));
+    own.buff = f.word("_buffKey")?.map(|key| (key, exclude));
+    Ok(Arc::new(own))
+}
+
+fn read_ratio(f: &mut dyn Fields) -> Result<WithinHpRatio> {
     let base = Advanced::read(f);
     let (asks_most, most) = (f.truth("_filerMaxHp"), f.real("_maxHpRatio"));
     let open = f.truth("_maxHpExcludeEqual");
@@ -1000,12 +1110,14 @@ pub(in crate::parts) fn within_hp_ratio(f: &mut dyn Fields) -> Result<Arc<dyn Se
         open,
     };
     let (most, least) = (bound(most?, open?), bound(least?, false));
-    Ok(Arc::new(WithinHpRatio {
+    Ok(WithinHpRatio {
         base: base?,
+        tag: None,
+        buff: None,
         most: asks_most?.then_some(most),
         least: asks_least?.then_some(least),
         near: false,
-    }))
+    })
 }
 
 pub(in crate::parts) fn within_hp_ratio_of_board(
@@ -1039,6 +1151,8 @@ pub(in crate::parts) fn within_hp_ratio_of_board(
     ]);
     Ok(Arc::new(WithinHpRatio {
         base: base?,
+        tag: None,
+        buff: None,
         most: most?,
         least: least?,
         near: true,
@@ -1087,6 +1201,14 @@ impl SelectorClass for WithinHpRatio {
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        if let Some((tag, exclude)) = &self.tag {
+            found.retain(|&id| has_tag(battle, id, tag) != *exclude);
+        }
+        if let Some((key, exclude)) = &self.buff {
+            found.retain(|&id| {
+                battle.enabled_buffs(id, key, By::Anyone).next().is_some() != *exclude
+            });
+        }
         self.base.post_filter(battle, own, found);
     }
 }

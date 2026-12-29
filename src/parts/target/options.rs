@@ -67,6 +67,12 @@ pub(super) fn flag(fields: &mut dyn Fields, name: &'static str) -> Result<Option
     Ok(FLAGS.get(number as usize).map(|row| row.flag))
 }
 
+pub(super) fn abnormal_flags(f: &mut dyn Fields) -> Result<Vec<Flag>> {
+    let names = FLAGS.each_ref().map(|row| (row.name, row.flag as i32));
+    let values = f.members("_abnormalFlags", &names, Data("require abnormal flags"))?;
+    Ok(values.into_iter().map(|i| FLAGS[i as usize].flag).collect())
+}
+
 /// The flag `name`, if `switch` turns it on.
 pub(super) fn switched_flag(
     fields: &mut dyn Fields,

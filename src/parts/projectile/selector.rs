@@ -118,11 +118,21 @@ pub(crate) trait Choosing:
 {
     fn state(&self, _: &mut States) {}
     fn init(&self, _: &mut BattleController, _: PartRef) {}
+    fn force(&self) -> bool {
+        false
+    }
     /// DoSelectTargetToHit, here 2EBD0C0.
     fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
         for target in Selects::find(b, me, at) {
-            own.deal(b, me, target, false);
+            own.deal(b, me, target, self.force());
         }
+    }
+}
+#[derive(Debug)]
+pub(crate) struct Force(pub bool);
+impl Choosing for Force {
+    fn force(&self) -> bool {
+        self.0
     }
 }
 /// ChainLightningHitBehaviour 2E9E228: the per-jump factor is sampled once per flight.

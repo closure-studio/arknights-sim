@@ -79,6 +79,55 @@ pub(in crate::parts) fn preferred(
     }
 }
 
+fn has_enemy(b: &BattleController, s: &Selector, tile: GridPosition) -> bool {
+    let Some(options) = &s.options else {
+        return false;
+    };
+    let check = s.class.checks_tile_hit_range();
+    b.units_on(tile).into_iter().any(|id| {
+        b.is_enemy(id)
+            && options.verify(b, id)
+            && (!check
+                || s.owner
+                    .lock(b)
+                    .and_then(|owner| b.root_tile(owner))
+                    .is_some_and(|from| b.in_tile_hit_range(id, from)))
+    })
+}
+
+fn enemies_first(b: &BattleController, s: &Selector, tiles: &mut [GridPosition]) -> usize {
+    let mut count = 0;
+    for i in 0..tiles.len() {
+        if has_enemy(b, s, tiles[i]) {
+            tiles.swap(count, i);
+            count += 1;
+        }
+    }
+    count
+}
+
+pub(in crate::parts) fn random_enemy_first(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    // 2B301FC: shuffle the entire list once; empty tiles can fill remaining slots.
+    let count = tiles.len();
+    b.random_imp().shuffle(tiles, count);
+    let selector = b.selector(s);
+    enemies_first(b, selector, tiles);
+    tiles.truncate(selector.given.most);
+}
+
+pub(in crate::parts) fn vacant(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
+}
+
 /// 2B306B4–2B34E88. The nearest pass also runs with an empty first slice.
 pub(in crate::parts) fn enemy_then_nearest(
     b: &mut BattleController,
@@ -92,21 +141,7 @@ pub(in crate::parts) fn enemy_then_nearest(
         return;
     };
     let k = tiles.len().min(selector.given.most);
-    let mut p = 0;
-    if let Some(options) = &selector.options {
-        let check = selector.class.checks_tile_hit_range();
-        let from = b.root_tile(owner);
-        for i in 0..tiles.len() {
-            if b.units_on(tiles[i]).into_iter().any(|e| {
-                b.is_enemy(e)
-                    && options.verify(b, e)
-                    && (!check || from.is_some_and(|from| b.in_tile_hit_range(e, from)))
-            }) {
-                tiles.swap(p, i);
-                p += 1;
-            }
-        }
-    }
+    let mut p = enemies_first(b, selector, tiles);
     // _CheckHatredEnemyOnTile (2B3CF14) weighs all valid enemies, not just the admitting one.
     let mut weighed: Vec<_> = tiles[..p]
         .iter()
@@ -315,6 +350,46 @@ pub(in crate::parts) fn coverage(f: &mut dyn Fields) -> Result<Arc<dyn SelectorC
     let op = compare_type(f, "_distToOwnerCompareType")?;
     read_tiles(f, Some((op, distance)))
 }
+#[derive(Debug)]
+struct Root;
+
+pub(in crate::parts) fn root(_: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Root))
+}
+impl SelectorClass for Root {
+    fn read_board(&self, _: &Blackboard) -> Given {
+        Given {
+            most: 1,
+            options: None,
+            ratios: (None, None),
+        }
+    }
+    fn finds_tiles(&self) -> bool {
+        true
+    }
+    // 2EFB438: the point supplied by the projectile, not its owner's tile.
+    fn tiles(
+        &self,
+        b: &mut BattleController,
+        _: &SelectorRef,
+        at: crate::math::Vec2,
+    ) -> Vec<GridPosition> {
+        let tile = GridPosition::from_vector_position(at.0, at.1);
+        b.on_map(tile).then_some(tile).into_iter().collect()
+    }
+    fn contains(&self, _: &BattleController, _: &Selector, _: crate::math::Vec2, _: bool) -> bool {
+        true
+    }
+    fn contains_target(
+        &self,
+        _: &BattleController,
+        _: &Selector,
+        _: crate::engine::InstanceId,
+    ) -> bool {
+        true
+    }
+}
+
 pub(in crate::parts) fn tiles(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     read_tiles(f, None)
 }
@@ -399,49 +474,50 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
             "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
         ],
     );
-    let (targets, check_hit) = if filter.number == 7 || characters.is_some() && !all {
-        if f.truth("_needProfessionMask")? {
-            return Err(f.reject(
-                "_needProfessionMask",
-                Scope("require a selector with no external profession mask"),
-            ));
-        }
-        let check = f.truth("_checkUnitType")?;
-        let data = OptionsData {
-            side: f.mask("_targetSide", SIDES)? as u8,
-            any_side: false,
-            motion: motion(f, "_targetMotion")?,
-            category: f.mask("_targetCategory", CATEGORIES)?,
-            advanced: true,
-            excluded_buffs: vec![],
-            unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
-            ignore_target_free: false,
-            only_some: false,
-            spared: crate::entity::Spared::NONE,
-            ignore_motion: false,
-            ignore_ally_free: false,
-            ignore_heal_free: false,
-            excluded_flag: None,
-            contained_flag: None,
-            professions: 0,
-            purpose: 0,
+    let (targets, check_hit) =
+        if matches!(filter.number, 6 | 7 | 16) || characters.is_some() && !all {
+            if f.truth("_needProfessionMask")? {
+                return Err(f.reject(
+                    "_needProfessionMask",
+                    Scope("require a selector with no external profession mask"),
+                ));
+            }
+            let check = f.truth("_checkUnitType")?;
+            let data = OptionsData {
+                side: f.mask("_targetSide", SIDES)? as u8,
+                any_side: false,
+                motion: motion(f, "_targetMotion")?,
+                category: f.mask("_targetCategory", CATEGORIES)?,
+                advanced: true,
+                excluded_buffs: vec![],
+                unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
+                ignore_target_free: false,
+                only_some: false,
+                spared: crate::entity::Spared::NONE,
+                ignore_motion: false,
+                ignore_ally_free: false,
+                ignore_heal_free: false,
+                excluded_flag: None,
+                contained_flag: None,
+                professions: 0,
+                purpose: 0,
+            };
+            (Some(Arc::new(data)), f.truth("_checkTileHitRange")?)
+        } else {
+            f.ignore(
+                Unused::Native,
+                &[
+                    "_targetSide",
+                    "_targetMotion",
+                    "_targetCategory",
+                    "_needProfessionMask",
+                    "_checkUnitType",
+                    "_unitTypeMask",
+                    "_checkTileHitRange",
+                ],
+            );
+            (None, false)
         };
-        (Some(Arc::new(data)), f.truth("_checkTileHitRange")?)
-    } else {
-        f.ignore(
-            Unused::Native,
-            &[
-                "_targetSide",
-                "_targetMotion",
-                "_targetCategory",
-                "_needProfessionMask",
-                "_checkUnitType",
-                "_unitTypeMask",
-                "_checkTileHitRange",
-            ],
-        );
-        (None, false)
-    };
     Ok(Arc::new(Tiles {
         targets,
         check_hit,
