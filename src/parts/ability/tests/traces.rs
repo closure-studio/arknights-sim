@@ -2,6 +2,7 @@
 use super::checks::changed;
 use super::*;
 use crate::engine::Buff;
+use crate::entity::BattleSide;
 use crate::entity::cursor::{At, Slot};
 use crate::stage::GridPosition;
 
@@ -175,6 +176,15 @@ fn a_tracer_follows_whoever_its_target_comes_back_as() {
     let next = next(&b).unwrap();
     assert_ne!(next, front);
     assert!(b.affecting(&a));
+    // 27BB040: on its way to the other side it is in no table of units.
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (own, to) = (a.clone(), heard.clone());
+    let ask: Listener = Arc::new(move |b, _| to.lock().unwrap().push(b.affecting(&own)));
+    let mut turned = b.clone();
+    let events = &mut turned.events;
+    events.listen(BattleEvent::UnitSwitchSide, true, &ask);
+    turned.switch_side(next, BattleSide::Ally);
+    assert_eq!(*heard.lock().unwrap(), [true]);
     b.ability_mut(&a).cooldown.make_ready();
     frames(&mut b, 1);
     assert!(b.uses_trace_cursor(id) && b.affecting(&a));

@@ -565,13 +565,9 @@ impl SimpleTrace {
     /// m_traceTarget is an object itself (3100194, 30BC548). One that comes back out of its pool is still the target.
     fn target(b: &BattleController, a: &AbilityRef) -> Option<InstanceId> {
         let target = own(b, a).target?;
-        let id = target.lock(b).or_else(|| {
-            let object = b.ability(a).own.get::<Followed>().object;
-            let units = |enemy| b.tables().of_type(enemy).iter().copied();
-            units(true)
-                .chain(units(false))
-                .find(|&id| b.unit(id).object == object)
-        });
+        let id = target
+            .lock(b)
+            .or_else(|| b.unit_of(b.ability(a).own.get::<Followed>().object));
         id.filter(|&id| b.alive(id))
     }
     /// _CleanTraceTarget 30FFCB4.

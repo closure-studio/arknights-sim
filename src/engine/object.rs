@@ -301,7 +301,7 @@ impl BattleController {
         unit
     }
     /// The unit that `object` is now.
-    pub(super) fn unit_of(&self, object: u32) -> Option<InstanceId> {
+    pub(crate) fn unit_of(&self, object: u32) -> Option<InstanceId> {
         let manager = &self.object_manager;
         let mut ids = manager.objects.iter().copied();
         ids.find(|&id| {
