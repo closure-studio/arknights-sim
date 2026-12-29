@@ -333,7 +333,8 @@ fn lemuen_second_skill_aims_until_the_shot_is_lethal_or_the_mark_disappears() {
     let aim = b.buff_ability(mark).unwrap().lock(&b).unwrap().clone();
     let hit = b.damage_node(&aim).unwrap();
     assert_eq!(b.hit_state(&hit).scale, Fp::from_float(base));
-    assert_eq!(b.unit(id).face_to, (0., -2.));
+    let (x, y) = b.enemy(target).map_position();
+    assert_eq!(b.unit(id).face_to, (x - 5., y - 4.));
     assert!(b.ability(&attack).cast.active && b.ability(&aim).cast.active);
 
     let mut gone = b.clone();
