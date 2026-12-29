@@ -286,7 +286,7 @@ fn an_enemy_stands_for_the_clip_of_its_dialog() {
     b.enemy_mut(id).dialog = false;
     run_for(&mut b, 1);
     play(&mut b, key, 3);
-    assert!(b.enemy(id).dialog_left <= Fp::from(0));
+    assert!(b.unit(id).dialog_left <= Fp::from(0));
 }
 
 /// 2B99970, 2B9A998, 2B99B5C, 27AA49C: after .3 seconds its object is off with all that asks for that.
@@ -1103,6 +1103,35 @@ fn an_enemy_leaves_its_route_for_whom_it_traces() {
         assert!(b.root_tile(id).is_none_or(|tile| tile.row == 3));
         !b.alive(id)
     });
+}
+
+#[test]
+fn a_fixed_trace_offset_clears_the_mark_without_drawing() {
+    let (mut b, id) = hound();
+    let at = b.trace_cursor_of(id);
+    b.cursor_mut(at).marked = true;
+    let mut stream = b.map_random().clone();
+    let offset = (-0.25, 0.125);
+    b.set_reached_offset(at, offset);
+    assert!(!b.cursor(at).marked);
+    assert_eq!(b.cursor(at).reached_offset, offset);
+    assert_eq!(b.map_random().next(), stream.next());
+}
+
+#[test]
+fn ignoring_waits_does_not_begin_the_move_or_draw_its_offset() {
+    let (mut b, id) = hound();
+    let mut next = point(0, at(3, 2), 0.);
+    (next.random_offset, next.reach_offset) = (true, (0.25, 0.25));
+    let route = b.generate_route(along(vec![point(1, at(3, 0), 5.), next]));
+    b.reassign_route(id, route, 0);
+    let mut stream = b.map_random().clone();
+    let at = main_of(id);
+    b.cursor_mut(at).set_moves_only(true);
+    assert_eq!(b.cursor(at).index, 1);
+    b.cursor_mut(at).set_moves_only(false);
+    assert_eq!(b.cursor(at).index, 1);
+    assert_eq!(b.map_random().next(), stream.next());
 }
 
 /// 2978940: a wait can be the first point, and without a time it is over as it begins.

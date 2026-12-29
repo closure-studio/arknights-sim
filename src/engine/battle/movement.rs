@@ -450,6 +450,10 @@ impl BattleController {
             id,
             slot: Slot::Main,
         };
+        // 2B86E4C: init and motion callbacks can precede start_route.
+        if !self.has_cursor(at) {
+            return;
+        }
         let (x, y) = self.enemy(id).map_position();
         let old = self.cursor(at);
         let (index, own) = (old.index, Arc::clone(&old.data));

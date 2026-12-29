@@ -55,6 +55,10 @@ pub(crate) trait Manager: Component {
     fn firework_level(&self, _: &B, _: Part) -> Option<i32> {
         None
     }
+    /// A fixed spawn still needs a level enemy (28358B8 → 2A3290C).
+    fn fixed_enemy(&self) -> Option<&str> {
+        None
+    }
     fn unsupported_enemy(&self) -> Option<&str> {
         None
     }

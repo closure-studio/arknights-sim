@@ -424,6 +424,8 @@ impl BattleController {
         let unit = self.unit_mut(id);
         unit.hp = hp;
         (unit.es, unit.minus_hp, unit.max_minus_hp_ratio) = (zero, zero, zero);
+        // 27BD154 starts at NONE, whose value survives later changes to maxEp.
+        self.unit_mut(id).ep.left[0] = self.max_ep(id);
         for element in ELEMENTS {
             let ep = self.max_ep(id);
             self.unit_mut(id).ep.set(element, ep);

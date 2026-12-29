@@ -533,6 +533,93 @@ fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
     assert_eq!(log.take(), "35:3");
 }
 
+#[test]
+fn a_changed_hook_is_shared_by_mode_and_kept_by_the_pooled_object() {
+    use crate::entity::{AnimationChange, AnimationHook};
+    let mut run = load("main_00-01", &[]);
+    for enemy in &mut run.enemies {
+        enemy.combat.modes[0].animations = vec![AnimationHook {
+            path: 19,
+            pairs: vec![
+                ["Walk".into(), "Move".into()],
+                ["Still".into(), "Idle".into()],
+            ],
+            ..Default::default()
+        }]
+        .into();
+    }
+    let mut b = start(run);
+    let next = |b: &mut BattleController| {
+        advance_until(b, |b| b.enemies().next().is_some());
+        b.enemies().next().unwrap().0
+    };
+    let id = next(&mut b);
+    let first = b.unit(id).object;
+    let initial = b.clone();
+    assert!(b.has_clip(id, "Walk"));
+    let shared = b.unit(id).modes[0].clone();
+    b.unit_mut(id).modes.push(shared);
+    let mut change = AnimationChange {
+        mode: Some(1),
+        pairs: vec![["Walk".into(), "Idle".into()]],
+        overwrite: false,
+    };
+    assert!(b.change_animation_pairs(id, &change));
+    assert_eq!(b.clip_time(id, "Walk"), b.clip_time(id, "Idle"));
+    assert!(b.has_clip(id, "Still"));
+    change.mode = None;
+    change.overwrite = true;
+    change.pairs.push(["Walk".into(), "Move".into()]);
+    assert!(b.change_animation_pairs(id, &change));
+    assert!(!b.has_clip(id, "Still"));
+    assert!(initial.has_clip(id, "Still"));
+    b.finish_me(id, Reason::Other);
+    let id = next(&mut b);
+    assert_eq!(b.unit(id).object, first);
+    assert!(!b.has_clip(id, "Still"));
+    assert_eq!(b.unit(id).animation_pairs[&19], change.pairs);
+    change.pairs.clear();
+    assert!(b.change_animation_pairs(id, &change));
+    assert!(!b.has_clip(id, "Walk"));
+    change.overwrite = false;
+    assert!(!b.change_animation_pairs(id, &change));
+}
+
+#[test]
+fn a_skin_key_is_not_a_path_and_the_animator_decides_what_the_pool_keeps() {
+    use crate::stage::prefab::shipped::Shipped;
+    for (key, initial, skin, reset, faces) in [
+        ("enemy_10220_kljbp", "default", "Fire_4", false, 1),
+        ("enemy_10159_mntrjn", "Full", "full", true, 1),
+        ("char_1030_noirc2", "default", "WhiteBlade", false, 2),
+    ] {
+        let mut run = load("main_00-01", &[]);
+        let clips = Shipped::clips(key);
+        for enemy in &mut run.enemies {
+            enemy.combat.clips = (*clips).clone();
+        }
+        let mut b = start(run);
+        let next = |b: &mut BattleController| {
+            advance_until(b, |b| b.enemies().next().is_some());
+            b.enemies().next().unwrap().0
+        };
+        let id = next(&mut b);
+        assert_eq!(b.unit(id).skins.len(), faces);
+        assert_eq!(&*b.unit(id).skins[0], initial);
+        assert!(!b.unit_mut(id).set_spine_skin("missing", false));
+        assert!(b.unit_mut(id).set_spine_skin(skin, true));
+        assert!(!b.unit_mut(id).set_spine_skin(skin, true));
+        assert!(b.unit_mut(id).set_spine_skin(skin, false));
+        assert!(b.unit(id).skins.iter().all(|s| &**s == skin));
+        b.finish_me(id, Reason::Other);
+        let reused = next(&mut b);
+        assert_eq!(
+            &*b.unit(reused).skins[0],
+            if reset { initial } else { skin }
+        );
+    }
+}
+
 fn mesh_enemies(key: &str) -> BattleController {
     use crate::stage::prefab::shipped::Shipped;
     let mut run = load("main_00-01", &[]);
@@ -639,6 +726,42 @@ fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
 }
 
 #[test]
+fn a_baked_point_before_the_first_update_is_fresh_only_on_first_allocation() {
+    use crate::entity::MountKind;
+    let mut b = start(load("main_00-01", &[]));
+    let points = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = points.clone();
+    let born: Listener = Arc::new(move |b, (id, _)| {
+        let id = id.unwrap();
+        let point = b.mount_point(id, MountKind::HIT);
+        let sample = b
+            .unit(id)
+            .mount_sample
+            .as_ref()
+            .and_then(|s| s.face.map(|_| s.time));
+        seen.lock()
+            .unwrap()
+            .push((b.unit(id).object, point, sample));
+    });
+    b.events.listen(BattleEvent::UnitPostBorn, false, &born);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    let object = b.unit(id).object;
+    let (x, y) = b.stage().map.anchor();
+    assert_eq!(points.lock().unwrap()[0], (object, [-x, -y, 0.], None));
+    b.play_at_speed(id, "Move", 1.).unwrap();
+    b.tick_animation(id, 0.125);
+    let last = b.unit(id).mount_sample.as_ref().unwrap().time;
+    assert!(last > 0.);
+    assert_ne!(b.mount_point(id, MountKind::HIT), [-x, -y, 0.]);
+    b.finish_me(id, Reason::Other);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let (second, point, time) = points.lock().unwrap()[1];
+    assert_eq!((second, time), (object, Some(last)));
+    assert_ne!(point, [-x, -y, 0.]);
+}
+
+#[test]
 fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
     let mut run = load("main_00-01", &[]);
     for enemy in &mut run.stage.enemies.0 {
@@ -701,9 +824,15 @@ fn a_unit_gets_each_of_its_elements_after_its_hp() {
     }
     let mut b = start(run);
     advance_until(&mut b, |b| b.enemies().next().is_some());
-    assert_eq!(log.take(), "0 7:true 7:true 7:true 7:true 7:true");
-    let (_, enemy) = b.enemies().next().unwrap();
+    assert_eq!(log.take(), "0 7:true 7:true 7:true 7:true 7:true 7:true");
+    let (id, enemy) = b.enemies().next().unwrap();
     assert_eq!(enemy.unit.ep.left(Element::Fire), Fp::from(100));
+    let ep = &mut b.unit_mut(id).ep;
+    let max = Fp::from(200);
+    ep.rescale(Fp::from(100), max);
+    assert_eq!(ep.minimum(max), Fp::from(100));
+    ep.set(Element::Fire, Fp::from(150));
+    assert_eq!(ep.minimum(max), Fp::from(150));
 }
 
 /// 27C09C0 and 27BF9A4: a unit that is recycled has no buff any more, also none that came after its end, but

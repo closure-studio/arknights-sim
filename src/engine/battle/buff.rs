@@ -5,6 +5,7 @@ use crate::engine::{Arg, BattleEvent, BoardRef, Buff, Flag, Fp, InstanceId, Obje
 use crate::entity::{
     AbilityBuff, AbilityPtr, BuffData, BuffState, BuffTemplate, Buffs, Given, Joined, Limits,
 };
+use crate::parts::effect::{Effect, Index};
 use crate::stage::map::MotionMode;
 use crate::trace::{Event, log_string, token};
 use std::fmt;
@@ -148,6 +149,16 @@ impl BattleController {
             self.mount_talent(id, i, attach);
         }
     }
+    /// Character.traitAbility 302D98C is the component, even before attachment.
+    #[allow(dead_code, reason = "W4 x3")]
+    pub(crate) fn own_trait_ability(&self, id: InstanceId) -> Option<crate::entity::AbilityRef> {
+        if !self.is_character(id) {
+            return None;
+        }
+        let op = &self.game()?.run.squad[self.character(id).data];
+        let key = op.own_trait.first()?;
+        Some(self.unit(id).parts[key.0].clone())
+    }
     pub(crate) fn attach_trait(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
         for key in &run.squad[self.character(id).data].own_trait {
@@ -229,8 +240,20 @@ impl BattleController {
         ability: Option<&AbilityPtr>,
         projectile: Option<ObjectPtr>,
     ) -> Option<BuffId> {
+        self.create_buff_with_effect((target, source), data, board, ability, projectile, None)
+    }
+    /// 31B224C / 2BEE450: resolve the override or template key before the buff can start.
+    pub(crate) fn create_buff_with_effect(
+        &mut self,
+        (target, source): (InstanceId, Option<InstanceId>),
+        data: &Arc<BuffData>,
+        board: crate::engine::Blackboard,
+        ability: Option<&AbilityPtr>,
+        projectile: Option<ObjectPtr>,
+        effect: Option<(Effect, Arc<Index>)>,
+    ) -> Option<BuffId> {
         let uid = self.instance_uid(target);
-        let new = self.make_buff((target, source), data, board, ability, projectile);
+        let new = self.make_buff((target, source), data, board, ability, projectile, effect);
         let buff = new.map_or(0, |own| own.uid);
         self.record(Event::BuffOn { uid, buff });
         new
@@ -242,6 +265,7 @@ impl BattleController {
         board: crate::engine::Blackboard,
         ability: Option<&AbilityPtr>,
         projectile: Option<ObjectPtr>,
+        effect: Option<(Effect, Arc<Index>)>,
     ) -> Option<BuffId> {
         self.finish_buffs(target);
         let unit = self.unit(target);
@@ -257,7 +281,8 @@ impl BattleController {
         let operator = source.filter(|&id| !self.is_enemy(id));
         let card = operator.map(|id| self.character(id).card_uid);
         let group = self.unit_mut(target).buffs.group_key(data, card);
-        let next = self.reset_buff((target, source), group, data, board, (ability, projectile));
+        let mut next = self.reset_buff((target, source), group, data, board, (ability, projectile));
+        next.effect = effect.filter(|(key, _)| !key.is_empty());
         self.record(Event::BuffNew {
             uid: self.instance_uid(target),
             buff: next.uid,
@@ -298,6 +323,26 @@ impl BattleController {
         self.unit_mut(own.target).buffs.start(own.uid);
         self.raise_other_start(own);
         self.emit_buff(UnitEvent::BuffStart, own);
+        self.add_buff_effect(own);
+    }
+
+    /// 27BE6E4: the first holder alone calls the entity overload (26E235C).
+    fn add_buff_effect(&mut self, BuffId { target, uid }: BuffId) {
+        let buffs = &self.unit(target).buffs;
+        let Some((key, index)) = buffs.state(uid).and_then(|b| b.effect.clone()) else {
+            return;
+        };
+        if buffs.is_finished(uid) {
+            return;
+        }
+        let source = buffs.source(uid).and_then(|s| s.lock(self));
+        if let Some((_, n)) = self.unit_mut(target).buffs.effects.get_mut(&key) {
+            *n += 1;
+        } else if !index.knows(&key) {
+            self.refuse_effect(key.to_string());
+        } else if let Some(effect) = index.create(self, &key, source, Some(target), false) {
+            self.unit_mut(target).buffs.effects.insert(key, (effect, 1));
+        }
     }
 
     /// Whether its group takes the new buff `own`, or it has none.
@@ -551,6 +596,16 @@ impl BattleController {
         self.run_buff(BuffEvent::BuffFinish, own);
         self.modify(own, false);
         self.emit_buff(UnitEvent::BuffFinish, own);
+        // 27C2EC4 / 27BEC78: the last release follows the finish listeners.
+        let buffs = &mut self.unit_mut(own.target).buffs;
+        if let Some((key, _)) = buffs.state(own.uid).and_then(|b| b.effect.clone()) {
+            if let Some((_, count)) = buffs.effects.get_mut(&key) {
+                *count -= 1;
+                if *count == 0 {
+                    buffs.effects.remove(&key);
+                }
+            }
+        }
         self.finished_buffs.push((self.fixed_frame_cnt, own));
     }
 
@@ -573,6 +628,28 @@ impl BattleController {
                 self.unit_mut(target).buffs.recycle(uid);
             }
         }
+    }
+
+    /// SetSpShowedBuff 2BC60A0/2BC6150: the advanced overload leaves the countdown untouched.
+    #[allow(dead_code, reason = "W1 190")]
+    pub(crate) fn set_sp_showed_buff(
+        &mut self,
+        id: InstanceId,
+        buff: Option<BuffId>,
+        countdown: Option<bool>,
+    ) {
+        let unit = self.unit_mut(id);
+        unit.sp_showed_buff = buff;
+        if let Some(value) = countdown {
+            unit.sp_countdown = value;
+        }
+    }
+    /// 2BC67B8 checks the buff object, even after it has left the enabled list.
+    #[allow(dead_code, reason = "W1 190")]
+    pub(crate) fn has_sp_showed_buff(&self, id: InstanceId) -> bool {
+        self.unit(id)
+            .sp_showed_buff
+            .is_some_and(|buff| self.has_buff(buff))
     }
 
     /// Whether `buff` is still an object.

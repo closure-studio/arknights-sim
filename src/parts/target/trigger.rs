@@ -79,6 +79,68 @@ impl TriggerClass for Selects {
     }
 }
 
+#[derive(Debug)]
+struct Conditional {
+    base: Selects,
+    buffs: Vec<String>,
+    contains: bool,
+    all: bool,
+    sp: bool,
+    excluded: Vec<crate::entity::Flag>,
+}
+
+pub(in crate::parts) fn conditional(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    use crate::read::Unused;
+    let contains = f.truth("_checkContainBuffs")?;
+    let buffs = if f.truth("_excludeBuffs")? || contains {
+        f.words("_buffKeys")?
+    } else {
+        f.ignore(Unused::Native, &["_buffKeys"]);
+        vec![]
+    };
+    let excluded = if f.truth("_checkNotAbnormalFlags")? {
+        super::options::abnormal_flags(f)?
+    } else {
+        f.ignore(Unused::Native, &["_abnormalFlags"]);
+        vec![]
+    };
+    Ok(Arc::new(Conditional {
+        base: Selects::read(f)?,
+        buffs,
+        contains,
+        all: f.truth("_isAnd")?,
+        sp: f.truth("_checkHasSp")?,
+        excluded,
+    }))
+}
+impl TriggerClass for Conditional {
+    fn period(&self) -> u32 {
+        self.base.period
+    }
+    fn extends(&self) -> bool {
+        true
+    }
+    fn search(&self, b: &mut BattleController, own: &TriggerRef, force: bool) -> bool {
+        let allowed = b.trigger(own).owner.lock(b).is_some_and(|id| {
+            let has = |k: &String| {
+                b.enabled_buffs(id, k, crate::engine::By::Anyone)
+                    .next()
+                    .is_some()
+            };
+            let matches = if self.contains && self.all {
+                self.buffs.iter().all(has)
+            } else {
+                self.buffs.iter().any(has) == self.contains
+            };
+            matches
+                && (!self.sp || b.unit(id).sp.value() > crate::engine::Fp::default())
+                && !self.excluded.iter().any(|&flag| b.unit(id).has(flag))
+        });
+        // 2B4A80C: even a failed condition advances the ticker and updates the target.
+        self.base.search(b, own, force) && allowed
+    }
+}
+
 /// AlwaysTrigger 2B424CC, which has no target (2B42400).
 #[derive(Debug)]
 struct Always;

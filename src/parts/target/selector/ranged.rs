@@ -100,8 +100,15 @@ struct Random {
     count: i32,
     exclude: bool,
     append: bool,
+    blocked: bool,
+}
+pub(in crate::parts) fn blocked_random(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_random(f, true)
 }
 pub(in crate::parts) fn random(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_random(f, false)
+}
+fn read_random(f: &mut dyn Fields, blocked: bool) -> Result<Arc<dyn SelectorClass>> {
     let mut options = range_options(f)?;
     let data = Arc::make_mut(&mut options);
     data.ignore_heal_free = f.truth("_ignoreHealFree")?;
@@ -110,6 +117,7 @@ pub(in crate::parts) fn random(f: &mut dyn Fields) -> Result<Arc<dyn SelectorCla
         data.professions = mask;
     }
     Ok(Arc::new(Random {
+        blocked,
         options,
         count: f.whole("_selectNum")?,
         exclude: f.truth("_excludeSelf")?,
@@ -124,6 +132,14 @@ impl SelectorClass for Random {
             ratios: (None, None),
         }
     }
+    fn validates(&self, b: &mut BattleController, s: &SelectorRef, id: InstanceId) -> bool {
+        b.common_validates(s, id)
+            && (!self.blocked
+                || b.selector(s)
+                    .options
+                    .as_ref()
+                    .is_some_and(|o| o.still_free(b, id)))
+    }
     /// 2B17C74: shuffle the prefix even when every candidate fits, append self afterwards.
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
         let selector = b.selector(s);
@@ -133,12 +149,100 @@ impl SelectorClass for Random {
                 found.remove(i);
             }
         }
-        let count = selector.given.most.min(found.len());
+        let most = selector.given.most;
+        if let Some(owner) = owner.filter(|&o| self.blocked && b.is_character(o) && b.alive(o)) {
+            for id in b.blocked_by(owner) {
+                if !found.contains(&id) && self.validates(b, s, id) {
+                    found.push(id);
+                }
+            }
+        }
+        let count = most.min(found.len());
         b.random_imp().shuffle(found, count);
         found.truncate(count);
         if let Some(id) = owner.filter(|id| self.append && !found.contains(id)) {
             found.push(id);
         }
+    }
+}
+
+#[derive(Debug)]
+struct FilteredChain {
+    options: Arc<OptionsData>,
+    count: i32,
+    prefix: bool,
+    extra: bool,
+    sort: &'static crate::engine::Sort,
+}
+
+pub(in crate::parts) fn filtered_chain(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let mut options = range_options(f)?;
+    let data = Arc::make_mut(&mut options);
+    data.ignore_heal_free = f.truth("_ignoreHealFree")?;
+    data.ignore_ally_free = f.truth("_ignoreAllyTargetFree")?;
+    let sort = crate::parts::sorts(f.whole("_filterType")?.into()).ok_or_else(|| {
+        f.reject(
+            "_filterType",
+            crate::read::Rule::Scope("require a registered FilterType"),
+        )
+    })?;
+    Ok(Arc::new(FilteredChain {
+        options,
+        sort,
+        count: f.whole("_maxTarget")?,
+        prefix: f.truth("_useChainPrefix")?,
+        extra: f.truth("_useAdditionalTargetCount")?,
+    }))
+}
+impl SelectorClass for FilteredChain {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        let (key, extra) = if self.prefix {
+            ("chain.max_target", "chain.extra_value")
+        } else {
+            ("max_target", "extra_value")
+        };
+        let count = board.int(key).unwrap_or(self.count);
+        let extra = if self.extra {
+            board.int(extra).unwrap_or(0)
+        } else {
+            0
+        };
+        Given {
+            most: count.wrapping_add(extra).max(1) as usize,
+            options: Some(self.options.clone()),
+            ratios: (None, None),
+        }
+    }
+    fn validates(&self, b: &mut BattleController, s: &SelectorRef, id: InstanceId) -> bool {
+        b.common_validates(s, id) && !b.selector(s).taken.contains(&id)
+    }
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        b.selector_mut(s).taken.clear();
+        // 2AFC524–674: the first range query runs, but only the tile's character seeds the chain.
+        b.search_range(s, at)?;
+        let tile = crate::stage::GridPosition::from_vector_position(at.0, at.1);
+        let Some(mut last) = b.bottom(tile) else {
+            return Some(vec![]);
+        };
+        let by = b.selector_owner(b.selector(s))?;
+        b.selector_mut(s).taken.push(last);
+        while b.selector(s).taken.len() < b.selector(s).given.most {
+            let mut candidates = b
+                .search_range(s, b.ability_position(last))
+                .unwrap_or_default();
+            b.rank(&mut candidates, self.sort, &by, 1);
+            let Some(&next) = candidates.first() else {
+                break;
+            };
+            b.selector_mut(s).taken.push(next);
+            last = next;
+        }
+        Some(std::mem::take(&mut b.selector_mut(s).taken))
     }
 }
 

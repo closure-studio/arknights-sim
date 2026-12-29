@@ -99,8 +99,7 @@ fn main_06_01_attaches_the_same_enemy_abilities_with_or_without_a_squad() {
             };
             let slots = &unit.modes[unit.mode];
             let name = b.anim_key(ability).unwrap();
-            let key_name =
-                crate::entity::Clips::resolve_key(&name, &slots.animations, &b, None).unwrap();
+            let key_name = crate::entity::Clips::resolve_key(&name, unit, &b, None).unwrap();
             let clip = unit.clips.0[key_name].faces[0].as_ref().unwrap();
             (
                 key.to_owned(),

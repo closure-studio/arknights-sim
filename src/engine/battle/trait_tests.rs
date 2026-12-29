@@ -25,6 +25,14 @@ fn a_separate_trait_gets_no_range_from_the_default_mode() {
     );
     assert_eq!(data.range.id, None);
     assert_eq!(data.range.radius, -1.);
+    let key = *key;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().next().is_some());
+    let id = operator(&b);
+    assert_eq!(
+        b.own_trait_ability(id).as_ref(),
+        Some(&b.unit(id).parts[key.0])
+    );
 }
 
 /// The attack of the enemies that hit Matoimaru in 94-p56c battle 3.

@@ -8,6 +8,8 @@ pub(crate) mod extra;
 pub(crate) mod hit;
 pub(crate) mod movement;
 pub(crate) mod pull;
+#[cfg(test)]
+mod r3_w3;
 pub(crate) mod read;
 pub(crate) mod selector;
 #[cfg(test)]

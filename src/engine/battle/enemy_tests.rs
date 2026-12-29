@@ -635,6 +635,16 @@ fn movement_reads_the_live_speed_and_stage_multiplier_on_each_step() {
     }
 }
 
+#[test]
+fn changing_path_before_the_main_cursor_still_changes_motion() {
+    let (mut b, id) = hound();
+    b.enemy_mut(id).cursors[Slot::Main as usize] = None;
+    b.change_path(id, MotionMode::Fly);
+    assert_eq!(b.enemy(id).motion(), MotionMode::Fly);
+    assert_eq!(b.enemy(id).path, MotionMode::Fly);
+    assert!(!b.has_cursor(main_of(id)));
+}
+
 /// 2B86D84 and TransportInternal 2B83B00: another cursor begins its first point and only takes over the number,
 /// so that nothing is left of the time that the old one still had to wait.
 #[test]
@@ -927,7 +937,7 @@ fn an_enemy_takes_its_step_in_the_update_that_ends_its_dialog() {
     };
     assert!(step(&mut b));
     // A rest of one update holds it for that one.
-    b.enemy_mut(id).dialog_left = Fp::from_raw(1);
+    b.unit_mut(id).dialog_left = Fp::from_raw(1);
     assert_eq!([step(&mut b), step(&mut b)], [false, true]);
     b.enemy_mut(id).dialog = false;
     assert!(step(&mut b));

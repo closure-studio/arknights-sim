@@ -252,12 +252,12 @@ impl Range {
 /// Whom a query takes: first the conditions, then the check of the selector that asks (2A9A578-A594).
 pub(crate) struct Ask<'a> {
     pub options: &'a TargetOptions,
-    pub by: &'a SelectorRef,
+    pub by: Option<&'a SelectorRef>,
 }
 
 impl Ask<'_> {
     pub fn takes(&self, battle: &mut BattleController, id: InstanceId) -> bool {
-        self.options.verify(battle, id) && battle.validates(self.by, id)
+        self.options.verify(battle, id) && self.by.is_none_or(|by| battle.validates(by, id))
     }
 }
 
@@ -596,7 +596,8 @@ impl BattleController {
             self.unit_mut(id).attack_tiles = [None, None];
         }
     }
-    pub(super) fn find_in_range(
+    /// 2989D78 → 2AB36D0: a tile passes the same options but no selector.
+    pub(crate) fn find_in_range(
         &mut self,
         range: &RangeRef,
         at: Vec2,

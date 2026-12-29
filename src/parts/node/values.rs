@@ -311,7 +311,7 @@ pub(in crate::parts) fn modify(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     };
     let fallback = if o.bool("_assignString")? {
         o.ignore(Unused::Native, &["_value"]);
-        Value::String(o.string("_stringValue")?.into())
+        Value::String(optional_key(o, "_stringValue")?.unwrap_or_default())
     } else {
         o.ignore(Unused::Native, &["_stringValue"]);
         Value::Number(o.float("_value")?)
@@ -382,7 +382,11 @@ impl ActionNode for Modify {
                     Value::String(_) => bb.text(key).map(|v| Value::String(v.into())),
                 }
             })
-            .unwrap_or_else(|| self.fallback.clone());
+            .unwrap_or_else(|| match &self.fallback {
+                // 435129C / 4351CA0 / 4352154: a null or empty text pair reads back as numeric zero.
+                Value::String(text) if text.is_empty() => Value::Number(0.),
+                value => value.clone(),
+            });
         b.write(Some(&dest), &self.key, value);
         if self.refresh {
             b.update_selector(&a);

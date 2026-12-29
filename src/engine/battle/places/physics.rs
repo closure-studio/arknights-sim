@@ -39,6 +39,16 @@ impl Body {
 }
 
 impl super::Places {
+    /// The live colliders below this component that its own rigidbody carries.
+    fn carried(&self, id: InstanceId, path: PartPath) -> Vec<Place> {
+        let body = &self.bodies[&id];
+        let own = body.objects().find(|o| o.owns(path)).map(|o| {
+            let node = o.tree.paths[&path.id];
+            o.child(o.tree.nodes[node].body)
+        });
+        let all = body.fixtures(path);
+        all.filter(|f| Some(f.1) == own).map(|f| f.0).collect()
+    }
     pub(in crate::engine::battle) fn map(&mut self, map: &crate::stage::map::TileMap) {
         use crate::entity::ObstacleKey;
         let (u, v) = map.anchor();
@@ -281,7 +291,7 @@ impl BattleController {
         }
         for watch in &self.contacts {
             let owner = &watch.owner;
-            let (places, shapes, pose, body, layer, serial) = match owner {
+            let (places, shapes, pose, body, layer, serial): (_, Vec<_>, _, _, _, _) = match owner {
                 Toucher::Aura(a, r) => {
                     let Some(id) = self.ability(a).owner.lock(self) else {
                         continue;
@@ -315,6 +325,15 @@ impl BattleController {
                     )
                 }
             };
+            // Unity also tells the object of a rigidbody of the contacts of colliders below it, such as the boxes of
+            // the selector there that the trigger of the mode uses.
+            if let Some((id, Some(path))) = body.filter(|_| matches!(owner, Toucher::Aura(..))) {
+                let others = places.iter().skip(shapes.len());
+                let carried = self.places.carried(id, path);
+                for p in others.filter(|p| carried.contains(p)) {
+                    order.listen(p.index, owner.clone(), serial);
+                }
+            }
             for (j, shape) in shapes.into_iter().enumerate() {
                 let p = if let Some(p) = places.get(j) {
                     *p

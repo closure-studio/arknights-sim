@@ -3,18 +3,16 @@
 use super::tell;
 use crate::engine::ability::Channel;
 use crate::engine::context::Layer;
-use crate::engine::event_pool::Told;
 use crate::engine::{
-    Arg, BattleController, BuffEvent, CoroutineId, EnemyState, Fp, InstanceId, Listener, ObjectPtr,
-    Routine, Step, UnitEvent, wait_for_fixed_seconds,
+    Arg, BattleController, BuffEvent, CoroutineId, EnemyState, Fp, InstanceId, ObjectPtr, Routine,
+    Step, UnitEvent, wait_for_fixed_seconds,
 };
 use crate::entity::cursor::{At, Slot};
 use crate::entity::{Flag, Provider, StateMachine};
 use crate::math::EPS;
-use std::sync::Arc;
 
 /// The abnormalFlagMask of a state, which is itself a modifier of the unit (2B96024, 2B969B4, 2B97550, 2B99684,
-/// 2B9ACEC, 2B9D078).
+/// 2B9ACEC).
 fn flags(state: EnemyState) -> &'static [Flag] {
     match state {
         EnemyState::Unbalance => &[Flag::BlockFree],
@@ -22,7 +20,6 @@ fn flags(state: EnemyState) -> &'static [Flag] {
         EnemyState::Frozen => &[Flag::Disarmed],
         EnemyState::Levitate => &[Flag::BlockFree, Flag::UnbalanceImmune, Flag::Disarmed],
         EnemyState::Blink => &[Flag::BlockFree, Flag::Invincible, Flag::UnbalanceImmune],
-        EnemyState::Dialog => &[Flag::BlockFree, Flag::Invincible],
         _ => &[],
     }
 }
@@ -100,18 +97,7 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B919B4.
         EnemyState::Move | EnemyState::Dialog => {
             if state == EnemyState::Dialog {
-                // 2B9D5D8.
-                battle.give_flags(id, Provider::State, flags(state), true);
-                battle.enemy_mut(id).dialog_left = Fp::from(-1);
-                let ear: Listener = Arc::new(|battle: &mut BattleController, (id, told): Told| {
-                    if let (Some(id), Arg::Bundle(bundle)) = (id, told) {
-                        battle.play_dialog(id, &bundle);
-                    }
-                });
-                let events = &mut battle.unit_mut(id).events;
-                events.listen(UnitEvent::DialogAnim, false, &ear);
-                battle.enemy_mut(id).dialog_ear = Some(ear);
-                battle.remove_resistable_buffs(id);
+                battle.enter_dialog_state(id);
             }
             let enemy = battle.enemy_mut(id);
             enemy.hanging = if born {
@@ -283,14 +269,7 @@ pub(super) fn leave(battle: &mut BattleController, id: InstanceId) {
             battle.give_flags(id, Provider::State, flags(state), false);
             battle.show_object(id, true);
         }
-        // 2B9DAAC.
-        EnemyState::Dialog => {
-            battle.give_flags(id, Provider::State, flags(state), false);
-            if let Some(ear) = battle.enemy_mut(id).dialog_ear.take() {
-                let events = &mut battle.unit_mut(id).events;
-                events.forget(UnitEvent::DialogAnim, &ear);
-            }
-        }
+        EnemyState::Dialog => battle.leave_dialog_state(id),
         // 2B971E8.
         EnemyState::Levitate => {
             battle.give_flags(id, Provider::State, flags(state), false);
@@ -407,9 +386,9 @@ pub(super) fn tick(battle: &mut BattleController, id: InstanceId, dt: Fp) {
             if !enemy.dialog {
                 battle.request_state(id, default);
             }
-            let left = battle.enemy(id).dialog_left;
+            let left = battle.unit(id).dialog_left;
             if left > Fp::from(0) {
-                battle.enemy_mut(id).dialog_left = left - dt;
+                battle.unit_mut(id).dialog_left = left - dt;
             } else {
                 battle.move_by_route(id, dt.as_float());
             }

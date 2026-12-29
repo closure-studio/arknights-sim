@@ -216,10 +216,8 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         &[
             "_cacheBoundsCenter",
             "_enableShowDamageFlash",
-            "_resetSkinToInitial",
             "_shadowTransform",
             "_spineScale", // Of the pages that show the spine: 36B0F30, 36DC494, 36DE850.
-            "_spineSkins",
         ],
     ),
     (

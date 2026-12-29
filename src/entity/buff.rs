@@ -5,6 +5,7 @@ use crate::engine::action::ActionList;
 use crate::engine::{
     Blackboard, BoardRef, BuffEvent, BuffId, Call, Fp, ObjectPtr, PrecisePeriodicTimer,
 };
+use crate::parts::effect::{Effect, Index};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -52,6 +53,8 @@ pub(crate) struct BuffState {
     pub shield_mask: Option<u32>,
     pub triggerable: bool,
     pub data: Arc<BuffData>,
+    /// 273F370: resolved before OnStart, including for a deferred start.
+    pub effect: Option<(Effect, Arc<Index>)>,
     /// Buff.blackboard, which is its own from its creation on.
     board: BoardRef,
     lists: Lists,
@@ -157,6 +160,7 @@ impl BuffState {
                 .and_then(|list| list.nodes().find_map(|n| n.shield_mask())),
             triggerable: triggers > 0,
             data: Arc::clone(data),
+            effect: None,
             board: own,
             lists: Lists::clone(&template.lists),
             // BuffConfig.GetOnEventPriority 2BEE49C.
@@ -213,6 +217,8 @@ impl BuffState {
 /// OverrideGroup (cs 288909): the buffs of one unit of which one acts. It lasts without any.
 #[derive(Clone)]
 struct Group {
+    /// UID of its creator: unchanged by a rename or ResetWithBuff (274E714).
+    id: u32,
     /// The type, m_maxStackCnt and m_maxValidStackCnt are those of whichever buff came first.
     limits: Limits,
     /// By [`BuffState::rank`].
@@ -255,6 +261,8 @@ struct Walk {
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
     objects: BTreeMap<u32, BuffState>,
+    /// The original key identifies the holder even if the source replaces the effect.
+    pub effects: BTreeMap<Effect, (Effect, u32)>,
     /// m_buffs. A UID that is recycled here stands for an invalid pointer.
     list: Vec<u32>,
     /// m_buffUidMap, which [`Self::mapped`] asks.
@@ -496,7 +504,14 @@ impl Buffs {
         let key = new.group.as_ref().expect("a buff of a group joins it");
         if self.groups.get(key).is_none() {
             let (key, queue) = (key.clone(), Vec::new());
-            self.groups.set(key, Group { limits, queue });
+            self.groups.set(
+                key,
+                Group {
+                    id: uid,
+                    limits,
+                    queue,
+                },
+            );
         }
         let group = self.groups.get_mut(key).expect("it was added");
         if group.queue.is_empty() {
@@ -570,6 +585,12 @@ impl Buffs {
     pub fn terms(&self, uid: u32, attribute: Attribute) -> Option<&Terms> {
         let buff = self.objects.get(&uid).filter(|buff| buff.enabled)?;
         buff.terms.get(&attribute)
+    }
+    /// What Buff.CheckAttributeModifier 274335C compares: the same, whether or not it acts. An attribute that
+    /// it leaves alone has the values of 27402D0.
+    pub fn raw_terms(&self, uid: u32, attribute: Attribute) -> Option<Terms> {
+        let buff = self.objects.get(&uid)?;
+        Some(buff.terms.get(&attribute).copied().unwrap_or_default())
     }
     /// The attributes that this one modifies, in ascending order.
     pub fn attributes(&self, uid: u32) -> Vec<Attribute> {
@@ -687,6 +708,25 @@ impl Buffs {
         let group = self.groups.get_mut(&key)?;
         enqueue(&mut group.queue, &self.objects, uid);
         Some(key)
+    }
+    /// 27546F4: the identity of the group currently under this buff's key.
+    #[allow(dead_code, reason = "W4 299")]
+    pub(crate) fn override_group(&self, uid: u32) -> Option<u32> {
+        Some(self.groups.get(self.group(uid)?)?.id)
+    }
+    /// 274CE2C only extends a finite stack; already counted entries stay as they are.
+    #[allow(dead_code, reason = "W4 299")]
+    pub(crate) fn extend_stack_limit(&mut self, uid: u32, extra: i32) {
+        let Some(key) = self.objects.get(&uid).and_then(|b| b.group.as_deref()) else {
+            return;
+        };
+        let Some(group) = self.groups.get_mut(key) else {
+            return;
+        };
+        let limits = &mut group.limits;
+        if limits.kind == OverrideType::Stack && limits.most >= 0 {
+            limits.most = limits.most.wrapping_add(extra);
+        }
     }
     /// OverrideGroup.stackCnt 274C434.
     pub fn group_stack(&self, group: &str) -> i32 {

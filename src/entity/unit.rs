@@ -179,18 +179,21 @@ impl BattleSide {
 /// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset
 /// 27BF880 nor Entity.Init writes these before a talent or the birth can read them. The unit itself has another
 /// ID then; whoever refers to the object goes by `object`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub(crate) struct Kept {
     pub hp: Fp,
     pub es: Fp,
-    pub ep: [Fp; ELEMENTS.len()],
+    pub ep: [Fp; ELEMENTS.len() + 1],
     pub max_es_ratio: Fp,
     pub face_to: Vec2,
     pub direction: u8,
     /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
     pub shown_left: bool,
+    pub mount_sample: Option<MountSample>,
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
+    pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
@@ -229,7 +232,7 @@ pub(crate) struct Unit {
     pub aura_attachments: u32,
     /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
-    pub attachments: Vec<Attachment>,
+    pub(super) attachments: Vec<Attachment>,
     pub trait_board: Option<Arc<Blackboard>>,
     pub dummy: bool,
     /// What it finds its targets with, and each part of it in the battle.
@@ -263,9 +266,16 @@ pub(crate) struct Unit {
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
     pub moved: BTreeMap<MountKind, Arc<str>>,
+    /// 26B3108 builds the hooker's list at Awake, not on reuse.
+    pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub skins: Vec<Arc<str>>,
     pub buffs: Buffs,
+    pub sp_showed_buff: Option<BuffId>,
+    pub sp_countdown: bool,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
+    pub dialog_left: Fp,
+    pub dialog_ear: Option<crate::engine::Listener>,
     /// m_stateMachine.
     pub machine: StateMachine,
     /// Why it leaves, once it does: Entity.finishReason.
@@ -296,8 +306,37 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    /// 27BBBF4: re-register at the end of only the selected family lists.
+    pub(crate) fn register_attachment(&mut self, entry: Attachment) {
+        self.attachments.retain_mut(|other| {
+            if other.by == entry.by && other.behaviour == entry.behaviour {
+                other.families &= !entry.families;
+            }
+            other.families != 0
+        });
+        if entry.families != 0 {
+            self.attachments.push(entry);
+        }
+    }
+    /// 27BBEC8 removes this component from all families.
+    pub(crate) fn unregister_attachment(&mut self, by: &AbilityRef, behaviour: Option<usize>) {
+        self.attachments
+            .retain(|e| &e.by != by || e.behaviour != behaviour);
+    }
+    pub(crate) fn attachment(&self, family: Family, index: usize) -> Option<&Attachment> {
+        self.attachments
+            .iter()
+            .filter(|x| x.families & (1 << family as u32) != 0)
+            .nth(index)
+    }
     /// What it leaves in its pool from the place `at`.
     pub fn kept(&self, at: Vec2) -> Kept {
+        let mut skins = self.skins.clone();
+        // 26AF780–84C: OnReset addresses only the current skeleton.
+        if let Some(data) = self.clips.6.as_ref().filter(|d| d.reset) {
+            let index = self.skin_face();
+            skins[index] = data.initial[index].clone();
+        }
         Kept {
             hp: self.hp,
             es: self.es,
@@ -307,7 +346,10 @@ impl Unit {
             direction: self.direction,
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
+            mount_sample: self.mount_sample.clone(),
             moved: self.moved.clone(),
+            animation_pairs: self.animation_pairs.clone(),
+            skins,
             parts: self.parts.clone(),
             object: self.object,
             last: Some((self.side, at)),
@@ -556,11 +598,25 @@ impl Unit {
             attack_hooks: AttackHooks::default(),
             clips: Arc::new(combat.clips.clone()),
             playback: None,
-            mount_sample: None,
+            mount_sample: combat.clips.reset_mounts(kept.mount_sample),
             moved: kept.moved,
+            animation_pairs: kept.animation_pairs,
+            skins: if kept.skins.is_empty() {
+                combat
+                    .clips
+                    .6
+                    .as_ref()
+                    .map_or_else(Vec::new, |s| s.initial.clone())
+            } else {
+                kept.skins
+            },
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
+            sp_showed_buff: None,
+            sp_countdown: false,
             events: EventPool::default(),
+            dialog_left: Fp::from(-1),
+            dialog_ear: None,
             machine: StateMachine::new(),
             finish_reason: None,
             // 2B87378, 2B69F68.
@@ -646,12 +702,34 @@ impl Unit {
     pub(crate) fn body_radius(&self) -> f32 {
         self.body.as_ref().map_or(0., |body| body.radius)
     }
+    fn skin_face(&self) -> usize {
+        if self.skins.len() == 1 {
+            0
+        } else {
+            self.animation_face()
+        }
+    }
+    /// 3217970 tests the active face; 26A64C0 and 26C4D6C then set all faces.
+    #[allow(dead_code, reason = "W1 279")]
+    pub(crate) fn set_spine_skin(&mut self, key: &str, fail_if_unchanged: bool) -> bool {
+        let Some(data) = &self.clips.6 else {
+            return false;
+        };
+        if key.is_empty() || fail_if_unchanged && &*self.skins[self.skin_face()] == key {
+            return false;
+        }
+        let Some(name) = data.keys.iter().find(|k| k.as_ref() == key) else {
+            return false;
+        };
+        self.skins.fill(name.clone());
+        true
+    }
     /// What its animator shows of it.
     pub fn animation_face(&self) -> usize {
         if self.clips.three() && parse_direction(self.face_to, 0.25) == 2 {
             2
         } else {
-            usize::from(self.back)
+            usize::from(self.pose().back)
         }
     }
     fn settled_left(&self) -> bool {
@@ -771,6 +849,7 @@ impl Character {
     pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
     pub(crate) const REBORN: i32 = 10;
+    pub(crate) const DIALOG: i32 = 12;
     pub(crate) const DOZE: i32 = 13;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt

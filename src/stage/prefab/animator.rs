@@ -22,7 +22,7 @@ pub(super) fn still(
     data: &PrefabData,
     bundle: Option<&str>,
 ) -> Checked<Option<(Points, Option<Arc<Mesh>>)>> {
-    let found = h.components.values().find_map(|c| {
+    let found = super::combat::own_animator(h).and_then(|c| {
         let kind = find(STILL_ANIMATORS, short(c.name))?;
         Some((c, kind))
     });

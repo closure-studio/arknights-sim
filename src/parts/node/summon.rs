@@ -5,7 +5,7 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::scheduler::summon::{
     Delayed, FixedSpawn, Grant, Path, RouteSpawn, RuntimeSpawn,
 };
-use crate::engine::{BattleController as B, Fp};
+use crate::engine::{BattleController as B, Fp, Spawn, SpawnResult};
 use crate::entity::BuffData;
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition;
@@ -731,5 +731,132 @@ impl ActionNode for Tile {
             }
         }
         true
+    }
+}
+
+/// SpawnTokenByIdUseAbilitySelector 336DE2C.
+#[derive(Debug)]
+struct OnFoundTiles {
+    source: ActionTargetType,
+    /// The host of the source has the card, not the source itself.
+    via_host: bool,
+    token: String,
+    /// The ability whose selector finds the tiles, and whether the source has it, not whoever has the card.
+    ability: String,
+    own_ability: bool,
+    elsewhere: bool,
+    force: bool,
+    over_traps: bool,
+    limit: bool,
+    keep_state: bool,
+    fails: bool,
+    buff: Option<Arc<BuffData>>,
+}
+pub(in crate::parts) fn on_found_tiles(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Part {
+    // 336DF28: Execute asks for the source only.
+    o.ignore(Unused::Native, &["_targetType"]);
+    let buff = if o.bool("_addBuff")? {
+        let new = o.get("_buffToToken")?.object()?;
+        Some(super::buff::new_buff(o, new, None, site)?)
+    } else {
+        o.ignore(Unused::Native, &["_buffToToken"]);
+        None
+    };
+    let force = o.bool("_force")?;
+    let over_traps = if force {
+        o.ignore(Unused::Native, &["_spawnOnOverlapBuildableTrap"]);
+        false
+    } else {
+        o.bool("_spawnOnOverlapBuildableTrap")?
+    };
+    Ok(Box::new(OnFoundTiles {
+        source: target(o, "_sourceType")?,
+        via_host: o.bool("_useHostAsSpawnTokenHost")?,
+        token: o.string("_tokenId")?.into(),
+        ability: optional_key(o, "_abilityName")?.unwrap_or_default(),
+        own_ability: o.bool("_useSourceAbility")?,
+        elsewhere: o.bool("_exceptSourceRootTile")?,
+        force,
+        over_traps,
+        limit: o.bool("_checkTokenMaxDeployCnt")?,
+        keep_state: o.bool("_dontUpdateCardRespawnState")?,
+        fails: o.bool("_returnIfCreateToken")?,
+        buff,
+    }))
+}
+impl ActionNode for OnFoundTiles {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let source = b.action_target(s, self.source);
+        let Some(source) = source.filter(|&id| b.is_character(id)) else {
+            return false;
+        };
+        let host = if self.via_host {
+            b.fetch_host(source)
+        } else {
+            Some(source)
+        };
+        let Some(host) = host else { return false };
+        let card = b.related_card(host, true);
+        let Some(c) = card.filter(|&c| b.card_data(c).member.character == self.token) else {
+            return false;
+        };
+        if self.limit && b.max_deployed(c) {
+            return !self.fails;
+        }
+        let name = b.board(board).text(super::ABILITY).unwrap_or(&self.ability);
+        if name.is_empty() {
+            return false;
+        }
+        let owner = if self.own_ability { source } else { host };
+        let Some(ability) = b.named_ability(owner, name) else {
+            return !self.fails;
+        };
+        // 336E1F4: a selector of units is none here.
+        let selector = b.ability_selector(&ability);
+        let Some(selector) = selector.filter(|own| b.selector(own).class.finds_tiles()) else {
+            return false;
+        };
+        let mut spawned = false;
+        for at in b.find_tiles(&selector) {
+            if self.elsewhere && b.root_tile(source) == Some(at) {
+                continue;
+            }
+            // 336E5A4.
+            let trap = |id| {
+                let tags = b.character_data(id).token.as_ref().map(|t| &t.filter_tags);
+                tags.is_some_and(|tags| tags.iter().any(|tag| tag == "is_overlap_buildable_trap"))
+            };
+            if !self.force && !b.bottom(at).is_none_or(|id| self.over_traps && trap(id)) {
+                continue;
+            }
+            let p = Spawn {
+                free: true,
+                force: self.force,
+                keep_state: self.keep_state,
+                ..Spawn::default()
+            };
+            let SpawnResult::Succeeded(Some(id)) = b.spawn_card(c, at, 3, p) else {
+                continue;
+            };
+            spawned = true;
+            if let Some(data) = &self.buff {
+                let board = board.expect("the board of a buff that spawns");
+                b.new_buff_from_boards(id, None, data, board, None, None);
+            }
+            if self.limit && b.max_deployed(c) {
+                return true;
+            }
+        }
+        spawned || !self.fails
     }
 }

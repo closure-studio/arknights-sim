@@ -2,7 +2,8 @@
 //! the direction of its deployment.
 use super::BattleController;
 use crate::engine::context::Layer;
-use crate::engine::{BuffEvent, InstanceId};
+use crate::engine::{Arg, BuffEvent, InstanceId, UnitEvent};
+use crate::entity::Marker;
 use crate::math::{DIRECTIONS, Vec2, within};
 
 impl BattleController {
@@ -38,7 +39,7 @@ impl BattleController {
     /// Entity.FaceTo 27B634C, the only way to turn a unit. Without `forced` one that cannot move goes on
     /// looking where it does.
     pub(crate) fn face_to(&mut self, id: InstanceId, to: Vec2, forced: bool, idle: bool) {
-        let guarded = self.guard_front_mix(id);
+        self.guard_front_mix(id);
         let unit = self.unit_mut(id);
         if !forced && (unit.fixed || !unit.can_move()) {
             return;
@@ -46,8 +47,12 @@ impl BattleController {
         let old = unit.animation_face();
         unit.face_to = to;
         self.face_changed(id, to, forced, idle);
-        if guarded {
-            self.guard_front_mix(id);
+        self.sync_animation_face(id, old);
+    }
+
+    /// 26A9044 → 26A92D4: synchronize tracks when the shown face actually changes.
+    pub(in crate::engine) fn sync_animation_face(&mut self, id: InstanceId, old: usize) {
+        if self.guard_front_mix(id) {
             return;
         }
         let unit = self.unit_mut(id);
@@ -72,10 +77,32 @@ impl BattleController {
             // 26B4364–4424 reads the unwrapped Spine track (+0x88), not the baked point clock.
             let time = (p.face.duration > 0.)
                 .then(|| (p.spine.track().time / p.face.duration * face.duration).clamp(0., 1.));
-            p.face = face;
+            let old = std::mem::replace(&mut p.face, face.clone());
             p.start(&unit.clips, index, time);
+            let last = p.spine.track().last;
+            // 2705C20–D04 finishes the old timeline before the new face's points are read.
+            if p.clip.looping && last > p.elapsed {
+                let arg = p.by.clone().map_or(Arg::Nothing, Arg::Ability);
+                for &(when, marker) in old.markers.iter() {
+                    if marker == Marker::Attack && when > last {
+                        self.emit(UnitEvent::Attack, id, arg.clone());
+                        if self
+                            .unit(id)
+                            .playback
+                            .as_ref()
+                            .is_none_or(|p| !std::sync::Arc::ptr_eq(&p.face, &face))
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+            let unit = self.unit_mut(id);
+            let Some(p) = &mut unit.playback else { return };
             p.spine.apply(index, &p.clip, 0.);
             unit.mount_sample = Some(p.mount_sample());
+            // _ForceUpdateAnimation 26B1A48 → 270492C checks the new face at zero delta.
+            self.check_animation_markers(id);
         }
     }
 
@@ -87,15 +114,42 @@ impl BattleController {
 
     /// The setter 27B0660: the buffs of the unit hear of a change before it and after it.
     pub(crate) fn set_direction(&mut self, id: InstanceId, direction: u8) {
-        if self.unit(id).direction == direction {
-            return;
+        self.set_body_direction(id, direction, false);
+    }
+
+    /// 27B69A8: forcing the same direction repeats the virtual notification, not the buff setter.
+    pub(crate) fn set_body_direction(
+        &mut self,
+        id: InstanceId,
+        direction: u8,
+        force: bool,
+    ) -> bool {
+        if self.unit(id).direction != direction {
+            self.raise(BuffEvent::BeforeDirectionChange, id, Layer::default());
+            self.unit_mut(id).direction = direction;
+            self.moved_colliders(id);
+            self.raise(BuffEvent::DirectionChanged, id, Layer::default());
+        } else if !force {
+            return false;
         }
-        self.raise(BuffEvent::BeforeDirectionChange, id, Layer::default());
-        self.unit_mut(id).direction = direction;
-        self.moved_colliders(id);
-        self.unit_mut(id).attack_tiles = [None, None];
-        self.raise(BuffEvent::DirectionChanged, id, Layer::default());
+        // 27C4214 → 2BCF0E0 → 27C4314, before Character.OnDirectionChanged emits 61.
+        if self.borned(id) && self.instance_uid(id) != 0 {
+            self.range_changed(id);
+        }
         self.direction_changed(id);
+        true
+    }
+
+    /// 2B87A74/27B6C8C: the enemy's body policy sees the previous face.
+    #[allow(dead_code, reason = "W1 275")]
+    pub(crate) fn set_body_and_face_direction(&mut self, id: InstanceId, to: Vec2, force: bool) {
+        let dir = if self.is_enemy(id) {
+            self.enemy(id).body_direction(to)
+        } else {
+            crate::entity::parse_direction(to, 0.)
+        };
+        self.set_body_direction(id, dir, force);
+        self.face_to(id, to, force, false);
     }
 
     /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that shows

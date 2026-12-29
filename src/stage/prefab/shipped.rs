@@ -847,14 +847,18 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 29] = [
+const BUILT: [(&str, &str); 34] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
+    ("HarpoonProjectile", "Harpoon"),
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
     ("AdvancedMovementWithRandomBodyOffset", "Movement/Advanced"),
+    ("AmiyaDefaultMovement", "Movement/Amiya"),
+    ("AmiyaS2Movement", "Movement/Amiya"),
+    ("BombdMovement", "Movement/Bombd"),
     ("HarpoonMovement", "Movement/Harpoon"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
@@ -873,6 +877,7 @@ const BUILT: [(&str, &str); 29] = [
     ("ProjectileActionBehaviour", "Adds"),
     ("ScaleableHitBehaviour", "Hits/Scaled"),
     ("ScatteredProjectileHitBehaviour", "Selected/Scattered"),
+    ("SelectorForceHitBehaviour", "Selected/Force"),
     ("SelectorHitBehaviour", "Selected/Plain"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
@@ -880,14 +885,12 @@ const BUILT: [(&str, &str); 29] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 11] = [
+const LATER: [(&str, &[&str]); 9] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
-    ("projectile_chr_chen2_s2", &["SelectorForceHitBehaviour"]),
-    ("projectile_chr_lemuen_s3", &["RootTileSelector"]),
     ("projectile_chr_rosmon_s1", &["AdvancedApplyDamage.$type"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
@@ -1065,6 +1068,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
     let keys = [
+        "projectile_amiya_logic",
+        "projectile_amiya_s2_logic",
+        "projectile_bombd",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
         "projectile_chr_veen_s3",
@@ -1097,6 +1103,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_toolgun",
         "projectile_trap_acarm076",
         "projectile_yuki_s2",
+        "projectile_rope_s1",
+        "projectile_chr_chen2_s2",
+        "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
     ];
@@ -1772,6 +1781,33 @@ fn aura_keeps_its_static_solid_and_ignores_unreset_child_boxes() {
     let loaded = load("sktok_dancdol");
     assert_eq!(loaded.specs.last().unwrap().selector, None);
     assert_eq!(loaded.searches.paths.0, [3733418431832988839_i64.into()]);
+}
+
+/// 3071D04: what an enemy has that is no trigger belongs to its body or to an aura, which has no material.
+#[test]
+fn a_solid_collider_of_an_enemy_is_of_its_body_or_of_an_aura() {
+    const KEY: &str = "enemy_1524_bldkgt";
+    let check = |edit: &dyn Fn(&mut Shipped)| {
+        let mut own = Shipped::open();
+        edit(&mut own);
+        decode_unit(&mut own.prefabs, KEY);
+        let checked = Log::load(|log| own.prefabs.check_unit(log, KEY));
+        checked.map_err(|why| why.to_string())
+    };
+    check(&|_| ()).unwrap();
+    let why = check(&|own| {
+        own.change(AssetKind::Enemy, KEY, |_, record| {
+            let solid = |c: &&mut Value| c[1] == "CircleCollider2D" && c[2][4] == false;
+            record.iter_mut().find(solid).unwrap()[2][3] = json!([0, 5]);
+        })
+    });
+    let why = why.unwrap_err();
+    assert!(
+        why.contains("CircleCollider2D.m_Material: require none"),
+        "{why}"
+    );
+    let why = check(&|own| own.drop(AssetKind::Enemy, KEY, "AuraAbility")).unwrap_err();
+    assert!(why.contains("CircleCollider2D.m_IsTrigger"), "{why}");
 }
 
 /// `projectile_angel` has an offset and no other body, `projectile_yuki_s2` another body without a collider.

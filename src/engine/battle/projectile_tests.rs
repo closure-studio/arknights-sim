@@ -168,6 +168,44 @@ pub(super) fn fire(
 }
 
 #[test]
+fn a_shot_reads_the_baked_socket_and_tweens_in_world_space() {
+    use crate::engine::{Fp, Tween};
+    let data = arrow("test", 1., 5.);
+    let (mut b, a, [enemy, ..]) = super::projectile_rule_tests::field(data.clone());
+    let shot = fire(&mut b, &a, &data, enemy);
+    let id = b.ability_owner(&a);
+    let aim = b.aim_at(id, MountKind(2));
+    let unit = b.unit_mut(id);
+    unit.clips = Shipped::clips("enemy_2037_sygirl");
+    unit.playback = None;
+    unit.mount_sample = None;
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    b.tick_animation(id, 0.);
+    let v = [1., 0., 0.];
+    let [x, y, z] = b.mount_direction(&aim, v).unwrap().unwrap();
+    assert!(x.abs() > 0.94 && y < -0.25 && z > 0.14, "{x} {y} {z}");
+    let [u, ..] = b.mount_vector(&aim, v).unwrap().unwrap();
+    assert!(u / x > 0. && u / x < 1.);
+    assert_eq!(b.mount_direction(&crate::entity::Aim::None, v), Ok(None));
+    let (a, c) = b.stage().map.anchor();
+    let [x, y, z] = b.shot(shot).position;
+    assert_eq!(b.shot_world_position(shot), [x + a, y + c, z]);
+    let start = 0.126789;
+    b.start_tween(
+        Tween::new(Fp::from(0), Fp::from(1), Fp::from(2), move |b, t| {
+            b.set_shot_world_position(shot, [start, t.as_float(), 0.]);
+        })
+        .ease_out_expo(),
+    );
+    let mut copy = b.clone();
+    copy.tick_tweens(Fp::from(1));
+    assert_eq!(copy.shot(shot).position, [start - a, 0.96875 - c, 0.]);
+    assert_eq!(b.shot(shot).position, [start - a, -c, 0.]);
+    copy.tick_tweens(Fp::from(1));
+    assert_eq!(copy.shot(shot).position, [start - a, 1. - c, 0.]);
+}
+
+#[test]
 fn mesh_mount_is_checked_when_the_projectile_reads_it_not_at_cast() {
     let run = super::ability_tests::load("main_01-08", &[]);
     let mut b = super::side_tests::start(run);
@@ -569,6 +607,95 @@ fn an_attack_event_launches_from_the_fresh_muzzle_and_default_refreshes_at_once(
 }
 
 #[test]
+fn a_front_intro_delays_the_attack_and_only_guards_the_missing_back() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    for key in ["char_225_haak", "char_4219_yukari", "char_2012_typhon"] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips(key);
+        let events = brought(&mut b, id, &[UnitEvent::Attack]);
+        b.play_at_speed(id, "Idle", 1.).unwrap();
+        let target = "Attack_Down_Loop";
+        let length = b.clip_time(id, target).unwrap().0;
+        assert_eq!(b.play_at_speed(id, target, 1.), Some(length));
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, "Attack_Down_Begin", "{key}");
+        let intro = play.face.duration;
+        let mut turn = b.clone();
+        turn.face_to(id, (0., 1.), true, false);
+        assert!(turn.game().unwrap().checked_result().is_err());
+        b.tick_animation(id, intro);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, target);
+        assert_eq!(play.elapsed, 0.);
+        assert!(events.lock().unwrap().is_empty());
+        b.tick_animation(id, play.face.markers[0].0 + 0.001);
+        assert_eq!(events.lock().unwrap().len(), 1);
+        b.play_at_speed(id, "Idle", 1.).unwrap();
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, "Attack_Down_End");
+        b.tick_animation(id, play.face.duration);
+        b.face_to(id, (0., 1.), true, false);
+        assert!(b.unit(id).pose().back);
+        assert!(b.game().unwrap().checked_result().is_ok());
+    }
+}
+
+#[test]
+fn a_transition_queues_by_raw_name_even_when_the_key_differs() {
+    for (key, to, via) in [
+        ("enemy_10124_uashld", "Move", "Move_Begin"),
+        ("char_4134_cetsyr", "Stun", "Stun_Begin"),
+        ("char_4193_lemuen", "Idle", "Attack_Down_End"),
+    ] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips(key);
+        let from = if to == "Idle" {
+            "Attack_Down_Loop"
+        } else {
+            "Idle"
+        };
+        b.play_at_speed(id, from, 1.).unwrap();
+        b.play_at_speed(id, to, 1.).unwrap();
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, via, "{key}");
+        let name = play.queued.as_ref().unwrap().faces[0]
+            .as_ref()
+            .unwrap()
+            .name
+            .clone();
+        b.tick_animation(id, play.face.duration);
+        assert_eq!(b.unit(id).playback.as_ref().unwrap().face.name, name);
+    }
+}
+
+#[test]
+fn a_queued_crossfade_shortens_the_intro_but_only_its_entry_blends_mounts() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_1012_skadi2");
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.tick_animation(id, 0.25);
+    b.play_at_speed(id, "Stun", 1.).unwrap();
+    b.tick_animation(id, 0.0625);
+    let unit = b.unit(id);
+    assert_eq!(&*unit.playback.as_ref().unwrap().face.name, "Stun_Begin");
+    assert!(unit.mount_sample.as_ref().unwrap().from.is_some());
+    b.tick_animation(id, 0.8125);
+    assert!(b.unit(id).playback.as_ref().unwrap().queued.is_some());
+    // 1.0 - 0.1: cross the queue delay before the end of the intro.
+    b.tick_animation(id, 0.0625);
+    let unit = b.unit(id);
+    let play = unit.playback.as_ref().unwrap();
+    assert_eq!(&*play.face.name, "Stun");
+    assert_eq!(play.elapsed, 0.9375 - 0.9);
+    assert_eq!(unit.mount_sample.as_ref().unwrap().time, 0.9375);
+    b.tick_animation(id, 0.03125);
+    let sample = b.unit(id).mount_sample.as_ref().unwrap();
+    assert!(sample.from.is_none());
+    assert_eq!(sample.time, 0.03125);
+}
+
+#[test]
 fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
     let (mut b, id) = super::ability_component_tests::owner();
     b.unit_mut(id).clips = Shipped::clips("char_4051_akkord");
@@ -636,6 +763,62 @@ fn replaying_a_loop_keeps_the_track_and_past_markers_even_from_a_callback() {
         b.mount_point(id, MountKind(2)),
         direct.mount_point(id, MountKind(2))
     );
+}
+
+#[test]
+fn a_zero_length_state_pose_is_not_a_missing_clip() {
+    use crate::entity::Character;
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("trap_049_candle");
+    b.request_state(id, Character::BORN);
+    assert_eq!(b.character(id).state(), Character::BORN);
+    assert_eq!(&*b.unit(id).playback.as_ref().unwrap().face.name, "Start");
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(b.character(id).state(), Character::IDLE);
+    b.unit_mut(id).clips = Shipped::clips("token_10012_rosmon_shield");
+    b.request_state(id, Character::STUN);
+    let face = &b.unit(id).playback.as_ref().unwrap().face;
+    assert_eq!((&*face.name, face.duration), ("Idle", 0.));
+}
+
+#[test]
+fn a_face_sync_checks_markers_since_the_previous_application_immediately() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    for (last, count) in [(0.39, 1), (0.41, 0)] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips("char_241_panda");
+        b.face_to(id, (0., -1.), true, false);
+        b.play_at_speed(id, "Attack", 1.).unwrap();
+        let events = brought(&mut b, id, &[UnitEvent::Attack]);
+        b.tick_animation(id, last);
+        b.tick_animation(id, 0.43 - last);
+        assert!(events.lock().unwrap().is_empty());
+        // Front 0.46667, back 0.4. Only a crossing of the latter counts.
+        b.face_to(id, (0., 1.), true, false);
+        assert_eq!(events.lock().unwrap().len(), count);
+        b.tick_animation(id, 0.1);
+        assert_eq!(events.lock().unwrap().len(), count);
+    }
+}
+
+#[test]
+fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_391_rosmon");
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Skill_3_Loop", 1.).unwrap();
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    b.tick_animation(id, 0.02);
+    b.tick_animation(id, 0.02);
+    assert_eq!(events.lock().unwrap().len(), 1);
+    // Front 4s -> back 1s: 0.01 < animationLast 0.02 < attack 0.03333.
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(events.lock().unwrap().len(), 2);
+    b.tick_animation(id, 0.03);
+    assert_eq!(events.lock().unwrap().len(), 3);
 }
 
 #[test]

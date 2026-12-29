@@ -43,7 +43,11 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
     let mut mode = 0;
     let mut enemy_switch = false;
     if base.data.declares("_dynamicBuffs") {
-        mode = row.whole("_modeIndex")? as usize;
+        if base.name == "Torappu.Battle.DynamicBuffTileFixed" {
+            row.ignore(Unused::Native, &["_modeIndex"]);
+        } else {
+            mode = row.whole("_modeIndex")? as usize;
+        }
         row.each("_dynamicBuffs", &mut |m| {
             let mut list = vec![];
             m.each("buffs", &mut |v| {
@@ -190,6 +194,69 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             grants,
         })
     })
+}
+
+#[test]
+fn w2_r3_dhsbr_adds_extra_pollution_over_time_only_with_the_manager() {
+    use crate::engine::{Blackboard, BlackboardValue as V, Buff, action::BUFF, edited_neighbours};
+    use crate::parts::env::{Env, pollute::POLLUTED};
+    use crate::read::Log;
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let kind = AssetKind::EnvSystem;
+    p.scripts(&Log::default(), kind, POLLUTED).unwrap();
+    let row = p.records.get_mut(&kind).unwrap().get_mut(POLLUTED).unwrap();
+    let Part::Scripts(scripts) = &mut row.loaded.get_mut().unwrap().as_mut().unwrap().part else {
+        unreachable!()
+    };
+    // Test the manager without the unrelated per-unit buff executor.
+    scripts.retain(|c| c.name != "EnvActionToUnit");
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let env = Log::load(|log| {
+        Env::read(
+            (&data, &p, &mut Default::default()),
+            log,
+            POLLUTED,
+            Blackboard::default(),
+        )
+    })
+    .unwrap();
+    let mut lists = vec![];
+    let (mut b, id, _) = edited_neighbours(|run| {
+        lists = shipped::scheduler_nodes(
+            &[("Act31SideDeathPolluteTile", "enemy_dhsbr_passive[to_block]")],
+            run,
+        );
+        Arc::make_mut(&mut run.stage.effects)
+            .env
+            .push(Arc::new(env));
+    });
+    let mut s = b.snapshot();
+    s.buff = b
+        .add_buff(
+            id,
+            Some(id),
+            Buff {
+                key: "death".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    let mut bb = Blackboard::default();
+    bb.put("extra_value", V::Number(2.));
+    let board = b.boards.insert(bb);
+    let at = b.root_tile(id).unwrap();
+    let mut absent = b.clone();
+    absent.remove_env(POLLUTED);
+    assert!(!absent.run_actions(&lists[0], Some(&board), BUFF, &mut s));
+    assert!(b.run_actions(&lists[0], Some(&board), BUFF, &mut s));
+    for value in [0, 1, 2, 2] {
+        assert_eq!(b.water_value(at, true), Some(value));
+        for _ in 0..7 {
+            b.on_tick(|_, _| {});
+        }
+    }
 }
 
 #[test]

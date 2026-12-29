@@ -79,6 +79,8 @@ fn read_elsewhere(name: &str) -> bool {
     NATIVE.contains(&name)
         || name.ends_with("Collider2D")
         || name == "Torappu.Battle.CircleColliderOverlapFixed"
+        // 2B49374: a disabled search, not a behaviour of the projectile (29E8D20).
+        || name == "Torappu.Battle.NeverTrigger"
         || !name.starts_with(PARTS) && (modes::is_range(name) || modes::is_selector(name))
         || name.strip_prefix("Torappu.Battle.").is_some_and(validates)
 }
@@ -137,7 +139,23 @@ fn read(
             );
             continue;
         }
-        if c.name == "Torappu.Battle.Projectiles.AdvancedMovementWithRandomBodyOffset" {
+        if matches!(
+            c.name,
+            "Torappu.Battle.Projectiles.AmiyaDefaultMovement"
+                | "Torappu.Battle.Projectiles.AmiyaS2Movement"
+        ) {
+            f.check(
+                by.within.is_none(),
+                short(c.name),
+                Projectiles("require a launch mount, not a parent projectile position"),
+            );
+        }
+        if matches!(
+            c.name,
+            "Torappu.Battle.Projectiles.AdvancedMovementWithRandomBodyOffset"
+                | "Torappu.Battle.Projectiles.AmiyaS2Movement"
+                | "Torappu.Battle.Projectiles.BombdMovement"
+        ) {
             path.check(
                 visual(body),
                 "_bodyTransform",

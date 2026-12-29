@@ -234,8 +234,11 @@ impl BattleController {
         {
             return;
         }
-        let ready = |kind| self.channel(id, kind).is_none_or(|a| self.ready(&a));
-        if !ready(Channel::Attack) || !ready(Channel::Combat) {
+        // 2B6BD28/DA4: neither an override nor a disabled combat slot adds a readiness gate.
+        let ready = |kind| self.channel(id, kind).is_some_and(|a| self.ready(&a));
+        if self.has_channel(id, Channel::Attack) && !ready(Channel::Attack)
+            || self.has_combat(id) && !ready(Channel::Combat)
+        {
             return;
         }
         let found = match self.skill_trigger(id) {

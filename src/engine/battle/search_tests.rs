@@ -371,6 +371,31 @@ fn a_query_asks_again_only_for_whom_it_has_not_taken() {
     assert_eq!(*asked, [first, first, second, second]);
 }
 
+#[test]
+fn a_tile_queries_the_physical_range_without_a_selector_but_still_checks_the_side() {
+    let (mut b, operator, [first, second]) = field([(5., 3.), (5., 4.)]);
+    let shape = Shape::Box {
+        center: (0., 0.5),
+        size: (0.5, 2.),
+    };
+    let class = Arc::new(Second::default());
+    let finder = Finder::new(class.clone(), vec![shape, shape]);
+    let s = finder.give(&mut b, operator);
+    let options = b.selector(&s).options.clone().unwrap();
+    let data = b.unit(operator).searches.ranges.last().unwrap().clone();
+    let range = b.make_free_range(data);
+    b.reset_range(&range, &finder.options, &finder.board);
+    let ask = crate::engine::Ask {
+        options: &options,
+        by: None,
+    };
+    assert_eq!(
+        b.find_in_range(&range, (5., 3.), &ask).unwrap(),
+        [first, second]
+    );
+    assert!(class.0.lock().unwrap().is_empty());
+}
+
 fn birth_effects(b: &BattleController, source: u32) -> Vec<(u32, u32)> {
     b.trace()
         .unwrap()
@@ -893,6 +918,28 @@ fn selector_excludes_until_the_explicit_clear() {
 }
 
 #[test]
+fn body_turns_announce_the_range_before_the_character_direction() {
+    use crate::engine::BattleEvent::{CharacterDirectionChanged, RangeChanged};
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    for (event, n) in [(RangeChanged, 42), (CharacterDirectionChanged, 61)] {
+        let seen = events.clone();
+        let listen: crate::engine::Listener = Arc::new(move |_, (who, _)| {
+            if who == Some(id) {
+                seen.lock().unwrap().push(n);
+            }
+        });
+        b.events.listen(event, false, &listen);
+    }
+    let dir = (b.unit(id).direction + 1) % 4;
+    b.set_direction(id, dir);
+    b.set_direction(id, dir);
+    assert_eq!(*events.lock().unwrap(), [42, 61]);
+    b.set_body_and_face_direction(id, crate::math::DIRECTIONS[dir as usize], true);
+    assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
+}
+
+#[test]
 fn direction_rebuilds_world_grids_only_for_the_owner() {
     let (mut b, id, [other, ..]) = field([(5., 4.), (5., 3.5)]);
     let mut finder = Finder::all("DminonS3Range", json!({"_includeAnchorItself":true}));
@@ -1063,6 +1110,24 @@ fn frozen_and_turning_ranges_keep_their_own_origins() {
 }
 
 #[test]
+fn a_selector_keeps_its_own_position_when_queried_elsewhere() {
+    let (mut b, owner, _) = field([(0., 0.); 2]);
+    let mut searches = Searches::default();
+    let (key, targeting) = Finder::circle(2., json!({})).add(&mut searches);
+    for (frame, _) in Arc::make_mut(searches.ranges[0].frames.as_mut().unwrap()) {
+        frame.origin = (0.25, -0.5);
+    }
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let s = b.unit(owner).selectors[key.0].clone();
+    b.reset_selector(&s, &targeting, None);
+    b.set_direction(owner, 0);
+    b.find_targets_at(&s, (0., 0.), None);
+    let [x, y, _] = b.root_position(owner);
+    assert_eq!(b.selector_position(&s), Some((x + 0.25, y - 0.5)));
+}
+
+#[test]
 fn borrowed_geometry_preserves_the_callers_options() {
     let (mut b, owner, [enemy, _]) = field([(5., 4.), (1., 1.)]);
     let mut finder = Finder::circle(2., json!({}));
@@ -1084,7 +1149,18 @@ fn borrowed_geometry_preserves_the_callers_options() {
     assert!(!first.is_empty());
     assert_eq!(first, b.attack_range_tiles(owner, false));
     b.set_direction(owner, 1);
-    assert_eq!(b.unit(owner).attack_tiles, [None, None]);
+    // 29CD1CC reads both lists synchronously. A circle covers the same cells after a turn.
+    let row = b
+        .attack_ranges()
+        .iter()
+        .find(|row| row.id == owner)
+        .unwrap();
+    assert_eq!(row.current, first);
+    assert_eq!(row.origin, first);
+    assert_eq!(
+        b.unit(owner).attack_tiles,
+        [Some(first.clone()), Some(first)]
+    );
 }
 
 #[test]

@@ -370,6 +370,21 @@ fn link(r: &mut Row<'_>) -> Result<Link> {
         spares_invincible: r.truth("_dontHitInvincibleTarget")?,
     })
 }
+pub(in crate::parts) fn harpoon_projectile(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    let delay = r.time("WAIT_CHECK_HIGNLAND")?;
+    Ok(Arc::new(super::pull::Harpoon {
+        base: link(r)?,
+        level: r.whole("_pullForceLevel")?,
+        offset: r.real("_pullSourceOffset")?,
+        ends: r.truth("_stopAfterPulledBack")?,
+        ignores_mass: r.truth("_ignoreTargetMess")?,
+        highland: r.truth("_stopWhenCollideWithHighLand")?.then_some(delay),
+        ignores_block: r.truth("_notInfluencedByBlock")?,
+        from_board: r.truth("_pullToPosInBB")?,
+        forces: r.pull_forces()?,
+    }))
+}
+
 pub(in crate::parts) fn net(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
     Ok(Arc::new(Net {
         base: link(r)?,
@@ -428,6 +443,36 @@ pub(in crate::parts) fn random_body(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     r.flags(Projectiles, &[("_moveType", 1)]);
     r.vector("_randomRange", &["x", "y", "z"])?;
     advanced(r)
+}
+
+pub(in crate::parts) fn amiya(r: &mut Row<'_>, s2: bool) -> Result<Arc<dyn ProjectilePart>> {
+    if s2 {
+        // 2ED64F8: the prefab reader requires a visual-only body.
+        r.ignore(Unused::Battle, &["_yAnimateOffset", "_yAnimateSpeed"]);
+    }
+    let time = r.real("_time")?;
+    r.check(
+        time > 0.,
+        "_time",
+        Projectiles("require positive tracking time"),
+    );
+    let kind = super::movement::Amiya {
+        s2,
+        time,
+        duration: crate::engine::Fp::from_float(r.time("_startDuration")?),
+        distance: r.real("_startDistance")?,
+        z: r.real("_zOffset")?,
+    };
+    r.movement(kind)
+}
+
+pub(in crate::parts) fn bombd(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::Bombd {
+        base: r.advanced()?,
+        time: r.real("_fallingTime")?,
+        speed: r.real("_fallingSpeed")?,
+    };
+    r.movement(kind)
 }
 
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
@@ -547,23 +592,45 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
             ("_finishIfNoTarget", 0),
         ],
     );
-    r.unset(
-        Projectiles,
-        &["_rangeToLoad", "_freeJumpValidator", "_atkScaleUpValidator"],
-    );
+    r.unset(Projectiles, &["_freeJumpValidator", "_atkScaleUpValidator"]);
+    let mut own = r.choice(false)?;
+    r.below("_rangeToLoad", &mut |ptr| {
+        let file = ptr.whole("m_FileID")?;
+        let path = ptr.wide("m_PathID")?;
+        let range = own.search.as_ref().and_then(|s| s.range.as_ref());
+        if file != 0 || path != 0 && range.is_none_or(|r| r.path != path.into()) {
+            return Err(ptr.reject(
+                "m_PathID",
+                Projectiles("require the selector's own range or null"),
+            ));
+        }
+        // 2E9E6A0: the chain's own reset always applies range_scale.
+        if path != 0 {
+            if own.resets_range {
+                return Err(ptr.reject("m_PathID", Projectiles("require only one range reset")));
+            }
+            own.resets_range = true;
+            own.ignores_scale = false;
+        }
+        Ok(())
+    })?;
     r.ignore(
         Unused::Battle,
         &["_playChainEffectAndAudioAfterSelectTarget"],
     );
-    let chain = selector::Chain {
+    let kind = selector::Chain {
         factor: r.real("_atkScale")?,
         prefix: r.truth("_useChainPrefix")?,
     };
-    r.selects(chain, false)
+    Ok(Arc::new(Selected { own, kind }))
 }
 
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
+}
+pub(in crate::parts) fn force_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let force = r.truth("_forceHit")?;
+    r.selects(selector::Force(force), false)
 }
 pub(in crate::parts) fn tiles(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let below = r.truth("_onlyInputPos")?;

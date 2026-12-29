@@ -11,6 +11,8 @@ use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
 use crate::read::Rule::Scope;
 
 #[cfg(test)]
+mod r3_w3;
+#[cfg(test)]
 mod w3_tests;
 
 /// A selector of a prefab with the range beside it.
@@ -144,7 +146,10 @@ fn read_selector(
     let component = path_id.and_then(|id| h.components.get(h.ids.get(&id)?));
     let component =
         component.ok_or_else(|| f.reject("class", Data("require a selector of this prefab")))?;
-    let name = short(component.name);
+    let name = match component.name {
+        "Torappu.Battle.Tiles.RootTileSelector" => "Tiles.RootTileSelector",
+        other => short(other),
+    };
     let read = find(SELECTORS, name).ok_or_else(|| f.reject(name, Scope("not registered")))?;
     awakes(f, h, component.owner);
     let d = &component.data;
@@ -155,6 +160,13 @@ fn read_selector(
             "_maxTargetModifier",
             Scope("require a chain without a target count modifier"),
         ));
+    }
+    if name == "ChainedSelectorWithFilter" {
+        for field in ["_freeJumpValidator", "_extraValidator"] {
+            if ability::reference(f, h, d, field)?.is_some() {
+                return Err(f.reject(field, Scope("require a chain without jump validators")));
+            }
+        }
     }
     let mut class = read(&mut Raw(f, d))?;
     if d.declares("_validatorFilterSettings") {
@@ -187,6 +199,35 @@ fn read_selector(
         });
     }
     let mut children = Vec::new();
+    if name == "TargetRootTileSelector" {
+        if h.components
+            .values()
+            .any(|c| c.owner == 0 && c.data.declares("_actionController"))
+        {
+            return Err(f.reject(
+                name,
+                Scope("require the selector transform on a unit, not a projectile"),
+            ));
+        }
+        let child = ability::reference(f, h, d, "_selector")?
+            .and_then(|k| h.components.get(&k))
+            .ok_or_else(|| f.reject("_selector", Data("require a local selector")))?;
+        if child.id == component.id || stack.contains(&child.id) {
+            return Err(f.reject(
+                "_selector",
+                Data("require acyclic local selector references"),
+            ));
+        }
+        stack.push(component.id);
+        children.push(read_selector(
+            &f.below("_selector."),
+            h,
+            Some(child.id),
+            d.is("_selectorIsTile", 1),
+            stack,
+        )?);
+        stack.pop();
+    }
     for field in ["_rangeSelectorsList", "_selectorGroup"]
         .into_iter()
         .filter(|&key| d.declares(key))
@@ -244,6 +285,8 @@ fn read_selector(
             | "InputTargetOnlySelector"
             | "EmptyRangeSelector"
             | "ChainedSelector"
+            | "ChainedSelectorWithFilter"
+            | "BlockedRandomSelector"
             | "RandomSelector"
     );
     let ranged = !d.declares("_rangeSelectorsList")

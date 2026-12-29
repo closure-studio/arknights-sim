@@ -649,6 +649,7 @@ pub(super) fn card_talent(name: &str, fields: serde_json::Value) -> crate::entit
     }
     data.board = Arc::new(board);
     TalentSpec {
+        key: name.into(),
         path: 0.into(),
         class,
         ability: None,
@@ -931,5 +932,6 @@ fn hidden_preset_alias_does_not_draw_or_withdraw_a_replacement() {
 }
 
 mod assembled;
+mod host;
 mod placement;
 mod stock;

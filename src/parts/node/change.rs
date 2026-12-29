@@ -596,7 +596,7 @@ fn attribute(node: &mut Object<'_>) -> Result<Attribute> {
     // As in `add_buff`, an end animation could start before the event of its attack.
     attribute_field(node.get("_attributeType")?)
 }
-fn attribute_field(field: crate::read::Field<'_>) -> Result<Attribute> {
+pub(super) fn attribute_field(field: crate::read::Field<'_>) -> Result<Attribute> {
     let name = field.string()?;
     let named = |row: &&AttributeRow| row.name.eq_ignore_ascii_case(name);
     let row = ATTRIBUTES.iter().find(named);

@@ -4,10 +4,109 @@ use crate::engine::{
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
+use crate::entity::AnimationChange;
 use crate::parts::effect::{FILE, Index};
 use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
+
+#[derive(Debug)]
+enum Animator {
+    Replace(Target, Option<AnimationChange>),
+    Skin(Target, String, bool),
+}
+
+pub(in crate::parts) fn replace_pairs(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    use crate::engine::buff_event::Aims;
+    let who = target(o, "_target")?;
+    let overwrite = o.bool("_isOverwrite")?;
+    let pairs = crate::read::every(o.get("_replaceAnimPairs")?.indexed()?.map(|field| {
+        let mut row = field.object()?;
+        let keys = [
+            row.string("fromAnimKey")?.into(),
+            row.string("toAnimKey")?.into(),
+        ];
+        row.close();
+        Ok(keys)
+    }))?;
+    let mode = if o.bool("_modifyCurrentMode")? {
+        o.ignore(Unused::Native, &["_modeIndex"]);
+        None
+    } else {
+        let Ok(i) = usize::try_from(o.int("_modeIndex")?) else {
+            return Ok(Box::new(Animator::Replace(who, None)));
+        };
+        Some(i)
+    };
+    // 33530C0: all possible destinations must be checked against the receiving unit at load.
+    let own =
+        who == Target::BuffOwner || who == Target::Target && site.event.row().aims == Aims::Owner;
+    if !site.to.own || !own {
+        return Err(o.reject(
+            "_target",
+            Data("require animation changes on the loaded unit"),
+        ));
+    }
+    let change = AnimationChange {
+        mode,
+        pairs,
+        overwrite,
+    };
+    site.t
+        .animation
+        .as_mut()
+        .ok_or_else(|| {
+            o.reject(
+                "_replaceAnimPairs",
+                Data("require unit animation preflight"),
+            )
+        })?
+        .changes
+        .push(change.clone());
+    Ok(Box::new(Animator::Replace(who, Some(change))))
+}
+
+pub(in crate::parts) fn skin(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Animator::Skin(
+        target(o, "_target")?,
+        o.string("_skinKey")?.into(),
+        o.bool("_failIfUnchanged")?,
+    )))
+}
+
+impl ActionNode for Animator {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Self::Replace(who, _) | Self::Skin(who, ..)) = self;
+        let Some(id) = b
+            .action_target(s, *who)
+            .filter(|&id| b.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        match self {
+            Self::Replace(_, change) => change
+                .as_ref()
+                .is_some_and(|c| b.change_animation_pairs(id, c)),
+            Self::Skin(_, key, fail) => b.unit_mut(id).set_spine_skin(key, *fail),
+        }
+    }
+}
 
 #[derive(Debug)]
 enum Where {
@@ -128,6 +227,38 @@ pub(in crate::parts) fn finish(
 ) -> Result<Box<dyn ActionNode>> {
     let at = Where::Finish(coords(o)?, target(o, "_targetType")?);
     read(o, site, at)
+}
+/// ShakeCamera 333B4EC, of which a run keeps only whether the next node comes.
+#[derive(Debug)]
+struct Shake {
+    without_source: bool,
+}
+pub(in crate::parts) fn shake(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    o.ignore(
+        Unused::Battle,
+        &["_duration", "_strength", "_vibrato", "_randomness"],
+    );
+    Ok(Box::new(Shake {
+        without_source: o.bool("_allowNoSource")?,
+    }))
+}
+impl ActionNode for Shake {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        _: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        s.source.is_some() || self.without_source
+    }
 }
 impl ActionNode for Create {
     fn allowed_source(&self) -> SourceType {

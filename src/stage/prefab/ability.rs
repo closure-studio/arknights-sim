@@ -315,7 +315,9 @@ impl Components {
                         &f.below("_selector."),
                         h,
                         Some(component.id),
-                        built.as_ref().is_ok_and(|class| class.targets_tiles()),
+                        // Only the nodes of others ask an EmptyAbility what it finds (336E1F4).
+                        name == "EmptyAbility" && component.name.ends_with("TileSelector")
+                            || built.as_ref().is_ok_and(|class| class.targets_tiles()),
                     )
                 })
                 .transpose()?;
@@ -436,6 +438,7 @@ impl Row<'_, '_, '_> {
             signal: self.raw().word("_overrideSignalId")?.map(Arc::from),
             interrupt_on_detach: self.raw().truth("_interruptAbilityOnDetach")?,
             passive_on_dummy: self.raw().truth("_attachPassiveBuffsOnDummy")?,
+            standard: self.c.data.declares("_ignoreIfOwnerDead"),
             ignore_dead: self.raw().truth("_ignoreIfOwnerDead")?,
             force_harm: self.raw().truth("_forceAsDmgOrHealAbility")?,
             passive: self.passive.clone(),
@@ -517,6 +520,28 @@ impl AbilityRow for Row<'_, '_, '_> {
         ends: &[Arc<str>],
         timed: bool,
     ) {
+        if let Some(plan) = self
+            .sources
+            .templates
+            .as_deref_mut()
+            .and_then(|t| t.animation.as_mut())
+        {
+            let h = self.sources.hierarchy;
+            let host = &h.components[&h.ids[&self.ability]];
+            let mounts = super::combat::shot_mounts(&host.data);
+            let emit = class(self.c) == Some("AnimationEmitBehaviour");
+            for key in keys
+                .iter()
+                .map(|(_, key)| *key)
+                .chain(ends)
+                .filter(|k| !k.is_empty())
+            {
+                plan.mounts.entry(key.clone()).or_default().extend(&mounts);
+                if emit {
+                    plan.emitted.insert(key.clone());
+                }
+            }
+        }
         let Some(clips) = self.sources.clips else {
             return;
         };

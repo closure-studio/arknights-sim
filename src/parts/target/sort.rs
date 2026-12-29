@@ -18,6 +18,17 @@ pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Referen
 pub(in crate::parts) fn newest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     plain(Fp::default() - b.unit(id).created)
 }
+pub(in crate::parts) fn hp_then_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: hp_ratio(b, id),
+        ..newest(b, id, source)?
+    })
+}
+
 /// KALSIT_M3_SELECTOR 2B0AA6C: linked, same uid and the id on the trait board all get priority zero.
 pub(in crate::parts) fn linked_hp(
     b: &mut BattleController,
@@ -64,9 +75,52 @@ pub(in crate::parts) fn hp_ratio_not_full_asc(
     ratio.below(Fp::from(1)).then(|| plain(ratio)).flatten()
 }
 
+/// 2B08888: HP is the prior weight, and a recovering gauge counts as full.
+pub(in crate::parts) fn hp_then_ep(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    let prior = hp_ratio(b, id);
+    let max = b.max_ep(id);
+    let ep = &b.unit(id).ep;
+    let weight = if ep.recovering { max } else { ep.minimum(max) };
+    (prior.below(Fp::from(1)) || weight.below(max)).then_some(Weights { prior, weight })
+}
+
 fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     let weight = -battle.hatred(id);
     Some(Weights { prior, weight })
+}
+
+pub(in crate::parts) fn hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).hp)
+}
+pub(in crate::parts) fn hp_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, b.unit(id).hp)
+}
+pub(in crate::parts) fn max_hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).max_hp())
+}
+pub(in crate::parts) fn hp_ratio_des(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, -hp_ratio(b, id))
+}
+
+/// 2B058D8: the cross product also vanishes behind the owner.
+pub(in crate::parts) fn on_axis(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let owner = source.id?;
+    let (a, c) = (b.grid(owner), b.grid(id));
+    let (x, y) = (a.col - c.col, a.row - c.row);
+    let mut distance = x.abs() + y.abs();
+    let (dy, dx) = crate::stage::map::FOUR[b.unit(owner).direction as usize];
+    if dx * y == dy * x {
+        distance -= (10 + b.unit(id).taunt()) * 1000;
+    }
+    by_hatred(b, id, Fp::from(distance))
 }
 
 /// HATRED_DES 2B04A04.
@@ -126,6 +180,58 @@ pub(in crate::parts) fn def_asc(
     by_hatred(battle, id, battle.unit(id).get(Attribute::Def))
 }
 
+pub(in crate::parts) fn atk_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).atk())
+}
+
+pub(in crate::parts) fn unblocked(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(b.in_combat(id))))
+}
+
+pub(in crate::parts) fn elite(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    let preferred = b.is_enemy(id) && matches!(b.enemy(id).level_type, 1 | 2);
+    by_hatred(b, id, Fp::from(i32::from(!preferred)))
+}
+
+pub(super) fn sleeping(b: &BattleController, id: InstanceId) -> bool {
+    // 270063C: SLEEPING (combo 0) includes nightmares, unlike a single flag.
+    b.unit(id).attributes.flags.combo(1, false)
+}
+
+pub(in crate::parts) fn sleeping_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(!sleeping(b, id))))
+}
+
+pub(in crate::parts) fn sleeping_mass(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let mut weights = mass_des(b, id, source)?;
+    if sleeping(b, id) {
+        // 2B08F70, 2B0C5B8: an offset, not a separate sort key.
+        weights.prior = weights.prior - Fp::from(1000);
+    }
+    Some(weights)
+}
+
+pub(in crate::parts) fn resistable(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    // 27557AC locks listed entries, not just enabled ones.
+    let buffs = &b.unit(id).buffs;
+    if !buffs.listed().any(|uid| buffs.resistable(uid)) {
+        return None;
+    }
+    hp_ratio_not_full_asc(b, id, source)
+}
+
 /// BLOCK_CNT_NO_ZERO_DIST_TO_SOURCE_ASC 2B09E40 checks capacity, not current occupancy.
 pub(in crate::parts) fn nearest_blocker(
     battle: &mut BattleController,
@@ -147,6 +253,39 @@ pub(in crate::parts) fn dist_to_source_asc(
     let (x, y) = source.at;
     let [a, b, _] = battle.root_position(id);
     plain(Fp::from_float((x - a) * (x - a) + (y - b) * (y - b)))
+}
+
+pub(in crate::parts) fn farthest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    plain(-dist_to_source_asc(b, id, source)?.weight)
+}
+
+pub(in crate::parts) fn forward(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let (dx, dy) = crate::math::DIRECTIONS[b.unit(source.id?).direction as usize];
+    let [x, y, _] = b.root_position(id);
+    let dot = dx * (x - source.at.0) + dy * (y - source.at.1);
+    if dot < -crate::math::EPS {
+        return None;
+    }
+    plain(Fp::from_float(dot))
+}
+
+pub(in crate::parts) fn wounded_random(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    // 2B06F58 draws even for a full-health candidate.
+    let weights = random(b, id, source);
+    hp_ratio_not_full_asc(b, id, source)?;
+    weights
 }
 
 /// RANDOM 2B05E18: one draw of `randomImp` for each candidate, be it the only one.

@@ -155,6 +155,13 @@ impl Shots<'_> {
                 if let Some(key) = key {
                     self.buff(log, data, key, names)?;
                 }
+                // StealAttributeAbility has the names of its buffs in its code; the templates are the same for every
+                // attribute.
+                if members.contains_key("_stealOnceBBKey") {
+                    for key in crate::parts::ability::steal::buffs("def") {
+                        self.buff(log, data, &key, names)?;
+                    }
+                }
                 members.values().collect()
             }
             Value::Array(values) => values.iter().collect(),

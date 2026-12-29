@@ -116,6 +116,7 @@ pub(super) fn talent(
 ) -> crate::entity::TalentSpec {
     let data = assignment();
     crate::entity::TalentSpec {
+        key: Default::default(),
         path: 0.into(),
         class: Arc::new(crate::parts::talent::Ordinary),
         ability: Some(key),
@@ -171,6 +172,7 @@ pub(super) fn spec(class: impl AbilityClass + 'static) -> AbilitySpec {
             prefix: "".into(),
             signal: None,
             interrupt_on_detach: false,
+            standard: true,
             ignore_dead: false,
             passive_on_dummy: false,
             force_harm: false,
@@ -190,6 +192,18 @@ pub(super) fn install(b: &mut BattleController, id: InstanceId, spec: AbilitySpe
     a
 }
 /// 2689A08
+#[test]
+fn locked_targets_distinguish_an_empty_standard_cast_from_a_nonstandard_one() {
+    let (mut b, id) = owner();
+    let a = install(&mut b, id, spec(animated()));
+    assert_eq!(b.ability(&a).locked_targets(), Some([].as_slice()));
+    let ptr = ObjectPtr::new(&b, id);
+    b.ability_mut(&a).cast.targets.extend([ptr, ptr]);
+    assert_eq!(b.ability(&a).locked_targets(), Some([ptr, ptr].as_slice()));
+    Arc::make_mut(&mut b.ability_mut(&a).meta).standard = false;
+    assert_eq!(b.ability(&a).locked_targets(), None);
+}
+
 #[test]
 fn an_own_signal_stands_behind_the_given_one() {
     let (mut b, id) = owner();
@@ -425,12 +439,12 @@ fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
     use crate::entity::{Animation, Graphic, Marker, MountKind, MountTrack, Timeline, Track};
     let (mut b, id) = owner();
     let aim = b.aim_at(id, MountKind::HIT);
-    let timeline = Arc::new(Timeline {
-        name: Default::default(),
-        duration: 1.,
-        markers: vec![(0.25, Marker::Start), (0.75, Marker::End)].into(),
-    });
     for (name, y) in [("first", 1.), ("next", 4.)] {
+        let timeline = Arc::new(Timeline {
+            name: name.into(),
+            duration: 1.,
+            markers: vec![(0.25, Marker::Start), (0.75, Marker::End)].into(),
+        });
         let track = Arc::new(Track::new(1, vec![[0., y, 0.], [0., y + 1., 0.]]));
         let mount = MountTrack {
             graphic: Graphic::upright([1.; 3]),
@@ -509,6 +523,15 @@ fn face_changes_sync_progress_and_the_first_live_hook_wins() {
     let active = |b: &BattleController| b.unit(id).playback.as_ref().unwrap().face.clone();
     assert_eq!(active(&b).markers[0].0, 2. / 30.);
     b.tick_animation(id, 2. / 30.);
+    let mut replay = b.clone();
+    let clock = |b: &BattleController| {
+        let p = b.unit(id).playback.as_ref().unwrap();
+        (p.elapsed, p.next)
+    };
+    assert!(replay.play_animation(id, "base", false));
+    assert_eq!(clock(&replay), clock(&b));
+    assert!(replay.play_animation(id, "base", true));
+    assert_eq!(clock(&replay), (0., 0));
     let mut fork = b.clone();
     fork.face_to(id, (0., -1.), true, false);
     assert_eq!(fork.clip_time(id, "base").unwrap().0, 9. / 30.);
@@ -1087,7 +1110,8 @@ fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remaind
         *check.lock().unwrap() = true;
         b.set_direction(id, (direction + 1) % 4);
     });
-    b.events.listen(BattleEvent::RangeChanged, false, &cb);
+    // Only the notification from the mode itself should turn the unit, not the turn back.
+    b.events.listen(BattleEvent::RangeChanged, true, &cb);
     assert!(b.switch_ability_mode(id, index, false, false, false));
     assert!(*seen.lock().unwrap());
     assert_eq!(b.unit(id).direction, direction);
@@ -1743,6 +1767,35 @@ fn blocking_operator() -> (BattleController, InstanceId, AbilityRef) {
     b.unit_mut(id).modes[0].combat = Some(combat.clone());
     b.hold(id, &[enemy]);
     (b, id, combat)
+}
+
+#[test]
+fn combat_skips_an_invincible_blockee_without_unblocking_it() {
+    use crate::entity::{Flag, Provider};
+    let (mut b, id, _) = blocking_operator();
+    let first = b.combat_target(id).unwrap();
+    b.give_flags(first, Provider::State, &[Flag::Invincible], true);
+    assert_eq!(b.combat_target(id), None);
+    assert_eq!(b.blocked_by(id), [first]);
+    b.give_flags(first, Provider::State, &[Flag::Invincible], false);
+    assert_eq!(b.combat_target(id), Some(first));
+}
+
+#[test]
+fn combat_passes_the_target_it_had_before_the_attack_hook() {
+    let (mut b, id, _) = blocking_operator();
+    let target = b.combat_target(id).unwrap();
+    let mut action = animated();
+    action.source = TargetSource::Input;
+    action.include = true;
+    let combat = install(&mut b, id, spec(action));
+    b.unit_mut(id).modes[0].combat = Some(combat.clone());
+    let release: Listener = Arc::new(move |b, _| b.hold(id, &[]));
+    b.events
+        .listen(BattleEvent::CharacterAtkOrCbt, false, &release);
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(b.combat_target(id), None);
+    assert_eq!(b.input_target(&combat), Some(target));
 }
 
 #[test]

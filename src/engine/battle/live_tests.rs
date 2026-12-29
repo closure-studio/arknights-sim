@@ -302,6 +302,42 @@ static INDEXED: LazyLock<PrefabData> = LazyLock::new(|| {
     p
 });
 #[test]
+fn a_buff_effect_is_created_once_until_its_last_release() {
+    let (mut b, id) = owner();
+    let give = |b: &mut B, key: &str, instant: bool| {
+        let mut given = super::buff_service_tests::alone("shown");
+        given.edit().template = None;
+        if instant {
+            given = given.lasts(0.);
+        }
+        b.create_buff_with_effect(
+            (id, None),
+            &given.data,
+            Blackboard::default(),
+            None,
+            None,
+            Some((key.into(), INDEXED.effects.clone().unwrap())),
+        )
+    };
+    let mut rng = b.random_trivial().clone();
+    assert!(give(&mut b, "spin", true).is_none());
+    let a = give(&mut b, "spin", false).unwrap();
+    let c = give(&mut b, "spin", false).unwrap();
+    rng.next();
+    assert_eq!(b.random_trivial().next(), rng.next());
+    let fork = b.clone();
+    for (buff, count) in [(a, 1), (c, 0)] {
+        b.end_buff(id, buff.uid);
+        b.finish_buffs(id);
+        assert_eq!(b.unit(id).buffs.effects.len(), count);
+    }
+    assert_eq!(fork.unit(id).buffs.effects["spin"].1, 2);
+    give(&mut b, "spin", false).unwrap();
+    rng.next();
+    assert_eq!(b.random_trivial().next(), rng.next());
+}
+
+#[test]
 fn a_replacement_must_not_reenter_its_emitter() {
     let v = json!({"effects":{"a":[{"$type":"EmitterRandomGroup","_dontCheckOwner":true,"_useMainEffectPos":false,"_selfExcluded":true,"_effectPickFrom":["b"]}],"b":[]},"replace":{"unit":{"b":"a"}}});
     let err = Log::load(|log| Index::read(Field::root(log, Path::new("effect_index.json"), &v)))
@@ -552,6 +588,8 @@ fn tile_board_survives_restore_and_forks() {
     let a = conveyor(&mut b, id);
     assert!(b.cast_on(&a, Some(id), None, false));
     let k = "conveyor_velocity_x";
+    let uid = b.tile_uid(G);
+    assert_eq!(uid, 1 + G.row as u32 * b.map().width as u32 + G.col as u32);
     b.tile_mut(G).board.put(k, Number(2.));
     assert_eq!(b.tile_board(G).unwrap().int(k), Some(2));
     b.tile_mut(G).board.put(k, Text("east".into()));
@@ -559,6 +597,7 @@ fn tile_board_survives_restore_and_forks() {
     let copy = b.clone();
     b.tile_mut(G).board.remove(k);
     assert!(!b.tile_board(G).unwrap().has(k));
+    assert_eq!(copy.tile_uid(G), uid);
     assert_eq!(copy.tile_board(G).unwrap().text(k), Some("east"));
 }
 #[test]
@@ -779,6 +818,34 @@ fn tile_none_keeps_literal_sides_and_skips_source_checks() {
     assert!(options.verify(&b, id));
     b.unit_mut(id).side = crate::entity::BattleSide::Enemy;
     assert!(!options.verify(&b, id));
+}
+
+#[test]
+fn a_trigger_counts_first_then_runs_behaviours_before_the_tile() {
+    #[derive(Debug)]
+    struct Part(u8);
+    impl crate::parts::tile::TileClass for Part {
+        fn triggerable(&self, _: &B, _: Grid, n: i32) -> bool {
+            n == 0
+        }
+        fn trigger(&self, b: &mut B, g: Grid, n: i32) {
+            assert_eq!(n, 1);
+            assert!(!b.trigger_tile(g));
+            b.cell_state(g).get_mut::<Vec<u8>>().push(self.0);
+        }
+    }
+    let mut r = load("main_00-01", &[]);
+    let tile = r.stage.map.tile_mut(G);
+    tile.class = Arc::new(Part(3));
+    tile.behaviours = vec![
+        Arc::new(Part(1)) as Arc<dyn crate::parts::tile::TileClass>,
+        Arc::new(Part(2)),
+    ]
+    .into();
+    let mut b = start(r);
+    b.cell_state(G).add(Vec::<u8>::new());
+    assert!(b.trigger_tile(G));
+    assert_eq!(b.cell(G).get::<Vec<u8>>(), &[1, 2, 3]);
 }
 
 #[test]

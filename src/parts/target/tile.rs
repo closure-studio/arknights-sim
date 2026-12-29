@@ -2,8 +2,8 @@
 use super::options::{CATEGORIES, SIDES, UNIT_TYPES, motion};
 use crate::engine::OptionsData;
 use crate::engine::{
-    BattleController, BattleEvent, Blackboard, Fp, Given, Listener, Selector, SelectorClass,
-    SelectorRef, TileFilter, UnitEvent,
+    BattleController, BattleEvent, Blackboard, Fp, Given, InstanceId, Listener, Selector,
+    SelectorClass, SelectorRef, TileFilter, UnitEvent, Weights,
 };
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
@@ -79,6 +79,134 @@ pub(in crate::parts) fn preferred(
     }
 }
 
+fn admits(b: &BattleController, s: &Selector, id: InstanceId) -> bool {
+    s.options.as_ref().is_some_and(|o| o.verify(b, id))
+        && (!s.class.checks_tile_hit_range()
+            || s.owner
+                .lock(b)
+                .is_some_and(|owner| b.in_tile_hit_range(id, b.grid(owner))))
+}
+
+fn has_enemy(b: &BattleController, s: &Selector, tile: GridPosition) -> bool {
+    b.units_on(tile)
+        .into_iter()
+        .any(|id| b.is_enemy(id) && admits(b, s, id))
+}
+
+fn enemies_first(b: &BattleController, s: &Selector, tiles: &mut [GridPosition]) -> usize {
+    let mut count = 0;
+    for i in 0..tiles.len() {
+        if has_enemy(b, s, tiles[i]) {
+            tiles.swap(count, i);
+            count += 1;
+        }
+    }
+    count
+}
+
+pub(in crate::parts) fn random_enemy_first(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    // 2B301FC: shuffle the entire list once; empty tiles can fill remaining slots.
+    let count = tiles.len();
+    b.random_imp().shuffle(tiles, count);
+    let selector = b.selector(s);
+    enemies_first(b, selector, tiles);
+    tiles.truncate(selector.given.most);
+}
+
+pub(in crate::parts) fn vacant(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
+}
+
+/// 2B308E0 and 2B2F050 both discard occupied character tiles before testing entities.
+pub(in crate::parts) fn around_owner(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    around(b, b.selector(s), tiles, false);
+}
+pub(in crate::parts) fn around_input(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    around(b, b.selector(s), tiles, true);
+}
+fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, input: bool) {
+    tiles.retain(|&at| b.bottom(at).is_none());
+    let Some(owner) = s.owner.lock(b) else { return };
+    let center = if input {
+        let Some(a) = s
+            .ability
+            .as_ref()
+            .map(|a| b.ability(a))
+            .filter(|a| a.meta.standard)
+        else {
+            return;
+        };
+        let (x, y) = a.cast.point;
+        GridPosition::from_vector_position(x, y)
+    } else {
+        b.grid(owner)
+    };
+    let include = input && tiles.contains(&center);
+    let mut ranked = Vec::new();
+    for i in 0..tiles.len() {
+        let at = tiles[i];
+        let units = b.units_on(at);
+        if units.iter().any(|&id| admits(b, s, id)) {
+            // 2B3D3FC weighs every entity, not just the one admitting the tile.
+            let weight = units.into_iter().map(|id| -b.hatred(id)).max().unwrap();
+            tiles.swap(i, ranked.len());
+            ranked.push((at, weight));
+        }
+    }
+    ranked.sort_by(|&(a, x), &(c, y)| {
+        Weights::compare(x, y, Fp::EN3).then_with(|| b.tile_uid(a).cmp(&b.tile_uid(c)))
+    });
+    let count = ranked.len();
+    for (i, (at, _)) in ranked.into_iter().enumerate() {
+        let j = tiles.iter().position(|&t| t == at).unwrap();
+        tiles.swap(i, j);
+    }
+    if count < tiles.len().min(s.given.most) {
+        let direction = usize::from(b.unit(owner).direction);
+        // Jump tables 9ED5D28/30: forward, backward, left, right.
+        let neighbours = [0, 2, 3, 1].map(|turn| {
+            let (dr, dc) = crate::stage::map::FOUR[(direction + turn) % 4];
+            let at = GridPosition {
+                row: center.row + dr,
+                col: center.col + dc,
+            };
+            (direction < 4 && tiles.contains(&at)).then_some(at)
+        });
+        tiles.truncate(count);
+        for at in neighbours.into_iter().flatten() {
+            if !tiles.contains(&at) {
+                tiles.push(at);
+            }
+        }
+    }
+    // 2B36420: if the input survived, swap it to the front or put it back before shrinking.
+    if include {
+        if let Some(i) = tiles.iter().position(|&at| at == center) {
+            tiles.swap(0, i);
+        } else {
+            tiles.insert(0, center);
+        }
+    }
+    tiles.truncate(s.given.most);
+}
+
 /// 2B306B4–2B34E88. The nearest pass also runs with an empty first slice.
 pub(in crate::parts) fn enemy_then_nearest(
     b: &mut BattleController,
@@ -92,21 +220,7 @@ pub(in crate::parts) fn enemy_then_nearest(
         return;
     };
     let k = tiles.len().min(selector.given.most);
-    let mut p = 0;
-    if let Some(options) = &selector.options {
-        let check = selector.class.checks_tile_hit_range();
-        let from = b.root_tile(owner);
-        for i in 0..tiles.len() {
-            if b.units_on(tiles[i]).into_iter().any(|e| {
-                b.is_enemy(e)
-                    && options.verify(b, e)
-                    && (!check || from.is_some_and(|from| b.in_tile_hit_range(e, from)))
-            }) {
-                tiles.swap(p, i);
-                p += 1;
-            }
-        }
-    }
+    let mut p = enemies_first(b, selector, tiles);
     // _CheckHatredEnemyOnTile (2B3CF14) weighs all valid enemies, not just the admitting one.
     let mut weighed: Vec<_> = tiles[..p]
         .iter()
@@ -313,12 +427,52 @@ pub(crate) fn compare(x: Fp, op: i32, y: Fp) -> bool {
 pub(in crate::parts) fn coverage(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let distance = f.real("_distToOwner")?;
     let op = compare_type(f, "_distToOwnerCompareType")?;
-    read_tiles(f, Some((op, distance)))
+    Ok(Arc::new(read_tiles(f, Some((op, distance)))?))
 }
+#[derive(Debug)]
+struct Root;
+
+pub(in crate::parts) fn root(_: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Root))
+}
+impl SelectorClass for Root {
+    fn read_board(&self, _: &Blackboard) -> Given {
+        Given {
+            most: 1,
+            options: None,
+            ratios: (None, None),
+        }
+    }
+    fn finds_tiles(&self) -> bool {
+        true
+    }
+    // 2EFB438: the point supplied by the projectile, not its owner's tile.
+    fn tiles(
+        &self,
+        b: &mut BattleController,
+        _: &SelectorRef,
+        at: crate::math::Vec2,
+    ) -> Vec<GridPosition> {
+        let tile = GridPosition::from_vector_position(at.0, at.1);
+        b.on_map(tile).then_some(tile).into_iter().collect()
+    }
+    fn contains(&self, _: &BattleController, _: &Selector, _: crate::math::Vec2, _: bool) -> bool {
+        true
+    }
+    fn contains_target(
+        &self,
+        _: &BattleController,
+        _: &Selector,
+        _: crate::engine::InstanceId,
+    ) -> bool {
+        true
+    }
+}
+
 pub(in crate::parts) fn tiles(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    read_tiles(f, None)
+    Ok(Arc::new(read_tiles(f, None)?))
 }
-fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn SelectorClass>> {
+fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
     let mut options = None;
     f.below("_options", &mut |f| {
         options = Some(Options::read(f)?);
@@ -399,50 +553,51 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
             "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
         ],
     );
-    let (targets, check_hit) = if filter.number == 7 || characters.is_some() && !all {
-        if f.truth("_needProfessionMask")? {
-            return Err(f.reject(
-                "_needProfessionMask",
-                Scope("require a selector with no external profession mask"),
-            ));
-        }
-        let check = f.truth("_checkUnitType")?;
-        let data = OptionsData {
-            side: f.mask("_targetSide", SIDES)? as u8,
-            any_side: false,
-            motion: motion(f, "_targetMotion")?,
-            category: f.mask("_targetCategory", CATEGORIES)?,
-            advanced: true,
-            excluded_buffs: vec![],
-            unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
-            ignore_target_free: false,
-            only_some: false,
-            spared: crate::entity::Spared::NONE,
-            ignore_motion: false,
-            ignore_ally_free: false,
-            ignore_heal_free: false,
-            excluded_flag: None,
-            contained_flag: None,
-            professions: 0,
-            purpose: 0,
+    let (targets, check_hit) =
+        if matches!(filter.number, 6 | 7 | 11 | 16 | 17) || characters.is_some() && !all {
+            if f.truth("_needProfessionMask")? {
+                return Err(f.reject(
+                    "_needProfessionMask",
+                    Scope("require a selector with no external profession mask"),
+                ));
+            }
+            let check = f.truth("_checkUnitType")?;
+            let data = OptionsData {
+                side: f.mask("_targetSide", SIDES)? as u8,
+                any_side: false,
+                motion: motion(f, "_targetMotion")?,
+                category: f.mask("_targetCategory", CATEGORIES)?,
+                advanced: true,
+                excluded_buffs: vec![],
+                unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
+                ignore_target_free: false,
+                only_some: false,
+                spared: crate::entity::Spared::NONE,
+                ignore_motion: false,
+                ignore_ally_free: false,
+                ignore_heal_free: false,
+                excluded_flag: None,
+                contained_flag: None,
+                professions: 0,
+                purpose: 0,
+            };
+            (Some(Arc::new(data)), f.truth("_checkTileHitRange")?)
+        } else {
+            f.ignore(
+                Unused::Native,
+                &[
+                    "_targetSide",
+                    "_targetMotion",
+                    "_targetCategory",
+                    "_needProfessionMask",
+                    "_checkUnitType",
+                    "_unitTypeMask",
+                    "_checkTileHitRange",
+                ],
+            );
+            (None, false)
         };
-        (Some(Arc::new(data)), f.truth("_checkTileHitRange")?)
-    } else {
-        f.ignore(
-            Unused::Native,
-            &[
-                "_targetSide",
-                "_targetMotion",
-                "_targetCategory",
-                "_needProfessionMask",
-                "_checkUnitType",
-                "_unitTypeMask",
-                "_checkTileHitRange",
-            ],
-        );
-        (None, false)
-    };
-    Ok(Arc::new(Tiles {
+    Ok(Tiles {
         targets,
         check_hit,
         cover,
@@ -454,7 +609,106 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Arc<dyn S
         excludes_own: excludes_own?,
         shuffles: shuffles?,
         ignores_hit_range: ignores_hit_range?,
+    })
+}
+
+#[derive(Debug)]
+struct TargetRoot {
+    base: Tiles,
+    tiles: bool,
+    validate: bool,
+    outside: bool,
+    duplicates: bool,
+}
+
+pub(in crate::parts) fn target_root(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let mut base = read_tiles(f, None)?;
+    // 2B3A344 shrinks inside _DoFilter, before OnPostFilter can shuffle.
+    base.shuffles = false;
+    Ok(Arc::new(TargetRoot {
+        base,
+        tiles: f.truth("_selectorIsTile")?,
+        validate: f.truth("_useValidate")?,
+        outside: f.truth("_allowOutRangeTile")?,
+        duplicates: f.truth("_allowDuplicatedRootTile")?,
     }))
+}
+impl SelectorClass for TargetRoot {
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.base.read_board(board)
+    }
+    fn reset_parent(&self) -> (bool, bool) {
+        (true, false)
+    }
+    fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        self.base.bound(b, s);
+    }
+    fn checks_tile_hit_range(&self) -> bool {
+        self.base.check_hit
+    }
+    fn finds_tiles(&self) -> bool {
+        true
+    }
+    fn validates_tile(&self, b: &BattleController, s: &Selector, at: GridPosition) -> bool {
+        self.base.validates_tile(b, s, at)
+    }
+    fn post_filter_tiles(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        found: &mut Vec<GridPosition>,
+    ) {
+        self.base.post_filter_tiles(b, s, found);
+    }
+    /// 2B39F2C, 2B3A448: only the child searches at the supplied point.
+    fn tiles(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: crate::math::Vec2,
+    ) -> Vec<GridPosition> {
+        let child = b.selector(s).children[0].clone();
+        let mut found = if self.tiles {
+            b.find_tiles_at(&child, at)
+        } else {
+            let input = b
+                .selector(s)
+                .ability
+                .as_ref()
+                .and_then(|a| b.input_target(a));
+            let targets = b.find_targets_at(&child, at, input).unwrap_or_default();
+            let Some(center) = b.selector_position(s) else {
+                return Vec::new();
+            };
+            let candidates = b.find_tiles_in_range(b.selector(s).range.as_ref().unwrap(), center);
+            let mut roots: Vec<_> = targets
+                .into_iter()
+                .filter(|&id| b.instance_uid(id) != 0)
+                .filter_map(|id| b.root_tile(id))
+                .filter(|t| self.outside || candidates.contains(t))
+                .collect();
+            if !self.duplicates {
+                // 673073C: fill a duplicate from the tail, then advance past the replacement.
+                let mut i = 0;
+                while i < roots.len() {
+                    let mut j = i + 1;
+                    while j < roots.len() {
+                        if roots[i] == roots[j] {
+                            roots.swap_remove(j);
+                        }
+                        j += 1;
+                    }
+                    i += 1;
+                }
+            }
+            roots
+        };
+        if self.validate {
+            found.retain(|&tile| self.validates_tile(b, b.selector(s), tile));
+        }
+        self.post_filter_tiles(b, s, &mut found);
+        found
+    }
 }
 
 impl SelectorClass for Tiles {

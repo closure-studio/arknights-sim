@@ -130,13 +130,7 @@ impl BattleController {
     }
     fn enter_point(&mut self, at: At) {
         let cursor = self.cursor_mut(at);
-        let passes = |cursor: &Cursor| {
-            let point = cursor.points.get(cursor.index);
-            cursor.moves_only && point.is_some_and(|point| !point.class.stays())
-        };
-        while passes(cursor) {
-            cursor.index = cursor.peek(cursor.index);
-        }
+        cursor.set_moves_only(cursor.moves_only);
         let index = cursor.index;
         if let Some(point) = cursor.points.get(index) {
             point.class.begin(self, at, index);
@@ -499,6 +493,10 @@ impl BattleController {
     /// ResetReachedOffset 297CD14, by chance within `most`.
     pub(crate) fn reset_reached_offset(&mut self, at: At, most: Vec2) {
         let offset = self.map_random().vector2(most);
+        self.set_reached_offset(at, offset);
+    }
+    /// ResetReachedOffset 297CDA0 with randomize=false, before RegisterTraceTile.
+    pub(crate) fn set_reached_offset(&mut self, at: At, offset: Vec2) {
         let cursor = self.cursor_mut(at);
         (cursor.marked, cursor.reached_offset) = (false, offset);
     }

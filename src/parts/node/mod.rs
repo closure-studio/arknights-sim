@@ -37,6 +37,7 @@ pub(super) mod skill;
 pub(super) mod spatial;
 pub(super) mod steal;
 pub(super) mod summon;
+pub(super) mod tile_range;
 pub(super) mod unit;
 pub(super) mod values;
 #[cfg(test)]
@@ -87,11 +88,17 @@ pub(crate) enum Preprocess {
     None,
     Shared,
     Carrier,
+    Projectile,
 }
 
 impl Preprocess {
+    /// A shared ProjectileActionBehaviour list is bound by Adds before registration.
     pub(crate) fn shared(enabled: bool) -> Self {
-        if enabled { Self::Shared } else { Self::None }
+        if enabled {
+            Self::Projectile
+        } else {
+            Self::None
+        }
     }
 }
 
@@ -111,7 +118,11 @@ pub(crate) struct Site<'a, 't> {
 impl<'t> Site<'_, 't> {
     fn nested(&mut self, preprocess: bool) -> Site<'_, 't> {
         Site {
-            preprocess: Preprocess::shared(preprocess),
+            preprocess: if preprocess {
+                Preprocess::Shared
+            } else {
+                Preprocess::None
+            },
             t: &mut *self.t,
             ..*self
         }
@@ -238,6 +249,8 @@ pub(crate) struct Templates<'a> {
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
+    /// Per-unit requests, including those from its skills, talents and nested grants.
+    pub animation: Option<crate::stage::prefab::AnimationPlan>,
     /// A target of another unit's buff is known only after assembling both sides.
     pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
     /// Non-card instances referenced by the abilities that were actually read.
@@ -267,6 +280,7 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            animation: None,
             recipient_modes: BTreeMap::new(),
             instances: Vec::new(),
             read: BTreeMap::new(),
@@ -410,6 +424,7 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            animation: None,
             recipient_modes: BTreeMap::new(),
             instances: Vec::new(),
             read: BTreeMap::new(),

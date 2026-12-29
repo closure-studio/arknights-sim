@@ -1,8 +1,8 @@
-//! Buff grants whose recipient list is fixed before the first nested OnBuffStart.
+//! Buff grants with either a snapshot of recipients or a live side table.
 use super::buff::{derived, new_buff};
 use super::flow::options;
 use super::modifier::Area;
-use super::{Site, optional_key, require, target, wants};
+use super::{Site, one_of, optional_key, require, target, wants};
 use crate::engine::ability::Channel;
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType as Target, Snapshot};
@@ -10,7 +10,7 @@ use crate::engine::{
     BattleController, Blackboard, BlackboardValue, BuffId, InstanceId, ObjectPtr, OptionsData,
     Sort, TargetOptions,
 };
-use crate::entity::{AbilityPtr, BuffData};
+use crate::entity::{AbilityPtr, BattleSide, BuffData};
 use crate::read::Rule::Abilities;
 use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
@@ -34,15 +34,215 @@ impl Grant {
         &self,
         b: &mut BattleController,
         to: InstanceId,
-        source: InstanceId,
+        source: impl Into<Option<InstanceId>>,
         board: Blackboard,
         ability: Option<&AbilityPtr>,
         parent: Option<BuffId>,
     ) {
-        let child = b.create_buff((to, Some(source)), &self.data, board, ability, None);
+        let child = b.create_buff((to, source.into()), &self.data, board, ability, None);
+        self.link(b, child, parent);
+    }
+    fn link(&self, b: &mut BattleController, child: Option<BuffId>, parent: Option<BuffId>) {
         if let (Some(child), Some(parent), Some(ends)) = (child, parent, self.ends) {
             b.derive(child, parent, ends);
         }
+    }
+}
+
+#[derive(Debug)]
+struct Override {
+    owner: Target,
+    grant: Grant,
+    key: Option<String>,
+    fallback: String,
+    index: Arc<crate::parts::effect::Index>,
+}
+impl Override {
+    fn effect<'a>(key: Option<&'a str>, bb: &'a Blackboard, fallback: &'a str) -> &'a str {
+        key.or_else(|| bb.text("effect"))
+            .filter(|k| !k.is_empty())
+            .unwrap_or(fallback)
+    }
+}
+
+pub(in crate::parts) fn override_effect(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if n.bool("_hookEffectBySkinId")? {
+        return Err(n.reject(
+            "_hookEffectBySkinId",
+            Abilities("require an effect without a skin-id replacement"),
+        ));
+    }
+    n.ignore(Unused::Native, &["_skinIdBlackboardKey"]);
+    let owner = target(n, "_buffOwner")?;
+    let buff = n.get("_buff")?.object()?;
+    let grant = Grant {
+        data: new_buff(n, buff, owner, site)?,
+        ends: derived(n)?,
+    };
+    let key = optional_key(n, "_effectKey")?;
+    let template = grant.data.template.as_deref().unwrap();
+    let fallback = site.t.raw[template]["effectKey"]
+        .as_str()
+        .unwrap_or_default();
+    let request = Override::effect(key.as_deref(), site.board, fallback);
+    let index = super::damage::effect_index(
+        n,
+        site,
+        request,
+        if key.is_some() {
+            "_effectKey"
+        } else {
+            "blackboard[effect]"
+        },
+    )?;
+    Ok(Box::new(Override {
+        owner,
+        grant,
+        key,
+        fallback: fallback.into(),
+        index,
+    }))
+}
+impl ActionNode for Override {
+    fn allowed_source(&self) -> SourceType {
+        crate::engine::action::BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((owner, parent)) = b.action_target(s, self.owner).zip(s.buff) else {
+            return false;
+        };
+        let bb = b.board(board);
+        // 31B224C / 2BEE450: resolve the override before joining the child's board.
+        let key = Self::effect(self.key.as_deref(), bb, &self.fallback);
+        let effect = (!key.is_empty()).then(|| (Arc::from(key), self.index.clone()));
+        let copy = self.grant.data.join(bb);
+        let source = b.action_target(s, Target::BuffSource);
+        let ability = b.buff_ability(parent);
+        let child = b.create_buff_with_effect(
+            (owner, source),
+            &self.grant.data,
+            copy,
+            ability.as_ref(),
+            None,
+            effect,
+        );
+        self.grant.link(b, child, s.buff);
+        true
+    }
+}
+
+fn side(n: &mut Object<'_>, field: &str) -> Result<BattleSide> {
+    one_of(
+        n,
+        field,
+        &[
+            ("ALLY", BattleSide::Ally),
+            ("ENEMY", BattleSide::Enemy),
+            ("NEUTRAL", BattleSide::Neutral),
+        ],
+        Abilities("require a single side"),
+    )
+}
+
+#[derive(Debug)]
+enum Give {
+    FromTarget {
+        to: Target,
+        from: Target,
+        grant: Grant,
+    },
+    Side {
+        side: BattleSide,
+        anonymous: bool,
+        grant: Grant,
+    },
+}
+
+pub(in crate::parts) fn from_target(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let to = target(n, "_buffOwner")?;
+    let from = target(n, "_target")?;
+    let buff = n.get("_buff")?.object()?;
+    let grant = Grant {
+        data: new_buff(n, buff, to, site)?,
+        ends: derived(n)?,
+    };
+    Ok(Box::new(Give::FromTarget { to, from, grant }))
+}
+pub(in crate::parts) fn to_side(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Give::Side {
+        side: side(n, "_sideMask")?,
+        anonymous: n.bool("_noSource")?,
+        grant: Grant::read(n, site)?,
+    }))
+}
+impl ActionNode for Give {
+    fn allowed_source(&self) -> SourceType {
+        match self {
+            Self::FromTarget { .. } => crate::engine::action::BUFF,
+            Self::Side { .. } => ALL,
+        }
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        match self {
+            Self::FromTarget { from, to, grant } => {
+                let Some((to, from)) = b.action_target(s, *to).zip(b.action_target(s, *from))
+                else {
+                    return false;
+                };
+                let ability = s.buff.and_then(|id| b.buff_ability(id));
+                grant.give(
+                    b,
+                    to,
+                    from,
+                    grant.data.join(b.board(board)),
+                    ability.as_ref(),
+                    s.buff,
+                );
+            }
+            Self::Side {
+                side,
+                anonymous,
+                grant,
+            } => {
+                if !anonymous && s.buff.is_none() {
+                    return false;
+                }
+                let parent = s.buff.filter(|_| !*anonymous);
+                let mut i = 0;
+                // 31BC2F4 re-reads the live list after nested OnBuffStart callbacks.
+                while let Some(&to) = b.tables().of_side(*side).get(i) {
+                    i += 1;
+                    if b.any_unit(to).is_none() {
+                        continue;
+                    }
+                    let source = parent.and_then(|_| b.action_target(s, Target::BuffSource));
+                    let ability = parent.and_then(|id| b.buff_ability(id));
+                    grant.give(
+                        b,
+                        to,
+                        source,
+                        grant.data.join(b.board(board)),
+                        ability.as_ref(),
+                        parent,
+                    );
+                }
+            }
+        }
+        true
     }
 }
 
@@ -225,6 +425,11 @@ struct InRange {
 enum Search {
     Area(Area),
     Attack,
+    Display {
+        target: bool,
+        mode: i32,
+        side: BattleSide,
+    },
 }
 
 pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
@@ -252,8 +457,6 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             "_filterType",
             "_maxTargetKey",
             "_removeExcludeTargetBeforeShrink",
-            "_rangeModeIndex",
-            "_rangeTargetSideType",
         ],
     );
     let area = if n.bool("_useRadius")? {
@@ -271,8 +474,23 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         Search::Area(Area::Radius(n.float("_radius")?, false))
     } else {
         n.ignore(Unused::Native, &["_radius"]);
-        require(n, Abilities, wants! { "_useRangeToShow": "false" });
-        if n.bool("_useGlobalRange")? {
+        if n.bool("_useRangeToShow")? {
+            n.ignore(
+                Unused::Native,
+                &[
+                    "_useGlobalRange",
+                    "_useAttackRange",
+                    "_useCurrentModeRange",
+                    "_checkGiantTrapAllLocateTiles",
+                    "_rangeId",
+                ],
+            );
+            Search::Display {
+                target: n.bool("_useTargetRangeInsteadOfSource")?,
+                mode: n.int("_rangeModeIndex")?,
+                side: side(n, "_rangeTargetSideType")?,
+            }
+        } else if n.bool("_useGlobalRange")? {
             n.ignore(
                 Unused::Native,
                 &[
@@ -307,15 +525,8 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     if matches!(area, Search::Area(_)) {
         n.ignore(Unused::Native, &["_useTargetRangeInsteadOfSource"]);
     }
-    // Only a source-owned attack range fails before searching if the giver has expired (31B7700).
-    if !matches!(
-        (source, &area),
-        (Target::BuffOwner, _) | (Target::BuffSource, Search::Attack)
-    ) {
-        return Err(n.reject(
-            "_sourceType",
-            Abilities("require BUFF_OWNER or BUFF_SOURCE with its own attack range; cannot bind a missing source side"),
-        ));
+    if !matches!(area, Search::Display { .. }) {
+        n.ignore(Unused::Native, &["_rangeModeIndex", "_rangeTargetSideType"]);
     }
     let grants = grants(n, site)?;
     Ok(Box::new(InRange {
@@ -421,10 +632,7 @@ impl ActionNode for Circle {
             return false;
         };
         let source = b.action_target(s, self.source);
-        let options = match source {
-            Some(by) => TargetOptions::bind(self.options.clone(), b, by),
-            None => TargetOptions::bind_from(self.options.clone(), b, None, ObjectPtr::NULL),
-        };
+        let options = bind(b, &self.options, source);
         let mut found = self
             .area
             .find(b, board, anchor, &options)
@@ -454,6 +662,17 @@ impl ActionNode for Circle {
     }
 }
 
+fn bind(
+    b: &BattleController,
+    options: &Arc<OptionsData>,
+    source: Option<InstanceId>,
+) -> TargetOptions {
+    match source {
+        Some(by) => TargetOptions::bind(options.clone(), b, by),
+        None => TargetOptions::bind_from(options.clone(), b, None, ObjectPtr::NULL),
+    }
+}
+
 impl ActionNode for InRange {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -469,10 +688,8 @@ impl ActionNode for InRange {
         let (Some(parent), Some(anchor)) = (s.buff, b.action_target(s, self.anchor)) else {
             return false;
         };
-        let Some(source) = b.action_target(s, self.source) else {
-            return false;
-        };
-        let options = TargetOptions::bind(self.options.clone(), b, source);
+        let source = b.action_target(s, self.source);
+        let options = bind(b, &self.options, source);
         let mut found = match &self.area {
             Search::Area(area) => {
                 let Some(found) = area.find(b, board, anchor, &options) else {
@@ -480,7 +697,46 @@ impl ActionNode for InRange {
                 };
                 found
             }
+            Search::Display { target, mode, side } => {
+                let Some(id) =
+                    (if *target { Some(anchor) } else { source }).filter(|&id| b.is_character(id))
+                else {
+                    return false;
+                };
+                let u = b.unit(id);
+                let index = usize::try_from(*mode).unwrap_or(u.mode);
+                let main = u.combat.modes.get(index).and_then(|spec| {
+                    spec.display.map(|k| &u.selectors[k.0]).or_else(|| {
+                        b.trigger(u.modes.get(index)?.trigger.as_ref()?)
+                            .selector
+                            .as_ref()
+                    })
+                });
+                // 31B6E68: extra selectors always belong to the current mode, even when the main one does not.
+                let extras = u
+                    .combat
+                    .modes
+                    .get(u.mode)
+                    .into_iter()
+                    .flat_map(|m| &m.extra_display)
+                    .map(|k| &u.selectors[k.0]);
+                let mut targets = Vec::new();
+                for selector in main.into_iter().chain(extras) {
+                    for &to in b.tables().of_side(*side) {
+                        if b.selector_holds(selector, to)
+                            && !targets.contains(&to)
+                            && options.verify(b, to)
+                        {
+                            targets.push(to);
+                        }
+                    }
+                }
+                targets
+            }
             Search::Attack => {
+                let Some(source) = source else {
+                    return false;
+                };
                 // 31B7600–7818: only the range ID comes from the attack, not the origin or facing.
                 let Some(attack) = b.channel(source, Channel::Attack) else {
                     return false;
@@ -498,8 +754,12 @@ impl ActionNode for InRange {
             }
         };
         // 31B9698, 31B9744: circle and box alone check the source layer during the search.
-        if !matches!(self.area, Search::Area(Area::Global)) {
-            found.retain(|&id| b.unit(id).map_layer == b.unit(source).map_layer);
+        if !matches!(
+            self.area,
+            Search::Area(Area::Global) | Search::Display { .. }
+        ) {
+            found
+                .retain(|&id| source.is_none_or(|by| b.unit(id).map_layer == b.unit(by).map_layer));
         }
         for id in found {
             if self.exclude && id == anchor {

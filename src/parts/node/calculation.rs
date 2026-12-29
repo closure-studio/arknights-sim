@@ -12,6 +12,7 @@ enum Op {
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
+    Hp(Target, String),
     Blocked(Target, String),
     Attribute(Target, String, Attribute, bool, Option<String>),
     Add {
@@ -113,6 +114,12 @@ pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         target(o, "_targetType")?,
         o.string("_blackboardKey")?.into(),
         ratio,
+    )))
+}
+pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Hp(
+        target(o, "_targetType")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
     )))
 }
 #[derive(Debug)]
@@ -289,6 +296,15 @@ impl ActionNode for Op {
                 } else {
                     b.unit(id).sp.value()
                 };
+                b.write(src, key, Value::Number(value.as_float()));
+                true
+            }
+            // 31A64D4.
+            Self::Hp(who, key) => {
+                let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let value = crate::parts::target::sort::hp_ratio(b, id);
                 b.write(src, key, Value::Number(value.as_float()));
                 true
             }

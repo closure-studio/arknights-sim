@@ -3,8 +3,8 @@ use crate::engine::action::{ActionList, FROM_ABILITY};
 use crate::engine::context::Layer;
 use crate::engine::{BattleController, BoardRef, BuffEvent, BuffId, Flag, InstanceId, ObjectPtr};
 use crate::entity::{
-    AbilityEvent, AbilityPtr, AbilityRef, Attachment, BuffData, Effects, Family, FinishReason,
-    TargetSource,
+    AbilityEvent, AbilityPtr, AbilityRef, Attachment, Attachments, BuffData, Effects, Family,
+    FinishReason, TargetSource,
 };
 use crate::math::Vec2;
 use crate::stage::{GridPosition, SpSource};
@@ -105,18 +105,10 @@ impl BattleController {
         }
         self.spell(a)
     }
-    pub(crate) fn attachments(&self, a: &AbilityRef) -> Arc<[Attachment]> {
+    pub(crate) fn attachments(&self, a: &AbilityRef) -> Attachments {
         let own = self.ability(a);
-        let Some(id) = own.owner.lock(self) else {
-            return Arc::default();
-        };
-        let mask = 1 << own.family as u32;
-        self.unit(id)
-            .attachments
-            .iter()
-            .filter(|x| x.families & mask != 0)
-            .cloned()
-            .collect()
+        own.owner.lock(self)?;
+        Some((own.owner, own.family))
     }
     pub(crate) fn ability_effects(&self, a: &AbilityRef) -> Effects {
         Effects {
@@ -221,7 +213,7 @@ impl BattleController {
                 if let Some(target) = target {
                     let board = b.ability(a).board.clone();
                     b.apply_attachments(
-                        &effects.attachments,
+                        effects.attachments,
                         target,
                         b.ability(a).owner.lock(b),
                         &board,
@@ -272,33 +264,58 @@ impl BattleController {
         let (owner, board) = (own.owner.lock(self), own.board.clone());
         self.new_buff_from_boards(target, owner, data, &board, None, Some(&by))
     }
-    /// 268CAD8: negative skips the draw, one still draws. The attachment supplies the second board.
+    /// 268CD24: Apply may change the next entry or the count.
     pub(crate) fn apply_attachments(
         &mut self,
-        attachments: &[Attachment],
+        attachments: Attachments,
         target: InstanceId,
         owner: Option<InstanceId>,
         board: &BoardRef,
         ability: Option<&AbilityPtr>,
     ) {
-        if !attachments.is_empty() && owner.is_none_or(|id| !self.alive_or_reborn(id)) {
+        let Some((host, family)) = attachments else {
             return;
+        };
+        for index in 0.. {
+            let Some(entry) = host
+                .lock(self)
+                .and_then(|id| self.unit(id).attachment(family, index))
+                .cloned()
+            else {
+                break;
+            };
+            (entry.apply)(self, &entry.by, target, owner, ability, board);
         }
-        for extra in attachments {
-            if !self.ability(&extra.by).attached {
-                continue;
-            }
-            if let Some(validator) = &extra.check {
-                if !self.validator_takes(validator, &extra.by, target, false) {
-                    continue;
+    }
+}
+
+impl Attachment {
+    /// 268CAD8: negative skips the draw, one still draws. The attachment supplies the second board.
+    pub(crate) fn buffs(
+        by: &AbilityRef,
+        families: u32,
+        probability: f32,
+        buffs: Arc<[Arc<BuffData>]>,
+        extra: BoardRef,
+        check: Option<crate::engine::Validator>,
+    ) -> Self {
+        Self {
+            by: by.clone(),
+            families,
+            behaviour: None,
+            apply: Arc::new(move |b, by, target, owner, ability, board| {
+                if let Some(validator) = &check {
+                    if !b.validator_takes(validator, by, target, false) {
+                        return;
+                    }
                 }
-            }
-            if extra.probability >= 0. && !self.dice(extra.probability) {
-                continue;
-            }
-            for data in extra.buffs.iter() {
-                self.new_buff_from_boards(target, owner, data, board, Some(&extra.board), ability);
-            }
+                if probability >= 0. && !b.dice(probability) {
+                    return;
+                }
+                for data in buffs.iter() {
+                    b.new_buff_from_boards(target, owner, data, board, Some(&extra), ability);
+                }
+            }),
         }
     }
 }

@@ -125,7 +125,7 @@ impl AbilityClass for SplashMelee {
         let own = Effects {
             actions,
             buffs: buffs.clone(),
-            attachments: effects.attachments.clone(),
+            attachments: effects.attachments,
         };
         self.base.cast_on_target(b, a, target, &own);
     }

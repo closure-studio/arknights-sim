@@ -569,7 +569,7 @@ fn fixed_fire_scales_after_resistance_and_only_retains_the_scale() {
 }
 
 #[test]
-fn only_static_fire_without_projectile_cache_or_stacks_is_accepted() {
+fn element_damage_needs_a_known_element_and_its_own_cache_and_stack_key() {
     let row = template("enemy_duskls_ep_damage");
     let nodes = &row["eventToActions"]["ON_CALCULATE_DAMAGE"];
     let error = actions(nodes, true).unwrap_err().to_string();
@@ -577,18 +577,29 @@ fn only_static_fire_without_projectile_cache_or_stacks_is_accepted() {
         error.contains("ApplyElementDamage without projectile preprocessing"),
         "{error}"
     );
-    for (field, value) in [
-        ("_elementDamageType", json!("SANITY")),
-        ("_elementDamageType", json!("UNKNOWN")),
-        ("_loadElementTypeFromBb", json!(true)),
-        ("_multiplyWithBuffValidStackCnt", json!(true)),
-        ("_forceUseProjectileCachedAtk", json!(true)),
-        ("_targetType", json!("UNKNOWN")),
-        ("_sourceType", json!("UNKNOWN")),
-    ] {
+    let with = |field: &str, value: Value| {
         let mut changed = nodes.clone();
         changed[0][field] = value;
-        let error = actions(&changed, false).unwrap_err().to_string();
-        assert!(error.contains(FILE) && error.contains(field), "{error}");
+        actions(&changed, false)
+    };
+    for (field, value) in [
+        ("_elementDamageType", json!("SANITY")),
+        ("_loadElementTypeFromBb", json!(true)),
+    ] {
+        with(field, value).unwrap();
+    }
+    for (field, value, named) in [
+        ("_elementDamageType", json!("UNKNOWN"), "_elementDamageType"),
+        ("_multiplyWithBuffValidStackCnt", json!(true), "_buffKey"),
+        (
+            "_forceUseProjectileCachedAtk",
+            json!(true),
+            "_forceUseProjectileCachedAtk",
+        ),
+        ("_targetType", json!("UNKNOWN"), "_targetType"),
+        ("_sourceType", json!("UNKNOWN"), "_sourceType"),
+    ] {
+        let error = with(field, value).unwrap_err().to_string();
+        assert!(error.contains(FILE) && error.contains(named), "{error}");
     }
 }

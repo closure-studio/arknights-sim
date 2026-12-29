@@ -7,8 +7,15 @@ use crate::math::Vec2;
 use crate::trace::Event;
 
 impl BattleController {
-    pub(crate) fn aura_colliders(&mut self, id: InstanceId, range: &RangeRef, on: bool) {
-        self.places.aura(id, self.ranges.get(range).path(), on);
+    pub(crate) fn aura_colliders(
+        &mut self,
+        id: InstanceId,
+        range: &RangeRef,
+        on: bool,
+        collect: bool,
+    ) {
+        self.places
+            .aura(id, self.ranges.get(range).path(), on, collect);
         self.dispatch_contacts();
     }
 
@@ -28,7 +35,7 @@ impl BattleController {
                 self.contacts.remove(i).owner,
                 self.ability(a).owner.lock(self),
             ) {
-                self.aura_colliders(id, &range, false);
+                self.aura_colliders(id, &range, false, false);
             }
         }
     }

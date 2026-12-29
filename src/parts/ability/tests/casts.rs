@@ -785,7 +785,7 @@ fn a_part_refuses_what_it_does_not_read() {
         // All three have the same key.
         (fmout, ONE_OF, "_selectMethod", json!(3)),
         (fmout, ONE_OF, "_buffs", json!([])),
-        (DOROTH, TO_TARGETS, "_postFilter", json!(16)),
+        (DOROTH, TO_TARGETS, "_postFilter", json!(999)),
         (DOROTH, TO_TARGETS, "_extraCondition", json!(2)),
         (
             heal,
