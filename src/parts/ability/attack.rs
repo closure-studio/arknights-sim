@@ -371,6 +371,25 @@ pub(crate) enum Refresh {
     Current,
     Trigger(TriggerId),
 }
+impl Refresh {
+    /// Makes whom the trigger finds the input target. There can be no trigger, and it can find nobody.
+    fn search(&self, b: &mut BattleController, a: &AbilityRef) -> Option<Option<InstanceId>> {
+        let id = b.ability_owner(a);
+        let trigger = match self {
+            Self::Current => b.attack_trigger(id),
+            Self::Trigger(t) => Some(b.unit(id).triggers[t.0].clone()),
+        }?;
+        b.search_trigger(&trigger, false);
+        let found = b.trigger_target(&trigger);
+        if let Some(target) = found {
+            let input = ObjectPtr::new(b, target);
+            let point = b.ability_position(target);
+            let cast = &mut b.ability_mut(a).cast;
+            (cast.input, cast.point) = (Some(input), point);
+        }
+        Some(found)
+    }
+}
 #[derive(Debug)]
 pub(crate) struct MultiAttack {
     pub refresh_target: Option<Refresh>,
@@ -507,20 +526,12 @@ impl AbilityClass for MultiAttack {
         if self.refresh_check {
             self.refresh(b, a);
         }
-        if let Some(refresh) = &self.refresh_target {
-            let id = b.ability_owner(a);
-            let trigger = match refresh {
-                Refresh::Current => b.attack_trigger(id),
-                Refresh::Trigger(t) => Some(b.unit(id).triggers[t.0].clone()),
-            };
-            if let Some(t) = trigger {
-                b.search_trigger(&t, false);
-                let Some(target) = b.trigger_target(&t) else {
-                    return false;
-                };
-                b.ability_mut(a).cast.input = Some(crate::engine::ObjectPtr::new(b, target));
-                b.ability_mut(a).cast.point = b.ability_position(target);
-            }
+        if self
+            .refresh_target
+            .as_ref()
+            .is_some_and(|refresh| refresh.search(b, a) == Some(None))
+        {
+            return false;
         }
         if b.ability(a).own.get::<Sequence>().extra < count {
             return false;
@@ -557,5 +568,54 @@ impl AbilityClass for MultiAttack {
             return None;
         }
         self.base.shot_actions(b, a, event)
+    }
+}
+
+/// MultiMeleeAttackWithSplashDmg looks for its input target before each spell and goes on without one if it may.
+#[derive(Debug)]
+pub(crate) struct MultiSplash {
+    /// Its own `refresh_target` stays empty: that one keeps an input target that is lost.
+    pub base: MultiAttack,
+    pub refresh_target: Option<Refresh>,
+}
+impl MultiSplash {
+    /// Whether there is an input target, or nobody looked for one.
+    fn search(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
+        let refresh = self.refresh_target.as_ref();
+        let lost = refresh.and_then(|refresh| refresh.search(b, a)) == Some(None);
+        if lost {
+            let cast = &mut b.ability_mut(a).cast;
+            (cast.input, cast.point) = (None, (0., 0.));
+        }
+        !lost
+    }
+}
+impl AbilityClass for MultiSplash {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    /// 301D5FC
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        self.base.set_data(b, a, owner, data);
+        if let Some(Refresh::Trigger(t)) = self.refresh_target {
+            let trigger = b.unit(owner).triggers[t.0].clone();
+            b.reset_trigger(&trigger, &b.targeting(a));
+        }
+    }
+    /// 301E32C
+    fn another_spell(&self, b: &mut BattleController, a: &AbilityRef, count: i32) -> bool {
+        let more = self.base.another_spell(b, a, count);
+        (self.search(b, a) || b.allows_no_target(a)) && more
+    }
+    /// 301E7C4
+    fn update_targets(&self, b: &mut BattleController, a: &AbilityRef, refresh: bool) -> bool {
+        self.search(b, a);
+        self.base.update_targets(b, a, refresh)
     }
 }

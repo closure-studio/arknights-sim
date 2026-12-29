@@ -950,6 +950,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Scaled(ability::multi_melee, "atk_scale"),
     ),
     (
+        "MultiMeleeAttackWithSplashDmg",
+        Scaled(ability::multi_splash, "atk_scale"),
+    ),
+    (
         "MultiRangedAttack",
         Scaled(ability::multi_ranged, "atk_scale"),
     ),

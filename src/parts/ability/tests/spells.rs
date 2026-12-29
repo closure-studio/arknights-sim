@@ -1,6 +1,8 @@
 //! Attacks that repeat, splash or wait for their projectile, and what stands beside them.
 use super::checks::changed;
+use super::funnels::dummy;
 use super::*;
+use crate::engine::ability::Channel;
 use crate::parts::ability::toggle::toggled;
 
 const HSGUMA: (AssetKind, &str, &str) = (Skill, "skchr_hsguma_3", "ChannelingMeleeAttack");
@@ -155,6 +157,92 @@ fn a_splash_hits_all_but_the_input_target() {
         );
     }
     refusal(XDROCK, XDROCK.2, "_splashAtkScale", json!("7f7fffff"));
+}
+
+/// 301E32C, 301E7C4 and 301E03C: skchr_headb2_3 looks before each spell for whom it faces. That one takes the main hit
+/// and the others in reach the splash. Without anyone the attack goes on, unless it needs a target.
+#[test]
+fn a_repeated_splash_looks_for_its_input_target_before_each_hit() {
+    let from = (Skill, "skchr_headb2_3", "MultiMeleeAttackWithSplashDmg");
+    let start = ("_selectTargetTiming", json!(0));
+    let keeps = ("_refreshInputTargetOnCheckSpell", json!(0));
+    let needs = ("_allowNoTarget", json!(0));
+    let [shipped, at_start, keeps, needs] =
+        [vec![], vec![start.clone()], vec![start, keeps], vec![needs]].map(|fields| {
+            let mut own = changed(from, from.2, &fields);
+            // Its template needs the node AddAbilityBlackboard, which has nothing to do with the hits.
+            own.drop(from.0, from.1, "BuffDuringCastingFixed");
+            own
+        });
+    let (main, splash) = ((100, 0x80000), (50, 0x100000));
+    // What each of the five hits does to the first enemy, which leaves after two, and to the other, which leaves
+    // after four. With `both` the targets of the start stay, and it looks right after a hit, before the first leaves.
+    for (own, both, spells, one, next) in [
+        (&shipped, false, 5, &[main; 2][..], &[main; 2][..]),
+        (&needs, false, 4, &[main; 2], &[main; 2]),
+        (
+            &at_start,
+            true,
+            5,
+            &[main; 2],
+            &[splash, splash, splash, main],
+        ),
+        (&keeps, true, 5, &[main; 2], &[splash; 4]),
+    ] {
+        let (mut b, id, _) = two();
+        while b.enemies().count() < 2 {
+            assert!(b.fixed_frame_cnt() < 3000);
+            frames(&mut b, 1);
+        }
+        let attack = b.channel(id, Channel::Attack).unwrap();
+        b.interrupt_ability(&attack);
+        b.ability_mut(&attack).cooldown.remaining = Fp::from(1000);
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(100), true);
+        let enemies: Vec<_> = b.enemies().map(|(id, _)| id).take(2).collect();
+        let (first, other) = (enemies[0], enemies[1]);
+        for enemy in [first, other] {
+            dummy(&mut b, enemy);
+            b.overwrite_raw(enemy, Attribute::Def, Fp::from(0), true);
+        }
+        // The operator is at (3, 5) and faces left.
+        b.enemy_mut(first).place((4., 3.));
+        b.enemy_mut(other).place((0., 0.));
+        let hits = [first, other].map(|enemy| taken(&mut b, enemy));
+        b.unit_mut(id).clips = Shipped::clips("char_1051_headb2");
+        let a = attach_of(own, &mut b, id, from, &[("atk_scale_2", 0.5)]);
+        cast(&mut b, &a, first);
+        if both {
+            b.ability_mut(&a).cast.targets = [first, other].map(|id| ObjectPtr::new(&b, id)).into();
+        }
+        // Its clip has five attack events.
+        let mut seen = 0;
+        for _ in 0..600 {
+            frames(&mut b, 1);
+            let count = b.ability(&a).cast.spells;
+            if count == seen || !b.ability(&a).cast.active {
+                continue;
+            }
+            seen = count;
+            match count {
+                2 => {
+                    b.finish_me(first, Reason::Withdraw);
+                    b.enemy_mut(other).place((4., 3.));
+                }
+                4 => b.finish_me(other, Reason::Withdraw),
+                _ => {}
+            }
+        }
+        assert_eq!(b.ability(&a).cast.spells, spells);
+        let kinds = hits.map(|hits| {
+            let hits = hits.lock().unwrap();
+            let own = hits.iter().filter(|hit| hit.1 != 0);
+            let own = own.map(|hit| (hit.0.as_float() as i32, hit.1));
+            own.collect::<Vec<_>>()
+        });
+        assert_eq!(kinds, [one, next]);
+    }
+    refusal(from, from.2, "_splitDamage", json!(1));
+    refusal(from, from.2, "_splashAtkScale", json!("7f7fffff"));
 }
 
 /// 30366A0, 302CF4C and 3036708: the aim of char_2012_typhon outlives the cast and goes with the ability.

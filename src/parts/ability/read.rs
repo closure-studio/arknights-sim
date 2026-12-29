@@ -563,13 +563,17 @@ fn melee_attack(r: &mut Row<'_>) -> Result<attack::MeleeAttack> {
     })
 }
 pub(in crate::parts) fn splash_melee(r: &mut Row<'_>) -> Result<Class> {
+    let needs_input = r.truth("_interruptSpellIfInputTargetDead")?;
+    splash(r, needs_input)
+}
+fn splash(r: &mut Row<'_>, needs_input: bool) -> Result<Class> {
     let key = r.text("_splashAtkScaleKey")?;
     r.check_fp_override(&key)?;
     Ok(Arc::new(attack::SplashMelee {
         base: melee_attack(r)?,
         scale: r.fp_number("_splashAtkScale")?,
         key,
-        needs_input: r.truth("_interruptSpellIfInputTargetDead")?,
+        needs_input,
         main_buffs: r.buffs("_activeBuffsToMainTarget")?,
         splash_buffs: r.buffs("_activeBuffsToSplashTarget")?,
     }))
@@ -648,24 +652,17 @@ fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ra
         kind: kind?,
     })
 }
-fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
-    let split = if ranged {
-        r.flags(Abilities, &[("_splitDamage", 0)]);
-        false
-    } else {
-        r.truth("_splitDamage")?
-    };
-    let mut refresh_target = None;
-    if !ranged {
-        let field = "_refreshInputTargetTrigger";
-        if r.truth("_refreshInputTargetOnCheckSpell")? {
-            let trigger = r.trigger(field)?.map(attack::Refresh::Trigger);
-            refresh_target = Some(trigger.unwrap_or(attack::Refresh::Current));
-        } else {
-            r.ignore(Unused::Native, &[field]);
-        }
+fn refresh_target(r: &mut Row<'_>) -> Result<Option<attack::Refresh>> {
+    let field = "_refreshInputTargetTrigger";
+    if !r.truth("_refreshInputTargetOnCheckSpell")? {
+        r.ignore(Unused::Native, &[field]);
+        return Ok(None);
     }
-    let attack = attack::MultiAttack {
+    let trigger = r.trigger(field)?.map(attack::Refresh::Trigger);
+    Ok(Some(trigger.unwrap_or(attack::Refresh::Current)))
+}
+fn repeated(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<attack::MultiAttack> {
+    Ok(attack::MultiAttack {
         base: read(r)?,
         additional: r.whole("_additionalTimes")?,
         delta: r.real("_triggerDelta")?,
@@ -677,30 +674,13 @@ fn multi(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<Class> {
         refresh_times: r.truth("_refreshTimesOnCastStart")?,
         refresh_check: !ranged && r.truth("_refreshTimesOnCheckAnotherSpell")?,
         wait_attack: r.truth("_waitForAttackEvent")?,
-        refresh_target,
+        refresh_target: None,
         min_post: if ranged {
             Fp::from(0)
         } else {
             Fp::from_float(r.real("_minPostDelay")?)
         },
-    };
-    if split {
-        r.check(
-            (0..i32::MAX).contains(&attack.additional),
-            "_additionalTimes",
-            Data("require a positive representable split count"),
-        );
-        r.flags(Abilities, &[("_allowNoTarget", 0)]);
-        let source = r.whole("_selectTargetSource")?;
-        r.check(
-            source != 0,
-            "_selectTargetSource",
-            Abilities("require a target for split damage"),
-        );
-        Ok(Arc::new(attack::SplitMelee(attack)))
-    } else {
-        Ok(Arc::new(attack))
-    }
+    })
 }
 
 pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
@@ -1370,10 +1350,38 @@ pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.animated()?))
 }
 pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
-    multi(r, melee, false)
+    let split = r.truth("_splitDamage")?;
+    let attack = attack::MultiAttack {
+        refresh_target: refresh_target(r)?,
+        ..repeated(r, melee, false)?
+    };
+    if !split {
+        return Ok(Arc::new(attack));
+    }
+    r.check(
+        (0..i32::MAX).contains(&attack.additional),
+        "_additionalTimes",
+        Data("require a positive representable split count"),
+    );
+    r.flags(Abilities, &[("_allowNoTarget", 0)]);
+    let source = r.whole("_selectTargetSource")?;
+    r.check(
+        source != 0,
+        "_selectTargetSource",
+        Abilities("require a target for split damage"),
+    );
+    Ok(Arc::new(attack::SplitMelee(attack)))
+}
+pub(in crate::parts) fn multi_splash(r: &mut Row<'_>) -> Result<Class> {
+    r.flags(Abilities, &[("_splitDamage", 0)]);
+    Ok(Arc::new(attack::MultiSplash {
+        base: repeated(r, |r| splash(r, false), false)?,
+        refresh_target: refresh_target(r)?,
+    }))
 }
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
-    multi(r, several, true)
+    r.flags(Abilities, &[("_splitDamage", 0)]);
+    Ok(Arc::new(repeated(r, several, true)?))
 }
 pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.heal(false)?))
