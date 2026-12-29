@@ -176,14 +176,6 @@ impl Gems {
     }
 }
 
-// The registry gets it together with the check of the level's enemies for GEM.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Manager::fixed_enemy comes with engine package 2 of P6"
-    )
-)]
 pub(crate) fn gems(o: &mut Object<'_>, load: &mut Load<'_>) -> Result<Arc<dyn Manager>> {
     let audio = [
         "_gemsBornAudioKey",
@@ -216,6 +208,9 @@ pub(crate) fn gems(o: &mut Object<'_>, load: &mut Load<'_>) -> Result<Arc<dyn Ma
 }
 struct Keeper(Arc<Rule>);
 impl Manager for Keeper {
+    fn fixed_enemy(&self) -> Option<&str> {
+        Some(GEM)
+    }
     /// 28338B0
     fn trigger(
         &self,
