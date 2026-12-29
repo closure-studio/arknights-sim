@@ -2797,7 +2797,7 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 | `tests/stage_cases/`（34 个） | 正例、坏输入、资源错误的断言保留。断言“这种组合应被拒绝”的，在接手那条规则的任务里改成正例 |
 | `tests/references/` | 由 ArkHook 写成，不改内容（`docs/STAGE.md`「轨迹、参考和验收」） |
 | `examples/support_census.rs` | 替换。现在静默跳过 3,694 个关卡条目，应报出每个条目的全部失败原因，并列出成功的键（T1） |
-| `examples/stage_replay.rs` | 保留 |
+| `examples/stage_sim.rs`、`examples/trace_diff.rs` | 独立模拟与比较 |
 
 ### 加载拒绝
 
@@ -3084,10 +3084,11 @@ cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
 cargo run --locked --offline --release --example support_census -- data prefab_data
-cargo run --locked --offline --release --example stage_replay -- data prefab_data <目录> <份数>
+cargo run --locked --offline --release --example stage_sim -- data prefab_data reference/ --output actual/
+cargo run --locked --offline --release --example trace_diff -- reference/ actual/
 ```
 
-- 前四条命令逐条通过，有一条失败就停。第五条回放仓库外的全部录像，此前没有差异的都须仍然没有差异。
+- 前四条命令逐条通过，有一条失败就停。最后两条分别模拟仓库外的录像、比较独立产物，此前没有差异的都须仍然没有差异。
 - `tests/references/` 的参考继续无差异。它们只覆盖其中的关卡、干员和敌人；没覆盖到的改动要另写测试，不能只说“录像通过”。
 - 可加载的关卡、敌人、干员不减少。**T1 开工前先存基线**：能加载的 18 个关卡、129 个准入的敌人、能装配的干员和参数。以后按键比较，旧的成功项一个都不能少；不能只比总数，也不能用新增的抵消。
 - 基线 18 个可加载关卡中，带干员能进入战斗的原有 17 个；保留 `main_06-01` 的空队回放和带干员装配，见[“任务”](#37-任务)一章。

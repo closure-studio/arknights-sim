@@ -32,7 +32,7 @@ done
 
 ## 如何开局
 
-[src/trace.rs](../src/trace.rs) 的 `trace::replay` 是完整调用路径。参考头提供资源版本、`stageId`、战斗种子、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load`、`Stage::load` 和回放从关卡行取 `difficulty`、`diffGroup`。`Run::load_with` 的显式 `BattleInput` 优先；它与 `StoryState` 都是内部接口。参考头没有外来符文包，走自动回放。预览、临时敌人、预置临时体和落位都在开始前分配。对象和增益的编号以 `state 0 1` 行的计数为零点，所以参考头不带计数器。
+[src/trace.rs](../src/trace.rs) 的 `trace::simulate` 是独立模拟入口。参考头提供资源版本、`stageId`、战斗种子、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load`、`Stage::load` 和回放从关卡行取 `difficulty`、`diffGroup`。`Run::load_with` 的显式 `BattleInput` 优先；它与 `StoryState` 都是内部接口。参考头没有外来符文包，走自动回放。预览、临时敌人、预置临时体和落位都在开始前分配。对象和增益的编号以 `state 0 1` 行的计数为零点，所以参考头不带计数器。
 
 **播放输入。** `BattleInput.story` 指向 `StoryState`。`playback` 按剧情键或对话信号给出 `Vec<(u32, String, Blackboard)>`，依次是从本次开播起算的固定帧偏移、命令名和参数板。第 0 帧可立即执行，同一帧保持输入顺序。最后必须有 `end`，例如 `[(2, "end", 空板)]` 表示播放到第 2 帧。缺结束、倒序、结束后还有命令或命令未登记都会拒绝。动作 2、3 的条件通过、非回放动作 11 和非回放波前后信号缺少所需记录时，加载报 `playback.<键>`；条件不通过不要求记录。动作 7 的演出另读 `opera/<key>.json`，`duration` 解锁不取消未到时的节点。
 
@@ -41,7 +41,7 @@ done
 | `arknights_sim::stage` | `GameData::open` 读取数据根，`GameData::over(&base)` 让它缺的干员、技能、模组、敌人、buff 模板和 buff 行取自另一份已打开的数据，`PrefabData::open` 读取预制体数据目录，`PrefabData::open_over(dir, &base)` 只需目录里有与 `base` 不同的记录。`Stage::load(&data, stage_id, &prefabs)` 返回只读关卡或 `LoadError`。`Run::load(&data, stage_id, &prefabs, &input)` 另解析运行条件。`GameData::assemble(&prefabs, UnitRef)` 返回一个单位的参数、模式和缺失资源，见「单位装配」；`PrefabData::modes(key)` 只返回模式引用。`stage_ids`、`enemy_keys`、`admit_enemy` 供普查，`enemy_record`、`tile_record` 和 `asset_record(AssetKind, key)` 返回记录原文。 |
 | `arknights_sim::engine` | `BattleController::with_global_counter(seed, counter)` 用默认模式创建控制器。需要轨迹时先 `record_trace()`。第 0 帧在 `on_tick` 外 `start_game(Arc<Run>)`，失败的操作逐帧重试；不要重试用 `start_replay(run, false)`。然后逐帧 `on_tick`，开局和每帧结束后查询 `game().unwrap().checked_result()`：`Ok(None)` 继续，`Ok(Some(result))` 为胜负，`Err(BattleError)` 表示本局不支持，应停止并报告原因。旧 `result()` 只读原始结算，不校验本局是否受支持。 |
 | 查询和复制 | `Game` 提供 `stage`、`cost`、`life_point`、`counts` 和 `result`。`enemies()` 按登记表 UID 顺序给出实例和敌人，可查 `prefab_key`、`map_position`、`cursor_index`、`state`（见 `src/entity/enemy.rs` 的 `EnemyState`，停机后为 `None`）。克隆各有自己的关卡副本（地块会被改写），局内状态、回收计数、敌人和已有轨迹各自复制。 |
-| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽均 panic。终局帧后再 `on_tick` 不 panic，照样多跑一帧（26D90E8），调用方要在 `checked_result` 给出结果或错误时停止。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::replay(&reference, &data, &prefabs)` 按参考头开局并比到首差。黑板模式无法执行或遇到其他未支持的动作时返回 `ReplayError::Refused`，附上拒绝之前各帧的差异，不把后续差异当作比对结果。 |
+| 调用错误 | 重复开局、跑过帧才开局、开局后才请求记录、手动 `recycle(id)` 回收单位槽均 panic。终局帧后再 `on_tick` 不 panic，照样多跑一帧（26D90E8），调用方要在 `checked_result` 给出结果或错误时停止。`trace()` 返回已记录的 `arknights_sim::trace::Record` 切片，未请求记录时为 `None`。`trace::simulate` 按头开局。操作被拒绝时 `Simulation.result` 为错误，达到帧上限仍未结算时为 `Ok(None)`，两者都可保留部分录像。 |
 
 [调度器](../src/engine/battle/scheduler.rs)是 `engine::battle` 的子模块。`math` 不依赖库内模块。[read.rs](../src/read.rs) 是读字段、记失败的公共层，供各模块使用。[parts](../src/parts/mod.rs) 按类名登记战斗零件并读它们的原始字段，依赖 `engine` 和 `entity`，不认识关卡、阵容和预制体；`stage` 用它构造战斗数据。`stage` 使用 `engine` 的定点数与时间步长，并用 `entity` 的战斗模板（`Combat`、`Mode`、`Attack` 等）和经 `engine` 重导出的 `Panel` 构造战斗数据；`entity` 读取 `stage` 的地图与路线，并使用 `engine` 的定点数、随机数和对象标识。两者都不依赖 `trace`。`trace` 的事件只用值类型，`replay` 经 `stage` 开局并驱动 `BattleController`。敌人和干员只改自身，状态变化以 `(from, to)` 值返回；引擎改 `Game`、登记表和轨迹，启动协程，单位状态行只由 [state.rs](../src/engine/battle/state.rs) 的 `change_state` 写入。阶段 3 先执行敌人更新再回调 `TickEvent::Tick`。
 
@@ -1313,17 +1313,13 @@ op <stamp> <op> <card> <row> <col> <direction>
 
 ### 比较和首差
 
-`trace::replay` 按头加载关卡、开局，逐帧推进到终局或参考末帧，再比较全部行；行都相同而仍未终局时报 `Unfinished`。对局中途被拒绝时只比较拒绝之前的各帧，首差写在拒绝之前。`Trace::open` 要求文件是上述完整的一局，`Trace::parse` 也接受片段。`trace::compare` 按次序逐行比较，返回首个 `Difference`：从 1 起的序号、帧、阶段、类型、uid（该类型有时）、字段、expected 和 actual。同一位置先比帧，再比阶段、类型和各字段。字段名就是 `events!` 中的名称，向量加 `.x`、`.y`（如 `position.x`，`foot` 为 `offset.x`），计数加 `counts.`，`slots` 给出槽的下标。只有一侧有行时 `field=record`，另一侧为 `absent`。其后列出每个单位自己的首差，因为少一行会使后面全部错位。
+`stage_sim` 通过 `Header::open` 只读作战输入，独立推进到结算、拒绝操作或安全帧上限。`trace_diff` 比较已保存的两份完整录像，不运行模拟器。`Trace::open` 要求文件是上述完整的一局，`Trace::parse` 也接受片段。`trace::compare` 按次序逐行比较，返回首个 `Difference`：从 1 起的序号、帧、阶段、类型、uid（该类型有时）、字段、expected 和 actual。同一位置先比帧，再比阶段、类型和各字段。字段名就是 `events!` 中的名称，向量加 `.x`、`.y`（如 `position.x`，`foot` 为 `offset.x`），计数加 `counts.`，`slots` 给出槽的下标。只有一侧有行时 `field=record`，另一侧为 `absent`。其后列出每个单位自己的首差，因为少一行会使后面全部错位。
 
 除 `snap` 的 hash 和上表丢弃的 `log` 类型外，没有不比较的行，也没有豁免：模拟器不写的 `cost_min`（没有途径改变最低费用）和同一步内的接触次序，都是普通的差异。模拟器按 uid 派发同一步的接触，这只是推测，客户端可以是别的次序（120-r2b.6 F300，目标 4 先于 1），见「光环的进入次序」。
 
 ### 参考和回归
 
-两个入口走同一条路径 `trace::replay_all`：各局在标准库线程上并行，每个线程一次只有一局在内存中，`GameData` 和 `PrefabData` 共用。它先核对目录中的文件名，再回放每一局。失败在该局结束时立即输出，次序是完成的次序，不是文件名的次序；份数不符排在各局的失败之后，汇总行在最后。一局 panic 只算这一局失败，没有跳过的选项。录像与预制体数据的资源版本不同时，失败信息附上两者。
-
-全部录像在 `/root/closure-hook/battle-recordings/batch-NNNN/`，即仓库旁的 `../battle-recordings`，不进 git：日常用 `cargo test --locked --offline --test stage_cases stage_replay::` 只回放随仓库提交的 `tests/references/`，全部用 `cargo run --release --locked --offline --example stage_replay -- data prefab_data ../battle-recordings <份数>`，失败的一份把末两项换成它的路径即可单独回放，如 `../battle-recordings/batch-0001/100-p57-k.0.main_02-01.trace.gz`。
-
-目录也可以是符号链接，其中只能有录像和 `batch-NNNN/` 子目录；份数不符、有别的文件或任何一局失败时退出码为 1。更换日常参考就是从全部录像中复制没有差异的文件，`stage_replay.rs` 中的份数和敌人键的个数随之修改。验收只指模拟器与当前参考一致。
+日常回归用 `cargo test --locked --offline --test stage_cases stage_replay::` 检查 `tests/references/`。更换参考时同步更新份数和敌人键计数。仓库外的 `../battle-recordings/batch-NNNN/` 用 [README 的两条命令](../README.md#离线验证)分别模拟和比较。两步均并行处理各局，逐局报告错误。详见[独立模拟与录像比较](STANDALONE_TRACE.md)。
 
 [tests/stage_cases/stage_route.rs](../tests/stage_cases/stage_route.rs) 另核对 14 个关卡的路线表数，每张表在地图每格都有节点。
 

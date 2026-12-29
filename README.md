@@ -55,8 +55,15 @@ Unit（两者共用的结构，每个单位各有一份）
 cargo fmt --check && cargo clippy --locked --offline --all-targets -- -D warnings && cargo test --locked --offline
 ```
 
-`cargo test` 只回放 `tests/references/` 中的几份录像。全部录像在仓库外，给出目录（可以是符号链接）和份数即可回放，任何一份失败时退出码为 1：
+`cargo test` 用 `tests/references/` 中的 13 份录像做严格回归。仓库外的批次分两步处理：
 
 ```sh
-cargo run --release --locked --offline --example stage_replay -- data prefab_data <目录> <份数>
+cargo run --release --locked --offline --example stage_sim -- data prefab_data reference/ --output actual/ --max-frames 100000
+cargo run --release --locked --offline --example trace_diff -- reference/ actual/
 ```
+
+两条命令也接受单文件，把两个目录换成对应的 `.trace.gz` 文件即可。目录按相对路径递归配对，可用符号链接作为输入根目录。请使用独立的新输出目录，已有文件不会被覆盖。
+
+- `stage_sim` 只读 gzip 中的 `trace 3` 头部，允许没有事件或事件提前截断。省略 `--output` 只报结算，不录制。胜负都算成功，默认上限 100000 帧，与参考末帧无关。拒绝操作或到达上限时报告原因，已录制内容另存为 `.trace.gz.partial`。资源版本不同时提示，输出标明实际预制体版本。
+- `trace_diff` 不需要游戏数据，可反复比较同一批文件。它检查完整性和输入，按 `trace` 的事件比较规则报告全局首差、各单位首差和双方结算。缺件、多件、部分录像、读取失败或差异均不算一致。
+- 两步都继续处理其余场次，空批次或任一错误返回非零。分别记录模拟成功数、独立完整性检查的违规数和比较一致数；比较失败不改变模拟结果。
