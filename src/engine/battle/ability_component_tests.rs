@@ -1238,6 +1238,21 @@ fn aura_off(b: &BattleController, at: usize) -> Vec<u32> {
 }
 
 #[test]
+fn a_hidden_enemy_has_no_aura_contact_until_its_object_is_active() {
+    let (mut b, a, [one, ..]) = aura_crowd(false);
+    let range = b.ability(&a).collider.clone().unwrap();
+    b.ranges.get_mut(&range).shapes = vec![crate::engine::Shape::Circle {
+        center: (0., 0.),
+        radius: 2.,
+    }];
+    for on in [false, true, false] {
+        b.show_object(one, on);
+        b.simulate_physics(b.delta_play_time());
+        assert_eq!(keys(&b, one).contains(&"aura"), on);
+    }
+}
+
+#[test]
 fn aura_real_check_keeps_dead_and_recycled_slots_until_detach() {
     let (mut b, a, [one, two, three]) = aura_crowd(true);
     b.contact(&a, one, true);

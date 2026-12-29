@@ -497,13 +497,17 @@ impl BattleController {
         self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
 
-    /// An enemy's object goes off only after its disappearance animation (2B9A9F4, 2B99E48).
+    /// SetActive: after Disappear (2B9A9F4) or before a delayed entrance (2BA3294).
+    pub(super) fn unit_object_active(&self, id: InstanceId) -> bool {
+        !self.is_enemy(id) || !self.enemy(id).hidden
+    }
+
     pub(super) fn active_unit_bodies(&self) -> impl Iterator<Item = InstanceId> + '_ {
         self.object_manager
             .unit_bodies
             .iter()
             .copied()
-            .filter(|&id| !self.is_enemy(id) || !self.enemy(id).hidden)
+            .filter(|&id| self.unit_object_active(id))
     }
 
     /// Every registered unit in UID order, whatever its type and side.

@@ -58,11 +58,17 @@ impl BattleController {
     }
     /// How many colliders of the owner touch the target.
     fn contact_count(&self, owner: &Toucher, target: InstanceId) -> usize {
+        if !self.unit_object_active(target) {
+            return 0;
+        }
         match owner {
             Toucher::Aura(a, range) => {
                 let Some(owner) = self.ability(a).owner.lock(self) else {
                     return 0;
                 };
+                if !self.unit_object_active(owner) {
+                    return 0;
+                }
                 let (origin, point) = (self.ability_position(owner), self.ability_position(target));
                 let range = self.ranges.get(range);
                 let local = turned_up(

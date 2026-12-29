@@ -44,7 +44,8 @@ impl BattleController {
         }
         for (ability, shapes, layer) in self.solid_auras() {
             let owner = self.ability(ability).owner.lock(self);
-            let Some(owner) = owner.filter(|_| pushed(layer)) else {
+            let Some(owner) = owner.filter(|&id| self.unit_object_active(id) && pushed(layer))
+            else {
                 continue;
             };
             let at = world(self.ability_position(owner));
