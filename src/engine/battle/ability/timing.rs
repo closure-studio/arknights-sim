@@ -669,6 +669,16 @@ impl BattleController {
                 return;
             }
         }
+        self.check_animation_markers(id);
+        // 26B9A20–9A9C: a marker can replace the track before Spine applies the pose.
+        let unit = self.unit_mut(id);
+        let index = unit.animation_face();
+        if let Some(play) = &mut unit.playback {
+            play.spine
+                .apply(index, &play.clip, dt.as_float() * play.speed);
+        }
+    }
+    pub(in crate::engine::battle) fn check_animation_markers(&mut self, id: InstanceId) {
         while let Some(play) = &mut self.unit_mut(id).playback {
             let Some(marker) = play.next_marker() else {
                 break;
@@ -681,13 +691,6 @@ impl BattleController {
                 Marker::End => UnitEvent::AnimationEnd,
             };
             self.emit(event, id, arg);
-        }
-        // 26B9A20–9A9C: a marker can replace the track before Spine applies the pose.
-        let unit = self.unit_mut(id);
-        let index = unit.animation_face();
-        if let Some(play) = &mut unit.playback {
-            play.spine
-                .apply(index, &play.clip, dt.as_float() * play.speed);
         }
     }
 }

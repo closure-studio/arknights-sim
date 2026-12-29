@@ -19,6 +19,17 @@ pub(crate) struct Timeline {
     pub markers: Arc<[(f32, Marker)]>,
 }
 
+impl Timeline {
+    /// TrackEntry.AnimationTime 93F9340 wraps loops but clamps one-shots.
+    fn time(&self, looping: bool, time: f32) -> f32 {
+        if looping && self.duration > 0. {
+            time % self.duration
+        } else {
+            time.min(self.duration)
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Animation {
     pub faces: [Option<Arc<Timeline>>; 3],
@@ -196,11 +207,15 @@ pub(crate) struct SkeletonTrack {
     applied: Option<(Arc<Animation>, f32)>,
     looping: Option<Arc<str>>,
     pub time: f32,
+    pub last: f32,
+    next_last: f32,
     pub from: Option<Mixing>,
 }
 impl SkeletonTrack {
     fn start(&mut self, clips: &Clips, index: usize, target: &Timeline, time: f32) {
         self.time = time;
+        self.last = -1.;
+        self.next_last = -1.;
         self.from = None;
         let Some(mix) = &clips.4[index] else { return };
         let Some((clip, elapsed)) = &self.applied else {
@@ -211,16 +226,10 @@ impl SkeletonTrack {
         };
         let duration = mix.duration(&face.name, &target.name);
         if duration > 0. && time < duration {
-            // TrackEntry.AnimationTime 93F9340 wraps loops but clamps one-shots.
-            let old = if clip.looping && face.duration > 0. {
-                elapsed % face.duration
-            } else {
-                elapsed.min(face.duration)
-            };
             self.from = Some(Mixing {
                 clip: clip.clone(),
                 face: index,
-                time: Fp::from_float(old),
+                time: Fp::from_float(*elapsed),
                 duration: Fp::from_float(duration),
             });
         }
@@ -233,8 +242,14 @@ impl SpineState {
     pub fn apply(&mut self, index: usize, clip: &Arc<Animation>, step: f32) {
         self.index = index;
         let track = self.track();
+        let Some(face) = &clip.faces[index] else {
+            return;
+        };
+        // 93F7310 copies nextAnimationLast before the step, 93F85DC writes it at Apply.
+        track.last = track.next_last;
         track.time += step;
-        track.applied = Some((clip.clone(), track.time));
+        track.next_last = face.time(clip.looping, track.time);
+        track.applied = Some((clip.clone(), track.next_last));
     }
 }
 
@@ -257,6 +272,7 @@ pub(crate) struct Playback {
 impl Playback {
     /// AnimationName 9432AE4 leaves a matching loop alone; only a turn seeks it (26B4424).
     pub fn start(&mut self, clips: &Clips, index: usize, sync: Option<f32>) {
+        let last = self.spine.track().last;
         self.spine.index = index;
         let track = self.spine.track();
         let continuing = self.clip.looping && track.looping.as_ref() == Some(&self.face.name);
@@ -268,15 +284,16 @@ impl Playback {
         }
         // 2702818/284C: during an event the applied track is one step behind the event clock.
         self.loop_time = if self.clip.looping { track.time } else { 0. };
-        self.elapsed = if self.clip.looping && self.face.duration > 0. {
-            track.time % self.face.duration
+        self.elapsed = self.face.time(self.clip.looping, track.time);
+        // 26B43AC / 93FD064 sets both clocks; 270548C skips only strictly older markers.
+        let before = if sync.is_some() {
+            track.last = last;
+            track.next_last = last;
+            last
         } else {
-            track.time
+            self.elapsed
         };
-        let past = self
-            .face
-            .markers
-            .partition_point(|(t, _)| *t < self.elapsed);
+        let past = self.face.markers.partition_point(|(t, _)| *t < before);
         self.next = if continuing && sync.is_none() {
             self.next.max(past)
         } else {
@@ -335,6 +352,8 @@ impl Playback {
         let track = self.spine.track();
         track.looping = self.clip.looping.then(|| self.face.name.clone());
         track.time = elapsed;
+        track.last = -1.;
+        track.next_last = -1.;
         track.from = None;
         self.elapsed = elapsed;
         self.next = 0;
