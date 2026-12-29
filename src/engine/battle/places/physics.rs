@@ -182,7 +182,7 @@ impl BattleController {
             let Some(body) = self.places.bodies.get(&id) else {
                 continue;
             };
-            if let Some(root) = self.places.root(id) {
+            if let Some((root, shape)) = self.places.root_collider(id) {
                 order.put(
                     root.index,
                     Proxy {
@@ -194,10 +194,7 @@ impl BattleController {
                             facing: (1., 0.),
                             tilt: 1.,
                         },
-                        shape: Shape::Circle {
-                            center: (0., 0.),
-                            radius: unit.body_radius(),
-                        },
+                        shape,
                     },
                 );
             }

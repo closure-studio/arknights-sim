@@ -70,12 +70,10 @@ impl Proxy {
         }
     }
     fn touches(&self, other: &Self) -> bool {
-        // A root circle has zero offset: subtract the two body positions before applying the range offset.
-        if self.target.is_some() && other.target.is_none()
-            || matches!(
-                (self.shape, other.shape),
-                (Shape::Circle { .. }, Shape::Box { .. })
-            )
+        // Prefer the box's frame, or the range's frame for two circles.
+        if matches!(self.shape, Shape::Circle { .. })
+            && (matches!(other.shape, Shape::Box { .. })
+                || self.target.is_some() && other.target.is_none())
         {
             return other.touches(self);
         }

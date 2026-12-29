@@ -495,24 +495,21 @@ impl Places {
             .bodies
             .get_mut(&id)
             .and_then(|b| b.main.fixtures.first_mut())
-            .and_then(|row| {
-                row.iter_mut()
-                    .find(|c| c.kind == Collider::Circle && c.place.is_some())
-            })
+            .and_then(|row| row.first_mut())
+            .filter(|c| c.place.is_some())
         {
             c.sync(&mut self.stack, false);
             c.sync(&mut self.stack, true);
         }
     }
+    // 2B8C910/2B69150: GetComponent<Collider2D>(), not GetComponent<CircleCollider2D>().
+    pub(super) fn root_collider(&self, id: InstanceId) -> Option<(Place, crate::engine::Shape)> {
+        let main = &self.bodies.get(&id)?.main;
+        let fixture = main.fixtures.first()?.first()?;
+        Some((fixture.place?, main.tree.shapes.get(&fixture.source)?.1[0]))
+    }
     pub(super) fn root(&self, id: InstanceId) -> Option<Place> {
-        self.bodies
-            .get(&id)?
-            .main
-            .fixtures
-            .first()?
-            .iter()
-            .find(|c| c.kind == Collider::Circle)?
-            .place
+        self.root_collider(id).map(|(place, _)| place)
     }
     pub(super) fn part(&self, id: InstanceId, node: usize) -> Vec<Place> {
         self.bodies
