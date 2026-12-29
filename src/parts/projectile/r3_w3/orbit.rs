@@ -82,13 +82,18 @@ fn x68_only_a_moving_orbit_follows_the_center_before_rotating() {
 
 #[test]
 fn x68_moving_orbit_reads_back_both_the_projected_and_the_rotated_point() {
-    let (mut b, _, id) = orbit("projectile_enemy_tersia_s1", &[("dynamic_spd", 150.)]);
     // 2EF1CB4–2EF1D84: center (5, 3), anchor (-4, -3), radius 0.8.
-    for _ in 0..12 {
-        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    for (speed, ticks, expected) in [
+        (150., 12, (0x4089d46a, 0x4059999c)),
+        (90., 15, (0x408de5e8, 0x40643432)),
+    ] {
+        let (mut b, _, id) = orbit("projectile_enemy_tersia_s1", &[("dynamic_spd", speed)]);
+        for _ in 0..ticks {
+            b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        }
+        let [x, y, _] = b.shot(id).position;
+        assert_eq!((x.to_bits(), y.to_bits()), expected, "speed {speed}");
     }
-    let [x, y, _] = b.shot(id).position;
-    assert_eq!((x.to_bits(), y.to_bits()), (0x4089d46a, 0x4059999c));
 }
 
 #[test]
