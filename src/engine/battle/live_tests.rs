@@ -552,6 +552,8 @@ fn tile_board_survives_restore_and_forks() {
     let a = conveyor(&mut b, id);
     assert!(b.cast_on(&a, Some(id), None, false));
     let k = "conveyor_velocity_x";
+    let uid = b.tile_uid(G);
+    assert_eq!(uid, 1 + G.row as u32 * b.map().width as u32 + G.col as u32);
     b.tile_mut(G).board.put(k, Number(2.));
     assert_eq!(b.tile_board(G).unwrap().int(k), Some(2));
     b.tile_mut(G).board.put(k, Text("east".into()));
@@ -559,6 +561,7 @@ fn tile_board_survives_restore_and_forks() {
     let copy = b.clone();
     b.tile_mut(G).board.remove(k);
     assert!(!b.tile_board(G).unwrap().has(k));
+    assert_eq!(copy.tile_uid(G), uid);
     assert_eq!(copy.tile_board(G).unwrap().text(k), Some("east"));
 }
 #[test]
