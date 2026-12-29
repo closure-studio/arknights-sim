@@ -137,12 +137,14 @@ impl Part for ToEnemies {
         given(b)
     }
     fn refreshed(&self, b: &mut B, me: Me<'_>, g: Grid) {
-        for id in b.enemies_on(g).to_vec() {
+        let here = b.enemies_on(g).to_vec();
+        for id in here {
             self.enter(b, me, id);
         }
     }
     fn casted(&self, b: &mut B, me: Me<'_>, g: Grid) {
-        for id in b.enemies_on(g).to_vec() {
+        let here = b.enemies_on(g).to_vec();
+        for id in here {
             self.give(b, me, &self.cast, id, false);
         }
     }
