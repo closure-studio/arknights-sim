@@ -1105,6 +1105,22 @@ fn an_enemy_leaves_its_route_for_whom_it_traces() {
     });
 }
 
+#[test]
+fn ignoring_waits_does_not_begin_the_move_or_draw_its_offset() {
+    let (mut b, id) = hound();
+    let mut next = point(0, at(3, 2), 0.);
+    (next.random_offset, next.reach_offset) = (true, (0.25, 0.25));
+    let route = b.generate_route(along(vec![point(1, at(3, 0), 5.), next]));
+    b.reassign_route(id, route, 0);
+    let mut stream = b.map_random().clone();
+    let at = main_of(id);
+    b.cursor_mut(at).set_moves_only(true);
+    assert_eq!(b.cursor(at).index, 1);
+    b.cursor_mut(at).set_moves_only(false);
+    assert_eq!(b.cursor(at).index, 1);
+    assert_eq!(b.map_random().next(), stream.next());
+}
+
 /// 2978940: a wait can be the first point, and without a time it is over as it begins.
 #[test]
 fn a_wait_can_be_the_first_point_of_a_route() {
