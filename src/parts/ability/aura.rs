@@ -106,8 +106,8 @@ pub(crate) struct Aura {
 #[derive(Clone, Default)]
 struct Overlaps {
     ticks: u8,
-    /// RealCheck keeps every entrant; the ordinary class keeps only the ones it has not admitted.
-    checked: Vec<ObjectPtr>,
+    /// RealCheck's m_effectTargets (307362C) is independent of the grants made at attachment.
+    checked: Vec<(ObjectPtr, bool)>,
     seen: Vec<ObjectPtr>,
 }
 impl Aura {
@@ -117,7 +117,13 @@ impl Aura {
         options.admits(b.unit(target).side)
     }
     /// 30710A8. After the layer gate, the validator ignores side (3070028).
-    fn enter(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> bool {
+    fn enter(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: InstanceId,
+        effective: bool,
+    ) -> bool {
         let owner = b.ability_owner(a);
         if !b.alive(owner) || !b.alive(target) {
             return false;
@@ -127,7 +133,7 @@ impl Aura {
         if !b.validator_takes(v, a, target, true) {
             return false;
         }
-        if contains(b, a, ptr) {
+        if effective {
             return true;
         }
         if self.once {
@@ -140,7 +146,8 @@ impl Aura {
         if b.ability(a).own.find::<Batch>().is_some() {
             self.grants.draw(b, a, target);
         } else {
-            self.grants.grant(b, a, target);
+            // 30712FC replaces even the owner's attachment entry. RandomAura checks it in draw.
+            self.grants.give(b, a, target);
         }
         true
     }
@@ -215,16 +222,20 @@ impl AbilityClass for Aura {
     fn contact(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, entered: bool) {
         let ptr = ObjectPtr::new(b, id);
         if entered {
-            let valid = self.enter(b, a, id);
+            let valid = self.enter(b, a, id, false);
             if b.ability(a).attached && (self.real_check || !valid) {
-                b.ability_mut(a).own.get_mut::<Overlaps>().checked.push(ptr);
+                b.ability_mut(a)
+                    .own
+                    .get_mut::<Overlaps>()
+                    .checked
+                    .push((ptr, valid));
             }
         } else {
             b.ability_mut(a)
                 .own
                 .get_mut::<Overlaps>()
                 .checked
-                .retain(|p| *p != ptr);
+                .retain(|(p, _)| *p != ptr);
             self.exit(b, a, id);
         }
     }
@@ -240,22 +251,24 @@ impl AbilityClass for Aura {
         if !self.real_check {
             check.reverse();
         }
-        for ptr in check {
+        for (ptr, effective) in check {
             if !b.ability(a).attached {
                 break;
             }
             let Some(id) = ptr.lock(b) else {
                 continue; // 30735CC, 30726F0
             };
-            let valid = self.enter(b, a, id);
-            if self.real_check && !valid {
+            let valid = self.enter(b, a, id, effective);
+            if effective && !valid {
                 self.exit(b, a, id);
-            } else if valid && !self.real_check {
-                b.ability_mut(a)
-                    .own
-                    .get_mut::<Overlaps>()
-                    .checked
-                    .retain(|p| *p != ptr);
+            }
+            if valid != effective {
+                let checked = &mut b.ability_mut(a).own.get_mut::<Overlaps>().checked;
+                if !self.real_check {
+                    checked.retain(|(p, _)| *p != ptr);
+                } else if let Some((_, active)) = checked.iter_mut().find(|(p, _)| *p == ptr) {
+                    *active = valid;
+                }
             }
         }
     }
