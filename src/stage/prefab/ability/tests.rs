@@ -33,6 +33,25 @@ fn a_locked_highland_attack_needs_no_unity_clock() {
 }
 
 #[test]
+fn a_link_to_another_ability_cannot_be_skipped() {
+    use crate::read::Failure;
+    use crate::stage::AssetKind::Character;
+    use crate::stage::prefab::shipped::Shipped;
+    let mut shipped = Shipped::open();
+    let key = "char_1052_kalts2";
+    let read = |s: &Shipped| s.ability(Character, key, "RangedAttack");
+    let why = read(&shipped).err().unwrap();
+    let [other, Failure::Unregistered { class, .. }] = why.failures() else {
+        panic!("{why}");
+    };
+    assert_eq!(class, "Torappu.Battle.AbilityBehaviourEventLink");
+    assert!(other.to_string().contains("Kalts2Selector"));
+    shipped.drop(Character, key, "AbilityBehaviourEventLink");
+    let without = read(&shipped).err().unwrap();
+    assert_eq!(without.to_string(), other.to_string());
+}
+
+#[test]
 fn shipped_component_readers() {
     let p = &PrefabData::open(Path::new("prefab_data")).unwrap();
     let data = GameData::open(Path::new("data")).unwrap();

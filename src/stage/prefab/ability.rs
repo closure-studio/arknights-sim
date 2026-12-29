@@ -74,6 +74,7 @@ fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
         "Torappu.Battle.EmptyAbility" => Some("EmptyAbility"),
         "Torappu.Battle.EmptyActiveAbility" => Some("EmptyActiveAbility"),
+        "Torappu.Battle.AbilityBehaviourEventLink" => Some("AbilityBehaviourEventLink"),
         name => name.strip_prefix("Torappu.Battle.Abilities."),
     }
 }
