@@ -227,21 +227,16 @@ fn a_lift_is_told_as_its_state_begins_and_ends() {
         let events = &mut b.unit_mut(id).events;
         events.listen(UnitEvent::Levitate(on), false, &hears);
     }
-    let plays = |b: &BattleController, key: &str| {
-        let unit = b.unit(id);
-        let clip = unit.playback.as_ref().map(|p| &p.clip);
-        clip.is_some_and(|clip| Arc::ptr_eq(clip, &unit.clips.0[key]))
-    };
     b.play_state_clip(id, "Attack", false).unwrap();
     let up = give(&mut b, id, "up", &[Flag::Levitate]).unwrap();
     // Neither the flag nor a second one of it says anything.
     let more = give(&mut b, id, "more", &[Flag::ForceLevitate, Flag::Levitate]).unwrap();
     assert_eq!(log.take(), "");
-    assert!(plays(&b, "Attack"));
+    assert!(plays(&b, id, "Attack"));
     run_for(&mut b, 1);
     assert_eq!(log.take(), "true EnterLevitateState");
     // 2B96DD0: the events of the clip that it breaks off do not come.
-    assert!(plays(&b, "Idle"));
+    assert!(plays(&b, id, "Idle"));
     b.end_buff(id, up.uid);
     run_for(&mut b, 1);
     assert_eq!(log.take(), "");
@@ -274,19 +269,16 @@ fn an_enemy_stands_for_the_clip_of_its_dialog() {
     play(&mut b, key, 3);
     assert!(b.unit(id).left);
     let from = place(&b, id);
-    let mut ticks = 0;
-    while place(&b, id) == from {
-        run_for(&mut b, 1);
-        ticks += 1;
-    }
     let mut left = Fp::from_float(time / 2.);
-    let mut stands = 0;
     while left > Fp::from(0) {
+        run_for(&mut b, 1);
+        assert_eq!(place(&b, id), from);
         left = left - FIXED_DELTA_TIME_FP;
-        stands += 1;
     }
-    // The step in which the time runs out does not move it yet (2B9DA08-14).
-    assert_eq!(ticks, stands + 1);
+    // 2B9DA08–14: the clip is back one step before movement resumes.
+    assert!(plays(&b, id, "Move"));
+    run_for(&mut b, 1);
+    assert_ne!(place(&b, id), from);
     // A clip that it does not have takes no time.
     play(&mut b, "Nothing", 1);
     let from = place(&b, id);
@@ -1141,6 +1133,23 @@ fn ignoring_waits_does_not_begin_the_move_or_draw_its_offset() {
     b.cursor_mut(at).set_moves_only(false);
     assert_eq!(b.cursor(at).index, 1);
     assert_eq!(b.map_random().next(), stream.next());
+}
+
+#[test]
+fn a_checkpoint_wait_changes_the_clip_without_leaving_move() {
+    let mut b = start(load("main_01-01", &[]));
+    let route = b.stage().routes.level[14].clone();
+    let id = b
+        .spawn_enemy(MAIN, "enemy_1030_wteeth", route, false, Default::default())
+        .unwrap();
+    advance_until(&mut b, |b| {
+        b.enemy(id).cursor_index() == 1 && b.enemy(id).hanging
+    });
+    assert_eq!(state(&b, id), EnemyState::Move);
+    assert!(plays(&b, id, "Idle"));
+    advance_until(&mut b, |b| !b.enemy(id).hanging);
+    assert_eq!(state(&b, id), EnemyState::Move);
+    assert!(plays(&b, id, "Move"));
 }
 
 /// 2978940: a wait can be the first point, and without a time it is over as it begins.

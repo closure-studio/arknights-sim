@@ -54,10 +54,26 @@ pub(super) fn lets_out(battle: &BattleController, id: InstanceId, next: i32) -> 
     }
 }
 
+// 2B91854 / 2B9D474: only Move also treats a ground bind as a wait.
+pub(super) fn update_move_animation(b: &mut BattleController, id: InstanceId, state: EnemyState) {
+    let enemy = b.enemy(id);
+    if enemy.hanging || (state == EnemyState::Move && enemy.unit.attributes.flags.is_ground_bound())
+    {
+        let speed = if state == EnemyState::Dialog {
+            1.
+        } else {
+            crate::engine::ability::anim_slow_down(b, id)
+        };
+        b.play_at_speed(id, "Idle", speed);
+    } else {
+        play_move(b, id);
+    }
+}
+
 // PlayMoveAnim 2B82258; get_moveSpdTotalScale divides the current value by the raw one (2B7D5C4).
-pub(super) fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
+fn play_move(b: &mut BattleController, id: InstanceId) {
     let slow = crate::engine::ability::anim_slow_down(b, id);
-    if hanging || !b.has_clip(id, "Move") {
+    if !b.has_clip(id, "Move") {
         b.play_at_speed(id, "Idle", slow);
         return;
     }
@@ -103,16 +119,16 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             if state == EnemyState::Dialog {
                 battle.enter_dialog_state(id);
             }
-            let enemy = battle.enemy_mut(id);
-            enemy.hanging = if born {
-                enemy.prefab.idle_born
-            } else {
-                enemy.hanging
-            };
-            if state == EnemyState::Move {
-                let hanging = enemy.hanging;
-                play_move(battle, id, hanging);
+            // 2B91AEC / 2B9D808: directly from Born, only _idleWhenBorn decides.
+            if born {
+                let enemy = battle.enemy_mut(id);
+                enemy.hanging = enemy.prefab.idle_born;
+                if !enemy.hanging {
+                    play_move(battle, id);
+                    return;
+                }
             }
+            update_move_animation(battle, id, state);
         }
         // 2B9260C.
         EnemyState::Attack => {
@@ -224,7 +240,7 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             } else if crate::math::is_zero(to) {
                 battle.play_state_clip(id, "Idle", false);
             } else {
-                play_move(battle, id, false);
+                play_move(battle, id);
             }
         }
         // 2B98A14.
@@ -333,6 +349,7 @@ pub(super) fn tick(battle: &mut BattleController, id: InstanceId, dt: Fp) {
         return;
     };
     let default = StateMachine::DEFAULT;
+    let hanging = enemy.hanging;
     // Which states ask for the flags, and in which order.
     let abnormal = enemy.abnormal_state().map(|state| state as i32);
     match state {
@@ -354,6 +371,10 @@ pub(super) fn tick(battle: &mut BattleController, id: InstanceId, dt: Fp) {
                 battle.request_state(id, EnemyState::Attack as i32);
             } else {
                 walk(battle, id, dt.as_float());
+                // 2B91F7C → 2B9184C: only a change of the blackboard bit restarts the clip.
+                if battle.enemy(id).hanging != hanging {
+                    update_move_animation(battle, id, state);
+                }
             }
         }
         // 2B92B88, 2B95094.
@@ -400,10 +421,15 @@ pub(super) fn tick(battle: &mut BattleController, id: InstanceId, dt: Fp) {
                 battle.request_state(id, default);
             }
             let left = battle.unit(id).dialog_left;
-            if left > Fp::from(0) {
+            let refresh = if left > Fp::from(0) {
                 battle.unit_mut(id).dialog_left = left - dt;
+                left <= dt // 2B9DA10: restore the clip one step before moving.
             } else {
                 battle.move_by_route(id, dt.as_float());
+                battle.enemy(id).hanging != hanging
+            };
+            if refresh {
+                update_move_animation(battle, id, state);
             }
         }
         EnemyState::Reborn => battle.tick_reborn(id, dt),

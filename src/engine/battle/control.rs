@@ -186,9 +186,7 @@ impl BattleController {
             &[Flag::BlockFree, Flag::Invincible],
             true,
         );
-        if self.is_character(id) {
-            self.play_state_clip(id, "Idle", false);
-        }
+        self.play_state_clip(id, "Idle", false);
         // _PlayAnim 2B77EBC / 2B9DC18.
         let ear: Listener = std::sync::Arc::new(|b, (id, arg)| {
             if let (Some(id), Arg::Bundle(bundle)) = (id, arg) {
