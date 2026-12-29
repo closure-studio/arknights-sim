@@ -83,6 +83,31 @@ fn a_hit_outside_the_range_can_stun() {
     refusal(from, "GlazeTalentAbilityTrigger", "_timing", json!(0));
 }
 
+/// 3116ECC: skill one extends the attack, but not the talent's selector.
+#[test]
+fn glaze_rolls_for_a_hit_in_the_extension_of_skill_one() {
+    let mut b = posted("char_302_glaze", 2, 0, ((3, 2), 1));
+    while b.enemies().next().is_none() || b.operators().next().is_none() {
+        assert!(b.fixed_frame_cnt() < 3000);
+        frames(&mut b, 1);
+    }
+    let id = b.operators().next().unwrap().0;
+    let target = b.enemies().next().unwrap().0;
+    dummy(&mut b, target);
+    b.enemy_mut(target).place((6., 2.));
+    b.change_own_sp(id, Fp::from(100), true);
+    assert!(b.op_trig_skill(id, false, false));
+    let start = b.trace().unwrap().len();
+    for _ in 0..180 {
+        frames(&mut b, 1);
+        if !dealt(&b, id, target, start).is_empty() {
+            break;
+        }
+    }
+    assert_eq!(dealt(&b, id, target, start).len(), 1);
+    assert_eq!(take_rolls(&mut b, start), [0.25]);
+}
+
 /// 30BEDCC: char_137_brownb has one more buff for each attack on the same enemy, up to the most of the talent and of
 /// the skill (30BEBF8). Another enemy starts again.
 #[test]
