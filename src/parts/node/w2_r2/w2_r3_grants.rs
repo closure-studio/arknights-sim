@@ -238,6 +238,17 @@ fn hadiya_display_range_rechecks_the_current_target_position() {
             usize::from(inside)
         );
     }
+    let other = read(key, e, &["empty"], |l| {
+        only(l, 1);
+        l[0]["_sourceType"] = json!("SOURCE");
+    })
+    .unwrap();
+    let list = &other[key].lists[&e];
+    for source in [None, Some(enemy)] {
+        s.source = source;
+        assert!(base.run_actions(list, Some(&bb), BUFF, &mut s));
+        assert_eq!(base.enabled_buffs(enemy, "stun", By::Anyone).count(), 0);
+    }
     reject(key, e, "_rangeTargetSideType", |l| {
         only(l, 1);
         l[0]["_rangeTargetSideType"] = json!("ALL");
