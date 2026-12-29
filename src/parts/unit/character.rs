@@ -265,11 +265,13 @@ impl UnitClass for CharacterClass {
             Character::DIALOG => {
                 if !battle.dialog_target(id) {
                     battle.request_state(id, Character::IDLE);
-                } else if c.unit.dialog_left > Fp::from(0) {
-                    let left = c.unit.dialog_left - dt;
-                    battle.unit_mut(id).dialog_left = left;
-                    if left <= Fp::from(0) {
-                        battle.play_state_clip(id, "Idle", false);
+                }
+                // 2B77A30: the last tick still counts down after requesting Idle.
+                let left = battle.unit(id).dialog_left;
+                if left > Fp::from(0) {
+                    battle.unit_mut(id).dialog_left = left - dt;
+                    if left <= dt {
+                        battle.play_dialog_idle(id);
                     }
                 }
             }

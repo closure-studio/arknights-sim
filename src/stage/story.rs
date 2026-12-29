@@ -4,9 +4,10 @@ use super::{GameData, Input};
 use crate::read::{Field, Fields, Log, Result, Unused, every};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(crate) struct BattleInput<'a> {
-    pub assignments: BTreeMap<u32, std::sync::Arc<crate::entity::card::CardAssignment>>,
+    pub assignments: BTreeMap<u32, Arc<crate::entity::card::CardAssignment>>,
     pub slots: BTreeMap<u32, (i32, crate::engine::PlayerSide, bool)>,
     pub memory: bool,
     pub player: &'a Input,
@@ -164,7 +165,7 @@ impl GameData {
     }
 }
 use super::GridPosition as Grid;
-use crate::engine::{Blackboard as Board, Fp};
+use crate::engine::{Blackboard as Board, BlackboardValue, Fp, event_pool::AnimBundle};
 use crate::entity::BattleSide;
 use crate::read::{
     Object,
@@ -183,7 +184,7 @@ pub(crate) enum Command {
     Enemy(String, Option<String>, Grid, Grid),
     Move(Actor, Grid),
     Position(Actor, Grid),
-    Animation(Actor, String, f32, u8),
+    Animation(Actor, Arc<AnimBundle>),
 }
 #[derive(Clone)]
 pub(crate) enum Actor {
@@ -282,12 +283,32 @@ const COMMANDS: &[(&str, CommandReader)] = &[
                 b.text("charId").or_else(|| b.text("id"))?.into(),
             ))
         })?;
+        // 2DEAD4C/68 → 99D1F58/99D2108: Convert.ToString and ToBoolean, not Blackboard.Truth.
+        let loop_idle = match b.get("looporidle") {
+            None => Arc::default(),
+            Some(BlackboardValue::String(key)) => key.as_str().into(),
+            Some(BlackboardValue::Number(n)) => n.to_string().into(),
+        };
+        let no_idle = match b.get("noIdleWhenFinish") {
+            None => false,
+            Some(BlackboardValue::Number(n)) => *n != 0.,
+            // Boolean.TryParse 917B470, TrimWhiteSpaceAndNull 917B820.
+            Some(BlackboardValue::String(s)) => s
+                .trim_matches(|c: char| c.is_whitespace() || c == '\0')
+                .to_ascii_lowercase()
+                .parse()
+                .ok()?,
+        };
         let speed = b.number("speed").unwrap_or(1.);
         (speed > 0.).then_some(Command::Animation(
             who,
-            b.text("anim")?.into(),
-            speed,
-            direction(b)?,
+            Arc::new(AnimBundle {
+                key: b.text("anim")?.into(),
+                loop_idle,
+                no_idle,
+                speed,
+                direction: direction(b)?,
+            }),
         ))
     }),
 ];
@@ -318,7 +339,12 @@ impl StoryState {
                     })?
                     .1;
                 let mut cmd = read(board).ok_or_else(|| {
-                    log.refuse(file, &field, Data("require the command's typed parameters"))
+                    let reason = if name.eq_ignore_ascii_case("playanim") {
+                        "require actor, anim, valid dir, positive speed and boolean noIdleWhenFinish"
+                    } else {
+                        "require the command's typed parameters"
+                    };
+                    log.refuse(file, &field, Data(reason))
                 })?;
                 if let Command::Actions(k, _, list) = &mut cmd {
                     let value = self.action_commands.get(k).ok_or_else(|| {

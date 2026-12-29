@@ -139,16 +139,18 @@ pub(crate) enum Arg {
     Flag(Flag),
     /// The one that breaks (27C6B6C, 27C6BD0).
     Element(Element),
-    /// What a dialog has an enemy play.
+    /// What a dialog has a unit play.
     Bundle(Arc<AnimBundle>),
     /// What begins or ends (27C06F8, 27C0818).
     On(bool),
 }
 
-/// AnimBundle (cs 490718), without what only the graphic asks.
+/// AnimBundle (cs 490718).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnimBundle {
     pub key: Arc<str>,
+    pub loop_idle: Arc<str>,
+    pub no_idle: bool,
     pub speed: f32,
     /// SharedConsts.Direction: up, right, down or left.
     pub direction: u8,

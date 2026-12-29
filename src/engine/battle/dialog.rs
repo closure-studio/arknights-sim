@@ -54,6 +54,8 @@ fn dialog_interrupts_attack_but_not_combat_and_idle_enters_dialog() {
         id,
         crate::engine::Arg::Bundle(Arc::new(crate::engine::event_pool::AnimBundle {
             key: "Attack".into(),
+            loop_idle: Arc::default(),
+            no_idle: false,
             speed: 1.,
             direction: 1,
         })),
@@ -420,17 +422,12 @@ impl B {
                     self.set_position(id, to.center());
                 }
             }
-            Command::Animation(who, key, speed, direction) => {
+            Command::Animation(who, bundle) => {
                 for id in self.actors(who) {
-                    let bundle = crate::engine::event_pool::AnimBundle {
-                        key: key.as_str().into(),
-                        speed: *speed,
-                        direction: *direction,
-                    };
                     self.emit(
                         crate::engine::UnitEvent::DialogAnim,
                         id,
-                        crate::engine::Arg::Bundle(Arc::new(bundle)),
+                        crate::engine::Arg::Bundle(bundle.clone()),
                     );
                 }
             }
