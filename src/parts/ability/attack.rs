@@ -387,17 +387,20 @@ impl RangedKind for Several {
 }
 
 #[derive(Debug)]
-pub(crate) enum Refresh {
-    Current,
-    Trigger(TriggerId),
+pub(crate) struct Refresh {
+    pub enabled: bool,
+    pub trigger: Option<TriggerId>,
 }
 impl Refresh {
     /// Makes whom the trigger finds the input target. There can be no trigger, and it can find nobody.
     fn search(&self, b: &mut BattleController, a: &AbilityRef) -> Option<Option<InstanceId>> {
+        if !self.enabled {
+            return None;
+        }
         let id = b.ability_owner(a);
-        let trigger = match self {
-            Self::Current => b.attack_trigger(id),
-            Self::Trigger(t) => Some(b.unit(id).triggers[t.0].clone()),
+        let trigger = match self.trigger {
+            None => b.attack_trigger(id),
+            Some(t) => Some(b.unit(id).triggers[t.0].clone()),
         }?;
         b.search_trigger(&trigger, false);
         let found = b.trigger_target(&trigger);
@@ -623,9 +626,9 @@ impl AbilityClass for MultiSplash {
         data: &Assignment,
     ) {
         self.base.set_data(b, a, owner, data);
-        if let Some(Refresh::Trigger(t)) = self.refresh_target {
+        if let Some(t) = self.refresh_target.as_ref().and_then(|r| r.trigger) {
             let trigger = b.unit(owner).triggers[t.0].clone();
-            b.reset_trigger(&trigger, &b.targeting(a));
+            b.bind_trigger(&trigger, &b.targeting(a));
         }
     }
     /// 301E32C

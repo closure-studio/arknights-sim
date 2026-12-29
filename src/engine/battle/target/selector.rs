@@ -343,7 +343,10 @@ impl BattleController {
         }
     }
     fn bind_one(&mut self, selector: &SelectorRef, ability: &Targeting, extra: Option<TriggerRef>) {
-        self.selector_mut(selector).ability = ability.ability.clone();
+        let own = self.selector_mut(selector);
+        own.ability = ability.ability.clone();
+        // 2AB6BCC: Reset updates the option hooks, not SetData's limit or thresholds.
+        own.given.options = own.class.read_board(&ability.board).options;
         let own = self.selectors.get(selector);
         let owner = own.owner.lock(self).expect("its unit resets it");
         let options = own.given.options.clone().map(|data| {

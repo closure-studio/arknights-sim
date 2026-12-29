@@ -345,6 +345,48 @@ fn a_repeated_splash_looks_for_its_input_target_before_each_hit() {
     refusal(from, from.2, "_splashAtkScale", json!("7f7fffff"));
 }
 
+/// 301DBA0: even with refresh off, reset the trigger without giving its selector a new target limit.
+#[test]
+fn repeated_splash_resets_its_trigger_without_reading_its_board() {
+    for refresh in [1, 0] {
+        let mut own = repeated_splash(&[("_refreshInputTargetOnCheckSpell", json!(refresh))]);
+        // Skip the unrelated highland AOE selector to edit the one beside the trigger.
+        own.drop(Skill, HEADB.1, "AdvancedSelector");
+        own.set(
+            Skill,
+            HEADB.1,
+            ("AdvancedSelector", "_limitTargetNum"),
+            json!(1),
+        );
+        let hooks = ("AdvancedSelector", "_targetOptionHookedKeys");
+        own.set(Skill, HEADB.1, hooks, json!(["ignore_target_free"]));
+        let (mut b, id, target) = both();
+        dummy(&mut b, target);
+        b.enemy_mut(target).place((4., 3.));
+        let board = [("max_target", 0.), ("ignore_target_free", 1.)];
+        let a = attach_of(&own, &mut b, id, HEADB, &board);
+        let t = b.unit(id).triggers[0].clone();
+        let s = b.trigger(&t).selector.clone().unwrap();
+        assert_eq!(b.selector(&s).given.most, 1);
+        assert!(b.search_trigger(&t, false));
+        assert_eq!(b.trigger_target(&t), Some(target));
+        b.read_selector_board(&s, &data(&[("max_target", 2.)]).board);
+        b.give_ability(&a, id, &data(&board));
+        assert_eq!(b.trigger_target(&t), None);
+        assert_eq!(b.trigger(&t).ticker.next, 0);
+        assert_eq!(b.selector(&s).given.most, 2);
+        assert!(
+            b.selector(&s)
+                .options
+                .as_ref()
+                .unwrap()
+                .data
+                .ignore_target_free
+        );
+        assert!(b.search_trigger(&t, false));
+    }
+}
+
 /// 30366A0, 302CF4C and 3036708: the aim of char_2012_typhon outlives the cast and goes with the ability.
 #[test]
 fn a_controlled_shot_goes_with_its_ability() {
