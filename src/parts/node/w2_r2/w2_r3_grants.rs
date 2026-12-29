@@ -300,6 +300,11 @@ fn ltrock_decrements_empty_tiles_and_counts_only_changes() {
             (Some(0), Some(1))
         );
     }
+    b.write(Some(&bb), "count", V::Number(9.));
+    b.write(Some(&bb), "range_id", V::String("missing_range".into()));
+    assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    assert_eq!(b.board(Some(&bb)).int("count"), Some(0));
+    assert_eq!(b.tile_mode(occupied), Some(1));
     reject(key, e, "_operation", |l| {
         only(l, 0);
         l[0]["_operation"] = json!("BAD");
