@@ -39,6 +39,17 @@ fn grant(key: &str, template: &str, change: i32) -> Grant {
 }
 
 #[test]
+fn a_rally_does_not_restart_the_attack_search_clock() {
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    let t = b.attack_trigger(id).unwrap();
+    assert!(b.trigger_mut(&t).ticker.due(100));
+    let next = b.trigger(&t).ticker.next;
+    assert!(b.rally_reborn(id, false));
+    assert_eq!(b.trigger(&t).ticker.next, next);
+}
+
+#[test]
 fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
     use super::super::{
         ability_component_tests,
@@ -64,7 +75,7 @@ fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
     let (own, board) = check(&b);
     b.write(Some(&board), "value", Number(9.));
     assert!(b.remove_buff(own));
-    assert!(b.rally_reborn(id, false));
+    assert!(perform(&mut b, id, 0, &[super::super::node_tests::rally()]));
     assert_ne!(check(&b).0, own);
     let mut passive = spec(crate::parts::ability::passive::Passive);
     Arc::make_mut(&mut passive.meta).passive =
