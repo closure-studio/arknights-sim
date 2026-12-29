@@ -50,6 +50,7 @@ enum Condition {
     CharacterOrTokenOrTrap(Target),
     Family(i32),
     AbilityName(String, bool),
+    ValidTargets(Comparison),
     SpType(Target, i32),
     Affecting(Target, bool, bool),
     TriggerCount(Target, bool, Comparison, i32),
@@ -350,6 +351,13 @@ pub(in crate::parts) fn character_or_token_or_trap(
     Ok(Box::new(Condition::CharacterOrTokenOrTrap(target(
         o,
         "_targetType",
+    )?)))
+}
+
+pub(in crate::parts) fn valid_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ValidTargets(Comparison::read(
+        o,
+        "_condType",
     )?)))
 }
 
@@ -829,6 +837,21 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id)),
             // 32CD918: searchName has already resolved the alias in the prefab reader.
+            // 3255744: count live entries in this cast, including duplicates.
+            Self::ValidTargets(cmp) => {
+                let Some(targets) = s
+                    .ability
+                    .as_ref()
+                    .and_then(|a| b.ability(a).locked_targets())
+                else {
+                    return false;
+                };
+                let n = targets
+                    .iter()
+                    .filter(|p| p.lock(b).is_some_and(|id| b.alive(id)))
+                    .count();
+                cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.))
+            }
             Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
                 let m = &b.ability(a).meta;
                 let actual = if *search { &m.name } else { &m.object_name };

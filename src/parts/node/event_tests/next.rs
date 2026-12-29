@@ -95,3 +95,165 @@ fn cetsyr_copies_the_next_projectile_key_to_the_named_ability() {
     assert_eq!(b.board(Some(&dest)).number(key), Some(0.));
     assert_eq!(b.board(Some(&dest)).text(key), None);
 }
+
+#[test]
+fn lpeopl_skips_waits_without_starting_or_rewinding_checkpoints() {
+    use crate::{parts::checkpoint::Point, stage::route::CheckpointData};
+    let raw = &template("lpeopl_t[move_next_tri]")["eventToActions"]["ON_BUFF_TRIGGER"][1]["_succeedNodes"];
+    let on = checked_node(raw[1].clone(), "_ignore");
+    let off = checked_node(raw[2].clone(), "_ownerType");
+    let (mut b, id, _, mut s) = owner();
+    assert!(!b.run_actions(&on, None, BUFF, &mut s));
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    let at = b.main_cursor(enemy);
+    for (kind, want) in [(1, 2), (5, 1)] {
+        let points = [1, kind, 0].map(|kind| {
+            Point::new(CheckpointData {
+                kind,
+                time: 1.,
+                position: b.grid(enemy),
+                reach_offset: (0., 0.),
+                random_offset: false,
+                reach_distance: 0.,
+            })
+        });
+        b.cursor_mut(at).points = points.into();
+        b.cursor_mut(at).index = 0;
+        assert!(b.run_actions(&on, None, BUFF, &mut s));
+        assert_eq!(b.cursor(at).index, want);
+        assert!(b.run_actions(&off, None, BUFF, &mut s));
+        assert_eq!(b.cursor(at).index, want);
+        assert!(!b.cursor(at).moves_only);
+    }
+}
+
+#[test]
+fn surtr_counts_each_still_valid_entry_of_this_cast() {
+    let gate = node(
+        "surtr_s_2[critical]",
+        "FilterAbilityValidCastTargetCnt",
+        "_condType",
+    );
+    let (mut b, id, mut s) = values::with_skill();
+    let a = s.ability.clone().unwrap();
+    let p = ObjectPtr::new(&b, id);
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "cnt", V::Number(1.));
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).standard = true;
+    b.ability_mut(&a).cast.targets = vec![p, ObjectPtr::NULL];
+    assert!(b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    b.ability_mut(&a).cast.targets[1] = p;
+    assert!(!b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    b.ability_mut(&a).cast.targets.clear();
+    b.remove_board_key(&h, "cnt");
+    assert!(b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).standard = false;
+    assert!(!b.run_actions(&gate, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn dupilr_turns_away_from_the_source_but_not_when_coincident() {
+    let mut raw = row("trap_dupilr_trait[ondead]", "SwitchSourceDirection");
+    for key in ["_rightNodes", "_leftNodes", "_upNodes", "_downNodes"] {
+        raw[key] = json!([pick(&raw[key], "SetBodyDirection").unwrap()]);
+    }
+    let switch = checked_node(raw, "_upNodes");
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.source = Some(enemy);
+    let (x, y) = b.ability_position(id);
+    for (dx, dy, want) in [(1., 0., 3), (0., 1., 2), (0., 0., 2)] {
+        b.set_position(enemy, (x + dx, y + dy));
+        assert_eq!(
+            b.run_actions(&switch, None, BUFF, &mut s),
+            dx != 0. || dy != 0.
+        );
+        assert_eq!(b.unit(id).direction, want);
+    }
+}
+
+#[test]
+fn jesca2_reads_direction_at_execution_and_only_notifies_a_change() {
+    use crate::engine::{BattleEvent, Listener};
+    use std::sync::{Arc, Mutex};
+    let turn = node(
+        "jesca2_jckshd_dir_set[wait]",
+        "SetBodyDirection",
+        "_directionKey",
+    );
+    let (mut b, id, _, mut s) = owner();
+    b.set_direction(id, 1);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    for (event, n) in [
+        (BattleEvent::RangeChanged, 42),
+        (BattleEvent::CharacterDirectionChanged, 61),
+    ] {
+        let seen = events.clone();
+        let listen: Listener = Arc::new(move |_, (who, _)| {
+            if who == Some(id) {
+                seen.lock().unwrap().push(n)
+            }
+        });
+        b.events.listen(event, false, &listen);
+    }
+    let h = b.boards.insert(Blackboard::default());
+    for _ in 0..2 {
+        assert!(b.run_actions(&turn, Some(&h), BUFF, &mut s));
+    }
+    assert_eq!(b.unit(id).direction, 3);
+    assert_eq!(*events.lock().unwrap(), [42, 61]);
+    b.write(Some(&h), "direction", V::Number(2.));
+    assert!(b.run_actions(&turn, Some(&h), BUFF, &mut s));
+    assert_eq!(b.unit(id).direction, 2);
+    assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
+}
+
+#[test]
+fn uareap_preflights_the_pair_before_changing_the_hook() {
+    use crate::entity::AnimationHook;
+    let raw = json!([row(
+        "uareap_a[hook_animation]",
+        "ModifyAnimatorHookerReplacePair"
+    )]);
+    assert!(
+        load(raw.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("_replaceAnimPairs")
+    );
+    let mut plan = Some(Default::default());
+    let replace = load_with_plan(raw, &mut plan).unwrap();
+    let changes = plan.unwrap().changes;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].pairs, [["Attack", "F_Attack_B"]]);
+    let (mut b, id, _, mut s) = owner();
+    let i = b.unit(id).mode;
+    b.unit_mut(id).modes[i].animations = Default::default();
+    assert!(!b.run_actions(&replace, None, BUFF, &mut s));
+    b.unit_mut(id).modes[i].animations = vec![AnimationHook {
+        path: 13,
+        ..Default::default()
+    }]
+    .into();
+    assert!(b.run_actions(&replace, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).animation_pairs[&13], changes[0].pairs);
+}
+
+#[test]
+fn kljbp_does_not_repeat_the_sound_for_an_unchanged_skin() {
+    use crate::stage::prefab::shipped::Shipped;
+    let skin = node(
+        "enemy_kljbp_switch_skin",
+        "SetSpineSkin",
+        "_failIfUnchanged",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    b.unit_mut(enemy).clips = Shipped::clips("enemy_10220_kljbp");
+    b.unit_mut(enemy).skins = vec!["default".into()];
+    assert!(b.run_actions(&skin, None, BUFF, &mut s));
+    assert_eq!(&*b.unit(enemy).skins[0], "Fire_4");
+    assert!(!b.run_actions(&skin, None, BUFF, &mut s));
+}

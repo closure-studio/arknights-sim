@@ -2,7 +2,7 @@
 use super::{Site, one_of, optional_key, target};
 use crate::engine::{
     BattleController, BlackboardValue as V, Fp, InstanceId,
-    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::parse_direction;
@@ -28,6 +28,17 @@ enum Face {
 #[derive(Debug)]
 enum Spatial {
     HitRange(Target),
+    MovesOnly(Target, bool),
+    Turn {
+        who: Target,
+        key: Option<String>,
+        fallback: i32,
+        source: Option<Target>,
+        face_only: bool,
+        include_face: bool,
+        force: bool,
+    },
+    Switch(Target, [ActionList; 4]),
     Facing {
         source: Target,
         target: Target,
@@ -46,6 +57,52 @@ enum Spatial {
     DefaultDirection(Target, i32, Option<String>),
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
+}
+
+pub(in crate::parts) fn moves_only(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::MovesOnly(
+        target(o, "_ownerType")?,
+        o.bool("_ignore")?,
+    )))
+}
+
+pub(in crate::parts) fn switch(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let mut site = site.nested(false);
+    // 334B6B4: gather in this order; FOUR_WAYS starts at up instead.
+    let mut branch = |key| super::list(o.get(key)?, &mut site);
+    let right = branch("_rightNodes")?;
+    let left = branch("_leftNodes")?;
+    let up = branch("_upNodes")?;
+    let down = branch("_downNodes")?;
+    Ok(Box::new(Spatial::Switch(
+        target(o, "_targetType")?,
+        [up, right, down, left],
+    )))
+}
+
+pub(in crate::parts) fn turn(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let source = if o.bool("_useSourceDirection")? {
+        Some(target(o, "_directionSourceType")?)
+    } else {
+        o.ignore(Unused::Native, &["_directionSourceType"]);
+        None
+    };
+    let (key, fallback) = if o.bool("_useDirectionFromBlackboard")? {
+        o.ignore(Unused::Native, &["_direction"]);
+        (Some(o.string("_directionKey")?.into()), 3) // 3349E18: missing key means LEFT.
+    } else {
+        o.ignore(Unused::Native, &["_directionKey"]);
+        (None, cardinal(o, source.is_some())?)
+    };
+    Ok(Box::new(Spatial::Turn {
+        who: target(o, "_targetType")?,
+        key,
+        fallback,
+        source,
+        face_only: o.bool("_onlyChangeFace")?,
+        include_face: o.bool("_includeFace")?,
+        force: o.bool("_force")?,
+    }))
 }
 
 pub(in crate::parts) fn hit_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -121,13 +178,18 @@ pub(in crate::parts) fn manhattan(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         fallback: o.int("_compareValue")?,
     }))
 }
+fn cardinal(o: &mut Object<'_>, from_source: bool) -> Result<i32> {
+    match o.string("_direction")? {
+        "UP" => Ok(0),
+        "RIGHT" => Ok(1),
+        "DOWN" => Ok(2),
+        "LEFT" => Ok(3),
+        "E_NUM" if from_source => Ok(4),
+        _ => Err(o.reject("_direction", Data("require a cardinal direction"))),
+    }
+}
 pub(in crate::parts) fn default_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    let dir = one_of(
-        o,
-        "_direction",
-        &[("UP", 0), ("RIGHT", 1), ("DOWN", 2), ("LEFT", 3)],
-        Data("require a cardinal direction"),
-    )?;
+    let dir = cardinal(o, false)?;
     let key = if o.bool("_useBB")? {
         Some(o.string("_bbKey")?.into())
     } else {
@@ -193,10 +255,68 @@ impl ActionNode for Spatial {
         b: &mut BattleController,
         _: NodeRef<'_>,
         board: Option<&BoardRef>,
-        _: SourceType,
+        from: SourceType,
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 33586F4: not the cursor used to trace a temporary target.
+            Self::MovesOnly(who, ignore) => {
+                let Some(id) = b.action_target(s, *who).filter(|&id| b.is_enemy(id)) else {
+                    return false;
+                };
+                let at = b.main_cursor(id);
+                if b.has_cursor(at) {
+                    b.cursor_mut(at).set_moves_only(*ignore);
+                }
+                true
+            }
+            Self::Turn {
+                who,
+                key,
+                fallback,
+                source,
+                face_only,
+                include_face,
+                force,
+            } => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let mut dir = key
+                    .as_ref()
+                    .and_then(|k| b.board(board).int(k))
+                    .unwrap_or(*fallback);
+                if let Some(other) = source.and_then(|t| b.action_target(s, t)) {
+                    dir = b.unit(other).direction.into();
+                }
+                let Some(&to) = DIRECTIONS.get(dir as usize) else {
+                    return false;
+                };
+                if *face_only {
+                    b.face_to(id, to, *force, false);
+                } else if *include_face {
+                    b.set_body_and_face_direction(id, to, *force);
+                } else {
+                    b.set_body_direction(id, dir as u8, *force);
+                }
+                true
+            }
+            Self::Switch(who, branches) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let (x, y) = source_position(b, s);
+                let (u, v) = b.ability_position(id);
+                let delta = (x - u, y - v);
+                // 334B5E4: reject exact coincidence, not a radius around the target.
+                delta != (0., 0.)
+                    && b.run_actions(
+                        &branches[parse_direction(delta, 0.) as usize],
+                        board,
+                        from,
+                        s,
+                    )
+            }
             // 32EB004: absence of a target is a pass, unlike the distance checks.
             Self::HitRange(who) => b.action_target(s, *who).is_none_or(|id| {
                 let (x, y) = source_position(b, s);

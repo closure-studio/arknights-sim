@@ -35,13 +35,20 @@ fn row(key: &str, name: &str) -> Value {
         .clone()
 }
 fn load(nodes: Value) -> Result<ActionList, LoadError> {
+    load_with_plan(nodes, &mut None)
+}
+fn load_with_plan(
+    nodes: Value,
+    plan: &mut Option<crate::stage::prefab::AnimationPlan>,
+) -> Result<ActionList, LoadError> {
     let root = Path::new("data");
     let file = Path::new(FILE);
     let buffs = BuffTable::new(root);
     let raw = BTreeMap::new();
     let breaks = BTreeMap::new();
     let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
-    Log::load(|log| {
+    t.animation = plan.take();
+    let list = Log::load(|log| {
         t.ability_actions(
             Field::root(log, file, &nodes),
             &Blackboard::default(),
@@ -51,7 +58,9 @@ fn load(nodes: Value) -> Result<ActionList, LoadError> {
                 path: "actions",
             },
         )
-    })
+    });
+    *plan = t.animation;
+    list
 }
 fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
     checked_node(row(key, name), bad_field)
