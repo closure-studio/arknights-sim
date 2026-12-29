@@ -63,6 +63,15 @@ fn amgoat_draws_only_with_both_limits_even_if_equal() {
         assert!(b.run_actions(&set, h, BUFF, &mut s));
         assert_eq!(b.board(h).number("sp"), Some(expected.as_float()));
     }
+    let integer = node("chen3_t2[timer]", "RandomSetter", "_convertToInt");
+    for key in ["heal_atk_scale_min", "heal_atk_scale_max"] {
+        b.write(h, key, V::Number(2.75));
+    }
+    assert!(b.run_actions(&integer, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("heal_atk_scale"), Some(2.));
+    reference
+        .random_imp()
+        .range_fp(Fp::from_float(2.75), Fp::from_float(2.75));
     assert_eq!(b.random_imp().next(), reference.random_imp().next());
 }
 
@@ -105,6 +114,33 @@ fn gravel_attenuation_reads_the_buff_not_the_event_and_replaces_all_terms() {
             })
         );
     }
+    let mut raw = row("huang_s_3", "RemainingRatioToAttributeModifier");
+    raw["_endTime"] = json!(2.);
+    b.write(Some(&h), "atk", V::Number(1.));
+    for (inverted, want) in [(false, 0.0625), (true, 0.9375)] {
+        raw["_isInversed"] = json!(inverted);
+        let list = load(json!([raw])).unwrap();
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+        assert_eq!(
+            b.unit(id)
+                .buffs
+                .terms(own.uid, Attribute::Atk)
+                .unwrap()
+                .multiplier,
+            Fp::from_float(want)
+        );
+    }
+    b.unit_mut(id).buffs.count_down(own.uid, Fp::from(2));
+    let list = node("huang_s_3", "RemainingRatioToAttributeModifier", "_endTime");
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert_eq!(
+        b.unit(id)
+            .buffs
+            .terms(own.uid, Attribute::Atk)
+            .unwrap()
+            .multiplier,
+        Fp::from(1)
+    );
 }
 
 #[test]
@@ -120,7 +156,7 @@ fn nhapos_last_finish_bypasses_the_cap_and_empty_scheduler_fails() {
     b.scheduler_mut(sid).total = 0;
     assert!(!b.run_actions(&set, Some(&h), BUFF, &mut s));
     b.scheduler_mut(sid).total = 10;
-    for (count, ratio) in [(9, 0.8), (10, 1.)] {
+    for (count, ratio) in [(0, 0.1), (9, 0.8), (10, 1.)] {
         b.scheduler_mut(sid).counts.finished = count;
         assert!(b.run_actions(&set, Some(&h), BUFF, &mut s));
         let terms = b
@@ -132,6 +168,15 @@ fn nhapos_last_finish_bypasses_the_cap_and_empty_scheduler_fails() {
         assert_eq!(terms.multiplier, Fp::from_float(ratio - 1.));
         assert_eq!(b.run_actions(&check, Some(&h), BUFF, &mut s), count == 10);
     }
+    b.scheduler_mut(sid).counts.finished = 5;
+    let mut before = b.clone();
+    b.write(Some(&h), "add_weapon_effect", V::Number(0.5));
+    assert!(b.run_actions(&check, Some(&h), BUFF, &mut s));
+    b.remove_board_key(&h, "add_weapon_effect");
+    assert!(b.run_actions(&check, Some(&h), BUFF, &mut s));
+    assert!(!before.run_actions(&check, Some(&h), BUFF, &mut s));
+    b.scheduler_mut(sid).counts.finished = 4;
+    assert!(!b.run_actions(&check, Some(&h), BUFF, &mut s));
 }
 
 #[test]
@@ -239,4 +284,38 @@ fn takila_checks_whole_charges_and_updates_the_buff_ability() {
     assert_eq!(b.board(Some(&dest)).int("duration_plus"), Some(0));
     s.buff = None;
     assert!(!b.run_actions(&modify, h, BUFF, &mut s));
+}
+
+#[test]
+fn snapshot_selector_refresh_reads_the_new_count_from_the_chosen_board() {
+    let (mut b, id, mut s) = values::with_skill();
+    let attack = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let selector = b.mode_selector(id).unwrap();
+    b.ability_mut(&attack).selector = Some(selector.clone());
+    let dest = b.ability(&attack).board.clone();
+    let buff = b.unit(id).buffs.board(s.buff.unwrap().uid).unwrap().clone();
+    let mut raw = row("takila_s_2_enhance_judge", "ModifyAbilityBlackboard");
+    raw["_blackboardKeys"] = json!("max_target");
+    raw["_fromBlackboardKeys"] = json!("count");
+    raw["_useSnapshotAbility"] = json!(true);
+    raw["_fromBuffBlackboard"] = json!(true);
+    raw["_buffKey"] = json!("charges");
+    b.write(Some(&buff), "count", V::Number(2.));
+    b.write(Some(&dest), "count", V::Number(3.));
+    s.ability = None;
+    let copy = load(json!([raw])).unwrap();
+    assert!(!b.run_actions(&copy, None, BUFF, &mut s));
+    s.ability = Some(attack);
+    assert!(b.run_actions(&copy, None, BUFF, &mut s));
+    assert_eq!(b.board(Some(&dest)).int("max_target"), Some(2));
+    assert_eq!(b.selector(&selector).given.most, 1);
+    raw["_isUpdateSelector"] = json!(true);
+    for (ability, expected) in [(false, 2), (true, 3)] {
+        raw["fromAbilityBlackBoard"] = json!(ability);
+        let copy = load(json!([raw])).unwrap();
+        assert!(b.run_actions(&copy, None, BUFF, &mut s));
+        assert_eq!(b.selector(&selector).given.most, expected);
+    }
 }

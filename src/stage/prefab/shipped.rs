@@ -885,18 +885,16 @@ const BUILT: [(&str, &str); 34] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 9] = [
+const LATER: [(&str, &[&str]); 7] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
-    ("projectile_chr_rosmon_s1", &["AdvancedApplyDamage.$type"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
     ),
-    ("projectile_chr_yukari_s1_final", &["CreateBuffAllowAll"]),
     (
         "projectile_enemy_bdguad",
         &["BoomerHitBehaviour", "FarthestPointMovement"],
@@ -1089,8 +1087,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_rosmon_after_shock",
+        "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
         "projectile_chr_yukari_s1",
+        "projectile_chr_yukari_s1_final",
         "projectile_crossbow",
         "projectile_enemy_catapt",
         "projectile_enemy_csbln",
