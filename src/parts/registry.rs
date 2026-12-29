@@ -364,6 +364,7 @@ nodes! {
     ("SandboxCheckHasResource",live::resource),
     ("SandboxIsPlacedItem",live::placed),
     ("CreateEffect",effect::create),
+    ("CreateLineEffect",effect::line),
     ("ShakeCamera", effect::shake),
     ("CreateTileEffect",effect::tile),
     ("FinishSpecifiedTileHoldingEffect",effect::finish),

@@ -114,6 +114,12 @@ enum Where {
         directed: bool,
         hold: bool,
     },
+    Line {
+        target: Target,
+        source: Target,
+        host: bool,
+        from_target: bool,
+    },
     Map {
         coords: Option<(String, String)>,
         source: Option<Target>,
@@ -145,7 +151,7 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     } else {
         ("_effectKey", o.string("_effectKey")?)
     };
-    let dynamic = preview || matches!(at, Where::Unit { .. });
+    let dynamic = preview || matches!(at, Where::Unit { .. } | Where::Line { .. });
     // 31D9C40 / 336410C: previews consult the board even with a nonempty default.
     let requested = if preview || dynamic && key.is_empty() {
         site.board.text("effect").unwrap_or(key)
@@ -172,6 +178,14 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
             &file,
             format!("{}.{field} ({requested})", site.user.path),
             Data(rule),
+        ));
+    }
+    if matches!(at, Where::Line { .. }) && index.as_ref().is_some_and(|i| i.line_emitters.is_none())
+    {
+        return Err(site.user.log.refuse(
+            &file.with_file_name("sources.json"),
+            format!("{}.{field} ({requested})", site.user.path),
+            Data("require the effect component inventory"),
         ));
     }
     Ok(Box::new(Create {
@@ -225,6 +239,22 @@ pub(in crate::parts) fn create(
             hold,
         },
     )
+}
+pub(in crate::parts) fn line(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let at = Where::Line {
+        target: target(o, "_targetType")?,
+        source: target(o, "_sourceType")?,
+        host: o.bool("_useHostAsTarget")?,
+        from_target: o.bool("_useTargetAsEffectSource")?,
+    };
+    o.ignore(
+        Unused::Battle,
+        &["_useSourceFaceVactor", "_useAttackPlaybackSpeed"],
+    );
+    read(o, site, at)
 }
 pub(in crate::parts) fn tile(
     o: &mut Object<'_>,
@@ -345,6 +375,36 @@ impl ActionNode for Create {
                         *hold && !*directed && source.is_some(),
                     )
                     .is_some()
+            }
+            Where::Line {
+                target,
+                source,
+                host,
+                from_target,
+            } => {
+                let Some(target) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let Some(key) = key(b) else { return false };
+                let source = b.action_target(s, *source);
+                let by = if *from_target { Some(target) } else { source };
+                let end = if *host {
+                    let Some(id) = source.and_then(|id| b.fetch_host(id)) else {
+                        return false;
+                    };
+                    id
+                } else {
+                    target
+                };
+                // 3214888: creation (including draws and replacement) precedes the component check.
+                self.index
+                    .create(b, &key, by, Some(end), false)
+                    .is_some_and(|actual| {
+                        self.index
+                            .line_emitters
+                            .as_ref()
+                            .is_some_and(|lines| lines.contains(actual.as_ref()))
+                    })
             }
             Where::Map {
                 coords,

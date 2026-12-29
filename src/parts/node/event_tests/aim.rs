@@ -120,3 +120,35 @@ fn lemuen_interrupts_combat_only_while_blocking_and_gnosis_forces_attack() {
     b.hold(id, &[]);
     assert!(b.run_actions(&stop, None, BUFF, &mut s));
 }
+
+#[test]
+fn a_line_requires_an_indexed_dynamic_emitter_not_just_an_effect() {
+    let mut raw = row(EFFECT, "CreateLineEffect");
+    let line = checked_node(raw.clone(), "_useHostAsTarget");
+    let (mut b, id, other, mut s) = owner();
+    s.buff = Some(attach(&mut b, other, id));
+    assert!(b.run_actions(&line, None, BUFF, &mut s));
+    raw["_useHostAsTarget"] = json!(true);
+    let host = checked_node(raw.clone(), "_useTargetAsEffectSource");
+    assert!(!b.run_actions(&host, None, BUFF, &mut s));
+    raw["_useHostAsTarget"] = json!(false);
+    raw["_effectKey"] = json!("lemuen_skill_02_crosshair_01");
+    let plain = checked_node(raw.clone(), "_effectKey");
+    assert!(!b.run_actions(&plain, None, BUFF, &mut s));
+    raw["_effectKey"] = json!("");
+    let dynamic = load(json!([raw])).unwrap();
+    let h = b.boards.insert(Blackboard::default());
+    assert!(!b.run_actions(&dynamic, Some(&h), BUFF, &mut s));
+    b.write(
+        Some(&h),
+        "effect",
+        V::String("lemuen_skill_02_trail_01".into()),
+    );
+    assert!(b.run_actions(&dynamic, Some(&h), BUFF, &mut s));
+    raw["_effectKey"] = json!("not_indexed");
+    let error = load(json!([raw])).unwrap_err().to_string();
+    assert!(
+        error.contains("effect_index.json") && error.contains("_effectKey"),
+        "{error}"
+    );
+}
