@@ -1227,6 +1227,15 @@ fn abnormal_skill_readiness_ignores_a_disabled_combat_slot() {
     assert!(b.unit(id).stunned());
     b.add_buff(id, None, flagged("disable", Flag::DisableCombat))
         .unwrap();
+    let trigger = b
+        .skill_trigger(id)
+        .or_else(|| b.attack_trigger(id))
+        .unwrap();
+    let frame = b.fixed_frame_cnt();
+    b.trigger_mut(&trigger).ticker.next = frame + 1;
+    b.ensure_abnormal_skill(id);
+    assert!(b.unit(id).stunned());
+    b.trigger_mut(&trigger).ticker.next = frame;
     b.ensure_abnormal_skill(id);
     assert!(!b.unit(id).stunned());
 }

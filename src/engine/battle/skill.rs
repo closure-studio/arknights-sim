@@ -241,11 +241,12 @@ impl BattleController {
         {
             return;
         }
+        // 2B6BE80/2B6BF2C: neither search bypasses its trigger's interval.
         let found = match self.skill_trigger(id) {
-            Some(t) => self.search_trigger(&t, true),
+            Some(t) => self.search_trigger(&t, false),
             None => {
                 self.attack_trigger(id)
-                    .is_some_and(|t| self.search_trigger(&t, true))
+                    .is_some_and(|t| self.search_trigger(&t, false))
                     || self.combat_target(id).is_some()
             }
         };
