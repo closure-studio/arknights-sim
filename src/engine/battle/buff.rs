@@ -575,6 +575,28 @@ impl BattleController {
         }
     }
 
+    /// SetSpShowedBuff 2BC60A0/2BC6150: the advanced overload leaves the countdown untouched.
+    #[allow(dead_code, reason = "W1 190")]
+    pub(crate) fn set_sp_showed_buff(
+        &mut self,
+        id: InstanceId,
+        buff: Option<BuffId>,
+        countdown: Option<bool>,
+    ) {
+        let unit = self.unit_mut(id);
+        unit.sp_showed_buff = buff;
+        if let Some(value) = countdown {
+            unit.sp_countdown = value;
+        }
+    }
+    /// 2BC67B8 checks the buff object, even after it has left the enabled list.
+    #[allow(dead_code, reason = "W1 190")]
+    pub(crate) fn has_sp_showed_buff(&self, id: InstanceId) -> bool {
+        self.unit(id)
+            .sp_showed_buff
+            .is_some_and(|buff| self.has_buff(buff))
+    }
+
     /// Whether `buff` is still an object.
     pub(crate) fn has_buff(&self, buff: BuffId) -> bool {
         let unit = self.any_unit(buff.target);

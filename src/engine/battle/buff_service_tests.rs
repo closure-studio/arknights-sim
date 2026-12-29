@@ -19,6 +19,26 @@ const NOBODY: &str = "PROJECTILE_SOURCE";
 /// Rangers, as [`run`] has it.
 const OWN: &str = "BUFF_OWNER";
 
+#[test]
+fn a_shown_buff_is_a_weak_reference_independent_of_countdown() {
+    let (mut b, source, id) = neighbours();
+    let uid = b.put(source, None, alone("shown"));
+    let shown = BuffId {
+        target: source,
+        uid,
+    };
+    b.set_sp_showed_buff(id, None, Some(true));
+    assert!(!b.has_sp_showed_buff(id));
+    b.set_sp_showed_buff(id, Some(shown), None);
+    assert!(b.unit(id).sp_countdown && b.has_sp_showed_buff(id));
+    let copy = b.clone();
+    assert!(b.end_buff(source, uid));
+    assert!(b.has_sp_showed_buff(id));
+    run_for(&mut b, 2);
+    assert!(!b.has_sp_showed_buff(id));
+    assert!(copy.has_sp_showed_buff(id));
+}
+
 /// 2741A34-AB0: a buff that ends itself as it stops acting (25) does not hear of its end (111) again. Its guard
 /// went with the nodes of 111 before, which came twice.
 #[test]
