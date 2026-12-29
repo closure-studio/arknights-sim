@@ -74,10 +74,11 @@ impl ActionNode for Layer {
             return false;
         };
         let options = TargetOptions::bind(self.options.clone(), b, source);
-        // 31BF814 / 31BF9EC: bind once, check each layer and copy its board at delivery.
-        let mut i = 0;
-        while let Some(&to) = b.tables().all().get(i) {
-            i += 1;
+        // 8DB7CB0 / 8DB7CC4: the enumerator counts down from the initial size.
+        for i in (0..b.tables().all().len()).rev() {
+            let Some(&to) = b.tables().all().get(i) else {
+                continue;
+            };
             if b.unit(to).map_layer == b.unit(source).map_layer && options.verify(b, to) {
                 b.create_buff(
                     (to, Some(source)),
