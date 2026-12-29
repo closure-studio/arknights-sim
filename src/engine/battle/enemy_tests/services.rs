@@ -56,8 +56,14 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
         data,
     };
     b.unit_mut(id).talents = vec![TalentInstance::new(spec)];
+    let initial = b.places.part(id, 0);
+    b.register_physics(id);
+    let active = b.places.part(id, 0);
     b.reset_physics(id);
     b.reset_physics(other);
+    assert_eq!(initial, active);
+    assert_eq!(b.places.part(id, 0), active);
+    assert!(b.places.part(other, 0).len() < active.len());
     let mut fork = b.clone();
     fork.assign_talents(id, false, None);
     let material = fork.enemy(id).solid().unwrap().material;

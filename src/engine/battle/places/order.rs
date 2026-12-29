@@ -157,6 +157,18 @@ pub(super) struct Order {
     pub extra: Vec<(Toucher, u32, usize, Place)>,
 }
 
+impl crate::engine::BattleController {
+    /// 2A9B254: waking a body that is still awake would restart its sleep timer.
+    pub(crate) fn wake_sleeping_root(&mut self, id: InstanceId) {
+        let Some(rest) = self.places.stack.order().rest.get_mut(&(id, None)) else {
+            return;
+        };
+        if matches!(rest, Rest::StartAsleep) || matches!(rest, Rest::Idle(t) if *t >= 0.5) {
+            *rest = Rest::Idle(0.);
+        }
+    }
+}
+
 impl Order {
     pub fn register(&mut self, id: InstanceId, obj: &Object) {
         for &(child, rest) in &obj.tree.rest {

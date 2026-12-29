@@ -2,8 +2,8 @@
 //! when it arrives or stops.
 use crate::engine::projectile::{ProjectilePart, Scaling, Touch};
 use crate::engine::{
-    BattleController, Blackboard, Fp, InstanceId, OptionsData, RangeData, RangeOptions, RangeRef,
-    Shape, TargetOptions,
+    BattleController, Blackboard, Fp, InstanceId, OptionsData, PeriodicTicker, RangeData,
+    RangeOptions, RangeRef, Shape, TargetOptions,
 };
 use crate::entity::{Aim, PartRef, States};
 use std::fmt::Debug;
@@ -102,6 +102,7 @@ pub(crate) trait Dealing:
 {
     fn state(&self, _: &mut States) {}
     fn init(&self, _: &mut BattleController, _: PartRef) {}
+    fn tick(&self, _: &mut BattleController, _: &Hit, _: PartRef) {}
     /// Whether it asks for those who stay too.
     fn stays(&self) -> bool {
         false
@@ -150,6 +151,9 @@ impl<K: Dealing> ProjectilePart for Hits<K> {
     fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
         self.hit.init(b, me);
         self.kind.init(b, me);
+    }
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        self.kind.tick(b, &self.hit, me);
     }
     fn reached(&self, b: &mut BattleController, me: PartRef) {
         if self.hit.on_reach {
@@ -275,14 +279,40 @@ impl Dealing for Scaled {
     }
 }
 
-/// MultiHitBehaviour (cs 689541): in every physics step it hits those who are still there. It wakes their
-/// bodies every ten frames, before Box2D lets them sleep.
+/// MultiHitBehaviour (cs 689541) also hits those who stay.
 #[derive(Debug)]
 pub(crate) struct Multi {
     /// `_hitAfterReached`.
     pub once_reached: bool,
+    /// Same-object query shapes, or the live range loaded on that object.
+    pub wake: Option<Vec<Shape>>,
 }
 impl Dealing for Multi {
+    fn state(&self, own: &mut States) {
+        own.add(PeriodicTicker::waiting(10)); // 2EAF8C8
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef) {
+        b.shot_part_mut::<PeriodicTicker>(me).restart();
+    }
+    /// 2EAF27C–2A4, 2EAF37C: this query wakes targets without counting or hitting them.
+    fn tick(&self, b: &mut BattleController, hit: &Hit, me: PartRef) {
+        if !b.shot_part_mut::<PeriodicTicker>(me).due() {
+            return;
+        }
+        let live;
+        let shapes = match &self.wake {
+            Some(own) => own,
+            None => {
+                live = hit
+                    .around
+                    .shapes(b, b.shot_part::<Hitting>(me).range.as_ref());
+                &live
+            }
+        };
+        for target in b.find_around(me.projectile, shapes, &Hit::options(b, me)) {
+            b.wake_sleeping_root(target);
+        }
+    }
     fn stays(&self) -> bool {
         true
     }

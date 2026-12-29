@@ -416,11 +416,14 @@ fn delayed(s: Sid, p: Delayed) -> Routine {
                     id: host,
                     slot: Slot::Main,
                 });
+                // originRoute and originCursorIndex (2B7E554/640) fall back independently.
+                let enemy = b.enemy(host);
+                let route = enemy.cached_route.as_ref().unwrap_or(&c.route);
                 let index = match p.path {
                     Path::Follow { index: Some(i), .. } => i,
-                    _ => c.index,
+                    _ => enemy.cached_index.unwrap_or(c.index),
                 };
-                origin = Some((c.route.clone(), index, b.enemy(host).motion()));
+                origin = Some((route.clone(), index, enemy.motion()));
             }
             b.mode.clone().on_spawn_summoned_enemy(b);
             return Step::Child(wait_for_fixed_seconds_fp(p.delay));

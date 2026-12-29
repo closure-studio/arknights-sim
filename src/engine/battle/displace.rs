@@ -213,7 +213,9 @@ impl BattleController {
     }
     /// _ResetPhysicsStatus 2B89E44.
     pub(crate) fn reset_physics(&mut self, id: InstanceId) {
-        self.places.solid(id, false);
+        if self.unit(id).class.only_unbalanced() {
+            self.places.solid(id, false);
+        }
         self.enemy_mut(id).forced = Default::default();
     }
 

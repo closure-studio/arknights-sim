@@ -104,11 +104,9 @@ impl BattleController {
                 && self.character_data(other).linked == uid
         })
     }
+    /// FetchTokenOrHost (2B507F4) enumerates tokens only. FetchHost is a separate lookup.
     pub(crate) fn token_or_host(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
-        let token = self.character_data(id).is_token();
-        self.fetch_host(id)
-            .into_iter()
-            .chain(self.tokens(id).take(if token { 0 } else { usize::MAX }))
+        self.tokens(id)
     }
     pub(crate) fn token_or_host_valid(&self, id: Id) -> bool {
         self.token_or_host(id).next().is_some()
