@@ -3,7 +3,7 @@ use super::ability::{Components, Sources};
 use super::common::short;
 use super::projectile::Launcher;
 use super::*;
-use crate::engine::{Blackboard, BlackboardValue, Buff};
+use crate::engine::{Blackboard, BlackboardValue, Buff, Shape};
 use crate::entity::{AbilitySpec, BuffData, ProjectileData, Searches};
 use crate::parts::buff::Request;
 use crate::parts::node::{Templates, User};
@@ -1693,23 +1693,12 @@ fn aura_boxes_require_the_bound_selector_on_the_same_body() {
     let (aura, trigger, transform, boxes, selector, never) = (17, 19, 20, 21, 22, 23);
     for (index, field, value, rejected) in [
         (trigger, 4, json!(false), "m_IsActive"),
+        // An eighth of a turn about z.
         (
             transform,
             1,
-            json!(["3f800000", "00000000", "00000000", "00000000"]),
-            "m_LocalScale",
-        ),
-        (
-            transform,
-            2,
-            json!(["3f800000", "00000000", "00000000"]),
-            "m_LocalPosition",
-        ),
-        (
-            transform,
-            3,
-            json!(["40000000", "3f800000", "3f800000"]),
-            "m_LocalScale",
+            json!(["00000000", "00000000", "3ec3ef15", "3f6c835e"]),
+            "m_LocalRotation",
         ),
         (boxes, 1, json!(0), "m_Enabled"),
         (selector, 1, json!(0), "m_Enabled"),
@@ -1719,6 +1708,36 @@ fn aura_boxes_require_the_bound_selector_on_the_same_body() {
         own.change(kind, key, |_, record| record[index][2][field] = value);
         let why = read(&own).err().unwrap().to_string();
         assert!(why.contains(rejected), "{why}");
+    }
+    // The boxes are components of that object (2A942E8), so its whole matrix places them (Unity 56E99C).
+    let shape = |center, size| Shape::Box { center, size };
+    for (field, value, placed) in [
+        (
+            1,
+            json!(["3f800000", "00000000", "00000000", "00000000"]),
+            shape((1., -2.), (1., 3.)),
+        ),
+        (
+            2,
+            json!(["3f800000", "00000000", "00000000"]),
+            shape((2., 2.), (1., 3.)),
+        ),
+        (
+            3,
+            json!(["40000000", "3f800000", "3f800000"]),
+            shape((2., 2.), (2., 3.)),
+        ),
+    ] {
+        own.replace(kind, key, original.clone());
+        own.change(kind, key, |_, record| {
+            record[transform][2][field] = value;
+        });
+        let loaded = read(&own).unwrap();
+        let range = loaded.specs.last().unwrap().range.unwrap().0;
+        let frames = loaded.searches.ranges[range].frames.as_deref().unwrap();
+        for (frame, _) in frames {
+            assert_eq!(shape((1., 2.), (1., 3.)).in_frame(*frame), placed);
+        }
     }
     let circle: Value = serde_json::from_str(own.text(AssetKind::Skill, "sktok_larva")).unwrap();
     for (extra, rejected) in [(None, "range"), (Some(&circle[12]), "Collider2D")] {

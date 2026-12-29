@@ -382,7 +382,7 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
     let mut r = record("character", CROISSANT);
     edit(&mut r);
     assert_eq!(refusal(CROISSANT, &r, &[]), None);
-    // Another range, and one that is scaled.
+    // Another range, and one turned by an eighth about z.
     let host = |r: &mut Value| {
         let host = &field(component(r, AURA), "m_GameObject")[1];
         host.as_i64().unwrap()
@@ -399,9 +399,9 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let objects = r.as_array_mut().unwrap().iter_mut();
         let mut transforms = objects.filter(|o| o[1] == "Transform");
         let own = transforms.find(|o| o[2][0][1] == host).unwrap();
-        *field(own, "m_LocalScale") = json!(["40000000", "40000000", "40000000"]);
+        *field(own, "m_LocalRotation") = json!(["00000000", "00000000", "3ec3ef15", "3f6c835e"]);
     };
-    refused(&edit, "AutoLoadBoxRange.m_LocalScale");
+    refused(&edit, "AutoLoadBoxRange.m_LocalRotation");
     // The object of its mode is off while another one is current, but not in the prefab.
     let edit = |r: &mut Value| {
         let host = host(r);

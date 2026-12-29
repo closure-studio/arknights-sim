@@ -998,13 +998,16 @@ fn unexpected(cases: &[Case<'_>]) -> Vec<String> {
 }
 
 #[test]
-fn a_range_is_scaled_or_turned_only_as_a_circle_on_its_own_object() {
+fn a_range_is_scaled_and_turned_as_long_as_its_axes_follow_the_map() {
     let scale = |bits: &'static str| {
         move |r: &mut Value, class: &str| {
             *field(transform(r, class), "m_LocalScale") = json!([bits, bits, bits]);
         }
     };
     let (eighth, double) = (scale("3e000000"), scale("40000000"));
+    let turn = |r: &mut Value, z: &str, w: &str| {
+        *field(transform(r, BOX), "m_LocalRotation") = json!(["00000000", "00000000", z, w]);
+    };
     let second = |r: &mut Value, class: &str, to: &str| {
         let mut extra = component(r, class).clone();
         extra[1] = json!(to);
@@ -1024,19 +1027,18 @@ fn a_range_is_scaled_or_turned_only_as_a_circle_on_its_own_object() {
             &|r| double(r, "Torappu.Battle.UnitMode"),
             None,
         ),
+        // Its boxes are components of the same object (2A942E8), placed by its whole matrix (Unity 56E99C).
+        ("scaled boxes", RANG, &|r| double(r, BOX), None),
         (
-            "scaled boxes",
+            "boxes turned by a quarter",
             RANG,
-            &|r| double(r, BOX),
-            Some("_attackTrigger.selector.AutoLoadBoxRange.m_LocalScale"),
+            &|r| turn(r, "3f3504f3", "3f3504f3"),
+            None,
         ),
         (
-            "turned boxes",
+            "boxes turned by an eighth",
             RANG,
-            &|r| {
-                let turn = ["00000000", "00000000", "3f3504f3", "3f3504f3"];
-                *field(transform(r, BOX), "m_LocalRotation") = json!(turn);
-            },
+            &|r| turn(r, "3ec3ef15", "3f6c835e"),
             Some("_attackTrigger.selector.AutoLoadBoxRange.m_LocalRotation"),
         ),
         // It finds nobody (2A9B838).
