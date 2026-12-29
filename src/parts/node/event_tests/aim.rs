@@ -3,6 +3,7 @@ use crate::engine::{Attribute, Buff, ability::Channel};
 use crate::entity::AbilityRef;
 
 const AIM: &str = "lemuen_s2_aim_attack";
+const EFFECT: &str = "lemuen_s2_aim_attack[effect]";
 
 fn attack_buff(b: &mut Battle, id: InstanceId, s: &mut Snapshot) -> AbilityRef {
     let a = b.channel(id, Channel::Attack).unwrap();
@@ -66,4 +67,18 @@ fn lemuen_checks_every_live_target_against_current_scale_and_exact_defence() {
     b.unit_mut(other).hp = Fp::from(1);
     b.unit_mut(other).overwrite(Attribute::Def, Fp::from(201));
     assert!(!b.run_actions(&physical, None, BUFF, &mut s));
+}
+
+#[test]
+fn lemuen_turns_the_source_towards_the_mark_without_changing_body_direction() {
+    let face = node(EFFECT, "FaceToTarget", "_force");
+    let (mut b, id, other, mut s) = owner();
+    let direction = b.unit(id).direction;
+    b.unit_mut(id).fixed = true;
+    s.buff = None;
+    assert!(!b.run_actions(&face, None, BUFF, &mut s));
+    s.buff = Some(attach(&mut b, other, id));
+    assert!(b.run_actions(&face, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).face_to, (0., 1.));
+    assert_eq!(b.unit(id).direction, direction);
 }

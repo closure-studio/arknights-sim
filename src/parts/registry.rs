@@ -512,6 +512,7 @@ nodes! {
     ("CheckDistance", super::node::spatial::distance),
     ("IgnoreAllButMoveCp", super::node::spatial::moves_only),
     ("SetBodyDirection", super::node::spatial::turn),
+    ("FaceToTarget", super::node::spatial::face_to),
     ("SwitchSourceDirection", super::node::spatial::switch),
     ("ModifyAnimatorHookerReplacePair", super::node::effect::replace_pairs),
     ("SetSpineSkin", super::node::effect::skin),
