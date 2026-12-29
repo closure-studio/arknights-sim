@@ -60,6 +60,8 @@ struct Fixture {
     kind: Collider,
     source: i64,
     enabled: bool,
+    /// The auras that switch it: it is in their m_colliders.
+    held: Vec<i64>,
     place: Option<Place>,
 }
 
@@ -101,6 +103,7 @@ impl Object {
                         kind,
                         source,
                         enabled,
+                        held: Vec::new(),
                         place: None,
                     })
                     .collect()
@@ -212,6 +215,7 @@ impl Object {
                 kind: Collider::Box,
                 source: path,
                 enabled: true,
+                held: Vec::new(),
                 place: None,
             };
             c.sync(stack, live);
@@ -449,7 +453,10 @@ impl Places {
             obj.load(&mut self.stack, id, path.id, key, count);
         }
     }
-    pub(super) fn aura(&mut self, id: InstanceId, path: PartPath, on: bool) {
+    /// To `collect` is AuraAbility.DoSetData 306FF98: GetComponentsInChildren takes what the object itself has even
+    /// when it is off, and passes over a child that is switched off itself (libunity 3491B4). What a selector
+    /// below loads later is not among it.
+    pub(super) fn aura(&mut self, id: InstanceId, path: PartPath, on: bool, collect: bool) {
         let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) else {
             return;
         };
@@ -457,11 +464,23 @@ impl Places {
         let node = obj.tree.paths[&path];
         for i in node..obj.tree.nodes[node].end {
             let live = obj.live(i);
+            let mut below = std::iter::successors(Some(i), |&n| obj.tree.nodes[n].parent)
+                .take_while(|&n| n != node);
+            let found = below.all(|n| obj.active[n]);
             for c in &mut obj.fixtures[i] {
-                if obj.loaded.contains_key(&path) && c.source != path {
+                if collect {
+                    c.held.retain(|&by| by != path);
+                    if found {
+                        c.held.push(path);
+                    }
+                }
+                if !c.held.contains(&path) {
                     continue;
                 }
-                c.sync(&mut self.stack, false);
+                // DoAttach 3070254 switches each off before it switches it on.
+                if !collect {
+                    c.sync(&mut self.stack, false);
+                }
                 c.enabled = on;
                 c.sync(&mut self.stack, live);
             }
