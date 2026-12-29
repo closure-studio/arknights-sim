@@ -190,6 +190,7 @@ impl BattleController {
         // _PlayAnim 2B77EBC / 2B9DC18.
         let ear: Listener = std::sync::Arc::new(|b, (id, arg)| {
             if let (Some(id), Arg::Bundle(bundle)) = (id, arg) {
+                b.unit_mut(id).dialog_bundle = Some(bundle.clone());
                 let time = b.play_at_speed(id, &bundle.key, bundle.speed);
                 b.unit_mut(id).dialog_left = Fp::from_float(time.unwrap_or(0.));
                 let (row, col) = EIGHT[2 * usize::from(bundle.direction)];
@@ -201,6 +202,16 @@ impl BattleController {
         unit.events.listen(UnitEvent::DialogAnim, false, &ear);
         unit.dialog_ear = Some(ear);
         self.remove_resistable_buffs(id);
+    }
+    /// 2B77AB4 / 2B9D4FC: only an empty key falls back to Idle, not an unavailable clip.
+    pub(crate) fn play_dialog_idle(&mut self, id: InstanceId) {
+        let last = self.unit(id).dialog_bundle.clone();
+        let key = match last.as_deref() {
+            Some(bundle) if bundle.no_idle => return,
+            Some(bundle) if !bundle.loop_idle.is_empty() => &*bundle.loop_idle,
+            _ => "Idle",
+        };
+        self.play_at_speed(id, key, 1.);
     }
     /// 2B77B78 / 2B9DAAC.
     pub(crate) fn leave_dialog_state(&mut self, id: InstanceId) {

@@ -429,7 +429,11 @@ pub(super) fn tick(battle: &mut BattleController, id: InstanceId, dt: Fp) {
                 battle.enemy(id).hanging != hanging
             };
             if refresh {
-                update_move_animation(battle, id, state);
+                if battle.enemy(id).hanging {
+                    battle.play_dialog_idle(id);
+                } else {
+                    play_move(battle, id);
+                }
             }
         }
         EnemyState::Reborn => battle.tick_reborn(id, dt),

@@ -600,6 +600,131 @@ fn opening_same_frame_dialog_completes_after_the_coroutine_poll() {
     assert!(!b.dialog_playing());
 }
 
+/// 2DEAD4C/68: supply the shipped playanim parameters on the ordinary playback clock.
+#[test]
+fn dialog_clips_keep_the_last_command_per_actor_and_per_fork() {
+    let source =
+        std::fs::read_to_string("data/story/activities/act49side/level/act49side_11_a.txt")
+            .unwrap();
+    let line = |n: usize| -> Blackboard {
+        let text = source.lines().nth(n - 1).unwrap();
+        let args = text
+            .strip_prefix("[playanim(")
+            .unwrap()
+            .strip_suffix(")]")
+            .unwrap();
+        args.split(", ")
+            .map(|arg| {
+                let (key, value) = arg.split_once('=').unwrap();
+                (key.into(), Value::String(value.trim_matches('"').into()))
+            })
+            .collect()
+    };
+    let mut enemy = Blackboard::default();
+    enemy.put("enemyId", Value::String("enemy_3017_ycsho".into()));
+    for (key, value) in [("x", 8.), ("y", 2.), ("endRow", 2.), ("endCol", 8.)] {
+        enemy.put(key, Value::Number(value));
+    }
+    let mut shu = Blackboard::default();
+    shu.put("charId", Value::String("char_2025_shu".into()));
+    shu.put("isChar", Value::Number(1.));
+    shu.put("x", Value::Number(2.));
+    shu.put("y", Value::Number(2.));
+    let mut state = StoryState::cleared(STAGE);
+    let end = (300, "end".into(), Blackboard::default());
+    state.playback.insert(
+        KEY.into(),
+        vec![
+            (0, "summonenemy".into(), enemy),
+            (0, "summontrap".into(), shu),
+            end.clone(),
+        ],
+    );
+    let mut hold = line(46);
+    hold.put("noIdleWhenFinish", Value::String(" \0TrUe ".into()));
+    let mut plain = line(86);
+    plain.remove("noIdleWhenFinish");
+    let mut empty = line(46);
+    empty.put("looporidle", Value::String(String::new()));
+    empty.put("noIdleWhenFinish", Value::String("FALSE".into()));
+    for (key, first, second) in [
+        ("loop", line(24), line(46)),
+        ("hold", line(86), hold),
+        ("idle", plain, empty),
+    ] {
+        state.playback.insert(
+            key.into(),
+            vec![
+                (0, "playanim".into(), first),
+                (0, "playanim".into(), second),
+                end.clone(),
+            ],
+        );
+    }
+    let mut b = side_tests::start(open(BattleInput::replay(&Input::default(), &state)).unwrap());
+    assert!(b.start_dialog(KEY.into()));
+    let enemy = side_tests::find(&b, "enemy_3017_ycsho").unwrap();
+    let shu = b.character_by_key("char_2025_shu").unwrap();
+    side_tests::advance_until(&mut b, |b| {
+        b.enemy(enemy).hanging
+            && [enemy, shu]
+                .iter()
+                .all(|&id| b.unit(id).dialog_ear.is_some())
+    });
+    let finish = |b: &mut BattleController| {
+        [enemy, shu].map(|id| {
+            let left = b.unit(id).dialog_left;
+            assert!(left > Fp::default());
+            b.tick_state(id, left);
+            b.unit(id).playback.as_ref().unwrap().face.name.to_string()
+        })
+    };
+    assert!(b.start_dialog("loop".into()));
+    let mut fork = b.clone();
+    assert!(fork.start_dialog("hold".into()));
+    let held = finish(&mut fork);
+    let loops = finish(&mut b);
+    assert!(fork.start_dialog("idle".into()));
+    assert_eq!(finish(&mut fork), ["Idle", "Idle"]);
+    assert_eq!(held, ["Skill_1_Attack", "Skill_3_Begin"]);
+    assert_eq!(loops, ["Skill_1_Loop", "Skill_3_Idle"]);
+
+    // 2B9D874: entry plays Idle; the next stop still uses the saved bundle.
+    b.request_state(enemy, crate::engine::EnemyState::Move as i32);
+    b.request_state(enemy, crate::engine::EnemyState::Dialog as i32);
+    assert_eq!(&*b.unit(enemy).playback.as_ref().unwrap().face.name, "Idle");
+    b.enemy_mut(enemy).hanging = false;
+    b.tick_state(enemy, b.delta_play_time_fp());
+    assert_eq!(
+        &*b.unit(enemy).playback.as_ref().unwrap().face.name,
+        "Skill_1_Loop"
+    );
+}
+
+#[test]
+fn dialog_clip_rejects_non_boolean_text() {
+    let mut state = StoryState::cleared(STAGE);
+    let mut args = Blackboard::default();
+    for (key, value) in [
+        ("charId", "char_2025_shu"),
+        ("anim", "Idle"),
+        ("noIdleWhenFinish", "1"),
+    ] {
+        args.put(key, Value::String(value.into()));
+    }
+    state.playback.insert(
+        KEY.into(),
+        vec![
+            (0, "playanim".into(), args),
+            (1, "end".into(), Blackboard::default()),
+        ],
+    );
+    let error = open(BattleInput::replay(&Input::default(), &state))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("noIdleWhenFinish"), "{error}");
+}
+
 #[test]
 fn opening_dialog_npc_uses_the_alias_and_releases_the_target_at_end() {
     let input = Input::default();

@@ -279,6 +279,8 @@ pub(crate) struct Unit {
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
     pub dialog_left: Fp,
+    /// Both DialogState exits remove the listener but retain the last bundle (2B77B78, 2B9DAAC).
+    pub dialog_bundle: Option<Arc<crate::engine::event_pool::AnimBundle>>,
     pub dialog_ear: Option<crate::engine::Listener>,
     /// m_stateMachine.
     pub machine: StateMachine,
@@ -626,6 +628,7 @@ impl Unit {
             sp_countdown: false,
             events: EventPool::default(),
             dialog_left: Fp::from(-1),
+            dialog_bundle: None,
             dialog_ear: None,
             machine: StateMachine::new(),
             finish_reason: None,

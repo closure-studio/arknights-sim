@@ -255,6 +255,8 @@ fn an_enemy_stands_for_the_clip_of_its_dialog() {
     let play = |b: &mut BattleController, key: &str, direction| {
         let bundle = AnimBundle {
             key: key.into(),
+            loop_idle: Arc::default(),
+            no_idle: true,
             speed: 2.,
             direction,
         };
