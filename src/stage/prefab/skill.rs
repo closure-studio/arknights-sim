@@ -371,7 +371,9 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         if ability::preview(c).0 && requests.len() > start {
             preview_buff.get_or_insert(start);
         }
-        if c.name.starts_with("Torappu.Battle.Skills.") {
+        if c.name.starts_with("Torappu.Battle.Skills.")
+            || c.name == "Torappu.Battle.Kalts2StatesRecorder"
+        {
             f.reject(c.name, Skills("no registered skill behaviour"));
         }
     }

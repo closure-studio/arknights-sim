@@ -213,6 +213,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
     ("OxiFireRainSlotBehaviour", Plain(skill::fire_rain)),
+    ("FeverCommonBehaviour", Plain(skill::fever)),
     ("CardBuffWithSkill", Plain(card::managed::skill)),
     ("BuffDuringSkill", Plain(skill::during)),
     ("BuffAfterSkill", Plain(skill::after)),

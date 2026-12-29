@@ -183,6 +183,39 @@ fn mortis_publishes_the_same_remaining_time_during_fever() {
 }
 
 #[test]
+fn mortis_casts_beside_a_fever_and_refuses_to_join_one() {
+    let key = "env_033_fever";
+    let refused = |b: &Battle| match b.game().unwrap().checked_result() {
+        Err(error) => error.to_string().contains("FeverCommonBehaviour"),
+        Ok(_) => false,
+    };
+    let (mut b, id, _) = deployed("char_4183_mortis", 1, 3);
+    let max = Fp::from(b.unit(id).sp.max);
+    b.unit_mut(id).sp.set(max);
+    assert!(b.change_fever(key, id, Some(Fp::from(449))));
+    let mut full = b.clone();
+    assert!(full.change_fever(key, id, Some(Fp::from(1))));
+    assert!(b.cast_skill(id, false) && full.cast_skill(id, false));
+    assert!(!refused(&b) && refused(&full));
+
+    // 2A5C578: the end puts back the period and leaves nothing to wait for.
+    let a = b.main_skill(id);
+    b.update_cooldown(&a, Fp::from(100), true, false);
+    b.stop_skill(id);
+    b.on_tick(|_, _| {});
+    let duration = Fp::from_float(b.skill(id).board.number("duration").unwrap());
+    let cooldown = &b.ability(&a).cooldown;
+    assert!(cooldown.period == duration && cooldown.ready());
+
+    // Someone else may start it, too.
+    assert!(b.change_fever(key, id, Some(Fp::from(450))));
+    assert!(b.change_fever(key, id, None));
+    assert!(!refused(&b));
+    b.on_tick(|_, _| {});
+    assert!(refused(&b));
+}
+
+#[test]
 fn noirc2_recharges_and_restarts_the_cast() {
     let list = node("noirc2_s_1[restart]", "RestartCastSkill", "forceRechargeSP");
     let (mut b, id, mut s) = deployed("char_1030_noirc2", 0, 3);
