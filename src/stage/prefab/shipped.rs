@@ -613,6 +613,39 @@ fn tile_spawn_checks_the_ground_and_gives_the_spawned_token_its_side_and_buff() 
     assert_ne!(b.instance_uid(next), uid);
 }
 
+#[test]
+fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
+    let mut own = Shipped::open();
+    let check = |p: &PrefabData, key, character| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        p.check_modes(key, graph, character).remove(0)
+    };
+    let flame = "trap_021_flame";
+    assert!(check(&own.prefabs, flame, true).is_none());
+    own.set(
+        AssetKind::Token,
+        flame,
+        ("Trap", "_useSpecificDeadAnim"),
+        json!(1),
+    );
+    decode_unit(&mut own.prefabs, flame);
+    let enemy = "enemy_1007_slime";
+    own.set(
+        AssetKind::Enemy,
+        enemy,
+        ("Enemy", "_useSpecificDeadAnim"),
+        json!(1),
+    );
+    decode_unit(&mut own.prefabs, enemy).animations.mesh =
+        Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+    for (key, state) in [("trap_440_xbalis", "Born"), (flame, "Die"), (enemy, "Die")] {
+        let err = check(&own.prefabs, key, key != enemy)
+            .expect(key)
+            .to_string();
+        assert!(err.contains(&format!("prefab_data/manifest.json: {key}.{state}.duration: require the legacy clip for timing")), "{err}");
+    }
+}
+
 /// 2BC7A30: the bell's switch targets a recipient, not the bell's own mode graph.
 #[test]
 fn bell_aura_refuses_an_unexecutable_recipient_mode() {

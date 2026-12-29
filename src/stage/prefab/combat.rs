@@ -1189,12 +1189,10 @@ impl PrefabData {
     ) -> Checked<()> {
         let fighter = self.fighter(key);
         let clips = &fighter.animations;
-        let end = fighter
-            .enemy
-            .iter()
-            .flatten()
-            .any(|e| e.specific_dead || e.specific_exit);
-        if end || mode.attack.is_some() || mode.combat.is_some() {
+        let enemy = fighter.enemy.iter().flatten().next();
+        let dead = enemy.is_some_and(|e| e.specific_dead);
+        let exit = enemy.is_some_and(|e| e.specific_exit);
+        if dead || exit || mode.attack.is_some() || mode.combat.is_some() {
             if let Some(missing) = self.missing_skeletons(log, key) {
                 return Err(missing);
             }
@@ -1202,6 +1200,26 @@ impl PrefabData {
         self.judge(log, key, "", |f| {
             let hook = mode.animations.iter().find(|h| h.when.is_none());
             let play = |key: &str| hook.map_or(Some(key), |h| h.key(key)).map(str::to_owned);
+            if let Some(mesh) = &clips.mesh {
+                // 2B5E1B0, 2B722F0, 2B93104, 2B93EBC: only these clocks need an optional clip's length.
+                let timed = [
+                    ("Born", fighter.deployment.real_born),
+                    ("Die", dead || fighter.deployment.specific_die),
+                    ("ReachExit", exit),
+                ];
+                for (state, needed) in timed {
+                    if !needed {
+                        continue;
+                    }
+                    let conditional = mode.animations.iter().filter(|h| h.when.is_some());
+                    let names = conditional.filter_map(|h| h.key(state));
+                    for name in names.chain(play(state).as_deref()) {
+                        if mesh.clips.contains_key(name) {
+                            clips.check(f, name, &[]);
+                        }
+                    }
+                }
+            }
             let used = &mut parts.played;
             used.extend(animation::STATES.into_iter().filter_map(play));
             for names in parts.animations.values() {

@@ -483,6 +483,31 @@ fn tile_observers_and_prohibit_detach_by_identity() {
     assert_eq!(b.shared(id).board.int("visits"), Some(124));
 }
 
+/// 2B5E158–2B5E1E8: a missing key locates immediately, a normalized mesh birth takes one second.
+#[test]
+fn a_mesh_birth_without_a_clip_length_still_waits_for_its_normalized_second() {
+    use crate::stage::prefab::shipped::Shipped;
+    for (key, born) in [("trap_218_fttree", true), ("enemy_1236_bouncy", false)] {
+        let mut r = two();
+        r.squad[0].deployment.real_born = false;
+        r.squad[0].combat.clips = (*Shipped::clips(key)).clone();
+        let mut b = start(r);
+        let id = deploy(&mut b, 1, ROAD);
+        assert_eq!(b.clip_time(id, "Born"), None);
+        assert_eq!(b.has_clip(id, "Born"), born);
+        assert_eq!(b.unit(id).located, !born);
+        if born {
+            assert_eq!(b.character(id).born_remaining, Fp::from(1));
+            for _ in 0..30 {
+                b.on_tick(|_, _| {});
+            }
+            assert!(!b.unit(id).located);
+            b.on_tick(|_, _| {});
+            assert!(b.unit(id).located);
+        }
+    }
+}
+
 #[test]
 fn a_specific_death_uses_the_units_clip_and_clone_keeps_its_own_card_and_rng() {
     let mut r = two();
