@@ -296,6 +296,11 @@ fn shipped_component_readers() {
         ),
         ("MultiMeleeAttack", "enemy_10027_vtsk", 8561928419525538706),
         (
+            "MultiMeleeAttackWithSplashDmg",
+            "skchr_headb2_3",
+            -1263665048268030402,
+        ),
+        (
             "MultiFunnelExtraActiveCntAbility",
             "char_1038_whitw2",
             -4441046347458117315,
@@ -568,15 +573,23 @@ fn shipped_component_readers() {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(classes, expected);
-        } else if name == "MultiFunnelsNormalAttack" {
+        } else if let Some((_, missing)) = [
+            // One beside each funnel.
+            (
+                "MultiFunnelsNormalAttack",
+                "Torappu.Battle.Abilities.FunnelEffectEmitter",
+            ),
+            ("MultiMeleeAttackWithSplashDmg", "AddAbilityBlackboard"),
+        ]
+        .iter()
+        .find(|(user, _)| *user == name)
+        {
             let refusal = result.unwrap_err();
             let mut classes = refusal.failures().iter().map(|e| match e {
                 crate::read::Failure::Unregistered { class, .. } => class.as_str(),
                 _ => panic!("{e}"),
             });
-            // One beside each funnel.
-            let emitter = "Torappu.Battle.Abilities.FunnelEffectEmitter";
-            assert!(classes.all(|class| class == emitter), "{refusal}");
+            assert!(classes.all(|class| class == *missing), "{refusal}");
         } else if name == "AroundTargetRangedAttack" {
             // Whoever ships with it has shots that circle the target.
             let refusal = result.unwrap_err().to_string();
