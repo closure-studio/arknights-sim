@@ -419,6 +419,8 @@ nodes! {
     ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysExecuteNodeList", super::node::flow::always_execute),
     ("AlwaysNext", always_next),
+    ("ModifyDamageType", super::node::impact::weak::modify),
+    ("WeakDamage", super::node::impact::weak::weak),
     ("ApplyElementHeal", element_heal),
     ("FixedValueElementHeal", super::node::element::fixed_element_heal),
     ("ApplyElementDamage", super::node::element::apply_element_damage),

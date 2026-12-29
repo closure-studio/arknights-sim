@@ -24,6 +24,7 @@ mod impact;
 mod next;
 mod spatial;
 mod values;
+mod w3_r3;
 
 const FILE: &str = "data/battle/buff_template_data.json";
 fn template(name: &str) -> Value {
