@@ -52,10 +52,7 @@ impl BattleController {
     ///
     /// # Errors
     ///
-    /// Nothing changes if
-    /// - the key is not one word;
-    /// - it changes the attack speed or the base attack time of a unit whose attack has an end
-    ///   animation, which could then start before the event of the attack.
+    /// Nothing changes if the key is not one word.
     ///
     /// # Panics
     ///
