@@ -216,6 +216,7 @@ pub struct Enemy {
     pub(crate) cannot_exit: bool,
     /// isDialogTarget, and m_remainingEscapeTime of that state.
     pub(crate) dialog: bool,
+    pub(crate) frozen_animation: Option<(Arc<str>, f32)>,
     /// Whether its object is off, which is what hides it in the end (m_coroutine of `Disappear`).
     pub(crate) hidden: bool,
     pub(crate) hiding: CoroutineId,
@@ -297,6 +298,7 @@ impl Enemy {
             blink: Blink::default(),
             cannot_exit: prefab.cannot_exit,
             dialog: false,
+            frozen_animation: None,
             hidden: false,
             hiding: CoroutineId::NULL,
             fears: Vec::new(),

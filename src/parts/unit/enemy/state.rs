@@ -141,21 +141,23 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B95590: no Stun clip means Stop.
         EnemyState::Stun => {
             if battle.play_state_clip(id, "Stun", false).is_none() {
-                battle.unit_mut(id).playback = None;
+                battle.unit_mut(id).stop_animation();
             }
         }
         // 2B95894.
         EnemyState::Palsy => {
             if battle.unit(id).has(Flag::Palsying) {
                 // Stop 2B959B0.
-                battle.unit_mut(id).playback = None;
+                battle.unit_mut(id).stop_animation();
                 battle.raise(BuffEvent::TriggerPalsy, id, Layer::default());
             } else {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
         }
-        // 2B96310.
+        // 2B96400–47C.
         EnemyState::Frozen => {
+            let enemy = battle.enemy_mut(id);
+            enemy.frozen_animation = enemy.unit.stop_animation();
             tell(battle, id, UnitEvent::Frozen(true));
             battle.give_flags(id, Provider::State, flags(state), true);
         }
@@ -237,7 +239,7 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             battle.reset_physics(id);
             battle.release_block(id);
             // Stop 2B98B28.
-            battle.unit_mut(id).playback = None;
+            battle.unit_mut(id).stop_animation();
         }
         // 2B99970. Its object is off once the graphic has faded.
         EnemyState::Disappear => {
@@ -282,6 +284,10 @@ pub(super) fn leave(battle: &mut BattleController, id: InstanceId) {
         // 2B96670.
         EnemyState::Frozen => {
             tell(battle, id, UnitEvent::Frozen(false));
+            // 2B967BC: replay without forcing the baked timeline to restart.
+            if let Some((key, speed)) = battle.enemy_mut(id).frozen_animation.take() {
+                battle.play_at_speed(id, &key, speed);
+            }
             battle.give_flags(id, Provider::State, flags(state), false);
         }
         // 2B99B5C.
