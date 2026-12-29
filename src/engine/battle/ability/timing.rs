@@ -553,8 +553,11 @@ impl BattleController {
             (clip, face, None)
         };
         let unit = self.unit_mut(id);
-        let mut spine = unit.playback.take().map(|p| p.spine).unwrap_or_default();
-        spine.start(&unit.clips, index, &face, 0.);
+        let (spine, next) = unit
+            .playback
+            .take()
+            .map(|p| (p.spine, p.next))
+            .unwrap_or_default();
         let mut play = Playback {
             spine,
             by,
@@ -566,8 +569,9 @@ impl BattleController {
             speed,
             elapsed: 0.,
             loop_time: 0.,
-            next: 0,
+            next,
         };
+        play.start(&unit.clips, index, None);
         if unit.clips.refresh_on_set(&play.face.name) {
             unit.mount_sample = Some(play.mount_sample());
         }
@@ -589,7 +593,7 @@ impl BattleController {
         let step = dt.as_float() * play.speed;
         play.elapsed += step;
         // 2703928 and 27039A8 use different clocks, both at the new speed.
-        if let Some(from) = &mut play.spine.from {
+        if let Some(from) = &mut play.spine.track().from {
             from.time = from.time + Fp::from_float(play.speed) * dt;
         }
         if play.clip.looping {

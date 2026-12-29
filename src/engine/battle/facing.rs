@@ -70,16 +70,10 @@ impl BattleController {
             .filter(|f| !std::sync::Arc::ptr_eq(f, &p.face))
         {
             // 26B4424: the synchronized track keeps relative progress, not the old frame index.
-            p.elapsed = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
-            p.next = face.markers.partition_point(|(t, _)| *t < p.elapsed);
+            let time = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
             p.face = face;
-            // 2705D4C rebuilds from the destination skeleton, not the outgoing face.
-            p.spine.start(&unit.clips, index, &p.face, p.elapsed);
+            p.start(&unit.clips, index, Some(time));
             p.spine.apply(index, &p.clip, 0.);
-            // OnSyncAnimationState 2705C10, 2705D64 samples the synchronized track once.
-            if p.clip.looping {
-                p.loop_time = p.elapsed;
-            }
             unit.mount_sample = Some(p.mount_sample());
         }
     }

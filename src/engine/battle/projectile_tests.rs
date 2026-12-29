@@ -598,6 +598,67 @@ fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
 }
 
 #[test]
+fn replaying_a_loop_keeps_the_track_and_past_markers_even_from_a_callback() {
+    use crate::engine::{Listener, UnitEvent};
+    use crate::entity::Marker;
+    let (mut b, a, _) = super::projectile_rule_tests::field(arrow("test", 1., 5.));
+    let id = b.ability_owner(&a);
+    let mut clips = Shipped::clips("enemy_1156_hymhr");
+    let clip = Arc::make_mut(Arc::make_mut(&mut clips).0.get_mut("Move").unwrap());
+    assert!(clip.looping);
+    for face in clip.faces.iter_mut().flatten() {
+        Arc::make_mut(face).markers = [(0.01, Marker::Start), (0.05, Marker::End)].into();
+    }
+    b.unit_mut(id).clips = clips;
+    b.unit_mut(id).playback = None;
+    b.play_at_speed(id, "Move", 1.).unwrap();
+    let dt = b.delta_play_time();
+    b.tick_animation(id, dt);
+    let applied = b.unit(id).playback.as_ref().unwrap().elapsed;
+    let mut direct = b.clone();
+    let again = a.clone();
+    let replay: Listener = Arc::new(move |b, _| b.play_ability_clip(&again, "Move", 2.));
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::AnimationEnd, true, &replay);
+    b.tick_animation(id, dt);
+    let play = b.unit(id).playback.as_ref().unwrap();
+    assert_eq!(play.by.as_ref(), Some(&a));
+    assert_eq!((play.elapsed, play.loop_time), (applied, applied));
+    assert_eq!((play.speed, play.next), (2., 2));
+    b.play_at_speed(id, "Move", 2.).unwrap();
+    b.tick_animation(id, dt);
+    for _ in 0..4 {
+        direct.tick_animation(id, dt);
+    }
+    assert!(b.unit(id).mount_sample.as_ref().unwrap().from.is_none());
+    assert_eq!(
+        b.mount_point(id, MountKind(2)),
+        direct.mount_point(id, MountKind(2))
+    );
+}
+
+#[test]
+fn turning_back_to_the_same_loop_does_not_mix_it_with_itself() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_010_chen");
+    b.unit_mut(id).playback = None;
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.tick_animation(id, b.delta_play_time());
+    let front = b.unit(id).playback.as_ref().unwrap().face.clone();
+    b.face_to(id, (0., 1.), true, false);
+    assert!(!Arc::ptr_eq(
+        &b.unit(id).playback.as_ref().unwrap().face,
+        &front
+    ));
+    b.face_to(id, (0., -1.), true, false);
+    let p = b.unit(id).playback.as_ref().unwrap();
+    assert!(p.clip.looping && Arc::ptr_eq(&p.face, &front));
+    assert!(b.unit(id).mount_sample.as_ref().unwrap().from.is_none());
+}
+
+#[test]
 fn a_looping_muzzle_wraps_at_equality_and_survives_a_skipped_default_and_stop() {
     let (mut b, id) = super::ability_component_tests::owner();
     b.unit_mut(id).clips = Shipped::clips("enemy_1173_duspfr");
@@ -645,6 +706,7 @@ fn a_queued_loop_ignores_the_intro_excess_until_a_turn_syncs_its_clock() {
     let point = |b: &BattleController| b.mount_point(id, MountKind(5));
     let fresh = |b: &BattleController, time| {
         let mut copy = b.clone();
+        copy.unit_mut(id).playback = None;
         copy.play_at_speed(id, "Skill_2_Idle", 1.).unwrap();
         copy.tick_animation(id, time);
         point(&copy)

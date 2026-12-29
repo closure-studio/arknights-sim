@@ -157,17 +157,23 @@ pub(crate) struct MountSample {
 
 #[derive(Clone, Default)]
 pub(crate) struct SpineState {
+    tracks: [SkeletonTrack; 3],
+    index: usize,
+}
+#[derive(Clone, Default)]
+pub(crate) struct SkeletonTrack {
     // SetAnimation rolls an unapplied request back to its predecessor (93FAEB4–AF34).
-    applied: [Option<(Arc<Animation>, f32)>; 3],
+    applied: Option<(Arc<Animation>, f32)>,
+    looping: Option<Arc<str>>,
     pub time: f32,
     pub from: Option<Mixing>,
 }
-impl SpineState {
-    pub fn start(&mut self, clips: &Clips, index: usize, target: &Timeline, time: f32) {
+impl SkeletonTrack {
+    fn start(&mut self, clips: &Clips, index: usize, target: &Timeline, time: f32) {
         self.time = time;
         self.from = None;
         let Some(mix) = &clips.4[index] else { return };
-        let Some((clip, elapsed)) = &self.applied[index] else {
+        let Some((clip, elapsed)) = &self.applied else {
             return;
         };
         let Some(face) = &clip.faces[index] else {
@@ -189,9 +195,16 @@ impl SpineState {
             });
         }
     }
+}
+impl SpineState {
+    pub fn track(&mut self) -> &mut SkeletonTrack {
+        &mut self.tracks[self.index]
+    }
     pub fn apply(&mut self, index: usize, clip: &Arc<Animation>, step: f32) {
-        self.time += step;
-        self.applied[index] = Some((clip.clone(), self.time));
+        self.index = index;
+        let track = self.track();
+        track.time += step;
+        track.applied = Some((clip.clone(), track.time));
     }
 }
 
@@ -212,6 +225,34 @@ pub(crate) struct Playback {
     pub just_handed_off: bool,
 }
 impl Playback {
+    /// AnimationName 9432AE4 leaves a matching loop alone; only a turn seeks it (26B4424).
+    pub fn start(&mut self, clips: &Clips, index: usize, sync: Option<f32>) {
+        self.spine.index = index;
+        let track = self.spine.track();
+        let continuing = self.clip.looping && track.looping.as_ref() == Some(&self.face.name);
+        if !continuing {
+            track.looping = self.clip.looping.then(|| self.face.name.clone());
+            track.start(clips, index, &self.face, sync.unwrap_or_default());
+        } else if let Some(time) = sync {
+            track.time = time;
+        }
+        // 2702818/284C: during an event the applied track is one step behind the event clock.
+        self.loop_time = if self.clip.looping { track.time } else { 0. };
+        self.elapsed = if self.clip.looping && self.face.duration > 0. {
+            track.time % self.face.duration
+        } else {
+            track.time
+        };
+        let past = self
+            .face
+            .markers
+            .partition_point(|(t, _)| *t < self.elapsed);
+        self.next = if continuing && sync.is_none() {
+            self.next.max(past)
+        } else {
+            past
+        };
+    }
     pub fn mount_sample(&mut self) -> MountSample {
         // 2704100–270412C: fmodf wraps even at equality, before any marker is sent.
         let time = if self.clip.looping && self.face.duration > 0. {
@@ -219,18 +260,18 @@ impl Playback {
         } else {
             self.elapsed
         };
-        if self
-            .spine
+        let track = self.spine.track();
+        if track
             .from
             .as_ref()
             .is_some_and(|m| Fp::from_float(time) >= m.duration)
         {
-            self.spine.from = None;
+            track.from = None;
         }
         MountSample {
             clip: self.clip.clone(),
             time,
-            from: self.spine.from.clone(),
+            from: track.from.clone(),
         }
     }
     pub fn start_queued(&mut self, index: usize, elapsed: f32) {
@@ -241,8 +282,11 @@ impl Playback {
         self.face = face.clone();
         self.clip = clip.clone();
         self.queued = None;
-        self.spine.time = elapsed;
-        self.spine.from = None;
+        self.spine.index = index;
+        let track = self.spine.track();
+        track.looping = self.clip.looping.then(|| self.face.name.clone());
+        track.time = elapsed;
+        track.from = None;
         self.elapsed = elapsed;
         self.next = 0;
     }
