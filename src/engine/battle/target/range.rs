@@ -3,7 +3,7 @@ use super::super::BattleController;
 use super::{SelectorRef, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
-use crate::entity::{Attribute, Frame};
+use crate::entity::{Attribute, Frame, PartPath};
 use crate::math::{EPS, Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
@@ -173,7 +173,7 @@ pub(crate) struct RangeOptions {
 /// A range as the prefab has it.
 #[derive(Clone, Debug)]
 pub(crate) struct RangeData {
-    pub path: i64,
+    pub path: PartPath,
     pub class: Arc<dyn RangeClass>,
     /// Whether it lies below what turns with its unit.
     pub turns: bool,
@@ -205,35 +205,7 @@ pub(crate) struct Range {
 }
 
 impl Range {
-    pub(crate) fn new(data: RangeData, owner: ObjectPtr) -> Self {
-        Self {
-            data,
-            projectile: None,
-            owner,
-            origin: None,
-            grids: Arc::default(),
-            listening: false,
-            grid_board: None,
-            shapes: Vec::new(),
-            loaded: None,
-            extend: Fp::from(0),
-        }
-    }
-    pub(crate) fn init(
-        &mut self,
-        options: &RangeOptions,
-        board: &Blackboard,
-        table: &RangeTable,
-    ) -> Arc<dyn RangeClass> {
-        let mut options = options.clone();
-        if let Some(id) = board.text("range_id").filter(|_| self.data.reads_board) {
-            options.id = Some(id.into());
-        }
-        let class = Arc::clone(&self.data.class);
-        class.init(self, &options, table);
-        class
-    }
-    pub(crate) fn path(&self) -> i64 {
+    pub(crate) fn path(&self) -> PartPath {
         self.data.path
     }
     fn frame(&self, direction: u8) -> (Frame, f32) {
@@ -444,7 +416,18 @@ impl BattleController {
         data: RangeData,
         owner: ObjectPtr,
     ) -> RangeRef {
-        self.ranges.insert(Range::new(data, owner))
+        self.ranges.insert(Range {
+            data,
+            projectile: None,
+            owner,
+            origin: None,
+            grids: Arc::default(),
+            listening: false,
+            grid_board: None,
+            shapes: Vec::new(),
+            loaded: None,
+            extend: Fp::from(0),
+        })
     }
 
     /// One of a projectile, which is no unit's and which nothing turns or extends.
@@ -513,7 +496,12 @@ impl BattleController {
     ) {
         let run = Arc::clone(&self.running_game().run);
         let own = self.ranges.get_mut(range);
-        let class = own.init(options, board, &run.ranges);
+        let mut options = options.clone();
+        if let Some(id) = board.text("range_id").filter(|_| own.data.reads_board) {
+            options.id = Some(id.into());
+        }
+        let class = Arc::clone(&own.data.class);
+        class.init(own, &options, &run.ranges);
         self.sync_range_places(range);
         let own = self.ranges.get_mut(range);
         let listen = own.grid_board.is_none();

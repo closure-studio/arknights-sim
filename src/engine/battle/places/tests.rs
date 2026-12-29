@@ -137,28 +137,55 @@ fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
 }
 
 #[test]
-fn a_module_can_share_a_range_only_when_the_modes_load_the_same_boxes() {
-    let mut setup = input(&[("char_213_mostma", 1, (2, 6), 3)]);
+fn a_module_has_its_own_boxes_in_each_mode() {
+    let mut setup = input(&[("char_213_mostma", 1, (3, 2), 1)]);
     let m = &mut setup.squad[0];
-    (m.phase, m.level) = (2, 90);
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 90, 2, 7);
     m.module = Some(crate::stage::Module {
         id: "uniequip_002_mostma".into(),
         level: 3,
     });
-    let mut run = Run::load(&DATA.0, "main_01-01", &DATA.1, &setup).unwrap();
-    let op = &mut run.squad[0];
-    let tree = &op.combat.modules[0];
-    let searches = &op.combat.searches;
-    assert!(tree.shared_boxes(&op.talents, searches, &run.ranges));
-    let mut modes: Vec<_> = op
-        .talents
-        .iter_mut()
-        .filter(|t| tree.paths.contains_key(&t.path))
-        .collect();
-    assert_eq!(modes.len(), 2);
-    assert_ne!(modes[0].mode, modes[1].mode);
-    modes[1].data.range.id = Some("b-1".into());
-    assert!(!tree.shared_boxes(&op.talents, searches, &run.ranges));
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    let tree = &run.squad[0].combat.modules[0];
+    let &[path] = tree.boxes.as_slice() else {
+        panic!()
+    };
+    let expected = [0, 1].map(|mode| {
+        let t = run.squad[0]
+            .talents
+            .iter()
+            .find(|t| t.mode == Some(mode) && tree.paths.contains_key(&t.path.id))
+            .unwrap();
+        let key = t.data.range.id.clone().unwrap();
+        let boxes = run.ranges[&*key].boxes.clone();
+        (key, boxes)
+    });
+    assert_ne!(expected[0].1, expected[1].1);
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 1);
+    let id = only(&b);
+    for mode in [0, 1, 0] {
+        if b.unit(id).mode != mode {
+            assert!(b.switch_ability_mode(id, mode, false, false, false));
+        }
+        let objects = &b.places.bodies[&id].modules;
+        assert_eq!(objects.len(), 2);
+        for (i, obj) in objects.iter().enumerate() {
+            assert_eq!(obj.loaded[&path], expected[i].0);
+            let live = obj.under(0).filter(|f| f.place.is_some()).count();
+            assert_eq!(live, if mode == i { expected[i].1.len() } else { 0 });
+        }
+        let ranges = b
+            .unit(id)
+            .ranges
+            .iter()
+            .map(|r| b.ranges.get(r))
+            .filter(|r| r.path().id == path)
+            .collect::<Vec<_>>();
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges[mode].shapes, &*expected[mode].1);
+    }
 }
 
 #[test]
@@ -252,6 +279,7 @@ fn a_child_skill_range_first_takes_a_place_at_birth() {
     let &[path] = skill.tree.boxes.as_slice() else {
         panic!("expected HitBlockee's x-4")
     };
+    let path = path.into();
     assert!(b.places.colliders(dummy, path).is_empty());
     b.release_dummy(dummy);
     run_to(&mut b, 1);
@@ -357,7 +385,7 @@ fn death_returns_the_enemy_skill_circles_in_priority_order_before_recycle() {
     assert_eq!(skills.len(), 2);
     assert!(skills[0].spec.priority > skills[1].spec.priority);
     let paths = [skills[0].spec.path, skills[1].spec.path];
-    let circles = paths.map(|p| b.places.colliders(id, p));
+    let circles = paths.map(|p| b.places.colliders(id, p.into()));
     assert!(circles.iter().all(|c| !c.is_empty()));
     b.suicide(id, false, true);
     assert!(b.places.root(id).is_some());

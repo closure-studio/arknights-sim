@@ -2,7 +2,7 @@
 use super::order::{Message, Pose, Proxy};
 use super::{Body, Fixture, InstanceId, Object, Place};
 use crate::engine::{BattleController, ObjectPtr, Range, Shape, turned_up};
-use crate::entity::Toucher;
+use crate::entity::{PartPath, Toucher};
 use crate::math::{EPS, Vec2};
 use crate::stage::prefab::colliders::Node;
 
@@ -19,16 +19,21 @@ impl Object {
 }
 
 impl Body {
-    fn fixtures(&self, path: i64) -> impl Iterator<Item = (Place, &Node, bool)> {
+    fn fixtures(
+        &self,
+        path: PartPath,
+    ) -> impl Iterator<Item = (Place, Option<PartPath>, i32, bool)> {
         self.objects()
-            .find_map(|o| Some((o, *o.tree.paths.get(&path)?)))
+            .find(|o| o.owns(path))
             .into_iter()
-            .flat_map(|(obj, n)| {
+            .flat_map(move |obj| {
+                let n = obj.tree.paths[&path.id];
                 let parent = obj.tree.nodes[n]
                     .parent
                     .and_then(|i| obj.tree.nodes[i].body);
-                obj.live_fixtures(n)
-                    .map(move |(p, node, _)| (p, node, node.body == parent))
+                obj.live_fixtures(n).map(move |(p, node, _)| {
+                    (p, obj.child(node.body), node.layer, node.body == parent)
+                })
             })
     }
 }
@@ -115,8 +120,8 @@ impl BattleController {
                     let r = self.ranges.get(&self.unit(id).ranges[i]);
                     let pose = self.range_pose(id, r);
                     let path = r.path();
-                    for (p, node, _) in self.places.bodies[&id].fixtures(path) {
-                        if node.body.is_none() && order.turned(p.index, pose) {
+                    for (p, body, ..) in self.places.bodies[&id].fixtures(path) {
+                        if body.is_none() && order.turned(p.index, pose) {
                             order.rebuild(p.index, Some((id, None)));
                         }
                     }
@@ -150,9 +155,9 @@ impl BattleController {
         if let Some(body) = self.places.bodies.get(&id) {
             // A body on the range itself moves with the query; one above it does not.
             let mut order = self.places.stack.order.lock().unwrap();
-            for (p, node, on_parent) in body.fixtures(range.path()) {
+            for (p, child, _, on_parent) in body.fixtures(range.path()) {
                 if on_parent {
-                    order.rebuild(p.index, Some((id, node.body)));
+                    order.rebuild(p.index, Some((id, child)));
                 }
             }
         }
@@ -193,12 +198,12 @@ impl BattleController {
                 }
                 let pose = self.range_pose(id, r);
                 let shapes = r.projected(self.range_direction(r));
-                for ((p, node, _), shape) in body.fixtures(r.path()).zip(shapes) {
+                for ((p, child, layer, _), shape) in body.fixtures(r.path()).zip(shapes) {
                     order.put(
                         p.index,
                         Proxy {
-                            body: Some((id, node.body)),
-                            layer: node.layer,
+                            body: Some((id, child)),
+                            layer,
                             pose,
                             shape,
                             target: None,
@@ -221,7 +226,7 @@ impl BattleController {
                         facing: turned_up((1., 0.), (4 - d) % 4),
                         tilt: 1.,
                     };
-                    let body = Some((id, node.body));
+                    let body = Some((id, object.child(node.body)));
                     if node.body.is_none() && order.turned(p.index, pose) {
                         order.rebuild(p.index, body);
                     }
@@ -260,12 +265,12 @@ impl BattleController {
             }
             for (_, r) in &self.shot(id).ranges {
                 let r = self.ranges.get(r);
-                for ((p, node, _), shape) in body.fixtures(r.path()).zip(r.mounted(0)) {
+                for ((p, _, layer, _), shape) in body.fixtures(r.path()).zip(r.mounted(0)) {
                     order.put(
                         p.index,
                         Proxy {
                             body: rigid,
-                            layer: node.layer,
+                            layer,
                             pose,
                             shape: shape.tilted(pose.tilt),
                             target: None,

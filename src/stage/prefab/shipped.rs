@@ -1685,7 +1685,7 @@ fn aura_boxes_require_the_bound_selector_on_the_same_body() {
         let loaded = read(&own).unwrap();
         let aura = loaded.specs.last().unwrap();
         let range = aura.range.unwrap().0;
-        assert_eq!(loaded.searches.paths.0[range], aura.path);
+        assert_eq!(loaded.searches.paths.0[range], aura.path.into());
         assert_eq!(loaded.searches.ranges[range].solid, None);
     }
 
@@ -1771,7 +1771,7 @@ fn aura_keeps_its_static_solid_and_ignores_unreset_child_boxes() {
 
     let loaded = load("sktok_dancdol");
     assert_eq!(loaded.specs.last().unwrap().selector, None);
-    assert_eq!(loaded.searches.paths.0, [3733418431832988839]);
+    assert_eq!(loaded.searches.paths.0, [3733418431832988839_i64.into()]);
 }
 
 /// `projectile_angel` has an offset and no other body, `projectile_yuki_s2` another body without a collider.

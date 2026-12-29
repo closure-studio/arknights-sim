@@ -61,7 +61,7 @@ pub(crate) use skill::*;
 pub(crate) use sp::Recovery;
 pub(crate) use steering::obstacle_force;
 pub(crate) use talent::*;
-pub(crate) use target::{RangeId, Searches, SelectorId, Targeting, TriggerId};
+pub(crate) use target::{PartPath, RangeId, Searches, SelectorId, Targeting, TriggerId};
 pub(crate) use unit::{
     BattleSide, Body, Character, Combat, Kept, Mesh, MeshClip, ModeSpec, Refusal, Unit,
     parse_direction,

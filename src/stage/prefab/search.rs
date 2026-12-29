@@ -318,7 +318,7 @@ pub(super) fn touched(
     }
     let (turns, frames) = placement(f, h, owner);
     let data = RangeData {
-        path: aura.id,
+        path: aura.id.into(),
         class: crate::parts::target::range::bare(own),
         turns,
         frames,
@@ -375,7 +375,7 @@ fn read_range(
     Ok((
         range.id,
         RangeData {
-            path: range.id,
+            path: range.id.into(),
             class,
             turns,
             frames,

@@ -649,7 +649,7 @@ pub(super) fn card_talent(name: &str, fields: serde_json::Value) -> crate::entit
     }
     data.board = Arc::new(board);
     TalentSpec {
-        path: 0,
+        path: 0.into(),
         class,
         ability: None,
         trigger: None,

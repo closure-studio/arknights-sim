@@ -164,7 +164,7 @@ impl Finder {
         };
         let read = find(RANGES, self.range.unwrap_or(class)).unwrap();
         let data = RangeData {
-            path: 0,
+            path: 0.into(),
             class: part(&fields, |f| read(f, colliders)),
             turns: self.turns,
             frames: Some(Arc::new(

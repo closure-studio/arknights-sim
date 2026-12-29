@@ -229,7 +229,7 @@ fn a_respawn_aura_uses_the_active_operators_current_tiles() {
     struct Empty;
     impl RangeClass for Empty {}
     let range = RangeData {
-        path: 0,
+        path: 0.into(),
         class: Arc::new(Empty),
         frames: None,
         turns: false,

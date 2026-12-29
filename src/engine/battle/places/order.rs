@@ -1,12 +1,12 @@
 //! Box2D's contact array and Unity's trigger table have independent orders.
-use super::Place;
+use super::{Object, Place};
 use crate::engine::{InstanceId, ObjectPtr, Shape};
 use crate::entity::{Bounds, ObstacleKey, SKIN, Toucher, layers_meet};
 use crate::math::{EPS, Vec2, within};
-use crate::stage::prefab::colliders::{Rest, Tree};
+use crate::stage::prefab::colliders::Rest;
 use std::collections::{BTreeMap, HashMap};
 
-type BodyId = (InstanceId, Option<i64>);
+type BodyId = (InstanceId, Option<crate::entity::PartPath>);
 type Key = [usize; 2];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -158,14 +158,14 @@ pub(super) struct Order {
 }
 
 impl Order {
-    pub fn register(&mut self, id: InstanceId, tree: &Tree) {
-        for &(child, rest) in &tree.rest {
-            self.rest.insert((id, child), rest);
+    pub fn register(&mut self, id: InstanceId, obj: &Object) {
+        for &(child, rest) in &obj.tree.rest {
+            self.rest.insert((id, obj.child(child)), rest);
         }
     }
-    pub fn unregister(&mut self, id: InstanceId, tree: &Tree) {
-        for &(child, _) in &tree.rest {
-            self.rest.remove(&(id, child));
+    pub fn unregister(&mut self, id: InstanceId, obj: &Object) {
+        for &(child, _) in &obj.tree.rest {
+            self.rest.remove(&(id, obj.child(child)));
         }
     }
     pub fn wall(&mut self, i: usize, key: ObstacleKey, shape: Shape) {
@@ -649,7 +649,7 @@ fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
     let id = only(&b);
     b.character_mut(id).height = 0.;
     b.enter_contacts();
-    let path = b.places.bodies[&id].skill.as_ref().unwrap().tree.boxes[0];
+    let path = b.places.bodies[&id].skill.as_ref().unwrap().tree.boxes[0].into();
     let range = b
         .unit(id)
         .ranges
@@ -823,7 +823,7 @@ fn a_numbered_selector_outside_the_range_list_still_holds_contacts() {
     let mut b = start(run);
     run_to(&mut b, 61);
     let id = only(&b);
-    let path = 2685286106381066881;
+    let path = 2685286106381066881_i64.into();
     assert!(
         b.unit(id)
             .ranges
@@ -957,7 +957,7 @@ fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
     let (b, [a, b_id], _) = super::super::side_tests::four();
     let mut world = Order::default();
     for id in [a, b_id] {
-        world.register(id, &b.places.bodies[&id].main.tree);
+        world.register(id, &b.places.bodies[&id].main);
     }
     let root = Proxy {
         pose: Pose {
@@ -1031,7 +1031,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
         for (i, x) in xs.into_iter().enumerate() {
             let mut sensor = Proxy {
                 layer: 12,
-                body: Some((id, Some(i as i64))),
+                body: Some((id, Some((i as i64).into()))),
                 ..root
             };
             sensor.pose.at[0] = x;
@@ -1048,7 +1048,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
     assert_eq!(world.contacts.len(), 3);
     // Leave the first fat AABB: the last contact moves into its slot before Begin.
     assert_eq!(step(&mut world, [1., 0., 0.]), [3, 2]);
-    world.rebuild(3, Some((id, Some(2))));
+    world.rebuild(3, Some((id, Some(2.into()))));
     assert!(!world.pairs[0].touching);
     assert_eq!(step(&mut world, [0.; 3]), [3, 2, 1]);
     assert_eq!(

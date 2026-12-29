@@ -116,7 +116,7 @@ pub(super) fn talent(
 ) -> crate::entity::TalentSpec {
     let data = assignment();
     crate::entity::TalentSpec {
-        path: 0,
+        path: 0.into(),
         class: Arc::new(crate::parts::talent::Ordinary),
         ability: Some(key),
         mode,
