@@ -622,20 +622,39 @@ fn link_validator_distinguishes_enemy_and_operator_links() {
     }
 }
 
+fn read_enemy(p: &PrefabData, record: &[Value]) -> std::result::Result<String, String> {
+    let (file, record, seen) = (Path::new("test"), Value::from(record), Seen::default());
+    let h = hierarchy(file, &record, &p.schema, &seen).unwrap();
+    let own = Log::load(|log| {
+        let own = Faults::read(|f| super::super::enemy::read(f, &h));
+        own.map_err(|why| log.broken(file, "test", &why))
+    });
+    own.map(|own| own.name.to_owned())
+        .map_err(|why| why.to_string())
+}
+
+/// 2706B3C asks for the parent of a mount point. That of a prefab's root is not in its record.
+#[test]
+fn a_mount_point_on_the_root_is_refused() {
+    let p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let record = p.enemy_record("enemy_1007_slime").unwrap();
+    let mut record: Vec<Value> = serde_json::from_str(record).unwrap();
+    assert!(read_enemy(&p, &record).is_ok());
+    let of = |own: &&mut Value| own[1] == "Torappu.Battle.SingleSpineAnimator";
+    let animator = record.iter_mut().find(of).unwrap();
+    let hit = &mut animator[2][15];
+    assert_eq!(*hit, json!([0, 2830017907866269814_i64]));
+    *hit = json!([0, 2285795184637376630_i64]);
+    let why = read_enemy(&p, &record).unwrap_err();
+    assert!(why.contains("_hitTransform"), "{why}");
+}
+
 /// SpineSkinAudioHooker 2A762D8, which only SpineAnimator.TryHookAudio 26BAFF0 calls, changes signals for the ear.
 /// Without it the enemy is the same. An unknown component is refused (`what_no_table_has_is_refused_at_the_root_too`).
 #[test]
 fn an_audio_hooker_is_known_and_left_alone() {
     let p = PrefabData::open(Path::new("prefab_data")).unwrap();
-    let read = |record: &[Value]| {
-        let (file, record, seen) = (Path::new("test"), Value::from(record), Seen::default());
-        let h = hierarchy(file, &record, &p.schema, &seen).unwrap();
-        let own = Log::load(|log| {
-            let own = Faults::read(|f| super::super::enemy::read(f, &h));
-            own.map_err(|why| log.broken(file, "test", &why))
-        });
-        own.map(|own| own.name).map_err(|why| why.to_string())
-    };
+    let read = |record: &[Value]| read_enemy(&p, record);
     for key in [
         "enemy_10022_vtskny",
         "enemy_10024_vtstrn",
