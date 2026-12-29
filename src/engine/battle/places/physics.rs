@@ -7,6 +7,17 @@ use crate::math::{EPS, Vec2};
 use crate::stage::prefab::colliders::Node;
 
 impl Object {
+    fn shifted(&self, node: &Node, direction: u8, mut at: [f32; 3]) -> [f32; 3] {
+        for (&(n, turns), &offset) in self.tree.static_children.iter().zip(&self.offsets) {
+            if self.tree.nodes[n].body == node.body {
+                let (x, y) = turned_up(offset, if turns { (4 - direction) % 4 } else { 0 });
+                at[0] += x;
+                at[1] += y;
+                break;
+            }
+        }
+        at
+    }
     fn live_fixtures(&self, node: usize) -> impl Iterator<Item = (Place, &Node, &Fixture)> {
         self.tree.nodes.get(node).into_iter().flat_map(move |n| {
             (node..n.end).flat_map(move |i| {
@@ -39,6 +50,46 @@ impl Body {
 }
 
 impl super::Places {
+    // Unity 561E18–30, 561DA4–DD4: static children write their old world pose after the root.
+    pub(in crate::engine) fn write_back(
+        &mut self,
+        id: InstanceId,
+        before: Vec2,
+        after: Vec2,
+        direction: u8,
+    ) {
+        let Some(body) = self.bodies.get_mut(&id) else {
+            return;
+        };
+        let objects =
+            std::iter::once(&mut body.main).chain(body.dynamics.iter_mut().map(|d| &mut d.2));
+        for obj in objects {
+            for (i, &(n, turns)) in obj.tree.static_children.iter().enumerate() {
+                if obj.live(n) {
+                    let d = if turns { direction } else { 0 };
+                    let (x, y) = turned_up(obj.offsets[i], (4 - d) % 4);
+                    obj.offsets[i] = turned_up((before.0 + x - after.0, before.1 + y - after.1), d);
+                }
+            }
+        }
+    }
+    pub(in crate::engine::battle) fn range_root(
+        &self,
+        id: InstanceId,
+        path: PartPath,
+        direction: u8,
+        at: [f32; 3],
+    ) -> [f32; 3] {
+        if let Some(body) = self.bodies.get(&id) {
+            for obj in body.objects() {
+                if !obj.offsets.is_empty() && obj.owns(path) {
+                    let node = &obj.tree.nodes[obj.tree.paths[&path.id]];
+                    return obj.shifted(node, direction, at);
+                }
+            }
+        }
+        at
+    }
     /// The live colliders below this component that its own rigidbody carries.
     fn carried(&self, id: InstanceId, path: PartPath) -> Vec<Place> {
         let body = &self.bodies[&id];
@@ -229,7 +280,7 @@ impl BattleController {
                     };
                     let d = if turns { unit.direction } else { 0 };
                     let pose = Pose {
-                        at: self.root_position(id),
+                        at: object.shifted(node, unit.direction, self.root_position(id)),
                         facing: turned_up((1., 0.), (4 - d) % 4),
                         tilt: 1.,
                     };

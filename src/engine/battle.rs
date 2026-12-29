@@ -645,8 +645,12 @@ impl BattleController {
         self.game.as_ref()
     }
 
-    pub(super) fn stage_and_objects(&mut self) -> Option<(&Stage, &mut ObjectManager)> {
-        Some((self.game.as_ref()?.stage(), &mut self.object_manager))
+    pub(super) fn physics_world(&mut self) -> (&Stage, &mut ObjectManager, &mut places::Places) {
+        (
+            self.game.as_ref().unwrap().stage(),
+            &mut self.object_manager,
+            &mut self.places,
+        )
     }
 
     pub(crate) fn pool_enemy(&mut self, prefab_key: &str, kept: Kept) -> SchedulerCounts {
