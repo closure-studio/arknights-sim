@@ -19,6 +19,7 @@ pub(super) mod finish;
 #[cfg(test)]
 mod fire_tests;
 pub(crate) mod flow;
+pub(super) mod give;
 pub(super) mod grants;
 pub(crate) mod hit;
 pub(super) mod impact;
