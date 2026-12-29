@@ -533,6 +533,86 @@ pub(super) fn set_field(
     *slot.unwrap_or_else(|| panic!("{class:?} {field}")) = value;
 }
 
+/// 3054DA8–3054F28: force clears the occupant, not the blacklist or build checks.
+#[test]
+fn tile_spawn_checks_the_ground_and_gives_the_spawned_token_its_side_and_buff() {
+    use crate::engine::{BattleController, By, Fp, scheduler::MAIN};
+    use crate::entity::BattleSide;
+    use crate::stage::{GridPosition, Run};
+    use AssetKind::Enemy;
+    let mut own = Shipped::open();
+    let class = "SpawnTokenOnTileAbility";
+    let boss = "enemy_1505_frstar";
+    // Keep IceShield's loadable owner and selector; neither donor's whole stage is required.
+    let mut copy = |key, flag, fields: &[&'static str]| {
+        Shipped::sample(key, &[], |_, _, h| {
+            let spawn = h
+                .components
+                .values()
+                .find(|c| short(c.name) == class && c.data.is(flag, 1))
+                .unwrap();
+            for field in std::iter::once(flag).chain(fields.iter().copied()) {
+                own.set(
+                    Enemy,
+                    boss,
+                    (class, field),
+                    spawn.data.value(field).unwrap().clone(),
+                );
+            }
+        });
+    };
+    copy(
+        "enemy/enemy_2119_dyshhj",
+        "_checkBuildableType",
+        &[
+            "_tokenToSpawn",
+            "_actions",
+            "_addBuffsToSpawnedToken",
+            "_buffsToToken",
+        ],
+    );
+    copy("enemy/enemy_10136_pycblk", "_specifySide", &["_sideType"]);
+    own.set(Enemy, boss, (class, "_tileBlackList"), json!(["tile_wall"]));
+    own.set(Enemy, boss, (class, "_forceSpawn"), json!(1));
+    decode_unit(&mut own.prefabs, boss);
+    let run = Run::load(&own.data, "main_04-10", &own.prefabs, &Default::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let route = b.stage().routes.level[1].clone().unwrap();
+    let owner = b
+        .spawn_with_route(MAIN, boss, route, &Default::default())
+        .unwrap();
+    b.on_tick(|_, _| {});
+    b.on_tick(|_, _| {});
+    let a = b.named_ability(owner, "IceShield").unwrap();
+    let board = b.ability(&a).board.clone();
+    b.write(Some(&board), "block_duration", BlackboardValue::Number(20.));
+    let cast = |b: &mut BattleController, row, col| {
+        let at = GridPosition { row, col };
+        b.cast_on_tile(&a, at, &b.ability_effects(&a));
+        b.bottom(at)
+    };
+    assert_eq!(cast(&mut b, 3, 3), None); // Unbuildable floor.
+    assert_eq!(cast(&mut b, 2, 4), None); // Buildable, but blacklisted.
+    let id = cast(&mut b, 3, 4).unwrap();
+    assert_eq!(b.character_data(id).member.character, "trap_055_tileblock");
+    assert_eq!(b.unit(owner).side, BattleSide::Enemy);
+    assert_eq!(b.unit(id).side, BattleSide::Ally);
+    let key = "enemy_dyshhj_tile_block_withdraw";
+    let buff = b
+        .enabled_buffs(id, key, By::Only(Some(owner)))
+        .next()
+        .expect("spawned token's withdrawal buff");
+    assert_eq!(b.buff_ability(buff).unwrap().lock(&b), Some(&a));
+    assert_eq!(
+        b.unit(id).buffs.state(buff.uid).unwrap().lifetime,
+        Fp::from(20)
+    );
+    let uid = b.instance_uid(id);
+    let next = cast(&mut b, 3, 4).unwrap();
+    assert_ne!(b.instance_uid(next), uid);
+}
+
 /// 2BC7A30: the bell's switch targets a recipient, not the bell's own mode graph.
 #[test]
 fn bell_aura_refuses_an_unexecutable_recipient_mode() {
