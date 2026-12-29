@@ -185,7 +185,7 @@ impl Component for Painter {
                 b.paint_tile(at, color);
             }
         };
-        b.env_listen(me.uid, BattleEvent::GameStart, Arc::new(start));
+        b.env_listen(me.uid, BattleEvent::Playing, Arc::new(start));
         // 2825B78
         let born = Arc::new(|b: &mut B, (id, _): (Option<Id>, Arg)| {
             let item = |id| b.is_rally(id) && b.character(id).category == ITEM;

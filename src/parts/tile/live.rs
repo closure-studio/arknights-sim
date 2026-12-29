@@ -75,6 +75,9 @@ struct Reed([String; 3]);
 #[derive(Clone, Default)]
 pub(crate) struct Fire([Fp; 3]);
 impl TileClass for Reed {
+    fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
+        Fixed.accepts_switch(b, g, id)
+    }
     fn ticking(&self) -> bool {
         true
     }

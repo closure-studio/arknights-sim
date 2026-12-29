@@ -67,7 +67,9 @@ fn rosmon_module_three_squad() {
     let spawn = list.node(0);
     let mut occupied = b.clone();
     let far = GridPosition { row: 3, col: 4 };
-    for (at, hatred) in [(GridPosition { row: 2, col: 3 }, 0), (far, 100)] {
+    let near = GridPosition { row: 2, col: 3 };
+    // 336FF60–336FF9C takes max(-hatred), even if the stronger enemy came first.
+    for at in [near, far, near] {
         let route = occupied.stage().routes.level[2].clone();
         let enemy = occupied
             .spawn_enemy(
@@ -80,10 +82,20 @@ fn rosmon_module_three_squad() {
             .unwrap();
         occupied.enemy_mut(enemy).place(at.center());
         occupied.update_current_tile(enemy, false);
-        occupied.set_hatred_offset(enemy, Fp::from(hatred));
+        if at == far {
+            occupied.set_hatred_offset(enemy, Fp::from(100));
+        }
     }
-    assert!(spawn.execute(&mut occupied, None, BUFF, &mut s));
-    assert_eq!(occupied.grid(occupied.tokens(host).next().unwrap()), far);
+    let [a, z] = *occupied.enemies_on(near) else {
+        panic!("expected two enemies on the nearer tile");
+    };
+    for (first, last, expected) in [(0, 200, far), (200, 0, far), (200, 300, near)] {
+        let mut check = occupied.clone();
+        check.set_hatred_offset(a, Fp::from(first));
+        check.set_hatred_offset(z, Fp::from(last));
+        assert!(spawn.execute(&mut check, None, BUFF, &mut s));
+        assert_eq!(check.grid(check.tokens(host).next().unwrap()), expected);
+    }
     assert_eq!(b.tokens(host).count(), 0);
     assert!(spawn.execute(&mut b, None, BUFF, &mut s));
     let token = b.tokens(host).next().unwrap();
@@ -115,6 +127,76 @@ fn rosmon_module_three_squad() {
     });
 }
 
+fn spot() -> (Battle, Id) {
+    let mut input = squad("char_284_spot", 0, None);
+    input.squad[0].phase = 0;
+    input.squad[0].level = 1;
+    input.squad[0].skill_level = 1;
+    input.operations.push(Operation {
+        stamp: (1_f32 / 30.).to_bits(),
+        op: 0,
+        card: input.squad[0].card,
+        tile: GridPosition { row: 2, col: 2 },
+        direction: 1,
+    });
+    let mut run = run(&input).unwrap();
+    run.initial = run.cap;
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let id = b.operators().next().unwrap().0;
+    (b, id)
+}
+
+#[test]
+fn tmoris_hides_the_skill_fallback_not_the_attack_tiles() {
+    let (key, e) = ("tmoris_t_1", Event::BuffStart);
+    let hide = |hide| {
+        let t = read(key, e, &[], |l| {
+            *l = l[0]["_failNodes"].take();
+            l[0]["_hide"] = json!(hide);
+        })
+        .unwrap();
+        t[key].lists[&e].clone()
+    };
+    let (hide, show) = (hide(true), hide(false));
+    let (mut b, id) = spot();
+    assert!(b.skill(id).fields.cast);
+    let mut s = b.snapshot();
+    assert!(!b.run_actions(&hide, None, BUFF, &mut s));
+    s.buff = Some(BuffId { target: id, uid: 0 });
+    let tiles = b.attack_range_tiles(id, false);
+    let at = tiles[0].center();
+    let display = b
+        .unit(id)
+        .ranges
+        .iter()
+        .position(|r| b.point_in_range(r, at, false))
+        .unwrap();
+    b.skill_mut(id).display = Some(crate::entity::RangeId(display));
+    let mut visible = b.clone();
+    assert!(b.run_actions(&hide, None, BUFF, &mut s));
+    b.unit_mut(id).attack_tiles = [None, None];
+    assert_eq!(b.attack_range_tiles(id, false), tiles);
+    assert!(b.attack_contains(id, at, false));
+    for battle in [&mut b, &mut visible] {
+        let u = battle.unit_mut(id);
+        Arc::make_mut(&mut u.combat).modes[u.mode].display = None;
+        u.modes[u.mode].trigger = None;
+    }
+    assert!(visible.attack_contains(id, at, false));
+    assert!(!b.attack_contains(id, at, false));
+    assert!(b.run_actions(&show, None, BUFF, &mut s));
+    assert!(b.attack_contains(id, at, false));
+    Arc::make_mut(&mut b.skill_mut(id).fields).cast = false;
+    assert!(b.run_actions(&hide, None, BUFF, &mut s));
+    assert!(b.attack_contains(id, at, false));
+    b.character_mut(id).skill = None;
+    assert!(!b.run_actions(&hide, None, BUFF, &mut s));
+}
+
 #[test]
 fn agoat2_squad() {
     let run = run(&squad("char_1016_agoat2", 0, None)).unwrap();
@@ -141,25 +223,7 @@ fn rosmon_reads_the_current_skill_then_updates_mode_attacks() {
         .unwrap();
         t[TRAIT].lists[&e].clone()
     };
-    let mut input = squad("char_284_spot", 0, None);
-    input.squad[0].phase = 0;
-    input.squad[0].level = 1;
-    input.squad[0].skill_level = 1;
-    input.operations.push(Operation {
-        stamp: (1_f32 / 30.).to_bits(),
-        op: 0,
-        card: input.squad[0].card,
-        tile: GridPosition { row: 2, col: 2 },
-        direction: 1,
-    });
-    let mut run = run(&input).unwrap();
-    run.initial = run.cap;
-    let mut b = Battle::new(0);
-    b.start_game(run.into());
-    for _ in 0..30 {
-        b.on_tick(|_, _| {});
-    }
-    let id = b.operators().next().unwrap().0;
+    let (mut b, id) = spot();
     let mut s = b.snapshot();
     s.buff = Some(BuffId { target: id, uid: 0 });
     b.skill_mut(id).board = Arc::new(skill("skchr_rosmon_2"));

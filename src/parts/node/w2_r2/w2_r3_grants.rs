@@ -17,6 +17,61 @@ fn mark(b: &mut Battle, to: Id, from: Id, key: &str) -> BuffId {
 }
 
 #[test]
+fn mortis_checks_time_on_the_snapshot_or_first_enabled_buff() {
+    let (key, e) = ("mortis_standin[switch]", Event::BuffTrigger);
+    let loaded = read(key, e, &[], |l| only(l, 1)).unwrap();
+    let check = loaded[key].lists[&e].node(0);
+    let (mut b, id, other) = edited_neighbours(|_| {});
+    let mut s = b.snapshot();
+    let board = b.boards.insert(Blackboard::default());
+    assert!(!check.execute(&mut b, Some(&board), BUFF, &mut s));
+    let make = |b: &mut Battle, owner, time| {
+        b.add_buff(
+            owner,
+            Some(id),
+            Buff {
+                key: key.into(),
+                lifetime: Some(Fp::from(time)),
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let buff = make(&mut b, id, 1);
+    s.buff = Some(buff);
+    assert!(!check.execute(&mut b, Some(&board), BUFF, &mut s));
+    b.write(Some(&board), "revert_remaining_time_delta", V::Number(1.));
+    assert!(check.execute(&mut b, Some(&board), BUFF, &mut s));
+    b.set_buff_time(buff, Fp::from(2));
+    assert!(!check.execute(&mut b, Some(&board), BUFF, &mut s));
+    for snapshot in [false, true] {
+        let loaded = read(key, e, &[], |l| {
+            only(l, 1);
+            l[0]["_ownerType"] = json!("TARGET");
+            l[0]["_useSnapshotBuff"] = json!(snapshot);
+            l[0]["_buffKey"] = json!(key);
+        })
+        .unwrap();
+        let check = loaded[key].lists[&e].node(0);
+        s.target = Some(other);
+        s.buff = None;
+        assert!(check.execute(&mut b, Some(&board), BUFF, &mut s));
+        s.buff = Some(buff);
+        assert_eq!(check.execute(&mut b, Some(&board), BUFF, &mut s), !snapshot);
+        if !snapshot {
+            make(&mut b, other, 2);
+            assert!(!check.execute(&mut b, Some(&board), BUFF, &mut s));
+        }
+    }
+    reject(key, e, "_condType", |l| {
+        only(l, 1);
+        l[0]["_condType"] = json!("INVALID");
+    });
+}
+
+#[test]
 fn peak_performance_uses_the_action_board_or_the_literal_for_each_grant() {
     let (key, e) = ("peak_performance", Event::BuffTrigger);
     let (atk, speed) = ("peak_performance[atk]", "peak_performance[attack_speed]");
