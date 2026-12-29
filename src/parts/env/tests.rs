@@ -170,6 +170,33 @@ fn fever_ensure_creates_the_manager_once_without_a_buff_owner() {
     assert!(!b.run_actions(&wrong, None, BUFF, &mut s));
 }
 
+#[test]
+fn amoris_adds_fever_by_owner_even_if_the_field_says_source() {
+    let key = "env_033_fever";
+    let (env, _) = managers(key, &[]).unwrap();
+    let (base, id, _) = edited_neighbours(|r| {
+        Arc::make_mut(&mut r.stage.effects)
+            .on_demand
+            .insert(key.into(), Arc::new(env));
+    });
+    for fields in [vec![], vec![("_sourceType", Value::from("BUFF_SOURCE"))]] {
+        let add = node("amoris_t_2[fever]", "AddFeverBySourceIfNotFull", &fields).unwrap();
+        let mut b = base.clone();
+        let mut s = b.snapshot();
+        assert!(!b.run_actions(&add, None, BUFF, &mut s));
+        assert!(b.env(key).is_none());
+        s.buff = Some(crate::engine::BuffId { target: id, uid: 0 });
+        assert!(b.run_actions(&add, None, BUFF, &mut s));
+        assert!(b.change_fever(key, id, Some(Fp::from(447))));
+        assert_eq!(b.fever(key), Some((false, false)));
+        let mut board = Blackboard::default();
+        board.put("cnt", V::Number(3.));
+        let board = b.boards.insert(board);
+        assert!(b.run_actions(&add, Some(&board), BUFF, &mut s));
+        assert_eq!(b.fever(key), Some((true, false)));
+    }
+}
+
 pub(super) fn frames(b: &mut B, count: u32) {
     for _ in 0..count {
         b.on_tick(|_, _| {});

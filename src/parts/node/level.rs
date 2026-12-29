@@ -177,6 +177,8 @@ pub(in crate::parts) fn add_fever(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
+    // 323E59C passes BUFF_OWNER (3), never the serialized target type.
+    o.ignore(crate::read::Unused::Native, &["_sourceType"]);
     fever(o, site, Fever::Add)
 }
 pub(in crate::parts) fn start_fever(
@@ -322,6 +324,9 @@ impl ActionNode for Node {
                 return true;
             }
             Self::Fever(key, op) => {
+                if matches!(op, Fever::Add) && s.buff.is_none() {
+                    return false;
+                }
                 let by = Fp::from_float(local.number("cnt").unwrap_or(0.));
                 b.ensure_environment(key);
                 return match op {
