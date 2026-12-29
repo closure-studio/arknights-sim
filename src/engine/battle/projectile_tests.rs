@@ -639,6 +639,20 @@ fn replaying_a_loop_keeps_the_track_and_past_markers_even_from_a_callback() {
 }
 
 #[test]
+fn a_turn_syncs_the_unwrapped_loop_track_before_clamping() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_010_chen");
+    b.unit_mut(id).playback = None;
+    b.face_to(id, (0., -1.), true, false);
+    let duration = b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.tick_animation(id, duration + 0.125);
+    let sample = |b: &BattleController| b.unit(id).mount_sample.as_ref().unwrap().time;
+    assert_eq!(sample(&b), 0.125);
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(sample(&b), 1.);
+}
+
+#[test]
 fn turning_back_to_the_same_loop_does_not_mix_it_with_itself() {
     let (mut b, id) = super::ability_component_tests::owner();
     b.unit_mut(id).clips = Shipped::clips("char_010_chen");

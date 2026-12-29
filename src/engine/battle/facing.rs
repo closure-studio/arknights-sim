@@ -69,10 +69,11 @@ impl BattleController {
             .clone()
             .filter(|f| !std::sync::Arc::ptr_eq(f, &p.face))
         {
-            // 26B4424: the synchronized track keeps relative progress, not the old frame index.
-            let time = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
+            // 26B4364–4424 reads the unwrapped Spine track (+0x88), not the baked point clock.
+            let time = (p.face.duration > 0.)
+                .then(|| (p.spine.track().time / p.face.duration * face.duration).clamp(0., 1.));
             p.face = face;
-            p.start(&unit.clips, index, Some(time));
+            p.start(&unit.clips, index, time);
             p.spine.apply(index, &p.clip, 0.);
             unit.mount_sample = Some(p.mount_sample());
         }
