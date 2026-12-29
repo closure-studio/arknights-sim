@@ -492,6 +492,7 @@ nodes! {
     ("CheckMotionMode", super::node::condition::motion),
     ("AssignGridPositionToBlackboard", super::node::spatial::assign),
     ("FilterByGridManhattanDistance", super::node::spatial::manhattan),
+    ("CheckManhattanDistance", super::node::unit::manhattan),
     ("CheckCharacterDefaultDirection", super::node::spatial::default_direction),
     ("CheckDirection", super::node::spatial::direction),
     ("CheckSourceInHitRange", super::node::spatial::hit_range),
