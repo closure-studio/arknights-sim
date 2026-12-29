@@ -633,10 +633,10 @@ impl BattleController {
             current.speed = speed;
             return true;
         }
-        let (spine, next) = unit
+        let (spine, next, delta) = unit
             .playback
             .take()
-            .map(|p| (p.spine, p.next))
+            .map(|p| (p.spine, p.next, p.delta))
             .unwrap_or_default();
         let mut play = Playback {
             spine,
@@ -649,6 +649,7 @@ impl BattleController {
             speed,
             elapsed: 0.,
             loop_time: 0.,
+            delta,
             next,
         };
         play.start(&unit.clips, index, None);

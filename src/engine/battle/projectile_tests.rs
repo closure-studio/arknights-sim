@@ -803,6 +803,25 @@ fn a_face_sync_checks_markers_since_the_previous_application_immediately() {
 }
 
 #[test]
+fn a_loop_turn_rearms_the_first_attack_when_sync_wraps_to_zero() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_449_glider");
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "skill_2_Loop", 1.).unwrap();
+    let events = super::modifier_tests::brought(&mut b, id, &[crate::engine::UnitEvent::Attack]);
+    for _ in 0..45 {
+        b.tick_animation(id, b.delta_play_time());
+    }
+    assert_eq!(events.lock().unwrap().len(), 2);
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().elapsed, 0.);
+    b.tick_animation(id, 0.32);
+    assert_eq!(events.lock().unwrap().len(), 2);
+    b.tick_animation(id, 0.02);
+    assert_eq!(events.lock().unwrap().len(), 3);
+}
+
+#[test]
 fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
     use super::modifier_tests::brought;
     use crate::engine::UnitEvent;
