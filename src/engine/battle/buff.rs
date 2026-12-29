@@ -402,14 +402,32 @@ impl BattleController {
     /// nor has ended. Those derived from it are marked with it (2741ABC), and then the next one of its group
     /// acts, unless `updates` is false (2741AC0-D8). Its finish waits for [`Self::finish_buffs`]. Returns
     /// whether it was not marked yet.
+    ///
+    /// One that its unit still had at its recycle ends too, and those derived from it. In native it also stops
+    /// acting only now, for whoever has its container by then, which is left out.
     pub(crate) fn mark_finish(&mut self, own: BuffId, updates: bool) -> bool {
         let BuffId { target, uid } = own;
+        if !self.has_buff(own) {
+            let Some((unit, derived)) = self.stranded_buffs.remove(&uid) else {
+                return false;
+            };
+            self.record(Event::BuffOff {
+                uid: unit,
+                buff: uid,
+            });
+            for next in derived {
+                self.mark_finish(next, updates);
+            }
+            return true;
+        }
         if self.unit(target).buffs.is_marked(uid) {
             return false;
         }
         if !self.unit(target).buffs.is_finishing(uid) {
+            // Until the frame is over, a unit that was recycled in it has the buff but no UID.
+            let stranded = self.stranded_buffs.get(&uid).map(|(unit, _)| *unit);
             self.record(Event::BuffOff {
-                uid: self.instance_uid(target),
+                uid: stranded.unwrap_or_else(|| self.instance_uid(target)),
                 buff: uid,
             });
             self.unit_mut(target).buffs.begin_finish(uid);
@@ -417,6 +435,7 @@ impl BattleController {
         }
         self.enable_buff(own, false);
         self.unit_mut(target).buffs.mark(uid);
+        self.stranded_buffs.remove(&uid);
         self.end_derived(own, updates);
         // Buff._UpdateOverrideMap 2742010, whether or not its group has it.
         let group = self.unit(target).buffs.group(uid).filter(|_| updates);
@@ -582,9 +601,7 @@ impl BattleController {
     pub(crate) fn end_derived(&mut self, own: BuffId, updates: bool) {
         let mut at = 0;
         while let Some(next) = self.unit(own.target).buffs.derived(own.uid, at) {
-            if self.has_buff(next) {
-                self.mark_finish(next, updates);
-            }
+            self.mark_finish(next, updates);
             at += 1;
         }
         self.unit_mut(own.target).buffs.forget_derived(own.uid);

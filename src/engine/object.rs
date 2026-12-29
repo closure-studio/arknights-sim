@@ -564,6 +564,10 @@ impl BattleController {
         unit.stop_turn(&mut tweens);
         self.unregister_unit(id);
         // ClearOnRecycle 275A1D4. Those that still listen to the unit do so until the next time (27BF9A4).
+        let uid = self.instance_uid(id);
+        for (buff, derived) in self.unit(id).buffs.unmarked() {
+            self.stranded_buffs.insert(buff, (uid, derived));
+        }
         self.unit_mut(id).buffs.clear();
         self.object_manager.unit_bodies.retain(|&other| other != id);
         self.recycle_slot(id);

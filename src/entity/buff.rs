@@ -668,6 +668,11 @@ impl Buffs {
     pub fn is_marked(&self, uid: u32) -> bool {
         self.objects.get(&uid).is_none_or(|buff| buff.finished)
     }
+    /// Those that are not marked yet, each with those derived from it.
+    pub fn unmarked(&self) -> Vec<(u32, Vec<BuffId>)> {
+        let buffs = self.objects.values().filter(|buff| !buff.finished);
+        buffs.map(|buff| (buff.uid, buff.derived.clone())).collect()
+    }
     /// 2741AAC.
     pub fn mark(&mut self, uid: u32) {
         if let Some(buff) = self.objects.get_mut(&uid) {

@@ -8,6 +8,7 @@ use super::modifier::HpSwitches;
 use super::modifier_tests::{Log, brought, does, doing};
 use super::node_tests::{Act, act, learn, run, run_as, with};
 use super::push_tests::hound;
+use super::sequence_tests::plain;
 use super::side_tests::{advance_until, start};
 use super::talent_tests::neighbours;
 use super::{BattleController, GameResult};
@@ -345,6 +346,58 @@ fn the_talents_of_an_operator_find_the_hp_of_its_last_object() {
     let next = there(&b).unwrap();
     assert_eq!(b.unit(next).hp, Fp::from(max + 110));
     assert!(b.unfinished(next) && b.alive(next));
+}
+
+/// 275A1D4 and 2741E60: the recycle of a unit ends none of its buffs. Each goes with the one from which it is
+/// derived, and its row names the unit that it came to (120-r2b.6.main_09-11, lines 75519-75525).
+#[test]
+fn a_buff_outlasts_its_unit_until_its_parent_ends() {
+    let (mut b, spot) = crowd();
+    let [gone, going, stays] = b.blocked_by(spot)[..] else {
+        unreachable!("it blocks three")
+    };
+    let units = [spot, gone, going, stays].map(|id| b.instance_uid(id));
+    let [parent, other] = ["parent", "other"].map(|key| b.bring(spot, None, plain(key)).unwrap());
+    let give = |b: &mut BattleController, target, parent| {
+        let new = b.bring(target, None, plain("derived")).unwrap();
+        b.derive(new, parent, true);
+        new
+    };
+    // Those that it has by now end with it, unlike what comes until its recycle.
+    b.finish_me(gone, Reason::HpZero);
+    let first = give(&mut b, gone, parent);
+    let nested = give(&mut b, gone, first);
+    advance_until(&mut b, |b| b.instance_uid(gone) == 0);
+    b.finish_me(going, Reason::HpZero);
+    let second = give(&mut b, going, parent);
+    b.derive(second, other, true);
+    let ended = give(&mut b, going, other);
+    assert!(b.remove_buff(ended));
+    b.recycle_unit(going);
+    let last = give(&mut b, stays, parent);
+    let ends = |b: &mut BattleController, own| {
+        let from = b.trace().unwrap().len();
+        assert!(b.remove_buff(own));
+        let rows = b.trace().unwrap()[from..].iter();
+        let off = rows.filter_map(|r| match r.event {
+            Event::BuffOff { uid, buff } => Some((uid, buff)),
+            _ => None,
+        });
+        off.collect::<Vec<_>>()
+    };
+    let [own, gone, going, stays] = units;
+    let expected = [
+        (own, parent),
+        (gone, first),
+        (gone, nested),
+        (going, second),
+        (stays, last),
+    ];
+    let expected = expected.map(|(unit, buff)| (unit, buff.uid));
+    assert_eq!(ends(&mut b, parent), expected);
+    // Neither the second one nor the one that had ended at the recycle ends again.
+    run_for(&mut b, 1);
+    assert_eq!(ends(&mut b, other), [(own, other.uid)]);
 }
 
 fn recycled_operator() -> (BattleController, InstanceId) {

@@ -366,6 +366,9 @@ pub struct BattleController {
     buff_counter: u32,
     /// The buffs that have had their finish, each with the frame of it, until they are recycled.
     finished_buffs: Vec<(u32, BuffId)>,
+    /// The buffs that a unit still had at its recycle, which ends none of them (ClearOnRecycle 275A1D4), by
+    /// UID: that of their unit, and those derived from each.
+    pub(super) stranded_buffs: BTreeMap<u32, (u32, Vec<BuffId>)>,
     pub(super) context: Call<Context>,
     /// BattleController.eventPool.
     pub(crate) events: EventPool<BattleEvent>,
@@ -431,6 +434,7 @@ impl BattleController {
             inactive_players: HashSet::new(),
             buff_counter: 0,
             finished_buffs: Vec::new(),
+            stranded_buffs: BTreeMap::new(),
             context: Call::default(),
             events: EventPool::default(),
             boards: Heap::default(),
