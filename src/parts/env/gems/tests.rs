@@ -1,8 +1,8 @@
-use super::super::tests::{managers, neighbours, node, run};
+use super::super::tests::{DATA, INPUTS, frames, managers, neighbours, node, run};
 use super::*;
 use crate::engine::{BlackboardValue as V, By, action::BUFF, projectile};
-use crate::entity::{Aim, Attribute, ModeSpec};
-use crate::stage::prefab::shipped::Shipped;
+use crate::entity::Aim;
+use crate::stage::{Run, prefab::shipped::Shipped};
 use serde_json::json;
 
 const DEBUFF: &str = "enemy_sggem_t[debuff]";
@@ -14,12 +14,15 @@ const WALL: Grid = at(4, 5);
 const fn at(row: i32, col: i32) -> Grid {
     Grid { row, col }
 }
-/// The board of level_act35side_02, with these `gems_type` on the tiles. The shipped gem has a part that is not
-/// registered here yet, so that an enemy of this level with a second mode has its name, and HP enough to stay.
+/// The level that has the gem, of which the tests take it.
+fn shipped() -> Run {
+    Run::load(&DATA, "act35side_01", &INPUTS, &Default::default()).unwrap()
+}
+/// The board of level_act35side_02, with these `gems_type` on the tiles.
 fn field(tiles: &[(Grid, f32)]) -> (B, Id, Id) {
     edited(tiles, |_| {})
 }
-fn edited(tiles: &[(Grid, f32)], edit: impl FnOnce(&mut crate::stage::Run)) -> (B, Id, Id) {
+fn edited(tiles: &[(Grid, f32)], edit: impl FnOnce(&mut Run)) -> (B, Id, Id) {
     let board = [("attack_speed", -60.), ("max_hp", 0.1), ("atk", 0.1)];
     let board = board.map(|(key, value)| (key, V::Number(value)));
     neighbours(managers(GEMS, &board).unwrap(), |run| {
@@ -27,20 +30,11 @@ fn edited(tiles: &[(Grid, f32)], edit: impl FnOnce(&mut crate::stage::Run)) -> (
             let tile = run.stage.map.tile_mut(at);
             tile.board.put("gems_type", V::Number(kind));
         }
-        let entries = &mut run.stage.enemies.0;
-        assert_eq!(entries.len(), run.enemies.len());
-        let mut entry = entries[0].clone();
-        entry.level_key = GEM.into();
-        entries.push(entry);
-        let mut spec = run.enemies[0].clone();
-        let hp = Fp::from(100_000);
-        spec.panel.set(Attribute::MaxHp, hp);
-        let modes = &mut spec.combat.modes;
-        modes.push(ModeSpec {
-            path_id: 1,
-            ..modes[0].clone()
-        });
-        run.enemies.push(spec);
+        let from = shipped();
+        let gem = from.stage.enemies.position(GEM).unwrap();
+        run.stage.enemies.0.push(from.stage.enemies.0[gem].clone());
+        run.enemies.push(from.enemies[gem].clone());
+        run.templates.extend(from.templates);
         edit(run);
     })
 }
@@ -366,4 +360,47 @@ fn a_gem_node_names_its_environment_and_a_kind() {
     ] {
         assert!(of(field, json!(value)).unwrap().contains(field));
     }
+}
+
+/// enemy_sggem_t[clear] and [polluted]: each hit on a clear gem takes 1 HP of the polluted one beside it, and the one
+/// that would take the last makes it clear instead.
+#[test]
+fn a_polluted_gem_clears_when_its_neighbour_has_been_hit_often_enough() {
+    let (left, right) = (at(3, 1), at(3, 2));
+    let (mut b, id, _) = field(&[(left, 1.), (right, 2.)]);
+    let gems = [left, right].map(|at| gem(&b, at));
+    let hit = |b: &mut B| {
+        let one = Fp::from(1);
+        let info = AttackInfo::new(Fp::from(500), DamageType::Physical, one);
+        let mut damage = b.damage_by_atk(Some(id), gems[0], info, false);
+        b.apply_modifier(gems[0], &mut damage, false);
+    };
+    let hp = |b: &B, at: usize| b.unit(gems[at]).hp.as_int();
+    let most = hp(&b, 1);
+    assert_eq!((hp(&b, 0), most), (20, 20));
+    for left in (1..most).rev() {
+        hit(&mut b);
+        assert_eq!((hp(&b, 0), hp(&b, 1)), (most, left));
+    }
+    assert_eq!(b.unit(gems[1]).mode, 0);
+    hit(&mut b);
+    assert!(gems.iter().all(|&gem| !b.alive(gem)));
+    assert_eq!(b.gem_count(true), Some(0));
+}
+
+/// The manager with its own level, prefab and enemies.
+#[test]
+fn a_shipped_level_starts_with_its_gems() {
+    let run = shipped();
+    let mut b = B::new(0);
+    b.start_game(run.into());
+    let kind = |at| Some((at, b.tile(at).board.int("gems_type")?));
+    let kinds: Vec<_> = b.all_tiles().filter_map(kind).collect();
+    frames(&mut b, 300);
+    assert!(b.game().unwrap().checked_result().is_ok());
+    assert!(!kinds.is_empty());
+    for &(at, kind) in &kinds {
+        assert_eq!(b.unit(gem(&b, at)).mode == 1, kind == 1);
+    }
+    assert_eq!(b.gem_count(true), Some(kinds.len()));
 }

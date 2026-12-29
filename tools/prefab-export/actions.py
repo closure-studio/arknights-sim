@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from check import Check, COSMETIC
+from check import Check, COSMETIC, ROOTS
 from export import Bundle, Bundles, KEY, check_environment, dumps, fnv1a64
 
 
@@ -54,7 +54,9 @@ def inspect(bundle, path, key):
         root = tree['m_GameObject']['m_PathID'] == owner
         if not tree['m_Enabled'] or tree.get('_randomPlayDelay') or tree.get('_subFXDelayConfigs'):
             raise ValueError(f'{key}: disabled or delayed {name}')
-        if root and name in ('Torappu.Battle.Effects.ParticleEffect', 'Torappu.Battle.Effects.EmptyEffect'):
+        if name == 'Torappu.Battle.Effects.ProjectileEffect' and (tree['_randomAngle'] or tree['_delayToPlay']):
+            raise ValueError(f'{key}: random or delayed {name}')
+        if root and name in {f'Torappu.Battle.Effects.{r}' for r in ROOTS}:
             roots += 1
         elif root and name == 'Torappu.Battle.Effects.OnPlayEmitter':
             if tree['_preDelay'] != 0 or not isinstance(tree['_effects'], list) or not tree['_effects']:

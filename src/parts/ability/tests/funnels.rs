@@ -1,0 +1,175 @@
+//! The drones of funnel casters.
+use super::spells::refusal;
+use super::*;
+use crate::entity::ComponentKey;
+use crate::stage::{GridPosition, Operation};
+
+const ROCKR: &str = "char_4040_rockr";
+const WHITW2: &str = "char_1038_whitw2";
+const VOLLEY: (AssetKind, &str, &str) = (Character, WHITW2, "MultiFunnelsNormalAttack");
+
+/// What `source` has dealt to `target` since the row `from` of the trace.
+fn dealt(b: &BattleController, source: InstanceId, target: InstanceId, from: usize) -> Vec<f32> {
+    let (source, target) = (b.instance_uid(source), b.instance_uid(target));
+    let rows = b.trace().unwrap()[from..].iter();
+    let rows = rows.filter_map(|row| match row.event {
+        Event::Modify {
+            uid,
+            source: by,
+            target_type: 0,
+            amount,
+            ..
+        } if (uid, by) == (target, source) => Some(Fp::from_raw(amount).as_float()),
+        _ => None,
+    });
+    rows.collect()
+}
+/// An enemy that stands where it is and takes whatever comes, without resistance.
+fn dummy(b: &mut BattleController, id: InstanceId) {
+    for (attribute, value) in [
+        (Attribute::MaxHp, 1_000_000),
+        (Attribute::Res, 0),
+        (Attribute::MoveSpeed, 0),
+    ] {
+        b.overwrite_raw(id, attribute, Fp::from(value), true);
+    }
+    b.unit_mut(id).hp = Fp::from(1_000_000);
+}
+fn near(got: &[f32], want: &[f32]) {
+    let close = |(got, want): (&f32, &f32)| (got - want).abs() < 0.001;
+    let all = got.len() == want.len() && got.iter().zip(want).all(close);
+    assert!(all, "{got:?} instead of {want:?}");
+}
+
+/// 302DAB0 and 30F6504 with the trait of the shipped operator: 20% more by 15% for each hit on the same enemy, up to
+/// 110%. Another enemy starts again.
+#[test]
+fn a_funnel_hits_the_same_enemy_harder_each_time() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let data = GameData::open(&root.join("data")).unwrap();
+    let prefabs = PrefabData::open(&root.join("prefab_data")).unwrap();
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: ROCKR.into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 7,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: 0,
+            op: 0,
+            card: 1,
+            tile: GridPosition { row: 4, col: 5 },
+            direction: 2,
+        }],
+    };
+    let mut run = Run::load(&data, "main_00-01", &prefabs, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = BattleController::new(0);
+    b.record_trace();
+    b.start_game(Arc::new(run));
+    let mut met = Vec::new();
+    while met.len() < 2 {
+        assert!(b.fixed_frame_cnt() < 9000);
+        frames(&mut b, 1);
+        let Some((id, _)) = b.operators().next() else {
+            continue;
+        };
+        let hit = |enemy: &InstanceId| !met.contains(enemy) && !dealt(&b, id, *enemy, 0).is_empty();
+        let Some(enemy) = b.enemies().map(|(id, _)| id).find(hit) else {
+            continue;
+        };
+        met.push(enemy);
+        dummy(&mut b, enemy);
+        frames(&mut b, 600);
+        let atk = b.unit(id).atk().as_float();
+        let hits = dealt(&b, id, enemy, 0).into_iter().map(|hit| hit / atk);
+        // The attack itself always hits with all of it.
+        let hits: Vec<_> = hits.filter(|hit| (hit - 1.).abs() > 0.01).collect();
+        // Others come nearer to the exit than the second one.
+        let count = if met.len() == 1 { 8 } else { 2 };
+        near(
+            &hits[..count],
+            &[0.2, 0.35, 0.5, 0.65, 0.8, 0.95, 1.1, 1.1][..count],
+        );
+        b.finish_me(enemy, Reason::Withdraw);
+    }
+}
+
+/// 302F7AC, 302EF78: `cnt` funnels more than one shoot with each attack. With
+/// `_normalAttackMultiFunnelsButSingleAbility` (30F66CC) they count as one.
+#[test]
+fn several_funnels_can_count_as_one() {
+    let mut shipped = Shipped::open();
+    for _ in 0..3 {
+        shipped.drop(VOLLEY.0, VOLLEY.1, "FunnelEffectEmitter");
+    }
+    for (volley, scales) in [
+        (1, [[0.2, 0.2], [0.35, 0.35]]),
+        (0, [[0.2, 0.35], [0.5, 0.65]]),
+    ] {
+        let field = (
+            "MultiFunnelTrait",
+            "_normalAttackMultiFunnelsButSingleAbility",
+        );
+        shipped.set(VOLLEY.0, VOLLEY.1, field, json!(volley));
+        let found = shipped.ability(VOLLEY.0, VOLLEY.1, "MultiFunnelTrait");
+        let mut spec = found.unwrap().specs;
+        let board = [
+            ("init_atk_scale", 0.2),
+            ("delta_atk_scale", 0.15),
+            ("max_atk_scale", 1.1),
+            ("max_stack_cnt", 6.),
+        ];
+        let (mut b, id, _) = edited_neighbours(|run| {
+            run.templates.extend(KNOWN.clone());
+            let op = &mut run.squad[0];
+            let key = ComponentKey(op.combat.abilities.len());
+            op.combat.abilities.push(spec.pop().unwrap());
+            op.combat.assigned.push((key, data(&board)));
+            op.own_trait = vec![key];
+        });
+        let target = b.enemies().next().unwrap().0;
+        dummy(&mut b, target);
+        let a = attach_of(&shipped, &mut b, id, VOLLEY, &[("cnt", 1.)]);
+        let atk = b.unit(id).atk().as_float();
+        for scales in scales {
+            let from = b.trace().unwrap().len();
+            cast(&mut b, &a, target);
+            b.emit(UnitEvent::Attack, id, Arg::Nothing);
+            frames(&mut b, 120);
+            let hits = dealt(&b, id, target, from).into_iter().map(|hit| hit / atk);
+            near(&hits.collect::<Vec<_>>(), &[scales[0], scales[1], 1.]);
+        }
+    }
+}
+
+/// 302F660: the funnels that take part come and go with the attack.
+#[test]
+fn only_the_funnels_that_take_part_are_attached() {
+    let mut shipped = Shipped::open();
+    for _ in 0..3 {
+        shipped.drop(VOLLEY.0, VOLLEY.1, "FunnelEffectEmitter");
+    }
+    for (more, count) in [(-1., 0), (0., 1), (1., 2), (9., 3)] {
+        let (mut b, id, _) = two();
+        let a = attach_of(&shipped, &mut b, id, VOLLEY, &[("cnt", more)]);
+        let funnels: Vec<_> = b.ability(&a).children.iter().map(|c| c.0.clone()).collect();
+        let on = |b: &BattleController| funnels.iter().filter(|a| b.ability(a).attached).count();
+        assert_eq!((funnels.len(), on(&b)), (3, count));
+        b.detach_ability(&a);
+        assert_eq!(on(&b), 0);
+    }
+}
+
+#[test]
+fn a_funnel_trait_refuses_what_only_other_attacks_ask_for() {
+    let from = (Character, ROCKR, "MultiFunnelTrait");
+    refusal(from, from.2, "_useFunnelSearchNameAsDataKey", json!(1));
+    refusal(from, from.2, "_initAtkScale", json!("7f7fffff"));
+}

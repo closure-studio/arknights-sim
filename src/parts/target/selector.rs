@@ -46,12 +46,21 @@ struct Advanced {
 
 impl Advanced {
     fn read(f: &mut dyn Fields) -> Result<Self> {
+        Self::with_hit_range(f, false)
+    }
+
+    fn with_hit_range(f: &mut dyn Fields, always_ignore: bool) -> Result<Self> {
         let (limited, most) = (f.truth("_limitTargetNum"), f.whole("_maxNum"));
         let (key, extra) = (f.word("_maxTargetKey"), f.word("_maxTargetExtraKey"));
         // The purpose is that of the ability that resets it.
         let options = selector_options(f, 0);
         let hooks = f.words("_targetOptionHookedKeys");
-        let ignores_hit_range = f.truth("_ignoreHitRange");
+        let ignores_hit_range = if always_ignore {
+            f.ignore(crate::read::Unused::Native, &["_ignoreHitRange"]);
+            Ok(true)
+        } else {
+            f.truth("_ignoreHitRange")
+        };
         let takes_camouflaged = f.truth("_forceIgnoreCamouflage");
         let sort = f.whole("_postFilter").and_then(|number| {
             sorts(number.into()).ok_or_else(|| f.reject("_postFilter", Scope("not registered")))
@@ -533,6 +542,13 @@ impl SelectorClass for StackCount {
 
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Basic)))
+}
+/// 2B1D0A8 overrides the getter, not the serialized field.
+pub(in crate::parts) fn ignore_hit_range(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::with_hit_range(f, true)?,
+        Filter::Basic,
+    )))
 }
 pub(in crate::parts) fn height(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let high = f.member(

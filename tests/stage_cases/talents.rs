@@ -1,6 +1,6 @@
 //! Talents: what loading takes and refuses, the passive buffs, evasion and the default mode.
 use crate::common::{
-    BREAKS, BUFFS, CHARS, DB, ID, MIRROR, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay, shipped,
+    BREAKS, BUFFS, CHARS, DB, ID, PREFABS, Root, SKILLS, SLIME, TEMPLATES, replay, shipped,
     shipped_enemy,
 };
 use crate::members::CROISSANT;

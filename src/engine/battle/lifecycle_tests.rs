@@ -762,6 +762,33 @@ fn a_baked_point_before_the_first_update_is_fresh_only_on_first_allocation() {
 }
 
 #[test]
+fn an_enemy_with_a_born_clip_plays_it_for_the_time_until_it_is_born() {
+    use crate::entity::MountKind;
+    // The first enemy of H10-3 has the clip, which lasts a second; the one of 0-1 has none.
+    for (stage, plays) in [("hard_10-03", true), ("main_00-01", false)] {
+        let mut run = load(stage, &[]);
+        for enemy in &mut run.stage.enemies.0 {
+            Arc::make_mut(&mut enemy.prefab).delay = 2.;
+        }
+        let mut b = start(run);
+        advance_until(&mut b, |b| b.enemies().next().is_some());
+        let id = b.enemies().next().unwrap().0;
+        assert_eq!(b.has_clip(id, "Born"), plays, "{stage}");
+        if !plays {
+            assert!(b.unit(id).playback.is_none());
+            continue;
+        }
+        let (seconds, rate) = b.clip_time(id, "Born").unwrap();
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(play.speed, seconds / 2. * rate);
+        run_for(&mut b, 2);
+        assert_eq!(b.enemy(id).state(), Some(EnemyState::Born));
+        let (x, y) = b.stage().map.anchor();
+        assert_ne!(b.mount_point(id, MountKind::HIT), [-x, -y, 0.]);
+    }
+}
+
+#[test]
 fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
     let mut run = load("main_00-01", &[]);
     for enemy in &mut run.stage.enemies.0 {

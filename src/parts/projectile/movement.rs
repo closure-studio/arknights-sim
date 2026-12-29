@@ -289,6 +289,82 @@ fn near(a: Vec3, b: Vec3) -> bool {
     let [x, y, z] = difference(a, b);
     z * z + (x * x + y * y) <= 0.1 * 0.1
 }
+/// ChangeStateWithHighlandBehaviour 2EA0058. Movement and hit selection can already have run this tick.
+#[derive(Debug)]
+pub(super) struct Highland {
+    pub turn: bool,
+    pub clear: bool,
+    pub distance: f32,
+    pub eps: f32,
+    pub highland: bool,
+    pub edge: bool,
+    pub kinds: i32,
+}
+
+impl ProjectilePart for Highland {
+    fn init_state(&self, own: &mut States) {
+        own.add(None::<PartRef>);
+    }
+
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+        // 2EA0034: GetComponent<BasicMovement> on the same object, not a child.
+        let shot = b.shot(me.projectile);
+        let nodes = &shot.data.shape_nodes;
+        let movement =
+            shot.parts.iter().enumerate().find(|(i, part)| {
+                nodes[*i] == nodes[me.index] && part.class.adjustable().is_some()
+            });
+        *b.shot_part_mut::<Option<PartRef>>(me) =
+            movement.map(|(index, _)| PartRef { index, ..me });
+    }
+
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        use crate::stage::GridPosition;
+        let Some(movement) = *b.shot_part::<Option<PartRef>>(me) else {
+            return;
+        };
+        let [dx, dy, _] = normalized(b.shot_part::<Motion>(movement).direction).0;
+        let [x, y, _] = b.shot(me.projectile).position;
+        let direction = DIRECTIONS
+            .iter()
+            .position(|&(u, v)| (dx - u) * (dx - u) + (dy - v) * (dy - v) < EPS * EPS);
+        // 2EA0714: Repeat(position + 0.5, 1), complemented only for up/right.
+        let fraction = |p: f32| (p + 0.5) - (p + 0.5).floor();
+        let distance = match direction {
+            Some(0) => 1. - fraction(y),
+            Some(1) => 1. - fraction(x),
+            Some(2) => fraction(y),
+            Some(3) => fraction(x),
+            _ => 100000.,
+        };
+        if !(distance > self.eps && distance <= self.distance) {
+            return;
+        }
+        // 2EA0958 truncates the sum, not the projectile position.
+        let (u, v) = GridPosition::from_vector_position(x, y).center();
+        let next = GridPosition {
+            row: (v + dy) as i32,
+            col: (u + dx) as i32,
+        };
+        let hit = if b.stage().map.contains(next) {
+            let tile = b.tile(next);
+            self.highland && tile.highland || tile.kinds & self.kinds != 0
+        } else {
+            self.edge
+        };
+        if !hit {
+            return;
+        }
+        if let Some(i) = direction.filter(|_| self.turn) {
+            let (x, y) = DIRECTIONS[(i + 1) % 4];
+            b.shot_part_mut::<Motion>(movement).direction = [x, y, 0.];
+        }
+        if self.clear {
+            b.shot_mut(me.projectile).hits.clear();
+        }
+    }
+}
+
 /// SmoothLerpDirection 29DE0B4: a direction within a right angle of the old one is taken at once.
 fn smooth(old: Vec3, new: Vec3, by: Fp, always: bool) -> Vec3 {
     let dot = old[2] * new[2] + (old[0] * new[0] + old[1] * new[1]);

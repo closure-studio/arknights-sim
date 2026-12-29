@@ -55,6 +55,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("PollutedAreaManager", env::pollute::pollution),
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
+    ("Act35SideBattleManager", env::gems::gems),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -419,6 +420,7 @@ nodes! {
     ("AlwaysExecuteNodeList", super::node::flow::always_execute),
     ("AlwaysNext", always_next),
     ("ApplyElementHeal", element_heal),
+    ("FixedValueElementHeal", super::node::element::fixed_element_heal),
     ("ApplyElementDamage", super::node::element::apply_element_damage),
     ("ApplyElementDamageBasedOnDamageValue", super::node::element::based_on_damage),
     ("ApplyFixedElementDamage", element_damage),
@@ -537,6 +539,8 @@ nodes! {
     ("BlockDamage", block_damage),
     ("HalfIdleCheckHasCertainTargetUseAbilitySelector", super::node::unit::count_targets),
     ("ExpandDminonS3Range", super::node::unit::expand),
+    ("AssignCharacterSkillBlackboardToBB", super::node::unit::assign_skill),
+    ("ModifyAttackBlackboard", super::node::unit::modify_attack),
     ("ModifyCharacterAttackTriggerRangeId", super::node::unit::modify_range),
     ("EnemyReconstructRouteToBlackboardGrid",super::node::enemy::grid),
     ("AssignSpecialEndPointOrRevert",super::node::enemy::endpoint),
@@ -789,6 +793,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorIgnoredHitRange", selector::ignore_hit_range),
     ("AdvancedSelectorWithValidatorFilter", selector::advanced),
     ("AdvancedSelectorWithBuffStackcount", selector::stack_count),
     ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
@@ -829,7 +834,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
     "AdvancedSelectorBaseOnOwnerTile", "AdvancedSelectorClemnt", "AdvancedSelectorForSandboxV3Gather",
-    "AdvancedSelectorIgnoredHitRange", "AdvancedSelectorInSandbox", "AdvancedSelectorNightm",
+    "AdvancedSelectorInSandbox", "AdvancedSelectorNightm",
     "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithElementBreak",
     "AdvancedSelectorWithExCludeWhenSucceeded", "AdvancedSelectorWithGroupTag", "AdvancedSelectorWithInstanceUid",
@@ -963,6 +968,19 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "MultiRangedAttack",
         Scaled(ability::multi_ranged, "atk_scale"),
     ),
+    (
+        "MultiFunnelExtraActiveCntAbility",
+        Ability(ability::passive),
+    ),
+    (
+        "MultiFunnelNormalAttack",
+        Scaled(ability::funnel, "atk_scale"),
+    ),
+    (
+        "MultiFunnelsNormalAttack",
+        Scaled(ability::funnels, "atk_scale"),
+    ),
+    ("MultiFunnelTrait", Ability(ability::funnel_trait)),
     ("PassiveAttachmentAbility", Ability(ability::attachment)),
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
@@ -1114,6 +1132,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("AmiyaS2Movement", Acts(|r| projectile::amiya(r, true))),
     ("BombdMovement", Acts(projectile::bombd)),
     ("HarpoonMovement", Acts(projectile::harpoon)),
+    (
+        "ChangeStateWithHighlandBehaviour",
+        Acts(projectile::highland),
+    ),
     ("ChainLightningHitBehaviour", Acts(projectile::chain)),
     // 2E9D4A8, 2E9D2DC: the line is owned by the display part, not a second hit.
     ("ChainLightningEffectBehaviour", Shown),
@@ -1191,6 +1213,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 17,
         shorten: tile::around_input,
+    },
+    TileFilter {
+        number: 27,
+        shorten: tile::nearest_vacant,
     },
 ];
 

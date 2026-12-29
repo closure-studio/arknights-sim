@@ -285,6 +285,74 @@ fn rope_attaches_before_pulling_and_a_stun_interrupts_the_wait() {
 }
 
 #[test]
+fn x39_chen3_turns_after_moving_and_clears_only_the_already_hit_list() {
+    use crate::stage::GridPosition;
+    let mut shipped = Shipped::open();
+    let key = "projectile_chr_chen3_s3";
+    let data = shipped.projectile(key).unwrap();
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let target = enemy(&b);
+    b.set_direction(owner, 1);
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let id = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack),
+            start: Aim::Fixed([2.2, 2., 0.]),
+            target: Aim::Fixed([6., 2., 0.]),
+        })
+        .unwrap();
+    assert!(b.hit_with(id, target, false));
+    assert!(!b.hit_with(id, target, false));
+    let next = GridPosition { row: 2, col: 3 };
+    let draws = b.random_imp().drawn;
+    for (high, kinds, turns) in [
+        (true, 1, true),
+        (false, 1, false),
+        (false, 1 | (1 << 3), true),
+        (false, 1 | (1 << 2), true),
+    ] {
+        let mut b = b.clone();
+        b.tile_mut(next).highland = high;
+        b.tile_mut(next).kinds = kinds;
+        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        assert_eq!(b.shot(id).position, [2.25, 2., 0.]);
+        assert_eq!(b.shot(id).count, 1);
+        assert_eq!(b.hit_with(id, target, false), turns);
+        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        assert_eq!(
+            b.shot(id).position,
+            if turns {
+                [2.25, 1.95, 0.]
+            } else {
+                [2.3, 2., 0.]
+            }
+        );
+        assert_eq!(b.random_imp().drawn, draws);
+    }
+    let mut close = b.clone();
+    close.tile_mut(next).highland = true;
+    close.shot_mut(id).position[0] = 2.44;
+    close.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    assert_eq!(close.shot(id).position[0], 2.49);
+    assert!(close.was_hit(id, target), "within _hitEps");
+    b.shot_mut(id).position[0] = b.stage().map.width as f32 - 0.8;
+    b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    assert!(!b.was_hit(id, target), "map edge");
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        ("ChangeStateWithHighlandBehaviour", "_checkHitHighland"),
+        json!(2),
+    );
+    let err = shipped.projectile(key).unwrap_err().to_string();
+    assert!(
+        err.contains(key) && err.contains("_checkHitHighland"),
+        "{err}"
+    );
+}
+
+#[test]
 fn chen2_force_bypasses_the_count_limit_only_on_a_due_tick() {
     let mut shipped = Shipped::open();
     let key = "projectile_chr_chen2_s2";
