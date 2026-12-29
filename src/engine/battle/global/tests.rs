@@ -212,6 +212,30 @@ fn active(b: &B, id: BuffId) -> bool {
     !b.unit(id.target).buffs.is_finished(id.uid)
 }
 #[test]
+fn a_reentrant_regrant_invalidates_the_global_enumerator_even_after_the_last_buff() {
+    use crate::engine::BuffEvent;
+    use crate::engine::battle::{buff_group_tests::looks, node_tests::learn};
+
+    let (mut b, spot) = buff_tests::crowd();
+    let id = b.unit(spot).block.list[0].enemy;
+    let mut g = definition(&mut b, "GlobalBuff");
+    let retry = looks("retry", BuffEvent::BuffDisable, |b, own| {
+        b.retry_globals(own.target, false);
+    });
+    learn(Arc::make_mut(&mut b.running_game().run));
+    Arc::get_mut(&mut g).unwrap().buffs[0] = retry.data;
+    let uid = b.add_global(g, false);
+    b.grant_globals(id);
+    let given = own(&b, uid);
+    b.remove_global(uid);
+    assert!(!active(&b, given));
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    let frame = b.fixed_frame_cnt();
+    assert!(error.contains(&format!("F{frame} GlobalBuff.OnRemoved uid {uid}")));
+    assert!(error.contains("dictionary changed during enumeration"));
+}
+
+#[test]
 fn wiring_regrant_quota_is_per_key_but_removal_is_per_instance() {
     let (mut b, spot) = buff_tests::crowd();
     let enemies = b.unit(spot).block.list.to_vec();

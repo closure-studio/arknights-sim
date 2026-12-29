@@ -347,7 +347,10 @@ impl B {
         let Some(g) = self.global(uid) else { return };
         let n = g.data.buffs.len();
         let mut next = g.grants.enumerator();
-        while let Some((ptr, ids)) = self.global(uid).and_then(|g| next(&g.grants)) {
+        while let Some(entry) = self.global(uid).map_or(Some(Err(())), |g| next(&g.grants)) {
+            let Ok((ptr, ids)) = entry else {
+                return self.refuse_enumeration("GlobalBuff.OnRemoved", uid);
+            };
             if ptr.lock(self).is_some_and(|id| self.alive(id)) {
                 for _ in 0..n {
                     for &own in &ids {

@@ -256,7 +256,11 @@ impl AbilityClass for Aura {
         // 307097C–09DC: unlike GlobalAura, this is a live enumerator.
         if self.grants.remove {
             let mut next = recipients(b, a).enumerator();
-            while let Some((ptr, buffs)) = next(recipients(b, a)) {
+            while let Some(entry) = next(recipients(b, a)) {
+                let Ok((ptr, buffs)) = entry else {
+                    let uid = b.ability(a).owner.cached_uid();
+                    return b.refuse_enumeration("AuraAbility.DoDetach", uid);
+                };
                 if ptr.lock(b).is_some_and(|id| b.alive_or_dying(id)) {
                     for buff in buffs {
                         b.remove_buff(buff);

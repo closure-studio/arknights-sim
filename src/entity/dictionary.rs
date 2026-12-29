@@ -72,21 +72,21 @@ impl<K: PartialEq, V> Dictionary<K, V> {
         self.free.clear();
     }
     /// 8E2C91C: a direct walk across battle callbacks, not a copy of the keys.
-    pub fn enumerator(&self) -> impl FnMut(&Self) -> Option<(K, V)> + use<K, V>
+    pub fn enumerator(&self) -> impl FnMut(&Self) -> Option<Result<(K, V), ()>> + use<K, V>
     where
         K: Clone,
         V: Clone,
     {
         let (version, mut index) = (self.version, 0);
         move |map| {
-            assert_eq!(
-                version, map.version,
-                "dictionary changed during enumeration"
-            );
+            // 8E2C950 throws before testing the end, even after the last callback.
+            if version != map.version {
+                return Some(Err(()));
+            }
             while let Some(slot) = map.slots.get(index) {
                 index += 1;
-                if slot.is_some() {
-                    return slot.clone();
+                if let Some(row) = slot {
+                    return Some(Ok(row.clone()));
                 }
             }
             None
@@ -103,12 +103,17 @@ fn recipient_slots_survive_empty_but_not_clear() {
     m.remove(&2);
     m.set(3, 3);
     m.set(4, 4);
+    let mut next = m.enumerator();
     m.set(4, 5);
+    assert_eq!(next(&m), Some(Err(())));
     assert_eq!(m.iter().copied().collect::<Vec<_>>(), [(4, 5), (3, 3)]);
     m.remove(&4);
     m.clear();
-    m.clear();
+    let mut empty = m.enumerator();
     m.remove(&4);
+    assert_eq!(empty(&m), None);
+    m.clear();
+    assert_eq!(empty(&m), Some(Err(())));
     assert_eq!(m.version, 10);
     assert!(m.slots.is_empty() && m.free.is_empty());
 }

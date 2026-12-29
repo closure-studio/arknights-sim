@@ -262,14 +262,27 @@ impl Component for BuffTiles {
         }
         t.left = 0;
         // m_tileWithListeners is a ListDict; each listener has its own live Dictionary.
+        let changed = |b: &mut B| b.refuse_enumeration("TargetOnTileListener.OnTick", me.uid);
         for i in 0..t.rows.len() {
-            let row = &b.env_state(me).get::<Tiles>().rows[i];
+            let Some(mut row) = b.env_state(me).get::<Tiles>().rows.get(i) else {
+                return changed(b);
+            };
             let (g, h) = (row.tile, row.listener.clone());
             let mut next = row.given.enumerator();
-            while let Some((p, _)) = next(&b.env_state(me).get::<Tiles>().rows[i].given) {
+            while let Some(entry) = next(&row.given) {
+                let Ok((p, _)) = entry else { return changed(b) };
                 if let Some(id) = p.lock(b) {
                     h.crossing(b, g, id, true);
                 }
+                // Disabling or recycling the listener clears its map (28039DC).
+                if b.environment(me.uid).is_none() {
+                    return changed(b);
+                }
+                let rows = &b.env_state(me).get::<Tiles>().rows;
+                let Some(same) = rows.get(i).filter(|r| Arc::ptr_eq(&r.listener, &h)) else {
+                    return changed(b);
+                };
+                row = same;
             }
         }
     }

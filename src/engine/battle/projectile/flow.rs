@@ -124,11 +124,11 @@ impl BattleController {
         // ActionController.OnProjectileStop 29EB7F0.
         let data = self.shot(id).data.clone();
         let controller = &data.base.controller;
-        if controller.detach_on_stop {
-            self.take_back(id, |p| &p.given);
+        if controller.detach_on_stop && !self.take_back(id, |p| &p.given) {
+            return;
         }
-        if controller.detach_closing {
-            self.take_back(id, |p| &p.closing);
+        if controller.detach_closing && !self.take_back(id, |p| &p.closing) {
+            return;
         }
         // 29EBA04: anything above can have eliminated it by now.
         if self.shot(id).eliminated {

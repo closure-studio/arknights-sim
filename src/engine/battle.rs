@@ -245,8 +245,19 @@ impl std::error::Error for ModeError {
 #[derive(Clone, Debug)]
 pub enum BattleError {
     Mode(ModeError),
-    Effect { frame: u32, key: String },
-    ElementBreak { frame: u32, key: String },
+    Effect {
+        frame: u32,
+        key: String,
+    },
+    ElementBreak {
+        frame: u32,
+        key: String,
+    },
+    Enumeration {
+        frame: u32,
+        site: &'static str,
+        uid: u32,
+    },
 }
 
 impl std::fmt::Display for BattleError {
@@ -256,6 +267,10 @@ impl std::fmt::Display for BattleError {
             Self::Effect { frame, key } => {
                 write!(f, "F{frame} effect_index.json: unindexed effect {key}")
             }
+            Self::Enumeration { frame, site, uid } => write!(
+                f,
+                "F{frame} {site} uid {uid}: dictionary changed during enumeration"
+            ),
             Self::ElementBreak { frame, key } => {
                 write!(
                     f,
@@ -270,7 +285,7 @@ impl std::error::Error for BattleError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Mode(error) => Some(error),
-            Self::Effect { .. } | Self::ElementBreak { .. } => None,
+            Self::Effect { .. } | Self::ElementBreak { .. } | Self::Enumeration { .. } => None,
         }
     }
 }
@@ -713,6 +728,14 @@ impl BattleController {
         self.refuse_action(BattleError::Effect {
             frame: self.fixed_frame_cnt,
             key,
+        });
+    }
+
+    pub(crate) fn refuse_enumeration(&mut self, site: &'static str, uid: u32) {
+        self.refuse_action(BattleError::Enumeration {
+            frame: self.fixed_frame_cnt,
+            site,
+            uid,
         });
     }
 

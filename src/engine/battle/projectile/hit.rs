@@ -282,15 +282,20 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         map: fn(&Payload) -> &Dictionary<ObjectPtr, Vec<BuffId>>,
-    ) {
+    ) -> bool {
         let mut next = map(&self.shot(id).payload).enumerator();
-        while let Some((target, buffs)) = next(map(&self.shot(id).payload)) {
+        while let Some(entry) = next(map(&self.shot(id).payload)) {
+            let Ok((target, buffs)) = entry else {
+                self.refuse_enumeration("ActionController.OnProjectileStop", self.instance_uid(id));
+                return false;
+            };
             if target.lock(self).is_some() {
                 for buff in buffs {
                     self.remove_buff(buff);
                 }
             }
         }
+        true
     }
 
     /// ActionController._RunActions 29EF490. It walks the list that the projectile has at that moment, which a node
