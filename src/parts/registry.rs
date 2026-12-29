@@ -1051,6 +1051,12 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         "AdvancedMovementWithRandomBodyOffset",
         Acts(projectile::random_body),
     ),
+    (
+        "AmiyaDefaultMovement",
+        Acts(|r| projectile::amiya(r, false)),
+    ),
+    ("AmiyaS2Movement", Acts(|r| projectile::amiya(r, true))),
+    ("BombdMovement", Acts(projectile::bombd)),
     ("HarpoonMovement", Acts(projectile::harpoon)),
     ("ChainLightningHitBehaviour", Acts(projectile::chain)),
     // 2E9D4A8, 2E9D2DC: the line is owned by the display part, not a second hit.

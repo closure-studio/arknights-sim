@@ -10,6 +10,9 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+mod start;
+pub(super) use start::{Amiya, Bombd};
+
 type Vec3 = [f32; 3];
 
 /// How it takes its first direction, _InitDirectionByStart 29DC240: the first that is set counts.

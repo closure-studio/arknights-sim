@@ -139,7 +139,23 @@ fn read(
             );
             continue;
         }
-        if c.name == "Torappu.Battle.Projectiles.AdvancedMovementWithRandomBodyOffset" {
+        if matches!(
+            c.name,
+            "Torappu.Battle.Projectiles.AmiyaDefaultMovement"
+                | "Torappu.Battle.Projectiles.AmiyaS2Movement"
+        ) {
+            f.check(
+                by.within.is_none(),
+                short(c.name),
+                Projectiles("require a launch mount, not a parent projectile position"),
+            );
+        }
+        if matches!(
+            c.name,
+            "Torappu.Battle.Projectiles.AdvancedMovementWithRandomBodyOffset"
+                | "Torappu.Battle.Projectiles.AmiyaS2Movement"
+                | "Torappu.Battle.Projectiles.BombdMovement"
+        ) {
             path.check(
                 visual(body),
                 "_bodyTransform",

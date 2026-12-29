@@ -4,12 +4,173 @@ use crate::engine::{
     projectile::{Launch, Origin},
     scheduler::MAIN,
 };
-use crate::entity::Aim;
+use crate::entity::{Aim, MountKind};
 use crate::stage::{AssetKind, prefab::shipped::Shipped};
 use serde_json::json;
 
 fn enemy(b: &BattleController) -> InstanceId {
     b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0
+}
+
+fn play_attack(b: &mut BattleController, owner: InstanceId, key: &str) -> Aim {
+    let unit = b.unit_mut(owner);
+    unit.clips = Shipped::clips(key);
+    unit.playback = None;
+    unit.mount_sample = None;
+    b.play_at_speed(owner, "Attack", 1.).unwrap();
+    b.tick_animation(owner, 0.);
+    b.aim_at(owner, MountKind(2))
+}
+
+#[test]
+fn amiya_draws_for_each_half_and_only_s2_reaches_before_timeout_stop() {
+    use crate::entity::card::ShotPair;
+    use crate::trace::Event;
+    let shipped = Shipped::open();
+    let (mut b, owner, _) = edited_neighbours(|run| {
+        for key in ["projectile_amiya", "projectile_amiya_s2"] {
+            let pair = ShotPair {
+                logic: format!("{key}_logic"),
+                graphic: format!("{key}_graphic"),
+                muzzle: MountKind(2),
+                skin_logic: false,
+            };
+            for k in [&pair.logic, &pair.graphic] {
+                run.shots.insert(k.clone(), shipped.projectile(k).unwrap());
+            }
+            run.squad[0].replacements.insert(key.into(), pair);
+        }
+    });
+    let start = play_attack(&mut b, owner, "enemy_2037_sygirl");
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    for (key, draws, distance) in [("projectile_amiya", 2, 2.5), ("projectile_amiya_s2", 3, 2.)] {
+        let mut b = b.clone();
+        let mut rng = b.random_imp().clone();
+        let (x, y) = rng.vector2((1., 1.));
+        let len = (x * x + y * y).sqrt();
+        let [dx, dy, _] = b
+            .mount_vector(&start, [x / len * distance, y / len * distance, 0.])
+            .unwrap()
+            .unwrap();
+        let imp = b.random_imp().drawn;
+        let trivial = b.random_trivial().drawn;
+        let id = b
+            .launch(Launch {
+                data: &shipped.projectile(key).unwrap(),
+                from: Origin::Ability(attack.clone()),
+                start,
+                target: Aim::Fixed([10., 4., 0.]),
+            })
+            .unwrap();
+        let uid = b.instance_uid(id);
+        assert_eq!(b.random_imp().drawn - imp, draws);
+        assert_eq!(b.random_trivial().drawn - trivial, draws);
+        assert!(!b.shot(id).adjustable);
+        let [a, d, z] = b.shot_world_position(id);
+        assert_eq!(z, 0.);
+        b.on_tick(|_, _| {});
+        let t = (FIXED_DELTA_TIME_FP / Fp::from_float(0.15)).as_float();
+        let t = Fp::from_float(1. - (-10. * t).exp2()).as_float();
+        let (sx, sy) = b.stage().map.anchor();
+        assert_eq!(
+            b.shot(id).position,
+            [a + ((a + dx) - a) * t - sx, d + ((d + dy) - d) * t - sy, 0.]
+        );
+        for _ in 1..8 {
+            b.on_tick(|_, _| {});
+        }
+        assert_eq!(b.instance_uid(id), uid);
+        b.on_tick(|_, _| {});
+        assert_eq!(b.instance_uid(id), 0);
+        assert!(b.trace().unwrap().iter().any(|r| matches!(r.event, Event::ProjStop { uid: shot, reached, .. } if shot == uid && reached == u8::from(draws == 3))));
+    }
+}
+
+#[test]
+fn the_first_tween_can_start_the_reused_shot_tracking_early() {
+    let data = Shipped::open()
+        .projectile("projectile_amiya_logic")
+        .unwrap();
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let start = play_attack(&mut b, owner, "enemy_2037_sygirl");
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let fire = |b: &mut BattleController| {
+        b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack.clone()),
+            start,
+            target: Aim::Fixed([10., 4., 0.]),
+        })
+        .unwrap()
+    };
+    let id = fire(&mut b);
+    b.on_tick(|_, _| {});
+    let mut control = b.clone();
+    b.stop_shot(id);
+    let next = fire(&mut b);
+    let other = fire(&mut control);
+    assert_eq!(b.shot(next).host, b.shot(id).host);
+    for _ in 0..3 {
+        b.on_tick(|_, _| {});
+        control.on_tick(|_, _| {});
+    }
+    assert_eq!(b.shot(next).position, control.shot(other).position);
+    b.on_tick(|_, _| {});
+    control.on_tick(|_, _| {});
+    assert_ne!(b.shot(next).position, control.shot(other).position);
+}
+
+#[test]
+fn bombd_falls_for_whole_ticks_then_starts_tracing() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_bombd";
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let start = play_attack(&mut b, owner, "enemy_1040_bombd");
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let dir = b.mount_direction(&start, [0., -1., 0.]).unwrap().unwrap();
+    let len = (dir[2] * dir[2] + (dir[0] * dir[0] + dir[1] * dir[1])).sqrt();
+    for (bits, steps) in [(None, 9), (Some("3c23d70a"), 1), (Some("00000000"), 0)] {
+        if let Some(bits) = bits {
+            shipped.set(
+                AssetKind::Projectile,
+                key,
+                ("BombdMovement", "_fallingTime"),
+                json!(bits),
+            );
+        }
+        let mut b = b.clone();
+        let id = b
+            .launch(Launch {
+                data: &shipped.projectile(key).unwrap(),
+                from: Origin::Ability(attack.clone()),
+                start,
+                target: Aim::Fixed([10., 4., 0.]),
+            })
+            .unwrap();
+        let mut point = b.shot(id).position;
+        let dt = FIXED_DELTA_TIME_FP;
+        for _ in 0..steps {
+            b.common_tick_shot(id, dt);
+            point = [0, 1, 2]
+                .map(|i| crate::math::round4(point[i] + dir[i] / len * (dt.as_float() * 0.7)));
+            assert_eq!(b.shot(id).position, point);
+        }
+        b.common_tick_shot(id, dt);
+        assert!(b.shot(id).position[0] > point[0] + 0.1);
+    }
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        ("BombdMovement", "_moveType"),
+        json!(6),
+    );
+    assert!(
+        shipped
+            .projectile(key)
+            .unwrap_err()
+            .to_string()
+            .contains("_moveType")
+    );
 }
 
 #[test]
