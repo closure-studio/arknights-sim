@@ -250,11 +250,13 @@ pub(in crate::parts) fn in_mode(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 impl Mode {
-    // 313AFBC: recheck the owner even between two events of one cast.
+    // 313B0E4: currentModeIndex identifies the mode, even when two slots share it.
     fn owner(&self, b: &B, a: &AbilityRef) -> Option<(InstanceId, usize)> {
         let id = b.ability(a).owner.lock(b)?;
-        let unit = b.unit(id);
-        (unit.mode == self.active).then(|| (id, usize::from(parse_direction(unit.face_to, 0.))))
+        let unit = b.any_unit(id)?;
+        unit.combat.modes.get(unit.mode)?;
+        (unit.mode_index() == self.active)
+            .then(|| (id, usize::from(parse_direction(unit.face_to, 0.))))
     }
 }
 impl BehaviourClass for Mode {
