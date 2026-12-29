@@ -1,5 +1,5 @@
 //! Direct and repeated basic attacks.
-use super::hit::BasicAttack;
+use super::hit::{BasicAttack, Marks};
 use super::ranged::{RangedKind, Shooting};
 use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::action::{ALL, ActionList, ActionNode, BoardRef, NodeRef, SourceType};
@@ -7,7 +7,7 @@ use crate::engine::context::Snapshot;
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{
     BattleController, Fp, InstanceId, Listener, Modifier, ObjectPtr, Routine, Step, UnitEvent,
-    wait_for_fixed_seconds, wait_while_for_fixed_seconds_fp,
+    wait_for_fixed_seconds, wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
     AbilityEvent, AbilityRef, Aim, Assignment, Effects, MELEE, MountKind, ProjectileData, States,
@@ -54,6 +54,170 @@ impl AbilityClass for MeleeAttack {
             }
         }
         found
+    }
+}
+
+/// APPLY_TO_HAMMER_SUBCLASS_MAIN_TARGET and APPLY_TO_HAMMER_SUBCLASS_SPLASH_TARGET, of the shared flags.
+const MAIN: u32 = 0x80000;
+const SPLASH: u32 = 0x100000;
+/// MeleeAttackWithSplashDmg: who is not the input target takes hits of another scale.
+#[derive(Debug)]
+pub(crate) struct SplashMelee {
+    pub base: MeleeAttack,
+    pub scale: f32,
+    pub key: String,
+    /// `_interruptSpellIfInputTargetDead`
+    pub needs_input: bool,
+    pub main_buffs: BuffList,
+    pub splash_buffs: BuffList,
+}
+/// m_actionsToSplashTargets.
+#[derive(Clone, Default)]
+struct Splash(Option<ActionList>);
+impl AbilityClass for SplashMelee {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        // 301B5C0
+        own.add(Marks(MAIN));
+        own.add(Splash::default());
+    }
+    /// 301AECC, whatever `_useDynamicAttackType` says.
+    fn dynamic_type(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        true
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        self.base.set_data(b, a, owner, data);
+        let scale = b.fp(Some(&b.ability(a).board), &self.key, self.scale);
+        // 301B510
+        let list = self.base.base.splash(b, a, scale, SPLASH);
+        b.ability_mut(a).own.get_mut::<Splash>().0 = Some(list);
+    }
+    /// 301B958
+    fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, effects: &Effects) -> bool {
+        if self.needs_input && !b.input_target(a).is_some_and(|id| b.alive(id)) {
+            return false;
+        }
+        self.base.cast_on_targets(b, a, effects)
+    }
+    /// 301BA50 passes on neither the actions nor the buffs that it is given.
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        let (actions, buffs) = if target == b.input_target(a) {
+            (b.event_actions(a, AbilityEvent::SpellOn), &self.main_buffs)
+        } else {
+            let splash = b.ability(a).own.get::<Splash>().0.clone();
+            (splash, &self.splash_buffs)
+        };
+        let own = Effects {
+            actions,
+            buffs: buffs.clone(),
+            attachments: effects.attachments.clone(),
+        };
+        self.base.cast_on_target(b, a, target, &own);
+    }
+}
+
+/// ChannelingMeleeAttack repeats its spell for as long as its duration has time left.
+#[derive(Debug)]
+pub(crate) struct Channeling {
+    pub base: MeleeAttack,
+    pub delta: f32,
+    /// `_postDelayChecker`: what must be left for another spell.
+    pub least: Fp,
+    /// `_enableUpdateCooldown`
+    pub retimed: bool,
+    /// `_specifiedPredelay`
+    pub own_pre: bool,
+}
+#[derive(Clone, Default)]
+struct Channel {
+    duration: Fp,
+    delta: Fp,
+    cast: Fp,
+}
+fn channel<'a>(b: &'a BattleController, a: &AbilityRef) -> &'a Channel {
+    b.ability(a).own.get()
+}
+impl AbilityClass for Channeling {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Channel::default());
+    }
+    /// 3019AAC: without an entry it keeps the duration that it has.
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        self.base.set_data(b, a, owner, data);
+        let board = b.board(Some(&b.ability(a).board));
+        let duration = board.number("duration").map(Fp::from_float);
+        let delta = Fp::from_float(board.number("interval").unwrap_or(self.delta));
+        let own = b.ability_mut(a).own.get_mut::<Channel>();
+        own.duration = duration.unwrap_or(own.duration);
+        own.delta = delta;
+    }
+    fn cooldown(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        channel(b, a).duration
+    }
+    fn duration(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        channel(b, a).duration
+    }
+    /// 3019F44
+    fn pre_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        if self.own_pre {
+            return b.fp(Some(&b.ability(a).board), "first_trigger_interval", 0.);
+        }
+        self.base.pre_delay(b, a)
+    }
+    /// 301A0B8 notes the time before whoever hears of the start can change it.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        let now = b.fixed_play_time();
+        b.ability_mut(a).own.get_mut::<Channel>().cast = now;
+        self.base.cast_start(b, a);
+    }
+    /// 301A150: the timer gets the same period twice.
+    fn update_cooldown(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        period: Fp,
+        wait: bool,
+        keep: bool,
+    ) {
+        self.base.update_cooldown(b, a, period, wait, keep);
+        if self.retimed {
+            b.ability_mut(a).own.get_mut::<Channel>().duration = period;
+        }
+    }
+    /// 301A3A4
+    fn wait_segment(&self, b: &mut BattleController, a: &AbilityRef) -> Routine {
+        wait_for_fixed_seconds_fp(channel(b, a).delta)
+    }
+    /// 3019D38
+    fn another_spell(&self, b: &mut BattleController, a: &AbilityRef, _: i32) -> bool {
+        let own = channel(b, a);
+        !b.ability(a).cast.attack_finished
+            && own.duration - (b.fixed_play_time() - own.cast) > self.least
     }
 }
 

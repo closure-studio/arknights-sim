@@ -237,6 +237,7 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
         ),
     ),
     ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
+    ("ReadySkillEffect", Plain(skill::ready)),
 ];
 macro_rules! talents {
     ($(($name:literal, $read:path $(,)?),)*) => {
@@ -852,6 +853,14 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("Heal", Scaled(ability::heals, "heal_scale")),
     ("MeleeAttack", Scaled(ability::melee, "atk_scale")),
     (
+        "MeleeAttackWithSplashDmg",
+        Scaled(ability::splash_melee, "atk_scale"),
+    ),
+    (
+        "ChannelingMeleeAttack",
+        Scaled(ability::channeling_melee, "atk_scale"),
+    ),
+    (
         "MultiMeleeAttack",
         Scaled(ability::multi_melee, "atk_scale"),
     ),
@@ -871,6 +880,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("PassiveBuffAbility", Ability(ability::passive)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
+    (
+        "RangedAttackWithControllProjectile",
+        Scaled(ability::ranged_controlled, "atk_scale"),
+    ),
     ("RangedHeal", Scaled(ability::ranged_heal, "heal_scale")),
     (
         "ToggleableOnlyOncePassiveBuffAbility",
@@ -880,6 +893,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     (
         "ToggleablePassiveAbilityGroup",
         Ability(ability::toggle_group),
+    ),
+    (
+        "ToggleablePassiveWrapperAbility",
+        Ability(ability::toggle_wrapper),
     ),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
@@ -899,10 +916,14 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),
     ("BuffToOwnerDuringAbility", ability::during),
+    ("ChannelingEffectEmitter", ability::channeling_effect),
+    ("MultiHitUberEffectEmitter", ability::multi_hit_effects),
     ("NoPreOneshotAnimation", ability::no_pre),
+    ("PauseEffectDuringCasting", ability::paused_effect),
     ("ProjectileMoveScaleBehaviour", ability::move_scale),
     ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
     ("SetAtkScaleAsHostBasedFixed", ability::host_scale),
+    ("SimpleProjectileEmitter", ability::emitter),
     ("ThreePartChannelingAnimation", ability::channeling),
     ("ThreePartOneshotAnimation", ability::oneshot),
     ("UberAnimationEffectEmitter", ability::uber_animation),
@@ -955,6 +976,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
         super::checker::rogue(r)
     }),
     ("BlockedToggleChecker", ability::blocked),
+    ("ProfessionCntToggleChecker", ability::professions),
     ("GameTagToggleChecker", |r| ability::game_tag(r)),
     ("MapTagToggleChecker", |r| ability::map_tags(r)),
     ("AdjacentTileToggleChecker", ability::adjacent_tiles),

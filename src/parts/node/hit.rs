@@ -110,6 +110,7 @@ impl Damage {
             _ => b.damage_by_atk(source, target, info, false),
         };
         hit.apply_way = self.way;
+        hit.flags |= state.flags;
         hit.attack_type = if !self.dynamic {
             self.attack
         } else if main_target == Some(target) {

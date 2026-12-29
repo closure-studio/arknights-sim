@@ -1,9 +1,11 @@
-//! ActionToOwner runs its actions at one event of the ability.
-use crate::engine::BattleController;
+//! What runs at one event of the ability: actions on its owner, or projectiles to its targets.
 use crate::engine::ability::BehaviourClass;
 use crate::engine::action::ActionList;
-use crate::entity::{AbilityEvent, AbilityRef, PartState};
+use crate::engine::projectile::{Launch, Origin};
+use crate::engine::{BattleController, ObjectPtr};
+use crate::entity::{AbilityEvent, AbilityRef, Aim, MountKind, PartState, ProjectileData};
 use crate::parts::ability::action::run_on_owner;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(crate) struct ActionToOwner {
@@ -31,5 +33,48 @@ impl BehaviourClass for ActionToOwner {
             run_on_owner(b, a, &self.actions);
         }
         b.behaviour_mut::<Ran>(a, i).0 = true;
+    }
+}
+
+/// SimpleProjectileEmitter
+#[derive(Debug)]
+pub(crate) struct Emitter {
+    pub shot: Arc<ProjectileData>,
+    pub mount: MountKind,
+    pub event: AbilityEvent,
+    /// `_includeDeadTargets`
+    pub dead: bool,
+    pub managed: bool,
+    pub only_input: bool,
+}
+impl BehaviourClass for Emitter {
+    /// 3152898
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
+        if event != self.event {
+            return;
+        }
+        let Some(owner) = b.ability(a).owner.lock(b) else {
+            return;
+        };
+        for target in b.ability(a).cast.targets.clone() {
+            let input = b.ability(a).cast.input;
+            let there = target.lock(b);
+            if !there.is_some_and(|id| self.dead || b.alive(id))
+                || self.only_input && input != Some(target)
+            {
+                continue;
+            }
+            // The unit itself, not one of its mount points.
+            let shot = b.launch(Launch {
+                data: &self.shot,
+                from: Origin::Ability(a.clone()),
+                start: b.aim_at(owner, self.mount),
+                target: Aim::Unit(target),
+            });
+            if let Some(shot) = shot.filter(|_| self.managed && b.is_character(owner)) {
+                let shot = ObjectPtr::new(b, shot);
+                b.managed_shots(owner).push(shot);
+            }
+        }
     }
 }

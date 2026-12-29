@@ -473,29 +473,112 @@ impl Checker for Adjacent {
                 toggle::set(b, &me, on, false);
             }
         });
-        for event in Self::EVENTS {
-            b.events.listen(event, false, &listener);
-        }
-        b.ability_mut(a).own.get_mut::<Heard>().0 = Some(listener);
+        hear_units(b, a, listener);
     }
     /// 3098A5C
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
-        if let Some(listener) = b.ability_mut(a).own.get_mut::<Heard>().0.take() {
-            for event in Self::EVENTS {
-                b.events.forget(event, &listener);
+        forget_units(b, a);
+    }
+    fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
+        None
+    }
+}
+/// Who comes and who goes.
+const UNITS: [BattleEvent; 3] = [
+    BattleEvent::UnitBorn,
+    BattleEvent::RallypointReborn,
+    BattleEvent::UnitFinish,
+];
+fn hear_units(b: &mut BattleController, a: &AbilityRef, listener: Listener) {
+    for event in UNITS {
+        b.events.listen(event, false, &listener);
+    }
+    b.ability_mut(a).own.get_mut::<Heard>().0 = Some(listener);
+}
+fn forget_units(b: &mut BattleController, a: &AbilityRef) {
+    if let Some(listener) = b.ability_mut(a).own.get_mut::<Heard>().0.take() {
+        for event in UNITS {
+            b.events.forget(event, &listener);
+        }
+    }
+}
+/// ProfessionCntToggleChecker counts the operators, tokens and devices of the player whose toggle it is.
+#[derive(Clone, Debug)]
+pub(crate) struct Professions {
+    /// None of them lets everyone count.
+    pub mask: i32,
+    pub least: i32,
+    pub count: Count,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Count {
+    Units,
+    /// Those of the most frequent profession.
+    Same,
+    /// Their professions.
+    Different,
+}
+#[derive(Clone, Default)]
+struct Least(i32);
+impl Professions {
+    /// 30A13C8
+    fn holds(&self, b: &BattleController, a: &AbilityRef, owner: InstanceId) -> bool {
+        let player = b.unit(owner).player_side;
+        let mut counts = std::collections::BTreeMap::<i32, i32>::new();
+        for &id in b.tables().of_side(BattleSide::Ally) {
+            if !b.is_character(id) || !b.alive_or_dying(id) || b.unit(id).player_side != player {
+                continue;
+            }
+            // 2BF7BE0
+            let profession = b.profession(id);
+            if self.mask == 0 || profession & !self.mask == 0 {
+                *counts.entry(profession).or_default() += 1;
             }
         }
+        let count = match self.count {
+            Count::Units => counts.values().sum(),
+            Count::Same => counts.values().copied().max().unwrap_or(0),
+            Count::Different => counts.len() as i32,
+        };
+        count >= b.ability(a).own.get::<Least>().0
+    }
+}
+impl Checker for Professions {
+    fn init(&self, state: &mut States) {
+        state.add(Heard::default());
+        state.add(Least(self.least));
+    }
+    /// 30A1468
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let least = b.board(Some(&b.ability(a).board)).int("cnt");
+        *b.ability_mut(a).own.get_mut() = Least(least.unwrap_or(self.least));
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        self.holds(b, a, b.ability_owner(a))
+    }
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let (class, me) = (self.clone(), a.clone());
+        let listener: Listener = Arc::new(move |b, (unit, _)| {
+            let (Some(owner), Some(unit)) = (b.ability(&me).owner.lock(b), unit) else {
+                return;
+            };
+            if b.unit(unit).side == b.unit(owner).side {
+                // 30A2388 sets the toggle, 30A23AC sets it again to what it then says.
+                let on = class.holds(b, &me, owner);
+                toggle::set(b, &me, on, false);
+                toggle::turn(b, &me, toggle::toggled(b, &me));
+            }
+        });
+        hear_units(b, a, listener);
+    }
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        forget_units(b, a);
     }
     fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
         None
     }
 }
 impl Adjacent {
-    const EVENTS: [BattleEvent; 3] = [
-        BattleEvent::UnitBorn,
-        BattleEvent::RallypointReborn,
-        BattleEvent::UnitFinish,
-    ];
     /// 3098CAC
     fn holds(&self, b: &BattleController, owner: InstanceId) -> bool {
         let side = self.side.unwrap_or(b.unit(owner).side);
