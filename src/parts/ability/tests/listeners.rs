@@ -242,7 +242,8 @@ fn a_lease_beyond_its_capacity_is_refused_or_ends_the_oldest() {
     assert_eq!(held(&b), []);
 }
 
-/// 32C6C60: whoever has oxi_t_2_trail leaves a field of its source behind.
+/// 32C6C60: whoever has oxi_t_2_trail leaves a field of its source behind. Another ability with the name of the field
+/// does not hide it (67A3AE4).
 #[test]
 fn a_trail_leases_each_tile_to_which_its_owner_comes() {
     let (mut b, a, [id, other, enemy]) = field(&[], 2.);
@@ -253,6 +254,10 @@ fn a_trail_leases_each_tile_to_which_its_owner_comes() {
     step(&mut copy, enemy, FRONT);
     assert_eq!(held(&copy), []);
     step(&mut b, enemy, FRONT);
+    let first = b.unit(other).attached[0].clone();
+    assert!(first != a);
+    let name = b.ability(&a).meta.name.clone();
+    Arc::make_mut(&mut b.ability_mut(&first).meta).name = name;
     give(&mut b, enemy, other, trail);
     assert_eq!(held(&b), [FRONT]);
     step(&mut b, enemy, OWN);

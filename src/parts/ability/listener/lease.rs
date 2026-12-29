@@ -1,6 +1,6 @@
 //! TimedTileLeaseAbility: tiles that its owner holds for a while, each until its own time is over.
 use super::{Attach, casted_times, remove, selects};
-use crate::engine::{BattleController as B, Fp, ability::AbilityClass};
+use crate::engine::{BattleController as B, Fp, InstanceId as Id, ability::AbilityClass};
 use crate::entity::{AbilityRef, States};
 use crate::stage::GridPosition as Grid;
 
@@ -110,11 +110,17 @@ fn expire(b: &mut B, a: &AbilityRef, now: Fp) {
         end(b, a, at);
     }
 }
+/// The first one with this name. 67A3AE4 asks for the class before the name.
+pub(crate) fn named(b: &B, owner: Id, name: &str) -> Option<AbilityRef> {
+    let is = |a: &&AbilityRef| {
+        let own = b.ability(a);
+        own.own.find::<Held>().is_some() && *own.meta.name == *name
+    };
+    b.unit(owner).attached.iter().find(is).cloned()
+}
 /// RefreshLease 305D054 and, for a time of its own, 305D34C.
 pub(crate) fn refresh(b: &mut B, a: &AbilityRef, g: Grid, duration: Option<Fp>) -> bool {
-    let Some(by) = b.ability(a).own.find::<Held>().map(|own| own.by.clone()) else {
-        return false;
-    };
+    let by = held(b, a).by.clone();
     selects(b, a, g) && by.hold(b, a, g, duration)
 }
 impl AbilityClass for Lease {
