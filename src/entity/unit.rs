@@ -34,6 +34,8 @@ pub(crate) struct Body {
     pub graphic: Option<Graphic>,
     /// The mount points that hang on another node than the skeleton, each with the nodes above it.
     pub elsewhere: Vec<(MountKind, Graphic)>,
+    /// SingleSpineAnimator ignores vertical facing, including on tokens and traps.
+    pub single: bool,
     /// Half of `_switchTime`, the time a turn takes.
     pub half_turn: Fp,
     /// By MountPointType: the baked mount points that no animation moves, that of the front and then that of
@@ -70,7 +72,8 @@ pub(crate) struct Combat {
     pub actions: ActionList,
     pub trait_board: Option<Arc<Blackboard>>,
     pub clips: Clips,
-    pub left: bool,
+    /// FaceSwitcher._defaultLOrR, absent without a switcher.
+    pub left: Option<bool>,
     /// `_clearProjectileWhenDead`: what it has launched ends when it leaves.
     pub clears_shots: bool,
 }
@@ -152,6 +155,8 @@ pub(crate) struct Kept {
     pub max_es_ratio: Fp,
     pub face_to: Vec2,
     pub direction: u8,
+    /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
+    pub shown_left: bool,
     pub parts: Vec<AbilityRef>,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
@@ -232,8 +237,8 @@ pub(crate) struct Unit {
     /// Where it was last told to face (m_currentLOrR, m_currentUOrD); [`Self::pose`] is what shows.
     pub left: bool,
     pub back: bool,
-    /// m_firstTouch: no direction has reached its FaceSwitcher.
-    unturned: bool,
+    /// The graphic's inherited side until the first StartSwitch (26A617C).
+    initial_left: Option<bool>,
     /// Entity.faceTo +8C, where it was last told to look.
     pub face_to: Vec2,
     /// Entity.m_direction, that of its body: 0 up, 1 right, 2 down or 3 left.
@@ -262,6 +267,8 @@ impl Unit {
             max_es_ratio: self.max_es_ratio,
             face_to: self.face_to,
             direction: self.direction,
+            // Reset completes a pending turn before resetting the logical side (26A83DC).
+            shown_left: self.settled_left(),
             parts: self.parts.clone(),
             object: self.object,
             last: Some((self.side, at)),
@@ -517,10 +524,10 @@ impl Unit {
             finish_reason: None,
             // 2B87378, 2B69F68.
             recycle_delay: 1.,
-            left: combat.left,
+            left: combat.left.unwrap_or(kept.shown_left),
             combat: Arc::new(combat),
             back: false,
-            unturned: true,
+            initial_left: Some(kept.shown_left),
             face_to: kept.face_to,
             direction: kept.direction,
             fixed: false,
@@ -546,8 +553,8 @@ impl Unit {
         }
         let old = (self.left, self.back);
         (self.left, self.back) = (left, back);
-        if forced || self.unturned {
-            self.unturned = false;
+        if forced || self.initial_left.is_some() || self.combat.left.is_none() {
+            self.initial_left = None;
             self.stop_turn(tweens);
         } else if old != (left, back) {
             // It completes the turn before (26A87A4). In its first half that shows the new side at
@@ -606,10 +613,13 @@ impl Unit {
             usize::from(self.back)
         }
     }
+    fn settled_left(&self) -> bool {
+        self.initial_left.unwrap_or(self.left)
+    }
     pub fn pose(&self) -> Pose {
         let turn = self.turn.map(|(turn, _)| turn);
         let shown = turn.and_then(|turn| turn.from);
-        let (left, back) = shown.unwrap_or((self.left, self.back));
+        let (left, back) = shown.unwrap_or((self.settled_left(), self.back));
         Pose { left, back, turn }
     }
     /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
@@ -739,7 +749,7 @@ impl Character {
         DIRECTIONS[usize::from(self.unit.direction)]
     }
     /// Where Character.OnBorn turns it (2B698D0-2B699F0): up and down lean to the side of `starts`. Without
-    /// one the graphic stays on the side it was made with.
+    /// one the forced turn uses the logical side.
     pub fn born_facing(&self, starts: Option<Ordering>) -> Vec2 {
         let (x, y) = self.deployment();
         match starts {
@@ -751,6 +761,9 @@ impl Character {
     /// front or back (26A84B4); an idle or forced turn has the back only for up (26A8564-74,
     /// 26A6188-98).
     pub fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
+        if self.unit.combat.body.single {
+            return self.unit.look(to, forced, tweens);
+        }
         let left = match parse_direction(to, 0.) {
             1 => false,
             3 => true,
@@ -787,6 +800,7 @@ mod tests {
                 radius: 0.1,
                 graphic: Some(Graphic::upright([1.; 3])),
                 elsewhere: Vec::new(),
+                single: true,
                 half_turn: Fp::from(1),
                 mounts: [None; Body::MOUNTS],
             },
@@ -803,7 +817,7 @@ mod tests {
             strike: None,
             common_radius: -1.,
             commons: vec![],
-            left: false,
+            left: Some(false),
             clears_shots: false,
         };
         Unit::new(

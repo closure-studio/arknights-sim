@@ -282,6 +282,29 @@ fn first_flight(b: &mut BattleController, frame: u32, uid: u32, clip: &str) -> (
         .unwrap()
 }
 
+// 120-r1b.3: the first officer walks vertically and shoots before turning sideways.
+#[test]
+fn the_shown_side_of_a_new_enemy_is_not_its_first_face_front() {
+    let mut b = captured_battle(
+        100,
+        "stage main_08-03
+run seed=78182649
+member 2147483864 char_149_scave 2 70 0 5 0 7
+member 2147483869 char_133_mm 2 70 0 5 1 7
+op 3f7ffff0 0 2147483864 1 2 1
+op 412ffff5 0 2147483869 1 1 1
+",
+    );
+    let point = first_flight(&mut b, 580, 118, "Attack");
+    let id = found(&b, 101);
+    assert!(b.unit(id).left);
+    b.face_front(id, false);
+    assert!(b.unit(id).face_to.0 < 0.);
+    let pose = b.unit(id).pose();
+    assert!(pose.left && pose.turn.is_none());
+    assert_eq!(point, (0x4104_aace, 0x405f_5dcc));
+}
+
 #[test]
 fn a_front_only_attack_and_a_two_face_attack_use_their_own_muzzles() {
     // 120-r2b:3, seq 343679 and 345278. Same shooter and target, different directions.

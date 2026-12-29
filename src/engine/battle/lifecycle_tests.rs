@@ -533,6 +533,28 @@ fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
     assert_eq!(log.take(), "35:3");
 }
 
+#[test]
+fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
+    let mut b = start(load("main_00-01", &[]));
+    let log = Log::default();
+    let own = log.clone();
+    let born: Listener = Arc::new(move |b, (id, _)| {
+        let unit = b.unit(id.unwrap());
+        own.say(format!("{}:{}", unit.left, unit.pose().left));
+    });
+    b.events.listen(BattleEvent::UnitPostBorn, false, &born);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    let object = b.unit(id).object;
+    b.face_to(id, (1., 0.), true, false);
+    b.face_to(id, (-1., 0.), false, false);
+    assert!(!b.unit(id).pose().left);
+    b.finish_me(id, Reason::Other);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    assert_eq!(b.enemies().next().unwrap().1.unit.object, object);
+    assert_eq!(log.take(), "true:false true:true");
+}
+
 /// A class that says what there is of an element as its talents would attach, and what it has as the class is
 /// asked for the most of it.
 #[derive(Debug)]

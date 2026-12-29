@@ -248,9 +248,9 @@ const ANIMATORS: [&str; 3] = [
 /// How the animator of a unit faces.
 #[derive(Clone, Copy)]
 struct Facing {
-    /// The side FaceSwitcher.Reset (26A5B90) leaves the graphic on, right only for 1 (get_faceSign
-    /// 26A4BFC); an enemy's route and an operator's deployment then turn it.
-    left: bool,
+    /// FaceSwitcher.Reset (26A5B90) resets only the logical side.
+    left: Option<bool>,
+    single: bool,
     half_turn: Fp,
 }
 fn root_enemy(h: &Hierarchy<'_>) -> bool {
@@ -269,20 +269,20 @@ fn switcher<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
 fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     if h.components.values().any(animator::is_still) {
         return Ok(Facing {
-            left: false,
+            left: None,
+            single: false,
             half_turn: Fp::default(),
         });
     }
-    let animator = turning(h);
-    if let Some(animator) = animator.filter(|c| c.name == ANIMATORS[0]) {
+    let single = turning(h).filter(|c| c.name == ANIMATORS[0]);
+    if let Some(animator) = single {
         let flags = &[("_neverImmediatelyFaceSwitcher", 0)];
         animator.data.flags(f, Abilities, flags);
     }
-    if !root_enemy(h)
-        && animator.is_some_and(|c| c.name == ANIMATORS[0] && c.data.empty("_faceSwitcher"))
-    {
+    if !root_enemy(h) && single.is_some_and(|c| c.data.empty("_faceSwitcher")) {
         return Ok(Facing {
-            left: false,
+            left: None,
+            single: true,
             half_turn: Fp::default(),
         });
     }
@@ -296,7 +296,8 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     let time = time.ok_or_else(|| f.reject("_switchTime", rule))?;
     switcher.close(&f.below("FaceSwitcher."));
     Ok(Facing {
-        left: *side? != 1,
+        left: Some(*side? != 1),
+        single: single.is_some(),
         half_turn: Fp::from_float(time) / Fp::from(2),
     })
 }
@@ -1095,8 +1096,8 @@ impl PrefabData {
         Faults::read(check).map_err(|broken| self.broken(log, key, path, &broken))
     }
 
-    /// What it plays, how it can be hit, and whether it starts facing left.
-    fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, bool)> {
+    /// What it plays, how it can be hit, and its switcher's logical side, if any.
+    fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, Option<bool>)> {
         let f = self.fighter(key);
         let there = f.graphic.is_some() || f.animations.still();
         let graphic = there.then(|| f.graphic.clone()).ok_or_else(|| {
@@ -1121,6 +1122,7 @@ impl PrefabData {
             radius: f.radius,
             graphic,
             elsewhere: elsewhere.collect(),
+            single: facing.single,
             half_turn: facing.half_turn,
             mounts,
         };

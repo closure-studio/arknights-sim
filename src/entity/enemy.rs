@@ -332,7 +332,8 @@ impl Enemy {
     /// From where it is now: MoveController.OnStart 29D3A34 and the mileage (2B87588-5F8).
     pub(crate) fn begin_moving(&mut self, anchor: Vec2) {
         // Enemy.footMapPosition 2B7BED0 is that of its skeleton (26B3588).
-        let ((x, y), (u, v)) = (self.holder, self.prefab.soles[usize::from(self.unit.left)]);
+        let (x, y) = self.holder;
+        let (u, v) = self.prefab.soles[usize::from(self.unit.pose().left)];
         self.steering.foot_offset = Steering::foot(self.position, (x + u, y + v), anchor);
         (self.travel, self.last_sample) = (Travel::default(), self.position);
         self.sample.restart();
