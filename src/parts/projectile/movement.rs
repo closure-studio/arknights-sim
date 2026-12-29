@@ -1453,8 +1453,8 @@ impl Moving for Bounced {
 
 #[test]
 fn r3_w3_aigis_spread_at_zero_ratio_rotates_about_negative_z() {
-    let [x, y, _] = turned([1., 0., 0.], Fp::from(-40));
-    assert_eq!((x.to_bits(), y.to_bits()), (0x3f441b7d, 0x3f248dbb));
+    let [x, y, _] = turned([0.8, 0.6, 0.], Fp::from(-40));
+    assert_eq!((x.to_bits(), y.to_bits()), (0x3e689d6a, 0x3f794eae));
 }
 
 #[test]

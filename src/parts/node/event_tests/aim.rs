@@ -85,8 +85,10 @@ fn lemuen_turns_the_source_towards_the_mark_without_changing_body_direction() {
     let face = node(EFFECT, "FaceToTarget", "_force");
     let (mut b, id, other, mut s) = owner();
     let direction = b.unit(id).direction;
+    let before = b.unit(id).face_to;
     b.unit_mut(id).fixed = true;
     assert!(b.run_actions(&face, None, BUFF, &mut s)); // The self buff needs no turn.
+    assert_eq!(b.unit(id).face_to, before);
     s.buff = None;
     assert!(!b.run_actions(&face, None, BUFF, &mut s));
     s.buff = Some(attach(&mut b, other, id));
