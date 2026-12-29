@@ -481,6 +481,7 @@ fn assignments_and_shared_state_follow_the_card_not_the_allocation() {
     };
     let mut run = two();
     let dynamic = DynamicAbility {
+        tree: Arc::default(),
         name: "new-slot".into(),
         graph: vec![spec(crate::parts::ability::passive::Passive)].into(),
         root: ComponentKey(0),
@@ -648,6 +649,7 @@ pub(super) fn card_talent(name: &str, fields: serde_json::Value) -> crate::entit
     }
     data.board = Arc::new(board);
     TalentSpec {
+        path: 0,
         class,
         ability: None,
         trigger: None,

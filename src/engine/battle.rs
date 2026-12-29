@@ -101,6 +101,7 @@ mod deck;
 #[cfg(test)]
 mod deck_tests;
 mod operation;
+mod places;
 pub(crate) mod projectile;
 #[cfg(test)]
 mod projectile_ledger_tests;
@@ -411,6 +412,7 @@ pub struct BattleController {
     /// The last of GenNextUniqueId 26897AC, which abilities and the parts of projectiles count together.
     unique_ids: u32,
     pub(crate) hit_states: Heap<ability::HitState>,
+    pub(super) places: places::Places,
     contacts: Vec<crate::entity::Contacts>,
     /// The blackboards at run time, which more than one owner can share.
     pub(crate) boards: Heap<super::Blackboard>,
@@ -477,6 +479,7 @@ impl BattleController {
             abilities: Heap::default(),
             unique_ids: 0,
             hit_states: Heap::default(),
+            places: Default::default(),
             contacts: Vec::new(),
             ranges: Heap::default(),
             selectors: Heap::default(),

@@ -647,6 +647,7 @@ fn the_board_makes_a_loaded_range_larger() {
         };
         let read = find(RANGES, "CircleRange").unwrap();
         RangeData {
+            path: 0,
             class: part(&fields, |f| read(f, own)),
             turns: false,
             reads_board: false,

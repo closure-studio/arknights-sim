@@ -431,9 +431,12 @@ impl BattleController {
     }
 
     pub(super) fn place_character(&mut self, id: InstanceId, c: Character) {
+        self.places
+            .allocate(id, &c.unit.combat.tree, c.skill.as_ref().map(|s| &s.tree));
         self.object_manager.instances[id.0].content = Content::Character(c);
     }
     pub(super) fn place_projectile(&mut self, id: InstanceId, shot: Projectile) {
+        self.places.allocate(id, &shot.data.tree, None);
         self.object_manager.instances[id.0].content = Content::Projectile(Box::new(shot));
     }
     pub(crate) fn shot(&self, id: InstanceId) -> &Projectile {
@@ -494,6 +497,7 @@ impl BattleController {
         self.recycle_slot(id);
     }
     pub(super) fn place_enemy(&mut self, id: InstanceId, enemy: Enemy) {
+        self.places.allocate(id, &enemy.unit.combat.tree, None);
         self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
 
@@ -569,6 +573,7 @@ impl BattleController {
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
+        self.places.recycle(id);
         self.unregister_b_object(id);
         self.object_manager.instances[id.0].instance_uid = None;
         self.object_manager.recycled.push(id);
@@ -596,6 +601,7 @@ impl BattleController {
 
     /// The enemy `id` has entered UNBALANCE, or leaves it.
     pub(crate) fn register_physics(&mut self, id: InstanceId) {
+        self.places.capsule(id, true);
         self.object_manager.physic_objects.push(id);
     }
     pub(crate) fn unregister_physics(&mut self, id: InstanceId) {

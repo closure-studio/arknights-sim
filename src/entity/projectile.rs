@@ -83,12 +83,14 @@ pub(crate) struct BaseFields {
 /// A prefab, which all projectiles of its key share.
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectileData {
+    pub tree: Arc<crate::stage::prefab::colliders::Tree>,
     pub name: &'static str,
     pub key: Arc<str>,
     pub class: Arc<dyn ProjectileClass>,
     pub has_body: bool,
     pub base: BaseFields,
     /// In the order of the components.
+    pub shape_nodes: Vec<usize>,
     pub parts: Vec<(&'static str, Arc<dyn ProjectilePart>)>,
 }
 

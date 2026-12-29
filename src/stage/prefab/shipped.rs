@@ -267,6 +267,7 @@ impl Shipped {
             text,
             value,
             part: Part::Raw,
+            tree: Arc::default(),
         })));
     }
     /// Its record, after this `change`. Each object is `[id, class, fields]`.
@@ -475,7 +476,7 @@ pub(crate) fn stock_prefabs() -> PrefabData {
         let kind = p.unit_kind(key).unwrap();
         let record = p.entry(kind, key).unwrap();
         let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
-        let mut part = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+        let (mut part, _) = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
         // Neither undrawn token has a readable hit mount in the bake.
         if key == local[0] || key == graft {
             let Part::Unit(unit) = &mut part else {

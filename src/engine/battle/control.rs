@@ -172,6 +172,7 @@ impl BattleController {
     /// SetActive of the object of an enemy: what is below it runs only with it.
     pub(crate) fn show_object(&mut self, id: InstanceId, on: bool) {
         self.enemy_mut(id).hidden = !on;
+        self.places.show(id, on);
         for a in self.unit(id).parts.clone() {
             self.activate_ability_owner(&a, on);
         }

@@ -43,6 +43,7 @@ pub(crate) trait EnemySkillBehaviour:
 /// A skill that the data of its enemy have a row for, which joins the two. A component without one is off.
 #[derive(Debug)]
 pub(crate) struct EnemySkillSpec {
+    pub path: i64,
     pub class: Arc<dyn EnemySkillClass>,
     pub behaviours: Vec<Arc<dyn EnemySkillBehaviour>>,
     /// skillKey 27AA5F8: the name of its object.

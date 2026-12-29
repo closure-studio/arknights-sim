@@ -1,0 +1,133 @@
+//! Immutable part of the pooled physics objects. `Hierarchy` already follows Transform and component order.
+use super::{AssetKind, Graph, Hierarchy, Kind, Result, common::short, modes};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Collider {
+    Circle,
+    Box,
+    Capsule,
+}
+
+#[derive(Debug)]
+pub(crate) struct Node {
+    pub parent: Option<usize>,
+    pub end: usize,
+    pub active: bool,
+    pub colliders: Vec<(i64, Collider, bool)>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Tree {
+    pub key: Arc<str>,
+    pub preload: u8,
+    pub nodes: Vec<Node>,
+    pub children_first: Vec<usize>,
+    pub paths: BTreeMap<i64, usize>,
+    pub modes: Vec<usize>,
+    pub talents: Vec<usize>,
+    pub skills: Vec<(i64, bool)>,
+    pub auras: Vec<usize>,
+    pub lite: Vec<i64>,
+    pub boxes: Vec<i64>,
+}
+
+impl Tree {
+    pub(super) fn read(
+        h: &Hierarchy<'_>,
+        key: &str,
+        kind: AssetKind,
+        graph: Option<&Graph>,
+    ) -> Result<Arc<Self>> {
+        // 2B7DD04, 9ECFD08, 9ED4F28; CreateSkill 29FD140 uses an initially empty pool.
+        let preload = match kind {
+            AssetKind::Enemy | AssetKind::Projectile | AssetKind::DynamicAbility => 10,
+            AssetKind::Character | AssetKind::Token => 1,
+            AssetKind::Skill => 0,
+            _ => return Ok(Arc::default()),
+        };
+        let mut tree = Self {
+            key: key.into(),
+            preload,
+            ..Self::default()
+        };
+        let mut nodes: Vec<_> = h
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Node {
+                parent: n.parent,
+                end: i + 1,
+                active: n.active,
+                colliders: vec![],
+            })
+            .collect();
+        for c in h.components.values() {
+            let shape = match c.kind {
+                Kind::CircleCollider2D { .. } => Collider::Circle,
+                Kind::BoxCollider2D { .. } => Collider::Box,
+                Kind::CapsuleCollider2D { .. } => Collider::Capsule,
+                _ => {
+                    let name = short(c.name);
+                    if name.ends_with("AuraAbility") {
+                        tree.auras.push(c.owner);
+                    } else if !modes::is_range(c.name) {
+                        continue;
+                    }
+                    tree.paths.insert(c.id, c.owner);
+                    match name {
+                        "AutoLoadBoxRange" | "ConstBoxRange" => tree.boxes.push(c.id),
+                        "LiteCircleRange" => tree.lite.push(c.id),
+                        _ => {}
+                    }
+                    continue;
+                }
+            };
+            let simulated = h.chain(c.owner).find_map(|n| {
+                h.components.values().find_map(|r| match &r.kind {
+                    Kind::Rigidbody2D(body) if r.owner == n => Some(body.simulated),
+                    _ => None,
+                })
+            });
+            if simulated != Some(false) {
+                nodes[c.owner]
+                    .colliders
+                    .push((c.id, shape, c.data.flag("m_Enabled")? != 0));
+            }
+        }
+        if tree.boxes.is_empty() && nodes.iter().all(|n| n.colliders.is_empty()) {
+            return Ok(Arc::new(Self {
+                key: tree.key,
+                preload,
+                ..Self::default()
+            }));
+        }
+        if let Some(graph) = graph {
+            let mut add = |path| {
+                let node = h.components[&h.ids[&path]].owner;
+                tree.paths.insert(path, node);
+                node
+            };
+            tree.modes = graph.modes.iter().map(|m| add(m.path_id)).collect();
+            tree.talents = graph.talents.iter().map(|t| add(t.path_id)).collect();
+            for s in &graph.enemy_skills {
+                add(s.path_id);
+                let skill = &h.components[&h.ids[&s.path_id]];
+                let parents = skill.data.flag("_checkParentActive")? != 0;
+                tree.skills.push((s.path_id, parents));
+            }
+        }
+        for i in (0..nodes.len()).rev() {
+            if let Some(parent) = nodes[i].parent {
+                nodes[parent].end = nodes[parent].end.max(nodes[i].end);
+            }
+        }
+        // A subtree is contiguous; at equal ends visit the deepest child first (1A8328).
+        tree.children_first = (0..nodes.len()).collect();
+        tree.children_first
+            .sort_unstable_by_key(|&i| (nodes[i].end, std::cmp::Reverse(i)));
+        tree.nodes = nodes;
+        Ok(Arc::new(tree))
+    }
+}

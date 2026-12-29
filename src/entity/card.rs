@@ -209,6 +209,7 @@ pub(crate) struct CardClass {
 /// Components resolved when the card's runtime data is assigned (2B5FDD4). Each mode creates its own graph.
 #[derive(Clone)]
 pub(crate) struct DynamicAbility {
+    pub tree: std::sync::Arc<crate::stage::prefab::colliders::Tree>,
     pub name: std::sync::Arc<str>,
     pub graph: std::sync::Arc<[super::AbilitySpec]>,
     pub root: super::ComponentKey,

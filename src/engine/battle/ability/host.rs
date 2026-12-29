@@ -392,7 +392,10 @@ impl BattleController {
                 self.activate_ability(a, false);
             }
         }
+        self.places
+            .mode(id, if initial { next } else { last }, false);
         self.unit_mut(id).mode = next;
+        self.places.mode(id, next, true);
         let mode = self.unit(id).modes[next].clone();
         for a in mode.ordered() {
             self.activate_ability(a, true);
@@ -488,9 +491,11 @@ impl BattleController {
         }
         self.remove_dynamic(id, |_, _, _| true);
         for row in rows {
-            self.register_dynamic(id, row.name.clone(), &row.data, row.at_root, |b, _| {
+            self.register_dynamic(id, row.name.clone(), &row.data, row.at_root, |b, mode| {
                 let parts = b.make_abilities(id, &row.graph);
-                Some(parts[row.root.0].clone())
+                let a = parts[row.root.0].clone();
+                b.places.dynamic(id, &row.tree, a.clone(), mode);
+                Some(a)
             });
         }
     }
@@ -578,6 +583,7 @@ impl BattleController {
         for a in removed.into_iter().rev() {
             self.detach_ability(&a);
             self.activate_ability(&a, false);
+            self.places.remove_dynamic(id, &a);
         }
     }
 }

@@ -85,6 +85,7 @@ impl Body {
 /// What the prefab configures for combat.
 #[derive(Clone)]
 pub(crate) struct Combat {
+    pub tree: Arc<crate::stage::prefab::colliders::Tree>,
     pub body: Body,
     pub abilities: Vec<AbilitySpec>,
     pub searches: Arc<Searches>,
@@ -848,6 +849,7 @@ mod tests {
         }
         let class = Arc::new(crate::parts::unit::enemy::EnemyClass);
         let combat = Combat {
+            tree: Arc::default(),
             body: Body {
                 radius: 0.1,
                 graphic: Some(Graphic::upright([1.; 3])),

@@ -64,6 +64,14 @@ impl BattleController {
             }
         }
     }
+    // NextAttackOrCombatSkill.AssignData 2A6ED40; CastSkill.OnInit 2A625A0.
+    pub(super) fn reset_skill_trigger(&mut self, id: InstanceId, assigning: bool) {
+        if self.has_skill(id) && self.skill(id).class.next_attack() == assigning {
+            if let Some(t) = self.skill_trigger(id) {
+                self.reset_trigger(&t, &self.targeting(&self.main_skill(id)));
+            }
+        }
+    }
     pub(crate) fn init_skill_ability(&mut self, id: InstanceId) {
         if !self.has_skill(id) {
             return;
@@ -100,8 +108,12 @@ impl BattleController {
             self.set_validator(&a, v);
         }
         self.skill_event(id, SkillEvent::Postprocess);
-        if let Some(t) = self.skill_trigger(id) {
-            self.reset_trigger(&t, &self.targeting(&a));
+        self.reset_skill_trigger(id, false);
+        // 2A62618 / 2A6FBDC: a display selector builds its boxes even on a card preview.
+        if let Some(r) = self.skill(id).display {
+            let range = self.unit(id).ranges[r.0].clone();
+            let t = self.targeting(&a);
+            self.reset_range(&range, &t.range, &t.board);
         }
         self.skill_mut(id).state.count = 0;
         self.skill(id).class.clone().init(self, id);

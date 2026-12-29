@@ -23,6 +23,7 @@ pub(crate) struct SkillPart {
     pub class: Arc<dyn SkillClass>,
     pub fields: Arc<SkillFields>,
     pub(in crate::stage) trigger: Option<TriggerPrefab>,
+    pub(in crate::stage) display: Option<(i64, crate::engine::RangeData)>,
     pub main: i64,
     /// Each with what its signal has behind that of the skill, or without a signal.
     pub extra: Vec<(i64, Option<String>)>,
@@ -149,6 +150,21 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let trigger = trigger
         .map(|t| search::any_trigger(&own.below("_trigger."), h, t.path_id))
         .transpose()?;
+    // A display reset loads its boxes but never runs the selector's filters (2A62618).
+    let display = reference("_rangeToShow")?
+        .map(|s| {
+            if !modes::is_selector(s.name) {
+                return Err(own.reject("_rangeToShow", Data("require a local selector")));
+            }
+            let builds = h.components.values().any(|c| {
+                c.owner == s.owner && matches!(short(c.name), "AutoLoadBoxRange" | "ConstBoxRange")
+            });
+            builds
+                .then(|| search::range(&own.below("_rangeToShow."), h, s.owner))
+                .transpose()
+        })
+        .transpose()?
+        .flatten();
     let switch = flag("_switchToState")?;
     let begin = flag("_playSkillBeginAnim")?;
     let counter = reference("_progressSource")?;
@@ -351,6 +367,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         class,
         fields: Arc::new(fields),
         trigger,
+        display,
         main: main.id,
         extra,
         retrigger,

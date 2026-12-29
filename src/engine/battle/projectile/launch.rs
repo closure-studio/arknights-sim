@@ -289,6 +289,7 @@ impl BattleController {
         }
         // 29E4AA0: its object is off until then.
         let host = self.shot(id).host;
+        self.places.show(id, false);
         self.set_coroutine_host_active(host, false);
         // AsyncUtil.InvokeFixedDelayGlobal: recycling does not cancel it. Native asks nothing when it comes, and
         // so it would give birth to whatever the pool has made of the object since; here one that was interrupted
@@ -298,6 +299,7 @@ impl BattleController {
             None,
             move |battle| {
                 if let Some(id) = own.lock(battle) {
+                    battle.places.show(id, true);
                     battle.set_coroutine_host_active(host, true);
                     battle.shot_born(id);
                 }

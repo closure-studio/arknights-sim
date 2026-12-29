@@ -250,6 +250,7 @@ impl ModeRanges {
 
 #[derive(Clone)]
 pub(crate) struct Skill {
+    pub tree: Arc<crate::stage::prefab::colliders::Tree>,
     pub ranges: ModeRanges,
     pub class: Arc<dyn SkillClass>,
     pub fields: Arc<SkillFields>,
@@ -258,6 +259,7 @@ pub(crate) struct Skill {
     pub config: Recovery,
     pub board: Arc<Blackboard>,
     pub trigger: Option<TriggerId>,
+    pub display: Option<super::RangeId>,
     pub extra: Vec<ComponentKey>,
     pub retrigger: Option<ComponentKey>,
     pub discard: Vec<Arc<BuffData>>,

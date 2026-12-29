@@ -1443,6 +1443,7 @@ impl PrefabData {
                 })
             });
             Ok(Combat {
+                tree: self.tree(log, self.unit_kind(key).expect("resolved unit"), key)?,
                 actions: actions.transpose()?.unwrap_or_default(),
                 refers: Vec::new(),
                 abilities: parts.specs,
@@ -1511,6 +1512,7 @@ impl PrefabData {
                 .map_err(|broken| user.log.broken(user.file, user.path, &broken))
         })?;
         Ok(crate::entity::card::DynamicAbility {
+            tree: self.tree(user.log, AssetKind::DynamicAbility, key)?,
             name: key.into(),
             graph: parts.specs.into(),
             root,

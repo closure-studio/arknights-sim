@@ -67,8 +67,10 @@ impl BattleController {
     }
     /// BasicTalent.Attach / Detach 2A7838C / 2A7845C: the owner can outlive the attachment.
     pub(crate) fn mount_talent(&mut self, id: InstanceId, i: usize, on: bool) {
-        let class = self.unit(id).talents[i].spec.class.clone();
+        let spec = &self.unit(id).talents[i].spec;
+        let (class, path, modal) = (spec.class.clone(), spec.path, spec.mode.is_some());
         if on {
+            self.places.node(id, path, true);
             if let Some(a) = self.talent_ability(id, i) {
                 self.activate_ability(&a, true);
             }
@@ -81,6 +83,10 @@ impl BattleController {
                 self.unit_mut(id).events.forget(event, &l);
             }
             self.unit_mut(id).talents[i].owner = false;
+            // OnFinish 2BCEC0C leaves root talents on; a preview recycles without Finish.
+            if modal && !self.unit(id).dummy {
+                self.places.node(id, path, false);
+            }
             if let Some(a) = self.talent_ability(id, i) {
                 self.activate_ability(&a, false);
             }

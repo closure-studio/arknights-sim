@@ -194,6 +194,7 @@ impl Talents {
                 ..Default::default()
             };
             result.skill = Some(Skill {
+                tree: prefabs.tree(log, super::prefab::AssetKind::Skill, key)?,
                 ranges,
                 class: part.class.clone(),
                 fields,
@@ -202,6 +203,10 @@ impl Talents {
                 config: resolved.recovery,
                 board,
                 trigger,
+                display: part
+                    .display
+                    .clone()
+                    .map(|r| Arc::make_mut(&mut combat.searches).range(r)),
                 extra,
                 retrigger,
                 behaviours,
@@ -328,6 +333,7 @@ pub(super) fn talent(
         }))
     }))?;
     Ok(TalentSpec {
+        path: t.def.path_id,
         trigger,
         grants,
         mode: t.mode,

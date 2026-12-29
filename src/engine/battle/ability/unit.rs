@@ -33,9 +33,17 @@ impl BattleController {
         self.link_talents(id);
         // The data of an enemy come before those of its base (2B865EC, 2B86694).
         let enemy = self.is_enemy(id);
+        self.assign_beside(id, &combat);
         if enemy {
-            self.assign_beside(id, &combat);
+            self.places.assign_skills(id, &combat.enemy_skills);
             self.assign_dynamic(id, &[]);
+        } else {
+            self.reset_skill_trigger(id, true);
+            self.places.assign_talents(id);
+            // MakeDummy 2B5F7F4 switches once before Unit.OnInit.
+            if dummy {
+                self.places.mode(id, combat.default_mode, true);
+            }
         }
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data, spec.signals.clone());
@@ -46,8 +54,6 @@ impl BattleController {
         self.assign_commons(id, &common);
         if enemy {
             self.assign_enemy_skills(id);
-        } else {
-            self.assign_beside(id, &combat);
         }
         self.switch_ability_mode(id, combat.default_mode, false, false, true);
         if !enemy {

@@ -367,6 +367,7 @@ pub(super) fn aura(
     own.behaviours.push(Arc::new(behaviour));
     let a = b.make_abilities(owner, &[own]).pop().unwrap();
     let data = RangeData {
+        path: 0,
         class: Arc::new(Round(1.)),
         turns: false,
         reads_board: false,

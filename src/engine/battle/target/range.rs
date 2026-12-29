@@ -152,6 +152,7 @@ pub(crate) struct RangeOptions {
 /// A range as the prefab has it.
 #[derive(Clone, Debug)]
 pub(crate) struct RangeData {
+    pub path: i64,
     pub class: Arc<dyn RangeClass>,
     /// Whether it lies below what turns with its unit.
     pub turns: bool,
@@ -165,6 +166,7 @@ pub(crate) struct RangeData {
 #[derive(Clone, Debug)]
 pub(crate) struct Range {
     data: RangeData,
+    pub projectile: Option<InstanceId>,
     pub owner: ObjectPtr,
     /// The colliders as they were made (m_originColliders). `None` before that.
     pub origin: Option<Vec<Shape>>,
@@ -180,6 +182,9 @@ pub(crate) struct Range {
 }
 
 impl Range {
+    pub(crate) fn path(&self) -> i64 {
+        self.data.path
+    }
     /// [`RangeData::solid`].
     pub(crate) fn solid(&self) -> Option<i32> {
         self.data.solid
@@ -207,6 +212,7 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn update_options(&self, b: &mut BattleController, r: &RangeRef, options: &RangeOptions) {
         let run = Arc::clone(&b.running_game().run);
         self.init(b.ranges.get_mut(r), options, &run.ranges);
+        b.sync_range_places(r);
     }
     fn add_pattern(
         &self,
@@ -354,6 +360,7 @@ impl BattleController {
     ) -> RangeRef {
         self.ranges.insert(Range {
             data,
+            projectile: None,
             owner,
             origin: None,
             grids: Arc::default(),
@@ -412,6 +419,14 @@ impl BattleController {
         &self.ranges.get(range).shapes
     }
 
+    fn sync_range_places(&mut self, range: &RangeRef) {
+        let r = self.ranges.get(range);
+        if let Some(id) = r.projectile.or_else(|| r.owner.lock(self)) {
+            self.places
+                .load(id, r.path(), r.loaded.as_ref(), r.shapes.len());
+        }
+    }
+
     /// Range.Reset 2AB32FC, with what its unit extends it by now.
     pub(crate) fn reset_range(
         &mut self,
@@ -427,6 +442,8 @@ impl BattleController {
         }
         let class = Arc::clone(&own.data.class);
         class.init(own, &options, &run.ranges);
+        self.sync_range_places(range);
+        let own = self.ranges.get_mut(range);
         let listen = own.grid_board.is_none();
         class.set_board(own, board);
         let listen = listen && own.grid_board.is_some();

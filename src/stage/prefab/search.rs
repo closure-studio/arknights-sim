@@ -323,6 +323,7 @@ pub(super) fn touched(
         }
     }
     let data = RangeData {
+        path: aura.id,
         class: crate::parts::target::range::bare(own),
         turns: turns(h, owner),
         reads_board: false,
@@ -377,6 +378,7 @@ fn read_range(
     Ok((
         range.id,
         RangeData {
+            path: range.id,
             class,
             turns: turns(h, owner),
             reads_board: reads_board?,

@@ -109,10 +109,12 @@ pub(super) fn made(
 ) -> ProjectileData {
     ProjectileData {
         name: "TestProjectile",
+        tree: Arc::default(),
         key: key.into(),
         class: Arc::new(class),
         has_body: true,
         base: base_fields(),
+        shape_nodes: vec![0; parts.len()],
         parts: parts.into_iter().map(|part| ("TestPart", part)).collect(),
     }
 }

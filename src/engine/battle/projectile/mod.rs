@@ -78,6 +78,7 @@ impl BattleController {
             return range.clone();
         }
         let range = kept.unwrap_or_else(|| self.make_free_range(data.clone()));
+        self.range_mut(&range).projectile = Some(id);
         self.shot_mut(id)
             .ranges
             .push((data.class.clone(), range.clone()));

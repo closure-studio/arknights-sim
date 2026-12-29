@@ -82,6 +82,44 @@ fn story(b: &BattleController, names: &[&str]) -> Vec<String> {
     events().filter_map(line).collect()
 }
 
+/// 120-r2a.6 F480: Shining's own circle comes before Dobermann's, though she arrived later.
+#[test]
+fn new_aura_contacts_follow_collider_places_not_unit_ids() {
+    let mut setup = input(&[
+        ("char_130_doberm", 60, (5, 6), 3),
+        ("char_147_shining", 480, (4, 8), 3),
+    ]);
+    for (m, (level, skill)) in setup.squad.iter_mut().zip([(70, 0), (90, 1)]) {
+        (m.phase, m.level, m.skill, m.skill_level) = (2, level, skill, 7);
+    }
+    setup.operations[0].stamp = 0x3ffffff0;
+    setup.operations[1].stamp = 0x417ffff0;
+    let mut b = begin("main_09-11", &PREFABS, &setup);
+    replay::advance_to(&mut b, 481);
+    let trace = b.trace().unwrap();
+    let deployed: Vec<_> = trace
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::Deploy { uid, .. } => Some(uid),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deployed.len(), 2);
+    let targets: Vec<_> = trace
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::Touch {
+                uid,
+                index: 0,
+                target,
+                ..
+            } if uid == deployed[1] => Some(target),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets, [deployed[1], deployed[0]]);
+}
+
 /// Her fall during the skill, which the captures do not have, goes like her withdrawal in 93-p56b
 /// battle 4 (F1650). Rangers and Spot have no talents yet, so that she falls.
 #[test]

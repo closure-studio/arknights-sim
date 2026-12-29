@@ -844,7 +844,8 @@ fn down_melee_requires_an_absent_back_and_matching_raw_tracks() {
     let character = p.value(&log, Character, key).unwrap().unwrap().clone();
     let admitted = |p: &PrefabData, character: &Value| {
         let record = p.entry(Character, key).unwrap();
-        let Part::Unit(unit) = p.decode(&log, Character, key, record, character).unwrap() else {
+        let (Part::Unit(unit), _) = p.decode(&log, Character, key, record, character).unwrap()
+        else {
             unreachable!()
         };
         let a = &unit.animations;

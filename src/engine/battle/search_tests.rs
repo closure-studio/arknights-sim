@@ -165,6 +165,7 @@ impl Finder {
         };
         let read = find(RANGES, self.range.unwrap_or(class)).unwrap();
         let data = RangeData {
+            path: 0,
             class: part(&fields, |f| read(f, colliders)),
             turns: self.turns,
             reads_board: fields["_useBlackboardRangeId"] == true,

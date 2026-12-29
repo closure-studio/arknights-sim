@@ -44,6 +44,7 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
     Arc::make_mut(&mut data.board).put("restitution_factor", BlackboardValue::Number(0.5));
     Arc::make_mut(&mut data.board).put("friction_factor", BlackboardValue::Number(0.3));
     let spec = TalentSpec {
+        path: 0,
         class,
         ability: None,
         trigger: None,
@@ -603,6 +604,7 @@ fn a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows() {
         let mut data = super::super::ability_component_tests::assignment();
         Arc::make_mut(&mut data.board).put("key", BlackboardValue::String(key.into()));
         DynamicAbility {
+            tree: Arc::default(),
             name: key.into(),
             data,
             root: ComponentKey(0),

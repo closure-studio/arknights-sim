@@ -1,0 +1,428 @@
+//! The order of new Physics2D pairs depends only on the relative leaf numbers. A leaf and its
+//! parent are taken and returned together, so no spatial tree is needed to reproduce that order.
+use super::InstanceId;
+use crate::entity::{AbilityRef, EnemySkillSpec};
+use crate::stage::prefab::colliders::{Collider, Tree};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+#[cfg(test)]
+mod tests;
+
+/// Ordering uses only the index. Rebuilding even on the same index creates a different fixture.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Place {
+    pub index: usize,
+    generation: u64,
+}
+
+#[derive(Clone, Default)]
+struct Stack {
+    next: usize,
+    free: Vec<Place>,
+}
+
+impl Stack {
+    fn take(&mut self) -> Place {
+        if let Some(mut slot) = self.free.pop() {
+            slot.generation += 1;
+            return slot;
+        }
+        let index = self.next;
+        self.next += 1;
+        Place {
+            index,
+            generation: 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Fixture {
+    kind: Collider,
+    source: i64,
+    enabled: bool,
+    place: Option<Place>,
+}
+
+impl Fixture {
+    fn sync(&mut self, stack: &mut Stack, live: bool) {
+        if self.enabled && live {
+            self.place.get_or_insert_with(|| stack.take());
+        } else if let Some(place) = self.place.take() {
+            stack.free.push(place);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Object {
+    tree: Arc<Tree>,
+    active: Vec<bool>,
+    fixtures: Vec<Vec<Fixture>>,
+    loaded: BTreeMap<i64, Arc<str>>,
+}
+
+impl Object {
+    fn new(tree: &Arc<Tree>) -> Self {
+        let active = tree.nodes.iter().map(|n| n.active).collect();
+        let fixtures = tree
+            .nodes
+            .iter()
+            .map(|n| {
+                n.colliders
+                    .iter()
+                    .map(|&(source, kind, enabled)| Fixture {
+                        kind,
+                        source,
+                        enabled,
+                        place: None,
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            tree: tree.clone(),
+            active,
+            fixtures,
+            loaded: BTreeMap::new(),
+        }
+    }
+    fn live(&self, n: usize) -> bool {
+        std::iter::successors(Some(n), |&i| self.tree.nodes[i].parent).all(|i| self.active[i])
+    }
+    fn set(&mut self, stack: &mut Stack, node: usize, on: bool) {
+        if self.active.get(node).copied() == Some(!on) {
+            self.active[node] = on;
+            let below = node..self.tree.nodes[node].end;
+            for &i in &self.tree.children_first {
+                if below.contains(&i) {
+                    let live = self.live(i);
+                    for c in &mut self.fixtures[i] {
+                        c.sync(stack, live);
+                    }
+                }
+            }
+        }
+    }
+    fn enable(
+        &mut self,
+        stack: &mut Stack,
+        node: usize,
+        on: bool,
+        matches: impl Fn(&Fixture) -> bool,
+    ) {
+        for i in node..self.tree.nodes[node].end {
+            let live = self.live(i);
+            for c in &mut self.fixtures[i] {
+                if matches(c) {
+                    c.enabled = on;
+                    c.sync(stack, live);
+                }
+            }
+        }
+    }
+    fn path(&mut self, stack: &mut Stack, path: i64, on: bool) {
+        if let Some(&node) = self.tree.paths.get(&path) {
+            self.set(stack, node, on);
+        }
+    }
+    fn mode(&mut self, stack: &mut Stack, index: usize, on: bool) {
+        if let Some(&n) = self.tree.modes.get(index) {
+            self.set(stack, n, on);
+        }
+    }
+    fn capsule(&mut self, stack: &mut Stack, on: bool) {
+        if !self.active.is_empty() {
+            self.enable(stack, 0, on, |c| c.kind == Collider::Capsule);
+        }
+    }
+    // FetchCollidersByRangeId 2A942E8. Unchanged boxes survive both assignment and recycling.
+    fn load(&mut self, stack: &mut Stack, path: i64, id: Option<&Arc<str>>, count: usize) {
+        let node = self.tree.paths[&path];
+        if self.tree.lite.contains(&path) {
+            self.enable(stack, node, false, |c| c.kind == Collider::Circle);
+        }
+        let Some(id) = id else { return };
+        if !self.tree.boxes.contains(&path) || self.loaded.get(&path) == Some(id) {
+            return;
+        }
+        if self.loaded.insert(path, id.clone()).is_some() {
+            self.fixtures[node].retain_mut(|c| {
+                if c.source != path {
+                    return true;
+                }
+                c.sync(stack, false);
+                false
+            });
+        }
+        self.enable(stack, node, false, |_| true);
+        let live = self.live(node);
+        for _ in 0..count {
+            let mut c = Fixture {
+                kind: Collider::Box,
+                source: path,
+                enabled: true,
+                place: None,
+            };
+            c.sync(stack, live);
+            self.fixtures[node].push(c);
+        }
+    }
+    fn under(&self, node: usize) -> impl Iterator<Item = &Fixture> {
+        self.tree
+            .nodes
+            .get(node)
+            .into_iter()
+            .flat_map(move |n| self.fixtures[node..n.end].iter().flatten())
+    }
+}
+
+#[derive(Clone, Default)]
+struct Pool {
+    unused: u8,
+    spare: Vec<Object>,
+}
+
+#[derive(Clone)]
+struct Body {
+    main: Object,
+    skill: Option<Object>,
+    dynamics: Vec<(AbilityRef, Option<usize>, Object)>,
+}
+
+impl Body {
+    fn object(&mut self, path: i64) -> Option<&mut Object> {
+        std::iter::once(&mut self.main)
+            .chain(&mut self.skill)
+            .chain(self.dynamics.iter_mut().map(|d| &mut d.2))
+            .find(|o| o.tree.paths.contains_key(&path))
+    }
+}
+
+#[derive(Clone, Default)]
+pub(in crate::engine) struct Places {
+    stack: Stack,
+    pools: BTreeMap<Arc<str>, Pool>,
+    bodies: HashMap<InstanceId, Body>,
+}
+
+impl Places {
+    // 49FC444. Materialize unused preloads lazily: their Awake happened before the scene existed.
+    fn take(&mut self, tree: &Arc<Tree>) -> Object {
+        let pool = self.pools.entry(tree.key.clone()).or_insert_with(|| Pool {
+            unused: tree.preload,
+            spare: vec![],
+        });
+        let stack = &mut self.stack;
+        let mut obj = if let Some(mut obj) = pool.spare.pop() {
+            obj.set(stack, 0, true);
+            obj
+        } else {
+            let mut obj = Object::new(tree);
+            if tree.nodes.is_empty() {
+                return obj;
+            }
+            let fresh = pool.unused == 0;
+            if fresh {
+                // Instantiate processes enabled components by signed path id, not Transform order.
+                let live: Vec<_> = (0..tree.nodes.len()).filter(|&i| obj.live(i)).collect();
+                let mut fixtures: Vec<_> = obj
+                    .fixtures
+                    .iter_mut()
+                    .enumerate()
+                    .filter(|(i, _)| live.binary_search(i).is_ok())
+                    .flat_map(|(_, row)| row)
+                    .collect();
+                fixtures.sort_unstable_by_key(|c| c.source);
+                for c in fixtures {
+                    c.sync(stack, true);
+                }
+            } else {
+                pool.unused -= 1;
+                obj.active[0] = false;
+            }
+            for &n in &tree.auras {
+                obj.enable(stack, n, false, |_| true);
+            }
+            obj.set(stack, 0, true);
+            // Unit.OnAllocate 2BCFB5C calls Enemy.OnAwake only once, after activation.
+            obj.capsule(stack, false);
+            obj
+        };
+        for &n in &tree.modes {
+            obj.set(stack, n, false);
+        }
+        obj
+    }
+    fn give(&mut self, mut obj: Object) {
+        obj.set(&mut self.stack, 0, false);
+        self.pools.get_mut(&obj.tree.key).unwrap().spare.push(obj);
+    }
+    pub(in crate::engine) fn allocate(
+        &mut self,
+        id: InstanceId,
+        tree: &Arc<Tree>,
+        skill: Option<&Arc<Tree>>,
+    ) {
+        let main = self.take(tree);
+        let skill = skill.map(|s| self.take(s));
+        self.bodies.insert(
+            id,
+            Body {
+                main,
+                skill,
+                dynamics: vec![],
+            },
+        );
+    }
+    pub(in crate::engine) fn recycle(&mut self, id: InstanceId) {
+        if let Some(body) = self.bodies.remove(&id) {
+            if let Some(skill) = body.skill {
+                self.give(skill);
+            }
+            for (_, _, obj) in body.dynamics {
+                self.give(obj);
+            }
+            self.give(body.main);
+        }
+    }
+    pub(super) fn dynamic(
+        &mut self,
+        id: InstanceId,
+        tree: &Arc<Tree>,
+        a: AbilityRef,
+        mode: Option<usize>,
+    ) {
+        let mut obj = self.take(tree);
+        let body = self.bodies.get_mut(&id).unwrap();
+        if let Some(&n) = mode.and_then(|m| body.main.tree.modes.get(m)) {
+            obj.set(&mut self.stack, 0, body.main.live(n));
+        }
+        body.dynamics.push((a, mode, obj));
+    }
+    pub(super) fn remove_dynamic(&mut self, id: InstanceId, a: &AbilityRef) {
+        let Some(body) = self.bodies.get_mut(&id) else {
+            return;
+        };
+        if let Some(i) = body.dynamics.iter().position(|d| &d.0 == a) {
+            let (_, _, obj) = body.dynamics.remove(i);
+            self.give(obj);
+        }
+    }
+    pub(super) fn mode(&mut self, id: InstanceId, i: usize, on: bool) {
+        let Some(body) = self.bodies.get_mut(&id) else {
+            return;
+        };
+        for (_, mode, obj) in &mut body.dynamics {
+            if *mode == Some(i) {
+                obj.set(&mut self.stack, 0, on);
+            }
+        }
+        body.main.mode(&mut self.stack, i, on);
+    }
+    pub(super) fn node(&mut self, id: InstanceId, path: i64, on: bool) {
+        if let Some(body) = self.bodies.get_mut(&id) {
+            body.main.path(&mut self.stack, path, on);
+        }
+    }
+    pub(super) fn assign_talents(&mut self, id: InstanceId) {
+        let obj = &mut self.bodies.get_mut(&id).unwrap().main;
+        for &n in &obj.tree.clone().talents {
+            obj.set(&mut self.stack, n, false);
+        }
+    }
+    pub(super) fn assign_skills(&mut self, id: InstanceId, skills: &[Arc<EnemySkillSpec>]) {
+        let obj = &mut self.bodies.get_mut(&id).unwrap().main;
+        for &(path, parents) in &obj.tree.clone().skills {
+            let node = obj.tree.paths[&path];
+            let selected = skills.iter().any(|s| s.path == path);
+            // AssignData forces on (27AB8D4); an absent skill gets an ordinary disable.
+            if selected || !parents || obj.live(node) {
+                obj.set(&mut self.stack, node, selected);
+            }
+        }
+    }
+    pub(super) fn show(&mut self, id: InstanceId, on: bool) {
+        if let Some(body) = self.bodies.get_mut(&id) {
+            for (_, _, obj) in &mut body.dynamics {
+                obj.set(&mut self.stack, 0, on);
+            }
+            body.main.set(&mut self.stack, 0, on);
+        }
+    }
+    pub(in crate::engine) fn capsule(&mut self, id: InstanceId, on: bool) {
+        if let Some(body) = self.bodies.get_mut(&id) {
+            body.main.capsule(&mut self.stack, on);
+        }
+    }
+    pub(super) fn load(&mut self, id: InstanceId, path: i64, key: Option<&Arc<str>>, count: usize) {
+        if let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) {
+            obj.load(&mut self.stack, path, key, count);
+        }
+    }
+    pub(super) fn aura(&mut self, id: InstanceId, path: i64, on: bool) {
+        let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) else {
+            return;
+        };
+        let node = obj.tree.paths[&path];
+        for i in node..obj.tree.nodes[node].end {
+            let live = obj.live(i);
+            for c in &mut obj.fixtures[i] {
+                if obj.loaded.contains_key(&path) && c.source != path {
+                    continue;
+                }
+                c.sync(&mut self.stack, false);
+                c.enabled = on;
+                c.sync(&mut self.stack, live);
+            }
+        }
+    }
+    // 2B8A050: reactivating the enemy's main trigger retires its previous contacts.
+    pub(super) fn reactivate_root(&mut self, id: InstanceId) {
+        if let Some(c) = self
+            .bodies
+            .get_mut(&id)
+            .and_then(|b| b.main.fixtures.first_mut())
+            .and_then(|row| {
+                row.iter_mut()
+                    .find(|c| c.kind == Collider::Circle && c.place.is_some())
+            })
+        {
+            c.sync(&mut self.stack, false);
+            c.sync(&mut self.stack, true);
+        }
+    }
+    pub(super) fn root(&self, id: InstanceId) -> Option<Place> {
+        self.bodies
+            .get(&id)?
+            .main
+            .fixtures
+            .first()?
+            .iter()
+            .find(|c| c.kind == Collider::Circle)?
+            .place
+    }
+    pub(super) fn part(&self, id: InstanceId, node: usize) -> Vec<Place> {
+        self.bodies
+            .get(&id)
+            .into_iter()
+            .flat_map(|b| b.main.under(node))
+            .filter_map(|c| c.place)
+            .collect()
+    }
+    pub(super) fn colliders(&self, id: InstanceId, path: i64) -> Vec<Place> {
+        let Some(body) = self.bodies.get(&id) else {
+            return vec![];
+        };
+        let mut objects = std::iter::once(&body.main)
+            .chain(&body.skill)
+            .chain(body.dynamics.iter().map(|d| &d.2));
+        let Some(obj) = objects.find(|o| o.tree.paths.contains_key(&path)) else {
+            return vec![];
+        };
+        obj.under(obj.tree.paths[&path])
+            .filter_map(|c| c.place)
+            .collect()
+    }
+}

@@ -252,6 +252,7 @@ fn teach(run: &mut Run, own: usize, ability: AbilitySpec, edit: impl FnOnce(&mut
     let mode = combat.modes[combat.default_mode].data.clone();
     combat.assigned.push((key, mode));
     let mut skill = EnemySkillSpec {
+        path: 0,
         class: class("EnemySkill"),
         behaviours: Vec::new(),
         key: "Skill".into(),

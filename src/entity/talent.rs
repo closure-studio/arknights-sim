@@ -66,6 +66,7 @@ pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 #[derive(Clone)]
 pub(crate) struct TalentSpec {
+    pub path: i64,
     pub class: Arc<dyn TalentClass>,
     pub ability: Option<ComponentKey>,
     pub trigger: Option<super::TriggerId>,

@@ -184,6 +184,7 @@ impl Loader<'_> {
             let trigger = prefab.trigger.as_ref();
             let limit = (prefab.limit >= 0).then_some(prefab.limit);
             Ok(Arc::new(EnemySkillSpec {
+                path: part.path_id,
                 class: prefab.class.clone(),
                 behaviours: prefab.behaviours.clone(),
                 key: part.key.as_str().into(),

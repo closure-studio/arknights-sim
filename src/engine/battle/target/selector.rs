@@ -248,7 +248,7 @@ impl BattleController {
             },
         };
         let owner = shot.source;
-        self.hand_selector(&selector, owner);
+        self.hand_selector(&selector, owner, id);
         if owner.lock(self).is_some() {
             self.reset_selector(&selector, &ability, None);
         }
@@ -269,12 +269,19 @@ impl BattleController {
         };
         self.make_selector(data, range, my_tile, children, ObjectPtr::NULL)
     }
-    fn hand_selector(&mut self, selector: &SelectorRef, owner: ObjectPtr) {
+    fn hand_selector(&mut self, selector: &SelectorRef, owner: ObjectPtr, shot: InstanceId) {
         let object = owner.lock(self).map_or(0, |id| self.unit(id).object);
         let own = self.selector_mut(selector);
         (own.owner, own.object, own.options) = (owner, object, None);
-        for child in own.children.clone() {
-            self.hand_selector(&child, owner);
+        let children = own.children.clone();
+        for range in [own.range.clone(), own.my_tile.clone()]
+            .into_iter()
+            .flatten()
+        {
+            self.range_mut(&range).projectile = Some(shot);
+        }
+        for child in children {
+            self.hand_selector(&child, owner, shot);
         }
     }
 

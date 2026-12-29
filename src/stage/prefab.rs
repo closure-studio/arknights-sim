@@ -46,6 +46,7 @@ struct Loaded {
     text: String,
     value: Value,
     part: Part,
+    tree: Arc<colliders::Tree>,
 }
 
 enum Part {
@@ -272,6 +273,7 @@ mod legacy;
 pub use legacy::LegacyClip;
 #[cfg(test)]
 mod card_tests;
+pub(crate) mod colliders;
 mod combat;
 mod common;
 mod enemy;
@@ -468,8 +470,13 @@ impl PrefabData {
                 let path = format!("prefabs[{}].fnv1a64", record.index);
                 let (text, value) =
                     checked(log, &record.file, &record.manifest, path, &record.digest)?;
-                let part = self.decode(log, kind, key, record, &value)?;
-                Ok(Box::new(Loaded { text, value, part }))
+                let (part, tree) = self.decode(log, kind, key, record, &value)?;
+                Ok(Box::new(Loaded {
+                    text,
+                    value,
+                    part,
+                    tree,
+                }))
             })
         });
         loaded
@@ -485,11 +492,11 @@ impl PrefabData {
         key: &str,
         record: &Record,
         value: &Value,
-    ) -> Checked<Part> {
+    ) -> Checked<(Part, Arc<colliders::Tree>)> {
         use AssetKind::*;
         let file = &record.file;
         if matches!(kind, Bake | Spine) {
-            return Ok(Part::Raw);
+            return Ok((Part::Raw, Arc::default()));
         }
         let seen = Seen::default();
         let h = || -> Result<_> {
@@ -523,6 +530,7 @@ impl PrefabData {
         let fail = |failure| log.report(failure);
         if matches!(kind, Enemy | Character | Token) {
             let mut fighter = Box::<FighterData>::default();
+            let mut tree = Arc::default();
             match h().and_then(|h| Ok((modes::resolve(file, &h)?, h))) {
                 Ok((graph, h)) => {
                     let skin = format!("{key}_defaultskin");
@@ -538,6 +546,7 @@ impl PrefabData {
                             .bake(Field::root(log, file, &data.value))?;
                     }
                     let mut bundle = record.bundle.as_deref();
+                    tree = colliders::Tree::read(&h, key, kind, Some(&graph)).map_err(fail)?;
                     fighter.unit(&h, &graph, kind != Enemy);
                     if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
                         fighter.graphic(&h, false, self, bundle);
@@ -563,10 +572,11 @@ impl PrefabData {
                 Err(Failure::Reference(e)) => fighter.graph = Some(Err(e)),
                 Err(e) => return Err(fail(e)),
             }
-            return Ok(Part::Unit(fighter));
+            return Ok((Part::Unit(fighter), tree));
         }
         let h = h().map_err(fail)?;
-        Ok(match kind {
+        let tree = colliders::Tree::read(&h, key, kind, None).map_err(fail)?;
+        let part = match kind {
             EnvSystem | GlobalBuff => {
                 let mut scripts = Vec::new();
                 for c in h.components.values().filter(|c| c.name != "Transform") {
@@ -596,7 +606,21 @@ impl PrefabData {
             Skill => Part::Skill(Box::new(SkillPrefab::read(file, &h).map_err(fail)?)),
             Module => Part::Module(Box::new(ModulePart::read(&h).map_err(fail)?)),
             _ => Part::Raw,
-        })
+        };
+        Ok((part, tree))
+    }
+
+    pub(super) fn tree(
+        &self,
+        log: &Log,
+        kind: AssetKind,
+        key: &str,
+    ) -> Checked<Arc<colliders::Tree>> {
+        Ok(self
+            .load(log, kind, key)?
+            .expect("resolved prefab")
+            .tree
+            .clone())
     }
 
     fn unit_kind(&self, key: &str) -> Option<AssetKind> {

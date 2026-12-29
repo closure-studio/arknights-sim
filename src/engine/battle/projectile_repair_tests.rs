@@ -229,6 +229,7 @@ fn a_respawn_aura_uses_the_active_operators_current_tiles() {
     struct Empty;
     impl RangeClass for Empty {}
     let range = RangeData {
+        path: 0,
         class: Arc::new(Empty),
         turns: false,
         reads_board: false,
@@ -1290,6 +1291,11 @@ fn a_shot_meets_nobody_before_its_birth() {
         piercing(60.),
         vec![Arc::new(Feels(log.clone(), round(0.2)))],
     );
+    data.tree = Shipped::open()
+        .projectile("projectile_frstar_s1")
+        .unwrap()
+        .tree
+        .clone();
     data.base.delay = 9.;
     let shot = Arc::new(data);
     let (mut b, a, [one, ..]) = field(shot.clone());
@@ -1303,11 +1309,13 @@ fn a_shot_meets_nobody_before_its_birth() {
     }
     let host = b.shot(id).host;
     assert!(!b.coroutine_host_active(host));
+    assert!(b.places.part(id, 0).is_empty());
     b.shot_mut(id).position = b.root_position(one);
     while !b.borned(id) {
         run_for(&mut b, 1);
     }
     assert!(b.coroutine_host_active(host));
+    assert_eq!(b.places.part(id, 0).len(), 1);
     run_for(&mut b, 1);
     let uid = b.instance_uid(one);
     assert!(log.take().starts_with(&format!("born {uid}+")));

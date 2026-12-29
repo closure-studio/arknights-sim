@@ -109,6 +109,7 @@ fn read(
     let body = body.ok().flatten().map_or(0, |body| body.owner);
     let ranges = Default::default();
     let mut parts: Vec<(&str, Arc<dyn ProjectilePart>)> = Vec::new();
+    let mut shape_nodes = Vec::new();
     let visual = |node| {
         node != 0
             && !h.components.values().any(|c| {
@@ -154,15 +155,8 @@ fn read(
         if c.owner != 0 && !children {
             continue;
         }
-        let read = match part {
-            ShotPart::Shown => {
-                parts.push((short(part_name), Arc::new(Shown)));
-                continue;
-            }
-            ShotPart::Acts(read) | ShotPart::Shaped(read) | ShotPart::Bounces(read) => read,
-        };
         let path = f.below(&format!("{}[{}].", short(c.name), c.id));
-        let part = read(&mut Row {
+        let mut row = Row {
             ranges: &ranges,
             f: &path,
             h,
@@ -171,8 +165,20 @@ fn read(
             key,
             prefabs,
             by: &mut reborrow(&mut by),
+        };
+        shape_nodes.push(if matches!(part, ShotPart::Shaped(_)) {
+            row.shaped(c)?
+        } else {
+            c.owner
         });
-        match part {
+        let read = match part {
+            ShotPart::Shown => {
+                parts.push((short(part_name), Arc::new(Shown)));
+                continue;
+            }
+            ShotPart::Acts(read) | ShotPart::Shaped(read) | ShotPart::Bounces(read) => read,
+        };
+        match read(&mut row) {
             Ok(part) => {
                 c.data.close(&path);
                 parts.push((short(part_name), part));
@@ -199,7 +205,9 @@ fn read(
         None => Ok(Arc::new(ProjectileData {
             name,
             key: key.into(),
+            tree: prefabs.tree(by.user.log, AssetKind::Projectile, key)?,
             has_body,
+            shape_nodes,
             class: class?,
             base: base?,
             parts,

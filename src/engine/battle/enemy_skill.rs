@@ -115,6 +115,8 @@ impl BattleController {
     fn enable_enemy_skill(&mut self, id: InstanceId, i: usize, on: bool) -> bool {
         let changes = self.is_skill_on(id, i) != on;
         if changes {
+            // 27AA5C0: an inactive parent can satisfy Detach without switching this object off.
+            self.places.node(id, self.enemy_skill(id, i).spec.path, on);
             self.enemy_mut(id).skills[i].on = on;
         }
         let own = self.enemy_skill(id, i);

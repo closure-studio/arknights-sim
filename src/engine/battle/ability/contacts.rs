@@ -1,4 +1,5 @@
 //! Contacts are dispatched inside the physics step, before AfterSimulate writes the rounded position.
+use super::super::places::Place;
 use crate::engine::projectile::Touch;
 use crate::engine::{
     Arg, BattleController, BattleEvent, InstanceId, ObjectPtr, RangeRef, Shape, turned_up,
@@ -7,7 +8,18 @@ use crate::entity::{AbilityRef, Contacts, PartRef, Toucher};
 use crate::math::Vec2;
 use crate::trace::Event;
 
+// UpdatePairs 58D708. Existing broad-phase contacts provisionally use the same order.
+fn enter_key(owner: Option<&Place>, target: Place) -> (usize, usize) {
+    owner.map_or((usize::MAX, usize::MAX), |p| {
+        (p.index.min(target.index), p.index.max(target.index))
+    })
+}
+
 impl BattleController {
+    pub(crate) fn aura_colliders(&mut self, id: InstanceId, range: &RangeRef, on: bool) {
+        self.places.aura(id, self.ranges.get(range).path(), on);
+    }
+
     /// AuraAbility.DoAttach 3070028, before anything that the attachment brings.
     pub(crate) fn watch_range(&mut self, a: &AbilityRef, id: InstanceId, range: &RangeRef) {
         self.unwatch_range(a);
@@ -20,7 +32,12 @@ impl BattleController {
         let own = |c: &Contacts| matches!(&c.owner, Toucher::Aura(own, _) if own == a);
         if let Some(i) = self.contacts.iter().position(own) {
             self.clear_contacts(i);
-            self.contacts.remove(i);
+            if let (Toucher::Aura(_, range), Some(id)) = (
+                self.contacts.remove(i).owner,
+                self.ability(a).owner.lock(self),
+            ) {
+                self.aura_colliders(id, &range, false);
+            }
         }
     }
     /// The colliders of a part meet others until its projectile goes.
@@ -56,18 +73,14 @@ impl BattleController {
     pub(crate) fn aura_units(&self) -> Vec<InstanceId> {
         self.tables().all().to_vec()
     }
-    /// How many colliders of the owner touch the target.
-    fn contact_count(&self, owner: &Toucher, target: InstanceId) -> usize {
-        if !self.unit_object_active(target) {
-            return 0;
-        }
+    fn touching(&self, owner: &Toucher, target: InstanceId) -> Vec<usize> {
         match owner {
             Toucher::Aura(a, range) => {
                 let Some(owner) = self.ability(a).owner.lock(self) else {
-                    return 0;
+                    return vec![];
                 };
                 if !self.unit_object_active(owner) {
-                    return 0;
+                    return vec![];
                 }
                 let (origin, point) = (self.ability_position(owner), self.ability_position(target));
                 let range = self.ranges.get(range);
@@ -76,48 +89,35 @@ impl BattleController {
                     self.range_direction(range),
                 );
                 let radius = self.unit(target).body_radius();
-                let shapes = range.shapes.iter();
-                shapes.filter(|shape| shape.touches(local, radius)).count()
+                range
+                    .shapes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| s.touches(local, radius).then_some(i))
+                    .collect()
             }
-            Toucher::Part(me) => {
-                let shapes = self.part_colliders(*me);
-                let shapes = shapes.iter();
-                shapes
-                    .filter(|shape| self.shot_touches(me.projectile, shape, target))
-                    .count()
-            }
+            Toucher::Part(me) => self
+                .part_colliders(*me)
+                .iter()
+                .enumerate()
+                .filter_map(|(i, shape)| {
+                    self.shot_touches(me.projectile, shape, target).then_some(i)
+                })
+                .collect(),
         }
     }
-    /// Unity calls back once for each pair of colliders that has met or parted.
-    fn deliver_contact(&mut self, owner: &Toucher, id: InstanceId, count: usize) {
-        let uid = self.instance_uid(id);
-        let Some(watch) = self.watch(owner) else {
+    fn deliver_contact(&mut self, owner: &Toucher, id: InstanceId, entered: bool) {
+        if self.watch(owner).is_none() {
             return;
-        };
-        let before = match count {
-            0 => watch.pairs.remove(&uid),
-            _ => watch.pairs.insert(uid, count),
-        };
-        let before = before.unwrap_or(0);
-        for _ in 0..before.abs_diff(count) {
-            // What a pair before this one has brought can end it.
-            if self.watch(owner).is_none() {
-                return;
-            }
-            let entered = before < count;
-            match owner {
-                Toucher::Aura(a, _) => {
-                    if self.meets(a, id, entered) {
-                        self.handle_contact(owner, id, entered, |b, id| b.contact(a, id, entered));
-                    }
-                }
-                Toucher::Part(me) if entered => self.touch_part(*me, Touch::Enter(id)),
-                Toucher::Part(me) => self.touch_part(*me, Touch::Exit(id)),
-            }
         }
         match owner {
-            Toucher::Part(me) if before.min(count) > 0 => self.touch_part(*me, Touch::Stay(id)),
-            _ => {}
+            Toucher::Aura(a, _) => {
+                if self.meets(a, id, entered) {
+                    self.handle_contact(owner, id, entered, |b, id| b.contact(a, id, entered));
+                }
+            }
+            Toucher::Part(me) if entered => self.touch_part(*me, Touch::Enter(id)),
+            Toucher::Part(me) => self.touch_part(*me, Touch::Exit(id)),
         }
     }
     fn watch(&mut self, owner: &Toucher) -> Option<&mut Contacts> {
@@ -218,7 +218,15 @@ impl BattleController {
         if self.contacts.is_empty() {
             return;
         }
-        // Simultaneous enters are ordered by uid. Native uses fixture IDs, absent from the export.
+        // Physics2D.Simulate (26D9650) snapshots every pair before the first callback.
+        enum Delivery {
+            Enter,
+            Exit(usize, ObjectPtr),
+            Stay(PartRef, ObjectPtr),
+            Border(PartRef),
+        }
+        let mut events = Vec::new();
+        let mut enters = Vec::new();
         let mut units: Vec<_> = self.units().map(|(id, _)| id).collect();
         units.sort_by_key(|&id| self.instance_uid(id));
         let units: Vec<_> = units
@@ -226,44 +234,91 @@ impl BattleController {
             .map(|id| ObjectPtr::new(self, id))
             .collect();
         let owners: Vec<_> = self.contacts.iter().map(|c| c.owner.clone()).collect();
-        for owner in owners {
-            let gone = match &owner {
-                Toucher::Aura(a, _) => self.ability(a).owner.lock(self).is_none(),
-                // Its object is off before its birth (29E4AA0, 29ECB2C).
+        for (index, owner) in owners.iter().enumerate() {
+            let places = match owner {
+                Toucher::Aura(a, range) => {
+                    let Some(id) = self.ability(a).owner.lock(self) else {
+                        continue;
+                    };
+                    self.places.colliders(id, self.ranges.get(range).path())
+                }
                 Toucher::Part(me) => {
-                    self.instance_uid(me.projectile) == 0 || !self.borned(me.projectile)
+                    if self.instance_uid(me.projectile) == 0 || !self.borned(me.projectile) {
+                        continue;
+                    }
+                    let node = self.shot(me.projectile).data.shape_nodes[me.index];
+                    if self.meet_border(*me) {
+                        events.push(Delivery::Border(*me));
+                    }
+                    self.places.part(me.projectile, node)
                 }
             };
-            if gone {
-                continue;
-            }
-            if let Toucher::Part(me) = owner {
-                self.meet_border(me);
-            }
             // A unit that is gone takes its colliders with it, and nobody hears of that.
-            if let Some(c) = self.watch(&owner) {
-                let there = |uid: &u32| units.binary_search_by_key(uid, |p| p.cached_uid()).is_ok();
-                c.pairs.retain(|uid, _| there(uid));
-            }
-            for ptr in &units {
-                let Some(id) = ptr.lock(self) else {
-                    continue;
-                };
-                // A stop from within has taken the colliders away.
-                if self.watch(&owner).is_none() {
-                    break;
+            let Some(c) = self.watch(owner) else { continue };
+            c.pairs
+                .retain(|uid, _| units.binary_search_by_key(uid, |p| p.cached_uid()).is_ok());
+            for &ptr in &units {
+                let Some(id) = ptr.lock(self) else { continue };
+                let root = self.places.root(id);
+                let hits = root.map_or_else(Vec::new, |_| self.touching(owner, id));
+                let watch = self.watch(owner).unwrap();
+                let uid = ptr.cached_uid();
+                let old = watch.pairs.remove(&uid).unwrap_or_default();
+                let count = hits.len();
+                for &i in hits
+                    .iter()
+                    .filter(|i| !old.contains(i))
+                    .take(count.saturating_sub(old.len()))
+                {
+                    enters.push((enter_key(places.get(i), root.unwrap()), index, ptr));
+                    events.push(Delivery::Enter);
                 }
-                let count = self.contact_count(&owner, id);
-                self.deliver_contact(&owner, id, count);
+                for _ in count..old.len() {
+                    events.push(Delivery::Exit(index, ptr));
+                }
+                if let Toucher::Part(me) = owner {
+                    if !old.is_empty() && count > 0 {
+                        events.push(Delivery::Stay(*me, ptr));
+                    }
+                }
+                if count > 0 {
+                    watch.pairs.insert(uid, hits);
+                }
+            }
+        }
+        enters.sort_by_key(|e| e.0);
+        let mut enters = enters.into_iter();
+        for event in events {
+            let (index, ptr, entered) = match event {
+                Delivery::Enter => {
+                    let (_, i, p) = enters.next().unwrap();
+                    (i, p, true)
+                }
+                Delivery::Exit(i, p) => (i, p, false),
+                Delivery::Stay(me, p) => {
+                    if let (Some(id), Some(_)) = (p.lock(self), self.watch(&Toucher::Part(me))) {
+                        self.touch_part(me, Touch::Stay(id));
+                    }
+                    continue;
+                }
+                Delivery::Border(me) => {
+                    if self.watch(&Toucher::Part(me)).is_some() {
+                        self.touch_part(me, Touch::Border);
+                    }
+                    continue;
+                }
+            };
+            if let Some(id) = ptr.lock(self) {
+                self.deliver_contact(&owners[index], id, entered);
             }
         }
     }
     /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
-    fn meet_border(&mut self, me: PartRef) {
+    fn meet_border(&mut self, me: PartRef) -> bool {
         let shot = self.shot(me.projectile);
         // ShouldCollide 58D16C: two static fixtures (ground and DeathArea) never meet.
         if !shot.data.has_body {
-            return;
+            return false;
         }
         let map = &self.game().expect("units exist only in a game").stage().map;
         let walls = map.border();
@@ -276,21 +331,26 @@ impl BattleController {
                 meets(&shape, shot.facing, (a - x, b - y), (w * 0.5, h * 0.5))
             })
         });
-        let Some(watch) = self.watch(&Toucher::Part(me)) else {
-            return;
-        };
-        if !std::mem::replace(&mut watch.border, out) && out {
-            self.touch_part(me, Touch::Border);
-        }
+        self.watch(&Toucher::Part(me))
+            .is_some_and(|watch| !std::mem::replace(&mut watch.border, out) && out)
     }
     /// 2B6E89C: notify global listeners before switching the collider off. Re-entry is next step.
     pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
         self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
+        if self.is_enemy(id) {
+            self.places.reactivate_root(id);
+        }
         let owners: Vec<_> = self.contacts.iter().map(|c| c.owner.clone()).collect();
         for owner in owners {
             let own = matches!(&owner, Toucher::Aura(a, _) if self.ability(a).owner.lock(self) == Some(id));
             if !own {
-                self.deliver_contact(&owner, id, 0);
+                let uid = self.instance_uid(id);
+                let old = self
+                    .watch(&owner)
+                    .and_then(|watch| watch.pairs.remove(&uid));
+                for _ in old.unwrap_or_default() {
+                    self.deliver_contact(&owner, id, false);
+                }
             }
         }
     }

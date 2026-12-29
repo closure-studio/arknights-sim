@@ -368,7 +368,23 @@ impl Attach {
     }
 }
 impl SkillClass for Attach {
-    fn init(&self, _: &mut Battle, _: Id) {}
+    // 2A50FC4 passes the main ability to every selector.
+    fn init(&self, b: &mut Battle, id: Id) {
+        let main = b.main_skill(id);
+        let targeting = b.targeting(&main);
+        let mut abilities = vec![main];
+        abilities.extend(
+            b.skill(id)
+                .extra
+                .iter()
+                .map(|k| b.unit(id).parts[k.0].clone()),
+        );
+        for a in abilities {
+            if let Some(s) = b.ability_selector(&a) {
+                b.reset_selector(&s, &targeting, None);
+            }
+        }
+    }
     fn affecting(&self, b: &Battle, id: Id) -> bool {
         b.ability(&b.main_skill(id)).attached
     }
