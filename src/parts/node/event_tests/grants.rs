@@ -1,0 +1,144 @@
+use super::*;
+use crate::engine::{BuffEvent, action::FROM_PROJECTILE};
+
+#[test]
+fn yukari_can_give_levitate_from_a_shot_without_a_parent_buff() {
+    use crate::{
+        engine::projectile::{Launch, Origin},
+        entity::{Aim, ProjectileEvent},
+        stage::prefab::shipped::Shipped,
+    };
+    let data = Shipped::open()
+        .projectile("projectile_chr_yukari_s1_final")
+        .unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let to = moving_enemy(&mut b);
+    let attack = b.unit(id).modes[b.unit(id).mode].attack.clone().unwrap();
+    let p = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Unit(id, attack),
+            start: Aim::Tile(b.grid(id)),
+            target: Aim::Unit(ObjectPtr::new(&b, to)),
+        })
+        .unwrap();
+    let payload = &b.shot(p).payload;
+    let list = payload.actions[ProjectileEvent::HitObject as usize].clone();
+    let h = payload.board.clone();
+    b.write(Some(&h), "levitate", V::Number(1.));
+    s.projectile = Some(p);
+    s.buff = None;
+    s.target = None;
+    assert_eq!(
+        b.run_node(&list, 2, true, Some(&h), FROM_PROJECTILE, &mut s),
+        Some(false)
+    );
+    s.target = Some(to);
+    assert_eq!(
+        b.run_node(&list, 2, true, Some(&h), FROM_PROJECTILE, &mut s),
+        Some(true)
+    );
+    assert_eq!(
+        b.enabled_buffs(to, "yukari_s_2[levitate]", By::Only(Some(id)))
+            .count(),
+        1
+    );
+    let mut bad = row("dcttur_phase_commit", "CreateBuffAllowAll");
+    bad["_hookEffectKeyFromSourceProjectile"] = json!(true);
+    assert!(
+        load(json!([bad]))
+            .unwrap_err()
+            .to_string()
+            .contains("_hookEffectKeyFromSourceProjectile")
+    );
+}
+
+#[test]
+fn supctl_delivers_only_to_allies_in_the_sources_layer() {
+    let key = "supctl_t_2[trigger]";
+    let mut board = Blackboard::default();
+    board.put("buff_duration", V::Number(3.));
+    let loaded = templates(&[key, "empty"], &board).unwrap();
+    let list = loaded[key].lists[&BuffEvent::OwnerPostBorn].clone();
+    let (mut base, from, to) = edited_neighbours(|run| run.templates.extend(loaded));
+    let enemy = moving_enemy(&mut base);
+    let mut s = base.snapshot();
+    let h = base.boards.insert(board);
+    assert!(!base.run_actions(&list, Some(&h), BUFF, &mut s));
+    s.buff = Some(attach(&mut base, from, to));
+    for same in [false, true] {
+        let mut b = base.clone();
+        if !same {
+            b.unit_mut(to).map_layer = crate::engine::PlayerSide::SideB;
+        }
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        let given = |id| {
+            b.enabled_buffs(id, "supctl_t_2[buff]", By::Only(Some(from)))
+                .count()
+        };
+        assert_eq!(given(to), usize::from(same));
+        assert_eq!(given(enemy), 0);
+    }
+    let mut bad = row(key, "CreateBuffToUnitInCurrentMapLayer");
+    bad["_targetOptions"]["targetSide"] = json!("INVALID");
+    assert!(
+        load(json!([bad]))
+            .unwrap_err()
+            .to_string()
+            .contains("targetSide")
+    );
+}
+
+#[test]
+fn cjgtow_picks_the_branch_phase_even_if_the_index_misses() {
+    use crate::{
+        engine::{BattleEvent, Listener},
+        entity::cursor::{At, Slot},
+        stage::schedule::{Fragment, read_action},
+    };
+    use std::sync::{Arc, Mutex};
+    let file = Path::new("data/levels/activities/act40side/level_act40side_ex03.json");
+    let log = Log::default();
+    let level = log.json(file).unwrap();
+    let key = level["predefines"]["tokenInsts"][1]["overrideSkillBlackboard"][0]["valueStr"]
+        .as_str()
+        .unwrap();
+    let phase = &level["branches"][key]["phases"][0];
+    let action = read_action(Field::root(&log, file, &phase["actions"][0])).unwrap();
+    let index = action.route_index as usize;
+    let (mut b, _, _) = edited_neighbours(|run| {
+        run.stage.routes.extra = run.stage.routes.level.clone();
+        run.stage.branches.insert(
+            key.into(),
+            vec![Fragment {
+                pre_delay: 0.,
+                actions: vec![action],
+            }],
+        );
+    });
+    let show = node(
+        "trap_cjgtow_show_cursor",
+        "ShowRoutePreviewCursor",
+        "_showType",
+    );
+    let expected = b.stage().routes.extra[index].clone().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let events = seen.clone();
+    let listen: Listener = Arc::new(move |b, (id, _)| {
+        let at = At {
+            id: id.unwrap(),
+            slot: Slot::Main,
+        };
+        events.lock().unwrap().push(b.cursor(at).route.clone());
+    });
+    b.events.listen(BattleEvent::PreviewCreated, false, &listen);
+    let mut s = b.snapshot();
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "branch_id", V::String(key.into()));
+    b.write(Some(&h), "action_index", V::Number(1.));
+    assert!(!b.run_actions(&show, Some(&h), BUFF, &mut s));
+    assert!(!b.scheduler(b.current_sid()).branch_ready(key, false));
+    b.remove_board_key(&h, "action_index");
+    assert!(b.run_actions(&show, Some(&h), BUFF, &mut s));
+    assert_eq!(*seen.lock().unwrap(), [expected]);
+}
