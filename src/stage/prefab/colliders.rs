@@ -55,6 +55,33 @@ pub(crate) fn enemy_tree(key: &str) -> Arc<Tree> {
 }
 
 #[test]
+fn a_projectile_child_box_may_swap_axes_but_not_project_a_diagonal() {
+    use super::{Log, Seen, hierarchy, shipped::LEVEL_INPUTS};
+    let p = &*LEVEL_INPUTS;
+    for key in [
+        "projectile_chr_bobb_s2_up",
+        "projectile_chr_bobb_s2_up_graphic",
+        "projectile_chr_bobb_s2_up_logic",
+    ] {
+        let kind = AssetKind::Projectile;
+        let log = Log::default();
+        let loaded = p.load(&log, kind, key).unwrap().unwrap();
+        let (_, shapes) = loaded.tree.shapes.values().next().unwrap();
+        let Shape::Box { size: (w, h), .. } = shapes[0] else {
+            panic!()
+        };
+        assert!((w - 3.).abs() < crate::math::EPS && (h - 1.).abs() < crate::math::EPS);
+        let seen = Seen::default();
+        let file = &p.entry(kind, key).unwrap().file;
+        let mut hierarchy = hierarchy(file, &loaded.value, &p.schema, &seen).unwrap();
+        let angle = std::f32::consts::FRAC_PI_8;
+        hierarchy.nodes[1].rotation = [0, 0, angle.sin().to_bits(), angle.cos().to_bits()];
+        let err = Tree::read(&hierarchy, key, kind, None).unwrap_err();
+        assert!(format!("{err:?}").contains("m_LocalRotation"));
+    }
+}
+
+#[test]
 fn real_check_inherits_aura_awake() {
     let tree = enemy_tree("enemy_5508_hrgyfsh");
     // One AuraAbility and three AuraAbilityRealCheck, each with a circle on its own object.
@@ -187,6 +214,20 @@ impl Tree {
                 if let Some(own) = super::search::shape(c, true) {
                     let (turns, shapes) = if kind == AssetKind::Projectile {
                         let (frame, _) = h.frame(c.owner, 0, |_| None);
+                        if shape == Collider::Box && !super::search::parallel(&frame) {
+                            let transform = h
+                                .components
+                                .values()
+                                .find(|t| t.owner == c.owner && t.name == "Transform")
+                                .unwrap();
+                            return Err(crate::read::Failure::Refused {
+                                file: transform.data.field.file.into(),
+                                path: format!("{}.m_LocalRotation", transform.data.field.path),
+                                rule: crate::read::Rule::Scope(
+                                    "require projectile box axes parallel to the projectile axes after projection",
+                                ),
+                            });
+                        }
                         (false, [own.in_frame(frame); 4])
                     } else {
                         let (turns, frames) = super::search::fixture_placement(h, c.owner);

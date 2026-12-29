@@ -387,10 +387,14 @@ fn read_range(
 
 type Frames = [(crate::entity::Frame, f32); 4];
 
-fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
+pub(super) fn parallel(frame: &crate::entity::Frame) -> bool {
     let [(a, b), (c, d)] = frame.axes;
+    (a.abs() <= EPS && d.abs() <= EPS) || (b.abs() <= EPS && c.abs() <= EPS)
+}
+
+fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
     f.check(
-        (a.abs() <= EPS && d.abs() <= EPS) || (b.abs() <= EPS && c.abs() <= EPS),
+        parallel(frame),
         "m_LocalRotation",
         Scope("require range axes parallel to the map axes after projection"),
     );
