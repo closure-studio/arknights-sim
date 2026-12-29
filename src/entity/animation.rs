@@ -67,8 +67,14 @@ pub(crate) struct Clips(
     pub BTreeMap<Arc<str>, Arc<Animation>>,
     pub Faces,
     pub Vec<Transition>,
+    /// BakedAnimData.skipZeroFrameUpdate by face key (270501C).
+    pub BTreeMap<Arc<str>, bool>,
 );
 impl Clips {
+    /// OnSetAnimation 2702970–27029A0 looks up the raw clip name, not the current face.
+    pub fn refresh_on_set(&self, name: &str) -> bool {
+        self.3.get(name) == Some(&false)
+    }
     pub fn three(&self) -> bool {
         matches!(self.1, Faces::Three { .. })
     }
@@ -120,6 +126,8 @@ pub(crate) struct Playback {
     pub face: Arc<Timeline>,
     pub speed: f32,
     pub elapsed: f32,
+    /// 270395C: cumulative loop time, independent of next_marker's event cursor.
+    pub loop_time: f32,
     pub next: usize,
     pub queued: Option<Arc<Animation>>,
     /// Only this playback, including its queued target, needs the front skeleton.
@@ -127,6 +135,15 @@ pub(crate) struct Playback {
     pub just_handed_off: bool,
 }
 impl Playback {
+    pub fn mount_sample(&self) -> (Arc<Animation>, f32) {
+        // 2704100–270412C: fmodf wraps even at equality, before any marker is sent.
+        let time = if self.clip.looping && self.face.duration > 0. {
+            self.loop_time % self.face.duration
+        } else {
+            self.elapsed
+        };
+        (self.clip.clone(), time)
+    }
     pub fn start_queued(&mut self, index: usize, elapsed: f32) {
         let Some(clip) = &self.queued else { return };
         let Some(face) = &clip.faces[index] else {

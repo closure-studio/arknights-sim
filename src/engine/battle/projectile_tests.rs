@@ -12,6 +12,7 @@ use crate::parts::projectile::class::{Life, LifeType, Simple};
 use crate::parts::projectile::movement::{
     Advanced, Flight, Heading, Motion, MoveType, Movement, Paracurve, Reset, Turn,
 };
+use crate::stage::prefab::shipped::Shipped;
 use std::sync::Arc;
 
 pub(super) const OVER: Scaling = Scaling {
@@ -193,8 +194,11 @@ fn the_point_of_a_hit_follows_the_face_and_the_side() {
         [0., -0.026]
     );
     // On her tile those 2 ulp are rounded away, so here the two points lie further apart.
-    b.unit_mut(id).playback = None;
-    b.unit_mut(id).body.as_mut().unwrap().mounts[1] = Some([[0., 1., 0.], [0., 2., 0.]]);
+    // Stopping alone keeps the baked point (2705910). Exercise the static body before the first clip.
+    let unit = b.unit_mut(id);
+    unit.playback = None;
+    unit.mount_sample = None;
+    unit.body.as_mut().unwrap().mounts[1] = Some([[0., 1., 0.], [0., 2., 0.]]);
     let [front, back] = [false, true].map(|back| at(&mut b, back, false));
     assert!(back[1] > front[1] + 0.1);
 }
@@ -248,7 +252,7 @@ op 422d554a 2 2147483801 4 7 0
     }
 }
 
-/// The first P3 sample after launch, with the clip that supplied its muzzle.
+/// The first P3 sample after launch, checking the clip playing at the end of the launch frame.
 fn first_flight(b: &mut BattleController, frame: u32, uid: u32, clip: &str) -> (u32, u32) {
     use super::skill_tests::run_to;
     use crate::engine::Phase;
@@ -303,6 +307,101 @@ op 412ffff5 0 2147483869 1 1 1
     let pose = b.unit(id).pose();
     assert!(pose.left && pose.turn.is_none());
     assert_eq!(point, (0x4104_aace, 0x405f_5dcc));
+}
+
+// 120-r2a.6: P7 starts the loop and launches before P9 can move the muzzle off the start clip.
+#[test]
+fn a_channel_launch_uses_the_last_muzzle_update_before_the_loop() {
+    let mut b = captured_battle(
+        100,
+        "stage main_09-11
+run seed=78182649
+member 2147483854 char_130_doberm 2 70 0 0 0 7
+member 2147483815 char_147_shining 2 90 0 0 1 7
+member 2147483817 char_136_hsguma 2 90 0 0 1 7
+member 2147483840 char_265_sophia 2 80 0 0 0 7
+member 2147483834 char_402_tuye 2 80 0 0 0 7
+op 3ffffff0 0 2147483854 5 6 3
+op 417ffff0 0 2147483815 4 8 3
+op 421bfff6 0 2147483817 4 7 3
+op 4263fff2 0 2147483840 5 7 3
+op 429bfff6 0 2147483834 3 8 3
+",
+    );
+    let point = first_flight(&mut b, 2454, 129, "Skill_Front_Loop");
+    assert_eq!(point, (0x40ad_5810, 0x4092_f909));
+}
+
+#[test]
+fn an_attack_event_launches_from_the_fresh_muzzle_and_default_refreshes_at_once() {
+    use crate::engine::{Listener, UnitEvent};
+
+    let shot = arrow("test", 1., 5.);
+    let (mut b, a, [target, ..]) = super::projectile_rule_tests::field(shot.clone());
+    let id = b.ability_owner(&a);
+    b.unit_mut(id).clips = Shipped::clips("token_10036_lasher_mcbird");
+    let muzzle = |b: &BattleController| b.mount_point(id, MountKind(2)).map(round4);
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.tick_animation(id, b.delta_play_time());
+    let initial = muzzle(&b);
+    let launch: Listener = Arc::new(move |b, _| {
+        fire(b, &a, &shot, target);
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::Attack, true, &launch);
+    let duration = b.play_at_speed(id, "Attack", 1.).unwrap();
+    assert_eq!(muzzle(&b), initial);
+    b.tick_animation(id, duration);
+    let fired = b.projectile_ids().pop().unwrap();
+    assert_ne!(muzzle(&b), initial);
+    assert_eq!(b.shot(fired).position, muzzle(&b));
+    assert_eq!(b.play_at_speed(id, "Default", 1.), Some(0.));
+    assert_eq!(muzzle(&b), initial);
+}
+
+#[test]
+fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_4051_akkord");
+    let muzzle = |b: &BattleController| b.mount_point(id, MountKind(2));
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.play_at_speed(id, "Skill_2_Loop", 1.).unwrap();
+    let half = b.clip_time(id, "Skill_2_Begin").unwrap().0 / 2.;
+    b.tick_animation(id, half);
+    let intro = muzzle(&b);
+    b.tick_animation(id, half);
+    assert!(b.unit(id).playback.as_ref().unwrap().just_handed_off);
+    assert_eq!(muzzle(&b), intro);
+    let mut turned = b.clone();
+    turned.face_to(id, (0., 1.), true, false);
+    let synced = muzzle(&turned);
+    turned.tick_animation(id, 0.);
+    assert_eq!(muzzle(&turned), synced);
+    b.tick_animation(id, b.delta_play_time());
+    assert_ne!(muzzle(&b), intro);
+}
+
+#[test]
+fn a_looping_muzzle_wraps_at_equality_and_survives_a_skipped_default_and_stop() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("enemy_1173_duspfr");
+    let muzzle = |b: &BattleController| b.mount_point(id, MountKind(2));
+    let duration = b.play_at_speed(id, "Move", 1.).unwrap();
+    b.tick_animation(id, 0.);
+    let start = muzzle(&b);
+    b.tick_animation(id, duration);
+    assert_eq!(muzzle(&b), start);
+    b.tick_animation(id, b.delta_play_time());
+    let moved = muzzle(&b);
+    assert_ne!(moved, start);
+    assert_eq!(b.play_at_speed(id, "Default", 1.), Some(0.));
+    assert_eq!(muzzle(&b), moved);
+    b.stop_state(id);
+    assert!(b.unit(id).playback.is_none());
+    assert_eq!(muzzle(&b), moved);
+    b.face_to(id, (1., 0.), true, false);
+    assert_ne!(muzzle(&b), moved);
 }
 
 #[test]
@@ -372,9 +471,9 @@ fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     let slot = b.channel(id, Channel::Attack).unwrap();
     let key = b.anim_key(&slot).unwrap();
     b.play_ability_clip(&slot, &key, 1.);
-    let playback = b.unit_mut(id).playback.as_mut().unwrap();
-    playback.elapsed = 0.5;
-    let muzzle = playback.clip.mounts[&MountKind(2)].clone();
+    b.tick_animation(id, 0.5); // 27039E8: advancing the cursor alone does not move the muzzle.
+    let playback = b.unit(id).playback.as_ref().unwrap();
+    let muzzle = &playback.clip.mounts[&MountKind(2)];
     let root = b.root_position(id)[0];
     // She stands almost edge-on.
     let pose = b.unit(id).pose();

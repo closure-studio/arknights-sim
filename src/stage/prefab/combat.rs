@@ -1610,12 +1610,11 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
         |_, _, h| {
             let mut unit = FighterData::default();
             let record = p.entry(AssetKind::Bake, key).unwrap();
-            unit.animations.bake(
-                &record.file,
-                p.value(&Log::default(), AssetKind::Bake, key)
-                    .unwrap()
-                    .unwrap(),
-            );
+            let log = Log::default();
+            let bake = p.value(&log, AssetKind::Bake, key).unwrap().unwrap();
+            unit.animations
+                .bake(Field::root(&log, &record.file, bake))
+                .unwrap();
             unit.graphic(h, false);
             let bundle = p
                 .entry(AssetKind::Enemy, key)

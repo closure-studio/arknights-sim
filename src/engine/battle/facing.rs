@@ -71,6 +71,11 @@ impl BattleController {
             p.elapsed = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
             p.next = face.markers.partition_point(|(t, _)| *t < p.elapsed);
             p.face = face;
+            // OnSyncAnimationState 2705C10, 2705D64 samples the synchronized track once.
+            if p.clip.looping {
+                p.loop_time = p.elapsed;
+            }
+            unit.mount_sample = Some(p.mount_sample());
         }
     }
 

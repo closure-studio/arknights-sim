@@ -512,9 +512,10 @@ impl PrefabData {
                         _ => key.to_owned(),
                     };
                     if let Some(data) = self.load(log, Bake, &bake)? {
+                        let file = &self.entry(Bake, &bake).unwrap().file;
                         fighter
                             .animations
-                            .bake(&self.entry(Bake, &bake).unwrap().file, &data.value);
+                            .bake(Field::root(log, file, &data.value))?;
                     }
                     fighter.unit(&h, &graph, kind != Enemy);
                     fighter.graph = Some(Ok(graph));

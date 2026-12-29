@@ -12,7 +12,7 @@ use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
-use super::{Clips, Playback, Searches, TriggerId};
+use super::{Animation, Clips, Playback, Searches, TriggerId};
 use crate::engine::action::ActionList;
 use crate::engine::context::AttackInfo;
 use crate::engine::{Blackboard, ObjectPtr, ability::AttackHooks};
@@ -225,6 +225,8 @@ pub(crate) struct Unit {
     pub escape: [Fp; 2],
     pub clips: Arc<Clips>,
     pub playback: Option<Playback>,
+    /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
+    pub mount_sample: Option<(Arc<Animation>, f32)>,
     pub buffs: Buffs,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
@@ -517,6 +519,7 @@ impl Unit {
             attack_hooks: AttackHooks::default(),
             clips: Arc::new(combat.clips.clone()),
             playback: None,
+            mount_sample: None,
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
             events: EventPool::default(),

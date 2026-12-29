@@ -33,17 +33,23 @@ impl BattleController {
         let (a, b) = self.game().unwrap().stage().map.anchor();
         [x + a - a, y + b - b, z]
     }
-    /// Unit.GetMountPoint 2BC8BC4: a point that moves with the animation if the one that plays has it, and
-    /// otherwise the one that no animation moves. GROUND is the unit itself, without its graphic (27B6EE0).
+    /// Unit.GetMountPoint 2BC8BC4, 2705D84: the cached local point follows the current graphic.
+    /// GROUND is the unit itself, without its graphic (27B6EE0).
     pub(crate) fn mount_point(&self, id: InstanceId, kind: MountKind) -> [f32; 3] {
         if kind == MountKind::GROUND {
             return self.through_world(self.root_position(id));
         }
         let unit = self.unit(id);
         let pose = unit.pose();
-        let playing = unit.playback.as_ref().and_then(|play| {
-            let track = play.clip.mounts.get(&kind)?;
-            track.point(play.elapsed, pose, unit.animation_face() == 2)
+        // shortcut: before the first refresh use playback, not pooled points or origin (2708024), until recorded.
+        let sample = unit
+            .mount_sample
+            .as_ref()
+            .map(|(clip, time)| (clip, *time))
+            .or_else(|| unit.playback.as_ref().map(|p| (&p.clip, p.elapsed)));
+        let baked = sample.and_then(|(clip, time)| {
+            let track = clip.mounts.get(&kind)?;
+            track.point(time, pose, unit.animation_face() == 2)
         });
         let still = || {
             let body = unit.body.as_ref()?;
@@ -52,7 +58,7 @@ impl BattleController {
             let frame = body.frame(kind);
             Some(frame.map_or(point, |frame| frame.point(point, pose)))
         };
-        self.mount(id, playing.or_else(still).unwrap_or([0.; 3]))
+        self.mount(id, baked.or_else(still).unwrap_or([0.; 3]))
     }
 
     /// Tile.mapPositionV3.

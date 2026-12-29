@@ -515,7 +515,7 @@ impl BattleController {
             };
             (clip, face, None)
         };
-        self.unit_mut(id).playback = Some(Playback {
+        let play = Playback {
             by,
             queued,
             front_only,
@@ -524,8 +524,14 @@ impl BattleController {
             face,
             speed,
             elapsed: 0.,
+            loop_time: 0.,
             next: 0,
-        });
+        };
+        let unit = self.unit_mut(id);
+        if unit.clips.refresh_on_set(&play.face.name) {
+            unit.mount_sample = Some(play.mount_sample());
+        }
+        unit.playback = Some(play);
         true
     }
     pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
@@ -536,7 +542,13 @@ impl BattleController {
             return;
         };
         play.just_handed_off = false;
-        play.elapsed += dt * play.speed;
+        let step = dt * play.speed;
+        play.elapsed += step;
+        if play.clip.looping {
+            play.loop_time += step;
+        }
+        // OnTick 27039E8: both the event and the queue handoff see this update's points.
+        unit.mount_sample = Some(play.mount_sample());
         // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.
         if play.queued.is_some() && play.elapsed >= play.face.duration {
             play.start_queued(index, play.elapsed - play.face.duration);

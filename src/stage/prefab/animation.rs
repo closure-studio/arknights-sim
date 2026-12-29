@@ -41,6 +41,7 @@ pub(super) struct Animations {
     pub(super) three: Option<Three>,
     rows: BTreeMap<String, Option<Row>>,
     clips: BTreeMap<String, [Face; 3]>,
+    skip_zero_frame: BTreeMap<Arc<str>, bool>,
     mixes: Vec<Mix>,
     pub(super) zero_mix_faces: usize,
     pub(super) local_spine: bool,
@@ -117,19 +118,14 @@ impl Animations {
         bake: &Value,
     ) {
         let sides = ["Front", "Back"];
-        let Some(faces) = bake["faces"].as_array() else {
-            return;
-        };
         let Some([front, back]) = self.fixed[usize::from(MountKind::HIT.0)] else {
             return;
         };
         if front != back
-            || faces.len() != 2
-            || !sides.iter().all(|&side| {
-                faces
-                    .iter()
-                    .any(|f| f["face"] == side && f["skipZeroFrameUpdate"] == false)
-            })
+            || self.skip_zero_frame.len() != 2
+            || !sides
+                .iter()
+                .all(|&side| self.skip_zero_frame.get(side) == Some(&false))
         {
             return;
         }
@@ -439,6 +435,7 @@ impl Animations {
                 .iter()
                 .filter_map(|m| Some((self.transition(m)?.map(str::to_owned), m.down.clone())))
                 .collect(),
+            self.skip_zero_frame.clone(),
         );
         for (key, row) in &self.rows {
             let Some(row) = row else { continue };
@@ -504,14 +501,15 @@ impl Animations {
                 continue;
             };
             let time = plain(file, &row[1]).bits().ok().map(f32::from_bits);
-            let time = time.filter(|t| t.is_finite() && *t > 0.);
-            if clip.duration.is_some() || time.is_none() {
+            let time = time.filter(|t| t.is_finite() && *t >= 0.);
+            if clip.duration.is_some() || time.is_none_or(|t| t == 0.) {
                 clip.invalid = Some((
                     "duration",
                     Data("require a single positive finite duration per face"),
                 ));
             }
-            clip.duration = time;
+            // 26B8C74 sets even a zero-length pose before returning its time. It cannot time an ability.
+            clip.duration = time.filter(|&t| t > 0. || self.skip_zero_frame.contains_key(name));
             if self.local_spine {
                 for event in row[2].as_array().into_iter().flatten() {
                     clip.event(file, &event[0], &event[1]);
@@ -520,12 +518,20 @@ impl Animations {
             }
         }
     }
-    pub(super) fn bake(&mut self, file: &Path, v: &Value) {
+    pub(super) fn bake(&mut self, record: Field<'_>) -> Checked<()> {
+        let (file, v) = (record.file, record.value);
+        for row in record.object()?.get("faces")?.indexed()? {
+            let mut face = row.object()?;
+            let key = face.get("face")?;
+            let skip = face.bool("skipZeroFrameUpdate")?;
+            let previous = self.skip_zero_frame.insert(key.string()?.into(), skip);
+            if previous.is_some() {
+                return Err(key.reject(Data("require a unique bake face")));
+            }
+        }
         let stem = file.file_stem().and_then(|n| n.to_str());
         // ThreeFaceAnimator.GetFaceKey 26C3AF0 delegates Front and Back to 26A53A4.
-        let three = v["faces"]
-            .as_array()
-            .is_some_and(|faces| faces.iter().any(|face| face["face"] == "Down"));
+        let three = self.skip_zero_frame.contains_key("Down");
         let skin = three || stem.is_some_and(|s| s.ends_with("_defaultskin"));
         self.faces = Some(if three {
             &["Front", "Back", "Down"]
@@ -589,6 +595,7 @@ impl Animations {
             }
             Some([front, if skin { still(kind, 1)? } else { front }])
         });
+        Ok(())
     }
 }
 
@@ -613,6 +620,17 @@ fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
     };
     let samples = (0..x.max(y).max(z)).map(sample);
     Some((interval, samples.collect::<Option<_>>()?))
+}
+
+#[test]
+fn a_zero_length_baked_pose_cannot_time_an_ability() {
+    let unit = shipped::LEVEL_INPUTS.fighter("token_10036_lasher_mcbird");
+    let bad = Faults::read(|f| {
+        unit.animations.check(f, "Default", &[]);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(bad.iter().any(|(path, _)| path == "Default.duration"));
 }
 
 #[test]
