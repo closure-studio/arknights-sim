@@ -263,9 +263,12 @@ impl Button {
             return;
         };
         let direction = b.cell(g).get::<Switch>().direction;
-        for (dir, key) in &self.effects {
-            if *dir == direction {
-                b.finish_tile_effect(g, key, true);
+        // 29905DC: releasing the signal does not turn the controller.
+        if i32::from(b.unit(id).direction) != direction {
+            for (dir, key) in &self.effects {
+                if *dir == direction {
+                    b.finish_tile_effect(g, key, true);
+                }
             }
         }
         if direction != -1 && b.skill(id).board.int(&self.signal) == Some(direction) {
