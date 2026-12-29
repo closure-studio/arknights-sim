@@ -263,7 +263,7 @@ impl B {
         let Some(mut own) = self.pollution().cloned() else {
             return;
         };
-        let Some(tile) = own.tiles.get(&at) else {
+        let Some(tile) = own.tiles.get_mut(&at) else {
             return;
         };
         // 2945CB0: RIDGE_FIELD is that of a dam.
@@ -271,6 +271,9 @@ impl B {
         if self.tile(at).conditions == 64 {
             let Some(area) = tile.area else { return };
             areas.push(area);
+            // 2946270 resets only the tile that became a ridge.
+            tile.value = -1;
+            tile.extra = 0;
         } else {
             let sides = around(at).filter_map(|at| own.water(self, at));
             areas.extend(sides.filter_map(|tile| tile.area));

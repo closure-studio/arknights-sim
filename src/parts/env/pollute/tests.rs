@@ -90,6 +90,7 @@ fn a_dam_parts_the_water_until_it_goes() {
         });
         let build = node("trap_dhtl_s", "RewriteTileOptions", &[]).unwrap();
         let rebuild = node("trap_dhtl_s", "Act31SideTriggerRebuildAreas", &[]).unwrap();
+        b.pollute_slowly(HERE, 7);
         assert!(run(&mut b, id, &build, &[]).0);
         assert!(!b.is_water(HERE));
         b.pollute_area(START, 10);
@@ -99,6 +100,8 @@ fn a_dam_parts_the_water_until_it_goes() {
             "nobody has told the manager yet"
         );
         assert!(run(&mut b, id, &rebuild, &[]).0);
+        let ridge = b.pollution().unwrap().tiles.get(&HERE).unwrap();
+        assert_eq!((ridge.value, ridge.extra), (-1, 0));
         // Each part starts from what its tiles have by now.
         b.pollute_area(START, 20);
         assert_eq!(
@@ -117,7 +120,7 @@ fn a_dam_parts_the_water_until_it_goes() {
             [Some(60), Some(40), Some(40)]
         };
         assert_eq!([START, END, BELOW].map(|at| b.water_value(at, true)), after);
-        assert_eq!(b.is_water(HERE), dam);
+        assert_eq!(b.water_value(HERE, false), dam.then_some(-1));
     }
 }
 
