@@ -337,6 +337,28 @@ impl Components {
             if key == index || part.owner != c.owner || !part.mono {
                 continue;
             }
+            // 26972FC / 26998EC start Unity coroutines, not battle coroutines. These behaviours
+            // are outside the Abilities namespace and would otherwise be silently skipped.
+            let wait = match part.name {
+                "Torappu.Battle.Headb2AttackHighlandAOE" => {
+                    let key = Raw(f, &part.data).word("_atkScaleKey")?.unwrap_or_default();
+                    let board = row.sources.board;
+                    // 2696D54: only SetData can unlock the attack.
+                    let unlocked = match &meta {
+                        Ok(m) if !m.prefix.is_empty() => board.project(&m.prefix).number(&key),
+                        _ => board.number(&key),
+                    };
+                    unlocked.map(|_| "_intervalTime")
+                }
+                "Torappu.Battle.Headb2S3HighlandAOE" => Some("_firstIntervalTime"),
+                _ => None,
+            };
+            if let Some(field) = wait {
+                let rule = Abilities("requires Unity FixedUpdate coroutine scheduling");
+                let path = format!("{}[{}].{field}", super::common::short(part.name), part.id);
+                errors = Some(f.reject(&path, rule));
+                continue;
+            }
             let Some(name) = class(part) else {
                 continue;
             };
