@@ -3,7 +3,7 @@
 use super::Member;
 use super::assembly::{AssignmentPlan, Mounted};
 use super::parameters::{MemberParameters, PartPrefabs};
-use super::prefab::{ModulePart, TalentPrefab};
+use super::prefab::{AssetKind, ModulePart, TalentPrefab};
 use super::squad::Loader;
 use crate::engine::{Blackboard, RangeOptions};
 use crate::entity::{
@@ -194,7 +194,7 @@ impl Talents {
                 ..Default::default()
             };
             result.skill = Some(Skill {
-                tree: prefabs.tree(log, super::prefab::AssetKind::Skill, key)?,
+                tree: prefabs.tree(log, AssetKind::Skill, key)?,
                 ranges,
                 class: part.class.clone(),
                 fields,
@@ -301,6 +301,13 @@ impl Talents {
                     ));
                 }
             }
+        }
+        // _PreprocessEquip 2B6C188/198 processes talents before the trait.
+        for part in parts.talents.iter().chain(&parts.trait_ability) {
+            prefabs.module_part(log, part)?;
+            combat
+                .modules
+                .push(prefabs.tree(log, AssetKind::Module, &part.key)?);
         }
         Ok((result, combat))
     }

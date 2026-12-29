@@ -32,6 +32,49 @@ fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
 }
 
 #[test]
+fn a_module_aura_borrows_places_before_the_next_operator() {
+    let mut setup = input(&[
+        ("char_325_bison", 30, (3, 4), 1),
+        ("char_201_moeshd", 60, (2, 3), 1),
+        ("char_123_fang", 120, (3, 3), 1),
+    ]);
+    for m in &mut setup.squad[..2] {
+        (m.phase, m.level) = (2, 80);
+    }
+    setup.squad[0].module = Some(crate::stage::Module {
+        id: "uniequip_002_bison".into(),
+        level: 3,
+    });
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 30);
+    let first = only(&b);
+    let path = b.unit(first).talents[0].spec.path;
+    assert!(!b.places.colliders(first, path).is_empty());
+    run_to(&mut b, 120);
+    let uid = b.instance_uid(first);
+    let mut owners = b.trace().unwrap().iter().filter_map(|row| match row.event {
+        crate::trace::Event::Touch { uid, target, .. } if row.frame == 120 && uid != target => {
+            Some(uid)
+        }
+        _ => None,
+    });
+    assert_eq!(owners.next(), Some(uid));
+    assert!(owners.any(|u| u != uid));
+    b.suicide(first, false, true);
+    assert!(b.places.colliders(first, path).is_empty());
+    let key = b.places.bodies[&first].modules[0].tree.key.clone();
+    b.recycle_unit(first);
+    assert_eq!(b.places.pools[&key].spare.len(), 1);
+    let card = b.find_card(PlayerSide::Default, 1).unwrap();
+    let dummy = b.make_dummy(card);
+    assert!(b.places.pools[&key].spare.is_empty());
+    assert!(b.places.colliders(dummy, path).is_empty());
+    b.release_dummy(dummy);
+}
+
+#[test]
 fn a_child_skill_range_first_takes_a_place_at_birth() {
     let mut setup = input(&[("char_294_ayer", 1, (2, 2), 1)]);
     let m = &mut setup.squad[0];

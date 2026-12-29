@@ -1462,6 +1462,7 @@ impl PrefabData {
             });
             Ok(Combat {
                 tree: self.tree(log, self.unit_kind(key).expect("resolved unit"), key)?,
+                modules: vec![],
                 actions: actions.transpose()?.unwrap_or_default(),
                 refers: Vec::new(),
                 abilities: parts.specs,

@@ -187,6 +187,7 @@ struct Pool {
 #[derive(Clone)]
 struct Body {
     main: Object,
+    modules: Vec<Object>,
     skill: Option<Object>,
     dynamics: Vec<(AbilityRef, Option<usize>, Object)>,
 }
@@ -194,6 +195,7 @@ struct Body {
 impl Body {
     fn object(&mut self, path: i64) -> Option<&mut Object> {
         std::iter::once(&mut self.main)
+            .chain(&mut self.modules)
             .chain(&mut self.skill)
             .chain(self.dynamics.iter_mut().map(|d| &mut d.2))
             .find(|o| o.tree.paths.contains_key(&path))
@@ -263,14 +265,18 @@ impl Places {
         &mut self,
         id: InstanceId,
         tree: &Arc<Tree>,
+        modules: &[Arc<Tree>],
         skill: Option<&Arc<Tree>>,
     ) {
         let main = self.take(tree);
+        // Character._AssignData 2B5FCBC/CF0; OnRecycle 2B68788 reverses these groups.
+        let modules = modules.iter().map(|tree| self.take(tree)).collect();
         let skill = skill.map(|s| self.take(s));
         self.bodies.insert(
             id,
             Body {
                 main,
+                modules,
                 skill,
                 dynamics: vec![],
             },
@@ -280,6 +286,9 @@ impl Places {
         if let Some(body) = self.bodies.remove(&id) {
             if let Some(skill) = body.skill {
                 self.give(skill);
+            }
+            for obj in body.modules {
+                self.give(obj);
             }
             for (_, _, obj) in body.dynamics {
                 self.give(obj);
@@ -322,14 +331,16 @@ impl Places {
         body.main.mode(&mut self.stack, i, on);
     }
     pub(super) fn node(&mut self, id: InstanceId, path: i64, on: bool) {
-        if let Some(body) = self.bodies.get_mut(&id) {
-            body.main.path(&mut self.stack, path, on);
+        if let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) {
+            obj.path(&mut self.stack, path, on);
         }
     }
     pub(super) fn assign_talents(&mut self, id: InstanceId) {
-        let obj = &mut self.bodies.get_mut(&id).unwrap().main;
-        for &n in &obj.tree.clone().talents {
-            obj.set(&mut self.stack, n, false);
+        let body = self.bodies.get_mut(&id).unwrap();
+        for obj in std::iter::once(&mut body.main).chain(&mut body.modules) {
+            for &n in &obj.tree.clone().talents {
+                obj.set(&mut self.stack, n, false);
+            }
         }
     }
     pub(super) fn assign_skills(&mut self, id: InstanceId, skills: &[Arc<EnemySkillSpec>]) {
@@ -416,6 +427,7 @@ impl Places {
             return vec![];
         };
         let mut objects = std::iter::once(&body.main)
+            .chain(&body.modules)
             .chain(&body.skill)
             .chain(body.dynamics.iter().map(|d| &d.2));
         let Some(obj) = objects.find(|o| o.tree.paths.contains_key(&path)) else {

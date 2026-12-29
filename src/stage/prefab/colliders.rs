@@ -37,7 +37,11 @@ pub(crate) struct Tree {
 fn real_check_inherits_aura_awake() {
     let data = super::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
     let tree = data
-        .tree(&super::Log::default(), AssetKind::Enemy, "enemy_5508_hrgyfsh")
+        .tree(
+            &super::Log::default(),
+            AssetKind::Enemy,
+            "enemy_5508_hrgyfsh",
+        )
         .unwrap();
     // One AuraAbility and three AuraAbilityRealCheck, each with a circle on its own object.
     assert_eq!(tree.auras.len(), 4);
@@ -54,11 +58,11 @@ impl Tree {
         kind: AssetKind,
         graph: Option<&Graph>,
     ) -> Result<Arc<Self>> {
-        // 2B7DD04, 9ECFD08, 9ED4F28; CreateSkill 29FD140 uses an initially empty pool.
+        // CreateSkill 29FD140 and AttachEquipIfNot 29FDF30 start with empty pools.
         let preload = match kind {
-            AssetKind::Enemy | AssetKind::Projectile | AssetKind::DynamicAbility => 10,
-            AssetKind::Character | AssetKind::Token => 1,
-            AssetKind::Skill => 0,
+            AssetKind::Enemy | AssetKind::Projectile | AssetKind::DynamicAbility => 10, // 9ECFD08
+            AssetKind::Character | AssetKind::Token => 1, // 2B7DD04, 9ED4F28
+            AssetKind::Skill | AssetKind::Module => 0,
             _ => return Ok(Arc::default()),
         };
         let mut tree = Self {
@@ -83,6 +87,11 @@ impl Tree {
                 Kind::BoxCollider2D { .. } => Collider::Box,
                 Kind::CapsuleCollider2D { .. } => Collider::Capsule,
                 _ => {
+                    if kind == AssetKind::Module && c.data.declares("_overwriteTalentKey") {
+                        tree.talents.push(c.owner);
+                        tree.paths.insert(c.id, c.owner);
+                        continue;
+                    }
                     let name = short(c.name);
                     // Only AuraAbility and its subclasses inherit this field and Awake (3071D04).
                     if c.data.declares("_ignoreOwnerFakeDeath") {

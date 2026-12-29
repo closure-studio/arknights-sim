@@ -438,12 +438,16 @@ impl BattleController {
     }
 
     pub(super) fn place_character(&mut self, id: InstanceId, c: Character) {
-        self.places
-            .allocate(id, &c.unit.combat.tree, c.skill.as_ref().map(|s| &s.tree));
+        self.places.allocate(
+            id,
+            &c.unit.combat.tree,
+            &c.unit.combat.modules,
+            c.skill.as_ref().map(|s| &s.tree),
+        );
         self.object_manager.instances[id.0].content = Content::Character(c);
     }
     pub(super) fn place_projectile(&mut self, id: InstanceId, shot: Projectile) {
-        self.places.allocate(id, &shot.data.tree, None);
+        self.places.allocate(id, &shot.data.tree, &[], None);
         self.object_manager.instances[id.0].content = Content::Projectile(Box::new(shot));
     }
     pub(crate) fn shot(&self, id: InstanceId) -> &Projectile {
@@ -504,7 +508,7 @@ impl BattleController {
         self.recycle_slot(id);
     }
     pub(super) fn place_enemy(&mut self, id: InstanceId, enemy: Enemy) {
-        self.places.allocate(id, &enemy.unit.combat.tree, None);
+        self.places.allocate(id, &enemy.unit.combat.tree, &[], None);
         self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
 
