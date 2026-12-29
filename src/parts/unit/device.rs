@@ -39,6 +39,29 @@ impl UnitClass for Token {
         self.base.bear_unit(b, id);
     }
 }
+/// A token whose prefab class is not Token: Character.get_initSideType 2B5A228, Unit.get_category 2BC58F8.
+pub(crate) const PLAIN: TokenData = TokenData {
+    no_tile_buff: false,
+    policy: Policy::Default,
+    side: BattleSide::Ally,
+    infinite: false,
+    recharge_once: false,
+    hidden: false,
+    ignore_excluded: false,
+    initial: 1,
+    rally: false,
+    category: 1,
+    rewrite: false,
+    rewrite_all: false,
+    height_only: false,
+    height_by_self: false,
+    allow_block: false,
+    sync_sp: false,
+    resource: false,
+    trap: false,
+    filter_tags: vec![],
+    offset: GridPosition { row: 0, col: 0 },
+};
 fn token_fields(d: &mut dyn Fields) -> Result<Token> {
     let side = BattleSide::from_mask(d.whole("_sideType")?)
         .ok_or_else(|| d.reject("_sideType", Data("require an initial side")))?;
@@ -63,19 +86,12 @@ fn token_fields(d: &mut dyn Fields) -> Result<Token> {
         recharge_once: d.truth("_rechargeOnlyOnce")?,
         hidden: d.truth("_notShowInDeck")?,
         ignore_excluded: d.truth("_ignoreExcludeFromBattle")?,
-        initial: 1,
-        rally: false,
         category: d.whole("_category")?,
         rewrite: d.truth("_rewriteTileOptions")?,
-        rewrite_all: false,
         height_only: d.truth("_rewriteTileHeightTypeOnMode")?,
         height_by_self: d.truth("_rewriteTileHeightTypeOnModeBySelf")?,
         allow_block: d.truth("_ignoreBlockAnyRoutes")?,
-        sync_sp: false,
-        resource: false,
-        trap: false,
-        filter_tags: vec![],
-        offset: crate::stage::GridPosition { row: 0, col: 0 },
+        ..PLAIN
     };
     Ok(Token {
         base: CharacterClass::read(d)?,

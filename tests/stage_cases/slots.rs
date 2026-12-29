@@ -891,7 +891,7 @@ fn a_face_that_cannot_be_turned_is_rejected_by_name() {
             Some(switcher),
             "m_LocalRotation",
             json!(["00000000", "00000000", "3dcccccd", "3f800000"]),
-            "FaceSwitcher.m_LocalRotation: require no rotation, or the known roll about z",
+            "_faceSwitcher m_LocalRotation: require no rotation, or one too small for its cosine",
         ),
         (
             shooter,
@@ -1180,6 +1180,34 @@ fn a_muzzle_or_event_of_another_face_does_not_count() {
                 assert!(error.contains(&format!("{NCBOW}.{reason}")), "{error}");
             }
         }
+    }
+}
+
+/// GetFaceKey 26B3DC4 and 26A53A4: the class of the animator says which faces its bake record must have, whatever
+/// the name of the file.
+#[test]
+fn an_animator_needs_a_bake_record_with_its_own_faces() {
+    let (_root, game) = arena(NCBOW, |_| {});
+    let error = |key: &str, faces: &[&str]| {
+        let skin = format!("{key}_defaultskin");
+        let mut r = record("bake", &skin);
+        let one = r["faces"][0].clone();
+        let each = faces.iter().map(|face| {
+            let mut one = one.clone();
+            one["face"] = json!(face);
+            one
+        });
+        r["faces"] = each.collect();
+        let (_export, data) = edited(&[NCBOW], "bake", &skin, &r);
+        let run = Run::load(&game, ID, &data, &input(&[(key, 1, (1, 1), 2)]));
+        run.err().map(|e| e.to_string())
+    };
+    let [one, two] = [&["Default"][..], &["Front", "Back"]];
+    for (key, own, other) in [("char_101_sora", one, two), (SPOT, two, one)] {
+        assert_eq!(error(key, own), None, "{key}");
+        let why = error(key, other).unwrap();
+        let rule = "require a distinct local spine with a unique pathID for each face";
+        assert!(why.contains(rule), "{key}: {why}");
     }
 }
 

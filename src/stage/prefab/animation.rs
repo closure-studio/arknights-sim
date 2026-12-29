@@ -625,24 +625,21 @@ impl Animations {
                 return Err(key.reject(Data("require a unique bake face")));
             }
         }
-        let stem = file.file_stem().and_then(|n| n.to_str());
-        // ThreeFaceAnimator.GetFaceKey 26C3AF0 delegates Front and Back to 26A53A4.
-        let three = self.skip_zero_frame.contains_key("Down");
-        let skin = three || stem.is_some_and(|s| s.ends_with("_defaultskin"));
-        self.faces = Some(if three {
-            &["Front", "Back", "Down"]
-        } else if skin {
-            &["Front", "Back"]
-        } else {
-            &["Default"]
-        });
-        let index = |v: &Value| match v.as_str()? {
-            "Default" if !skin => Some(0),
-            "Front" if skin => Some(0),
-            "Back" => Some(1),
-            "Down" => Some(2),
-            _ => None,
+        // GetFaceKey of the SingleSpineAnimator 26B3DC4, the CharacterAnimator 26A53A4 and the ThreeFaceAnimator
+        // 26C3AF0.
+        const FACES: [&[&str]; 3] = [&["Default"], &["Front", "Back"], &["Front", "Back", "Down"]];
+        let known = |own: &&&[&str]| {
+            own.len() == self.skip_zero_frame.len()
+                && own
+                    .iter()
+                    .all(|key| self.skip_zero_frame.contains_key(*key))
         };
+        // Those of a MultiSpineAnimator, which has no reader.
+        let Some(&faces) = FACES.iter().find(known) else {
+            return Ok(());
+        };
+        self.faces = Some(faces);
+        let index = |v: &Value| faces.iter().position(|key| v.as_str() == Some(key));
         let mut tracks = BTreeSet::new();
         for row in v["events"].as_array().into_iter().flatten() {
             let (Some(i), Some(name)) = (index(&row[0]), row[1].as_str()) else {
@@ -686,10 +683,17 @@ impl Animations {
         self.fixed = std::array::from_fn(|kind| {
             let kind = MountKind(kind as u8);
             let front = still(kind, 0)?;
-            if three && still(kind, 2)? != front {
+            if faces.len() == 3 && still(kind, 2)? != front {
                 return None;
             }
-            Some([front, if skin { still(kind, 1)? } else { front }])
+            Some([
+                front,
+                if faces.len() > 1 {
+                    still(kind, 1)?
+                } else {
+                    front
+                },
+            ])
         });
         Ok(())
     }

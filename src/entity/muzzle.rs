@@ -43,7 +43,7 @@ pub(crate) fn rotate([x, y, z, w]: [f32; 4], v: [f32; 3]) -> [f32; 3] {
 }
 
 /// A node between the one that faces the camera and a mount point.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Joint {
     pub part: Hinge,
     pub at: [f32; 3],
@@ -61,34 +61,34 @@ pub(crate) enum Hinge {
 }
 
 /// The nodes an animation draws under, which place its baked points.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Graphic {
-    pub holder_tilt: Option<(f32, f32)>,
-    /// Of the FaceSwitcher in a skin, or else of the animator, which faces the camera.
+    /// The node that holds the animator of a character: where it is, and x and w of its rotation. An enemy
+    /// holds its own.
+    pub holder: ([f32; 3], [f32; 2]),
+    /// Where the animator, which faces the camera, is from there.
     pub offset: [f32; 3],
     pub scale: [f32; 3],
-    /// z of the rotation the FaceSwitcher rests in, beside which w is 1.
-    pub roll: f32,
-    /// Those below the animator of an enemy, from the top, down to the one that the points are in the space of.
+    /// Those below the animator, from the top, down to the one that the points are in the space of.
     pub below: Arc<[Joint]>,
 }
 /// FlipSkeletonAnimation (26B0CA4): half a turn, whose cosine in f32 is not zero.
 const FLIPPED: [f32; 4] = [0., 1., 0., -4.371139e-8];
 impl Graphic {
-    /// The rotation of the FaceSwitcher.
-    fn rotation(&self, turn: Option<Turn>) -> [f32; 4] {
-        let rest = [0., 0., self.roll, 1.];
+    /// The rotation of a FaceSwitcher that rests in this one.
+    fn rotation(rest: [f32; 4], turn: Option<Turn>) -> [f32; 4] {
         let Some(turn) = turn else {
             return rest;
         };
-        // Quaternion.Euler 10C920 of a quarter: `roll` is so small that it is its own sine.
+        // Quaternion.Euler 10C920 of a quarter: the roll about z is so small that it is its own sine.
+        let roll = rest[2];
         let quarter = |clockwise: bool| {
             let y = if clockwise {
                 FRAC_1_SQRT_2
             } else {
                 -FRAC_1_SQRT_2
             };
-            [y * self.roll, y, FRAC_1_SQRT_2 * self.roll, FRAC_1_SQRT_2]
+            [y * roll, y, FRAC_1_SQRT_2 * roll, FRAC_1_SQRT_2]
         };
         let (from, to) = match turn.from {
             Some(_) => (rest, quarter(turn.clockwise)),
@@ -104,44 +104,32 @@ impl Graphic {
 
     /// Where a point of the shown face lies from the unit.
     pub fn point(&self, point: [f32; 3], pose: Pose) -> [f32; 3] {
-        let q = self.rotation(pose.turn);
         let sized = |v: [f32; 3], scale: [f32; 3]| [0, 1, 2].map(|i| v[i] * scale[i]);
-        let [ox, oy, oz] = self.offset;
+        let moved = |v: [f32; 3], at: [f32; 3]| [0, 1, 2].map(|i| at[i] + v[i]);
+        let below = self.below.iter().rev().fold(point, |point, joint| {
+            let [mut x, y, z] = joint.at;
+            let turn = match joint.part {
+                Hinge::Still => joint.rotation,
+                // DoUpdateFaceSign 26B0A34 mirrors its x as well.
+                Hinge::Face => {
+                    x = if pose.left { -x } else { x };
+                    Self::rotation(joint.rotation, pose.turn)
+                }
+                Hinge::Skeleton => {
+                    let roll = joint.rotation[2];
+                    let [_, y, _, w] = if pose.left { FLIPPED } else { [0., 0., 0., 1.] };
+                    [y * roll, y, w * roll, w]
+                }
+            };
+            moved(rotate(turn, sized(point, joint.scale)), [x, y, z])
+        });
         // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
         let (c, d) = (0.25881913_f32, -0.9659258_f32);
-        // The skin of an operator has the scale at its FaceSwitcher, an enemy above it.
-        if let Some((g, h)) = self.holder_tilt {
-            let point = if pose.left {
-                rotate(FLIPPED, point)
-            } else {
-                point
-            };
-            let [x, y, z] = rotate(q, sized(point, self.scale));
-            // SpineAnimator.DoUpdateFaceSign (26B0B58-BBC) also mirrors x of the FaceSwitcher.
-            let ox = if pose.left { -ox } else { ox };
-            // SetupSkin (2B683CC): apply inverse(holder) × camera, then holder separately.
-            let tilt = [h * c - g * d, 0., 0., h * d + g * c];
-            rotate([g, 0., 0., h], rotate(tilt, [ox + x, oy + y, oz + z]))
-        } else {
-            let below = self.below.iter().rev().fold(point, |point, joint| {
-                let [mut x, y, z] = joint.at;
-                let turn = match joint.part {
-                    Hinge::Still => joint.rotation,
-                    // DoUpdateFaceSign 26B0A34 mirrors its x as well.
-                    Hinge::Face => {
-                        x = if pose.left { -x } else { x };
-                        q
-                    }
-                    Hinge::Skeleton if pose.left => FLIPPED,
-                    Hinge::Skeleton => [0., 0., 0., 1.],
-                };
-                let [a, b, c] = rotate(turn, sized(point, joint.scale));
-                [x + a, y + b, z + c]
-            });
-            // What the unit holds adds x and y.
-            let [x, y, z] = rotate([c, 0., 0., d], sized(below, self.scale));
-            [x, y, z + oz]
-        }
+        // Transform.set_rotation (2B683CC): the animator turns by inverse(holder) × camera, then its holder does.
+        let (at, [g, h]) = self.holder;
+        let tilt = [h * c - g * d, 0., 0., h * d + g * c];
+        let held = moved(rotate(tilt, sized(below, self.scale)), self.offset);
+        moved(rotate([g, 0., 0., h], held), at)
     }
 }
 
@@ -221,10 +209,9 @@ impl Graphic {
             scale: [1.; 3],
         };
         Self {
-            holder_tilt: None,
+            holder: ([0.; 3], [0., 1.]),
             offset: [0.; 3],
             scale,
-            roll: 0.,
             below: [Hinge::Face, Hinge::Skeleton].map(joint).into(),
         }
     }

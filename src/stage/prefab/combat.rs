@@ -41,7 +41,10 @@ pub(super) struct FighterData {
     pub(super) enemy_skills: Vec<Judged<EnemySkillPrefab>>,
     pub(super) graph: Option<std::result::Result<Graph, ReferenceError>>,
     graphic: Option<Graphic>,
-    holder_tilt: Option<(f32, f32)>,
+    /// [`animator::holding`] of its skin.
+    holder: Option<([f32; 3], [f32; 2])>,
+    /// The table that has it.
+    kind: Option<AssetKind>,
     facing: Option<Judged<Facing>>,
     pub(super) animations: Animations,
     skeletons: Vec<Skeleton>,
@@ -301,13 +304,12 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
         half_turn: Fp::from_float(time) / Fp::from(2),
     })
 }
-pub(super) const RESTS: Rule = Abilities("require no rotation, or the known roll about z");
-/// Whether a FaceSwitcher rests in a rotation that [`Graphic`] can turn: none, or the one roll that
-/// the skins have.
+pub(super) const RESTS: Rule = Abilities("require no rotation, or one too small for its cosine");
+/// Whether a FaceSwitcher or a skeleton rests in a rotation that [`Graphic`] can turn: none, or what the exports
+/// have left of a rounded one.
 pub(super) fn rests([x, y, z, w]: [u32; 4]) -> bool {
-    const ROLL: f32 = f32::from_bits(0xb305_3eb1);
     let [x, y, z, w] = [x, y, z, w].map(f32::from_bits);
-    [x, y, w] == [0., 0., 1.] && (z == 0. || z == ROLL)
+    [x, w] == [0., 1.] && y.abs() < 1e-7 && z.abs() < 1e-7
 }
 
 /// BuildCondition is evaluated against the current tile at deployment, not at replay decode.
@@ -409,7 +411,9 @@ fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Deployment> {
 }
 
 impl FighterData {
-    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, character: bool) {
+    pub(super) fn unit(&mut self, h: &Hierarchy<'_>, graph: &Graph, kind: AssetKind) {
+        self.kind = Some(kind);
+        let character = kind != AssetKind::Enemy;
         if !character {
             self.enemy = Some(Faults::read(|f| enemy::read(f, h)));
         } else {
@@ -479,7 +483,7 @@ impl FighterData {
         }
         self.check(|this, f| {
             // What this lacks it has reported.
-            let _ = this.body(f, h);
+            let _ = this.body(f, h, kind == AssetKind::Token);
             let rule = Data("require at least one mode");
             f.check(!graph.modes.is_empty(), "_modes", rule);
             let class = this.enemy.as_ref().and_then(|own| own.as_ref().ok());
@@ -521,7 +525,7 @@ impl FighterData {
         self.invalid.extend(checked.err().unwrap_or_default());
     }
 
-    fn body(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<()> {
+    fn body(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, token: bool) -> Checked<()> {
         let mut root = h.components.values().filter(|c| c.owner == 0);
         let basic = root.find_map(|c| match &c.kind {
             Kind::BasicCharacter {
@@ -531,9 +535,6 @@ impl FighterData {
             } => Some((c, *name, class, *refund)),
             _ => None,
         });
-        let token = basic
-            .as_ref()
-            .is_some_and(|(_, _, class, _)| class.token_data().is_some());
         // Character.OnAwake 2B69150 and Enemy._InitPhysics 2B8C910 both take the first collider,
         // not the first circle. Only a circle supplies a radius.
         let mut colliders = h.components.values().filter(|c| c.owner == 0);
@@ -573,22 +574,15 @@ impl FighterData {
             let rule = Abilities("require an object that turns with the operator");
             let turns = !c.data.empty(turned);
             f.check(token || turns, turned, rule);
-            let holder = c.data.get("_skinHolder");
-            let holder = holder
-                .and_then(|holder| holder.target(&h.ids))
-                .ok()
-                .flatten();
-            let holder = holder.and_then(|holder| h.components.get(&holder));
             // 2B69108 uses the unit's own transform for a null skin holder.
-            let holder = holder
-                .map(|c| c.owner)
-                .or_else(|| self.local_graphic.then_some(c.owner));
-            self.holder_tilt = holder.map(|holder| {
-                let [x, .., w] = h.nodes[holder].rotation;
-                (f32::from_bits(x), f32::from_bits(w))
+            let holder = c.data.get("_skinHolder").and_then(|own| own.target(&h.ids));
+            let holder = holder.map(|k| {
+                k.and_then(|k| h.components.get(&k))
+                    .map_or(c.owner, |c| c.owner)
             });
-            let rule = Abilities("require a character graphic holder");
-            f.check(self.holder_tilt.is_some(), "_skinHolder", rule);
+            self.holder = holder.ok().and_then(|node| animator::holding(h, node));
+            let rule = Abilities("require a character graphic holder that turns only about x");
+            f.check(self.holder.is_some(), "_skinHolder", rule);
             self.deployment = deployment(f, &c.data)?;
             if c.data.declares("_willBuildOverlapBuffSource") {
                 let mut fields = Raw(f, &c.data);
@@ -688,38 +682,29 @@ impl FighterData {
                 return;
             }
         }
-        if skin || self.local_graphic {
-            let node = if skin { switcher(h) } else { turning(h) };
-            self.graphic = node.map(|c| {
-                let n = &h.nodes[c.owner];
-                Graphic {
-                    holder_tilt: self.holder_tilt,
-                    offset: n.position.map(f32::from_bits),
-                    scale: n.scale.map(f32::from_bits),
-                    roll: if skin {
-                        f32::from_bits(n.rotation[2])
-                    } else {
-                        0.
-                    },
-                    below: [].into(),
-                }
-            });
-            return;
-        }
-        let Some(own) = turning(h).filter(|c| c.name == ANIMATORS[0]) else {
+        let enemy = root_enemy(h);
+        let Some(own) = turning(h).filter(|c| !enemy || c.name == ANIMATORS[0]) else {
             return;
         };
-        match Faults::read(|f| animator::spine(f, h, own)) {
-            Ok(mut spine) => {
-                // SingleSpineAnimator.Init 26B3D54–78 assigns its own transform, not the skeleton.
-                let muzzle = own.data.get("_muzzleTransform").and_then(|v| v.pointer());
-                if matches!(muzzle, Ok((0, 0))) && self.animations.fixed[2].is_none() {
-                    self.animations.fixed[2] = Some([[0.; 3]; 2]);
-                    let frame = Graphic {
-                        below: [].into(),
-                        ..spine.graphic.clone()
-                    };
-                    spine.elsewhere.push((MountKind(2), Some(frame)));
+        let holder = if enemy {
+            Some(([0.; 3], [0., 1.]))
+        } else if skin || self.trap_skin.is_some() {
+            self.holder
+        } else {
+            h.nodes[own.owner]
+                .parent
+                .and_then(|n| animator::holding(h, n))
+        };
+        let read = Faults::read(|f| {
+            let rule = Abilities("require an animator whose holder turns only about x");
+            let holder = holder.ok_or_else(|| f.reject("_animator", rule))?;
+            animator::spine(f, h, own, holder)
+        });
+        match read {
+            Ok(spine) => {
+                for kind in spine.bare {
+                    let fixed = &mut self.animations.fixed[usize::from(kind.0)];
+                    fixed.get_or_insert([[0.; 3]; 2]);
                 }
                 self.graphic = Some(spine.graphic);
                 self.animations.elsewhere = spine.elsewhere;
@@ -806,12 +791,7 @@ impl FighterData {
     }
 
     pub(super) fn has_faces(&self) -> bool {
-        let required = if self.animations.three.is_some() {
-            3
-        } else {
-            2
-        };
-        self.skeletons.len() == required
+        self.skeletons.len() == self.animations.faces.map_or(0, <[_]>::len)
             && self.skeletons.iter().enumerate().all(|(i, s)| {
                 s.file == 0 && s.loaded && self.skeletons[..i].iter().all(|p| p.asset != s.asset)
             })
@@ -819,17 +799,8 @@ impl FighterData {
 
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
         let one = |c: &Component<'_>, field| c.data.bits(field).ok() == Some(1f32.to_bits());
-        let three = turning(h).filter(|c| c.name == ANIMATORS[2]);
-        let skeleton = |c: &Component<'_>, key| {
-            c.data
-                .get(key)
-                .ok()?
-                .get("skeleton")
-                .ok()?
-                .target(&h.ids)
-                .ok()?
-        };
-        let order = three.map(|c| ["_front", "_back", "_down"].map(|key| skeleton(c, key)));
+        let faces = turning(h).map(|c| Faults::read(|f| animator::faces(f, h, c)));
+        let faces = faces.and_then(|faces| faces.ok()).unwrap_or_default();
         let mut skeletons = Vec::new();
         for (&idx, c) in &h.components {
             if let Kind::Skeleton(file, asset) = c.kind {
@@ -849,15 +820,9 @@ impl FighterData {
                 ));
             }
             if ANIMATORS.contains(&c.name) {
-                let scale = "_spineScale";
-                f.check(one(c, scale), scale, Abilities("require scale 1"));
                 if self.local_graphic && c.name == ANIMATORS[0] && self.animations.faces.is_none() {
                     self.animations.local_spine = true;
                     self.animations.faces = Some(&["Default"]);
-                    match animator::single(f, h, c) {
-                        Ok(points) => self.animations.fixed = points.map(|p| p.map(|v| [v; 2])),
-                        Err(_) => return,
-                    }
                 }
                 if c.name == ANIMATORS[2] {
                     let Ok(rules) = super::animation::Three::read(&mut Raw(f, &c.data)) else {
@@ -884,30 +849,18 @@ impl FighterData {
                 c.data.close(own);
             }
         }
-        if let Some(order) = order {
-            f.check(
-                order
+        skeletons.sort_by_key(|(i, _)| faces.iter().position(|(k, _)| k == i));
+        if let (Some(c), true) = (turning(h), skin && !self.down_attacks.is_empty()) {
+            if c.name == ANIMATORS[1]
+                && skeletons
                     .iter()
-                    .all(|k| skeletons.iter().any(|(i, _)| Some(*i) == *k)),
-                "_down",
-                Data("require three local skeletons"),
-            );
-            skeletons.sort_by_key(|(i, _)| order.iter().position(|k| *k == Some(*i)));
-        }
-        if let (Some(c), [(front, _), (back, _)]) = (turning(h), skeletons.as_slice()) {
-            if skin
-                && !self.down_attacks.is_empty()
-                && c.name == ANIMATORS[1]
-                && skeleton(c, "_front") == Some(*front)
-                && skeleton(c, "_back") == Some(*back)
+                    .map(|(i, _)| i)
+                    .eq(faces.iter().map(|(k, _)| k))
             {
                 self.down_skin = Some(c.data.field.file.into());
             }
         }
         self.skeletons.extend(skeletons.into_iter().map(|(_, s)| s));
-        let switcher = switcher(h).filter(|_| skin);
-        let rests = switcher.is_none_or(|c| rests(h.nodes[c.owner].rotation));
-        f.check(rests, "FaceSwitcher.m_LocalRotation", RESTS);
     }
 }
 fn read_mode(
@@ -1092,8 +1045,16 @@ impl PrefabData {
     pub(in crate::stage) fn deployment(&self, key: &str) -> Deployment {
         self.fighter(key).deployment.clone()
     }
+    /// 279DD78: the card of a token whose class is not Token keeps the values of its constructor.
     pub(in crate::stage) fn token(&self, key: &str) -> Option<TokenData> {
-        self.class(key).1.token_data().cloned()
+        let token = self.fighter(key).kind == Some(AssetKind::Token);
+        token.then(|| {
+            self.class(key)
+                .1
+                .token_data()
+                .cloned()
+                .unwrap_or(crate::parts::unit::PLAIN)
+        })
     }
 
     /// `_blockMode` and `_ignoreBlockMode` of an operator.
@@ -1775,4 +1736,77 @@ fn a_second_skeleton_does_not_borrow_a_front_only_muzzle() {
         turn: None,
     };
     assert_eq!(down.mounts[&MountKind(2)].point(0., back, false), None);
+}
+
+/// GetMountPoint 26B45C0 and 26A5630, PoolManager.Allocate 4A0279C. The points were worked out apart from this
+/// reader, in double precision, from the links of each prefab and its bake record.
+#[test]
+fn mounted_points_go_through_the_nodes_of_devices_and_of_single_faces() {
+    let pose = crate::entity::Pose {
+        left: false,
+        back: false,
+        turn: None,
+    };
+    for (key, clip, points) in [
+        // The prefab of a device has its own animator, below a holder that is turned or not.
+        (
+            "token_10005_mgllan_drone2",
+            "Attack",
+            [(1, [0., 0.4662, -0.5846]), (2, [0.0006, 0.4368, -0.5677])],
+        ),
+        (
+            "token_10000_silent_healrb",
+            "Idle",
+            [(0, [0., -0.1886, -0.2066]), (1, [0., 0.435, -0.5666])],
+        ),
+        // Its class is Character.
+        (
+            "token_10003_cgbird_bird",
+            "Default",
+            [(1, [0., 0.2323, -0.2496]), (3, [0., 0.6298, -0.4791])],
+        ),
+        (
+            "token_10022_kazema_shadow",
+            "Attack",
+            [(1, [0., 0.2323, -0.2496]), (3, [0., 0.7467, -0.5466])],
+        ),
+        // The skin of an operator with one face.
+        (
+            "char_101_sora",
+            "Idle",
+            [(1, [-0.03, 0.2323, -0.2496]), (3, [-0.03, 0.7467, -0.5466])],
+        ),
+        (
+            "char_4045_heidi",
+            "Default",
+            [(3, [0., 0.7467, -0.5466]), (5, [0.2057, 0.341, -0.3123])],
+        ),
+    ] {
+        let clips = shipped::Shipped::clips(key);
+        for (kind, expected) in points {
+            let mount = &clips.0[clip].mounts[&MountKind(kind)];
+            let point = mount
+                .point(0., pose, false)
+                .unwrap()
+                .map(crate::math::round4);
+            assert_eq!(point, expected, "{key} {clip} {kind}");
+        }
+    }
+}
+
+/// Character.isToken 2B5B8E8 asks the character table, and TokenCard.OnFetchDataFromPrefab 279DD78 a component of
+/// class Token. A device of class Character keeps the values of the constructor (279CDD0).
+#[test]
+fn a_device_of_class_character_has_the_card_of_a_token() {
+    let p = &*shipped::LEVEL_INPUTS;
+    let own = p.token("token_10003_cgbird_bird").unwrap();
+    assert_eq!(
+        (own.side, own.category, own.initial),
+        (BattleSide::Ally, 1, 1)
+    );
+    assert!(matches!(own.policy, crate::entity::card::Policy::Default));
+    assert!(!own.no_tile_buff && !own.recharge_once && !own.trap);
+    // Of class Token, with values of its own.
+    assert!(p.token("token_10005_mgllan_drone2").is_some());
+    assert!(p.token("char_101_sora").is_none());
 }

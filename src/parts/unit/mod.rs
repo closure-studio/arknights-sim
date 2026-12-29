@@ -18,6 +18,7 @@ use crate::engine::UnitClass;
 use crate::read::{Fields, Result};
 use bounce::Bounce;
 use character::CharacterClass;
+pub(crate) use device::PLAIN;
 use enemy::EnemyClass;
 use followers::{Follower, ObjectFollower};
 use football::Football;

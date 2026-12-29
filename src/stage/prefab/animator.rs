@@ -100,84 +100,160 @@ pub(super) fn holder(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) -> Checked<
     within(h, 0, node).ok_or_else(|| f.reject("_animator", Data("require it below the root")))
 }
 
-/// What a SingleSpineAnimator places: its skeleton and the mount points beside it, and those that hang elsewhere. The
-/// parent of a mount point is that of its baked one (2706B3C). A point that hangs above the animator has `None`, as no
-/// bake record can place it.
+/// The node that holds the animator of a character and turns only about x: where it is, and x and w of its
+/// rotation. The root of a character is neither turned nor scaled.
+pub(super) fn holding(h: &Hierarchy<'_>, node: usize) -> Option<([f32; 3], [f32; 2])> {
+    let mut nodes = h.chain(node).take_while(|&n| n != 0);
+    let Some(own) = nodes.next().map(|n| joint(h, n, Hinge::Still)) else {
+        return Some(([0.; 3], [0., 1.]));
+    };
+    let [x, y, z, w] = own.rotation;
+    // As in `RESTS`: what the exports have left of a rounded rotation.
+    let about_x = y.abs() < 1e-7 && z.abs() < 1e-7;
+    let plain = nodes.next().is_none() && about_x && own.scale == [1.; 3];
+    plain.then_some((own.at, [x, w]))
+}
+
+/// What an animator places: its skeletons and the mount points beside them, and those that hang elsewhere. The
+/// parent of a mount point is that of its baked one (2706B3C). A point that hangs above the animator, or elsewhere
+/// for another face, has `None`, as no bake record can place it.
 pub(super) struct Spine {
     pub graphic: Graphic,
     pub elsewhere: Vec<(MountKind, Option<Graphic>)>,
+    /// The points without a node, which no bake record has. They are where their frame is.
+    pub bare: Vec<MountKind>,
 }
 
-pub(super) fn spine(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Spine> {
-    let node = |field: &'static str| {
-        let own = named(f, h, c, field)?;
-        own.ok_or_else(|| f.reject(field, Data("require one of this prefab")))
+/// The points of GetMountPoint (26B45C0, 26A5630) that a bake record has beside the foot, on a SingleSpineAnimator
+/// and in each face of another animator.
+const POINTS: [(u8, &str, &str); 5] = [
+    (1, "_hitTransform", "hitTransform"),
+    (2, "_muzzleTransform", "muzzlaTransform"),
+    (3, "_headTransform", "headTransform"),
+    (5, "_specialPoint0", "specialPoint0"),
+    (6, "_specialPoint1", "specialPoint1"),
+];
+
+/// The skeleton of a face, by its component, and the nodes of [`POINTS`].
+pub(super) type Face = (usize, [Option<usize>; POINTS.len()]);
+
+pub(super) fn faces(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Vec<Face>> {
+    let read = |d: &Slot<'_, '_>, field: &'static str| {
+        let own = d.get(field).and_then(|own| own.target(&h.ids));
+        own.map_err(|_| f.reject(field, Data("require a node or null")))
     };
-    let Kind::SingleSpineAnimator { skeleton } = c.kind else {
-        return Err(f.reject("_animator", Enemies("no reader of this animator")));
+    let face = |d: &Slot<'_, '_>, skeleton, single| -> Checked<Face> {
+        let rule = Data("require one of this prefab");
+        let own = read(d, skeleton)?.ok_or_else(|| f.reject(skeleton, rule))?;
+        let mut points = [None; POINTS.len()];
+        for (point, (_, own, each)) in points.iter_mut().zip(POINTS) {
+            let node = read(d, if single { own } else { each })?;
+            *point = node.and_then(|k| h.components.get(&k)).map(|c| c.owner);
+        }
+        Ok((own, points))
     };
-    let skeleton = skeleton.and_then(|own| h.components.get(&own));
-    let rule = Data("require one of this prefab");
-    let skeleton = skeleton.ok_or_else(|| f.reject("_skeleton", rule))?.owner;
-    let face = node("_faceSwitcher")?;
-    f.check(
-        rests(h.nodes[face].rotation),
-        "_faceSwitcher m_LocalRotation",
-        RESTS,
-    );
-    // GetMountPoint 26B45C0 of those that a bake record has.
-    let fields = [
-        (1, "_hitTransform"),
-        (2, "_muzzleTransform"),
-        (3, "_headTransform"),
-        (5, "_specialPoint0"),
-        (6, "_specialPoint1"),
-    ];
-    let upright = joint(h, skeleton, Hinge::Skeleton).rotation;
+    let sides: &[&'static str] = match short(c.name) {
+        "SingleSpineAnimator" => return Ok(vec![face(&c.data, "_skeleton", true)?]),
+        "CharacterAnimator" => &["_front", "_back"],
+        "ThreeFaceAnimator" => &["_front", "_back", "_down"],
+        _ => return Err(f.reject("_animator", Abilities("no reader of this animator"))),
+    };
+    every(sides.iter().map(|side| {
+        let own = c
+            .data
+            .get(side)
+            .map_err(|_| f.reject(side, Data("require a face")))?;
+        face(&own, "skeleton", false)
+    }))
+}
+
+pub(super) fn spine(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    c: &Component<'_>,
+    holder: ([f32; 3], [f32; 2]),
+) -> Checked<Spine> {
+    let faces = faces(f, h, c)?;
+    let single = faces.len() == 1;
+    let enemy = super::combat::root_enemy(h);
+    let switcher = named(f, h, c, "_faceSwitcher")?;
+    if enemy && switcher.is_none() {
+        return Err(f.reject("_faceSwitcher", Data("require one of this prefab")));
+    }
+    let rested = switcher.is_none_or(|n| rests(h.nodes[n].rotation));
+    f.check(rested, "_faceSwitcher m_LocalRotation", RESTS);
     // DoUpdateFaceSign replaces its angle about y.
-    let rule = Enemies("require no rotation but about its y axis");
-    f.check(
-        [upright[0], upright[2]] == [0.; 2],
-        "_skeleton m_LocalRotation",
-        rule,
-    );
+    let nodes: Vec<_> = faces.iter().map(|(k, _)| h.components[k].owner).collect();
+    for &skeleton in &nodes {
+        let [x, _, z, _] = h.nodes[skeleton].rotation;
+        f.check(
+            rests([x, 0, z, 1f32.to_bits()]),
+            "_skeleton m_LocalRotation",
+            RESTS,
+        );
+    }
     let own = joint(h, c.owner, Hinge::Still);
+    // What an enemy holds adds x and y.
+    let offset = if enemy { [0., 0., own.at[2]] } else { own.at };
     let frame = |down: usize| {
-        let nodes: Vec<_> = h.chain(down).take_while(|&n| n != c.owner).collect();
-        let below = h.chain(down).any(|n| n == c.owner);
+        let mut below: Vec<_> = h.chain(down).take_while(|&n| n != c.owner).collect();
+        below.reverse();
         let part = |n| match n {
-            n if n == face => Hinge::Face,
-            n if n == skeleton => Hinge::Skeleton,
+            n if Some(n) == switcher => Hinge::Face,
+            n if nodes.contains(&n) => Hinge::Skeleton,
             _ => Hinge::Still,
         };
-        below.then(|| Graphic {
-            holder_tilt: None,
-            offset: own.at,
+        h.chain(down).any(|n| n == c.owner).then(|| Graphic {
+            holder,
+            offset,
             scale: own.scale,
-            roll: f32::from_bits(h.nodes[face].rotation[2]),
-            below: nodes
-                .into_iter()
-                .rev()
-                .map(|n| joint(h, n, part(n)))
-                .collect(),
+            below: below.into_iter().map(|n| joint(h, n, part(n))).collect(),
         })
     };
-    let missing = || f.reject("_skeleton", Data("require it below the animator"));
-    let mut elsewhere = Vec::new();
-    for (kind, field) in fields {
-        let point = if c.data.declares(field) {
-            named(f, h, c, field)?
-        } else {
-            None
-        };
-        let parent = point.and_then(|point| h.nodes[point].parent);
-        if let Some(parent) = parent.filter(|&parent| parent != skeleton) {
-            elsewhere.push((MountKind(kind), frame(parent)));
+    let shared = |mut frames: Vec<Option<Graphic>>| {
+        let first = frames.pop()?;
+        first.filter(|own| frames.iter().all(|f| f.as_ref() == Some(own)))
+    };
+    let missing = || {
+        f.reject(
+            "_skeleton",
+            Data("require it below the animator, alike for each face"),
+        )
+    };
+    let graphic = shared(nodes.iter().map(|&n| frame(n)).collect()).ok_or_else(missing)?;
+    let parent = |n: usize| h.nodes[n].parent.expect("below the root");
+    let (mut elsewhere, mut bare) = (Vec::new(), Vec::new());
+    // The foot is the skeleton itself.
+    if nodes
+        .iter()
+        .any(|&n| joint(h, n, Hinge::Skeleton).at != [0.; 3])
+    {
+        let feet = nodes.iter().map(|&n| frame(parent(n))).collect();
+        elsewhere.push((MountKind(0), shared(feet)));
+    }
+    for (i, (kind, ..)) in POINTS.into_iter().enumerate() {
+        let kind = MountKind(kind);
+        let named = faces.iter().zip(&nodes);
+        let named =
+            named.filter_map(|((_, points), &skeleton)| Some((parent(points[i]?), skeleton)));
+        let named: Vec<_> = named.collect();
+        if named.is_empty() && kind.0 <= 3 {
+            // SingleSpineAnimator.Init 26B3C58 takes itself for the first two; the other getters ask for the foot.
+            if single && kind.0 < 3 {
+                elsewhere.push((kind, frame(c.owner)));
+            }
+            bare.push(kind);
+        } else if named.iter().any(|(own, skeleton)| own != skeleton) {
+            elsewhere.push((
+                kind,
+                shared(named.iter().map(|&(own, _)| frame(own)).collect()),
+            ));
         }
     }
     Ok(Spine {
-        graphic: frame(skeleton).ok_or_else(missing)?,
+        graphic,
         elsewhere,
+        bare,
     })
 }
 
@@ -216,22 +292,6 @@ fn empty(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points
         None,
         at("_specialPoint0", None)?,
         at("_specialPoint1", None)?,
-    ])
-}
-
-// SingleSpineAnimator 26B33D8–26B35FC: null named mounts use the skeleton foot.
-pub(super) fn single(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points> {
-    let foot = named(f, h, c, "_skeleton")?;
-    let at = |node: Option<usize>| node.and_then(|n| placed(h, c.owner, n));
-    let point = |field| Ok(at(named(f, h, c, field)?.or(foot)));
-    Ok([
-        at(foot),
-        point("_hitTransform")?,
-        point("_muzzleTransform")?,
-        point("_headTransform")?,
-        None,
-        at(named(f, h, c, "_specialPoint0")?),
-        at(named(f, h, c, "_specialPoint1")?),
     ])
 }
 

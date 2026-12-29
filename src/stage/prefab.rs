@@ -547,7 +547,7 @@ impl PrefabData {
                     }
                     let mut bundle = record.bundle.as_deref();
                     tree = colliders::Tree::read(&h, key, kind, Some(&graph)).map_err(fail)?;
-                    fighter.unit(&h, &graph, kind != Enemy);
+                    fighter.unit(&h, &graph, kind);
                     if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
                         fighter.graphic(&h, false, self, bundle);
                     }
@@ -562,13 +562,11 @@ impl PrefabData {
                             bundle = source.bundle.as_deref();
                             let mut h = hierarchy(&source.file, &data.value, &self.schema, &seen)
                                 .map_err(fail)?;
-                            if fighter.trap_skin.is_some() {
-                                // MapDependentTrap._TryLoadSkin 2BB5080 → Misc.Reset 9A1305C.
-                                let root = &mut h.nodes[0];
-                                root.position = [0; 3];
-                                root.rotation = [0, 0, 0, 1f32.to_bits()];
-                                root.scale = [1f32.to_bits(); 3];
-                            }
+                            // PoolManager.Allocate 4A0279C, MapDependentTrap._TryLoadSkin 2BB5080 → 9A1305C.
+                            let root = &mut h.nodes[0];
+                            root.position = [0; 3];
+                            root.rotation = [0, 0, 0, 1f32.to_bits()];
+                            root.scale = [1f32.to_bits(); 3];
                             fighter.graphic(&h, kind == Character, self, bundle);
                         }
                     }
@@ -669,7 +667,7 @@ impl PrefabData {
             Ok(())
         } else {
             Err(self.missing_skeletons(log, id).unwrap_or_else(|| {
-                let rule = "require two distinct local spine faces with unique pathIDs";
+                let rule = "require a distinct local spine with a unique pathID for each face";
                 log.refuse(&self.manifest, skin, Abilities(rule))
             }))
         }
@@ -1316,9 +1314,7 @@ pub(super) enum Kind<'a> {
         size: [u32; 2],
         direction: i32,
     },
-    SingleSpineAnimator {
-        skeleton: Option<usize>,
-    },
+    SingleSpineAnimator,
     Tile {
         class: crate::parts::tile::New,
         key: &'a str,
@@ -1409,7 +1405,7 @@ struct PrefabObject<'a> {
 }
 
 impl<'a> PrefabObject<'a> {
-    fn kind(&self, ids: &HashMap<i64, usize>) -> Result<Kind<'a>> {
+    fn kind(&self) -> Result<Kind<'a>> {
         let d = &self.data;
         if let Some(unit) = self.unit()? {
             return Ok(unit);
@@ -1446,9 +1442,7 @@ impl<'a> PrefabObject<'a> {
                 size: d.get("m_Size")?.vector(["x", "y"])?,
                 direction: d.get("m_Direction")?.typed("int")?.int()?,
             },
-            "Torappu.Battle.SingleSpineAnimator" => Kind::SingleSpineAnimator {
-                skeleton: d.get("_skeleton")?.target(ids)?,
-            },
+            "Torappu.Battle.SingleSpineAnimator" => Kind::SingleSpineAnimator,
             name => match TILES.iter().find(|(own, _)| *own == name) {
                 Some((_, class)) => Kind::Tile {
                     class: *class,
@@ -1656,7 +1650,7 @@ fn hierarchy<'a>(
             mono: c.mono,
             owner,
             data: c.data.clone(),
-            kind: c.kind(&ids)?,
+            kind: c.kind()?,
         };
         components.insert(key, component);
     }

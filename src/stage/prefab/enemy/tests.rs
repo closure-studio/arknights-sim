@@ -190,7 +190,7 @@ fn a_point_goes_through_the_nodes_of_its_animator() {
             let own = all
                 .find(|c| short(c.name) == "SingleSpineAnimator")
                 .unwrap();
-            spine(f, h, own)
+            spine(f, h, own, ([0.; 3], [0., 1.]))
         };
         within(record, read).unwrap()
     };
@@ -204,8 +204,16 @@ fn a_point_goes_through_the_nodes_of_its_animator() {
         round4(x)
     };
     let sides = |own: &Spine| [false, true].map(|left| at(&own.graphic, left, [1., 0., 0.]));
+    // Beside the points without a node, which take that of the animator.
+    let apart = |own: Spine| {
+        let named = own.elsewhere.into_iter();
+        named
+            .filter(|(kind, _)| !own.bare.contains(kind))
+            .collect::<Vec<_>>()
+    };
     let plain = graphic(|_| {});
-    assert_eq!((sides(&plain), plain.elsewhere.len()), ([0.24, -0.24], 0));
+    assert_eq!(sides(&plain), [0.24, -0.24]);
+    assert_eq!(apart(graphic(|_| {})).len(), 0);
     // By its link and not by its name.
     let named = graphic(|r| r[SKELETON - 1][2][2] = json!("Front"));
     assert_eq!(sides(&named), [0.24, -0.24]);
@@ -223,7 +231,7 @@ fn a_point_goes_through_the_nodes_of_its_animator() {
     let inside = graphic(|r| r[SKELETON][2][POSITION] = bits([0.5, 0., 0.]));
     assert_eq!(sides(&inside), [0.36, -0.12]);
     // A point beside the skeleton does not turn with it.
-    let apart = graphic(|r| {
+    let beside = graphic(|r| {
         let id = r[HIT][0].clone();
         r[HIT][2][5] = json!([0, r[GRAPHIC][0]]);
         let left = r[SKELETON][2][4].as_array_mut().unwrap();
@@ -233,8 +241,9 @@ fn a_point_goes_through_the_nodes_of_its_animator() {
             .unwrap()
             .push(json!([0, id]));
     });
-    let [(kind, Some(own))] = &apart.elsewhere[..] else {
-        panic!("{:?}", apart.elsewhere);
+    let beside = apart(beside);
+    let [(kind, Some(own))] = &beside[..] else {
+        panic!("{beside:?}");
     };
     assert_eq!(*kind, MountKind::HIT);
     assert_eq!(

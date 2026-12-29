@@ -214,11 +214,11 @@ fn stand(
     if animator::is_still(animator) {
         return Ok(((x, y), None));
     }
-    let Kind::SingleSpineAnimator { .. } = animator.kind else {
+    let Kind::SingleSpineAnimator = animator.kind else {
         return Err(shape());
     };
     let own = &f.below(&format!("{}.", short(animator.name)));
-    let graphic = animator::spine(own, h, animator)?.graphic;
+    let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]))?.graphic;
     let soles = [false, true].map(|left| {
         let pose = Pose {
             left,
