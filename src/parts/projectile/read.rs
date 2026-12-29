@@ -547,19 +547,37 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
             ("_finishIfNoTarget", 0),
         ],
     );
-    r.unset(
-        Projectiles,
-        &["_rangeToLoad", "_freeJumpValidator", "_atkScaleUpValidator"],
-    );
+    r.unset(Projectiles, &["_freeJumpValidator", "_atkScaleUpValidator"]);
+    let mut own = r.choice(false)?;
+    r.below("_rangeToLoad", &mut |ptr| {
+        let file = ptr.whole("m_FileID")?;
+        let path = ptr.wide("m_PathID")?;
+        let range = own.search.as_ref().and_then(|s| s.range.as_ref());
+        if file != 0 || path != 0 && range.is_none_or(|r| r.path != path) {
+            return Err(ptr.reject(
+                "m_PathID",
+                Projectiles("require the selector's own range or null"),
+            ));
+        }
+        // 2E9E6A0: the chain's own reset always applies range_scale.
+        if path != 0 {
+            if own.resets_range {
+                return Err(ptr.reject("m_PathID", Projectiles("require only one range reset")));
+            }
+            own.resets_range = true;
+            own.ignores_scale = false;
+        }
+        Ok(())
+    })?;
     r.ignore(
         Unused::Battle,
         &["_playChainEffectAndAudioAfterSelectTarget"],
     );
-    let chain = selector::Chain {
+    let kind = selector::Chain {
         factor: r.real("_atkScale")?,
         prefix: r.truth("_useChainPrefix")?,
     };
-    r.selects(chain, false)
+    Ok(Arc::new(Selected { own, kind }))
 }
 
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {

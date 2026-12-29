@@ -69,6 +69,40 @@ fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     Some(Weights { prior, weight })
 }
 
+pub(in crate::parts) fn hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).hp)
+}
+pub(in crate::parts) fn hp_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, b.unit(id).hp)
+}
+pub(in crate::parts) fn max_hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).max_hp())
+}
+pub(in crate::parts) fn hp_ratio_des(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, -hp_ratio(b, id))
+}
+
+/// 2B058D8: the cross product also vanishes behind the owner.
+pub(in crate::parts) fn on_axis(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let owner = source.id?;
+    let (a, c) = (b.grid(owner), b.grid(id));
+    let (x, y) = (a.col - c.col, a.row - c.row);
+    let mut distance = x.abs() + y.abs();
+    let (dy, dx) = crate::stage::map::FOUR[b.unit(owner).direction as usize];
+    if dx * y == dy * x {
+        distance -= (10 + b.unit(id).taunt()) * 1000;
+    }
+    by_hatred(b, id, Fp::from(distance))
+}
+
 /// HATRED_DES 2B04A04.
 pub(in crate::parts) fn hatred_des(
     battle: &mut BattleController,

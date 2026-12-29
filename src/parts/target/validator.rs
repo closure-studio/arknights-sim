@@ -103,6 +103,49 @@ pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
     options(f, Arc::new(Plain))
 }
 
+#[derive(Debug)]
+struct InAttackRange;
+
+pub(in crate::parts) fn in_attack_range(f: &mut dyn Fields) -> Result<Validator> {
+    let validator = options(f, Arc::new(InAttackRange))?;
+    if validator.options.category != 2 {
+        return Err(f.reject(
+            "_targetOptions.targetCategory",
+            crate::read::Rule::Scope(
+                "require TRAP_OR_ITEM; multi-tile enemies need root sub-tiles",
+            ),
+        ));
+    }
+    Ok(validator)
+}
+impl ValidatorClass for InAttackRange {
+    // 2B4FE8C → 2BD1D88: mode zero, even when a different attack is active.
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let Some(owner) = owner.filter(|&o| b.is_character(o)) else {
+            return false;
+        };
+        let unit = b.unit(owner);
+        let key = unit
+            .modes
+            .first()
+            .filter(|m| m.trigger.is_some())
+            .and_then(|m| m.attack.as_ref())
+            .and_then(|a| b.ability(a).range.id.as_deref());
+        let Some(key) = key.filter(|k| b.game().is_some_and(|g| g.run.ranges.contains_key(*k)))
+        else {
+            return false;
+        };
+        b.footprint(key, b.grid(owner), unit.direction)
+            .contains(&b.grid(id))
+    }
+}
+
 /// 2B4F054: these are filter tags, not the profession or group tags of an operator.
 #[derive(Debug)]
 struct Tags {
