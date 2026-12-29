@@ -6,7 +6,7 @@ use crate::entity::{AbilityRef, EnemySkillSpec};
 use crate::stage::prefab::colliders::{Collider, Tree};
 pub(super) use order::{Change, Message};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 mod tests;
@@ -18,16 +18,30 @@ pub(super) struct Place {
     generation: u64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Stack {
     next: usize,
     free: Vec<Place>,
-    order: order::Order,
+    // Even a read-only target check can synchronize transforms. Clones must keep independent worlds.
+    order: Mutex<order::Order>,
+}
+
+impl Clone for Stack {
+    fn clone(&self) -> Self {
+        Self {
+            next: self.next,
+            free: self.free.clone(),
+            order: Mutex::new(self.order.lock().unwrap().clone()),
+        }
+    }
 }
 
 impl Stack {
+    fn order(&mut self) -> &mut order::Order {
+        self.order.get_mut().unwrap()
+    }
     fn take(&mut self) -> Place {
-        self.order.created();
+        self.order().created();
         if let Some(mut slot) = self.free.pop() {
             slot.generation += 1;
             return slot;
@@ -59,7 +73,7 @@ impl Fixture {
     }
     fn release(&mut self, stack: &mut Stack, send_exit: bool) {
         if let Some(place) = self.place.take() {
-            stack.order.remove(place.index, send_exit);
+            stack.order().remove(place.index, send_exit);
             stack.free.push(place);
         }
     }
@@ -178,7 +192,9 @@ impl Object {
         let live = self.live(node);
         // FetchCollidersByRangeId 2A94550: the setters on new live boxes rebuild them.
         if live && count > 0 {
-            stack.order.stir(Some((owner, self.tree.nodes[node].body)));
+            stack
+                .order()
+                .stir(Some((owner, self.tree.nodes[node].body)));
         }
         for _ in 0..count {
             let mut c = Fixture {
@@ -235,7 +251,6 @@ pub(in crate::engine) struct Places {
     stack: Stack,
     pools: BTreeMap<Arc<str>, Pool>,
     bodies: HashMap<InstanceId, Body>,
-    dirty: Vec<InstanceId>,
 }
 
 impl Places {
@@ -311,13 +326,13 @@ impl Places {
             },
         );
         for obj in self.bodies[&id].objects() {
-            self.stack.order.register(id, &obj.tree);
+            self.stack.order().register(id, &obj.tree);
         }
     }
     pub(in crate::engine) fn recycle(&mut self, id: InstanceId) {
         if let Some(body) = self.bodies.remove(&id) {
             for obj in body.objects() {
-                self.stack.order.unregister(id, &obj.tree);
+                self.stack.order().unregister(id, &obj.tree);
             }
             if let Some(skill) = body.skill {
                 self.give(skill);
@@ -343,7 +358,7 @@ impl Places {
         if let Some(&n) = mode.and_then(|m| body.main.tree.modes.get(m)) {
             obj.set(&mut self.stack, 0, body.main.live(n));
         }
-        self.stack.order.register(id, tree);
+        self.stack.order().register(id, tree);
         body.dynamics.push((a, mode, obj));
     }
     pub(super) fn remove_dynamic(&mut self, id: InstanceId, a: &AbilityRef) {
@@ -352,7 +367,7 @@ impl Places {
         };
         if let Some(i) = body.dynamics.iter().position(|d| &d.0 == a) {
             let (_, _, obj) = body.dynamics.remove(i);
-            self.stack.order.unregister(id, &obj.tree);
+            self.stack.order().unregister(id, &obj.tree);
             self.give(obj);
         }
     }

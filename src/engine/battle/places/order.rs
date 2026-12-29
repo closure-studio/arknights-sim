@@ -152,6 +152,7 @@ pub(super) struct Order {
     pairs: Vec<Pair>,
     pair_index: HashMap<Key, usize>,
     new_fixture: bool,
+    pub dirty: Vec<InstanceId>,
     pub messages: Vec<Message>,
     pub extra: Vec<(Toucher, u32, usize, Place)>,
 }
@@ -658,7 +659,7 @@ fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
         .clone();
     let i = b.places.colliders(id, path)[0].index;
     let (x, y) = b.ability_position(id);
-    let proxy = b.places.stack.order.leaves[i].proxy.unwrap();
+    let proxy = b.places.stack.order().leaves[i].proxy.unwrap();
     assert_eq!(proxy.center().0 - x, 3.5);
     let target = |ahead| Proxy {
         pose: Pose {
@@ -682,7 +683,35 @@ fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
     assert!(!tiles.iter().any(|t| t.center() == (x + 5., y)));
     let selector = b.mode_selector(id).unwrap();
     b.search_geometry(&selector, &range, (x, y)).unwrap();
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
+}
+
+#[test]
+fn a_bounds_check_syncs_a_pending_turn_before_the_next_step() {
+    let (mut b, id) = super::super::ability_component_tests::owner();
+    let selector = b.mode_selector(id).unwrap();
+    let r = b.selector(&selector).range.clone().unwrap();
+    let i = b.places.colliders(id, b.ranges.get(&r).path())[0].index;
+    for origin in [false, true] {
+        b.enter_contacts();
+        b.set_direction(id, (b.unit(id).direction + 1) % 4);
+        assert!(b.places.stack.order().leaves[i].fat.is_some());
+        let mut fork = b.clone();
+        b.point_in_range(&r, (2., 2.), origin);
+        assert!(b.places.stack.order().leaves[i].fat.is_none());
+        assert!(fork.places.stack.order().leaves[i].fat.is_some());
+    }
+}
+
+#[test]
+fn finding_tiles_at_another_position_rebuilds_the_boxes() {
+    let (mut b, id) = super::super::ability_component_tests::owner();
+    let selector = b.mode_selector(id).unwrap();
+    let r = b.selector(&selector).range.clone().unwrap();
+    let i = b.places.colliders(id, b.ranges.get(&r).path())[0].index;
+    b.enter_contacts();
+    b.find_tiles_in_range(&r, (3., 2.));
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
 }
 
 #[test]
@@ -700,16 +729,16 @@ fn a_physical_search_rebuilds_an_unwatched_range_only_out_of_pose() {
     b.set_direction(id, (direction + 1) % 4);
     b.set_direction(id, direction);
     b.search_range(&selector, (x, y)).unwrap();
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.search_range(&selector, (x + 1., y)).unwrap();
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
     assert_eq!(places, b.places.colliders(id, path));
     b.enter_contacts();
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.set_direction(id, (direction + 1) % 4);
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.sync_colliders();
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
 }
 
 #[test]
@@ -730,9 +759,9 @@ fn extending_a_box_rebuilds_it_as_soon_as_its_size_changes() {
     let places = b.places.colliders(id, path);
     let i = places[0].index;
     b.extend_range(&range, Fp::from_float(0.1), false);
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.extend_range(&range, Fp::from(2), false);
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
     assert_eq!(b.places.colliders(id, path), places);
 }
 
@@ -752,13 +781,13 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
     let root = b.places.root(one).unwrap().index;
     let mut key = [i, root];
     key.sort_unstable();
-    let order = &b.places.stack.order;
+    let order = b.places.stack.order();
     assert!(order.leaves[i].listeners.is_empty());
     assert!(order.pair_index.contains_key(&key));
     let opts = b.shot_options(id, enemies());
     b.shot_mut(id).position[2] += 1.;
     b.moved_colliders(id);
-    assert!(!b.places.stack.order.leaves[i].edges.is_empty());
+    assert!(!b.places.stack.order().leaves[i].edges.is_empty());
     b.find_around(
         id,
         &[Shape::Circle {
@@ -767,12 +796,12 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
         }],
         &opts,
     );
-    let order = &b.places.stack.order;
+    let order = b.places.stack.order();
     assert!(order.leaves[i].edges.is_empty());
     assert!(order.pair_index.contains_key(&key));
     b.enter_contacts();
     assert_eq!(b.places.part(id, 0)[0], p);
-    assert!(b.places.stack.order.pair_index.contains_key(&key));
+    assert!(b.places.stack.order().pair_index.contains_key(&key));
 }
 
 #[test]
@@ -802,7 +831,7 @@ fn a_numbered_selector_outside_the_range_list_still_holds_contacts() {
             .all(|r| b.ranges.get(r).path() != path)
     );
     let i = b.places.colliders(id, path)[0].index;
-    let leaf = &b.places.stack.order.leaves[i];
+    let leaf = &b.places.stack.order().leaves[i];
     let proxy = leaf.proxy.expect("the live selector occupies its leaf");
     assert_eq!(
         proxy.shape,
@@ -828,9 +857,9 @@ fn a_numbered_selector_outside_the_range_list_still_holds_contacts() {
     let selector = b.mode_selector(id).unwrap();
     for at in [(3., 2.), (4., 2.)] {
         b.search_geometry(&selector, &range, at).unwrap();
-        assert!(b.places.stack.order.leaves[i].fat.is_none());
+        assert!(b.places.stack.order().leaves[i].fat.is_none());
         b.enter_contacts();
-        assert!(b.places.stack.order.leaves[i].fat.is_some());
+        assert!(b.places.stack.order().leaves[i].fat.is_some());
     }
 }
 
@@ -898,12 +927,12 @@ fn leaving_a_wall_moves_the_last_sensor_pair_into_its_hole() {
             .filter(|i| roots.contains(i))
             .collect::<Vec<_>>()
     };
-    let mut before = order(&b.places.stack.order);
+    let mut before = order(b.places.stack.order());
     assert_eq!(before.len(), 2);
     b.set_position(pushed, (3., 2.));
     b.simulate_physics(dt);
     before.reverse();
-    assert_eq!(order(&b.places.stack.order), before);
+    assert_eq!(order(b.places.stack.order()), before);
 }
 
 #[test]

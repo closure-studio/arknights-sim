@@ -232,6 +232,17 @@ impl Range {
         let frame = self.frame(direction).0;
         self.shapes.iter().map(move |s| s.in_frame(frame))
     }
+    pub(crate) fn tiles(&self, battle: &BattleController, at: Vec2) -> Vec<GridPosition> {
+        let direction = battle.range_direction(self);
+        battle
+            .all_tiles()
+            .filter(|tile| {
+                let (x, y) = tile.center();
+                let point = turned_up((x - at.0, y - at.1), direction);
+                self.projected(direction).any(|shape| shape.contains(point))
+            })
+            .collect()
+    }
     /// [`RangeData::solid`].
     pub(crate) fn solid(&self) -> Option<i32> {
         self.data.solid
@@ -299,19 +310,15 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
         range
             .projected(direction)
+            .inspect(|shape| battle.sync_bounds(range, shape))
             .any(|shape| shape.contains(point))
     }
     /// FindTiles (slot 12) around `at`, in rows from the bottom: those whose centre is in a collider (2A9ACC0).
     fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
-        let direction = battle.range_direction(range);
-        let within = |tile: &GridPosition| {
-            let (x, y) = tile.center();
-            let point = turned_up((x - at.0, y - at.1), direction);
-            range
-                .projected(direction)
-                .any(|shape| shape.contains(point))
-        };
-        battle.all_tiles().filter(within).collect()
+        if !range.shapes.is_empty() {
+            battle.sync_search(range, at); // 2AB0740, 2A9AFD8
+        }
+        range.tiles(battle, at)
     }
 }
 
@@ -660,6 +667,7 @@ impl BattleController {
             let frame = own.query_frame(direction);
             return shapes
                 .iter()
+                .inspect(|shape| self.sync_bounds(own, shape))
                 .any(|shape| shape.in_frame(frame).contains(point));
         }
         own.data.class.holds(self, own, from, at)

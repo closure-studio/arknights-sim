@@ -37,11 +37,11 @@ impl super::Places {
     pub(in crate::engine::battle) fn map(&mut self, map: &crate::stage::map::TileMap) {
         use crate::entity::ObstacleKey;
         let (u, v) = map.anchor();
-        self.stack.order.anchor = (u, v);
+        self.stack.order().anchor = (u, v);
         let mut add = |key, center, size| {
             let index = self.stack.take().index;
             self.stack
-                .order
+                .order()
                 .wall(index, key, Shape::Box { center, size });
         };
         // Map.ImportData 296A668/740/824. Baked scene component order is not exported.
@@ -64,7 +64,7 @@ impl super::Places {
     ) {
         if let Some(body) = self.bodies.get(&id) {
             for ((p, ..), shape) in body.fixtures(range.path()).zip(range.projected(direction)) {
-                self.stack.order.reshape(p.index, shape);
+                self.stack.order().reshape(p.index, shape);
             }
         }
     }
@@ -87,13 +87,15 @@ impl BattleController {
         }
     }
     pub(crate) fn moved_colliders(&mut self, id: InstanceId) {
-        if !self.places.dirty.contains(&id) {
-            self.places.dirty.push(id);
+        let dirty = &mut self.places.stack.order().dirty;
+        if !dirty.contains(&id) {
+            dirty.push(id);
         }
     }
     // SyncTransforms 561264: compare against the pose of the fixture, not against the last setter.
-    pub(in crate::engine::battle) fn sync_colliders(&mut self) {
-        let mut dirty = std::mem::take(&mut self.places.dirty);
+    pub(crate) fn sync_colliders(&self) {
+        let mut order = self.places.stack.order.lock().unwrap();
+        let mut dirty = std::mem::take(&mut order.dirty);
         for id in dirty.drain(..) {
             if !self.places.bodies.contains_key(&id) {
                 continue;
@@ -103,7 +105,6 @@ impl BattleController {
                     continue;
                 }
                 let pose = self.shot_pose(id);
-                let order = &mut self.places.stack.order;
                 for (p, _, _) in self.places.bodies[&id].main.live_fixtures(0) {
                     if order.changed(p.index, pose) {
                         order.rebuild(p.index, None);
@@ -114,7 +115,6 @@ impl BattleController {
                     let r = self.ranges.get(&self.unit(id).ranges[i]);
                     let pose = self.range_pose(id, r);
                     let path = r.path();
-                    let order = &mut self.places.stack.order;
                     for (p, node, _) in self.places.bodies[&id].fixtures(path) {
                         if node.body.is_none() && order.turned(p.index, pose) {
                             order.rebuild(p.index, Some((id, None)));
@@ -123,9 +123,21 @@ impl BattleController {
                 }
             }
         }
-        self.places.dirty = dirty;
+        order.dirty = dirty;
     }
-    pub(in crate::engine::battle) fn sync_search(&mut self, range: &Range, at: Vec2) {
+    // SafeBounds 2A99D1C reads bounds only for an active box. Circles read the transform.
+    pub(in crate::engine::battle) fn sync_bounds(&self, range: &Range, shape: &Shape) {
+        if matches!(shape, Shape::Box { .. })
+            && range
+                .owner
+                .lock(self)
+                .and_then(|id| self.places.bodies.get(&id))
+                .is_some_and(|body| body.fixtures(range.path()).next().is_some())
+        {
+            self.sync_colliders();
+        }
+    }
+    pub(in crate::engine::battle) fn sync_search(&self, range: &Range, at: Vec2) {
         self.sync_colliders();
         let Some(id) = range.owner.lock(self) else {
             return;
@@ -137,22 +149,20 @@ impl BattleController {
         // 2AB0548/5B8: the query moves to z=0. Restoring it before Step finds no contacts to destroy.
         if let Some(body) = self.places.bodies.get(&id) {
             // A body on the range itself moves with the query; one above it does not.
+            let mut order = self.places.stack.order.lock().unwrap();
             for (p, node, on_parent) in body.fixtures(range.path()) {
                 if on_parent {
-                    self.places
-                        .stack
-                        .order
-                        .rebuild(p.index, Some((id, node.body)));
+                    order.rebuild(p.index, Some((id, node.body)));
                 }
             }
         }
     }
     pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.places.stack.order.messages)
+        std::mem::take(&mut self.places.stack.order().messages)
     }
     pub(in crate::engine) fn prepare_colliders(&mut self) {
         self.sync_colliders();
-        let mut order = std::mem::take(&mut self.places.stack.order);
+        let mut order = std::mem::take(self.places.stack.order());
         for (id, unit) in self.units() {
             let Some(body) = self.places.bodies.get(&id) else {
                 continue;
@@ -332,10 +342,10 @@ impl BattleController {
                 self.places.stack.free.push(order.extra.swap_remove(i).3);
             }
         }
-        self.places.stack.order = order;
+        *self.places.stack.order() = order;
     }
     pub(in crate::engine::battle) fn finish_colliders(&mut self, dt: f32) {
-        let mut order = std::mem::take(&mut self.places.stack.order);
+        let mut order = std::mem::take(self.places.stack.order());
         for (id, enemy) in self.enemies() {
             if enemy.solid().is_none() {
                 continue;
@@ -359,6 +369,6 @@ impl BattleController {
             }
         }
         order.finish(dt);
-        self.places.stack.order = order;
+        *self.places.stack.order() = order;
     }
 }

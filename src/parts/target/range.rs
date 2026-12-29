@@ -207,6 +207,13 @@ pub(in crate::parts) fn locate(_: &mut dyn Fields, own: Colliders) -> Result<Arc
 }
 
 impl RangeClass for Locate {
+    // 2AA629C calls FindTiles without moving the range first.
+    fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
+        if !range.shapes.is_empty() {
+            battle.sync_colliders();
+        }
+        range.tiles(battle, at)
+    }
     fn init(&self, range: &mut Range, _: &RangeOptions, _: &RangeTable) {
         range.shapes.clone_from(&self.0);
     }
