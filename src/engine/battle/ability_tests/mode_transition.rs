@@ -150,7 +150,7 @@ fn down_melee_checks_the_marker_only_after_handoff_and_replaces_the_queue_on_ree
 }
 
 #[test]
-fn down_melee_does_not_guess_a_reverse_mix_on_the_handoff_tick() {
+fn down_melee_uses_the_intro_as_source_on_the_handoff_tick() {
     let (mut b, id) = akkord(2);
     let attack = b.unit(id).modes[1].attack.clone().unwrap();
     assert!(b.cast_direct(&attack, None, true));
@@ -161,13 +161,11 @@ fn down_melee_does_not_guess_a_reverse_mix_on_the_handoff_tick() {
         }
         let mut reverse = b.clone();
         reverse.play_at_speed(id, "Attack", 1.).unwrap();
-        assert_eq!(reverse.game().unwrap().checked_result().is_err(), tick == 9);
-        if tick != 9 {
-            assert_eq!(
-                &*playing(&reverse, id).face.name,
-                if tick == 8 { "Attack" } else { "Skill_2_End" }
-            );
-        }
+        assert!(reverse.game().unwrap().checked_result().is_ok());
+        assert_eq!(
+            &*playing(&reverse, id).face.name,
+            if tick <= 9 { "Attack" } else { "Skill_2_End" }
+        );
     }
 }
 

@@ -65,7 +65,7 @@ impl BattleController {
         };
         // _TryGotoMixTarget 26B177C: a turn skips the rest of the transition.
         unit.stopped_bake = None;
-        if p.queued.is_some() {
+        if p.queued.is_some() || p.handoff_from.is_some() {
             p.start_queued(index, 0.);
             p.spine.apply(index, &p.clip, 0.);
             unit.mount_sample = Some(p.mount_sample());

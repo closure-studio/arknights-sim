@@ -642,6 +642,30 @@ fn a_front_intro_delays_the_attack_and_only_guards_the_missing_back() {
 }
 
 #[test]
+fn the_handoff_tick_still_has_the_intro_on_the_skeleton() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_2012_typhon");
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.play_at_speed(id, "Attack_Loop", 1.).unwrap();
+    let intro = &b.unit(id).playback.as_ref().unwrap().face;
+    assert_eq!(&*intro.name, "Attack_Begin");
+    b.tick_animation(id, intro.duration + 0.01);
+    let mut turned = b.clone();
+    let mut later = b.clone();
+    later.tick_animation(id, b.delta_play_time());
+    for (battle, expected) in [(&mut b, "Idle"), (&mut later, "Attack_End")] {
+        battle.play_at_speed(id, "Idle", 1.).unwrap();
+        assert_eq!(
+            &*battle.unit(id).playback.as_ref().unwrap().face.name,
+            expected
+        );
+    }
+    turned.face_to(id, (0., 1.), true, false);
+    assert_eq!(turned.unit(id).playback.as_ref().unwrap().elapsed, 0.);
+}
+
+#[test]
 fn a_transition_queues_by_raw_name_even_when_the_key_differs() {
     for (key, to, via) in [
         ("enemy_10124_uashld", "Move", "Move_Begin"),
@@ -709,7 +733,7 @@ fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
     skipped.face_to(id, (0., 1.), true, false);
     assert!(skipped.unit(id).pose().back);
     b.tick_animation(id, half);
-    assert!(b.unit(id).playback.as_ref().unwrap().just_handed_off);
+    assert!(b.unit(id).playback.as_ref().unwrap().handoff_from.is_some());
     assert_eq!(muzzle(&b), intro);
     let mut turned = b.clone();
     turned.face_to(id, (0., 1.), true, false);
@@ -957,7 +981,7 @@ fn a_queued_loop_ignores_the_intro_excess_until_a_turn_syncs_its_clock() {
     let dt = b.delta_play_time();
     b.tick_animation(id, intro + dt);
     let play = b.unit(id).playback.as_ref().unwrap();
-    assert!(play.just_handed_off && play.elapsed > 0.);
+    assert!(play.handoff_from.is_some() && play.elapsed > 0.);
     b.tick_animation(id, dt);
     assert_eq!(point(&b), fresh(&b, dt));
 
