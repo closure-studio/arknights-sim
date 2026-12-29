@@ -171,11 +171,22 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             // RAISE_HEIGHT_OFFSET 2B97490.
             battle.raise_height(id, 0.65);
         }
-        // 2B9783C. What it plays is for the eye. Its event 276DF94 finishes some for an action only.
+        // 2B9783C.
         EnemyState::Unbalance => {
             battle.release_block(id);
             battle.give_flags(id, Provider::State, flags(state), true);
             battle.register_physics(id);
+            // 2B979D0 → 2B8B0D8 / 2BA5A98: replace the interrupted attack before notifying buffs.
+            let key = if battle.unit(id).class.is_football() {
+                if battle.enemy(id).forced.velocity.0 < 0. {
+                    "MoveLeft"
+                } else {
+                    "MoveRight"
+                }
+            } else {
+                "Default"
+            };
+            battle.play_at_speed(id, key, 1.);
             battle.protect_unbalance(id);
             battle.raise(BuffEvent::EnterUnbalancedState, id, Layer::default());
         }
