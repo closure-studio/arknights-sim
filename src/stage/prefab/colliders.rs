@@ -33,6 +33,20 @@ pub(crate) struct Tree {
     pub boxes: Vec<i64>,
 }
 
+#[test]
+fn real_check_inherits_aura_awake() {
+    let data = super::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
+    let tree = data
+        .tree(&super::Log::default(), AssetKind::Enemy, "enemy_5508_hrgyfsh")
+        .unwrap();
+    // One AuraAbility and three AuraAbilityRealCheck, each with a circle on its own object.
+    assert_eq!(tree.auras.len(), 4);
+    for &node in &tree.auras {
+        assert_eq!(tree.nodes[node].colliders[0].1, Collider::Circle);
+        assert!(tree.paths.values().filter(|&&n| n == node).count() >= 2);
+    }
+}
+
 impl Tree {
     pub(super) fn read(
         h: &Hierarchy<'_>,
@@ -70,7 +84,8 @@ impl Tree {
                 Kind::CapsuleCollider2D { .. } => Collider::Capsule,
                 _ => {
                     let name = short(c.name);
-                    if name.ends_with("AuraAbility") {
+                    // Only AuraAbility and its subclasses inherit this field and Awake (3071D04).
+                    if c.data.declares("_ignoreOwnerFakeDeath") {
                         tree.auras.push(c.owner);
                     } else if !modes::is_range(c.name) {
                         continue;
