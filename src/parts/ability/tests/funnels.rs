@@ -1,4 +1,5 @@
 //! The drones of funnel casters.
+use super::casts::strike;
 use super::spells::refusal;
 use super::*;
 use crate::entity::ComponentKey;
@@ -167,6 +168,25 @@ fn several_funnels_can_count_as_one() {
             near(&hits.collect::<Vec<_>>(), &[scales[0], scales[1], 1.]);
         }
     }
+}
+
+/// 302DBD4 and 3018328: a funnel writes its scale into the damage that a shot in flight holds, so this one hits as hard
+/// as the next.
+#[test]
+fn a_shot_in_flight_takes_the_scale_of_the_next_one() {
+    let funnel = (Character, "char_4236_tmslot", "MultiFunnelNormalAttack");
+    let (mut b, id, target) = with_trait(&SHIPPED, funnel.1);
+    b.enemy_mut(target)
+        .place(GridPosition { row: 3, col: 7 }.center());
+    frames(&mut b, 1);
+    let a = attach(&mut b, id, funnel, &[]);
+    let (atk, from) = (b.unit(id).atk().as_float(), b.trace().unwrap().len());
+    strike(&mut b, &a, target);
+    strike(&mut b, &a, target);
+    assert!(dealt(&b, id, target, from).is_empty());
+    frames(&mut b, 60);
+    let hits = dealt(&b, id, target, from).into_iter().map(|hit| hit / atk);
+    near(&hits.collect::<Vec<_>>(), &[0.35, 0.35]);
 }
 
 /// 302F660: the funnels that take part come and go with the attack.
