@@ -966,6 +966,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
     ("GlobalAuraAbility", Ability(ability::global)),
     ("Heal", Scaled(ability::heals, "heal_scale")),
+    (
+        "MultiMeleeHeal",
+        Scaled(ability::multi_melee_heal, "heal_scale"),
+    ),
     ("MeleeAttack", Scaled(ability::melee, "atk_scale")),
     (
         "MeleeAttackWithSplashDmg",

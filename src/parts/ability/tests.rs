@@ -53,6 +53,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     let shot = BlackboardValue::String("projectile_enemy_tyokai".into());
     board.put("projectile", shot);
     let failed = [
+        "agoat2_s_3[heal_clear]",
         "empty",
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
@@ -67,7 +68,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 11], "{:?}", log.failures());
+    assert_eq!(failed, [false; 12], "{:?}", log.failures());
     read
 });
 
