@@ -41,6 +41,8 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         false
     }
     fn trigger(&self, _: &mut BattleController, _: GridPosition, _: i32) {}
+    /// GravityButtonTile also releases a vacant button when the scheduled poll fails.
+    fn idle_trigger(&self, _: &mut BattleController, _: GridPosition) {}
     fn start(&self, _: &mut BattleController, _: GridPosition) {}
     fn end(&self, _: &mut BattleController, _: GridPosition) {}
     fn initial_mode(&self, _: &crate::stage::Tile, mode: usize) -> usize {
@@ -96,6 +98,7 @@ impl TileClass for Hole {
 
 pub(crate) use live::Fire;
 mod live;
+pub(crate) mod trigger;
 #[cfg(test)]
 mod w2_r3;
 pub(crate) use live::{BEHAVIOURS, New, TILES};

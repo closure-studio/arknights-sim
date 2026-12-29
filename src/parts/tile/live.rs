@@ -181,6 +181,9 @@ impl TileClass for Pairs {
     }
 }
 pub(crate) const BEHAVIOURS: &[(&str, New)] = &[
+    (super::trigger::UNIFORM, |r| {
+        super::trigger::uniform(r, || Ok(Arc::default()))
+    }),
     ("Torappu.Battle.TileBlackboard", |r| {
         Ok(Arc::new(Pairs(crate::parts::buff::data_pairs(
             r,
@@ -202,7 +205,13 @@ pub(crate) const BEHAVIOURS: &[(&str, New)] = &[
         Ok(Arc::new(Height(r.real("_heightOffset")?)))
     }),
 ];
+// Their range references are resolved by stage::prefab::tile with the full hierarchy.
+fn needs_range(r: &mut dyn Fields) -> Result<Arc<dyn TileClass>> {
+    Err(r.reject("range", Data("require the tile hierarchy")))
+}
 pub(crate) const TILES: &[(&str, New)] = &[
+    (super::trigger::CAST, needs_range),
+    (super::trigger::BUTTON, needs_range),
     ("Torappu.Battle.Tile", |_| Ok(Arc::new(Plain))),
     ("Torappu.Battle.HoleTile", |_| Ok(Arc::new(Hole))),
     ("Torappu.Battle.BuffTile", |_| Ok(Arc::new(Plain))),
