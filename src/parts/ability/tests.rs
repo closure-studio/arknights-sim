@@ -879,7 +879,7 @@ fn bell_aura_switches_only_the_marked_recipient_and_restores_it_on_leave() {
     let run = Run::load(&data, "act18d3_ex01", &prefabs, &Input::default()).unwrap();
     let mut b = BattleController::new(0);
     b.start_game(run.into());
-    // Spawn outside both auras, then deliver the same two contacts with and without the mark.
+    // Spawn outside both auras, then deliver contacts with and without the mark.
     let route = b.stage().routes.level[2].clone().unwrap();
     let robot = b
         .spawn_with_route(MAIN, "enemy_1155_dsrobt", route, &Default::default())
@@ -887,24 +887,37 @@ fn bell_aura_switches_only_the_marked_recipient_and_restores_it_on_leave() {
     frames(&mut b, 2);
     let bell = b.bottom(GridPosition { row: 4, col: 4 }).unwrap();
     let aura = b.named_ability(bell, "ActiveUpAura").unwrap();
+    // 7DB50A0/7DB525C: each collider reports a pair, but only the first enter and last exit reach contact.
+    let range = b.ability(&aura).collider.clone().unwrap();
+    let owner = crate::entity::Toucher::Aura(aura.clone(), range);
+    let touch = |b: &mut BattleController, entered| {
+        b.handle_contact(&owner, robot, entered, |b, id| {
+            b.contact(&aura, id, entered)
+        });
+    };
     let key = "bell_t_2[active]";
     assert_eq!(b.unit(robot).mode, 0);
     let mut unmarked = b.clone();
     assert!(unmarked.remove_buff_by_key(robot, "bell_active[mark]"));
-    unmarked.contact(&aura, robot, true);
+    touch(&mut unmarked, true);
     assert_eq!(unmarked.unit(robot).mode, 0);
     assert_eq!(buffs(&unmarked, bell, key), 0);
-    b.contact(&aura, robot, true);
-    b.contact(&aura, robot, true);
-    assert_eq!(b.unit(robot).mode, 1);
-    assert_eq!(b.unit(bell).mode, 0);
-    assert_eq!(buffs(&b, bell, key), 1);
-    b.contact(&aura, robot, false);
-    // 274199C only marks the aura. Its ON_BUFF_FINISH runs at 2744500.
-    assert_eq!(b.unit(robot).mode, 1);
-    b.finish_buffs(robot);
-    assert_eq!(b.unit(robot).mode, 0);
-    assert_eq!(buffs(&b, bell, key), 0);
+    touch(&mut b, true);
+    let mut two = b.clone();
+    touch(&mut two, true);
+    touch(&mut two, false);
+    two.finish_buffs(robot);
+    for mut b in [b, two] {
+        assert_eq!(b.unit(robot).mode, 1);
+        assert_eq!(b.unit(bell).mode, 0);
+        assert_eq!(buffs(&b, bell, key), 1);
+        touch(&mut b, false);
+        // 274199C only marks the aura. Its ON_BUFF_FINISH runs at 2744500.
+        assert_eq!(b.unit(robot).mode, 1);
+        b.finish_buffs(robot);
+        assert_eq!(b.unit(robot).mode, 0);
+        assert_eq!(buffs(&b, bell, key), 0);
+    }
 }
 
 /// 2BCAE60: a pooled component keeps its path, but takes the new assignment's actions.
