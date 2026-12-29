@@ -259,6 +259,41 @@ fn the_first_buff_of_a_group_decides_how_it_takes_the_others() {
     }
 }
 
+#[test]
+fn clearing_a_group_marks_every_entry_without_promoting_one_or_replacing_the_group() {
+    let (mut b, _, id) = neighbours();
+    let first = b.put(id, None, grouped(Each));
+    let mut second = grouped(Each);
+    second.edit().template = looks("own", BuffEnable, |_, _| panic!("promoted"))
+        .data
+        .template
+        .clone();
+    let second = b.put(id, None, second);
+    let group = b.unit(id).buffs.override_group(first).unwrap();
+    b.clear_override_group(id, "own");
+    for uid in [first, second] {
+        assert!(b.unit(id).buffs.is_marked(uid));
+    }
+    let new = b.put(id, None, grouped(Stack));
+    assert_ne!(new, 0);
+    assert_eq!(b.unit(id).buffs.override_group(new), Some(group));
+    let mut fork = b.clone();
+    b.unit_mut(id).buffs.extend_stack_limit(new, 2);
+    for (b, expected) in [(&mut b, 5), (&mut fork, 3)] {
+        for _ in 0..6 {
+            b.put(id, None, grouped(Stack));
+        }
+        assert_eq!(b.unit(id).buffs.group_stack("own"), expected);
+    }
+    b.clear_override_group(id, "own");
+    let mut unlimited = grouped(Stack);
+    unlimited.edit().limits.most = -1;
+    let new = b.put(id, None, unlimited);
+    b.unit_mut(id).buffs.extend_stack_limit(new, 2);
+    b.put(id, None, grouped(Stack));
+    assert_eq!(b.unit(id).buffs.group_stack("own"), 2);
+}
+
 /// 274C998-CB58, 274A368 and 2742210: a stack multiplies the modifiers of its buff up to the limit that
 /// counts, and the longer time stays.
 #[test]

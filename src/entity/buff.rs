@@ -217,6 +217,8 @@ impl BuffState {
 /// OverrideGroup (cs 288909): the buffs of one unit of which one acts. It lasts without any.
 #[derive(Clone)]
 struct Group {
+    /// UID of its creator: unchanged by a rename or ResetWithBuff (274E714).
+    id: u32,
     /// The type, m_maxStackCnt and m_maxValidStackCnt are those of whichever buff came first.
     limits: Limits,
     /// By [`BuffState::rank`].
@@ -502,7 +504,14 @@ impl Buffs {
         let key = new.group.as_ref().expect("a buff of a group joins it");
         if self.groups.get(key).is_none() {
             let (key, queue) = (key.clone(), Vec::new());
-            self.groups.set(key, Group { limits, queue });
+            self.groups.set(
+                key,
+                Group {
+                    id: uid,
+                    limits,
+                    queue,
+                },
+            );
         }
         let group = self.groups.get_mut(key).expect("it was added");
         if group.queue.is_empty() {
@@ -693,6 +702,25 @@ impl Buffs {
         let group = self.groups.get_mut(&key)?;
         enqueue(&mut group.queue, &self.objects, uid);
         Some(key)
+    }
+    /// 27546F4: the identity of the group currently under this buff's key.
+    #[allow(dead_code, reason = "W4 299")]
+    pub(crate) fn override_group(&self, uid: u32) -> Option<u32> {
+        Some(self.groups.get(self.group(uid)?)?.id)
+    }
+    /// 274CE2C only extends a finite stack; already counted entries stay as they are.
+    #[allow(dead_code, reason = "W4 299")]
+    pub(crate) fn extend_stack_limit(&mut self, uid: u32, extra: i32) {
+        let Some(key) = self.objects.get(&uid).and_then(|b| b.group.as_deref()) else {
+            return;
+        };
+        let Some(group) = self.groups.get_mut(key) else {
+            return;
+        };
+        let limits = &mut group.limits;
+        if limits.kind == OverrideType::Stack && limits.most >= 0 {
+            limits.most = limits.most.wrapping_add(extra);
+        }
     }
     /// OverrideGroup.stackCnt 274C434.
     pub fn group_stack(&self, group: &str) -> i32 {
