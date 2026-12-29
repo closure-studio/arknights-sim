@@ -148,6 +148,33 @@ fn weak_block_and_doom_use_different_clocks() {
 }
 
 #[test]
+fn weak_block_filters_cancelled_values_but_muwiz_can_read_zero() {
+    let name = "AssignModifierValueIntoBlackboard";
+    let filter = node(
+        "act54side_common[weak_block_handler]",
+        name,
+        "_blackboardKey",
+    );
+    let read = node("enemy_muwiz_t[shield]", name, "_filterModifierCancelled");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    let h = Some(&h);
+    s.modifier = Modifier::hp(Fp::from(-40), ObjectPtr::new(&b, id));
+    s.modifier.real_delta = Fp::from(-10);
+    assert!(b.run_actions(&filter, h, BUFF, &mut s));
+    s.modifier.set_value(Fp::from(0));
+    assert!(!b.run_actions(&filter, h, BUFF, &mut s));
+    assert_eq!(b.board(h).int("cur_damage_value"), Some(40));
+    assert!(b.run_actions(&read, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("value"), Some(0.));
+    s.modifier.set_value(Fp::from(8));
+    assert!(s.modifier.cancel(CancelReason::Interrupt));
+    assert!(!b.run_actions(&filter, h, BUFF, &mut s));
+    assert!(!b.run_actions(&read, h, crate::engine::action::FROM_ABILITY, &mut s));
+    assert_eq!(b.board(h).int("cur_damage_value"), Some(40));
+}
+
+#[test]
 fn phatm2_and_resistance_distinguish_element_from_direction() {
     let typed = node(
         "phatm2_s_3[sanity]",

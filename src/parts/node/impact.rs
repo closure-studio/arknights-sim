@@ -25,6 +25,7 @@ enum Impact {
     IgnoreSp,
     Hp(Target, Comparison, Fp),
     Share(u32),
+    Value(String, bool),
     Damage {
         owner: Target,
         scale: String,
@@ -144,6 +145,12 @@ pub(in crate::parts) fn share(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
     )?;
     Ok(Box::new(Impact::Share(bit)))
 }
+pub(in crate::parts) fn value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Value(
+        o.string("_blackboardKey")?.into(),
+        o.bool("_filterModifierCancelled")?,
+    )))
+}
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let calculate = if o.bool("_assignValueWithoutCalculate")? {
         o.ignore(Unused::Native, &["_damageType"]);
@@ -171,7 +178,11 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
 }
 impl ActionNode for Impact {
     fn allowed_source(&self) -> SourceType {
-        ALL
+        if matches!(self, Self::Value(..)) {
+            crate::engine::action::BUFF
+        } else {
+            ALL
+        }
     }
     fn execute(
         &self,
@@ -224,6 +235,14 @@ impl ActionNode for Impact {
             // 32782E4 / 29D0A1C: even a cancelled modifier retains its other bits.
             Self::Share(bit) => {
                 s.modifier.flags |= *bit;
+                true
+            }
+            // 3198334: this is the current value, even before a real delta exists.
+            Self::Value(key, filter) => {
+                if *filter && m.is_cancelled() {
+                    return false;
+                }
+                b.write(board, key, Number(m.value().as_float()));
                 true
             }
             // 31988B0 / 27355F8: only the target hears this recalculation. It applies no damage.

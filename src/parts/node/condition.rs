@@ -41,6 +41,7 @@ enum Condition {
     TileKey(Target, Vec<String>, bool),
     TileInfo(Target, i32),
     EnemyHud(Target),
+    Mesh(Target),
     Disappeared(Target),
     Moving(Target),
     Alive(Target),
@@ -303,6 +304,18 @@ pub(in crate::parts) fn tile_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 pub(in crate::parts) fn sp_ui(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_isShow")?;
     Ok(Box::new(Condition::EnemyHud(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn disable_hud(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::EnemyHud(target(o, "_target")?)))
+}
+
+pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_rendererCurModeIndex")?;
+    o.int("_rendererIndex")?;
+    o.bool("_enable")?;
+    o.bool("_exclusive")?;
+    Ok(Box::new(Condition::Mesh(target(o, "_ownerType")?)))
 }
 
 pub(in crate::parts) fn entity_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -777,7 +790,12 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .and_then(|id| b.root_tile(id))
                 .is_some_and(|at| keys.iter().any(|k| k == &*b.tile(at).key) != *exclude),
-            // 334D2B0 / 2B8B0DC: only hudPluginMask (2B79EF8) reads the flag.
+            // 3351020: a renderer toggle is visual, and even a unit without that animator succeeds.
+            Self::Mesh(who) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some(),
+            // 334D2B0 / 321757C: only hudPluginMask (2B79EF8) reads these flags.
             Self::EnemyHud(who) => b.action_target(s, *who).is_some_and(|id| b.is_enemy(id)),
             // 32F2B2C, 32F44AC: both read the flag, not the current FSM state.
             Self::Disappeared(who) => b

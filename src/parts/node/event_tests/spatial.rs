@@ -123,6 +123,115 @@ fn odda_requires_exact_sp_type_and_vvana_counts_only_this_deployment() {
 }
 
 #[test]
+fn fortress_requires_a_unit_but_dhtbgj_requires_an_enemy() {
+    let mesh = node(
+        "multi_fortress_p[mesh]",
+        "ChangeAnimatorMeshRenderer",
+        "_rendererIndex",
+    );
+    let hide = node("enemy_dhtbgj_passive", "DisableEnemyHud", "_target");
+    let (mut b, id, _, mut s) = owner();
+    let mode = b.unit(id).mode;
+    assert!(b.run_actions(&mesh, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).mode, mode);
+    assert!(!b.run_actions(&hide, None, BUFF, &mut s));
+    s.buff = None;
+    assert!(!b.run_actions(&mesh, None, BUFF, &mut s));
+    let e = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, e, id));
+    for _ in 0..2 {
+        assert!(b.run_actions(&hide, None, BUFF, &mut s));
+    }
+}
+
+#[test]
+fn dupilr_uses_the_shot_position_before_the_modifier_and_event_sources() {
+    use crate::{
+        engine::{
+            HitRangeProvider,
+            projectile::{Launch, Origin},
+        },
+        entity::Aim,
+        stage::{GridPosition, prefab::shipped::Shipped},
+    };
+    #[derive(Debug)]
+    struct Only(GridPosition);
+    impl HitRangeProvider for Only {
+        fn reaches(
+            &self,
+            _: &Battle,
+            _: InstanceId,
+            source: Option<InstanceId>,
+            from: GridPosition,
+        ) -> bool {
+            assert_eq!(source, None);
+            self.0 == from
+        }
+    }
+    let name = "CheckSourceInHitRange";
+    let gate = node("trap_dupilr_trait", name, "_targetType");
+    let (mut b, id, other, mut s) = owner();
+    let origin = b.grid(id);
+    b.limit_hits(other, "test".into(), std::sync::Arc::new(Only(origin)));
+    assert!(b.run_actions(&gate, None, BUFF, &mut s));
+    let target = ObjectPtr::new(&b, other);
+    s.modifier = Modifier::heal(Fp::from(1), None, target);
+    assert!(b.run_actions(&gate, None, BUFF, &mut s));
+    s.modifier = Modifier::heal(Fp::from(1), Some(target), target);
+    assert!(!b.run_actions(&gate, None, BUFF, &mut s));
+    let attack = b.unit(id).modes[b.unit(id).mode].attack.clone().unwrap();
+    let data = Shipped::open().projectile("projectile_arrow").unwrap();
+    let p = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Unit(id, attack),
+            start: Aim::Tile(origin),
+            target: Aim::Unit(target),
+        })
+        .unwrap();
+    s.projectile = Some(p);
+    assert!(b.run_actions(&gate, None, BUFF, &mut s));
+    b.shot_mut(p).source_at = b.grid(other).center();
+    assert!(!b.run_actions(&gate, None, BUFF, &mut s));
+    let mut raw = row("trap_dupilr_trait", name);
+    raw["_includeSourceContext"] = json!(true);
+    assert!(
+        load(json!([raw]))
+            .unwrap_err()
+            .to_string()
+            .contains("_includeSourceContext")
+    );
+}
+
+#[test]
+fn mhkryk_uses_the_face_sign_and_flash_offsets_the_attackers_column() {
+    let name = "CheckIfSourceGridPosFaceTargetGridPos";
+    let front = node("enemy_mhkryk_weakness", name, "_faceType");
+    let flash = node("trap_mhflsb_flash", name, "_faceIfSameCol");
+    let (mut b, id, _, mut s) = owner();
+    let e = moving_enemy(&mut b);
+    let (x, y) = b.grid(id).center();
+    s.buff = Some(attach(&mut b, e, id));
+    s.modifier = Modifier::heal(
+        Fp::from(1),
+        Some(ObjectPtr::new(&b, id)),
+        ObjectPtr::new(&b, e),
+    );
+    b.unit_mut(e).direction = 3;
+    b.face_to(e, (1., 0.), true, false);
+    for (dx, want) in [(-1., true), (0., false), (1., false)] {
+        b.set_position(e, (x + dx, y + 1.));
+        assert_eq!(b.run_actions(&front, None, BUFF, &mut s), want);
+    }
+    for (dir, want) in [((1., 0.), true), ((0., 1.), false)] {
+        b.face_to(id, dir, true, false);
+        assert_eq!(b.run_actions(&flash, None, BUFF, &mut s), want);
+    }
+    b.face_to(e, (-1., 0.), true, false);
+    assert!(b.run_actions(&front, None, BUFF, &mut s));
+}
+
+#[test]
 fn brownb_rechecks_triggerable_without_consuming_the_second_charge() {
     use crate::{engine::BuffEvent, stage::prefab::shipped::inline_buff};
     let key = "brownb_s_2";

@@ -18,8 +18,23 @@ enum Judge {
     Vertical,
     FaceTarget,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Face {
+    None,
+    Front,
+    Back,
+}
+
 #[derive(Debug)]
 enum Spatial {
+    HitRange(Target),
+    Facing {
+        source: Target,
+        target: Target,
+        want: Face,
+        same: Face,
+        offset: f32,
+    },
     Assign(Target, Option<(String, String)>),
     Manhattan {
         first: (String, String),
@@ -31,6 +46,52 @@ enum Spatial {
     DefaultDirection(Target, i32, Option<String>),
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
+}
+
+pub(in crate::parts) fn hit_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    if o.bool("_includeSourceContext")? {
+        return Err(o.reject(
+            "_includeSourceContext",
+            Data(
+                "require context-free hit range; providers cannot receive source side and purpose",
+            ),
+        ));
+    }
+    o.ignore(Unused::Native, &["_sourceType", "_purposeMask"]);
+    Ok(Box::new(Spatial::HitRange(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn facing(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mut face = |key| {
+        one_of(
+            o,
+            key,
+            &[
+                ("NONE", Face::None),
+                ("FRONT", Face::Front),
+                ("BACK", Face::Back),
+            ],
+            Data("require a FaceType"),
+        )
+    };
+    Ok(Box::new(Spatial::Facing {
+        want: face("_faceType")?,
+        same: face("_faceIfSameCol")?,
+        source: target(o, "_source")?,
+        target: target(o, "_target")?,
+        offset: o.float("_targetColOffset")?,
+    }))
+}
+
+// 315CFC8 / 9C8A42C: projectiles retain the launch position even if their source has moved.
+fn source_position(b: &BattleController, s: &Snapshot) -> Vec2 {
+    if let Some(p) = s.projectile {
+        return b.shot(p).source_at;
+    }
+    s.modifier
+        .source(b)
+        .or(s.source)
+        .map_or((0., 0.), |id| b.ability_position(id))
 }
 
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -136,6 +197,40 @@ impl ActionNode for Spatial {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32EB004: absence of a target is a pass, unlike the distance checks.
+            Self::HitRange(who) => b.action_target(s, *who).is_none_or(|id| {
+                let (x, y) = source_position(b, s);
+                b.in_hit_range(
+                    id,
+                    None,
+                    crate::stage::GridPosition::from_vector_position(x, y),
+                )
+            }),
+            // 32DE258 / 26A4BFC: the switcher's current side, not the pose shown during a turn.
+            Self::Facing {
+                source,
+                target,
+                want,
+                same,
+                offset,
+            } => {
+                let (Some(a), Some(t)) = (b.action_target(s, *source), b.action_target(s, *target))
+                else {
+                    return false;
+                };
+                let col = b.grid(a).col;
+                let dir = parse_direction(b.unit(t).face_to, 0.);
+                let dx = offset * DIRECTIONS[usize::from(dir)].0;
+                let other = b.grid(t).col.wrapping_add(dx as i32);
+                let face = if col == other {
+                    *same
+                } else if (other < col) == b.unit(a).left {
+                    Face::Front
+                } else {
+                    Face::Back
+                };
+                face == *want
+            }
             // 33350AC: row precedes column even when the keys alias.
             Self::Assign(who, keys) => {
                 let Some(id) = b.action_target(s, *who) else {
