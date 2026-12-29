@@ -5,8 +5,8 @@ use crate::engine::ability::BuffList;
 use crate::engine::action::ActionList;
 use crate::engine::{Blackboard, Fp, Validator};
 use crate::entity::{
-    AbilitySpec, BuffData, Clips, ComponentKey, Metadata, ProjectileData, Searches, SelectorId,
-    TriggerId,
+    AbilitySpec, AnimationHook, BuffData, Clips, ComponentKey, Metadata, ProjectileData, Searches,
+    SelectorId, TriggerId,
 };
 use crate::parts::ability::group;
 use crate::parts::ability::listener::{Conveyor, LISTENERS};
@@ -29,6 +29,8 @@ pub(super) struct Sources<'a, 't> {
     pub user: User<'a>,
     pub templates: Option<&'a mut Templates<'t>>,
     pub clips: Option<&'a Clips>,
+    /// Those of the mode in which its abilities attach, if that is known.
+    pub hooks: &'a [AnimationHook],
     pub skill: Option<&'a skill::SkillPart>,
 }
 #[derive(Default)]
@@ -560,11 +562,20 @@ impl AbilityRow for Row<'_, '_, '_> {
                 .or_default()
                 .extend(names);
         } else if timed {
+            let there = |key: &str| {
+                clips.0.contains_key(key) || clips.mesh().and_then(|m| m.timing(key)).is_some()
+            };
+            let hooks = self.sources.hooks;
+            let plain = hooks.iter().find(|hook| hook.when.is_none());
             for (field, key) in keys {
+                // 306B258 asks once, as the ability attaches, for the key that this mode has instead (26F17A0). One
+                // that is excluded there is not played at all.
+                let hooked = hooks.iter().filter(|hook| hook.when.is_some());
+                let hooked = hooked.chain(plain).filter_map(|hook| hook.key(key));
+                let own = plain.is_none().then_some(&***key);
+                let mut played = hooked.chain(own).filter(|key| !key.is_empty());
                 self.f.check(
-                    key.is_empty()
-                        || clips.0.contains_key(*key)
-                        || clips.mesh().and_then(|m| m.timing(key)).is_some(),
+                    played.all(there),
                     field,
                     Abilities("require a clip of the unit's own animator for timing"),
                 );

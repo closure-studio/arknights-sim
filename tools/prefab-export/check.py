@@ -141,7 +141,7 @@ class Check:
                 continue
             bundle = self.bundles[key]
             for _, kind, data in objects:
-                if kind != 'Torappu.Battle.MeshAnimator':
+                if kind not in ('Torappu.Battle.MeshAnimator', 'Torappu.Battle.MeshChangeableAnimator'):
                     continue
                 fields = [f[1] for f in self.trees[kind][3]]
                 file, pid = data[fields.index('_animation')]
@@ -174,7 +174,7 @@ class Check:
                 return n
             lo, hi = value(clip['first']), value(clip['last'])
             expect(lo <= hi and value(clip['sampleRate']) > 0 and clip['name'] and clip['wrapMode'] in (0, 1, 2, 4, 8)
-                   and clip['paths'] and increasing(clip['paths']), f'{where}: clip metadata')
+                   and increasing(clip['paths']), f'{where}: clip metadata')
             seen = set()
             for c in clip['curves']:
                 channel = c['path'], c['kind']
@@ -185,10 +185,12 @@ class Check:
                 for t, v, left, right, mode, a, b in c['keys']:
                     times.append(value(t))
                     expect(mode in range(4), f'{where}: weighted mode')
-                    for vector in (v, left, right, a, b):
+                    for i, vector in enumerate((v, left, right, a, b)):
                         expect(len(vector) == width, f'{where}: vector dimension')
                         for x in vector:
-                            value(x)
+                            # Unity holds a value up to the next key by an infinite slope.
+                            if i not in (1, 2) or x != '7f800000':
+                                value(x)
                 expect(increasing(times) and lo <= times[0] <= times[-1] <= hi, f'{where}: key times')
 
     @staticmethod

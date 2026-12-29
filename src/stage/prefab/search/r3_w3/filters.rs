@@ -494,10 +494,7 @@ fn x38_preset_pillar_falls_away_from_the_operator_who_hits_it() {
             direction: 1,
         }],
     };
-    let mut run = crate::stage::prefab::shipped::pillar_fixture(&input);
-    run.initial = run.cap;
-    let mut b = BattleController::new(0);
-    b.start_game(run.into());
+    let mut b = battle("main_09-08", &input);
     for _ in 0..32 {
         b.on_tick(|_, _| {});
     }

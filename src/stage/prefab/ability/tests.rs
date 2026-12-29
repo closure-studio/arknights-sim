@@ -481,6 +481,7 @@ fn shipped_component_readers() {
                 },
                 templates: Some(&mut templates),
                 clips: None,
+                hooks: &[],
                 skill: None,
             };
             let mut graph = Components::default();

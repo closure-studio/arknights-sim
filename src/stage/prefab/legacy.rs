@@ -92,7 +92,7 @@ fn read(field: Field<'_>, resource: &str) -> Checked<Index> {
                     return Err(row.reject("last", Data("require first <= last")));
                 }
                 let mut paths = Vec::new();
-                for path in row.get("paths")?.nonempty()? {
+                for path in row.get("paths")?.indexed()? {
                     let value = path.string()?;
                     if paths.last().is_some_and(|s: &String| s.as_str() >= value) {
                         return Err(path.shape("strictly increasing paths"));
@@ -153,13 +153,16 @@ impl LegacyClip {
                     (0..=3).contains(&mode.int()?),
                     Data("require a WeightedMode"),
                 )?;
-                for vector in [value, left, right, a, b] {
+                for (i, vector) in [value, left, right, a, b].into_iter().enumerate() {
                     let values = vector.indexed()?;
                     if values.len() != width {
                         return Err(vector.shape("a vector of the channel's dimension"));
                     }
                     for component in values {
-                        number(&component)?;
+                        // Unity holds a value up to the next key by an infinite slope.
+                        if !matches!(i, 1 | 2) || component.string()? != "7f800000" {
+                            number(&component)?;
+                        }
                     }
                 }
             }

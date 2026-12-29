@@ -354,6 +354,7 @@ impl Shipped {
                     user,
                     templates: Some(templates),
                     clips: None,
+                    hooks: &[],
                     skill: None,
                 };
                 let mut own = h.components.iter().filter(|(_, c)| short(c.name) == class);
@@ -437,72 +438,6 @@ fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
         unreachable!()
     };
     unit
-}
-
-/// Isolate the real preset and its damage chain from the unindexed CreateEffect steps,
-/// the other attack's Die2 clock and the ruins' finish actions. Only test-local copies change.
-pub(super) fn pillar_fixture(input: &crate::stage::Input) -> crate::stage::Run {
-    use crate::read::Table;
-    use std::io::Write;
-    let mut own = Shipped::open();
-    let row = |key| {
-        own.data
-            .templates
-            .get(&Log::default(), key)
-            .unwrap()
-            .unwrap()
-    };
-    let mut pillar = row("trap_dupilr_trait[ondead]");
-    let turn = &mut pillar["eventToActions"]["ON_TAKE_DAMAGE"][5];
-    for branch in ["_leftNodes", "_rightNodes", "_upNodes", "_downNodes"] {
-        let effect = turn[branch].as_array_mut().unwrap().pop().unwrap();
-        assert!(
-            effect["_effectKey"]
-                .as_str()
-                .unwrap()
-                .starts_with("stonePillar_collapse_01_")
-        );
-    }
-    let mut stone = row("enemy_dugago_t[stone]");
-    let effect = stone["eventToActions"]["ON_BUFF_FINISH"]
-        .as_array_mut()
-        .unwrap()
-        .remove(1);
-    assert_eq!(effect["_effectKey"], "enemy_dugago _2_start_01");
-    let subset = json!({"trap_dupilr_trait[ondead]":pillar, "enemy_dugago_t[stone]":stone});
-    let key = "sktok_dupilr";
-    own.change(AssetKind::Skill, key, |own, rows| {
-        let other = rows
-            .iter_mut()
-            .find(|c| c[0] == 7208765597318040976_i64)
-            .unwrap();
-        set_field(
-            &own.prefabs.schema,
-            std::slice::from_mut(other),
-            None,
-            "_timeMode",
-            json!(2),
-        );
-    });
-    own.set(
-        AssetKind::Skill,
-        key,
-        ("SpawnTokenOnTileAbility", "_addBuffsToSpawnedToken"),
-        json!(0),
-    );
-    decode_part(&mut own.prefabs, AssetKind::Skill, key);
-    let file =
-        std::env::temp_dir().join(format!("arknights-sim-pillar-{}.json", std::process::id()));
-    std::fs::File::create_new(&file)
-        .unwrap()
-        .write_all(subset.to_string().as_bytes())
-        .unwrap();
-    let mut overlay = Table::new(file.clone());
-    overlay.over(&own.data.templates);
-    own.data.templates = overlay;
-    let run = crate::stage::Run::load(&own.data, "main_09-08", &own.prefabs, input);
-    std::fs::remove_file(file).unwrap();
-    run.unwrap()
 }
 
 /// Keep the deployed hosts, their talents and the tokens' preview modifiers. No token attacks here.

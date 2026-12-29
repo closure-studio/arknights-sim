@@ -106,6 +106,7 @@ impl Talents {
                     user,
                     key,
                     Some(path),
+                    None,
                     assignment,
                     &mut combat,
                     templates,
@@ -176,6 +177,7 @@ impl Talents {
                     user,
                     key,
                     Some(a.path_id),
+                    sub.mode,
                     data,
                     &mut combat,
                     templates,
@@ -233,7 +235,8 @@ impl Talents {
             Arc::make_mut(&mut combat.searches).module = t.module;
             let ability = t.def.ability.as_ref().map(|a| {
                 let path = Some(a.path_id);
-                prefabs.add_ability(user, &t.asset, path, data.clone(), &mut combat, templates)
+                let own = data.clone();
+                prefabs.add_ability(user, &t.asset, path, t.mode, own, &mut combat, templates)
             });
             let ability = ability.transpose()?;
             let spec = talent(user, t, prefab, data, ability, &mut combat, templates)?;
@@ -282,6 +285,7 @@ impl Talents {
                 user,
                 key,
                 path,
+                None,
                 data,
                 &mut combat,
                 templates,
