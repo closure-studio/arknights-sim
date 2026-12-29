@@ -2,7 +2,13 @@
 use super::common::short;
 use super::*;
 use crate::engine::OptionsData;
-use crate::parts::tile::{BEHAVIOURS, TileClass};
+use crate::parts::tile::{
+    BEHAVIOURS, TileClass,
+    trigger::{BUTTON, CAST},
+};
+mod trigger;
+#[cfg(test)]
+mod w2_r3;
 use crate::read::Rule::Levels;
 
 pub(crate) struct Definition {
@@ -108,9 +114,12 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         else {
             return Err(invalid());
         };
+        let own = &f.below(&format!(" {}.", short(base.name)));
+        let extra = trigger::range(own, h, base)?;
         if base.name != "ReedTile"
             && h.nodes.iter().enumerate().any(|(i, node)| {
                 i != base.owner
+                    && Some(i) != extra.as_ref().map(|(owner, _)| *owner)
                     && (node.name != "EffectHolder"
                         || h.components
                             .values()
@@ -119,8 +128,8 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         {
             return Err(invalid());
         }
-        let own = &f.below(&format!(" {}.", short(base.name)));
         let mut behaviours = vec![];
+        let mut has_timer = false;
         let mut range = None;
         if base.name == "ReedTile" {
             range = Some(
@@ -136,6 +145,18 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             .values()
             .filter(|c| c.name != "Transform" && c.id != base.id)
         {
+            if let Some((owner, data)) = &extra {
+                if *owner == c.owner
+                    && (c.id == data.path.id
+                        || matches!(c.name, "CircleCollider2D" | "BoxCollider2D"))
+                {
+                    continue;
+                }
+                // The root trigger collider is not part of the child PhysicsRange (2989D78).
+                if c.owner == base.owner && c.name == "CircleCollider2D" && base.name == CAST {
+                    continue;
+                }
+            }
             if Some(c.id) == range
                 && c.name == "Torappu.Battle.ConstBoxRange"
                 && c.data
@@ -170,7 +191,19 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             }
             if let Some(read) = crate::parts::find(BEHAVIOURS, c.name) {
                 let part = &f.below(&format!(" {}.", short(c.name)));
-                behaviours.push(read(&mut Raw(part, &c.data))?);
+                let mut row = Raw(part, &c.data);
+                let behaviour = if c.name == crate::parts::tile::trigger::UNIFORM {
+                    if has_timer {
+                        return Err(
+                            part.reject("_defaultInterval", Levels("require one timer per tile"))
+                        );
+                    }
+                    has_timer = true;
+                    crate::parts::tile::trigger::uniform(&mut row, || trigger::effects(part, c))?
+                } else {
+                    read(&mut row)?
+                };
+                behaviours.push(behaviour);
                 c.data.close(part);
                 continue;
             }
@@ -178,12 +211,18 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         }
         base.data.flags(own, Levels, &[("_mapLayer", 0)]);
         let inject = Raw(own, &base.data).truth("_injectEnvDmgFlagToBlackboard")?;
-        let grants = base
-            .data
-            .declares("_targetOptions")
-            .then(|| grants(own, base))
-            .transpose()?;
-        let class = class(&mut Raw(own, &base.data))?;
+        let (class, grants) = match base.name {
+            CAST => (trigger::cast(own, base, extra.unwrap().1)?, None),
+            BUTTON => trigger::button(own, base)?,
+            _ => {
+                let grants = base
+                    .data
+                    .declares("_targetOptions")
+                    .then(|| grants(own, base))
+                    .transpose()?;
+                (class(&mut Raw(own, &base.data))?, grants)
+            }
+        };
         base.data.close(own);
         Ok(Definition {
             key: if k.is_empty() { key } else { k }.into(),
@@ -194,6 +233,69 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
             grants,
         })
     })
+}
+
+#[test]
+fn w2_r3_dhsbr_adds_extra_pollution_over_time_only_with_the_manager() {
+    use crate::engine::{Blackboard, BlackboardValue as V, Buff, action::BUFF, edited_neighbours};
+    use crate::parts::env::{Env, pollute::POLLUTED};
+    use crate::read::Log;
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let kind = AssetKind::EnvSystem;
+    p.scripts(&Log::default(), kind, POLLUTED).unwrap();
+    let row = p.records.get_mut(&kind).unwrap().get_mut(POLLUTED).unwrap();
+    let Part::Scripts(scripts) = &mut row.loaded.get_mut().unwrap().as_mut().unwrap().part else {
+        unreachable!()
+    };
+    // Test the manager without the unrelated per-unit buff executor.
+    scripts.retain(|c| c.name != "EnvActionToUnit");
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let env = Log::load(|log| {
+        Env::read(
+            (&data, &p, &mut Default::default()),
+            log,
+            POLLUTED,
+            Blackboard::default(),
+        )
+    })
+    .unwrap();
+    let mut lists = vec![];
+    let (mut b, id, _) = edited_neighbours(|run| {
+        lists = shipped::scheduler_nodes(
+            &[("Act31SideDeathPolluteTile", "enemy_dhsbr_passive[to_block]")],
+            run,
+        );
+        Arc::make_mut(&mut run.stage.effects)
+            .env
+            .push(Arc::new(env));
+    });
+    let mut s = b.snapshot();
+    s.buff = b
+        .add_buff(
+            id,
+            Some(id),
+            Buff {
+                key: "death".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    let mut bb = Blackboard::default();
+    bb.put("extra_value", V::Number(2.));
+    let board = b.boards.insert(bb);
+    let at = b.root_tile(id).unwrap();
+    let mut absent = b.clone();
+    absent.remove_env(POLLUTED);
+    assert!(!absent.run_actions(&lists[0], Some(&board), BUFF, &mut s));
+    assert!(b.run_actions(&lists[0], Some(&board), BUFF, &mut s));
+    for value in [0, 1, 2, 2] {
+        assert_eq!(b.water_value(at, true), Some(value));
+        for _ in 0..7 {
+            b.on_tick(|_, _| {});
+        }
+    }
 }
 
 #[test]

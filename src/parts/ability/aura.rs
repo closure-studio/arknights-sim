@@ -177,7 +177,7 @@ impl AbilityClass for Aura {
         b.set_validator(a, &self.grants.check);
         let range = b.ability(a).collider.clone().expect("an aura has a range");
         b.reset_range(&range, &data.range, &b.targeting(a).board);
-        b.aura_colliders(owner, &range, b.ability(a).attached);
+        b.aura_colliders(owner, &range, b.ability(a).attached, true);
     }
     fn extend_updated(&self, b: &mut BattleController, a: &AbilityRef, value: Fp) {
         if let Some(range) = b.ability(a).collider.clone() {
@@ -188,7 +188,7 @@ impl AbilityClass for Aura {
         let range = b.ability(a).collider.clone().expect("an aura has a range");
         b.watch_range(a, owner, &range);
         Passive.attach(b, a, owner, dummy);
-        b.aura_colliders(owner, &range, true);
+        b.aura_colliders(owner, &range, true, false);
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         // 307035C: INCLUDE on attachment bypasses the advanced validator, not motion or category.
         let options = &self.grants.check.options;

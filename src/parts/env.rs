@@ -14,7 +14,9 @@ use crate::stage::{
 };
 use std::sync::Arc;
 mod actions;
+pub(crate) mod gems;
 pub(crate) mod music;
+pub(crate) mod paint;
 pub(crate) mod pollute;
 mod sight;
 #[cfg(test)]

@@ -545,19 +545,9 @@ fn the_scale_of_a_replacement_defaults_to_one() {
 }
 
 #[test]
-fn secondary_skills_are_checked_by_their_ability_graph() {
-    let field = "skchr_bubble_2 level 1._effectKey";
-    let error = load(&MIRROR, &PREFABS, &member(BUBBLE, 1, 1, 1)).err();
-    assert!(
-        error.as_deref().is_some_and(|e| e.contains(field)),
-        "{field}: {error:?}"
-    );
-    let error = load(&MIRROR, &PREFABS, &member(HUNG, 1, 1, 1))
-        .err()
-        .unwrap();
-    assert!(error.contains("hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange"),"{error}");
-    assert!(!error.contains("IsHeal"), "{error}");
+fn secondary_skills_load_with_their_ability_graph() {
     for character in [BUBBLE, HUNG] {
+        load(&MIRROR, &PREFABS, &member(character, 1, 1, 1)).unwrap();
         load(&MIRROR, &PREFABS, &member(character, 0, -1, 0)).unwrap();
     }
 }

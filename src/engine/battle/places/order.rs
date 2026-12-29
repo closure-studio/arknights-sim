@@ -287,6 +287,12 @@ impl Order {
         self.put(i, proxy);
         self.leaves[i].listeners.push((owner, index));
     }
+    /// One more listener to a collider that lies in this step already.
+    pub fn listen(&mut self, i: usize, owner: Toucher, index: u32) {
+        if self.seen(i) {
+            self.leaves[i].listeners.push((owner, index));
+        }
+    }
     pub fn turned(&self, i: usize, pose: Pose) -> bool {
         self.leaves
             .get(i)

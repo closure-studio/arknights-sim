@@ -6,8 +6,8 @@ use super::steering::Steering;
 use super::unit::parse_direction;
 use super::{AbilityRef, EnemySkill, Pick};
 use crate::engine::{
-    Attribute, BlinkTime, BuffId, CoroutineId, Flag, Fp, Listener, ObjectPtr, PeriodicTicker,
-    RangeRef, TweenId,
+    Attribute, BlinkTime, BuffId, CoroutineId, Flag, Fp, ObjectPtr, PeriodicTicker, RangeRef,
+    TweenId,
 };
 use crate::math::{Vec2, store};
 use crate::stage::enemy::EnemyData;
@@ -216,9 +216,6 @@ pub struct Enemy {
     pub(crate) cannot_exit: bool,
     /// isDialogTarget, and m_remainingEscapeTime of that state.
     pub(crate) dialog: bool,
-    pub(crate) dialog_left: Fp,
-    /// _PlayAnim of that state, while it hears of what to play.
-    pub(crate) dialog_ear: Option<Listener>,
     /// Whether its object is off, which is what hides it in the end (m_coroutine of `Disappear`).
     pub(crate) hidden: bool,
     pub(crate) hiding: CoroutineId,
@@ -300,8 +297,6 @@ impl Enemy {
             blink: Blink::default(),
             cannot_exit: prefab.cannot_exit,
             dialog: false,
-            dialog_left: Fp::from(-1),
-            dialog_ear: None,
             hidden: false,
             hiding: CoroutineId::NULL,
             fears: Vec::new(),

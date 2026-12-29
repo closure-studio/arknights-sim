@@ -391,3 +391,27 @@ fn death_returns_the_enemy_skill_circles_in_priority_order_before_recycle() {
     assert!(b.places.root(id).is_some());
     assert!(b.places.stack.free.ends_with(&circles.concat()));
 }
+
+#[test]
+fn an_aura_also_counts_the_boxes_of_the_selector_below_it() {
+    let mut setup = input(&[("char_4045_heidi", 30, (3, 2), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 80, 1, 7);
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 60);
+    let me = b.instance_uid(only(&b));
+    let mut own = [0; 2];
+    for row in b.trace().unwrap().iter() {
+        match row.event {
+            crate::trace::Event::Touch {
+                uid, target, index, ..
+            } if uid == me && target == me => own[index as usize] += 1,
+            _ => {}
+        }
+    }
+    // Three boxes each. The object of the first aura has the rigidbody, and the selector on its child has three boxes
+    // more; the second aura has no child.
+    assert_eq!(own, [6, 3]);
+}

@@ -401,6 +401,9 @@ impl ActionNode for MovementDamage {
 
 /// NoSourceDamage.Execute 3224604.
 pub(in crate::parts) fn no_source(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    no_source_damage(n)
+}
+pub(in crate::parts) fn no_source_damage(n: &mut Object<'_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
     let original = if n.bool("_setOriginalSource")? {
         Some(target(n, "_originalSourceType")?)
@@ -1191,7 +1194,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let host = n.bool("_baseOnHostAtk")?;
     let no_source = n.bool("_noSource")?;
     let only_calculate = n.bool("_onlyUseSourceOnCalculateDamage")?;
-    if site.preprocess == super::Preprocess::Carrier && (host || no_source) {
+    if site.preprocess != super::Preprocess::None && (host || no_source) {
         return Err(n.reject(
             if host { "_baseOnHostAtk" } else { "_noSource" },
             Data("require ordinary source damage for a carrier projectile"),

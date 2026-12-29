@@ -185,7 +185,12 @@ fn retrigger_charges_before_a_target_miss_and_refreshes_for_the_next_cast() {
     board.put("retrigger_cost", Value::Number(2.));
     board.put("max_retrigger_cnt", Value::Number(-1.));
     board.put("retrigger_interval", Value::Number(0.5));
+    let from = b.trace().unwrap().len();
     assert!(b.cast_skill(id, false));
+    // The main cast costs nothing, and the source still hears of it.
+    let paid = b.trace().unwrap()[from..].iter();
+    let paid = paid.filter(|r| matches!(r.event, crate::trace::Event::CostMod { delta: 0, .. }));
+    assert_eq!(paid.count(), 1);
     assert!(!class.retrigger(&mut b, id));
     Arc::make_mut(&mut b.skill_mut(id).board).put("max_retrigger_cnt", Value::Number(2.));
     let before = b.game().unwrap().cost();

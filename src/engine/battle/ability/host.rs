@@ -225,8 +225,10 @@ impl BattleController {
         if !self.has_combat(id) {
             return None;
         }
-        let blocked = self.blocked_by(id);
-        blocked.into_iter().find(|&target| self.alive(target))
+        // BlockManager.TryGetCombatTarget 2BB2CE4–CF8 does not release a skipped enemy.
+        self.blocked_by(id)
+            .into_iter()
+            .find(|&target| self.alive(target) && !self.unit(target).invincible())
     }
     fn in_channel(&self, id: InstanceId, kind: Channel) -> bool {
         let state = match kind {
@@ -302,6 +304,14 @@ impl BattleController {
     }
     /// 2B736E8: a mode change consumes the attack attempt. Combat does not have this gate.
     pub(crate) fn start_channel(&mut self, id: InstanceId, kind: Channel, first: bool) -> bool {
+        // 2B71830–40, 2B71DD4: combat has its input before the hooks can release a block.
+        let mut target = None;
+        if kind == Channel::Combat {
+            target = self.combat_target(id);
+            if target.is_none() {
+                return false;
+            }
+        }
         let mode = self.unit(id).mode;
         if !self.before_channel(id, kind) {
             return false;
@@ -312,12 +322,11 @@ impl BattleController {
         let Some(a) = self.channel(id, kind) else {
             return false;
         };
-        let target = match kind {
-            Channel::Attack => self
+        if kind == Channel::Attack {
+            target = self
                 .attack_trigger(id)
-                .and_then(|t| self.trigger_target(&t)),
-            Channel::Combat => self.combat_target(id),
-        };
+                .and_then(|t| self.trigger_target(&t));
+        }
         let owner = ObjectPtr::new(self, id);
         let cb: Finished = Arc::new(move |b, a, reason, _| {
             let Some(id) = owner.lock(b) else {
@@ -344,11 +353,9 @@ impl BattleController {
         if !self.channel(id, kind).is_some_and(|a| self.ready(&a)) {
             return;
         }
-        let found = match kind {
-            Channel::Combat => self.combat_target(id).is_some(),
-            Channel::Attack => self.search_attack(id),
-        };
-        if found && self.start_channel(id, kind, first) {
+        if (kind == Channel::Combat || self.search_attack(id))
+            && self.start_channel(id, kind, first)
+        {
             return;
         }
         if self.fixed_play_time() >= self.unit(id).escape[kind as usize] {
