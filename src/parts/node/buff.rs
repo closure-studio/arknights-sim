@@ -1,5 +1,5 @@
 //! Nodes that make buffs and end them.
-use super::{Site, Subject, User, target};
+use super::{BUFF_KEY, BuffKey, Site, Subject, User, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
@@ -8,6 +8,7 @@ use crate::entity::{ATTRIBUTES, Attribute, BuffData, COMBOS, Operation, Terms};
 use crate::parts::buff::{OPERATIONS, check, request};
 use crate::read::Rule::Data;
 use crate::read::{Field, Object, Result, Unused, every};
+use serde_json::Value;
 use std::sync::Arc;
 
 /// FinishBuff 31AF574: the buff that runs it ends.
@@ -452,7 +453,7 @@ struct CreateBuff {
     /// runs the node.
     derived: Option<bool>,
     inherit_shot: bool,
-    data: Arc<BuffData>,
+    data: Grant,
     count: Option<Count>,
     fail_if_not_added: bool,
 }
@@ -477,7 +478,9 @@ pub(in crate::parts) fn attach_derived(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    if n.bool("_loadFromBlackboard")? {
+    let key = BuffKey::read(n, "_buffKey", "_loadFromBlackboard")?;
+    // Unlike CreateBuffById, 31C43F4 keeps the selected key for the next execution.
+    if key.from_board {
         return Err(n.reject(
             "_loadFromBlackboard",
             Data("require a static parent buff key"),
@@ -485,7 +488,9 @@ pub(in crate::parts) fn attach_derived(
     }
     Ok(Box::new(AttachDerived {
         source: target(n, "_sourceType")?,
-        key: n.string("_buffKey")?.into(),
+        key: key
+            .own
+            .ok_or_else(|| n.reject("_buffKey", Data("require a parent buff key")))?,
         host: n.bool("_attachToSourceHost")?,
         ends: n.bool("_finishDerivedBuffIfParentFinish")?,
         orphan: n.bool("_finishDerivedBuffIfNoParent")?,
@@ -554,7 +559,7 @@ pub(in crate::parts) fn multiple(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         source: None,
         inherit_shot: false,
         derived: derived(n)?,
-        data: data?,
+        data: Grant::Fixed(data?),
         count: Some(count),
         fail_if_not_added: false,
     }))
@@ -582,7 +587,7 @@ pub(in crate::parts) fn stacked(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> 
         source: None,
         inherit_shot: false,
         derived: derived(n)?,
-        data: new_buff(n, buff.object()?, owner, site)?,
+        data: Grant::Fixed(new_buff(n, buff.object()?, owner, site)?),
         count: (kind == 1 || disabled).then_some(count),
         fail_if_not_added: false,
     }))
@@ -611,7 +616,7 @@ pub(in crate::parts) fn random(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> N
             source: None,
             derived,
             inherit_shot: false,
-            data,
+            data: Grant::Fixed(data),
             count: None,
             fail_if_not_added: false,
         })
@@ -639,33 +644,162 @@ impl ActionNode for Random {
     }
 }
 
+// A string copied from a live board could select an entry that loading has never seen.
+pub(super) fn check_key_write(n: &Object<'_>, class: &str) -> Result<()> {
+    let v = n.field.value;
+    let key = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(BUFF_KEY))
+    };
+    let field = match class {
+        "AssignBuffBlackboardFromOthers" | "AssignGlobalBuffBlackboardToBB" => "_blackboardKey",
+        "AssignBuffBlackboardFromAbility" => "_assignedBlackboardKey",
+        "AssignValueToBB"
+            if v["_assignString"] == true
+                && v["_keySource"] == "CONSTANT"
+                && v["_blackboardSource"] == "CURRENT" =>
+        {
+            "_blackboardKey"
+        }
+        "AssignBuffBlackboard" | "AssignGlobalBlackboardToBlackboard"
+            if v["_assignString"] == true =>
+        {
+            "_blackboardKey"
+        }
+        "ModifyAbilityBlackboard" if v["_assignString"] == true => "_blackboardKeys",
+        "AssignCardUIDToBlackBoard"
+            if v["_assignAsString"] == true && v["_assignAsKey"] == false =>
+        {
+            "_blackBoardKey"
+        }
+        "TriggerAbilityMergeBB"
+            if v["_assignBBKeys"]
+                .as_array()
+                .is_some_and(|ks| ks.iter().any(key)) =>
+        {
+            return Err(n.reject(
+                "_assignBBKeys",
+                Data("cannot copy a runtime buff_key to an ability"),
+            ));
+        }
+        "Loop" if v["_useMappingList"] == true => {
+            for row in v["_keyMappingList"].as_array().into_iter().flatten() {
+                for pair in row["mapping"].as_array().into_iter().flatten() {
+                    if key(&pair["target"]) {
+                        return Err(n.reject(
+                            "_keyMappingList",
+                            Data("cannot map a runtime value to buff_key"),
+                        ));
+                    }
+                }
+            }
+            return Ok(());
+        }
+        _ => return Ok(()),
+    };
+    if key(&v[field]) {
+        return Err(n.reject(field, Data("cannot write an unbounded string to buff_key")));
+    }
+    Ok(())
+}
+
+// EnsureBlackboardDefaultValue may write a literal from any event, including a nested branch.
+fn defaults<'a>(v: &'a Value, ids: &mut Vec<&'a str>) {
+    match v {
+        Value::Array(values) => values.iter().for_each(|v| defaults(v, ids)),
+        Value::Object(fields) => {
+            if v["$type"].as_str().map(super::node_name) == Some("EnsureBlackboardDefaultValue") {
+                for entry in v["_defaultSettings"].as_array().into_iter().flatten() {
+                    if entry["key"]
+                        .as_str()
+                        .is_some_and(|k| k.eq_ignore_ascii_case(BUFF_KEY))
+                    {
+                        ids.extend(entry["valStr"].as_str());
+                    }
+                }
+            }
+            fields.values().for_each(|v| defaults(v, ids));
+        }
+        _ => {}
+    }
+}
+
+#[derive(Debug)]
+enum Grant {
+    Fixed(Arc<BuffData>),
+    ById {
+        key: BuffKey,
+        literal: Option<Arc<BuffData>>,
+    },
+}
+
 /// CreateBuffById.Execute 31B44B8, Entity.AddBuffById 27B7B64.
 pub(in crate::parts) fn by_id(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if n.bool("_loadFromBlackboard")? {
-        return Err(n.reject(
-            "_loadFromBlackboard",
-            Data("require a fixed buff ID; runtime buff_key may select an unloaded template"),
-        ));
-    }
+    let key = BuffKey::read(n, "_buffKey", "_loadFromBlackboard")?;
     let owner = target(n, "_buffOwner")?;
-    let key = n.get("_buffKey")?;
-    let user = User {
-        path: &key.path,
-        ..site.user
+    let load = |site: &mut Site<'_, '_>, id: &str, field: &str| {
+        let path = format!("{}.{field}", n.field.path);
+        let user = User {
+            path: &path,
+            ..site.user
+        };
+        let data = site
+            .t
+            .buffs
+            .entry(user, id, &Blackboard::default(), |_, _| {})?;
+        let board = data.join(site.board);
+        n.judge(|f| check(f, &data, &board))?;
+        created_template(n, data, board, Some(owner), field, site)
     };
-    let data = site
-        .t
-        .buffs
-        .entry(user, key.string()?, &Blackboard::default(), |_, _| {})?;
-    let board = data.join(site.board);
-    n.judge(|f| check(f, &data, &board))?;
-    let data = created_template(n, data, board, Some(owner), "_buffKey", site)?;
+    let literal = key
+        .own
+        .as_deref()
+        .map(|id| load(site, id, "_buffKey"))
+        .transpose()?;
+    let data = if key.from_board {
+        let mut ids = Vec::new();
+        for (name, value) in site.board.entries() {
+            let BlackboardValue::String(id) = value else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case(BUFF_KEY) {
+                ids.push(id.as_str());
+            }
+        }
+        for (name, _) in site.names {
+            defaults(&site.t.raw[*name]["eventToActions"], &mut ids);
+        }
+        for id in ids {
+            if id.is_empty() || Some(id) == key.own.as_deref() {
+                continue;
+            }
+            // All users share the node. Keep board alternatives in the run's buff-table index,
+            // without satisfying the separate preflight of an element break.
+            if site
+                .t
+                .rows
+                .values()
+                .any(|row| row.buffs.iter().any(|k| k == id))
+            {
+                return Err(n.reject(
+                    "blackboard[buff_key]",
+                    Data("require a buff outside the element break table"),
+                ));
+            }
+            let data = load(site, id, "blackboard[buff_key]")?;
+            site.t.breaks.insert(id.into(), data);
+        }
+        Grant::ById { key, literal }
+    } else {
+        Grant::Fixed(literal.ok_or_else(|| n.reject("_buffKey", Data("require a fixed buff ID")))?)
+    };
     Ok(Box::new(CreateBuff {
         owner,
         source: None,
         inherit_shot: false,
-        derived: derived(n)?,
         data,
+        derived: derived(n)?,
         count: None,
         fail_if_not_added: n.bool("_failIfNotAdded")?,
     }))
@@ -729,7 +863,7 @@ pub(in crate::parts) fn create_buff(
         count: None,
         fail_if_not_added: false,
         derived: if derived? { Some(ends?) } else { None },
-        data,
+        data: Grant::Fixed(data),
     }))
 }
 
@@ -745,6 +879,24 @@ impl ActionNode for CreateBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
+        let selected;
+        let data = match &self.data {
+            Grant::Fixed(data) => data,
+            Grant::ById { key, literal } => {
+                let Some(id) = key.get(battle, board).filter(|id| !id.is_empty()) else {
+                    return false;
+                };
+                if Some(&id) == key.own.as_ref() {
+                    literal.as_ref().expect("literal checked at load")
+                } else {
+                    let Some(entry) = battle.game().and_then(|g| g.run.breaks.get(&id)) else {
+                        return false;
+                    };
+                    selected = entry.clone();
+                    &selected
+                }
+            }
+        };
         let Some(owner) = battle.action_target(snapshot, self.owner) else {
             return false;
         };
@@ -758,7 +910,7 @@ impl ActionNode for CreateBuff {
             base.wrapping_add(count.peeling)
         });
         // 31B410C: one copy before the loop, even if a child re-enters the parent.
-        let mut copy = self.data.join(battle.board(board));
+        let mut copy = data.join(battle.board(board));
         for i in 0..times {
             let source = battle.action_target(snapshot, source);
             let ability = snapshot.buff.and_then(|buff| battle.buff_ability(buff));
@@ -771,8 +923,7 @@ impl ActionNode for CreateBuff {
             } else {
                 copy.clone()
             };
-            let new =
-                battle.create_buff((owner, source), &self.data, given, ability.as_ref(), shot);
+            let new = battle.create_buff((owner, source), data, given, ability.as_ref(), shot);
             if let (Some(new), Some(parent), Some(ends)) = (new, snapshot.buff, self.derived) {
                 battle.derive(new, parent, ends);
             }

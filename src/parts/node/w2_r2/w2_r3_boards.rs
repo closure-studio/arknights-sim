@@ -47,6 +47,12 @@ fn agoat2_squad() {
 }
 
 #[test]
+fn chimes_squad() {
+    let run = run(&squad("char_4083_chimes", 0, None)).unwrap();
+    assert!(run.templates.contains_key("peak_performance"));
+}
+
+#[test]
 fn rosmon_reads_the_current_skill_then_updates_mode_attacks() {
     let e = Event::BuffStart;
     let assign = read(TRAIT, e, &[], |l| *l = l[0]["_succeedNodes"].take()).unwrap();
