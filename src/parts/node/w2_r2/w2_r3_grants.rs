@@ -91,6 +91,21 @@ fn peak_performance_uses_the_action_board_or_the_literal_for_each_grant() {
     }
     let mut bad = base.clone();
     bad.put("buff_key", V::String("not_in_the_buff_table".into()));
+    let runtime = b.boards.insert(bad.clone());
+    let mut missing = b.snapshot();
+    assert!(
+        !list
+            .node(0)
+            .execute(&mut b, Some(&runtime), BUFF, &mut missing)
+    );
+    assert!(b.game().unwrap().checked_result().is_ok());
+    assert!(!list.node(0).execute(&mut b, Some(&runtime), BUFF, &mut s));
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(
+        error.contains("not_in_the_buff_table")
+            && error.contains(&format!("F{}", b.fixed_frame_cnt())),
+        "{error}"
+    );
     let why = load(&raw, &[&base, &bad]).err().unwrap().to_string();
     assert!(
         why.contains("blackboard[buff_key]") && why.contains("not_in_the_buff_table"),
