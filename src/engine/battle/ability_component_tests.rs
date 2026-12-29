@@ -927,6 +927,57 @@ fn a_multi_attack_counts_once_and_scales_its_interval_before_rounding() {
     );
 }
 
+fn sequence(always_next: bool, stop_if_idle: bool) -> AbilitySpec {
+    spec(group::Group {
+        plan: Arc::new(group::Sequence {
+            skip_repeated_data: false,
+            stop_if_idle,
+            longest: false,
+            always_next,
+            skip_failed: false,
+            check: false,
+            fire: false,
+            stop: true,
+            reset: false,
+            interruptible: Vec::new(),
+            stop_on_death: false,
+            at_point: false,
+            loops: Vec::new(),
+        }),
+        speed: false,
+        after_attach: false,
+        clear: true,
+        interrupt: true,
+        escape: false,
+    })
+}
+
+/// The mode switch of skchr_kazema_2 interrupts the group and not its first child, which still hands over.
+#[test]
+fn a_child_of_an_interrupted_sequence_still_starts_the_next_one() {
+    for (always_next, stop_if_idle, goes_on) in [
+        (true, true, true),
+        (false, false, true),
+        (false, true, false),
+    ] {
+        let (mut b, id) = owner();
+        let mut seq = sequence(always_next, stop_if_idle);
+        seq.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+        let parts = b.make_abilities(id, &[spec(animated()), spec(animated()), seq]);
+        let [first, second, parent] = &parts[..] else {
+            unreachable!()
+        };
+        b.give_ability(parent, id, &assignment());
+        b.attach_ability(parent, id, false);
+        assert!(b.cast_direct(parent, None, true));
+        assert!(b.interrupt_ability(parent));
+        assert!(b.ability(first).cast.active && !b.ability(parent).cast.active);
+        b.finish_cast(first, FinishReason::Normal, false);
+        assert_eq!(b.ability(second).cast.active, goes_on);
+        assert!(!b.ability(parent).cast.active);
+    }
+}
+
 #[test]
 fn sequence_follows_a_parallel_group_and_an_abnormal_end_stops_it_without_always_next() {
     let (mut b, id) = owner();
@@ -943,28 +994,7 @@ fn sequence_follows_a_parallel_group_and_an_abnormal_end_stops_it_without_always
         escape: false,
     });
     parallel.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
-    let mut seq = spec(group::Group {
-        plan: Arc::new(group::Sequence {
-            skip_repeated_data: false,
-            stop_if_idle: false,
-            longest: false,
-            always_next: false,
-            skip_failed: false,
-            check: false,
-            fire: false,
-            stop: true,
-            reset: false,
-            interruptible: Vec::new(),
-            stop_on_death: false,
-            at_point: false,
-            loops: Vec::new(),
-        }),
-        speed: false,
-        after_attach: false,
-        clear: true,
-        interrupt: true,
-        escape: false,
-    });
+    let mut seq = sequence(false, false);
     seq.children = vec![(ComponentKey(2), None), (ComponentKey(3), None)];
     let parts = b.make_abilities(
         id,

@@ -167,13 +167,10 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
         jobs(b, a).escape
     }
 }
+/// None of the five asks whether the group itself still casts; only FinishIfNot (268B800) does.
 fn callback<G: Plan>(plan: &Arc<G>, a: &AbilityRef, index: usize) -> Finished {
     let (plan, me) = (plan.clone(), a.clone());
-    Arc::new(move |b, _, reason, reset| {
-        if b.ability(&me).cast.active {
-            plan.done(b, &me, index, reason, reset);
-        }
-    })
+    Arc::new(move |b, _, reason, reset| plan.done(b, &me, index, reason, reset))
 }
 fn try_child<G: Plan>(plan: &Arc<G>, b: &mut BattleController, a: &AbilityRef, i: usize) -> bool {
     let c = child(b, a, i);
@@ -444,41 +441,32 @@ pub(crate) struct Sequence {
     pub loops: Vec<(usize, Validator)>,
 }
 impl Sequence {
-    fn next(
+    /// 3068CA8. `selected` is `m_currentIndex`, which runs one past the last child.
+    fn seek(&self, b: &mut BattleController, a: &AbilityRef, from: usize) -> bool {
+        jobs_mut(b, a).selected = Some(from);
+        if !self.always_next && self.stop_if_idle && from != 0 && !b.ability(a).cast.active {
+            return false;
+        }
+        let children = &b.ability(a).children;
+        let next = (from..children.len()).find(|&i| b.active_category(&children[i].0));
+        jobs_mut(b, a).selected = Some(next.unwrap_or(children.len()));
+        next.is_some()
+    }
+    /// `point_first` is for a child cast at the input position, whose target is gone.
+    fn cast_child(
         self: &Arc<Self>,
         b: &mut BattleController,
         a: &AbilityRef,
-        from: usize,
-    ) -> Option<bool> {
-        for i in from..b.ability(a).children.len() {
-            let c = child(b, a, i);
-            if i > 0 && self.stop_if_idle && !b.ability(a).cast.active {
-                break;
-            }
-            if !b.active_category(&c) {
-                continue;
-            }
-            jobs_mut(b, a).selected = Some(i);
-            let job = jobs(b, a);
-            let point =
-                !job.direct && self.at_point && job.target.and_then(|p| p.lock(b)).is_none();
-            let ok = if from != 0 && self.check && !b.unit(b.ability_owner(a)).can_use_ability() {
-                false
-            } else if point {
-                b.cast_at(
-                    &c,
-                    b.ability(a).cast.point,
-                    Some(callback(self, a, i)),
-                    job.first,
-                )
-            } else {
-                try_child(self, b, a, i)
-            };
-            if ok || from == 0 || !self.skip_failed {
-                return Some(ok);
-            }
+        point_first: bool,
+    ) -> bool {
+        let job = jobs(b, a);
+        let i = job.selected.expect("a sought child");
+        if job.direct || !self.at_point || job.target.and_then(|p| p.lock(b)).is_some() {
+            return try_child(self, b, a, i);
         }
-        None
+        let point = b.ability(a).cast.point;
+        let done = Some(callback(self, a, i));
+        b.cast_at(&child(b, a, i), point, done, point_first)
     }
 }
 impl Plan for Sequence {
@@ -503,7 +491,7 @@ impl Plan for Sequence {
         !b.ability(a).cooldown.ready() || affecting(b, a)
     }
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool {
-        self.next(b, a, 0) == Some(true)
+        self.seek(b, a, 0) && self.cast_child(b, a, jobs(b, a).first)
     }
     fn started(&self, b: &mut BattleController, a: &AbilityRef) {
         if self.fire {
@@ -530,31 +518,31 @@ impl Plan for Sequence {
         self: &Arc<Self>,
         b: &mut BattleController,
         a: &AbilityRef,
-        i: usize,
+        _: usize,
         reason: FinishReason,
         reset: bool,
     ) {
-        let state = jobs(b, a);
-        let reason = if reason != FinishReason::Normal && !self.always_next {
-            reason
-        } else if self.stop_on_death
-            && !state.direct
-            && state
-                .target
-                .and_then(|p| p.lock(b))
-                .is_none_or(|id| !b.alive(id))
-        {
-            FinishReason::TargetDead
-        } else {
-            let owner = b.ability_owner(a);
-            let again = self
-                .loops
-                .iter()
-                .any(|(at, v)| *at == i && b.validator_takes(v, a, owner, false));
-            match self.next(b, a, if again { i } else { i + 1 }) {
-                Some(true) => return,
-                Some(false) => FinishReason::Interrupted,
-                None => FinishReason::Normal,
+        let reason = loop {
+            if reason != FinishReason::Normal && !self.always_next {
+                break reason;
+            }
+            let target = jobs(b, a).target.and_then(|p| p.lock(b));
+            if self.stop_on_death && target.is_none_or(|id| !b.alive(id)) {
+                break FinishReason::TargetDead;
+            }
+            let at = jobs(b, a).selected.expect("a cast child");
+            let mut loops = self.loops.iter().filter(|(i, _)| *i == at);
+            let again = loops.any(|(_, v)| b.validator_takes(v, a, b.ability_owner(a), false));
+            if !self.seek(b, a, if again { at } else { at + 1 }) {
+                break FinishReason::Normal;
+            }
+            let can = !self.check || b.unit(b.ability_owner(a)).can_use_ability();
+            // 3069A74 asks the group for its own `firstAttack`, which no start of a group sets.
+            if can && self.cast_child(b, a, false) {
+                return;
+            }
+            if !self.skip_failed {
+                break FinishReason::Interrupted;
             }
         };
         b.finish_cast(a, reason, reset);
@@ -597,16 +585,24 @@ impl Plan for Parallel {
         }
     }
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool {
-        let mut running = 0;
+        // 3063B50 counts the ready children first, so that one that ends at once is counted too.
+        let ready = children(b, a).iter().filter(|c| b.ready(c)).count();
+        let job = jobs_mut(b, a);
+        (job.started, job.running) = (ready, ready);
+        let mut any = false;
         for (i, c) in children(b, a).iter().enumerate() {
-            if b.ready(c) && try_child(self, b, a, i) {
-                running += 1;
+            if !b.ready(c) {
+                continue;
+            }
+            if try_child(self, b, a, i) {
+                any = true;
                 jobs_mut(b, a).selected = Some(i);
+            } else {
+                let job = jobs_mut(b, a);
+                job.running = job.running.saturating_sub(1);
             }
         }
-        jobs_mut(b, a).started = running;
-        jobs_mut(b, a).running = running;
-        running > 0
+        any
     }
     /// 3064448: finishing siblings re-enters this callback. Only the last one ends the group.
     fn done(
@@ -625,7 +621,7 @@ impl Plan for Parallel {
             }
         }
         let job = jobs_mut(b, a);
-        job.running -= 1;
+        job.running = job.running.saturating_sub(1);
         if job.running == 0 {
             b.finish_cast(a, reason, reset);
         }
