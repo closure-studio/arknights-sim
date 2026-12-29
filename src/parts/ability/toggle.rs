@@ -1,5 +1,6 @@
-//! ToggleablePassiveBuffAbility, ToggleableOnlyOncePassiveBuffAbility and ToggleablePassiveAbilityGroup. A change to
-//! the checker need not change the toggle.
+//! ToggleablePassiveBuffAbility and what is built on it: ToggleableOnlyOncePassiveBuffAbility,
+//! ToggleablePassiveAbilityGroup and ToggleablePassiveWrapperAbility. A change to the checker need not change the
+//! toggle.
 use super::group::children;
 use super::passive::Passive;
 use crate::engine::ability::{AbilityClass, BuffList};
@@ -30,9 +31,11 @@ enum Turn {
     On,
     Over,
 }
-/// That a toggle is a ToggleablePassiveAbilityGroup.
+/// That a toggle also turns its children, and whether it has buffs of its own.
 #[derive(Clone)]
-struct Grouped;
+struct Grouped {
+    buffs: bool,
+}
 fn clear_off(b: &mut BattleController, a: &AbilityRef) {
     for buff in std::mem::take(&mut b.ability_mut(a).own.get_mut::<Switch>().off) {
         b.remove_buff(buff);
@@ -66,10 +69,16 @@ pub(crate) fn set(b: &mut BattleController, a: &AbilityRef, value: bool, force: 
     }
     state.on = on;
     let own = &b.ability(a).own;
-    match own.find::<Turn>().copied() {
-        Some(turn) => change_once(b, a, on, turn),
-        None if own.find::<Grouped>().is_some() => change_children(b, a, on),
-        None => change(b, a, on),
+    match (own.find::<Turn>().copied(), own.find::<Grouped>().cloned()) {
+        (Some(turn), _) => change_once(b, a, on, turn),
+        (_, Some(group)) => {
+            // 30A72D8, unlike 30A5E28, begins with what a ToggleablePassiveBuffAbility does.
+            if group.buffs {
+                change(b, a, on);
+            }
+            change_children(b, a, on);
+        }
+        _ => change(b, a, on),
     }
     postpone(b, a);
     true
@@ -108,7 +117,7 @@ fn change_once(b: &mut BattleController, a: &AbilityRef, on: bool, turn: Turn) {
     };
     *b.ability_mut(a).own.get_mut() = next;
 }
-/// OnToggleChanged 30A5E28, in the same order for both.
+/// OnToggleChanged 30A5E28 and 30A72D8, in the same order for both.
 fn change_children(b: &mut BattleController, a: &AbilityRef, on: bool) {
     for child in children(b, a) {
         if !on {
@@ -224,7 +233,7 @@ impl AbilityClass for Group {
     }
     fn init_state(&self, state: &mut States) {
         self.0.init_state(state);
-        state.add(Grouped);
+        state.add(Grouped { buffs: false });
     }
     /// 30A5C8C
     fn set_data(
@@ -242,6 +251,32 @@ impl AbilityClass for Group {
                 ..data.clone()
             };
             b.give_ability(child, id, &data);
+        }
+    }
+}
+
+/// ToggleablePassiveWrapperAbility: buffs of its own, and children that have the very data that it has.
+#[derive(Debug)]
+pub(crate) struct Wrapper(pub Toggle);
+impl AbilityClass for Wrapper {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, state: &mut States) {
+        self.0.init_state(state);
+        state.add(Grouped { buffs: true });
+    }
+    /// 30A71B4
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        id: InstanceId,
+        data: &Assignment,
+    ) {
+        self.0.set_data(b, a, id, data);
+        for child in children(b, a) {
+            b.give_ability(&child, id, data);
         }
     }
 }

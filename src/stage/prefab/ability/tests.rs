@@ -24,6 +24,41 @@ fn shipped_component_readers() {
     let mut failures = Vec::new();
     for (name, key, id) in [
         (
+            "ChannelingMeleeAttack",
+            "skchr_hsguma_3",
+            2692682237758107493,
+        ),
+        (
+            "ChannelingEffectEmitter",
+            "skchr_hsguma_3",
+            -8004202954085994651,
+        ),
+        (
+            "MeleeAttackWithSplashDmg",
+            "enemy_19036_wlmage",
+            -8696129585607749754,
+        ),
+        (
+            "ToggleablePassiveWrapperAbility",
+            "char_340_shwaz",
+            338931503518903152,
+        ),
+        (
+            "ProfessionCntToggleChecker",
+            "char_340_shwaz",
+            5660739853082749808,
+        ),
+        (
+            "MultiHitUberEffectEmitter",
+            "skchr_yato2_2",
+            3865985236962821823,
+        ),
+        (
+            "PauseEffectDuringCasting",
+            "enemy_10020_sgcat",
+            1200521248398109125,
+        ),
+        (
             "GameTagToggleChecker",
             "aglina_equip_3_1_p1",
             8133734303724385429,

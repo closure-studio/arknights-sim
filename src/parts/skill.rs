@@ -868,6 +868,17 @@ use crate::entity::ProgressAction;
 
 #[derive(Debug)]
 struct SubTalents;
+/// ReadySkillEffect
+#[derive(Debug)]
+struct Ready;
+impl SkillBehaviour for Ready {
+    fn event(&self, _: &mut Battle, _: Id, _: usize, _: SkillEvent) {}
+}
+pub(super) fn ready(d: &mut dyn Fields) -> Result<Behaviour> {
+    // 2E33340, 2E335C4: when its effects come and go.
+    d.ignore(Unused::Battle, &["_effects", "_stopBeforeCast"]);
+    Ok(Arc::new(Ready))
+}
 pub(super) fn subtalents(_: &mut dyn Fields) -> Result<Behaviour> {
     Ok(Arc::new(SubTalents))
 }

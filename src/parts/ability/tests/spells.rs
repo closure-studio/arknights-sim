@@ -1,0 +1,333 @@
+//! Attacks that repeat, splash or wait for their projectile, and what stands beside them.
+use super::checks::changed;
+use super::*;
+use crate::parts::ability::toggle::toggled;
+
+const HSGUMA: (AssetKind, &str, &str) = (Skill, "skchr_hsguma_3", "ChannelingMeleeAttack");
+const XDROCK: (AssetKind, &str, &str) = (Enemy, "enemy_10145_xdrock", "MeleeAttackWithSplashDmg");
+const SHWAZ: (AssetKind, &str, &str) = (
+    Character,
+    "char_340_shwaz",
+    "ToggleablePassiveWrapperAbility",
+);
+
+/// The text of what refuses the ability with this `field` of `class`.
+fn refusal(from: (AssetKind, &str, &str), class: &str, field: &str, value: serde_json::Value) {
+    let own = changed(from, class, &[(field, value)]);
+    let bad = own.ability(from.0, from.1, from.2).err();
+    let bad = bad.unwrap_or_else(|| panic!("{field}")).to_string();
+    assert!(bad.contains(field), "{bad}");
+}
+
+/// 3019D38 and 3019E70: a spell each `interval` for as long as more than `_postDelayChecker` of the duration is left.
+/// The board has the last word on the interval (3019AAC).
+#[test]
+fn a_channeled_attack_repeats_until_too_little_time_is_left() {
+    let late = changed(
+        HSGUMA,
+        HSGUMA.2,
+        &[("_postDelayChecker", json!("4019999a"))],
+    );
+    for (own, board, spells) in [
+        (&*SHIPPED, &[("duration", 5.3)][..], 6),
+        // 2.4 instead of 0.8 s.
+        (&late, &[("duration", 5.3)], 4),
+        (&*SHIPPED, &[("duration", 5.3), ("interval", 2.)], 4),
+        (&*SHIPPED, &[("duration", 0.5)], 1),
+    ] {
+        let (mut b, id, target) = both();
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(0), true);
+        let a = attach_of(own, &mut b, id, HSGUMA, board);
+        for _ in 0..2 {
+            cast(&mut b, &a, target);
+            frames(&mut b, 200);
+            assert_eq!(b.ability(&a).cast.spells, spells, "{board:?}");
+            assert!(!b.ability(&a).cast.active);
+        }
+        cast(&mut b, &a, target);
+        frames(&mut b, 10);
+        b.interrupt_ability(&a);
+        let cut = b.ability(&a).cast.spells;
+        frames(&mut b, 60);
+        assert_eq!(
+            b.ability(&a).cast.spells,
+            cut,
+            "an interrupted cast is over"
+        );
+    }
+    refusal(HSGUMA, HSGUMA.2, "_postDelayChecker", json!("7f7fffff"));
+    refusal(HSGUMA, HSGUMA.2, "_triggerDelta", json!("7f7fffff"));
+}
+
+/// 301A150 and 3019F44: only with their flags, as enemy_2150_shchmr has them, do a new period and
+/// `first_trigger_interval` count.
+#[test]
+fn a_channeled_attack_takes_a_new_period_for_its_duration_if_it_may() {
+    let flags = ["_enableUpdateCooldown", "_specifiedPredelay"].map(|field| (field, json!(1)));
+    let own = changed(HSGUMA, HSGUMA.2, &flags);
+    let board = [("duration", 4.), ("first_trigger_interval", 1.5)];
+    for (own, duration, pre) in [(&own, 9, true), (&*SHIPPED, 4, false)] {
+        let (mut b, id, _) = both();
+        let a = attach_of(own, &mut b, id, HSGUMA, &board);
+        assert_eq!(b.duration(&a), Fp::from(4));
+        b.update_cooldown(&a, Fp::from(9), true, false);
+        assert_eq!(b.duration(&a), Fp::from(duration));
+        assert_eq!(b.cooldown(&a), Fp::from(duration));
+        assert_eq!(b.ability(&a).cooldown.remaining, Fp::from(9));
+        assert_eq!(b.pre_delay(&a) == Fp::from_float(1.5), pre);
+    }
+}
+
+/// What a unit takes, with the shared flags of the hit.
+fn taken(b: &mut BattleController, id: InstanceId) -> Arc<Mutex<Vec<(Fp, u32, u8)>>> {
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let seen = hits.clone();
+    let listener: Listener = Arc::new(move |_, (_, arg)| {
+        if let Arg::Modifier(m) = arg {
+            let hit = (m.value(), m.flags, m.attack_type);
+            seen.lock().unwrap().push(hit);
+        }
+    });
+    let events = &mut b.unit_mut(id).events;
+    events.listen(UnitEvent::TakeDamage, false, &listener);
+    hits
+}
+
+/// 301BA50: the input target takes the main hit, everyone else one of `atk_scale_2`, each with the flag of its hit
+/// (301B5C0, 301B510). A new scale of the ability leaves the splash alone. 301B958: without the input target there is
+/// neither.
+#[test]
+fn a_splash_hits_all_but_the_input_target() {
+    let start = [("_selectTargetTiming", json!(0))];
+    let own = changed(XDROCK, XDROCK.2, &start);
+    let mut goes_on = changed(XDROCK, XDROCK.2, &start);
+    let field = (XDROCK.2, "_interruptSpellIfInputTargetDead");
+    goes_on.set(XDROCK.0, XDROCK.1, field, json!(0));
+    for (own, dead, rescaled) in [
+        (&own, false, false),
+        (&own, false, true),
+        (&own, true, false),
+        (&goes_on, true, false),
+    ] {
+        let (mut b, first, other) = two();
+        let id = b.enemies().next().unwrap().0;
+        for unit in [first, other] {
+            b.overwrite_raw(unit, Attribute::Def, Fp::from(0), true);
+        }
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(100), true);
+        let a = attach_of(own, &mut b, id, XDROCK, &[("atk_scale_2", 0.5)]);
+        let hits = [first, other].map(|unit| taken(&mut b, unit));
+        if rescaled {
+            b.scale_attack(&a, Fp::from(2), false);
+        }
+        cast(&mut b, &a, first);
+        b.ability_mut(&a).cast.targets = [first, other].map(|id| ObjectPtr::new(&b, id)).into();
+        if dead {
+            b.finish_me(first, Reason::Withdraw);
+        }
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        frames(&mut b, 1);
+        let [main, splash] = hits.map(|hits| hits.lock().unwrap().clone());
+        let main_hit = (Fp::from(if rescaled { 200 } else { 100 }), 0x80000, 0);
+        let splash_hit = (Fp::from(50), 0x100000, 0);
+        let kinds = |hits: Vec<(Fp, u32, u8)>| hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>();
+        assert_eq!(
+            kinds(main),
+            if dead {
+                vec![]
+            } else {
+                vec![(main_hit.0, main_hit.1)]
+            }
+        );
+        let stops = dead && !std::ptr::eq(own, &goes_on);
+        assert_eq!(
+            kinds(splash),
+            if stops {
+                vec![]
+            } else {
+                vec![(splash_hit.0, splash_hit.1)]
+            }
+        );
+    }
+    refusal(XDROCK, XDROCK.2, "_splashAtkScale", json!("7f7fffff"));
+}
+
+/// 30366A0, 302CF4C and 3036708: the aim of char_2012_typhon outlives the cast and goes with the ability.
+#[test]
+fn a_controlled_shot_goes_with_its_ability() {
+    let from = (
+        Character,
+        "char_2012_typhon",
+        "RangedAttackWithControllProjectile",
+    );
+    let aim = "projectile_chr_typhon_s3_aim";
+    let mut stays = Shipped::open();
+    // The aim itself also hits, which is no part of the ability.
+    stays.drop(AssetKind::Projectile, aim, "SelectorForceHitBehaviour");
+    let mut clears = Shipped::open();
+    clears.drop(AssetKind::Projectile, aim, "SelectorForceHitBehaviour");
+    let field = (from.2, "_waitForProjectileInvalid");
+    clears.set(from.0, from.1, field, json!(1));
+    for (own, stays) in [(&stays, 1), (&clears, 0)] {
+        let (mut b, id, target) = both();
+        b.unit_mut(id).clips = Shipped::clips(from.1);
+        let a = attach_of(own, &mut b, id, from, &[("duration", 1.)]);
+        let shots = |b: &BattleController| {
+            let live = b.shots().into_iter().filter(|shot| shot.lock(b).is_some());
+            let own = |shot: &ObjectPtr| {
+                let id = shot.lock(b).unwrap();
+                &*b.shot(id).data.key == aim
+            };
+            live.filter(own).count()
+        };
+        cast(&mut b, &a, target);
+        frames(&mut b, 2);
+        assert_eq!(shots(&b), 1);
+        frames(&mut b, 120);
+        assert!(b.ability(&a).cast.active, "it waits for the shot");
+        b.interrupt_ability(&a);
+        frames(&mut b, 1);
+        assert_eq!(shots(&b), stays);
+        b.detach_ability(&a);
+        frames(&mut b, 1);
+        assert_eq!(shots(&b), 0);
+    }
+}
+
+/// 312BCA4: skchr_yato2_2 draws one of its three groups of hit effects for each target that it hits. Whoever shows
+/// them in turn draws nothing.
+#[test]
+fn hit_effects_at_random_draw_once_for_each_target() {
+    let yato = (Skill, "skchr_yato2_2", "MultiMeleeAttack");
+    let class = "MultiHitUberEffectEmitter";
+    let in_turn = changed(yato, class, &[("_useRandomHitEffect", json!(0))]);
+    let none = changed(yato, class, &[("_hitGroups", json!([]))]);
+    let drawn = |own: &Shipped, from| {
+        let (mut b, first, other) = two();
+        let id = b.enemies().next().unwrap().0;
+        let a = attach_of(own, &mut b, id, from, &[]);
+        cast(&mut b, &a, first);
+        let before = b.random_imp().drawn;
+        let effects = b.ability_effects(&a);
+        for target in [first, other] {
+            b.cast_on_target(&a, Some(target), &effects);
+        }
+        b.random_imp().drawn - before
+    };
+    // The hits themselves draw too.
+    let hits = drawn(&none, yato);
+    assert_eq!(drawn(&in_turn, yato), hits);
+    assert_eq!(drawn(&SHIPPED, yato), hits + 2);
+    refusal(yato, class, "_oncePerTarget", json!(1));
+    let both = [
+        ("_useTimesBasedHitEffect", json!(1)),
+        ("_timesBasedHitEffects", json!([[3, []]])),
+    ];
+    let own = changed(yato, class, &both);
+    let bad = own.ability(yato.0, yato.1, yato.2).err().unwrap();
+    assert!(bad.to_string().contains(both[0].0), "{bad}");
+}
+
+/// 31434F8 names the events, 31435B0 only stops an effect. They stand beside the second attack of the enemy.
+#[test]
+fn a_paused_effect_only_needs_its_events() {
+    let from = (Enemy, "enemy_10020_sgcat", "MeleeAttack");
+    let field = |name| ("PauseEffectDuringCasting", name);
+    let mut own = Shipped::open();
+    own.drop(from.0, from.1, from.2);
+    let read = |own: &Shipped| own.ability(from.0, from.1, from.2);
+    let beside = read(&own).unwrap_or_else(|e| panic!("{e}")).specs;
+    let pauses = beside.last().unwrap().behaviours.iter();
+    let pauses = pauses.filter(|class| format!("{class:?}").contains("Shown"));
+    assert_eq!(pauses.count(), 5);
+    own.set(from.0, from.1, field("_startEv"), json!(9));
+    let bad = read(&own).err().unwrap().to_string();
+    assert!(bad.contains("_startEv"), "{bad}");
+}
+
+/// 3152898: one projectile from each emitter to each cast target at CAST_START, to a dead one only with
+/// `_includeDeadTargets`. Those that the owner manages are in its list.
+#[test]
+fn an_emitter_shoots_at_the_cast_targets_as_the_cast_starts() {
+    let ines = (Character, "char_4087_ines", "ActiveBuffAbility");
+    let class = "SimpleProjectileEmitter";
+    let alive = changed(ines, class, &[("_includeDeadTargets", json!(0))]);
+    let loose = changed(ines, class, &[("_manageProjectileByOwner", json!(0))]);
+    let input = changed(ines, class, &[("_onlyToInputTarget", json!(1))]);
+    let late = changed(ines, class, &[("_emitEvent", json!(3))]);
+    for (own, dead, shot, managed) in [
+        (&*SHIPPED, false, 2, 2),
+        (&*SHIPPED, true, 2, 2),
+        (&alive, true, 1, 1),
+        (&loose, false, 2, 0),
+        (&input, false, 1, 1),
+        (&late, false, 0, 0),
+    ] {
+        let (mut b, id, target) = both();
+        let other = b.operators().map(|(id, _)| id).find(|&other| other != id);
+        let other = other.unwrap();
+        let a = attach_of(own, &mut b, id, ines, &[]);
+        let ptrs = [target, other].map(|id| ObjectPtr::new(&b, id));
+        let cast = &mut b.ability_mut(&a).cast;
+        (cast.targets, cast.input) = (ptrs.into(), Some(ptrs[0]));
+        if dead {
+            b.unit_mut(other).hp = Fp::from(0);
+        }
+        let start = b.trace().unwrap().len();
+        let before = b.managed_shots(id).len();
+        b.ability_event(&a, AbilityEvent::CastStart);
+        let rows = b.trace().unwrap()[start..].iter();
+        let launched = rows.filter(|row| matches!(row.event, Event::Launch { .. }));
+        assert_eq!(launched.count(), shot, "dead {dead}");
+        assert_eq!(b.managed_shots(id).len() - before, managed, "dead {dead}");
+    }
+    refusal(ines, class, "_emitEvent", json!(9));
+}
+
+/// 30A13C8, 30A225C and 30A72D8: the child is attached while enough of the professions of the mask are there.
+#[test]
+fn a_toggle_counts_professions_and_attaches_its_children() {
+    let class = "ProfessionCntToggleChecker";
+    let (mut b, id, other) = two();
+    let (own, second) = (b.profession(id), b.profession(other));
+    assert_ne!(own, second);
+    let shipped = |mask: i32, field: &str| {
+        let mut fields = vec![("_professionMask", json!(mask))];
+        if !field.is_empty() {
+            fields.push((field, json!(1)));
+        }
+        changed(SHWAZ, class, &fields)
+    };
+    let (same, different) = (
+        "_checkMaxSameProfessionCount",
+        "_checkMaxDifferentProfessionCount",
+    );
+    for (mask, field, least, before, after) in [
+        (own | second, "", None, true, false),
+        // None in the mask counts everyone.
+        (0, "", None, true, false),
+        (own, "", None, false, false),
+        (own, "", Some(1.), true, true),
+        (own | second, same, None, false, false),
+        (own | second, different, None, true, false),
+    ] {
+        let (mut b, id, other) = two();
+        let board: Vec<_> = least.map(|least| ("cnt", least)).into_iter().collect();
+        let a = attach_of(&shipped(mask, field), &mut b, id, SHWAZ, &board);
+        let child = b.ability(&a).children[0].0.clone();
+        let state = |b: &BattleController| (toggled(b, &a), b.ability(&child).attached);
+        assert_eq!(state(&b), (before, before), "{mask} {field}");
+        b.finish_me(other, Reason::Withdraw);
+        assert_eq!(state(&b), (after, after), "{mask} {field}");
+    }
+    // With `_setToggleFalseOnDetached` 0 the child outlasts it, and a second attach does not double it.
+    let a = attach_of(&shipped(0, ""), &mut b, id, SHWAZ, &[]);
+    let child = b.ability(&a).children[0].0.clone();
+    b.detach_ability(&a);
+    assert!(b.ability(&child).attached);
+    b.attach_ability(&a, id, false);
+    b.finish_me(other, Reason::Withdraw);
+    assert!(!b.ability(&child).attached);
+    refusal(SHWAZ, class, "_professionMask", json!(1024));
+    refusal(SHWAZ, class, "_forceToggleFlag", json!(1));
+}

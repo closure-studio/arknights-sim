@@ -282,13 +282,18 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
                     .values()
                     .any(|a| a.owner == c.owner && is_ability(a))
     }) {
-        for field in ["_abilities", "_wrappedAbilities"] {
+        for field in ["_abilities", "_wrappedAbilities", "_abilityConfigs"] {
             if !c.data.declares(field) {
                 continue;
             }
             let invalid = || own.reject(field, Data("require local abilities"));
             let entries = c.data.get(field).map_err(|_| invalid())?;
             for entry in entries.elements().map_err(|_| invalid())? {
+                let entry = if field == "_abilityConfigs" {
+                    entry.get("_ability").map_err(|_| invalid())?
+                } else {
+                    entry
+                };
                 if let Some(k) = entry.target(&h.ids).map_err(|_| invalid())? {
                     referenced.insert(k);
                 }
@@ -413,4 +418,30 @@ fn skill_extra_abilities_require_their_child_references() {
         let part = load(&[]).unwrap_or_else(|e| panic!("{key}: {e:?}"));
         assert!(part.extra.is_empty());
     }
+}
+
+/// The children of an AbilitySelectableGroup are in its `_abilityConfigs`, those of the others are the list itself.
+#[test]
+fn skill_abilities_of_a_selectable_group_are_referenced() {
+    let load = |key: &str, changes: &[(&str, Value)]| {
+        super::shipped::Shipped::sample(&format!("skill/{key}"), changes, |file, _, h| {
+            SkillPrefab::read(file, h).unwrap().part
+        })
+    };
+    for key in ["skchr_puzzle_1", "skchr_firwhl_1"] {
+        assert!(load(key, &[]).is_ok(), "{key}");
+        let why = load(key, &[("_abilityConfigs", serde_json::json!([]))]);
+        let why = why.err().unwrap();
+        let orphan = "ReplacementSkillFixed._abilities.Torappu.Battle.Abilities.MeleeAttack";
+        assert!(why.iter().any(|(path, _)| path == orphan), "{key}: {why:?}");
+    }
+}
+/// 2E33340 only shows that the skill is ready.
+#[test]
+fn ready_skill_effect_is_read_and_changes_nothing() {
+    super::shipped::Shipped::sample("skill/skchr_provs_1", &[], |file, _, h| {
+        let part = SkillPrefab::read(file, h).unwrap().part.unwrap();
+        assert_eq!(part.behaviours.len(), 1);
+        assert_eq!(format!("{:?}", part.behaviours[0].0), "Ready");
+    });
 }

@@ -15,7 +15,9 @@ use crate::entity::{
     ATTRIBUTES, AbilityEvent, COMBOS, DamageType, ELEMENTS, FLAGS, MountKind, ProjectileData,
     ProjectileEvent, SelectorId, TargetSource, TargetTiming, TriggerId,
 };
-use crate::parts::behaviour::{action as run, animation, buff as hook, counter, scale, variable};
+use crate::parts::behaviour::{
+    action as run, animation, buff as hook, counter, effect, scale, variable,
+};
 use crate::parts::checker::{self, Blocked, Checker};
 use crate::parts::target::options::{BUILDABLE, PROFESSIONS};
 use crate::parts::tile::ADVANCED;
@@ -547,9 +549,38 @@ pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(scale::HostAttack))
 }
 pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
-    Ok(Arc::new(attack::MeleeAttack {
+    Ok(Arc::new(melee_attack(r)?))
+}
+fn melee_attack(r: &mut Row<'_>) -> Result<attack::MeleeAttack> {
+    Ok(attack::MeleeAttack {
         base: r.basic()?,
         input_first: r.truth("_alwaysPutIncludeTargetFirst")?,
+    })
+}
+pub(in crate::parts) fn splash_melee(r: &mut Row<'_>) -> Result<Class> {
+    let key = r.text("_splashAtkScaleKey")?;
+    r.check_fp_override(&key)?;
+    Ok(Arc::new(attack::SplashMelee {
+        base: melee_attack(r)?,
+        scale: r.fp_number("_splashAtkScale")?,
+        key,
+        needs_input: r.truth("_interruptSpellIfInputTargetDead")?,
+        main_buffs: r.buffs("_activeBuffsToMainTarget")?,
+        splash_buffs: r.buffs("_activeBuffsToSplashTarget")?,
+    }))
+}
+pub(in crate::parts) fn channeling_melee(r: &mut Row<'_>) -> Result<Class> {
+    for key in ["duration", "interval", "first_trigger_interval"] {
+        r.check_fp_override(key)?;
+    }
+    // 3019A44
+    r.ignore(Unused::Battle, &["_onlyTrigAudioSignalForFirstSpell"]);
+    Ok(Arc::new(attack::Channeling {
+        base: melee_attack(r)?,
+        delta: r.fp_number("_triggerDelta")?,
+        least: r.seconds("_postDelayChecker")?,
+        retimed: r.truth("_enableUpdateCooldown")?,
+        own_pre: r.truth("_specifiedPredelay")?,
     }))
 }
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
@@ -801,6 +832,11 @@ fn switch(r: &mut Row<'_>) -> Result<toggle::Toggle> {
         off: r.buffs("_buffsWhenToggleOff")?,
         ..bare
     })
+}
+/// ToggleablePassiveWrapperAbility
+pub(in crate::parts) fn toggle_wrapper(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_passiveAbilities")?;
+    Ok(Arc::new(toggle::Wrapper(switch(r)?)))
 }
 /// Without any buffs.
 fn bare_switch(r: &mut Row<'_>) -> Result<toggle::Toggle> {
@@ -1481,6 +1517,21 @@ pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         reverse: r.truth("_reverseToggle")?,
     }))
 }
+pub(in crate::parts) fn professions(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    // Every shipped one leaves it out. With it an unchanged toggle would start again.
+    r.flags(Abilities, &[("_forceToggleFlag", 0)]);
+    let different = r.truth("_checkMaxDifferentProfessionCount")?;
+    let count = match r.truth("_checkMaxSameProfessionCount")? {
+        true => checker::Count::Same,
+        _ if different => checker::Count::Different,
+        _ => checker::Count::Units,
+    };
+    Ok(Arc::new(checker::Professions {
+        mask: r.mask("_professionMask", PROFESSIONS)?,
+        least: r.whole("_minCount")?,
+        count,
+    }))
+}
 pub(in crate::parts) fn one_of(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     if buffs.is_empty() {
@@ -1631,6 +1682,86 @@ pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
         alone: r.truth("_overwriteAbilityActions")?,
         base: shooter(r, Ok(ranged::Plain))?,
     }))
+}
+pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(ranged::Controlled(shooter(
+        r,
+        Ok(ranged::Waiting),
+    )?)))
+}
+pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(run::Emitter {
+        shot: r.shot()?,
+        mount: r.mount()?,
+        event: r.event("_emitEvent")?,
+        dead: r.truth("_includeDeadTargets")?,
+        managed: r.truth("_manageProjectileByOwner")?,
+        only_input: r.truth("_onlyToInputTarget")?,
+    }))
+}
+/// MultiHitUberEffectEmitter
+pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_hitEffects",
+            "_castEffects",
+            "_attachEffects",
+            "_inputTargetEffects",
+            "_castTargetEffects",
+            "_preDelayFactor",
+            "_useLoopHitEffect",
+            "_keepBaseHitEffect",
+            "_castGroups",
+        ],
+    );
+    r.flags(
+        Abilities,
+        &[
+            ("_convertCastEndToAttachFinish", 0),
+            ("_recalculatePlaybackSpeed", 0),
+            ("_oncePerTarget", 0),
+        ],
+    );
+    let mut groups = 0;
+    r.each("_hitGroups", &mut |group| {
+        group.ignore(Unused::Battle, &["effects"]);
+        groups += 1;
+        Ok(())
+    })?;
+    let mut times = Vec::new();
+    r.each("_timesBasedHitEffects", &mut |entry| {
+        entry.ignore(Unused::Battle, &["effects"]);
+        times.push(entry.whole("times")?);
+        Ok(())
+    })?;
+    let (random, timed) = (
+        r.truth("_useRandomHitEffect")?,
+        r.truth("_useTimesBasedHitEffect")?,
+    );
+    r.check(
+        !(random && timed && !times.is_empty()),
+        "_useTimesBasedHitEffect",
+        Abilities("require no random hit effects beside those by times"),
+    );
+    Ok(Arc::new(effect::Shown {
+        random: if random { groups } else { 0 },
+    }))
+}
+pub(in crate::parts) fn channeling_effect(r: &mut Row<'_>) -> Result<Behaviour> {
+    // 31240A0, 312462C and 3124478: it only creates and ends effects.
+    let effects = ["_effect", "_hitEffect", "_stopOnAttackFinished"];
+    r.ignore(Unused::Battle, &effects);
+    r.event("_playOnEvent")?;
+    r.event("_stopOnEvent")?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+pub(in crate::parts) fn paused_effect(r: &mut Row<'_>) -> Result<Behaviour> {
+    // 31435B0 and 31436FC only stop and resume the effect of a buff.
+    r.ignore(Unused::Battle, &["_effect"]);
+    r.event("_startEv")?;
+    r.event("_endEv")?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
 }
 pub(in crate::parts) fn extra(r: &mut Row<'_>) -> Result<Behaviour> {
     r.flags(Abilities, &[("_useExtraAbilitySignal", 0)]);

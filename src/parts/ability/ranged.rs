@@ -88,6 +88,14 @@ pub(crate) trait RangedKind:
 #[derive(Debug)]
 pub(crate) struct Plain;
 impl RangedKind for Plain {}
+/// 30366A0. The end of a cast reads the field instead (302CF4C).
+#[derive(Debug)]
+pub(crate) struct Waiting;
+impl RangedKind for Waiting {
+    fn waits(&self, _: &BattleController, _: &AbilityRef, _: &Shooting) -> bool {
+        true
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Ranged<K> {
@@ -224,6 +232,20 @@ impl AbilityClass for WithActions {
     /// 3036DF0
     fn purpose(&self, b: &BattleController, a: &AbilityRef) -> u8 {
         self.base.purpose(b, a) | self.actions.purpose()
+    }
+}
+
+/// RangedAttackWithControllProjectile takes its projectiles along when it goes.
+#[derive(Debug)]
+pub(crate) struct Controlled(pub Ranged<Waiting>);
+impl AbilityClass for Controlled {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    /// 3036708
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.0.detached(b, a);
+        b.clear_shots(a);
     }
 }
 

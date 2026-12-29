@@ -15,6 +15,8 @@ use std::sync::Arc;
 pub(crate) struct HitState {
     pub scale: Fp,
     pub cached: Fp,
+    /// SetSharedFlag, for whom the hit is.
+    pub flags: u32,
 }
 impl HitState {
     /// ApplyDamage.ctor 322426C; zero is a possible attack.
@@ -22,6 +24,7 @@ impl HitState {
         Self {
             scale,
             cached: Fp::from(-1),
+            flags: 0,
         }
     }
     pub(crate) fn attack(&self, current: Option<Fp>) -> Option<Fp> {
@@ -96,6 +99,9 @@ pub(crate) struct BasicAttack {
     pub element: Option<Element>,
     pub ratio: f32,
 }
+/// What CreateDamageNode of its class marks its hits with.
+#[derive(Clone)]
+pub(super) struct Marks(pub u32);
 /// The assigned list and its original epDamageRatio, independent of the last chain jump.
 #[derive(Clone, Default)]
 struct BasicState(Option<HitList<Damage>>, Fp);
@@ -103,6 +109,44 @@ struct BasicState(Option<HitList<Damage>>, Fp);
 /// AbstractBasicAttack.atkScale 3017FB4, not the current damage node's scale (30181C8).
 pub(in crate::parts) fn original_scale(b: &BattleController, a: &AbilityRef) -> Option<Fp> {
     Some(b.ability(a).own.find::<BasicState>()?.0.as_ref()?.original)
+}
+
+impl BasicAttack {
+    fn hits(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        scale: Fp,
+        ep: Fp,
+        flags: u32,
+    ) -> HitList<Damage> {
+        let extra = self
+            .extra
+            .map(|kind| b.new_damage_node(a, kind, scale, flags));
+        let main = b.new_damage_node(a, self.kind, scale, flags);
+        let element = self
+            .element
+            .filter(|_| ep > Fp::from(0))
+            .map(|kind| ElementHit {
+                state: b.make_hit(ep),
+                kind: Some(kind),
+                continuous: false,
+            });
+        HitList::new(scale, extra, main, element)
+    }
+    /// 301AF34: a second list with its own scale, for the targets that are not the main one.
+    pub(super) fn splash(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        scale: Fp,
+        flags: u32,
+    ) -> ActionList {
+        let BasicState(list, ep) = b.ability(a).own.get::<BasicState>();
+        let (original, ep) = (list.as_ref().expect("assigned attack").original, *ep);
+        self.hits(b, a, merge_scale(scale, original), ep, flags)
+            .actions
+    }
 }
 
 impl AbilityClass for BasicAttack {
@@ -136,18 +180,9 @@ impl AbilityClass for BasicAttack {
         let board = Some(&b.ability(a).board);
         let scale = merge_scale(self.scale, b.fp(board, &self.key, 1.));
         let ep = b.fp(board, "ep_damage_ratio", self.ratio).max(Fp::from(0));
-        let extra = self.extra.map(|kind| b.new_damage_node(a, kind, scale));
-        let main = b.new_damage_node(a, self.kind, scale);
-        let element = self
-            .element
-            .filter(|_| ep > Fp::from(0))
-            .map(|kind| ElementHit {
-                state: b.make_hit(ep),
-                kind: Some(kind),
-                continuous: false,
-            });
-        *b.ability_mut(a).own.get_mut() =
-            BasicState(Some(HitList::new(scale, extra, main, element)), ep);
+        let marks = b.ability(a).own.find::<Marks>().map_or(0, |marks| marks.0);
+        let list = self.hits(b, a, scale, ep, marks);
+        *b.ability_mut(a).own.get_mut() = BasicState(Some(list), ep);
     }
     fn damage_node(&self, b: &BattleController, a: &AbilityRef) -> Option<HitRef> {
         Some(
@@ -215,10 +250,18 @@ impl BattleController {
             node.prepare_shot(self, source);
         }
     }
-    fn new_damage_node(&mut self, a: &AbilityRef, kind: DamageType, scale: Fp) -> Damage {
+    fn new_damage_node(
+        &mut self,
+        a: &AbilityRef,
+        kind: DamageType,
+        scale: Fp,
+        flags: u32,
+    ) -> Damage {
+        let state = self.make_hit(scale);
+        self.hit_states.get_mut(&state).flags = flags;
         Damage {
             kind,
-            state: self.make_hit(scale),
+            state,
             cached: self.cached_damage(a),
             way: self.apply_way(a),
             attack: self.attack_type(a),
@@ -264,7 +307,8 @@ impl BattleController {
             return list.clone();
         };
         let (kind, old) = (own.main.kind, own.main_node());
-        let node = self.new_damage_node(a, kind, scale);
+        let flags = self.hit_state(&own.main.state).flags;
+        let node = self.new_damage_node(a, kind, scale, flags);
         let owner = self.ability(a).owner.lock(self);
         node.prepare_shot(self, owner);
         list.with(&old, Arc::new(node))
@@ -277,7 +321,9 @@ impl BattleController {
         deliver: bool,
         element: Option<(Fp, HitRef)>,
     ) {
-        let node = self.new_damage_node(a, kind, scale);
+        let old = self.damage_node(a).expect("assigned attack");
+        let flags = self.hit_state(&old).flags;
+        let node = self.new_damage_node(a, kind, scale, flags);
         let ep = element.map(|(scale, previous)| {
             let state = self.make_hit(scale);
             if deliver {
@@ -285,7 +331,7 @@ impl BattleController {
             }
             state
         });
-        if let Some(old) = self.damage_node(a).filter(|_| deliver) {
+        if deliver {
             self.hit_states.get_mut(&node.state).cached = self.hit_state(&old).cached;
         }
         let list = self
