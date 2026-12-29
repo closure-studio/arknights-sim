@@ -3,11 +3,13 @@ use super::{Site, one_of, target};
 use crate::engine::{
     BattleController as B,
     BlackboardValue::Number,
-    Fp, InstanceId as Id,
+    Fp,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::{BattleSide, BuffData};
+use crate::math::round_int;
+use crate::parts::env::gems::{GEMS, Kind};
 use crate::parts::env::music::{Mood, Switch};
 use crate::parts::env::paint::{Color, PAINT};
 use crate::parts::env::pollute::POLLUTED;
@@ -200,11 +202,11 @@ pub(in crate::parts) fn turn_paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     Ok(Box::new(Paint::Turn))
 }
 /// FindTilesInBox 2AACC48
-fn box_of(b: &B, id: Id, range: &str) -> Vec<Grid> {
+fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
     if !b.game().unwrap().run.ranges.contains_key(range) {
         return Vec::new();
     }
-    let mut tiles = b.footprint(range, b.grid(id), b.unit(id).direction);
+    let mut tiles = b.footprint(range, at, direction);
     tiles.retain(|&at| b.on_map(at));
     tiles
 }
@@ -236,6 +238,7 @@ impl ActionNode for Paint {
             return false;
         };
         let range = b.board(board).text("range_id").map(str::to_owned);
+        let from = (b.grid(id), b.unit(id).direction);
         match *self {
             Self::Snapshot(_) => unreachable!("it has no target"),
             Self::Root(_, color) => {
@@ -244,13 +247,13 @@ impl ActionNode for Paint {
                 }
             }
             Self::Range(_, color) => {
-                for at in range.map_or(Vec::new(), |range| box_of(b, id, &range)) {
+                for at in range.map_or(Vec::new(), |range| box_of(b, from, &range)) {
                     b.paint_tile(at, color);
                 }
             }
             Self::Bar(_) => {
                 let Some(range) = range else { return false };
-                for at in box_of(b, id, &range) {
+                for at in box_of(b, from, &range) {
                     b.bar_paint(at);
                 }
             }
@@ -405,6 +408,213 @@ impl ActionNode for Water {
                 }
             }
         }
+        true
+    }
+}
+
+/// The Act35Side nodes, about the tile of a unit.
+#[derive(Debug)]
+struct Gems {
+    of: Target,
+    act: GemAct,
+}
+#[derive(Debug)]
+enum GemAct {
+    Raze,
+    Count {
+        links: bool,
+        key: String,
+        most: (String, i32),
+    },
+    On {
+        links: bool,
+    },
+    /// Neither on a gem nor where enemies come from or go to.
+    Off,
+    /// Where a gem can be, as far as the kind of the tile goes.
+    Fits,
+    Plant(Kind),
+    Cross(Kind),
+    Link,
+}
+fn gem_target(o: &mut Object<'_>) -> Result<Target> {
+    let key = o.get("_envSystemKey")?;
+    key.require(key.string()? == GEMS, Data("require env_017_act35side"))?;
+    target(o, "_targetType")
+}
+fn gem_kind(o: &mut Object<'_>) -> Result<Kind> {
+    let kinds = [("Clear", Kind::Clear), ("Polluted", Kind::Polluted)];
+    one_of(o, "_gemsType", &kinds, Data("require Clear or Polluted"))
+}
+fn gems(o: &mut Object<'_>, act: GemAct) -> Node {
+    let of = gem_target(o)?;
+    Ok(Box::new(Gems { of, act }))
+}
+pub(in crate::parts) fn raze_gems(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    gems(o, GemAct::Raze)
+}
+pub(in crate::parts) fn count_gems(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let act = GemAct::Count {
+        links: !o.bool("_excludeLinkGems")?,
+        key: o.string("_blackboardKey")?.into(),
+        most: (o.string("_maxCountKey")?.into(), o.int("_maxCount")?),
+    };
+    gems(o, act)
+}
+pub(in crate::parts) fn on_gem(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let act = if o.bool("_checkNotOn")? {
+        // 316608C counts every gem.
+        o.ignore(Unused::Native, &["_excludeLinkGems"]);
+        GemAct::Off
+    } else {
+        let links = !o.bool("_excludeLinkGems")?;
+        GemAct::On { links }
+    };
+    gems(o, act)
+}
+pub(in crate::parts) fn off_barred_tiles(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    gems(o, GemAct::Fits)
+}
+pub(in crate::parts) fn plant_gem(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let act = GemAct::Plant(gem_kind(o)?);
+    gems(o, act)
+}
+pub(in crate::parts) fn plant_cross(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let act = GemAct::Cross(gem_kind(o)?);
+    gems(o, act)
+}
+pub(in crate::parts) fn plant_link(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    gems(o, GemAct::Link)
+}
+impl ActionNode for Gems {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.of) else {
+            return false;
+        };
+        if b.env(GEMS).is_none() {
+            return false;
+        }
+        let at = b.grid(id);
+        match &self.act {
+            GemAct::Raze => b.raze_gems(at, b.unit(id).direction),
+            GemAct::Count { links, key, most } => {
+                let count = b.gem_count(*links).unwrap_or(0) as i32;
+                let most = b.board(board).int(&most.0).unwrap_or(most.1);
+                let count = if most < 1 { count } else { count.min(most) };
+                b.write(board, key, Number(count as f32));
+            }
+            GemAct::On { links } => return b.has_gem(at, *links) == Some(true),
+            GemAct::Off => {
+                let root = b.root_tile(id);
+                return root.is_some_and(|root| !b.is_end_tile(root))
+                    && b.has_gem(at, true) == Some(false);
+            }
+            GemAct::Fits => return !b.bars_gems(at),
+            GemAct::Plant(kind) => {
+                let done = b.plant_gem(at, *kind);
+                if done {
+                    b.settle_gem(at);
+                }
+                return done;
+            }
+            GemAct::Cross(kind) => {
+                for way in [0, 3] {
+                    b.plant_line(at, *kind, way);
+                }
+            }
+            GemAct::Link => {
+                b.plant_gem(at, Kind::Clear);
+                b.settle_gem(at);
+            }
+        }
+        true
+    }
+}
+
+/// Act35SideSummonGemsInRange 31667B0
+#[derive(Debug)]
+struct PlantRange {
+    /// Without one it is around the projectile.
+    of: Option<Target>,
+    kind: Kind,
+    range: Around,
+}
+#[derive(Debug)]
+enum Around {
+    Square(f32),
+    Box(String, u8),
+}
+pub(in crate::parts) fn plant_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let of = gem_target(o)?;
+    let shot = o.bool("_useInProjectile")?;
+    let kind = gem_kind(o)?;
+    let range = if o.bool("_isCircleRange")? {
+        o.ignore(Unused::Native, &["_rangeId", "direction"]);
+        Around::Square(o.float("_rangeRadius")?)
+    } else {
+        o.ignore(Unused::Native, &["_rangeRadius"]);
+        let ways = [("UP", 0), ("RIGHT", 1), ("DOWN", 2), ("LEFT", 3)];
+        let rule = Data("require a cardinal direction");
+        let way = one_of(o, "direction", &ways, rule)?;
+        Around::Box(o.string("_rangeId")?.into(), way)
+    };
+    let of = (!shot).then_some(of);
+    Ok(Box::new(PlantRange { of, kind, range }))
+}
+/// FindTilesInCircle 2AACF58 around a tile. Unlike the one around a position it takes the whole square.
+fn square_of(b: &B, at: Grid, radius: f32) -> Vec<Grid> {
+    let radius = radius.max(0.);
+    let ends = |own: i32| round_int(own as f32 - radius)..=round_int(own as f32 + radius);
+    let (rows, cols) = (ends(at.row), ends(at.col));
+    let holds = |at: &Grid| rows.contains(&at.row) && cols.contains(&at.col);
+    b.all_tiles().filter(holds).collect()
+}
+impl ActionNode for PlantRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let at = match self.of {
+            Some(of) => b.action_target(s, of).map(|id| b.grid(id)),
+            None => s.projectile.map(|shot| {
+                let [x, y, _] = b.shot(shot).position;
+                Grid::from_vector_position(x, y)
+            }),
+        };
+        let Some(at) = at.filter(|_| b.env(GEMS).is_some()) else {
+            return false;
+        };
+        let own = b.board(board);
+        let tiles = match &self.range {
+            Around::Square(radius) => {
+                square_of(b, at, own.number("range_radius").unwrap_or(*radius))
+            }
+            Around::Box(range, way) => box_of(b, (at, *way), own.text("range_id").unwrap_or(range)),
+        };
+        if tiles.is_empty() {
+            return false;
+        }
+        for at in tiles {
+            b.plant_gem(at, self.kind);
+        }
+        b.settle_gems();
         true
     }
 }

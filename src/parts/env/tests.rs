@@ -56,7 +56,9 @@ pub(super) fn managers(key: &str, board: &[(&str, V)]) -> Loaded {
             bb: &bb,
         };
         let own = scripts.iter().filter_map(|script| {
-            let read = crate::parts::find(ENV_MANAGERS, &script.name)?;
+            // The gems are not registered yet.
+            let gems = (script.name == "Act35SideBattleManager").then_some(gems::gems as _);
+            let read = crate::parts::find(ENV_MANAGERS, &script.name).or(gems)?;
             Some((script, read))
         });
         every(own.map(|(script, read)| {
