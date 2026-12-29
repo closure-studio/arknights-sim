@@ -676,6 +676,9 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("AdvancedSelectorWithBuffStackcount", selector::stack_count),
     ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
+    ("AdvancedSelectorWithTagAndBuffWithinHpRatio", selector::tagged_ratio),
+    ("AdvancedSelectorWithTileHeightType", selector::height),
+    ("AdvancedSelectorWithAbnormalFlag", selector::abnormal),
     (
         "AdvancedSelectorWithinHpRatioInBb",
         selector::within_hp_ratio_of_board,
@@ -685,9 +688,11 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("BlockedOrAdvancedSelectorWithRestPostSort", selector::rest),
     ("BlockedSelector", selector::ranged::blocked),
     ("ChainedSelector", selector::ranged::chained),
+    ("ChainedSelectorWithFilter", selector::ranged::filtered_chain),
     ("EmptyRangeSelector", selector::ranged::empty),
     ("EnemyBlockerOrAdvancedSelector", selector::blocker),
     ("RandomSelector", selector::ranged::random),
+    ("BlockedRandomSelector", selector::ranged::blocked_random),
     ("BlockedOrAdvancedSelector", selector::blocked_or_advanced),
     ("BlemshSleepingFirstSelector", selector::sleeping_first),
     (
@@ -703,18 +708,19 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("SelfSelector", selector::itself),
     ("SelfSelectorInCertainCondition", selector::conditional_self),
     ("TileSelector", tile::tiles),
+    ("Tiles.RootTileSelector", tile::root),
 ] unbound [
-    "AdvancedSelectorInSandbox", "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorWithAbnormalFlag",
+    "AdvancedSelectorInSandbox", "AdvancedSelectorSortWithCausedDamage",
     "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithExCludeWhenSucceeded",
     "AdvancedSelectorWithNoObstacleToTarget", "AdvancedSelectorWithNoVisionBehind",
     "AdvancedSelectorWithTagAndBuffKeyAndSecondarySort", "AdvancedSelectorWithTagAndBuffKeyIgnoredHitRange",
-    "AdvancedSelectorWithTagAndBuffWithinHpRatio", "AdvancedSelectorWithTileHeightType", "AdvancedSelectorWithTrapSheltr",
+    "AdvancedSelectorWithTrapSheltr",
     "ArkDexAdvancedSelector", "ArkDexAdvancedSelectorWithEnemyOptions",
     "AutoChessAdvancedSelector", "BuffKeyInGlobalRangeOrAdvancedSelector", "CertainSideSelector",
     "EmpgrdTalentSelector", "EnemyOnlyBlockedSelector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "SecondaryFilterExAdvancedSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
-    "TargetRootTileSelector", "Tiles.RootTileSelector", "Tiles.RouteNextCheckPointTileSelector",
+    "TargetRootTileSelector", "Tiles.RouteNextCheckPointTileSelector",
 ]}
 
 /// `Torappu.Battle.<class>` of the triggers.
@@ -768,6 +774,10 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("OblvnsAttackRangeValidator", validator::overlap),
     ("TokenOrHostTargetValidator", validator::related),
     ("InAttackRangeTargetValidator", validator::in_attack_range),
+    (
+        "FilterSkillDurationTypeTargetValidator",
+        validator::skill_duration,
+    ),
     ("InTokenAttackRangeValidator", validator::in_token_range),
     ("SingleIdTargetValidator", validator::single_id),
     ("OriginCostTargetValidator", validator::cost),
@@ -1001,12 +1011,20 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::without_character,
     },
     TileFilter {
+        number: 6,
+        shorten: tile::random_enemy_first,
+    },
+    TileFilter {
         number: 7,
         shorten: tile::enemy_then_nearest,
     },
     TileFilter {
         number: 8,
         shorten: tile::preferred,
+    },
+    TileFilter {
+        number: 16,
+        shorten: tile::vacant,
     },
 ];
 
@@ -1038,6 +1056,7 @@ static SORTS: &[Sort] = &[
     kind(27, sort::mass_des),
     kind(29, sort::sleeping_first),
     kind(34, sort::newest),
+    kind(39, sort::hp_then_newest),
     kind(42, sort::block_count),
     kind(43, sort::resistable),
     kind(44, sort::sleeping_mass),

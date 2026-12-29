@@ -18,6 +18,17 @@ pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Referen
 pub(in crate::parts) fn newest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     plain(Fp::default() - b.unit(id).created)
 }
+pub(in crate::parts) fn hp_then_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: hp_ratio(b, id),
+        ..newest(b, id, source)?
+    })
+}
+
 /// KALSIT_M3_SELECTOR 2B0AA6C: linked, same uid and the id on the trait board all get priority zero.
 pub(in crate::parts) fn linked_hp(
     b: &mut BattleController,

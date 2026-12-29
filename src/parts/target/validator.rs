@@ -104,6 +104,23 @@ pub(in crate::parts) fn target(f: &mut dyn Fields) -> Result<Validator> {
 }
 
 #[derive(Debug)]
+struct SkillDuration(Vec<i32>);
+
+pub(in crate::parts) fn skill_duration(f: &mut dyn Fields) -> Result<Validator> {
+    let types = f.members(
+        "_checkTypes",
+        &[("NONE", 0), ("AMMO", 1)],
+        crate::read::Rule::Data("require NONE or AMMO"),
+    )?;
+    options(f, Arc::new(SkillDuration(types)))
+}
+impl ValidatorClass for SkillDuration {
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.has_skill(id) && self.0.contains(&b.skill(id).duration_type)
+    }
+}
+
+#[derive(Debug)]
 struct InAttackRange;
 
 pub(in crate::parts) fn in_attack_range(f: &mut dyn Fields) -> Result<Validator> {
