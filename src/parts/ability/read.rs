@@ -83,6 +83,8 @@ pub(crate) trait AbilityRow: Fields {
     fn child(&self, name: &'static str) -> Result<Option<usize>>;
     /// `_abilityLoopSettings`, if they are `used`.
     fn loops(&self, used: bool) -> Result<Vec<(i32, Validator)>>;
+    /// `_conditionalActions`: what the owner has to pass, the event of the projectile and the actions of each.
+    fn conditional_actions(&mut self) -> Result<Vec<(Option<Validator>, i32, ActionList)>>;
 }
 pub(crate) type Row<'r> = dyn AbilityRow + 'r;
 pub(crate) type AbilityReader = fn(&mut Row<'_>) -> Result<Class>;

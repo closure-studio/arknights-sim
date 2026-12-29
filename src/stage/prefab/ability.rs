@@ -857,4 +857,32 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(loops)
     }
+    fn conditional_actions(&mut self) -> Checked<Vec<(Option<Validator>, i32, ActionList)>> {
+        let name = "_conditionalActions";
+        let missing = |_| {
+            self.f
+                .reject(name, Data("require an array of conditional actions"))
+        };
+        let rows = self.c.data.get(name).map_err(missing)?;
+        let mut all = Vec::new();
+        let from = &mut self.sources;
+        for (i, row) in rows.elements().map_err(missing)?.enumerate() {
+            let f = &self.f.below(&format!("{name}[{i}]."));
+            let check = validator(f, from.hierarchy, &row, "ownerValidator", from.user)?;
+            let event = Raw(f, &row).whole("actionEvent")?;
+            // GetProjectileActions 30361EC preprocesses them for the projectile together with its own (30364CC).
+            let actions = component_actions(
+                f,
+                &row,
+                "actions",
+                from.board,
+                from.user,
+                from.templates.as_deref_mut(),
+                Preprocess::Shared,
+            )?;
+            row.close(f);
+            all.push((check, event, actions));
+        }
+        Ok(all)
+    }
 }
