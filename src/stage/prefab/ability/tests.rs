@@ -82,6 +82,22 @@ fn shipped_component_readers() {
         ),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
+            "AroundTargetRangedAttack",
+            "char_4134_cetsyr",
+            -1198787529979756326,
+        ),
+        (
+            "ChannelingEffectGroupEmitter",
+            "skchr_huang_3",
+            3345276011230418464,
+        ),
+        ("RangeEffectEmitter", "skchr_ifrit_3", -218362972265742975),
+        (
+            "UberEffectEmitterInCertainMode",
+            "skchr_judge_1",
+            3211561986382298761,
+        ),
+        (
             "AttachListenerToTileAbility",
             "enemy_1579_nstmom",
             -4464018786574232220,
@@ -537,6 +553,11 @@ fn shipped_component_readers() {
             // One beside each funnel.
             let emitter = "Torappu.Battle.Abilities.FunnelEffectEmitter";
             assert!(classes.all(|class| class == emitter), "{refusal}");
+        } else if name == "AroundTargetRangedAttack" {
+            // Whoever ships with it has shots that circle the target.
+            let refusal = result.unwrap_err().to_string();
+            let class = "RotateAroundMovement: not registered";
+            assert!(refusal.contains(class), "{refusal}");
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(
