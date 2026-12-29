@@ -58,11 +58,11 @@ mapfile -t keys < <(python3 -c 'import json; print(*json.load(open("prefab_data/
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data "${keys[@]}"
 ```
 
-只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和 `OnPlayEmitter` 的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect` 或没有随机角度和延迟的 `ProjectileEffect`；根上另只允许 `FollowMountPoint`、即时 `OnPlayEmitter` 和无延迟的 `OnPlayAudioPlayer`。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里、是否启用都不影响结果。缺包、未知组件、环、随机延迟、子延迟配置及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或没有随机角度和延迟的 `ProjectileEffect`；根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、即时的 `OnPlayEmitter`、`RandomEmitter` 和 `LineEffectEmitterDynamic`。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
-版本 `26-12-23-16-37-55-81331393`：原 11 键，加 `common.c97675.ab` 中的 4 键，再加普查里动作、模板、地块和能力引用但缺索引的 469 键及其 7 个子键，共 491 键。仍拒绝 25 键：随机延迟（`common_V073_output_01`、`common_charge_cost_01`）、`SimpleEffect`（`trap_sheltk_mode_0`、`_1`，`trap_sheltr_mode_0`、`_1`）、看不见时暂停（`etlchi_skill_02_hit_01`）、镜头特效（`screen_V075_cam_poison_03`）、子延迟（`kormr_talent_hit_01` 至 `05`）、随机发射或旋转（`common_charge_cost_start_01`、`_white`、`enemy_dhtb_attack_1_hit_1`、`enemy_dhtb_attack_2_hit_1`）、飞向预定位置（`enemy_V057_common_01`、`enemy_mundr_trail_01`）、按黑板或皮肤换子特效（`trap_archook_line_03`、`yu_skill3_range_01_source`）、根组件停用或延迟（`titi_skill_03_hit_02`）、可换向特效（`trap_mjcsdw_idle_01`）、延迟音效（`enemy_shophm_summon_skill_02_03`）、随增益切换（`enemy_dirctr_A_hit_01`）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+版本 `26-12-23-16-37-55-81331393`：普查里动作、模板、地块、技能和能力引用的键及其子键，共 512 键。仍拒绝 8 键，组件没有核对过：看不见时暂停（`etlchi_skill_02_hit_01`）、镜头特效（`screen_V075_cam_poison_03`）、随机旋转（`enemy_dhtb_attack_1_hit_1`、`enemy_dhtb_attack_2_hit_1`）、按黑板或皮肤换子特效（`trap_archook_line_03`、`yu_skill3_range_01_source`）、可换向特效（`trap_mjcsdw_idle_01`）、随增益切换（`enemy_dirctr_A_hit_01`）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
 ## 补导骨架混合时长
 
