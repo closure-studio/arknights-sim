@@ -216,7 +216,8 @@ pub(crate) struct Unit {
     pub attack_hooks: AttackHooks,
     pub attack_override: Option<AbilityRef>,
     pub combat_override: Option<AbilityRef>,
-    pub escape: Fp,
+    /// m_nextEscapeTime by Channel (2B73C00, 2B7189C). Enemies use only Combat.
+    pub escape: [Fp; 2],
     pub clips: Arc<Clips>,
     pub playback: Option<Playback>,
     pub buffs: Buffs,
@@ -509,7 +510,7 @@ impl Unit {
             attack_hooks: AttackHooks::default(),
             clips: Arc::new(combat.clips.clone()),
             playback: None,
-            escape: Fp::from(0),
+            escape: [Fp::default(); 2],
             buffs: Buffs::default(),
             events: EventPool::default(),
             machine: StateMachine::new(),

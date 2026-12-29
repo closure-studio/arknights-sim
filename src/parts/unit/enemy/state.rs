@@ -1,6 +1,7 @@
 //! Enemy.States (cs 476800): what each state of an enemy lets in, begins, does and ends. No class has a machine
 //! of its own.
 use super::tell;
+use crate::engine::ability::Channel;
 use crate::engine::context::Layer;
 use crate::engine::event_pool::Told;
 use crate::engine::{
@@ -373,7 +374,7 @@ pub(super) fn tick(battle: &mut BattleController, id: InstanceId, dt: Fp) {
             if casts(battle, id, 1) {
                 return;
             }
-            let over = battle.fixed_play_time() >= battle.unit(id).escape;
+            let over = battle.fixed_play_time() >= battle.unit(id).escape[Channel::Combat as usize];
             if over && battle.opponent(id).is_none() {
                 battle.request_state(id, default);
             } else if let Some(pick) = battle.pick_combat(id) {

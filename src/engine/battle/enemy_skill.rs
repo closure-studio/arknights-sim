@@ -367,7 +367,7 @@ impl BattleController {
                 return;
             }
         }
-        if self.fixed_play_time() >= self.unit(id).escape {
+        if self.fixed_play_time() >= self.unit(id).escape[Channel::Combat as usize] {
             self.request_state(id, StateMachine::DEFAULT);
         }
     }
@@ -393,7 +393,7 @@ impl BattleController {
                 battle.play_state_clip(id, "Idle", false);
             }
             let escape = battle.fixed_play_time() + battle.escape_time(ability);
-            battle.unit_mut(id).escape = escape;
+            battle.unit_mut(id).escape[Channel::Combat as usize] = escape;
             battle.after_enemy_attack(id, Channel::Combat, ability, reason);
             if reason == FinishReason::Interrupted {
                 return;

@@ -211,9 +211,9 @@ impl BattleController {
             BlockCondition::Tag(tags) => self.has_group_tag(owner, tags),
         }
     }
-    /// Enemy.hasCombat 2B7BA98, of the current mode. DISARMED_COMBAT only keeps it from its own strike.
-    pub(crate) fn has_combat(&self, enemy: InstanceId) -> bool {
-        self.has_channel(enemy, Channel::Combat) && !self.unit(enemy).has(Flag::DisableCombat)
+    /// Character.hasCombat 2B5B3C4 and Enemy.hasCombat 2B7BA98 both test the current mode.
+    pub(crate) fn has_combat(&self, id: InstanceId) -> bool {
+        self.has_channel(id, Channel::Combat) && !self.unit(id).has(Flag::DisableCombat)
     }
     /// CheckBlockable 2B80034: also of one that `owner` blocks already, which nobody can block again.
     pub(crate) fn takes_blocker(&self, owner: InstanceId, enemy: InstanceId) -> bool {

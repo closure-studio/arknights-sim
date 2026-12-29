@@ -1,7 +1,7 @@
 //! An attack channel supplies one input. Only the ability decides the list it hits.
 use crate::engine::context::Layer;
 use crate::engine::{
-    Arg, BattleController, BattleEvent, BuffEvent, Flag, Fp, InstanceId, ObjectPtr, TriggerRef,
+    Arg, BattleController, BattleEvent, BuffEvent, Fp, InstanceId, ObjectPtr, TriggerRef,
 };
 use crate::entity::{
     AbilityRef, Assignment, Dynamic, Family, FinishReason, Finished, Mode, Replaced, StateMachine,
@@ -220,8 +220,9 @@ impl BattleController {
             self.blocked_by(id)
         }
     }
+    /// Character._FetchCombatTarget 2B678A4: an override cannot supply a missing mode slot.
     pub(crate) fn combat_target(&self, id: InstanceId) -> Option<InstanceId> {
-        if self.unit(id).has(Flag::DisableCombat) {
+        if !self.has_combat(id) {
             return None;
         }
         let blocked = self.blocked_by(id);
@@ -234,14 +235,12 @@ impl BattleController {
         };
         self.unit(id).machine.current() == state
     }
-    pub(crate) fn can_start_channel(&self, id: InstanceId, kind: Channel) -> bool {
-        let unit = self.unit(id);
-        unit.can_attack()
-            && !(kind == Channel::Combat && unit.has(Flag::DisableCombat))
-            && self.channel(id, kind).is_some_and(|a| self.ready(&a))
-    }
     pub(crate) fn search_attack(&mut self, id: InstanceId) -> bool {
-        if !self.can_start_channel(id, Channel::Attack) {
+        if !self.unit(id).can_attack()
+            || !self
+                .channel(id, Channel::Attack)
+                .is_some_and(|a| self.ready(&a))
+        {
             return false;
         }
         if let Some(result) = self.try_hook_search_target(id) {
@@ -325,13 +324,13 @@ impl BattleController {
                 return;
             };
             let deadline = b.fixed_play_time() + b.escape_time(a);
-            b.unit_mut(id).escape = deadline;
+            b.unit_mut(id).escape[kind as usize] = deadline;
             b.after_channel(id, kind, a, reason);
             if reason == FinishReason::Interrupted {
                 return;
             }
             if b.in_channel(id, kind) {
-                b.next_channel(id, kind);
+                b.next_channel(id, kind, false);
             }
         });
         if !self.cast_on(&a, target, Some(cb), first) {
@@ -340,21 +339,19 @@ impl BattleController {
         }
         true
     }
-    pub(crate) fn next_channel(&mut self, id: InstanceId, kind: Channel) {
+    /// 2B717A0, 2B73AF0: wait for readiness; only a failed attempt checks the deadline.
+    pub(crate) fn next_channel(&mut self, id: InstanceId, kind: Channel, first: bool) {
         if !self.channel(id, kind).is_some_and(|a| self.ready(&a)) {
-            return;
-        }
-        if kind == Channel::Combat && !self.can_start_channel(id, kind) {
             return;
         }
         let found = match kind {
             Channel::Combat => self.combat_target(id).is_some(),
             Channel::Attack => self.search_attack(id),
         };
-        if found && self.start_channel(id, kind, false) {
+        if found && self.start_channel(id, kind, first) {
             return;
         }
-        if self.fixed_play_time() >= self.unit(id).escape {
+        if self.fixed_play_time() >= self.unit(id).escape[kind as usize] {
             self.request_state(id, StateMachine::DEFAULT);
         }
     }

@@ -231,8 +231,7 @@ impl BattleController {
             None => {
                 self.attack_trigger(id)
                     .is_some_and(|t| self.search_trigger(&t, true))
-                    || self.channel(id, Channel::Combat).is_some()
-                        && self.combat_target(id).is_some()
+                    || self.combat_target(id).is_some()
             }
         };
         if found {

@@ -1512,6 +1512,58 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
     assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
 }
 
+fn blocking_operator() -> (BattleController, InstanceId, AbilityRef) {
+    let (mut b, id) = owner();
+    advance_until(&mut b, |b| b.enemies().any(|(i, _)| b.alive(i)));
+    let enemy = b.enemies().find(|(i, _)| b.alive(*i)).unwrap().0;
+    let combat = install(&mut b, id, spec(animated()));
+    b.unit_mut(id).modes[0].combat = Some(combat.clone());
+    b.hold(id, &[enemy]);
+    (b, id, combat)
+}
+
+#[test]
+fn combat_veto_does_not_wait_for_the_interrupted_attack_to_escape() {
+    let (mut b, id, combat) = blocking_operator();
+    let mut attack = animated();
+    attack.escape = Fp::from(2);
+    b.unit_mut(id).modes[0].attack = Some(install(&mut b, id, spec(attack)));
+    assert!(b.start_channel(id, Channel::Attack, true));
+    b.interrupt_channel(id, Channel::Attack);
+    let log = Arc::default();
+    b.unit_mut(id).attack_hooks.skill = Some(Arc::new(SwitchAttack {
+        next: combat,
+        log: Arc::clone(&log),
+        veto: true,
+    }));
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(*log.lock().unwrap(), ["skill"]);
+    assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
+}
+
+#[test]
+fn combat_disarm_interrupts_and_reenters_each_tick_while_blocking() {
+    use crate::entity::{Character, Flag, Provider};
+    use crate::trace::Event;
+
+    let (mut b, id, _) = blocking_operator();
+    b.tick_state(id, b.delta_play_time_fp());
+    assert!(b.casting_channel(id, Channel::Combat));
+    b.give_flags(id, Provider::State, &[Flag::ForceDisarmed], true);
+    let start = b.trace().unwrap().len();
+    for _ in 0..2 {
+        b.tick_state(id, b.delta_play_time_fp());
+        assert_eq!(b.character(id).state(), Character::IDLE);
+    }
+    let changes = b.trace().unwrap()[start..]
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::UnitState { from, to, .. } => Some((from, to)),
+            _ => None,
+        });
+    assert_eq!(changes.collect::<Vec<_>>(), [(3, 1), (1, 3), (3, 1)]);
+}
+
 #[test]
 fn a_runtime_dynamic_is_registered_before_attach_and_removed_by_alias() {
     let (mut b, id) = owner();

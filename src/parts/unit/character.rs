@@ -158,12 +158,12 @@ impl UnitClass for CharacterClass {
             }
             // 2B733B8.
             Character::ATTACK => battle.enter_attack(id, last),
-            // 2B71710: combat takes the blockee directly, even without an attack trigger.
+            // 2B71528: even a restart can queue READY before OnEnter returns.
             Character::COMBAT => {
-                if battle.can_start_channel(id, Channel::Combat)
-                    && battle.combat_target(id).is_some()
-                {
-                    battle.start_channel(id, Channel::Combat, true);
+                if battle.combat_target(id).is_none() || !battle.unit(id).can_attack() {
+                    battle.request_state(id, StateMachine::DEFAULT);
+                } else {
+                    battle.next_channel(id, Channel::Combat, true);
                 }
             }
             // 2B74160.
@@ -267,14 +267,13 @@ impl UnitClass for CharacterClass {
             Character::IDLE | Character::ATTACK | Character::COMBAT if abnormal.is_some() => {
                 battle.request_state(id, next);
             }
-            Character::ATTACK if !c.unit.can_attack() => {
+            Character::ATTACK | Character::COMBAT if !c.unit.can_attack() => {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
             Character::IDLE | Character::ATTACK => {
                 let idle = c.state() == Character::IDLE;
                 // 2B7390C: an active replacement finishes before the transition to COMBAT.
-                if battle.raw_channel(id, Channel::Combat).is_some()
-                    && battle.combat_target(id).is_some()
+                if battle.combat_target(id).is_some()
                     && (idle
                         || battle
                             .unit(id)
@@ -286,17 +285,15 @@ impl UnitClass for CharacterClass {
                 } else if idle {
                     battle.seek(id);
                 } else {
-                    battle.next_channel(id, Channel::Attack);
+                    battle.next_channel(id, Channel::Attack, false);
                 }
             }
+            // 2B718D4: losing the target, unlike disarm, lets the cast finish.
             Character::COMBAT => {
-                if battle.casting_channel(id, Channel::Combat) {
-                    return;
-                }
-                if battle.combat_target(id).is_none() {
+                if battle.combat_target(id).is_some() {
+                    battle.next_channel(id, Channel::Combat, false);
+                } else if !battle.casting_channel(id, Channel::Combat) {
                     battle.request_state(id, StateMachine::DEFAULT);
-                } else {
-                    battle.next_channel(id, Channel::Combat);
                 }
             }
             Character::SKILL => battle.tick_skill_state(id, dt),
