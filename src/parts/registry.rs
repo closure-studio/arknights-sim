@@ -698,6 +698,7 @@ nodes! {
     ("CharSearchBlockeeImmediate", |v,_| on_character(v,CharacterAction::SearchBlockee)),
     ("TriggerAbility", |v,_| trigger_ability(v,false)),
     ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
+    ("TriggerSpecifiedAbility", super::node::steal::give_back),
     ("TriggerBuffsByKeys", trigger_buffs),
     ("TriggerBuff", palsy::trigger_buff),
     ("PalsyBuffAdd", palsy::add),
@@ -933,6 +934,8 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Scaled(ability::ranged_with_actions, "atk_scale"),
     ),
     ("PassiveBuffAbility", Ability(ability::passive)),
+    ("BldskTalent_1", Ability(ability::fallen)),
+    ("StealAttributeAbility", Ability(ability::steal)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     (

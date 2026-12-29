@@ -3,8 +3,8 @@
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
-    action, attack, aura, buff, group, heal, passive, projectile_aura, tile, toggle, trace, unique,
-    wrapper,
+    action, attack, aura, buff, fallen, group, heal, passive, projectile_aura, steal, tile, toggle,
+    trace, unique, wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -12,14 +12,15 @@ use crate::engine::ability::{
 use crate::engine::action::ActionList;
 use crate::engine::{Fp, Validator};
 use crate::entity::{
-    ATTRIBUTES, AbilityEvent, COMBOS, DamageType, ELEMENTS, FLAGS, MountKind, ProjectileData,
-    ProjectileEvent, SelectorId, TargetSource, TargetTiming, TriggerId,
+    ATTRIBUTES, AbilityEvent, AttributeRow, BuffData, COMBOS, DamageType, ELEMENTS, FLAGS,
+    MountKind, ProjectileData, ProjectileEvent, SelectorId, TargetSource, TargetTiming, TriggerId,
 };
 use crate::parts::behaviour::{
     action as run, animation, buff as hook, counter, effect, scale, variable,
 };
+use crate::parts::buff::OPERATIONS;
 use crate::parts::checker::{self, Blocked, Checker};
-use crate::parts::target::options::{BUILDABLE, PROFESSIONS};
+use crate::parts::target::options::{BUILDABLE, PROFESSIONS, target_options};
 use crate::parts::tile::ADVANCED;
 use crate::read::Rule::{self, Abilities, Data, Scope};
 use crate::read::{Fields, Reader, Result, Topic, Unused, every};
@@ -50,6 +51,10 @@ pub(crate) trait AbilityRow: Fields {
         timed: bool,
     );
     fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
+    /// The one BuffData in the field `name`, for its owner or for others.
+    fn buff(&mut self, name: &'static str, own: bool) -> Result<Arc<BuffData>>;
+    /// The entry `key` of buff_table.json, which the class itself asks for because of the field `name`.
+    fn table_buff(&mut self, name: &'static str, key: String, own: bool) -> Result<Arc<BuffData>>;
     /// The ActionArray in the field `name`.
     fn actions(&mut self, name: &'static str) -> Result<ActionList>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
@@ -778,6 +783,21 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
 }
+pub(in crate::parts) fn fallen(r: &mut Row<'_>) -> Result<Class> {
+    let buffs = r.buffs("_buffs")?;
+    r.passive(buffs);
+    let mut options = None;
+    r.below("_targetOptions", &mut |f| {
+        options = Some(target_options(f)?);
+        Ok(())
+    })?;
+    Ok(Arc::new(fallen::Fallen {
+        options: Arc::new(options.expect("it has been read")),
+        actions: r.actions("_actions")?,
+        own: r.buff("_selfBuff", true)?,
+        ally: r.buff("_randomBuff", false)?,
+    }))
+}
 pub(in crate::parts) fn carrier(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
@@ -1250,6 +1270,52 @@ pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn empty_active(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(true)))
 }
+/// The names of its boards and buffs are constants that 3101290 chooses by the attribute.
+pub(in crate::parts) fn steal(r: &mut Row<'_>) -> Result<Class> {
+    let row = attribute(r)?;
+    use crate::entity::Attribute::{Atk, AttackSpeed, Def, MaxHp};
+    if !matches!(row.attribute, MaxHp | Atk | Def | AttackSpeed) {
+        let rule = Data("require MAX_HP, ATK, DEF or ATTACK_SPEED");
+        return Err(r.reject("_attributeType", rule));
+    }
+    let operations = OPERATIONS.iter().zip(0..);
+    let operations: Vec<_> = operations.map(|(row, number)| (row.0, number)).collect();
+    let rule = Data("require a FormulaItemType");
+    let operation = r.member("_formulaType", &operations, rule)?;
+    let key = row.name;
+    let buffs = r.buffs("_passiveBuffs")?;
+    r.passive(buffs);
+    let (once, most, scale) = (
+        r.text("_stealOnceBBKey")?,
+        r.text("_stealMaxBBKey")?,
+        r.text("_stealMaxScaleBBKey")?,
+    );
+    for key in [&once, &most, &scale] {
+        if !key.is_empty() {
+            r.check_fp_override(key)?;
+        }
+    }
+    let [taken, held] = steal::buffs(key);
+    let taken = r.table_buff("_attributeType", taken, false)?;
+    let held = r.table_buff("_attributeType", held, true)?;
+    Ok(Arc::new(steal::Steal(Arc::new(steal::Rule {
+        attribute: row.attribute,
+        operation: OPERATIONS[operation as usize].1,
+        key,
+        once,
+        most: if scale.is_empty() {
+            steal::Most::Fixed(most)
+        } else {
+            steal::Most::Scaled(scale)
+        },
+        ends_with_owner: r.truth("_finishTargetBuffWhenInvalid")?,
+        gives_back: r.truth("_finishOwnerBuffWhenTargetInvalid")?,
+        leaves_one: r.truth("_keepTargetAttributeAtLeastOneAfterSteal")?,
+        refreshes: r.truth("_refreshStealValuesBeforeCast")?,
+        taken,
+        held,
+    }))))
+}
 pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.animated()?))
 }
@@ -1561,10 +1627,13 @@ pub(in crate::parts) fn rested(r: &mut Row<'_>) -> Result<Behaviour> {
     }
     Ok(Arc::new(scale::Rested { each }))
 }
-pub(in crate::parts) fn dynamic_var(r: &mut Row<'_>) -> Result<Behaviour> {
+fn attribute(r: &mut Row<'_>) -> Result<&'static AttributeRow> {
     let number = r.whole("_attributeType")?;
     let row = ATTRIBUTES.iter().find(|row| row.attribute as i32 == number);
-    let row = row.ok_or_else(|| r.reject("_attributeType", Data("require an attribute")))?;
+    row.ok_or_else(|| r.reject("_attributeType", Data("require an attribute")))
+}
+pub(in crate::parts) fn dynamic_var(r: &mut Row<'_>) -> Result<Behaviour> {
+    let row = attribute(r)?;
     let scale = r.text("_scaleVar")?;
     let duration = r.text("_durationKey")?;
     if !scale.is_empty() {
@@ -1663,10 +1732,9 @@ pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>>
 pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
     // No shipped one has another selector than of tiles for it (3091308).
     r.flags(Abilities, &[("_useTileSelectorForSearchCharacter", 0)]);
-    let buffs = r.buffs("_uniqueBuff")?;
     Ok(Arc::new(unique::Unique {
+        buff: r.buff("_uniqueBuff", false)?,
         base: r.animated()?,
-        buff: buffs[0].clone(),
         interruptible: r.truth("_interruptible")?,
         clears: r.truth("_removeBuffsIfNoValidTarget")?,
     }))

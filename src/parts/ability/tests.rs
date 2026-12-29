@@ -26,6 +26,7 @@ mod casts;
 mod checks;
 mod extras;
 mod spells;
+mod steals;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
 
@@ -55,14 +56,16 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
         "fartth_t_1",
+        "modify_sp[start]",
         "palico_t_1[check]",
         "projectile_on_killed",
+        "steal_attr_target",
         "switch_mode_restart_fsm",
         "yato2_t1_mag_dmg",
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 8], "{:?}", log.failures());
+    assert_eq!(failed, [false; 10], "{:?}", log.failures());
     read
 });
 

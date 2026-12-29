@@ -40,7 +40,7 @@ fn by_distance(b: &BattleController, id: InstanceId, mut two: [InstanceId; 2]) -
     two
 }
 /// BuffData as the prefabs have them, without attributes, flags or nodes.
-fn plain(key: &str) -> Value {
+pub(super) fn plain(key: &str) -> Value {
     let row = concat!(
         r#"[[[],[],[],[],[],[]],"KEY",0,0,0,0,0,0,0,0,2,"empty",0,"",0,1,0,0,-1,0,"",0,0,"","#,
         r#"2,0,"","","00000000",0,0,"bf800000",1,"bf800000",-1,[],0,[],0]"#

@@ -48,6 +48,12 @@ fn shipped_component_readers() {
             "char_340_shwaz",
             5660739853082749808,
         ),
+        ("BldskTalent_1", "char_171_bldsk", 246679686478353249),
+        (
+            "StealAttributeAbility",
+            "skchr_surfer_2",
+            -1989736900672082439,
+        ),
         (
             "MultiHitUberEffectEmitter",
             "skchr_yato2_2",
@@ -566,5 +572,38 @@ fn link_validator_distinguishes_enemy_and_operator_links() {
             "Cards { same: false }"
         };
         assert_eq!(format!("{:?}", loaded.unwrap().class), expected);
+    }
+}
+
+/// SpineSkinAudioHooker 2A762D8, which only SpineAnimator.TryHookAudio 26BAFF0 calls, changes signals for the ear.
+/// Without it the enemy is the same. An unknown component is refused (`what_no_table_has_is_refused_at_the_root_too`).
+#[test]
+fn an_audio_hooker_is_known_and_left_alone() {
+    let p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let read = |record: &[Value]| {
+        let (file, record, seen) = (Path::new("test"), Value::from(record), Seen::default());
+        let h = hierarchy(file, &record, &p.schema, &seen).unwrap();
+        let own = Log::load(|log| {
+            let own = Faults::read(|f| super::super::enemy::read(f, &h));
+            own.map_err(|why| log.broken(file, "test", &why))
+        });
+        own.map(|own| own.name).map_err(|why| why.to_string())
+    };
+    for key in [
+        "enemy_10022_vtskny",
+        "enemy_10024_vtstrn",
+        "enemy_10025_vtmstr",
+    ] {
+        let mut record: Vec<Value> = serde_json::from_str(p.enemy_record(key).unwrap()).unwrap();
+        let hooker = |own: &Value| own[1].as_str().unwrap().ends_with("SpineSkinAudioHooker");
+        let at = record.iter().position(hooker).unwrap();
+        let with = read(&record);
+        assert!(with.is_ok(), "{with:?}");
+        let id = record.remove(at)[0].clone();
+        for own in record.iter_mut().filter(|own| own[1] == "GameObject") {
+            let parts = own[2][0].as_array_mut().unwrap();
+            parts.retain(|part| part[0][1] != id);
+        }
+        assert_eq!(read(&record), with);
     }
 }

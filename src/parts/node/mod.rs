@@ -35,6 +35,7 @@ pub(super) mod schedule;
 pub(super) mod signals;
 pub(super) mod skill;
 pub(super) mod spatial;
+pub(super) mod steal;
 pub(super) mod summon;
 pub(super) mod tile_range;
 pub(super) mod unit;
