@@ -1628,6 +1628,18 @@ impl shipped::Shipped {
 }
 
 #[test]
+fn mesh_mount_uses_the_reset_skin_root() {
+    for key in ["trap_007_ballis", "trap_214_dqballis", "trap_1644_akbowf"] {
+        let clips = shipped::Shipped::clips(key);
+        assert_eq!(
+            clips.mesh().unwrap().points[&MountKind(2)][2],
+            -0.3412,
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
     use shipped::{LEVEL_INPUTS, Shipped};
     let p = &*LEVEL_INPUTS;

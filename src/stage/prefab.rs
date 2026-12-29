@@ -551,8 +551,15 @@ impl PrefabData {
                         if let Some(data) = self.load(log, Skin, skin)? {
                             let source = self.entry(Skin, skin).unwrap();
                             bundle = source.bundle.as_deref();
-                            let h = hierarchy(&source.file, &data.value, &self.schema, &seen)
+                            let mut h = hierarchy(&source.file, &data.value, &self.schema, &seen)
                                 .map_err(fail)?;
+                            if fighter.trap_skin.is_some() {
+                                // MapDependentTrap._TryLoadSkin 2BB5080 → Misc.Reset 9A1305C.
+                                let root = &mut h.nodes[0];
+                                root.position = [0; 3];
+                                root.rotation = [0, 0, 0, 1f32.to_bits()];
+                                root.scale = [1f32.to_bits(); 3];
+                            }
                             fighter.graphic(&h, kind == Character, self, bundle);
                         }
                     }
