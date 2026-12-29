@@ -76,7 +76,7 @@ fn an_empty_effect_does_not_skip_the_preceding_sp_grant() {
 #[test]
 fn a_shared_template_checks_every_user_but_resolves_each_execution() {
     const NAME: &str = "legion_boxing_instance_kill";
-    const KEY: &str = "enemy_boxing_skill_01";
+    const KEY: &str = "a_missing_key";
     let empty = Blackboard::default();
     let mut named = Blackboard::default();
     named.put("effect", Text(KEY.into()));
@@ -129,12 +129,12 @@ fn an_unknown_dynamic_effect_invalidates_the_battle_not_the_process() {
         assert!(!b.run_actions(&list, None, BUFF, &mut s));
         assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
         let before = b.clone();
-        for key in ["enemy_cjglon_hit", "another_missing_key"] {
+        for key in ["a_missing_key", "another_missing_key"] {
             b.write(Some(&board), "effect", Text(key.into()));
             assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
             assert!(matches!(b.game().unwrap().checked_result(),
                 Err(crate::engine::BattleError::Effect { frame, key })
-                    if key == "enemy_cjglon_hit" && frame == b.fixed_frame_cnt()));
+                    if key == "a_missing_key" && frame == b.fixed_frame_cnt()));
         }
         assert!(before.game().unwrap().checked_result().unwrap().is_none());
     }

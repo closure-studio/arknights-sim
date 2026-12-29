@@ -2,13 +2,14 @@
 
     actions.py APK PULLED PREFAB_DATA KEY [KEY ...]
 """
+import gc
 import json
 from graphlib import TopologicalSorter
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from check import Check
+from check import Check, COSMETIC
 from export import Bundle, Bundles, KEY, check_environment, dumps, fnv1a64
 
 
@@ -47,6 +48,9 @@ def inspect(bundle, path, key):
         if not bundle.script(pid):
             continue
         name, tree = bundle.types[pid], bundle.trees[pid]
+        scripts.append(name.rsplit('.', 1)[-1])
+        if scripts[-1] in COSMETIC:
+            continue
         root = tree['m_GameObject']['m_PathID'] == owner
         if not tree['m_Enabled'] or tree.get('_randomPlayDelay') or tree.get('_subFXDelayConfigs'):
             raise ValueError(f'{key}: disabled or delayed {name}')
@@ -56,10 +60,11 @@ def inspect(bundle, path, key):
             if tree['_preDelay'] != 0 or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
-        elif not (root and name == 'Torappu.Battle.Effects.FollowMountPoint'
-                  or not root and name == 'Torappu.Fx.FxUVTweener'):
+        elif root and name == 'Torappu.Battle.Effects.OnPlayAudioPlayer':
+            if tree['_delayToEmit'] != 0:  # 3398538: a delay starts a coroutine of the battle
+                raise ValueError(f'{key}: require an immediate sound')
+        elif not (root and name == 'Torappu.Battle.Effects.FollowMountPoint'):
             raise ValueError(f'{key}: unsupported component or placement: {name}')
-        scripts.append(name.rsplit('.', 1)[-1])
     if roots != 1:
         raise ValueError(f'{key}: require one enabled root effect')
     return dict(bundle=bundle.name, scripts=scripts, children=children)
@@ -68,21 +73,24 @@ def inspect(bundle, path, key):
 def closure(bundles, keys, old):
     scripts = bundles.scripts()
     parsed, rows = {}, {}
-    pending = sorted(keys | old.keys())
+    # Only the resource lookup folds case, not routing or the action key.
+    prefab = lambda key: f'dyn/battle/prefabs/effects/{key.lower()}.prefab'
+    pending = sorted(keys | old.keys(), key=lambda key: (bundles.index.holder.get(prefab(key), ''), key))
     while pending:
         key = pending.pop()
         if not isinstance(key, str) or not KEY.fullmatch(key):
             raise ValueError(f'invalid effect key: {key!r}')
         if key in rows:
             continue
-        # Only the resource lookup folds case, not routing or the action key.
-        path = f'dyn/battle/prefabs/effects/{key.lower()}.prefab'
+        path = prefab(key)
         name = bundles.index.holder.get(path)
         if not name:
             raise ValueError(f'{key}: missing effect prefab')
         if key in old and old[key]['bundle'] != name:
             raise ValueError(f'{key}: recorded bundle differs from the index')
         if name not in parsed:
+            parsed.clear()  # one bundle at a time: together they do not fit in 3 GB
+            gc.collect()
             if len(bundles.listed[name]['md5']) != 32:
                 raise ValueError(f'{name}: missing bundle digest')
             data = bundles.read(name)

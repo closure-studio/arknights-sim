@@ -17,6 +17,9 @@ BAKE = ['asset', 'signature', 'faces', 'events', 'mountPoints']
 SPINE = ['skeletonDataAsset', 'skeletonJSON', 'hash', 'version', 'animations']
 INTEGERS = {'SInt16', 'UInt16', 'UInt8', 'int', 'unsigned int', 'SInt64'}
 HEX8 = re.compile(r'[0-9a-f]{8}')
+# Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C
+COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
+            'FinishEffectViaOwnerBuff'}
 
 
 def fnv1a64(data):
@@ -194,7 +197,7 @@ class Check:
             expect(key and isinstance(children, list) and all(k in rows for k in children)
                    and bool(children) == ('OnPlayEmitter' in scripts)
                    and scripts.count('ParticleEffect') + scripts.count('EmptyEffect') == 1
-                   and set(scripts) <= {'ParticleEffect', 'EmptyEffect', 'FollowMountPoint', 'FxUVTweener', 'OnPlayEmitter'},
+                   and set(scripts) <= COSMETIC | {'ParticleEffect', 'EmptyEffect', 'FollowMountPoint', 'OnPlayEmitter', 'OnPlayAudioPlayer'},
                    f'actions: unverified component or missing child of {key}')
         TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
 
