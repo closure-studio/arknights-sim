@@ -19,6 +19,7 @@ use crate::stage::{
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod aim;
 mod grants;
 mod impact;
 mod next;

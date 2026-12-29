@@ -269,6 +269,79 @@ enum Ability {
     Snapshot,
     Buff,
 }
+impl Ability {
+    fn resolve(
+        &self,
+        b: &Battle,
+        board: Option<&BoardRef>,
+        s: &Snapshot,
+    ) -> Option<crate::entity::AbilityRef> {
+        match self {
+            Self::Other(who, literal) => {
+                let id = b.action_target(s, *who)?;
+                let name = b.board(board).text(super::ABILITY).unwrap_or(literal);
+                if name.is_empty() {
+                    return None;
+                }
+                b.named_ability(id, name)
+            }
+            Self::Snapshot => s.ability.clone(),
+            Self::Buff => super::unit::parent_ability(b, s),
+        }
+    }
+}
+
+/// ResetAbilityAtkScale 3228FF0.
+#[derive(Debug)]
+struct ResetScale {
+    ability: Ability,
+    key: String,
+    fallback: f32,
+    overwrite: bool,
+}
+pub(in crate::parts) fn reset_scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let ability = if o.bool("_useBuffAbility")? {
+        o.ignore(Unused::Native, &["_targetType", "_abilityName"]);
+        Ability::Buff
+    } else {
+        Ability::Other(
+            target(o, "_targetType")?,
+            optional_key(o, "_abilityName")?.unwrap_or_default(),
+        )
+    };
+    let scale = o.float("_defaultAtkScale")?;
+    Ok(Box::new(ResetScale {
+        ability,
+        key: optional_key(o, "_atkScale")?.unwrap_or_default(),
+        fallback: if scale > crate::math::EPS { scale } else { 0. },
+        overwrite: o.bool("_overwriteAtkScale")?,
+    }))
+}
+impl ActionNode for ResetScale {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(a) = self
+            .ability
+            .resolve(b, board, s)
+            .filter(|a| b.damage_node(a).is_some())
+        else {
+            return false;
+        };
+        let scale = b.fp(board, &self.key, self.fallback);
+        b.scale_attack(&a, scale, self.overwrite);
+        true
+    }
+}
+
 #[derive(Debug)]
 enum FromBoard {
     Ability,
@@ -339,23 +412,7 @@ impl ActionNode for Modify {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let ability = match &self.ability {
-            Ability::Other(who, literal) => {
-                let Some(id) = b.action_target(s, *who) else {
-                    return false;
-                };
-                let name = b.board(board).text(super::ABILITY).unwrap_or(literal);
-                if name.is_empty() {
-                    return false;
-                }
-                b.named_ability(id, name)
-            }
-            Ability::Snapshot => s.ability.clone(),
-            Ability::Buff => s
-                .buff
-                .and_then(|own| b.buff_ability(own))
-                .and_then(|p| p.lock(b).cloned()),
-        };
+        let ability = self.ability.resolve(b, board, s);
         let Some(a) = ability.filter(|_| !self.key.is_empty()) else {
             return false;
         };

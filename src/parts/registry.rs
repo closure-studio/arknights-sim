@@ -611,6 +611,7 @@ nodes! {
     ("RandomSetter", super::node::values::random),
     ("EnsureBlackboardDefaultValue", super::node::values::defaults),
     ("ModifyAbilityBlackboard", super::node::values::modify),
+    ("ResetAbilityAtkScale", super::node::values::reset_scale),
     ("RemainingRatioToAttributeModifier", super::node::values::remaining),
     ("AttributeModifierWithLevelProgress", super::node::values::progress),
     ("AssignValueToBB",super::node::calculation::assign),

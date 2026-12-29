@@ -813,7 +813,7 @@ pub(in crate::parts) fn interrupt(
     }))
 }
 
-fn parent_ability(b: &BattleController, s: &Snapshot) -> Option<AbilityRef> {
+pub(super) fn parent_ability(b: &BattleController, s: &Snapshot) -> Option<AbilityRef> {
     b.buff_ability(s.buff?)?.lock(b).cloned()
 }
 
