@@ -1,8 +1,11 @@
-use super::super::tests::{DATA, INPUTS, frames, managers, neighbours, node, run};
+use super::super::tests::{DATA, frames, managers, neighbours, node, run};
 use super::*;
-use crate::engine::{BlackboardValue as V, By, action::BUFF, projectile};
+use crate::engine::{BlackboardValue as V, By, Reason, action::BUFF, projectile};
 use crate::entity::Aim;
-use crate::stage::{Run, prefab::shipped::Shipped};
+use crate::stage::{
+    Run,
+    prefab::shipped::{LEVEL_INPUTS, Shipped},
+};
 use serde_json::json;
 
 const DEBUFF: &str = "enemy_sggem_t[debuff]";
@@ -16,7 +19,7 @@ const fn at(row: i32, col: i32) -> Grid {
 }
 /// The level that has the gem, of which the tests take it.
 fn shipped() -> Run {
-    Run::load(&DATA, "act35side_01", &INPUTS, &Default::default()).unwrap()
+    Run::load(&DATA, "act35side_01", &LEVEL_INPUTS, &Default::default()).unwrap()
 }
 /// The board of level_act35side_02, with these `gems_type` on the tiles.
 fn field(tiles: &[(Grid, f32)]) -> (B, Id, Id) {
@@ -392,7 +395,7 @@ fn a_polluted_gem_clears_when_its_neighbour_has_been_hit_often_enough() {
 #[test]
 fn gems_appear_after_the_first_wave_and_the_playing_state() {
     use crate::trace::Event;
-    let run = Run::load(&DATA, "act35side_07", &INPUTS, &Default::default()).unwrap();
+    let run = Run::load(&DATA, "act35side_07", &LEVEL_INPUTS, &Default::default()).unwrap();
     let mut b = B::new(0);
     b.record_trace();
     b.start_game(run.into());
@@ -419,6 +422,54 @@ fn gems_appear_after_the_first_wave_and_the_playing_state() {
     assert!(
         matches!(rows.next(), Some(Event::BuffNew { uid: 1, key, .. }) if key == "enemy_sggem_t[polluted]")
     );
+}
+
+/// 3165B08: enemy_10020_sgcat grows by one for each five gems, which it counts all the time. Those that link others do not
+/// count.
+#[test]
+fn an_enemy_grows_with_the_gems_on_the_field() {
+    let level = Run::load(&DATA, "act35side_07", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = B::new(0);
+    b.start_game(level.into());
+    let cat = 'wait: loop {
+        assert!(b.fixed_frame_cnt() < 5000);
+        frames(&mut b, 1);
+        // Those before it would lose the level.
+        for id in b.enemies().map(|(id, _)| id).collect::<Vec<_>>() {
+            match b.unit_key(id) {
+                "enemy_10020_sgcat" => break 'wait id,
+                "enemy_10009_sggem" => {}
+                _ => b.finish_me(id, Reason::Withdraw),
+            }
+        }
+    };
+    let grown = |b: &mut B| {
+        frames(b, 10);
+        let grown = b.enabled_buffs(cat, "enemy_sgcat[count]", By::Anyone);
+        let grown = grown.count() as i32;
+        let unit = b.unit(cat);
+        assert_eq!(unit.atk(), Fp::from(800 + 100 * grown));
+        assert_eq!(unit.max_hp(), Fp::from(30000 + 2000 * grown));
+        (
+            b.gem_count(false).unwrap(),
+            b.gem_count(true).unwrap(),
+            grown,
+        )
+    };
+    assert_eq!(grown(&mut b), (9, 9, 1));
+    // Four to the right of (2, 7), and one below.
+    b.raze_gems(at(2, 7), 1);
+    assert_eq!(grown(&mut b), (5, 5, 1));
+    b.raze_gems(at(1, 7), 1);
+    assert_eq!(grown(&mut b), (4, 4, 0));
+    // Beside a polluted one, without which a link goes at once.
+    b.enemy_mut(cat).place((9., 7.));
+    frames(&mut b, 1);
+    let link = node("trap_sglink_t", "Act35SideSummonLinkGem", &[]).unwrap();
+    assert!(run(&mut b, cat, &link, &[]).0);
+    assert_eq!(grown(&mut b), (4, 5, 0));
+    b.plant_gem(at(6, 9), Kind::Polluted);
+    assert_eq!(grown(&mut b), (5, 6, 1));
 }
 
 /// The manager with its own level, prefab and enemies.
