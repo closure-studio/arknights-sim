@@ -20,6 +20,7 @@ mod fire_tests;
 pub(crate) mod flow;
 pub(super) mod grants;
 pub(crate) mod hit;
+pub(super) mod impact;
 pub(crate) mod level;
 pub(super) mod live;
 pub(super) mod log;
