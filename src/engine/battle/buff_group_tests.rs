@@ -56,6 +56,23 @@ pub(super) fn looks(
     looks
 }
 
+impl BattleController {
+    #[track_caller]
+    pub(super) fn assert_enumeration_error(&self, site: &str, uid: u32) {
+        let error = self
+            .game()
+            .unwrap()
+            .checked_result()
+            .unwrap_err()
+            .to_string();
+        let frame = self.fixed_frame_cnt();
+        assert_eq!(
+            error,
+            format!("F{frame} {site} uid {uid}: dictionary changed during enumeration")
+        );
+    }
+}
+
 /// Adds 10 to the attack in the group "own", and pays 1 for its start and 2 for its finish.
 fn grouped(kind: OverrideType) -> AbilityBuff {
     let modifiers = [(Attribute::Atk, Operation::Addition, 10.)];

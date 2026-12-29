@@ -229,10 +229,7 @@ fn a_reentrant_regrant_invalidates_the_global_enumerator_even_after_the_last_buf
     let given = own(&b, uid);
     b.remove_global(uid);
     assert!(!active(&b, given));
-    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
-    let frame = b.fixed_frame_cnt();
-    assert!(error.contains(&format!("F{frame} GlobalBuff.OnRemoved uid {uid}")));
-    assert!(error.contains("dictionary changed during enumeration"));
+    b.assert_enumeration_error("GlobalBuff.OnRemoved", uid);
 }
 
 #[test]

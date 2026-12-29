@@ -1211,10 +1211,16 @@ fn aura_grants() -> aura::Grants {
     }
 }
 fn aura_crowd(real_check: bool) -> (BattleController, AbilityRef, [InstanceId; 3]) {
+    aura_crowd_with(real_check, aura_grants())
+}
+fn aura_crowd_with(
+    real_check: bool,
+    grants: aura::Grants,
+) -> (BattleController, AbilityRef, [InstanceId; 3]) {
     let (mut b, owner) = super::buff_tests::crowd();
     let ids = b.blocked_by(owner).try_into().unwrap();
     let mut s = spec(aura::Aura {
-        grants: aura_grants(),
+        grants,
         leave: true,
         once: false,
         fake_death: false,
@@ -1274,6 +1280,21 @@ fn aura_real_check_keeps_dead_and_recycled_slots_until_detach() {
         aura_off(&b, at)
     });
     assert_eq!(off, [expected; 2]);
+}
+
+#[test]
+fn a_recipient_leaving_during_aura_detach_invalidates_the_enumerator() {
+    let leave = super::buff_group_tests::looks("leave", BuffEvent::BuffDisable, |b, own| {
+        let by = b.buff_ability(own).unwrap();
+        b.contact(by.lock(b).unwrap(), own.target, false);
+    });
+    let mut grants = aura_grants();
+    grants.buffs = Arc::new([leave.data]);
+    let (mut b, a, [one, ..]) = aura_crowd_with(false, grants);
+    let uid = b.instance_uid(b.ability_owner(&a));
+    b.contact(&a, one, true);
+    b.detach_ability(&a);
+    b.assert_enumeration_error("AuraAbility.DoDetach", uid);
 }
 
 /// 307097C enumerates the dictionary itself, not the order of the last contacts.

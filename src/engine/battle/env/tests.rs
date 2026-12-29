@@ -68,10 +68,8 @@ fn wiring_shipped_environment_runs_global_actions_on_the_system_board() {
     b.emit(BattleEvent::Playing, None, Arg::Nothing);
     assert_eq!(b.board(Some(&channel)).int("multiplier"), Some(3));
 }
-#[test]
-fn wiring_tile_buff_rechecks_in_reused_slot_order() {
-    use crate::entity::BattleSide;
-    use crate::trace::Event;
+
+fn buff_tile() -> (B, Grid, u32) {
     let key = "env_026_act41side";
     let p = crate::stage::prefab::shipped::tile_buff_only(key);
     let mut r = ability_tests::load("main_00-01", &[]);
@@ -83,17 +81,49 @@ fn wiring_tile_buff_rechecks_in_reused_slot_order() {
     r.templates.extend(fx.templates.clone());
     let mut b = start(r);
     advance_until(&mut b, |b| b.enemies().count() >= 3);
-    let [one, two, three] = {
-        let mut ids = b.enemies();
-        std::array::from_fn(|_| ids.next().unwrap().0)
-    };
     let g = Grid { row: 1, col: 2 };
     let change = Change {
         name: "in_sight",
         tile: Some(g),
         ..Default::default()
     };
-    b.change_env(b.env(key).unwrap().uid, change);
+    let uid = b.env(key).unwrap().uid;
+    b.change_env(uid, change);
+    (b, g, uid)
+}
+
+#[test]
+fn a_departure_during_a_tile_recheck_invalidates_the_enumerator() {
+    use crate::engine::UnitEvent;
+    let (mut b, g, uid) = buff_tile();
+    let id = b.enemies().next().unwrap().0;
+    let side = b.unit(id).side;
+    b.switch_side(id, crate::entity::BattleSide::Ally);
+    b.set_position(id, g.center());
+    b.update_current_tile(id, false);
+    b.switch_side(id, side);
+    let leave: Listener = Arc::new(move |b, _| {
+        b.set_position(id, Grid { row: 1, col: 3 }.center());
+        b.update_current_tile(id, false);
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::BuffStart, true, &leave);
+    for _ in 0..3 {
+        b.tick_environment(b.delta_play_time_fp());
+    }
+    b.assert_enumeration_error("TargetOnTileListener.OnTick", uid);
+}
+
+#[test]
+fn wiring_tile_buff_rechecks_in_reused_slot_order() {
+    use crate::entity::BattleSide;
+    use crate::trace::Event;
+    let (mut b, g, _) = buff_tile();
+    let [one, two, three] = {
+        let mut ids = b.enemies();
+        std::array::from_fn(|_| ids.next().unwrap().0)
+    };
     let mut cross = |id, tile: Grid| {
         b.set_position(id, tile.center());
         b.update_current_tile(id, false);

@@ -511,14 +511,34 @@ fn a_hit_is_scaled_for_each_target_and_an_extra_list_is_registered_again() {
     }
 }
 
-/// 29EC500 frees a slot that 29EB8D0 later enumerates on stop.
-#[test]
-fn projectile_recipient_slots_survive_a_target_leaving() {
+fn detaching_shot() -> Arc<ProjectileData> {
     let mut data = made("test", piercing(5.), vec![]);
     data.base.fix_left = true;
     data.base.controller.detach_on_leave = true;
     data.base.controller.detach_on_stop = true;
-    let shot = Arc::new(data);
+    Arc::new(data)
+}
+
+#[test]
+fn a_target_leaving_during_projectile_stop_invalidates_the_enumerator() {
+    let leave = super::buff_group_tests::looks("leave", BuffEvent::BuffDisable, |b, own| {
+        let id = b.buff_projectile(own).unwrap().lock(b).unwrap();
+        b.hit_target_left(id, own.target);
+    });
+    let shot = detaching_shot();
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = fire(&mut b, &a, &shot, one);
+    let uid = b.instance_uid(id);
+    b.register_buffs(id, &[leave.data], false);
+    assert!(b.hit_with(id, one, false));
+    b.stop_shot(id);
+    b.assert_enumeration_error("ActionController.OnProjectileStop", uid);
+}
+
+/// 29EC500 frees a slot that 29EB8D0 later enumerates on stop.
+#[test]
+fn projectile_recipient_slots_survive_a_target_leaving() {
+    let shot = detaching_shot();
     let (mut b, a, [one, two, three]) = field(shot.clone());
     let id = fire(&mut b, &a, &shot, one);
     b.register_buffs(id, &[grants("plain")], false);
