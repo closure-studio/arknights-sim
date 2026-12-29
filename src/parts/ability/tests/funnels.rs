@@ -190,6 +190,148 @@ fn a_funnel_trait_refuses_out_of_range_scales() {
     refusal(from, from.2, "_initAtkScale", json!("7f7fffff"));
 }
 
+/// The first pair has reached a stationary target before overload.
+fn tmslot() -> (BattleController, InstanceId, InstanceId, AbilityRef) {
+    let mut b = posted("char_4236_tmslot", 1, 1, ((4, 5), 2));
+    while !b.operators().any(|(id, _)| b.unit(id).located)
+        || !b.enemies().any(|(id, _)| b.moves_by_itself(id))
+    {
+        assert!(b.fixed_frame_cnt() < 3000);
+        frames(&mut b, 1);
+    }
+    let id = b.operators().next().unwrap().0;
+    let target = b
+        .enemies()
+        .find(|(id, _)| b.moves_by_itself(*id))
+        .unwrap()
+        .0;
+    dummy(&mut b, target);
+    b.change_own_sp(id, Fp::from(100), true);
+    assert!(b.op_trig_skill(id, false, false));
+    let (x, y) = b.grid(id).center();
+    b.set_position(target, (x, y - 1.));
+    for _ in 0..120 {
+        let from = b.trace().unwrap().len();
+        frames(&mut b, 1);
+        let hits = funnel_hits(&b, id, target, from);
+        if !hits.is_empty() {
+            near(&hits, &[0.2, 0.2]);
+            assert_eq!(b.unit(id).mode, 1);
+            let a = b
+                .channel(id, crate::engine::ability::Channel::Attack)
+                .unwrap();
+            assert_eq!(b.ability(&a).children.len(), 2);
+            return (b, id, target, a);
+        }
+    }
+    panic!("the two remote funnels never hit");
+}
+
+fn funnel_hits(b: &BattleController, id: InstanceId, target: InstanceId, from: usize) -> Vec<f32> {
+    let atk = b.unit(id).atk().as_float();
+    dealt(b, id, target, from)
+        .into_iter()
+        .map(|x| x / atk)
+        .filter(|x| *x < 0.99)
+        .collect()
+}
+
+/// 2EAEDC0: after ten steps of 1.3s - dt, doubling speed leaves fourteen steps, not a fresh period.
+#[test]
+fn tmslot_retimes_the_flying_pair_without_losing_progress() {
+    let (mut b, id, target, _) = tmslot();
+    let from = b.trace().unwrap().len();
+    frames(&mut b, 10);
+    b.overwrite_raw(id, Attribute::AttackSpeed, Fp::from(200), true);
+    frames(&mut b, 13);
+    assert!(funnel_hits(&b, id, target, from).is_empty());
+    frames(&mut b, 1);
+    near(&funnel_hits(&b, id, target, from), &[0.35, 0.35]);
+}
+
+/// 302EA54 / 30F6E54: discarding S2 interrupts both children and returns the first one's streak.
+#[test]
+fn tmslot_detaches_both_funnels_and_hands_the_count_back_to_normal() {
+    let (mut b, id, target, a) = tmslot();
+    let from = b.trace().unwrap().len();
+    frames(&mut b, 39);
+    near(&funnel_hits(&b, id, target, from), &[0.35, 0.35]);
+    let children = b.ability(&a).children.clone();
+    assert!(children.iter().all(|(c, _)| b.ability(c).cast.active));
+    assert!(b.op_trig_skill(id, false, false));
+    frames(&mut b, 2);
+    assert_eq!(b.unit(id).mode, 0);
+    for (child, _) in children {
+        let own = b.ability(&child);
+        assert!(!own.attached && !own.cast.active);
+        assert_eq!(
+            own.cast.reason,
+            Some(crate::entity::FinishReason::Interrupted)
+        );
+    }
+    let from = b.trace().unwrap().len();
+    for _ in 0..90 {
+        frames(&mut b, 1);
+        let hits = funnel_hits(&b, id, target, from);
+        if !hits.is_empty() {
+            near(&hits, &[0.5]);
+            return;
+        }
+    }
+    panic!("no normal funnel after discarding S2");
+}
+
+/// 30F6080 / 302ECF4: only the parent cast can recall a pair still waiting to recover.
+#[test]
+fn tmslot_recasts_during_recovery_but_disarmed_ticks_wait_for_it() {
+    use crate::engine::Flag;
+    use crate::entity::Provider;
+    let (mut b, id, target, a) = tmslot();
+    let host = b.ability(&b.own_trait_ability(id).unwrap()).host;
+    let children = b.ability(&a).children.clone();
+    let active = |b: &BattleController| {
+        children
+            .iter()
+            .filter(|(c, _)| b.ability(c).cast.active)
+            .count()
+    };
+    b.give_flags(target, Provider::Skill, &[Flag::TargetFree], true);
+    frames(&mut b, 3);
+    b.give_flags(target, Provider::Skill, &[Flag::TargetFree], false);
+    assert!(b.host_running(host));
+    assert_eq!(active(&b), 0);
+
+    let mut overloaded = b.clone();
+    b.interrupt_ability(&a);
+    cast(&mut b, &a, target);
+    b.emit(UnitEvent::Attack, id, Arg::Nothing);
+    frames(&mut b, 3);
+    assert!(!b.host_running(host));
+    assert_eq!(active(&b), 2);
+    assert!(
+        children
+            .iter()
+            .all(|(c, _)| b.input_target(c) == Some(target))
+    );
+
+    assert!(overloaded.force_overload(id));
+    frames(&mut overloaded, 28);
+    assert!(!overloaded.unit(id).can_attack());
+    assert!(overloaded.ability(&a).cooldown.ready());
+    assert!(overloaded.host_running(host));
+    assert_eq!(active(&overloaded), 0);
+    let from = overloaded.trace().unwrap().len();
+    frames(&mut overloaded, 16);
+    assert!(!overloaded.host_running(host));
+    assert_eq!(active(&overloaded), 2);
+    assert!(
+        children
+            .iter()
+            .all(|(c, _)| overloaded.input_target(c).is_none())
+    );
+    near(&funnel_hits(&overloaded, id, target, from), &[0.35, 0.35]);
+}
+
 /// 30F6BEC: only the streak is shared, so the two launches still both deal damage.
 #[test]
 fn tmslot_remote_hits_use_the_first_launcher_of_the_same_name() {
@@ -248,16 +390,11 @@ fn tmslot_remote_hits_use_the_first_launcher_of_the_same_name() {
                 Arc::make_mut(&mut b.ability_mut(&child).meta).name = name.into();
             }
         }
-        let atk = b.unit(id).atk().as_float();
         let start = b.trace().unwrap().len();
         cast(&mut b, &a, target);
         b.emit(UnitEvent::Attack, id, Arg::Nothing);
         frames(&mut b, 60);
-        let hits: Vec<_> = dealt(&b, id, target, start)
-            .into_iter()
-            .map(|x| x / atk)
-            .filter(|x| *x < 0.99)
-            .collect();
+        let hits = funnel_hits(&b, id, target, start);
         assert!(hits.len() >= 2, "{hits:?}");
         near(&hits[..2], &[0.2, second]);
     }
