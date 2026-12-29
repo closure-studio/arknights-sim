@@ -26,6 +26,59 @@ fn noirc2_replaces_all_def_terms_with_a_bounded_multiplier() {
 }
 
 #[test]
+fn inside_latches_the_ammo_bonus_only_for_the_next_cast() {
+    use crate::parts::behaviour::counter::Count;
+    let (mut b, id, mut s) = deployed("char_498_inside", 1, 4);
+    // Isolate the S2 counter from the unrelated _mixSettings refusal on the mode's clips.
+    let attack = b
+        .unit(id)
+        .parts
+        .iter()
+        .find(|a| b.ability(a).path == 1359496165993941856)
+        .unwrap()
+        .clone();
+    b.unit_mut(id).modes[2].attack = Some(attack);
+    let data = b.unit(id).combat.modes[2].data.clone();
+    b.assign_mode(id, 2, &data, [None, None]);
+    let advance = |b: &mut Battle, frames| {
+        for _ in 0..frames {
+            b.on_tick(|_, _| {});
+        }
+    };
+    let limit = |b: &Battle| {
+        assert!(b.skill_affecting(id));
+        assert_eq!(b.unit(id).mode, 2, "frame {}", b.fixed_frame_cnt());
+        let a = b.unit(id).modes[2].attack.as_ref().unwrap();
+        let count = b.behaviour::<Count>(a, b.behaviour_index::<Count>(a).unwrap());
+        count.maximum + count.addition
+    };
+    let activate = |b: &mut Battle| {
+        assert!(b.op_trig_skill(id, false, false));
+        advance(b, 60);
+        b.unit_mut(id).mode = 2;
+        b.tick_skill(id, crate::engine::FIXED_DELTA_TIME_FP);
+    };
+    advance(&mut b, 315);
+    activate(&mut b);
+    assert_eq!(limit(&b), 14);
+    assert_eq!(b.enabled_buffs(id, "inside_t_1", By::Anyone).count(), 1);
+    advance(&mut b, 210);
+    assert_eq!(b.enabled_buffs(id, "inside_t_1", By::Anyone).count(), 0);
+    assert_eq!(limit(&b), 14);
+    let spare = node("spareShot", "CharSkillNotCountTimes", "_targetType");
+    let board = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&spare, Some(&board), BUFF, &mut s));
+    assert_eq!(limit(&b), 14);
+    assert!(b.op_trig_skill(id, false, false));
+    advance(&mut b, 60);
+    assert!(!b.skill_affecting(id));
+    let sp = &mut b.unit_mut(id).sp;
+    sp.set(Fp::from(sp.max));
+    activate(&mut b);
+    assert_eq!(limit(&b), 17);
+}
+
+#[test]
 fn chen2_spares_the_current_shot_and_lemuen_reads_the_counter() {
     use crate::{entity::AbilityEvent, parts::behaviour::counter::Count};
     let spare = node("spareShot", "CharSkillNotCountTimes", "_targetType");

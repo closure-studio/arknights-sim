@@ -10,6 +10,9 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+mod cooldown;
+pub(super) use cooldown::Cooldown;
+
 /// The fields of HitBehaviour. `_goThroughWall` is read as set: every shipped one is.
 #[derive(Clone, Debug)]
 pub(crate) struct Hit {

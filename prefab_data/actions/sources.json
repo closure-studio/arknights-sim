@@ -49,6 +49,10 @@
       519670,
       "20160748a421c3a88929ff6c58b89299560facbb02bb4c31a697804a3abd0c7d"
     ],
+    "battle/prefabs/effects/cetsyr.daee58.ab": [
+      1552208,
+      "ad83821da874164e9a1df1b60aa54f7ba4239c3dbac693ce6b2781659f1c049c"
+    ],
     "battle/prefabs/effects/char.2c5b09.ab": [
       408082,
       "0fa5bbe5f8fb71209b66724273d1f033cb735a09459c714c654b6cae073ea678"
@@ -632,6 +636,13 @@
       ],
       "children": []
     },
+    "cetsyr_skill_03_burst_01": {
+      "bundle": "battle/prefabs/effects/cetsyr.daee58.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "char_157_dagda_recover_01": {
       "bundle": "battle/prefabs/effects/char.2c5b09.ab",
       "scripts": [
@@ -1185,6 +1196,15 @@
       "children": []
     },
     "enemy_cjstel_buff_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "enemy_cjtaot_buff_04": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
       "scripts": [
         "FxDelay",
@@ -4001,6 +4021,14 @@
       "bundle": "battle/prefabs/effects/tmslot.060166.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tmslot_skill_02_start_overload": {
+      "bundle": "battle/prefabs/effects/tmslot.060166.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
       ],
       "children": []
     },

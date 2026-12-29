@@ -288,6 +288,20 @@ impl Shipped {
             set_field(&own.prefabs.schema, record, Some(class), field, value);
         });
     }
+    /// With these effects in its index, each of which draws once as it is made.
+    pub(crate) fn effects(&mut self, keys: &[&str]) -> Arc<crate::parts::effect::Index> {
+        let turn = json!([{
+            "$type": "EffectRandomRotate", "_ignoreOwnerValid": true,
+            "_rotateAlongXAxis": true, "_rotateAlongYAxis": false, "_rotateAlongZAxis": false,
+            "_minRotateAngleAlongXAxis": 0, "_maxRotateAngleAlongXAxis": 1,
+        }]);
+        let all: BTreeMap<_, _> = keys.iter().map(|key| (*key, &turn)).collect();
+        let (file, value) = (Path::new("effect_index.json"), json!({"effects": all}));
+        let read = |log: &Log| crate::parts::effect::Index::read(Field::root(log, file, &value));
+        let index = Arc::new(Log::load(read).unwrap());
+        self.prefabs.effects = Some(index.clone());
+        index
+    }
     /// Without the component `class`.
     pub(crate) fn drop(&mut self, kind: AssetKind, key: &str, class: &str) {
         self.change(kind, key, |_, record| {
@@ -860,7 +874,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 35] = [
+const BUILT: [(&str, &str); 37] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -872,6 +886,8 @@ const BUILT: [(&str, &str); 35] = [
     ("AmiyaDefaultMovement", "Movement/Amiya"),
     ("AmiyaS2Movement", "Movement/Amiya"),
     ("BombdMovement", "Movement/Bombd"),
+    ("RotateAroundMovement", "Movement/Orbit"),
+    ("CoolDownAfterHitBehaviour", "Cooldown"),
     ("HarpoonMovement", "Movement/Harpoon"),
     ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
@@ -1083,6 +1099,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_logic",
         "projectile_amiya_s2_logic",
         "projectile_bombd",
+        "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
         "projectile_chr_veen_s3",

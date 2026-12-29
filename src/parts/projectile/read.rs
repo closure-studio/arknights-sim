@@ -237,16 +237,19 @@ impl Row<'_> {
                 own: Vec::new(),
             });
         }
+        Ok(Around {
+            range: None,
+            own: self.own_shapes(contact)?,
+        })
+    }
+    fn own_shapes(&mut self, contact: bool) -> Result<Vec<Shape>> {
         let mut own = self.colliders()?;
         let rule = Projectiles("require neither a scale nor a rotation");
         self.check(own.plain || own.shapes.is_empty(), "m_LocalScale", rule);
         if let Some(Shape::Circle { center, .. }) = own.shapes.first_mut().filter(|_| contact) {
             *center = (center.0 + own.offset.0, center.1 + own.offset.1);
         }
-        Ok(Around {
-            range: None,
-            own: own.shapes,
-        })
+        Ok(own.shapes)
     }
     fn options(&mut self) -> Result<Arc<OptionsData>> {
         let mut options = None;
@@ -481,6 +484,52 @@ pub(in crate::parts) fn bombd(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         speed: r.real("_fallingSpeed")?,
     };
     r.movement(kind)
+}
+
+pub(in crate::parts) fn orbit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(Projectiles, &[("_stopIfTargetDead", 1)]);
+    let moving = r.truth("_rotateAndMoving")?;
+    let world = r.truth("_rotateWithWorldPosition")?;
+    r.check(
+        !moving || world,
+        "_rotateWithWorldPosition",
+        Projectiles("require world position for a moving orbit"),
+    );
+    r.check(
+        r.turned()?.is_none(),
+        "_bodyTransform",
+        Projectiles("require centered circles: orbit rotates the transform"),
+    );
+    r.ignore(Unused::Battle, &["_pointYAxisToTraceTarget"]);
+    let radius = r.real("_projectileAroundRadius")?;
+    let orbit = super::movement::Orbit {
+        speed: r.real("_aroundSpeed")?,
+        clockwise: r.truth("_clockwise")?,
+        moving: moving.then_some(radius),
+    };
+    r.movement(orbit)
+}
+
+pub(in crate::parts) fn cooldown_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(Projectiles, &[("_exceptTraceTarget", 0)]);
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_coolDownEffect",
+            "_hitEffectOnProjectilePos",
+            "_coolDownReadyEffectOnProjectilePos",
+            "_allowEmptyMainEffect",
+            "_setAsHitEffectParent",
+            "_setBodyTransformAsCoolDownEffectParent",
+        ],
+    );
+    Ok(Arc::new(hit::Cooldown {
+        period: crate::parts::card::fixed(r, "_coolDown")?,
+        options: r.options()?,
+        validator: r.validator("_targetValidator")?,
+        shapes: r.own_shapes(true)?,
+        camouflage: r.truth("_ignoreCamouflage")?,
+    }))
 }
 
 pub(in crate::parts) fn highland(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {

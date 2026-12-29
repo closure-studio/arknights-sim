@@ -229,7 +229,8 @@ fn a_splash_hits_all_but_the_input_target() {
 
 fn repeated_splash(fields: &[(&str, serde_json::Value)]) -> Shipped {
     let mut own = changed(HEADB, HEADB.2, fields);
-    // Its template needs the node AddAbilityBlackboard, which has nothing to do with the hits.
+    own.drop(HEADB.0, HEADB.1, "Headb2S3HighlandAOE");
+    // Isolate main/splash hits from the cast's attack modifier.
     own.drop(HEADB.0, HEADB.1, "BuffDuringCastingFixed");
     own
 }
@@ -259,6 +260,46 @@ fn melee_buff_rolls_use_the_assigned_float() {
                 "{} {initial:?}",
                 from.2
             );
+        }
+    }
+}
+
+/// 32FBC14: BuffDuringCastingFixed computes the talent bonus on the buff, then writes the named ability.
+#[test]
+fn a_cast_writes_the_highland_scale_only_to_the_named_ability() {
+    let from = HEADB;
+    let mut shipped = Shipped::open();
+    let mut different = changed(from, from.2, &[("_metadata", json!(["other", ""]))]);
+    for own in [&mut shipped, &mut different] {
+        // The separate Unity coroutine cannot run on the battle clock.
+        own.drop(from.0, from.1, "Headb2S3HighlandAOE");
+    }
+    for (own, expected) in [(&shipped, 0.24 * 3.5), (&different, 5.)] {
+        let (mut b, id, target) = both();
+        b.unit_mut(id).clips = Shipped::clips("char_1051_headb2");
+        let key = "splash_atk_scale";
+        let board = [
+            ("atk_base", 1.),
+            ("splash_atk_scale_base", 0.24),
+            ("splash_atk_scale_bonus", 3.5),
+            (key, 5.),
+        ];
+        let a = attach_of(own, &mut b, id, from, &board);
+        let dest = b.ability(&a).board.clone();
+        for _ in 0..2 {
+            cast(&mut b, &a, target);
+            let buff = b
+                .enabled_buffs(id, "headb2_s_3", By::Anyone)
+                .next()
+                .unwrap();
+            assert_eq!(
+                b.board(b.unit(id).buffs.board(buff.uid)).number(key),
+                Some(0.24 * 3.5)
+            );
+            assert_eq!(b.board(Some(&dest)).number(key), Some(expected));
+            b.interrupt_ability(&a);
+            assert_eq!(buffs(&b, id, "headb2_s_3"), 0);
+            assert_eq!(b.board(Some(&dest)).number(key), Some(expected));
         }
     }
 }
@@ -515,6 +556,9 @@ fn an_emitter_shoots_at_the_cast_targets_as_the_cast_starts() {
         let launched = rows.filter(|row| matches!(row.event, Event::Launch { .. }));
         assert_eq!(launched.count(), shot, "dead {dead}");
         assert_eq!(b.managed_shots(id).len() - before, managed, "dead {dead}");
+        // 303BA34: whom they hit gets the buffs of the ability.
+        frames(&mut b, 30);
+        assert_eq!(buffs(&b, target, "ines_t_2[enemy]") > 0, shot > 0);
     }
     refusal(ines, class, "_emitEvent", json!(9));
 }

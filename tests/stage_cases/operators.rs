@@ -1,5 +1,5 @@
 use crate::common::{
-    self, CHARS, CUT, DB, ID, LEVEL, MIRROR, PREFABS, Root, SKILLS, TEMPLATES,
+    self, CHARS, CUT, DB, HEIGHTS, ID, LEVEL, LEVEL_ID, MIRROR, PREFABS, Root, SKILLS, TEMPLATES,
     replay::{advance_to, recorded},
 };
 use crate::members::CROISSANT;
@@ -32,9 +32,6 @@ pub(super) static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     }
     let ranges = "excel/range_table.json";
     cut[ranges] = read(ranges);
-    let summary = "map_camera_views/summary.json";
-    let level = "obt/main/level_main_00-01";
-    cut[summary][level] = read(summary)[level].clone();
     cut[LEVEL]["options"]["initialCost"] = json!(98);
     cut
 });
@@ -414,10 +411,9 @@ fn a_replay_casts_the_skill_of_a_device_of_the_level_by_its_number() {
     }
 }
 
-/// Only an operator for high ground needs the height of it.
+/// Every load needs the height of the high ground, where the search for the nearest tile measures it, too.
 #[test]
 fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs_it() {
-    let summary = "map_camera_views/summary.json";
     let load = |data: &GameData, id| {
         let input = input(&[id], &[]);
         Run::load(data, ID, &PREFABS, &input).map(|_| ())
@@ -425,19 +421,41 @@ fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs
     let root = Root::write(&FIXTURE);
     let data = GameData::open(&root.0).unwrap();
     load(&data, RANG).unwrap();
-    for table in ["excel/range_table.json", summary] {
+    for table in ["excel/range_table.json", HEIGHTS] {
         std::fs::remove_file(root.0.join(table)).unwrap();
     }
     load(&data, RANG).unwrap();
 
     let root = Root::write(&FIXTURE);
-    let file = root.0.join(summary);
+    let file = root.0.join(HEIGHTS);
     std::fs::remove_file(&file).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    for _ in 0..2 {
-        load(&data, BUBBLE).unwrap();
-        let failure = common::only(load(&data, RANG));
+    for id in [BUBBLE, RANG] {
+        let failure = common::only(load(&data, id));
         assert!(matches!(failure, Failure::Read { path, .. } if path == file));
+    }
+}
+
+/// A level without an entry is flat for a squad that stays on the low ground. An entry that is there holds a height.
+#[test]
+fn only_a_level_without_an_entry_has_no_height() {
+    let broken = json!({LEVEL_ID: {"_debug": 1}});
+    for (heights, squad, loads) in [
+        (json!({}), &[][..], true),
+        (json!({}), &[RANG], false),
+        (broken, &[], false),
+    ] {
+        let mut cut = FIXTURE.clone();
+        cut[HEIGHTS] = heights;
+        let root = Root::write(&cut);
+        let data = GameData::open(&root.0).unwrap();
+        let run = Run::load(&data, ID, &PREFABS, &input(squad, &[]));
+        if loads {
+            run.unwrap();
+        } else {
+            let failure = common::only(run).to_string();
+            assert!(failure.contains("highlandHeight"), "{failure}");
+        }
     }
 }
 

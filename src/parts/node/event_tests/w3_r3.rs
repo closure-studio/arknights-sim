@@ -50,7 +50,7 @@ fn chen3_only_changes_type_for_a_strict_damage_advantage() {
     let branch = &template(key)["eventToActions"]["ON_CALCULATE_DAMAGE"][1]["_succeedNodes"][1];
     let change = checked_node(branch["_succeedNodes"][0].clone(), "_damageType");
     let weak = node(key, "WeakDamage", "_sourceType");
-    let (mut b, _, target, mut s) = owner();
+    let (mut b, source, target, mut s) = owner();
     s.atk_info = AttackInfo::new(Fp::from(100), Arts, Fp::from(1));
     assert!(b.run_actions(&change, None, BUFF, &mut s));
     assert_eq!(s.atk_info.damage, Some(Physical));
@@ -75,4 +75,23 @@ fn chen3_only_changes_type_for_a_strict_damage_advantage() {
         assert_eq!(s.atk_info.damage, Some(want));
         assert_eq!(b.unit(target).hp, hp);
     }
+    // 80 vs 90. Counting the addition would reverse the choice (280 vs 270).
+    b.unit_mut(target).overwrite(Attribute::Def, Fp::from(20));
+    b.unit_mut(target).overwrite(Attribute::Res, Fp::from(10));
+    s.atk_info.addition = Fp::from(200);
+    s.atk_info.damage = Some(Physical);
+    assert!(b.run_actions(&weak, None, BUFF, &mut s));
+    assert_eq!(s.atk_info.damage, Some(Arts));
+    b.unit_mut(source)
+        .overwrite(Attribute::DefPenetrateFixed, Fp::from(20));
+    assert!(b.run_actions(&weak, None, BUFF, &mut s));
+    assert_eq!(s.atk_info.damage, Some(Physical));
+    b.unit_mut(target).overwrite(Attribute::Res, Fp::from(0));
+    s.atk_info.atk = Fp::from(100_000);
+    for (def, want) in [(21, Physical), (22, Arts)] {
+        b.unit_mut(target).overwrite(Attribute::Def, Fp::from(def));
+        assert!(b.run_actions(&weak, None, BUFF, &mut s));
+        assert_eq!(s.atk_info.damage, Some(want));
+    }
+    assert_eq!(b.unit(target).hp, hp);
 }

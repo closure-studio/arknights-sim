@@ -638,6 +638,7 @@ fn height_belongs_to_one_cell() {
     r.stage.map.tile_mut(G).highland = false;
     r.stage.map.tile_mut(H).highland = true;
     let high = r.highland;
+    assert!(r.squad.is_empty() && high > 0.);
     let mut b = start(r);
     assert_eq!(b.tile(G).height, 0.2);
     assert_eq!(b.tile_point(G)[2], -0.2);

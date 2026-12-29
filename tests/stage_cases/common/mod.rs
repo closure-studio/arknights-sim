@@ -30,6 +30,9 @@ pub(super) const BUFFS: &str = "buff_table.json";
 pub(super) const BREAKS: &str = "battle/ep_breakbuff_table.json";
 pub(super) const CONSTANTS: &str = "excel/gamedata_const.json";
 pub(super) const LEVEL: &str = "levels/obt/main/level_main_00-01.json";
+/// The key of [`LEVEL`] in [`HEIGHTS`].
+pub(super) const LEVEL_ID: &str = "obt/main/level_main_00-01";
+pub(super) const HEIGHTS: &str = "map_camera_views/summary.json";
 pub(super) const ID: &str = "main_00-01";
 pub(super) const STORY: &str = "obt/tutorial/level/main_00-01";
 pub(super) const SLIME: &str = "enemy_1007_slime";
@@ -185,7 +188,8 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         STAGES: {"stages": {ID: stages["stages"][ID].take()}, "spNormalStageIdFor4StarList": [],
                  "actCustomStageDatas": {}, "stageStartConds": {}, "runeStageGroups": {}},
         "excel/enemy_handbook_table.json": handbook,
-        LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
+        LEVEL: read(LEVEL), HEIGHTS: {LEVEL_ID: shipped(HEIGHTS, LEVEL_ID)},
+        DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
         MISC: {"levelScenePairs": {}, "tileTypeDict": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle", "palsyLimitedStackCnt": 2}},
         SCRIPTS: read(SCRIPTS), CHARS: {}, "excel/token_table.json": {}, FORMS: {}, SKILLS: {},
         MODULES: {"equipDict": {}}, MODULE_LEVELS: {},

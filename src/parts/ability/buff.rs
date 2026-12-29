@@ -61,6 +61,10 @@ impl AbilityClass for ActiveBuff {
     fn target_source(&self, _: &BattleController, _: &AbilityRef) -> TargetSource {
         TargetSource::Owner
     }
+    /// GetActiveBuffs 303BA34: a projectile that a behaviour beside it emits takes them to whom it hits.
+    fn active_buffs(&self, _: &BattleController, _: &AbilityRef) -> BuffList {
+        self.buffs.clone()
+    }
     fn allows_no_target(&self, _: &BattleController, _: &AbilityRef) -> bool {
         true
     }

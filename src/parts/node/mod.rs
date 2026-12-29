@@ -1,6 +1,7 @@
 //! The nodes that a buff template lists for its events. Each reader makes one node of the raw fields and
 //! of the board of the buff, and says where a run can execute it.
 
+pub(super) mod ability_board;
 pub(super) mod buff;
 pub(super) mod calculation;
 pub(super) mod card;
@@ -23,6 +24,7 @@ pub(super) mod give;
 pub(super) mod grants;
 pub(crate) mod hit;
 pub(super) mod impact;
+pub(super) mod lease;
 pub(crate) mod level;
 pub(super) mod live;
 pub(super) mod log;
