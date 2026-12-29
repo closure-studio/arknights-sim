@@ -133,6 +133,10 @@
       149185,
       "98f7966d920fc48b46e9625582dfa03bd99e10ea673767f978a4bf7e0347cb4e"
     ],
+    "battle/prefabs/effects/kormr.59a76d.ab": [
+      597596,
+      "3c4428473720a85a8f662c1cd0bc44c66e8bb1e0e9f1ec12ca3a4b2bdfc603f3"
+    ],
     "battle/prefabs/effects/laios.218eb7.ab": [
       179956,
       "717d7d27572441504b3b438dd886d51464b95be8dc8600753d35c1b81b143143"
@@ -208,6 +212,10 @@
     "battle/prefabs/effects/mudrok.6e8dc3.ab": [
       1695583,
       "567ab20757347ffc0414782c450eddc9b2c42697703da15027fa70bbe121a06a"
+    ],
+    "battle/prefabs/effects/nasti.41a5cd.ab": [
+      716606,
+      "e95253d04071153e8f2dce13f1c7ff97ea17cbb1a6cd73aeed76d4faaf33c107"
     ],
     "battle/prefabs/effects/nian.7195c7.ab": [
       956467,
@@ -324,6 +332,10 @@
     "battle/prefabs/effects/tile.5eca8b.ab": [
       902963,
       "e39293172ad48082bdf3a9b68af9e44cfc462eaa2c8cd63c3f9462b02f2b1f5d"
+    ],
+    "battle/prefabs/effects/titi.bc7279.ab": [
+      505556,
+      "7221170519d86ba7539fd11b479d281537b7ede54faf85f5d1b13d2727f51db5"
     ],
     "battle/prefabs/effects/tmoris.a0e1df.ab": [
       412188,
@@ -667,6 +679,13 @@
       ],
       "children": []
     },
+    "common_V073_output_01": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "common_bubble_happy": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
@@ -680,6 +699,42 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "common_charge_cost_01": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FlyToPredefinedLocation"
+      ],
+      "children": []
+    },
+    "common_charge_cost_01_white": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FlyToPredefinedLocation"
+      ],
+      "children": []
+    },
+    "common_charge_cost_start_01": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "RandomEmitter"
+      ],
+      "children": [
+        "common_charge_cost_01"
+      ]
+    },
+    "common_charge_cost_start_01_white": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "RandomEmitter"
+      ],
+      "children": [
+        "common_charge_cost_01_white"
+      ]
     },
     "common_darkdamage_hit": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
@@ -769,6 +824,14 @@
       "scripts": [
         "FxLODSetting",
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_V057_common_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_13.97027a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FlyToPredefinedLocation"
       ],
       "children": []
     },
@@ -1866,6 +1929,14 @@
       ],
       "children": []
     },
+    "enemy_mundr_trail_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FlyToPredefinedLocation"
+      ],
+      "children": []
+    },
     "enemy_murtre_skill_start_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
       "scripts": [
@@ -2102,6 +2173,17 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_17.662318.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_shophm_summon_skill_02_03": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_18.7b8774.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayAudioPlayer",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
       ],
       "children": []
     },
@@ -2954,6 +3036,41 @@
       ],
       "children": []
     },
+    "kormr_talent_hit_01": {
+      "bundle": "battle/prefabs/effects/kormr.59a76d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "kormr_talent_hit_02": {
+      "bundle": "battle/prefabs/effects/kormr.59a76d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "kormr_talent_hit_03": {
+      "bundle": "battle/prefabs/effects/kormr.59a76d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "kormr_talent_hit_04": {
+      "bundle": "battle/prefabs/effects/kormr.59a76d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "kormr_talent_hit_05": {
+      "bundle": "battle/prefabs/effects/kormr.59a76d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "laios_skill_01_buff": {
       "bundle": "battle/prefabs/effects/laios.218eb7.ab",
       "scripts": [
@@ -2968,6 +3085,23 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "lemuen_skill_02_crosshair_01": {
+      "bundle": "battle/prefabs/effects/lemuen.be1f8d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "lemuen_skill_02_trail_01": {
+      "bundle": "battle/prefabs/effects/lemuen.be1f8d.ab",
+      "scripts": [
+        "ParticleEffect",
+        "LineEffectEmitterDynamic"
+      ],
+      "children": [
+        "lemuen_skill_02_crosshair_01"
+      ]
     },
     "lemuen_skill_03_crosshair_01": {
       "bundle": "battle/prefabs/effects/lemuen.be1f8d.ab",
@@ -3255,6 +3389,13 @@
       "scripts": [
         "ParticleEffect",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "nasti_nstbld_1_levelup_01": {
+      "bundle": "battle/prefabs/effects/nasti.41a5cd.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },
@@ -3788,6 +3929,14 @@
       ],
       "children": []
     },
+    "titi_skill_03_hit_02": {
+      "bundle": "battle/prefabs/effects/titi.bc7279.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
     "tmoris_skill_1_hit_01": {
       "bundle": "battle/prefabs/effects/tmoris.a0e1df.ab",
       "scripts": [
@@ -4175,6 +4324,38 @@
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_sheltk_mode_0": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "SimpleEffect",
+        "PlayAnimationBehaviour"
+      ],
+      "children": []
+    },
+    "trap_sheltk_mode_1": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "SimpleEffect",
+        "PlayAnimationBehaviour"
+      ],
+      "children": []
+    },
+    "trap_sheltr_mode_0": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "SimpleEffect",
+        "PlayAnimationBehaviour"
+      ],
+      "children": []
+    },
+    "trap_sheltr_mode_1": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "SimpleEffect",
+        "PlayAnimationBehaviour"
       ],
       "children": []
     },

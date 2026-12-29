@@ -52,8 +52,10 @@ def inspect(bundle, path, key):
         if scripts[-1] in COSMETIC:
             continue
         root = tree['m_GameObject']['m_PathID'] == owner
-        if not tree['m_Enabled'] or tree.get('_randomPlayDelay') or tree.get('_subFXDelayConfigs'):
-            raise ValueError(f'{key}: disabled or delayed {name}')
+        # A delay is a coroutine of Unity on its clock (33807E0, 33818AC, 339859C) and a random one draws from
+        # UnityEngine.Random (3380770, 9A1EA44): no stream and no coroutine of the battle hears of either.
+        if not tree['m_Enabled']:
+            raise ValueError(f'{key}: disabled {name}')
         if name == 'Torappu.Battle.Effects.ProjectileEffect' and (tree['_randomAngle'] or tree['_delayToPlay']):
             raise ValueError(f'{key}: random or delayed {name}')
         if root and name in {f'Torappu.Battle.Effects.{r}' for r in ROOTS}:
@@ -62,10 +64,17 @@ def inspect(bundle, path, key):
             if tree['_preDelay'] != 0 or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
-        elif root and name == 'Torappu.Battle.Effects.OnPlayAudioPlayer':
-            if tree['_delayToEmit'] != 0:  # 3398538: a delay starts a coroutine of the battle
-                raise ValueError(f'{key}: require an immediate sound')
-        elif not (root and name == 'Torappu.Battle.Effects.FollowMountPoint'):
+        elif root and name == 'Torappu.Battle.Effects.RandomEmitter':
+            # _DoEmit 339EF7C: a coroutine of Unity, too, and places from UnityEngine.Random (9A1EA6C).
+            if not tree['_effect']:
+                raise ValueError(f'{key}: require a random emitter with a named child')
+            children.append(tree['_effect'])
+        elif root and name == 'Torappu.Battle.Effects.LineEffectEmitterDynamic':
+            # 3394200, 33949CC: every frame of Unity it lays these (3396B7C) between two units.
+            children.extend(tree[f] for f in ('_startEffect', '_midEffect', '_endEffect', '_effectGeneratedOnTargetIfFinish',
+                                              '_effectGeneratedOnSourceIfFinish') if tree[f])
+        elif not (root and name in ('Torappu.Battle.Effects.FollowMountPoint',
+                                    'Torappu.Battle.Effects.OnPlayAudioPlayer')):
             raise ValueError(f'{key}: unsupported component or placement: {name}')
     if roots != 1:
         raise ValueError(f'{key}: require one enabled root effect')

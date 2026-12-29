@@ -878,7 +878,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                 from.board,
                 from.user,
                 from.templates.as_deref_mut(),
-                Preprocess::Shared,
+                Preprocess::Carrier,
             )?;
             row.close(f);
             all.push((check, event, actions));
