@@ -152,3 +152,51 @@ fn a_line_requires_an_indexed_dynamic_emitter_not_just_an_effect() {
         "{error}"
     );
 }
+
+#[test]
+fn lemuen_marks_only_live_cast_targets_and_ends_the_marks_with_the_parent() {
+    let mut bad = row(AIM, "CreateBuffToCastedTargets");
+    bad["_buffSource"] = json!("MISSING");
+    let error = load(json!([bad])).unwrap_err().to_string();
+    assert!(
+        error.contains(FILE) && error.contains("_buffSource"),
+        "{error}"
+    );
+    let loaded = templates(&[AIM, EFFECT, "empty"], &Blackboard::default()).unwrap();
+    let start = loaded[AIM].lists[&crate::engine::BuffEvent::BuffStart].clone();
+    let (mut b, id, other) = edited_neighbours(|run| run.templates.extend(loaded));
+    let mut s = b.snapshot();
+    let a = attack_buff(&mut b, id, &mut s);
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "marker", V::Number(7.));
+    let give = |b: &mut Battle, s: &mut Snapshot| {
+        assert_eq!(b.run_node(&start, 2, true, Some(&h), BUFF, s), Some(false));
+    };
+    b.ability_mut(&a).cast.targets.clear();
+    give(&mut b, &mut s);
+    assert_eq!(b.enabled_buffs(other, EFFECT, By::Anyone).count(), 0);
+    let enemy = moving_enemy(&mut b);
+    let targets = vec![
+        ObjectPtr::new(&b, other),
+        ObjectPtr::NULL,
+        ObjectPtr::new(&b, enemy),
+    ];
+    b.ability_mut(&a).cast.targets = targets;
+    give(&mut b, &mut s);
+    b.write(Some(&h), "marker", V::Number(8.));
+    for target in [other, enemy] {
+        let mark = b
+            .enabled_buffs(target, EFFECT, By::Only(Some(id)))
+            .next()
+            .unwrap();
+        assert_eq!(b.buff_ability(mark).unwrap().lock(&b), Some(&a));
+        assert_eq!(
+            b.board(b.unit(target).buffs.board(mark.uid)).int("marker"),
+            Some(7)
+        );
+    }
+    assert!(b.remove_buff(s.buff.unwrap()));
+    for target in [other, enemy] {
+        assert_eq!(b.unfinished_buffs(target, EFFECT, By::Anyone).count(), 0);
+    }
+}

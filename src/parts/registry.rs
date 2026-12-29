@@ -590,6 +590,7 @@ nodes! {
     ("ConsumeTrySetHpZeroModifier", consume),
     ("CreateBuff", create_buff),
     ("CreateBuffAllowAll", super::node::give::allow_all),
+    ("CreateBuffToCastedTargets", super::node::give::casted),
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
     ("AttachAsDerivedBuffById",super::node::buff::attach_derived),
     ("CreateBuffUseTargetAsSource",super::node::grants::from_target),

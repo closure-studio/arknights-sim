@@ -43,6 +43,61 @@ impl ActionNode for AllowAll {
     }
 }
 
+/// CreateBuffToCastedTargets 31BB284: snapshot the board once, even if a child writes to it.
+#[derive(Debug)]
+struct Casted {
+    source: ActionTargetType,
+    data: Arc<BuffData>,
+    derived: Option<bool>,
+}
+pub(in crate::parts) fn casted(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let new = o.get("_buff")?.object()?;
+    Ok(Box::new(Casted {
+        source: target(o, "_buffSource")?,
+        data: buff::new_buff(o, new, None, site)?,
+        derived: buff::derived(o)?,
+    }))
+}
+impl ActionNode for Casted {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(source), Some(parent)) = (b.action_target(s, self.source), s.buff) else {
+            return false;
+        };
+        let Some(ptr) = b.buff_ability(parent) else {
+            return false;
+        };
+        let Some(a) = ptr.lock(b).filter(|a| b.damage_node(a).is_some()) else {
+            return false;
+        };
+        let targets = &b.ability(a).cast.targets;
+        if targets.is_empty() {
+            return false;
+        }
+        let given = crate::entity::AbilityBuff {
+            data: self.data.clone(),
+            board: Arc::new(b.board(board).clone()),
+        };
+        for p in targets.clone() {
+            let Some(to) = p.lock(b) else { continue };
+            let child = b.new_buff(to, Some(source), &given, Some(&ptr));
+            if let (Some(child), Some(ends)) = (child, self.derived) {
+                b.derive(child, parent, ends);
+            }
+        }
+        false
+    }
+}
+
 #[derive(Debug)]
 struct Layer {
     source: ActionTargetType,
