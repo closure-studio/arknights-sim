@@ -216,7 +216,7 @@ pub(crate) struct Playback {
     pub face: Arc<Timeline>,
     pub speed: f32,
     pub elapsed: f32,
-    /// 270395C: cumulative loop time, independent of next_marker's event cursor.
+    /// 270395C: cumulative time from which the baked pose and event clock are sampled.
     pub loop_time: f32,
     pub next: usize,
     pub queued: Option<Arc<Animation>>,
@@ -253,13 +253,29 @@ impl Playback {
             past
         };
     }
+    pub fn advance(&mut self, dt: Fp) {
+        let step = dt.as_float() * self.speed;
+        // 27038E8–3914: m_currentDelta uses the previous time, not the speed.
+        let delta = self.elapsed * dt.as_float();
+        self.elapsed += step;
+        if self.clip.looping {
+            self.loop_time += step;
+            let length = Fp::from_float(self.face.duration);
+            if length != Fp::from(0) {
+                // 2704100–4168: wrap before checking events, even at equality.
+                let time = self.loop_time % length.as_float();
+                if Fp::from_float(self.elapsed) > length || time < delta {
+                    self.next = 0;
+                }
+                self.elapsed = time;
+            }
+        }
+        if let Some(from) = &mut self.spine.track().from {
+            from.time = from.time + Fp::from_float(self.speed) * dt;
+        }
+    }
     pub fn mount_sample(&mut self) -> MountSample {
-        // 2704100–270412C: fmodf wraps even at equality, before any marker is sent.
-        let time = if self.clip.looping && self.face.duration > 0. {
-            self.loop_time % self.face.duration
-        } else {
-            self.elapsed
-        };
+        let time = self.elapsed;
         let track = self.spine.track();
         if track
             .from
@@ -293,20 +309,11 @@ impl Playback {
     /// AnimationEvent.Update (27044B8): equality is not a crossing. Consume one at a time because a
     /// callback can replace the animation, even with another occurrence of the very same clip.
     pub fn next_marker(&mut self) -> Option<Marker> {
-        loop {
-            if let Some(&(time, event)) = self.face.markers.get(self.next) {
-                if self.elapsed <= time {
-                    return None;
-                }
-                self.next += 1;
-                return Some(event);
-            }
-            if !self.clip.looping || self.elapsed <= self.face.duration || self.face.duration <= 0.
-            {
-                return None;
-            }
-            self.elapsed -= self.face.duration;
-            self.next = 0;
+        let &(time, event) = self.face.markers.get(self.next)?;
+        if self.elapsed <= time {
+            return None;
         }
+        self.next += 1;
+        Some(event)
     }
 }

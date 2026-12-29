@@ -595,15 +595,7 @@ impl BattleController {
             return;
         };
         play.just_handed_off = false;
-        let step = dt.as_float() * play.speed;
-        play.elapsed += step;
-        // 2703928 and 27039A8 use different clocks, both at the new speed.
-        if let Some(from) = &mut play.spine.track().from {
-            from.time = from.time + Fp::from_float(play.speed) * dt;
-        }
-        if play.clip.looping {
-            play.loop_time += step;
-        }
+        play.advance(dt);
         // OnTick 27039E8: both the event and the queue handoff see this update's points.
         unit.mount_sample = Some(play.mount_sample());
         // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.

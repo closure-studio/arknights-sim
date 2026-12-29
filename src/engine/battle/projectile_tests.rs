@@ -673,6 +673,30 @@ fn turning_back_to_the_same_loop_does_not_mix_it_with_itself() {
 }
 
 #[test]
+fn a_loop_checks_the_wrapped_clock_before_firing_attack_markers() {
+    use crate::engine::{Listener, UnitEvent};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_134_ifrit");
+    b.unit_mut(id).playback = None;
+    b.face_to(id, (0., -1.), true, false);
+    let count = Arc::new(AtomicU32::default());
+    let seen = count.clone();
+    let attack: Listener = Arc::new(move |_, _| {
+        seen.fetch_add(1, Ordering::Relaxed);
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::Attack, false, &attack);
+    // The second OnAttack is at the exact end, which the wrapped clock never passes.
+    b.play_at_speed(id, "Skill_Down_2_Loop", 1.).unwrap();
+    for _ in 0..1800 {
+        b.tick_animation(id, b.delta_play_time());
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 150);
+}
+
+#[test]
 fn a_looping_muzzle_wraps_at_equality_and_survives_a_skipped_default_and_stop() {
     let (mut b, id) = super::ability_component_tests::owner();
     b.unit_mut(id).clips = Shipped::clips("enemy_1173_duspfr");
