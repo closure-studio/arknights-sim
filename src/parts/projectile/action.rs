@@ -2,7 +2,7 @@
 use crate::engine::BattleController;
 use crate::engine::action::ActionList;
 use crate::engine::projectile::ProjectilePart;
-use crate::entity::{Aim, PartRef, ProjectileEvent};
+use crate::entity::{Aim, PartRef, ProjectileEvent, States};
 
 #[derive(Debug)]
 pub(crate) struct Adds {
@@ -17,11 +17,30 @@ pub(crate) struct Adds {
 impl Adds {
     /// _AssignActionsInternal 2EB3774.
     fn assign(&self, b: &mut BattleController, me: PartRef) {
-        let id = me.projectile;
-        b.register_actions(id, self.event, &self.actions, self.additive, self.caches);
+        let list = if self.caches {
+            // 29E65BC: the behaviour keeps its nodes through re-registration and pool reuse.
+            if b.shot_part::<Option<ActionList>>(me).is_none() {
+                let mut bound = self.actions.clone();
+                for (i, node) in self.actions.nodes().enumerate() {
+                    if let Some(hit) = node.bind_hit(b, &mut None) {
+                        bound = bound.with(&self.actions.shared(i), hit);
+                    }
+                }
+                *b.shot_part_mut(me) = Some(bound);
+            }
+            b.shot_part::<Option<ActionList>>(me).clone().unwrap()
+        } else {
+            self.actions.clone()
+        };
+        b.register_actions(me.projectile, self.event, &list, self.additive, self.caches);
     }
 }
 impl ProjectilePart for Adds {
+    fn init_state(&self, own: &mut States) {
+        if self.caches {
+            own.add(None::<ActionList>);
+        }
+    }
     fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
         self.assign(b, me);
     }

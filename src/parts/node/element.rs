@@ -205,8 +205,11 @@ pub(in crate::parts) fn apply_element_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    if site.preprocess == super::Preprocess::Shared {
-        return Err(node.reject("$type",Data("require ApplyElementDamage without projectile preprocessing on an unbound shared list")));
+    if matches!(
+        site.preprocess,
+        super::Preprocess::Shared | super::Preprocess::Projectile
+    ) {
+        return Err(node.reject("$type",Data("require ApplyElementDamage without projectile preprocessing outside an ability carrier")));
     }
     let element = if node.bool("_loadElementTypeFromBb")? {
         node.ignore(Unused::Native, &["_elementDamageType"]);

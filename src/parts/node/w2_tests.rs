@@ -223,15 +223,71 @@ fn boundary_only_direct_preprocessed_hits_need_a_cache() {
     shipped
         .ability(AssetKind::Enemy, "enemy_1067_snslime_2", "BslimeTalent_1")
         .unwrap();
-    let why = shipped.projectile("projectile_chr_rosmon_s1").unwrap_err();
-    let reason = "_actions.SerializedState[3].$type: require AdvancedApplyDamage without projectile preprocessing";
-    assert!(why.to_string().contains(reason), "{why}");
     for key in [
+        "projectile_chr_rosmon_s1",
+        "projectile_chr_rosmon_a",
+        "projectile_chr_rosmon_b",
         "projectile_chr_ines_guard_back",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_enemy_shchmr_fire",
     ] {
         shipped.projectile(key).unwrap();
+    }
+}
+
+#[test]
+fn rosmon_flights_keep_separate_attacks_when_the_source_leaves() {
+    use crate::engine::{
+        BlackboardValue,
+        projectile::{Launch, Origin},
+    };
+    use crate::entity::{Aim, ProjectileEvent};
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_rosmon_s1")
+        .unwrap();
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let target = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let ability = b.unit(owner).modes[0].attack.clone().unwrap();
+    let shots = [60, 120].map(|atk| {
+        b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(atk));
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(ability.clone()),
+                start: Aim::Fixed(b.root_position(owner)),
+                target: Aim::Unit(ObjectPtr::new(&b, target)),
+            })
+            .unwrap();
+        (shot, b.unit(owner).atk())
+    });
+    assert_ne!(shots[0].1, shots[1].1);
+    b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(180));
+    let current = b.unit(owner).atk();
+    let mut gone = b.clone();
+    for (shot, atk) in shots {
+        // AttachToTarget resolves on the next tick. Model the expired source at impact.
+        gone.shot_mut(shot).source = ObjectPtr::NULL;
+        for (base, attack, by) in [(&b, current, Some(owner)), (&gone, atk, None)] {
+            let loss = |ratio| {
+                let mut b = base.clone();
+                let board = b.shot(shot).payload.board.clone();
+                b.write(
+                    Some(&board),
+                    "equip_atk_scale",
+                    BlackboardValue::Number(ratio),
+                );
+                let before = b.unit(target).hp;
+                b.run_shot_actions(shot, ProjectileEvent::HitObject, Some(target));
+                before - b.unit(target).hp
+            };
+            let info = AttackInfo::new(attack, DamageType::Arts, Fp::from(1));
+            assert_eq!(
+                loss(1.) - loss(0.),
+                base.unit(target)
+                    .calculate(&info, by.map(|id| base.unit(id)))
+            );
+        }
     }
 }
 
