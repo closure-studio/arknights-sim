@@ -50,6 +50,27 @@ fn an_attack_takes_its_scale_from_a_talent() {
     }
 }
 
+/// 314EE54: the same behaviour on a non-attack must leave the cast alone.
+#[test]
+fn a_talent_scale_ignores_a_non_attack() {
+    let (mut b, id, target) = both();
+    let attack = SHIPPED
+        .ability(Enemy, "enemy_1235_dsbskr", "MeleeAttack")
+        .unwrap();
+    let mut empty = SHIPPED
+        .ability(Enemy, "enemy_6013_smith", "EmptyActiveAbility")
+        .unwrap();
+    let spec = empty.specs.last_mut().unwrap();
+    spec.active = true;
+    spec.behaviours = attack.specs.last().unwrap().behaviours.clone();
+    assert!(!spec.behaviours.is_empty());
+    let a = b.make_abilities(id, &empty.specs).pop().unwrap();
+    b.give_ability(&a, id, &data(&[]));
+    b.attach_ability(&a, id, false);
+    cast(&mut b, &a, target);
+    assert!(b.damage_node(&a).is_none());
+}
+
 /// 3116DD4: char_302_glaze can stun an enemy that has left its range when the shot hits. No dice are thrown for one in
 /// it, or without a chance.
 #[test]
