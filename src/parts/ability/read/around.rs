@@ -5,8 +5,9 @@ use crate::engine::{
     ability::AbilityClass,
     projectile::{Launch, Origin},
 };
-use crate::entity::{AbilityRef, Aim, Assignment, Effects, MountKind, States, rotate};
+use crate::entity::{AbilityRef, Aim, Assignment, Effects, MountKind, States};
 use crate::parts::ability::ranged::{Ranged, RangedKind, Shooting};
+use crate::parts::projectile::movement::orbit::{half_angle, rotate_z};
 use crate::read::{Result, Rule::Abilities};
 use std::sync::Arc;
 
@@ -162,8 +163,8 @@ impl AbilityClass for Around {
         let step = 360. / count as f32;
         for i in 1..=count {
             let (sin, cos) = half_angle(step * i as f32);
-            let rotation = [0., 0., cos * s + sin * c, cos * c - sin * s];
-            let [dx, dy, _] = rotate(rotation, [0., unit, 0.]);
+            let rotation = (cos * s + sin * c, cos * c - sin * s);
+            let [dx, dy, _] = rotate_z(rotation, [0., unit, 0.]);
             b.ability_mut(a).own.get_mut::<Volley>().start =
                 [x + length * dx - ax, y + length * dy - ay, z];
             self.base.shoot(b, a, target);
@@ -176,7 +177,4 @@ impl AbilityClass for Around {
             b.clear_shots(a);
         }
     }
-}
-fn half_angle(degrees: f32) -> (f32, f32) {
-    (degrees.to_radians() * 0.5).sin_cos()
 }

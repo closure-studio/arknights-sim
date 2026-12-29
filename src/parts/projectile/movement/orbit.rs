@@ -1,5 +1,17 @@
-//! RotateAroundMovement: the transform moves in world space, not in rounded map coordinates.
+//! RotateAroundMovement: Transform.position reads the projectile's local position through the map anchor.
 use super::*;
+
+// libunity 10CAD0: divide by 360 before multiplying by 2π, not by a degrees-to-radians constant.
+pub(in crate::parts) fn half_angle(degrees: f32) -> (f32, f32) {
+    (degrees / 360. * 2. * std::f32::consts::PI * 0.5).sin_cos()
+}
+
+// Quaternion * Vector3 (9C874A8) about Z forms the diagonal before multiplying the point.
+pub(in crate::parts) fn rotate_z((z, w): (f32, f32), [x, y, depth]: Vec3) -> Vec3 {
+    let diagonal = 1. - z * (z + z);
+    let cross = w * (z + z);
+    [diagonal * x - cross * y, cross * x + diagonal * y, depth]
+}
 
 #[derive(Debug)]
 pub(crate) struct Orbit {
@@ -15,8 +27,6 @@ struct TurnState {
     end: f32,
     radius: f32,
     angle: f32,
-    // RotateAround reads the last transform, without a world -> map -> world round trip.
-    world: Vec3,
 }
 
 fn center(b: &BattleController, id: InstanceId, moving: bool) -> Option<Vec3> {
@@ -51,7 +61,6 @@ impl Moving for Orbit {
             end,
             radius: initial,
             angle,
-            world,
         };
     }
     // 2EF12A8
@@ -88,19 +97,20 @@ impl Moving for Orbit {
             let to = [at[0] + state.radius * cos, at[1] + state.radius * sin, 0.];
             return b.set_shot_world_position(id, to);
         }
-        let (from, degrees) = if let Some(radius) = self.moving {
+        let degrees = if let Some(radius) = self.moving {
             let dir = normalized(c.own(b).direction).0;
-            (std::array::from_fn(|i| at[i] + dir[i] * radius), step)
+            b.set_shot_world_position(id, std::array::from_fn(|i| at[i] + dir[i] * radius));
+            step
+        } else if self.clockwise {
+            -step
         } else {
-            (state.world, if self.clockwise { -step } else { step })
+            step
         };
-        let (sin, cos) = (degrees.to_radians() * 0.5).sin_cos();
-        let offset = rotate([0., 0., sin, cos], difference(from, at));
-        let to = std::array::from_fn(|i| at[i] + offset[i]);
-        b.shot_part_mut::<TurnState>(c.me).world = to;
-        b.set_shot_world_position(id, to);
+        // 9C9F354 / 2EF1D74: each transform read goes through localPosition again.
+        let offset = rotate_z(half_angle(degrees), difference(b.shot_world_position(id), at));
+        b.set_shot_world_position(id, std::array::from_fn(|i| at[i] + offset[i]));
         if self.moving.is_some() {
-            c.own_mut(b).direction = difference(to, at);
+            c.own_mut(b).direction = difference(b.shot_world_position(id), at);
         }
     }
     // 2EF1948: even a forced arrival on timeout is inert.
