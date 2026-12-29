@@ -686,11 +686,13 @@ impl SkillClass for Cost {
                 .is_some_and(|g| g.cost() >= b.skill(id).board.int("cost").unwrap_or(0).max(0))
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
-        let ok = b.cast_main(
-            id,
-            state,
-            Some(if self.0.is_some() { SECONDARY } else { 0x40000 }),
-        );
+        let flags = match self.0 {
+            None => 0x40000,
+            // 2A72778: with no cost it sets none of its bits.
+            Some(_) if b.skill(id).board.int("cost").unwrap_or(0) <= 0 => 0,
+            Some(_) => SECONDARY,
+        };
+        let ok = b.cast_main(id, state, Some(flags));
         if ok && std::mem::take(&mut b.skill_mut(id).state.retrigger_pending) {
             if let (Some(r), Some(k)) = (&self.0, b.skill(id).retrigger) {
                 r.fire(b, id, &b.unit(id).parts[k.0].clone());
