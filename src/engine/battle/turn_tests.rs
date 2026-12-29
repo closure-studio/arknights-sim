@@ -59,6 +59,33 @@ fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     body.graphic.as_ref().unwrap().point(hit, pose)
 }
 
+#[test]
+fn a_normal_turn_syncs_the_track_only_when_it_shows_the_new_face() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    let face = |b: &BattleController| b.unit(id).playback.as_ref().unwrap().face.clone();
+    let front = face(&b);
+    b.face_to(id, UP, false, false);
+    assert!(!b.unit(id).pose().back);
+    assert!(Arc::ptr_eq(&face(&b), &front));
+    let mut forced = b.clone();
+    forced.face_to(id, UP, true, false);
+    assert!(forced.unit(id).pose().back);
+    let back = face(&forced);
+    assert!(!Arc::ptr_eq(&back, &front));
+    for _ in 0..3 {
+        b.tick_tweens(FIXED_DELTA_TIME_FP);
+        let expected = if b.unit(id).pose().back {
+            &back
+        } else {
+            &front
+        };
+        assert!(Arc::ptr_eq(&face(&b), expected));
+    }
+    assert!(b.unit(id).pose().back);
+}
+
 /// No capture has one; read in 26A87A4, 26A8E30, 26A8FC0 and 26A92AC.
 #[test]
 fn a_second_turn_ends_the_first_and_starts_from_rest() {

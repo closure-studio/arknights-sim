@@ -723,7 +723,7 @@ impl Unit {
         if self.clips.three() && parse_direction(self.face_to, 0.25) == 2 {
             2
         } else {
-            usize::from(self.back)
+            usize::from(self.pose().back)
         }
     }
     fn settled_left(&self) -> bool {

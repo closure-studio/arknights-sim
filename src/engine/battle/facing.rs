@@ -38,7 +38,7 @@ impl BattleController {
     /// Entity.FaceTo 27B634C, the only way to turn a unit. Without `forced` one that cannot move goes on
     /// looking where it does.
     pub(crate) fn face_to(&mut self, id: InstanceId, to: Vec2, forced: bool, idle: bool) {
-        let guarded = self.guard_front_mix(id);
+        self.guard_front_mix(id);
         let unit = self.unit_mut(id);
         if !forced && (unit.fixed || !unit.can_move()) {
             return;
@@ -46,8 +46,12 @@ impl BattleController {
         let old = unit.animation_face();
         unit.face_to = to;
         self.face_changed(id, to, forced, idle);
-        if guarded {
-            self.guard_front_mix(id);
+        self.sync_animation_face(id, old);
+    }
+
+    /// 26A9044 → 26A92D4: synchronize tracks when the shown face actually changes.
+    pub(in crate::engine) fn sync_animation_face(&mut self, id: InstanceId, old: usize) {
+        if self.guard_front_mix(id) {
             return;
         }
         let unit = self.unit_mut(id);
