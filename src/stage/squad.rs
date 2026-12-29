@@ -935,11 +935,12 @@ fn request(log: &Log, op: &Operation, stage: Result<&Stage>, file: &Path) -> Res
 /// The height of the highland tiles of a level (MapGraphic.GetTileHeight 296C1CC). `needed`: somebody can stand there.
 fn highland(log: &Log, data: &GameData, level_id: &str, needed: bool) -> Result<f32> {
     let summary = data.cameras.get(log)?;
-    let value = &summary[level_id]["_debug"]["highlandHeight"];
-    if value.is_null() && !needed {
+    let entries = summary.as_object();
+    if !needed && entries.is_some_and(|entries| !entries.contains_key(level_id)) {
         // shortcut: 403 levels have no entry and count as flat for such a squad, until their scenes are exported.
         return Ok(0.);
     }
+    let value = &summary[level_id]["_debug"]["highlandHeight"];
     let highland = Field {
         path: format!("{level_id}._debug.highlandHeight"),
         ..Field::root(log, &data.cameras.file, value)
