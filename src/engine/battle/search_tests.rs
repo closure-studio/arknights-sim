@@ -1085,6 +1085,24 @@ fn frozen_and_turning_ranges_keep_their_own_origins() {
 }
 
 #[test]
+fn a_selector_keeps_its_own_position_when_queried_elsewhere() {
+    let (mut b, owner, _) = field([(0., 0.); 2]);
+    let mut searches = Searches::default();
+    let (key, targeting) = Finder::circle(2., json!({})).add(&mut searches);
+    for (frame, _) in Arc::make_mut(searches.ranges[0].frames.as_mut().unwrap()) {
+        frame.origin = (0.25, -0.5);
+    }
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let s = b.unit(owner).selectors[key.0].clone();
+    b.reset_selector(&s, &targeting, None);
+    b.set_direction(owner, 0);
+    b.find_targets_at(&s, (0., 0.), None);
+    let [x, y, _] = b.root_position(owner);
+    assert_eq!(b.selector_position(&s), Some((x + 0.25, y - 0.5)));
+}
+
+#[test]
 fn borrowed_geometry_preserves_the_callers_options() {
     let (mut b, owner, [enemy, _]) = field([(5., 4.), (1., 1.)]);
     let mut finder = Finder::circle(2., json!({}));

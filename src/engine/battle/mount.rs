@@ -29,7 +29,7 @@ impl BattleController {
         }
         self.through_world([dx + x, dy + y, dz + z])
     }
-    fn through_world(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    pub(super) fn through_world(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         let (a, b) = self.game().unwrap().stage().map.anchor();
         [x + a - a, y + b - b, z]
     }
