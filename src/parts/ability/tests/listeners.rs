@@ -3,6 +3,7 @@ use super::funnels::dummy;
 use super::*;
 use crate::entity::BattleSide;
 use crate::parts::ability::listener::lease;
+use crate::read::Field;
 use crate::stage::GridPosition as Grid;
 use serde_json::Value;
 
@@ -235,6 +236,36 @@ fn a_leased_tile_lasts_its_time_from_the_last_visit_on() {
         assert_eq!(made(&mut b, |b| visit(b, None)), 1);
         b.detach_ability(&a);
         assert_eq!((held(&b), buffs(&b, enemy, FIRE)), (vec![], 0));
+    }
+}
+
+/// 299C8E4: a skin can have another effect in place of the one of the field, here one that draws nothing.
+#[test]
+fn a_leased_tile_shows_the_effect_that_its_owner_has_instead() {
+    let (mut b, a, [_, other, _]) = field(&[], 2.);
+    let mut skinned = b.clone();
+    let turn = json!([{
+        "$type": "EffectRandomRotate", "_ignoreOwnerValid": true,
+        "_rotateAlongXAxis": true, "_rotateAlongYAxis": false, "_rotateAlongZAxis": false,
+        "_minRotateAngleAlongXAxis": 0, "_maxRotateAngleAlongXAxis": 1,
+    }]);
+    let raw = json!({
+        "replace": {(b.unit_key(other)): {"oxi_buff_01": "plain"}},
+        "effects": {"oxi_buff_01": turn, "plain": null},
+    });
+    let read = |log: &Log| {
+        crate::parts::effect::Index::read(Field::root(log, Path::new("effect_index.json"), &raw))
+    };
+    let run = &mut skinned.running_game().run;
+    Arc::make_mut(run).effects = Some(Arc::new(Log::load(read).unwrap()));
+    for (b, n) in [(&mut b, 1), (&mut skinned, 0)] {
+        let new = made(b, |b| assert!(lease::refresh(b, &a, FRONT, None)));
+        assert_eq!(new, n);
+        // It is released under the same key, and comes back with the next visit.
+        pass(b, &a, 91);
+        assert_eq!(held(b), []);
+        let new = made(b, |b| assert!(lease::refresh(b, &a, FRONT, None)));
+        assert_eq!(new, n);
     }
 }
 
