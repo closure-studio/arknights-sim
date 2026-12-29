@@ -4,6 +4,53 @@ use crate::stage::{GridPosition, prefab::shipped::LEVEL_INPUTS};
 use std::{path::Path, sync::Arc};
 
 #[test]
+fn reed_switch_keeps_the_old_grant_if_the_occupant_is_refused() {
+    use crate::engine::{BattleController, By};
+    use crate::stage::{GameData, Input, Member, Operation, Run};
+    let data = GameData::open(Path::new("data")).unwrap();
+    let tile = GridPosition { row: 3, col: 2 };
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_284_spot".into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 1,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: 0,
+            op: 0,
+            card: 1,
+            tile,
+            direction: 1,
+        }],
+    };
+    let mut run = Run::load(&data, "act22side_06", &LEVEL_INPUTS, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let id = b.bottom(tile).unwrap();
+    assert_eq!(&*b.tile(tile).key, "tile_reed");
+    let grant = |b: &BattleController, key: &str| b.enabled_buffs(id, key, By::Anyone).next();
+    let old = grant(&b, "buff_reed_extinct").unwrap();
+    let mut refused = b.clone();
+    refused.character_mut(id).category = 2;
+    assert!(refused.switch_tile(tile, 1));
+    assert_eq!(grant(&refused, "buff_reed_extinct"), Some(old));
+    assert_eq!(grant(&refused, "buff_reed_flaming"), None);
+    assert!(b.switch_tile(tile, 1));
+    assert_eq!(grant(&b, "buff_reed_extinct"), None);
+    assert!(grant(&b, "buff_reed_flaming").is_some());
+}
+
+#[test]
 fn yinyang_roads_and_walls_start_with_the_level_color() {
     use crate::stage::{GameData, Stage};
     let data = GameData::open(Path::new("data")).unwrap();
