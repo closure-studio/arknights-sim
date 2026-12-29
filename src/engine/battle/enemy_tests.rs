@@ -1223,7 +1223,7 @@ fn a_follower_sees_the_bind_before_its_host_takes_a_step() {
     b.enemy_mut(id).host_uid = b.instance_uid(host);
     run_for(&mut b, 3);
     assert!(b.moves_by_itself(id));
-    // 274DE1C: a walker can be bound only while off the ground. Neither flag ticks the host.
+    // 274E00C: a walker can be bound only while off the ground. Neither flag ticks the host.
     for (key, flag) in [("up", Flag::Levitate), ("down", Flag::GroundBound)] {
         assert!(
             b.add_buff(host, None, flagged(key, flag))
