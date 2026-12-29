@@ -4013,6 +4013,14 @@
       ],
       "children": []
     },
+    "tmslot_skill_02_start_overload": {
+      "bundle": "battle/prefabs/effects/tmslot.060166.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "token_10030_mlyss_wtrman_c0_to_c1": {
       "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
       "scripts": [
