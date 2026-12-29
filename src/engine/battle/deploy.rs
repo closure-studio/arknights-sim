@@ -159,8 +159,7 @@ impl BattleController {
         self.mode.clone().exclude_from_tile_reset(self, id, add);
     }
     fn extra_checks(&self, at: Grid, source: Option<(Side, usize)>) -> bool {
-        self.mode.extra_buildable(self, at, source)
-            && self.checkers(at).iter().all(|h| h.allows(self, at, source))
+        self.checkers(at).iter().all(|h| h.allows(self, at, source))
     }
     pub(crate) fn located_buildable(&self, at: Grid, id: Id) -> bool {
         let c = self.character(id);
@@ -219,7 +218,11 @@ impl BattleController {
         } = *check;
         let game = self.game().unwrap();
         let d = &game.run.squad[data];
-        if !self.extra_checks(at, Some((side, data))) || manual && self.mode.blocks_manual(self, at)
+        // 2BEF680: game-mode limits apply to placement, not to TileSelector.Verify (2B2D584).
+        let source = Some((side, data));
+        if !self.mode.extra_buildable(self, at, source)
+            || !self.extra_checks(at, source)
+            || manual && self.mode.blocks_manual(self, at)
         {
             return false;
         }

@@ -20,6 +20,28 @@ fn two() -> Run {
     )
 }
 
+#[test]
+fn boss_rush_limits_building_not_a_tile_selectors_extra_checks() {
+    let (data, prefabs) = &*super::side_tests::DATA;
+    let stage = crate::stage::Stage::load(data, "act2bossrush_02", prefabs).unwrap();
+    let mut r = two();
+    r.stage.map = stage.map;
+    r.stage.schedule = crate::stage::schedule::definitions(5).unwrap();
+    r.stage.waves[0].advanced_wave_tag = stage.waves[0].advanced_wave_tag.clone();
+    // The first brctrl preset opens columns 0..=10.
+    r.stage.rules.boards[2].put(
+        "tile_col_end_2",
+        crate::engine::BlackboardValue::Number(10.),
+    );
+    let b = start(r);
+    let c = b.find_card(LOCAL, 2).unwrap();
+    for col in [10, 11] {
+        let at = GridPosition { row: 3, col };
+        assert_eq!(b.can_deploy(c, at, Spawn::default()), col == 10);
+        assert!(b.extra_buildable(at, None));
+    }
+}
+
 // D62: the old player.rs kept input order. 27850A0, 2785638, 2D91A88, 2D94920.
 #[test]
 fn real_previews_then_price_order_without_renumbering() {
