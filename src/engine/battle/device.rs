@@ -82,12 +82,11 @@ impl BattleController {
             return;
         }
         self.rewrite_tile(at, origin.clone(), None);
-        if let Some(id) = self
+        // GetTopToken (29970B0) walks the sorted slots forward, before the alive check.
+        let token = self
             .occupants(at)
-            .filter(|&id| self.unit(id).class.token_data().is_some())
-            .last()
-            .filter(|&id| self.alive(id))
-        {
+            .find(|&id| self.unit(id).class.token_data().is_some());
+        if let Some(id) = token.filter(|&id| self.alive(id)) {
             self.write_token_tile(id, at, false);
         }
     }

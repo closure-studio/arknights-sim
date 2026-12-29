@@ -363,6 +363,42 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
     }
 }
 
+#[test]
+fn restoring_a_tile_uses_the_first_token_in_priority_order() {
+    let mut r = device("Trap", json!({"_rewriteTileOptions":true}));
+    r.squad[0].class = r.squad[1].class.clone();
+    r.squad[0].token = r.squad[1].token.clone();
+    for (i, unit) in r.squad.iter_mut().enumerate() {
+        unit.deployment.try_overlap = true;
+        unit.deployment.overlap.any = true;
+        unit.deployment.overlap.priority = i as i32;
+        unit.combat.modes[0].tile = Some(TileEdit {
+            buildable: Some(if i == 0 { 3 } else { 2 }),
+            ..Default::default()
+        });
+    }
+    let mut b = start(r);
+    let place = |b: &mut BattleController, index| {
+        b.create_runtime_instance(
+            index,
+            ROAD,
+            1,
+            LOCAL,
+            Direct {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let high = place(&mut b, 1);
+    let low = place(&mut b, 0);
+    assert_eq!(b.occupants(ROAD).collect::<Vec<_>>(), [low, high]);
+    b.tile_mut(ROAD).buildable = 0;
+    b.restore_tile(ROAD);
+    assert_eq!(b.tile(ROAD).buildable, 3);
+}
+
 // 2BB9218: changing back does not send a second death notification.
 #[test]
 fn rally_death_is_only_the_switch_to_category_two() {
