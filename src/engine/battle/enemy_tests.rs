@@ -64,6 +64,12 @@ fn state(b: &BattleController, id: InstanceId) -> EnemyState {
     b.enemy(id).state().unwrap()
 }
 
+fn plays(b: &BattleController, id: InstanceId, key: &str) -> bool {
+    let unit = b.unit(id);
+    let clip = unit.playback.as_ref().map(|p| &p.clip);
+    clip.is_some_and(|clip| Arc::ptr_eq(clip, &unit.clips.0[key]))
+}
+
 fn shipped(key: &str) -> EnemyPrefab {
     crate::read::Log::load(|log| DATA.1.enemy(log, key).cloned()).unwrap()
 }
@@ -874,6 +880,9 @@ fn a_palsied_enemy_that_comes_down_first_walks() {
     let down = b.add_buff(id, None, flagged("down", Flag::GroundBound));
     run_for(&mut b, 1);
     assert_eq!(state(&b, id), EnemyState::Move);
+    // 2B91AF8 sees the bind before the first step updates the blackboard (2B7BE04).
+    assert!(b.moves_by_itself(id));
+    assert!(plays(&b, id, "Idle"));
     b.end_buff(id, down.unwrap().unwrap().uid);
     run_for(&mut b, 1);
     let heard = "EnterGroundBoundState BeforeExitLevitateState BeforeExitGroundBoundState";

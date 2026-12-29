@@ -76,7 +76,7 @@ impl UnitClass for EnemyClass {
         if matches!(attribute, Attribute::MoveSpeed | Attribute::SlowDown)
             && battle.enemy(id).state() == Some(EnemyState::Move)
         {
-            state::play_move(battle, id, battle.enemy(id).hanging);
+            state::update_move_animation(battle, id, EnemyState::Move);
         }
         if attribute == Attribute::BlockCnt {
             // 2B88758-70.
