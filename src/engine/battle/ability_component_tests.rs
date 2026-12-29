@@ -1775,7 +1775,7 @@ fn a_combat_only_operator_waits_for_readiness_and_uses_its_blockee() {
     assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
 }
 
-fn blocking_operator() -> (BattleController, InstanceId, AbilityRef) {
+pub(super) fn blocking_operator() -> (BattleController, InstanceId, AbilityRef) {
     let (mut b, id) = owner();
     advance_until(&mut b, |b| b.enemies().any(|(i, _)| b.alive(i)));
     let enemy = b.enemies().find(|(i, _)| b.alive(*i)).unwrap().0;

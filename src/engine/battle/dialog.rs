@@ -32,6 +32,17 @@ fn dialog_interrupts_attack_but_not_combat_and_idle_enters_dialog() {
     assert_eq!(missing.character(id).state(), Character::IDLE);
 
     b.mark_dialog(id, None);
+    let mut entering = b.clone();
+    entering.request_state(id, Character::ATTACK);
+    assert_eq!(entering.character(id).state(), Character::DIALOG);
+    let mut again = b.clone();
+    let forbidden: crate::engine::Listener = Arc::new(|_, _| panic!("started another attack"));
+    again.events.listen(
+        crate::engine::BattleEvent::CharacterAtkOrCbt,
+        false,
+        &forbidden,
+    );
+    assert!(!again.start_channel(id, crate::engine::ability::Channel::Attack, false));
     b.unit_mut(id).machine.enter(Character::ATTACK);
     b.tick_state(id, dt);
     assert_eq!(b.character(id).state(), Character::IDLE);
@@ -56,11 +67,12 @@ fn dialog_interrupts_attack_but_not_combat_and_idle_enters_dialog() {
     assert_eq!(b.character(id).state(), Character::IDLE);
     assert!(!b.unit(id).has(Flag::BlockFree) && !b.unit(id).invincible());
 
-    b.unit_mut(id).machine.enter(Character::COMBAT);
+    let (mut b, id, _) = super::ability_component_tests::blocking_operator();
+    assert!(b.combat_target(id).is_some());
+    b.request_state(id, Character::COMBAT);
     b.mark_dialog(id, None);
     b.tick_state(id, dt);
-    // No target: COMBAT still runs its own exit check.
-    assert_eq!(b.character(id).state(), Character::IDLE);
+    assert_eq!(b.character(id).state(), Character::COMBAT);
 }
 
 #[derive(Clone, Default)]

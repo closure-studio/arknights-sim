@@ -304,6 +304,10 @@ impl BattleController {
     }
     /// 2B736E8: a mode change consumes the attack attempt. Combat does not have this gate.
     pub(crate) fn start_channel(&mut self, id: InstanceId, kind: Channel, first: bool) -> bool {
+        // 2B7364C: a dialog can begin between consecutive attacks, before the next state tick.
+        if kind == Channel::Attack && self.dialog_target(id) {
+            return false;
+        }
         // 2B71830–40, 2B71DD4: combat has its input before the hooks can release a block.
         let mut target = None;
         if kind == Channel::Combat {

@@ -77,6 +77,10 @@ impl BattleController {
     /// The first cast of ATTACK, on what the state before it has found. One that starts again searches by
     /// itself (2B7351C, 2B926E4), and without any target the state ends at once.
     pub(crate) fn enter_attack(&mut self, id: InstanceId, last: i32) {
+        if self.dialog_target(id) {
+            self.request_state(id, crate::entity::Character::DIALOG);
+            return;
+        }
         // OnEnter 2B73490–51C checks readiness before a restart can search again.
         let ready = self.has_channel(id, Channel::Attack)
             && self.attack_trigger(id).is_some_and(|t| {
