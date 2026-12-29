@@ -341,17 +341,29 @@ pub(super) fn root_enemy(h: &Hierarchy<'_>) -> bool {
     let mut root = h.components.values().filter(|c| c.owner == 0);
     root.any(|c| matches!(c.kind, Kind::Enemy(_)))
 }
-/// The animator that turns the unit, and its FaceSwitcher.
+/// Unit.animator 2BC4B04 follows the component link. A separate skin has no unit root.
+pub(super) fn own_animator<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
+    let unit = h
+        .components
+        .values()
+        .find(|c| c.owner == 0 && matches!(c.kind, Kind::Enemy(_) | Kind::BasicCharacter { .. }));
+    if let Some(unit) = unit.filter(|c| !c.data.empty("_animator")) {
+        let key = unit.data.get("_animator").ok()?.target(&h.ids).ok()??;
+        return h.components.get(&key);
+    }
+    h.components
+        .values()
+        .find(|c| ANIMATORS.contains(&c.name) || animator::is_still(c))
+}
 fn turning<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
-    let mut components = h.components.values();
-    components.find(|c| ANIMATORS.contains(&c.name))
+    own_animator(h).filter(|c| ANIMATORS.contains(&c.name))
 }
 fn switcher<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     let own = turning(h)?.data.get("_faceSwitcher").ok()?;
     h.components.get(&own.target(&h.ids).ok()??)
 }
 fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
-    if h.components.values().any(animator::is_still) {
+    if own_animator(h).is_some_and(animator::is_still) {
         return Ok(Facing {
             left: None,
             single: false,
@@ -880,7 +892,8 @@ impl FighterData {
 
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
         let one = |c: &Component<'_>, field| c.data.bits(field).ok() == Some(1f32.to_bits());
-        let faces = turning(h).map(|c| Faults::read(|f| animator::faces(f, h, c)));
+        let animator = turning(h);
+        let faces = animator.map(|c| Faults::read(|f| animator::faces(f, h, c)));
         let faces = faces.and_then(|faces| faces.ok()).unwrap_or_default();
         let mut skeletons = Vec::new();
         for (&idx, c) in &h.components {
@@ -900,7 +913,7 @@ impl FighterData {
                     },
                 ));
             }
-            if ANIMATORS.contains(&c.name) {
+            if animator.is_some_and(|own| own.id == c.id) {
                 if self.local_graphic && c.name == ANIMATORS[0] && self.animations.faces.is_none() {
                     self.animations.local_spine = true;
                     self.animations.faces = Some(&["Default"]);
@@ -969,7 +982,7 @@ impl FighterData {
             }
         }
         skeletons.sort_by_key(|(i, _)| faces.iter().position(|(k, _)| k == i));
-        if let (Some(c), true) = (turning(h), skin && !self.down_attacks.is_empty()) {
+        if let (Some(c), true) = (animator, skin && !self.down_attacks.is_empty()) {
             if c.name == ANIMATORS[1]
                 && skeletons
                     .iter()
@@ -1738,6 +1751,15 @@ fn mesh_mount_uses_the_reset_skin_root() {
             "{key}"
         );
     }
+}
+
+#[test]
+fn a_device_uses_the_animator_it_points_at_not_the_first_mesh() {
+    let p = &*shipped::LEVEL_INPUTS;
+    let (clips, body, _) = Log::load(|log| p.stand(log, "trap_1518_lhdoor")).unwrap();
+    assert!(body.single && clips.mesh().is_none());
+    let born = clips.0["Born"].faces[0].as_ref().unwrap();
+    assert_eq!((&*born.name, born.duration), ("Start", 1.));
 }
 
 #[test]
