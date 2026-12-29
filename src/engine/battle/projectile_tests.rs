@@ -964,8 +964,12 @@ fn a_looping_muzzle_wraps_at_equality_and_survives_a_skipped_default_and_stop() 
     assert_ne!(moved, start);
     assert_eq!(b.play_at_speed(id, "Default", 1.), Some(0.));
     assert_eq!(muzzle(&b), moved);
+    let face = b.unit(id).playback.as_ref().unwrap().face.clone();
     b.stop_state(id);
-    assert!(b.unit(id).playback.is_none());
+    assert!(Arc::ptr_eq(
+        &b.unit(id).playback.as_ref().unwrap().face,
+        &face
+    ));
     assert_eq!(muzzle(&b), moved);
     b.face_to(id, (1., 0.), true, false);
     assert_ne!(muzzle(&b), moved);

@@ -62,7 +62,7 @@ impl BattleController {
         if next == StateMachine::STOPPED {
             // An FSM restart keeps the track left by the exit callback, including an end clip.
             let unit = self.unit_mut(id);
-            if unit.finish_reason.is_some() || unit.clips.2.is_empty() {
+            if unit.finish_reason.is_some() {
                 unit.playback = None;
             }
         } else {
