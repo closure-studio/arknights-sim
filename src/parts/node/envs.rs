@@ -1,17 +1,19 @@
 //! What asks or tells the manager of an environment. Without its environment each of these fails.
-use super::{Site, target};
+use super::{Site, one_of, target};
 use crate::engine::{
     BattleController as B,
     BlackboardValue::Number,
-    Fp,
+    Fp, InstanceId as Id,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::entity::BuffData;
+use crate::entity::{BattleSide, BuffData};
 use crate::parts::env::music::{Mood, Switch};
+use crate::parts::env::paint::{Color, PAINT};
 use crate::parts::env::pollute::POLLUTED;
 use crate::parts::target::Comparison;
-use crate::read::{Object, Result, Rule::Data};
+use crate::read::{Object, Result, Rule::Data, Unused};
+use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -159,6 +161,108 @@ impl ActionNode for SwitchMusic {
             },
         };
         b.change_mood(&self.key, change)
+    }
+}
+
+/// The Act27side nodes.
+#[derive(Debug)]
+enum Paint {
+    Snapshot(Color),
+    Root(Target, Color),
+    /// Around the target, on the tiles of the board's `range_id`.
+    Range(Target, Color),
+    /// Nothing changes the color of these tiles any more.
+    Bar(Target),
+    /// Every ally tile becomes one of the enemy.
+    Turn,
+}
+pub(in crate::parts) fn paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let rule = Data("require ALLY, ENEMY or NONE");
+    let colors = [
+        ("ALLY", Some(BattleSide::Ally)),
+        ("ENEMY", Some(BattleSide::Enemy)),
+        ("NONE", None),
+    ];
+    let color = one_of(o, "_sideType", &colors, rule)?;
+    let of = target(o, "_sourceType")?;
+    let range = o.bool("_useRangeId")?;
+    Ok(Box::new(match (o.bool("_useTileInSnapShot")?, range) {
+        (true, _) => Paint::Snapshot(color),
+        (_, true) => Paint::Range(of, color),
+        _ => Paint::Root(of, color),
+    }))
+}
+pub(in crate::parts) fn bar_paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Paint::Bar(target(o, "_sourceType")?)))
+}
+pub(in crate::parts) fn turn_paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(Unused::Battle, &["_effectKey"]);
+    Ok(Box::new(Paint::Turn))
+}
+/// FindTilesInBox 2AACC48
+fn box_of(b: &B, id: Id, range: &str) -> Vec<Grid> {
+    if !b.game().unwrap().run.ranges.contains_key(range) {
+        return Vec::new();
+    }
+    let mut tiles = b.footprint(range, b.grid(id), b.unit(id).direction);
+    tiles.retain(|&at| b.on_map(at));
+    tiles
+}
+impl ActionNode for Paint {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if b.env(PAINT).is_none() {
+            return false;
+        }
+        let of = match *self {
+            Self::Snapshot(color) => {
+                let Some(at) = s.tile else { return false };
+                b.paint_tile(at, color);
+                return true;
+            }
+            Self::Root(of, _) | Self::Range(of, _) | Self::Bar(of) => of,
+            Self::Turn => Target::BuffOwner,
+        };
+        let Some(id) = b.action_target(s, of) else {
+            return false;
+        };
+        let range = b.board(board).text("range_id").map(str::to_owned);
+        match *self {
+            Self::Snapshot(_) => unreachable!("it has no target"),
+            Self::Root(_, color) => {
+                if let Some(at) = b.root_tile(id) {
+                    b.paint_tile(at, color);
+                }
+            }
+            Self::Range(_, color) => {
+                for at in range.map_or(Vec::new(), |range| box_of(b, id, &range)) {
+                    b.paint_tile(at, color);
+                }
+            }
+            Self::Bar(_) => {
+                let Some(range) = range else { return false };
+                for at in box_of(b, id, &range) {
+                    b.bar_paint(at);
+                }
+            }
+            Self::Turn => {
+                for at in b.all_tiles() {
+                    if b.tile_color(at) == Some(Some(BattleSide::Ally)) {
+                        b.paint_tile(at, Some(BattleSide::Enemy));
+                    }
+                }
+            }
+        }
+        true
     }
 }
 

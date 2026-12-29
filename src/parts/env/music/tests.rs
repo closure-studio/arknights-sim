@@ -1,4 +1,4 @@
-use super::super::tests::{edited_managers, frames, managers, neighbours, node, run};
+use super::super::tests::{frames, managers, neighbours, node, run};
 use super::*;
 use crate::engine::BlackboardValue as V;
 use serde_json::json;
@@ -8,11 +8,7 @@ const OPEN: &str = "trap_portlexi[active]";
 
 fn plan(board: &[(&str, f32)]) -> (B, Id, Id) {
     let board: Vec<_> = board.iter().map(|&(k, v)| (k, V::Number(v))).collect();
-    // effect_index.json does not have the effect of its template yet.
-    let env = edited_managers(KEY, &board, |fields| {
-        fields["_portalTrapsActiveBuff"]["templateKey"] = json!("empty");
-    });
-    neighbours(env.unwrap(), |run| {
+    neighbours(managers(KEY, &board).unwrap(), |run| {
         // They stand for two portals.
         for own in &mut run.squad {
             own.member.character = "trap_136_portlexi".into();
