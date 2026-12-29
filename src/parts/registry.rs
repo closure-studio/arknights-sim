@@ -53,6 +53,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("UnitBornFinishManager", env::births),
     ("PollutedAreaManager", env::pollute::pollution),
     ("Act29SideManager", env::music::music),
+    ("Act27SideBattleManager", env::paint::paint),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -388,6 +389,9 @@ nodes! {
     ("TriggerEnvSystem",super::node::level::trigger_env),
     ("CreateNoSourceBuff", super::node::envs::no_source),
     ("IsRallyPoint", super::node::envs::rally_point),
+    ("Act27sideAddTilesToEnemySideBlackList", super::node::envs::bar_paint),
+    ("Act27sideModifyAllAllyTileCachedSideType", super::node::envs::turn_paint),
+    ("Act27sideModifyTileCachedSideType", super::node::envs::paint),
     ("Act29SideCheckCurrentAudioType", super::node::envs::music_is),
     ("Act29SideSwitchCurretnAudioType", super::node::envs::switch_music),
     ("Act31SideAddAreaPollute", super::node::envs::pollute),
@@ -1002,6 +1006,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("AbnormalFlagsToggleChecker", ability::has_flag),
     ("RangeTileToggleChecker", ability::range_tiles),
     ("RootTileBuildableMaskToggleChecker", ability::root_tile),
+    ("Act27SideChecker", env::paint::on_color),
 ];
 
 /// `Torappu.Battle.<class>` of the projectiles. The others come with P6.

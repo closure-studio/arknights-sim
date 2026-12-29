@@ -18,13 +18,28 @@ use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
 static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
 
+/// The prefabs, with the effects that these environments show and that effect_index.json does not know yet.
+static INPUTS: LazyLock<PrefabData> = LazyLock::new(|| {
+    use crate::parts::effect::Index;
+    let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let file = Path::new("prefab_data/actions/effect_index.json");
+    let mut index: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let effects = index["effects"].as_object_mut().unwrap();
+    for key in [
+        "trap_134_End_01",
+        "mapeff_v042_vapour_hit_white_01",
+        "mapeff_v042_vapour_hit_pink_01",
+    ] {
+        effects.entry(key).or_insert(Value::Null);
+    }
+    let index = Log::load(|log| Index::read(Field::root(log, file, &index)));
+    prefabs.action_effects = Some(Arc::new(index.unwrap()));
+    prefabs
+});
+
 type Loaded = std::result::Result<(Env, Effects), LoadError>;
 /// The managers of an environment without its executors.
 pub(super) fn managers(key: &str, board: &[(&str, V)]) -> Loaded {
-    edited_managers(key, board, |_| {})
-}
-/// With their fields after this `edit`.
-pub(super) fn edited_managers(key: &str, board: &[(&str, V)], edit: impl Fn(&mut Value)) -> Loaded {
     // Some of them have several entries of a key.
     let bb = board
         .iter()
@@ -33,10 +48,10 @@ pub(super) fn edited_managers(key: &str, board: &[(&str, V)], edit: impl Fn(&mut
     let mut effects = Effects::default();
     let managers = Log::load(|log| {
         let kind = crate::stage::AssetKind::EnvSystem;
-        let (file, scripts) = LEVEL_INPUTS.scripts(log, kind, key)?;
+        let (file, scripts) = INPUTS.scripts(log, kind, key)?;
         let mut load = Load {
             data: &DATA,
-            p: &LEVEL_INPUTS,
+            p: &INPUTS,
             effects: &mut effects,
             bb: &bb,
         };
@@ -45,11 +60,6 @@ pub(super) fn edited_managers(key: &str, board: &[(&str, V)], edit: impl Fn(&mut
             Some((script, read))
         });
         every(own.map(|(script, read)| {
-            let mut script = crate::stage::prefab::Script {
-                name: script.name.clone(),
-                fields: script.fields.clone(),
-            };
-            edit(&mut script.fields);
             let mut item = script.object(log, file)?;
             let manager = read(&mut item, &mut load)?;
             item.close();

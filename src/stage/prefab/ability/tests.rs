@@ -49,6 +49,7 @@ fn shipped_component_readers() {
             5660739853082749808,
         ),
         ("BldskTalent_1", "char_171_bldsk", 246679686478353249),
+        ("Act27SideChecker", "enemy_1351_yhhshp", 1409148941848479615),
         (
             "StealAttributeAbility",
             "skchr_surfer_2",
