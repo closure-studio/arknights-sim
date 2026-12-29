@@ -439,6 +439,12 @@ impl Row<'_, '_, '_> {
 
 raw_fields!(Row<'_, '_, '_>);
 impl AbilityRow for Row<'_, '_, '_> {
+    fn instance(&mut self, member: &crate::stage::Member) {
+        if let Some(t) = &mut self.sources.templates {
+            t.instances
+                .push((member.clone(), self.c.data.field.file.into()));
+        }
+    }
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Checked<()> {
         // 3018F84, 30192C8: only a positive assigned ratio appends the element hit.
         let prefix = self.metadata("")?.prefix;

@@ -792,6 +792,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("AttachListenerToTileAbility", Ability(ability::listen)),
     ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
+    ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),
     ("AnimatedActionToTargetAbility", Ability(ability::to_target)),

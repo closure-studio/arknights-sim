@@ -233,6 +233,8 @@ pub(crate) struct Templates<'a> {
     pub modes: Vec<(String, usize)>,
     /// A target of another unit's buff is known only after assembling both sides.
     pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
+    /// Non-card instances referenced by the abilities that were actually read.
+    pub instances: Vec<(crate::stage::Member, PathBuf)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
     pub read: BTreeMap<String, BuffTemplate>,
@@ -259,6 +261,7 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             recipient_modes: BTreeMap::new(),
+            instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
         }
@@ -401,6 +404,7 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             recipient_modes: BTreeMap::new(),
+            instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: self.breaks.clone(),
             ..*self
@@ -427,7 +431,13 @@ impl<'a> Templates<'a> {
             }))
         })
         .map_err(|e| user.log.report_all(e.failures().iter().cloned()))?;
-        self.breaks = pending.breaks;
+        self.merge(pending);
+        Ok(())
+    }
+
+    pub(crate) fn merge(&mut self, pending: Templates<'_>) {
+        self.breaks.extend(pending.breaks);
+        self.instances.extend(pending.instances);
         for (key, template) in pending.read {
             self.read.entry(key).or_insert(template);
         }
@@ -435,7 +445,6 @@ impl<'a> Templates<'a> {
         self.modes.extend(pending.modes);
         self.recipient_modes.extend(pending.recipient_modes);
         self.environments.extend(pending.environments);
-        Ok(())
     }
 
     /// The forces of `kind` and the member with the index of the level 0 (2735E20, 2736124).

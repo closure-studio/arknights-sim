@@ -55,6 +55,11 @@ fn shipped_component_readers() {
             -935584263901804391,
         ),
         (
+            "SpawnTokenOnTileAbility",
+            "enemy_1505_frstar",
+            -1292838784057510164,
+        ),
+        (
             "SpawnTokenOnTileByIDAbility",
             "skchr_kazema_2",
             -5500881763622040931,
@@ -412,6 +417,7 @@ fn shipped_component_readers() {
                         name,
                         "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileAbility"
+                            | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
                     ) {
                         assert!(graph.specs[key.0].class.targets_tiles(), "{name}");

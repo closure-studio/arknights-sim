@@ -76,7 +76,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 数据来源和错误顺序
 
-`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`battle/ep_breakbuff_table.json`、`excel/character_table.json`、`excel/char_patch_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
+`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`battle/ep_breakbuff_table.json`、`excel/character_table.json`、`excel/token_table.json`、`excel/char_patch_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
 
 一次加载报出全部失败，`LoadError::failures` 按读取顺序给出（[src/read.rs](../src/read.rs)）：先是关卡行和关卡侧表，再是关卡文件，最后是阵容、敌人和操作。读不出来的一项只跳过依赖它的部分；文字相同的失败只报一次。每条失败属于三类之一（`Failure::kind`）：
 
@@ -107,6 +107,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `attributes`（`EnemyRow::read`） | spRecoveryPerSec。12 个免疫成员（`IMMUNITIES`，`src/entity/flags.rs`）为真时各记一次永久的免疫计数，见「免疫」 |
 
 **敌人数据的读取。** 每个数据库条目和 `overwrittenData` 只由 `EnemyRow::read` 读一次，`Stage::load`、`Run::load` 和 `GameData::assemble` 共用；`EnemyLayers` 是唯一的叠加规则：每个成员取最后一个已定义它的层，都未定义则保留 AttributesData 构造默认值。读取的成员缺失报 `Shape`，路径为 `<敌人 id>.value[i].enemyData.…` 或 `enemyDbRefs[i].overwrittenData.…`。数据库 2,522 个条目的成员全部齐全，故一律必需。5,725 份 `overwrittenData` 中，下列所读成员有缺省，缺省视为未定义：motion、notCountInTotal（各 103 份）、tauntLevel（8）、epDamageResistance、epResistance（各 103）、damageHitratePhysical、damageHitrateMagical（各 214）、epBreakRecoverSpeed（608）、blockVolume（1,388）；其余必需。
+
+**地块实例。** `SpawnTokenOnTileAbility` 的 `_tokenToSpawn` 是独立实例，不是 `SpawnTokenOnTileByIDAbility` 的宿主关联卡。仅转换召唤物时，角色表与形态表未命中再查 `token_table`（4633488–4633510）。实例的等级 0 保持原值，属性取第一个关键帧（2BD90D0、7104124）。逐格先向已有角色施放动作，再检查黑名单和生成条件；`_spawnLikePredefine` 只对本次赋值后的首次生成尝试生效（3040680、30549E0、3054CD0）。未支持 `_spawnSelf`。
 
 **干员行的读取。** 运行和装配共用 `MemberTables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。12 个免疫成员取干员等级所在两帧中较低的一帧（`0x434EB8C`–`EC3C`），与敌人的一样各记一次永久的免疫计数；信赖帧的不起作用（`0x434E8D4`）。随包数据的这些帧中全部为 false。
 
@@ -166,6 +168,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `requirements.lock.txt` | `15a69f841a4fba21e01a41654dad9beb7d93b6e5a97c6c01419e0269af30bc88` |
 | `enemy_database.json`（游戏数据 `levels/enemydata/`） | `bd6f6c1c6dceb4601a3d1e8c4596af4cde4d2f4b46d2c4353e1f7623208e6e50` |
 | `character_table.json`（游戏数据 `excel/`） | `b69abc286d207b5c66afbb8f736cd7b90b283efca36fc9f59abcb44560e28773` |
+| `token_table.json`（游戏数据 `excel/`） | `9e20f88ce631e15113f385d29a539a9ff6455c50f693ab6541e73745c922146b` |
 | `skill_table.json`（游戏数据 `excel/`） | `8697371e5a75f3a961b5bc9648a4f27b1eb0381cecbd530aa5a80a5656860169` |
 | `uniequip_table.json`（游戏数据 `excel/`） | `64228ec7f0fd0a70bc60e052f2282cd7782ce552d047f6f0ead459bf43289be9` |
 | `battle_equip_table.json`（游戏数据 `excel/`） | `8234235bc8d3b603e2b385960fe4f2e134dfb1a74aa8365f6e0d51467a8ed2c9` |

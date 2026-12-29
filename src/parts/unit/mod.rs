@@ -23,6 +23,7 @@ use followers::{Follower, ObjectFollower};
 use football::Football;
 pub(crate) use football::bar;
 use giant_boss::GiantBoss;
+pub(super) use giant_boss::token;
 use move_back::MoveBack;
 use prop_like_enemy::PropLikeEnemy;
 use ristar::Ristar;
