@@ -262,6 +262,9 @@ pub(crate) struct Unit {
     pub escape: [Fp; 2],
     pub clips: Arc<Clips>,
     pub playback: Option<Playback>,
+    /// CurrentAniState stores the resolved request, not the name of a face or a mix intro.
+    pub animator_state: Option<(Arc<str>, f32)>,
+    pub stopped_bake: Option<Arc<super::Timeline>>,
     /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
@@ -598,6 +601,8 @@ impl Unit {
             attack_hooks: AttackHooks::default(),
             clips: Arc::new(combat.clips.clone()),
             playback: None,
+            animator_state: None,
+            stopped_bake: None,
             mount_sample: combat.clips.reset_mounts(kept.mount_sample),
             moved: kept.moved,
             animation_pairs: kept.animation_pairs,
@@ -723,6 +728,13 @@ impl Unit {
         };
         self.skins.fill(name.clone());
         true
+    }
+    // 26B8408/450, 2705910: Spine clears its track, the bake remembers which face stopped.
+    pub(crate) fn stop_animation(&mut self) -> Option<(Arc<str>, f32)> {
+        if let Some(play) = self.playback.take() {
+            self.stopped_bake = Some(play.face);
+        }
+        self.animator_state.take()
     }
     /// What its animator shows of it.
     pub fn animation_face(&self) -> usize {

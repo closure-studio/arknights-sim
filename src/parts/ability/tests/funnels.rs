@@ -117,14 +117,35 @@ fn a_funnel_hits_the_same_enemy_harder_each_time() {
     }
 }
 
+fn with_trait(shipped: &Shipped, character: &str) -> (BattleController, InstanceId, InstanceId) {
+    let mut spec = shipped
+        .ability(Character, character, "MultiFunnelTrait")
+        .unwrap()
+        .specs;
+    let board = [
+        ("init_atk_scale", 0.2),
+        ("delta_atk_scale", 0.15),
+        ("max_atk_scale", 1.1),
+        ("max_stack_cnt", 6.),
+    ];
+    let (mut b, id, _) = edited_neighbours(|run| {
+        run.templates.extend(KNOWN.clone());
+        let op = &mut run.squad[0];
+        let key = ComponentKey(op.combat.abilities.len());
+        op.combat.abilities.push(spec.pop().unwrap());
+        op.combat.assigned.push((key, data(&board)));
+        op.own_trait = vec![key];
+    });
+    let target = b.enemies().next().unwrap().0;
+    dummy(&mut b, target);
+    (b, id, target)
+}
+
 /// 302F7AC, 302EF78: `cnt` funnels more than one shoot with each attack. With
 /// `_normalAttackMultiFunnelsButSingleAbility` (30F66CC) they count as one.
 #[test]
 fn several_funnels_can_count_as_one() {
     let mut shipped = Shipped::open();
-    for _ in 0..3 {
-        shipped.drop(VOLLEY.0, VOLLEY.1, "FunnelEffectEmitter");
-    }
     for (volley, scales) in [
         (1, [[0.2, 0.2], [0.35, 0.35]]),
         (0, [[0.2, 0.35], [0.5, 0.65]]),
@@ -134,24 +155,7 @@ fn several_funnels_can_count_as_one() {
             "_normalAttackMultiFunnelsButSingleAbility",
         );
         shipped.set(VOLLEY.0, VOLLEY.1, field, json!(volley));
-        let found = shipped.ability(VOLLEY.0, VOLLEY.1, "MultiFunnelTrait");
-        let mut spec = found.unwrap().specs;
-        let board = [
-            ("init_atk_scale", 0.2),
-            ("delta_atk_scale", 0.15),
-            ("max_atk_scale", 1.1),
-            ("max_stack_cnt", 6.),
-        ];
-        let (mut b, id, _) = edited_neighbours(|run| {
-            run.templates.extend(KNOWN.clone());
-            let op = &mut run.squad[0];
-            let key = ComponentKey(op.combat.abilities.len());
-            op.combat.abilities.push(spec.pop().unwrap());
-            op.combat.assigned.push((key, data(&board)));
-            op.own_trait = vec![key];
-        });
-        let target = b.enemies().next().unwrap().0;
-        dummy(&mut b, target);
+        let (mut b, id, target) = with_trait(&shipped, VOLLEY.1);
         let a = attach_of(&shipped, &mut b, id, VOLLEY, &[("cnt", 1.)]);
         let atk = b.unit(id).atk().as_float();
         for scales in scales {
@@ -168,10 +172,7 @@ fn several_funnels_can_count_as_one() {
 /// 302F660: the funnels that take part come and go with the attack.
 #[test]
 fn only_the_funnels_that_take_part_are_attached() {
-    let mut shipped = Shipped::open();
-    for _ in 0..3 {
-        shipped.drop(VOLLEY.0, VOLLEY.1, "FunnelEffectEmitter");
-    }
+    let shipped = Shipped::open();
     for (more, count) in [(-1., 0), (0., 1), (1., 2), (9., 3)] {
         let (mut b, id, _) = two();
         let a = attach_of(&shipped, &mut b, id, VOLLEY, &[("cnt", more)]);
@@ -184,8 +185,91 @@ fn only_the_funnels_that_take_part_are_attached() {
 }
 
 #[test]
-fn a_funnel_trait_refuses_what_only_other_attacks_ask_for() {
+fn a_funnel_trait_refuses_out_of_range_scales() {
     let from = (Character, ROCKR, "MultiFunnelTrait");
-    refusal(from, from.2, "_useFunnelSearchNameAsDataKey", json!(1));
     refusal(from, from.2, "_initAtkScale", json!("7f7fffff"));
+}
+
+/// 30F6BEC: only the streak is shared, so the two launches still both deal damage.
+#[test]
+fn tmslot_remote_hits_use_the_first_launcher_of_the_same_name() {
+    let key = "char_4236_tmslot";
+    let from = (Character, key, "MultiFunnelRemoteAttack");
+    let mut shipped = Shipped::open();
+    let first_shot = "projectile_chr_tmslot_funnel_s2_1";
+    if let Err(why) = shipped.projectile(first_shot) {
+        // Older indexes lack this overload effect; the attack below is not overloaded.
+        assert!(
+            why.to_string().contains("tmslot_skill_02_start_overload"),
+            "{why}"
+        );
+        crate::stage::prefab::shipped::silence(&mut shipped, first_shot);
+    }
+    for (by_name, alias, missing_delta, second) in [
+        (1, None, false, 0.2),
+        (1, Some("S2Funnel_1"), false, 0.35),
+        (1, Some(""), false, 0.2),
+        (1, Some("S2Funnel_1"), true, 0.2),
+        (0, Some("S2Funnel_1"), false, 0.2),
+    ] {
+        if by_name == 0 {
+            shipped.set(
+                Character,
+                key,
+                ("MultiFunnelTrait", "_useFunnelSearchNameAsDataKey"),
+                json!(0),
+            );
+        }
+        let (mut b, id, target) = with_trait(&shipped, key);
+        if missing_delta {
+            // 30F5DD8 falls back to the trait prefab's zero, not the launcher's board.
+            let talent = b.own_trait_ability(id).unwrap();
+            let board = [
+                ("init_atk_scale", 0.2),
+                ("max_atk_scale", 1.1),
+                ("max_stack_cnt", 6.),
+            ];
+            b.give_ability(&talent, id, &data(&board));
+        }
+        b.unit_mut(id).clips = Shipped::clips(key);
+        let a = attach_of(
+            &shipped,
+            &mut b,
+            id,
+            from,
+            &[("cnt", 1.), ("delta_atk_scale", 0.8)],
+        );
+        let children = b.ability(&a).children.clone();
+        assert_eq!(children.len(), 2);
+        assert_eq!(b.ability(&children[0].0).meta.name.as_ref(), "S2Funnel_1");
+        assert_eq!(b.ability(&children[1].0).meta.name.as_ref(), "S2Funnel_2");
+        if let Some(name) = alias {
+            for (child, _) in children {
+                Arc::make_mut(&mut b.ability_mut(&child).meta).name = name.into();
+            }
+        }
+        let atk = b.unit(id).atk().as_float();
+        let start = b.trace().unwrap().len();
+        cast(&mut b, &a, target);
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        frames(&mut b, 60);
+        let hits: Vec<_> = dealt(&b, id, target, start)
+            .into_iter()
+            .map(|x| x / atk)
+            .filter(|x| *x < 0.99)
+            .collect();
+        assert!(hits.len() >= 2, "{hits:?}");
+        near(&hits[..2], &[0.2, second]);
+    }
+    refusal(from, from.2, "_useExtraActiveCntAbility", json!(1));
+    refusal(from, from.2, "_alwaysUseFunnelSelector", json!(1));
+    let shot = "projectile_chr_tmslot_funnel_s2_2";
+    shipped.set(
+        AssetKind::Projectile,
+        shot,
+        ("MultiFunnelHitBehaviour", "_waitFirstPeriod"),
+        json!(1),
+    );
+    let why = shipped.projectile(shot).unwrap_err().to_string();
+    assert!(why.contains("_waitFirstPeriod"), "{why}");
 }

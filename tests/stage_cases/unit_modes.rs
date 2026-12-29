@@ -1,6 +1,5 @@
 use crate::common::{
     CUT, DB, ID, LEVEL, MIRROR, PREFAB_DIR, PREFABS, Root, SABER, SLIME, export, only, replay,
-    shipped,
 };
 use crate::modes::{add, copy, object};
 use arknights_sim::stage::{
@@ -766,9 +765,6 @@ pub(super) fn squad_cut() -> Value {
         let mut cut = CUT.clone();
         let ranges = "excel/range_table.json";
         cut[ranges] = read(&format!("data/{ranges}"));
-        let level = "obt/main/level_main_00-01";
-        cut["map_camera_views/summary.json"] =
-            json!({ level: shipped("map_camera_views/summary.json", level) });
         cut[LEVEL]["options"]["initialCost"] = json!(98);
         cut
     });

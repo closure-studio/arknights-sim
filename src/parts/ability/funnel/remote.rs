@@ -1,0 +1,161 @@
+//! MultiFunnelRemoteAttack and the per-trait data of the projectiles it sends out.
+use super::{Combo, Funnels, Streak, active};
+use crate::engine::ability::AbilityClass;
+use crate::engine::{BattleController as Battle, Fp, InstanceId};
+use crate::entity::{AbilityRef, Effects};
+
+#[derive(Clone, Default)]
+pub(super) struct Flights {
+    pub by_name: bool,
+    data: Vec<(AbilityRef, Combo)>,
+    first: Option<usize>,
+    main: Option<usize>,
+    active: Vec<AbilityRef>,
+    restoring: Vec<AbilityRef>,
+}
+
+pub(in crate::parts) fn talent(b: &Battle, source: InstanceId) -> Option<AbilityRef> {
+    b.own_trait_ability(source)
+        .filter(|t| b.ability(t).own.find::<Flights>().is_some())
+}
+
+fn flights<'a>(b: &'a mut Battle, talent: &AbilityRef) -> &'a mut Flights {
+    b.ability_mut(talent).own.get_mut()
+}
+
+// 30F6BEC: a name aliases attack data only. Flights and restoration still use the actual launcher.
+fn data_key(b: &mut Battle, talent: &AbilityRef, launcher: &AbilityRef) -> usize {
+    let state = b.ability(talent).own.get::<Flights>();
+    let name = &b.ability(launcher).meta.name;
+    if let Some(i) = state.data.iter().position(|(a, _)| {
+        a == launcher || state.by_name && !name.is_empty() && b.ability(a).meta.name == *name
+    }) {
+        return i;
+    }
+    let entries = &mut flights(b, talent).data;
+    entries.push((launcher.clone(), Combo::default()));
+    entries.len() - 1
+}
+
+/// 30F6748: the first remote funnel takes over the normal streak and gives it back on stop.
+pub(in crate::parts) fn scale(
+    b: &mut Battle,
+    talent: &AbilityRef,
+    launcher: &AbilityRef,
+    target: InstanceId,
+) -> f32 {
+    let key = data_key(b, talent, launcher);
+    let normal = b.ability(talent).own.get::<Streak>().normal;
+    let state = flights(b, talent);
+    let first = *state.first.get_or_insert(key);
+    if state.main.is_none() {
+        state.main = Some(first);
+        if key == first {
+            state.data[key].1 = normal;
+        }
+    }
+    let mut combo = state.data[key].1;
+    let value = combo.advance(b, talent, Some(target), true);
+    flights(b, talent).data[key].1 = combo;
+    value
+}
+
+/// 30F6D5C / 30F6F18 / 30F76CC.
+pub(in crate::parts) fn stopped(
+    b: &mut Battle,
+    talent: &AbilityRef,
+    launcher: &AbilityRef,
+    remaining: Fp,
+) {
+    let key = data_key(b, talent, launcher);
+    let state = flights(b, talent);
+    if state.main == Some(key) {
+        state.main = None;
+        let combo = state.data[key].1;
+        b.ability_mut(talent).own.get_mut::<Streak>().normal = combo;
+    }
+    if remaining <= -Fp::EN5 {
+        flights(b, talent).active.retain(|a| a != launcher);
+        return;
+    }
+    let restoring = &mut flights(b, talent).restoring;
+    if !restoring.contains(launcher) {
+        restoring.push(launcher.clone());
+    }
+    let host = b.ability(talent).host;
+    let (talent, launcher) = (talent.clone(), launcher.clone());
+    b.invoke_async_fixed_seconds(
+        Some(host),
+        move |b| {
+            let state = flights(b, &talent);
+            state.active.retain(|a| a != &launcher);
+            state.restoring.retain(|a| a != &launcher);
+        },
+        remaining.as_float(),
+    );
+}
+
+/// 30F6080: a parent cast may cancel restoration, a selector tick may not.
+fn busy(b: &mut Battle, talent: &AbilityRef, launcher: &AbilityRef, casting: bool) -> bool {
+    let mut active = std::mem::take(&mut flights(b, talent).active);
+    let state = b.ability(talent).own.get::<Flights>();
+    active.retain(|a| state.restoring.contains(a) || b.ability(a).cast.active);
+    if casting && state.restoring.contains(launcher) {
+        b.stop_all_battle_coroutines(b.ability(talent).host);
+        flights(b, talent).restoring.retain(|a| a != launcher);
+        active.retain(|a| a != launcher);
+    }
+    let busy = active.contains(launcher);
+    flights(b, talent).active = active;
+    busy
+}
+
+#[derive(Debug)]
+pub(crate) struct Remote {
+    pub base: Funnels,
+}
+
+fn send(b: &mut Battle, a: &AbilityRef, casting: bool) {
+    let Some(talent) = talent(b, b.ability_owner(a)) else {
+        return;
+    };
+    for child in active(b, a) {
+        if busy(b, &talent, &child, casting) {
+            continue;
+        }
+        let sent = if casting {
+            b.cast_on(&child, b.input_target(a), None, true)
+        } else {
+            b.cast_direct(&child, None, true)
+        };
+        if sent && !flights(b, &talent).active.contains(&child) {
+            flights(b, &talent).active.push(child);
+        }
+    }
+}
+
+impl AbilityClass for Remote {
+    // 302E3D4 / 302EA54 / 302EBA0 share attachment, detachment and cnt+1 with normal volleys.
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    /// 302DD14
+    fn cast_on_targets(&self, b: &mut Battle, a: &AbilityRef, effects: &Effects) -> bool {
+        let ok = self.base.0.cast_on_targets(b, a, effects);
+        if ok {
+            send(b, a, true);
+        }
+        ok
+    }
+    /// 302ECF4 / 3E6E8EC
+    fn tick_ability(&self, b: &mut Battle, a: &AbilityRef, dt: Fp) {
+        self.base.tick_ability(b, a, dt);
+        let timer = &b.ability(a).cooldown;
+        if !b.unit(b.ability_owner(a)).can_attack()
+            && timer.period.above(Fp::from(0))
+            && timer.ready()
+        {
+            send(b, a, false);
+        }
+    }
+}

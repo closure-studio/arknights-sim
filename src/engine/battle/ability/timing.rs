@@ -256,7 +256,7 @@ impl AbilityClass for Animated {
         }
         let times = self.times(b, a);
         *b.ability_mut(a).own.get_mut() = times;
-        Some((1. / times.scale) * times.speed)
+        Some(b.anim_speed(a))
     }
     fn attack_time_changed(&self, b: &mut BattleController, a: &AbilityRef, time: Fp) {
         if matches!(self.clock, Clock::Attack) {
@@ -345,6 +345,11 @@ impl AbilityClass for Animated {
 }
 
 impl BattleController {
+    /// 3110F68–6C: the original animation's speed before behaviour overrides and clamping.
+    pub(crate) fn anim_speed(&self, a: &AbilityRef) -> f32 {
+        let times = self.ability(a).own.get::<Times>();
+        (1. / times.scale) * times.speed
+    }
     pub(crate) fn anim_scale(&self, a: &AbilityRef) -> f32 {
         self.ability(a).own.get::<Times>().scale
     }
@@ -497,20 +502,19 @@ impl BattleController {
     }
     /// PlayAnimation(string, float) 2BC801C. Returns how long that takes, unless there is no such clip.
     pub(crate) fn play_at_speed(&mut self, id: InstanceId, key: &str, speed: f32) -> Option<f32> {
-        let Some((seconds, rate)) = self.clip_time(id, key) else {
+        let Some((seconds, _)) = self.clip_time(id, key) else {
             // A missing export does not prove that the Unity clip is absent.
             if self.unit(id).clips.mesh().is_some() {
                 self.play_clip(id, None, key, speed, false);
             }
             return None;
         };
-        let played = self.play_clip(id, None, key, speed * rate, false);
+        let played = self.play_clip(id, None, key, speed, false);
         Some(if played { seconds / speed } else { 0. })
     }
     /// Unit.PlayAnimation 2BC8374, at the clip's own speed.
     pub(crate) fn play_animation(&mut self, id: InstanceId, key: &str, force: bool) -> bool {
-        let rate = self.clip_time(id, key).map_or(1., |(_, rate)| rate);
-        self.play_clip(id, None, key, rate, force)
+        self.play_clip(id, None, key, 1., force)
     }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);
@@ -534,11 +538,20 @@ impl BattleController {
                 return false;
             };
             // 26AB5C0/5F4: Unity owns this clock, not the fixed-step Spine playback.
-            clip.start(&mut self.unit_mut(id).moved);
+            let unit = self.unit_mut(id);
+            unit.animator_state = Some((clip.name.clone(), speed));
+            clip.start(&mut unit.moved);
             return true;
         }
-        let Some(clip) = unit.clips.0.get(resolved).cloned() else {
+        let Some((resolved, clip)) = unit.clips.0.get_key_value(resolved) else {
             return false;
+        };
+        let (resolved, clip) = (resolved.clone(), clip.clone());
+        // Unlike state requests, casts supply the final rate, including the clip's speed.
+        let (multiplier, speed) = if by.is_some() {
+            (speed / clip.speed, speed)
+        } else {
+            (speed, speed * clip.speed)
         };
         let Some(index) = clip.face(unit.animation_face(), unit.clips.1) else {
             return false;
@@ -607,6 +620,17 @@ impl BattleController {
             (clip, face, None)
         };
         let unit = self.unit_mut(id);
+        unit.animator_state = Some((resolved, multiplier));
+        // 27025D8–2674: a non-forced, same-face one-shot does not call OnSetAnimation after Stop.
+        if force
+            || clip.looping
+            || unit
+                .stopped_bake
+                .as_ref()
+                .is_some_and(|old| !Arc::ptr_eq(old, &face))
+        {
+            unit.stopped_bake = None;
+        }
         // 9432B34–5C / 26B8C10: changing speed alone does not reset a track or its events.
         if let Some(current) = unit.playback.as_mut().filter(|p| {
             !force && queued.is_none() && p.face.name == face.name && p.clip.looping == clip.looping
@@ -614,10 +638,10 @@ impl BattleController {
             current.speed = speed;
             return true;
         }
-        let (spine, next) = unit
+        let (spine, next, delta) = unit
             .playback
             .take()
-            .map(|p| (p.spine, p.next))
+            .map(|p| (p.spine, p.next, p.delta))
             .unwrap_or_default();
         let mut play = Playback {
             spine,
@@ -630,10 +654,11 @@ impl BattleController {
             speed,
             elapsed: 0.,
             loop_time: 0.,
+            delta,
             next,
         };
         play.start(&unit.clips, index, None);
-        if unit.clips.refresh_on_set(&play.face.name) {
+        if unit.stopped_bake.is_none() && unit.clips.refresh_on_set(&play.face.name) {
             unit.mount_sample = Some(play.mount_sample());
         }
         unit.playback = Some(play);
@@ -651,6 +676,11 @@ impl BattleController {
             return;
         };
         play.just_handed_off = false;
+        if unit.stopped_bake.is_some() {
+            play.spine
+                .apply(index, &play.clip, dt.as_float() * play.speed);
+            return;
+        }
         play.advance(dt);
         // OnTick 27039E8: both the event and the queue handoff see this update's points.
         unit.mount_sample = Some(play.mount_sample());

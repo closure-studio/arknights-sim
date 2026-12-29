@@ -197,6 +197,31 @@ fn tmoris_hides_the_skill_fallback_not_the_attack_tiles() {
     assert!(!b.run_actions(&hide, None, BUFF, &mut s));
 }
 
+/// 2A55D48-D70: the range of the mode that `_rangeIdModeIndex` names, whatever the current one is.
+#[test]
+fn a_refused_mode_ends_the_battle_when_its_skill_range_is_read() {
+    use crate::engine::BattleError;
+    // Skill 3 names mode 2, which no run executes yet.
+    assert!(run(&squad("char_4027_heyak", 2, None)).is_ok());
+    let (mut b, id) = spot();
+    let at = b.attack_range_tiles(id, false)[0].center();
+    let error = Log::load::<()>(|log| {
+        let rule = crate::read::Rule::Data("bad range");
+        Err(log.refuse("test".as_ref(), "_modes[1]", rule))
+    });
+    let refusal = crate::entity::Refusal(error.unwrap_err().into());
+    Arc::make_mut(&mut b.unit_mut(id).combat).modes[1].refusal = Some(refusal);
+    assert!(b.attack_contains(id, at, false));
+    assert!(b.game().unwrap().checked_result().is_ok());
+    b.skill_mut(id).display = None;
+    let u = b.unit_mut(id);
+    Arc::make_mut(&mut u.combat).modes[u.mode].display = None;
+    u.modes[u.mode].trigger = None;
+    assert!(!b.attack_contains(id, at, false));
+    let error = b.game().unwrap().checked_result().unwrap_err();
+    assert!(matches!(error, BattleError::Mode(error) if error.mode == 1));
+}
+
 #[test]
 fn agoat2_squad() {
     let run = run(&squad("char_1016_agoat2", 0, None)).unwrap();

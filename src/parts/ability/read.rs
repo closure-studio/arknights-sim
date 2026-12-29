@@ -685,14 +685,18 @@ fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ra
         kind: kind?,
     })
 }
-fn refresh_target(r: &mut Row<'_>) -> Result<Option<attack::Refresh>> {
+fn refresh_target(r: &mut Row<'_>, splash: bool) -> Result<Option<attack::Refresh>> {
     let field = "_refreshInputTargetTrigger";
-    if !r.truth("_refreshInputTargetOnCheckSpell")? {
+    let enabled = r.truth("_refreshInputTargetOnCheckSpell")?;
+    // 301DBA0: the splash attack resets its explicit trigger even when it won't search.
+    if !enabled && !splash {
         r.ignore(Unused::Native, &[field]);
         return Ok(None);
     }
-    let trigger = r.trigger(field)?.map(attack::Refresh::Trigger);
-    Ok(Some(trigger.unwrap_or(attack::Refresh::Current)))
+    Ok(Some(attack::Refresh {
+        enabled,
+        trigger: r.trigger(field)?,
+    }))
 }
 fn repeated(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<attack::MultiAttack> {
     Ok(attack::MultiAttack {
@@ -817,8 +821,6 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
     passive(r)?;
-    // Only a MultiFunnelRemoteAttack and its projectiles ask for it (30F6BEC).
-    r.flags(Abilities, &[("_useFunnelSearchNameAsDataKey", 0)]);
     for key in ["init_atk_scale", "delta_atk_scale", "max_atk_scale"] {
         r.check_fp_override(key)?;
     }
@@ -827,6 +829,7 @@ pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
         delta: r.fp_number("_deltaAtkScale")?,
         most: r.fp_number("_maxAtkScale")?,
         stacks: r.whole("_maxStackCnt")?,
+        by_name: r.truth("_useFunnelSearchNameAsDataKey")?,
         volley: r.truth("_normalAttackMultiFunnelsButSingleAbility")?,
     }))
 }
@@ -1382,7 +1385,7 @@ pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
     let split = r.truth("_splitDamage")?;
     let attack = attack::MultiAttack {
-        refresh_target: refresh_target(r)?,
+        refresh_target: refresh_target(r, false)?,
         ..repeated(r, melee, false)?
     };
     if !split {
@@ -1406,7 +1409,7 @@ pub(in crate::parts) fn multi_splash(r: &mut Row<'_>) -> Result<Class> {
     r.flags(Abilities, &[("_splitDamage", 0)]);
     Ok(Arc::new(attack::MultiSplash {
         base: repeated(r, |r| splash(r, false), false)?,
-        refresh_target: refresh_target(r)?,
+        refresh_target: refresh_target(r, true)?,
     }))
 }
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
@@ -1929,6 +1932,42 @@ pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
     // a node that no part is registered for.
     r.ignore(Unused::Native, &["_useExtraActiveCntAbility"]);
     Ok(Arc::new(funnel::Funnels(shooter(r, Ok(ranged::Plain))?)))
+}
+pub(in crate::parts) fn remote(r: &mut Row<'_>) -> Result<Class> {
+    r.flags(
+        Abilities,
+        &[
+            ("_useExtraActiveCntAbility", 0),
+            ("_alwaysUseFunnelSelector", 0),
+        ],
+    );
+    r.add_children("_funnelActions")?;
+    Ok(Arc::new(funnel::remote::Remote {
+        base: funnel::Funnels(shooter(r, Ok(ranged::Plain))?),
+    }))
+}
+/// 3126650 / 3127048: only create, pause and release effects; no random selection.
+pub(in crate::parts) fn funnel_effect(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_useIdleBackEffect",
+            "_idleEffect",
+            "_idleBackEffect",
+            "_disappearEffect",
+            "_appearEffect",
+            "_useOverloadEffect",
+            "_setActiveFalseWhenPause",
+            "_overloadIdleEffect",
+        ],
+    );
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+/// 313F4F4 only plays the configured sound at the owner's position.
+pub(in crate::parts) fn audio_event(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.event("_triggerEvent")?;
+    r.ignore(Unused::Battle, &["_audioSubSignal", "_onlyRunOnce"]);
+    Ok(Arc::new(effect::Shown { random: 0 }))
 }
 pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(run::Emitter {

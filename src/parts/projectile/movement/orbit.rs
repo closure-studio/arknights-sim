@@ -107,7 +107,10 @@ impl Moving for Orbit {
             step
         };
         // 9C9F354 / 2EF1D74: each transform read goes through localPosition again.
-        let offset = rotate_z(half_angle(degrees), difference(b.shot_world_position(id), at));
+        let offset = rotate_z(
+            half_angle(degrees),
+            difference(b.shot_world_position(id), at),
+        );
         b.set_shot_world_position(id, std::array::from_fn(|i| at[i] + offset[i]));
         if self.moving.is_some() {
             c.own_mut(b).direction = difference(b.shot_world_position(id), at);
