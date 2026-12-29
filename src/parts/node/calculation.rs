@@ -7,12 +7,19 @@ use crate::engine::{
 use crate::read::{Fields, Object, Result, Rule::Data};
 
 type Node = Result<Box<dyn ActionNode>>;
+#[derive(Clone, Copy, Debug)]
+enum HpRecord {
+    Ratio,
+    Current,
+    Max,
+}
 #[derive(Debug)]
 enum Op {
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
     Hp(Target, String),
+    RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
     Attribute(Target, String, Attribute, bool, Option<String>),
     Add {
@@ -120,6 +127,23 @@ pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Hp(
         target(o, "_targetType")?,
         o.word("_blackboardKey")?.unwrap_or_default(),
+    )))
+}
+pub(in crate::parts) fn record_hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::RecordHp(
+        target(o, "_ownerType")?,
+        o.word("_recordKey")?,
+        one_of(
+            o,
+            "_recordType",
+            &[
+                ("hpRatio", HpRecord::Ratio),
+                ("hp", HpRecord::Current),
+                ("maxHp", HpRecord::Max),
+            ],
+            Data("require hpRatio, hp or maxHp"),
+        )?,
+        o.bool("_needOffset")?,
     )))
 }
 #[derive(Debug)]
@@ -306,6 +330,29 @@ impl ActionNode for Op {
                     return false;
                 };
                 let value = crate::parts::target::sort::hp_ratio(b, id);
+                b.write(src, key, Value::Number(value.as_float()));
+                true
+            }
+            // 3331E78: a Unit need not be alive. Offset the selected FP before Assign.
+            Self::RecordHp(who, key, kind, offset) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let Some(unit) = b.any_unit(id) else {
+                    return false;
+                };
+                let Some(key) = key else { return true };
+                if src.is_none() {
+                    return false;
+                }
+                let mut value = match kind {
+                    HpRecord::Ratio => crate::parts::target::sort::hp_ratio(b, id),
+                    HpRecord::Current => unit.hp,
+                    HpRecord::Max => unit.max_hp(),
+                };
+                if *offset {
+                    value = value + b.fp(src, "hp_ratio_offset", 0.);
+                }
                 b.write(src, key, Value::Number(value.as_float()));
                 true
             }
