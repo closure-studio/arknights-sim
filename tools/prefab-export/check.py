@@ -20,6 +20,9 @@ HEX8 = re.compile(r'[0-9a-f]{8}')
 # Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C, 3399A70, 339A5C4
 COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
             'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf'}
+# The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
+# ProjectileEffect 33B7CEC: a rotation; a random angle or a delay is refused when it is exported.
+ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect'}
 
 
 def fnv1a64(data):
@@ -196,8 +199,8 @@ class Check:
             scripts, children = row['scripts'], row['children']
             expect(key and isinstance(children, list) and all(k in rows for k in children)
                    and bool(children) == ('OnPlayEmitter' in scripts)
-                   and scripts.count('ParticleEffect') + scripts.count('EmptyEffect') == 1
-                   and set(scripts) <= COSMETIC | {'ParticleEffect', 'EmptyEffect', 'FollowMountPoint', 'OnPlayEmitter', 'OnPlayAudioPlayer'},
+                   and sum(s in ROOTS for s in scripts) == 1
+                   and set(scripts) <= COSMETIC | ROOTS | {'FollowMountPoint', 'OnPlayEmitter', 'OnPlayAudioPlayer'},
                    f'actions: unverified component or missing child of {key}')
         TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
 

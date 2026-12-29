@@ -16,10 +16,11 @@ use crate::stage::{
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
-static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+pub(super) static DATA: LazyLock<GameData> =
+    LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
 
 /// The prefabs, with the effects that these environments show and that effect_index.json does not know yet.
-static INPUTS: LazyLock<PrefabData> = LazyLock::new(|| {
+pub(super) static INPUTS: LazyLock<PrefabData> = LazyLock::new(|| {
     use crate::parts::effect::Index;
     let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
     let file = Path::new("prefab_data/actions/effect_index.json");
@@ -29,6 +30,7 @@ static INPUTS: LazyLock<PrefabData> = LazyLock::new(|| {
         "trap_134_End_01",
         "mapeff_v042_vapour_hit_white_01",
         "mapeff_v042_vapour_hit_pink_01",
+        "trap_sglink_start",
     ] {
         effects.entry(key).or_insert(Value::Null);
     }
@@ -56,9 +58,7 @@ pub(super) fn managers(key: &str, board: &[(&str, V)]) -> Loaded {
             bb: &bb,
         };
         let own = scripts.iter().filter_map(|script| {
-            // The gems are not registered yet.
-            let gems = (script.name == "Act35SideBattleManager").then_some(gems::gems as _);
-            let read = crate::parts::find(ENV_MANAGERS, &script.name).or(gems)?;
+            let read = crate::parts::find(ENV_MANAGERS, &script.name)?;
             Some((script, read))
         });
         every(own.map(|(script, read)| {

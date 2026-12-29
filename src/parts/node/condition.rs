@@ -836,7 +836,6 @@ impl ActionNode for Condition {
             Self::CharacterOrTokenOrTrap(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id)),
-            // 32CD918: searchName has already resolved the alias in the prefab reader.
             // 3255744: count live entries in this cast, including duplicates.
             Self::ValidTargets(cmp) => {
                 let Some(targets) = s
@@ -852,6 +851,7 @@ impl ActionNode for Condition {
                     .count();
                 cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.))
             }
+            // 32CD918: searchName has already resolved the alias in the prefab reader.
             Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
                 let m = &b.ability(a).meta;
                 let actual = if *search { &m.name } else { &m.object_name };

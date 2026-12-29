@@ -11,7 +11,10 @@ fn yukari_can_give_levitate_from_a_shot_without_a_parent_buff() {
     let data = Shipped::open()
         .projectile("projectile_chr_yukari_s1_final")
         .unwrap();
-    let (mut b, id, _, mut s) = owner();
+    let loaded = templates(&["empty"], &Blackboard::default()).unwrap();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(loaded));
+    let mut s = b.snapshot();
+    s.source = Some(id);
     let to = moving_enemy(&mut b);
     let attack = b.unit(id).modes[b.unit(id).mode].attack.clone().unwrap();
     let p = b
@@ -107,7 +110,8 @@ fn cjgtow_picks_the_branch_phase_even_if_the_index_misses() {
     let action = read_action(Field::root(&log, file, &phase["actions"][0])).unwrap();
     let index = action.route_index as usize;
     let (mut b, _, _) = edited_neighbours(|run| {
-        run.stage.routes.extra = run.stage.routes.level.clone();
+        let route = run.stage.routes.level.iter().flatten().next().unwrap();
+        run.stage.routes.extra = vec![Some(route.clone()); index + 1];
         run.stage.branches.insert(
             key.into(),
             vec![Fragment {
@@ -120,6 +124,14 @@ fn cjgtow_picks_the_branch_phase_even_if_the_index_misses() {
         "trap_cjgtow_show_cursor",
         "ShowRoutePreviewCursor",
         "_showType",
+    );
+    let mut unknown = Blackboard::default();
+    unknown.put("effect", V::String("missing_preview_effect".into()));
+    let refused = templates(&["trap_cjgtow_show_cursor"], &unknown)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("_overridePreviewEffect") && refused.contains("missing_preview_effect")
     );
     let expected = b.stage().routes.extra[index].clone().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));

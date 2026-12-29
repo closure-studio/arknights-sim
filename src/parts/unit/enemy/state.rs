@@ -93,6 +93,11 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             let delay = battle.enemy(id).prefab.birth_delay(starts);
             let delay = if delay <= EPS { 0. } else { delay };
             battle.enemy_mut(id).born_remaining = Fp::from_float(delay);
+            // _PlayAnimation 2B90B00: a clip of its own takes exactly that long.
+            if delay > 0. {
+                let seconds = battle.clip_time(id, "Born").map_or(delay, |t| t.0);
+                battle.play_at_speed(id, "Born", seconds / delay);
+            }
         }
         // 2B919B4.
         EnemyState::Move | EnemyState::Dialog => {

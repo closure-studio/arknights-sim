@@ -94,13 +94,20 @@ pub(in crate::parts) fn turn(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         o.ignore(Unused::Native, &["_directionKey"]);
         (None, cardinal(o, source.is_some())?)
     };
+    let face_only = o.bool("_onlyChangeFace")?;
+    let include_face = if face_only {
+        o.ignore(Unused::Native, &["_includeFace"]);
+        false
+    } else {
+        o.bool("_includeFace")?
+    };
     Ok(Box::new(Spatial::Turn {
         who: target(o, "_targetType")?,
         key,
         fallback,
         source,
-        face_only: o.bool("_onlyChangeFace")?,
-        include_face: o.bool("_includeFace")?,
+        face_only,
+        include_face,
         force: o.bool("_force")?,
     }))
 }

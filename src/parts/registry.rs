@@ -55,6 +55,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("PollutedAreaManager", env::pollute::pollution),
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
+    ("Act35SideBattleManager", env::gems::gems),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
