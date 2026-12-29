@@ -187,6 +187,15 @@ impl BuffState {
             finishing: Call::default(),
         }
     }
+    /// 274133C, including the mask test of 32CF4F4.
+    pub fn resistance(&self, flag: Flag) -> Option<Fp> {
+        let value = *self.resistances.get(&flag)?;
+        Some(if self.enabled {
+            value * Fp::from(self.stack)
+        } else {
+            Fp::from(0)
+        })
+    }
     /// Buff.get_triggerInterval 273DD44: the first wait only changes the remaining time.
     pub(crate) fn trigger_interval(&self) -> Fp {
         self.timer.period()
@@ -373,12 +382,8 @@ impl Buffs {
     /// Attributes.GetAbnormalResistance 2700A14: the sum over those that act. Native keeps it until one of them
     /// changes, which leaves nothing to see.
     pub fn resistance(&self, flag: Flag) -> Fp {
-        let own = |buff: &BuffState| {
-            let own = buff.resistances.get(&flag).copied();
-            own.map(|own| own * Fp::from(buff.stack))
-        };
         self.iter()
-            .filter_map(own)
+            .filter_map(|buff| buff.resistance(flag))
             .fold(Fp::from(0), |sum, own| sum + own)
     }
     /// Buff.TryUpdateAbnormalResistance 274145C.
@@ -823,6 +828,11 @@ impl Buffs {
     pub fn can_trigger(&self, uid: u32, force: bool) -> bool {
         let left = |buff: &BuffState| buff.triggers != 0;
         self.acts(uid) && (force || self.objects.get(&uid).is_some_and(left))
+    }
+    pub fn restart_timer(&mut self, uid: u32, period: Fp) {
+        if let Some(buff) = self.objects.get_mut(&uid) {
+            buff.timer = PrecisePeriodicTimer::new(period);
+        }
     }
     /// Buff._ResetTriggerTimer 27416A4: its next update triggers it.
     pub fn reset_timer(&mut self, uid: u32) {

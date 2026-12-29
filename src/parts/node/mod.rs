@@ -22,6 +22,7 @@ pub(crate) mod level;
 pub(super) mod live;
 pub(super) mod log;
 pub(super) mod modifier;
+pub(super) mod palsy;
 pub(super) mod player;
 pub(super) mod projectile;
 pub(super) mod query;
@@ -230,6 +231,8 @@ pub(crate) struct Templates<'a> {
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
+    /// A target of another unit's buff is known only after assembling both sides.
+    pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
     pub read: BTreeMap<String, BuffTemplate>,
@@ -255,6 +258,7 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            recipient_modes: BTreeMap::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
         }
@@ -396,6 +400,7 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            recipient_modes: BTreeMap::new(),
             read: BTreeMap::new(),
             breaks: self.breaks.clone(),
             ..*self
@@ -428,6 +433,7 @@ impl<'a> Templates<'a> {
         }
         self.shots.extend(pending.shots);
         self.modes.extend(pending.modes);
+        self.recipient_modes.extend(pending.recipient_modes);
         self.environments.extend(pending.environments);
         Ok(())
     }

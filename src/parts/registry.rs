@@ -22,6 +22,7 @@ use super::node::modifier::{
     aoe_damage, atk_scale_up, block_damage, check_key, consume, damage_scale, evade, heal,
     is_consumer, modify_sp,
 };
+use super::node::palsy;
 use super::node::player::{
     add_temp_life_point, modify_character_limit, modify_cost, modify_life_point, modify_max_cost,
 };
@@ -398,6 +399,12 @@ nodes! {
     ("CheckAbnormalFlags",super::node::condition::flags),
     ("CheckAbnormalImmune",super::node::condition::immune),
     ("FilterAbilityFamily",super::node::condition::family),
+    ("FilterByAbilityFinishReason", palsy::finish_reason),
+    ("FilterByAbilityIgnorePalsyInterrupt", palsy::ignores_palsy),
+    ("CheckMainBuffId", palsy::main_buff),
+    ("CheckAbnormalResistance", palsy::resistance),
+    ("CheckBuffAbnormalResistance", palsy::buff_resistance),
+    ("DiceByBuffKeys", palsy::dice),
     ("CheckSkillIndex",super::node::condition::skill_index),
     ("CheckHasSp",super::node::condition::has_sp),
     ("CheckUnitInAttackState",super::node::condition::attack_state),
@@ -606,6 +613,10 @@ nodes! {
     ("TriggerAbilityUseSelector", super::node::unit::trigger_selected),
     ("TriggerAbility", trigger_ability),
     ("TriggerBuffsByKeys", trigger_buffs),
+    ("TriggerBuff", palsy::trigger_buff),
+    ("PalsyBuffAdd", palsy::add),
+    ("TriggerPalsy", palsy::trigger),
+    ("UpdatePalsyDecayInterval", palsy::decay),
     ("UpdateAbnormalResistanceModifier", set_resistance),
     ("ModifyAttributeRawDataByEntity",super::node::change::copy_raw),
     ("UpdateAttributeRawData", overwrite_raw),

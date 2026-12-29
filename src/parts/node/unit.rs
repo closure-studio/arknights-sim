@@ -109,19 +109,37 @@ pub(in crate::parts) fn switch_mode(
         node.get("_modeIndex")?,
     );
     let (restart, default, from_board) = (restart?, default?, from_board?);
-    // Only its own operator has modes that loading has read.
+    let target = target?;
     if !site.to.own {
-        let rule = "require a buff on the operator itself";
-        return Err(node.reject("$type", Abilities(rule)));
+        use crate::engine::BuffEvent::{BuffFinish, BuffStart};
+        if target != ActionTargetType::Target || !matches!(site.event, BuffStart | BuffFinish) {
+            return Err(node.reject(
+                "_targetType",
+                Abilities("require TARGET on buff start or finish for a recipient switch"),
+            ));
+        }
+        if from_board && !default {
+            return Err(node.reject(
+                "_loadModeFromBlackboard",
+                Abilities("require a literal recipient mode"),
+            ));
+        }
     }
     let own = index.int()?;
     if !default && !from_board {
         if let Ok(mode) = usize::try_from(own) {
-            site.t.modes.push((index.path, mode));
+            if site.to.own {
+                site.t.modes.push((index.path, mode));
+            } else {
+                site.t
+                    .recipient_modes
+                    .entry(mode)
+                    .or_insert_with(|| (index.file.to_path_buf(), index.path));
+            }
         }
     }
     Ok(Box::new(SwitchMode {
-        target: target?,
+        target,
         index: own,
         from_board,
         default,

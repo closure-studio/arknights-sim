@@ -825,8 +825,8 @@ pub(super) fn fighters(
             Ok(data)
         },
     );
-    let squad = squad.collect();
-    let enemies = enemies
+    let squad: Vec<_> = squad.collect();
+    let enemies: Vec<_> = enemies
         .iter()
         .map(|entry| {
             let mut spec = loader.enemy(entry)?;
@@ -847,6 +847,16 @@ pub(super) fn fighters(
             Ok(spec)
         })
         .collect();
+    for (&mode, (file, path)) in &loader.templates.recipient_modes {
+        let allies = squad.iter().flatten().map(|d| &d.combat);
+        let foes = enemies.iter().flatten().map(|d| &d.combat);
+        for combat in allies.chain(foes) {
+            // Unit.SwitchMode 2BC7A30 ignores an index the recipient does not have.
+            if mode < combat.modes.len() {
+                executes(log, combat, mode, path, file)?;
+            }
+        }
+    }
     let Templates {
         environments,
         read,

@@ -502,7 +502,7 @@ impl BattleController {
     }
 
     /// Buff.OnTrigger 2741800.
-    pub(super) fn trigger_buff(&mut self, buff: BuffId) {
+    pub(crate) fn trigger_buff(&mut self, buff: BuffId) {
         if !self.unit_mut(buff.target).buffs.begin_trigger(buff.uid) {
             return;
         }

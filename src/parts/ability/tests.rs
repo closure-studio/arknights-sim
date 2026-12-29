@@ -791,6 +791,43 @@ fn a_heal_takes_its_scale_from_the_trait() {
 }
 
 #[test]
+fn bell_aura_switches_only_the_marked_recipient_and_restores_it_on_leave() {
+    use crate::engine::scheduler::MAIN;
+    use crate::stage::GridPosition;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let run = Run::load(&data, "act18d3_ex01", &prefabs, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    // Spawn outside both auras, then deliver the same two contacts with and without the mark.
+    let route = b.stage().routes.level[2].clone().unwrap();
+    let robot = b
+        .spawn_with_route(MAIN, "enemy_1155_dsrobt", route, &Default::default())
+        .unwrap();
+    frames(&mut b, 2);
+    let bell = b.bottom(GridPosition { row: 4, col: 4 }).unwrap();
+    let aura = b.named_ability(bell, "ActiveUpAura").unwrap();
+    let key = "bell_t_2[active]";
+    assert_eq!(b.unit(robot).mode, 0);
+    let mut unmarked = b.clone();
+    assert!(unmarked.remove_buff_by_key(robot, "bell_active[mark]"));
+    unmarked.contact(&aura, robot, true);
+    assert_eq!(unmarked.unit(robot).mode, 0);
+    assert_eq!(buffs(&unmarked, bell, key), 0);
+    b.contact(&aura, robot, true);
+    b.contact(&aura, robot, true);
+    assert_eq!(b.unit(robot).mode, 1);
+    assert_eq!(b.unit(bell).mode, 0);
+    assert_eq!(buffs(&b, bell, key), 1);
+    b.contact(&aura, robot, false);
+    // 274199C only marks the aura. Its ON_BUFF_FINISH runs at 2744500.
+    assert_eq!(b.unit(robot).mode, 1);
+    b.finish_buffs(robot);
+    assert_eq!(b.unit(robot).mode, 0);
+    assert_eq!(buffs(&b, bell, key), 0);
+}
+
+#[test]
 fn bslime_hit_uses_the_last_handout_only_when_the_source_is_gone() {
     use crate::engine::action::FROM_PROJECTILE;
     use crate::engine::context::AttackInfo;
