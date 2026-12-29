@@ -6,6 +6,32 @@ use crate::stage::{GameData, PrefabData};
 use serde_json::json;
 use std::path::Path;
 
+/// 2696D54: a zero scale unlocks the Unity coroutine just as a positive one does.
+#[test]
+fn a_locked_highland_attack_needs_no_unity_clock() {
+    use crate::engine::BlackboardValue;
+    use crate::stage::AssetKind::Character;
+    let shipped = crate::stage::prefab::shipped::Shipped::open();
+    let read = |board: &Blackboard| {
+        shipped.ability_on(
+            Character,
+            "char_1051_headb2",
+            "MeleeAttackWithSplashDmg",
+            board,
+        )
+    };
+    read(&Blackboard::default()).unwrap();
+    let mut board = Blackboard::default();
+    board.put("splash_atk_scale", BlackboardValue::Number(0.));
+    let refusal = read(&board).err().unwrap().to_string();
+    assert!(
+        refusal.contains("Headb2AttackHighlandAOE")
+            && refusal.contains("_intervalTime")
+            && refusal.contains("Unity FixedUpdate"),
+        "{refusal}"
+    );
+}
+
 #[test]
 fn shipped_component_readers() {
     let p = &PrefabData::open(Path::new("prefab_data")).unwrap();
@@ -574,23 +600,25 @@ fn shipped_component_readers() {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(classes, expected);
-        } else if let Some((_, missing)) = [
+        } else if name == "MultiMeleeAttackWithSplashDmg" {
+            let refusal = result.unwrap_err().to_string();
+            assert!(
+                refusal
+                    .lines()
+                    .all(|line| line.contains("Headb2S3HighlandAOE")
+                        && line.contains("_firstIntervalTime")
+                        && line.contains("Unity FixedUpdate")),
+                "{refusal}"
+            );
+        } else if name == "MultiFunnelsNormalAttack" {
             // One beside each funnel.
-            (
-                "MultiFunnelsNormalAttack",
-                "Torappu.Battle.Abilities.FunnelEffectEmitter",
-            ),
-            ("MultiMeleeAttackWithSplashDmg", "AddAbilityBlackboard"),
-        ]
-        .iter()
-        .find(|(user, _)| *user == name)
-        {
+            let missing = "Torappu.Battle.Abilities.FunnelEffectEmitter";
             let refusal = result.unwrap_err();
             let mut classes = refusal.failures().iter().map(|e| match e {
                 crate::read::Failure::Unregistered { class, .. } => class.as_str(),
                 _ => panic!("{e}"),
             });
-            assert!(classes.all(|class| class == *missing), "{refusal}");
+            assert!(classes.all(|class| class == missing), "{refusal}");
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(

@@ -618,6 +618,7 @@ nodes! {
     ("AssignAttributeAsDynamicVarToBB", super::node::values::dynamic),
     ("RandomSetter", super::node::values::random),
     ("EnsureBlackboardDefaultValue", super::node::values::defaults),
+    ("AddAbilityBlackboard", super::node::ability_board::read),
     ("ModifyAbilityBlackboard", super::node::values::modify),
     ("ResetAbilityAtkScale", super::node::values::reset_scale),
     ("RemainingRatioToAttributeModifier", super::node::values::remaining),
