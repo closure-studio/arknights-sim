@@ -626,30 +626,37 @@ fn a_shot_that_goes_with_its_source_hits_only_by_force() {
     }
 }
 
-/// Everybody who is there in one step enters by the UID, stays by the UID, and leaves once.
+/// Trigger callbacks follow the pair table, before TrigOrQueueFixedPtrEvent orders hits by UID.
 #[test]
 fn a_contact_begins_once_goes_on_and_ends_once() {
     let log = Log::default();
     let parts = vec![Arc::new(Feels(log.clone(), round(0.3))) as Arc<dyn ProjectilePart>];
     let shot = Arc::new(made("test", piercing(60.), parts));
     let (mut b, a, [one, two, three]) = field(shot.clone());
-    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([9., 2., 0.]));
+    assert!(b.places.root(one).unwrap().index < b.places.root(two).unwrap().index);
     // The later one stands nearer.
     for (enemy, x) in [(one, 3.2), (two, 3.), (three, 5.)] {
         b.set_position(enemy, (x, 2.));
     }
-    b.shot_mut(id).position = [3., 2., 0.];
-    log.take();
-    let [one, two] = [one, two].map(|id| b.instance_uid(id));
-    let step = |b: &mut BattleController| {
-        run_for(b, 1);
-        log.take()
-    };
-    assert_eq!(step(&mut b), format!("{one}+ {two}+"));
-    assert_eq!(step(&mut b), format!("{one}= {two}="));
-    b.shot_mut(id).position = [3.9, 2., 0.];
-    assert_eq!(step(&mut b), format!("{one}- {two}-"));
-    assert_eq!(step(&mut b), "");
+    // 58CB64: the old range contacts leave holes for the two new contacts, last first.
+    // If they go a step earlier, the new contacts keep their original leaf order.
+    let mut settled = b.clone();
+    settled.enter_contacts();
+    for (mut b, order) in [(b, [two, one]), (settled, [one, two])] {
+        let id = fire_at(&mut b, &a, &shot, Aim::Fixed([9., 2., 0.]));
+        b.shot_mut(id).position = [3., 2., 0.];
+        log.take();
+        let [first, second] = order.map(|id| b.instance_uid(id));
+        let step = |b: &mut BattleController| {
+            run_for(b, 1);
+            log.take()
+        };
+        assert_eq!(step(&mut b), format!("{first}+ {second}+"));
+        assert_eq!(step(&mut b), format!("{first}= {second}="));
+        b.shot_mut(id).position = [3.9, 2., 0.];
+        assert_eq!(step(&mut b), format!("{first}- {second}-"));
+        assert_eq!(step(&mut b), "");
+    }
 }
 
 /// `_waitForAnimEndWhenProjectileInvalid`: up to what is left of the cast, and at least
