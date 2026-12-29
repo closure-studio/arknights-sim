@@ -259,7 +259,7 @@ pub(crate) struct Templates<'a> {
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
     pub read: BTreeMap<String, BuffTemplate>,
-    /// By key: every buff of a break that a node can bring about.
+    /// BuffDB entries indexed by key at run time, for element breaks and board-selected grants.
     pub breaks: BTreeMap<String, Arc<BuffData>>,
 }
 
@@ -511,6 +511,7 @@ fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>
     let class = node.get("$type")?;
     let short = node_name(class.string()?);
     let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
+    buff::check_key_write(&node, short)?;
     let read = read(&mut node, site)?;
     node.close();
     Ok(read)
