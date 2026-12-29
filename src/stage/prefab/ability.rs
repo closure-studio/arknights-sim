@@ -9,7 +9,8 @@ use crate::entity::{
     SelectorId, TriggerId,
 };
 use crate::parts::ability::group;
-use crate::parts::ability::listener::{Conveyor, LISTENERS};
+use crate::parts::ability::listener::gift::GIVERS;
+use crate::parts::ability::listener::{LISTENERS, Part};
 use crate::parts::ability::read::AbilityRow;
 use crate::parts::ability::read::Entry::{Buff, Plain, Scaled};
 use crate::parts::checker::Checker;
@@ -64,7 +65,10 @@ pub(in crate::stage) fn registered(name: &str) -> bool {
     find(ABILITIES, name).is_some()
         || find(BEHAVIOURS, name).is_some()
         || find(CHECKERS, name).is_some()
-        || find(LISTENERS, name).is_some()
+        || listens(name)
+}
+fn listens(name: &str) -> bool {
+    find(LISTENERS, name).is_some() || find(GIVERS, name).is_some()
 }
 fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
@@ -346,10 +350,7 @@ impl Components {
             ) {
                 continue;
             }
-            if find(CHECKERS, name).is_some()
-                || find(ABILITIES, name).is_some()
-                || find(LISTENERS, name).is_some()
-            {
+            if find(CHECKERS, name).is_some() || find(ABILITIES, name).is_some() || listens(name) {
                 continue;
             }
             let Some(read) = find(BEHAVIOURS, name) else {
@@ -614,6 +615,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                             | "AuraAbilityRealCheck"
                             | "RandomAuraAbility"
                             | "BuffToCastTargets"
+                            | "BuffToCharacterTileListener"
                     )
                 );
         self.resolved(name, buffs, own)
@@ -694,21 +696,34 @@ impl AbilityRow for Row<'_, '_, '_> {
         let selector = super::search::selector(f, h, Some(component.id), true)?;
         Ok(Some(selector.set_up(self.sources.searches)))
     }
-    fn listeners(&self) -> Checked<Vec<Conveyor>> {
+    fn listeners(&mut self) -> Checked<Vec<Arc<dyn Part>>> {
         let h = self.sources.hierarchy;
         let mut parts = vec![];
         for c in h.components.values().filter(|c| c.owner == self.c.owner) {
-            let Some(read) = class(c).and_then(|k| find(LISTENERS, k)) else {
+            let Some(name) = class(c).filter(|name| listens(name)) else {
                 continue;
             };
             let f = &self.f.below(&format!("{}[{}].", c.name, c.id));
-            let check = validator(f, h, &c.data, "_targetValidator", self.sources.user)?;
-            parts.push(read(&mut Raw(f, &c.data), check)?);
+            parts.push(if let Some(read) = find(GIVERS, name) {
+                read(&mut Row {
+                    c,
+                    f,
+                    sources: self.sources,
+                    graph: self.graph,
+                    ability: self.ability,
+                    children: Vec::new(),
+                    passive: Arc::default(),
+                    touches: false,
+                })?
+            } else {
+                let check = validator(f, h, &c.data, "_targetValidator", self.sources.user)?;
+                find(LISTENERS, name).expect("it is in one of them")(&mut Raw(f, &c.data), check)?
+            });
             c.data.close(f);
         }
         Ok(parts)
     }
-    fn check_effect(&self, key: &str) -> Checked<()> {
+    fn check_effect(&self, name: &str, key: &str) -> Checked<()> {
         if self
             .sources
             .prefabs
@@ -718,10 +733,9 @@ impl AbilityRow for Row<'_, '_, '_> {
         {
             Ok(())
         } else {
-            Err(self.f.reject(
-                &format!("_effectSettings.{key}"),
-                Data("require effect_index.json"),
-            ))
+            Err(self
+                .f
+                .reject(&format!("{name}.{key}"), Data("require effect_index.json")))
         }
     }
     fn checker(&mut self, name: &'static str) -> Checked<Arc<dyn Checker>> {

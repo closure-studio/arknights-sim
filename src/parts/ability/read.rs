@@ -1,6 +1,8 @@
 //! Reads the abilities, their behaviours and the checkers of a toggle. What only the prefab knows they ask an
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
+use super::listener::lease::Lease;
+use super::listener::{Attach, Part, Setting};
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
     action, attack, aura, buff, fallen, funnel, group, heal, passive, projectile_aura, stack,
@@ -68,8 +70,9 @@ pub(crate) trait AbilityRow: Fields {
     /// The selector of tiles that `name` refers to.
     fn tiles(&mut self, name: &'static str) -> Result<Option<SelectorId>>;
     fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
-    fn listeners(&self) -> Result<Vec<super::listener::Conveyor>>;
-    fn check_effect(&self, key: &str) -> Result<()>;
+    fn listeners(&mut self) -> Result<Vec<Arc<dyn Part>>>;
+    /// That there is an effect `key`, which the field `name` has.
+    fn check_effect(&self, name: &str, key: &str) -> Result<()>;
     /// Reads all fields of the component that `name` refers to.
     fn refers(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
     /// Gives it the buffs that it has while it is attached.
@@ -405,10 +408,8 @@ fn tile_action(r: &mut Row<'_>) -> Result<tile::Action> {
         actions: r.actions("_actions")?,
     })
 }
-pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
-    use super::listener::{Attach, Setting};
+fn attach(r: &mut Row<'_>) -> Result<Attach> {
     let base = r.animated()?;
-    let force = base.force_face;
     let mut settings = vec![];
     r.each("_effectSettings", &mut |o| {
         let setting = Setting {
@@ -424,7 +425,7 @@ pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
     for s in &settings {
         for key in [&s.key, &s.start, &s.end] {
             if !key.is_empty() {
-                r.check_effect(key)?;
+                r.check_effect("_effectSettings", key)?;
             }
         }
     }
@@ -439,7 +440,7 @@ pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
     let fixed_target = r.truth("_fixCastToTarget")?;
     let fixed_direct = r.truth("_fixCastDirectly")?;
     let clear = r.truth("_fixClearOnEnd")? && (fixed_target || fixed_direct);
-    let part = Attach {
+    Ok(Attach {
         base,
         fixed_target,
         fixed_direct,
@@ -449,8 +450,34 @@ pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
         duration: r.real("_duration")?,
         duration_key: r.word("_durationBlackboardKey")?.unwrap_or_default(),
         guard: r.truth("_dontCreateNewEffectWhenCastedTimesSame")?,
+    })
+}
+pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
+    let part = attach(r)?;
+    tiles(r, part.base.force_face, part)
+}
+pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
+    let base = attach(r)?;
+    let effect = r.text("_effectKey")?;
+    if !effect.is_empty() {
+        r.check_effect("_effectKey", &effect)?;
+        // Natively the leases and the settings each hold an effect for themselves.
+        r.check(
+            base.settings.iter().all(|setting| setting.key != effect),
+            "_effectKey",
+            Abilities("require another effect than those of _effectSettings"),
+        );
+    }
+    let part = Lease {
+        effect,
+        duration: r.fp_number("_leaseDuration")?,
+        duration_key: r.text("_durationKey")?,
+        capacity: r.whole("_capacity")?,
+        capacity_key: r.text("_capacityKey")?,
+        rejects: r.truth("_rejectNewWhenFull")?,
+        base,
     };
-    tiles(r, force, part)
+    tiles(r, part.base.base.force_face, part)
 }
 pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
