@@ -1346,6 +1346,19 @@ pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.heal(false)?))
 }
+pub(in crate::parts) fn multi_melee_heal(r: &mut Row<'_>) -> Result<Class> {
+    let additional = r.whole("_additionalTimes")?;
+    r.check(
+        additional < i32::MAX,
+        "_additionalTimes",
+        Data("require a representable spell count"),
+    );
+    Ok(Arc::new(heal::MultiMeleeHeal {
+        base: r.heal(false)?,
+        additional,
+        delta: r.fp_number("_triggerDelta")?,
+    }))
+}
 pub(in crate::parts) fn ranged_heal(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(heal::RangedHeal {
         base: r.heal(true)?,

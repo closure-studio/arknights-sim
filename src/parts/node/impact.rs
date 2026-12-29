@@ -1,4 +1,6 @@
 //! Conditions and assignments that run inside a modifier or an elemental break.
+pub(in crate::parts) mod weak;
+
 use super::{Site, one_of, optional_key, target};
 use crate::engine::{
     BattleController,

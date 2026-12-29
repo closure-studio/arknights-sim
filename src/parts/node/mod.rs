@@ -31,6 +31,7 @@ pub(super) mod palsy;
 pub(super) mod player;
 pub(super) mod projectile;
 pub(super) mod query;
+pub(super) mod r3_w3;
 pub(super) mod respawn;
 pub(super) mod schedule;
 pub(super) mod signals;

@@ -583,6 +583,15 @@ pub(in crate::parts) fn extra_target(f: &mut dyn Fields) -> Result<Arc<dyn Selec
 }
 
 impl SelectorClass for Plain {
+    // AdvancedSelector inherits TargetSelector.ValidateTile (2B26288), not its unit filter.
+    fn validates_tile(
+        &self,
+        _: &BattleController,
+        _: &Selector,
+        _: crate::stage::GridPosition,
+    ) -> bool {
+        true
+    }
     fn can_exclude(&self) -> bool {
         true
     }

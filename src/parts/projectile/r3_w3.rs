@@ -41,6 +41,7 @@ fn amiya_draws_for_each_half_and_only_s2_reaches_before_timeout_stop() {
             run.squad[0].replacements.insert(key.into(), pair);
         }
     });
+    b.face_to(owner, (1., 0.), true, false);
     let start = play_attack(&mut b, owner, "enemy_2037_sygirl");
     let attack = b.unit(owner).modes[0].attack.clone().unwrap();
     for (key, draws, distance) in [("projectile_amiya", 2, 2.5), ("projectile_amiya_s2", 3, 2.)] {
@@ -48,10 +49,14 @@ fn amiya_draws_for_each_half_and_only_s2_reaches_before_timeout_stop() {
         let mut rng = b.random_imp().clone();
         let (x, y) = rng.vector2((1., 1.));
         let len = (x * x + y * y).sqrt();
-        let [dx, dy, _] = b
-            .mount_vector(&start, [x / len * distance, y / len * distance, 0.])
-            .unwrap()
-            .unwrap();
+        // C1_Attack, socket 2 at t=0: a Z rotation, scale .27, then the camera tilt.
+        let (z, w) = (f32::from_bits(0xbe209649), f32::from_bits(0x3f7cd51a));
+        let norm = (z * z + w * w).sqrt();
+        let (z, w) = (z / norm, w / norm);
+        let (x, y) = (x / len * distance, y / len * distance);
+        let dx = ((x - 2. * z * z * x) - 2. * w * z * y) * 0.27;
+        let dy = ((y + 2. * w * z * x) - 2. * z * z * y) * 0.27;
+        let dy = dy - 2. * 0.25881913_f32 * 0.25881913 * dy;
         let imp = b.random_imp().drawn;
         let trivial = b.random_trivial().drawn;
         let id = b
@@ -118,6 +123,24 @@ fn the_first_tween_can_start_the_reused_shot_tracking_early() {
     b.on_tick(|_, _| {});
     control.on_tick(|_, _| {});
     assert_ne!(b.shot(next).position, control.shot(other).position);
+}
+
+#[test]
+fn bombd_refuses_a_second_fall_on_the_return_trip() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_bombd";
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        ("BombdMovement", "_comeBack"),
+        json!(1),
+    );
+    let err = shipped.projectile(key).unwrap_err().to_string();
+    assert!(
+        err.starts_with("shipped: projectile_bombd BombdMovement[")
+            && err.contains("]._comeBack: a second fall on return is not supported"),
+        "{err}"
+    );
 }
 
 #[test]

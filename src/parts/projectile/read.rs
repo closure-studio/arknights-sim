@@ -468,8 +468,15 @@ pub(in crate::parts) fn amiya(r: &mut Row<'_>, s2: bool) -> Result<Arc<dyn Proje
 }
 
 pub(in crate::parts) fn bombd(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let base = r.advanced()?;
+    // Comeback calls virtual OnInit (2ED2450), restarting the fall (2ED8B7C).
+    r.check(
+        !base.comes_back,
+        "_comeBack",
+        Projectiles("a second fall on return is not supported"),
+    );
     let kind = super::movement::Bombd {
-        base: r.advanced()?,
+        base,
         time: r.real("_fallingTime")?,
         speed: r.real("_fallingSpeed")?,
     };

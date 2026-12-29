@@ -33,6 +33,9 @@ pub(crate) type Handler = Arc<dyn TileHandler>;
 
 /// What a class of tiles does otherwise than Tile.
 pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn is_hole(&self) -> bool {
+        false
+    }
     fn init(&self, _: &mut BattleController, _: GridPosition) {}
     fn preprocess(&self, _: &mut crate::stage::Tile) {}
     fn before_locate(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
@@ -81,6 +84,9 @@ impl TileClass for Plain {}
 #[derive(Debug)]
 struct Hole;
 impl TileClass for Hole {
+    fn is_hole(&self) -> bool {
+        true
+    }
     /// 2990C48.
     fn move_cost(&self, _: bool) -> i32 {
         1_000_000

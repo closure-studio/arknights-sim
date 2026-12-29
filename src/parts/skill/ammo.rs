@@ -3,6 +3,7 @@ use super::*;
 use crate::engine::{BattleEvent, BuffId};
 #[derive(Clone, Default)]
 pub(crate) struct Ammunition {
+    config: Ammo,
     sources: Vec<(usize, AbilityRef, usize)>,
     changes: Vec<(BuffId, i32, f32)>,
     group: Option<AbilityRef>,
@@ -11,7 +12,7 @@ pub(crate) struct Ammunition {
 }
 use crate::parts::behaviour::counter::Count;
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Ammo {
     finish: bool,
     discard: bool,
@@ -52,6 +53,53 @@ fn counter(b: &Battle, a: &AbilityRef) -> Option<(AbilityRef, usize)> {
         .children
         .iter()
         .find_map(|(child, _)| counter(b, child))
+}
+impl Ammunition {
+    // 2A65DCC: currentProgressSource can differ from the original counter.
+    fn current(&self, mode: usize) -> Option<(AbilityRef, usize)> {
+        let (_, a, i) = self
+            .sources
+            .iter()
+            .find(|(m, _, _)| *m == mode)
+            .or_else(|| self.sources.first())?;
+        Some((a.clone(), *i))
+    }
+
+    // 2A66414, 311FD00: only the sum across modes is capped.
+    pub(in crate::parts) fn remaining(&self, b: &Battle) -> i32 {
+        let Some((_, a, i)) = self.sources.first() else {
+            return 0;
+        };
+        let main = b.behaviour::<Count>(a, *i);
+        let max = (main.maximum + main.addition).max(1);
+        if !self.config.extra {
+            return max - main.used;
+        }
+        let used = self
+            .sources
+            .iter()
+            .map(|(_, a, i)| b.behaviour::<Count>(a, *i).used)
+            .sum::<i32>();
+        max - used.min(max)
+    }
+
+    // 2A684C8 / 3121454: a cast may start before the next tick has found the counter.
+    pub(in crate::parts) fn spare(b: &mut Battle, id: Id, probability: Fp) {
+        let Some(ammo) = b.skill(id).state.own.find::<Self>() else {
+            return;
+        };
+        let config = ammo.config;
+        let skip = b.dice(probability.as_float());
+        if b.skill(id).state.own.get::<Self>().sources.is_empty() {
+            config.fetch(b, id);
+        } else {
+            update_max(b, id);
+        }
+        let current = b.skill(id).state.own.get::<Self>().current(b.unit(id).mode);
+        if let Some((a, i)) = current.filter(|(a, _)| b.affecting(a)) {
+            b.behaviour_mut::<Count>(&a, i).skip_next = skip;
+        }
+    }
 }
 impl Ammo {
     fn burst(&self, b: &mut Battle, id: Id, overload: bool) -> Option<bool> {
@@ -175,22 +223,21 @@ impl SkillClass for Ammo {
         b.attach_main_skill(id);
         let own = &mut b.skill_mut(id).state.own;
         *own = Default::default();
-        own.add(Ammunition::default());
+        own.add(Ammunition {
+            config: *self,
+            ..Default::default()
+        });
         self.fetch(b, id);
     }
     fn progress(&self, b: &Battle, id: Id) -> Option<Fp> {
-        let sources = &b.skill(id).state.own.find::<Ammunition>()?.sources;
-        let (_, a, i) = sources.first()?;
+        let ammo = b.skill(id).state.own.find::<Ammunition>()?;
+        let (_, a, i) = ammo.sources.first()?;
         let main = b.behaviour::<Count>(a, *i);
         if !self.extra {
             return Some(main.progress());
         }
         let max = main.maximum + main.addition;
-        let used = sources
-            .iter()
-            .map(|(_, a, i)| b.behaviour::<Count>(a, *i).used)
-            .sum::<i32>();
-        Some(Fp::from(max - used.min(max)) / Fp::from(max.max(1)))
+        Some(Fp::from(ammo.remaining(b)) / Fp::from(max.max(1)))
     }
     fn available(&self, b: &mut Battle, id: Id) -> bool {
         b.cast_available(id)
@@ -316,17 +363,13 @@ impl AmmoChange {
                 update_max(b, id);
             }
         }
-        let sources = &b.skill(id).state.own.get::<Ammunition>().sources;
-        let Some((_, main, index)) = sources.first() else {
+        let ammo = b.skill(id).state.own.get::<Ammunition>();
+        let Some((_, main, index)) = ammo.sources.first() else {
             return !self.use_result || self.recover.is_none();
         };
         let max = b.behaviour::<Count>(main, *index);
         let max = max.maximum + max.addition;
-        let (_, a, i) = sources
-            .iter()
-            .find(|(mode, _, _)| *mode == b.unit(id).mode)
-            .unwrap_or(&sources[0])
-            .clone();
+        let (a, i) = ammo.current(b.unit(id).mode).unwrap();
         let count = b.behaviour_mut::<Count>(&a, i);
         let ok = self
             .recover

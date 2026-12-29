@@ -160,6 +160,26 @@ impl BattleController {
         }
     }
 }
+
+/// MultiMeleeHeal 303ECFC / 303F080: the first heal is not an additional spell.
+#[derive(Debug)]
+pub(crate) struct MultiMeleeHeal {
+    pub base: Heal,
+    pub additional: i32,
+    pub delta: f32,
+}
+impl AbilityClass for MultiMeleeHeal {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn another_spell(&self, _: &mut BattleController, _: &AbilityRef, count: i32) -> bool {
+        count <= self.additional
+    }
+    fn wait_segment(&self, b: &mut BattleController, a: &AbilityRef) -> crate::engine::Routine {
+        crate::engine::wait_for_fixed_seconds(self.delta * b.anim_scale(a))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RangedHeal {
     pub base: Heal,
