@@ -36,20 +36,23 @@ fn steal(b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> bool {
     b.cast_on(a, Some(target), None, false)
 }
 
-/// 3101D5C
+/// 3101D5C. From one that has lost the most already it takes nothing, and leaves the buff as it is (3101FA8).
 #[test]
 fn what_is_stolen_adds_up_to_a_limit_for_each_and_for_all() {
     let (mut b, a, ids @ [id, enemy, other]) = thief(&edited(&[]));
     assert_eq!(buffs(&b, id, HELD), 1);
     let copy = b.clone();
-    for (target, then) in [
-        (enemy, [130, 70, 100]),
-        (enemy, [150, 50, 100]),
-        (enemy, [150, 50, 100]),
+    for (target, takes, then) in [
+        (enemy, true, [130, 70, 100]),
+        (enemy, true, [150, 50, 100]),
+        (enemy, false, [150, 50, 100]),
         // The sum is 80 now, of which the owner shows 50.
-        (other, [150, 50, 70]),
+        (other, true, [150, 50, 70]),
     ] {
-        assert!(steal(&mut b, &a, target));
+        let new = super::listeners::gives(&mut b, (target, TAKEN), |b| {
+            assert_eq!(steal(b, &a, target), takes);
+        });
+        assert_eq!(new, usize::from(takes));
         assert_eq!(defences(&b, ids), then.map(Fp::from));
         frames(&mut b, 1);
         assert_eq!(defences(&b, ids), then.map(Fp::from));
@@ -124,8 +127,8 @@ fn a_limit_by_scale_is_asked_anew_before_each_cast() {
     let board = [("def_steal", 30.), ("scale", 0.5)];
     let a = attach_of(&own, &mut b, id, SURFER, &board);
     let both = |b: &BattleController| [id, enemy].map(|id| b.unit(id).get(Attribute::Def));
-    for then in [[130, 70], [150, 50], [150, 50]] {
-        assert!(steal(&mut b, &a, enemy));
+    for (takes, then) in [(true, [130, 70]), (true, [150, 50]), (false, [150, 50])] {
+        assert_eq!(steal(&mut b, &a, enemy), takes);
         assert_eq!(both(&b), then.map(Fp::from));
     }
     // One cast is more than the half of 40.

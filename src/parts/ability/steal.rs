@@ -221,7 +221,7 @@ impl AbilityClass for Steal {
             let Some(buff) = buff.filter(|&buff| b.has_buff(buff)) else {
                 return false;
             };
-            if own.most <= 0. {
+            if old >= own.most {
                 return false;
             }
             value = if value + old < own.most {

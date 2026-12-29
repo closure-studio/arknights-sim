@@ -60,7 +60,7 @@ fn step(b: &mut BattleController, enemy: InstanceId, to: Grid) {
 }
 
 /// How many buffs with this key `act` gives the unit, also those that end at once.
-fn gives(
+pub(super) fn gives(
     b: &mut BattleController,
     (id, key): (InstanceId, &str),
     act: impl FnOnce(&mut BattleController),
