@@ -126,10 +126,12 @@ impl ActionNode for Switch {
             cells
         } else {
             let key = bb.and_then(|bb| bb.text("range_id")).unwrap_or(&self.range);
-            if !b.game().unwrap().run.ranges.contains_key(key) {
-                return false;
+            if b.game().unwrap().run.ranges.contains_key(key) {
+                b.footprint(key, b.grid(id), b.unit(id).direction)
+            } else {
+                // 2AACEF0 logs the missing range but still returns the allocated list.
+                Vec::new()
             }
-            b.footprint(key, b.grid(id), b.unit(id).direction)
         };
         let mut count = 0;
         for g in tiles {

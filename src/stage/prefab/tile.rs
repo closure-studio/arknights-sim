@@ -46,14 +46,10 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
     };
     let clear = row.truth("_clearBuffsWhenLeft")?;
     let mut groups = vec![talent::buffs(f, base, "_buffs", talent::anywhere)?];
-    let mut mode = 0;
+    let mode = 0;
     let mut enemy_switch = false;
     if base.data.declares("_dynamicBuffs") {
-        if base.name == "Torappu.Battle.DynamicBuffTileFixed" {
-            row.ignore(Unused::Native, &["_modeIndex"]);
-        } else {
-            mode = row.whole("_modeIndex")? as usize;
-        }
+        row.ignore(Unused::Native, &["_modeIndex"]);
         row.each("_dynamicBuffs", &mut |m| {
             let mut list = vec![];
             m.each("buffs", &mut |v| {

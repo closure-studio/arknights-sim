@@ -45,8 +45,9 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn idle_trigger(&self, _: &mut BattleController, _: GridPosition) {}
     fn start(&self, _: &mut BattleController, _: GridPosition) {}
     fn end(&self, _: &mut BattleController, _: GridPosition) {}
-    fn initial_mode(&self, _: &crate::stage::Tile, mode: usize) -> usize {
-        mode
+    fn initial_mode(&self, t: &crate::stage::Tile, _: usize) -> usize {
+        // DynamicBuffTile.Init 298ADD4 overwrites the prefab index even without a level blackboard.
+        t.board.int("dynamic").unwrap_or(0) as usize
     }
     fn ticking(&self) -> bool {
         false
