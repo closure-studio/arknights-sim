@@ -619,12 +619,13 @@ impl BattleController {
         {
             unit.stopped_bake = None;
         }
-        // 9432B34–5C / 26B8C10: changing speed alone does not reset a track or its events.
+        // 27025E0: only one-shots skip the bake's resync to the last applied pose.
         if let Some(current) = unit.playback.as_mut().filter(|p| {
             !force
+                && !clip.looping
+                && !p.clip.looping
                 && queued.is_none()
                 && p.spine_name() == face.name.as_ref()
-                && p.clip.looping == clip.looping
         }) {
             current.speed = speed;
             return true;

@@ -767,6 +767,19 @@ fn replaying_a_loop_keeps_the_track_and_past_markers_even_from_a_callback() {
     b.tick_animation(id, dt);
     let applied = b.unit(id).playback.as_ref().unwrap().elapsed;
     let mut direct = b.clone();
+    let mut repeated = b.clone();
+    let replay: Listener = Arc::new(move |b, _| {
+        b.play_at_speed(id, "Move", 1.).unwrap();
+    });
+    repeated
+        .unit_mut(id)
+        .events
+        .listen(UnitEvent::AnimationEnd, true, &replay);
+    repeated.tick_animation(id, dt);
+    assert_eq!(
+        repeated.unit(id).playback.as_ref().unwrap().elapsed,
+        applied
+    );
     let again = a.clone();
     let replay: Listener = Arc::new(move |b, _| b.play_ability_clip(&again, "Move", 2.));
     b.unit_mut(id)
