@@ -479,15 +479,7 @@ fn module_parts_use_the_ability_registry_then_check_their_templates() {
         serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
     };
     let (table, templates) = (read(MODULE_LEVELS), read(TEMPLATES));
-    for (name, field) in [
-        ("bubble", ""),
-        ("toddi", ""),
-        (
-            "nightm",
-            "addOrOverrideTalentDataBundle.candidates[0] template v035_common_addsp.eventToActions.ON_CALCULATE_DAMAGE[0]._conditionNode.$type",
-        ),
-        ("tuye", ""),
-    ] {
+    for name in ["bubble", "toddi", "nightm", "tuye"] {
         for level in 1..=3 {
             let mut cut = FIXTURE.clone();
             cut[TEMPLATES] = templates.clone();
@@ -495,13 +487,15 @@ fn module_parts_use_the_ability_registry_then_check_their_templates() {
             let mut parts = parts.as_array().unwrap().iter();
             let part = parts.find(|part| part["resKey"].is_string()).unwrap();
             cut[MODULE_LEVELS][MODULE]["phases"][0]["parts"][0] = part.clone();
-            if field.is_empty() {
-                operators::run(&cut, &with_module(1), &PREFABS).unwrap();
-                continue;
+            operators::run(&cut, &with_module(1), &PREFABS).unwrap();
+            if name == "nightm" {
+                let events = &mut cut[TEMPLATES]["v035_common_addsp"]["eventToActions"];
+                events["ON_CALCULATE_DAMAGE"][0]["_conditionNode"]["$type"] = json!("Nobody");
+                let error = refusal(&cut, &with_module(1), &PREFABS);
+                let field = "addOrOverrideTalentDataBundle.candidates[0] template v035_common_addsp.eventToActions.ON_CALCULATE_DAMAGE[0]._conditionNode.$type";
+                let path = format!("{MODULE}.phases[0].parts[0].{field}: ");
+                assert!(error.contains(&path), "{path}\n{error}");
             }
-            let error = refusal(&cut, &with_module(1), &PREFABS);
-            let path = format!("{MODULE}.phases[0].parts[0].{field}: ");
-            assert!(error.contains(&path), "{path}\n{error}");
         }
     }
 }
@@ -541,15 +535,14 @@ fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
 
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
-fn every_module_loads_or_is_refused_by_its_first_field() {
-    const TALENT: &str = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
-    for (operator, top, refusal) in [
-        ("126_shotst", 70, ""),
-        ("143_ghost", 80, ""),
-        ("201_moeshd", 80, ""),
-        ("289_gyuki", 70, ""),
-        ("381_bubble", 70, ""),
-        ("226_hmau", 80, TALENT),
+fn every_module_loads() {
+    for (operator, top) in [
+        ("126_shotst", 70),
+        ("143_ghost", 80),
+        ("201_moeshd", 80),
+        ("289_gyuki", 70),
+        ("381_bubble", 70),
+        ("226_hmau", 80),
     ] {
         for level in 1..=3 {
             let mut input = at(&format!("char_{operator}"), (2, top), &[(1, 0, 1)]);
@@ -558,11 +551,8 @@ fn every_module_loads_or_is_refused_by_its_first_field() {
             }
             let id = format!("uniequip_002_{}", &operator[4..]);
             input.squad[0].module = Some(Module { id, level });
-            let error = Run::load(&MIRROR, "main_00-01", &PREFABS, &input).err();
-            let error = error.map(|e| e.to_string()).unwrap_or_default();
-            let what = format!("{operator} {level}: {error}");
-            assert_eq!(error.is_empty(), refusal.is_empty(), "{what}");
-            assert!(error.contains(refusal), "{what}");
+            let run = Run::load(&MIRROR, "main_00-01", &PREFABS, &input);
+            run.unwrap_or_else(|e| panic!("{operator} {level}: {e}"));
         }
     }
 }

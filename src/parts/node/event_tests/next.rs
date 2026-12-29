@@ -97,6 +97,36 @@ fn cetsyr_copies_the_next_projectile_key_to_the_named_ability() {
 }
 
 #[test]
+fn threye_tests_dark_recovery_on_the_damage_recipient_not_the_owner() {
+    use crate::engine::{BuffEvent, context::AttackInfo};
+    use crate::entity::Element;
+    let key = "threye_e_002_talent";
+    let raw = row(key, "FilterEPBreakRecoveryType");
+    assert!(
+        load(json!([raw]))
+            .unwrap_err()
+            .to_string()
+            .contains("_target")
+    );
+    let all = templates(&[key, "empty"], &Blackboard::default()).unwrap();
+    let list = all[key].lists[&BuffEvent::OutputDamage].clone();
+    let (mut b, id, other) = edited_neighbours(|run| run.templates.extend(all));
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, id, id));
+    s.modifier = Modifier::damage(
+        Fp::from(1),
+        &AttackInfo::new(Fp::from(1), DamageType::Physical, Fp::from(1)),
+        Some(ObjectPtr::new(&b, id)),
+        ObjectPtr::new(&b, other),
+    );
+    b.unit_mut(other).ep.element = Some(Element::Dark);
+    for active in [false, true] {
+        b.unit_mut(other).ep.recovering = active;
+        assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(active));
+    }
+}
+
+#[test]
 fn lpeopl_skips_waits_without_starting_or_rewinding_checkpoints() {
     use crate::{parts::checkpoint::Point, stage::route::CheckpointData};
     let raw = &template("lpeopl_t[move_next_tri]")["eventToActions"]["ON_BUFF_TRIGGER"][1]["_succeedNodes"];
@@ -212,10 +242,9 @@ fn jesca2_reads_direction_at_execution_and_only_notifies_a_change() {
 #[test]
 fn uareap_preflights_the_pair_before_changing_the_hook() {
     use crate::entity::AnimationHook;
-    let raw = json!([row(
-        "uareap_a[hook_animation]",
-        "ModifyAnimatorHookerReplacePair"
-    )]);
+    let raw =
+        template("uareap_a[hook_animation]")["eventToActions"]["ON_BUFF_START"][0]["_succeedNodes"]
+            .clone();
     assert!(
         load(raw.clone())
             .unwrap_err()
@@ -243,11 +272,8 @@ fn uareap_preflights_the_pair_before_changing_the_hook() {
 #[test]
 fn kljbp_does_not_repeat_the_sound_for_an_unchanged_skin() {
     use crate::stage::prefab::shipped::Shipped;
-    let skin = node(
-        "enemy_kljbp_switch_skin",
-        "SetSpineSkin",
-        "_failIfUnchanged",
-    );
+    let branch = &template("enemy_kljbp_switch_skin")["eventToActions"]["ON_BUFF_TRIGGER"][1]["_succeedNodes"];
+    let skin = checked_node(branch[0].clone(), "_failIfUnchanged");
     let (mut b, id, _, mut s) = owner();
     let enemy = moving_enemy(&mut b);
     s.buff = Some(attach(&mut b, enemy, id));
