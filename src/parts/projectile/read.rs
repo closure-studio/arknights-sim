@@ -568,7 +568,7 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         let file = ptr.whole("m_FileID")?;
         let path = ptr.wide("m_PathID")?;
         let range = own.search.as_ref().and_then(|s| s.range.as_ref());
-        if file != 0 || path != 0 && range.is_none_or(|r| r.path != path) {
+        if file != 0 || path != 0 && range.is_none_or(|r| r.path != path.into()) {
             return Err(ptr.reject(
                 "m_PathID",
                 Projectiles("require the selector's own range or null"),

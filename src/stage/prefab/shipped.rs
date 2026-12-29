@@ -847,10 +847,11 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 29] = [
+const BUILT: [(&str, &str); 31] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
+    ("HarpoonProjectile", "Harpoon"),
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
@@ -873,6 +874,7 @@ const BUILT: [(&str, &str); 29] = [
     ("ProjectileActionBehaviour", "Adds"),
     ("ScaleableHitBehaviour", "Hits/Scaled"),
     ("ScatteredProjectileHitBehaviour", "Selected/Scattered"),
+    ("SelectorForceHitBehaviour", "Selected/Force"),
     ("SelectorHitBehaviour", "Selected/Plain"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
@@ -880,14 +882,12 @@ const BUILT: [(&str, &str); 29] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 11] = [
+const LATER: [(&str, &[&str]); 9] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
-    ("projectile_chr_chen2_s2", &["SelectorForceHitBehaviour"]),
-    ("projectile_chr_lemuen_s3", &["RootTileSelector"]),
     ("projectile_chr_rosmon_s1", &["AdvancedApplyDamage.$type"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
@@ -1097,6 +1097,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_toolgun",
         "projectile_trap_acarm076",
         "projectile_yuki_s2",
+        "projectile_rope_s1",
+        "projectile_chr_chen2_s2",
+        "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
     ];
