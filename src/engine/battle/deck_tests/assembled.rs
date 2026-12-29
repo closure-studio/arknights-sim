@@ -300,6 +300,33 @@ fn hand_panel_does_not_allocate_or_run_templates() {
 }
 
 #[test]
+fn an_inclusive_aura_checks_the_category_of_its_rally_point_on_attach() {
+    use super::super::{ability_component_tests::aura_grants, talent_tests::keyed};
+    use crate::parts::ability::aura::{Aura, SelfOption};
+    let mut run = linked(Policy::Queued);
+    let token = run.squad[1].token.as_mut().unwrap();
+    (token.rally, token.category) = (true, 2);
+    let mut b = start(run);
+    deploy(&mut b, 1, ROAD);
+    let id = deploy(&mut b, 2, WALL);
+    for mask in [1, 2] {
+        let mut grants = aura_grants();
+        grants.own = SelfOption::Include;
+        Arc::make_mut(&mut grants.check.options).category = mask;
+        let mut s = spec(Aura {
+            grants,
+            leave: true,
+            once: false,
+            fake_death: false,
+            real_check: false,
+        });
+        s.range = Some(crate::entity::RangeId(0));
+        install(&mut b, id, s);
+        assert_eq!(keyed(&b, id, "aura").len(), usize::from(mask == 2));
+    }
+}
+
+#[test]
 fn token_nodes_use_the_first_rally_and_increment_existing_caps() {
     use super::super::{
         buff_service_tests::alone,

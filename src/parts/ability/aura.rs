@@ -4,7 +4,7 @@ use super::passive::Passive;
 use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::{
     Arg, BattleController, BattleEvent, BuffId, CoroutineId, Fp, InstanceId, Listener, ObjectPtr,
-    OptionsData, PeriodicTimer, TargetOptions, UnitEvent, Validator,
+    PeriodicTimer, TargetOptions, UnitEvent, Validator,
 };
 use crate::entity::{AbilityRef, Assignment, Dictionary, States};
 use crate::sort::legacy_sort;
@@ -192,16 +192,9 @@ impl AbilityClass for Aura {
         b.aura_colliders(owner, &range, true, false);
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         // 307035C: INCLUDE on attachment bypasses the advanced validator, not motion or category.
-        let options = &self.grants.check.options;
-        let moves = if b.on_ground(owner) {
-            options.motion.0
-        } else {
-            options.motion.1
-        };
         if self.grants.own == SelfOption::Include
             && self.admits(b, a, owner)
-            && moves
-            && options.category & OptionsData::DEFAULT != 0
+            && self.grants.check.options.motion_and_category(b, owner)
         {
             self.grants.grant(b, a, owner);
         }
