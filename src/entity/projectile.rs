@@ -86,6 +86,7 @@ pub(crate) struct ProjectileData {
     pub name: &'static str,
     pub key: Arc<str>,
     pub class: Arc<dyn ProjectileClass>,
+    pub has_body: bool,
     pub base: BaseFields,
     /// In the order of the components.
     pub parts: Vec<(&'static str, Arc<dyn ProjectilePart>)>,

@@ -930,6 +930,25 @@ pub(super) fn round(radius: f32) -> Vec<Shape> {
     let center = (0., 0.);
     vec![Shape::Circle { center, radius }]
 }
+#[test]
+fn a_static_shot_can_meet_a_unit_but_not_the_static_border() {
+    let log = Log::default();
+    let mut shot = Shipped::open()
+        .projectile("projectile_chr_firwhl_s2_burn")
+        .unwrap();
+    let data = Arc::make_mut(&mut shot);
+    data.parts = vec![("probe", Arc::new(Feels(log.clone(), round(0.1))))];
+    data.class = Arc::new(piercing(60.));
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([0.; 3]));
+    b.shot_mut(id).position = b.root_position(one);
+    run_for(&mut b, 1);
+    assert!(log.take().contains(&format!("{}+", b.instance_uid(one))));
+    b.shot_mut(id).position = [-1., 2., 0.];
+    run_for(&mut b, 1);
+    assert!(!log.take().contains("border"));
+}
+
 /// DeathArea 27ECA30: four boxes of thickness 1 around the map, and nothing behind them.
 #[test]
 fn a_shot_ends_at_a_wall_and_not_behind_it() {

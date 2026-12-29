@@ -111,6 +111,7 @@ pub(super) fn made(
         name: "TestProjectile",
         key: key.into(),
         class: Arc::new(class),
+        has_body: true,
         base: base_fields(),
         parts: parts.into_iter().map(|part| ("TestPart", part)).collect(),
     }

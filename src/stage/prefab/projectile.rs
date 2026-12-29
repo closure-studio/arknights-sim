@@ -78,7 +78,6 @@ fn read_elsewhere(name: &str) -> bool {
     let validates = |name: &str| !name.contains('.') && name.ends_with("Validator");
     NATIVE.contains(&name)
         || name.ends_with("Collider2D")
-        || name == "Rigidbody2D"
         || name == "Torappu.Battle.CircleColliderOverlapFixed"
         || !name.starts_with(PARTS) && (modes::is_range(name) || modes::is_selector(name))
         || name.strip_prefix("Torappu.Battle.").is_some_and(validates)
@@ -117,7 +116,17 @@ fn read(
                     && h.chain(c.owner).any(|p| p == node)
             })
     };
+    let mut has_body = false;
     for c in h.components.values().filter(|c| c.id != own.id) {
+        if let Kind::Rigidbody2D(rigid) = &c.kind {
+            f.check(
+                c.owner == 0 && rigid.simulated && rigid.kind == 1,
+                "Rigidbody2D",
+                Projectiles("require a simulated kinematic root body"),
+            );
+            has_body = true;
+            continue;
+        }
         // 3E78CD0–3E78F14: TweenRotate animates its Transform; it is not a Projectile.Behaviour.
         if c.name == "Torappu.TweenRotate" {
             f.check(
@@ -190,6 +199,7 @@ fn read(
         None => Ok(Arc::new(ProjectileData {
             name,
             key: key.into(),
+            has_body,
             class: class?,
             base: base?,
             parts,

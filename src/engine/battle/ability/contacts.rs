@@ -260,9 +260,13 @@ impl BattleController {
     }
     /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
     fn meet_border(&mut self, me: PartRef) {
+        let shot = self.shot(me.projectile);
+        // ShouldCollide 58D16C: two static fixtures (ground and DeathArea) never meet.
+        if !shot.data.has_body {
+            return;
+        }
         let map = &self.game().expect("units exist only in a game").stage().map;
         let walls = map.border();
-        let shot = self.shot(me.projectile);
         let [x, y, _] = shot.position;
         let shapes = self.part_colliders(me);
         let out = shapes.iter().any(|shape| {
