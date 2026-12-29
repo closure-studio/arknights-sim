@@ -1219,6 +1219,7 @@ impl Run {
         {
             effects.require_environment(log, data, prefabs, &key)?;
         }
+        stage.check_manager_enemies(log, &file)?;
         fighters.templates.extend(stage.effects.templates.clone());
         fighters.shots.extend(stage.effects.shots.clone());
         fighters.breaks.extend(stage.effects.breaks.clone());

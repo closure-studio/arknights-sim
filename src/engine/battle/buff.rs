@@ -149,6 +149,16 @@ impl BattleController {
             self.mount_talent(id, i, attach);
         }
     }
+    /// Character.traitAbility 302D98C is the component, even before attachment.
+    #[allow(dead_code, reason = "W4 x3")]
+    pub(crate) fn own_trait_ability(&self, id: InstanceId) -> Option<crate::entity::AbilityRef> {
+        if !self.is_character(id) {
+            return None;
+        }
+        let op = &self.game()?.run.squad[self.character(id).data];
+        let key = op.own_trait.first()?;
+        Some(self.unit(id).parts[key.0].clone())
+    }
     pub(crate) fn attach_trait(&mut self, id: InstanceId) {
         let run = Arc::clone(&self.running_game().run);
         for key in &run.squad[self.character(id).data].own_trait {

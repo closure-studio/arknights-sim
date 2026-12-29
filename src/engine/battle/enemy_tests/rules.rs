@@ -1106,6 +1106,19 @@ fn an_enemy_leaves_its_route_for_whom_it_traces() {
 }
 
 #[test]
+fn a_fixed_trace_offset_clears_the_mark_without_drawing() {
+    let (mut b, id) = hound();
+    let at = b.trace_cursor_of(id);
+    b.cursor_mut(at).marked = true;
+    let mut stream = b.map_random().clone();
+    let offset = (-0.25, 0.125);
+    b.set_reached_offset(at, offset);
+    assert!(!b.cursor(at).marked);
+    assert_eq!(b.cursor(at).reached_offset, offset);
+    assert_eq!(b.map_random().next(), stream.next());
+}
+
+#[test]
 fn ignoring_waits_does_not_begin_the_move_or_draw_its_offset() {
     let (mut b, id) = hound();
     let mut next = point(0, at(3, 2), 0.);

@@ -449,7 +449,7 @@ impl BattleController {
         let speed = if normalize {
             // 2B5E1B0, 26AB85C, 26AB5FC: the mesh clip's length cancels its playback speed.
             if self.unit(id).clips.mesh().is_some() && self.has_clip(id, key) {
-                let played = self.play_clip(id, None, key, 1.);
+                let played = self.play_clip(id, None, key, 1., false);
                 return Some(if played { 1. } else { 0. });
             }
             self.clip_time(id, key).map_or(1., |t| t.0)
@@ -463,18 +463,31 @@ impl BattleController {
         let Some((seconds, rate)) = self.clip_time(id, key) else {
             // A missing export does not prove that the Unity clip is absent.
             if self.unit(id).clips.mesh().is_some() {
-                self.play_clip(id, None, key, speed);
+                self.play_clip(id, None, key, speed, false);
             }
             return None;
         };
-        let played = self.play_clip(id, None, key, speed * rate);
+        let played = self.play_clip(id, None, key, speed * rate, false);
         Some(if played { seconds / speed } else { 0. })
+    }
+    /// Unit.PlayAnimation 2BC8374, at the clip's own speed.
+    #[allow(dead_code, reason = "W4 308")]
+    pub(crate) fn play_animation(&mut self, id: InstanceId, key: &str, force: bool) -> bool {
+        let rate = self.clip_time(id, key).map_or(1., |(_, rate)| rate);
+        self.play_clip(id, None, key, rate, force)
     }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);
-        self.play_clip(id, Some(a.clone()), key, speed);
+        self.play_clip(id, Some(a.clone()), key, speed, true);
     }
-    fn play_clip(&mut self, id: InstanceId, by: Option<AbilityRef>, key: &str, speed: f32) -> bool {
+    fn play_clip(
+        &mut self,
+        id: InstanceId,
+        by: Option<AbilityRef>,
+        key: &str,
+        speed: f32,
+        force: bool,
+    ) -> bool {
         self.guard_front_mix(id);
         let Some(resolved) = self.clip_key(id, key, true) else {
             return false;
@@ -558,6 +571,13 @@ impl BattleController {
             (clip, face, None)
         };
         let unit = self.unit_mut(id);
+        // 9432B34–5C / 26B8C10: changing speed alone does not reset a track or its events.
+        if let Some(current) = unit.playback.as_mut().filter(|p| {
+            !force && queued.is_none() && p.face.name == face.name && p.clip.looping == clip.looping
+        }) {
+            current.speed = speed;
+            return true;
+        }
         let (spine, next) = unit
             .playback
             .take()

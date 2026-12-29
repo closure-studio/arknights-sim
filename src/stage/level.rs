@@ -570,8 +570,31 @@ impl Stage {
             let input = Input::default();
             let state = StoryState::cleared(stage_id);
             let opening = data.opening(log, stage_id, &input, &state)?;
-            Self::parse(log, data, stage_id, prefabs, &file, &value, &opening)
+            let stage = Self::parse(log, data, stage_id, prefabs, &file, &value, &opening)?;
+            stage.check_manager_enemies(log, &file)?;
+            Ok(stage)
         })
+    }
+
+    /// 2A3290C: a manager's constant is a scheduler key, not a database fallback.
+    pub(super) fn check_manager_enemies(&self, log: &Log, file: &Path) -> Result<()> {
+        for env in self
+            .effects
+            .env
+            .iter()
+            .chain(self.effects.on_demand.values())
+        {
+            for key in env.managers.iter().filter_map(|m| m.fixed_enemy()) {
+                if self.enemies.position(key).is_none() {
+                    return Err(log.refuse(
+                        file,
+                        format!("envsystem/{}: {key}", env.key),
+                        Data("require a level enemy for the manager's fixed spawn"),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A list here lacks what could not be read. The load has failed then, so no battle runs it: it only
@@ -1257,6 +1280,46 @@ fn checkpoint(
 }
 
 /// The same reader as routes. A boss checkpoint is registered even before its mode can load.
+#[test]
+fn a_managers_fixed_spawn_needs_a_scheduler_entry() {
+    use crate::engine::env::{Component, Manager};
+    struct Spawn(Arc<str>);
+    impl Component for Spawn {}
+    impl Manager for Spawn {
+        fn fixed_enemy(&self) -> Option<&str> {
+            Some(&self.0)
+        }
+    }
+    let data = GameData::open(Path::new("data")).unwrap();
+    let mut stage = Stage::load(
+        &data,
+        "main_00-01",
+        &crate::stage::prefab::shipped::LEVEL_INPUTS,
+    )
+    .unwrap();
+    let key = stage.enemies.0[0].level_key.clone();
+    Arc::make_mut(&mut stage.effects).on_demand.insert(
+        "summon".into(),
+        Arc::new(effects::Env {
+            key: "summon".into(),
+            side: crate::entity::BattleSide::Neutral,
+            defaults: Default::default(),
+            input: Default::default(),
+            managers: vec![Arc::new(Spawn(key.clone()))],
+            executors: vec![],
+            release: None,
+        }),
+    );
+    let check = |s: &Stage| Log::load(|log| s.check_manager_enemies(log, Path::new("level")));
+    check(&stage).unwrap();
+    stage.enemies.0.clear();
+    let message = check(&stage).unwrap_err().to_string();
+    assert!(
+        message.contains("envsystem/summon") && message.contains(&*key),
+        "{message}"
+    );
+}
+
 #[test]
 fn shipped_scheduler_checkpoints_select_their_classes() {
     for (folder, name, r, i, kind) in [
