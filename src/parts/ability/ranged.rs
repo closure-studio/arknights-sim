@@ -73,7 +73,7 @@ pub(crate) trait RangedKind:
         a: &AbilityRef,
         own: &Shooting,
         target: Aim,
-    ) -> InstanceId {
+    ) -> Option<InstanceId> {
         own.create(b, a, &self.shot(b, a, own), target)
     }
     /// Whether the spells after the first fly to where the targets of the first were as it was cast.
@@ -130,7 +130,7 @@ impl Shooting {
         a: &AbilityRef,
         data: &Arc<ProjectileData>,
         target: Aim,
-    ) -> InstanceId {
+    ) -> Option<InstanceId> {
         let owner = b.ability_owner(a);
         let mount = self.mount(b, a);
         let id = b.launch(Launch {
@@ -138,12 +138,12 @@ impl Shooting {
             from: Origin::Ability(a.clone()),
             start: b.aim_at(owner, mount),
             target,
-        });
+        })?;
         if self.tells_start {
             let own = ObjectPtr::new(b, id);
             b.emit(UnitEvent::ProjectileCreated, owner, Arg::Projectile(own));
         }
-        id
+        Some(id)
     }
     /// 302C718.
     fn aim(&self, b: &BattleController, a: &AbilityRef, target: InstanceId) -> Aim {
@@ -256,7 +256,9 @@ impl<K: RangedKind> Ranged<K> {
         flying(b, a).shots.clear();
     }
     pub(super) fn shoot(&self, b: &mut BattleController, a: &AbilityRef, target: Aim) {
-        let id = self.kind.create(b, a, &self.own, target);
+        let Some(id) = self.kind.create(b, a, &self.own, target) else {
+            return;
+        };
         let shot = ObjectPtr::new(b, id);
         flying(b, a).shots.push(shot);
     }

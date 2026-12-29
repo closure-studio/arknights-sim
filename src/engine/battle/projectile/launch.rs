@@ -30,7 +30,7 @@ pub(crate) struct Launch<'a> {
 
 impl BattleController {
     /// 26DF55C–6D4 allocates both objects before initializing either. A child projectile has no skin hook.
-    pub(crate) fn launch(&mut self, shot: Launch<'_>) -> InstanceId {
+    pub(crate) fn launch(&mut self, shot: Launch<'_>) -> Option<InstanceId> {
         let owner = match &shot.from {
             Origin::Ability(a) => self.ability(a).owner.lock(self),
             Origin::Unit(id, _) => Some(*id),
@@ -45,7 +45,7 @@ impl BattleController {
         shot: Launch<'_>,
         owner: Option<InstanceId>,
         shared: Option<BoardRef>,
-    ) -> InstanceId {
+    ) -> Option<InstanceId> {
         let pair = owner.filter(|&id| self.is_character(id)).and_then(|id| {
             self.character_data(id)
                 .replacements
@@ -82,7 +82,7 @@ impl BattleController {
             false,
             Some(first),
             shared,
-        );
+        )?;
         let visual = self.make_shot(
             Launch {
                 data: &graphic,
@@ -91,7 +91,7 @@ impl BattleController {
             true,
             Some(second),
             None,
-        );
+        )?;
         let ptr = ObjectPtr::new(self, visual);
         self.shot_mut(main).graphic = ptr;
         if let Some(index) = self.shot(visual).movement {
@@ -105,7 +105,7 @@ impl BattleController {
                 main,
             );
         }
-        main
+        Some(main)
     }
     fn make_shot(
         &mut self,
@@ -113,7 +113,7 @@ impl BattleController {
         only_graphic: bool,
         allocated: Option<InstanceId>,
         shared_board: Option<BoardRef>,
-    ) -> InstanceId {
+    ) -> Option<InstanceId> {
         let Launch {
             data,
             from,
@@ -154,7 +154,7 @@ impl BattleController {
                 self.sides(source).expect("a unit has launched it")
             }
         };
-        let position = self.aim_point(&start).unwrap_or_default().map(round4);
+        let position = self.aim_point(&start).ok()?.unwrap_or_default().map(round4);
         let (parts, own, host) = match spare {
             Some(spare) => {
                 self.set_coroutine_host_active(spare.host, true);
@@ -234,18 +234,18 @@ impl BattleController {
             },
             key: data.key.to_string(),
         });
-        self.set_up_shot(id, &start, &target);
+        self.set_up_shot(id, &start, &target)?;
         if managed && data.base.managed {
             if let Some(owner) = owner {
                 let own = ObjectPtr::new(self, id);
                 self.managed_shots(owner).push(own);
             }
         }
-        id
+        Some(id)
     }
 
     /// _InitInline 29E4678.
-    fn set_up_shot(&mut self, id: InstanceId, start: &Aim, target: &Aim) {
+    fn set_up_shot(&mut self, id: InstanceId, start: &Aim, target: &Aim) -> Option<()> {
         let class = self.shot(id).data.class.clone();
         class.init(self, id);
         let life = class.life(self, id);
@@ -260,6 +260,8 @@ impl BattleController {
             battle.shot_mut(id).parts[me.index].uid = uid;
             class.init(battle, me, start, target);
         });
+        // Movement may have refused a live target mount. Never give birth from a stale pose.
+        self.game()?.checked_result().ok()?;
         let shot = self.shot_mut(id);
         shot.ready = true;
         // _InitOuterAdjustableSettings 29E5F7C: nobody slows what does not move by itself, whatever it says.
@@ -283,7 +285,7 @@ impl BattleController {
         };
         if delay <= EPS {
             self.shot_born(id);
-            return;
+            return Some(());
         }
         // 29E4AA0: its object is off until then.
         let host = self.shot(id).host;
@@ -302,6 +304,7 @@ impl BattleController {
             },
             delay,
         );
+        Some(())
     }
     /// AsyncUtil.InvokeAsyncFixedSeconds on a projectile, which takes the wait with it.
     pub(crate) fn shot_after(

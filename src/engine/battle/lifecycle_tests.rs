@@ -534,10 +534,54 @@ fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
 }
 
 #[test]
+fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
+    use crate::entity::MountKind;
+    use crate::stage::prefab::shipped::Shipped;
+    let mut run = load("main_00-01", &[]);
+    let clips = Shipped::clips("enemy_1236_bouncy");
+    for enemy in &mut run.enemies {
+        enemy.combat.clips = (*clips).clone();
+    }
+    for enemy in &mut run.stage.enemies.0 {
+        Arc::make_mut(&mut enemy.prefab).soles = None;
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let first = b.enemies().next().unwrap().0;
+    let object = b.unit(first).object;
+    let head = b.aim_at(first, MountKind(3));
+    assert!(b.aim_point(&head).unwrap().is_some());
+    b.request_state(first, crate::engine::EnemyState::Dead as i32);
+    b.game().unwrap().checked_result().unwrap();
+    let other = b.clone();
+    assert!(other.aim_point(&head).is_err());
+    let error = other
+        .game()
+        .unwrap()
+        .checked_result()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("HEAD") && error.contains("Take 001"),
+        "{error}"
+    );
+    b.finish_me(first, Reason::Other);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let (next, enemy) = b.enemies().next().unwrap();
+    assert_eq!(enemy.unit.object, object);
+    assert_eq!(b.aim_point(&head), Ok(None));
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(
+        error.contains("FOOT") && error.contains(&format!("uid {} ", b.instance_uid(next))),
+        "{error}"
+    );
+}
+
+#[test]
 fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
     let mut run = load("main_00-01", &[]);
     for enemy in &mut run.stage.enemies.0 {
-        Arc::make_mut(&mut enemy.prefab).soles = [(0.25, 0.), (-0.25, 0.)];
+        Arc::make_mut(&mut enemy.prefab).soles = Some([(0.25, 0.), (-0.25, 0.)]);
     }
     let mut b = start(run);
     let log = Log::default();

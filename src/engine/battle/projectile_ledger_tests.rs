@@ -742,12 +742,14 @@ fn a_child_misses_as_the_ability_does_and_not_as_its_parent() {
         b.ability_mut(&a).missed = parent;
         let id = fire(&mut b, &a, &shot("mother"), one);
         b.ability_mut(&a).missed = now;
-        let child = b.launch(Launch {
-            data: &shot("child"),
-            from: Origin::Projectile(id),
-            start: Aim::None,
-            target: Aim::None,
-        });
+        let child = b
+            .launch(Launch {
+                data: &shot("child"),
+                from: Origin::Projectile(id),
+                start: Aim::None,
+                target: Aim::None,
+            })
+            .unwrap();
         assert_eq!([id, child].map(|id| b.shot(id).missed), [parent, now]);
     }
 }
@@ -794,6 +796,7 @@ fn between(
         start: Aim::Fixed(start),
         target: Aim::Fixed(target),
     })
+    .unwrap()
 }
 /// 2ED077C: the way that is left over the time that is left, of which the step itself has already gone. Over three
 /// tiles in a second that is 3/29 a step, whatever its speed is.

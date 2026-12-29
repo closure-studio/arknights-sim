@@ -1,5 +1,5 @@
 //! Where units, their mount points and whatever a projectile flies to are.
-use super::BattleController;
+use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
 use crate::entity::{Aim, MountKind};
 use crate::stage::GridPosition;
@@ -33,13 +33,38 @@ impl BattleController {
         let (a, b) = self.game().unwrap().stage().map.anchor();
         [x + a - a, y + b - b, z]
     }
-    /// Unit.GetMountPoint 2BC8BC4, 2705D84: the cached local point follows the current graphic.
-    /// GROUND is the unit itself, without its graphic (27B6EE0).
+    #[cfg(test)]
     pub(crate) fn mount_point(&self, id: InstanceId, kind: MountKind) -> [f32; 3] {
-        if kind == MountKind::GROUND {
-            return self.through_world(self.root_position(id));
-        }
+        self.aim_point(&self.aim_at(id, kind)).unwrap().unwrap()
+    }
+
+    /// Unit.GetMountPoint 2BC8BC4, 2705D84. Also used for the enemy's steering foot.
+    pub(super) fn mount_local(&self, id: InstanceId, kind: MountKind) -> Result<[f32; 3], ()> {
         let unit = self.unit(id);
+        if let Some(mesh) = unit.clips.mesh() {
+            let moved = unit.moved.get(&kind);
+            if let (None, Some(point)) = (moved, mesh.points.get(&kind)) {
+                return Ok(*point);
+            }
+            let mount = match kind.0 {
+                0 => "FOOT".into(),
+                1 => "HIT".into(),
+                2 => "MUZZLE".into(),
+                3 => "HEAD".into(),
+                4 => "UI".into(),
+                k => format!("SPECIAL_{}", k - if k < 7 { 5 } else { 6 }),
+            };
+            self.refuse_action(BattleError::Mount {
+                frame: self.fixed_frame_cnt(),
+                unit: self.unit_key(id).into(),
+                uid: self.instance_uid(id),
+                mount,
+                clip: moved
+                    .cloned()
+                    .unwrap_or_else(|| "missing prefab transform".into()),
+            });
+            return Err(());
+        }
         let pose = unit.pose();
         // shortcut: before the first refresh use playback, not pooled points or origin (2708024), until recorded.
         let sample = unit
@@ -61,7 +86,7 @@ impl BattleController {
             let frame = body.frame(kind);
             Some(frame.map_or(point, |frame| frame.point(point, pose)))
         };
-        self.mount(id, baked.or_else(still).unwrap_or([0.; 3]))
+        Ok(baked.or_else(still).unwrap_or([0.; 3]))
     }
 
     /// Tile.mapPositionV3.
@@ -86,16 +111,26 @@ impl BattleController {
         ]
     }
 
-    /// ILocatable.mapPositionV3, unless it is of a unit that is gone.
-    pub(crate) fn aim_point(&self, aim: &Aim) -> Option<[f32; 3]> {
-        match *aim {
+    /// A vanished target permits a cached position; an unreadable one does not.
+    pub(crate) fn aim_point(&self, aim: &Aim) -> Result<Option<[f32; 3]>, ()> {
+        Ok(match *aim {
             Aim::None => None,
-            Aim::Unit(ptr) => Some(self.root_position(ptr.lock(self)?)),
-            Aim::Mount(ptr, kind) => Some(self.mount_point(ptr.lock(self)?, kind)),
+            Aim::Unit(ptr) => ptr.lock(self).map(|id| self.root_position(id)),
+            Aim::Mount(ptr, kind) => {
+                let Some(id) = ptr.lock(self) else {
+                    return Ok(None);
+                };
+                // 27B6EE0 uses the unit itself, without its graphic.
+                Some(if kind == MountKind::GROUND {
+                    self.through_world(self.root_position(id))
+                } else {
+                    self.mount(id, self.mount_local(id, kind)?)
+                })
+            }
             Aim::Tile(tile) => Some(self.tile_point(tile)),
-            Aim::Shot(ptr) => Some(self.shot(ptr.lock(self)?).position),
+            Aim::Shot(ptr) => ptr.lock(self).map(|id| self.shot(id).position),
             Aim::Fixed(at) | Aim::Directed(at, _) => Some(at),
-        }
+        })
     }
     pub(crate) fn aim_at(&self, id: InstanceId, kind: MountKind) -> Aim {
         Aim::Mount(ObjectPtr::new(self, id), kind)

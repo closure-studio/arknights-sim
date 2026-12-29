@@ -87,8 +87,12 @@ pub(crate) struct Clips(
     /// BakedAnimData.skipZeroFrameUpdate by face key (270501C).
     pub BTreeMap<Arc<str>, bool>,
     pub [Option<Arc<SpineMix>>; 3],
+    pub Option<Arc<super::Mesh>>,
 );
 impl Clips {
+    pub fn mesh(&self) -> Option<&Arc<super::Mesh>> {
+        self.5.as_ref()
+    }
     /// OnSetAnimation 2702970–27029A0 looks up the raw clip name, not the current face.
     pub fn refresh_on_set(&self, name: &str) -> bool {
         self.3.get(name) == Some(&false)
@@ -97,18 +101,17 @@ impl Clips {
         matches!(self.1, Faces::Three { .. })
     }
     /// 26F0A58: the first valid hook wins even if it leaves the key alone.
-    pub fn resolve(
-        &self,
-        key: &str,
-        hooks: &[AnimationHook],
+    pub fn resolve_key<'a>(
+        key: &'a str,
+        hooks: &'a [AnimationHook],
         battle: &crate::engine::BattleController,
         from: Option<&str>,
-    ) -> Option<&Arc<Animation>> {
+    ) -> Option<&'a str> {
         let active = hooks
             .iter()
             .find(|h| h.when.as_ref().is_none_or(|test| test(battle)));
         let Some(h) = active else {
-            return self.0.get(key);
+            return Some(key);
         };
         let target = h.key(key)?;
         // 26B0824: only playback checks the current raw name against the replaced key.
@@ -119,7 +122,7 @@ impl Clips {
         {
             return None;
         }
-        self.0.get(target)
+        Some(target)
     }
 }
 impl Animation {

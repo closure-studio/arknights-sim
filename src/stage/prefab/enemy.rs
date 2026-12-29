@@ -17,8 +17,8 @@ pub(crate) struct EnemyPrefab {
     pub controller: Arc<dyn MoveControllerClass>,
     /// Where its animator is from its root.
     pub holder: (f32, f32),
-    /// Where its foot is from there while its graphic looks right, and left.
-    pub soles: [Vec2; 2],
+    /// Skeleton foot for the two facings. Other animators use GetMountPoint at OnStart.
+    pub soles: Option<[Vec2; 2]>,
     pub body: BodySpec,
     /// `_delayToBorn` and `_onlyDelayToBornOnTileStart`.
     pub delay: f32,
@@ -224,16 +224,14 @@ fn stand(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     unit: &Component<'_>,
-) -> Checked<((f32, f32), [Vec2; 2])> {
+) -> Checked<(Vec2, Option<[Vec2; 2]>)> {
     let shape = || f.reject("_animator", Enemies("no reader of this animator"));
     let animator = unit.data.get("_animator").and_then(|a| a.target(&h.ids));
     let animator = animator.ok().flatten().and_then(|a| h.components.get(&a));
     let animator = animator.ok_or_else(shape)?;
     let [x, y, _] = animator::holder(f, h, animator.owner)?;
     if animator::is_still(animator) {
-        let [foot, ..] = animator::still(f, h)?.ok_or_else(shape)?;
-        let [u, v, _] = foot.unwrap_or_default();
-        return Ok(((x, y), [(u, v); 2]));
+        return Ok(((x, y), None));
     }
     let Kind::SingleSpineAnimator { .. } = animator.kind else {
         return Err(shape());
@@ -249,7 +247,7 @@ fn stand(
         let [u, v, _] = graphic.point([0.; 3], pose);
         (u, v)
     });
-    Ok(((x, y), soles))
+    Ok(((x, y), Some(soles)))
 }
 
 fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {

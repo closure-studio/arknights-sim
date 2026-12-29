@@ -145,6 +145,7 @@ pub(super) fn fire_at(
         start,
         target,
     })
+    .unwrap()
 }
 pub(super) fn enemies() -> Arc<crate::engine::OptionsData> {
     asks(2, (true, true))
@@ -971,12 +972,14 @@ fn a_child_shares_the_lists_and_a_scattered_one_has_its_own_hit() {
     let hp = all.map(|id| b.unit(id).hp);
     let id = fire(&mut b, &a, &mother(&all), all[0]);
     // 29E5980: the very nodes of its parent.
-    let twin = b.launch(Launch {
-        data: &child,
-        from: Origin::Projectile(id),
-        start: Aim::None,
-        target: Aim::None,
-    });
+    let twin = b
+        .launch(Launch {
+            data: &child,
+            from: Origin::Projectile(id),
+            start: Aim::None,
+            target: Aim::None,
+        })
+        .unwrap();
     for event in ProjectileEvent::ALL {
         let [own, other] = [id, twin].map(|id| b.shot(id).payload.actions[event as usize].clone());
         assert_eq!(own.len(), other.len());
@@ -1012,6 +1015,7 @@ fn the_next_of_a_key_starts_anew_but_for_the_miss() {
             start,
             target,
         })
+        .unwrap()
     };
     let again = given(&mut b);
     let own = b.shot(again);
@@ -1024,12 +1028,14 @@ fn the_next_of_a_key_starts_anew_but_for_the_miss() {
     let own = fire(&mut b, &a, &shot, one);
     assert!(!b.shot(own).missed);
     // A child has the source of its parent.
-    let child = b.launch(Launch {
-        data: &shot,
-        from: Origin::Projectile(again),
-        start: Aim::None,
-        target: Aim::None,
-    });
+    let child = b
+        .launch(Launch {
+            data: &shot,
+            from: Origin::Projectile(again),
+            start: Aim::None,
+            target: Aim::None,
+        })
+        .unwrap();
     assert_eq!(b.shot(child).source, ObjectPtr::new(&b, one));
 }
 

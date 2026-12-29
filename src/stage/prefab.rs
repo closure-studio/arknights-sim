@@ -537,9 +537,12 @@ impl PrefabData {
                             .animations
                             .bake(Field::root(log, file, &data.value))?;
                     }
-                    fighter.unit(&h, &graph, kind != Enemy);
-                    fighter.graph = Some(Ok(graph));
                     let mut bundle = record.bundle.as_deref();
+                    fighter.unit(&h, &graph, kind != Enemy);
+                    if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
+                        fighter.graphic(&h, false, self, bundle);
+                    }
+                    fighter.graph = Some(Ok(graph));
                     let skin = fighter
                         .trap_skin
                         .as_deref()
@@ -550,7 +553,7 @@ impl PrefabData {
                             bundle = source.bundle.as_deref();
                             let h = hierarchy(&source.file, &data.value, &self.schema, &seen)
                                 .map_err(fail)?;
-                            fighter.graphic(&h, kind == Character);
+                            fighter.graphic(&h, kind == Character, self, bundle);
                         }
                     }
                     if let Some(bundle) = bundle {

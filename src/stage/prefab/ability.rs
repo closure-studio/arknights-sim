@@ -525,9 +525,11 @@ impl AbilityRow for Row<'_, '_, '_> {
         } else if timed {
             for (field, key) in keys {
                 self.f.check(
-                    key.is_empty() || clips.0.contains_key(*key),
+                    key.is_empty()
+                        || clips.0.contains_key(*key)
+                        || clips.mesh().and_then(|m| m.timing(key)).is_some(),
                     field,
-                    Abilities("require a clip of the unit's own skeleton for timing"),
+                    Abilities("require a clip of the unit's own animator for timing"),
                 );
             }
         }

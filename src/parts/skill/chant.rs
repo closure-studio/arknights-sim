@@ -67,7 +67,7 @@ fn emit(b: &mut Battle, id: Id, i: usize, shot: &ChantShot) {
         start: b.aim_at(id, shot.mount),
         target: Aim::Fixed(b.tile_point(tile)),
     });
-    flight(b, id, i).shot = Some(ObjectPtr::new(b, p));
+    flight(b, id, i).shot = p.map(|p| ObjectPtr::new(b, p));
 }
 
 pub(in crate::parts) fn projectile_chant(

@@ -61,7 +61,7 @@ pub(super) fn lets_out(battle: &BattleController, id: InstanceId, next: i32) -> 
 // PlayMoveAnim 2B82258; get_moveSpdTotalScale divides the current value by the raw one (2B7D5C4).
 fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
     let slow = crate::engine::ability::anim_slow_down(b, id);
-    if hanging || b.clip_time(id, "Move").is_none() {
+    if hanging || !b.has_clip(id, "Move") {
         b.play_at_speed(id, "Idle", slow);
         return;
     }
@@ -199,6 +199,9 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
                 if specific {
                     battle.unit_mut(id).recycle_delay = time;
                 }
+            } else if battle.has_clip(id, "Die") {
+                // An unexported legacy clip can still leave the pooled skin displaced.
+                battle.play_state_clip(id, "Die", false);
             }
         }
         // 2B93B18, 2B93BC4.

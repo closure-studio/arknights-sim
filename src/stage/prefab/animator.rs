@@ -1,11 +1,10 @@
 //! Where the animator of an enemy is and what hangs on it, by the links of its prefab.
 //!
-//! The animators without a skeleton never turn or mirror what a battle sees of the unit, and no clip of theirs has an
-//! event, so that a cast has only its times. Their mount points are nodes of the prefab and need no bake record.
+//! Legacy Animation moves transforms on Unity time. Only the untouched prefab points are reproducible.
 use super::combat::{RESTS, rests};
 use super::common::short;
 use super::*;
-use crate::entity::{Body, Graphic, Hinge, Joint, MountKind, rotate};
+use crate::entity::{Body, Graphic, Hinge, Joint, Mesh, MeshClip, MountKind, rotate};
 use crate::parts::{STILL_ANIMATORS, Still, find};
 use crate::read::Unused;
 
@@ -18,24 +17,35 @@ pub(super) fn is_still(c: &Component<'_>) -> bool {
 }
 
 /// `None` for a unit with another animator.
-pub(super) fn still(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Points>> {
+pub(super) fn still(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    data: &PrefabData,
+    bundle: Option<&str>,
+) -> Checked<Option<(Points, Option<Arc<Mesh>>)>> {
     let found = h.components.values().find_map(|c| {
         let kind = find(STILL_ANIMATORS, short(c.name))?;
         Some((c, kind))
     });
     let read = found.map(|(c, kind)| {
         let below = &f.below(&format!("{}.", short(c.name)));
-        let points = match kind {
-            Still::Empty => empty(below, h, c),
-            Still::Mesh => mesh(below, h, c, false),
-            Still::Scene => {
-                // 26B5C14: without a scene water animator there is no clip or transition to start.
-                c.data.ignore(Unused::Native, &["_transitions"]);
-                mesh(below, h, c, true)
+        let result = match kind {
+            Still::Empty => (empty(below, h, c)?, None),
+            Still::Mesh | Still::Scene => {
+                let scene = matches!(kind, Still::Scene);
+                if scene {
+                    // 26B5C14: without a scene water animator there is no transition to start.
+                    c.data.ignore(Unused::Native, &["_transitions"]);
+                }
+                let mesh = mesh(below, h, c, scene, |file, id| {
+                    data.legacy_clip(bundle?, file, id)
+                })?;
+                let points = std::array::from_fn(|i| mesh.points.get(&MountKind(i as u8)).copied());
+                (points, Some(Arc::new(mesh)))
             }
-        }?;
+        };
         c.data.close(below);
-        Ok(points)
+        Ok(result)
     });
     read.transpose()
 }
@@ -222,7 +232,13 @@ pub(super) fn single(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Ch
 }
 
 /// 26AA744 to 26ABD08. Without a node its muzzle, hit point and head are its foot, which is its first renderer.
-fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>, scene: bool) -> Checked<Points> {
+fn mesh<'a>(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    c: &Component<'_>,
+    scene: bool,
+    resolve: impl Fn(i32, i64) -> Option<&'a LegacyClip>,
+) -> Checked<Mesh> {
     let shown = [
         "_changeableRenders",
         "activeObjInsteadEnableRender",
@@ -236,24 +252,6 @@ fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>, scene: bool) -> Ch
         "_enableThemeTintColor",
         "_enableEmissionColor",
         "_checkMissing",
-        "_meshTransform",
-        "_justRotateHandler",
-        "_rotateMeshOnly",
-        "_animation",
-        "_specialPoint2",
-        "_specialPoint3",
-        "_specialPoint4",
-        "_specialPoint5",
-        "_specialPoint6",
-        "_specialPoint7",
-        "_specialPoint8",
-        "_specialPoint9",
-        "_specialPoint10",
-        "_specialPoint11",
-        "_specialPoint12",
-        "_specialPoint13",
-        "_specialPoint14",
-        "_specialPoint15",
     ];
     c.data.ignore(Unused::Battle, &shown);
     let flags = &[("_hitTransformStable", 0)];
@@ -273,32 +271,187 @@ fn mesh(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>, scene: bool) -> Ch
         c.data.ignore(Unused::Native, &["_graphicFootTransform"]);
         renderer()
     };
-    // A clip that is not exported can move any node, and a rotation (26AC478) those off its axis. It has none but the
-    // clip of its death before it dies.
-    let rows = c.data.get("_animations").and_then(|own| {
-        let mut moves = false;
-        for row in own.elements()? {
-            moves |= row.get("animKey")?.typed("string")?.string()? != "Die";
-            row.ignore(Unused::Battle, &["animName", "speed"]);
-        }
-        Ok(moves)
-    });
-    let moves = rows.map_err(|_| f.reject("_animations", Data("require an array")))? && !scene;
-    let turns = truth("_enableRotate")?;
-    let known = |at: &[f32; 3]| !moves && !(turns && (at[0] != 0. || at[1] != 0.));
-    let at = |node: Option<usize>| node.and_then(|node| placed(h, c.owner, node)).filter(known);
-    let of = |field| Ok(at(named(f, h, c, field)?.or(foot)));
-    let mut points = [
-        at(foot),
-        of("_hitTransform")?,
-        of("_muzzleTransform")?,
-        of("_headTransform")?,
-        None,
-        None,
-        None,
-    ];
-    for (kind, field) in [(5, "_specialPoint0"), (6, "_specialPoint1")] {
-        points[kind] = at(named(f, h, c, field)?);
+    // 26ABD90 skips UI and GROUND in the special-point table.
+    let mut nodes = vec![(MountKind(0), foot)];
+    for (i, field) in ["_hitTransform", "_muzzleTransform", "_headTransform"]
+        .into_iter()
+        .enumerate()
+    {
+        nodes.push((MountKind(i as u8 + 1), named(f, h, c, field)?.or(foot)));
     }
-    Ok(points)
+    let specials = [
+        "_specialPoint0",
+        "_specialPoint1",
+        "_specialPoint2",
+        "_specialPoint3",
+        "_specialPoint4",
+        "_specialPoint5",
+        "_specialPoint6",
+        "_specialPoint7",
+        "_specialPoint8",
+        "_specialPoint9",
+        "_specialPoint10",
+        "_specialPoint11",
+        "_specialPoint12",
+        "_specialPoint13",
+        "_specialPoint14",
+        "_specialPoint15",
+    ];
+    for (index, field) in (5..=6).chain(8..=21).zip(specials) {
+        nodes.push((MountKind(index), named(f, h, c, field)?));
+    }
+    let nodes: Vec<_> = nodes
+        .into_iter()
+        .filter_map(|(k, n)| Some((k, n?)))
+        .collect();
+    let mut mesh = Mesh::default();
+    for &(k, n) in &nodes {
+        if let Some(point) = placed(h, c.owner, n) {
+            mesh.points.insert(k, point);
+        }
+    }
+    // 26AC534–6D0 rotates only the mesh subtree when it has its own pivot.
+    if truth("_enableRotate")? && !truth("_justRotateHandler")? {
+        let pivot = if truth("_rotateMeshOnly")? {
+            named(f, h, c, "_meshTransform")?.unwrap_or(c.owner)
+        } else {
+            c.data.ignore(Unused::Native, &["_meshTransform"]);
+            c.owner
+        };
+        let transform = joint(h, pivot, Hinge::Still);
+        let moves = nodes
+            .iter()
+            .filter_map(|&(k, n)| {
+                let point = within(h, pivot, n)?;
+                let axis = [0., 0., point[2] * transform.scale[2]];
+                (point[0] != 0. || point[1] != 0. || turned(&transform, point) != axis).then_some(k)
+            })
+            .collect();
+        let upright = transform.rotation == [0., 0., 0., 1.];
+        mesh.rotation = Some((
+            upright,
+            MeshClip {
+                name: "_enableRotate".into(),
+                moves,
+                timing: None,
+            },
+        ));
+    } else {
+        c.data.ignore(
+            Unused::Native,
+            &["_justRotateHandler", "_rotateMeshOnly", "_meshTransform"],
+        );
+    }
+    let animation = c
+        .data
+        .get("_animation")
+        .and_then(|v| v.target(&h.ids))
+        .map_err(|_| f.reject("_animation", Data("require a local Animation or null")))?;
+    let Some(animation) = animation.filter(|_| !scene) else {
+        c.data.ignore(Unused::Native, &["_animations"]);
+        return Ok(mesh);
+    };
+    let a = h
+        .components
+        .get(&animation)
+        .filter(|a| a.name == "Animation")
+        .ok_or_else(|| f.reject("_animation", Data("require an Animation component")))?;
+    let auto = a
+        .data
+        .get("m_PlayAutomatically")
+        .and_then(|v| v.typed("bool")?.bool())
+        .map_err(|_| f.reject("Animation.m_PlayAutomatically", Data("require a boolean")))?;
+    let default = a
+        .data
+        .get("m_Animation")
+        .and_then(|v| v.pointer())
+        .map_err(|_| f.reject("Animation.m_Animation", Data("require a clip reference")))?;
+    let clips = a
+        .data
+        .get("m_Animations")
+        .and_then(|v| {
+            v.elements()?
+                .map(|p| p.pointer())
+                .collect::<Result<Vec<_>>>()
+        })
+        .map_err(|_| {
+            f.reject(
+                "Animation.m_Animations",
+                Data("require an array of clip references"),
+            )
+        })?;
+    let clips: Vec<_> = clips
+        .into_iter()
+        .chain([default])
+        .filter(|&(_, id)| id != 0)
+        .map(|(file, id)| resolve(file, id))
+        .collect();
+    let motion = |name: &str, clip: Option<&LegacyClip>, speed: f32| {
+        let moves = nodes
+            .iter()
+            .filter_map(|&(k, n)| {
+                clip.is_none_or(|clip| intersects(h, a.owner, n, &clip.paths))
+                    .then_some(k)
+            })
+            .collect();
+        MeshClip {
+            name: name.into(),
+            timing: clip.map(|c| (c.last / speed, speed)),
+            moves,
+        }
+    };
+    if auto && default.1 != 0 {
+        let clip = resolve(default.0, default.1);
+        let name = clip.map_or_else(|| format!("m_Animation{:?}", default), |c| c.name.clone());
+        mesh.automatic = Some(motion(&name, clip, 1.));
+    }
+    // 26AAEE4, 26AC268, 26AB4DC: key -> name -> valid clip on this Animation.
+    let rows = c.data.get("_animations").and_then(|v| {
+        for row in v.elements()? {
+            let key = row.get("animKey")?.typed("string")?.string()?;
+            let name = row.get("animName")?.typed("string")?.string()?;
+            let speed = f32::from_bits(row.bits("speed")?);
+            let clip = clips.iter().flatten().copied().find(|c| c.name == name);
+            if name.is_empty() || clip.is_none() && clips.iter().all(Option::is_some) {
+                continue;
+            }
+            f.check(
+                speed.is_finite() && speed > 0.,
+                "_animations.speed",
+                Data("require a positive finite speed"),
+            );
+            let old = mesh.clips.insert(key.into(), motion(name, clip, speed));
+            f.check(
+                old.is_none(),
+                "_animations.animKey",
+                Data("require unique animation keys"),
+            );
+        }
+        Ok(())
+    });
+    rows.map_err(|_| {
+        f.reject(
+            "_animations",
+            Data("require animation keys, names and speeds"),
+        )
+    })?;
+    Ok(mesh)
+}
+
+/// Curve paths are relative to the Animation component, not to the skin or its animator.
+fn intersects(h: &Hierarchy<'_>, root: usize, node: usize, paths: &[String]) -> bool {
+    let mut parts = Vec::new();
+    for n in h.chain(node) {
+        if n == root {
+            parts.reverse();
+            let path = parts.join("/");
+            return paths.iter().any(|p| {
+                p.is_empty()
+                    || p == &path
+                    || path.strip_prefix(p).is_some_and(|s| s.starts_with('/'))
+            });
+        }
+        parts.push(h.nodes[n].name);
+    }
+    false
 }

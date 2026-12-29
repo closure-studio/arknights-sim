@@ -116,10 +116,7 @@ impl BattleController {
     }
     pub(crate) fn try_face_idle(&mut self, id: InstanceId) {
         let ch = self.character(id);
-        if ch.idle_locks.is_empty()
-            && ch.unit.block.list.is_empty()
-            && self.clip_time(id, "Idle").is_some()
-        {
+        if ch.idle_locks.is_empty() && ch.unit.block.list.is_empty() && self.has_clip(id, "Idle") {
             self.face_to(id, ch.deployment(), false, true);
         }
     }

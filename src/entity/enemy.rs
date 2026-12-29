@@ -317,7 +317,7 @@ impl Enemy {
 
     /// The part of Enemy.Init 2B8649C that puts it where its `route` begins. Returns GetSpawnOffset 29829DC: what is
     /// drawn, then what the route always adds.
-    pub(crate) fn set_out(&mut self, route: &RouteData, anchor: Vec2, drawn: Vec2) -> Vec2 {
+    pub(crate) fn set_out(&mut self, route: &RouteData, drawn: Vec2) -> Vec2 {
         let offset = (
             drawn.0 + route.spawn_offset.0,
             drawn.1 + route.spawn_offset.1,
@@ -326,14 +326,11 @@ impl Enemy {
         self.place((start.0 + offset.0, start.1 + offset.1));
         self.original_end = route.end;
         (self.path, self.motion) = (route.mode, route.mode);
-        self.begin_moving(anchor);
         offset
     }
     /// From where it is now: MoveController.OnStart 29D3A34 and the mileage (2B87588-5F8).
-    pub(crate) fn begin_moving(&mut self, anchor: Vec2) {
-        // Enemy.footMapPosition 2B7BED0 is that of its skeleton (26B3588).
+    pub(crate) fn begin_moving(&mut self, anchor: Vec2, (u, v): Vec2) {
         let (x, y) = self.holder;
-        let (u, v) = self.prefab.soles[usize::from(self.unit.pose().left)];
         self.steering.foot_offset = Steering::foot(self.position, (x + u, y + v), anchor);
         (self.travel, self.last_sample) = (Travel::default(), self.position);
         self.sample.restart();

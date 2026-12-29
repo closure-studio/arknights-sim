@@ -447,15 +447,15 @@ fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
     }
     assert_eq!(b.play_at_speed(id, "first", 1.), Some(0.5));
     b.tick_animation(id, 0.);
-    let first = b.aim_point(&aim).unwrap();
+    let first = b.aim_point(&aim).unwrap().unwrap();
     b.tick_animation(id, 1. / 30.);
-    let later = b.aim_point(&aim).unwrap();
+    let later = b.aim_point(&aim).unwrap().unwrap();
     assert!(later[1] > first[1]);
     b.play_at_speed(id, "next", 1.);
     assert_eq!(b.unit(id).playback.as_ref().unwrap().elapsed, 0.);
-    assert_eq!(b.aim_point(&aim), Some(later)); // 2702970: no matching bake face.
+    assert_eq!(b.aim_point(&aim), Ok(Some(later))); // 2702970: no matching bake face.
     b.tick_animation(id, 1. / 30.);
-    assert!(b.aim_point(&aim).unwrap()[1] > later[1]);
+    assert!(b.aim_point(&aim).unwrap().unwrap()[1] > later[1]);
 }
 
 #[test]

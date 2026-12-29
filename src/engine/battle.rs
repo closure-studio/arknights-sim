@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::entity::{BattleSide, Kept};
 use crate::math::Vec2;
@@ -253,6 +253,13 @@ pub enum BattleError {
         frame: u32,
         key: String,
     },
+    Mount {
+        frame: u32,
+        unit: String,
+        uid: u32,
+        mount: String,
+        clip: Arc<str>,
+    },
     Enumeration {
         frame: u32,
         site: &'static str,
@@ -267,6 +274,16 @@ impl std::fmt::Display for BattleError {
             Self::Effect { frame, key } => {
                 write!(f, "F{frame} effect_index.json: unindexed effect {key}")
             }
+            Self::Mount {
+                frame,
+                unit,
+                uid,
+                mount,
+                clip,
+            } => write!(
+                f,
+                "F{frame} {unit} uid {uid} MeshAnimator: cannot sample {mount} after {clip}"
+            ),
             Self::Enumeration { frame, site, uid } => write!(
                 f,
                 "F{frame} {site} uid {uid}: dictionary changed during enumeration"
@@ -285,7 +302,10 @@ impl std::error::Error for BattleError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Mode(error) => Some(error),
-            Self::Effect { .. } | Self::ElementBreak { .. } | Self::Enumeration { .. } => None,
+            Self::Effect { .. }
+            | Self::ElementBreak { .. }
+            | Self::Enumeration { .. }
+            | Self::Mount { .. } => None,
         }
     }
 }
@@ -308,7 +328,7 @@ pub struct Game {
     /// ReplayController.Options.retryFailedLogs.
     retry_failed_logs: bool,
     result: Option<GameResult>,
-    error: Option<BattleError>,
+    error: OnceLock<BattleError>,
     settlement: finish::Settlement,
     map_random: LegacyRandom,
     on_tiles: OnTiles,
@@ -332,7 +352,7 @@ impl Game {
 
     /// Check after starting and after each tick. A refused action invalidates even a later win or loss.
     pub fn checked_result(&self) -> Result<Option<GameResult>, BattleError> {
-        match &self.error {
+        match self.error.get() {
             Some(error) => Err(error.clone()),
             None => Ok(self.result),
         }
@@ -569,7 +589,7 @@ impl BattleController {
             stage: stage.clone(),
             run: run.clone(),
             result: None,
-            error: None,
+            error: OnceLock::new(),
             settlement: Default::default(),
             driver: scheduler::Driver::default(),
             pool_host: self.create_coroutine_host(true),
@@ -739,11 +759,13 @@ impl BattleController {
         });
     }
 
-    fn refuse_action(&mut self, error: BattleError) {
-        let game = self.running_game();
-        if game.error.is_none() {
-            game.error = Some(error);
-        }
+    fn refuse_action(&self, error: BattleError) {
+        // A read of a location may be the first unsupported action.
+        let _ = self
+            .game()
+            .expect("an action requires a battle")
+            .error
+            .set(error);
     }
 
     fn require_on_field(&self, call: &str, id: InstanceId) {

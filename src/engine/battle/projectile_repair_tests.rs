@@ -1335,6 +1335,7 @@ fn a_child_has_the_side_of_its_parent_and_the_place_of_its_source() {
             start: Aim::None,
             target: Aim::None,
         })
+        .unwrap()
     };
     b.unit_mut(own).side = BattleSide::Enemy;
     let next = launch(&mut b);

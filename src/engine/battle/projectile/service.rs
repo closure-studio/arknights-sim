@@ -23,7 +23,7 @@ impl BattleController {
                 let at = ptr.lock(self).map(|id| self.root_position(id));
                 (Some(ptr), at)
             }
-            Aim::Tile(_) => (None, self.aim_point(to)),
+            Aim::Tile(tile) => (None, Some(self.tile_point(tile))),
             Aim::None | Aim::Fixed(_) | Aim::Directed(..) | Aim::Shot(_) => (None, None),
         };
         let shot = self.shot_mut(id);

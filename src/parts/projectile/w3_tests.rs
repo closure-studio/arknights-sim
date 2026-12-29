@@ -21,12 +21,14 @@ fn dmage_arrives_after_the_step_and_its_first_hit_keeps_the_link() {
     for (distance, reaches) in [(0.38, true), (0.48, false)] {
         let mut b = b.clone();
         let [x, y, z] = b.root_position(target);
-        let shot = b.launch(Launch {
-            data: &data,
-            from: Origin::Ability(attack.clone()),
-            start: Aim::Fixed([x - distance, y, z]),
-            target: Aim::Unit(ObjectPtr::new(&b, target)),
-        });
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed([x - distance, y, z]),
+                target: Aim::Unit(ObjectPtr::new(&b, target)),
+            })
+            .unwrap();
         assert!(!b.shot(shot).adjustable);
         b.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
         assert_eq!(b.shot(shot).reached, reaches);
@@ -60,12 +62,14 @@ fn visual_body_offsets_and_sprite_rotation_leave_the_flight_alone() {
         let data = shipped.projectile(key).unwrap();
         let mut b = b.clone();
         let mut random = b.random_imp().clone();
-        let shot = b.launch(Launch {
-            data: &data,
-            from: Origin::Ability(attack.clone()),
-            start: Aim::Fixed([0.; 3]),
-            target: Aim::Fixed([5., 0., 0.]),
-        });
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed([0.; 3]),
+                target: Aim::Fixed([5., 0., 0.]),
+            })
+            .unwrap();
         b.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
         assert_eq!(b.random_imp().next(), random.next());
         assert!(b.shot(shot).position[0] > 0.);
@@ -144,12 +148,14 @@ fn leizi_reaches_once_and_scales_each_hit_before_damage() {
             );
         }
         let at = b.root_position(first);
-        let shot = b.launch(Launch {
-            data: &data,
-            from: Origin::Ability(a.clone()),
-            start: Aim::Fixed(at),
-            target: Aim::Unit(ObjectPtr::new(&b, first)),
-        });
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(a.clone()),
+                start: Aim::Fixed(at),
+                target: Aim::Unit(ObjectPtr::new(&b, first)),
+            })
+            .unwrap();
         let hp = b.unit(next).hp;
         b.reach(shot);
         b.reach(shot);

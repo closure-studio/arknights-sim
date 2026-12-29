@@ -118,6 +118,7 @@ impl Three {
 }
 #[derive(Default)]
 pub(super) struct Animations {
+    pub(super) mesh: Option<Arc<crate::entity::Mesh>>,
     pub(super) three: Option<Three>,
     rows: BTreeMap<String, Option<Row>>,
     clips: BTreeMap<String, [Face; 3]>,
@@ -432,6 +433,14 @@ impl Animations {
             })
     }
     pub(super) fn check(&self, f: &Faults<'_>, key: &str, mounts: &[MountKind]) {
+        if let Some(mesh) = &self.mesh {
+            f.check(
+                mesh.timing(key).is_some(),
+                &format!("{key}.duration"),
+                Data("require the legacy clip for timing"),
+            );
+            return;
+        }
         let Some(row) = self.rows.get(key) else {
             f.reject(
                 &format!("{key}.duration"),
@@ -519,6 +528,7 @@ impl Animations {
                 .collect(),
             self.skip_zero_frame.clone(),
             self.spine_mix.clone(),
+            None,
         );
         if self.face_count() == 1 {
             table.4[1] = table.4[0].clone();

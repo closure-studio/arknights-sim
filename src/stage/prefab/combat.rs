@@ -502,9 +502,6 @@ impl FighterData {
         let skills = graph.enemy_skills.iter();
         let skills = skills.map(|part| Faults::read(|f| EnemySkillPrefab::read(f, h, part)));
         self.enemy_skills = skills.collect();
-        if !character || self.local_graphic && self.trap_skin.is_none() {
-            self.graphic(h, false);
-        }
         self.check(|_, f| {
             for c in h.components.values() {
                 match c.kind {
@@ -628,7 +625,13 @@ impl FighterData {
         Ok(())
     }
 
-    pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
+    pub(super) fn graphic(
+        &mut self,
+        h: &Hierarchy<'_>,
+        skin: bool,
+        data: &PrefabData,
+        bundle: Option<&str>,
+    ) {
         self.facing = Some(Faults::read(|f| facing(f, h)));
         self.check(|this, f| {
             this.animators(f, h, skin);
@@ -672,9 +675,10 @@ impl FighterData {
                 Ok(())
             });
         });
-        match Faults::read(|f| animator::still(f, h)) {
+        match Faults::read(|f| animator::still(f, h, data, bundle)) {
             Ok(None) => {}
-            Ok(Some(points)) => {
+            Ok(Some((points, mesh))) => {
+                self.animations.mesh = mesh;
                 self.animations.faces = Some(&[]);
                 self.animations.fixed = points.map(|point| point.map(|point| [point; 2]));
                 return;
@@ -1157,9 +1161,10 @@ impl PrefabData {
         let facing = f.facing.as_ref().expect("read with the graphic");
         let facing = facing.as_ref();
         let facing = facing.map_err(|broken| self.broken(log, key, "", broken))?;
-        let clips = graphic
+        let mut clips = graphic
             .as_ref()
             .map_or_else(Clips::default, |graphic| f.animations.runtime(graphic));
+        clips.5 = f.animations.mesh.clone();
         let elsewhere = f.animations.elsewhere.iter().cloned();
         let elsewhere = elsewhere.filter_map(|(kind, frame)| Some((kind, frame?)));
         let body = Body {
@@ -1659,13 +1664,13 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
             unit.animations
                 .bake(Field::root(&log, &record.file, bake))
                 .unwrap();
-            unit.graphic(h, false);
             let bundle = p
                 .entry(AssetKind::Enemy, key)
                 .unwrap()
                 .bundle
                 .as_deref()
                 .unwrap();
+            unit.graphic(h, false, p, Some(bundle));
             unit.bind_skeletons(&Log::default(), bundle, p).unwrap();
             let bad = Faults::read(|f| {
                 unit.animations.check(f, "Attack", &[MountKind(2)]);
