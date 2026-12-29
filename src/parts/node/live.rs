@@ -9,8 +9,17 @@ use crate::engine::{
 use crate::parts::{COMPARE, mode::Sandbox};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 
+#[derive(Clone, Copy, Debug)]
+enum Clock {
+    Frame,
+    User,
+    Fixed,
+}
+
 #[derive(Debug)]
 enum Live {
+    Time(String, Clock),
+    Timeline(String, bool),
     Prd(String, String, String),
     Cost(String, bool, [bool; 3]),
     Progress(Target, String, [bool; 3]),
@@ -47,6 +56,29 @@ enum Operation {
 }
 
 type Node = Result<Box<dyn ActionNode>>;
+pub(in crate::parts) fn time(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = super::optional_key(o, "_blackboardKey")?.unwrap_or_default();
+    let clock = one_of(
+        o,
+        "_clock",
+        &[
+            ("FIXED_FRAME_COUNT", Clock::Frame),
+            ("USER_FIXED_PLAY_TIME", Clock::User),
+            ("FIXED_PLAY_TIME", Clock::Fixed),
+        ],
+        Data("require a play clock"),
+    )?;
+    Ok(Box::new(Live::Time(key, clock)))
+}
+
+pub(in crate::parts) fn timeline(o: &mut Object<'_>, start: bool) -> Node {
+    let key = super::optional_key(o, "_timelineKey")?.unwrap_or_default();
+    Ok(Box::new(Live::Timeline(
+        format!("dynamic_var@{key}"),
+        start,
+    )))
+}
+
 pub(in crate::parts) fn prd(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::Prd(
         o.string("_probKey")?.into(),
@@ -222,6 +254,31 @@ impl ActionNode for Live {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 31A8A78: user time excludes the battle's ignored play time.
+            Self::Time(key, clock) => {
+                if key.is_empty() {
+                    return false;
+                }
+                let value = match clock {
+                    Clock::Frame => b.fixed_frame_cnt() as f32,
+                    Clock::User => b.user_fixed_play_time().0.as_float(),
+                    Clock::Fixed => b.fixed_play_time().as_float(),
+                };
+                b.write(board, key, Number(value));
+                true
+            }
+            // 32E57AC / 32E2D84 / 4352A90: EnsureBool creates a missing zero even on failure.
+            Self::Timeline(key, start) => {
+                if *start {
+                    b.write(board, key, Number(1.));
+                    return true;
+                }
+                let active = b.board(board).truth(key);
+                if active != Some(false) {
+                    b.write(board, key, Number(0.));
+                }
+                active.unwrap_or(false)
+            }
             Self::Prd(prob, literal, from) => {
                 if literal.is_empty() && from.is_empty() {
                     return false;

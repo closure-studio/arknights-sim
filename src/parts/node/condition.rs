@@ -15,6 +15,14 @@ type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
 enum Condition {
+    Motion(Target, bool),
+    Linked(Target, Target),
+    Equal(Target, Target, bool),
+    Available(Target, Comparison, i32),
+    EnemyLevel(Target, i32),
+    Born(Target),
+    ModifierTarget(crate::engine::TargetType),
+    RootHeight(Target, bool),
     Dice(String),
     Flag(Target, Flag, bool),
     AnyFlag(Target, Vec<i32>),
@@ -33,6 +41,7 @@ enum Condition {
     TileKey(Target, Vec<String>, bool),
     TileInfo(Target, i32),
     EnemyHud(Target),
+    Mesh(Target),
     Disappeared(Target),
     Moving(Target),
     Alive(Target),
@@ -40,6 +49,9 @@ enum Condition {
     Character(Target),
     CharacterOrTokenOrTrap(Target),
     Family(i32),
+    AbilityName(String, bool),
+    SpType(Target, i32),
+    TriggerCount(Target, bool, Comparison, i32),
     SkillIndex(Target, i32, bool),
     HasSp(Target, Comparison, String, i32),
     AttackState(Target, bool),
@@ -75,6 +87,18 @@ enum Condition {
 enum Threshold {
     Source(Target),
     Board(String, f32),
+}
+
+pub(in crate::parts) fn motion(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Motion(
+        target(o, "_targetType")?,
+        one_of(
+            o,
+            "_mode",
+            &[("WALK", true), ("FLY", false)],
+            Data("require a motion mode"),
+        )?,
+    )))
 }
 
 pub(in crate::parts) fn dice(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -163,15 +187,96 @@ pub(in crate::parts) fn side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     )))
 }
 
+pub(in crate::parts) fn equal(o: &mut Object<'_>, explicit: bool) -> Node {
+    let (a, b, both) = if explicit {
+        ("_target1", "_target2", o.bool("_equalIfBothNull")?)
+    } else {
+        ("_lhsType", "_rhsType", true)
+    };
+    Ok(Box::new(Condition::Equal(
+        target(o, a)?,
+        target(o, b)?,
+        both,
+    )))
+}
+
+pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(Unused::Battle, &["_dontShowWarnning"]);
+    Ok(Box::new(Condition::Available(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.int("_count")?,
+    )))
+}
+
+pub(in crate::parts) fn linked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Linked(
+        target(o, "_hostType")?,
+        target(o, "_tokenType")?,
+    )))
+}
+
+pub(in crate::parts) fn level(o: &mut Object<'_>, mask: bool) -> Node {
+    let levels = &[
+        ("NORMAL", 1),
+        ("ELITE", 2),
+        ("BOSS", 4),
+        ("NONE", 0),
+        ("ELITE_AND_NORMAL", 3),
+        ("ELITE_AND_BOSS", 6),
+        ("ALL", 7),
+    ];
+    let (field, values) = if mask {
+        ("_targetLevelMask", &levels[..])
+    } else {
+        ("_targetLevelType", &levels[..3])
+    };
+    Ok(Box::new(Condition::EnemyLevel(
+        target(o, "_targetType")?,
+        one_of(o, field, values, Data("require an enemy level or its mask"))?,
+    )))
+}
+
+pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Born(target(o, "_ownerType")?)))
+}
+
+pub(in crate::parts) fn modifier_target(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::engine::TargetType::*;
+    Ok(Box::new(Condition::ModifierTarget(one_of(
+        o,
+        "_modifierTargetType",
+        &[
+            ("HP", Hp),
+            ("SP", Sp),
+            ("EP", Ep),
+            ("COST", Cost),
+            ("LIFE_POINT", LifePoint),
+        ],
+        Data("require HP, SP, EP, COST or LIFE_POINT"),
+    )?)))
+}
+
+fn highland(o: &mut Object<'_>) -> Result<bool> {
+    one_of(
+        o,
+        "_heightType",
+        &[("HIGHLAND", true), ("LOWLAND", false)],
+        Data("require a tile height"),
+    )
+}
+
+pub(in crate::parts) fn root_height(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RootHeight(
+        target(o, "_targetType")?,
+        highland(o)?,
+    )))
+}
+
 pub(in crate::parts) fn height(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Height(
         target(o, "_targetType")?,
-        one_of(
-            o,
-            "_heightType",
-            &[("HIGHLAND", true), ("LOWLAND", false)],
-            Data("require a tile height"),
-        )?,
+        highland(o)?,
         o.bool("_isUnset")?,
     )))
 }
@@ -199,6 +304,18 @@ pub(in crate::parts) fn tile_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 pub(in crate::parts) fn sp_ui(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_isShow")?;
     Ok(Box::new(Condition::EnemyHud(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn disable_hud(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::EnemyHud(target(o, "_target")?)))
+}
+
+pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_rendererCurModeIndex")?;
+    o.int("_rendererIndex")?;
+    o.bool("_enable")?;
+    o.bool("_exclusive")?;
+    Ok(Box::new(Condition::Mesh(target(o, "_ownerType")?)))
 }
 
 pub(in crate::parts) fn entity_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -233,6 +350,46 @@ pub(in crate::parts) fn character_or_token_or_trap(
         o,
         "_targetType",
     )?)))
+}
+
+pub(in crate::parts) fn ability_name(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::AbilityName(
+        o.string("_abilityName")?.into(),
+        o.bool("_useSearchName")?,
+    )))
+}
+
+pub(in crate::parts) fn sp_type(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::{entity::Recovery, stage::SpSource};
+    let [time, attack, hit, _] = Recovery::KEYS;
+    let (a, h, t) = (
+        SpSource::Attack as i32,
+        SpSource::Hit as i32,
+        SpSource::Time as i32,
+    );
+    let kind = one_of(
+        o,
+        "_spType",
+        &[
+            ("NONE", 0),
+            (time, t),
+            (attack, a),
+            (hit, h),
+            ("ATTACK_OR_DAMAGE", a | h),
+            ("ALL", a | h | t),
+        ],
+        Data("require an SpType"),
+    )?;
+    Ok(Box::new(Condition::SpType(target(o, "_targetType")?, kind)))
+}
+
+pub(in crate::parts) fn trigger_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::TriggerCount(
+        target(o, "_target")?,
+        o.bool("_useCurTriggerCnt")?,
+        Comparison::read(o, "_compareType")?,
+        o.int("_count")?,
+    )))
 }
 
 pub(in crate::parts) fn family(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -492,7 +649,11 @@ impl ActionNode for Condition {
     fn allowed_source(&self) -> SourceType {
         match self {
             Self::Height(..) => BUFF | crate::engine::action::FROM_ABILITY,
-            Self::SkillIndex(..) | Self::HasSp(..) | Self::AttackState(..) => BUFF,
+            Self::Linked(..)
+            | Self::Born(..)
+            | Self::SkillIndex(..)
+            | Self::HasSp(..)
+            | Self::AttackState(..) => BUFF,
             _ => ALL,
         }
     }
@@ -506,6 +667,61 @@ impl ActionNode for Condition {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32F2EF8 / 27AFDEC: on_ground applies the two overrides only to enemies.
+            Self::Motion(who, walk) => b.action_target(s, *who).is_some_and(|id| {
+                let flags = &b.unit(id).attributes.flags;
+                let grounded = flags.is_ground_bound() || (!flags.levitates() && b.on_ground(id));
+                grounded == *walk
+            }),
+            // 32E4A8C differs from 32F5750 only when both targets are absent.
+            Self::Equal(left, right, both) => {
+                let a = b.action_target(s, *left);
+                let c = b.action_target(s, *right);
+                a == c && (*both || a.is_some())
+            }
+            // 32EEEF4 / 2A555F0 counts charges without checking whether the skill can start.
+            Self::Available(who, cmp, default) => {
+                let (Some(id), Some(_)) =
+                    (b.operator(s, *who).filter(|&id| b.has_skill(id)), board)
+                else {
+                    return false;
+                };
+                let cost = b.skill(id).config.cost;
+                let count = if cost < 1 {
+                    0
+                } else {
+                    (b.unit(id).sp.value() / Fp::from(cost)).as_int()
+                };
+                cmp.test(
+                    Fp::from(count),
+                    b.board(board)
+                        .number("cnt")
+                        .map_or(Fp::from(*default), Fp::from_float),
+                )
+            }
+            // 32CAC0C / 2BF823C: both links must exist; only one has to match a card.
+            Self::Linked(host, token) => {
+                let (Some(h), Some(t)) = (b.operator(s, *host), b.operator(s, *token)) else {
+                    return false;
+                };
+                let (a, c) = (b.character_data(h).linked, b.character_data(t).linked);
+                a != 0 && c != 0 && (c == b.character(h).card_uid || a == b.character(t).card_uid)
+            }
+            // 32E01C8 / 32DFF6C: a single level is a one-bit mask.
+            Self::EnemyLevel(who, mask) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && mask & (1 << b.enemy(id).level_type) != 0),
+            // 32F222C / 2B7B184: the committed state, not the requested one.
+            Self::Born(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && b.enemy(id).state() == Some(EnemyState::Born)),
+            // 3278F40 does not test cancellation or the sign of the change.
+            Self::ModifierTarget(kind) => s.modifier.target_type() == *kind,
+            // 32F850C accepts enemies as well as characters.
+            Self::RootHeight(who, high) => b
+                .action_target(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .is_some_and(|at| b.tile(at).highland == *high),
             // 32859B4, 29CEA88, 3B38F08.
             Self::Dice(key) => b.dice(b.fp(board, key, 0.).as_float()),
             // 32CE9E4: not Unit.stunned(), which also tests STUNNED_NO_AMPLIFY_DAMAGE.
@@ -574,7 +790,12 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .and_then(|id| b.root_tile(id))
                 .is_some_and(|at| keys.iter().any(|k| k == &*b.tile(at).key) != *exclude),
-            // 334D2B0 / 2B8B0DC: only hudPluginMask (2B79EF8) reads the flag.
+            // 3351020: a renderer toggle is visual, and even a unit without that animator succeeds.
+            Self::Mesh(who) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some(),
+            // 334D2B0 / 321757C: only hudPluginMask (2B79EF8) reads these flags.
             Self::EnemyHud(who) => b.action_target(s, *who).is_some_and(|id| b.is_enemy(id)),
             // 32F2B2C, 32F44AC: both read the flag, not the current FSM state.
             Self::Disappeared(who) => b
@@ -599,6 +820,25 @@ impl ActionNode for Condition {
             Self::CharacterOrTokenOrTrap(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id)),
+            // 32CD918: searchName has already resolved the alias in the prefab reader.
+            Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
+                let m = &b.ability(a).meta;
+                let actual = if *search { &m.name } else { &m.object_name };
+                actual.as_ref() == name
+            }),
+            // 32F6388: exact type, unlike ModifySp's mask.
+            Self::SpType(who, kind) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.unit(id).sp.kinds == *kind),
+            // 32EF5C0: even a request for the current count falls back if the skill is absent.
+            Self::TriggerCount(who, current, cmp, n) => b.operator(s, *who).is_some_and(|id| {
+                let count = if *current && b.has_skill(id) {
+                    b.skill(id).state.count
+                } else {
+                    b.shared(id).skill_count
+                };
+                cmp.test(Fp::from(count), Fp::from(*n))
+            }),
             // 32CD73C / 9A19A78
             Self::Family(mask) => s
                 .ability

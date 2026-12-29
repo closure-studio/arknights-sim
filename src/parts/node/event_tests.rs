@@ -1,0 +1,280 @@
+//! Exercise the event nodes through the registry, independently of unrelated missing siblings.
+use super::{
+    BuffTable, Field, Log, Path, Templates, User,
+    w2_tests::{talent, templates},
+};
+use crate::engine::{
+    BattleController as Battle, Blackboard, BlackboardValue as V, By, Fp, InstanceId, Modifier,
+    ObjectPtr,
+    action::{ActionList, BUFF},
+    context::Snapshot,
+    edited_neighbours,
+};
+use crate::parts::NODES;
+use crate::read::{LoadError, Table};
+use crate::stage::{
+    map::MotionMode,
+    prefab::shipped::{LEVEL_INPUTS, pick},
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+mod impact;
+mod spatial;
+mod values;
+
+const FILE: &str = "data/battle/buff_template_data.json";
+fn template(name: &str) -> Value {
+    static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
+    Log::load(|log| TABLE.get(log, name)).unwrap().unwrap()
+}
+fn row(key: &str, name: &str) -> Value {
+    pick(&template(key), name)
+        .unwrap_or_else(|| panic!("{key}: {name}"))
+        .clone()
+}
+fn load(nodes: Value) -> Result<ActionList, LoadError> {
+    let root = Path::new("data");
+    let file = Path::new(FILE);
+    let buffs = BuffTable::new(root);
+    let raw = BTreeMap::new();
+    let breaks = BTreeMap::new();
+    let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+    Log::load(|log| {
+        t.ability_actions(
+            Field::root(log, file, &nodes),
+            &Blackboard::default(),
+            User {
+                log,
+                file,
+                path: "actions",
+            },
+        )
+    })
+}
+fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
+    checked_node(row(key, name), bad_field)
+}
+fn checked_node(mut real: Value, bad_field: &str) -> ActionList {
+    let list = load(json!([real])).unwrap();
+    assert!(real.get(bad_field).is_some());
+    real[bad_field] = json!({"invalid":true});
+    let error = load(json!([real])).unwrap_err().to_string();
+    assert!(error.contains(FILE) && error.contains(bad_field), "{error}");
+    list
+}
+fn owner() -> (Battle, InstanceId, InstanceId, Snapshot) {
+    let (b, id, other) = edited_neighbours(|_| {});
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.target = Some(other);
+    s.buff = Some(
+        b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone)
+            .next()
+            .unwrap(),
+    );
+    (b, id, other, s)
+}
+
+fn attach(b: &mut Battle, id: InstanceId, source: InstanceId) -> crate::engine::BuffId {
+    b.add_buff(
+        id,
+        Some(source),
+        crate::engine::Buff {
+            key: "event".into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap()
+}
+
+fn moving_enemy(b: &mut Battle) -> InstanceId {
+    loop {
+        if let Some((id, _)) = b.enemies().find(|(id, _)| b.moves_by_itself(*id)) {
+            return id;
+        }
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    }
+}
+
+#[test]
+fn wisdel_requires_two_links_but_only_one_match() {
+    let list = node(
+        "token_wisdel_host[Camouflage]",
+        "CheckTargetTokenOrHost",
+        "_hostType",
+    );
+    for (linked, expected) in [(0, false), (9, true)] {
+        let (mut b, host, token) = edited_neighbours(|run| {
+            run.squad[1].linked = run.squad[0].member.card;
+            run.squad[0].linked = linked;
+        });
+        let mut s = b.snapshot();
+        s.buff = Some(attach(&mut b, host, token));
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), expected);
+    }
+}
+
+#[test]
+fn mantic_consumes_repeated_damage_once_per_board() {
+    let start = node("finish_after_atk", "StartTimeline", "_timelineKey");
+    let consume = node("finish_after_atk", "ConsumeTimeline", "_timelineKey");
+    let (mut b, _, _, mut s) = owner();
+    let key = "dynamic_var@time_attack";
+    let h = b.boards.insert(Blackboard::default());
+    let other = b.boards.insert(Blackboard::default());
+    for _ in 0..2 {
+        assert!(b.run_actions(&start, Some(&h), BUFF, &mut s));
+    }
+    assert!(!b.run_actions(&consume, Some(&other), BUFF, &mut s));
+    assert_eq!(b.board(Some(&other)).number(key), Some(0.));
+    assert_eq!(b.board(Some(&h)).number(key), Some(1.));
+    assert!(b.run_actions(&consume, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&consume, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), key, V::Number(1e-6));
+    assert!(!b.run_actions(&consume, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number(key), Some(1e-6));
+}
+
+#[test]
+fn weak_holder_and_vvana_distinguish_level_from_mask() {
+    let boss = node(
+        "act3break_weak_holder",
+        "CheckEnemyLevelType",
+        "_targetLevelType",
+    );
+    let elite = node("vvana_t_2", "CheckEnemyLevelMask", "_targetLevelMask");
+    let born = node(
+        "enemy_mjcppp_born_check",
+        "CheckEnemyInBornState",
+        "_ownerType",
+    );
+    let (mut b, _, _, mut s) = owner();
+    let id = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, id, id));
+    s.modifier = Modifier::hp(Fp::from(1), ObjectPtr::new(&b, id));
+    for level in 0..=2 {
+        b.enemy_mut(id).level_type = level;
+        assert_eq!(b.run_actions(&boss, None, BUFF, &mut s), level == 2);
+        assert_eq!(b.run_actions(&elite, None, BUFF, &mut s), level != 0);
+    }
+    assert!(!b.run_actions(&born, None, BUFF, &mut s));
+    b.request_state(id, crate::engine::EnemyState::Born as i32);
+    assert!(b.run_actions(&born, None, BUFF, &mut s));
+}
+
+#[test]
+fn hlslp_sees_only_a_living_occupant_and_filters_sp() {
+    let key = "enemy_hlslp[end_sleep]";
+    let range = node(key, "CheckHasCharacterInRange", "_rangeId");
+    let sp = node(key, "FilterModifierTargetType", "_modifierTargetType");
+    let height = node(
+        "pallas_s_3[peak]",
+        "CheckHeightTypeOfRootTile",
+        "_heightType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    let at = b.grid(id);
+    for high in [false, true] {
+        b.tile_mut(at).highland = high;
+        assert_eq!(b.run_actions(&height, None, BUFF, &mut s), !high);
+    }
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, enemy));
+    b.set_position(enemy, at.center());
+    assert!(b.run_actions(&range, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).hp = Fp::from(0);
+    assert!(!b.run_actions(&range, Some(&h), BUFF, &mut s));
+    let p = ObjectPtr::new(&b, enemy);
+    s.modifier = Modifier::sp(Fp::from(1), None, p);
+    assert!(b.run_actions(&sp, None, BUFF, &mut s));
+    s.modifier = Modifier::hp(Fp::from(1), p);
+    assert!(!b.run_actions(&sp, None, BUFF, &mut s));
+}
+
+#[test]
+fn heyak_multiplies_only_against_flight() {
+    use crate::engine::BuffEvent;
+    let bb = talent("char_4027_heyak", 0, 2);
+    let key = "heyak_t_1[atk_scale_up]";
+    let lists = templates(&[key], &bb).unwrap();
+    let actions = &lists[key].lists[&BuffEvent::CalculateDamage];
+    let (mut b, _, id, mut s) = owner();
+    let board = b.boards.insert(bb);
+    for (mode, passed) in [(MotionMode::Walk, false), (MotionMode::Fly, true)] {
+        b.change_motion(id, Some(mode));
+        s.atk_info.atk_scale = Fp::from(1);
+        assert_eq!(b.run_actions(actions, Some(&board), BUFF, &mut s), passed);
+        assert_eq!(
+            s.atk_info.atk_scale,
+            if passed {
+                b.fp(Some(&board), "atk_scale", 0.)
+            } else {
+                Fp::from(1)
+            }
+        );
+    }
+    node(key, "CheckMotionMode", "_mode");
+}
+
+#[test]
+fn acdrop_uses_the_modifier_source_direction() {
+    let bb = talent("char_366_acdrop", 0, 1);
+    let key = "acdrop_t_1";
+    let actions = load(template(key)["eventToActions"]["ON_OUTPUT_MODIFIER"].clone()).unwrap();
+    let (mut b, id, other, mut s) = owner();
+    let board = b.boards.insert(bb);
+    let source = ObjectPtr::new(&b, id);
+    let target = ObjectPtr::new(&b, other);
+    let direction =
+        crate::entity::parse_direction((0., (b.grid(other).row - b.grid(id).row) as f32), 0.);
+    for (dir, key) in [
+        (direction, "atk_scale_2"),
+        ((direction + 2) % 4, "atk_scale"),
+    ] {
+        b.set_direction(id, dir);
+        s.modifier = Modifier::heal(Fp::from(1), Some(source), target);
+        assert!(b.run_actions(&actions, Some(&board), BUFF, &mut s));
+        assert_eq!(
+            s.modifier.value(),
+            b.unit(id).atk() * b.fp(Some(&board), key, 0.)
+        );
+    }
+    node(key, "CheckTargetInRange", "_soureceType");
+}
+
+#[test]
+fn aglna2_finish_runs_later_groups_even_after_failure() {
+    let mut group = template("aglna2_s_3[mode]")["eventToActions"]["ON_BUFF_FINISH"][0].clone();
+    let (mut b, _, _, mut s) = owner();
+    s.buff = None;
+    let list = load(json!([group])).unwrap();
+    let board = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    group["_nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([row("enemy_dqwlpl_on_eat", "AssignValueToBB")]));
+    for require_all in [false, true] {
+        group["_failWhenOneFail"] = json!(require_all);
+        let list = load(json!([group])).unwrap();
+        b.remove_board_key(&board, "one");
+        assert_eq!(
+            b.run_actions(&list, Some(&board), BUFF, &mut s),
+            !require_all
+        );
+        assert_eq!(b.board(Some(&board)).int("one"), Some(1));
+    }
+    group["_nodes"][0][0] = Value::Null;
+    assert!(
+        load(json!([group]))
+            .unwrap_err()
+            .to_string()
+            .contains("_nodes")
+    );
+}

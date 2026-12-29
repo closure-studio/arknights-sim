@@ -1,0 +1,242 @@
+use super::*;
+use crate::engine::{Attribute, Buff};
+use crate::entity::{AbilityPtr, BuffData, Terms};
+
+#[test]
+fn dupilr_and_dusk_treat_two_empty_targets_differently() {
+    let same = node("trap_dupilr_trait[ondead]", "IfTargetEqual", "_target2");
+    let equal = node("dusk_token_t", "CheckEntityEquals", "_lhsType");
+    let (mut b, id, _, mut s) = owner();
+    assert!(!b.run_actions(&same, None, BUFF, &mut s));
+    let p = ObjectPtr::new(&b, id);
+    s.modifier = Modifier::heal(Fp::from(1), Some(p), p);
+    assert!(b.run_actions(&same, None, BUFF, &mut s));
+    assert!(!b.run_actions(&equal, None, BUFF, &mut s));
+    s.target = s.source;
+    assert!(b.run_actions(&equal, None, BUFF, &mut s));
+    s.source = None;
+    s.target = None;
+    assert!(b.run_actions(&equal, None, BUFF, &mut s));
+}
+
+#[test]
+fn muwiz_reads_live_hp_and_gravel_consumes_one_interval() {
+    let from = node(
+        "enemy_muwiz_t[shield]",
+        "AssignAttributeAsDynamicVarToBB",
+        "_attributeType",
+    );
+    let decay = load(json!([row("shield_atten", "ModifyDynamicVar")])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    let hp = b.unit(id).max_hp();
+    assert!(b.run_actions(&from, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("dynamic"), Some(hp.as_float()));
+    b.write(h, "hp_ratio", V::Number(0.25));
+    assert!(b.run_actions(&from, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("dynamic"), Some(hp.as_float() * 0.25));
+    let own = s.buff.unwrap();
+    b.unit_mut(id).buffs.restart_timer(own.uid, Fp::from(2));
+    b.write(h, "dynamic", V::Number(10.));
+    assert!(!b.run_actions(&decay, h, BUFF, &mut s));
+    assert_eq!(b.board(h).int("dynamic"), Some(10));
+    b.write(h, "dynamic_spd", V::Number(3.));
+    for value in [4, 0] {
+        assert!(b.run_actions(&decay, h, BUFF, &mut s));
+        assert_eq!(b.board(h).int("dynamic"), Some(value));
+    }
+}
+
+#[test]
+fn amgoat_draws_only_with_both_limits_even_if_equal() {
+    let set = node("amgoat_t_2", "RandomSetter", "_convertToInt");
+    let (mut b, _, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.write(h, "sp_min", V::Number(7.));
+    let mut reference = b.clone();
+    assert!(!b.run_actions(&set, h, BUFF, &mut s));
+    for hi in [16, 7] {
+        b.write(h, "sp_max", V::Number(hi as f32));
+        let expected = reference.random_imp().range_fp(Fp::from(7), Fp::from(hi));
+        assert!(b.run_actions(&set, h, BUFF, &mut s));
+        assert_eq!(b.board(h).number("sp"), Some(expected.as_float()));
+    }
+    assert_eq!(b.random_imp().next(), reference.random_imp().next());
+}
+
+#[test]
+fn gravel_attenuation_reads_the_buff_not_the_event_and_replaces_all_terms() {
+    let list = node(
+        "def_atten",
+        "RemainingRatioToAttributeModifier",
+        "_formulaType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let own = b
+        .add_buff(
+            id,
+            Some(id),
+            Buff {
+                key: "def_atten".into(),
+                lifetime: Some(Fp::from(10)),
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap();
+    s.buff = Some(own);
+    let h = b.unit(id).buffs.board(own.uid).unwrap().clone();
+    let event = b.boards.insert(Blackboard::default());
+    b.write(Some(&event), "def", V::Number(2.));
+    assert!(!b.run_actions(&list, Some(&event), BUFF, &mut s));
+    b.write(Some(&h), "def", V::Number(0.5));
+    b.update_terms(own, Attribute::Def, |terms| terms.addition = Fp::from(7));
+    for (by, scale) in [(5., 0.25), (2.5, 0.125)] {
+        b.unit_mut(id).buffs.count_down(own.uid, Fp::from_float(by));
+        assert!(b.run_actions(&list, Some(&event), BUFF, &mut s));
+        assert_eq!(
+            b.unit(id).buffs.terms(own.uid, Attribute::Def),
+            Some(&Terms {
+                multiplier: Fp::from_float(scale),
+                ..Default::default()
+            })
+        );
+    }
+}
+
+#[test]
+fn nhapos_last_finish_bypasses_the_cap_and_empty_scheduler_fails() {
+    let key = "enemy_nhapos_t[born]";
+    let set = node(key, "AttributeModifierWithLevelProgress", "_attributeType");
+    let check = node(key, "CheckCurrentLevelProgressRatio", "_condType");
+    let (mut b, id, _, mut s) = owner();
+    let own = attach(&mut b, id, id);
+    s.buff = Some(own);
+    let h = b.boards.insert(Blackboard::default());
+    let sid = b.current_sid();
+    b.scheduler_mut(sid).total = 0;
+    assert!(!b.run_actions(&set, Some(&h), BUFF, &mut s));
+    b.scheduler_mut(sid).total = 10;
+    for (count, ratio) in [(9, 0.8), (10, 1.)] {
+        b.scheduler_mut(sid).counts.finished = count;
+        assert!(b.run_actions(&set, Some(&h), BUFF, &mut s));
+        let terms = b
+            .unit(id)
+            .buffs
+            .terms(own.uid, Attribute::Atk)
+            .copied()
+            .unwrap_or_default();
+        assert_eq!(terms.multiplier, Fp::from_float(ratio - 1.));
+        assert_eq!(b.run_actions(&check, Some(&h), BUFF, &mut s), count == 10);
+    }
+}
+
+#[test]
+fn weak_block_defaults_respect_previous_entries_and_string_priority() {
+    let key = "act54side_common[weak_block_handler]";
+    let name = "EnsureBlackboardDefaultValue";
+    let list = node(key, name, "_defaultSettings");
+    let (mut b, _, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.write(h, "immune_scale", V::Number(0.7));
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("immune_scale"), Some(0.));
+    let mut raw = row(key, name);
+    raw["_defaultSettings"][0]["overrideIfExists"] = json!(false);
+    raw["_defaultSettings"][0]["valStr"] = json!("first");
+    let list = load(json!([raw])).unwrap();
+    b.write(h, "immune_scale", V::Number(0.7));
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("immune_scale"), Some(0.7));
+    b.remove_board_key(&board, "immune_scale");
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    assert_eq!(b.board(h).text("immune_scale"), Some("first"));
+}
+
+pub(super) fn with_skill() -> (Battle, InstanceId, Snapshot) {
+    use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_284_spot".into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 1,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: (1_f32 / 30.).to_bits(),
+            op: 0,
+            card: 1,
+            tile: GridPosition { row: 2, col: 2 },
+            direction: 1,
+        }],
+    };
+    let mut run = Run::load(&DATA, "main_00-01", &LEVEL_INPUTS, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let id = b.operators().next().unwrap().0;
+    let mut s = b.snapshot();
+    s.ability = Some(b.main_skill(id));
+    let ptr = AbilityPtr::new(&b, s.ability.as_ref().unwrap());
+    let data = BuffData::from(Buff {
+        key: "charges".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    });
+    s.buff = Some(
+        b.create_buff(
+            (id, Some(id)),
+            &data.into(),
+            Blackboard::default(),
+            Some(&ptr),
+            None,
+        )
+        .unwrap(),
+    );
+    (b, id, s)
+}
+
+#[test]
+fn takila_checks_whole_charges_and_updates_the_buff_ability() {
+    let key = "takila_s_2_enhance_judge";
+    let gate = node(key, "CompareCharSkillAvailableCnt", "_condType");
+    let start = &template(key)["eventToActions"]["ON_BUFF_START"][0];
+    let modify = checked_node(start["_succeedNodes"][1].clone(), "_isUpdateSelector");
+    let ordinary = load(start["_failNodes"].clone()).unwrap();
+    let (mut b, id, mut s) = with_skill();
+    let a = s.ability.take().unwrap();
+    let dest = b.ability(&a).board.clone();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.skill_mut(id).config.cost = 20;
+    b.unit_mut(id).sp.max = 50;
+    for (sp, expected) in [(39.9, false), (40., true)] {
+        b.unit_mut(id).sp.set(Fp::from_float(sp));
+        assert_eq!(b.run_actions(&gate, h, BUFF, &mut s), expected);
+    }
+    b.write(h, "duration", V::Number(12.));
+    b.write(h, "enhance_duration", V::Number(30.));
+    assert!(b.run_actions(&ordinary, h, BUFF, &mut s));
+    assert_eq!(b.board(Some(&dest)).int("duration_plus"), Some(12));
+    assert!(b.run_actions(&modify, h, BUFF, &mut s));
+    assert_eq!(b.board(Some(&dest)).int("duration_plus"), Some(30));
+    b.remove_board_key(&board, "enhance_duration");
+    assert!(b.run_actions(&modify, h, BUFF, &mut s));
+    assert_eq!(b.board(Some(&dest)).int("duration_plus"), Some(0));
+    s.buff = None;
+    assert!(!b.run_actions(&modify, h, BUFF, &mut s));
+}

@@ -1,0 +1,279 @@
+//! Conditions and assignments that run inside a modifier or an elemental break.
+use super::{Site, one_of, optional_key, target};
+use crate::engine::{
+    BattleController,
+    BlackboardValue::Number,
+    Fp, Modifier,
+    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, AttackInfo, Snapshot},
+};
+use crate::entity::{DamageType, ELEMENT_NAMES, Element};
+use crate::parts::target::Comparison;
+use crate::read::{Object, Result, Rule::Data, Unused};
+
+type Node = Result<Box<dyn ActionNode>>;
+#[derive(Debug)]
+enum Impact {
+    RecoveryType {
+        who: Target,
+        skip: bool,
+        kind: i32,
+        key: Option<String>,
+    },
+    Recovering(Target, Option<Element>),
+    ElementDamage(Option<Element>),
+    IgnoreSp,
+    Hp(Target, Comparison, Fp),
+    Share(u32),
+    Value(String, bool),
+    Damage {
+        owner: Target,
+        scale: String,
+        delta: bool,
+        calculate: Option<DamageType>,
+    },
+}
+
+fn element(name: &str) -> Option<i32> {
+    if name.eq_ignore_ascii_case("NONE") {
+        return Some(0);
+    }
+    if name.eq_ignore_ascii_case("E_NUM") {
+        return Some(6);
+    }
+    ELEMENT_NAMES
+        .iter()
+        .find(|(s, _)| s.eq_ignore_ascii_case(name))
+        .map(|(_, e)| *e as i32)
+}
+// 683A6F4 calls Enum.Parse: decimal values and comma-separated names are valid too.
+fn board_element(text: &str) -> Option<i32> {
+    let text = text.trim();
+    text.parse().ok().or_else(|| {
+        text.split(',')
+            .try_fold(0, |bits, name| Some(bits | element(name.trim())?))
+    })
+}
+
+pub(in crate::parts) fn recovery_type(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let who = target(o, "_target")?;
+    let skip = o.bool("_skipInEPBreakRecoveryCheck")?;
+    // 32E213C dereferences the target before its null check.
+    if !skip && (who != Target::BuffOwner || site.names.is_empty()) {
+        return Err(o.reject(
+            "_target",
+            Data("require a guaranteed buff owner when testing recovery"),
+        ));
+    }
+    let kind = element(o.string("_recoveryType")?)
+        .ok_or_else(|| o.reject("_recoveryType", Data("require an ElementType")))?;
+    let key = if o.bool("_readTypeFromBb")? {
+        Some(o.string("_bbKey")?.into())
+    } else {
+        o.ignore(Unused::Native, &["_bbKey"]);
+        None
+    };
+    Ok(Box::new(Impact::RecoveryType {
+        who,
+        skip,
+        kind,
+        key,
+    }))
+}
+fn filter(o: &mut Object<'_>, flag: &str, field: &'static str) -> Result<Option<Element>> {
+    if o.bool(flag)? {
+        Ok(Some(one_of(
+            o,
+            field,
+            &ELEMENT_NAMES,
+            Data("require a supported element"),
+        )?))
+    } else {
+        o.ignore(Unused::Native, &[field]);
+        Ok(None)
+    }
+}
+pub(in crate::parts) fn recovering(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Recovering(
+        target(o, "_target")?,
+        filter(o, "_checkRecoveryType", "_elementType")?,
+    )))
+}
+pub(in crate::parts) fn filtered(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::ElementDamage(filter(
+        o,
+        "_filterEPType",
+        "_epType",
+    )?)))
+}
+pub(in crate::parts) fn damage(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::ElementDamage(None)))
+}
+pub(in crate::parts) fn ignore_sp(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::IgnoreSp))
+}
+pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mut raw = o.get("_hpValue")?.object()?;
+    let value = Fp::from_raw(raw.get("_serializedValue")?.i64()?);
+    raw.close();
+    Ok(Box::new(Impact::Hp(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        value,
+    )))
+}
+pub(in crate::parts) fn share(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    // SharedFlagIndex (cs 682667) is an index, not a combination of shared flags.
+    let bit = one_of(
+        o,
+        "_sharedFlagIndex",
+        &[
+            ("IS_CONTINUOUS", Modifier::IS_CONTINUOUS),
+            (
+                "DAMAGE_IS_UNDEADABLE_THIS_TIME",
+                Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME,
+            ),
+            ("IS_ENVIRONMENT_DAMAGE", 1 << 5),
+            (
+                "DAMAGE_CAN_HURT_SLEEPING_ENTITY",
+                Modifier::DAMAGE_CAN_HURT_SLEEPING_ENTITY,
+            ),
+            ("HEAL_CAN_GENERAL_SHIELD", Modifier::HEAL_CAN_GENERAL_SHIELD),
+            ("FORCE_TO_DISPLAY_CRITICAL_NUMBER", 1 << 11),
+        ],
+        Data("require a supported SharedFlagIndex"),
+    )?;
+    Ok(Box::new(Impact::Share(bit)))
+}
+pub(in crate::parts) fn value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Value(
+        o.string("_blackboardKey")?.into(),
+        o.bool("_filterModifierCancelled")?,
+    )))
+}
+pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let calculate = if o.bool("_assignValueWithoutCalculate")? {
+        o.ignore(Unused::Native, &["_damageType"]);
+        None
+    } else {
+        Some(one_of(
+            o,
+            "_damageType",
+            &[
+                ("HEAL", DamageType::Heal),
+                ("PURE", DamageType::Pure),
+                ("PHYSICAL", DamageType::Physical),
+                ("MAGICAL", DamageType::Arts),
+                ("ELEMENT", DamageType::Element),
+            ],
+            Data("require a damage type for calculation"),
+        )?)
+    };
+    Ok(Box::new(Impact::Damage {
+        owner: target(o, "_owner")?,
+        scale: optional_key(o, "_scaleKey")?.unwrap_or_default(),
+        delta: o.bool("_assignRealDelta")?,
+        calculate,
+    }))
+}
+impl ActionNode for Impact {
+    fn allowed_source(&self) -> SourceType {
+        if matches!(self, Self::Value(..)) {
+            crate::engine::action::BUFF
+        } else {
+            ALL
+        }
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let m = &s.modifier;
+        match self {
+            // 32E21B8 / 32E229C: parse failure retains the configured type; NONE never matches.
+            Self::RecoveryType {
+                who,
+                skip,
+                kind,
+                key,
+            } => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let want = board
+                    .zip(key.as_ref())
+                    .and_then(|(h, k)| b.board(Some(h)).text(k))
+                    .and_then(board_element)
+                    .unwrap_or(*kind);
+                let ep = &b.unit(id).ep;
+                (*skip || ep.recovering) && ep.element.is_some_and(|e| e as i32 == want)
+            }
+            // 32F69C0: a remembered type without a running recovery is insufficient.
+            Self::Recovering(who, kind) => b.action_target(s, *who).is_some_and(|id| {
+                let ep = &b.unit(id).ep;
+                ep.recovering && (kind.is_none() || ep.element == *kind)
+            }),
+            // 3276108 / 32DBFD4: a zero amount doesn't change the direction of an EP modifier.
+            Self::ElementDamage(kind) => {
+                m.is_element_damage() && (kind.is_none() || m.element == *kind)
+            }
+            // 3276440: independent of cancellation.
+            Self::IgnoreSp => m.ignore_for_sp,
+            // 32F60E8: compare absolute HP at the event, not the modifier's real delta.
+            Self::Hp(who, compare, fallback) => b.action_target(s, *who).is_some_and(|id| {
+                compare.test(
+                    b.unit(id).hp,
+                    b.board(board)
+                        .number("hp")
+                        .map_or(*fallback, Fp::from_float),
+                )
+            }),
+            // 32782E4 / 29D0A1C: even a cancelled modifier retains its other bits.
+            Self::Share(bit) => {
+                s.modifier.flags |= *bit;
+                true
+            }
+            // 3198334: this is the current value, even before a real delta exists.
+            Self::Value(key, filter) => {
+                if *filter && m.is_cancelled() {
+                    return false;
+                }
+                b.write(board, key, Number(m.value().as_float()));
+                true
+            }
+            // 31988B0 / 27355F8: only the target hears this recalculation. It applies no damage.
+            Self::Damage {
+                owner,
+                scale,
+                delta,
+                calculate,
+            } => {
+                let Some(id) = b.action_target(s, *owner) else {
+                    return false;
+                };
+                if m.is_cancelled() {
+                    return false;
+                }
+                let factor = b.fp(board, scale, 1.);
+                let mut value = if *delta {
+                    m.real_delta.max(-m.real_delta)
+                } else {
+                    m.value()
+                } * factor;
+                if let Some(kind) = calculate {
+                    let mut info = AttackInfo::new(value, *kind, Fp::from(1));
+                    value = b.calculate_damage(None, id, &mut info, false);
+                }
+                if value.at_most(Fp::from(0)) {
+                    return false;
+                }
+                b.write(board, "value", Number(value.as_float()));
+                true
+            }
+        }
+    }
+}

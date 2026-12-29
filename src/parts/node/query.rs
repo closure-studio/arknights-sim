@@ -2,10 +2,13 @@
 use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, BlackboardValue, BuffId, By, Fp, ability::Channel};
+use crate::engine::{
+    BattleController, BlackboardValue, BuffId, By, Fp, InstanceId, ability::Channel,
+};
 use crate::parts::target::Comparison;
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Fields, Object, Result, Unused};
+use crate::stage::GridPosition;
 
 #[derive(Debug)]
 enum Root {
@@ -118,6 +121,219 @@ enum Area {
     Circle(f32),
     Attack,
     Tiles(String),
+    DefaultRange(String),
+}
+
+enum Coverage {
+    Circle(crate::math::Vec2, Fp),
+    Tiles(Vec<GridPosition>),
+}
+
+impl Area {
+    fn resolve(
+        &self,
+        b: &BattleController,
+        source: InstanceId,
+        board: Option<&BoardRef>,
+        custom: Option<&(String, i32)>,
+    ) -> Option<Coverage> {
+        let bb = b.board(board);
+        let key = match self {
+            Self::Circle(r) => {
+                return Some(Coverage::Circle(
+                    b.ability_position(source),
+                    b.fp(board, "range_radius", *r),
+                ));
+            }
+            Self::Tiles(k) => bb.text("range_id").unwrap_or(k),
+            Self::Attack => {
+                let a = b.channel(source, Channel::Attack)?;
+                b.ability(&a).range.id.as_deref().unwrap_or_default()
+            }
+            // 32EC4D4: Character.defaultRangeId, not the current attack's range.
+            Self::DefaultRange(k) if b.is_character(source) => {
+                b.character_data(source).base_range.as_deref().unwrap_or(k)
+            }
+            Self::DefaultRange(k) => k,
+        };
+        let direction = match custom {
+            Some((name, fallback)) => bb.int(name).unwrap_or(*fallback).rem_euclid(4) as u8,
+            None => b.unit(source).direction,
+        };
+        let tiles = if b.game().unwrap().run.ranges.contains_key(key) {
+            b.footprint(key, b.grid(source), direction)
+        } else {
+            Vec::new()
+        };
+        Some(Coverage::Tiles(tiles))
+    }
+}
+
+impl Coverage {
+    // MathUtil.CheckDistance 99EBEC8 / LitePhysicsUtil.CheckContainsPosition 2AABC50.
+    fn contains(&self, b: &BattleController, id: InstanceId) -> bool {
+        match self {
+            Self::Circle((x, y), r) => {
+                let (a, c) = b.ability_position(id);
+                Fp::from_float((a - x) * (a - x) + (c - y) * (c - y)) <= *r * *r
+            }
+            Self::Tiles(tiles) => {
+                tiles.contains(&b.grid(id))
+                    || b.is_enemy(id)
+                        && b.is_giant_boss(id)
+                        && b.enemy(id).sub_tiles.iter().any(|t| tiles.contains(t))
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct TargetInRange {
+    target: ActionTargetType,
+    source: ActionTargetType,
+    area: Area,
+    direction: Option<(String, i32)>,
+}
+
+pub(in crate::parts) fn target_in_range(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target_type = target(o, "_targetType")?;
+    let source = target(o, "_soureceType")?;
+    let (area, direction) = if o.bool("_checkRadius")? {
+        o.ignore(
+            Unused::Native,
+            &[
+                "_autoRange",
+                "_rangeId",
+                "_customDirection",
+                "_directionKey",
+                "_direction",
+            ],
+        );
+        (Area::Circle(o.float("_rangeRadius")?), None)
+    } else {
+        o.ignore(Unused::Native, &["_rangeRadius"]);
+        let id = o.word("_rangeId")?.unwrap_or_default();
+        let area = if o.bool("_autoRange")? {
+            Area::DefaultRange(id)
+        } else {
+            Area::Tiles(id)
+        };
+        let direction = if o.bool("_customDirection")? {
+            let d = o.int("_direction")?;
+            if !(0..4).contains(&d) {
+                return Err(o.reject("_direction", Data("require a direction from 0 to 3")));
+            }
+            Some((o.string("_directionKey")?.into(), d))
+        } else {
+            o.ignore(Unused::Native, &["_directionKey", "_direction"]);
+            None
+        };
+        (area, direction)
+    };
+    Ok(Box::new(TargetInRange {
+        target: target_type,
+        source,
+        area,
+        direction,
+    }))
+}
+
+impl ActionNode for TargetInRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32EC1D4: the named source, regardless of whom the event belongs to.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(target), Some(source)) = (
+            b.action_target(s, self.target),
+            b.action_target(s, self.source),
+        ) else {
+            return false;
+        };
+        self.area
+            .resolve(b, source, board, self.direction.as_ref())
+            .is_some_and(|area| area.contains(b, target))
+    }
+}
+
+#[derive(Debug)]
+struct CharacterInRange {
+    center: ActionTargetType,
+    area: Area,
+    global: bool,
+    group: Option<String>,
+    exclude_target: bool,
+    exclude_tokens: bool,
+}
+
+pub(in crate::parts) fn character_in_range(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let global = o.bool("_globalRange")?;
+    let area = if o.bool("_checkRadius")? || global {
+        o.ignore(Unused::Native, &["_rangeId"]);
+        Area::Circle(o.float("_rangeRadius")?)
+    } else {
+        o.ignore(Unused::Native, &["_rangeRadius"]);
+        Area::Tiles(o.word("_rangeId")?.unwrap_or_default())
+    };
+    let group = if o.bool("_filterByGroupId")? {
+        Some(o.word("_filterGroupId")?.unwrap_or_default())
+    } else {
+        o.ignore(Unused::Native, &["_filterGroupId"]);
+        None
+    };
+    Ok(Box::new(CharacterInRange {
+        center: target(o, "_targetType")?,
+        area,
+        global,
+        group,
+        exclude_target: o.bool("_excludeTarget")?,
+        exclude_tokens: o.bool("_excludeTrapAndToken")?,
+    }))
+}
+
+impl ActionNode for CharacterInRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32E82F0: this scans the character table, not a side or a selector.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(center) = b.action_target(s, self.center) else {
+            return false;
+        };
+        let Some(area) = self.area.resolve(b, center, board, None) else {
+            return false;
+        };
+        b.tables().of_type(false).iter().any(|&id| {
+            b.alive(id)
+                && (self.global || area.contains(b, id))
+                && self
+                    .group
+                    .as_ref()
+                    .is_none_or(|tag| !tag.is_empty() && b.character_data(id).tags.contains(tag))
+                && (!self.exclude_target || b.instance_uid(id) != b.instance_uid(center))
+                && (!self.exclude_tokens || !b.character_data(id).is_token())
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -197,26 +413,8 @@ impl ActionNode for InRange {
             .as_ref()
             .map(|(cmp, key)| (cmp, b.fp(board, key, 0.)));
         let enemy = bb.text("enemy_key").unwrap_or_default();
-        let [x, y, _] = b.root_position(source);
-        let (radius, tiles) = match &self.area {
-            Area::Circle(r) => (Some(b.fp(board, "range_radius", *r)), Vec::new()),
-            mode => {
-                let key = match mode {
-                    Area::Tiles(k) => bb.text("range_id").unwrap_or(k),
-                    _ => {
-                        let Some(attack) = b.channel(source, Channel::Attack) else {
-                            return false;
-                        };
-                        b.ability(&attack).range.id.as_deref().unwrap_or_default()
-                    }
-                };
-                let tiles = if b.game().unwrap().run.ranges.contains_key(key) {
-                    b.footprint(key, b.grid(source), b.unit(source).direction)
-                } else {
-                    Vec::new()
-                };
-                (None, tiles)
-            }
+        let Some(area) = self.area.resolve(b, source, board, None) else {
+            return false;
         };
         let mut count = 0;
         for &id in b.tables().of_type(true) {
@@ -230,16 +428,7 @@ impl ActionNode for InRange {
             if !self.included.iter().all(has) || self.excluded.iter().any(has) {
                 continue;
             }
-            // MathUtil.CheckDistance 99EBEC8 / LitePhysicsUtil.CheckContainsPosition 2AABC50.
-            let hit = if let Some(r) = radius {
-                let (a, c) = b.enemy(id).map_position();
-                Fp::from_float((a - x) * (a - x) + (c - y) * (c - y)) <= r * r
-            } else {
-                tiles.contains(&b.grid(id))
-                    || b.is_giant_boss(id)
-                        && b.enemy(id).sub_tiles.iter().any(|t| tiles.contains(t))
-            };
-            if hit {
+            if area.contains(b, id) {
                 if threshold.is_none() {
                     return true;
                 }

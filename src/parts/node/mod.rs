@@ -12,12 +12,15 @@ pub(super) mod deck;
 pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
+#[cfg(test)]
+mod event_tests;
 pub(super) mod finish;
 #[cfg(test)]
 mod fire_tests;
 pub(crate) mod flow;
 pub(super) mod grants;
 pub(crate) mod hit;
+pub(super) mod impact;
 pub(crate) mod level;
 pub(super) mod live;
 pub(super) mod log;
@@ -30,8 +33,10 @@ pub(super) mod respawn;
 pub(super) mod schedule;
 pub(super) mod signals;
 pub(super) mod skill;
+pub(super) mod spatial;
 pub(super) mod summon;
 pub(super) mod unit;
+pub(super) mod values;
 #[cfg(test)]
 mod w1_tests;
 #[cfg(test)]
