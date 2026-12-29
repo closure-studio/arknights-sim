@@ -52,6 +52,20 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 
 本次版本 `26-12-23-16-37-55-81331393`：从同版测试安装和本地包重导全部 11 个键。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
+## MeshAnimator 的 legacy 片段
+
+在已有同版全量导出上补充，要求输出中还没有 `legacy/`。只写 `legacy/clips.json` 和来源包清单 `legacy/sources.json`，不改基础导出或 `bundles.txt`。例如从仓库重现：
+
+```sh
+mkdir -p <新目录>/prefab_data
+cp -a prefab_data/{manifest.json,schema.json,unread.json,character,enemy,token,skin,skill,module,projectile,tile,envsystem,globalbuff,dynamicability,spine,bake,actions} <新目录>/prefab_data/
+/tmp/prefab-venv/bin/python tools/prefab-export/legacy.py <安装包> <拉取目录> <新目录>/prefab_data
+python3 tools/prefab-export/check.py <新目录>/prefab_data
+diff -r prefab_data/legacy <新目录>/prefab_data/legacy
+```
+
+沿 `MeshAnimator._animation` 取 `Animation.m_Animation` 和 `m_Animations`。本地引用按包名，外部引用只在索引所列依赖内按实际 CAB 匹配，均再核对有符号 pathID。缺包时只记引用，不用同名或同 pathID 的别包替代。只支持无事件、未压缩的 legacy Transform 曲线；路径以 Animation 所在节点为根，保存全部路径和显式挂点、首个活跃 Renderer 的祖先（含自身）的关键帧。来源清单记录用到的包和索引摘要；`check.py` 独立检查引用闭包、摘要和曲线结构，核对原始数值需重导。
+
 ## 补齐缺失的包
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。

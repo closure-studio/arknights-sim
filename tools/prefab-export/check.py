@@ -4,6 +4,8 @@ every reference, and the baked events against the event keys of the Spine skelet
     check.py PREFAB_DATA
 """
 import json
+import math
+import struct
 import re
 import sys
 from collections import Counter
@@ -55,6 +57,9 @@ class Check:
         actions = 'actions/effect_index.json'
         if (root / actions).is_file():
             files.update((actions, 'actions/sources.json'))
+        legacy = 'legacy/clips.json'
+        if (root / legacy).is_file():
+            files.update((legacy, 'legacy/sources.json'))
         found = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
         expect(found == files, f'files that only the directory or only the manifest has: {sorted(found ^ files)}')
 
@@ -63,6 +68,9 @@ class Check:
         self.absent = {(a['cab'], a['pathID']) for a in manifest['absent']}
         self.spines = {}
         records = {(p['kind'], p['key']): self.load(f'{p["kind"]}/{p["key"]}.json', p['fnv1a64']) for p in manifest['prefabs']}
+        if legacy in files:
+            sources = self.load('legacy/sources.json')
+            self.legacy(self.load(legacy, sources['fnv1a64']), sources, manifest['resource'], records)
         if actions in files:
             self.actions(self.load(actions), self.load('actions/sources.json'), manifest['resource'], records)
         for (kind, key), record in records.items():
@@ -91,6 +99,64 @@ class Check:
                     self.n['bakes without owner'] += 1
                     continue
                 self.events(record, records[owner], self.bundles[owner], f'bake/{key}')
+
+    def legacy(self, index, sources, resource, records):
+        expect(index['resource'] == sources['resource'] == resource, 'legacy: resource version differs')
+        refs = set()
+        for key, objects in records.items():
+            if key[0] in ('bake', 'spine'):
+                continue
+            bundle = self.bundles[key]
+            for _, kind, data in objects:
+                if kind != 'Torappu.Battle.MeshAnimator':
+                    continue
+                fields = [f[1] for f in self.trees[kind][3]]
+                file, pid = data[fields.index('_animation')]
+                if not pid:
+                    continue
+                rows = [v for i, t, v in objects if i == pid and t == 'Animation']
+                expect(not file and len(rows) == 1, f'{key}: expected one local Animation')
+                for file, pid in [rows[0][2], *rows[0][3]]:
+                    if pid:
+                        refs.add((self.externals[bundle][file - 1] if file else bundle, pid))
+        pins, bundles = sources['pins'], sources['bundles']
+        expect(set(bundles) == {c['source'] for c in index['clips']}
+               and {k for k in pins if not k.endswith('.idx')} == set(bundles.values())
+               and sum(k.endswith('.idx') for k in pins) == 1, 'legacy: missing or unused sources')
+        for name, (size, digest) in pins.items():
+            expect(type(size) is int and size > 0 and re.fullmatch('[0-9a-f]{64}', digest), f'legacy: bad pin {name}')
+        for group in ('clips', 'missing'):
+            keys = [(c['source'], c['pathID']) for c in index[group]]
+            expect(increasing(keys) and set(keys) <= refs, f'legacy: unexpected or duplicate {group}')
+            refs.difference_update(keys)
+            self.n['legacy ' + group] = len(keys)
+        expect(not refs, f'legacy: unaccounted references: {refs}')
+        expect(all(set(row) == {'source', 'pathID'} for row in index['missing']), 'legacy: guessed missing data')
+        for clip in index['clips']:
+            where = f'legacy: {clip["source"]} {clip["pathID"]}'
+            def value(bits):
+                self.bits([bits], where)
+                n = struct.unpack('>f', bytes.fromhex(bits))[0]
+                expect(math.isfinite(n), f'{where}: non-finite value')
+                return n
+            lo, hi = value(clip['first']), value(clip['last'])
+            expect(lo <= hi and value(clip['sampleRate']) > 0 and clip['name'] and clip['wrapMode'] in (0, 1, 2, 4, 8)
+                   and clip['paths'] and increasing(clip['paths']), f'{where}: clip metadata')
+            seen = set()
+            for c in clip['curves']:
+                channel = c['path'], c['kind']
+                expect(c['path'] in clip['paths'] and channel not in seen and c['keys'], f'{where}: channel')
+                seen.add(channel)
+                width = {'Rotation': 4, 'Position': 3, 'Scale': 3, 'Euler': 3}[c['kind']]
+                times = []
+                for t, v, left, right, mode, a, b in c['keys']:
+                    times.append(value(t))
+                    expect(mode in range(4), f'{where}: weighted mode')
+                    for vector in (v, left, right, a, b):
+                        expect(len(vector) == width, f'{where}: vector dimension')
+                        for x in vector:
+                            value(x)
+                expect(increasing(times) and lo <= times[0] <= times[-1] <= hi, f'{where}: key times')
 
     def actions(self, index, sources, resource, records):
         rows, pins = sources['effects'], sources['pins']

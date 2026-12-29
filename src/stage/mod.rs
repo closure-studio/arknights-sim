@@ -33,7 +33,7 @@ pub use parameters::{
     SpData,
 };
 pub use prefab::{
-    Ability, AssetKind, PrefabData, Selector, Talent, Trigger, UnitAbility, UnitMode,
+    Ability, AssetKind, LegacyClip, PrefabData, Selector, Talent, Trigger, UnitAbility, UnitMode,
 };
 
 pub use skill::{BuffCast, SkillCast, SkillConfig, SpConfig, SpSource};

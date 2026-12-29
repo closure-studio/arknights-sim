@@ -127,6 +127,7 @@ pub struct PrefabData {
     pub(crate) manifest: PathBuf,
     records: BTreeMap<AssetKind, BTreeMap<Arc<str>, Record>>,
     externals: Arc<BTreeMap<String, Vec<String>>>,
+    legacy: Arc<legacy::Index>,
     /// The skeletons by their bundle and path ID.
     local: Arc<BTreeMap<(String, i64), String>>,
 }
@@ -265,6 +266,8 @@ macro_rules! raw_fields {
 mod ability;
 mod animation;
 mod animator;
+mod legacy;
+pub use legacy::LegacyClip;
 #[cfg(test)]
 mod card_tests;
 mod combat;
@@ -420,6 +423,10 @@ impl PrefabData {
             let all = records.entry(kind).or_default();
             all.extend(own.into_iter().flatten());
         }
+        let legacy = legacy::open(log, dir, resource)?.map(Arc::new).or_else(|| {
+            base.filter(|p| p.resource == resource)
+                .map(|p| Arc::clone(&p.legacy))
+        });
         let effects = crate::parts::effect::Index::open(log, dir)?;
         let action_effects = crate::parts::effect::Index::open(log, &dir.join("actions"))?;
         Ok(Self {
@@ -429,6 +436,7 @@ impl PrefabData {
             schema_digest,
             records,
             externals: over(externals, base.map(|base| &base.externals)),
+            legacy: legacy.unwrap_or_default(),
             local: over(local, base.map(|base| &base.local)),
             effects: effects.or_else(|| base?.effects.clone()),
             action_effects: action_effects.or_else(|| base?.action_effects.clone()),
@@ -1673,6 +1681,33 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
             assert_eq!(plan.mode_boards[0].number("x"), Some(3.));
         }
     }
+}
+
+#[test]
+fn legacy_clip_tracks_the_parent_not_the_renderer() {
+    let data = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let skin = data.entry(AssetKind::Skin, "skin_emp_wild").unwrap();
+    let bundle = skin.bundle.as_deref().unwrap();
+    let id = -1112310606206907090_i64;
+    assert!(data.legacy_clip(bundle, 0, id).is_none());
+    let emp = data.legacy_clip(bundle, 4, id).unwrap();
+    assert_eq!((emp.name.as_str(), emp.wrap_mode), ("Take 001", 0));
+    assert_eq!(emp.first.to_bits(), 0x3f2aaaaa);
+    assert_eq!(emp.last.to_bits(), 0x40288889);
+    assert_eq!(emp.paths.len(), 30);
+    assert!(emp.paths.iter().any(|p| p == "S_common_emp_joint_00"));
+    assert!(!emp.paths.iter().any(|p| p.ends_with("/S_common_emp_00")));
+    let file = Path::new("prefab_data/legacy/clips.json");
+    let index = Log::default().json(file).unwrap();
+    let clip = index["clips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["pathID"] == id)
+        .unwrap();
+    let tracks = clip["curves"].as_array().unwrap();
+    assert_eq!(tracks.len(), 3);
+    assert!(tracks.iter().all(|t| t["path"] == "S_common_emp_joint_00"));
 }
 
 #[test]
