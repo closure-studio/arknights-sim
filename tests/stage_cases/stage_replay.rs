@@ -5,9 +5,7 @@ use arknights_sim::engine::{
     GameResult::{Lose, Win},
     Phase, SchedulerCounts, TickEvent,
 };
-use arknights_sim::trace::{
-    Difference, Event, Kind, Record, ReplayError, Trace, replay, replay_all,
-};
+use arknights_sim::trace::{Difference, Event, Kind, Record, Trace, compare, simulate};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
@@ -25,11 +23,20 @@ fn open(path: &Path) -> Trace {
 }
 
 #[test]
-fn every_reference_replays_to_its_last_record_without_difference() {
-    let mut failed = Vec::new();
-    let fail = |failure| failed.push(failure);
-    replay_all(Path::new(REFERENCES), 13, &MIRROR, &PREFABS, fail).unwrap();
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
+fn every_reference_matches_an_independent_simulation() {
+    let files: Vec<_> = fs::read_dir(REFERENCES)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 13);
+    arknights_sim::each(&files, |path| {
+        let reference = open(path);
+        let run = simulate(&reference.header, &MIRROR, &PREFABS, 100_000, true).unwrap();
+        assert!(run.result.unwrap().is_some(), "{}", path.display());
+        if let Some(diff) = compare(&reference.records, &run.trace.unwrap().records) {
+            panic!("{}: {diff}", path.display());
+        }
+    });
 }
 
 #[test]
@@ -57,31 +64,33 @@ fn a_changed_reference_bit_is_the_first_replay_difference() {
         expected: format!("{:08x}", offset.1),
         actual: format!("{native:08x}"),
     };
-    match replay(&changed, &MIRROR, &PREFABS) {
-        Err(ReplayError::Difference(differences)) => {
-            assert_eq!(differences.first(), Some(&expected))
-        }
-        other => panic!(
-            "{}: expected a foot difference, got {other:?}",
-            path.display()
-        ),
-    }
+    let run = simulate(&changed.header, &MIRROR, &PREFABS, 100_000, true).unwrap();
+    assert_eq!(
+        compare(&changed.records, &run.trace.unwrap().records),
+        Some(expected)
+    );
 }
 
 #[test]
-fn a_battle_without_a_result_by_the_last_reference_frame_is_unfinished() {
-    let path = &Path::new(REFERENCES).join(SMALLEST);
-    let mut prefix = open(path);
-    // Whole frames only: the simulator also records the rest of the last frame.
-    prefix.records.retain(|r| r.frame <= 100);
-    let end = prefix.records.last().unwrap().frame;
-    match replay(&prefix, &MIRROR, &PREFABS) {
-        Err(ReplayError::Unfinished { frame }) if frame == end => {}
-        other => panic!(
-            "{}: expected unfinished at F{end}, got {other:?}",
-            path.display()
-        ),
-    }
+fn frame_limit_is_independent_of_reference_and_recording() {
+    let reference = open(&Path::new(REFERENCES).join(SMALLEST));
+    let run =
+        |limit, record| simulate(&reference.header, &MIRROR, &PREFABS, limit, record).unwrap();
+    let short = run(100, true);
+    assert_eq!(short.frame, 100);
+    assert!(short.result.unwrap().is_none());
+    let prefix = short.trace.unwrap();
+    assert!(reference.records.starts_with(&prefix.records));
+    let end = reference.records.last().unwrap().frame;
+    let complete = run(end, true);
+    let plain = run(end + 1, false);
+    assert_eq!((plain.frame, complete.frame), (end, end));
+    assert!(plain.trace.is_none());
+    assert_eq!(
+        plain.result.unwrap().unwrap(),
+        complete.result.unwrap().unwrap()
+    );
+    assert_eq!(complete.trace.unwrap().records, reference.records);
 }
 
 #[test]

@@ -2,13 +2,13 @@
 //! inputs, then `F <frame>` groups of `<phase> <kind> <fields>` records in execution order.
 
 use std::fmt::{self, Write as _};
-use std::fs::{self, File};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::Path;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use crate::engine::{BattleController, BattleError, Panel, Phase, SchedulerCounts};
+use crate::engine::{BattleController, BattleError, GameResult, Panel, Phase, SchedulerCounts};
 use crate::stage::{
     GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
 };
@@ -847,6 +847,31 @@ impl<'a> Lines<'a> {
     }
 }
 
+impl Header {
+    /// A frame starts the opaque event body. Don't decode or validate it, even for a cut recording.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let mut reader = BufReader::new(flate2::read::MultiGzDecoder::new(File::open(path)?));
+        let mut text = String::new();
+        while !matches!(reader.fill_buf()?.first(), None | Some(b'F')) {
+            reader.read_line(&mut text)?;
+        }
+        let mut lines = Lines {
+            rest: &text,
+            line: 0,
+        };
+        let header = lines
+            .header()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if !lines.rest.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                lines.error("member, op or frame"),
+            ));
+        }
+        Ok(header)
+    }
+}
+
 impl Trace {
     pub fn open(path: &Path) -> io::Result<Self> {
         let mut text = String::new();
@@ -992,180 +1017,58 @@ fn unit_differences(expected: &[Record], actual: &[Record]) -> Vec<Difference> {
         .collect()
 }
 
+/// Global first difference followed by each affected unit's first difference.
+pub fn differences(expected: &[Record], actual: &[Record]) -> Vec<Difference> {
+    let mut changes = Vec::from_iter(compare(expected, actual));
+    if !changes.is_empty() {
+        changes.extend(unit_differences(expected, actual));
+    }
+    changes
+}
+
 #[derive(Debug)]
-pub enum ReplayError {
-    Load(LoadError),
-    /// With the differences of the frames before it.
-    Refused(BattleError, Vec<Difference>),
-    Difference(Vec<Difference>),
-    /// The game had no result after the reference's last frame.
-    Unfinished {
-        frame: u32,
-    },
+pub struct Simulation {
+    pub frame: u32,
+    /// None means the frame limit was reached; an error describes a refused action.
+    pub result: Result<Option<GameResult>, BattleError>,
+    pub trace: Option<Trace>,
 }
 
-impl fmt::Display for ReplayError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut list = |differences: &[Difference]| {
-            for (i, difference) in differences.iter().enumerate() {
-                if i != 0 {
-                    f.write_str("\n  first for unit: ")?;
-                }
-                write!(f, "{difference}")?;
-            }
-            Ok(())
-        };
-        match self {
-            Self::Load(error) => write!(f, "stage load failed: {error}"),
-            Self::Refused(error, differences) if differences.is_empty() => write!(f, "{error}"),
-            Self::Refused(error, differences) => {
-                list(differences)?;
-                write!(f, "\n  then refused: {error}")
-            }
-            Self::Difference(differences) => list(differences),
-            Self::Unfinished { frame } => write!(f, "no game result after the last frame F{frame}"),
-        }
+pub fn simulate(
+    header: &Header,
+    data: &GameData,
+    prefabs: &PrefabData,
+    limit: u32,
+    record: bool,
+) -> Result<Simulation, LoadError> {
+    let stage = Run::load(data, &header.stage_id, prefabs, &header.input)?;
+    let mut battle = BattleController::new(header.seed);
+    if record {
+        battle.record_trace();
     }
-}
-
-impl std::error::Error for ReplayError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Load(error) => Some(error),
-            Self::Refused(error, _) => Some(error),
-            Self::Difference(_) | Self::Unfinished { .. } => None,
-        }
-    }
-}
-
-/// Plays until settlement, a refused action, or the reference's last frame.
-pub fn replay(reference: &Trace, data: &GameData, prefabs: &PrefabData) -> Result<(), ReplayError> {
-    let Header {
-        stage_id,
-        seed,
-        input,
-        ..
-    } = &reference.header;
-    let stage = Run::load(data, stage_id, prefabs, input).map_err(ReplayError::Load)?;
-    let end = reference.records.last().map_or(0, |r| r.frame);
-    let mut battle = BattleController::new(*seed);
-    battle.record_trace();
     battle.start_replay(Arc::new(stage), true);
     let result = loop {
         let result = battle.game().unwrap().checked_result();
-        if !matches!(result, Ok(None)) || battle.fixed_frame_cnt() >= end {
+        if !matches!(result, Ok(None)) || battle.fixed_frame_cnt() >= limit {
             break result;
         }
         battle.on_tick(|_, _| {});
     };
-    let mut actual = battle
-        .take_trace()
-        .expect("recording starts before start_game");
-    relative(&mut actual);
-    let mut expected = &reference.records[..];
-    if result.is_err() {
-        // The frame of the refusal is not complete.
-        let last = battle.fixed_frame_cnt();
-        let before = |rows: &[Record]| rows.partition_point(|r| r.frame < last);
-        expected = &expected[..before(expected)];
-        actual.truncate(before(&actual));
-    }
-    let mut differences = Vec::from_iter(compare(expected, &actual));
-    if !differences.is_empty() {
-        differences.extend(unit_differences(expected, &actual));
-    }
-    match result {
-        Err(error) => Err(ReplayError::Refused(error, differences)),
-        _ if !differences.is_empty() => Err(ReplayError::Difference(differences)),
-        Ok(None) => Err(ReplayError::Unfinished { frame: end }),
-        Ok(Some(_)) => Ok(()),
-    }
-}
-
-fn paths(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    let mut pending = vec![root.to_owned()];
-    while let Some(path) = pending.pop() {
-        let error = |e| format!("{}: {e}", path.display());
-        let kind = path.metadata().map_err(error)?.file_type();
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let batch = name
-            .strip_prefix("batch-")
-            .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()));
-        if kind.is_dir() && (path == root || path.parent() == Some(root) && batch) {
-            for entry in fs::read_dir(&path).map_err(error)? {
-                pending.push(entry.map_err(error)?.path());
-            }
-        } else if kind.is_file()
-            && name
-                .strip_suffix(".trace.gz")
-                .is_some_and(|s| !s.is_empty())
-        {
-            files.push(path);
-        } else {
-            return Err(format!(
-                "{}: expected <id>.trace.gz or batch-NNNN/",
-                path.display()
-            ));
+    let trace = battle.take_trace().map(|mut records| {
+        relative(&mut records);
+        Trace {
+            header: Header {
+                resource: prefabs.resource().into(),
+                ..header.clone()
+            },
+            records,
         }
-    }
-    files.sort_unstable();
-    Ok(files)
-}
-
-/// Replays all recordings under `root`, one on each core. `failed` hears of each failure as soon as that
-/// battle is over, and at last of a wrong number of them. Returns how many have no difference.
-pub fn replay_all(
-    root: &Path,
-    expected: usize,
-    data: &GameData,
-    prefabs: &PrefabData,
-    failed: impl FnMut(String) + Send,
-) -> Result<usize, String> {
-    let files = paths(root)?;
-    let failed = Mutex::new(failed);
-    let fail = |path: &Path, why: &str| {
-        failed.lock().unwrap()(format!("{}: {why}", path.display()));
-    };
-    let passed = crate::each(&files, |path| {
-        let mut version = String::new();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let reference = Trace::open(path).map_err(|e| e.to_string())?;
-            if reference.header.resource != prefabs.resource() {
-                version = format!(
-                    " (trace resource {}, prefab resource {})",
-                    reference.header.resource,
-                    prefabs.resource()
-                );
-            }
-            replay(&reference, data, prefabs).map_err(|e| e.to_string())
-        }));
-        let message = match result {
-            Ok(Ok(())) => return true,
-            Ok(Err(e)) => e,
-            Err(panic) => {
-                let reason = panic
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied())
-                    .unwrap_or("unknown panic");
-                format!("panic: {reason}")
-            }
-        };
-        fail(path, &(message + &version));
-        false
     });
-    let found = files.len();
-    if found != expected {
-        fail(
-            root,
-            &format!("expected {expected} recordings, found {found}"),
-        );
-    }
-    Ok(passed.into_iter().filter(|&passed| passed).count())
+    Ok(Simulation {
+        frame: battle.fixed_frame_cnt(),
+        result,
+        trace,
+    })
 }
 
 #[test]

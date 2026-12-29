@@ -897,7 +897,7 @@ fn a_file_holds_a_whole_battle() {
 }
 
 #[test]
-fn gzip_replay_checks_members_count_and_each_failure() {
+fn gzip_header_and_complete_trace_have_independent_validation() {
     let dir = std::env::temp_dir().join(format!("trace-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let batch = dir.join("batch-0001");
@@ -921,30 +921,13 @@ fn gzip_replay_checks_members_count_and_each_failure() {
     assert_eq!(Trace::open(&file).unwrap(), Trace::parse(WHOLE).unwrap());
     let data = GameData::open(Path::new("data")).unwrap();
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-    // Those done and, in path order, the failures.
-    let run = |path: &Path, n| {
-        let mut failed = Vec::new();
-        let passed = replay_all(path, n, &data, &prefabs, |failure| failed.push(failure));
-        failed.sort_unstable();
-        passed.map(|passed| (passed, failed))
-    };
-    // Neither hides the other.
-    let both = |root: &Path| {
-        let (passed, failed) = run(root, 2).unwrap();
-        assert_eq!((passed, failed.len()), (0, 2));
-        let file = root.join("batch-0001").join("a.trace.gz");
-        let load = format!("{}: stage load failed", file.display());
-        assert!(failed.iter().any(|f| f.starts_with(&load)));
-        let count = format!("{}: expected 2 recordings, found 1", root.display());
-        assert!(failed.contains(&count));
-    };
-    both(&dir);
-    #[cfg(unix)]
-    {
-        let link = dir.with_extension("link");
-        std::os::unix::fs::symlink(&dir, &link).unwrap();
-        both(&link);
-        fs::remove_file(link).unwrap();
+    let header = Header::open(&file).unwrap();
+    assert!(simulate(&header, &data, &prefabs, 100, true).is_err());
+    let head = WHOLE.split_once("F 0").unwrap().0;
+    for tail in ["", "F 0\n- broken", "F 0\n- state 0 1 0 0\n"] {
+        fs::write(&file, gzip(&format!("{head}{tail}"))).unwrap();
+        assert_eq!(Header::open(&file).unwrap(), header);
+        assert!(Trace::open(&file).is_err());
     }
     let mut reference = Trace::parse("trace 3 other\nstage main_00-01\nrun seed=1\n").unwrap();
     let stage = Run::load(&data, "main_00-01", &prefabs, &reference.header.input).unwrap();
@@ -958,7 +941,9 @@ fn gzip_replay_checks_members_count_and_each_failure() {
     reference.records = battle.trace().unwrap().to_vec();
     relative(&mut reference.records);
     fs::write(&file, gzip(&reference.to_string())).unwrap();
-    assert_eq!(run(&file, 1), Ok((1, vec![])));
+    let run = simulate(&Header::open(&file).unwrap(), &data, &prefabs, 10000, true).unwrap();
+    let actual = run.trace.unwrap();
+    assert_eq!(Trace::open(&file).unwrap().records, actual.records);
     let mut changed = reference
         .records
         .iter_mut()
@@ -968,21 +953,9 @@ fn gzip_replay_checks_members_count_and_each_failure() {
         });
     changed.next().unwrap().1 ^= 1;
     changed.next().unwrap().0 ^= 1;
-    let wrong = batch.join("b.trace.gz");
-    fs::write(&wrong, gzip(&reference.to_string())).unwrap();
-    let cut = dir.join("c.trace.gz");
-    fs::write(&cut, crc).unwrap();
-    let (passed, failed) = run(&dir, 3).unwrap();
-    assert_eq!((passed, failed.len()), (1, 2));
-    assert!(failed[0].starts_with(wrong.to_str().unwrap()));
-    assert_eq!(failed[0].matches("first for unit").count(), 2);
-    for part in ["offset.y", "offset.x", "other", prefabs.resource()] {
-        assert!(failed[0].contains(part), "{}", failed[0]);
-    }
-    assert!(failed[1].starts_with(cut.to_str().unwrap()));
-    // One passes as expected, but not alone.
-    assert_eq!(run(&dir, 1).unwrap().1.len(), 3);
-    fs::write(dir.join("unexpected"), b"").unwrap();
-    assert!(run(&dir, 3).is_err());
+    let changes = differences(&reference.records, &actual.records);
+    assert_eq!(changes.len(), 3);
+    assert_eq!(changes[1].field, "offset.y");
+    assert_eq!(changes[2].field, "offset.x");
     fs::remove_dir_all(&dir).unwrap();
 }

@@ -961,7 +961,7 @@ F 2486
 #[test]
 fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
     use arknights_sim::engine::BattleError;
-    use arknights_sim::trace::{ReplayError::Refused, Trace, relative, replay};
+    use arknights_sim::trace::{differences, relative, simulate};
     let mut r = record("character", SPOT);
     let unit = r
         .as_array_mut()
@@ -1044,32 +1044,26 @@ fn a_refused_board_mode_is_reported_at_the_cast_not_at_load() {
     let told = records.iter().filter(|r| shown.contains(&kind(r)));
     assert_eq!(told.cloned().collect::<Vec<_>>(), reference.records);
     reference.records = records;
-    let error = replay(&reference, &MIRROR, &prefabs).unwrap_err();
-    assert!(matches!(error, Refused(BattleError::Mode(_), _)));
+    let run = simulate(&reference.header, &MIRROR, &prefabs, 5000, true).unwrap();
+    let error = run.result.unwrap_err();
+    assert!(matches!(error, BattleError::Mode(_)));
     let message = error.to_string();
     for field in [SPOT, "mode 1", "F963", "_animatorHooker"] {
         assert!(message.contains(field), "{message}");
     }
-    replay(&reference, &MIRROR, &PREFABS).unwrap();
-
-    // What differs before the cast stands before it, and what the battle did not reach is no difference.
-    let late = Trace {
-        records: reference
-            .records
-            .iter()
-            .filter(|r| r.frame > 500)
-            .cloned()
-            .collect(),
-        header: reference.header.clone(),
-    };
-    let error = replay(&late, &MIRROR, &prefabs).unwrap_err();
-    let Refused(_, differences) = &error else {
-        panic!("{error}")
-    };
-    assert!(differences.len() > 1 && differences.iter().all(|d| d.frame < 963));
-    let message = error.to_string();
-    assert!(message.starts_with(&differences[0].to_string()));
     assert_eq!(message.matches("_animatorHooker").count(), 1);
+    assert_eq!(run.frame, 963);
+    let normal = simulate(&reference.header, &MIRROR, &PREFABS, 5000, true).unwrap();
+    assert!(normal.result.unwrap().is_some());
+    assert_eq!(normal.trace.unwrap().records, reference.records);
+    let partial = run.trace.unwrap();
+    let before = |rows: &[Record]| rows.partition_point(|r| r.frame < run.frame);
+    let actual = &partial.records[..before(&partial.records)];
+    let expected = &reference.records[..before(&reference.records)];
+    assert_eq!(actual, expected);
+    let late = &expected[expected.partition_point(|r| r.frame <= 500)..];
+    let changes = differences(late, actual);
+    assert!(changes.len() > 1 && changes.iter().all(|d| d.frame < 963));
 }
 
 /// The reason for refusing a mode, which leaves the unit as it was.
