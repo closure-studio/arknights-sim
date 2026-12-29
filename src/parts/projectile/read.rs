@@ -555,6 +555,12 @@ pub(in crate::parts) fn bounced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     r.movement(kind)
 }
 
+pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(Projectiles, &[("_waitFirstPeriod", 0)]);
+    Ok(Arc::new(super::funnel::FunnelHit {
+        options: r.options()?,
+    }))
+}
 pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.hits(hit::Plain)
 }

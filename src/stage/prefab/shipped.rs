@@ -852,7 +852,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 35] = [
+const BUILT: [(&str, &str); 36] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -877,6 +877,7 @@ const BUILT: [(&str, &str); 35] = [
     ("EffectBehaviour", "Shown"),
     ("HarpoonRenderer", "Shown"),
     ("HitBehaviour", "Hits/Plain"),
+    ("MultiFunnelHitBehaviour", "FunnelHit"),
     ("MultiHitBehaviour", "Hits/Multi"),
     ("ParacurveMovement", "Movement/Paracurve"),
     ("PositionBasedLineRenderer", "Shown"),
@@ -1096,6 +1097,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
         "projectile_chr_yukari_s1",
+        "projectile_chr_tmslot_funnel_s2_1_logic",
         "projectile_chr_yukari_s1_final",
         "projectile_crossbow",
         "projectile_enemy_catapt",
