@@ -209,6 +209,52 @@ fn hlslp_sees_only_a_living_occupant_and_filters_sp() {
 }
 
 #[test]
+fn hlslp_filters_the_center_tokens_and_group_even_in_global_range() {
+    use crate::stage::{GameData, Input, Run};
+    use std::sync::Arc;
+    let (mut b, id, _, s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    let mut raw = row("enemy_hlslp[end_sleep]", "CheckHasCharacterInRange");
+    raw["_checkRadius"] = json!(true);
+    let check = |b: &mut Battle, raw: &Value| {
+        b.run_actions(&load(json!([raw])).unwrap(), Some(&h), BUFF, &mut s.clone())
+    };
+    assert!(check(&mut b, &raw));
+    raw["_excludeTarget"] = json!(true);
+    assert!(!check(&mut b, &raw));
+    b.write(Some(&h), "range_radius", V::Number(1.));
+    assert!(check(&mut b, &raw));
+    b.remove_board_key(&h, "range_radius");
+    raw["_globalRange"] = json!(true);
+    assert!(check(&mut b, &raw));
+    raw["_filterByGroupId"] = json!(true);
+    raw["_filterGroupId"] = json!("other");
+    assert!(!check(&mut b, &raw));
+    Arc::make_mut(&mut b.running_game().run).squad[1]
+        .tags
+        .push("other".into());
+    assert!(check(&mut b, &raw));
+    raw["_excludeTrapAndToken"] = json!(true);
+    assert!(check(&mut b, &raw));
+    let mut member = b.character_data(id).member.clone();
+    member.character = "char_4140_lasher".into();
+    member.card = 0x8000_0003;
+    member.skill = -1;
+    member.skill_level = 0;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let input = Input {
+        squad: vec![member],
+        ..Input::default()
+    };
+    let run = Run::load(&data, "main_00-01", &LEVEL_INPUTS, &input).unwrap();
+    let token = run.squad.into_iter().find_map(|c| c.token).unwrap();
+    Arc::make_mut(&mut b.running_game().run).squad[1].token = Some(token);
+    assert!(!check(&mut b, &raw));
+    raw["_excludeTrapAndToken"] = json!(false);
+    assert!(check(&mut b, &raw));
+}
+
+#[test]
 fn heyak_multiplies_only_against_flight() {
     use crate::engine::BuffEvent;
     let bb = talent("char_4027_heyak", 0, 2);
@@ -257,6 +303,35 @@ fn acdrop_uses_the_modifier_source_direction() {
         );
     }
     node(key, "CheckTargetInRange", "_soureceType");
+    let mut raw = row(key, "CheckTargetInRange");
+    raw["_customDirection"] = json!(true);
+    let custom = load(json!([raw])).unwrap();
+    b.set_direction(id, direction);
+    for dir in [direction, (direction + 2) % 4] {
+        b.write(Some(&board), "direction", V::Number(dir as f32));
+        assert_eq!(
+            b.run_actions(&custom, Some(&board), BUFF, &mut s),
+            dir == direction
+        );
+    }
+    s.buff = Some(attach(&mut b, other, id));
+    let circle = node(
+        "block_mcreep[to_mcreep]",
+        "CheckTargetInRange",
+        "_rangeRadius",
+    );
+    for radius in [0.99, 1.] {
+        b.write(Some(&board), "range_radius", V::Number(radius));
+        assert_eq!(
+            b.run_actions(&circle, Some(&board), BUFF, &mut s),
+            radius == 1.
+        );
+    }
+    let auto = node("reckpr_t_1[listener]", "CheckTargetInRange", "_autoRange");
+    for (key, want) in [("0-1", false), ("2-2", true)] {
+        std::sync::Arc::make_mut(&mut b.running_game().run).squad[0].base_range = Some(key.into());
+        assert_eq!(b.run_actions(&auto, Some(&board), BUFF, &mut s), want);
+    }
 }
 
 #[test]

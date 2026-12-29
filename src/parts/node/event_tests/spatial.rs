@@ -55,10 +55,16 @@ fn horn_reads_body_direction_and_blower_uses_the_last_enemy_move() {
             assert_eq!(b.run_actions(test, None, BUFF, &mut s), i == want);
         }
     }
+    let face = node("ling_soul3_face_checker", "CheckDirection", "_judgeType");
     let enemy = moving_enemy(&mut b);
     s.buff = Some(attach(&mut b, enemy, id));
-    b.unit_mut(enemy).direction = 1;
+    let (x, y) = b.ability_position(id);
     b.enemy_mut(enemy).last_direction = (-1., 0.);
+    for dx in [-0.2, 0., 0.2] {
+        b.set_position(enemy, (x + dx, y));
+        assert_eq!(b.run_actions(&face, None, BUFF, &mut s), dx > 0.);
+    }
+    b.unit_mut(enemy).direction = 1;
     assert!(b.run_actions(&opposite, None, BUFF, &mut s));
     assert!(!b.run_actions(&equal, None, BUFF, &mut s));
 }
@@ -76,6 +82,13 @@ fn etouch_tests_a_circle_not_a_diamond() {
         assert_eq!(b.run_actions(&near, None, BUFF, &mut s), want);
     }
     let mut raw = row(key, "CheckDistance");
+    raw["_radiusBbKey"] = json!("distance");
+    let scaled = load(json!([raw])).unwrap();
+    let h = b.boards.insert(Blackboard::default());
+    for radius in [0.7, 0.6] {
+        b.write(Some(&h), "distance", V::Number(radius));
+        assert_eq!(b.run_actions(&scaled, Some(&h), BUFF, &mut s), radius > 0.6);
+    }
     raw["_checkCertainPosition"] = json!(true);
     assert!(
         load(json!([raw]))

@@ -14,11 +14,22 @@ fn dirctr_reads_the_break_type_before_phatm2_sees_recovery() {
         "IsTargetInEPBreakRecovery",
         "_elementType",
     );
+    let key = "sandbox_v3_ep_break[sanity]";
+    let loaded = templates(&[key], &Blackboard::default()).unwrap();
+    let recovering = &loaded[key].lists[&crate::engine::BuffEvent::EpBreakStart];
     let (mut b, id, _, mut s) = owner();
     b.unit_mut(id).ep.element = Some(Element::Sanity);
+    assert_eq!(
+        b.run_node(recovering, 0, true, None, BUFF, &mut s),
+        Some(false)
+    );
     assert!(b.run_actions(&early, None, BUFF, &mut s));
     assert!(!b.run_actions(&live, None, BUFF, &mut s));
     b.unit_mut(id).ep.recovering = true;
+    assert_eq!(
+        b.run_node(recovering, 0, true, None, BUFF, &mut s),
+        Some(true)
+    );
     assert!(b.run_actions(&live, None, BUFF, &mut s));
     b.unit_mut(id).ep.element = Some(Element::Fire);
     assert!(!b.run_actions(&live, None, BUFF, &mut s));
@@ -111,6 +122,32 @@ fn hbisc2_recalculates_but_cjdoor_scales_the_absolute_real_delta() {
     assert!(b.run_actions(&heal, h, BUFF, &mut s));
     assert_eq!(b.board(h).number("value"), Some(50.));
     assert_eq!(b.unit(id).hp, before);
+    let mut scale = row("glady_t_2", "AtkScaleUp");
+    scale["_defaultValue"] = json!(0.5);
+    let actions = load(json!([scale])).unwrap();
+    let mut data = crate::entity::BuffData::from(crate::engine::Buff {
+        key: "halve".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    });
+    data.template = Some("halve".into());
+    std::sync::Arc::make_mut(&mut b.running_game().run)
+        .templates
+        .insert(
+            "halve".into(),
+            crate::entity::BuffTemplate {
+                lists: std::sync::Arc::new(
+                    [(crate::engine::BuffEvent::BeingCalculateDamage, actions)].into(),
+                ),
+                ..Default::default()
+            },
+        );
+    b.create_buff((id, None), &data.into(), Blackboard::default(), None, None)
+        .unwrap();
+    assert!(b.run_actions(&heal, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("value"), Some(25.));
+    assert_eq!(b.unit(id).hp, before);
     assert!(b.run_actions(&delta, h, BUFF, &mut s));
     assert_eq!(b.board(h).number("value"), Some(10.));
     b.write(h, "scale", V::Number(0.));
@@ -130,9 +167,17 @@ fn weak_block_and_doom_use_different_clocks() {
     );
     let frame = node("dctwch_try_cast_doom", "AssignPlayTimeToBB", "_clock");
     let user = node("dctwch_doom_countdown", "AssignPlayTimeToBB", "_clock");
-    let (mut b, _, _, mut s) = owner();
+    let (mut b, _, _) = edited_neighbours(|run| {
+        run.stage
+            .presentation
+            .insert("pause".into(), vec![(3, crate::stage::story::Command::End)]);
+    });
+    let mut s = b.snapshot();
+    assert!(b.start_dialog("pause".into()));
     let h = b.boards.insert(Blackboard::default());
     for _ in 0..2 {
+        b.on_tick(|_, _| {});
+        assert_ne!(b.fixed_play_time(), b.user_fixed_play_time().0);
         for list in [&fixed, &frame, &user] {
             assert!(b.run_actions(list, Some(&h), BUFF, &mut s));
         }
@@ -143,7 +188,6 @@ fn weak_block_and_doom_use_different_clocks() {
             Some(b.user_fixed_play_time().0.as_float())
         );
         assert_eq!(bb.int("requested_frame"), Some(b.fixed_frame_cnt() as i32));
-        b.on_tick(|_, _| {});
     }
 }
 
