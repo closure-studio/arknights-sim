@@ -212,7 +212,13 @@ fn dupilr_turns_away_from_the_source_but_not_when_coincident() {
     let enemy = moving_enemy(&mut b);
     s.source = Some(enemy);
     let (x, y) = b.ability_position(id);
-    for (dx, dy, want) in [(1., 0., 3), (0., 1., 2), (0., 0., 2)] {
+    for (dx, dy, want) in [
+        (1., 0., 3),
+        (-1., 0., 1),
+        (0., -1., 0),
+        (0., 1., 2),
+        (0., 0., 2),
+    ] {
         b.set_position(enemy, (x + dx, y + dy));
         assert_eq!(
             b.run_actions(&switch, None, BUFF, &mut s),
@@ -260,6 +266,14 @@ fn jesca2_reads_direction_at_execution_and_only_notifies_a_change() {
     let only = checked_node(face, "_directionSourceType");
     assert!(b.run_actions(&only, None, BUFF, &mut s));
     assert_eq!(b.unit(id).face_to, crate::math::DIRECTIONS[2]);
+    assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
+    let both = node("enemy_mpascl_shield", "SetBodyDirection", "_includeFace");
+    events.lock().unwrap().clear();
+    for _ in 0..2 {
+        assert!(b.run_actions(&both, None, BUFF, &mut s));
+        assert_eq!(b.unit(id).direction, 3);
+        assert_eq!(b.unit(id).face_to, crate::math::DIRECTIONS[3]);
+    }
     assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
 }
 
