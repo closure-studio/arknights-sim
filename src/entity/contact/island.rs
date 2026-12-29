@@ -185,6 +185,7 @@ fn synchronize(
         let contacts = &mut m.contacts;
         contacts.synchronize(around, |layer| m.solid.meets(layer), area, way, peers);
         let Some(at) = initial else { continue };
+        contacts.before_solve = contacts.created;
         let mut k = 0;
         while let Some(c) = contacts.list.get_mut(k) {
             if !Contacts::refresh(c, around.0, around.1, peers)

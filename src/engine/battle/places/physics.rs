@@ -2,7 +2,7 @@
 use super::order::{Message, Pose, Proxy};
 use super::{Body, Fixture, InstanceId, Object, Place};
 use crate::engine::{BattleController, ObjectPtr, Range, Shape, turned_up};
-use crate::entity::Toucher;
+use crate::entity::{PartPath, Toucher};
 use crate::math::{EPS, Vec2};
 use crate::stage::prefab::colliders::Node;
 
@@ -19,21 +19,48 @@ impl Object {
 }
 
 impl Body {
-    fn fixtures(&self, path: i64) -> impl Iterator<Item = (Place, &Node, bool)> {
+    fn fixtures(
+        &self,
+        path: PartPath,
+    ) -> impl Iterator<Item = (Place, Option<PartPath>, i32, bool)> {
         self.objects()
-            .find_map(|o| Some((o, *o.tree.paths.get(&path)?)))
+            .find(|o| o.owns(path))
             .into_iter()
-            .flat_map(|(obj, n)| {
+            .flat_map(move |obj| {
+                let n = obj.tree.paths[&path.id];
                 let parent = obj.tree.nodes[n]
                     .parent
                     .and_then(|i| obj.tree.nodes[i].body);
-                obj.live_fixtures(n)
-                    .map(move |(p, node, _)| (p, node, node.body == parent))
+                obj.live_fixtures(n).map(move |(p, node, _)| {
+                    (p, obj.child(node.body), node.layer, node.body == parent)
+                })
             })
     }
 }
 
 impl super::Places {
+    pub(in crate::engine::battle) fn map(&mut self, map: &crate::stage::map::TileMap) {
+        use crate::entity::ObstacleKey;
+        let (u, v) = map.anchor();
+        self.stack.order().anchor = (u, v);
+        let mut add = |key, center, size| {
+            let index = self.stack.take().index;
+            self.stack
+                .order()
+                .wall(index, key, Shape::Box { center, size });
+        };
+        // Map.ImportData 296A668/740/824. Baked scene component order is not exported.
+        for (i, (x, y), [(a, b), (c, d)]) in map.walls() {
+            add(
+                ObstacleKey::Wall(i),
+                (x - u + (a + c) * 0.5, y - v + (b + d) * 0.5),
+                (c - a, d - b),
+            );
+        }
+        for (i, (center, size)) in map.border().into_iter().enumerate() {
+            add(ObstacleKey::Border(i), center, size);
+        }
+    }
     pub(in crate::engine::battle) fn reshape(
         &mut self,
         id: InstanceId,
@@ -42,7 +69,7 @@ impl super::Places {
     ) {
         if let Some(body) = self.bodies.get(&id) {
             for ((p, ..), shape) in body.fixtures(range.path()).zip(range.projected(direction)) {
-                self.stack.order.reshape(p.index, shape);
+                self.stack.order().reshape(p.index, shape);
             }
         }
     }
@@ -65,13 +92,15 @@ impl BattleController {
         }
     }
     pub(crate) fn moved_colliders(&mut self, id: InstanceId) {
-        if !self.places.dirty.contains(&id) {
-            self.places.dirty.push(id);
+        let dirty = &mut self.places.stack.order().dirty;
+        if !dirty.contains(&id) {
+            dirty.push(id);
         }
     }
     // SyncTransforms 561264: compare against the pose of the fixture, not against the last setter.
-    pub(in crate::engine::battle) fn sync_colliders(&mut self) {
-        let mut dirty = std::mem::take(&mut self.places.dirty);
+    pub(crate) fn sync_colliders(&self) {
+        let mut order = self.places.stack.order.lock().unwrap();
+        let mut dirty = std::mem::take(&mut order.dirty);
         for id in dirty.drain(..) {
             if !self.places.bodies.contains_key(&id) {
                 continue;
@@ -81,10 +110,9 @@ impl BattleController {
                     continue;
                 }
                 let pose = self.shot_pose(id);
-                let order = &mut self.places.stack.order;
                 for (p, _, _) in self.places.bodies[&id].main.live_fixtures(0) {
                     if order.changed(p.index, pose) {
-                        order.rebuild(p.index);
+                        order.rebuild(p.index, None);
                     }
                 }
             } else {
@@ -92,18 +120,29 @@ impl BattleController {
                     let r = self.ranges.get(&self.unit(id).ranges[i]);
                     let pose = self.range_pose(id, r);
                     let path = r.path();
-                    let order = &mut self.places.stack.order;
-                    for (p, node, _) in self.places.bodies[&id].fixtures(path) {
-                        if node.body.is_none() && order.turned(p.index, pose) {
-                            order.rebuild(p.index);
+                    for (p, body, ..) in self.places.bodies[&id].fixtures(path) {
+                        if body.is_none() && order.turned(p.index, pose) {
+                            order.rebuild(p.index, Some((id, None)));
                         }
                     }
                 }
             }
         }
-        self.places.dirty = dirty;
+        order.dirty = dirty;
     }
-    pub(in crate::engine::battle) fn sync_search(&mut self, range: &Range, at: Vec2) {
+    // SafeBounds 2A99D1C reads bounds only for an active box. Circles read the transform.
+    pub(in crate::engine::battle) fn sync_bounds(&self, range: &Range, shape: &Shape) {
+        if matches!(shape, Shape::Box { .. })
+            && range
+                .owner
+                .lock(self)
+                .and_then(|id| self.places.bodies.get(&id))
+                .is_some_and(|body| body.fixtures(range.path()).next().is_some())
+        {
+            self.sync_colliders();
+        }
+    }
+    pub(in crate::engine::battle) fn sync_search(&self, range: &Range, at: Vec2) {
         self.sync_colliders();
         let Some(id) = range.owner.lock(self) else {
             return;
@@ -115,20 +154,20 @@ impl BattleController {
         // 2AB0548/5B8: the query moves to z=0. Restoring it before Step finds no contacts to destroy.
         if let Some(body) = self.places.bodies.get(&id) {
             // A body on the range itself moves with the query; one above it does not.
-            for (p, _, on_parent) in body.fixtures(range.path()) {
+            let mut order = self.places.stack.order.lock().unwrap();
+            for (p, child, _, on_parent) in body.fixtures(range.path()) {
                 if on_parent {
-                    self.places.stack.order.rebuild(p.index);
+                    order.rebuild(p.index, Some((id, child)));
                 }
             }
         }
     }
     pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.places.stack.order.messages)
+        std::mem::take(&mut self.places.stack.order().messages)
     }
-    pub(in crate::engine::battle) fn step_colliders(&mut self) {
+    pub(in crate::engine) fn prepare_colliders(&mut self) {
         self.sync_colliders();
-        let mut order = std::mem::take(&mut self.places.stack.order);
-        order.anchor = self.game().map_or((0., 0.), |g| g.stage().map.anchor());
+        let mut order = std::mem::take(self.places.stack.order());
         for (id, unit) in self.units() {
             let Some(body) = self.places.bodies.get(&id) else {
                 continue;
@@ -159,14 +198,45 @@ impl BattleController {
                 }
                 let pose = self.range_pose(id, r);
                 let shapes = r.projected(self.range_direction(r));
-                for ((p, node, _), shape) in body.fixtures(r.path()).zip(shapes) {
+                for ((p, child, layer, _), shape) in body.fixtures(r.path()).zip(shapes) {
                     order.put(
                         p.index,
                         Proxy {
-                            body: Some((id, node.body)),
-                            layer: node.layer,
+                            body: Some((id, child)),
+                            layer,
                             pose,
                             shape,
+                            target: None,
+                        },
+                    );
+                }
+            }
+            // A live fixture need not belong to a registered range (e.g. an unused selector).
+            for object in body.objects() {
+                for (p, node, f) in object.live_fixtures(0) {
+                    if order.seen(p.index) || Some(f.source) == object.tree.solid {
+                        continue;
+                    }
+                    let Some(&(turns, shapes)) = object.tree.shapes.get(&f.source) else {
+                        continue;
+                    };
+                    let d = if turns { unit.direction } else { 0 };
+                    let pose = Pose {
+                        at: self.root_position(id),
+                        facing: turned_up((1., 0.), (4 - d) % 4),
+                        tilt: 1.,
+                    };
+                    let body = Some((id, object.child(node.body)));
+                    if node.body.is_none() && order.turned(p.index, pose) {
+                        order.rebuild(p.index, body);
+                    }
+                    order.put(
+                        p.index,
+                        Proxy {
+                            body,
+                            layer: node.layer,
+                            pose,
+                            shape: shapes[d as usize],
                             target: None,
                         },
                     );
@@ -180,14 +250,14 @@ impl BattleController {
             let pose = self.shot_pose(id);
             let rigid = self.shot(id).data.has_body.then_some((id, None));
             for (p, node, f) in body.main.live_fixtures(0) {
-                if let Some(shape) = body.main.tree.shot_shapes.get(&f.source) {
+                if let Some((_, shapes)) = body.main.tree.shapes.get(&f.source) {
                     order.put(
                         p.index,
                         Proxy {
                             body: rigid,
                             layer: node.layer,
                             pose,
-                            shape: shape.tilted(pose.tilt),
+                            shape: shapes[0].tilted(pose.tilt),
                             target: None,
                         },
                     );
@@ -195,12 +265,12 @@ impl BattleController {
             }
             for (_, r) in &self.shot(id).ranges {
                 let r = self.ranges.get(r);
-                for ((p, node, _), shape) in body.fixtures(r.path()).zip(r.mounted(0)) {
+                for ((p, _, layer, _), shape) in body.fixtures(r.path()).zip(r.mounted(0)) {
                     order.put(
                         p.index,
                         Proxy {
                             body: rigid,
-                            layer: node.layer,
+                            layer,
                             pose,
                             shape: shape.tilted(pose.tilt),
                             target: None,
@@ -277,7 +347,33 @@ impl BattleController {
                 self.places.stack.free.push(order.extra.swap_remove(i).3);
             }
         }
-        order.step();
-        self.places.stack.order = order;
+        *self.places.stack.order() = order;
+    }
+    pub(in crate::engine::battle) fn finish_colliders(&mut self, dt: f32) {
+        let mut order = std::mem::take(self.places.stack.order());
+        for (id, enemy) in self.enemies() {
+            if enemy.solid().is_none() {
+                continue;
+            }
+            let Some(body) = self.places.bodies.get(&id) else {
+                continue;
+            };
+            if let Some((p, ..)) = body
+                .main
+                .live_fixtures(0)
+                .find(|(_, _, f)| Some(f.source) == body.main.tree.solid)
+            {
+                order.solid(p.index, id, enemy);
+            }
+        }
+        // Sensor poses still precede Solve; take the solid manifolds from the solver itself.
+        order.collide();
+        for (id, enemy) in self.enemies() {
+            if let Some(root) = self.places.root(id) {
+                order.synchronize(id, root.index, enemy.map_position());
+            }
+        }
+        order.finish(dt);
+        *self.places.stack.order() = order;
     }
 }

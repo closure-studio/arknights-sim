@@ -159,28 +159,15 @@ impl BattleController {
         let class = self.shot(me.projectile).parts[me.index].class.clone();
         class.colliders(self, me)
     }
+    #[cfg(test)]
     pub(in crate::engine) fn enter_contacts(&mut self) {
+        self.prepare_colliders();
+        self.finish_contacts(0.);
+    }
+    pub(in crate::engine) fn finish_contacts(&mut self, dt: f32) {
         // Physics2D.Simulate (26D9650) snapshots every pair before the first callback.
-        self.step_colliders();
-        let mut borders = Vec::new();
-        for i in 0..self.contacts.len() {
-            let Toucher::Part(me) = self.contacts[i].owner else {
-                continue;
-            };
-            if self.instance_uid(me.projectile) != 0
-                && self.borned(me.projectile)
-                && self.meet_border(me)
-            {
-                borders.push(me);
-            }
-        }
-        let messages = self.contact_messages();
-        for me in borders {
-            if self.watch(&Toucher::Part(me)).is_some() {
-                self.touch_part(me, Touch::Border);
-            }
-        }
-        self.deliver_messages(messages);
+        self.finish_colliders(dt);
+        self.dispatch_contacts();
     }
     pub(in crate::engine::battle) fn dispatch_contacts(&mut self) {
         let messages = self.contact_messages();
@@ -188,6 +175,13 @@ impl BattleController {
     }
     fn deliver_messages(&mut self, messages: Vec<Message>) {
         for (owner, serial, target, change) in messages {
+            let Some(target) = target else {
+                let Toucher::Part(me) = owner else { continue };
+                if self.instance_uid(me.projectile) == serial && self.watch(&owner).is_some() {
+                    self.touch_part(me, Touch::Border);
+                }
+                continue;
+            };
             let Some(id) = target.lock(self) else {
                 continue;
             };
@@ -214,27 +208,6 @@ impl BattleController {
                 }
             }
         }
-    }
-    /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
-    fn meet_border(&mut self, me: PartRef) -> bool {
-        let shot = self.shot(me.projectile);
-        // ShouldCollide 58D16C: two static fixtures (ground and DeathArea) never meet.
-        if !shot.data.has_body {
-            return false;
-        }
-        let map = &self.game().expect("units exist only in a game").stage().map;
-        let walls = map.border();
-        let [x, y, _] = shot.position;
-        let shapes = self.part_colliders(me);
-        let out = shapes.iter().any(|shape| {
-            let shape = shape.tilted(shot.tilt);
-            let mut walls = walls.iter();
-            walls.any(|&((a, b), (w, h))| {
-                shape.meets_box(shot.facing, (a - x, b - y), (w * 0.5, h * 0.5))
-            })
-        });
-        self.watch(&Toucher::Part(me))
-            .is_some_and(|watch| !std::mem::replace(&mut watch.border, out) && out)
     }
     /// 2B6E89C: notify global listeners before switching the collider off. Re-entry is next step.
     pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
@@ -376,6 +349,50 @@ mod tests {
         assert_eq!(meet(&two), (vec!["touch", "new", "touch"], Some(2)));
         assert_eq!(meet(&one), (vec!["untouch"], Some(1)));
         assert_eq!(meet(&[]), (vec!["untouch", "off"], None));
+    }
+
+    #[test]
+    fn destroying_loaded_boxes_on_a_range_change_does_not_send_exit() {
+        let (mut b, [owner, other], _, range, _) = scene();
+        let uid = b.instance_uid(other);
+        assert_eq!(held(&b, owner, uid), Some(1));
+        let options = crate::engine::RangeOptions {
+            id: Some("1-1".into()),
+            radius: -1.,
+        };
+        let rows = told(&mut b, uid, |b| b.update_range_options(&range, &options));
+        assert_eq!(b.ranges.get(&range).shapes.len(), 1);
+        assert!(rows.is_empty());
+        assert_eq!(held(&b, owner, uid), Some(1));
+    }
+
+    #[test]
+    fn finish_sees_no_abilities_and_the_mode_does_not_detach_twice() {
+        use crate::engine::{Listener, UnitEvent};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let (mut b, [owner, _], a, ..) = scene();
+        let i = (0..b.unit(owner).talents.len())
+            .find(|&i| b.talent_ability(owner, i).as_ref() == Some(&a))
+            .unwrap();
+        assert!(b.unit(owner).talents[i].spec.mode.is_some());
+        assert!(b.ability(&a).attached);
+        let heard = Arc::new(AtomicBool::new(false));
+        let mark = heard.clone();
+        let listener: Listener = Arc::new(move |b, _| {
+            assert!(b.unit(owner).attached.is_empty());
+            assert!(!b.ability(&a).attached);
+            mark.store(true, Ordering::Relaxed);
+        });
+        b.unit_mut(owner)
+            .events
+            .listen(UnitEvent::Finish, true, &listener);
+        b.suicide(owner, false, true);
+        assert!(heard.load(Ordering::Relaxed));
+        // BasicTalent.Detach would have cleared its owner flag.
+        assert!(b.unit(owner).talents[i].owner);
     }
 
     #[test]

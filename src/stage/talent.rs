@@ -230,6 +230,7 @@ impl Talents {
                 board: Arc::new(t.working.clone()),
                 range,
             };
+            Arc::make_mut(&mut combat.searches).module = t.module;
             let ability = t.def.ability.as_ref().map(|a| {
                 let path = Some(a.path_id);
                 prefabs.add_ability(user, &t.asset, path, data.clone(), &mut combat, templates)
@@ -238,6 +239,8 @@ impl Talents {
             let spec = talent(user, t, prefab, data, ability, &mut combat, templates)?;
             result.active.push(spec);
         }
+        Arc::make_mut(&mut combat.searches).module =
+            parts.trait_ability.as_ref().map(|_| plan.modules.len());
         let own = graph.abilities.iter().find(|a| a.field == "_traitAbility");
         let source = if let Some(part) = &parts.trait_ability {
             if !matches!(prefabs.module_part(log, part)?, ModulePart::Trait) {
@@ -302,9 +305,17 @@ impl Talents {
                 }
             }
         }
+        Arc::make_mut(&mut combat.searches).module = None;
         // _PreprocessEquip 2B6C188/198 processes talents before the trait.
-        for part in parts.talents.iter().chain(&parts.trait_ability) {
+        for part in &parts.talents {
             prefabs.module_part(log, part)?;
+        }
+        for part in plan
+            .modules
+            .iter()
+            .map(|&i| &parts.talents[i])
+            .chain(&parts.trait_ability)
+        {
             combat
                 .modules
                 .push(prefabs.tree(log, AssetKind::Module, &part.key)?);
@@ -341,7 +352,7 @@ pub(super) fn talent(
         }))
     }))?;
     Ok(TalentSpec {
-        path: t.def.path_id,
+        path: combat.searches.path(t.def.path_id),
         trigger,
         grants,
         mode: t.mode,

@@ -2,11 +2,11 @@
 mod order;
 mod physics;
 use super::InstanceId;
-use crate::entity::{AbilityRef, EnemySkillSpec};
+use crate::entity::{AbilityRef, EnemySkillSpec, PartPath};
 use crate::stage::prefab::colliders::{Collider, Tree};
 pub(super) use order::{Change, Message};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 mod tests;
@@ -18,16 +18,30 @@ pub(super) struct Place {
     generation: u64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Stack {
     next: usize,
     free: Vec<Place>,
-    order: order::Order,
+    // Even a read-only target check can synchronize transforms. Clones must keep independent worlds.
+    order: Mutex<order::Order>,
+}
+
+impl Clone for Stack {
+    fn clone(&self) -> Self {
+        Self {
+            next: self.next,
+            free: self.free.clone(),
+            order: Mutex::new(self.order.lock().unwrap().clone()),
+        }
+    }
 }
 
 impl Stack {
+    fn order(&mut self) -> &mut order::Order {
+        self.order.get_mut().unwrap()
+    }
     fn take(&mut self) -> Place {
-        self.order.created();
+        self.order().created();
         if let Some(mut slot) = self.free.pop() {
             slot.generation += 1;
             return slot;
@@ -59,7 +73,7 @@ impl Fixture {
     }
     fn release(&mut self, stack: &mut Stack, send_exit: bool) {
         if let Some(place) = self.place.take() {
-            stack.order.remove(place.index, send_exit);
+            stack.order().remove(place.index, send_exit);
             stack.free.push(place);
         }
     }
@@ -68,6 +82,7 @@ impl Fixture {
 #[derive(Clone)]
 struct Object {
     tree: Arc<Tree>,
+    module: Option<usize>,
     active: Vec<bool>,
     fixtures: Vec<Vec<Fixture>>,
     loaded: BTreeMap<i64, Arc<str>>,
@@ -93,10 +108,20 @@ impl Object {
             .collect();
         Self {
             tree: tree.clone(),
+            module: None,
             active,
             fixtures,
             loaded: BTreeMap::new(),
         }
+    }
+    fn owns(&self, path: PartPath) -> bool {
+        self.module == path.module && self.tree.paths.contains_key(&path.id)
+    }
+    fn child(&self, path: Option<i64>) -> Option<PartPath> {
+        path.map(|id| PartPath {
+            id,
+            module: self.module,
+        })
     }
     fn live(&self, n: usize) -> bool {
         std::iter::successors(Some(n), |&i| self.tree.nodes[i].parent).all(|i| self.active[i])
@@ -148,7 +173,14 @@ impl Object {
         }
     }
     // FetchCollidersByRangeId 2A942E8. Unchanged boxes survive both assignment and recycling.
-    fn load(&mut self, stack: &mut Stack, path: i64, id: Option<&Arc<str>>, count: usize) {
+    fn load(
+        &mut self,
+        stack: &mut Stack,
+        owner: InstanceId,
+        path: i64,
+        id: Option<&Arc<str>>,
+        count: usize,
+    ) {
         let node = self.tree.paths[&path];
         if self.tree.lite.contains(&path) {
             self.enable(stack, node, false, |c| c.kind == Collider::Circle);
@@ -169,6 +201,12 @@ impl Object {
         }
         self.enable(stack, node, false, |_| true);
         let live = self.live(node);
+        // FetchCollidersByRangeId 2A94550: the setters on new live boxes rebuild them.
+        if live && count > 0 {
+            stack
+                .order()
+                .stir(Some((owner, self.child(self.tree.nodes[node].body))));
+        }
         for _ in 0..count {
             let mut c = Fixture {
                 kind: Collider::Box,
@@ -210,12 +248,12 @@ impl Body {
             .chain(&self.skill)
             .chain(self.dynamics.iter().map(|d| &d.2))
     }
-    fn object(&mut self, path: i64) -> Option<&mut Object> {
+    fn object(&mut self, path: PartPath) -> Option<&mut Object> {
         std::iter::once(&mut self.main)
             .chain(&mut self.modules)
             .chain(&mut self.skill)
             .chain(self.dynamics.iter_mut().map(|d| &mut d.2))
-            .find(|o| o.tree.paths.contains_key(&path))
+            .find(|o| o.owns(path))
     }
 }
 
@@ -224,7 +262,6 @@ pub(in crate::engine) struct Places {
     stack: Stack,
     pools: BTreeMap<Arc<str>, Pool>,
     bodies: HashMap<InstanceId, Body>,
-    dirty: Vec<InstanceId>,
 }
 
 impl Places {
@@ -288,7 +325,15 @@ impl Places {
     ) {
         let main = self.take(tree);
         // Character._AssignData 2B5FCBC/CF0; OnRecycle 2B68788 reverses these groups.
-        let modules = modules.iter().map(|tree| self.take(tree)).collect();
+        let modules = modules
+            .iter()
+            .enumerate()
+            .map(|(i, tree)| {
+                let mut obj = self.take(tree);
+                obj.module = Some(i);
+                obj
+            })
+            .collect();
         let skill = skill.map(|s| self.take(s));
         self.bodies.insert(
             id,
@@ -299,9 +344,15 @@ impl Places {
                 dynamics: vec![],
             },
         );
+        for obj in self.bodies[&id].objects() {
+            self.stack.order().register(id, obj);
+        }
     }
     pub(in crate::engine) fn recycle(&mut self, id: InstanceId) {
         if let Some(body) = self.bodies.remove(&id) {
+            for obj in body.objects() {
+                self.stack.order().unregister(id, obj);
+            }
             if let Some(skill) = body.skill {
                 self.give(skill);
             }
@@ -326,6 +377,7 @@ impl Places {
         if let Some(&n) = mode.and_then(|m| body.main.tree.modes.get(m)) {
             obj.set(&mut self.stack, 0, body.main.live(n));
         }
+        self.stack.order().register(id, &obj);
         body.dynamics.push((a, mode, obj));
     }
     pub(super) fn remove_dynamic(&mut self, id: InstanceId, a: &AbilityRef) {
@@ -334,6 +386,7 @@ impl Places {
         };
         if let Some(i) = body.dynamics.iter().position(|d| &d.0 == a) {
             let (_, _, obj) = body.dynamics.remove(i);
+            self.stack.order().unregister(id, &obj);
             self.give(obj);
         }
     }
@@ -348,9 +401,9 @@ impl Places {
         }
         body.main.mode(&mut self.stack, i, on);
     }
-    pub(super) fn node(&mut self, id: InstanceId, path: i64, on: bool) {
+    pub(super) fn node(&mut self, id: InstanceId, path: PartPath, on: bool) {
         if let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) {
-            obj.path(&mut self.stack, path, on);
+            obj.path(&mut self.stack, path.id, on);
         }
     }
     pub(super) fn assign_talents(&mut self, id: InstanceId) {
@@ -385,15 +438,22 @@ impl Places {
             body.main.solid(&mut self.stack, on);
         }
     }
-    pub(super) fn load(&mut self, id: InstanceId, path: i64, key: Option<&Arc<str>>, count: usize) {
+    pub(super) fn load(
+        &mut self,
+        id: InstanceId,
+        path: PartPath,
+        key: Option<&Arc<str>>,
+        count: usize,
+    ) {
         if let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) {
-            obj.load(&mut self.stack, path, key, count);
+            obj.load(&mut self.stack, id, path.id, key, count);
         }
     }
-    pub(super) fn aura(&mut self, id: InstanceId, path: i64, on: bool) {
+    pub(super) fn aura(&mut self, id: InstanceId, path: PartPath, on: bool) {
         let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) else {
             return;
         };
+        let path = path.id;
         let node = obj.tree.paths[&path];
         for i in node..obj.tree.nodes[node].end {
             let live = obj.live(i);
@@ -440,14 +500,14 @@ impl Places {
             .filter_map(|c| c.place)
             .collect()
     }
-    pub(super) fn colliders(&self, id: InstanceId, path: i64) -> Vec<Place> {
+    pub(super) fn colliders(&self, id: InstanceId, path: PartPath) -> Vec<Place> {
         let Some(body) = self.bodies.get(&id) else {
             return vec![];
         };
-        let Some(obj) = body.objects().find(|o| o.tree.paths.contains_key(&path)) else {
+        let Some(obj) = body.objects().find(|o| o.owns(path)) else {
             return vec![];
         };
-        obj.under(obj.tree.paths[&path])
+        obj.under(obj.tree.paths[&path.id])
             .filter_map(|c| c.place)
             .collect()
     }

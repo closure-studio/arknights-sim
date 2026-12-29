@@ -575,6 +575,7 @@ impl BattleController {
             self.mode = stage.schedule.mode.clone();
         }
         let map_random = LegacyRandom::new(stage.random_seed);
+        self.places.map(&stage.map);
         self.game = Some(Game {
             map_random,
             on_tiles: OnTiles::default(),

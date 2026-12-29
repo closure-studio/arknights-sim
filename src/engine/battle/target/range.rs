@@ -3,7 +3,7 @@ use super::super::BattleController;
 use super::{SelectorRef, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
-use crate::entity::{Attribute, Frame};
+use crate::entity::{Attribute, Frame, PartPath};
 use crate::math::{EPS, Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
@@ -173,7 +173,7 @@ pub(crate) struct RangeOptions {
 /// A range as the prefab has it.
 #[derive(Clone, Debug)]
 pub(crate) struct RangeData {
-    pub path: i64,
+    pub path: PartPath,
     pub class: Arc<dyn RangeClass>,
     /// Whether it lies below what turns with its unit.
     pub turns: bool,
@@ -205,7 +205,7 @@ pub(crate) struct Range {
 }
 
 impl Range {
-    pub(crate) fn path(&self) -> i64 {
+    pub(crate) fn path(&self) -> PartPath {
         self.data.path
     }
     fn frame(&self, direction: u8) -> (Frame, f32) {
@@ -231,6 +231,17 @@ impl Range {
     pub(in crate::engine::battle) fn mounted(&self, direction: u8) -> impl Iterator<Item = Shape> {
         let frame = self.frame(direction).0;
         self.shapes.iter().map(move |s| s.in_frame(frame))
+    }
+    pub(crate) fn tiles(&self, battle: &BattleController, at: Vec2) -> Vec<GridPosition> {
+        let direction = battle.range_direction(self);
+        battle
+            .all_tiles()
+            .filter(|tile| {
+                let (x, y) = tile.center();
+                let point = turned_up((x - at.0, y - at.1), direction);
+                self.projected(direction).any(|shape| shape.contains(point))
+            })
+            .collect()
     }
     /// [`RangeData::solid`].
     pub(crate) fn solid(&self) -> Option<i32> {
@@ -299,19 +310,15 @@ pub(crate) trait RangeClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         let point = turned_up((at.0 - from.0, at.1 - from.1), direction);
         range
             .projected(direction)
+            .inspect(|shape| battle.sync_bounds(range, shape))
             .any(|shape| shape.contains(point))
     }
     /// FindTiles (slot 12) around `at`, in rows from the bottom: those whose centre is in a collider (2A9ACC0).
     fn find_tiles(&self, battle: &BattleController, range: &Range, at: Vec2) -> Vec<GridPosition> {
-        let direction = battle.range_direction(range);
-        let within = |tile: &GridPosition| {
-            let (x, y) = tile.center();
-            let point = turned_up((x - at.0, y - at.1), direction);
-            range
-                .projected(direction)
-                .any(|shape| shape.contains(point))
-        };
-        battle.all_tiles().filter(within).collect()
+        if !range.shapes.is_empty() {
+            battle.sync_search(range, at); // 2AB0740, 2A9AFD8
+        }
+        range.tiles(battle, at)
     }
 }
 
@@ -660,6 +667,7 @@ impl BattleController {
             let frame = own.query_frame(direction);
             return shapes
                 .iter()
+                .inspect(|shape| self.sync_bounds(own, shape))
                 .any(|shape| shape.in_frame(frame).contains(point));
         }
         own.data.class.holds(self, own, from, at)

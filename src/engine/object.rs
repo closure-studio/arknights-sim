@@ -448,6 +448,7 @@ impl BattleController {
     }
     pub(super) fn place_projectile(&mut self, id: InstanceId, shot: Projectile) {
         self.places.allocate(id, &shot.data.tree, &[], None);
+        self.moved_colliders(id);
         self.object_manager.instances[id.0].content = Content::Projectile(Box::new(shot));
     }
     pub(crate) fn shot(&self, id: InstanceId) -> &Projectile {
@@ -641,13 +642,15 @@ impl BattleController {
 
     /// Physics2D.Simulate and OnAfterPhysicSimulate (0x26D9628–0x26D9724).
     pub(super) fn simulate_physics(&mut self, dt: f32) {
-        let others = self.obstacles();
-        let Some((stage, objects)) = self.stage_and_objects() else {
+        if self.game().is_none() {
             return;
-        };
+        }
+        let others = self.obstacles();
+        self.prepare_colliders();
+        let (stage, objects) = self.stage_and_objects().unwrap();
         let begun = objects.simulate(&stage.map, &others, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
-        self.enter_contacts();
+        self.finish_contacts(dt);
         self.enter_collisions(begun);
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {

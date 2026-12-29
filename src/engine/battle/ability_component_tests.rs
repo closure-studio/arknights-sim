@@ -116,7 +116,7 @@ pub(super) fn talent(
 ) -> crate::entity::TalentSpec {
     let data = assignment();
     crate::entity::TalentSpec {
-        path: 0,
+        path: 0.into(),
         class: Arc::new(crate::parts::talent::Ordinary),
         ability: Some(key),
         mode,
@@ -1350,6 +1350,43 @@ fn aura_recipient_slots_are_reused_last_freed_first() {
 }
 
 #[test]
+fn owner_contact_replaces_only_the_aura_grant_tracked_for_exit() {
+    use super::talent_tests::keyed;
+    for (real_check, random) in [(false, false), (true, false), (false, true)] {
+        let (mut b, id) = owner();
+        let mut grants = aura_grants();
+        grants.own = aura::SelfOption::Include;
+        let aura = aura::Aura {
+            grants,
+            leave: true,
+            once: false,
+            fake_death: false,
+            real_check,
+        };
+        let mut s = if random {
+            spec(aura::Random { aura, most: 1 })
+        } else {
+            spec(aura)
+        };
+        s.range = Some(crate::entity::RangeId(0));
+        let full = b.unit(id).max_hp();
+        b.unit_mut(id).hp = full - Fp::from(1);
+        let a = install(&mut b, id, s);
+        let first = keyed(&b, id, "aura");
+        assert_eq!(first.len(), 1);
+        b.contact(&a, id, true);
+        let both = keyed(&b, id, "aura");
+        assert_eq!(both.len(), if random { 1 } else { 2 });
+        for _ in 0..10 {
+            b.tick_ability(&a, b.delta_play_time_fp());
+        }
+        assert_eq!(keyed(&b, id, "aura"), both);
+        b.contact(&a, id, false);
+        assert_eq!(keyed(&b, id, "aura"), if random { vec![] } else { first });
+    }
+}
+
+#[test]
 fn aura_retries_only_rejections_and_real_check_revokes_at_the_next_tenth_tick() {
     // D17: buff.rs:326 recorded a rejected target permanently.
     let (mut b, id) = owner();
@@ -1449,6 +1486,14 @@ fn global_aura_rechecks_only_when_the_timer_fires_and_forgets_all_listeners() {
     b.tick_ability(&a, Fp::from(1));
     assert!(!keys(&b, id).contains(&"aura"));
     b.unit_mut(id).hp = hp - Fp::from(1);
+    // 30803D4 takes Update's return value even when isReady is true one frame earlier.
+    let mut fork = b.clone();
+    for _ in 0..60 {
+        fork.tick_ability(&a, crate::engine::FIXED_DELTA_TIME_FP);
+    }
+    assert!(!keys(&fork, id).contains(&"aura"));
+    fork.tick_ability(&a, crate::engine::FIXED_DELTA_TIME_FP);
+    assert!(keys(&fork, id).contains(&"aura"));
     b.tick_ability(&a, Fp::from(1));
     assert!(!keys(&b, id).contains(&"aura"));
     b.tick_ability(&a, Fp::from(1));

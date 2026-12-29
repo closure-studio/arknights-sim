@@ -1,10 +1,12 @@
 //! Box2D's contact array and Unity's trigger table have independent orders.
-use super::Place;
+use super::{Object, Place};
 use crate::engine::{InstanceId, ObjectPtr, Shape};
-use crate::entity::{Bounds, SKIN, Toucher, layers_meet};
+use crate::entity::{Bounds, ObstacleKey, SKIN, Toucher, layers_meet};
 use crate::math::{EPS, Vec2, within};
-use std::collections::HashMap;
+use crate::stage::prefab::colliders::Rest;
+use std::collections::{BTreeMap, HashMap};
 
+type BodyId = (InstanceId, Option<crate::entity::PartPath>);
 type Key = [usize; 2];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,7 +34,7 @@ pub(super) struct Proxy {
     pub shape: Shape,
     pub layer: i32,
     // None is the static ground. A child rigidbody is distinct from its unit.
-    pub body: Option<(InstanceId, Option<i64>)>,
+    pub body: Option<BodyId>,
     pub target: Option<ObjectPtr>,
 }
 
@@ -103,11 +105,12 @@ pub(in crate::engine::battle) enum Change {
     Exit,
 }
 
-pub(in crate::engine::battle) type Message = (Toucher, u32, ObjectPtr, Change);
+pub(in crate::engine::battle) type Message = (Toucher, u32, Option<ObjectPtr>, Change);
 
 #[derive(Clone, Default)]
 struct Leaf {
     proxy: Option<Proxy>,
+    solid: Option<InstanceId>,
     fat: Option<Bounds>,
     edges: Vec<usize>,
     listeners: Vec<(Toucher, u32)>,
@@ -118,6 +121,7 @@ struct Leaf {
 #[derive(Clone, Copy)]
 struct Contact {
     key: Key,
+    serial: u64,
     touching: bool,
 }
 
@@ -128,25 +132,128 @@ struct Pair {
     touching: bool,
 }
 
+#[derive(Clone, Copy)]
+struct WallContact {
+    key: Key,
+    continuous: bool,
+    touching: bool,
+    late: bool,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Order {
+    map: BTreeMap<ObstacleKey, usize>,
+    walls: Vec<WallContact>,
     pub anchor: Vec2,
     leaves: Vec<Leaf>,
+    rest: HashMap<BodyId, Rest>,
     contacts: Vec<Contact>,
+    serial: u64,
     pairs: Vec<Pair>,
     pair_index: HashMap<Key, usize>,
     new_fixture: bool,
+    pub dirty: Vec<InstanceId>,
     pub messages: Vec<Message>,
     pub extra: Vec<(Toucher, u32, usize, Place)>,
 }
 
 impl Order {
+    pub fn register(&mut self, id: InstanceId, obj: &Object) {
+        for &(child, rest) in &obj.tree.rest {
+            self.rest.insert((id, obj.child(child)), rest);
+        }
+    }
+    pub fn unregister(&mut self, id: InstanceId, obj: &Object) {
+        for &(child, _) in &obj.tree.rest {
+            self.rest.remove(&(id, obj.child(child)));
+        }
+    }
+    pub fn wall(&mut self, i: usize, key: ObstacleKey, shape: Shape) {
+        self.map.insert(key, i);
+        self.put(
+            i,
+            Proxy {
+                pose: Pose {
+                    at: [0.; 3],
+                    facing: (1., 0.),
+                    tilt: 1.,
+                },
+                layer: if matches!(key, ObstacleKey::Border(_)) {
+                    13
+                } else {
+                    8
+                },
+                shape,
+                body: None,
+                target: None,
+            },
+        );
+    }
+    pub fn solid(&mut self, i: usize, id: InstanceId, enemy: &crate::entity::Enemy) {
+        if i >= self.leaves.len() {
+            self.leaves.resize_with(i + 1, Leaf::default);
+        }
+        self.leaves[i].solid = Some(id);
+        for (obstacle, touching, late) in enemy.forced.contacts.manifolds() {
+            if let Some(&j) = self.map.get(&obstacle) {
+                self.walls.push(WallContact {
+                    key: [j, i],
+                    continuous: enemy.body.continuous,
+                    touching,
+                    late,
+                });
+            }
+        }
+    }
+    fn bodies(&self, key: Key) -> [Option<BodyId>; 2] {
+        key.map(|i| {
+            let leaf = &self.leaves[i];
+            leaf.solid
+                .map(|id| (id, None))
+                .or_else(|| leaf.proxy.and_then(|p| p.body))
+        })
+    }
+    fn stationary(&self, body: Option<BodyId>) -> bool {
+        body.is_none_or(|b| matches!(self.rest.get(&b), Some(Rest::Static)))
+    }
+    fn awake(&self, key: Key) -> bool {
+        self.bodies(key)
+            .into_iter()
+            .flatten()
+            .any(|b| match self.rest.get(&b) {
+                None => true,
+                Some(Rest::Idle(t)) => *t < 0.5,
+                _ => false,
+            })
+    }
+    fn wake(&mut self, body: Option<BodyId>) {
+        if let Some(Rest::Idle(t)) = body.and_then(|b| self.rest.get_mut(&b)) {
+            *t = 0.;
+        }
+    }
+    // 56F904/56F8C4: rebuilding one fixture wakes the neighbours of the entire body.
+    pub fn stir(&mut self, body: Option<BodyId>) {
+        for i in 0..self.contacts.len() {
+            let [a, b] = self.bodies(self.contacts[i].key);
+            if a == body {
+                self.wake(b);
+            }
+            if b == body {
+                self.wake(a);
+            }
+        }
+        self.wake(body);
+    }
     pub fn created(&mut self) {
         self.new_fixture = true;
     }
     pub fn put(&mut self, i: usize, mut proxy: Proxy) {
         if i >= self.leaves.len() {
             self.leaves.resize_with(i + 1, Leaf::default);
+        }
+        // SyncTransforms teleports a moved body, not the children rebuilt relative to it (57DF24).
+        if proxy.target.is_some() && self.leaves[i].proxy.is_some() && self.changed(i, proxy.pose) {
+            self.wake(proxy.body);
         }
         let leaf = &mut self.leaves[i];
         if !leaf.seen {
@@ -193,16 +300,29 @@ impl Order {
         self.leaves
             .get(i)
             .and_then(|l| l.proxy)
-            .is_some_and(|p| p.pose.changed(pose))
+            .is_none_or(|p| p.pose.changed(pose))
     }
     fn notify(&mut self, key: Key, change: Change) {
         for [a, b] in [key, [key[1], key[0]]] {
-            let Some(target) = self.leaves[b].proxy.and_then(|p| p.target) else {
+            let Some(other) = self.leaves[b].proxy else {
                 continue;
             };
+            if other.target.is_none() && !(other.layer == 13 && change == Change::Enter) {
+                continue;
+            }
             for (owner, index) in &self.leaves[a].listeners {
+                // The two overlapping corner boxes belong to a single DeathArea.
+                if other.target.is_none()
+                    && self
+                        .messages
+                        .iter()
+                        .any(|(o, s, t, _)| o == owner && s == index && t.is_none())
+                {
+                    continue;
+                }
                 if change != Change::Stay || matches!(owner, Toucher::Part(_)) {
-                    self.messages.push((owner.clone(), *index, target, change));
+                    self.messages
+                        .push((owner.clone(), *index, other.target, change));
                 }
             }
         }
@@ -278,10 +398,11 @@ impl Order {
             _ => true,
         };
         if changed {
-            self.rebuild(i);
+            self.rebuild(i, old.body);
         }
     }
-    pub fn rebuild(&mut self, i: usize) {
+    pub fn rebuild(&mut self, i: usize, body: Option<BodyId>) {
+        self.stir(body);
         if self.leaves.get(i).is_some_and(|l| l.fat.is_some()) {
             self.unlink(i);
             self.leaves[i].fat = None;
@@ -289,7 +410,11 @@ impl Order {
         }
     }
     pub fn remove(&mut self, i: usize, send_exit: bool) {
-        if self.leaves.get(i).is_none_or(|l| l.proxy.is_none()) {
+        if self
+            .leaves
+            .get(i)
+            .is_none_or(|l| l.proxy.is_none() && l.solid.is_none())
+        {
             return;
         }
         self.unlink(i);
@@ -304,8 +429,19 @@ impl Order {
         self.leaves[i] = Leaf::default();
     }
     // UpdatePairs 58D708: only newly found pairs are sorted by proxy index.
-    fn append(&mut self) {
+    fn append(&mut self, end: bool) {
         let mut found = Vec::new();
+        for wall in &self.walls {
+            if !wall.continuous
+                && (end || !wall.late)
+                && !self.leaves[wall.key[1]]
+                    .edges
+                    .iter()
+                    .any(|&i| self.contacts[i].key == wall.key)
+            {
+                found.push(wall.key);
+            }
+        }
         for (i, a) in self.leaves.iter().enumerate() {
             if !a.moved {
                 continue;
@@ -313,14 +449,23 @@ impl Order {
             let (Some(p), Some(f)) = (a.proxy, a.fat) else {
                 continue;
             };
-            for (j, b) in self.leaves.iter().enumerate() {
+            let skip = if layers_meet(p.layer, 13) || layers_meet(p.layer, 8) {
+                0
+            } else {
+                self.map.len()
+            };
+            for (j, b) in self.leaves.iter().enumerate().skip(skip) {
                 if i == j || j < i && b.moved {
                     continue;
                 }
                 let (Some(q), Some(g)) = (b.proxy, b.fat) else {
                     continue;
                 };
-                if p.body == q.body || !f.overlaps(&g) || !layers_meet(p.layer, q.layer) {
+                if p.body == q.body
+                    || !f.overlaps(&g)
+                    || !layers_meet(p.layer, q.layer)
+                    || self.stationary(p.body) && self.stationary(q.body)
+                {
                     continue;
                 }
                 let key = [i.min(j), i.max(j)];
@@ -331,42 +476,68 @@ impl Order {
         }
         found.sort_unstable();
         for key in found {
+            // AddPair 58DA94: a sensor on a static body wakes its partner.
+            let [a, b] = self.bodies(key);
+            if self.stationary(a) || self.stationary(b) {
+                self.wake(a);
+                self.wake(b);
+            }
             for i in key {
                 self.leaves[i].edges.push(self.contacts.len());
             }
+            self.serial += 1;
             self.contacts.push(Contact {
                 key,
+                serial: self.serial,
                 touching: false,
             });
         }
+        for leaf in &mut self.leaves {
+            leaf.moved = false;
+        }
     }
     fn update(&mut self, i: usize) {
-        let contact = &mut self.contacts[i];
-        let [a, b] = contact.key;
+        let [a, b] = self.contacts[i].key;
         let touching = self.leaves[a]
             .proxy
             .unwrap()
             .touches(&self.leaves[b].proxy.unwrap());
+        self.touch(i, touching);
+    }
+    fn touch(&mut self, i: usize, touching: bool) {
+        let contact = &mut self.contacts[i];
         if contact.touching != touching {
             contact.touching = touching;
             let key = contact.key;
             self.set_touching(key, touching);
         }
     }
-    pub fn step(&mut self) {
-        for i in 0..self.leaves.len() {
+    pub fn collide(&mut self) {
+        for i in self.map.len()..self.leaves.len() {
             if !self.leaves[i].seen && self.leaves[i].proxy.is_some() {
                 self.remove(i, true);
             }
         }
-        // 58FD60/58D570/58F2E0: movement alone creates contacts at the end, visited newest first.
-        let start = std::mem::take(&mut self.new_fixture);
-        if start {
-            self.append();
+        // 58FD60/58D570: Collide sees the poses before Solve.
+        if std::mem::take(&mut self.new_fixture) {
+            self.append(false);
         }
         let mut i = 0;
         while i < self.contacts.len() {
+            if !self.awake(self.contacts[i].key) {
+                i += 1;
+                continue;
+            }
             let [a, b] = self.contacts[i].key;
+            if self.leaves[b].solid.is_some() {
+                if let Some(wall) = self.walls.iter().find(|w| w.key == [a, b]) {
+                    self.touch(i, wall.touching);
+                    i += 1;
+                } else {
+                    self.kill(i);
+                }
+                continue;
+            }
             if !self.leaves[a]
                 .fat
                 .unwrap()
@@ -378,10 +549,63 @@ impl Order {
             self.update(i);
             i += 1;
         }
-        if !start {
-            self.append();
-            for j in (i..self.contacts.len()).rev() {
-                self.update(j);
+    }
+    // 58D27C: only motion in Solve sweeps the fixture and extends its fat box along the displacement.
+    pub fn synchronize(&mut self, id: InstanceId, root: usize, (x, y): Vec2) {
+        let Some(p) = self.leaves.get(root).and_then(|l| l.proxy) else {
+            return;
+        };
+        let [a, b, _] = p.pose.at;
+        let (u, v) = self.anchor;
+        let motion = ((x + u) - (a + u), (y + v) - (b + v));
+        if motion == (0., 0.) {
+            return;
+        }
+        for leaf in &mut self.leaves {
+            let Some(p) = &mut leaf.proxy else { continue };
+            if p.body != Some((id, None)) {
+                continue;
+            }
+            let before = p.bounds(self.anchor);
+            p.pose.at[0] = x + (p.pose.at[0] - a);
+            p.pose.at[1] = y + (p.pose.at[1] - b);
+            let swept = before.joined(p.bounds(self.anchor));
+            if !leaf.fat.unwrap().contains(&swept) {
+                leaf.fat = Some(swept.padded(motion));
+                leaf.moved = true;
+            }
+        }
+    }
+    pub fn finish(&mut self, dt: f32) {
+        // 58E24C: sensors do not join islands. The fixed f32 step reaches 0.5 on tick 16.
+        for rest in self.rest.values_mut() {
+            match rest {
+                Rest::Idle(t) if *t < 0.5 => *t += dt,
+                Rest::StartAsleep => *rest = Rest::Idle(0.5),
+                _ => {}
+            }
+        }
+        self.append(true);
+        // 58D988: continuous solids have their own array in the solver, but share Unity's pair table.
+        for pair in &mut self.pairs {
+            if self.leaves[pair.key[1]].solid.is_some() {
+                pair.touching = false;
+            }
+        }
+        for i in 0..self.walls.len() {
+            let wall = self.walls[i];
+            if wall.touching {
+                self.set_touching(wall.key, true);
+            }
+        }
+        self.walls.clear();
+        // 58FEB0: the world list is newest first, independent of holes in the contact array.
+        let mut world: Vec<_> = (0..self.contacts.len()).collect();
+        world.sort_unstable_by_key(|&i| std::cmp::Reverse(self.contacts[i].serial));
+        for i in world {
+            let key = self.contacts[i].key;
+            if self.leaves[key[1]].solid.is_none() && self.awake(key) {
+                self.update(i);
             }
         }
         // 56F020: process the record that filled an exit's hole before advancing.
@@ -395,7 +619,7 @@ impl Order {
             if !touch {
                 self.exit(i, true);
             } else {
-                if !enter {
+                if !enter && self.awake(key) {
                     self.notify(key, Change::Stay);
                 }
                 i += 1;
@@ -403,7 +627,6 @@ impl Order {
         }
         for l in &mut self.leaves {
             l.seen = false;
-            l.moved = false;
         }
     }
 }
@@ -426,7 +649,7 @@ fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
     let id = only(&b);
     b.character_mut(id).height = 0.;
     b.enter_contacts();
-    let path = b.places.bodies[&id].skill.as_ref().unwrap().tree.boxes[0];
+    let path = b.places.bodies[&id].skill.as_ref().unwrap().tree.boxes[0].into();
     let range = b
         .unit(id)
         .ranges
@@ -436,7 +659,7 @@ fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
         .clone();
     let i = b.places.colliders(id, path)[0].index;
     let (x, y) = b.ability_position(id);
-    let proxy = b.places.stack.order.leaves[i].proxy.unwrap();
+    let proxy = b.places.stack.order().leaves[i].proxy.unwrap();
     assert_eq!(proxy.center().0 - x, 3.5);
     let target = |ahead| Proxy {
         pose: Pose {
@@ -460,7 +683,35 @@ fn resting_range_is_offset_but_its_search_is_not_even_at_zero_height() {
     assert!(!tiles.iter().any(|t| t.center() == (x + 5., y)));
     let selector = b.mode_selector(id).unwrap();
     b.search_geometry(&selector, &range, (x, y)).unwrap();
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
+}
+
+#[test]
+fn a_bounds_check_syncs_a_pending_turn_before_the_next_step() {
+    let (mut b, id) = super::super::ability_component_tests::owner();
+    let selector = b.mode_selector(id).unwrap();
+    let r = b.selector(&selector).range.clone().unwrap();
+    let i = b.places.colliders(id, b.ranges.get(&r).path())[0].index;
+    for origin in [false, true] {
+        b.enter_contacts();
+        b.set_direction(id, (b.unit(id).direction + 1) % 4);
+        assert!(b.places.stack.order().leaves[i].fat.is_some());
+        let mut fork = b.clone();
+        b.point_in_range(&r, (2., 2.), origin);
+        assert!(b.places.stack.order().leaves[i].fat.is_none());
+        assert!(fork.places.stack.order().leaves[i].fat.is_some());
+    }
+}
+
+#[test]
+fn finding_tiles_at_another_position_rebuilds_the_boxes() {
+    let (mut b, id) = super::super::ability_component_tests::owner();
+    let selector = b.mode_selector(id).unwrap();
+    let r = b.selector(&selector).range.clone().unwrap();
+    let i = b.places.colliders(id, b.ranges.get(&r).path())[0].index;
+    b.enter_contacts();
+    b.find_tiles_in_range(&r, (3., 2.));
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
 }
 
 #[test]
@@ -478,16 +729,16 @@ fn a_physical_search_rebuilds_an_unwatched_range_only_out_of_pose() {
     b.set_direction(id, (direction + 1) % 4);
     b.set_direction(id, direction);
     b.search_range(&selector, (x, y)).unwrap();
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.search_range(&selector, (x + 1., y)).unwrap();
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
     assert_eq!(places, b.places.colliders(id, path));
     b.enter_contacts();
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.set_direction(id, (direction + 1) % 4);
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.sync_colliders();
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
 }
 
 #[test]
@@ -508,9 +759,9 @@ fn extending_a_box_rebuilds_it_as_soon_as_its_size_changes() {
     let places = b.places.colliders(id, path);
     let i = places[0].index;
     b.extend_range(&range, Fp::from_float(0.1), false);
-    assert!(b.places.stack.order.leaves[i].fat.is_some());
+    assert!(b.places.stack.order().leaves[i].fat.is_some());
     b.extend_range(&range, Fp::from(2), false);
-    assert!(b.places.stack.order.leaves[i].fat.is_none());
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
     assert_eq!(b.places.colliders(id, path), places);
 }
 
@@ -530,13 +781,13 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
     let root = b.places.root(one).unwrap().index;
     let mut key = [i, root];
     key.sort_unstable();
-    let order = &b.places.stack.order;
+    let order = b.places.stack.order();
     assert!(order.leaves[i].listeners.is_empty());
     assert!(order.pair_index.contains_key(&key));
     let opts = b.shot_options(id, enemies());
     b.shot_mut(id).position[2] += 1.;
     b.moved_colliders(id);
-    assert!(!b.places.stack.order.leaves[i].edges.is_empty());
+    assert!(!b.places.stack.order().leaves[i].edges.is_empty());
     b.find_around(
         id,
         &[Shape::Circle {
@@ -545,12 +796,216 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
         }],
         &opts,
     );
-    let order = &b.places.stack.order;
+    let order = b.places.stack.order();
     assert!(order.leaves[i].edges.is_empty());
     assert!(order.pair_index.contains_key(&key));
     b.enter_contacts();
     assert_eq!(b.places.part(id, 0)[0], p);
-    assert!(b.places.stack.order.pair_index.contains_key(&key));
+    assert!(b.places.stack.order().pair_index.contains_key(&key));
+}
+
+#[test]
+fn a_numbered_selector_outside_the_range_list_still_holds_contacts() {
+    use super::super::{
+        ability_tests::input,
+        search_tests::Finder,
+        side_tests::{DATA, start},
+        skill_tests::{only, run_to},
+    };
+    use crate::engine::{Blackboard, RangeOptions};
+    use crate::entity::Searches;
+    use crate::stage::Run;
+    let mut setup = input(&[("char_253_greyy", 60, (2, 5), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 70, 1, 7);
+    let mut run = Run::load(&DATA.0, "main_01-07", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 61);
+    let id = only(&b);
+    let path = 2685286106381066881_i64.into();
+    assert!(
+        b.unit(id)
+            .ranges
+            .iter()
+            .all(|r| b.ranges.get(r).path() != path)
+    );
+    let i = b.places.colliders(id, path)[0].index;
+    let leaf = &b.places.stack.order().leaves[i];
+    let proxy = leaf.proxy.expect("the live selector occupies its leaf");
+    assert_eq!(
+        proxy.shape,
+        Shape::Circle {
+            center: (0., 0.),
+            radius: 1.1
+        }
+    );
+    assert!(leaf.fat.is_some());
+    let mut searches = Searches::default();
+    Finder::circle(1.1, serde_json::json!({})).add(&mut searches);
+    let mut data = searches.ranges.pop().unwrap();
+    data.path = path;
+    let range = b.make_range(data, ObjectPtr::new(&b, id));
+    b.reset_range(
+        &range,
+        &RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+        &Blackboard::default(),
+    );
+    let selector = b.mode_selector(id).unwrap();
+    for at in [(3., 2.), (4., 2.)] {
+        b.search_geometry(&selector, &range, at).unwrap();
+        assert!(b.places.stack.order().leaves[i].fat.is_none());
+        b.enter_contacts();
+        assert!(b.places.stack.order().leaves[i].fat.is_some());
+    }
+}
+
+#[test]
+fn a_shot_can_enter_a_unit_before_the_border_in_the_last_pass() {
+    use super::super::{
+        modifier_tests::Log,
+        projectile_repair_tests::{Feels, round},
+        projectile_rule_tests::{field, fire_at, piercing},
+        projectile_tests::made,
+    };
+    use crate::entity::Aim;
+    use std::sync::Arc;
+    let log = Log::default();
+    let shot = Arc::new(made(
+        "test",
+        piercing(5.),
+        vec![Arc::new(Feels(log.clone(), round(0.6)))],
+    ));
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([0.; 3]));
+    b.shot_mut(id).position = [1., 4., 0.];
+    b.enter_contacts();
+    log.take();
+    let edge = b.game().unwrap().stage().map.width as f32 - 0.5;
+    b.set_position(one, (edge - 0.5, 2.));
+    b.shot_mut(id).position = [edge, 2., 0.];
+    b.enter_contacts();
+    assert_eq!(log.take(), format!("{}+ border", b.instance_uid(one)));
+}
+
+#[test]
+fn leaving_a_wall_moves_the_last_sensor_pair_into_its_hole() {
+    use super::super::{
+        projectile_rule_tests::{field, fire_at, hit, hits, piercing},
+        projectile_tests::made,
+        push_tests::FORCES,
+    };
+    use crate::entity::Aim;
+    use std::sync::Arc;
+    let shot = Arc::new(made("test", piercing(5.), vec![hits(hit(0.6))]));
+    let (mut b, a, [pushed, two, three]) = field(shot.clone());
+    b.knock_back(pushed, (0., -1.), FORCES[3], true);
+    let dt = b.delta_play_time();
+    for _ in 0..5 {
+        b.simulate_physics(dt);
+    }
+    let at = [4.5, 2., 0.];
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed(at));
+    b.shot_mut(id).position = at;
+    b.simulate_physics(dt);
+    let roots = [two, three].map(|id| b.places.root(id).unwrap().index);
+    let order = |w: &Order| {
+        let shot = w
+            .extra
+            .iter()
+            .find(|x| matches!(x.0, Toucher::Part(m) if m.projectile == id))
+            .unwrap()
+            .3
+            .index;
+        w.pairs
+            .iter()
+            .filter(|p| p.key.contains(&shot))
+            .flat_map(|p| p.key)
+            .filter(|i| roots.contains(i))
+            .collect::<Vec<_>>()
+    };
+    let mut before = order(b.places.stack.order());
+    assert_eq!(before.len(), 2);
+    b.set_position(pushed, (3., 2.));
+    b.simulate_physics(dt);
+    before.reverse();
+    assert_eq!(order(b.places.stack.order()), before);
+}
+
+#[test]
+fn a_teleport_does_not_extend_the_fat_box_by_displacement() {
+    let (mut b, _, [id, _]) = super::super::side_tests::four();
+    let i = b.places.root(id).unwrap().index;
+    for pos in [(2., 2.), (6., 3.)] {
+        b.set_position(id, pos);
+        b.enter_contacts();
+        let w = b.places.stack.order();
+        let leaf = &w.leaves[i];
+        let p = leaf.proxy.unwrap();
+        assert_eq!((p.pose.at[0], p.pose.at[1]), pos);
+        let padded = p.bounds(w.anchor).padded((0., 0.));
+        let fat = leaf.fat.unwrap();
+        assert_eq!((fat.lower, fat.upper), (padded.lower, padded.upper));
+    }
+}
+
+#[test]
+fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
+    let (b, [a, b_id], _) = super::super::side_tests::four();
+    let mut world = Order::default();
+    for id in [a, b_id] {
+        world.register(id, &b.places.bodies[&id].main);
+    }
+    let root = Proxy {
+        pose: Pose {
+            at: [0.; 3],
+            facing: (1., 0.),
+            tilt: 1.,
+        },
+        shape: Shape::Circle {
+            center: (0., 0.),
+            radius: 0.1,
+        },
+        layer: 10,
+        body: Some((a, None)),
+        target: Some(ObjectPtr::new(&b, a)),
+    };
+    let range = Proxy {
+        body: Some((b_id, None)),
+        layer: 12,
+        target: None,
+        ..root
+    };
+    let step = |w: &mut Order, p| {
+        w.put(0, p);
+        w.put(1, range);
+        w.collide();
+        w.finish(crate::engine::FIXED_DELTA_TIME_FP.as_float());
+    };
+    for _ in 0..16 {
+        world.finish(crate::engine::FIXED_DELTA_TIME_FP.as_float());
+    }
+    world.created();
+    step(&mut world, root);
+    assert!(!world.contacts[0].touching);
+    assert!(world.pairs.is_empty());
+    let mut copy = world.clone();
+    let mut moved = root;
+    moved.pose.at[0] = 0.01;
+    step(&mut copy, moved);
+    assert!(copy.contacts[0].touching);
+    world.leaves[0].fat = Some(Bounds {
+        lower: (5., 0.),
+        upper: (6., 1.),
+    });
+    step(&mut world, root);
+    assert_eq!(world.contacts.len(), 1);
+    world.stir(range.body);
+    step(&mut world, root);
+    assert!(world.contacts.is_empty());
 }
 
 #[test]
@@ -576,7 +1031,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
         for (i, x) in xs.into_iter().enumerate() {
             let mut sensor = Proxy {
                 layer: 12,
-                body: Some((id, Some(i as i64))),
+                body: Some((id, Some((i as i64).into()))),
                 ..root
             };
             sensor.pose.at[0] = x;
@@ -584,7 +1039,8 @@ fn contacts_and_pairs_fill_their_own_holes() {
         }
         // A layer match on the same body never becomes a contact.
         w.put(4, Proxy { layer: 12, ..root });
-        w.step();
+        w.collide();
+        w.finish(0.);
         w.pairs.iter().map(|p| p.key[1]).collect::<Vec<_>>()
     };
     world.created();
@@ -592,7 +1048,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
     assert_eq!(world.contacts.len(), 3);
     // Leave the first fat AABB: the last contact moves into its slot before Begin.
     assert_eq!(step(&mut world, [1., 0., 0.]), [3, 2]);
-    world.rebuild(3);
+    world.rebuild(3, Some((id, Some(2.into()))));
     assert!(!world.pairs[0].touching);
     assert_eq!(step(&mut world, [0.; 3]), [3, 2, 1]);
     assert_eq!(

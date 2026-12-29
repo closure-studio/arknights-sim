@@ -32,8 +32,9 @@ impl PeriodicTimer {
         self.remaining = Fp::from(0);
     }
     /// 3E6EF8C: stops at zero, which it asks for without a tolerance.
-    pub fn update(&mut self, dt: Fp) {
+    pub fn update(&mut self, dt: Fp) -> bool {
         self.remaining = (self.remaining - dt).max(Fp::from(0));
+        self.remaining == Fp::from(0)
     }
     /// IsZero, with the tolerance (3E6E984).
     pub fn ready(&self) -> bool {
@@ -275,7 +276,7 @@ mod tests {
         timer.restart();
         let mut left = Vec::new();
         for step in 1..=31 {
-            timer.update(dt);
+            assert_eq!(timer.update(dt), step == 31);
             if step >= 29 {
                 left.push((step, timer.ready(), timer.remaining.raw_value()));
             }

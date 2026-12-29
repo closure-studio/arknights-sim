@@ -1,6 +1,18 @@
 use crate::engine::{Blackboard, RangeData, RangeOptions, SelectorData, TriggerData};
 use std::sync::Arc;
 
+/// A path ID is local to one instantiated prefab, including each copy of a module talent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PartPath {
+    pub id: i64,
+    pub module: Option<usize>,
+}
+impl From<i64> for PartPath {
+    fn from(id: i64) -> Self {
+        Self { id, module: None }
+    }
+}
+
 /// Index into [`super::Unit::ranges`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RangeId(pub usize);
@@ -32,12 +44,13 @@ pub(crate) struct Searches {
     pub resets: Vec<(TriggerId, Arc<Targeting>)>,
     /// Those that a new forward extension reaches while their mode is off too (2BD6140).
     pub follows: Vec<TriggerId>,
-    /// Their path IDs.
-    pub paths: (Vec<i64>, Vec<i64>, Vec<i64>),
+    /// The module object being assembled, if any.
+    pub module: Option<usize>,
+    pub paths: (Vec<PartPath>, Vec<PartPath>, Vec<PartPath>),
 }
 
 /// The index of the component `path`, whose data are made if it is a new one.
-fn known<T>(paths: &mut Vec<i64>, values: &mut Vec<T>, path: i64, value: T) -> usize {
+fn known<T>(paths: &mut Vec<PartPath>, values: &mut Vec<T>, path: PartPath, value: T) -> usize {
     let known = paths.iter().position(|&known| known == path);
     known.unwrap_or_else(|| {
         paths.push(path);
@@ -47,13 +60,23 @@ fn known<T>(paths: &mut Vec<i64>, values: &mut Vec<T>, path: i64, value: T) -> u
 }
 
 impl Searches {
-    pub fn range(&mut self, (path, data): (i64, RangeData)) -> RangeId {
+    pub fn path(&self, id: i64) -> PartPath {
+        PartPath {
+            id,
+            module: self.module,
+        }
+    }
+    pub fn range(&mut self, (path, mut data): (i64, RangeData)) -> RangeId {
+        let path = self.path(path);
+        data.path.module = self.module;
         RangeId(known(&mut self.paths.0, &mut self.ranges, path, data))
     }
     pub fn selector(&mut self, path: i64, data: SelectorData) -> SelectorId {
+        let path = self.path(path);
         SelectorId(known(&mut self.paths.1, &mut self.selectors, path, data))
     }
     pub fn trigger(&mut self, path: i64, data: TriggerData) -> TriggerId {
+        let path = self.path(path);
         TriggerId(known(&mut self.paths.2, &mut self.triggers, path, data))
     }
 }

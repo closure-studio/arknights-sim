@@ -69,17 +69,21 @@ fn wiring_shipped_environment_runs_global_actions_on_the_system_board() {
     assert_eq!(b.board(Some(&channel)).int("multiplier"), Some(3));
 }
 
-fn buff_tile() -> (B, Grid, u32) {
-    let key = "env_026_act41side";
+fn tile_battle(mut r: Run, key: &str) -> (B, u32) {
     let p = crate::stage::prefab::shipped::tile_buff_only(key);
-    let mut r = ability_tests::load("main_00-01", &[]);
     let fx = Arc::make_mut(&mut r.stage.effects);
     let env =
         crate::read::Log::load(|log| Env::read((&DATA.0, &p, fx), log, key, Blackboard::default()))
             .unwrap();
     fx.env.push(Arc::new(env));
     r.templates.extend(fx.templates.clone());
-    let mut b = start(r);
+    let b = start(r);
+    let uid = b.env(key).unwrap().uid;
+    (b, uid)
+}
+
+fn buff_tile() -> (B, Grid, u32) {
+    let (mut b, uid) = tile_battle(ability_tests::load("main_00-01", &[]), "env_026_act41side");
     advance_until(&mut b, |b| b.enemies().count() >= 3);
     let g = Grid { row: 1, col: 2 };
     let change = Change {
@@ -87,9 +91,47 @@ fn buff_tile() -> (B, Grid, u32) {
         tile: Some(g),
         ..Default::default()
     };
-    let uid = b.env(key).unwrap().uid;
     b.change_env(uid, change);
     (b, g, uid)
+}
+
+#[test]
+fn a_character_receives_the_tile_buff_again_when_the_occupant_changes() {
+    use crate::engine::battle::{
+        skill_tests::{only, run_to},
+        talent_tests::keyed,
+    };
+    use crate::trace::Event;
+    let r = ability_tests::load("main_00-01", &[("char_284_spot", 300, (2, 2), 1)]);
+    let (mut b, uid) = tile_battle(r, "env_048_act55side_trench");
+    b.change_env(
+        uid,
+        Change {
+            name: "connected_trench_buff_attach",
+            tile: Some(Grid { row: 2, col: 2 }),
+            ..Default::default()
+        },
+    );
+    run_to(&mut b, 306);
+    let id = only(&b);
+    let target = b.instance_uid(id);
+    let buffs: Vec<_> = b
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|row| match &row.event {
+            Event::BuffNew { uid, buff, key, .. }
+                if *uid == target && key == "act55side_trench_connected" =>
+            {
+                Some((row.frame, *buff))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(buffs.len(), 2);
+    assert_eq!([buffs[0].0, buffs[1].0], [300, 300]);
+    assert_ne!(buffs[0].1, buffs[1].1);
+    assert_eq!(keyed(&b, id, "act55side_trench_connected"), [buffs[1].1]);
 }
 
 #[test]
@@ -132,10 +174,14 @@ fn wiring_tile_buff_rechecks_in_reused_slot_order() {
     cross(two, g);
     cross(one, Grid { row: 1, col: 3 });
     cross(three, g);
+    let at = b.trace().unwrap().len();
+    // The first pass leaves both eligible. Only the second should withdraw their buffs.
+    for _ in 0..3 {
+        b.tick_environment(b.delta_play_time_fp());
+    }
     for id in [two, three] {
         b.switch_side(id, BattleSide::Ally);
     }
-    let at = b.trace().unwrap().len();
     for _ in 0..3 {
         b.tick_environment(b.delta_play_time_fp());
     }

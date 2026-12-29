@@ -318,7 +318,7 @@ pub(super) fn touched(
     }
     let (turns, frames) = placement(f, h, owner);
     let data = RangeData {
-        path: aura.id,
+        path: aura.id.into(),
         class: crate::parts::target::range::bare(own),
         turns,
         frames,
@@ -375,7 +375,7 @@ fn read_range(
     Ok((
         range.id,
         RangeData {
-            path: range.id,
+            path: range.id.into(),
             class,
             turns,
             frames,
@@ -387,10 +387,14 @@ fn read_range(
 
 type Frames = [(crate::entity::Frame, f32); 4];
 
-fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
+pub(super) fn parallel(frame: &crate::entity::Frame) -> bool {
     let [(a, b), (c, d)] = frame.axes;
+    (a.abs() <= EPS && d.abs() <= EPS) || (b.abs() <= EPS && c.abs() <= EPS)
+}
+
+fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
     f.check(
-        (a.abs() <= EPS && d.abs() <= EPS) || (b.abs() <= EPS && c.abs() <= EPS),
+        parallel(frame),
         "m_LocalRotation",
         Scope("require range axes parallel to the map axes after projection"),
     );
@@ -399,6 +403,16 @@ fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
 /// FaceTo2d replaces localRotation, not localPosition (27B6B48, 27B6C30, 2BFE904).
 /// A skill turns as a whole (2B6C8F4); a mode without a body turns its own object (2BD0FEC).
 fn placement(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) -> (bool, Option<Arc<Frames>>) {
+    let placement = fixture_placement(h, node);
+    if let Some(frames) = &placement.1 {
+        for (frame, _) in frames.iter() {
+            check_axes(f, frame);
+        }
+    }
+    placement
+}
+
+pub(super) fn fixture_placement(h: &Hierarchy<'_>, node: usize) -> (bool, Option<Arc<Frames>>) {
     let mut pivots = Vec::new();
     let mut unit = false;
     for c in h.components.values() {
@@ -434,7 +448,6 @@ fn placement(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) -> (bool, Option<Ar
     }
     let frames = [0, 1, 2, 3].map(|d| {
         let (mut frame, z) = h.frame(node, 0, |n| pivots.contains(&n).then_some(d));
-        check_axes(f, &frame);
         if !pivots.is_empty() && !pivots.contains(&0) {
             let unturn = |v| crate::engine::turned_up(v, d);
             frame.axes = frame.axes.map(unturn);

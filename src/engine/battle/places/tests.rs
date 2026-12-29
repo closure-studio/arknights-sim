@@ -4,6 +4,95 @@ use super::super::skill_tests::{only, run_to};
 use crate::engine::{Blackboard, PlayerSide, RangeOptions};
 use crate::stage::Run;
 
+fn pushed_contacts(pusher: &str, level: i32, skill: i32, frame: u32, exit: bool) -> Vec<u32> {
+    use crate::engine::Attribute;
+    use crate::stage::Operation;
+    use crate::trace::Event;
+    let mut setup = if exit {
+        input(&[
+            (pusher, 60, (3, 5), 1),
+            ("char_393_toledo", 400, (2, 7), 1),
+            ("char_4079_haini", 700, (4, 7), 1),
+        ])
+    } else {
+        input(&[
+            (pusher, 60, (3, 4), 1),
+            ("char_213_mostma", 90, (2, 7), 1),
+            ("char_373_lionhd", 120, (4, 7), 1),
+        ])
+    };
+    for (m, level) in setup
+        .squad
+        .iter_mut()
+        .zip([level, if exit { 80 } else { 90 }, 80])
+    {
+        (m.phase, m.level, m.skill, m.skill_level) = (2, level, 0, 7);
+    }
+    setup.squad[0].skill = skill;
+    for op in setup.operations.clone() {
+        let first = f32::from_bits(op.stamp);
+        setup.operations.extend((1..=frame / 30).map(|s| Operation {
+            stamp: (first + s as f32).to_bits(),
+            op: 2,
+            ..op
+        }));
+    }
+    setup.operations.sort_by_key(|op| op.stamp);
+    let mut run = Run::load(&DATA.0, "main_01-07", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    for _ in 0..=frame {
+        b.on_tick(|_, _| {});
+        if !exit {
+            let ids: Vec<_> = b
+                .enemies()
+                .map(|(id, _)| id)
+                .filter(|&id| b.alive(id))
+                .collect();
+            for id in ids {
+                b.unit_mut(id).hp = b.unit(id).get(Attribute::MaxHp);
+            }
+        }
+    }
+    b.trace()
+        .unwrap()
+        .iter()
+        .filter(|row| row.frame == frame)
+        .filter_map(|row| match row.event {
+            Event::Touch {
+                uid, target: 46, ..
+            }
+            | Event::Untouch {
+                uid, target: 46, ..
+            } if !exit => Some(uid),
+            Event::Untouch {
+                uid, target: 176, ..
+            } if exit => Some(uid),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_push_can_end_two_aura_contacts_in_the_same_step() {
+    assert_eq!(
+        pushed_contacts("char_277_sqrrel", 70, 0, 3624, true),
+        [22, 35]
+    );
+}
+
+#[test]
+fn a_push_changes_existing_sensor_contacts_newest_first() {
+    assert_eq!(
+        [
+            pushed_contacts("char_277_sqrrel", 70, 0, 1932, false),
+            pushed_contacts("char_277_sqrrel", 70, 1, 1885, false),
+            pushed_contacts("char_241_panda", 80, 0, 1978, false),
+        ],
+        [[18, 15], [18, 15], [15, 18]]
+    );
+}
+
 #[test]
 fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
     let mut b = start(load("main_00-01", &[]));
@@ -48,6 +137,82 @@ fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
 }
 
 #[test]
+fn a_module_has_its_own_boxes_in_each_mode() {
+    let mut setup = input(&[("char_213_mostma", 1, (3, 2), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 90, 2, 7);
+    m.module = Some(crate::stage::Module {
+        id: "uniequip_002_mostma".into(),
+        level: 3,
+    });
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    let tree = &run.squad[0].combat.modules[0];
+    let &[path] = tree.boxes.as_slice() else {
+        panic!()
+    };
+    let expected = [0, 1].map(|mode| {
+        let t = run.squad[0]
+            .talents
+            .iter()
+            .find(|t| t.mode == Some(mode) && tree.paths.contains_key(&t.path.id))
+            .unwrap();
+        let key = t.data.range.id.clone().unwrap();
+        let boxes = run.ranges[&*key].boxes.clone();
+        (key, boxes)
+    });
+    assert_ne!(expected[0].1, expected[1].1);
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 1);
+    let id = only(&b);
+    for mode in [0, 1, 0] {
+        if b.unit(id).mode != mode {
+            assert!(b.switch_ability_mode(id, mode, false, false, false));
+        }
+        let objects = &b.places.bodies[&id].modules;
+        assert_eq!(objects.len(), 2);
+        for (i, obj) in objects.iter().enumerate() {
+            assert_eq!(obj.loaded[&path], expected[i].0);
+            let live = obj.under(0).filter(|f| f.place.is_some()).count();
+            assert_eq!(live, if mode == i { expected[i].1.len() } else { 0 });
+        }
+        let ranges = b
+            .unit(id)
+            .ranges
+            .iter()
+            .map(|r| b.ranges.get(r))
+            .filter(|r| r.path().id == path)
+            .collect::<Vec<_>>();
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges[mode].shapes, &*expected[mode].1);
+    }
+}
+
+#[test]
+fn modules_take_places_before_the_skill_and_return_them_in_forward_order() {
+    // Use a prefab with an enabled circle in each slot to make each allocation observable.
+    let (_, [id, _], _) = super::super::side_tests::four();
+    let tree = crate::stage::prefab::colliders::enemy_tree(SLIME);
+    let mut places = super::Places::default();
+    places.allocate(id, &tree, &[tree.clone(), tree.clone()], Some(&tree));
+    let body = &places.bodies[&id];
+    let first = |o: &super::Object| o.under(0).find_map(|f| f.place).unwrap();
+    let [a, b] = [first(&body.modules[0]), first(&body.modules[1])];
+    let skill = first(body.skill.as_ref().unwrap());
+    assert!(a.index < b.index && b.index < skill.index);
+    places.recycle(id);
+    let released = |p| {
+        places
+            .stack
+            .free
+            .iter()
+            .position(|&slot| slot == p)
+            .unwrap()
+    };
+    assert!(released(skill) < released(a) && released(a) < released(b));
+}
+
+#[test]
 fn a_module_aura_borrows_places_before_the_next_operator() {
     let mut setup = input(&[
         ("char_325_bison", 30, (3, 4), 1),
@@ -64,6 +229,16 @@ fn a_module_aura_borrows_places_before_the_next_operator() {
     let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
     run.initial = run.cap;
     let mut b = start(run);
+    let card = b.find_card(PlayerSide::Default, 1).unwrap();
+    let dummy = b.make_dummy(card);
+    let modules = &b.places.bodies[&dummy].modules;
+    assert_eq!(modules[0].tree.key.as_ref(), "bison_equip_1_3_p2");
+    assert_eq!(modules[1].tree.key.as_ref(), "bison_equip_1_3_p1");
+    let &[talent] = modules[0].tree.talents.as_slice() else {
+        panic!()
+    };
+    assert!(!modules[0].active[talent]);
+    b.release_dummy(dummy);
     run_to(&mut b, 30);
     let first = only(&b);
     let path = b.unit(first).talents[0].spec.path;
@@ -104,6 +279,7 @@ fn a_child_skill_range_first_takes_a_place_at_birth() {
     let &[path] = skill.tree.boxes.as_slice() else {
         panic!("expected HitBlockee's x-4")
     };
+    let path = path.into();
     assert!(b.places.colliders(dummy, path).is_empty());
     b.release_dummy(dummy);
     run_to(&mut b, 1);
@@ -209,7 +385,7 @@ fn death_returns_the_enemy_skill_circles_in_priority_order_before_recycle() {
     assert_eq!(skills.len(), 2);
     assert!(skills[0].spec.priority > skills[1].spec.priority);
     let paths = [skills[0].spec.path, skills[1].spec.path];
-    let circles = paths.map(|p| b.places.colliders(id, p));
+    let circles = paths.map(|p| b.places.colliders(id, p.into()));
     assert!(circles.iter().all(|c| !c.is_empty()));
     b.suicide(id, false, true);
     assert!(b.places.root(id).is_some());

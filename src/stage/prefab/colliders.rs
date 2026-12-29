@@ -22,8 +22,16 @@ pub(crate) struct Node {
     pub colliders: Vec<(i64, Collider, bool)>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Rest {
+    Static,
+    StartAsleep,
+    Idle(f32),
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Tree {
+    pub rest: Vec<(Option<i64>, Rest)>,
     pub key: Arc<str>,
     pub preload: u8,
     pub nodes: Vec<Node>,
@@ -36,7 +44,7 @@ pub(crate) struct Tree {
     pub lite: Vec<i64>,
     pub boxes: Vec<i64>,
     pub solid: Option<i64>,
-    pub shot_shapes: BTreeMap<i64, Shape>,
+    pub shapes: BTreeMap<i64, (bool, [Shape; 4])>,
 }
 
 #[cfg(test)]
@@ -44,6 +52,33 @@ pub(crate) fn enemy_tree(key: &str) -> Arc<Tree> {
     super::shipped::LEVEL_INPUTS
         .tree(&super::Log::default(), AssetKind::Enemy, key)
         .unwrap()
+}
+
+#[test]
+fn a_projectile_child_box_may_swap_axes_but_not_project_a_diagonal() {
+    use super::{Log, Seen, hierarchy, shipped::LEVEL_INPUTS};
+    let p = &*LEVEL_INPUTS;
+    for key in [
+        "projectile_chr_bobb_s2_up",
+        "projectile_chr_bobb_s2_up_graphic",
+        "projectile_chr_bobb_s2_up_logic",
+    ] {
+        let kind = AssetKind::Projectile;
+        let log = Log::default();
+        let loaded = p.load(&log, kind, key).unwrap().unwrap();
+        let (_, shapes) = loaded.tree.shapes.values().next().unwrap();
+        let Shape::Box { size: (w, h), .. } = shapes[0] else {
+            panic!()
+        };
+        assert!((w - 3.).abs() < crate::math::EPS && (h - 1.).abs() < crate::math::EPS);
+        let seen = Seen::default();
+        let file = &p.entry(kind, key).unwrap().file;
+        let mut hierarchy = hierarchy(file, &loaded.value, &p.schema, &seen).unwrap();
+        let angle = std::f32::consts::FRAC_PI_8;
+        hierarchy.nodes[1].rotation = [0, 0, angle.sin().to_bits(), angle.cos().to_bits()];
+        let err = Tree::read(&hierarchy, key, kind, None).unwrap_err();
+        assert!(format!("{err:?}").contains("m_LocalRotation"));
+    }
 }
 
 #[test]
@@ -87,7 +122,21 @@ impl Tree {
                         kind,
                         AssetKind::Character | AssetKind::Token | AssetKind::Enemy
                     );
-                bodies[c.owner] = Some(((!root).then_some(c.id), r.simulated));
+                let id = (!root).then_some(c.id);
+                bodies[c.owner] = Some((id, r.simulated));
+                // 57DCD8; DoAttach 30701B8 sets an aura's own moving body to NeverSleep.
+                let aura = h
+                    .components
+                    .values()
+                    .any(|a| a.owner == c.owner && a.data.declares("_ignoreOwnerFakeDeath"));
+                let rest = match (r.kind, r.sleeping) {
+                    (2, _) => Rest::Static,
+                    (_, 0) => continue,
+                    _ if aura => continue,
+                    (_, 2) => Rest::StartAsleep,
+                    _ => Rest::Idle(0.),
+                };
+                tree.rest.push((id, rest));
             }
         }
         for i in 1..bodies.len() {
@@ -136,11 +185,32 @@ impl Tree {
                 }
             };
             if bodies[c.owner].is_none_or(|(_, simulated)| simulated) {
-                if kind == AssetKind::Projectile {
-                    if let Some(own) = super::search::shape(c, true) {
+                if let Some(own) = super::search::shape(c, true) {
+                    let (turns, shapes) = if kind == AssetKind::Projectile {
                         let (frame, _) = h.frame(c.owner, 0, |_| None);
-                        tree.shot_shapes.insert(c.id, own.in_frame(frame));
-                    }
+                        if shape == Collider::Box && !super::search::parallel(&frame) {
+                            let transform = h
+                                .components
+                                .values()
+                                .find(|t| t.owner == c.owner && t.name == "Transform")
+                                .unwrap();
+                            return Err(crate::read::Failure::Refused {
+                                file: transform.data.field.file.into(),
+                                path: format!("{}.m_LocalRotation", transform.data.field.path),
+                                rule: crate::read::Rule::Scope(
+                                    "require projectile box axes parallel to the projectile axes after projection",
+                                ),
+                            });
+                        }
+                        (false, [own.in_frame(frame); 4])
+                    } else {
+                        let (turns, frames) = super::search::fixture_placement(h, c.owner);
+                        (
+                            turns,
+                            frames.map_or([own; 4], |f| (*f).map(|(frame, _)| own.in_frame(frame))),
+                        )
+                    };
+                    tree.shapes.insert(c.id, (turns, shapes));
                 }
                 nodes[c.owner]
                     .colliders

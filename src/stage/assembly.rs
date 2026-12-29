@@ -57,6 +57,7 @@ pub struct Assembly<'a> {
 
 pub(super) struct Mounted<'a> {
     pub def: &'a Talent,
+    pub module: Option<usize>,
     pub asset: String,
     pub mode: Option<usize>,
     pub raw: Board,
@@ -65,6 +66,8 @@ pub(super) struct Mounted<'a> {
 }
 #[derive(Default)]
 pub(super) struct AssignmentPlan<'a> {
+    /// Part indices in allocation order, before talent filtering and hierarchy sorting.
+    pub modules: Vec<usize>,
     pub talents: Vec<Mounted<'a>>,
     pub skill: Blackboard,
     pub selected: Option<super::skill::ResolvedSkill<'a>>,
@@ -91,6 +94,7 @@ impl MemberParameters {
 
 struct Mount<'a> {
     def: &'a Talent,
+    module: Option<usize>,
     asset: String,
     mode: Option<usize>,
     key: String,
@@ -110,6 +114,7 @@ pub(super) fn enemy_talents<'a>(graph: &'a Graph, key: &str, board: &Board) -> V
         };
         Some(Mounted {
             def,
+            module: None,
             asset: key.to_owned(),
             mode: def.mode,
             raw,
@@ -143,12 +148,14 @@ fn mounts<'a>(
     log: &Log,
     key: &str,
     parts: &[PartPrefab],
+    modules: &mut Vec<usize>,
 ) -> Vec<Mount<'a>> {
     let mut list: Vec<_> = graph
         .talents
         .iter()
         .map(|t| Mount {
             def: t,
+            module: None,
             asset: key.into(),
             mode: t.mode,
             key: t.key.clone(),
@@ -156,7 +163,7 @@ fn mounts<'a>(
         })
         .collect();
     let mut children = std::collections::BTreeSet::new();
-    for p in parts {
+    for (part, p) in parts.iter().enumerate() {
         let Ok(Some((def, _))) = prefabs.module_talent(log, Some(p)) else {
             continue;
         };
@@ -212,8 +219,12 @@ fn mounts<'a>(
             } else {
                 new_name.clone()
             };
+            // 2FDBE6C/2FDBF7C instantiate once per successful replacement or addition.
+            let module = modules.len();
+            modules.push(part);
             list.push(Mount {
                 def,
+                module: Some(module),
                 asset: p.key.clone(),
                 mode,
                 key,
@@ -262,7 +273,7 @@ impl<'a> AssignmentPlan<'a> {
         m: &Member,
         parts: &[PartPrefab],
     ) {
-        let all = mounts(prefabs, graph, log, &m.character, parts);
+        let all = mounts(prefabs, graph, log, &m.character, parts, &mut self.modules);
         // 2B6D318 looks up each mounted component; unused candidate keys have no consumer.
         let row = p.skill.as_ref();
         let skill = row.and_then(|s| prefabs.skill(log, s.prefab_key.as_deref()?));
@@ -346,6 +357,7 @@ impl<'a> AssignmentPlan<'a> {
             let (working, range) = self.talent(p, graph, d, &t.key, t.mode, c);
             self.talents.push(Mounted {
                 def: d,
+                module: t.module,
                 asset: t.asset,
                 mode: t.mode,
                 raw: c.board.clone(),

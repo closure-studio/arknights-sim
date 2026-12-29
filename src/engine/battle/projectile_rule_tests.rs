@@ -666,7 +666,7 @@ fn the_board_makes_a_loaded_range_larger() {
         };
         let read = find(RANGES, "CircleRange").unwrap();
         RangeData {
-            path: 0,
+            path: 0.into(),
             class: part(&fields, |f| read(f, own)),
             frames: None,
             turns: false,
@@ -1146,6 +1146,33 @@ fn an_aura_of_a_projectile_takes_refused_ones_later_and_forgets_those_who_leave(
     b.shot_mut(id).position = b.root_position(one);
     run_for(&mut b, 2);
     assert_eq!(impacts(&b, uid).len(), 2);
+}
+
+/// 56F020: a static sensor wakes its target on creation, but cannot keep sending Stay alone.
+#[test]
+fn a_multiple_hit_without_a_body_stops_when_its_target_sleeps() {
+    let part = Hits {
+        hit: Hit {
+            options: asks(1, (true, true)),
+            ..hit(0.2)
+        },
+        kind: Multi {
+            once_reached: false,
+        },
+    };
+    let mut data = made("test", piercing(60.), vec![Arc::new(part)]);
+    data.has_body = false;
+    data.base.repeat = true;
+    let shot = Arc::new(data);
+    let (mut b, a, _) = field(shot.clone());
+    let owner = b.ability(&a).owner.lock(&b).unwrap();
+    let id = fire(&mut b, &a, &shot, owner);
+    b.shot_mut(id).position = b.root_position(owner);
+    let uid = b.instance_uid(id);
+    run_for(&mut b, 15);
+    assert_eq!(impacts(&b, uid).len(), 15);
+    run_for(&mut b, 2);
+    assert_eq!(impacts(&b, uid).len(), 15);
 }
 
 /// MultiHitBehaviour hits those who stay in every physics step, once it has arrived if it says so.
