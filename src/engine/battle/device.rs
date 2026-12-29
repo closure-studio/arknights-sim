@@ -84,7 +84,7 @@ impl BattleController {
         self.rewrite_tile(at, origin.clone(), None);
         if let Some(id) = self
             .occupants(at)
-            .filter(|&id| self.character_data(id).is_token())
+            .filter(|&id| self.unit(id).class.token_data().is_some())
             .last()
             .filter(|&id| self.alive(id))
         {

@@ -665,8 +665,7 @@ impl Animations {
             let Some(kind) = row[2].as_u64().filter(|&kind| kind < Body::MOUNTS as u64) else {
                 continue;
             };
-            let track =
-                track(file, row).map(|(interval, samples)| Arc::new(Track::new(interval, samples)));
+            let track = track(file, row).map(Arc::new);
             self.clips.entry(name.into()).or_default()[i]
                 .mounts
                 .insert(MountKind(kind as u8), track);
@@ -699,27 +698,51 @@ impl Animations {
     }
 }
 
-// 2706DD0: each axis is constant or has one sample per frame.
-fn track(file: &Path, m: &Value) -> Option<(i32, Vec<[f32; 3]>)> {
-    let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
-    let frames = m[4].as_u64().filter(|&frames| frames > 0)? as usize;
-    let read = |i: usize| {
-        let value = plain(file, &m[5][i]).bits().map(f32::from_bits);
-        value.ok().filter(|v| v.is_finite())
-    };
-    let varies = [read(1)? == 0., read(2)? == 0., read(3)? == 0.];
-    let [x, y, z] = varies.map(|varies| if varies { frames } else { 1 });
-    if read(0)? != (3 + x + y + z) as f32 {
+// 2706DD0/2707C34/2707D80: each block starts with its length and one constant flag per axis.
+fn channels<const N: usize>(data: &mut &[f32], frames: usize) -> Option<Vec<[f32; N]>> {
+    let (&size, rest) = data.split_first()?;
+    if frames == 0 || size < N as f32 || size > rest.len() as f32 {
         return None;
     }
-    let sample = |i: usize| {
-        let at = varies.map(|varies| if varies { i } else { 0 });
-        let axes = [4 + at[0], 4 + x + at[1], 4 + x + y + at[2]];
-        let [x, y, z] = axes.map(read);
-        Some([x?, y?, z?])
-    };
-    let samples = (0..x.max(y).max(z)).map(sample);
-    Some((interval, samples.collect::<Option<_>>()?))
+    let (block, tail) = rest.split_at_checked(size as usize)?;
+    let (flags, mut values) = block.split_at_checked(N)?;
+    let mut channels = [&[][..]; N];
+    let mut count = 1;
+    for (axis, &constant) in channels.iter_mut().zip(flags) {
+        let len = if constant == 0. { frames } else { 1 };
+        (*axis, values) = values.split_at_checked(len)?;
+        count = count.max(len);
+    }
+    if !values.is_empty() || size != block.len() as f32 {
+        return None;
+    }
+    *data = tail;
+    Some(
+        (0..count)
+            .map(|i| channels.map(|axis| axis[i.min(axis.len() - 1)]))
+            .collect(),
+    )
+}
+fn track(file: &Path, m: &Value) -> Option<Track> {
+    let interval = i32::try_from(m[3].as_i64()?).ok().filter(|&v| v > 0)?;
+    let frames = usize::try_from(m[4].as_u64()?).ok()?;
+    let values = m[5]
+        .as_array()?
+        .iter()
+        .map(|v| {
+            plain(file, v)
+                .bits()
+                .ok()
+                .map(f32::from_bits)
+                .filter(|v| v.is_finite())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut data = values.as_slice();
+    let pos = channels(&mut data, frames)?;
+    let rotation = channels(&mut data, frames)?;
+    let scale = channels(&mut data, frames)?;
+    data.is_empty()
+        .then(|| Track::baked(interval, pos, rotation, scale))
 }
 
 #[test]
@@ -1072,15 +1095,31 @@ fn a_face_alias_only_replaces_an_animation_present_on_that_skeleton() {
     assert_eq!(data.face("Attack", 2).unwrap().duration, Some(0.3));
 }
 #[test]
+fn a_baked_socket_requires_the_whole_transform() {
+    let file = Path::new("bake");
+    let mut row = serde_json::json!([
+        "Front",
+        "Attack",
+        2,
+        1,
+        1,
+        [
+            "40c00000", "3f800000", "3f800000", "3f800000", "00000000", "00000000", "00000000",
+            "41000000", "3f800000", "3f800000", "3f800000", "3f800000", "00000000", "00000000",
+            "00000000", "3f800000", "40c00000", "3f800000", "3f800000", "3f800000", "3f800000",
+            "3f800000", "3f800000"
+        ]
+    ]);
+    assert!(track(file, &row).is_some());
+    for len in [22, 15, 7] {
+        row[5].as_array_mut().unwrap().truncate(len);
+        assert!(track(file, &row).is_none());
+    }
+}
+
+#[test]
 fn each_axis_of_a_mount_point_is_one_constant_or_a_sample_per_frame() {
-    let read = |frames: u32, data: &[f32]| {
-        let data: Vec<_> = data
-            .iter()
-            .map(|v| format!("{:08x}", v.to_bits()))
-            .collect();
-        let row = serde_json::json!(["Front", "Attack", 2, 1, frames, data]);
-        track(Path::new("bake"), &row).map(|(_, samples)| samples)
-    };
+    let read = |frames, mut data: &[f32]| channels::<3>(&mut data, frames);
     let constant = [6., 1., 1., 1., 7., 8., 9.];
     assert_eq!(read(2, &constant), Some(vec![[7., 8., 9.]]));
     for (data, expected) in [

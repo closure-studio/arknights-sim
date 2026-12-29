@@ -104,8 +104,23 @@ impl Graphic {
 
     /// Where a point of the shown face lies from the unit.
     pub fn point(&self, point: [f32; 3], pose: Pose) -> [f32; 3] {
-        let sized = |v: [f32; 3], scale: [f32; 3]| [0, 1, 2].map(|i| v[i] * scale[i]);
-        let moved = |v: [f32; 3], at: [f32; 3]| [0, 1, 2].map(|i| at[i] + v[i]);
+        self.transform(point, pose, true, true)
+    }
+    fn transform(&self, point: [f32; 3], pose: Pose, position: bool, scale: bool) -> [f32; 3] {
+        let sized = |v: [f32; 3], by: [f32; 3]| {
+            if scale {
+                [0, 1, 2].map(|i| v[i] * by[i])
+            } else {
+                v
+            }
+        };
+        let moved = |v: [f32; 3], at: [f32; 3]| {
+            if position {
+                [0, 1, 2].map(|i| at[i] + v[i])
+            } else {
+                v
+            }
+        };
         let below = self.below.iter().rev().fold(point, |point, joint| {
             let [mut x, y, z] = joint.at;
             let turn = match joint.part {
@@ -133,17 +148,53 @@ impl Graphic {
     }
 }
 
-/// The baked position of one mount point in one face of an animation.
+/// Local channels of one baked socket. Constant channels use one frame.
 pub(crate) struct Track {
     step: Fp,
     samples: Vec<[f32; 3]>,
+    rotation: Vec<[f32; 4]>,
+    scale: Vec<[f32; 3]>,
+}
+
+#[derive(Clone, Copy)]
+struct Socket {
+    at: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+}
+impl Socket {
+    // SafeLerpQuaternion 2707738: a missing quaternion denotes identity, not a zero rotation matrix.
+    fn lerp(self, to: Self, t: f32) -> Self {
+        let q = |v| if v == [0.; 4] { [0., 0., 0., 1.] } else { v };
+        let (a, mut b) = (q(self.rotation), q(to.rotation));
+        if a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0. {
+            b = b.map(|x| -x);
+        }
+        let q = [0, 1, 2, 3].map(|i| a[i] + t * (b[i] - a[i]));
+        let norm = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+        Self {
+            at: [0, 1, 2].map(|i| self.at[i] + t * (to.at[i] - self.at[i])),
+            rotation: q.map(|x| x / norm),
+            scale: [0, 1, 2].map(|i| self.scale[i] + t * (to.scale[i] - self.scale[i])),
+        }
+    }
 }
 impl Track {
-    /// `interval` samples are baked per fixed frame. Neither argument is empty or zero.
+    #[cfg(test)]
     pub fn new(interval: i32, samples: Vec<[f32; 3]>) -> Self {
+        Self::baked(interval, samples, vec![[0., 0., 0., 1.]], vec![[1.; 3]])
+    }
+    pub fn baked(
+        interval: i32,
+        samples: Vec<[f32; 3]>,
+        rotation: Vec<[f32; 4]>,
+        scale: Vec<[f32; 3]>,
+    ) -> Self {
         Self {
             step: FIXED_DELTA_TIME_FP / Fp::from(interval),
             samples,
+            rotation,
+            scale,
         }
     }
     /// The one point that it stays at, if it does.
@@ -155,16 +206,25 @@ impl Track {
     }
 
     /// BakeMuzzleController 2706944–2706C10 and 2706D8C–2706F0C.
-    fn at(&self, time: f32) -> [f32; 3] {
-        let last = self.samples.len() - 1;
-        let index = (Fp::from_float(time) / self.step).as_int() as usize;
-        if index >= last {
-            return self.samples[last];
+    fn at(&self, time: f32) -> Socket {
+        let last = self
+            .samples
+            .len()
+            .max(self.rotation.len())
+            .max(self.scale.len())
+            - 1;
+        let index = ((Fp::from_float(time) / self.step).as_int() as usize).min(last);
+        let frame = |i: usize| Socket {
+            at: self.samples[i.min(self.samples.len() - 1)],
+            rotation: self.rotation[i.min(self.rotation.len() - 1)],
+            scale: self.scale[i.min(self.scale.len() - 1)],
+        };
+        if index == last {
+            return frame(last);
         }
         let step = self.step.as_float();
         let ratio = ((time - index as f32 * step) / step).clamp(0., 1.);
-        let [a, b] = [self.samples[index], self.samples[index + 1]];
-        [0, 1, 2].map(|i| a[i] + ratio * (b[i] - a[i]))
+        frame(index).lerp(frame(index + 1), ratio)
     }
 }
 
@@ -176,25 +236,48 @@ pub(crate) struct MountTrack {
 }
 impl MountTrack {
     /// 2706614–6714: interpolate the two local samples, then transform just once.
-    pub fn mixed(
+    fn mixed(&self, time: f32, kind: super::MountKind, from: &super::Mixing) -> Option<Socket> {
+        let old = from.clip.mounts.get(&kind)?.faces[from.face].as_ref()?;
+        let a = old.at(from.time.as_float());
+        let b = self.faces[from.face].as_ref()?.at(time);
+        Some(a.lerp(b, (time / from.duration.as_float()).clamp(0., 1.)))
+    }
+    pub fn mixed_point(
         &self,
         kind: super::MountKind,
         time: f32,
         pose: Pose,
         from: &super::Mixing,
     ) -> Option<[f32; 3]> {
-        let old = from.clip.mounts.get(&kind)?.faces[from.face].as_ref()?;
-        let a = old.at(from.time.as_float());
-        let b = self.faces[from.face].as_ref()?.at(time);
-        let t = (time / from.duration.as_float()).clamp(0., 1.);
-        let point = [0, 1, 2].map(|i| a[i] + t * (b[i] - a[i]));
-        Some(self.graphic.point(point, pose))
+        Some(self.graphic.point(self.mixed(time, kind, from)?.at, pose))
+    }
+    pub fn vector(
+        &self,
+        sample: (super::MountKind, f32, usize, Option<&super::Mixing>),
+        pose: Pose,
+        mut v: [f32; 3],
+        scaled: bool,
+    ) -> Option<[f32; 3]> {
+        let (kind, time, face, from) = sample;
+        let socket = match from {
+            Some(from) => self.mixed(time, kind, from)?,
+            None => self.faces[face].as_ref()?.at(time),
+        };
+        if scaled {
+            v = [0, 1, 2].map(|i| v[i] * socket.scale[i]);
+        }
+        let [x, y, z, w] = socket.rotation.map(|v| v * v);
+        let norm = ((x + y) + (z + w)).sqrt();
+        if norm > 0. {
+            v = rotate(socket.rotation.map(|q| q / norm), v);
+        }
+        Some(self.graphic.transform(v, pose, false, scaled))
     }
     /// The offset from the unit `time` seconds into the animation.
     pub fn point(&self, time: f32, pose: Pose, down: bool) -> Option<[f32; 3]> {
         let face = if down { 2 } else { usize::from(pose.back) };
         let track = self.faces[face].as_ref()?;
-        Some(self.graphic.point(track.at(time), pose))
+        Some(self.graphic.point(track.at(time).at, pose))
     }
 }
 

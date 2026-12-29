@@ -130,13 +130,7 @@ impl BattleController {
     }
     fn enter_point(&mut self, at: At) {
         let cursor = self.cursor_mut(at);
-        let passes = |cursor: &Cursor| {
-            let point = cursor.points.get(cursor.index);
-            cursor.moves_only && point.is_some_and(|point| !point.class.stays())
-        };
-        while passes(cursor) {
-            cursor.index = cursor.peek(cursor.index);
-        }
+        cursor.set_moves_only(cursor.moves_only);
         let index = cursor.index;
         if let Some(point) = cursor.points.get(index) {
             point.class.begin(self, at, index);

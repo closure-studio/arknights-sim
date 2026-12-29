@@ -122,6 +122,19 @@ impl Cursor {
         None
     }
 
+    /// IgnoreAllButMoveCp 2977A48: advance without beginning the checkpoint.
+    pub(crate) fn set_moves_only(&mut self, value: bool) {
+        self.moves_only = value;
+        while value
+            && self
+                .points
+                .get(self.index)
+                .is_some_and(|p| !p.class.stays())
+        {
+            self.index = self.peek(self.index);
+        }
+    }
+
     /// _PeekNextCursor 2977740.
     pub(crate) fn peek(&mut self, index: usize) -> usize {
         let class = self.points[index].class;
