@@ -2,6 +2,38 @@ use super::*;
 use crate::entity::Element;
 
 #[test]
+fn ascln_only_passes_a_cancelled_modifier_of_the_requested_reason() {
+    let (key, e) = ("ascln_s_3[self]", Event::TakeDamage);
+    let loaded = read(key, e, &[], |l| only(l, 0)).unwrap();
+    let check = loaded[key].lists[&e].node(0);
+    let (mut b, from, to) = edited_neighbours(|_| {});
+    let mut s = b.snapshot();
+    for why in [CancelReason::Miss, CancelReason::HitFailed] {
+        s.modifier = damage(&b, from, to, Fp::from(1));
+        assert!(s.modifier.cancel(why));
+        assert_eq!(
+            check.execute(&mut b, None, BUFF, &mut s),
+            why == CancelReason::HitFailed
+        );
+        assert_eq!(s.modifier.cancel_reason(), why);
+    }
+    let none = read(key, e, &[], |l| {
+        only(l, 0);
+        l[0]["_reason"] = json!("NONE");
+    })
+    .unwrap();
+    let gate = none[key].lists[&e].node(0);
+    s.modifier = damage(&b, from, to, Fp::from(1));
+    assert!(!gate.execute(&mut b, None, BUFF, &mut s));
+    s.modifier.set_value(Fp::from(0));
+    assert!(gate.execute(&mut b, None, BUFF, &mut s));
+    reject(key, e, "_reason", |l| {
+        only(l, 0);
+        l[0]["_reason"] = json!("INVALID");
+    });
+}
+
+#[test]
 fn agoat2_heals_each_element_from_the_live_stack_without_a_source() {
     let (key, e) = ("agoat2_t_1", Event::BuffTrigger);
     let loaded = read(key, e, &[], |l| only(l, 1)).unwrap();

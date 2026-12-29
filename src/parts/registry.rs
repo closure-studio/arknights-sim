@@ -550,6 +550,7 @@ nodes! {
     ("AtkToHpRecovery", super::node::buff::recovery),
     ("IsDamage", super::node::modifier::is_damage),
     ("FilterModifierByRealDelta", super::node::modifier::real_delta),
+    ("FilterModifierCancelReason", super::node::modifier::cancelled_by),
     ("EnsureDmgOrHeal", super::node::modifier::ensure),
     ("CancelModifier", super::node::modifier::cancel),
     ("HpNoLessThanCertainPercentModifier", super::node::modifier::hp_floor),
