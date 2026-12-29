@@ -447,15 +447,15 @@ fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
     }
     assert_eq!(b.play_at_speed(id, "first", 1.), Some(0.5));
     b.tick_animation(id, 0.);
-    let first = b.aim_point(&aim).unwrap();
+    let first = b.aim_point(&aim).unwrap().unwrap();
     b.tick_animation(id, 1. / 30.);
-    let later = b.aim_point(&aim).unwrap();
+    let later = b.aim_point(&aim).unwrap().unwrap();
     assert!(later[1] > first[1]);
     b.play_at_speed(id, "next", 1.);
     assert_eq!(b.unit(id).playback.as_ref().unwrap().elapsed, 0.);
-    assert_eq!(b.aim_point(&aim), Some(later)); // 2702970: no matching bake face.
+    assert_eq!(b.aim_point(&aim), Ok(Some(later))); // 2702970: no matching bake face.
     b.tick_animation(id, 1. / 30.);
-    assert!(b.aim_point(&aim).unwrap()[1] > later[1]);
+    assert!(b.aim_point(&aim).unwrap().unwrap()[1] > later[1]);
 }
 
 #[test]
@@ -1209,6 +1209,94 @@ fn aura_grants() -> aura::Grants {
         },
     }
 }
+fn aura_crowd(real_check: bool) -> (BattleController, AbilityRef, [InstanceId; 3]) {
+    let (mut b, owner) = super::buff_tests::crowd();
+    let ids = b.blocked_by(owner).try_into().unwrap();
+    let mut s = spec(aura::Aura {
+        grants: aura_grants(),
+        leave: true,
+        once: false,
+        fake_death: false,
+        real_check,
+    });
+    s.range = Some(crate::entity::RangeId(0));
+    let a = install(&mut b, owner, s);
+    for id in ids {
+        b.unit_mut(id).hp = b.unit(id).max_hp() - Fp::from(1);
+    }
+    (b, a, ids)
+}
+
+fn aura_off(b: &BattleController, at: usize) -> Vec<u32> {
+    b.trace().unwrap()[at..]
+        .iter()
+        .filter_map(|r| match r.event {
+            crate::trace::Event::BuffOff { uid, .. } => Some(uid),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_hidden_enemy_has_no_aura_contact_until_its_object_is_active() {
+    let (mut b, a, [one, ..]) = aura_crowd(false);
+    let range = b.ability(&a).collider.clone().unwrap();
+    b.ranges.get_mut(&range).shapes = vec![crate::engine::Shape::Circle {
+        center: (0., 0.),
+        radius: 2.,
+    }];
+    for on in [false, true, false] {
+        b.show_object(one, on);
+        b.simulate_physics(b.delta_play_time());
+        assert_eq!(keys(&b, one).contains(&"aura"), on);
+    }
+}
+
+#[test]
+fn aura_real_check_keeps_dead_and_recycled_slots_until_detach() {
+    let (mut b, a, [one, two, three]) = aura_crowd(true);
+    b.contact(&a, one, true);
+    b.contact(&a, two, true);
+    let expected = [two, three].map(|id| b.instance_uid(id));
+    b.unit_mut(one).hp = Fp::from(0);
+    let off = [false, true].map(|recycle| {
+        let mut b = b.clone();
+        if recycle {
+            b.recycle_unit(one);
+        }
+        let at = b.trace().unwrap().len();
+        for _ in 0..10 {
+            b.tick_ability(&a, b.delta_play_time_fp());
+        }
+        b.contact(&a, three, true);
+        b.detach_ability(&a);
+        aura_off(&b, at)
+    });
+    assert_eq!(off, [expected; 2]);
+}
+
+/// 307097C enumerates the dictionary itself, not the order of the last contacts.
+#[test]
+fn aura_recipient_slots_are_reused_last_freed_first() {
+    let (mut b, a, [one, two, three]) = aura_crowd(false);
+    for id in [one, two, three] {
+        b.contact(&a, id, true);
+    }
+    let detach = |mut b: BattleController| {
+        let at = b.trace().unwrap().len();
+        b.detach_ability(&a);
+        aura_off(&b, at)
+    };
+    let [x, y, z] = [one, two, three].map(|id| b.instance_uid(id));
+    assert_eq!(detach(b.clone()), [x, y, z]);
+    for entered in [false, true] {
+        for id in [one, two] {
+            b.contact(&a, id, entered);
+        }
+    }
+    assert_eq!(detach(b), [y, x, z]);
+}
+
 #[test]
 fn aura_retries_only_rejections_and_real_check_revokes_at_the_next_tenth_tick() {
     // D17: buff.rs:326 recorded a rejected target permanently.

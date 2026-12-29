@@ -6,7 +6,7 @@ use crate::engine::{
     Arg, BattleController, BattleEvent, BuffId, CoroutineId, Fp, InstanceId, Listener, ObjectPtr,
     OptionsData, PeriodicTimer, TargetOptions, UnitEvent, Validator,
 };
-use crate::entity::{AbilityRef, Assignment, States};
+use crate::entity::{AbilityRef, Assignment, Dictionary, States};
 use crate::sort::legacy_sort;
 use std::sync::Arc;
 
@@ -23,23 +23,26 @@ pub(crate) struct Grants {
     pub own: SelfOption,
     pub remove: bool,
 }
-#[derive(Clone, Default)]
-struct Recipients(Vec<(ObjectPtr, Vec<BuffId>)>);
-fn recipients<'a>(b: &'a BattleController, a: &AbilityRef) -> &'a [(ObjectPtr, Vec<BuffId>)] {
-    &b.ability(a).own.get::<Recipients>().0
+type Recipients = Dictionary<ObjectPtr, Vec<BuffId>>;
+fn recipients<'a>(b: &'a BattleController, a: &AbilityRef) -> &'a Recipients {
+    b.ability(a).own.get::<Recipients>()
 }
 fn contains(b: &BattleController, a: &AbilityRef, p: ObjectPtr) -> bool {
-    recipients(b, a).iter().any(|(target, _)| *target == p)
+    recipients(b, a).get(&p).is_some()
 }
 fn take(b: &mut BattleController, a: &AbilityRef, p: ObjectPtr, remove: bool) {
-    let list = &mut b.ability_mut(a).own.get_mut::<Recipients>().0;
-    if let Some(i) = list.iter().position(|v| v.0 == p) {
-        let (_, buffs) = list.remove(i);
-        if remove && p.lock(b).is_some() {
+    // 307148C–14C4, 307F12C–F15C: the slot stays occupied while the buffs come off.
+    if remove && p.lock(b).is_some() {
+        if let Some(buffs) = recipients(b, a).get(&p).cloned() {
             for buff in buffs {
                 b.remove_buff(buff);
             }
         }
+    }
+    let state = &mut b.ability_mut(a).own;
+    state.get_mut::<Recipients>().remove(&p);
+    if let Some(watch) = state.find_mut::<Watching>() {
+        watch.targets.retain(|&target| target != p);
     }
 }
 impl Grants {
@@ -53,24 +56,16 @@ impl Grants {
         if self.own == SelfOption::Exclude && b.ability(a).owner == p {
             return false;
         }
-        let given = &mut b.ability_mut(a).own.get_mut::<Recipients>().0;
-        match given.iter_mut().find(|(t, _)| *t == p) {
-            Some((_, list)) => list.clear(),
-            None => given.push((p, Vec::new())),
-        }
-        for data in self.buffs.iter() {
-            let Some(buff) = b.give_ability_buff(a, target, data) else {
-                continue;
-            };
-            let given = &mut b.ability_mut(a).own.get_mut::<Recipients>().0;
-            if let Some((_, list)) = given.iter_mut().find(|(t, _)| *t == p) {
-                list.push(buff);
-            } else {
-                if self.remove {
-                    b.remove_buff(buff);
-                }
-                break;
-            }
+        // 30712B4–12FC, 307F4F4–F594: publish only after AddBuffsToIdList.
+        let buffs = self
+            .buffs
+            .iter()
+            .filter_map(|data| b.give_ability_buff(a, target, data))
+            .collect();
+        let state = &mut b.ability_mut(a).own;
+        state.get_mut::<Recipients>().set(p, buffs);
+        if let Some(watch) = state.find_mut::<Watching>() {
+            watch.targets.push(p);
         }
         true
     }
@@ -78,8 +73,7 @@ impl Grants {
     fn clear(&self, b: &mut BattleController, a: &AbilityRef, reborn: bool, by_key: bool) {
         let given = recipients(b, a).iter().map(|(ptr, _)| *ptr);
         for ptr in given.filter(|_| self.remove).collect::<Vec<_>>() {
-            let own = recipients(b, a).iter().find(|(target, _)| *target == ptr);
-            let Some((id, (_, buffs))) = ptr.lock(b).zip(own.cloned()) else {
+            let Some((id, buffs)) = ptr.lock(b).zip(recipients(b, a).get(&ptr).cloned()) else {
                 continue;
             };
             if !(b.alive_or_dying(id) || reborn && b.alive_or_reborn(id)) {
@@ -95,7 +89,9 @@ impl Grants {
                 }
             }
         }
-        b.ability_mut(a).own.get_mut::<Recipients>().0.clear();
+        let state = &mut b.ability_mut(a).own;
+        state.get_mut::<Recipients>().clear();
+        state.get_mut::<Watching>().targets.clear();
     }
 }
 
@@ -147,6 +143,12 @@ impl Aura {
             self.grants.grant(b, a, target);
         }
         true
+    }
+    fn exit(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+        // 3071414 precedes both DealTargetLeft and the dictionary removal.
+        if b.alive_or_dying(target) {
+            take(b, a, ObjectPtr::new(b, target), self.leave);
+        }
     }
 }
 impl AbilityClass for Aura {
@@ -221,7 +223,7 @@ impl AbilityClass for Aura {
                 .get_mut::<Overlaps>()
                 .checked
                 .retain(|p| *p != ptr);
-            take(b, a, ptr, self.leave);
+            self.exit(b, a, id);
         }
     }
     fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
@@ -240,12 +242,13 @@ impl AbilityClass for Aura {
             if !b.ability(a).attached {
                 break;
             }
-            let target = ptr.lock(b);
-            let valid = target.is_some_and(|id| self.enter(b, a, id));
+            let Some(id) = ptr.lock(b) else {
+                continue; // 30735CC, 30726F0
+            };
+            let valid = self.enter(b, a, id);
             if self.real_check && !valid {
-                take(b, a, ptr, self.leave);
-            }
-            if target.is_none() || valid && !self.real_check {
+                self.exit(b, a, id);
+            } else if valid && !self.real_check {
                 b.ability_mut(a)
                     .own
                     .get_mut::<Overlaps>()
@@ -257,7 +260,22 @@ impl AbilityClass for Aura {
     /// 3070838.
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
         Passive.detach(b, a);
-        self.grants.clear(b, a, false, false);
+        // 307097C–09DC: unlike GlobalAura, this is a live enumerator.
+        if self.grants.remove {
+            let mut next = recipients(b, a).enumerator();
+            while let Some(entry) = next(recipients(b, a)) {
+                let Ok((ptr, buffs)) = entry else {
+                    let uid = b.ability(a).owner.cached_uid();
+                    return b.refuse_enumeration("AuraAbility.DoDetach", uid);
+                };
+                if ptr.lock(b).is_some_and(|id| b.alive_or_dying(id)) {
+                    for buff in buffs {
+                        b.remove_buff(buff);
+                    }
+                }
+            }
+        }
+        b.ability_mut(a).own.get_mut::<Recipients>().clear();
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         b.unwatch_range(a);
     }
@@ -377,6 +395,8 @@ pub(crate) struct GlobalAura {
 }
 #[derive(Clone, Default)]
 struct Watching {
+    /// 307F094: refresh walks m_targetList backwards, not m_targetMap.
+    targets: Vec<ObjectPtr>,
     events: Vec<(BattleEvent, Listener)>,
     timer: Option<PeriodicTimer>,
 }
@@ -393,8 +413,8 @@ impl GlobalAura {
     }
     /// 307EF3C: backwards on refresh, unlike the initial forward walk.
     fn refresh(&self, b: &mut BattleController, a: &AbilityRef) {
-        let old: Vec<_> = recipients(b, a).iter().rev().map(|v| v.0).collect();
-        for ptr in old {
+        let old = b.ability(a).own.get::<Watching>().targets.clone();
+        for ptr in old.into_iter().rev() {
             let target = ptr.lock(b);
             if target.is_none_or(|id| !self.valid(b, a, id)) {
                 take(b, a, ptr, target.is_some_and(|id| b.alive(id)));

@@ -357,12 +357,14 @@ impl Choosing for Scattered {
         let found: Vec<_> = found.filter(|&target| Some(target) != trace).collect();
         for target in found.into_iter().take(most.max(0) as usize) {
             let target = b.aim_at(target, MountKind::HIT);
-            let child = b.launch(Launch {
+            let Some(child) = b.launch(Launch {
                 data: &self.0,
                 from: Origin::Projectile(id),
                 start: Aim::None,
                 target,
-            });
+            }) else {
+                return;
+            };
             b.register_actions(child, ProjectileEvent::HitObject, &actions, false, false);
         }
     }

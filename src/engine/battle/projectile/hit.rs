@@ -6,7 +6,7 @@ use crate::engine::{
     BlackboardValue, BuffEvent, BuffId, Checks, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
     TargetOptions, Validator,
 };
-use crate::entity::{PartRef, ProjectileEvent, Toucher};
+use crate::entity::{Dictionary, PartRef, Payload, ProjectileEvent, Toucher};
 use crate::stage::GridPosition;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -217,11 +217,12 @@ impl BattleController {
         }
         // ActionController.OnHitTargetLeft 29EC434.
         if shot.data.base.controller.detach_on_leave {
-            let (gone, rest) = std::mem::take(&mut shot.payload.given)
-                .into_iter()
-                .partition(|(ptr, _)| *ptr == own);
-            shot.payload.given = rest;
-            self.take_back(gone);
+            if let Some(buffs) = shot.payload.given.get(&own).cloned() {
+                for buff in buffs {
+                    self.remove_buff(buff);
+                }
+                self.shot_mut(id).payload.given.remove(&own);
+            }
         }
     }
 
@@ -237,6 +238,8 @@ impl BattleController {
             shot.missed,
         );
         let (by, own) = (shot.ability.clone(), ObjectPtr::new(self, target));
+        // 29EEF7C precedes even the check for an empty buff list.
+        self.shot_mut(id).payload.given.ensure(own);
         for data in buffs.iter().filter(|data| !missed || !data.damage_missable) {
             let source = self.shot_source(id);
             let copy = data.join(self.board(Some(&board)));
@@ -247,7 +250,9 @@ impl BattleController {
                 by.as_ref(),
                 Some(ObjectPtr::new(self, id)),
             );
-            note(&mut self.shot_mut(id).payload.given, own, given);
+            if let Some(ids) = self.shot_mut(id).payload.given.get_mut(&own) {
+                ids.extend(given);
+            }
         }
     }
 
@@ -265,17 +270,32 @@ impl BattleController {
         for buff in data.base.controller.closing.iter() {
             let source = self.shot_source(id);
             let given = self.new_buff_from_boards(target, source, buff, &board, None, by.as_ref());
-            note(&mut self.shot_mut(id).payload.closing, own, given);
+            // 29EF84C / 29EFAD0: closing buffs create their slot after AddBuff.
+            let closing = &mut self.shot_mut(id).payload.closing;
+            closing.ensure(own);
+            if let Some(ids) = closing.get_mut(&own) {
+                ids.extend(given);
+            }
         }
     }
-    pub(super) fn take_back(&mut self, given: Vec<(ObjectPtr, Vec<BuffId>)>) {
-        for (target, buffs) in given {
+    pub(super) fn take_back(
+        &mut self,
+        id: InstanceId,
+        map: fn(&Payload) -> &Dictionary<ObjectPtr, Vec<BuffId>>,
+    ) -> bool {
+        let mut next = map(&self.shot(id).payload).enumerator();
+        while let Some(entry) = next(map(&self.shot(id).payload)) {
+            let Ok((target, buffs)) = entry else {
+                self.refuse_enumeration("ActionController.OnProjectileStop", self.instance_uid(id));
+                return false;
+            };
             if target.lock(self).is_some() {
                 for buff in buffs {
                     self.remove_buff(buff);
                 }
             }
         }
+        true
     }
 
     /// ActionController._RunActions 29EF490. It walks the list that the projectile has at that moment, which a node
@@ -356,12 +376,5 @@ impl BattleController {
         for callback in self.shot(id).callbacks[event as usize].clone() {
             callback(self, id);
         }
-    }
-}
-
-fn note(all: &mut Vec<(ObjectPtr, Vec<BuffId>)>, target: ObjectPtr, given: Option<BuffId>) {
-    match all.iter_mut().find(|(ptr, _)| *ptr == target) {
-        Some((_, buffs)) => buffs.extend(given),
-        None => all.push((target, given.into_iter().collect())),
     }
 }

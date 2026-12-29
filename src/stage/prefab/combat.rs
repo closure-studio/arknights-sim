@@ -45,8 +45,8 @@ pub(super) struct FighterData {
     facing: Option<Judged<Facing>>,
     pub(super) animations: Animations,
     skeletons: Vec<Skeleton>,
-    /// Down key -> (direct attack path, key used for its clock), until the skin is bound.
-    down_attacks: BTreeMap<String, (i64, String)>,
+    /// Down key -> (attack path, key used for its clock, required projectile mounts).
+    down_attacks: BTreeMap<String, (i64, String, Vec<MountKind>)>,
     down_skin: Option<PathBuf>,
 }
 
@@ -413,15 +413,36 @@ impl FighterData {
         if !character {
             self.enemy = Some(Faults::read(|f| enemy::read(f, h)));
         } else {
-            // 306C6FC–306C800: only the deployment direction selects this attack's down key.
+            // 306C6FC–306C83C: a target-facing attack uses faceDirection instead of direction.
             for mode in &graph.modes {
                 let Some(a) = &mode.attack else { continue };
-                if mode.combat.is_some() || a.class != "Torappu.Battle.Abilities.MeleeAttack" {
+                if mode.combat.is_some() {
                     continue;
                 }
-                let d = &h.components[&h.ids[&a.path_id]].data;
+                let attack = &h.components[&h.ids[&a.path_id]];
+                let ranged = attack.name == "Torappu.Battle.Abilities.AbilitySelectableGroup";
+                let child = || {
+                    let configs = attack.data.get("_abilityConfigs").ok()?;
+                    let mut children = configs.elements().ok()?.filter_map(|row| {
+                        let id = row.get("_ability").ok()?.target(&h.ids).ok()??;
+                        let c = h.components.get(&id)?;
+                        (c.name == "Torappu.Battle.Abilities.RangedAttack"
+                            && !c.data.value("_downAnimKey")?.as_str()?.is_empty())
+                        .then_some(c)
+                    });
+                    let only = children.next()?;
+                    children.next().is_none().then_some(only)
+                };
+                let attack = if ranged {
+                    let Some(c) = child() else { continue };
+                    c
+                } else if attack.name == "Torappu.Battle.Abilities.MeleeAttack" {
+                    attack
+                } else {
+                    continue;
+                };
+                let d = &attack.data;
                 let turns = [
-                    "_faceToTarget",
                     "_faceToDefault",
                     "_faceToFront",
                     "_faceToFirstCastTarget",
@@ -432,12 +453,14 @@ impl FighterData {
                 let (Some(down), Some(base)) = (key("_downAnimKey"), key("_animKey")) else {
                     continue;
                 };
+                let shots = shot_mounts(d);
                 if !down.is_empty()
                     && d.is("_waitForAttackEvent", 1)
                     && d.is("_timeMode", 0)
                     && d.bits("_maxAnimScale").ok() == Some(1f32.to_bits())
                     && turns.iter().all(|key| d.is(key, 0))
-                    && shot_mounts(d).is_empty()
+                    && d.is("_faceToTarget", i32::from(ranged))
+                    && shots.is_empty() != ranged
                 {
                     let own = &h.components[&h.ids[&mode.path_id]].data;
                     let Ok(Some(Hook(hooks))) = Faults::read(|f| Ok(Hook::read(f, h, own))) else {
@@ -450,7 +473,7 @@ impl FighterData {
                         continue;
                     }
                     self.down_attacks
-                        .insert(down.into(), (a.path_id, base.into()));
+                        .insert(down.into(), (attack.id, base.into(), shots));
                 }
             }
         }
@@ -479,9 +502,6 @@ impl FighterData {
         let skills = graph.enemy_skills.iter();
         let skills = skills.map(|part| Faults::read(|f| EnemySkillPrefab::read(f, h, part)));
         self.enemy_skills = skills.collect();
-        if !character || self.local_graphic && self.trap_skin.is_none() {
-            self.graphic(h, false);
-        }
         self.check(|_, f| {
             for c in h.components.values() {
                 match c.kind {
@@ -605,7 +625,13 @@ impl FighterData {
         Ok(())
     }
 
-    pub(super) fn graphic(&mut self, h: &Hierarchy<'_>, skin: bool) {
+    pub(super) fn graphic(
+        &mut self,
+        h: &Hierarchy<'_>,
+        skin: bool,
+        data: &PrefabData,
+        bundle: Option<&str>,
+    ) {
         self.facing = Some(Faults::read(|f| facing(f, h)));
         self.check(|this, f| {
             this.animators(f, h, skin);
@@ -649,9 +675,10 @@ impl FighterData {
                 Ok(())
             });
         });
-        match Faults::read(|f| animator::still(f, h)) {
+        match Faults::read(|f| animator::still(f, h, data, bundle)) {
             Ok(None) => {}
-            Ok(Some(points)) => {
+            Ok(Some((points, mesh))) => {
+                self.animations.mesh = mesh;
                 self.animations.faces = Some(&[]);
                 self.animations.fixed = points.map(|point| point.map(|point| [point; 2]));
                 return;
@@ -729,6 +756,27 @@ impl FighterData {
             };
             if id != 0 && spine.value["skeletonDataAsset"]["pathID"].as_i64() == Some(id) {
                 let record = data.entry(AssetKind::Spine, &key).unwrap();
+                if let Some(mix) = &record.mix {
+                    let named = |name: &String| {
+                        spine.value["animations"]
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|a| a[0] == *name))
+                    };
+                    if !mix
+                        .pairs
+                        .iter()
+                        .all(|(a, bs)| named(a) && bs.keys().all(named))
+                    {
+                        return Err(log.shape(
+                            &record.manifest.with_file_name("spine_mix.json"),
+                            format!("{key}.mixes"),
+                            "raw animation names on this skeleton",
+                        ));
+                    }
+                    if let Some(slot) = self.animations.spine_mix.get_mut(i) {
+                        *slot = Some(mix.clone());
+                    }
+                }
                 self.animations.spine(i, &record.file, &spine.value);
                 if face.file == 0 && record.zero_mix {
                     self.animations.zero_mix_faces += 1;
@@ -1113,9 +1161,10 @@ impl PrefabData {
         let facing = f.facing.as_ref().expect("read with the graphic");
         let facing = facing.as_ref();
         let facing = facing.map_err(|broken| self.broken(log, key, "", broken))?;
-        let clips = graphic
+        let mut clips = graphic
             .as_ref()
             .map_or_else(Clips::default, |graphic| f.animations.runtime(graphic));
+        clips.5 = f.animations.mesh.clone();
         let elsewhere = f.animations.elsewhere.iter().cloned();
         let elsewhere = elsewhere.filter_map(|(kind, frame)| Some((kind, frame?)));
         let body = Body {
@@ -1615,13 +1664,13 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
             unit.animations
                 .bake(Field::root(&log, &record.file, bake))
                 .unwrap();
-            unit.graphic(h, false);
             let bundle = p
                 .entry(AssetKind::Enemy, key)
                 .unwrap()
                 .bundle
                 .as_deref()
                 .unwrap();
+            unit.graphic(h, false, p, Some(bundle));
             unit.bind_skeletons(&Log::default(), bundle, p).unwrap();
             let bad = Faults::read(|f| {
                 unit.animations.check(f, "Attack", &[MountKind(2)]);

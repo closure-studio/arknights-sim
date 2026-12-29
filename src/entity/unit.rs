@@ -12,7 +12,7 @@ use super::machine::StateMachine;
 use super::muzzle::{Graphic, Pose, Turn};
 use super::skill::Skill;
 use super::sp::Sp;
-use super::{Animation, Clips, Playback, Searches, TriggerId};
+use super::{Clips, MountSample, Playback, Searches, TriggerId};
 use crate::engine::action::ActionList;
 use crate::engine::context::AttackInfo;
 use crate::engine::{Blackboard, ObjectPtr, ability::AttackHooks};
@@ -24,13 +24,43 @@ use crate::math::{DIRECTIONS, EPS, Vec2, norm};
 use crate::read::LoadError;
 use crate::stage::map::MotionMode;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+#[derive(Default)]
+pub(crate) struct Mesh {
+    pub points: BTreeMap<MountKind, [f32; 3]>,
+    pub clips: BTreeMap<String, MeshClip>,
+    pub automatic: Option<MeshClip>,
+    /// Whether the pivot starts at UP, and which transforms its rotation can move.
+    pub rotation: Option<(bool, MeshClip)>,
+}
+
+impl Mesh {
+    pub fn timing(&self, key: &str) -> Option<(f32, f32)> {
+        self.clips.get(key)?.timing
+    }
+}
+
+pub(crate) struct MeshClip {
+    pub name: Arc<str>,
+    pub timing: Option<(f32, f32)>,
+    pub moves: Vec<MountKind>,
+}
+
+impl MeshClip {
+    pub fn start(&self, moved: &mut BTreeMap<MountKind, Arc<str>>) {
+        for &kind in &self.moves {
+            moved.entry(kind).or_insert_with(|| self.name.clone());
+        }
+    }
+}
 
 /// What a unit needs to be found and hit.
 #[derive(Clone)]
 pub(crate) struct Body {
     pub radius: f32,
-    /// `None` for an animator that never turns: its mount points are where they are from the holder.
+    /// `None` for a unit without a skeleton.
     pub graphic: Option<Graphic>,
     /// The mount points that hang on another node than the skeleton, each with the nodes above it.
     pub elsewhere: Vec<(MountKind, Graphic)>,
@@ -157,6 +187,8 @@ pub(crate) struct Kept {
     pub direction: u8,
     /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
     pub shown_left: bool,
+    // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
+    pub moved: BTreeMap<MountKind, Arc<str>>,
     pub parts: Vec<AbilityRef>,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
@@ -226,7 +258,9 @@ pub(crate) struct Unit {
     pub clips: Arc<Clips>,
     pub playback: Option<Playback>,
     /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
-    pub mount_sample: Option<(Arc<Animation>, f32)>,
+    pub mount_sample: Option<MountSample>,
+    /// First Unity animation to touch each mount's transform chain.
+    pub moved: BTreeMap<MountKind, Arc<str>>,
     pub buffs: Buffs,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
@@ -271,6 +305,7 @@ impl Unit {
             direction: self.direction,
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
+            moved: self.moved.clone(),
             parts: self.parts.clone(),
             object: self.object,
             last: Some((self.side, at)),
@@ -475,6 +510,10 @@ impl Unit {
         kept: Kept,
     ) -> Self {
         let get = |own| panel.get(own);
+        let mut moved = kept.moved;
+        if let Some(clip) = combat.clips.mesh().and_then(|m| m.automatic.as_ref()) {
+            clip.start(&mut moved);
+        }
         Self {
             class,
             object: kept.object,
@@ -520,6 +559,7 @@ impl Unit {
             clips: Arc::new(combat.clips.clone()),
             playback: None,
             mount_sample: None,
+            moved,
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
             events: EventPool::default(),
@@ -628,6 +668,15 @@ impl Unit {
     /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
     /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.
     pub fn look(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
+        if let Some(mesh) = self.clips.mesh() {
+            // 26F2E00, 26AC608: only UP writes the identity rotation.
+            if let Some((upright, turn)) = &mesh.rotation {
+                if !upright || to.0.abs() > 0.05 || parse_direction(to, 0.) != 0 {
+                    turn.start(&mut self.moved);
+                }
+            }
+            return;
+        }
         if to.0.abs() > 0.05 {
             let left = to.0 < 0.;
             self.switch((left, false), if left { 3 } else { 1 }, forced, tweens);
@@ -764,7 +813,7 @@ impl Character {
     /// front or back (26A84B4); an idle or forced turn has the back only for up (26A8564-74,
     /// 26A6188-98).
     pub fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
-        if self.unit.combat.body.single {
+        if self.unit.combat.body.single || self.unit.clips.mesh().is_some() {
             return self.unit.look(to, forced, tweens);
         }
         let left = match parse_direction(to, 0.) {

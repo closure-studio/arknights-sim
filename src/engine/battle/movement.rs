@@ -388,11 +388,10 @@ impl BattleController {
         let side = self.side_type(id);
         let game = self.running_game();
         let data = Arc::clone(&game.stage.routes.get(&route).data);
-        let anchor = game.stage.map.anchor();
         let drawn = game.map_random.vector2(data.spawn_random_range);
         let enemy = self.enemy_mut(id);
         enemy.unit.side = side;
-        let offset = enemy.set_out(&data, anchor, drawn);
+        let offset = enemy.set_out(&data, drawn);
         enemy.unit.block = BlockManager::new(enemy.prefab.blocks, data.mode, false);
         if let Some(locate) = enemy.prefab.locate.clone() {
             let range = self.make_range(locate, ObjectPtr::new(self, id));
@@ -410,8 +409,17 @@ impl BattleController {
 
     /// Enemy.OnBorn 2B87550: MoveController.OnStart follows OnLocate.
     pub(crate) fn start_enemy_movement(&mut self, id: InstanceId) {
+        // 29D3AE0 → 2B7BF40 reads FOOT here, not when the route is assigned.
+        let sole = if let Some(soles) = self.enemy(id).prefab.soles {
+            soles[usize::from(self.unit(id).pose().left)]
+        } else {
+            let Ok([x, y, _]) = self.mount_local(id, crate::entity::MountKind(0)) else {
+                return;
+            };
+            (x, y)
+        };
         let anchor = self.map().anchor();
-        self.enemy_mut(id).begin_moving(anchor);
+        self.enemy_mut(id).begin_moving(anchor, sole);
         let foot = self.enemy(id).foot_offset();
         self.record(Event::Foot {
             uid: self.instance_uid(id),

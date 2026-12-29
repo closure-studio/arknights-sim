@@ -111,6 +111,7 @@ pub(super) fn made(
         name: "TestProjectile",
         key: key.into(),
         class: Arc::new(class),
+        has_body: true,
         base: base_fields(),
         parts: parts.into_iter().map(|part| ("TestPart", part)).collect(),
     }
@@ -161,6 +162,115 @@ pub(super) fn fire(
         start,
         target,
     })
+    .unwrap()
+}
+
+#[test]
+fn mesh_mount_is_checked_when_the_projectile_reads_it_not_at_cast() {
+    let run = super::ability_tests::load("main_01-08", &[]);
+    let mut b = super::side_tests::start(run);
+    let id = b
+        .bottom(crate::stage::GridPosition { row: 4, col: 4 })
+        .unwrap();
+    assert_eq!(b.unit_key(id), "trap_002_emp");
+    let a = b.main_skill(id);
+    let hit = b.aim_at(id, MountKind::HIT);
+    let ground = b.aim_at(id, MountKind::GROUND);
+    assert!(b.play_at_speed(id, "NoSuchKey", 1.).is_none());
+    let initial = b.aim_point(&hit).unwrap().unwrap();
+    assert_ne!(initial, b.root_position(id));
+    assert_eq!(
+        b.clip_time(id, "Skill"),
+        Some((f32::from_bits(0x4028_8889), 1.))
+    );
+    assert_eq!(b.aim_point(&hit), Ok(Some(initial)));
+    let shot = arrow("test", 1., 5.);
+    let shoot = |b: &mut BattleController, start, target| {
+        b.launch(Launch {
+            data: &shot,
+            from: Origin::Ability(a.clone()),
+            start,
+            target,
+        })
+    };
+    let mut untouched = b.clone();
+    assert!(b.cast_direct(&a, None, true));
+    assert!(shoot(&mut b, ground, ground).is_some());
+    // SetTraceTarget (29E5E40) alone reads the root, not the mount's position.
+    let mut stationary = arrow("stationary", 1., 5.);
+    Arc::make_mut(&mut stationary).parts.clear();
+    let tracer = b
+        .launch(Launch {
+            data: &stationary,
+            from: Origin::Ability(a.clone()),
+            start: ground,
+            target: hit,
+        })
+        .unwrap();
+    assert_eq!(b.shot_target(tracer), Some(id));
+    b.game().unwrap().checked_result().unwrap();
+    assert!(shoot(&mut b, ground, hit).is_none());
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("uid {} ", b.instance_uid(id))),
+        "{error}"
+    );
+    for what in ["trap_002_emp", "HIT", "Take 001"] {
+        assert!(error.contains(what), "{error}");
+    }
+    let active = shoot(&mut untouched, ground, hit).unwrap();
+    assert!(untouched.cast_direct(&a, None, true));
+    untouched.game().unwrap().checked_result().unwrap();
+    let before = untouched.shot(active).position;
+    untouched.common_tick_shot(active, crate::engine::FIXED_DELTA_TIME_FP);
+    assert_eq!(untouched.shot(active).position, before);
+    assert!(untouched.game().unwrap().checked_result().is_err());
+}
+
+#[test]
+fn mesh_mount_distinguishes_the_fixed_muzzle_from_the_moving_special_point() {
+    let mut b = super::side_tests::start(super::ability_tests::load("main_01-08", &[]));
+    let id = b
+        .bottom(crate::stage::GridPosition { row: 4, col: 4 })
+        .unwrap();
+    let a = b.main_skill(id);
+    b.unit_mut(id).clips = Shipped::clips("trap_007_ballis");
+    let muzzle = b.aim_at(id, MountKind(2));
+    let special = b.aim_at(id, MountKind(5));
+    let initial = b.aim_point(&muzzle).unwrap().unwrap();
+    assert!(b.aim_point(&special).unwrap().is_some());
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    let data = arrow("test", 1., 5.);
+    let shoot = |b: &mut BattleController, start| {
+        b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(a.clone()),
+            start,
+            target: b.aim_at(id, MountKind::GROUND),
+        })
+    };
+    b.face_to(id, (0., 1.), true, false);
+    let pid = shoot(&mut b, muzzle).unwrap();
+    assert_eq!(b.shot(pid).position, initial.map(round4));
+    let mut turned = b.clone();
+    assert!(shoot(&mut b, special).is_none());
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(
+        error.contains("SPECIAL_0") && error.contains("bolt_shot"),
+        "{error}"
+    );
+    turned.face_to(id, (1., 0.), true, false);
+    assert!(shoot(&mut turned, muzzle).is_none());
+    let error = turned
+        .game()
+        .unwrap()
+        .checked_result()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("MUZZLE") && error.contains("_enableRotate"),
+        "{error}"
+    );
 }
 
 /// 94-p56c battle 3: the 16 molotovs that hit Meteor on (3,3) while she faced right end at
@@ -307,6 +417,102 @@ op 412ffff5 0 2147483869 1 1 1
     let pose = b.unit(id).pose();
     assert!(pose.left && pose.turn.is_none());
     assert_eq!(point, (0x4104_aace, 0x405f_5dcc));
+}
+
+// 120-cla.3: Loop's zero-time marker is checked after the first blended sample, before P7 launches.
+#[test]
+fn spine_mix_moves_the_first_lasso_before_the_attack_marker() {
+    let mut b = captured_battle(
+        100,
+        "stage main_04-08
+run seed=78182649
+member 2147483825 char_017_huang 2 90 0 5 0 10
+member 2147483826 char_4011_lessng 2 90 0 5 0 10
+member 2147483827 char_1031_slent2 2 90 0 5 1 10
+member 2147483828 char_4234_pedro 2 80 0 5 1 10
+member 2147483829 char_265_sophia 2 80 0 5 1 10
+member 2147483823 char_4172_xingzh 2 80 0 5 1 10
+member 2147483830 char_194_leto 2 80 0 5 0 10
+op 416ffff1 0 2147483825 3 2 1
+op 420ffff7 0 2147483826 4 2 1
+op 424bfff3 0 2147483827 5 2 2
+op 4279fff0 2 2147483827 5 2 0
+op 4285fff8 0 2147483828 4 4 1
+op 428efff7 2 2147483828 4 4 0
+op 42a9fff5 0 2147483829 3 1 1
+",
+    );
+    let point = first_flight(&mut b, 2874, 158, "Skill_Loop");
+    assert_eq!(point, (0x40b1_fbe7, 0x405d_8fc5));
+}
+
+// 120-r2a.5: the two skeletons have zero crossfade, not zero explicit transitions.
+#[test]
+fn spine_mix_zero_keeps_the_ranged_mode_marker_and_launch() {
+    let mut b = captured_battle(
+        100,
+        "stage wk_armor_2
+run seed=78182649
+member 2147483847 char_479_sleach 2 90 0 0 0 7
+member 2147483848 char_493_firwhl 2 80 0 0 1 7
+member 2147483849 char_271_spikes 2 70 50 0 1 7 uniequip_002_spikes 3
+op 403ffff4 0 2147483847 2 3 1
+op 41c9ddd1 2 2147483847 2 3 0
+op 41effff1 0 2147483848 1 3 1
+op 423ffff4 0 2147483849 1 2 1
+op 424ffff3 1 2147483849 1 2 0
+op 426ceee0 2 2147483848 1 3 0
+",
+    );
+    super::skill_tests::run_to(&mut b, 1787);
+    b.game().unwrap().checked_result().unwrap();
+    let point = first_flight(&mut b, 1803, 126, "Skill_2_Loop");
+    assert_eq!(point, (0x406a_f4f1, 0x3f9b_404f));
+}
+
+#[test]
+fn spine_mix_explicit_zero_skips_a_nonzero_default_on_the_first_pose() {
+    let (mut b, a, _) = super::projectile_rule_tests::field(arrow("test", 1., 5.));
+    let id = b.ability_owner(&a);
+    b.unit_mut(id).clips = Shipped::clips("char_010_chen");
+    b.unit_mut(id).playback = None;
+    let mut direct = b.clone();
+    let point = |b: &BattleController| b.mount_point(id, MountKind(5));
+    b.play_at_speed(id, "Skill_3", 1.).unwrap();
+    b.tick_animation(id, 0.4);
+    let old = point(&b);
+    for battle in [&mut b, &mut direct] {
+        battle.play_at_speed(id, "Skill_3_End", 1.).unwrap();
+        battle.tick_animation(id, battle.delta_play_time());
+    }
+    assert_ne!(point(&b), old);
+    assert_eq!(point(&b), point(&direct));
+}
+
+#[test]
+fn spine_mix_uses_the_last_applied_clip_then_expires_on_the_seventh_step() {
+    let (mut b, a, _) = super::projectile_rule_tests::field(arrow("test", 1., 5.));
+    let id = b.ability_owner(&a);
+    b.unit_mut(id).clips = Shipped::clips("enemy_1022_dmage");
+    b.unit_mut(id).playback = None;
+    let dt = b.delta_play_time();
+    let point = |b: &BattleController| b.mount_point(id, MountKind(2));
+    b.play_at_speed(id, "Skill_Begin", 1.).unwrap();
+    b.tick_animation(id, 0.4);
+    let mut interrupted = b.clone();
+    interrupted.play_at_speed(id, "Idle", 1.).unwrap();
+    let mut direct = b.clone();
+    direct.unit_mut(id).playback = None;
+    for battle in [&mut b, &mut interrupted, &mut direct] {
+        battle.play_at_speed(id, "Skill_Loop", 1.).unwrap();
+    }
+    for step in 1..=7 {
+        for battle in [&mut b, &mut interrupted, &mut direct] {
+            battle.tick_animation(id, dt);
+        }
+        assert_eq!(point(&b), point(&interrupted));
+        assert_eq!(point(&b) == point(&direct), step == 7);
+    }
 }
 
 // 120-r2a.6: P7 starts the loop and launches before P9 can move the muzzle off the start clip.

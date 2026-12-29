@@ -70,9 +70,6 @@ impl BattleController {
             return;
         }
         self.enemy_mut(id).place(to);
-        self.follow_position(id);
-    }
-    pub(super) fn follow_position(&mut self, id: InstanceId) {
         let aabb = self.unit_box(id);
         self.object_manager.tables.trees[1].shift(id, aabb);
     }

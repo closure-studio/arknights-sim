@@ -187,6 +187,21 @@ pub(crate) struct MountTrack {
     pub faces: [Option<Arc<Track>>; 3],
 }
 impl MountTrack {
+    /// 2706614–6714: interpolate the two local samples, then transform just once.
+    pub fn mixed(
+        &self,
+        kind: super::MountKind,
+        time: f32,
+        pose: Pose,
+        from: &super::Mixing,
+    ) -> Option<[f32; 3]> {
+        let old = from.clip.mounts.get(&kind)?.faces[from.face].as_ref()?;
+        let a = old.at(from.time.as_float());
+        let b = self.faces[from.face].as_ref()?.at(time);
+        let t = (time / from.duration.as_float()).clamp(0., 1.);
+        let point = [0, 1, 2].map(|i| a[i] + t * (b[i] - a[i]));
+        Some(self.graphic.point(point, pose))
+    }
     /// The offset from the unit `time` seconds into the animation.
     pub fn point(&self, time: f32, pose: Pose, down: bool) -> Option<[f32; 3]> {
         let face = if down { 2 } else { usize::from(pose.back) };

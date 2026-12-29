@@ -225,28 +225,23 @@ impl GlobalClass for Dynamic {
             g.board.clone(),
             g.grant_board.clone().unwrap(),
             g.data.clone(),
-            g.grants.clone(),
+            g.dynamic.clone(),
         );
         *b.boards.get_mut(&scaled) = self.scale(b.board(board.as_ref()), n);
         // 27F378C walks backwards but replaces each successful slot in place.
-        for (ptr, ids) in grants.into_iter().rev() {
-            for (index, old) in ids.into_iter().rev() {
-                if !b.has_buff(old) {
-                    continue;
-                }
-                b.mark_finish(old, true);
-                let Some(id) = ptr.lock(b) else { continue };
-                let new = b.new_buff_from_boards(id, None, &data.buffs[index], &scaled, None, None);
-                let Some(g) = b.global_mut(uid) else { return };
-                if let Some((_, row)) = g.grants.iter_mut().find(|(p, _)| *p == ptr) {
-                    if let Some(i) = row.iter().position(|(_, buff)| *buff == old) {
-                        if let Some(new) = new {
-                            row[i].1 = new;
-                        } else {
-                            row.remove(i);
-                        }
-                    }
-                }
+        for (i, (index, old)) in grants.into_iter().enumerate().rev() {
+            if !b.has_buff(old) {
+                b.global_mut(uid).unwrap().dynamic.remove(i);
+                continue;
+            }
+            b.mark_finish(old, true);
+            let new =
+                b.new_buff_from_boards(old.target, None, &data.buffs[index], &scaled, None, None);
+            let Some(g) = b.global_mut(uid) else { return };
+            if let Some(new) = new {
+                g.dynamic[i].1 = new;
+            } else {
+                g.dynamic.remove(i);
             }
         }
     }

@@ -188,7 +188,7 @@ impl RangedKind for Several {
         a: &AbilityRef,
         own: &Shooting,
         target: Aim,
-    ) -> InstanceId {
+    ) -> Option<InstanceId> {
         let data = self.shot(b, a, own);
         let Some(&mount) = self.mounts.get(b.ability(a).cast.spells as usize) else {
             return own.create(b, a, &data, target);

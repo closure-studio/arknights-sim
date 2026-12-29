@@ -167,6 +167,7 @@ impl GiantBoss {
 
     /// _DoDelayAppear 2BA3C18.
     fn appear(&self, battle: &mut BattleController, id: InstanceId) {
+        battle.show_object(id, true); // 2BA3C98, before UnregisterUnit
         battle.unregister_unit(id);
         self.bear(battle, id);
         if let Some(data) = battle.enemy(id).spec.sp {
@@ -217,6 +218,9 @@ impl UnitClass for GiantBoss {
         let own = wait_mut(battle, id);
         (own.delay, own.others) = (delay, others);
         own.left = delay.max(zero);
+        if delay > zero {
+            battle.show_object(id, false); // 2BA3294
+        }
     }
 
     /// 2BA3364. Until it appears it is one of the units, but is not born.

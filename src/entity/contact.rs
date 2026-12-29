@@ -87,6 +87,7 @@ pub(crate) struct Solid {
 pub(crate) struct BodySpec {
     /// Whether forces move it: Rigidbody2D.AddForce leaves a kinematic body alone (libunity 57EA30), and one
     /// that is not simulated has no steps.
+    pub(crate) simulated: bool,
     pub(crate) dynamic: bool,
     pub(crate) mass: f32,
     pub(crate) drag: f32,
@@ -1151,6 +1152,7 @@ mod tests {
 
     fn body(solid: Option<Solid>) -> BodySpec {
         BodySpec {
+            simulated: true,
             dynamic: true,
             mass: 1.,
             drag: 0.,

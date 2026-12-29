@@ -58,11 +58,17 @@ impl BattleController {
     }
     /// How many colliders of the owner touch the target.
     fn contact_count(&self, owner: &Toucher, target: InstanceId) -> usize {
+        if !self.unit_object_active(target) {
+            return 0;
+        }
         match owner {
             Toucher::Aura(a, range) => {
                 let Some(owner) = self.ability(a).owner.lock(self) else {
                     return 0;
                 };
+                if !self.unit_object_active(owner) {
+                    return 0;
+                }
                 let (origin, point) = (self.ability_position(owner), self.ability_position(target));
                 let range = self.ranges.get(range);
                 let local = turned_up(
@@ -254,9 +260,13 @@ impl BattleController {
     }
     /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
     fn meet_border(&mut self, me: PartRef) {
+        let shot = self.shot(me.projectile);
+        // ShouldCollide 58D16C: two static fixtures (ground and DeathArea) never meet.
+        if !shot.data.has_body {
+            return;
+        }
         let map = &self.game().expect("units exist only in a game").stage().map;
         let walls = map.border();
-        let shot = self.shot(me.projectile);
         let [x, y, _] = shot.position;
         let shapes = self.part_colliders(me);
         let out = shapes.iter().any(|shape| {

@@ -86,6 +86,7 @@ pub(crate) struct ProjectileData {
     pub name: &'static str,
     pub key: Arc<str>,
     pub class: Arc<dyn ProjectileClass>,
+    pub has_body: bool,
     pub base: BaseFields,
     /// In the order of the components.
     pub parts: Vec<(&'static str, Arc<dyn ProjectilePart>)>,
@@ -113,8 +114,8 @@ pub(crate) struct Payload {
     pub attachments: Arc<[Attachment]>,
     pub actions: [ActionList; ProjectileEvent::ALL.len()],
     /// What it has put on whom, and which of the closing ones.
-    pub given: Vec<(ObjectPtr, Vec<BuffId>)>,
-    pub closing: Vec<(ObjectPtr, Vec<BuffId>)>,
+    pub given: super::Dictionary<ObjectPtr, Vec<BuffId>>,
+    pub closing: super::Dictionary<ObjectPtr, Vec<BuffId>>,
     /// How often it has put its buffs on somebody.
     pub times: u32,
 }

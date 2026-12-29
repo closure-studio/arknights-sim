@@ -179,7 +179,7 @@ impl BattleController {
                 self.end_frame_dialog();
             }
             FrameStep::LateObjects => self.dispatch_objects(|battle, id| {
-                battle.late_tick(id, dt.as_float());
+                battle.late_tick(id, dt);
                 callback(battle, TickEvent::LateTick(id));
             }),
             // Without a game nobody plays.

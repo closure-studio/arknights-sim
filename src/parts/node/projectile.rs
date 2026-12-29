@@ -307,7 +307,7 @@ impl ActionNode for Emit {
         let Some(ability) = ability(b, by, snapshot, self.snapshot_ability) else {
             return false;
         };
-        let id = b.launch(Launch {
+        let Some(id) = b.launch(Launch {
             data: &data,
             from: match self.by_source {
                 true => Origin::Unit(source, ability),
@@ -315,7 +315,9 @@ impl ActionNode for Emit {
             },
             start,
             target: aim,
-        });
+        }) else {
+            return false;
+        };
         b.register_actions(
             id,
             self.event,
@@ -485,7 +487,9 @@ impl ActionNode for Volley {
                 start: aim(-rear, advance),
                 target: aim(front, forward),
             };
-            let id = b.launch_from(shot, Some(owner), shared.clone());
+            let Some(id) = b.launch_from(shot, Some(owner), shared.clone()) else {
+                return false;
+            };
             if let Some(board) = board.filter(|_| self.extra) {
                 b.register_board(id, board, true);
             }
@@ -559,12 +563,14 @@ impl ActionNode for Root {
         let Some((a, at)) = ability.zip(b.root_tile(source)) else {
             return false;
         };
-        let id = b.launch(Launch {
+        let Some(id) = b.launch(Launch {
             data: &data,
             from: Origin::Unit(source, a),
             start: Aim::Tile(at),
             target: Aim::Tile(at),
-        });
+        }) else {
+            return false;
+        };
         b.register_actions(id, self.event, &self.actions, self.append, false);
         true
     }
@@ -607,12 +613,14 @@ impl ActionNode for FromProjectile {
         };
         let offset = self.offset.as_ref();
         let offset = offset.and_then(|key| b.board(board).number(key));
-        let id = b.launch(Launch {
+        let Some(id) = b.launch(Launch {
             data: &data,
             from: Origin::Projectile(own),
             start: Aim::None,
             target: Aim::None,
-        });
+        }) else {
+            return false;
+        };
         if let Some(offset) = offset.filter(|offset| *offset > 0.) {
             // RandomDirectionV2 3B38D10: x and then y, of `randomImp` as anything that decides the battle.
             let mut draw = || 2. * b.random_imp().value() - 1.;
@@ -698,12 +706,16 @@ impl ActionNode for FromManaged {
                 let target = Aim::Unit(ObjectPtr::new(b, unit));
                 (Origin::Ability(ability), Aim::Shot(ptr), target)
             };
-            b.launch(Launch {
+            if b.launch(Launch {
                 data: &data,
                 from,
                 start,
                 target,
-            });
+            })
+            .is_none()
+            {
+                return false;
+            }
         }
         true
     }

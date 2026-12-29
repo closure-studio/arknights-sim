@@ -145,6 +145,7 @@ pub(super) fn fire_at(
         start,
         target,
     })
+    .unwrap()
 }
 pub(super) fn enemies() -> Arc<crate::engine::OptionsData> {
     asks(2, (true, true))
@@ -508,6 +509,35 @@ fn a_hit_is_scaled_for_each_target_and_an_extra_list_is_registered_again() {
         run_for(&mut b, 10);
         assert_eq!(hp[2] - b.unit(three).hp, Fp::from(100 * own));
     }
+}
+
+/// 29EC500 frees a slot that 29EB8D0 later enumerates on stop.
+#[test]
+fn projectile_recipient_slots_survive_a_target_leaving() {
+    let mut data = made("test", piercing(5.), vec![]);
+    data.base.fix_left = true;
+    data.base.controller.detach_on_leave = true;
+    data.base.controller.detach_on_stop = true;
+    let shot = Arc::new(data);
+    let (mut b, a, [one, two, three]) = field(shot.clone());
+    let id = fire(&mut b, &a, &shot, one);
+    b.register_buffs(id, &[grants("plain")], false);
+    assert!(b.hit_with(id, one, false));
+    assert!(b.hit_with(id, two, false));
+    b.hit_target_left(id, one);
+    assert!(b.hit_with(id, three, false));
+    let at = b.trace().unwrap().len();
+    b.stop_shot(id);
+    let off = b.trace().unwrap()[at..]
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::BuffOff { uid, .. } => Some(uid),
+            _ => None,
+        });
+    assert_eq!(
+        off.collect::<Vec<_>>(),
+        [three, two].map(|i| b.instance_uid(i))
+    );
 }
 
 /// `_fixDealHitTargetLeft` 29E7668.
@@ -942,12 +972,14 @@ fn a_child_shares_the_lists_and_a_scattered_one_has_its_own_hit() {
     let hp = all.map(|id| b.unit(id).hp);
     let id = fire(&mut b, &a, &mother(&all), all[0]);
     // 29E5980: the very nodes of its parent.
-    let twin = b.launch(Launch {
-        data: &child,
-        from: Origin::Projectile(id),
-        start: Aim::None,
-        target: Aim::None,
-    });
+    let twin = b
+        .launch(Launch {
+            data: &child,
+            from: Origin::Projectile(id),
+            start: Aim::None,
+            target: Aim::None,
+        })
+        .unwrap();
     for event in ProjectileEvent::ALL {
         let [own, other] = [id, twin].map(|id| b.shot(id).payload.actions[event as usize].clone());
         assert_eq!(own.len(), other.len());
@@ -983,6 +1015,7 @@ fn the_next_of_a_key_starts_anew_but_for_the_miss() {
             start,
             target,
         })
+        .unwrap()
     };
     let again = given(&mut b);
     let own = b.shot(again);
@@ -995,12 +1028,14 @@ fn the_next_of_a_key_starts_anew_but_for_the_miss() {
     let own = fire(&mut b, &a, &shot, one);
     assert!(!b.shot(own).missed);
     // A child has the source of its parent.
-    let child = b.launch(Launch {
-        data: &shot,
-        from: Origin::Projectile(again),
-        start: Aim::None,
-        target: Aim::None,
-    });
+    let child = b
+        .launch(Launch {
+            data: &shot,
+            from: Origin::Projectile(again),
+            start: Aim::None,
+            target: Aim::None,
+        })
+        .unwrap();
     assert_eq!(b.shot(child).source, ObjectPtr::new(&b, one));
 }
 

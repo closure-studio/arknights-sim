@@ -997,12 +997,14 @@ fn the_projectiles_of_a_passive_carry_its_actions() {
         let hears: Listener = Arc::new(move |_, _| *count.lock().unwrap() += 1);
         b.events
             .listen(BattleEvent::PredefinedLocation, false, &hears);
-        let me = b.launch(Launch {
-            data: &shot,
-            from: Origin::Ability(a),
-            start: b.aim_at(id, MountKind::HIT),
-            target: b.aim_at(target, MountKind::HIT),
-        });
+        let me = b
+            .launch(Launch {
+                data: &shot,
+                from: Origin::Ability(a),
+                start: b.aim_at(id, MountKind::HIT),
+                target: b.aim_at(target, MountKind::HIT),
+            })
+            .unwrap();
         let gained = ProjectileEvent::ALL.map(|event| {
             b.run_shot_actions(me, event, Some(target));
             std::mem::take(&mut *seen.lock().unwrap())

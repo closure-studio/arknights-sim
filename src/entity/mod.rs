@@ -8,6 +8,7 @@ pub(crate) mod card;
 mod contact;
 mod contacts;
 pub(crate) mod cursor;
+mod dictionary;
 mod element;
 mod enemy;
 mod enemy_skill;
@@ -26,7 +27,10 @@ mod target;
 mod unit;
 pub use ability::DamageType;
 pub(crate) use ability::*;
-pub(crate) use animation::{Animation, AnimationHook, Clips, Faces, Marker, Playback, Timeline};
+pub(crate) use animation::{
+    Animation, AnimationHook, Clips, Faces, Marker, Mixing, MountSample, Playback, SpineMix,
+    Timeline,
+};
 pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, Terms};
 pub use attributes::{Attribute, Panel};
 pub(crate) use block::{BlockManager, Blockee};
@@ -36,6 +40,7 @@ pub use buff_data::BuffData;
 pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
 pub(crate) use contact::{BodySpec, Frame, Material, Motion, Obstacle, ObstacleKey, Solid};
 pub(crate) use contacts::{Contacts, Toucher};
+pub(crate) use dictionary::Dictionary;
 pub(crate) use element::{ELEMENT_NAMES, ELEMENTS, Element, ElementBreak};
 pub use enemy::{Enemy, EnemyState};
 pub(crate) use enemy_skill::*;
@@ -56,5 +61,6 @@ pub(crate) use steering::obstacle_force;
 pub(crate) use talent::*;
 pub(crate) use target::{RangeId, Searches, SelectorId, Targeting, TriggerId};
 pub(crate) use unit::{
-    BattleSide, Body, Character, Combat, Kept, ModeSpec, Refusal, Unit, parse_direction,
+    BattleSide, Body, Character, Combat, Kept, Mesh, MeshClip, ModeSpec, Refusal, Unit,
+    parse_direction,
 };

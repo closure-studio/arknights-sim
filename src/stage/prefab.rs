@@ -20,6 +20,7 @@ struct Record {
     manifest: Arc<Path>,
     bundle: Option<Arc<str>>,
     zero_mix: bool,
+    mix: Option<Arc<crate::entity::SpineMix>>,
     digest: Arc<str>,
     index: usize,
     loaded: OnceLock<std::result::Result<Box<Loaded>, read::LoadError>>,
@@ -33,6 +34,7 @@ impl Record {
             manifest: Arc::clone(&self.manifest),
             bundle: self.bundle.clone(),
             zero_mix: self.zero_mix,
+            mix: self.mix.clone(),
             digest: Arc::clone(&self.digest),
             index: self.index,
             loaded: OnceLock::new(),
@@ -408,6 +410,7 @@ impl PrefabData {
                 manifest: Arc::clone(&listed),
                 bundle: bundle.map(Arc::from),
                 zero_mix: bundle.is_some_and(|name| zero_mix.contains(name)),
+                mix: None,
                 index,
                 digest: digest.string()?.into(),
                 loaded: OnceLock::new(),
@@ -415,6 +418,15 @@ impl PrefabData {
             records.entry(kind).or_default().insert(key.into(), record);
             Ok(())
         }))?;
+        let mix_file = dir.join("spine_mix.json");
+        if !matches!(mix_file.try_exists(), Ok(false)) {
+            let value = log.json(&mix_file)?;
+            animation::mixes(
+                Field::root(log, &mix_file, &value),
+                resource,
+                records.entry(AssetKind::Spine).or_default(),
+            )?;
+        }
         for (&kind, rows) in base.iter().flat_map(|base| &base.records) {
             let rows = rows
                 .iter()
@@ -525,9 +537,12 @@ impl PrefabData {
                             .animations
                             .bake(Field::root(log, file, &data.value))?;
                     }
-                    fighter.unit(&h, &graph, kind != Enemy);
-                    fighter.graph = Some(Ok(graph));
                     let mut bundle = record.bundle.as_deref();
+                    fighter.unit(&h, &graph, kind != Enemy);
+                    if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
+                        fighter.graphic(&h, false, self, bundle);
+                    }
+                    fighter.graph = Some(Ok(graph));
                     let skin = fighter
                         .trap_skin
                         .as_deref()
@@ -538,7 +553,7 @@ impl PrefabData {
                             bundle = source.bundle.as_deref();
                             let h = hierarchy(&source.file, &data.value, &self.schema, &seen)
                                 .map_err(fail)?;
-                            fighter.graphic(&h, kind == Character);
+                            fighter.graphic(&h, kind == Character, self, bundle);
                         }
                     }
                     if let Some(bundle) = bundle {

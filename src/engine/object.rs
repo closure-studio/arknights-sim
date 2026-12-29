@@ -5,8 +5,8 @@ use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
 use crate::entity::{
     BattleSide, Character, ELEMENTS, Kept, Motion, Obstacle, ObstacleKey, Projectile, Spare, Unit,
 };
+use crate::stage::GridPosition;
 use crate::stage::map::TileMap;
-use crate::stage::{GridPosition, Stage};
 use crate::trace::Event;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -300,15 +300,6 @@ impl BattleController {
         };
         e
     }
-    pub(crate) fn stage_and_enemy(&mut self, id: InstanceId) -> (&Stage, &mut Enemy) {
-        let (stage, objects) = self
-            .stage_and_objects()
-            .expect("enemies exist only in a game");
-        let Content::Enemy(e) = &mut objects.instances[id.0].content else {
-            unreachable!("expected enemy")
-        };
-        (stage, e)
-    }
     pub(crate) fn character_mut(&mut self, id: InstanceId) -> &mut Character {
         let Content::Character(c) = &mut self.object_manager.instances[id.0].content else {
             unreachable!("expected character")
@@ -506,13 +497,17 @@ impl BattleController {
         self.object_manager.instances[id.0].content = Content::Enemy(enemy);
     }
 
-    /// An enemy's object goes off only after its disappearance animation (2B9A9F4, 2B99E48).
+    /// SetActive: after Disappear (2B9A9F4) or before a delayed entrance (2BA3294).
+    pub(super) fn unit_object_active(&self, id: InstanceId) -> bool {
+        !self.is_enemy(id) || !self.enemy(id).hidden
+    }
+
     pub(super) fn active_unit_bodies(&self) -> impl Iterator<Item = InstanceId> + '_ {
         self.object_manager
             .unit_bodies
             .iter()
             .copied()
-            .filter(|&id| !self.is_enemy(id) || !self.enemy(id).hidden)
+            .filter(|&id| self.unit_object_active(id))
     }
 
     /// Every registered unit in UID order, whatever its type and side.
@@ -620,20 +615,19 @@ impl BattleController {
         self.enter_collisions(begun);
         let mut index = 0;
         while let Some(&id) = self.object_manager.physic_objects.get(index) {
-            let (stage, enemy) = self.stage_and_enemy(id);
-            enemy.after_simulate(&stage.map);
-            self.follow_position(id);
+            // UnbalanceState.OnAfterPhysicSimulate 2B98950: SetPosition(mapPosition).
+            self.set_position(id, self.enemy(id).map_position());
             index += 1;
         }
     }
-    pub(super) fn late_tick(&mut self, id: InstanceId, dt: f32) {
+    pub(super) fn late_tick(&mut self, id: InstanceId, dt: Fp) {
         if matches!(
             self.object_manager.instances[id.0].content,
             Content::Preview(_) | Content::Plain(..) | Content::Projectile(_)
         ) {
             return;
         }
-        self.tick_animation(id, dt);
+        self.tick_animation_fp(id, dt);
     }
     pub(super) fn tick_content(&mut self, id: InstanceId, dt: Fp) {
         // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not

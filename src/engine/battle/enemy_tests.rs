@@ -1387,6 +1387,13 @@ fn a_giant_boss_waits_for_others_before_its_own_time_runs() {
         }
     });
     let unborn = |b: &BattleController| b.enemy(id).state().is_none();
+    let around = Finder::circle(0.1, json!({"_targetSide": "ALLY"}));
+    let sees = |b: &BattleController| around.found(b, id).contains(&id);
+    let mut waiting = b.clone();
+    waiting.set_position(id, (0.1, 3.));
+    waiting.simulate_physics(waiting.delta_play_time());
+    assert_eq!(waiting.enemy(id).map_position().0, 0.1);
+    assert!(!sees(&waiting));
     advance_until(&mut b, |b| b.enemies().any(|(other, _)| other != id));
     run_for(&mut b, 30);
     assert!(unborn(&b) && b.alive(id));
@@ -1398,6 +1405,7 @@ fn a_giant_boss_waits_for_others_before_its_own_time_runs() {
         ticks += 1;
     }
     assert_eq!(ticks, 16);
+    assert!(sees(&b));
     assert_eq!(b.unit(id).class.max_es(&b, id), b.unit(id).max_hp());
 }
 

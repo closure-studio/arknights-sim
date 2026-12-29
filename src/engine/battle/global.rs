@@ -5,7 +5,7 @@ mod tests;
 use super::BattleController as B;
 use crate::engine::{BoardRef, BuffId, CardRef, Fp, InstanceId as Id, ObjectPtr, TargetOptions};
 use crate::entity::States;
-use crate::entity::{AbilityBuff, card::Grant};
+use crate::entity::{AbilityBuff, Dictionary, card::Grant};
 use crate::stage::effects::Global;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
@@ -47,7 +47,9 @@ pub(crate) struct Active {
     pub state: States,
     pub quota: i32,
     counts: BTreeMap<String, i32>,
-    pub grants: Vec<(ObjectPtr, Vec<(usize, BuffId)>)>,
+    grants: Dictionary<ObjectPtr, Vec<BuffId>>,
+    /// DynamicGlobalBuff uses parallel lists, not m_targetMap (27F3458, 27F34E0).
+    pub dynamic: Vec<(usize, BuffId)>,
 }
 impl Active {
     pub fn ordinary_target(&self, b: &B, id: Id) -> bool {
@@ -144,7 +146,8 @@ impl B {
             targets,
             quota,
             counts: Default::default(),
-            grants: vec![],
+            grants: Dictionary::default(),
+            dynamic: vec![],
             state: States::default(),
         };
         active.data.class.clone().init(self, &mut active);
@@ -214,10 +217,12 @@ impl B {
                 return;
             };
             if let Some(own) = given {
-                if let Some((_, ids)) = g.grants.iter_mut().find(|(p, _)| *p == recipient) {
-                    ids.push((index, own))
+                if !g.data.class.mapped() {
+                    g.dynamic.push((index, own));
+                } else if let Some(ids) = g.grants.get_mut(&recipient) {
+                    ids.push(own);
                 } else {
-                    g.grants.push((recipient, vec![(index, own)]));
+                    g.grants.set(recipient, vec![own]);
                 }
             }
         }
@@ -271,7 +276,7 @@ impl B {
     pub(crate) fn default_revoke(&mut self, uid: u32, id: Id, category: bool) {
         let Some(g) = self.global(uid) else { return };
         let ptr = ObjectPtr::new(self, id);
-        let granted = g.grants.iter().find(|(p, _)| *p == ptr);
+        let granted = g.grants.get(&ptr);
         let mapped = g.data.class.mapped();
         if (if mapped {
             granted.is_none()
@@ -286,7 +291,7 @@ impl B {
             return;
         }
         if mapped {
-            for (_, own) in granted.unwrap().1.clone() {
+            for own in granted.unwrap().clone() {
                 self.remove_buff(own);
             }
         } else {
@@ -296,7 +301,7 @@ impl B {
             }
         }
         if let Some(g) = self.global_mut(uid) {
-            g.grants.retain(|(p, _)| *p != ptr);
+            g.grants.remove(&ptr);
             if let Some(n) = g.counts.get_mut(&key) {
                 *n -= 1;
             }
@@ -341,10 +346,14 @@ impl B {
     pub(crate) fn detach_grants(&mut self, uid: u32) {
         let Some(g) = self.global(uid) else { return };
         let n = g.data.buffs.len();
-        for (ptr, ids) in g.grants.clone() {
+        let mut next = g.grants.enumerator();
+        while let Some(entry) = self.global(uid).map_or(Some(Err(())), |g| next(&g.grants)) {
+            let Ok((ptr, ids)) = entry else {
+                return self.refuse_enumeration("GlobalBuff.OnRemoved", uid);
+            };
             if ptr.lock(self).is_some_and(|id| self.alive(id)) {
                 for _ in 0..n {
-                    for &(_, own) in &ids {
+                    for &own in &ids {
                         self.remove_buff(own);
                     }
                 }

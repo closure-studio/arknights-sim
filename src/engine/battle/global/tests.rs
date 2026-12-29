@@ -202,12 +202,39 @@ fn wiring_legion_initial_board_caps_and_pauses_dynamic_stacks() {
 #[track_caller]
 fn own(b: &B, uid: u32) -> BuffId {
     let g = b.global(uid).unwrap();
-    assert!(!g.grants.is_empty(), "uid {uid}, charges {:?}", g.counts);
-    g.grants[0].1[0].1
+    g.grants
+        .iter()
+        .next()
+        .unwrap_or_else(|| panic!("uid {uid}, charges {:?}", g.counts))
+        .1[0]
 }
 fn active(b: &B, id: BuffId) -> bool {
     !b.unit(id.target).buffs.is_finished(id.uid)
 }
+#[test]
+fn a_reentrant_regrant_invalidates_the_global_enumerator_even_after_the_last_buff() {
+    use crate::engine::BuffEvent;
+    use crate::engine::battle::{buff_group_tests::looks, node_tests::learn};
+
+    let (mut b, spot) = buff_tests::crowd();
+    let id = b.unit(spot).block.list[0].enemy;
+    let mut g = definition(&mut b, "GlobalBuff");
+    let retry = looks("retry", BuffEvent::BuffDisable, |b, own| {
+        b.retry_globals(own.target, false);
+    });
+    learn(Arc::make_mut(&mut b.running_game().run));
+    Arc::get_mut(&mut g).unwrap().buffs[0] = retry.data;
+    let uid = b.add_global(g, false);
+    b.grant_globals(id);
+    let given = own(&b, uid);
+    b.remove_global(uid);
+    assert!(!active(&b, given));
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    let frame = b.fixed_frame_cnt();
+    assert!(error.contains(&format!("F{frame} GlobalBuff.OnRemoved uid {uid}")));
+    assert!(error.contains("dictionary changed during enumeration"));
+}
+
 #[test]
 fn wiring_regrant_quota_is_per_key_but_removal_is_per_instance() {
     let (mut b, spot) = buff_tests::crowd();
@@ -218,7 +245,7 @@ fn wiring_regrant_quota_is_per_key_but_removal_is_per_instance() {
     b.grant_globals(a);
     let first = own(&b, uid);
     b.retry_globals(c, false);
-    assert_eq!(b.global(uid).unwrap().grants.len(), 1);
+    assert_eq!(b.global(uid).unwrap().grants.iter().count(), 1);
     assert!(active(&b, first));
     let board = b.global(uid).unwrap().board.clone().unwrap();
     b.boards
@@ -236,7 +263,7 @@ fn wiring_regrant_quota_is_per_key_but_removal_is_per_instance() {
     b.grant_globals(c);
     let g = b.global(uid).unwrap();
     assert_eq!(
-        (g.quota, g.counts[b.unit_key(a)], g.grants.len()),
+        (g.quota, g.counts[b.unit_key(a)], g.grants.iter().count()),
         (1, 1, 1)
     );
 }
@@ -299,7 +326,7 @@ fn wiring_failed_grant_consumes_quota_without_creating_a_refund() {
     b.grant_globals(id);
     b.retry_globals(id, true);
     let g = b.global(uid).unwrap();
-    assert_eq!((g.counts[b.unit_key(id)], g.grants.len()), (1, 0));
+    assert_eq!((g.counts[b.unit_key(id)], g.grants.iter().count()), (1, 0));
 }
 #[test]
 fn wiring_non_deck_source_removes_only_its_uid_and_grants_again() {

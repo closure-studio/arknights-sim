@@ -17,8 +17,8 @@ pub(crate) struct EnemyPrefab {
     pub controller: Arc<dyn MoveControllerClass>,
     /// Where its animator is from its root.
     pub holder: (f32, f32),
-    /// Where its foot is from there while its graphic looks right, and left.
-    pub soles: [Vec2; 2],
+    /// Skeleton foot for the two facings. Other animators use GetMountPoint at OnStart.
+    pub soles: Option<[Vec2; 2]>,
     pub body: BodySpec,
     /// `_delayToBorn` and `_onlyDelayToBornOnTileStart`.
     pub delay: f32,
@@ -172,6 +172,7 @@ fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
 /// What moves it when a force acts on it, which is nothing unless its body is dynamic.
 fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
     const DYNAMIC: i32 = 0;
+    const KINEMATIC: i32 = 1;
     let found = own(h, 0).find_map(|c| match &c.kind {
         Kind::Rigidbody2D(body) => Some(body),
         _ => None,
@@ -179,14 +180,24 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
     let missing = || f.reject("Rigidbody2D", Data("require a body"));
     let body = found.ok_or_else(missing)?;
     let own = &f.below("Rigidbody2D.");
+    if body.simulated {
+        own.check(
+            matches!(body.kind, DYNAMIC | KINEMATIC),
+            "m_BodyType",
+            Enemies("require a dynamic or kinematic enemy root"),
+        );
+        own.check(
+            body.interpolate == 0,
+            "m_Interpolate",
+            Enemies("interpolated bodies do not sync every stored position"),
+        );
+    }
     let dynamic = body.kind == DYNAMIC && body.simulated;
     if dynamic {
-        // b2Island::Solve (libunity 58DDCC) applies the gravity, constraint 4 freezes the rotation, and an
-        // interpolated body does not take every stored position (SyncTransforms 560FA8-1014).
+        // b2Island::Solve (libunity 58DDCC) applies gravity; constraint 4 freezes rotation.
         for (passes, column) in [
             (!body.auto_mass, "m_UseAutoMass"),
             (body.gravity == 0, "m_GravityScale"),
-            (body.interpolate == 0, "m_Interpolate"),
             (body.constraints == 4, "m_Constraints"),
         ] {
             let rule = Enemies("require a body that only forces along the ground move");
@@ -198,6 +209,7 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
     own.check(mass > 0. && mass.is_finite(), "m_Mass", rule);
     let solid = solid(f, h)?;
     Ok(BodySpec {
+        simulated: body.simulated,
         dynamic,
         mass,
         drag,
@@ -212,16 +224,14 @@ fn stand(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     unit: &Component<'_>,
-) -> Checked<((f32, f32), [Vec2; 2])> {
+) -> Checked<(Vec2, Option<[Vec2; 2]>)> {
     let shape = || f.reject("_animator", Enemies("no reader of this animator"));
     let animator = unit.data.get("_animator").and_then(|a| a.target(&h.ids));
     let animator = animator.ok().flatten().and_then(|a| h.components.get(&a));
     let animator = animator.ok_or_else(shape)?;
     let [x, y, _] = animator::holder(f, h, animator.owner)?;
     if animator::is_still(animator) {
-        let [foot, ..] = animator::still(f, h)?.ok_or_else(shape)?;
-        let [u, v, _] = foot.unwrap_or_default();
-        return Ok(((x, y), [(u, v); 2]));
+        return Ok(((x, y), None));
     }
     let Kind::SingleSpineAnimator { .. } = animator.kind else {
         return Err(shape());
@@ -237,7 +247,7 @@ fn stand(
         let [u, v, _] = graphic.point([0.; 3], pose);
         (u, v)
     });
-    Ok(((x, y), soles))
+    Ok(((x, y), Some(soles)))
 }
 
 fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {
