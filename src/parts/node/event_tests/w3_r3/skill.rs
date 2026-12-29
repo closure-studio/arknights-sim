@@ -52,16 +52,38 @@ fn chen2_spares_the_current_shot_and_lemuen_reads_the_counter() {
     for (prob, want) in [(1., 3), (0., 2)] {
         let mut b = b.clone();
         b.write(h, "prob", V::Number(prob));
+        let before = b.random_imp().drawn;
         assert!(b.run_actions(&spare, h, BUFF, &mut s));
+        assert_eq!(
+            b.random_imp().drawn - before,
+            if prob == 1. { 1 } else { 0 }
+        );
         b.ability_event(&a, AbilityEvent::SpellOn);
         assert!(b.run_actions(&read, h, BUFF, &mut s));
         assert_eq!(b.board(h).int("cur_cnt"), Some(want));
     }
+    let (mut b, id, mut s) = deployed("char_4193_lemuen", 0, 4);
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    assert!(b.run_actions(&read, h, BUFF, &mut s));
+    assert_eq!(b.board(h).int("cur_cnt"), Some(0));
+    b.switch_mode(id, 1).unwrap();
+    b.on_tick(|_, _| {});
+    let a = b.unit(id).modes[1].attack.clone().unwrap();
+    let i = b.behaviour_index::<Count>(&a).unwrap();
+    let counter = b.behaviour_mut::<Count>(&a, i);
+    counter.maximum = 5;
+    counter.used = 2;
+    assert!(b.run_actions(&read, h, BUFF, &mut s));
+    assert_eq!(b.board(h).int("cur_cnt"), Some(3));
+
     let (mut b, _, mut s) = values::with_skill();
     let board = b.boards.insert(Blackboard::default());
     let h = Some(&board);
     b.write(h, "cur_cnt", V::Number(7.));
+    let before = b.random_imp().drawn;
     assert!(b.run_actions(&spare, h, BUFF, &mut s));
+    assert_eq!(b.random_imp().drawn, before);
     assert!(!b.run_actions(&read, h, BUFF, &mut s));
     assert_eq!(b.board(h).int("cur_cnt"), Some(7));
 }
@@ -86,7 +108,12 @@ fn mortis_publishes_the_same_remaining_time_during_fever() {
     })
     .unwrap();
     b.create_env(Arc::new(manager), None);
-    Arc::make_mut(&mut b.skill_mut(id).board).put("duration", V::Number(15.));
+    let skills = Table::new("data/excel/skill_table.json".into());
+    let mortis = Log::load(|log| skills.get(log, "skchr_mortis_1"))
+        .unwrap()
+        .unwrap();
+    let duration = mortis["levels"][6]["duration"].as_f64().unwrap() as f32;
+    Arc::make_mut(&mut b.skill_mut(id).board).put("duration", V::Number(duration));
     b.unit_mut(id)
         .buffs
         .restart_timer(s.buff.unwrap().uid, Fp::from(1));
@@ -105,7 +132,7 @@ fn mortis_publishes_the_same_remaining_time_during_fever() {
 #[test]
 fn noirc2_recharges_and_restarts_the_cast() {
     let list = node("noirc2_s_1[restart]", "RestartCastSkill", "forceRechargeSP");
-    let (mut b, id, mut s) = values::with_skill();
+    let (mut b, id, mut s) = deployed("char_1030_noirc2", 0, 3);
     let max = Fp::from(b.unit(id).sp.max);
     b.unit_mut(id).sp.set(max);
     assert!(b.cast_skill(id, false));

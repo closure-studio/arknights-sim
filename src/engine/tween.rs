@@ -44,7 +44,6 @@ impl Tween {
     }
 
     /// SetEase(easeOutExpo) 2ED59EC/2ED63D8, applied before the FP conversion at 3A52180.
-    #[allow(dead_code, reason = "W3 x1 movement")]
     pub(crate) fn ease_out_expo(mut self) -> Self {
         self.out_expo = true;
         self

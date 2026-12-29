@@ -327,7 +327,6 @@ pub(super) fn touched(
         return Ok((id, RangeData { solid, ..own }));
     }
     let own = colliders(f, h, owner, true, true)?;
-    // Only the bound selector resets its range (268AE94, 2B1520C), creating triggers after Awake (2A9453C–550).
     if let Some((path, data)) = selector.and_then(|s| s.range.as_ref()) {
         let child = &h.components[&h.ids[path]];
         let body = |n| {
@@ -355,6 +354,8 @@ pub(super) fn touched(
                 },
             ));
         }
+        // DoSetData (306FEC8–FF98) collects before the selector creates boxes on Attach
+        // (268AE94, 2B1520C). The aura's rigidbody still hears their contacts.
         if same_body && matches!(short(child.name), "AutoLoadBoxRange" | "ConstBoxRange") {
             let another = common::subtree(h, owner).any(|c| {
                 c.id != *path
@@ -372,7 +373,6 @@ pub(super) fn touched(
                 "Collider2D",
                 Scope("require no other colliders beside generated aura boxes"),
             );
-            return Ok((*path, data.clone()));
         }
     }
     let (turns, frames) = placement(f, h, owner);

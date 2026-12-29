@@ -418,7 +418,6 @@ impl BattleController {
         })
     }
     /// SimpleUnitAnimatorHooker.ChangeReplaceAnimPairs 26B2B94.
-    #[allow(dead_code, reason = "W1 235")]
     pub(crate) fn change_animation_pairs(
         &mut self,
         id: InstanceId,
@@ -505,7 +504,6 @@ impl BattleController {
         Some(if played { seconds / speed } else { 0. })
     }
     /// Unit.PlayAnimation 2BC8374, at the clip's own speed.
-    #[allow(dead_code, reason = "W4 308")]
     pub(crate) fn play_animation(&mut self, id: InstanceId, key: &str, force: bool) -> bool {
         let rate = self.clip_time(id, key).map_or(1., |(_, rate)| rate);
         self.play_clip(id, None, key, rate, force)

@@ -80,6 +80,7 @@ fn shipped_component_readers() {
             "rogue_2_attack_speed_up[life_point]",
             164623443379256591,
         ),
+        ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "AroundTargetRangedAttack",
@@ -92,6 +93,11 @@ fn shipped_component_readers() {
             3345276011230418464,
         ),
         ("RangeEffectEmitter", "skchr_ifrit_3", -218362972265742975),
+        (
+            "RangedAttackWithConditionalActions",
+            "enemy_10248_dctapm",
+            -7338656869972638535,
+        ),
         (
             "UberEffectEmitterInCertainMode",
             "skchr_judge_1",
@@ -557,10 +563,7 @@ fn shipped_component_readers() {
             .map_err(|why| log.broken(&file, name, &why))
         });
         if name == "BurstAttackGroup" {
-            let expected = [
-                "AssignAmmoSkillRemainingCountToBB",
-                "Torappu.Battle.Abilities.BehaviourLink",
-            ];
+            let expected = ["Torappu.Battle.Abilities.BehaviourLink"];
             let refusal = result.unwrap_err();
             let classes = refusal
                 .failures()

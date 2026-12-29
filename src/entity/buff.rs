@@ -710,12 +710,10 @@ impl Buffs {
         Some(key)
     }
     /// 27546F4: the identity of the group currently under this buff's key.
-    #[allow(dead_code, reason = "W4 299")]
     pub(crate) fn override_group(&self, uid: u32) -> Option<u32> {
         Some(self.groups.get(self.group(uid)?)?.id)
     }
     /// 274CE2C only extends a finite stack; already counted entries stay as they are.
-    #[allow(dead_code, reason = "W4 299")]
     pub(crate) fn extend_stack_limit(&mut self, uid: u32, extra: i32) {
         let Some(key) = self.objects.get(&uid).and_then(|b| b.group.as_deref()) else {
             return;

@@ -426,6 +426,34 @@ fn death_returns_the_enemy_skill_circles_in_priority_order_before_recycle() {
 }
 
 #[test]
+fn a_child_selector_loads_its_boxes_after_the_aura_collects_colliders() {
+    let mut setup = input(&[("char_101_sora", 30, (3, 2), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 80, 0, 7);
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 60);
+    let id = only(&b);
+    let [default, skill] = [0, 1].map(|i| b.unit(id).modes[i].attack.clone().unwrap());
+    let selector = b.ability_selector(&skill).unwrap();
+    let range = b.selector(&selector).range.clone().unwrap();
+    assert!(b.range_shapes(&range).is_empty());
+
+    // Default has already run in previews; the other mode has never attached.
+    let path = b.ability(&default).path.into();
+    assert_eq!(b.places.colliders(id, path).len(), 3);
+    assert!(b.switch_ability_mode(id, 1, false, false, false));
+    assert!(b.places.colliders(id, path).is_empty());
+    let path = b.ability(&skill).path.into();
+    let boxes = b.places.colliders(id, path);
+    assert!(!boxes.is_empty());
+    assert_eq!(boxes.len(), b.range_shapes(&range).len());
+    b.detach_ability(&skill);
+    assert_eq!(b.places.colliders(id, path), boxes);
+}
+
+#[test]
 fn an_aura_also_counts_the_boxes_of_the_selector_below_it() {
     let mut setup = input(&[("char_4045_heidi", 30, (3, 2), 1)]);
     let m = &mut setup.squad[0];

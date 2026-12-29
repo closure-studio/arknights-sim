@@ -73,15 +73,15 @@ fn hadiya_extends_the_period_without_losing_elapsed_time() {
         "ExtendAbilityCooldown",
         "_keepPassedTime",
     );
-    let (mut b, id, _, mut s) = owner();
-    let a = b.unit(id).attached[0].clone();
-    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).name = "S2Ability".into();
+    let (mut b, id, mut s) = deployed("char_394_hadiya", 1, 3);
+    let a = b.named_ability(id, "S2Ability").unwrap();
     b.change_cooldown(&a, Fp::from(20), true, false);
     b.ability_mut(&a).cooldown.update(Fp::from(2));
     let bb = b.boards.insert(Blackboard::default());
     assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
     assert_eq!(b.ability(&a).cooldown.period, Fp::from(20));
-    b.write(Some(&bb), "duration", V::Number(15.));
+    let extra = b.skill(id).board.number("extra.duration").unwrap();
+    b.write(Some(&bb), "duration", V::Number(extra));
     assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
     let timer = &b.ability(&a).cooldown;
     assert_eq!(

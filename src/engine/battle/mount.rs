@@ -134,24 +134,20 @@ impl BattleController {
         Err(())
     }
     /// TransformVector 2ED58E0/2ED61F8 includes socket and parent scales.
-    #[allow(dead_code, reason = "W3 x1 movement")]
     pub(crate) fn mount_vector(&self, aim: &Aim, v: [f32; 3]) -> Result<Option<[f32; 3]>, ()> {
         self.socket_vector(aim, v, true)
     }
     /// TransformDirection 2ED8C18: no scale, None only for an absent mount.
-    #[allow(dead_code, reason = "W3 x2 movement")]
     pub(crate) fn mount_direction(&self, aim: &Aim, v: [f32; 3]) -> Result<Option<[f32; 3]>, ()> {
         self.socket_vector(aim, v, false)
     }
     /// 2ED58B0: read the transform, not the projectile's mapPositionV3.
-    #[allow(dead_code, reason = "W3 x1 movement")]
     pub(crate) fn shot_world_position(&self, id: InstanceId) -> [f32; 3] {
         let (a, b) = self.stage().map.anchor();
         let [x, y, z] = self.shot(id).position;
         [x + a, y + b, z]
     }
     /// 2ED5EA0/2ED6904: tween writes world coordinates without movement rounding.
-    #[allow(dead_code, reason = "W3 x1 movement")]
     pub(crate) fn set_shot_world_position(&mut self, id: InstanceId, [x, y, z]: [f32; 3]) {
         let (a, b) = self.stage().map.anchor();
         self.shot_mut(id).position = [x - a, y - b, z];

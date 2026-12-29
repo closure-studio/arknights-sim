@@ -318,7 +318,6 @@ pub(crate) struct Ability {
 
 impl Ability {
     /// 3255744: a standard ability can have an empty list; never reacquire or deduplicate it.
-    #[allow(dead_code, reason = "W1 269")]
     pub(crate) fn locked_targets(&self) -> Option<&[ObjectPtr]> {
         self.meta.standard.then_some(&self.cast.targets)
     }
