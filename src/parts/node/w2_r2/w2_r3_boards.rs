@@ -67,7 +67,9 @@ fn rosmon_module_three_squad() {
     let spawn = list.node(0);
     let mut occupied = b.clone();
     let far = GridPosition { row: 3, col: 4 };
-    for (at, hatred) in [(GridPosition { row: 2, col: 3 }, 0), (far, 100)] {
+    let near = GridPosition { row: 2, col: 3 };
+    // 336FF60–336FF9C takes max(-hatred), even if the stronger enemy came first.
+    for at in [near, far, near] {
         let route = occupied.stage().routes.level[2].clone();
         let enemy = occupied
             .spawn_enemy(
@@ -80,10 +82,20 @@ fn rosmon_module_three_squad() {
             .unwrap();
         occupied.enemy_mut(enemy).place(at.center());
         occupied.update_current_tile(enemy, false);
-        occupied.set_hatred_offset(enemy, Fp::from(hatred));
+        if at == far {
+            occupied.set_hatred_offset(enemy, Fp::from(100));
+        }
     }
-    assert!(spawn.execute(&mut occupied, None, BUFF, &mut s));
-    assert_eq!(occupied.grid(occupied.tokens(host).next().unwrap()), far);
+    let [a, z] = *occupied.enemies_on(near) else {
+        panic!("expected two enemies on the nearer tile");
+    };
+    for (first, last, expected) in [(0, 200, far), (200, 0, far), (200, 300, near)] {
+        let mut check = occupied.clone();
+        check.set_hatred_offset(a, Fp::from(first));
+        check.set_hatred_offset(z, Fp::from(last));
+        assert!(spawn.execute(&mut check, None, BUFF, &mut s));
+        assert_eq!(check.grid(check.tokens(host).next().unwrap()), expected);
+    }
     assert_eq!(b.tokens(host).count(), 0);
     assert!(spawn.execute(&mut b, None, BUFF, &mut s));
     let token = b.tokens(host).next().unwrap();
