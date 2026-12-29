@@ -111,6 +111,8 @@ pub(super) struct ObjectManager {
     global_counter: u32,
     instances: Vec<BObject>,
     objects: Vec<InstanceId>,
+    /// ObjectManager.projectiles is an UnorderedArray, unlike the update queue.
+    pub(super) projectiles: Vec<InstanceId>,
     cached_list: Vec<InstanceId>,
     /// BattleController.m_physicObjects (+D0): the enemies in UNBALANCE, in the order in which they
     /// entered it (2B97920, 2B97D24). Nothing else registers.
@@ -168,6 +170,7 @@ impl ObjectManager {
             global_counter,
             instances: Vec::new(),
             objects: Vec::new(),
+            projectiles: Vec::new(),
             cached_list: Vec::new(),
             physic_objects: Vec::new(),
             tables: UnitTables::default(),
@@ -241,6 +244,9 @@ impl BattleController {
             .position(|&other| self.instance_uid(other) >= uid)
             .unwrap_or(objects.len());
         self.object_manager.objects.insert(index, id);
+        if self.is_projectile(id) {
+            self.object_manager.projectiles.push(id);
+        }
     }
 
     /// BattleController.UnregisterBObject (RVA 0x26D9F58) → ObjectManager.Unregister (RVA 0x29D6088).
@@ -251,6 +257,13 @@ impl BattleController {
         let objects = &mut self.object_manager.objects;
         if let Some(index) = objects.iter().position(|&other| other == id) {
             objects.remove(index);
+        }
+        if self.is_projectile(id) {
+            // 29D616C → 84E77D0 swaps the tail into this slot.
+            let shots = &mut self.object_manager.projectiles;
+            if let Some(i) = shots.iter().position(|&other| other == id) {
+                shots.swap_remove(i);
+            }
         }
     }
 
@@ -456,6 +469,10 @@ impl BattleController {
     pub(super) fn place_projectile(&mut self, id: InstanceId, shot: Projectile) {
         self.places.allocate(id, &shot.data.tree, &[], None, false);
         self.moved_colliders(id);
+        // Allocation registered the object before it had its content (29D6074).
+        if !self.in_none_state() {
+            self.object_manager.projectiles.push(id);
+        }
         self.object_manager.instances[id.0].content = Content::Projectile(Box::new(shot));
     }
     pub(crate) fn shot(&self, id: InstanceId) -> &Projectile {
@@ -474,7 +491,7 @@ impl BattleController {
         let content = &self.object_manager.instances[id.0].content;
         matches!(content, Content::Projectile(_))
     }
-    /// ObjectManager.projectiles, by UID.
+    /// Physics visits the registered objects in UID order, not projectile enumeration order.
     pub(super) fn projectile_ids(&self) -> Vec<InstanceId> {
         let manager = &self.object_manager;
         let ids = manager.objects.iter().copied();

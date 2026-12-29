@@ -112,9 +112,13 @@ impl BattleController {
     pub(crate) fn shot_target(&self, id: InstanceId) -> Option<InstanceId> {
         self.shot(id).trace.and_then(|trace| trace.lock(self))
     }
-    /// Every projectile that flies, in the order of its UID.
+    /// 2B17358, 308B96C → 8DB7CC0: enumerate from the last occupied slot down.
     pub(crate) fn shots(&self) -> Vec<ObjectPtr> {
-        let ids = self.projectile_ids();
-        ids.into_iter().map(|id| ObjectPtr::new(self, id)).collect()
+        self.object_manager
+            .projectiles
+            .iter()
+            .rev()
+            .map(|&id| ObjectPtr::new(self, id))
+            .collect()
     }
 }
