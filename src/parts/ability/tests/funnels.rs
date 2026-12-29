@@ -196,8 +196,15 @@ fn tmslot_remote_hits_use_the_first_launcher_of_the_same_name() {
     let key = "char_4236_tmslot";
     let from = (Character, key, "MultiFunnelRemoteAttack");
     let mut shipped = Shipped::open();
-    // Only the overload start effect is absent from the effect index.
-    crate::stage::prefab::shipped::silence(&mut shipped, "projectile_chr_tmslot_funnel_s2_1");
+    let first_shot = "projectile_chr_tmslot_funnel_s2_1";
+    if let Err(why) = shipped.projectile(first_shot) {
+        // Older indexes lack this overload effect; the attack below is not overloaded.
+        assert!(
+            why.to_string().contains("tmslot_skill_02_start_overload"),
+            "{why}"
+        );
+        crate::stage::prefab::shipped::silence(&mut shipped, first_shot);
+    }
     for (by_name, alias, missing_delta, second) in [
         (1, None, false, 0.2),
         (1, Some("S2Funnel_1"), false, 0.35),
