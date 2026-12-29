@@ -607,8 +607,8 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
 }
 
 #[test]
-fn active_buffs_outlive_the_cast_and_are_removed_before_the_timer_is_cleared() {
-    // D10: attack.rs:604 used to clear the timer before removing the buffs.
+fn active_buffs_stop_at_once_but_finish_after_the_cooldown_resets() {
+    // 303B768 marks the buffs; 274DA1C finishes them at the next sweep.
     let (mut b, id) = owner();
     let class = ability_buff::ActiveBuff {
         base: easy(),
@@ -632,16 +632,20 @@ fn active_buffs_outlive_the_cast_and_are_removed_before_the_timer_is_cleared() {
     let heard = Arc::new(Mutex::new(0));
     let count = heard.clone();
     let listener: Listener = Arc::new(move |b, _| {
-        assert!(!b.ability(&me).cooldown.ready());
+        assert!(b.ability(&me).cooldown.ready());
         *count.lock().unwrap() += 1;
     });
     b.unit_mut(id)
         .events
         .listen(UnitEvent::BuffFinish, false, &listener);
+    assert!(!b.ability(&a).cooldown.ready());
     b.stop_affect(&a);
-    assert_eq!(*heard.lock().unwrap(), 2);
+    assert_eq!(*heard.lock().unwrap(), 0);
     assert!(b.ready(&a));
+    assert!(!keys(&b, id).contains(&"short"));
     assert!(!keys(&b, id).contains(&"long"));
+    run_for(&mut b, 1);
+    assert_eq!(*heard.lock().unwrap(), 2);
 }
 
 pub(super) fn basic() -> BasicAttack {
