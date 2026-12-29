@@ -56,7 +56,7 @@ pub(super) fn lets_out(battle: &BattleController, id: InstanceId, next: i32) -> 
 }
 
 // PlayMoveAnim 2B82258; get_moveSpdTotalScale divides the current value by the raw one (2B7D5C4).
-fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
+pub(super) fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
     let slow = crate::engine::ability::anim_slow_down(b, id);
     if hanging || !b.has_clip(id, "Move") {
         b.play_at_speed(id, "Idle", slow);
