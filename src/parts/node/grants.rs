@@ -40,9 +40,101 @@ impl Grant {
         parent: Option<BuffId>,
     ) {
         let child = b.create_buff((to, source.into()), &self.data, board, ability, None);
+        self.link(b, child, parent);
+    }
+    fn link(&self, b: &mut BattleController, child: Option<BuffId>, parent: Option<BuffId>) {
         if let (Some(child), Some(parent), Some(ends)) = (child, parent, self.ends) {
             b.derive(child, parent, ends);
         }
+    }
+}
+
+#[derive(Debug)]
+struct Override {
+    owner: Target,
+    grant: Grant,
+    key: Option<String>,
+    fallback: String,
+    index: Arc<crate::parts::effect::Index>,
+}
+impl Override {
+    fn effect<'a>(key: Option<&'a str>, bb: &'a Blackboard, fallback: &'a str) -> &'a str {
+        key.or_else(|| bb.text("effect"))
+            .filter(|k| !k.is_empty())
+            .unwrap_or(fallback)
+    }
+}
+
+pub(in crate::parts) fn override_effect(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if n.bool("_hookEffectBySkinId")? {
+        return Err(n.reject(
+            "_hookEffectBySkinId",
+            Abilities("require an effect without a skin-id replacement"),
+        ));
+    }
+    n.ignore(Unused::Native, &["_skinIdBlackboardKey"]);
+    let owner = target(n, "_buffOwner")?;
+    let buff = n.get("_buff")?.object()?;
+    let grant = Grant {
+        data: new_buff(n, buff, owner, site)?,
+        ends: derived(n)?,
+    };
+    let key = optional_key(n, "_effectKey")?;
+    let template = grant.data.template.as_deref().unwrap();
+    let fallback = site.t.raw[template]["effectKey"]
+        .as_str()
+        .unwrap_or_default();
+    let request = Override::effect(key.as_deref(), site.board, fallback);
+    let index = super::damage::effect_index(
+        n,
+        site,
+        request,
+        if key.is_some() {
+            "_effectKey"
+        } else {
+            "blackboard[effect]"
+        },
+    )?;
+    Ok(Box::new(Override {
+        owner,
+        grant,
+        key,
+        fallback: fallback.into(),
+        index,
+    }))
+}
+impl ActionNode for Override {
+    fn allowed_source(&self) -> SourceType {
+        crate::engine::action::BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((owner, parent)) = b.action_target(s, self.owner).zip(s.buff) else {
+            return false;
+        };
+        let bb = b.board(board);
+        // 31B224C / 2BEE450: resolve the override before joining the child's board.
+        let key = Self::effect(self.key.as_deref(), bb, &self.fallback);
+        let effect = (!key.is_empty()).then(|| (Arc::from(key), self.index.clone()));
+        let copy = self.grant.data.join(bb);
+        let source = b.action_target(s, Target::BuffSource);
+        let ability = b.buff_ability(parent);
+        let child = b.create_buff_with_effect(
+            (owner, source),
+            &self.grant.data,
+            copy,
+            ability.as_ref(),
+            None,
+            effect,
+        );
+        self.grant.link(b, child, s.buff);
+        true
     }
 }
 

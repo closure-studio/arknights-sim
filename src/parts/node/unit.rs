@@ -57,6 +57,88 @@ impl ActionNode for OnCharacter {
     }
 }
 
+#[derive(Debug)]
+enum TerrainAction {
+    Route(ActionTargetType, MotionMode),
+    DeathPollution(ActionTargetType, f32),
+}
+
+pub(in crate::parts) fn route_motion(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mode = one_of(
+        n,
+        "_motionMode",
+        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+        Data("require WALK or FLY"),
+    )?;
+    if site
+        .board
+        .int("motion")
+        .is_some_and(|v| !matches!(v, 0 | 1))
+    {
+        return Err(n.reject("blackboard[motion]", Data("require WALK (0) or FLY (1)")));
+    }
+    Ok(Box::new(TerrainAction::Route(target(n, "_target")?, mode)))
+}
+
+pub(in crate::parts) fn death_pollution(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(TerrainAction::DeathPollution(
+        target(n, "_sourceType")?,
+        n.float("_rangeRadius")?,
+    )))
+}
+
+impl ActionNode for TerrainAction {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        match *self {
+            Self::Route(target, mode) => {
+                let Some(enemy) = b.action_target(s, target).filter(|&id| b.is_enemy(id)) else {
+                    return false;
+                };
+                let mode = match b.board(board).int("motion") {
+                    None => mode,
+                    Some(0) => MotionMode::Walk,
+                    Some(1) => MotionMode::Fly,
+                    _ => return false,
+                };
+                // 335D6C8 reissues the path change even for the same mode.
+                b.change_path(enemy, mode);
+            }
+            Self::DeathPollution(source, radius) => {
+                if b.env(crate::parts::env::pollute::POLLUTED).is_none() {
+                    return false;
+                }
+                let Some(id) = b.action_target(s, source) else {
+                    return false;
+                };
+                let bb = b.board(board);
+                let by = bb.int("extra_value").unwrap_or(0);
+                if let Some(at) = b.root_tile(id).filter(|&at| b.is_water(at)) {
+                    b.pollute_slowly(at, by);
+                } else {
+                    b.pollute_around(id, bb.number("range_radius").unwrap_or(radius), by);
+                }
+            }
+        }
+        true
+    }
+}
+
 /// The entry that Knockback reads (327A4BC).
 const FORCE: &str = "force";
 

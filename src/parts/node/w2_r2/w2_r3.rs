@@ -6,6 +6,69 @@ mod grants;
 mod hits;
 
 #[test]
+fn fthlgj_changes_the_route_and_an_explicit_board_mode_overrides_flight() {
+    use crate::stage::map::MotionMode::{Fly, Walk};
+    let (key, e) = ("enemy_fthlgj[passive_m2]", Event::BuffStart);
+    let loaded = read(key, e, &[], |l| only(l, 1)).unwrap();
+    let list = loaded[key].lists[&e].clone();
+    let (mut b, op, _) = edited_neighbours(|r| r.templates.extend(loaded));
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    assert_eq!(b.enemy(enemy).path, Walk);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, enemy, enemy, key, Blackboard::default()));
+    assert_eq!(b.enemy(enemy).path, Fly);
+    let mut bb = Blackboard::default();
+    bb.put("motion", V::Number(0.));
+    let board = b.boards.insert(bb);
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(b.enemy(enemy).path, Walk);
+    s.buff = Some(attach(&mut b, op, op, key, Blackboard::default()));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    reject(key, e, "_motionMode", |l| {
+        only(l, 1);
+        l[0]["_motionMode"] = json!("OTHER")
+    });
+}
+
+#[test]
+fn override_effect_uses_the_parent_board_and_releases_the_child_effect() {
+    use crate::engine::By;
+    let (key, e) = ("override_effect", Event::BuffStart);
+    let loaded = read(key, e, &["empty"], |_| {}).unwrap();
+    let (base, owner, from) = edited_neighbours(|r| r.templates.extend(loaded));
+    let effect = "sensi_skill_02_emoji_01";
+    for enabled in [true, false] {
+        let mut b = base.clone();
+        let mut bb = Blackboard::default();
+        if enabled {
+            bb.put("effect", V::String(effect.into()));
+        }
+        attach(&mut b, owner, from, key, bb);
+        let child = b
+            .enabled_buffs(owner, "buff_effect", By::Only(Some(from)))
+            .next()
+            .unwrap();
+        assert_eq!(b.unit(owner).buffs.effects.contains_key(effect), enabled);
+        b.remove_buff(child);
+        b.finish_buffs(owner);
+        assert!(b.unit(owner).buffs.effects.is_empty());
+    }
+    let err = read(key, e, &["empty"], |l| {
+        l[0]["_effectKey"] = json!("not_indexed")
+    })
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        err.contains("_effectKey") && err.contains("effect_index.json"),
+        "{err}"
+    );
+    reject(key, e, "_hookEffectBySkinId", |l| {
+        l[0]["_hookEffectBySkinId"] = json!(true)
+    });
+}
+
+#[test]
 fn lemuen_trait_detaches_and_reattaches_once() {
     let key = "lemuen_mode_default";
     let loaded = crate::parts::node::w2_tests::templates(&[key], &Blackboard::default()).unwrap();
