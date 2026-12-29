@@ -228,11 +228,11 @@ impl AnimationPlan {
                         if hook.excluded.contains(from) {
                             continue;
                         }
-                        let mounts = self
-                            .mounts
-                            .get(from.as_str())
-                            .map_or(&[][..], Vec::as_slice);
-                        clips.check(f, to, mounts);
+                        let mounts = self.mounts.get(from.as_str());
+                        // 26B2A14-50: a key that is mapped to itself plays as without a pair, even if it has no clip.
+                        if from != to || mounts.is_some() {
+                            clips.check(f, to, mounts.map_or(&[][..], Vec::as_slice));
+                        }
                         used.insert(to.as_str());
                     }
                     // Overwriting also exposes keys which used to be replaced.
@@ -1831,6 +1831,8 @@ fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
             .to_string()
             .contains("missing.duration")
     );
+    plan.changes[0].pairs[0][0] = "missing".into();
+    check(&plan).unwrap();
     plan.changes.clear();
     plan.emitted.insert("new".into());
     plan.mounts.insert("new".into(), vec![]);

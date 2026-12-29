@@ -378,16 +378,10 @@ impl BattleController {
         let (to, direction, last) = (u.face_to, u.direction, u.mode);
         let dummy = u.dummy;
         if !initial {
-            if let Some(refusal) = u
-                .combat
-                .modes
-                .get(next)
-                .and_then(|mode| mode.refusal.as_ref())
-            {
-                self.refuse_mode(id, next, refusal.clone());
+            if !self.usable_mode(id, next) {
                 return false;
             }
-            let old = u.modes[u.mode].clone();
+            let old = self.unit(id).modes[last].clone();
             for a in old.regular() {
                 self.detach_ability(a);
             }

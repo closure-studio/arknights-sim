@@ -337,6 +337,10 @@ impl Loader<'_> {
         let (talents, combat) = Talents::read(self, m, parameters, &plan, &parts, &reaches, reach)?;
         let place = format!("squad[{}].default", m.card);
         executes(log, &combat, plan.default_mode, &place, file)?;
+        if let Ok(mode) = usize::try_from(plan.ranges.index) {
+            let place = format!("squad[{}].skill._rangeIdModeIndex", m.card);
+            executes(log, &combat, mode, &place, file)?;
+        }
         // Lerp 434E990 takes them from the lower frame, and ApplyDelta 434E7C4 none from the trust.
         let ((_, immunities), ..) = bracket(&row.frames, m.level);
         let mut panel = panel(a);

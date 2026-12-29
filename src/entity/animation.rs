@@ -282,6 +282,7 @@ pub(crate) struct Playback {
     pub elapsed: f32,
     /// 270395C: cumulative time from which the baked pose and event clock are sampled.
     pub loop_time: f32,
+    pub delta: f32,
     pub next: usize,
     pub queued: Option<Arc<Animation>>,
     /// Until the first clip with both faces, turning would need an unexported track.
@@ -319,7 +320,10 @@ impl Playback {
             self.elapsed
         };
         let past = self.face.markers.partition_point(|(t, _)| *t < before);
-        self.next = if continuing && sync.is_none() {
+        // OnSyncAnimationState calls _UpdateBakedData before the forced zero-delta update (2705D64).
+        self.next = if self.clip.looping && self.face.duration > 0. && self.elapsed < self.delta {
+            0
+        } else if continuing && sync.is_none() {
             self.next.max(past)
         } else {
             past
@@ -347,7 +351,7 @@ impl Playback {
     pub fn advance(&mut self, dt: Fp) {
         let step = dt.as_float() * self.speed;
         // 27038E8–3914: m_currentDelta uses the previous time, not the speed.
-        let delta = self.elapsed * dt.as_float();
+        self.delta = self.elapsed * dt.as_float();
         self.elapsed += step;
         if self.clip.looping {
             self.loop_time += step;
@@ -355,7 +359,7 @@ impl Playback {
             if length != Fp::from(0) {
                 // 2704100–4168: wrap before checking events, even at equality.
                 let time = self.loop_time % length.as_float();
-                if Fp::from_float(self.elapsed) > length || time < delta {
+                if Fp::from_float(self.elapsed) > length || time < self.delta {
                     self.next = 0;
                 }
                 self.elapsed = time;

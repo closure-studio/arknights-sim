@@ -5,6 +5,7 @@ pub(crate) mod aura;
 pub(crate) mod bounce;
 pub(crate) mod class;
 pub(crate) mod extra;
+pub(crate) mod funnel;
 pub(crate) mod hit;
 pub(crate) mod movement;
 pub(crate) mod pull;

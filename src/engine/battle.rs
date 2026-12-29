@@ -739,6 +739,17 @@ impl BattleController {
         Ok(self.switch_ability_mode(id, mode, false, false, false))
     }
 
+    /// Whether `mode` was read at load. A refused one has neither ranges nor abilities and must not pass for an empty
+    /// mode: entering it or reading its range ends the battle with the reason.
+    pub(crate) fn usable_mode(&mut self, id: InstanceId, mode: usize) -> bool {
+        let spec = self.unit(id).combat.modes.get(mode);
+        let Some(cause) = spec.and_then(|spec| spec.refusal.clone()) else {
+            return true;
+        };
+        self.refuse_mode(id, mode, cause);
+        false
+    }
+
     pub(crate) fn refuse_mode(
         &mut self,
         id: InstanceId,

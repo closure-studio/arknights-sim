@@ -821,8 +821,6 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
     passive(r)?;
-    // Only a MultiFunnelRemoteAttack and its projectiles ask for it (30F6BEC).
-    r.flags(Abilities, &[("_useFunnelSearchNameAsDataKey", 0)]);
     for key in ["init_atk_scale", "delta_atk_scale", "max_atk_scale"] {
         r.check_fp_override(key)?;
     }
@@ -831,6 +829,7 @@ pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
         delta: r.fp_number("_deltaAtkScale")?,
         most: r.fp_number("_maxAtkScale")?,
         stacks: r.whole("_maxStackCnt")?,
+        by_name: r.truth("_useFunnelSearchNameAsDataKey")?,
         volley: r.truth("_normalAttackMultiFunnelsButSingleAbility")?,
     }))
 }
@@ -1933,6 +1932,42 @@ pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
     // a node that no part is registered for.
     r.ignore(Unused::Native, &["_useExtraActiveCntAbility"]);
     Ok(Arc::new(funnel::Funnels(shooter(r, Ok(ranged::Plain))?)))
+}
+pub(in crate::parts) fn remote(r: &mut Row<'_>) -> Result<Class> {
+    r.flags(
+        Abilities,
+        &[
+            ("_useExtraActiveCntAbility", 0),
+            ("_alwaysUseFunnelSelector", 0),
+        ],
+    );
+    r.add_children("_funnelActions")?;
+    Ok(Arc::new(funnel::remote::Remote {
+        base: funnel::Funnels(shooter(r, Ok(ranged::Plain))?),
+    }))
+}
+/// 3126650 / 3127048: only create, pause and release effects; no random selection.
+pub(in crate::parts) fn funnel_effect(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_useIdleBackEffect",
+            "_idleEffect",
+            "_idleBackEffect",
+            "_disappearEffect",
+            "_appearEffect",
+            "_useOverloadEffect",
+            "_setActiveFalseWhenPause",
+            "_overloadIdleEffect",
+        ],
+    );
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+/// 313F4F4 only plays the configured sound at the owner's position.
+pub(in crate::parts) fn audio_event(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.event("_triggerEvent")?;
+    r.ignore(Unused::Battle, &["_audioSubSignal", "_onlyRunOnce"]);
+    Ok(Arc::new(effect::Shown { random: 0 }))
 }
 pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(run::Emitter {

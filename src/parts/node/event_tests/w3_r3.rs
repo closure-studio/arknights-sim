@@ -45,6 +45,54 @@ pub(super) fn deployed(key: &str, skill: i32, row: i32) -> (Battle, InstanceId, 
 }
 
 #[test]
+fn x81_cetsyr_records_the_buff_owners_hp_and_max_on_the_event_board() {
+    let start = &template("cetsyr_s_3[record_cur_hp_ratio]")["eventToActions"]["ON_BUFF_START"];
+    let (mut b, id, other, mut s) = owner();
+    s.source = Some(other);
+    b.unit_mut(id).overwrite(Attribute::MaxHp, Fp::from(1000));
+    b.unit_mut(id).hp = Fp::from(375);
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "hp_ratio_offset", V::Number(0.125));
+    for (i, key, expected) in [(1, "record_cur_hp", 375.), (4, "record_cur_maxhp", 1000.)] {
+        let record = checked_node(start[i].clone(), "_recordType");
+        assert!(b.run_actions(&record, Some(&h), BUFF, &mut s));
+        assert_eq!(b.board(Some(&h)).number(key), Some(expected));
+        let mut missing = s.clone();
+        missing.buff = None;
+        b.write(Some(&h), key, V::Number(-1.));
+        assert!(!b.run_actions(&record, Some(&h), BUFF, &mut missing));
+        assert_eq!(b.board(Some(&h)).number(key), Some(-1.));
+    }
+}
+
+#[test]
+fn x81_offsets_after_clamping_and_still_reads_a_dead_unit() {
+    let mut raw = row("enemy_mandra_resummon_stone_skin", "RecordCurrentHpRatio");
+    let ratio = checked_node(raw.clone(), "_needOffset");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "hp_ratio_offset", V::Number(0.125));
+    b.unit_mut(id).hp = b.unit(id).max_hp() / Fp::from(2);
+    assert!(b.run_actions(&ratio, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number("hp_ratio"), Some(0.625));
+    b.unit_mut(id).hp = b.unit(id).max_hp() * Fp::from(2);
+    assert!(b.run_actions(&ratio, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number("hp_ratio"), Some(1.125));
+    b.unit_mut(id).hp = Fp::from(0);
+    raw["_recordType"] = json!("hp");
+    let hp = checked_node(raw.clone(), "_ownerType");
+    assert!(b.run_actions(&hp, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).number("hp_ratio"), Some(0.125));
+    b.unit_mut(id).hp = Fp::from(1) + Fp::from_raw(1);
+    b.write(Some(&h), "hp_ratio_offset", V::Number(-1.));
+    assert!(b.run_actions(&hp, Some(&h), BUFF, &mut s));
+    assert_eq!(b.fp(Some(&h), "hp_ratio", 0.), Fp::from_raw(1));
+    raw["_recordKey"] = Value::Null;
+    let empty = checked_node(raw, "_recordKey");
+    assert!(b.run_actions(&empty, None, BUFF, &mut s));
+}
+
+#[test]
 fn chen3_only_changes_type_for_a_strict_damage_advantage() {
     let key = "common_weak_damage_buff";
     let branch = &template(key)["eventToActions"]["ON_CALCULATE_DAMAGE"][1]["_succeedNodes"][1];

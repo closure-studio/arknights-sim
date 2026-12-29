@@ -196,7 +196,13 @@ impl ActionNode for Node {
             _ if !b.has_skill(id) => return false,
             Action::Duration(types) => return types.contains(&b.skill(id).duration_type),
             Action::Pending => b.skill_mut(id).state.pending_appear = true,
-            Action::Range(mode) => b.skill_mut(id).ranges.index = *mode,
+            Action::Range(mode) => {
+                // `attack_contains` reads the range of this mode and has no way to report one that was refused.
+                if usize::try_from(*mode).is_ok_and(|mode| !b.usable_mode(id, mode)) {
+                    return false;
+                }
+                b.skill_mut(id).ranges.index = *mode;
+            }
             Action::Free(value) => b.skill_mut(id).state.free = *value,
             // 32AD8B0: only a cast skill has the manual-only latch.
             Action::Manual(_) if !b.skill(id).fields.cast => return false,

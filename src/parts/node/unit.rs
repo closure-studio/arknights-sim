@@ -628,6 +628,9 @@ impl ActionNode for ModifyRange {
             .specified
             .map(|n| n as usize)
             .or_else(|| self.current.then(|| b.unit(from).mode_index()));
+        if mode.is_some_and(|mode| !b.usable_mode(from, mode)) {
+            return false;
+        }
         let key = if let Some(mode) = mode {
             b.unit(from)
                 .modes
@@ -639,6 +642,9 @@ impl ActionNode for ModifyRange {
             b.character_data(from).base_range.clone()
         };
         for &idx in &self.modes {
+            if !b.usable_mode(to, idx as usize) {
+                return false;
+            }
             let Some(m) = b.unit(to).modes.get(idx as usize) else {
                 continue;
             };

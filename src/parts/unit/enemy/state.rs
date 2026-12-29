@@ -141,21 +141,23 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B95590: no Stun clip means Stop.
         EnemyState::Stun => {
             if battle.play_state_clip(id, "Stun", false).is_none() {
-                battle.unit_mut(id).playback = None;
+                battle.unit_mut(id).stop_animation();
             }
         }
         // 2B95894.
         EnemyState::Palsy => {
             if battle.unit(id).has(Flag::Palsying) {
                 // Stop 2B959B0.
-                battle.unit_mut(id).playback = None;
+                battle.unit_mut(id).stop_animation();
                 battle.raise(BuffEvent::TriggerPalsy, id, Layer::default());
             } else {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
         }
-        // 2B96310.
+        // 2B96400–47C.
         EnemyState::Frozen => {
+            let enemy = battle.enemy_mut(id);
+            enemy.frozen_animation = enemy.unit.stop_animation();
             tell(battle, id, UnitEvent::Frozen(true));
             battle.give_flags(id, Provider::State, flags(state), true);
         }
@@ -171,11 +173,22 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             // RAISE_HEIGHT_OFFSET 2B97490.
             battle.raise_height(id, 0.65);
         }
-        // 2B9783C. What it plays is for the eye. Its event 276DF94 finishes some for an action only.
+        // 2B9783C.
         EnemyState::Unbalance => {
             battle.release_block(id);
             battle.give_flags(id, Provider::State, flags(state), true);
             battle.register_physics(id);
+            // 2B979D0 → 2B8B0D8 / 2BA5A98: replace the interrupted attack before notifying buffs.
+            let key = if battle.unit(id).class.is_football() {
+                if battle.enemy(id).forced.velocity.0 < 0. {
+                    "MoveLeft"
+                } else {
+                    "MoveRight"
+                }
+            } else {
+                "Default"
+            };
+            battle.play_at_speed(id, key, 1.);
             battle.protect_unbalance(id);
             battle.raise(BuffEvent::EnterUnbalancedState, id, Layer::default());
         }
@@ -226,7 +239,7 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             battle.reset_physics(id);
             battle.release_block(id);
             // Stop 2B98B28.
-            battle.unit_mut(id).playback = None;
+            battle.unit_mut(id).stop_animation();
         }
         // 2B99970. Its object is off once the graphic has faded.
         EnemyState::Disappear => {
@@ -271,6 +284,10 @@ pub(super) fn leave(battle: &mut BattleController, id: InstanceId) {
         // 2B96670.
         EnemyState::Frozen => {
             tell(battle, id, UnitEvent::Frozen(false));
+            // 2B967BC: replay without forcing the baked timeline to restart.
+            if let Some((key, speed)) = battle.enemy_mut(id).frozen_animation.take() {
+                battle.play_at_speed(id, &key, speed);
+            }
             battle.give_flags(id, Provider::State, flags(state), false);
         }
         // 2B99B5C.

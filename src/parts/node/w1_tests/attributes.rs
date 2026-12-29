@@ -104,6 +104,36 @@ fn blocked_count_is_not_volume_or_block_capacity() {
 }
 
 #[test]
+fn a_funnel_mark_checks_the_source_mode_and_the_layer() {
+    let raw = row("tmslot_s_2[mark]", "CheckEntityInAttackRange");
+    rejects(raw.clone(), "_useSourceHost", json!(true));
+    rejects(raw.clone(), "_useOverlap", json!(false));
+    let check = load(&[raw]).unwrap();
+    let (mut b, id, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = b
+        .add_buff(
+            enemy,
+            Some(id),
+            crate::engine::Buff {
+                key: "tmslot_s_2[mark]".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    let (x, y) = b.grid(id).center();
+    b.set_position(enemy, (x + 0.1, y));
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    b.unit_mut(enemy).map_layer = crate::engine::PlayerSide::SideB;
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    b.unit_mut(enemy).map_layer = b.unit(id).map_layer;
+    b.set_position(enemy, (x + 5., y));
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+}
+
+#[test]
 fn enemy_search_rechecks_tiles_radius_and_excluded_buffs_before_reporting_the_count() {
     let (mut b, id, mut s) = owner();
     let enemy = moving_enemy(&mut b);
