@@ -190,7 +190,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         "excel/enemy_handbook_table.json": handbook,
         LEVEL: read(LEVEL), HEIGHTS: {LEVEL_ID: shipped(HEIGHTS, LEVEL_ID)},
         DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
-        MISC: {"levelScenePairs": {}, "tileTypeDict": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle", "palsyLimitedStackCnt": 2}},
+        MISC: {"levelScenePairs": {}, "tileTypeDict": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle", "defaultDozeAnimPlaybackSpeed": 0.65, "palsyLimitedStackCnt": 2}},
         SCRIPTS: read(SCRIPTS), CHARS: {}, "excel/token_table.json": {}, FORMS: {}, SKILLS: {},
         MODULES: {"equipDict": {}}, MODULE_LEVELS: {},
         TEMPLATES: templates,
