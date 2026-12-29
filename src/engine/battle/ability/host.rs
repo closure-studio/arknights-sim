@@ -225,8 +225,10 @@ impl BattleController {
         if !self.has_combat(id) {
             return None;
         }
-        let blocked = self.blocked_by(id);
-        blocked.into_iter().find(|&target| self.alive(target))
+        // BlockManager.TryGetCombatTarget 2BB2CE4–CF8 does not release a skipped enemy.
+        self.blocked_by(id)
+            .into_iter()
+            .find(|&target| self.alive(target) && !self.unit(target).invincible())
     }
     fn in_channel(&self, id: InstanceId, kind: Channel) -> bool {
         let state = match kind {

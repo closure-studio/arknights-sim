@@ -1770,6 +1770,18 @@ fn blocking_operator() -> (BattleController, InstanceId, AbilityRef) {
 }
 
 #[test]
+fn combat_skips_an_invincible_blockee_without_unblocking_it() {
+    use crate::entity::{Flag, Provider};
+    let (mut b, id, _) = blocking_operator();
+    let first = b.combat_target(id).unwrap();
+    b.give_flags(first, Provider::State, &[Flag::Invincible], true);
+    assert_eq!(b.combat_target(id), None);
+    assert_eq!(b.blocked_by(id), [first]);
+    b.give_flags(first, Provider::State, &[Flag::Invincible], false);
+    assert_eq!(b.combat_target(id), Some(first));
+}
+
+#[test]
 fn combat_veto_does_not_wait_for_the_interrupted_attack_to_escape() {
     let (mut b, id, combat) = blocking_operator();
     let mut attack = animated();
