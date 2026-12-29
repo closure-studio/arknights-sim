@@ -73,6 +73,49 @@ impl ActionNode for IfNot {
     }
 }
 
+#[derive(Debug)]
+struct AlwaysExecute {
+    groups: Vec<ActionList>,
+    require_all: bool,
+}
+
+pub(in crate::parts) fn always_execute(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mut site = site.nested(false);
+    let groups = crate::read::every(
+        o.get("_nodes")?
+            .indexed()?
+            .map(|group| list(group, &mut site)),
+    )?;
+    Ok(Box::new(AlwaysExecute {
+        groups,
+        require_all: o.bool("_failWhenOneFail")?,
+    }))
+}
+
+impl ActionNode for AlwaysExecute {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        // 32E28E8: even when failure matters, it never skips the later lists.
+        let mut passed = true;
+        for group in &self.groups {
+            passed &= b.run_actions(group, board, source, s);
+        }
+        passed || !self.require_all
+    }
+}
+
 /// IfElse 32E3520.
 #[derive(Debug)]
 struct IfElse {

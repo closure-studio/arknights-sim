@@ -15,6 +15,12 @@ type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
 enum Condition {
+    Motion(Target, bool),
+    Linked(Target, Target),
+    EnemyLevel(Target, i32),
+    Born(Target),
+    ModifierTarget(crate::engine::TargetType),
+    RootHeight(Target, bool),
     Dice(String),
     Flag(Target, Flag, bool),
     AnyFlag(Target, Vec<i32>),
@@ -75,6 +81,18 @@ enum Condition {
 enum Threshold {
     Source(Target),
     Board(String, f32),
+}
+
+pub(in crate::parts) fn motion(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Motion(
+        target(o, "_targetType")?,
+        one_of(
+            o,
+            "_mode",
+            &[("WALK", true), ("FLY", false)],
+            Data("require a motion mode"),
+        )?,
+    )))
 }
 
 pub(in crate::parts) fn dice(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -163,15 +181,74 @@ pub(in crate::parts) fn side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     )))
 }
 
+pub(in crate::parts) fn linked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Linked(
+        target(o, "_hostType")?,
+        target(o, "_tokenType")?,
+    )))
+}
+
+pub(in crate::parts) fn level(o: &mut Object<'_>, mask: bool) -> Node {
+    let levels = &[
+        ("NORMAL", 1),
+        ("ELITE", 2),
+        ("BOSS", 4),
+        ("NONE", 0),
+        ("ELITE_AND_NORMAL", 3),
+        ("ELITE_AND_BOSS", 6),
+        ("ALL", 7),
+    ];
+    let (field, values) = if mask {
+        ("_targetLevelMask", &levels[..])
+    } else {
+        ("_targetLevelType", &levels[..3])
+    };
+    Ok(Box::new(Condition::EnemyLevel(
+        target(o, "_targetType")?,
+        one_of(o, field, values, Data("require an enemy level or its mask"))?,
+    )))
+}
+
+pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Born(target(o, "_ownerType")?)))
+}
+
+pub(in crate::parts) fn modifier_target(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::engine::TargetType::*;
+    Ok(Box::new(Condition::ModifierTarget(one_of(
+        o,
+        "_modifierTargetType",
+        &[
+            ("HP", Hp),
+            ("SP", Sp),
+            ("EP", Ep),
+            ("COST", Cost),
+            ("LIFE_POINT", LifePoint),
+        ],
+        Data("require HP, SP, EP, COST or LIFE_POINT"),
+    )?)))
+}
+
+fn highland(o: &mut Object<'_>) -> Result<bool> {
+    one_of(
+        o,
+        "_heightType",
+        &[("HIGHLAND", true), ("LOWLAND", false)],
+        Data("require a tile height"),
+    )
+}
+
+pub(in crate::parts) fn root_height(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RootHeight(
+        target(o, "_targetType")?,
+        highland(o)?,
+    )))
+}
+
 pub(in crate::parts) fn height(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Height(
         target(o, "_targetType")?,
-        one_of(
-            o,
-            "_heightType",
-            &[("HIGHLAND", true), ("LOWLAND", false)],
-            Data("require a tile height"),
-        )?,
+        highland(o)?,
         o.bool("_isUnset")?,
     )))
 }
@@ -492,7 +569,11 @@ impl ActionNode for Condition {
     fn allowed_source(&self) -> SourceType {
         match self {
             Self::Height(..) => BUFF | crate::engine::action::FROM_ABILITY,
-            Self::SkillIndex(..) | Self::HasSp(..) | Self::AttackState(..) => BUFF,
+            Self::Linked(..)
+            | Self::Born(..)
+            | Self::SkillIndex(..)
+            | Self::HasSp(..)
+            | Self::AttackState(..) => BUFF,
             _ => ALL,
         }
     }
@@ -506,6 +587,35 @@ impl ActionNode for Condition {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32F2EF8 / 27AFDEC: on_ground applies the two overrides only to enemies.
+            Self::Motion(who, walk) => b.action_target(s, *who).is_some_and(|id| {
+                let flags = &b.unit(id).attributes.flags;
+                let grounded = flags.is_ground_bound() || (!flags.levitates() && b.on_ground(id));
+                grounded == *walk
+            }),
+            // 32CAC0C / 2BF823C: both links must exist; only one has to match a card.
+            Self::Linked(host, token) => {
+                let (Some(h), Some(t)) = (b.operator(s, *host), b.operator(s, *token)) else {
+                    return false;
+                };
+                let (a, c) = (b.character_data(h).linked, b.character_data(t).linked);
+                a != 0 && c != 0 && (c == b.character(h).card_uid || a == b.character(t).card_uid)
+            }
+            // 32E01C8 / 32DFF6C: a single level is a one-bit mask.
+            Self::EnemyLevel(who, mask) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && mask & (1 << b.enemy(id).level_type) != 0),
+            // 32F222C / 2B7B184: the committed state, not the requested one.
+            Self::Born(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && b.enemy(id).state() == Some(EnemyState::Born)),
+            // 3278F40 does not test cancellation or the sign of the change.
+            Self::ModifierTarget(kind) => s.modifier.target_type() == *kind,
+            // 32F850C accepts enemies as well as characters.
+            Self::RootHeight(who, high) => b
+                .action_target(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .is_some_and(|at| b.tile(at).highland == *high),
             // 32859B4, 29CEA88, 3B38F08.
             Self::Dice(key) => b.dice(b.fp(board, key, 0.).as_float()),
             // 32CE9E4: not Unit.stunned(), which also tests STUNNED_NO_AMPLIFY_DAMAGE.

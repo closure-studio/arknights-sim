@@ -12,6 +12,8 @@ pub(super) mod deck;
 pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
+#[cfg(test)]
+mod event_tests;
 pub(super) mod finish;
 #[cfg(test)]
 mod fire_tests;

@@ -11,6 +11,7 @@ use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 
 #[derive(Debug)]
 enum Live {
+    Timeline(String, bool),
     Prd(String, String, String),
     Cost(String, bool, [bool; 3]),
     Progress(Target, String, [bool; 3]),
@@ -47,6 +48,14 @@ enum Operation {
 }
 
 type Node = Result<Box<dyn ActionNode>>;
+pub(in crate::parts) fn timeline(o: &mut Object<'_>, start: bool) -> Node {
+    let key = super::optional_key(o, "_timelineKey")?.unwrap_or_default();
+    Ok(Box::new(Live::Timeline(
+        format!("dynamic_var@{key}"),
+        start,
+    )))
+}
+
 pub(in crate::parts) fn prd(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::Prd(
         o.string("_probKey")?.into(),
@@ -222,6 +231,18 @@ impl ActionNode for Live {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32E57AC / 32E2D84 / 4352A90: EnsureBool creates a missing zero even on failure.
+            Self::Timeline(key, start) => {
+                if *start {
+                    b.write(board, key, Number(1.));
+                    return true;
+                }
+                let active = b.board(board).truth(key);
+                if active != Some(false) {
+                    b.write(board, key, Number(0.));
+                }
+                active.unwrap_or(false)
+            }
             Self::Prd(prob, literal, from) => {
                 if literal.is_empty() && from.is_empty() {
                     return false;
