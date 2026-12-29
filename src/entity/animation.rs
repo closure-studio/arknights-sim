@@ -91,6 +91,14 @@ impl SpineMix {
 
 /// [source, target, intro], plus the attack path, facing rule and turn refusal for a front-only target.
 type Transition = ([String; 3], Option<(i64, bool, Refusal)>);
+/// 26BBE80 names a combined skin after its key, not after any of its paths.
+#[derive(Default)]
+pub(crate) struct SpineSkins {
+    pub initial: Vec<Arc<str>>,
+    pub keys: Vec<Arc<str>>,
+    pub reset: bool,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Clips(
     pub BTreeMap<Arc<str>, Arc<Animation>>,
@@ -100,6 +108,7 @@ pub(crate) struct Clips(
     pub BTreeMap<Arc<str>, bool>,
     pub [Option<Arc<SpineMix>>; 3],
     pub Option<Arc<super::Mesh>>,
+    pub Option<Arc<SpineSkins>>,
 );
 impl Clips {
     pub fn mesh(&self) -> Option<&Arc<super::Mesh>> {

@@ -192,6 +192,7 @@ pub(crate) struct Kept {
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
@@ -266,6 +267,7 @@ pub(crate) struct Unit {
     pub moved: BTreeMap<MountKind, Arc<str>>,
     /// 26B3108 builds the hooker's list at Awake, not on reuse.
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub skins: Vec<Arc<str>>,
     pub buffs: Buffs,
     pub sp_showed_buff: Option<BuffId>,
     pub sp_countdown: bool,
@@ -303,6 +305,12 @@ pub(crate) struct Unit {
 impl Unit {
     /// What it leaves in its pool from the place `at`.
     pub fn kept(&self, at: Vec2) -> Kept {
+        let mut skins = self.skins.clone();
+        // 26AF780–84C: OnReset addresses only the current skeleton.
+        if let Some(data) = self.clips.6.as_ref().filter(|d| d.reset) {
+            let index = self.skin_face();
+            skins[index] = data.initial[index].clone();
+        }
         Kept {
             hp: self.hp,
             es: self.es,
@@ -314,6 +322,7 @@ impl Unit {
             shown_left: self.settled_left(),
             moved: self.moved.clone(),
             animation_pairs: self.animation_pairs.clone(),
+            skins,
             parts: self.parts.clone(),
             object: self.object,
             last: Some((self.side, at)),
@@ -565,6 +574,15 @@ impl Unit {
             mount_sample: None,
             moved: kept.moved,
             animation_pairs: kept.animation_pairs,
+            skins: if kept.skins.is_empty() {
+                combat
+                    .clips
+                    .6
+                    .as_ref()
+                    .map_or_else(Vec::new, |s| s.initial.clone())
+            } else {
+                kept.skins
+            },
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
             sp_showed_buff: None,
@@ -654,6 +672,28 @@ impl Unit {
     /// The radius of its trigger collider.
     pub(crate) fn body_radius(&self) -> f32 {
         self.body.as_ref().map_or(0., |body| body.radius)
+    }
+    fn skin_face(&self) -> usize {
+        if self.skins.len() == 1 {
+            0
+        } else {
+            self.animation_face()
+        }
+    }
+    /// 3217970 tests the active face; 26A64C0 and 26C4D6C then set all faces.
+    #[allow(dead_code, reason = "W1 279")]
+    pub(crate) fn set_spine_skin(&mut self, key: &str, fail_if_unchanged: bool) -> bool {
+        let Some(data) = &self.clips.6 else {
+            return false;
+        };
+        if key.is_empty() || fail_if_unchanged && &*self.skins[self.skin_face()] == key {
+            return false;
+        }
+        let Some(name) = data.keys.iter().find(|k| k.as_ref() == key) else {
+            return false;
+        };
+        self.skins.fill(name.clone());
+        true
     }
     /// What its animator shows of it.
     pub fn animation_face(&self) -> usize {

@@ -585,6 +585,41 @@ fn a_changed_hook_is_shared_by_mode_and_kept_by_the_pooled_object() {
     assert!(!b.change_animation_pairs(id, &change));
 }
 
+#[test]
+fn a_skin_key_is_not_a_path_and_the_animator_decides_what_the_pool_keeps() {
+    use crate::stage::prefab::shipped::Shipped;
+    for (key, initial, skin, reset, faces) in [
+        ("enemy_10220_kljbp", "default", "Fire_4", false, 1),
+        ("enemy_10159_mntrjn", "Full", "full", true, 1),
+        ("char_1030_noirc2", "default", "WhiteBlade", false, 2),
+    ] {
+        let mut run = load("main_00-01", &[]);
+        let clips = Shipped::clips(key);
+        for enemy in &mut run.enemies {
+            enemy.combat.clips = (*clips).clone();
+        }
+        let mut b = start(run);
+        let next = |b: &mut BattleController| {
+            advance_until(b, |b| b.enemies().next().is_some());
+            b.enemies().next().unwrap().0
+        };
+        let id = next(&mut b);
+        assert_eq!(b.unit(id).skins.len(), faces);
+        assert_eq!(&*b.unit(id).skins[0], initial);
+        assert!(!b.unit_mut(id).set_spine_skin("missing", false));
+        assert!(b.unit_mut(id).set_spine_skin(skin, true));
+        assert!(!b.unit_mut(id).set_spine_skin(skin, true));
+        assert!(b.unit_mut(id).set_spine_skin(skin, false));
+        assert!(b.unit(id).skins.iter().all(|s| &**s == skin));
+        b.finish_me(id, Reason::Other);
+        let reused = next(&mut b);
+        assert_eq!(
+            &*b.unit(reused).skins[0],
+            if reset { initial } else { skin }
+        );
+    }
+}
+
 fn mesh_enemies(key: &str) -> BattleController {
     use crate::stage::prefab::shipped::Shipped;
     let mut run = load("main_00-01", &[]);

@@ -911,6 +911,44 @@ impl FighterData {
                     };
                     self.animations.three = Some(rules);
                 }
+                let mut d = Raw(f, &c.data);
+                let mut keys: Vec<Arc<str>> = Vec::new();
+                let Ok(reset) = d.truth("_resetSkinToInitial") else {
+                    return;
+                };
+                let mapping = d.each("_spineSkins", &mut |row| {
+                    let key = row.word("skinKey")?.unwrap_or_default();
+                    f.check(
+                        !key.is_empty() && !keys.iter().any(|k| k.as_ref() == key),
+                        "_spineSkins.skinKey",
+                        Data("require a unique nonempty skin key"),
+                    );
+                    keys.push(key.into());
+                    row.ignore(crate::read::Unused::Battle, &["skinPaths"]);
+                    Ok(())
+                });
+                if mapping.is_err() {
+                    return;
+                }
+                if !keys.is_empty() {
+                    let initial: Vec<Arc<str>> = faces
+                        .iter()
+                        .filter_map(|(i, _)| {
+                            let c = h.components.get(i)?;
+                            Some(c.data.value("initialSkinName")?.as_str()?.into())
+                        })
+                        .collect();
+                    f.check(
+                        !initial.is_empty() && initial.len() == faces.len(),
+                        "initialSkinName",
+                        Data("require an initial skin for every skeleton"),
+                    );
+                    self.animations.skins = Some(Arc::new(crate::entity::SpineSkins {
+                        initial,
+                        keys,
+                        reset,
+                    }));
+                }
                 let rows = self.animations.animator(&c.data);
                 f.check(rows.is_ok(), "_animations", Data("require an array"));
                 c.data.close(&f.below(&format!("{}.", short(c.name))));

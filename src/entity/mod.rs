@@ -29,7 +29,7 @@ pub use ability::DamageType;
 pub(crate) use ability::*;
 pub(crate) use animation::{
     Animation, AnimationChange, AnimationHook, Clips, Faces, Marker, Mixing, MountSample, Playback,
-    SpineMix, Timeline,
+    SpineMix, SpineSkins, Timeline,
 };
 pub(crate) use attributes::{ATTRIBUTES, AttributeRow, Attributes, Range, Terms};
 pub use attributes::{Attribute, Panel};
