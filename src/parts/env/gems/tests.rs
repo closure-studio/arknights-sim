@@ -388,6 +388,39 @@ fn a_polluted_gem_clears_when_its_neighbour_has_been_hit_often_enough() {
     assert_eq!(b.gem_count(true), Some(0));
 }
 
+/// 26F08F0–26F0924: ON_GAME_START follows the first scheduler advance and PLAYING.
+#[test]
+fn gems_appear_after_the_first_wave_and_the_playing_state() {
+    use crate::trace::Event;
+    let run = Run::load(&DATA, "act35side_07", &INPUTS, &Default::default()).unwrap();
+    let mut b = B::new(0);
+    b.record_trace();
+    b.start_game(run.into());
+    let mut trace = b.take_trace().unwrap();
+    crate::trace::relative(&mut trace);
+    let mut rows = trace.iter().map(|r| &r.event);
+    assert!(rows.any(|e| matches!(
+        e,
+        Event::Wave {
+            completed: 0,
+            state: 0
+        }
+    )));
+    assert!(matches!(
+        rows.next(),
+        Some(Event::State {
+            from: 1,
+            to: 2,
+            objects: 0,
+            buffs: 0
+        })
+    ));
+    assert!(matches!(rows.next(), Some(Event::Allocate { uid: 1, class }) if class == "Enemy"));
+    assert!(
+        matches!(rows.next(), Some(Event::BuffNew { uid: 1, key, .. }) if key == "enemy_sggem_t[polluted]")
+    );
+}
+
 /// The manager with its own level, prefab and enemies.
 #[test]
 fn a_shipped_level_starts_with_its_gems() {
