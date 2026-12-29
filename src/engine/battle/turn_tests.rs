@@ -198,6 +198,44 @@ fn a_mode_switch_ends_the_turn_of_an_enemy_that_looks_sideways() {
     assert!(pose.left && pose.turn.is_some());
 }
 
+/// With all routes starting in column 8, deploying there facing up gives no horizontal bias.
+#[test]
+fn single_spine_tokens_turn_with_and_without_a_face_switcher() {
+    use super::PlayerSide::Default as LOCAL;
+    use super::ability_tests::input;
+    use super::side_tests::DATA;
+    use crate::stage::Run;
+
+    let mut party = input(&[
+        ("token_10004_otter_motter", 1, (3, 8), 1),
+        ("token_10012_rosmon_shield", 1, (3, 8), 1),
+    ]);
+    let at = party.operations[0].tile;
+    party.operations.clear();
+    let prefabs = crate::stage::prefab::shipped::stock_prefabs();
+    let mut b = start(Run::load(&DATA.0, "main_00-01", &prefabs, &party).unwrap());
+    let deploy = |b: &mut BattleController, index, direction| {
+        b.create_runtime_instance(index, at, direction, LOCAL, Default::default())
+            .unwrap()
+    };
+    let otter = deploy(&mut b, 0, 1);
+    b.face_to(otter, LEFT, false, false);
+    b.face_to(otter, UP, true, false);
+    let pose = b.unit(otter).pose();
+    assert!(pose.turn.is_some() && !pose.back && !pose.left);
+    b.finish_me(otter, Reason::Other);
+
+    let shield = deploy(&mut b, 1, 1);
+    // Test OnFaceChanged directly: fixed rotation filters ordinary requests at FaceTo (27B6438).
+    b.face_changed(shield, LEFT, false, false);
+    let pose = b.unit(shield).pose();
+    assert!(pose.turn.is_none() && pose.left);
+    b.finish_me(shield, Reason::Other);
+    let again = deploy(&mut b, 1, 0);
+    assert_eq!(again, shield);
+    assert!(b.unit(again).left && b.unit(again).pose().left);
+}
+
 /// 2B7215C-94: whoever it blocked hears of the release before an operator turns to the front to die, which
 /// `_disableRotateWhenDead` keeps it from.
 #[test]

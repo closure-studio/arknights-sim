@@ -405,6 +405,52 @@ fn a_looping_muzzle_wraps_at_equality_and_survives_a_skipped_default_and_stop() 
 }
 
 #[test]
+fn stun_without_a_clip_stops_the_enemy_but_keeps_its_muzzle() {
+    use super::side_tests::{advance_until, start};
+    use crate::engine::EnemyState;
+
+    let mut run = super::ability_tests::load("main_09-11", &[]);
+    run.stage.waves[0].fragments[0].actions[0].key = Some("enemy_1173_duspfr".into());
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    advance_until(&mut b, |b| b.enemy(id).state() == Some(EnemyState::Move));
+    let muzzle = b.mount_point(id, MountKind(2));
+    b.request_state(id, EnemyState::Stun as i32);
+    assert_eq!(b.enemy(id).state(), Some(EnemyState::Stun));
+    assert!(b.unit(id).playback.is_none());
+    assert_eq!(b.mount_point(id, MountKind(2)), muzzle);
+}
+
+#[test]
+fn a_queued_loop_ignores_the_intro_excess_until_a_turn_syncs_its_clock() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_4051_akkord");
+    // SPECIAL_0 moves on both faces of Skill_2_Idle; its muzzle is fixed.
+    let point = |b: &BattleController| b.mount_point(id, MountKind(5));
+    let fresh = |b: &BattleController, time| {
+        let mut copy = b.clone();
+        copy.play_at_speed(id, "Skill_2_Idle", 1.).unwrap();
+        copy.tick_animation(id, time);
+        point(&copy)
+    };
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.play_at_speed(id, "Skill_2_Idle", 1.).unwrap();
+    let intro = b.clip_time(id, "Skill_2_Begin").unwrap().0;
+    let dt = b.delta_play_time();
+    b.tick_animation(id, intro + dt);
+    let play = b.unit(id).playback.as_ref().unwrap();
+    assert!(play.just_handed_off && play.elapsed > 0.);
+    b.tick_animation(id, dt);
+    assert_eq!(point(&b), fresh(&b, dt));
+
+    b.face_to(id, (0., 1.), true, false);
+    let synced = b.unit(id).playback.as_ref().unwrap().elapsed;
+    b.tick_animation(id, dt);
+    assert_eq!(point(&b), fresh(&b, synced + dt));
+}
+
+#[test]
 fn a_front_only_attack_and_a_two_face_attack_use_their_own_muzzles() {
     // 120-r2b:3, seq 343679 and 345278. Same shooter and target, different directions.
     let mut b = captured_battle(

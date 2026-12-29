@@ -747,8 +747,8 @@ fn an_enemy_faces_its_route_until_a_cast_turns_it() {
     // The target is within 0.05 of the enemy's column, so the cast does not turn it: at F33 on the
     // spawn tile, and later 0.02 behind an enemy that has turned round and passed it.
     let across = (1, 2);
-    // `_defaultLOrR` 3 is left, and a route that starts upwards does not turn it before the
-    // enemy moves; a move upwards then faces the turn right at (5,1).
+    // A new graphic shows right (26F4704) despite `_defaultLOrR` 3. Starting upwards leaves it
+    // that way (26B4C28, 26F2E00; 120-r1b.3 F580, shot 18) until the turn right at (5,1).
     let up = (3, 1);
     for (start, points, deployed, from) in [
         (across, vec![(1, 3)], 1, 2.3709),
@@ -757,7 +757,7 @@ fn an_enemy_faces_its_route_until_a_cast_turns_it() {
         (across, vec![(1, 1), (1, 3)], 139, 2.3854),
         // 0.13 behind it, the target does turn it.
         (across, vec![(1, 3), (1, 1)], 147, 2.2568),
-        (up, vec![(5, 1), (5, 3)], 1, 0.6073),
+        (up, vec![(5, 1), (5, 3)], 1, 1.3927),
         (up, vec![(5, 1), (5, 3)], 39, 1.4358),
     ] {
         let (_root, data) = routed(NCBOW, start, &points);

@@ -1542,6 +1542,11 @@ fn combat_veto_does_not_wait_for_the_interrupted_attack_to_escape() {
     b.tick_state(id, b.delta_play_time_fp());
     assert_eq!(*log.lock().unwrap(), ["skill"]);
     assert_eq!(b.character(id).state(), crate::entity::Character::IDLE);
+
+    b.unit_mut(id).escape[Channel::Combat as usize] = b.fixed_play_time() + Fp::from(1);
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(*log.lock().unwrap(), ["skill", "skill"]);
+    assert_eq!(b.character(id).state(), crate::entity::Character::COMBAT);
 }
 
 #[test]

@@ -535,7 +535,11 @@ fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
 
 #[test]
 fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
-    let mut b = start(load("main_00-01", &[]));
+    let mut run = load("main_00-01", &[]);
+    for enemy in &mut run.stage.enemies.0 {
+        Arc::make_mut(&mut enemy.prefab).soles = [(0.25, 0.), (-0.25, 0.)];
+    }
+    let mut b = start(run);
     let log = Log::default();
     let own = log.clone();
     let born: Listener = Arc::new(move |b, (id, _)| {
@@ -546,12 +550,15 @@ fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
     advance_until(&mut b, |b| b.enemies().next().is_some());
     let id = b.enemies().next().unwrap().0;
     let object = b.unit(id).object;
+    assert!(b.enemy(id).foot_offset().0 > 0.);
     b.face_to(id, (1., 0.), true, false);
     b.face_to(id, (-1., 0.), false, false);
     assert!(!b.unit(id).pose().left);
     b.finish_me(id, Reason::Other);
     advance_until(&mut b, |b| b.enemies().next().is_some());
-    assert_eq!(b.enemies().next().unwrap().1.unit.object, object);
+    let (_, enemy) = b.enemies().next().unwrap();
+    assert_eq!(enemy.unit.object, object);
+    assert!(enemy.foot_offset().0 < 0.);
     assert_eq!(log.take(), "true:false true:true");
 }
 

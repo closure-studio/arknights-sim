@@ -669,8 +669,9 @@ impl BattleController {
     /// strikes at once with the `_combat` of the new mode, or stays held
     /// without a cast if that has none. A blocker catches only an enemy whose current mode has a
     /// `_combat`. An operator in ATTACK searches with the new mode and attacks at once if it finds
-    /// a target, otherwise it returns to IDLE once the escape time of the last cast that ended has
-    /// passed.
+    /// a target, otherwise it returns to IDLE once the escape time of the last ATTACK cast that
+    /// ended has passed. An operator in COMBAT with a `_combat` in the new mode and a blocked
+    /// target strikes as soon as the ability is ready. Otherwise it returns to IDLE at that poll.
     ///
     /// # Errors
     ///
