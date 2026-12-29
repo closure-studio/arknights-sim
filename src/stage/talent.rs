@@ -352,6 +352,7 @@ pub(super) fn talent(
         }))
     }))?;
     Ok(TalentSpec {
+        key: t.def.key.as_str().into(),
         path: combat.searches.path(t.def.path_id),
         trigger,
         grants,

@@ -66,6 +66,9 @@ pub(crate) trait TalentClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 
 #[derive(Clone)]
 pub(crate) struct TalentSpec {
+    /// BasicTalent.talentKey 2A777EC (overwrite or object name).
+    #[allow(dead_code, reason = "W4 261")]
+    pub key: Arc<str>,
     pub path: super::PartPath,
     pub class: Arc<dyn TalentClass>,
     pub ability: Option<ComponentKey>,

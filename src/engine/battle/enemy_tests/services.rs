@@ -44,6 +44,7 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
     Arc::make_mut(&mut data.board).put("restitution_factor", BlackboardValue::Number(0.5));
     Arc::make_mut(&mut data.board).put("friction_factor", BlackboardValue::Number(0.3));
     let spec = TalentSpec {
+        key: Default::default(),
         path: 0.into(),
         class,
         ability: None,
