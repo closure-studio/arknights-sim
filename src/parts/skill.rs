@@ -828,20 +828,22 @@ pub(super) fn fever(d: &mut dyn Fields) -> Result<Behaviour> {
 }
 impl SkillBehaviour for Fever {
     fn event(&self, b: &mut Battle, id: Id, _: usize, event: SkillEvent) {
-        let (full, active) = b.fever(&self.key).unwrap_or_default();
-        let joins = match event {
-            // 2A5C43C starts a full one, 2A5B3B0 and 2A5B1D0 join one that runs.
-            SkillEvent::Succeed => active || full && self.starts,
-            SkillEvent::Tick(_) => active,
+        match event {
+            // 2A5C43C, if the meter is full.
+            SkillEvent::Succeed if self.starts => {
+                b.change_fever(&self.key, id, None);
+            }
             // 2A5C578, whether there was a fever or not.
             SkillEvent::End if self.cooldown => {
                 let time = b.skill(id).board.number("duration").unwrap_or(-1.);
                 b.update_cooldown(&b.main_skill(id), Fp::from_float(time), false, false);
-                false
             }
-            _ => false,
-        };
-        if joins {
+            _ => {}
+        }
+        // 2A5B3B0 and 2A5B1D0 join one that runs.
+        if matches!(event, SkillEvent::Succeed | SkillEvent::Tick(_))
+            && b.fever(&self.key).is_some_and(|(_, active)| active)
+        {
             let rule = Skills("no registered behaviour for a skill in a fever");
             let refuse =
                 |log: &Log| Err(log.refuse("skill".as_ref(), "FeverCommonBehaviour", rule));
