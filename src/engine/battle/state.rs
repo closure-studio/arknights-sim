@@ -1,8 +1,8 @@
 //! The state machine of a unit. What its states do is a matter of its class. OnStateChanged 462C8E0 and
 //! OnTerminate 462CA58 tell nobody in a battle; the first one follows the entry of the new state (462C4BC).
 use super::{BattleController, ability::Channel};
-use crate::engine::InstanceId;
-use crate::entity::StateMachine;
+use crate::engine::{Arg, InstanceId, UnitEvent};
+use crate::entity::{Flag, Provider, StateMachine};
 use crate::trace::Event;
 
 impl BattleController {
@@ -73,6 +73,24 @@ impl BattleController {
             from: last,
             to: next,
         });
+    }
+    // 2B75AE8/2B9647C stop before ON_FROZEN; 2B75DC8/2B967BC replay after it, without force.
+    pub(crate) fn frozen_state(&mut self, id: InstanceId, entering: bool) {
+        if entering {
+            let unit = self.unit_mut(id);
+            unit.frozen_animation = unit.stop_animation();
+        }
+        self.emit(
+            UnitEvent::Frozen(self.unit(id).has(Flag::Frozen)),
+            id,
+            Arg::Nothing,
+        );
+        if !entering {
+            if let Some((key, speed)) = self.unit_mut(id).frozen_animation.take() {
+                self.play_at_speed(id, &key, speed);
+            }
+        }
+        self.give_flags(id, Provider::State, &[Flag::Disarmed], entering);
     }
     /// The first cast of ATTACK, on what the state before it has found. One that starts again searches by
     /// itself (2B7351C, 2B926E4), and without any target the state ends at once.

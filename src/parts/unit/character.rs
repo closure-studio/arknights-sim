@@ -40,12 +40,15 @@ impl CharacterClass {
         battle.request_state(id, next);
     }
 
-    /// The abnormalFlagMask of a state, which is itself a modifier of the unit (2B75784, 2B74FF4).
-    fn flags(state: i32) -> &'static [Flag] {
-        match state {
-            Character::DOZE => &[Flag::BlockFree, Flag::Invincible, Flag::Disarmed],
-            _ => &[Flag::Disarmed],
+    // 2B75304, 2B75528: only entry changes the animation, before the event.
+    fn doze(battle: &mut BattleController, id: InstanceId, entering: bool) {
+        if entering {
+            let (key, speed) = battle.stage().doze.clone();
+            battle.play_at_speed(id, &key, speed);
         }
+        battle.emit(UnitEvent::DozeChanged, id, Arg::Nothing);
+        let flags = &[Flag::BlockFree, Flag::Invincible, Flag::Disarmed];
+        battle.give_flags(id, Provider::State, flags, entering);
     }
 }
 
@@ -190,15 +193,8 @@ impl UnitClass for CharacterClass {
                     Arg::Nothing,
                 );
             }
-            // 2B7597C, 2B751EC.
-            Character::FROZEN | Character::DOZE => {
-                let event = match state {
-                    Character::FROZEN => UnitEvent::Frozen(battle.unit(id).has(Flag::Frozen)),
-                    _ => UnitEvent::DozeChanged,
-                };
-                battle.emit(event, id, Arg::Nothing);
-                battle.give_flags(id, Provider::State, Self::flags(state), true);
-            }
+            Character::FROZEN => battle.frozen_state(id, true),
+            Character::DOZE => Self::doze(battle, id, true),
             // 2B7209C.
             Character::DEAD => {
                 battle.clear_blockees(id);
@@ -239,15 +235,8 @@ impl UnitClass for CharacterClass {
                 id,
                 Arg::Nothing,
             ),
-            // 2B75C8C, 2B7547C.
-            Character::FROZEN | Character::DOZE => {
-                let event = match state {
-                    Character::FROZEN => UnitEvent::Frozen(battle.unit(id).has(Flag::Frozen)),
-                    _ => UnitEvent::DozeChanged,
-                };
-                battle.emit(event, id, Arg::Nothing);
-                battle.give_flags(id, Provider::State, Self::flags(state), false);
-            }
+            Character::FROZEN => battle.frozen_state(id, false),
+            Character::DOZE => Self::doze(battle, id, false),
             _ => {}
         }
     }
