@@ -272,7 +272,34 @@ fn ability_addition_reads_its_delta_and_cap_from_the_destination() {
     let minus = load(&[add.clone()]).unwrap();
     assert!(b.run_actions(&minus, Some(&event), BUFF, &mut s));
     assert_eq!(b.board(Some(&own)).number("summon_cnt"), Some(0.75));
+    // 32FBE5C: the ability still has add_cnt = 2.5, but the event no longer does.
+    b.remove_board_key(&event, "add_cnt");
+    add["_fromOwnerBlackBoard"] = json!(true);
+    add["_isMinus"] = json!(false);
+    b.write(Some(&own), "max_cnt", V::Number(4.));
+    let from_event = load(&[add.clone()]).unwrap();
+    assert!(b.run_actions(&from_event, Some(&event), BUFF, &mut s));
+    assert_eq!(b.board(Some(&own)).number("summon_cnt"), Some(1.75));
     rejects(add, "_abilityOwnerType", json!("ABILITY_OWNER"));
+}
+
+#[test]
+fn ability_addition_refreshes_the_selector_only_when_requested() {
+    let (mut b, id, mut s) = owner();
+    let a = b.named_ability(id, "Attack").unwrap();
+    let selector = b.mode_selector(id).unwrap();
+    b.ability_mut(&a).selector = Some(selector.clone());
+    let own = b.ability(&a).board.clone();
+    b.write(Some(&own), "max_target", V::Number(1.));
+    let mut add = row("legion_splash_s2[danger_trig]", "AddAbilityBlackboard");
+    add["_abilityName"] = json!("Attack");
+    for (refresh, count, limit) in [(false, 2, 1), (true, 3, 3)] {
+        add["_isUpdateSelector"] = json!(refresh);
+        let actions = load(&[add.clone()]).unwrap();
+        assert!(b.run_actions(&actions, None, BUFF, &mut s));
+        assert_eq!(b.board(Some(&own)).int("max_target"), Some(count));
+        assert_eq!(b.selector(&selector).given.most, limit);
+    }
 }
 
 #[test]
