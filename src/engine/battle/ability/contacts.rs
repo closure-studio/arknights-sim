@@ -161,31 +161,13 @@ impl BattleController {
     }
     #[cfg(test)]
     pub(in crate::engine) fn enter_contacts(&mut self) {
-        self.collide();
+        self.prepare_colliders();
         self.finish_contacts(0.);
     }
     pub(in crate::engine) fn finish_contacts(&mut self, dt: f32) {
         // Physics2D.Simulate (26D9650) snapshots every pair before the first callback.
         self.finish_colliders(dt);
-        let mut borders = Vec::new();
-        for i in 0..self.contacts.len() {
-            let Toucher::Part(me) = self.contacts[i].owner else {
-                continue;
-            };
-            if self.instance_uid(me.projectile) != 0
-                && self.borned(me.projectile)
-                && self.meet_border(me)
-            {
-                borders.push(me);
-            }
-        }
-        let messages = self.contact_messages();
-        for me in borders {
-            if self.watch(&Toucher::Part(me)).is_some() {
-                self.touch_part(me, Touch::Border);
-            }
-        }
-        self.deliver_messages(messages);
+        self.dispatch_contacts();
     }
     pub(in crate::engine::battle) fn dispatch_contacts(&mut self) {
         let messages = self.contact_messages();
@@ -193,6 +175,13 @@ impl BattleController {
     }
     fn deliver_messages(&mut self, messages: Vec<Message>) {
         for (owner, serial, target, change) in messages {
+            let Some(target) = target else {
+                let Toucher::Part(me) = owner else { continue };
+                if self.instance_uid(me.projectile) == serial && self.watch(&owner).is_some() {
+                    self.touch_part(me, Touch::Border);
+                }
+                continue;
+            };
             let Some(id) = target.lock(self) else {
                 continue;
             };
@@ -219,27 +208,6 @@ impl BattleController {
                 }
             }
         }
-    }
-    /// DeathArea 27ECA30: a box of thickness 1 along each edge of the map.
-    fn meet_border(&mut self, me: PartRef) -> bool {
-        let shot = self.shot(me.projectile);
-        // ShouldCollide 58D16C: two static fixtures (ground and DeathArea) never meet.
-        if !shot.data.has_body {
-            return false;
-        }
-        let map = &self.game().expect("units exist only in a game").stage().map;
-        let walls = map.border();
-        let [x, y, _] = shot.position;
-        let shapes = self.part_colliders(me);
-        let out = shapes.iter().any(|shape| {
-            let shape = shape.tilted(shot.tilt);
-            let mut walls = walls.iter();
-            walls.any(|&((a, b), (w, h))| {
-                shape.meets_box(shot.facing, (a - x, b - y), (w * 0.5, h * 0.5))
-            })
-        });
-        self.watch(&Toucher::Part(me))
-            .is_some_and(|watch| !std::mem::replace(&mut watch.border, out) && out)
     }
     /// 2B6E89C: notify global listeners before switching the collider off. Re-entry is next step.
     pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {

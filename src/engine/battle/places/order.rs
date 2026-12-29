@@ -1,10 +1,10 @@
 //! Box2D's contact array and Unity's trigger table have independent orders.
 use super::Place;
 use crate::engine::{InstanceId, ObjectPtr, Shape};
-use crate::entity::{Bounds, SKIN, Toucher, layers_meet};
+use crate::entity::{Bounds, ObstacleKey, SKIN, Toucher, layers_meet};
 use crate::math::{EPS, Vec2, within};
 use crate::stage::prefab::colliders::{Rest, Tree};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 type BodyId = (InstanceId, Option<i64>);
 type Key = [usize; 2];
@@ -105,11 +105,12 @@ pub(in crate::engine::battle) enum Change {
     Exit,
 }
 
-pub(in crate::engine::battle) type Message = (Toucher, u32, ObjectPtr, Change);
+pub(in crate::engine::battle) type Message = (Toucher, u32, Option<ObjectPtr>, Change);
 
 #[derive(Clone, Default)]
 struct Leaf {
     proxy: Option<Proxy>,
+    solid: Option<InstanceId>,
     fat: Option<Bounds>,
     edges: Vec<usize>,
     listeners: Vec<(Toucher, u32)>,
@@ -131,8 +132,18 @@ struct Pair {
     touching: bool,
 }
 
+#[derive(Clone, Copy)]
+struct WallContact {
+    key: Key,
+    continuous: bool,
+    touching: bool,
+    late: bool,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Order {
+    map: BTreeMap<ObstacleKey, usize>,
+    walls: Vec<WallContact>,
     pub anchor: Vec2,
     leaves: Vec<Leaf>,
     rest: HashMap<BodyId, Rest>,
@@ -156,8 +167,50 @@ impl Order {
             self.rest.remove(&(id, child));
         }
     }
+    pub fn wall(&mut self, i: usize, key: ObstacleKey, shape: Shape) {
+        self.map.insert(key, i);
+        self.put(
+            i,
+            Proxy {
+                pose: Pose {
+                    at: [0.; 3],
+                    facing: (1., 0.),
+                    tilt: 1.,
+                },
+                layer: if matches!(key, ObstacleKey::Border(_)) {
+                    13
+                } else {
+                    8
+                },
+                shape,
+                body: None,
+                target: None,
+            },
+        );
+    }
+    pub fn solid(&mut self, i: usize, id: InstanceId, enemy: &crate::entity::Enemy) {
+        if i >= self.leaves.len() {
+            self.leaves.resize_with(i + 1, Leaf::default);
+        }
+        self.leaves[i].solid = Some(id);
+        for (obstacle, touching, late) in enemy.forced.contacts.manifolds() {
+            if let Some(&j) = self.map.get(&obstacle) {
+                self.walls.push(WallContact {
+                    key: [j, i],
+                    continuous: enemy.body.continuous,
+                    touching,
+                    late,
+                });
+            }
+        }
+    }
     fn bodies(&self, key: Key) -> [Option<BodyId>; 2] {
-        key.map(|i| self.leaves[i].proxy.unwrap().body)
+        key.map(|i| {
+            let leaf = &self.leaves[i];
+            leaf.solid
+                .map(|id| (id, None))
+                .or_else(|| leaf.proxy.and_then(|p| p.body))
+        })
     }
     fn stationary(&self, body: Option<BodyId>) -> bool {
         body.is_none_or(|b| matches!(self.rest.get(&b), Some(Rest::Static)))
@@ -250,12 +303,25 @@ impl Order {
     }
     fn notify(&mut self, key: Key, change: Change) {
         for [a, b] in [key, [key[1], key[0]]] {
-            let Some(target) = self.leaves[b].proxy.and_then(|p| p.target) else {
+            let Some(other) = self.leaves[b].proxy else {
                 continue;
             };
+            if other.target.is_none() && !(other.layer == 13 && change == Change::Enter) {
+                continue;
+            }
             for (owner, index) in &self.leaves[a].listeners {
+                // The two overlapping corner boxes belong to a single DeathArea.
+                if other.target.is_none()
+                    && self
+                        .messages
+                        .iter()
+                        .any(|(o, s, t, _)| o == owner && s == index && t.is_none())
+                {
+                    continue;
+                }
                 if change != Change::Stay || matches!(owner, Toucher::Part(_)) {
-                    self.messages.push((owner.clone(), *index, target, change));
+                    self.messages
+                        .push((owner.clone(), *index, other.target, change));
                 }
             }
         }
@@ -343,7 +409,11 @@ impl Order {
         }
     }
     pub fn remove(&mut self, i: usize, send_exit: bool) {
-        if self.leaves.get(i).is_none_or(|l| l.proxy.is_none()) {
+        if self
+            .leaves
+            .get(i)
+            .is_none_or(|l| l.proxy.is_none() && l.solid.is_none())
+        {
             return;
         }
         self.unlink(i);
@@ -358,8 +428,19 @@ impl Order {
         self.leaves[i] = Leaf::default();
     }
     // UpdatePairs 58D708: only newly found pairs are sorted by proxy index.
-    fn append(&mut self) {
+    fn append(&mut self, end: bool) {
         let mut found = Vec::new();
+        for wall in &self.walls {
+            if !wall.continuous
+                && (end || !wall.late)
+                && !self.leaves[wall.key[1]]
+                    .edges
+                    .iter()
+                    .any(|&i| self.contacts[i].key == wall.key)
+            {
+                found.push(wall.key);
+            }
+        }
         for (i, a) in self.leaves.iter().enumerate() {
             if !a.moved {
                 continue;
@@ -367,7 +448,12 @@ impl Order {
             let (Some(p), Some(f)) = (a.proxy, a.fat) else {
                 continue;
             };
-            for (j, b) in self.leaves.iter().enumerate() {
+            let skip = if layers_meet(p.layer, 13) || layers_meet(p.layer, 8) {
+                0
+            } else {
+                self.map.len()
+            };
+            for (j, b) in self.leaves.iter().enumerate().skip(skip) {
                 if i == j || j < i && b.moved {
                     continue;
                 }
@@ -410,12 +496,15 @@ impl Order {
         }
     }
     fn update(&mut self, i: usize) {
-        let contact = &mut self.contacts[i];
-        let [a, b] = contact.key;
+        let [a, b] = self.contacts[i].key;
         let touching = self.leaves[a]
             .proxy
             .unwrap()
             .touches(&self.leaves[b].proxy.unwrap());
+        self.touch(i, touching);
+    }
+    fn touch(&mut self, i: usize, touching: bool) {
+        let contact = &mut self.contacts[i];
         if contact.touching != touching {
             contact.touching = touching;
             let key = contact.key;
@@ -423,14 +512,14 @@ impl Order {
         }
     }
     pub fn collide(&mut self) {
-        for i in 0..self.leaves.len() {
+        for i in self.map.len()..self.leaves.len() {
             if !self.leaves[i].seen && self.leaves[i].proxy.is_some() {
                 self.remove(i, true);
             }
         }
         // 58FD60/58D570: Collide sees the poses before Solve.
         if std::mem::take(&mut self.new_fixture) {
-            self.append();
+            self.append(false);
         }
         let mut i = 0;
         while i < self.contacts.len() {
@@ -439,6 +528,15 @@ impl Order {
                 continue;
             }
             let [a, b] = self.contacts[i].key;
+            if self.leaves[b].solid.is_some() {
+                if let Some(wall) = self.walls.iter().find(|w| w.key == [a, b]) {
+                    self.touch(i, wall.touching);
+                    i += 1;
+                } else {
+                    self.kill(i);
+                }
+                continue;
+            }
             if !self.leaves[a]
                 .fat
                 .unwrap()
@@ -486,12 +584,26 @@ impl Order {
                 _ => {}
             }
         }
-        self.append();
+        self.append(true);
+        // 58D988: continuous solids have their own array in the solver, but share Unity's pair table.
+        for pair in &mut self.pairs {
+            if self.leaves[pair.key[1]].solid.is_some() {
+                pair.touching = false;
+            }
+        }
+        for i in 0..self.walls.len() {
+            let wall = self.walls[i];
+            if wall.touching {
+                self.set_touching(wall.key, true);
+            }
+        }
+        self.walls.clear();
         // 58FEB0: the world list is newest first, independent of holes in the contact array.
         let mut world: Vec<_> = (0..self.contacts.len()).collect();
         world.sort_unstable_by_key(|&i| std::cmp::Reverse(self.contacts[i].serial));
         for i in world {
-            if self.awake(self.contacts[i].key) {
+            let key = self.contacts[i].key;
+            if self.leaves[key[1]].solid.is_none() && self.awake(key) {
                 self.update(i);
             }
         }
@@ -661,6 +773,78 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
     b.enter_contacts();
     assert_eq!(b.places.part(id, 0)[0], p);
     assert!(b.places.stack.order.pair_index.contains_key(&key));
+}
+
+#[test]
+fn a_shot_can_enter_a_unit_before_the_border_in_the_last_pass() {
+    use super::super::{
+        modifier_tests::Log,
+        projectile_repair_tests::{Feels, round},
+        projectile_rule_tests::{field, fire_at, piercing},
+        projectile_tests::made,
+    };
+    use crate::entity::Aim;
+    use std::sync::Arc;
+    let log = Log::default();
+    let shot = Arc::new(made(
+        "test",
+        piercing(5.),
+        vec![Arc::new(Feels(log.clone(), round(0.6)))],
+    ));
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([0.; 3]));
+    b.shot_mut(id).position = [1., 4., 0.];
+    b.enter_contacts();
+    log.take();
+    let edge = b.game().unwrap().stage().map.width as f32 - 0.5;
+    b.set_position(one, (edge - 0.5, 2.));
+    b.shot_mut(id).position = [edge, 2., 0.];
+    b.enter_contacts();
+    assert_eq!(log.take(), format!("{}+ border", b.instance_uid(one)));
+}
+
+#[test]
+fn leaving_a_wall_moves_the_last_sensor_pair_into_its_hole() {
+    use super::super::{
+        projectile_rule_tests::{field, fire_at, hit, hits, piercing},
+        projectile_tests::made,
+        push_tests::FORCES,
+    };
+    use crate::entity::Aim;
+    use std::sync::Arc;
+    let shot = Arc::new(made("test", piercing(5.), vec![hits(hit(0.6))]));
+    let (mut b, a, [pushed, two, three]) = field(shot.clone());
+    b.knock_back(pushed, (0., -1.), FORCES[3], true);
+    let dt = b.delta_play_time();
+    for _ in 0..5 {
+        b.simulate_physics(dt);
+    }
+    let at = [4.5, 2., 0.];
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed(at));
+    b.shot_mut(id).position = at;
+    b.simulate_physics(dt);
+    let roots = [two, three].map(|id| b.places.root(id).unwrap().index);
+    let order = |w: &Order| {
+        let shot = w
+            .extra
+            .iter()
+            .find(|x| matches!(x.0, Toucher::Part(m) if m.projectile == id))
+            .unwrap()
+            .3
+            .index;
+        w.pairs
+            .iter()
+            .filter(|p| p.key.contains(&shot))
+            .flat_map(|p| p.key)
+            .filter(|i| roots.contains(i))
+            .collect::<Vec<_>>()
+    };
+    let mut before = order(&b.places.stack.order);
+    assert_eq!(before.len(), 2);
+    b.set_position(pushed, (3., 2.));
+    b.simulate_physics(dt);
+    before.reverse();
+    assert_eq!(order(&b.places.stack.order), before);
 }
 
 #[test]

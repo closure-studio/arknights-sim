@@ -979,6 +979,7 @@ pub(crate) struct Contacts {
     /// The last one takes the place of one that ends (58CAF0).
     list: Vec<Contact>,
     created: usize,
+    before_solve: usize,
     /// What began to touch it in this step.
     begun: Vec<ObstacleKey>,
 }
@@ -1058,6 +1059,17 @@ impl Contacts {
                 });
         };
         map.has_wall(index)
+    }
+
+    /// Share the solver's actual manifolds, including contacts first found in SolveTOI.
+    pub(crate) fn manifolds(&self) -> impl Iterator<Item = (ObstacleKey, bool, bool)> + '_ {
+        self.list.iter().map(|c| {
+            (
+                c.other.key,
+                c.manifold.is_some(),
+                c.born >= self.before_solve,
+            )
+        })
     }
 
     /// What has begun to touch the body since the last call.

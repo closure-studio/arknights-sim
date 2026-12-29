@@ -34,6 +34,28 @@ impl Body {
 }
 
 impl super::Places {
+    pub(in crate::engine::battle) fn map(&mut self, map: &crate::stage::map::TileMap) {
+        use crate::entity::ObstacleKey;
+        let (u, v) = map.anchor();
+        self.stack.order.anchor = (u, v);
+        let mut add = |key, center, size| {
+            let index = self.stack.take().index;
+            self.stack
+                .order
+                .wall(index, key, Shape::Box { center, size });
+        };
+        // Map.ImportData 296A668/740/824. Baked scene component order is not exported.
+        for (i, (x, y), [(a, b), (c, d)]) in map.walls() {
+            add(
+                ObstacleKey::Wall(i),
+                (x - u + (a + c) * 0.5, y - v + (b + d) * 0.5),
+                (c - a, d - b),
+            );
+        }
+        for (i, (center, size)) in map.border().into_iter().enumerate() {
+            add(ObstacleKey::Border(i), center, size);
+        }
+    }
     pub(in crate::engine::battle) fn reshape(
         &mut self,
         id: InstanceId,
@@ -128,10 +150,9 @@ impl BattleController {
     pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.places.stack.order.messages)
     }
-    pub(in crate::engine) fn collide(&mut self) {
+    pub(in crate::engine) fn prepare_colliders(&mut self) {
         self.sync_colliders();
         let mut order = std::mem::take(&mut self.places.stack.order);
-        order.anchor = self.game().map_or((0., 0.), |g| g.stage().map.anchor());
         for (id, unit) in self.units() {
             let Some(body) = self.places.bodies.get(&id) else {
                 continue;
@@ -280,11 +301,27 @@ impl BattleController {
                 self.places.stack.free.push(order.extra.swap_remove(i).3);
             }
         }
-        order.collide();
         self.places.stack.order = order;
     }
     pub(in crate::engine::battle) fn finish_colliders(&mut self, dt: f32) {
         let mut order = std::mem::take(&mut self.places.stack.order);
+        for (id, enemy) in self.enemies() {
+            if enemy.solid().is_none() {
+                continue;
+            }
+            let Some(body) = self.places.bodies.get(&id) else {
+                continue;
+            };
+            if let Some((p, ..)) = body
+                .main
+                .live_fixtures(0)
+                .find(|(_, _, f)| Some(f.source) == body.main.tree.solid)
+            {
+                order.solid(p.index, id, enemy);
+            }
+        }
+        // Sensor poses still precede Solve; take the solid manifolds from the solver itself.
+        order.collide();
         for (id, enemy) in self.enemies() {
             if let Some(root) = self.places.root(id) {
                 order.synchronize(id, root.index, enemy.map_position());

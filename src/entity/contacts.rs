@@ -16,8 +16,6 @@ pub(crate) enum Toucher {
 pub(crate) struct Contacts {
     pub owner: Toucher,
     pub index: u32,
-    /// Whether a projectile touches the frame around the map.
-    pub border: bool,
     /// m_targetMap: TargetRef.refCnt by the UID of the key. Nobody exits once dead, so those stay until the clear.
     pub inside: BTreeMap<u32, u32>,
 }
@@ -27,7 +25,6 @@ impl Contacts {
         Self {
             owner,
             index,
-            border: false,
             inside: BTreeMap::new(),
         }
     }

@@ -646,7 +646,7 @@ impl BattleController {
             return;
         }
         let others = self.obstacles();
-        self.collide();
+        self.prepare_colliders();
         let (stage, objects) = self.stage_and_objects().unwrap();
         let begun = objects.simulate(&stage.map, &others, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
