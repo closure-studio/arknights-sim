@@ -860,7 +860,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 35] = [
+const BUILT: [(&str, &str); 37] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -872,6 +872,8 @@ const BUILT: [(&str, &str); 35] = [
     ("AmiyaDefaultMovement", "Movement/Amiya"),
     ("AmiyaS2Movement", "Movement/Amiya"),
     ("BombdMovement", "Movement/Bombd"),
+    ("RotateAroundMovement", "Movement/Orbit"),
+    ("CoolDownAfterHitBehaviour", "Cooldown"),
     ("HarpoonMovement", "Movement/Harpoon"),
     ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
@@ -1083,6 +1085,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_logic",
         "projectile_amiya_s2_logic",
         "projectile_bombd",
+        "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
         "projectile_chr_veen_s3",

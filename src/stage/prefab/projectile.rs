@@ -260,6 +260,9 @@ impl<'a> Row<'_, 'a, '_> {
     }
     /// The object that has the colliders of the part `c`.
     fn shaped(&self, c: &Component<'a>) -> Checked<usize> {
+        if c.name == "Torappu.Battle.Projectiles.CoolDownAfterHitBehaviour" {
+            return Ok(c.owner);
+        }
         let range = self.beside(c, "_rangeToLoad", "Range", modes::is_range)?;
         Ok(range.map_or(c.owner, |range| range.owner))
     }

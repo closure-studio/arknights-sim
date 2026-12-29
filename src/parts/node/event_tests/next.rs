@@ -83,6 +83,21 @@ fn billro_requires_affecting_while_yukari_accepts_a_displayed_buff() {
 #[test]
 fn cetsyr_copies_the_next_projectile_key_to_the_named_ability() {
     templates(&["cetsyr_s_3"], &Blackboard::default()).unwrap();
+    let mut invalid = Blackboard::default();
+    invalid.put(
+        "next_projectile_key",
+        V::String("no_such_projectile".into()),
+    );
+    let why = templates(&["cetsyr_s_3"], &invalid)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        why.contains("buff_template_data.json")
+            && why.contains("_fromBlackboardKeys")
+            && why.contains("no_such_projectile"),
+        "{why}"
+    );
     let events = &template("cetsyr_s_3")["eventToActions"];
     let start = checked_node(events["ON_BUFF_START"][1].clone(), "_fromBlackboardKeys");
     let finish = checked_node(events["ON_BUFF_FINISH"][1].clone(), "_assignString");

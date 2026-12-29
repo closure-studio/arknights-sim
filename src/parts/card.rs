@@ -234,7 +234,7 @@ pub(super) fn heal(d: &mut dyn Fields) -> Result<Class> {
     let kind = Kind::Heal(d.whole("_maxCost")?, read_buffs(d)?);
     targeted(d, kind)
 }
-pub(in crate::parts) fn fixed(d: &mut dyn Fields, name: &'static str) -> Result<Fp> {
+pub(in crate::parts) fn fixed(d: &mut (impl Fields + ?Sized), name: &'static str) -> Result<Fp> {
     let mut n = 0;
     d.below(name, &mut |v| {
         n = v.wide("_serializedValue")?;
