@@ -44,7 +44,7 @@ enum Action {
         uid: bool,
     },
     OverlapEffect(bool),
-    Category(i32),
+    Category(i32, bool),
     Reborn,
     First,
 }
@@ -251,13 +251,16 @@ pub(in crate::parts) fn limits(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         ),
     )
 }
-pub(in crate::parts) fn category(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+pub(in crate::parts) fn category(v: &mut Object<'_>, token: bool) -> Node {
     command(
         Target::Target,
-        Action::Category(v.mask(
-            "_category",
-            &[("DEFAULT", 1), ("TRAP_OR_ITEM", 2), ("OBSTACLE", 4)],
-        )?),
+        Action::Category(
+            v.mask(
+                "_category",
+                &[("DEFAULT", 1), ("TRAP_OR_ITEM", 2), ("OBSTACLE", 4)],
+            )?,
+            token,
+        ),
     )
 }
 pub(in crate::parts) fn reborn(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -559,8 +562,13 @@ impl ActionNode for Command {
                     .is_some_and(|t| b.character(t).category == 2);
             }
             Action::Reborn => return b.rally_reborn(id, true),
-            Action::Category(cat) => {
-                if !b.is_rally(id) {
+            Action::Category(cat, token) => {
+                let eligible = if *token {
+                    b.is_character(id) && b.character_data(id).is_token()
+                } else {
+                    b.is_rally(id)
+                };
+                if !eligible {
                     return false;
                 }
                 b.switch_category(id, data.int("category").unwrap_or(*cat));

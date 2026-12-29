@@ -895,8 +895,10 @@ pub(super) fn fighters(
         let foes = enemies.iter().flatten().map(|d| &d.combat);
         for combat in allies.chain(foes) {
             // Unit.SwitchMode 2BC7A30 ignores an index the recipient does not have.
-            if mode < combat.modes.len() {
-                executes(log, combat, mode, path, file)?;
+            for candidate in 0..combat.modes.len() {
+                if mode.is_none_or(|m| m == candidate) {
+                    executes(log, combat, candidate, path, file)?;
+                }
             }
         }
     }

@@ -1,5 +1,5 @@
 //! Nodes that act on a unit, its skill or its abilities.
-use super::{ABILITY, MODE, Site, one_of, require, target, wants};
+use super::{ABILITY, MODE, Site, one_of, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{
@@ -8,8 +8,54 @@ use crate::engine::{
 use crate::entity::{AbilityRef, BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
 use crate::read::Rule::{Abilities, Data};
-use crate::read::{Object, Result, Unused};
+use crate::read::{Fields, Object, Result, Unused};
 use crate::stage::map::MotionMode;
+
+#[derive(Debug)]
+pub(in crate::parts) enum CharacterAction {
+    Trait(bool),
+    SearchBlockee,
+}
+
+#[derive(Debug)]
+struct OnCharacter(ActionTargetType, CharacterAction);
+
+pub(in crate::parts) fn on_character(
+    node: &mut Object<'_>,
+    action: CharacterAction,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(OnCharacter(target(node, "_targetType")?, action)))
+}
+
+impl ActionNode for OnCharacter {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.0).filter(|&id| b.is_character(id)) else {
+            // 3375244/3374FBC succeed even without a trait; 333D5D8 needs a character.
+            return matches!(self.1, CharacterAction::Trait(_));
+        };
+        match self.1 {
+            CharacterAction::SearchBlockee => b.search_blockee_at_once(id),
+            CharacterAction::Trait(true) => b.attach_trait(id),
+            CharacterAction::Trait(false) => {
+                for key in b.character_data(id).own_trait.clone() {
+                    let a = b.unit(id).parts[key.0].clone();
+                    b.detach_ability(&a);
+                }
+            }
+        }
+        true
+    }
+}
 
 /// The entry that Knockback reads (327A4BC).
 const FORCE: &str = "force";
@@ -22,22 +68,28 @@ struct Knockback {
     /// `_useSourceDirection`, with how much less the level is for a target that is not in that direction.
     aimed: Option<i32>,
     forces: Forces,
+    toward: bool,
 }
 
 pub(in crate::parts) fn knockback(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
+    toward: bool,
 ) -> Result<Box<dyn ActionNode>> {
     let forces = site
         .t
         .forces(site.user.log, "pushForces", "pushForceZeroIndex");
     let (source, target) = (target(node, "_source"), target(node, "_target"));
-    let less = node.int("_decreaseForceLevelWhenNotInDirection");
-    let aimed = node
-        .bool("_useSourceDirection")?
-        .then_some(less)
-        .transpose()?;
+    let aimed = if toward {
+        None
+    } else {
+        let less = node.int("_decreaseForceLevelWhenNotInDirection");
+        node.bool("_useSourceDirection")?
+            .then_some(less)
+            .transpose()?
+    };
     Ok(Box::new(Knockback {
+        toward,
         source: source?,
         target: target?,
         aimed,
@@ -70,7 +122,11 @@ impl ActionNode for Knockback {
         let [from, to] = [source, target].map(|id| battle.root_position(id));
         let away = (to[0] - from[0], to[1] - from[1]);
         let own = battle.unit(source).direction;
-        let mut to = nds(away);
+        let mut to = if self.toward {
+            nds((from[0] - to[0], from[1] - to[1]))
+        } else {
+            nds(away)
+        };
         if let Some(less) = self.aimed {
             if parse_direction(away, 0.) == own && away.0 * away.0 + away.1 * away.1 > 0.0625 {
                 to = DIRECTIONS[usize::from(own)];
@@ -80,9 +136,10 @@ impl ActionNode for Knockback {
         }
         let force = self.forces.at(level);
         if force <= EPS {
-            return false;
+            // DragTowardSource (327BA40) succeeds even when the target is too heavy.
+            return self.toward;
         }
-        battle.knock_back(target, to, force, true);
+        battle.knock_back(target, to, force, !self.toward);
         true
     }
 }
@@ -110,32 +167,24 @@ pub(in crate::parts) fn switch_mode(
     );
     let (restart, default, from_board) = (restart?, default?, from_board?);
     let target = target?;
-    if !site.to.own {
-        use crate::engine::BuffEvent::{BuffFinish, BuffStart};
-        if target != ActionTargetType::Target || !matches!(site.event, BuffStart | BuffFinish) {
-            return Err(node.reject(
-                "_targetType",
-                Abilities("require TARGET on buff start or finish for a recipient switch"),
-            ));
-        }
-        if from_board && !default {
-            return Err(node.reject(
-                "_loadModeFromBlackboard",
-                Abilities("require a literal recipient mode"),
-            ));
-        }
-    }
     let own = index.int()?;
-    if !default && !from_board {
-        if let Ok(mode) = usize::try_from(own) {
-            if site.to.own {
-                site.t.modes.push((index.path, mode));
-            } else {
+    if !default {
+        use crate::engine::BuffEvent::{BuffFinish, BuffStart, BuffTrigger};
+        let own_unit = site.to.own
+            && (target == ActionTargetType::BuffOwner
+                || target == ActionTargetType::Target
+                    && matches!(site.event, BuffStart | BuffFinish | BuffTrigger));
+        let mode = usize::try_from(own).ok();
+        if from_board || !own_unit {
+            // A mutable board can select any existing mode; the source need not own the buff (31D7234).
+            if from_board || mode.is_some() {
                 site.t
                     .recipient_modes
-                    .entry(mode)
+                    .entry(if from_board { None } else { mode })
                     .or_insert_with(|| (index.file.to_path_buf(), index.path));
             }
+        } else if let Some(mode) = mode {
+            site.t.modes.push((index.path, mode));
         }
     }
     Ok(Box::new(SwitchMode {
@@ -159,7 +208,10 @@ impl ActionNode for SwitchMode {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(target) = battle.action_target(snapshot, self.target) else {
+        let Some(target) = battle
+            .action_target(snapshot, self.target)
+            .filter(|&id| battle.any_unit(id).is_some())
+        else {
             return false;
         };
         let written = || battle.board(board).int(MODE);
@@ -705,9 +757,17 @@ impl ActionNode for InterruptEnemy {
     }
 }
 
-/// TriggerAbility 3302554.
+#[derive(Debug)]
+struct Merge {
+    keys: Vec<String>,
+    reset: bool,
+    exclude: Option<ActionTargetType>,
+}
+
+/// TriggerAbility 3302554 and TriggerAbilityMergeBB 33029EC.
 #[derive(Debug)]
 struct TriggerAbility {
+    merge: Option<Merge>,
     owner: ActionTargetType,
     target: ActionTargetType,
     host: bool,
@@ -719,64 +779,54 @@ struct TriggerAbility {
     counts: bool,
     /// `_notInterruptAbilityIfCasting`.
     waits: bool,
+    active: bool,
     /// `_checkCanUseAblityFlag`.
     asks: bool,
 }
 
 pub(in crate::parts) fn trigger_ability(
     node: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
+    merge: bool,
 ) -> Result<Box<dyn ActionNode>> {
-    // 33027EC resolves the attached ability on the actual owner, including a newborn summon.
-    use ActionTargetType::{BuffOwner, ModifierSource, ModifierTarget, Source, Target};
     let owner = target(node, "_ownerType")?;
-    let target = target(node, "_targetType")?;
-    let host = node.bool("_triggerHostAbility")?;
-    require(
-        node,
-        Abilities,
-        wants! { "_useFirstActiveAbility": "false" },
-    );
-    let (counts, waits) = (
-        node.bool("_useCastResult"),
-        node.bool("_notInterruptAbilityIfCasting"),
-    );
-    let asks = node.bool("_checkCanUseAblityFlag");
+    let to = target(node, "_targetType")?;
     let direct = node.bool("_castDirectly")?;
-    let name = node.get("_abilityName")?.nullable_string()?;
-    let (expected, rule) = match owner {
-        BuffOwner => (BuffOwner, "require BUFF_OWNER for BUFF_OWNER"),
-        ModifierSource => (
-            ModifierTarget,
-            "require MODIFIER_TARGET for MODIFIER_SOURCE",
-        ),
-        Source => (Target, "require TARGET for SOURCE"),
-        _ => {
-            return Err(node.reject(
-                "_ownerType",
-                Abilities("require BUFF_OWNER, MODIFIER_SOURCE or SOURCE"),
-            ));
-        }
-    };
-    if owner != BuffOwner {
-        for (flag, set) in [("_castDirectly", direct), ("_triggerHostAbility", host)] {
-            if set {
-                return Err(node.reject(flag, Abilities("require false for a source cast")));
+    let host = node.bool(if merge {
+        "_useOwnerHost"
+    } else {
+        "_triggerHostAbility"
+    })?;
+    let active = node.bool("_useFirstActiveAbility")?;
+    let waits = !merge && node.bool("_notInterruptAbilityIfCasting")?;
+    let merge = if merge {
+        let exclude = if !direct && node.bool("_excludeTarget")? {
+            Some(target(node, "_excludeTargetType")?)
+        } else {
+            node.ignore(Unused::Native, &["_excludeTargetType"]);
+            if direct {
+                node.ignore(Unused::Native, &["_excludeTarget"]);
             }
-        }
-    }
-    if target != expected {
-        return Err(node.reject("_targetType", Abilities(rule)));
-    }
+            None
+        };
+        Some(Merge {
+            keys: node.words("_assignBBKeys")?,
+            reset: node.bool("_resetSelector")?,
+            exclude,
+        })
+    } else {
+        None
+    };
     Ok(Box::new(TriggerAbility {
+        active,
+        merge,
         owner,
-        target,
+        target: to,
         host,
-        name: name.map(str::to_owned),
+        name: node.word("_abilityName")?,
         directly: direct,
-        counts: counts?,
-        waits: waits?,
-        asks: asks?,
+        counts: node.bool("_useCastResult")?,
+        waits,
+        asks: node.bool("_checkCanUseAblityFlag")?,
     }))
 }
 
@@ -800,7 +850,7 @@ impl ActionNode for TriggerAbility {
         else {
             return false;
         };
-        let owner = if self.host && battle.is_character(owner) {
+        let owner = if self.merge.is_none() && self.host && battle.is_character(owner) {
             battle
                 .first_character(battle.character_data(owner).linked)
                 .unwrap_or(owner)
@@ -810,23 +860,80 @@ impl ActionNode for TriggerAbility {
         if self.asks && !battle.unit(owner).can_attack() {
             return false;
         }
+        let target = battle.action_target(snapshot, self.target);
         let written = battle.board(board).text(ABILITY);
-        let name = written.or(self.name.as_deref());
-        let named = name
+        let Some(name) = written
+            .or(self.name.as_deref())
             .filter(|name| !name.is_empty())
-            .and_then(|name| battle.named_ability(owner, name));
+        else {
+            return false;
+        };
+        let owner = if self.merge.is_some() && self.host {
+            let Some(host) = battle.fetch_host(owner) else {
+                return false;
+            };
+            host
+        } else {
+            owner
+        };
+        let named = if self.active {
+            battle
+                .unit(owner)
+                .attached
+                .iter()
+                .find(|a| {
+                    let a = battle.ability(a);
+                    a.meta.name.as_ref() == name && battle.coroutine_host_active(a.host)
+                })
+                .cloned()
+        } else {
+            battle.named_ability(owner, name)
+        };
         let Some(ability) = named else {
             return false;
         };
         if self.waits && battle.ability(&ability).cast.active {
             return false;
         }
+        let mut excluded = None;
+        if let Some(merge) = &self.merge {
+            let destination = battle.ability(&ability).board.clone();
+            if merge.keys.is_empty() {
+                battle.extend_board(&destination, &battle.board(board).clone());
+            } else {
+                for key in &merge.keys {
+                    if let Some((_, value)) = battle
+                        .board(board)
+                        .entries()
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    {
+                        battle.write(Some(&destination), key, value.clone());
+                    }
+                }
+            }
+            let selector = battle.ability_selector(&ability);
+            if let Some(s) = selector.as_ref().filter(|_| merge.reset) {
+                battle.bind_selector(s, &battle.targeting(&ability), None);
+            }
+            if let Some(kind) = merge.exclude {
+                let Some(s) = selector.filter(|s| battle.selector(s).class.can_exclude()) else {
+                    return false;
+                };
+                if let Some(id) = battle.action_target(snapshot, kind) {
+                    battle.exclude_target(&s, id);
+                }
+                excluded = Some(s);
+            }
+        }
         let casts = if self.directly {
             battle.cast_direct(&ability, None, true)
         } else {
-            let target = battle.action_target(snapshot, self.target);
             battle.cast_on(&ability, target, None, true)
         };
+        if let Some(s) = excluded {
+            battle.clear_excluded(&s);
+        }
         casts || !self.counts
     }
 }

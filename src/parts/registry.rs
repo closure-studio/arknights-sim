@@ -28,6 +28,7 @@ use super::node::player::{
 };
 use super::node::projectile::{emit, finish_managed, from_managed, from_projectile};
 use super::node::query::{assign_board, assign_count, check_contains, filter_by_stack};
+use super::node::unit::{CharacterAction, on_character};
 use super::node::unit::{
     clear_sp, enemy_fall_down, instant_kill, interrupt_skill, knockback, reborn, set_disappear,
     sp_show_buff, switch_mode, switch_side, trigger_ability,
@@ -589,7 +590,8 @@ nodes! {
     ("InstantKill", instant_kill),
     ("InterruptCharacterSkill", interrupt_skill),
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
-    ("Knockback", knockback),
+    ("Knockback", |v,s| knockback(v,s,false)),
+    ("DragTowardSource", |v,s| knockback(v,s,true)),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCharacterLimit", modify_character_limit),
     ("AssignCardUIDToBlackBoard", super::node::deck::assign),
@@ -633,7 +635,10 @@ nodes! {
         card_node::refresh,
     ),
     ("RefreshTokenDeployAndStackCnt", card_node::limits),
-    ("SwitchRallyPointCategory", card_node::category),
+    ("SwitchRallyPointCategory", |v,_| card_node::category(v,false)),
+    ("SwitchTokenCategory", |v,_| card_node::category(v,true)),
+    ("FinishHostCardBuffByKey",card_buff::finish_host),
+    ("FinishDeckBuffByCardUIDAndKey",card_buff::finish_uid),
     ("RallyPointReborn", card_node::reborn),
     ("CheckFirstRallyPointMode", card_node::first),
     ("LogExtraBattleInfo", super::node::log::extra),
@@ -656,7 +661,11 @@ nodes! {
     ("InterruptAbility", super::node::unit::interrupt),
     ("InterruptEnemyAbility", super::node::unit::interrupt_enemy),
     ("TriggerAbilityUseSelector", super::node::unit::trigger_selected),
-    ("TriggerAbility", trigger_ability),
+    ("EnableTrait", |v,_| on_character(v,CharacterAction::Trait(true))),
+    ("DisableTrait", |v,_| on_character(v,CharacterAction::Trait(false))),
+    ("CharSearchBlockeeImmediate", |v,_| on_character(v,CharacterAction::SearchBlockee)),
+    ("TriggerAbility", |v,_| trigger_ability(v,false)),
+    ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
     ("TriggerBuffsByKeys", trigger_buffs),
     ("TriggerBuff", palsy::trigger_buff),
     ("PalsyBuffAdd", palsy::add),
