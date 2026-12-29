@@ -692,15 +692,24 @@ fn a_bounds_check_syncs_a_pending_turn_before_the_next_step() {
     let selector = b.mode_selector(id).unwrap();
     let r = b.selector(&selector).range.clone().unwrap();
     let i = b.places.colliders(id, b.ranges.get(&r).path())[0].index;
-    for origin in [false, true] {
-        b.enter_contacts();
-        b.set_direction(id, (b.unit(id).direction + 1) % 4);
-        assert!(b.places.stack.order().leaves[i].fat.is_some());
-        let mut fork = b.clone();
-        b.point_in_range(&r, (2., 2.), origin);
-        assert!(b.places.stack.order().leaves[i].fat.is_none());
-        assert!(fork.places.stack.order().leaves[i].fat.is_some());
-    }
+    // 27B0660 raises the buff event before 27C4314 tells the attack-tile listener.
+    super::super::modifier_tests::does(
+        &mut b,
+        id,
+        crate::engine::BuffEvent::DirectionChanged,
+        move |b, _| {
+            assert!(b.places.stack.order().leaves[i].fat.is_some());
+            for origin in [false, true] {
+                let mut fork = b.clone();
+                fork.point_in_range(&r, (2., 2.), origin);
+                assert!(fork.places.stack.order().leaves[i].fat.is_none());
+                assert!(b.places.stack.order().leaves[i].fat.is_some());
+            }
+        },
+    );
+    b.enter_contacts();
+    b.set_direction(id, (b.unit(id).direction + 1) % 4);
+    assert!(b.places.stack.order().leaves[i].fat.is_none());
 }
 
 #[test]
@@ -725,6 +734,8 @@ fn a_physical_search_rebuilds_an_unwatched_range_only_out_of_pose() {
     b.enter_contacts();
     let places = b.places.colliders(id, path);
     let i = places[0].index;
+    // A real operator's RangeChanged listener would already have queried these boxes.
+    b.unit_mut(id).dummy = true;
     let direction = b.unit(id).direction;
     b.set_direction(id, (direction + 1) % 4);
     b.set_direction(id, direction);
