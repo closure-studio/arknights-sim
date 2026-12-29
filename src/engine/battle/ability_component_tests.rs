@@ -1770,6 +1770,35 @@ fn blocking_operator() -> (BattleController, InstanceId, AbilityRef) {
 }
 
 #[test]
+fn combat_skips_an_invincible_blockee_without_unblocking_it() {
+    use crate::entity::{Flag, Provider};
+    let (mut b, id, _) = blocking_operator();
+    let first = b.combat_target(id).unwrap();
+    b.give_flags(first, Provider::State, &[Flag::Invincible], true);
+    assert_eq!(b.combat_target(id), None);
+    assert_eq!(b.blocked_by(id), [first]);
+    b.give_flags(first, Provider::State, &[Flag::Invincible], false);
+    assert_eq!(b.combat_target(id), Some(first));
+}
+
+#[test]
+fn combat_passes_the_target_it_had_before_the_attack_hook() {
+    let (mut b, id, _) = blocking_operator();
+    let target = b.combat_target(id).unwrap();
+    let mut action = animated();
+    action.source = TargetSource::Input;
+    action.include = true;
+    let combat = install(&mut b, id, spec(action));
+    b.unit_mut(id).modes[0].combat = Some(combat.clone());
+    let release: Listener = Arc::new(move |b, _| b.hold(id, &[]));
+    b.events
+        .listen(BattleEvent::CharacterAtkOrCbt, false, &release);
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(b.combat_target(id), None);
+    assert_eq!(b.input_target(&combat), Some(target));
+}
+
+#[test]
 fn combat_veto_does_not_wait_for_the_interrupted_attack_to_escape() {
     let (mut b, id, combat) = blocking_operator();
     let mut attack = animated();

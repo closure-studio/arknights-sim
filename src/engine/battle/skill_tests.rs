@@ -1180,6 +1180,28 @@ fn the_payment_comes_before_the_registration_and_the_stop_after_it() {
     assert_eq!(sp(&b, id), 1 << 32);
 }
 
+#[test]
+fn abnormal_skill_readiness_ignores_a_disabled_combat_slot() {
+    use super::ability_component_tests::{animated, install, spec};
+    let mut b = alone(HUNG, &[], |_| {});
+    let id = only(&b);
+    fill(&mut b, id);
+    run_to(&mut b, 97);
+    b.unit_mut(id).hp = Fp::from(500);
+    let combat = install(&mut b, id, spec(animated()));
+    b.unit_mut(id).modes[0].combat = Some(combat.clone());
+    b.reset_cooldown(&combat, true);
+    b.add_buff(id, None, flagged("allow", Flag::SkillActivableInAbnormal))
+        .unwrap();
+    b.add_buff(id, None, stunning()).unwrap();
+    b.ensure_abnormal_skill(id);
+    assert!(b.unit(id).stunned());
+    b.add_buff(id, None, flagged("disable", Flag::DisableCombat))
+        .unwrap();
+    b.ensure_abnormal_skill(id);
+    assert!(!b.unit(id).stunned());
+}
+
 /// Hung alone since F1. His trigger searches in F2 and every third update from then on.
 #[test]
 fn a_charged_heal_waits_for_a_wounded_ally_and_pays_ahead() {

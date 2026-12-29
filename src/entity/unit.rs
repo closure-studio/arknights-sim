@@ -179,7 +179,7 @@ impl BattleSide {
 /// What the object of a unit keeps for the next time that it comes from its pool: neither Entity.OnReset
 /// 27BF880 nor Entity.Init writes these before a talent or the birth can read them. The unit itself has another
 /// ID then; whoever refers to the object goes by `object`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub(crate) struct Kept {
     pub hp: Fp,
     pub es: Fp,
@@ -189,6 +189,7 @@ pub(crate) struct Kept {
     pub direction: u8,
     /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
     pub shown_left: bool,
+    pub mount_sample: Option<MountSample>,
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
@@ -273,6 +274,8 @@ pub(crate) struct Unit {
     pub sp_countdown: bool,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
+    pub dialog_left: Fp,
+    pub dialog_ear: Option<crate::engine::Listener>,
     /// m_stateMachine.
     pub machine: StateMachine,
     /// Why it leaves, once it does: Entity.finishReason.
@@ -343,6 +346,7 @@ impl Unit {
             direction: self.direction,
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
+            mount_sample: self.mount_sample.clone(),
             moved: self.moved.clone(),
             animation_pairs: self.animation_pairs.clone(),
             skins,
@@ -594,7 +598,7 @@ impl Unit {
             attack_hooks: AttackHooks::default(),
             clips: Arc::new(combat.clips.clone()),
             playback: None,
-            mount_sample: None,
+            mount_sample: combat.clips.reset_mounts(kept.mount_sample),
             moved: kept.moved,
             animation_pairs: kept.animation_pairs,
             skins: if kept.skins.is_empty() {
@@ -611,6 +615,8 @@ impl Unit {
             sp_showed_buff: None,
             sp_countdown: false,
             events: EventPool::default(),
+            dialog_left: Fp::from(-1),
+            dialog_ear: None,
             machine: StateMachine::new(),
             finish_reason: None,
             // 2B87378, 2B69F68.
@@ -723,7 +729,7 @@ impl Unit {
         if self.clips.three() && parse_direction(self.face_to, 0.25) == 2 {
             2
         } else {
-            usize::from(self.back)
+            usize::from(self.pose().back)
         }
     }
     fn settled_left(&self) -> bool {
@@ -843,6 +849,7 @@ impl Character {
     pub(crate) const DISAPPEAR: i32 = 8;
     pub(crate) const FROZEN: i32 = 9;
     pub(crate) const REBORN: i32 = 10;
+    pub(crate) const DIALOG: i32 = 12;
     pub(crate) const DOZE: i32 = 13;
 
     /// Character.UpdateHatred 2B65E74, constants 2B6FD9C-CC: a later one has more, and each taunt

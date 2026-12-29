@@ -766,6 +766,62 @@ fn replaying_a_loop_keeps_the_track_and_past_markers_even_from_a_callback() {
 }
 
 #[test]
+fn a_zero_length_state_pose_is_not_a_missing_clip() {
+    use crate::entity::Character;
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("trap_049_candle");
+    b.request_state(id, Character::BORN);
+    assert_eq!(b.character(id).state(), Character::BORN);
+    assert_eq!(&*b.unit(id).playback.as_ref().unwrap().face.name, "Start");
+    b.tick_state(id, b.delta_play_time_fp());
+    assert_eq!(b.character(id).state(), Character::IDLE);
+    b.unit_mut(id).clips = Shipped::clips("token_10012_rosmon_shield");
+    b.request_state(id, Character::STUN);
+    let face = &b.unit(id).playback.as_ref().unwrap().face;
+    assert_eq!((&*face.name, face.duration), ("Idle", 0.));
+}
+
+#[test]
+fn a_face_sync_checks_markers_since_the_previous_application_immediately() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    for (last, count) in [(0.39, 1), (0.41, 0)] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips("char_241_panda");
+        b.face_to(id, (0., -1.), true, false);
+        b.play_at_speed(id, "Attack", 1.).unwrap();
+        let events = brought(&mut b, id, &[UnitEvent::Attack]);
+        b.tick_animation(id, last);
+        b.tick_animation(id, 0.43 - last);
+        assert!(events.lock().unwrap().is_empty());
+        // Front 0.46667, back 0.4. Only a crossing of the latter counts.
+        b.face_to(id, (0., 1.), true, false);
+        assert_eq!(events.lock().unwrap().len(), count);
+        b.tick_animation(id, 0.1);
+        assert_eq!(events.lock().unwrap().len(), count);
+    }
+}
+
+#[test]
+fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_391_rosmon");
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Skill_3_Loop", 1.).unwrap();
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    b.tick_animation(id, 0.02);
+    b.tick_animation(id, 0.02);
+    assert_eq!(events.lock().unwrap().len(), 1);
+    // Front 4s -> back 1s: 0.01 < animationLast 0.02 < attack 0.03333.
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(events.lock().unwrap().len(), 2);
+    b.tick_animation(id, 0.03);
+    assert_eq!(events.lock().unwrap().len(), 3);
+}
+
+#[test]
 fn a_turn_syncs_the_unwrapped_loop_track_before_clamping() {
     let (mut b, id) = super::ability_component_tests::owner();
     b.unit_mut(id).clips = Shipped::clips("char_010_chen");

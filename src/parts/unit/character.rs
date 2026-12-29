@@ -22,12 +22,21 @@ impl CharacterClass {
         Ok(Arc::new(Self { fixed_dead }))
     }
 
+    /// 2B70F0C, 2B711A8: birth can enter the dialog directly.
+    fn ready_state(battle: &BattleController, id: InstanceId) -> i32 {
+        if battle.dialog_target(id) {
+            Character::DIALOG
+        } else {
+            Character::IDLE
+        }
+    }
+
     fn located(battle: &mut BattleController, id: InstanceId) {
         battle.locate_unit(id);
         let next = battle
             .character(id)
             .abnormal_state()
-            .unwrap_or(StateMachine::DEFAULT);
+            .unwrap_or_else(|| Self::ready_state(battle, id));
         battle.request_state(id, next);
     }
 
@@ -141,7 +150,7 @@ impl UnitClass for CharacterClass {
             // 2B70D78. Missing Born calls the continuation synchronously, unlike a short clip.
             Character::BORN => {
                 if battle.character(id).predefined && !battle.is_playing() {
-                    battle.request_state(id, StateMachine::DEFAULT);
+                    battle.request_state(id, Self::ready_state(battle, id));
                     return;
                 }
                 let real = battle.character_data(id).deployment.real_born;
@@ -167,6 +176,7 @@ impl UnitClass for CharacterClass {
                 }
             }
             // 2B74160.
+            Character::DIALOG => battle.enter_dialog_state(id),
             Character::SKILL => battle.start_skill(id),
             Character::REBORN => battle.enter_reborn(id),
             // 2B74B28–B88: a missing Stun key selects Die.
@@ -220,6 +230,7 @@ impl UnitClass for CharacterClass {
             Character::ATTACK => battle.interrupt_channel(id, Channel::Attack),
             Character::COMBAT => battle.interrupt_channel(id, Channel::Combat),
             // 2B74540.
+            Character::DIALOG => battle.leave_dialog_state(id),
             Character::SKILL => battle.stop_skill(id),
             Character::REBORN => battle.exit_reborn(id),
             // 2B74CEC.
@@ -242,18 +253,13 @@ impl UnitClass for CharacterClass {
     }
 
     fn tick_state(&self, battle: &mut BattleController, id: InstanceId, dt: Fp) {
-        if battle.dialog_target(id)
-            && battle.character(id).state() != Character::BORN
-            && battle.alive(id)
-        {
-            return;
-        }
-        let c = battle.character_mut(id);
+        let c = battle.character(id);
         let abnormal = c.abnormal_state();
         let next = abnormal.unwrap_or(StateMachine::DEFAULT);
         match c.state() {
             // 2B70F14, _OnLocate 2B71094.
             Character::BORN => {
+                let c = battle.character_mut(id);
                 if c.born_override > Fp::default() {
                     c.born_remaining = std::mem::replace(&mut c.born_override, Fp::from(-1));
                 }
@@ -263,11 +269,31 @@ impl UnitClass for CharacterClass {
                 }
                 Self::located(battle, id);
             }
-            // 2B713B0, 2B737E8.
+            // 2B71464 checks dialog before abnormal states. ATTACK reverses that order.
+            Character::IDLE if battle.dialog_target(id) => {
+                battle.request_state(id, Character::DIALOG)
+            }
+            Character::DIALOG => {
+                if !battle.dialog_target(id) {
+                    battle.request_state(id, Character::IDLE);
+                } else if c.unit.dialog_left > Fp::from(0) {
+                    let left = c.unit.dialog_left - dt;
+                    battle.unit_mut(id).dialog_left = left;
+                    if left <= Fp::from(0) {
+                        battle.play_state_clip(id, "Idle", false);
+                    }
+                }
+            }
             Character::IDLE | Character::ATTACK | Character::COMBAT if abnormal.is_some() => {
                 battle.request_state(id, next);
             }
             Character::ATTACK | Character::COMBAT if !c.unit.can_attack() => {
+                battle.request_state(id, StateMachine::DEFAULT);
+            }
+            // 2B738B0–E4: COMBAT has neither gate.
+            Character::ATTACK
+                if !battle.has_channel(id, Channel::Attack) || battle.dialog_target(id) =>
+            {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
             Character::IDLE | Character::ATTACK => {

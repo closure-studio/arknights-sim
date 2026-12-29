@@ -162,8 +162,10 @@ impl UnitTweens<'_> {
         };
         let half = Tween::new(Fp::from(0), Fp::from(1), duration, show);
         self.table.start(half.on_stop(move |battle| {
-            let (unit, mut tweens) = battle.unit_and_tweens(unit);
-            unit.end_half_turn(&mut tweens);
+            let (body, mut tweens) = battle.unit_and_tweens(unit);
+            let old = body.animation_face();
+            body.end_half_turn(&mut tweens);
+            battle.sync_animation_face(unit, old);
         }))
     }
 

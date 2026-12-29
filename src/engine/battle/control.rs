@@ -2,10 +2,9 @@
 //! P5_BATTLE_FRAMEWORK.md).
 use super::{BattleController, BuffEvent, BuffId};
 use crate::engine::context::Layer;
-use crate::engine::event_pool::AnimBundle;
-use crate::engine::{EnemyState, Flag, Fp, InstanceId};
-use crate::entity::FinishReason;
+use crate::engine::{Arg, EnemyState, Flag, Fp, InstanceId, Listener, UnitEvent};
 use crate::entity::cursor::{At, CursorOptions, Slot};
+use crate::entity::{FinishReason, Provider};
 use crate::stage::GridPosition;
 use crate::stage::map::EIGHT;
 use crate::stage::route::{CheckpointData, RouteData, RouteRef};
@@ -179,12 +178,44 @@ impl BattleController {
         }
     }
 
-    /// _PlayAnim 2B9DC18 of the state DIALOG: it stands as long as the clip of `bundle` takes.
-    pub(crate) fn play_dialog(&mut self, id: InstanceId, bundle: &AnimBundle) {
-        let time = self.play_at_speed(id, &bundle.key, bundle.speed);
-        self.enemy_mut(id).dialog_left = Fp::from_float(time.unwrap_or(0.));
-        let (row, col) = EIGHT[2 * usize::from(bundle.direction)];
-        self.face_to(id, (col as f32, row as f32), false, false);
+    /// DialogState 2B77758 / 2B9D5D8: the state owns both the flags and the listener.
+    pub(crate) fn enter_dialog_state(&mut self, id: InstanceId) {
+        self.give_flags(
+            id,
+            Provider::State,
+            &[Flag::BlockFree, Flag::Invincible],
+            true,
+        );
+        if self.is_character(id) {
+            self.play_state_clip(id, "Idle", false);
+        }
+        // _PlayAnim 2B77EBC / 2B9DC18.
+        let ear: Listener = std::sync::Arc::new(|b, (id, arg)| {
+            if let (Some(id), Arg::Bundle(bundle)) = (id, arg) {
+                let time = b.play_at_speed(id, &bundle.key, bundle.speed);
+                b.unit_mut(id).dialog_left = Fp::from_float(time.unwrap_or(0.));
+                let (row, col) = EIGHT[2 * usize::from(bundle.direction)];
+                b.face_to(id, (col as f32, row as f32), false, false);
+            }
+        });
+        let unit = self.unit_mut(id);
+        unit.dialog_left = Fp::from(-1);
+        unit.events.listen(UnitEvent::DialogAnim, false, &ear);
+        unit.dialog_ear = Some(ear);
+        self.remove_resistable_buffs(id);
+    }
+    /// 2B77B78 / 2B9DAAC.
+    pub(crate) fn leave_dialog_state(&mut self, id: InstanceId) {
+        self.give_flags(
+            id,
+            Provider::State,
+            &[Flag::BlockFree, Flag::Invincible],
+            false,
+        );
+        let unit = self.unit_mut(id);
+        if let Some(ear) = unit.dialog_ear.take() {
+            unit.events.forget(UnitEvent::DialogAnim, &ear);
+        }
     }
 
     /// Enemy.OnTriggerPalsy 2B8E020: at once it stops what it does and shakes.
