@@ -318,8 +318,6 @@ fn mesh<'a>(
         "_checkMissing",
     ];
     c.data.ignore(Unused::Battle, &shown);
-    let flags = &[("_hitTransformStable", 0)];
-    c.data.flags(f, Enemies, flags);
     let truth = |field| Raw(f, &c.data).truth(field);
     let renderer = || {
         let mut renderers = h
@@ -337,11 +335,21 @@ fn mesh<'a>(
     };
     // 26ABD90 skips UI and GROUND in the special-point table.
     let mut nodes = vec![(MountKind(0), foot)];
-    for (i, field) in ["_hitTransform", "_muzzleTransform", "_headTransform"]
-        .into_iter()
-        .enumerate()
+    // 26AA81C: of a deterministic battle, where a renderer is not trusted.
+    let hit = if truth("_hitTransformStable")? {
+        Some(c.owner)
+    } else {
+        foot
+    };
+    for (i, (field, none)) in [
+        ("_hitTransform", hit),
+        ("_muzzleTransform", foot),
+        ("_headTransform", foot),
+    ]
+    .into_iter()
+    .enumerate()
     {
-        nodes.push((MountKind(i as u8 + 1), named(f, h, c, field)?.or(foot)));
+        nodes.push((MountKind(i as u8 + 1), named(f, h, c, field)?.or(none)));
     }
     let specials = [
         "_specialPoint0",

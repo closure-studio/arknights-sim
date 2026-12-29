@@ -1629,6 +1629,17 @@ fn mesh_mount_follows_the_parent_of_the_trap_animator() {
     assert_eq!(points[&MountKind(3)], [0., 0.00356403, -0.31382686]);
 }
 
+/// 26AA81C: with `_hitTransformStable` the hit point is the animator, not its first renderer like the muzzle and
+/// like the hit point of the device above, which does not have the flag.
+#[test]
+fn the_hit_point_of_a_stable_mesh_is_its_animator() {
+    let clips = shipped::Shipped::clips("trap_025_prison");
+    let points = &clips.mesh().unwrap().points;
+    assert_eq!(points[&MountKind::HIT], [0.; 3]);
+    assert_eq!(points[&MountKind(2)], points[&MountKind(3)]);
+    assert_ne!(points[&MountKind(2)], [0.; 3]);
+}
+
 #[test]
 fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
     use shipped::{LEVEL_INPUTS, Shipped};
