@@ -70,10 +70,10 @@ impl BattleController {
             self.give_shot_buffs(id, target);
             if !controller.no_attachments {
                 let shot = self.shot(id);
-                let list = shot.payload.attachments.clone();
+                let list = shot.payload.attachments;
                 let (board, by) = (shot.payload.board.clone(), shot.ability.clone());
                 let source = shot.source.lock(self);
-                self.apply_attachments(&list, target, source, &board, by.as_ref());
+                self.apply_attachments(list, target, source, &board, by.as_ref());
             }
         }
         if controller.closing_on_hit && self.shot(id).stopped {

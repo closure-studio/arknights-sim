@@ -185,19 +185,19 @@ impl AbilityClass for PassiveAttachment {
         } else {
             b.board(Some(&board)).number(&self.key).unwrap_or(-1.)
         };
-        let extra = Attachment {
-            by: a.clone(),
-            board,
+        let extra = Attachment::buffs(
+            a,
+            self.families,
             probability,
-            check: self.check.clone(),
-            buffs: self.buffs.clone(),
-            families: self.families,
-        };
-        b.unit_mut(id).attachments.push(extra);
+            self.buffs.clone(),
+            board,
+            self.check.clone(),
+        );
+        b.unit_mut(id).register_attachment(extra);
     }
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
         if let Some(id) = b.ability(a).owner.lock(b) {
-            b.unit_mut(id).attachments.retain(|entry| &entry.by != a);
+            b.unit_mut(id).unregister_attachment(a, None);
         }
         Passive.detach(b, a);
     }
