@@ -682,6 +682,9 @@ impl SelectorClass for TargetRoot {
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.read_board(board)
     }
+    fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
+        self.base.set_data(state, board)
+    }
     fn reset_parent(&self) -> (bool, bool) {
         (true, false)
     }
@@ -756,11 +759,17 @@ impl SelectorClass for TargetRoot {
     }
 }
 
+// SetData (2B39D8C/2B39C7C) retains the current limit; Reset (2B2C834) starts from _maxNum.
+#[derive(Clone)]
+struct TileLimit {
+    current: usize,
+    reset: usize,
+}
+
 impl SelectorClass for Tiles {
     fn checks_tile_hit_range(&self) -> bool {
         self.check_hit
     }
-    /// Reset 2B2C834 and SetData 2B39D8C.
     fn read_board(&self, board: &Blackboard) -> Given {
         let most = board.int("max_cnt").unwrap_or(self.most);
         Given {
@@ -773,7 +782,38 @@ impl SelectorClass for Tiles {
             ),
         }
     }
+    fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
+        let mut given = self.read_board(board);
+        if let Some(limit) = state.find_mut::<TileLimit>() {
+            limit.reset = given.most;
+            if board.int("max_cnt").is_none() {
+                given.most = limit.current;
+            }
+            limit.current = given.most;
+        } else if given.most != self.most.max(0) as usize {
+            state.add(TileLimit {
+                current: given.most,
+                reset: given.most,
+            });
+        }
+        given
+    }
     fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        // A unit can rebind without SetData. Projectiles use the payload board handed to SetData.
+        let selector = b.selector(s);
+        let ability = selector.ability.as_ref().filter(|_| selector.object == 0);
+        let reset = ability.map(|a| self.read_board(b.board(Some(&b.ability(a).board))).most);
+        let selector = b.selector_mut(s);
+        if let Some(limit) = selector.own.find_mut::<TileLimit>() {
+            limit.current = reset.unwrap_or(limit.reset);
+            selector.given.most = limit.current;
+        } else if let Some(most) = reset.filter(|&n| n != selector.given.most) {
+            selector.given.most = most;
+            selector.own.add(TileLimit {
+                current: most,
+                reset: most,
+            });
+        }
         if let Some(filter) = &self.characters {
             let state = &mut b.selector_mut(s).own;
             if state.find::<Arc<CharacterFilter>>().is_none() {
