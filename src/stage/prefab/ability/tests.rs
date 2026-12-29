@@ -131,9 +131,10 @@ fn shipped_component_readers() {
         ),
         (
             "AttachListenerToTileAbility",
-            "enemy_1579_nstmom",
-            -4464018786574232220,
+            "char_2025_shu",
+            -3350176013360532189,
         ),
+        ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
         (
             "AnimatedActionCastOnTileAbility",
             "enemy_1573_pyczog",
@@ -508,6 +509,13 @@ fn shipped_component_readers() {
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
             }
+            // The export does not have the effects of these two yet.
+            "AttachListenerToTileAbility" => {
+                let settings = record[101][2].as_array_mut().unwrap();
+                let is = |v: &Value| v.to_string().contains("shu_talent_buff_01");
+                *settings.iter_mut().find(|v| is(v)).unwrap() = json!([]);
+            }
+            "TimedTileLeaseAbility" => record[72][2][68] = json!(""),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.
             "TraceTargetAbility" => {
                 record[160][2][7] = json!(4);
@@ -544,11 +552,13 @@ fn shipped_component_readers() {
             };
             let mut graph = Components::default();
             Faults::read(|f| {
-                if name != "AttachListenerToTileAbility" && find(ABILITIES, name).is_some() {
+                if find(ABILITIES, name).is_some() {
                     let key = graph.read(f, &mut src, index)?;
                     if matches!(
                         name,
-                        "AnimatedActionCastOnTileAbility"
+                        "AttachListenerToTileAbility"
+                            | "TimedTileLeaseAbility"
+                            | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileAbility"
                             | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
@@ -566,12 +576,7 @@ fn shipped_component_readers() {
                         passive: Arc::default(),
                         touches: false,
                     };
-                    if let Some(Plain(read)) = find(ABILITIES, name) {
-                        // The adjacent BuffToCharacterTileListener and TargetRootTileSelector belong to P6.
-                        assert!(read(&mut row)?.targets_tiles());
-                        row.metadata(h.nodes[c.owner].name)?;
-                        reference(f, &h, &c.data, "_selector")?;
-                    } else if let Some(read) = find(BEHAVIOURS, name) {
+                    if let Some(read) = find(BEHAVIOURS, name) {
                         let behaviour = read(&mut row)?;
                         if name == "SharedCharacterRangeBehaviour" {
                             assert!(format!("{behaviour:?}").starts_with("Shared {"));

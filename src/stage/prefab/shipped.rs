@@ -288,6 +288,20 @@ impl Shipped {
             set_field(&own.prefabs.schema, record, Some(class), field, value);
         });
     }
+    /// With these effects in its index, each of which draws once as it is made.
+    pub(crate) fn effects(&mut self, keys: &[&str]) -> Arc<crate::parts::effect::Index> {
+        let turn = json!([{
+            "$type": "EffectRandomRotate", "_ignoreOwnerValid": true,
+            "_rotateAlongXAxis": true, "_rotateAlongYAxis": false, "_rotateAlongZAxis": false,
+            "_minRotateAngleAlongXAxis": 0, "_maxRotateAngleAlongXAxis": 1,
+        }]);
+        let all: BTreeMap<_, _> = keys.iter().map(|key| (*key, &turn)).collect();
+        let (file, value) = (Path::new("effect_index.json"), json!({"effects": all}));
+        let read = |log: &Log| crate::parts::effect::Index::read(Field::root(log, file, &value));
+        let index = Arc::new(Log::load(read).unwrap());
+        self.prefabs.effects = Some(index.clone());
+        index
+    }
     /// Without the component `class`.
     pub(crate) fn drop(&mut self, kind: AssetKind, key: &str, class: &str) {
         self.change(kind, key, |_, record| {

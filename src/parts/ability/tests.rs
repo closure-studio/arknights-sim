@@ -30,6 +30,7 @@ mod emitters;
 mod extras;
 mod funnels;
 mod hits;
+mod listeners;
 mod spells;
 mod steals;
 mod traces;
@@ -66,6 +67,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "fartth_t_1",
         "headb2_s_3",
         "modify_sp[start]",
+        "oxi_t_2_trail",
         "palico_t_1[check]",
         "projectile_on_killed",
         "steal_attr_target",
