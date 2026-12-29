@@ -20,12 +20,27 @@ fn isolated() -> Shipped {
 fn volley(b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> Vec<[f32; 3]> {
     let before = b.shots();
     let effects = b.ability_effects(a);
+    let at = b.trace().unwrap().len();
     b.cast_on_target(a, Some(target), &effects);
+    // The base target handler would record Effect before applying its attachments.
+    assert!(
+        !b.trace().unwrap()[at..]
+            .iter()
+            .any(|r| matches!(r.event, Event::Effect { .. }))
+    );
     b.shots()
         .into_iter()
         .filter(|p| !before.contains(p))
         .map(|p| {
-            let shot = b.shot(p.lock(b).unwrap());
+            let projectile = p.lock(b).unwrap();
+            let shot = b.shot(projectile);
+            let index = shot.movement.unwrap();
+            let motion: &crate::parts::projectile::movement::Motion =
+                b.shot_part(crate::entity::PartRef { projectile, index });
+            assert_eq!(
+                Some(motion.target),
+                b.aim_point(&b.aim_at(target, MountKind(0))).unwrap()
+            );
             assert_eq!(shot.trace.unwrap().lock(b), Some(target));
             shot.position
         })
@@ -51,18 +66,22 @@ fn a_ring_starts_one_step_from_north_and_uses_the_targets_tile() {
             ]
         );
     }
+    let enemy = b.enemies().next().unwrap().0;
+    let [x, y, z] = b.tile_point(b.root_tile(enemy).unwrap());
+    b.set_position(enemy, (x + 0.25, y + 0.125));
+    assert_eq!(volley(&mut b, &a, enemy)[2], [x, y + 0.5, z]);
 }
 
 #[test]
 fn the_ring_reads_overrides_on_assignment_and_faces_the_body_only_when_asked() {
     let mut own = isolated();
-    own.set(
-        REED.0,
-        REED.1,
-        (REED.2, "_clearProjectilesWhenDetached"),
-        json!(1),
-    );
-    for forward in [false, true] {
+    for (forward, clear) in [(false, true), (true, false)] {
+        own.set(
+            REED.0,
+            REED.1,
+            (REED.2, "_clearProjectilesWhenDetached"),
+            json!(i32::from(clear)),
+        );
         own.set(
             REED.0,
             REED.1,
@@ -84,12 +103,18 @@ fn the_ring_reads_overrides_on_assignment_and_faces_the_body_only_when_asked() {
         } else {
             [x, y + 1.25, z]
         };
-        let before = b.shots();
-        assert_eq!(volley(&mut b, &a, other), [want]);
-        let live = b.shots().into_iter().find(|p| !before.contains(p)).unwrap();
+        let mut fire = || {
+            let before = b.shots();
+            b.cast_start(&a);
+            assert_eq!(volley(&mut b, &a, other), [want]);
+            b.shots().into_iter().find(|p| !before.contains(p)).unwrap()
+        };
+        let first = fire();
+        let last = fire();
         b.detach_ability(&a);
         frames(&mut b, 1);
-        assert!(live.lock(&b).is_none());
+        assert!(first.lock(&b).is_some());
+        assert_eq!(last.lock(&b).is_none(), clear);
     }
     let field = "_createNewProjectileWhenCastOnTarget";
     own.set(REED.0, REED.1, (REED.2, field), json!(1));

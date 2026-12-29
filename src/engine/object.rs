@@ -6,7 +6,6 @@ use crate::entity::{
     BattleSide, Character, ELEMENTS, Kept, Motion, Obstacle, ObstacleKey, Projectile, Spare, Unit,
 };
 use crate::stage::GridPosition;
-use crate::stage::map::TileMap;
 use crate::trace::Event;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -128,36 +127,41 @@ pub(super) struct ObjectManager {
     spares: BTreeMap<Arc<str>, Vec<Spare>>,
 }
 
-impl ObjectManager {
+impl BattleController {
     /// The movement of Physics2D.Simulate (0x26D9650), of each allocation once, whether it is
     /// registered and updated or not.
-    pub(super) fn simulate(
+    pub(super) fn simulate_bodies(
         &mut self,
-        map: &TileMap,
         others: &[Obstacle],
         dt: f32,
     ) -> Vec<(InstanceId, ObstacleKey)> {
+        let (stage, objects, places) = self.physics_world();
+        let map = &stage.map;
         let anchor = map.anchor();
         let mut moving = Vec::new();
-        for (index, object) in self.instances.iter_mut().enumerate() {
+        for (index, object) in objects.instances.iter_mut().enumerate() {
             let uid = object.instance_uid();
             if let Content::Enemy(enemy) = &mut object.content {
+                let direction = enemy.unit.direction;
                 if let Some(body) = enemy.physics_motion(uid, anchor) {
-                    moving.push((InstanceId(index), body));
+                    moving.push(((InstanceId(index), *body.position, direction), body));
                 }
             }
         }
         moving.sort_by_key(|(_, m)| m.uid);
         Motion::step(&mut moving, (map, others), dt);
         let mut begun = Vec::new();
-        for (id, m) in moving {
+        for ((id, before, direction), m) in moving {
+            places.write_back(id, before, *m.position, direction);
             m.position.0 -= anchor.0;
             m.position.1 -= anchor.1;
             begun.extend(m.contacts.begun().into_iter().map(|other| (id, other)));
         }
         begun
     }
+}
 
+impl ObjectManager {
     /// ObjectManager.ctor (RVA 0x29D5E18).
     pub(super) fn new(global_counter: u32) -> Self {
         Self {
@@ -656,8 +660,7 @@ impl BattleController {
         }
         let others = self.obstacles();
         self.prepare_colliders();
-        let (stage, objects) = self.stage_and_objects().unwrap();
-        let begun = objects.simulate(&stage.map, &others, dt);
+        let begun = self.simulate_bodies(&others, dt);
         // The contact callbacks come before Physics2D.Simulate returns.
         self.finish_contacts(dt);
         self.enter_collisions(begun);

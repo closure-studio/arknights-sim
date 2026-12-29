@@ -28,6 +28,7 @@ enum Face {
 #[derive(Debug)]
 enum Spatial {
     HitRange(Target),
+    FaceTo(Target, Target, bool),
     MovesOnly(Target, bool),
     Turn {
         who: Target,
@@ -80,6 +81,13 @@ pub(in crate::parts) fn switch(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> N
     )))
 }
 
+pub(in crate::parts) fn face_to(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::FaceTo(
+        target(o, "_target")?,
+        target(o, "_source")?,
+        o.bool("_force")?,
+    )))
+}
 pub(in crate::parts) fn turn(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let source = if o.bool("_useSourceDirection")? {
         Some(target(o, "_directionSourceType")?)
@@ -275,6 +283,17 @@ impl ActionNode for Spatial {
                 if b.has_cursor(at) {
                     b.cursor_mut(at).set_moves_only(*ignore);
                 }
+                true
+            }
+            // 3255518 asks the target to turn towards the source, not vice versa.
+            Self::FaceTo(who, source, force) => {
+                let (Some(id), Some(from)) =
+                    (b.action_target(s, *who), b.action_target(s, *source))
+                else {
+                    return false;
+                };
+                let [x, y, _] = b.root_position(from);
+                b.face_point(id, (x, y), *force);
                 true
             }
             Self::Turn {

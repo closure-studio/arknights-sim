@@ -1,8 +1,7 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Aim, MountKind, MountSample, MountTrack};
-use crate::stage::GridPosition;
+use crate::entity::{Aim, MountKind, MountSample, MountTrack, Pose};
 
 impl BattleController {
     /// Entity.mapPositionV3.
@@ -87,7 +86,12 @@ impl BattleController {
             if let Some(from) = &sample.from {
                 return track.mixed_point(kind, sample.time, pose, from);
             }
-            track.point(sample.time, pose, face == 2)
+            // Without a matching clip a turn keeps the previous cache until OnUpdate (26B4474).
+            let sampled = Pose {
+                back: face == 1,
+                ..pose
+            };
+            track.point(sample.time, sampled, face == 2)
         });
         let still = || {
             let body = unit.body.as_ref()?;
@@ -152,28 +156,6 @@ impl BattleController {
         let (a, b) = self.stage().map.anchor();
         self.shot_mut(id).position = [x - a, y - b, z];
         self.moved_colliders(id);
-    }
-
-    /// Tile.mapPositionV3.
-    pub(crate) fn tile_point(&self, tile: GridPosition) -> [f32; 3] {
-        let game = self.game().expect("units exist only in a game");
-        let (x, y) = tile.center();
-        if !self.on_map(tile) {
-            return [x, y, 0.];
-        }
-        let cell = self.tile(tile);
-        [
-            x,
-            y,
-            cell.overlap_height.map_or(
-                if cell.highland {
-                    -game.run.highland
-                } else {
-                    0.
-                },
-                |h| -h,
-            ),
-        ]
     }
 
     /// A vanished target permits a cached position; an unreadable one does not.

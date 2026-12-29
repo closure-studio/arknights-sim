@@ -88,6 +88,8 @@ struct Object {
     active: Vec<bool>,
     fixtures: Vec<Vec<Fixture>>,
     loaded: BTreeMap<i64, Arc<str>>,
+    /// Local translations left by physics, retained with this object in its pool.
+    offsets: Vec<crate::math::Vec2>,
 }
 
 impl Object {
@@ -115,6 +117,7 @@ impl Object {
             active,
             fixtures,
             loaded: BTreeMap::new(),
+            offsets: vec![(0., 0.); tree.static_children.len()],
         }
     }
     fn owns(&self, path: PartPath) -> bool {

@@ -43,6 +43,61 @@ impl ActionNode for AllowAll {
     }
 }
 
+/// CreateBuffToCastedTargets 31BB284: snapshot the board once, even if a child writes to it.
+#[derive(Debug)]
+struct Casted {
+    source: ActionTargetType,
+    data: Arc<BuffData>,
+    derived: Option<bool>,
+}
+pub(in crate::parts) fn casted(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let new = o.get("_buff")?.object()?;
+    Ok(Box::new(Casted {
+        source: target(o, "_buffSource")?,
+        data: buff::new_buff(o, new, None, site)?,
+        derived: buff::derived(o)?,
+    }))
+}
+impl ActionNode for Casted {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(source), Some(parent)) = (b.action_target(s, self.source), s.buff) else {
+            return false;
+        };
+        let Some(ptr) = b.buff_ability(parent) else {
+            return false;
+        };
+        let Some(a) = ptr.lock(b).filter(|a| b.damage_node(a).is_some()) else {
+            return false;
+        };
+        let targets = &b.ability(a).cast.targets;
+        if targets.is_empty() {
+            return false;
+        }
+        let given = crate::entity::AbilityBuff {
+            data: self.data.clone(),
+            board: Arc::new(b.board(board).clone()),
+        };
+        for p in targets.clone() {
+            let Some(to) = p.lock(b) else { continue };
+            let child = b.new_buff(to, Some(source), &given, Some(&ptr));
+            if let (Some(child), Some(ends)) = (child, self.derived) {
+                b.derive(child, parent, ends);
+            }
+        }
+        false
+    }
+}
+
 #[derive(Debug)]
 struct Layer {
     source: ActionTargetType,
@@ -74,10 +129,11 @@ impl ActionNode for Layer {
             return false;
         };
         let options = TargetOptions::bind(self.options.clone(), b, source);
-        // 31BF814 / 31BF9EC: bind once, check each layer and copy its board at delivery.
-        let mut i = 0;
-        while let Some(&to) = b.tables().all().get(i) {
-            i += 1;
+        // 8DB7CB0 / 8DB7CC4: the enumerator counts down from the initial size.
+        for i in (0..b.tables().all().len()).rev() {
+            let Some(&to) = b.tables().all().get(i) else {
+                continue;
+            };
             if b.unit(to).map_layer == b.unit(source).map_layer && options.verify(b, to) {
                 b.create_buff(
                     (to, Some(source)),

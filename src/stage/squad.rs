@@ -252,16 +252,13 @@ pub(super) fn executes(
     path: &str,
     file: &Path,
 ) -> Result<()> {
-    let refuse = |rule| log.refuse(file, format!("{path} mode {mode}"), rule);
-    match combat.modes.get(mode).map(|mode| &mode.refusal) {
-        Some(None) => Ok(()),
-        Some(Some(refusal)) => {
-            let rule = Abilities("require a mode that a run executes");
-            refuse(rule);
-            Err(log.report_all(refusal.0.failures().iter().cloned()))
-        }
-        None => Err(refuse(Data("require a mode of the operator"))),
-    }
+    // Unit.SwitchMode ignores an index without a mode (2BC7A1C-30).
+    let Some(refusal) = combat.modes.get(mode).and_then(|m| m.refusal.as_ref()) else {
+        return Ok(());
+    };
+    let rule = Abilities("require a mode that a run executes");
+    log.refuse(file, format!("{path} mode {mode}"), rule);
+    Err(log.report_all(refusal.0.failures().iter().cloned()))
 }
 
 /// What every member of a squad is made with.
@@ -895,16 +892,6 @@ pub(super) fn fighters(
         }
         squad.push(Ok(token));
         loader.templates.merge(nested.templates);
-    }
-    for (&mode, (file, path)) in &loader.templates.recipient_modes {
-        let allies = squad.iter().flatten().map(|d| &d.combat);
-        let foes = enemies.iter().flatten().map(|d| &d.combat);
-        for combat in allies.chain(foes) {
-            // Unit.SwitchMode 2BC7A30 ignores an index the recipient does not have.
-            if mode < combat.modes.len() {
-                executes(log, combat, mode, path, file)?;
-            }
-        }
     }
     let Templates {
         environments,

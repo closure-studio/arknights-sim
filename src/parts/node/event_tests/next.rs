@@ -50,11 +50,30 @@ fn billro_requires_affecting_while_yukari_accepts_a_displayed_buff() {
         "_checkSpShowedBuff",
     );
     let (mut b, id, mut s) = values::with_skill();
-    b.set_sp_showed_buff(id, s.buff, Some(false));
+    let mut raw = row("kazema_standin[switch]", "SpShowBuff");
+    let show = load(json!([raw])).unwrap();
     b.skill_mut(id).state.locked_progress = Some(Fp::from(0));
+    assert!(!b.run_actions(&yukari, None, BUFF, &mut s));
+    assert!(b.run_actions(&show, None, BUFF, &mut s));
     assert!(!b.run_actions(&billro, None, BUFF, &mut s));
     assert!(b.run_actions(&yukari, None, BUFF, &mut s));
-    b.set_sp_showed_buff(id, s.buff, Some(true));
+    raw["_isSkillCountDown"] = json!(true);
+    let countdown = checked_node(raw.clone(), "_isSkillCountDown");
+    assert!(b.run_actions(&countdown, None, BUFF, &mut s));
+    assert!(!b.run_actions(&yukari, None, BUFF, &mut s));
+    raw["_isSelf"] = json!(false);
+    raw["_spShowBuffKey"] = json!("missing");
+    raw["_advancedShowType"] = json!("USE_BLACKBOARD_DELTA_AS_RATIO");
+    raw["_isSkillCountDown"] = json!(false);
+    let missing = checked_node(raw.clone(), "_advancedShowType");
+    assert!(b.run_actions(&missing, None, BUFF, &mut s));
+    assert!(!b.has_sp_showed_buff(id));
+    raw["_spShowBuffKey"] = json!("event");
+    let other = attach(&mut b, id, id);
+    attach(&mut b, id, id);
+    let advanced = checked_node(raw, "_spShowBuffKey");
+    assert!(b.run_actions(&advanced, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).sp_showed_buff, Some(other));
     assert!(!b.run_actions(&yukari, None, BUFF, &mut s));
     b.skill_mut(id).state.locked_progress = Some(Fp::from(1));
     assert!(b.run_actions(&billro, None, BUFF, &mut s));
@@ -94,6 +113,45 @@ fn cetsyr_copies_the_next_projectile_key_to_the_named_ability() {
     assert!(b.run_actions(&start, Some(&h), BUFF, &mut s));
     assert_eq!(b.board(Some(&dest)).number(key), Some(0.));
     assert_eq!(b.board(Some(&dest)).text(key), None);
+}
+
+#[test]
+fn presaint_uses_the_first_named_attachment_not_the_parent_skill() {
+    let raw = row(
+        "enemy_presaint_multi_attack[calculate]",
+        "ModifyAbilityBlackboard",
+    );
+    let empty = checked_node(raw.clone(), "_abilityOwnerType");
+    let (mut b, id, mut s) = values::with_skill();
+    let attack = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let skill = s.ability.clone().unwrap();
+    let (a, skill_board) = (
+        b.ability(&attack).board.clone(),
+        b.ability(&skill).board.clone(),
+    );
+    assert_ne!(a, skill_board);
+    b.unit_mut(id).attached = vec![attack.clone(), skill.clone()];
+    let name = |b: &mut Battle, ability: &crate::entity::AbilityRef, key: &str| {
+        std::sync::Arc::make_mut(&mut b.ability_mut(ability).meta).name = key.into();
+    };
+    name(&mut b, &attack, "first");
+    name(&mut b, &skill, "second");
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "times", V::Number(3.));
+    assert!(!b.run_actions(&empty, Some(&h), BUFF, &mut s));
+    let mut literal = raw;
+    literal["_abilityName"] = json!("second");
+    let literal = checked_node(literal, "_abilityName");
+    b.write(Some(&h), "ability_name", V::String("first".into()));
+    assert!(b.run_actions(&literal, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&a)).int("times"), Some(3));
+    name(&mut b, &skill, "first");
+    b.write(Some(&h), "times", V::Number(5.));
+    assert!(b.run_actions(&empty, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&a)).int("times"), Some(5));
+    assert!(!b.board(Some(&skill_board)).has("times"));
 }
 
 #[test]
@@ -193,7 +251,13 @@ fn dupilr_turns_away_from_the_source_but_not_when_coincident() {
     let enemy = moving_enemy(&mut b);
     s.source = Some(enemy);
     let (x, y) = b.ability_position(id);
-    for (dx, dy, want) in [(1., 0., 3), (0., 1., 2), (0., 0., 2)] {
+    for (dx, dy, want) in [
+        (1., 0., 3),
+        (-1., 0., 1),
+        (0., -1., 0),
+        (0., 1., 2),
+        (0., 0., 2),
+    ] {
         b.set_position(enemy, (x + dx, y + dy));
         assert_eq!(
             b.run_actions(&switch, None, BUFF, &mut s),
@@ -241,6 +305,14 @@ fn jesca2_reads_direction_at_execution_and_only_notifies_a_change() {
     let only = checked_node(face, "_directionSourceType");
     assert!(b.run_actions(&only, None, BUFF, &mut s));
     assert_eq!(b.unit(id).face_to, crate::math::DIRECTIONS[2]);
+    assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
+    let both = node("enemy_mpascl_shield", "SetBodyDirection", "_includeFace");
+    events.lock().unwrap().clear();
+    for _ in 0..2 {
+        assert!(b.run_actions(&both, None, BUFF, &mut s));
+        assert_eq!(b.unit(id).direction, 3);
+        assert_eq!(b.unit(id).face_to, crate::math::DIRECTIONS[3]);
+    }
     assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
 }
 

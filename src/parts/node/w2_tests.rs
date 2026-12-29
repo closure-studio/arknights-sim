@@ -88,7 +88,7 @@ pub(super) fn templates(
 }
 
 /// 315CBF0: the target of an event about the owner is the owner, that of a component's own list whomever its
-/// ability reaches. The modes of that unit count, not those of the one that is being read.
+/// ability reaches. Only the modes of the unit that is being read are known before the battle.
 #[test]
 fn a_literal_mode_is_one_of_the_unit_that_the_node_reaches() {
     let (name, root) = ("glady_s_3[end]", Path::new("data"));
@@ -108,11 +108,10 @@ fn a_literal_mode_is_one_of_the_unit_that_the_node_reaches() {
             } else {
                 t.read(&[(name, Subject { own: true })], &board, user)?;
             }
-            Ok((t.modes.len(), t.recipient_modes.len()))
+            Ok(t.modes.len())
         })
     };
-    assert_eq!(read(false).unwrap(), (1, 0));
-    assert_eq!(read(true).unwrap(), (0, 1));
+    assert_eq!([read(false).unwrap(), read(true).unwrap()], [1, 0]);
 }
 
 fn load(

@@ -62,7 +62,7 @@ impl AbilityClass for SameTargetStack {
             // 30BEDCC
             apply: Arc::new(move |b, by, target, source, attack, _| {
                 let attack = attack.and_then(|attack| attack.lock(b));
-                let later = first_only && attack.is_some_and(|attack| !b.at_precast(&attack));
+                let later = first_only && attack.is_some_and(|attack| !b.at_precast(attack));
                 let Some(owner) = source.filter(|&id| !(later || not_itself && id == target))
                 else {
                     return;

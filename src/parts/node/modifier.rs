@@ -22,6 +22,7 @@ type Node = Result<Box<dyn ActionNode>>;
 enum OnModifier {
     Ensure(Option<String>),
     Cancel(CancelReason),
+    CancelledBy(CancelReason),
     HpFloor,
     IsDamage,
     Resistance { mask: Option<u32>, fixed: f32 },
@@ -54,9 +55,9 @@ pub(in crate::parts) fn ensure(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     Ok(Box::new(OnModifier::Ensure(optional_key(n, "_key")?)))
 }
 
-pub(in crate::parts) fn cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+fn cancel_reason(n: &mut Object<'_>) -> Result<CancelReason> {
     use CancelReason::*;
-    let reason = one_of(
+    one_of(
         n,
         "_reason",
         &[
@@ -70,8 +71,15 @@ pub(in crate::parts) fn cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
             ("MINUS_HEALTH", MinusHealth),
         ],
         Data("require a CancelReason"),
-    )?;
-    Ok(Box::new(OnModifier::Cancel(reason)))
+    )
+}
+
+pub(in crate::parts) fn cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::Cancel(cancel_reason(n)?)))
+}
+
+pub(in crate::parts) fn cancelled_by(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::CancelledBy(cancel_reason(n)?)))
 }
 
 pub(in crate::parts) fn hp_floor(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -110,6 +118,7 @@ impl ActionNode for OnModifier {
         match self {
             // 3275DD0: cancellation doesn't change the damage type.
             Self::IsDamage => return m.is_damage(),
+            Self::CancelledBy(reason) => return m.is_cancelled() && m.cancel_reason() == *reason,
             // DamageFixedValueResistance 322D500: the resistance is already signed.
             Self::Resistance { mask, fixed } => {
                 if m.is_cancelled() || !m.is_damage() || mask.is_some_and(|v| !within(v, m.damage))

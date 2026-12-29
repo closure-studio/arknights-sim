@@ -75,11 +75,8 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         &[
             "_beginEffect",
             "_earlyVoice",
-            "_forceToShowRange",
-            "_forceUseBaseShowRange",
             "_hasUniStackColor",
             "_hideHudSkillStackCount",
-            "_hideRangeToShow",
             "_hideSkillStackCount",
             "_playCharWordVoice",
             "_playCharWordWithPassiveType",

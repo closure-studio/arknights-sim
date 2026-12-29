@@ -108,7 +108,7 @@ impl Component for Plan {
         b.env_listen(me.uid, BattleEvent::UnitBorn, Arc::new(born));
         let own = self.clone();
         let start = move |b: &mut B, _: (Option<Id>, Arg)| own.open_portal(b, me);
-        b.env_listen(me.uid, BattleEvent::GameStart, Arc::new(start));
+        b.env_listen(me.uid, BattleEvent::Playing, Arc::new(start));
     }
     /// 282B2A0
     fn tick(&self, b: &mut B, me: Part, dt: Fp) {

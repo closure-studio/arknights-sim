@@ -635,10 +635,19 @@ fn height_belongs_to_one_cell() {
     for g in [G, H] {
         r.stage.map.tile_mut(g).behaviours = tile.behaviours.clone();
     }
+    r.stage.map.tile_mut(G).highland = false;
+    r.stage.map.tile_mut(H).highland = true;
+    let high = r.highland;
     let mut b = start(r);
     assert_eq!(b.tile(G).height, 0.2);
+    assert_eq!(b.tile_point(G)[2], -0.2);
+    assert_eq!(b.tile_point(H)[2], -(high + 0.2));
     let copy = b.clone();
     b.tile_mut(G).height += 0.3;
+    b.tile_mut(G).overlap_height = Some(0.4);
+    b.tile_mut(H).highland = false;
+    assert_eq!(b.tile_point(G), copy.tile_point(G));
+    assert_eq!(b.tile_point(H), copy.tile_point(H));
     b.restore_tile(G);
     assert_eq!(
         (b.tile(G).height, b.tile(H).height, copy.tile(G).height),

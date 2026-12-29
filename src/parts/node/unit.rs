@@ -355,17 +355,10 @@ pub(in crate::parts) fn switch_mode(
     let (restart, default, from_board) = (restart?, default?, from_board?);
     let target = target?;
     let own = index.int()?;
-    // `refuse_mode` checks one from the board, which is only known when the node runs.
-    if !default && !from_board {
+    // `refuse_mode` checks one from the board or of another unit: both are only known when the node runs.
+    if !default && !from_board && site.owns(target) {
         if let Ok(mode) = usize::try_from(own) {
-            if site.owns(target) {
-                site.t.modes.push((index.path, mode));
-            } else {
-                site.t
-                    .recipient_modes
-                    .entry(mode)
-                    .or_insert_with(|| (index.file.to_path_buf(), index.path));
-            }
+            site.t.modes.push((index.path, mode));
         }
     }
     Ok(Box::new(SwitchMode {
@@ -813,7 +806,7 @@ pub(in crate::parts) fn interrupt(
     }))
 }
 
-fn parent_ability(b: &BattleController, s: &Snapshot) -> Option<AbilityRef> {
+pub(super) fn parent_ability(b: &BattleController, s: &Snapshot) -> Option<AbilityRef> {
     b.buff_ability(s.buff?)?.lock(b).cloned()
 }
 
@@ -1252,26 +1245,93 @@ impl ActionNode for ClearCharacterSp {
     }
 }
 
-/// SpShowBuff 31C03B4. It has no effect in a battle: it only chooses what the interface shows. Whom it
-/// means still decides whether the nodes after it run.
+/// InterruptCharacterAttack 31D7BD4. InterruptIfNot's result does not gate either cooldown update.
+#[derive(Debug)]
+struct InterruptAttack {
+    who: ActionTargetType,
+    force: bool,
+    reset: bool,
+    clear: bool,
+}
+pub(in crate::parts) fn interrupt_attack(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(InterruptAttack {
+        who: target(o, "_charFrom")?,
+        force: o.bool("_forceUseCharacterAttack")?,
+        reset: o.bool("_resetCD")?,
+        clear: o.bool("_resetAndClearCD")?,
+    }))
+}
+impl ActionNode for InterruptAttack {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.who)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let kind = if !self.force && b.in_combat(id) {
+            Channel::Combat
+        } else {
+            Channel::Attack
+        };
+        let Some(a) = b.channel(id, kind) else {
+            return false;
+        };
+        b.interrupt_ability(&a);
+        if self.reset {
+            b.end_cooldown(&a, crate::entity::FinishReason::Interrupted, true);
+        }
+        if self.clear {
+            b.reset_cooldown(&a, false);
+        }
+        true
+    }
+}
+
+/// SpShowBuff 31C03B4. CheckCharSkillAffecting also reads this display state.
 #[derive(Debug)]
 struct SpShowBuff {
     target: ActionTargetType,
+    key: Option<String>,
+    countdown: Option<bool>,
 }
 
 pub(in crate::parts) fn sp_show_buff(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let shows = &[
-        "_spShowBuffKey",
-        "_isSelf",
-        "_isSkillCountDown",
-        "_advancedShowType",
-    ];
-    node.ignore(Unused::Battle, shows);
-    let target = target(node, "_targetType")?;
-    Ok(Box::new(SpShowBuff { target }))
+    let key = if node.bool("_isSelf")? {
+        node.ignore(Unused::Native, &["_spShowBuffKey"]);
+        None
+    } else {
+        Some(super::optional_key(node, "_spShowBuffKey")?.unwrap_or_default())
+    };
+    let countdown = match node.string("_advancedShowType")? {
+        "NONE" => Some(node.bool("_isSkillCountDown")?),
+        "USE_BLACKBOARD_DELTA_AS_RATIO" | "USE_BLACKBOARD_DELTA_AS_ADDTION" => {
+            node.ignore(Unused::Native, &["_isSkillCountDown"]);
+            None
+        }
+        _ => return Err(node.reject("_advancedShowType", Data("require an SP display mode"))),
+    };
+    Ok(Box::new(SpShowBuff {
+        target: target(node, "_targetType")?,
+        key,
+        countdown,
+    }))
 }
 
 impl ActionNode for SpShowBuff {
@@ -1286,7 +1346,20 @@ impl ActionNode for SpShowBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        battle.action_target(snapshot, self.target).is_some()
+        let Some(id) = battle
+            .action_target(snapshot, self.target)
+            .filter(|&id| battle.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        let buff = match &self.key {
+            Some(key) => battle
+                .enabled_buffs(id, key, crate::engine::By::Anyone)
+                .next(),
+            None => snapshot.buff,
+        };
+        battle.set_sp_showed_buff(id, buff, self.countdown);
+        true
     }
 }
 

@@ -59,6 +59,55 @@ fn aim(b: &BattleController, id: InstanceId) -> [f32; 3] {
     body.graphic.as_ref().unwrap().point(hit, pose)
 }
 
+fn grani() -> (BattleController, InstanceId) {
+    let mut run = load("main_00-01", &[("char_220_grani", 30, (2, 2), 1)]);
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().any(|(id, _)| b.unit(id).located));
+    let id = super::skill_tests::only(&b);
+    (b, id)
+}
+
+#[test]
+fn a_turn_without_the_playing_clip_resumes_the_destination_track() {
+    let (mut b, id) = grani();
+    b.face_to(id, UP, true, false);
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.tick_animation(id, 0.125);
+    let idle = b.unit(id).playback.as_ref().unwrap().elapsed;
+    b.face_to(id, RIGHT, true, false);
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    b.tick_animation(id, 0.1);
+    let point = b.mount_point(id, MountKind(5));
+    let events = super::modifier_tests::brought(&mut b, id, &[UnitEvent::Attack]);
+    b.face_to(id, UP, true, false);
+    let p = b.unit(id).playback.as_ref().unwrap();
+    assert_eq!((p.face.name.as_ref(), p.elapsed), ("Idle", idle));
+    assert_eq!(b.mount_point(id, MountKind(5)), point);
+    b.tick_animation(id, 0.25);
+    assert_ne!(b.mount_point(id, MountKind(5)), point);
+    assert!(events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_back_only_attack_does_not_wait_for_the_half_turn() {
+    let (mut b, id) = grani();
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let target = b.enemies().next().unwrap().0;
+    b.set_position(target, (2., 3.));
+    let attack = b.unit(id).modes[0].attack.clone().unwrap();
+    assert!(!b.unit(id).pose().back);
+    assert!(b.cast_on(&attack, Some(target), None, true));
+    assert!(b.unit(id).pose().back);
+    assert_eq!(
+        b.unit(id).playback.as_ref().unwrap().face.name.as_ref(),
+        "Attack_Up"
+    );
+    let events = super::modifier_tests::brought(&mut b, id, &[UnitEvent::Attack]);
+    b.tick_animation(id, 0.4);
+    assert_eq!(events.lock().unwrap().len(), 1);
+}
+
 #[test]
 fn a_normal_turn_syncs_the_track_only_when_it_shows_the_new_face() {
     let (mut b, id) = super::ability_component_tests::owner();
@@ -164,7 +213,7 @@ fn what_forces_a_direction_shows_it_at_once() {
         let mut b = b.clone();
         b.face_to(id, from, true, false);
         b.face_to(id, to, false, false);
-        b.show_front(id);
+        b.show_animation_face(id, false);
         let pose = b.unit(id).pose();
         assert_eq!((pose.back, pose.turn.is_none()), (false, front), "{to:?}");
         assert_eq!(b.unit(id).back, !front, "{to:?}");

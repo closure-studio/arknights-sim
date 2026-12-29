@@ -189,7 +189,7 @@ impl Animation {
             return Some(index);
         }
         match three {
-            Faces::Standard => self.faces[0].as_ref().map(|_| 0),
+            Faces::Standard => [0, 1].into_iter().find(|&i| self.faces[i].is_some()),
             Faces::Three { fallback: true } => {
                 [2, 0, 1].into_iter().find(|&i| self.faces[i].is_some())
             }
@@ -224,7 +224,7 @@ pub(crate) struct SpineState {
 pub(crate) struct SkeletonTrack {
     // SetAnimation rolls an unapplied request back to its predecessor (93FAEB4–AF34).
     applied: Option<(Arc<Animation>, f32)>,
-    looping: Option<Arc<str>>,
+    current: Option<Arc<Animation>>,
     pub time: f32,
     pub last: f32,
     next_last: f32,
@@ -294,9 +294,15 @@ impl Playback {
         let last = self.spine.track().last;
         self.spine.index = index;
         let track = self.spine.track();
-        let continuing = self.clip.looping && track.looping.as_ref() == Some(&self.face.name);
+        let continuing = self.clip.looping
+            && track.current.as_ref().is_some_and(|clip| {
+                clip.looping
+                    && clip.faces[index]
+                        .as_ref()
+                        .is_some_and(|face| face.name == self.face.name)
+            });
+        track.current = Some(self.clip.clone());
         if !continuing {
-            track.looping = self.clip.looping.then(|| self.face.name.clone());
             track.start(clips, index, &self.face, sync.unwrap_or_default());
         } else if let Some(time) = sync {
             track.time = time;
@@ -318,6 +324,25 @@ impl Playback {
         } else {
             past
         };
+    }
+    /// 26B4474: OnSetAnimation reads the destination's track, not the one being hidden.
+    pub fn resume_face(&mut self, clips: &Clips, index: usize) -> bool {
+        let track = &self.spine.tracks[index];
+        // Both skeletons start with Default (26A5B24/5B6C, 26B4B98).
+        let Some(clip) = track.current.as_ref().or_else(|| clips.0.get("Default")) else {
+            return false;
+        };
+        let Some(face) = &clip.faces[index] else {
+            return false;
+        };
+        self.spine.index = index;
+        self.face = face.clone();
+        self.clip = clip.clone();
+        self.elapsed = face.time(clip.looping, track.time);
+        self.loop_time = if clip.looping { track.time } else { 0. };
+        // 2702840, 270548C: only events strictly before the last application have passed.
+        self.next = face.markers.partition_point(|(t, _)| *t < track.next_last);
+        true
     }
     pub fn advance(&mut self, dt: Fp) {
         let step = dt.as_float() * self.speed;
@@ -371,7 +396,7 @@ impl Playback {
         self.queued = None;
         self.spine.index = index;
         let track = self.spine.track();
-        track.looping = self.clip.looping.then(|| self.face.name.clone());
+        track.current = Some(self.clip.clone());
         track.time = elapsed;
         track.last = -1.;
         track.next_last = -1.;

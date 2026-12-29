@@ -47,6 +47,10 @@ fn a_conditional_shot_checks_its_owner_at_launch_not_its_victim_at_impact() {
 
     // Without a source, only the attack cached on the direct conditional node can deal this hit.
     let mut lost = b.clone();
+    let attack = b.unit(id).atk();
+    lost.unit_mut(id).overwrite(Attribute::Atk, attack + attack);
+    assert_ne!(lost.unit(id).atk(), attack);
+    assert_eq!(lost.shot_actions(&a, 0).unwrap().len(), base);
     let mut snapshot = lost.snapshot();
     snapshot.target = Some(target);
     let info = AttackInfo::new(b.unit(id).atk(), DamageType::Arts, Fp::from_float(0.5));
@@ -78,6 +82,21 @@ fn a_conditional_shot_checks_its_owner_at_launch_not_its_victim_at_impact() {
         *hits.lock().unwrap(),
         [DamageType::Physical, DamageType::Arts]
     );
+}
+
+#[test]
+fn dctapm_checks_itself_even_with_an_enemy_validator_or_none() {
+    let from = (Enemy, "enemy_10248_dctapm", HORN.2);
+    let (mut b, _, enemy) = both();
+    let a = attach(&mut b, enemy, from, &[]);
+    let base = b.basic_actions(&a).unwrap().len();
+    assert_eq!(b.shot_actions(&a, 0).unwrap().len(), base + 2);
+
+    let action = json!([{"$type":"Torappu.Battle.Action.Nodes+ShakeCamera, Assembly-CSharp", "_allowNoSource": true, "_duration":0., "_strength":0., "_vibrato":0, "_randomness":0.}]);
+    let none = json!([[[0, 0], 1, [action.to_string(), []]]]);
+    let own = checks::changed(from, from.2, &[("_conditionalActions", none)]);
+    let a = attach_of(&own, &mut b, enemy, from, &[]);
+    assert_eq!(b.shot_actions(&a, 1).unwrap().len(), 1);
 }
 
 #[test]

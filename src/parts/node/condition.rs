@@ -19,6 +19,13 @@ enum Condition {
     Linked(Target, Target),
     Equal(Target, Target, bool),
     Available(Target, Comparison, i32),
+    RemainingTime {
+        owner: Target,
+        key: Option<String>,
+        compare: Comparison,
+        threshold: String,
+        default: f32,
+    },
     EnemyLevel(Target, i32),
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
@@ -200,6 +207,22 @@ pub(in crate::parts) fn equal(o: &mut Object<'_>, explicit: bool) -> Node {
         target(o, b)?,
         both,
     )))
+}
+
+pub(in crate::parts) fn remaining_time(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = if o.bool("_useSnapshotBuff")? {
+        o.ignore(Unused::Native, &["_buffKey"]);
+        None
+    } else {
+        Some(o.string("_buffKey")?.into())
+    };
+    Ok(Box::new(Condition::RemainingTime {
+        owner: target(o, "_ownerType")?,
+        key,
+        compare: Comparison::read(o, "_condType")?,
+        threshold: o.string("_checkTimeKey")?.into(),
+        default: o.float("_checkTime")?,
+    }))
 }
 
 pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -694,6 +717,32 @@ impl ActionNode for Condition {
                 let a = b.action_target(s, *left);
                 let c = b.action_target(s, *right);
                 a == c && (*both || a.is_some())
+            }
+            // 32D61D4–32D62C4: no owner fails, but a missing buff passes in either branch.
+            Self::RemainingTime {
+                owner,
+                key,
+                compare,
+                threshold,
+                default,
+            } => {
+                let Some(id) = b
+                    .action_target(s, *owner)
+                    .filter(|&id| b.any_unit(id).is_some())
+                else {
+                    return false;
+                };
+                let buff = match key {
+                    Some(key) => b.enabled_buffs(id, key, By::Anyone).next(),
+                    None => s.buff,
+                };
+                buff.and_then(|p| b.unit(p.target).buffs.state(p.uid))
+                    .is_none_or(|buff| {
+                        let time = board
+                            .and_then(|v| b.board(Some(v)).number(threshold))
+                            .unwrap_or(*default);
+                        compare.test(buff.remaining, Fp::from_float(time))
+                    })
             }
             // 32EEEF4 / 2A555F0 counts charges without checking whether the skill can start.
             Self::Available(who, cmp, default) => {
