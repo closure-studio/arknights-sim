@@ -457,8 +457,14 @@ impl PrefabData {
         })
     }
 
+    /// The names of assets fold case, those of pools do not. The exporter writes prefabs in lower case and
+    /// skeletons as they are.
     fn entry(&self, kind: AssetKind, key: &str) -> Option<&Record> {
-        self.records.get(&kind)?.get(key)
+        let records = self.records.get(&kind)?;
+        records.get(key).or_else(|| {
+            let upper = key.bytes().any(|b| b.is_ascii_uppercase());
+            upper.then(|| records.get(key.to_lowercase().as_str()))?
+        })
     }
 
     fn load(&self, log: &Log, kind: AssetKind, key: &str) -> Checked<Option<&Loaded>> {

@@ -444,14 +444,18 @@ fn a_flag_of_a_cached_attack_without_a_model_is_refused_by_name() {
     }
 }
 
-/// The attack of char_391_rosmon names projectile_chr_rosmon_A, and the asset is projectile_chr_rosmon_a.
+/// char_391_rosmon names projectile_chr_rosmon_A and char_487_bobb projectile_chr_bobb_s2_Up; the assets are
+/// in lower case.
 #[test]
 fn a_projectile_is_found_whatever_the_case_of_its_key() {
-    let squad = input(&[("char_391_rosmon", 1, (2, 1), 2)]);
-    let load = Run::load(&MIRROR, ID, &PREFABS, &squad);
-    let why = load.err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(
-        !why.contains("require the prefab of this projectile"),
-        "{why}"
-    );
+    for (operator, skill) in [("char_391_rosmon", 0), ("char_487_bobb", 1)] {
+        let mut squad = input(&[(operator, 1, (2, 1), 2)]);
+        squad.squad[0] = crate::skills::member(operator, 1, skill, 7);
+        let load = Run::load(&MIRROR, ID, &PREFABS, &squad);
+        let why = load.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(
+            !why.contains("require the prefab of this projectile"),
+            "{why}"
+        );
+    }
 }

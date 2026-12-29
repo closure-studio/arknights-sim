@@ -55,9 +55,8 @@ impl PrefabData {
             return Err(f.reject(key, Data("require no projectile that launches itself")));
         }
         let missing = || f.reject(key, Projectiles("require the prefab of this projectile"));
-        // The names of assets fold case, those of pools do not.
         let record = self
-            .value(by.user.log, AssetKind::Projectile, &key.to_lowercase())?
+            .value(by.user.log, AssetKind::Projectile, key)?
             .ok_or_else(missing)?;
         self.with_hierarchy(by.user.log, record, |h| {
             read(&f.below(&format!("{key} ")), h, key, self, by)
