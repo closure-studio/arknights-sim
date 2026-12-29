@@ -177,6 +177,93 @@ fn ddlamb_rounds_the_input_instead_of_using_the_owner() {
 }
 
 #[test]
+fn nhtank_refunds_a_lost_target_only_before_its_first_spell() {
+    use crate::entity::FinishReason;
+    use crate::stage::{GameData, PrefabData, squad::fighters};
+    use std::path::Path;
+    let key = "enemy_1272_nhtank";
+    let (mut b, _, _) = edited_neighbours(|run| {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+        crate::read::Log::load(|log| {
+            let mut entries = vec![data.database_enemy(log, &prefabs, key, 0)?];
+            let specs = fighters(
+                log,
+                &data,
+                &prefabs,
+                Default::default(),
+                &mut entries,
+                &data.enemy_file,
+            )?;
+            run.stage.enemies.0.extend(entries);
+            for spec in specs.enemies {
+                run.enemies.push(spec?);
+            }
+            Ok(())
+        })
+        .unwrap();
+    });
+    let route = b.cursor(b.main_cursor(enemy(&b))).route.clone();
+    let id = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            key,
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        b.on_tick(|_, _| {});
+    }
+    let i = b.find_enemy_skill(id, "PollutedRangedAtk", true).unwrap();
+    let skill = &b.enemy(id).skills[i];
+    let behaviour = skill.spec.behaviours[0].clone();
+    let ability = skill.ability.clone();
+    let cost = skill.spec.cost;
+    assert!(cost > 0);
+    b.clear_sp(id, true);
+    for spells in [1, 0] {
+        b.ability_mut(&ability).cast.spells = spells;
+        behaviour.cast_finish(&mut b, id, i, FinishReason::TargetDead);
+        assert_eq!(
+            b.unit(id).sp.value(),
+            Fp::from(if spells == 0 { cost } else { 0 })
+        );
+    }
+}
+
+#[test]
+fn noirc2_filters_on_the_current_stack_of_its_counter() {
+    use crate::entity::{AbilityBuff, BuffData, OverrideType};
+    let (mut b, owner, id) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_1030_noirc2",
+        2095674815261792987,
+    );
+    let key = "noirc2_t_2[attackCount]";
+    let mut counter = BuffData::from(Buff {
+        key: key.into(),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    });
+    counter.limits.kind = OverrideType::Stack;
+    counter.limits.most = 4;
+    let grant = AbilityBuff {
+        data: counter.into(),
+        board: Default::default(),
+    };
+    for _ in 0..4 {
+        b.new_buff(id, Some(owner), &grant, None);
+    }
+    assert_eq!(pick(&mut b, &s, &[id]), [id]);
+    b.unstack_buffs(id, key, None, (1, true));
+    assert!(pick(&mut b, &s, &[id]).is_empty());
+}
+
+#[test]
 fn unsupported_filter_settings_name_the_shipped_field() {
     for (key, path, field, bad) in [
         (

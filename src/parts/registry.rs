@@ -937,6 +937,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
 /// `Torappu.Battle.<class>` of the projectiles. The others come with P6.
 pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
     ("BounceProjectile", projectile::bounce),
+    ("HarpoonProjectile", projectile::harpoon_projectile),
     ("LassoProjectile", projectile::lasso),
     ("NetCatcherProjectile", projectile::net),
     ("SimpleProjectile", projectile::simple),
@@ -985,6 +986,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         Acts(projectile::scattered),
     ),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
+    ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
     ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
     ("TriggerAudioSignalBehaviour", Shown),

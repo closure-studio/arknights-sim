@@ -370,6 +370,21 @@ fn link(r: &mut Row<'_>) -> Result<Link> {
         spares_invincible: r.truth("_dontHitInvincibleTarget")?,
     })
 }
+pub(in crate::parts) fn harpoon_projectile(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    let delay = r.time("WAIT_CHECK_HIGNLAND")?;
+    Ok(Arc::new(super::pull::Harpoon {
+        base: link(r)?,
+        level: r.whole("_pullForceLevel")?,
+        offset: r.real("_pullSourceOffset")?,
+        ends: r.truth("_stopAfterPulledBack")?,
+        ignores_mass: r.truth("_ignoreTargetMess")?,
+        highland: r.truth("_stopWhenCollideWithHighLand")?.then_some(delay),
+        ignores_block: r.truth("_notInfluencedByBlock")?,
+        from_board: r.truth("_pullToPosInBB")?,
+        forces: r.pull_forces()?,
+    }))
+}
+
 pub(in crate::parts) fn net(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
     Ok(Arc::new(Net {
         base: link(r)?,
@@ -582,6 +597,10 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
 
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
+}
+pub(in crate::parts) fn force_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let force = r.truth("_forceHit")?;
+    r.selects(selector::Force(force), false)
 }
 pub(in crate::parts) fn tiles(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let below = r.truth("_onlyInputPos")?;

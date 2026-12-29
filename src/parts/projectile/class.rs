@@ -129,10 +129,10 @@ pub(crate) struct Linked {
     /// m_isAttachedToTarget, m_linkTarget.
     pub attached: bool,
     pub target: Option<ObjectPtr>,
-    duration: Fp,
+    pub(super) duration: Fp,
     most: i32,
     count: i32,
-    listener: Option<Listener>,
+    pub(super) listener: Option<Listener>,
 }
 impl Link {
     pub fn own(b: &BattleController, me: InstanceId) -> &Linked {

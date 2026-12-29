@@ -1,5 +1,4 @@
-//! What drags an enemy along the ground: NetCatcherProjectile (cs 701362) and PullHitTargetBehaviour (cs 798414).
-//! No shipped prefab has either yet.
+//! Pulling projectiles and the behaviour that pulls on hit.
 use super::class::Link;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
 use crate::engine::{BattleController, Forces, Fp, InstanceId, ObjectPtr, Routine, Step};
@@ -46,9 +45,16 @@ impl Pull {
         (x - place.0, y - place.1)
     }
     /// Whether it has it there, or where the operator who has launched it can block it.
-    fn has_it(&self, b: &BattleController, target: InstanceId) -> bool {
+    fn has_it(
+        &self,
+        b: &BattleController,
+        target: InstanceId,
+        extra: f32,
+        ignore_block: bool,
+    ) -> bool {
         let (x, y) = Self::away(b, target, self.place);
-        x * x + y * y <= 0.05 * 0.05 || within_block(b, self.by, target)
+        let radius = 0.05 + extra;
+        x * x + y * y <= radius * radius || !ignore_block && within_block(b, self.by, target)
     }
     /// What the two coroutines do in each fixed step. False once it no longer can.
     fn go(&mut self, b: &mut BattleController, target: InstanceId, rests: bool) -> bool {
@@ -83,7 +89,7 @@ fn within_block(b: &BattleController, by: ObjectPtr, target: InstanceId) -> bool
 }
 
 /// OnProjectileStop of both (29DF3DC, 2EB6CEC), of a link that still holds an enemy.
-fn let_go(b: &mut BattleController, me: InstanceId) {
+fn let_go(b: &mut BattleController, me: InstanceId, graphic: bool) {
     let Some(own) = b.shot_mut(me).own.find_mut::<super::class::Linked>() else {
         return;
     };
@@ -95,8 +101,10 @@ fn let_go(b: &mut BattleController, me: InstanceId) {
     if !b.is_enemy(target) {
         return;
     }
-    let by = ObjectPtr::new(b, me);
-    b.end_pull(target, by);
+    if !graphic {
+        let by = ObjectPtr::new(b, me);
+        b.end_pull(target, by);
+    }
     if let Some(source) = b.shot_source(me).filter(|&source| !b.is_enemy(source)) {
         b.search_blockee_at_once(source);
     }
@@ -169,7 +177,7 @@ impl ProjectilePart for PullsTarget {
                     true
                 }
                 Some(pull) => {
-                    let rests = over || pull.has_it(b, whom);
+                    let rests = over || pull.has_it(b, whom, 0., false);
                     if rests {
                         b.stop_pull_early(whom, shot);
                     }
@@ -185,7 +193,155 @@ impl ProjectilePart for PullsTarget {
         b.start_battle_coroutine(host, routine);
     }
     fn stopped(&self, b: &mut BattleController, me: PartRef) {
-        let_go(b, me.projectile);
+        let_go(b, me.projectile, false);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Harpoon {
+    pub base: Link,
+    pub level: i32,
+    pub offset: f32,
+    pub ends: bool,
+    pub ignores_mass: bool,
+    pub highland: Option<f32>,
+    pub ignores_block: bool,
+    pub from_board: bool,
+    pub forces: Forces,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Destination {
+    level: i32,
+    place: Vec2,
+}
+
+impl ProjectileClass for Harpoon {
+    fn base(&self) -> Option<&dyn ProjectileClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Destination::default());
+    }
+    // 29D80CC: the destination is fixed at launch, not when the link connects.
+    fn init(&self, b: &mut BattleController, me: InstanceId) {
+        self.base.init(b, me);
+        let shot = b.shot(me);
+        let board = b.board(Some(&shot.payload.board));
+        let level = board.int("force").unwrap_or(self.level);
+        let place = self
+            .from_board
+            .then(|| board.number("col").zip(board.number("row")))
+            .flatten()
+            .map(|(x, y)| (Fp::from_float(x).as_float(), Fp::from_float(y).as_float()))
+            .unwrap_or_else(|| {
+                let Some(source) = b.shot_source(me) else {
+                    return (shot.position[0], shot.position[1]);
+                };
+                let [x, y, _] = b.root_position(source);
+                let (dx, dy) = DIRECTIONS[b.unit(source).direction as usize];
+                (x + dx * self.offset, y + dy * self.offset)
+            });
+        *b.shot_mut(me).own.get_mut() = Destination { level, place };
+    }
+    fn hit(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) {
+        if !self.base.hits(b, me, target) {
+            return;
+        }
+        let enemy = b.is_enemy(target);
+        if enemy {
+            Link::attach(b, me, target);
+        }
+        let host = b.shot(me).host;
+        let shot = ObjectPtr::new(b, me);
+        let target = ObjectPtr::new(b, target);
+        let forces = self.forces.clone();
+        let (highland, ignores_mass) = (self.highland, self.ignores_mass);
+        let (ends, ignores_block, keeps) = (self.ends, self.ignores_block, self.base.keeps_hitting);
+        let extra = if self.from_board { self.offset } else { 0. };
+        let mut waited = false;
+        let mut pull: Option<Pull> = None;
+        let mut stopped = false;
+        // 29D8C40: yield once for Link, then once after computing the force before BeginPull.
+        b.start_battle_coroutine(
+            Some(host),
+            Routine::new(move |b| {
+                if !std::mem::replace(&mut waited, true) {
+                    return Step::Yield;
+                }
+                let Some(id) = shot.lock(b).filter(|_| enemy) else {
+                    return Step::Done;
+                };
+                let Some(whom) = target.lock(b) else {
+                    b.stop_shot(id);
+                    return Step::Done;
+                };
+                let goes = if let Some(pull) = &mut pull {
+                    let rests = pull.has_it(b, whom, extra, ignores_block);
+                    if rests && !stopped {
+                        stopped = b.stop_pull_early(whom, shot);
+                    }
+                    let goes = !(rests && ends) && pull.go(b, whom, rests);
+                    if goes && keeps {
+                        b.hit_with(id, whom, true);
+                    }
+                    goes
+                } else {
+                    let Destination { level, place } = *b.shot(id).own.get();
+                    // 29D8E84: this override only affects lifetime, not the force against actual mass.
+                    let mass = if ignores_mass {
+                        0
+                    } else {
+                        b.unit(whom).mass_level()
+                    };
+                    let life = if level - mass < -1 {
+                        Fp::from_float(0.5)
+                    } else {
+                        Link::own(b, id).duration
+                    };
+                    b.ensure_life(id, life, false);
+                    if let Some(wait) = highland {
+                        let after = b.shot(id).time + Fp::from_float(wait);
+                        let listener: crate::engine::Listener = std::sync::Arc::new(move |b, _| {
+                            if let Some(id) = shot.lock(b).filter(|&id| b.shot(id).time >= after) {
+                                b.stop_shot(id);
+                            }
+                        });
+                        b.unit_mut(whom).events.listen(
+                            crate::engine::UnitEvent::BesideHighland,
+                            false,
+                            &listener,
+                        );
+                        Link::own_mut(b, id).listener = Some(listener);
+                    }
+                    if b.shot(id).only_graphic {
+                        return Step::Done;
+                    }
+                    pull = Pull::new(b, &forces, level, id, whom, place);
+                    pull.is_some_and(|p| p.force > crate::math::EPS)
+                };
+                if goes && pull.is_some_and(|p| p.holds(b)) {
+                    return Step::Yield;
+                }
+                if let Some(id) = shot.lock(b) {
+                    b.stop_shot(id);
+                }
+                Step::Done
+            }),
+        );
+    }
+    fn stopped(&self, b: &mut BattleController, me: InstanceId) {
+        self.base.stopped(b, me);
+        if let Some(listener) = Link::own_mut(b, me).listener.take() {
+            if let Some(target) = Link::own(b, me).target.and_then(|t| t.lock(b)) {
+                b.unit_mut(target)
+                    .events
+                    .forget(crate::engine::UnitEvent::BesideHighland, &listener);
+            }
+        }
+        let_go(b, me, b.shot(me).only_graphic);
+        b.stop_all_battle_coroutines(b.shot(me).host);
     }
 }
 
@@ -291,7 +447,7 @@ impl Net {
                     if Self::own(b, id).first != first {
                         return Step::Done;
                     }
-                    let rests = pull.has_it(b, whom);
+                    let rests = pull.has_it(b, whom, 0., false);
                     if rests && !Self::own(b, id).rests {
                         Self::own_mut(b, id).rests = b.stop_pull_early(whom, shot);
                     }
@@ -393,6 +549,6 @@ impl ProjectileClass for Net {
     }
     fn stopped(&self, b: &mut BattleController, me: InstanceId) {
         self.base.stopped(b, me);
-        let_go(b, me);
+        let_go(b, me, false);
     }
 }
