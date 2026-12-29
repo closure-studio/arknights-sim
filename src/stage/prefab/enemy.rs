@@ -266,7 +266,6 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
     };
     let class = own.class.as_ref().map_err(|broken| f.reject_all(broken))?;
     let node = &h.nodes[0];
-    f.check(node.active, "m_IsActive", Enemies("require an active root"));
     f.check(
         identity(node),
         "m_LocalRotation",

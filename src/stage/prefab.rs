@@ -1642,7 +1642,8 @@ fn hierarchy<'a>(
         pending[start..].reverse();
         nodes.push(Node {
             name: object.data.get("m_Name")?.typed("string")?.string()?,
-            active: object.data.get("m_IsActive")?.typed("bool")?.bool()?,
+            // The pool switches the root on, whatever the prefab says (49FC8F8).
+            active: object.data.get("m_IsActive")?.typed("bool")?.bool()? || parent.is_none(),
             layer: object.data.get("m_Layer")?.typed("unsigned int")?.int()?,
             parent,
             position: t.get("m_LocalPosition")?.vector(["x", "y", "z"])?,

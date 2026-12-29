@@ -166,7 +166,6 @@ fn birth_switches_are_read_and_a_turned_root_is_refused() {
     }
     for (pointer, value, path) in [
         ("/2/2/37", json!(2), "_onlyDelayToBornOnTileStart"),
-        ("/0/2/4", json!(false), "m_IsActive"),
         ("/1/2/1/0", json!("3f000000"), "m_LocalRotation"),
         ("/1/2/3/2", json!("40000000"), "m_LocalRotation"),
     ] {
@@ -174,6 +173,10 @@ fn birth_switches_are_read_and_a_turned_root_is_refused() {
         *record.pointer_mut(pointer).unwrap() = value;
         rejects_edit(&record, path);
     }
+    // enemy_1183_mlasrt and others are saved switched off.
+    let mut off = saber();
+    off[0][2][4] = json!(false);
+    admits_edit(&off);
     // The skeleton can have a scale of its own. A signed zero is no turn.
     let mut record = saber();
     record[13][2][3][0] = json!("40000000");
