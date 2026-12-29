@@ -414,7 +414,7 @@ fn a_replay_casts_the_skill_of_a_device_of_the_level_by_its_number() {
     }
 }
 
-/// Only an operator for high ground needs the height of it.
+/// Every load needs the height of the high ground, where the search for the nearest tile measures it, too.
 #[test]
 fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs_it() {
     let summary = "map_camera_views/summary.json";
@@ -434,9 +434,8 @@ fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs
     let file = root.0.join(summary);
     std::fs::remove_file(&file).unwrap();
     let data = GameData::open(&root.0).unwrap();
-    for _ in 0..2 {
-        load(&data, BUBBLE).unwrap();
-        let failure = common::only(load(&data, RANG));
+    for id in [BUBBLE, RANG] {
+        let failure = common::only(load(&data, id));
         assert!(matches!(failure, Failure::Read { path, .. } if path == file));
     }
 }
