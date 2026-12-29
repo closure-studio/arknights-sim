@@ -176,7 +176,7 @@ impl ActionNode for ApplyFixedElementDamage {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum EpPower {
     Fixed {
         key: Option<String>,
@@ -186,13 +186,15 @@ enum EpPower {
     Attack {
         ratio: Option<String>,
         host: bool,
+        force: bool,
+        stack: Option<(ActionTargetType, String)>,
     },
 }
 
-/// ApplyElementDamage 32337A4. Unlike ApplyFixedElementDamage the element is static here.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ApplyElementDamage {
-    element: Element,
+    element: Option<Element>,
+    shot: Option<crate::entity::HitRef>,
     source: Option<ActionTargetType>,
     target: ActionTargetType,
     power: EpPower,
@@ -203,37 +205,32 @@ pub(in crate::parts) fn apply_element_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    if site.preprocess != super::Preprocess::None {
-        return Err(node.reject(
-            "$type",
-            Data("require ApplyElementDamage without projectile preprocessing"),
-        ));
+    if site.preprocess == super::Preprocess::Shared {
+        return Err(node.reject("$type",Data("require ApplyElementDamage without projectile preprocessing on an unbound shared list")));
     }
-    if node.bool("_loadElementTypeFromBb")? {
-        return Err(node.reject(
-            "_loadElementTypeFromBb",
-            Data("require a static element; a mutable board can select an unloaded break"),
-        ));
-    }
-    let element = one_of(
-        node,
-        "_elementDamageType",
-        &ELEMENT_NAMES,
-        Data("require an ElementType"),
-    )?;
-    if element != Element::Fire {
-        return Err(node.reject(
+    let element = if node.bool("_loadElementTypeFromBb")? {
+        node.ignore(Unused::Native, &["_elementDamageType"]);
+        for kind in ELEMENTS {
+            site.t.read_break(kind, site.user)?;
+        }
+        None
+    } else {
+        let kind = one_of(
+            node,
             "_elementDamageType",
-            Data("require FIRE for ApplyElementDamage"),
-        ));
-    }
+            &ELEMENT_NAMES,
+            Data("require an ElementType"),
+        )?;
+        site.t.read_break(kind, site.user)?;
+        Some(kind)
+    };
     let source = if node.bool("_noSource")? {
         node.ignore(Unused::Native, &["_sourceType"]);
         None
     } else {
         Some(target(node, "_sourceType")?)
     };
-    let target = target(node, "_targetType")?;
+    let to = target(node, "_targetType")?;
     let environment = node.bool("_isEnvElementDamage")?;
     let key = |n: &mut Object<'_>, field| -> Result<Option<String>> {
         let key = optional_key(n, field)?;
@@ -248,6 +245,8 @@ pub(in crate::parts) fn apply_element_damage(
             &[
                 "_epDamageScale",
                 "_multiplyWithBuffValidStackCnt",
+                "_buffKey",
+                "_buffSourceType",
                 "_forceUseProjectileCachedAtk",
                 "_baseOnHostAtk",
             ],
@@ -266,39 +265,55 @@ pub(in crate::parts) fn apply_element_damage(
             Unused::Native,
             &["_fixedEpDamageKey", "_fixedEpDamage", "_fixedEpDamageScale"],
         );
-        if node.bool("_multiplyWithBuffValidStackCnt")? {
-            return Err(node.reject(
-                "_multiplyWithBuffValidStackCnt",
-                Data("require damage independent of valid stacks"),
-            ));
-        }
-        if node.bool("_forceUseProjectileCachedAtk")? {
+        let force = node.bool("_forceUseProjectileCachedAtk")?;
+        if force && site.preprocess == super::Preprocess::None {
             return Err(node.reject(
                 "_forceUseProjectileCachedAtk",
-                Data("require live attack without projectile cache"),
+                Data("require a projectile attack cache"),
             ));
         }
+        let stack = if node.bool("_multiplyWithBuffValidStackCnt")? {
+            let key = optional_key(node, "_buffKey")?
+                .ok_or_else(|| node.reject("_buffKey", Data("require the stack buff key")))?;
+            Some((target(node, "_buffSourceType")?, key))
+        } else {
+            node.ignore(Unused::Native, &["_buffKey", "_buffSourceType"]);
+            None
+        };
         EpPower::Attack {
+            force,
+            stack,
             ratio: key(node, "_epDamageScale")?,
             host: node.bool("_baseOnHostAtk")?,
         }
     };
     // 3233FA0 selects the FP overload with the same source.atk, not an enemy host lookup.
-    node.ignore(
-        Unused::Native,
-        &["_baseOnEnemyHostAtk", "_buffKey", "_buffSourceType"],
-    );
-    site.t.read_break(element, site.user)?;
+    node.ignore(Unused::Native, &["_baseOnEnemyHostAtk"]);
     Ok(Box::new(ApplyElementDamage {
+        shot: None,
         element,
         source,
-        target,
+        target: to,
         power,
         environment,
     }))
 }
 
 impl ActionNode for ApplyElementDamage {
+    fn bind_hit(
+        &self,
+        b: &mut BattleController,
+        cache: &mut Option<crate::entity::HitRef>,
+    ) -> Option<std::sync::Arc<dyn ActionNode>> {
+        let mut node = self.clone();
+        node.shot = Some(cache.get_or_insert_with(|| b.make_hit(Fp::from(1))).clone());
+        Some(std::sync::Arc::new(node))
+    }
+    fn prepare_shot(&self, b: &mut BattleController, source: Option<crate::engine::InstanceId>) {
+        if let Some(h) = &self.shot {
+            b.cache_attack(h, source);
+        }
+    }
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -313,13 +328,18 @@ impl ActionNode for ApplyElementDamage {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let source = self
+        let mut source = self
             .source
             .and_then(|who| battle.action_target(snapshot, who));
         let Some(target) = battle.action_target(snapshot, self.target) else {
             return false;
         };
-        if source.is_none() && self.source.is_some() {
+        let cache = self.shot.as_ref().map(|h| battle.hit_state(h));
+        if source.is_none()
+            && self.source.is_some()
+            && cache
+                .is_none_or(|c| c.cached < Fp::from(0) || c.side == Some(battle.unit(target).side))
+        {
             return false;
         }
         // 3233A0C / 3233B3C: the previous value belongs to the node, not to the buff.
@@ -347,21 +367,113 @@ impl ActionNode for ApplyElementDamage {
                     .as_ref()
                     .map_or(resisted, |k| resisted * saved(battle, k, Fp::from(1)))
             }
-            EpPower::Attack { ratio, host } => {
-                let ratio = ratio.as_ref().map_or(zero, |k| saved(battle, k, zero));
+            EpPower::Attack {
+                ratio,
+                host,
+                force,
+                stack,
+            } => {
+                let mut ratio = ratio.as_ref().map_or(zero, |k| saved(battle, k, zero));
+                if let Some((id, key)) = stack
+                    .as_ref()
+                    .and_then(|(who, key)| Some((battle.action_target(snapshot, *who)?, key)))
+                {
+                    let count = battle.stack_of(id, key, crate::engine::By::Anyone, true);
+                    ratio = (ratio * Fp::from(count)).max(zero);
+                    *me.value(battle, zero) = ratio;
+                }
+                if *force {
+                    source = None;
+                }
                 let atk = match source {
                     Some(id) if *host => battle.host_attack(id).unwrap_or(zero),
                     Some(id) => battle.unit(id).atk(),
-                    None => zero,
+                    None => cache.map_or(zero, |c| c.cached.max(zero)),
                 };
                 battle.unit(target).resisted_element(atk * ratio)
             }
         };
-        let mut damage = battle.element_damage(value, self.element, source, target);
+        let Some(element) = self.element.or_else(|| {
+            let n = battle.board(board).int(ELEMENT)?;
+            ELEMENTS.into_iter().find(|&e| e as i32 == n)
+        }) else {
+            return false;
+        };
+        let mut damage = battle.element_damage(value, element, source, target);
         if self.environment {
             damage.flags |= Modifier::IS_ENVIRONMENT_ELEMENT_DAMAGE;
         }
         battle.apply_modifier(target, &mut damage, false)
+    }
+}
+
+#[derive(Debug)]
+struct BasedOnDamage {
+    from: ActionTargetType,
+    to: ActionTargetType,
+    mask: Option<u32>,
+    element: Element,
+}
+pub(in crate::parts) fn based_on_damage(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let node = BasedOnDamage {
+        from: target(n, "_sourceType")?,
+        to: target(n, "_targetType")?,
+        mask: super::modifier::damage_mask(n)?,
+        element: one_of(
+            n,
+            "_elementType",
+            &ELEMENT_NAMES,
+            Data("require an ElementType"),
+        )?,
+    };
+    for kind in ELEMENTS {
+        site.t.read_break(kind, site.user)?;
+    }
+    Ok(Box::new(node))
+}
+impl ActionNode for BasedOnDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        4
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((from, to)) = b
+            .action_target(s, self.from)
+            .zip(b.action_target(s, self.to))
+        else {
+            return false;
+        };
+        let m = &s.modifier;
+        if m.is_cancelled() || m.value() <= Fp::from(0) || !b.alive(to) {
+            return false;
+        }
+        let bb = b.board(board);
+        if self.mask.is_some_and(|mask| {
+            !super::modifier::within(bb.int("damage_type").map_or(mask, |v| v as u32), m.damage)
+        }) {
+            return false;
+        }
+        let Some(kind) = hurt(self.element, bb) else {
+            return false;
+        };
+        let value = b
+            .unit(to)
+            .resisted_element(m.value() * b.fp(board, "ep_damage_ratio", 1.));
+        let mut hit = b.element_damage(value, kind, Some(from), to);
+        b.apply_modifier(to, &mut hit, false);
+        true
     }
 }
 

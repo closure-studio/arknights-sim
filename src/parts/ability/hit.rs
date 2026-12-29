@@ -17,6 +17,7 @@ pub(crate) struct HitState {
     pub cached: Fp,
     /// SetSharedFlag, for whom the hit is.
     pub flags: u32,
+    pub side: Option<crate::entity::BattleSide>,
 }
 impl HitState {
     /// ApplyDamage.ctor 322426C; zero is a possible attack.
@@ -25,6 +26,7 @@ impl HitState {
             scale,
             cached: Fp::from(-1),
             flags: 0,
+            side: None,
         }
     }
     pub(crate) fn attack(&self, current: Option<Fp>) -> Option<Fp> {
@@ -243,7 +245,16 @@ impl BattleController {
     /// Without a source there is no attack any more (3222AE4).
     pub(crate) fn cache_attack(&mut self, h: &HitRef, source: Option<InstanceId>) {
         let attack = source.map_or(Fp::from(-1), |id| self.unit(id).atk());
-        self.hit_states.get_mut(h).cached = attack;
+        let side = source.map(|id| self.unit(id).side);
+        let state = self.hit_states.get_mut(h);
+        state.cached = attack;
+        state.side = side;
+    }
+    fn inherit_hit_cache(&mut self, to: &HitRef, from: &HitRef) {
+        let previous = self.hit_state(from);
+        let state = self.hit_states.get_mut(to);
+        state.cached = previous.cached;
+        state.side = previous.side;
     }
     pub(crate) fn preprocess_actions(&mut self, list: &ActionList, source: Option<InstanceId>) {
         for node in list.nodes() {
@@ -327,12 +338,12 @@ impl BattleController {
         let ep = element.map(|(scale, previous)| {
             let state = self.make_hit(scale);
             if deliver {
-                self.hit_states.get_mut(&state).cached = self.hit_state(&previous).cached;
+                self.inherit_hit_cache(&state, &previous);
             }
             state
         });
         if deliver {
-            self.hit_states.get_mut(&node.state).cached = self.hit_state(&old).cached;
+            self.inherit_hit_cache(&node.state, &old);
         }
         let list = self
             .ability_mut(a)
