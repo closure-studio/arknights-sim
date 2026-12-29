@@ -1,7 +1,7 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Aim, MountKind, MountSample, MountTrack};
+use crate::entity::{Aim, MountKind, MountSample, MountTrack, Pose};
 use crate::stage::GridPosition;
 
 impl BattleController {
@@ -87,7 +87,12 @@ impl BattleController {
             if let Some(from) = &sample.from {
                 return track.mixed_point(kind, sample.time, pose, from);
             }
-            track.point(sample.time, pose, face == 2)
+            // Without a matching clip a turn keeps the previous cache until OnUpdate (26B4474).
+            let sampled = Pose {
+                back: face == 1,
+                ..pose
+            };
+            track.point(sample.time, sampled, face == 2)
         });
         let still = || {
             let body = unit.body.as_ref()?;

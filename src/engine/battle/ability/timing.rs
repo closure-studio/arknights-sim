@@ -547,8 +547,8 @@ impl BattleController {
                 let to = [(sign, 0.), (0., 1.), (0., -1.)][index];
                 self.face_to(id, to, true, false);
             }
-        } else if clip.faces[1].is_none() {
-            self.show_front(id);
+        } else {
+            self.show_animation_face(id, index == 1);
         }
         let unit = self.unit(id);
         let index = unit.animation_face();

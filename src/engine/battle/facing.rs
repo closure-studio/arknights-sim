@@ -70,10 +70,16 @@ impl BattleController {
             unit.mount_sample = Some(p.mount_sample());
             return;
         }
-        if let Some(face) = p.clip.faces[index]
-            .clone()
-            .filter(|f| !std::sync::Arc::ptr_eq(f, &p.face))
-        {
+        let Some(face) = p.clip.faces[index].clone() else {
+            // 26B42CC → 26B4450 skips the forced zero-delta update.
+            if !p.resume_face(&unit.clips, index) {
+                unit.playback = None;
+            } else if unit.clips.refresh_on_set(&p.face.name) {
+                unit.mount_sample = Some(p.mount_sample());
+            }
+            return;
+        };
+        if !std::sync::Arc::ptr_eq(&face, &p.face) {
             // 26B4364–4424 reads the unwrapped Spine track (+0x88), not the baked point clock.
             let time = (p.face.duration > 0.)
                 .then(|| (p.spine.track().time / p.face.duration * face.duration).clamp(0., 1.));
@@ -152,17 +158,19 @@ impl BattleController {
         self.face_to(id, to, force, false);
     }
 
-    /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that shows
-    /// (26A62F4-FC).
-    pub(crate) fn show_front(&mut self, id: InstanceId) {
-        if self.unit(id).pose().back {
-            self.face_front(id, true);
+    /// PlayAnimationInternal 26A62EC–63F4 turns immediately if only the other skeleton has the clip.
+    pub(super) fn show_animation_face(&mut self, id: InstanceId, back: bool) {
+        if self.unit(id).pose().back != back {
+            self.face_vertical(id, back, true);
         }
     }
-    /// The forced Entity.FaceToFront 27B64AC, which leans to the side it faces (26A4C0C).
     pub(crate) fn face_front(&mut self, id: InstanceId, forced: bool) {
+        self.face_vertical(id, false, forced);
+    }
+    /// FaceToFront / FaceToBack (27B662C, 27B67B8) lean to the logical side.
+    fn face_vertical(&mut self, id: InstanceId, back: bool, forced: bool) {
         let side = if self.unit(id).left { -0.5 } else { 0.5 };
-        self.face_to(id, (side, -1.), forced, false);
+        self.face_to(id, (side, if back { 1. } else { -1. }), forced, false);
     }
     pub(crate) fn try_face_idle(&mut self, id: InstanceId) {
         let ch = self.character(id);
