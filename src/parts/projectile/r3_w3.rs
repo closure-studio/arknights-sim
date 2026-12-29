@@ -8,6 +8,8 @@ use crate::entity::{Aim, MountKind};
 use crate::stage::{AssetKind, prefab::shipped::Shipped};
 use serde_json::json;
 
+mod orbit;
+
 fn enemy(b: &BattleController) -> InstanceId {
     b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0
 }

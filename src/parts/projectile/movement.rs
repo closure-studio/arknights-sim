@@ -10,7 +10,9 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+mod orbit;
 mod start;
+pub(super) use orbit::Orbit;
 pub(super) use start::{Amiya, Bombd};
 
 type Vec3 = [f32; 3];
@@ -111,6 +113,7 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
     ) -> Result<(), ()> {
         c.set_up(b, start, target).map(|_| ())
     }
+    fn born(&self, _: &mut BattleController, _: Call<'_>) {}
     /// v21 OnInitPose.
     fn pose(&self, b: &mut BattleController, c: Call<'_>) {
         self.tick(b, c, Fp::from(0));
@@ -172,6 +175,9 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         }
         self.kind.pose(b, c);
         b.shot_mut(me.projectile).movement = Some(me.index);
+    }
+    fn born(&self, b: &mut BattleController, me: PartRef) {
+        self.kind.born(b, self.call(me));
     }
     fn bounces(&self) -> bool {
         self.kind.bounces()

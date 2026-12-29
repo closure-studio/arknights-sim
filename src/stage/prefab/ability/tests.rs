@@ -591,11 +591,6 @@ fn shipped_component_readers() {
                 _ => panic!("{e}"),
             });
             assert!(classes.all(|class| class == *missing), "{refusal}");
-        } else if name == "AroundTargetRangedAttack" {
-            // Whoever ships with it has shots that circle the target.
-            let refusal = result.unwrap_err().to_string();
-            let class = "RotateAroundMovement: not registered";
-            assert!(refusal.contains(class), "{refusal}");
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(

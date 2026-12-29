@@ -285,7 +285,7 @@ struct Modify {
     refresh: bool,
 }
 
-pub(in crate::parts) fn modify(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+pub(in crate::parts) fn modify(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let ability = if o.bool("_useOtherAbility")? {
         o.ignore(Unused::Native, &["_useSnapshotAbility"]);
         Ability::Other(
@@ -316,11 +316,41 @@ pub(in crate::parts) fn modify(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         o.ignore(Unused::Native, &["_stringValue"]);
         Value::Number(o.float("_value")?)
     };
+    let key = optional_key(o, "_blackboardKeys")?.unwrap_or_default();
+    let read = optional_key(o, "_fromBlackboardKeys")?;
+    // 30203A4: the skill buff, not the receiving talent, owns the alternate projectile key.
+    if key.eq_ignore_ascii_case("next_projectile_key") {
+        if let Value::String(default) = &fallback {
+            if !matches!(from, FromBoard::Event) {
+                return Err(o.reject(
+                    "_fromBlackboardKeys",
+                    Data("require the event board for a projectile key"),
+                ));
+            }
+            let given = read.as_deref().and_then(|k| site.board.text(k));
+            for (field, value) in [
+                ("_stringValue", default.as_str()),
+                ("_fromBlackboardKeys", given.unwrap_or_default()),
+            ] {
+                if !value.is_empty() {
+                    let path = o.path(field);
+                    site.t.projectile(
+                        value,
+                        site.board,
+                        super::User {
+                            path: &path,
+                            ..site.user
+                        },
+                    )?;
+                }
+            }
+        }
+    }
     Ok(Box::new(Modify {
         ability,
-        key: optional_key(o, "_blackboardKeys")?.unwrap_or_default(),
+        key,
         from,
-        read: optional_key(o, "_fromBlackboardKeys")?,
+        read,
         fallback,
         refresh: o.bool("_isUpdateSelector")?,
     }))

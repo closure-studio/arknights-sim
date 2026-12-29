@@ -274,6 +274,9 @@ fn next_anim_end(b: &mut BattleController, a: &AbilityRef, limit: Fp) -> Routine
 }
 
 impl<K: RangedKind> Ranged<K> {
+    pub(super) fn take_shots(&self, b: &mut BattleController, a: &AbilityRef) -> Vec<ObjectPtr> {
+        std::mem::take(&mut flying(b, a).shots)
+    }
     pub(super) fn forget_shots(&self, b: &mut BattleController, a: &AbilityRef) {
         flying(b, a).shots.clear();
     }

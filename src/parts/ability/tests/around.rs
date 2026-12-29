@@ -33,6 +33,74 @@ fn volley(b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> Vec<[
 }
 
 #[test]
+fn x70_cetsyr_captures_the_key_then_reverses_live_positions_only_for_equal_counts() {
+    let next = "projectile_chr_cetsyr_talent_s3";
+    let (mut b, id, _) = edited_neighbours(|run| {
+        run.shots
+            .insert(next.into(), SHIPPED.projectile(next).unwrap());
+    });
+    let a = attach(
+        &mut b,
+        id,
+        (Character, "char_4134_cetsyr", REED.2),
+        &[("cnt", 3.), ("range_radius", 1.15)],
+    );
+    let board = b.ability(&a).board.clone();
+    let before = b.shots();
+    b.cast_start(&a);
+    assert_eq!(volley(&mut b, &a, id).len(), 3);
+    let damage = b.damage_node(&a).unwrap();
+    assert_eq!(b.hit_state(&damage).scale, Fp::from(0));
+    let old: Vec<_> = b
+        .shots()
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .collect();
+    let [x, y, z] = b.tile_point(b.grid(id));
+    for count in [3, 1] {
+        let mut b = b.clone();
+        b.write(Some(&board), "cnt", BlackboardValue::Number(count as f32));
+        b.write(
+            Some(&board),
+            "next_projectile_key",
+            BlackboardValue::String(next.into()),
+        );
+        b.cast_start(&a);
+        b.remove_board_key(&board, "next_projectile_key");
+        b.write(Some(&board), "atk_scale", BlackboardValue::Number(1.5));
+        let mut positions = Vec::new();
+        for p in &old {
+            let shot = p.lock(&b).unwrap();
+            b.common_tick_shot(shot, crate::engine::FIXED_DELTA_TIME_FP);
+            positions.push(b.shot(shot).position.map(crate::math::round4));
+        }
+        let start = b.trace().unwrap().len();
+        let points = volley(&mut b, &a, id);
+        assert_eq!(b.hit_state(&damage).scale, Fp::from_float(1.5));
+        let stopped: Vec<_> = b.trace().unwrap()[start..]
+            .iter()
+            .filter_map(|row| match row.event {
+                Event::ProjStop { uid, .. } => Some(uid),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            stopped,
+            old.iter().rev().map(|p| p.cached_uid()).collect::<Vec<_>>()
+        );
+        if count == 3 {
+            positions.reverse();
+            assert_eq!(points, positions);
+        } else {
+            assert_eq!(points, [[x, y + 1.15, z]]);
+        }
+        for p in b.shots().into_iter().filter(|p| !before.contains(p)) {
+            assert_eq!(b.shot(p.lock(&b).unwrap()).data.key.as_ref(), next);
+        }
+    }
+}
+
+#[test]
 fn a_ring_starts_one_step_from_north_and_uses_the_targets_tile() {
     let own = isolated();
     let (mut b, id, other) = two();
@@ -91,7 +159,7 @@ fn the_ring_reads_overrides_on_assignment_and_faces_the_body_only_when_asked() {
         frames(&mut b, 1);
         assert!(live.lock(&b).is_none());
     }
-    let field = "_createNewProjectileWhenCastOnTarget";
+    let field = "_emitToInputPosWhenTargetIsInvalid";
     own.set(REED.0, REED.1, (REED.2, field), json!(1));
     let why = own
         .ability(REED.0, REED.1, REED.2)
