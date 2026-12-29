@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 mod impact;
+mod next;
 mod spatial;
 mod values;
 
