@@ -445,6 +445,36 @@ pub(in crate::parts) fn random_body(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     advanced(r)
 }
 
+pub(in crate::parts) fn amiya(r: &mut Row<'_>, s2: bool) -> Result<Arc<dyn ProjectilePart>> {
+    if s2 {
+        // 2ED64F8: the prefab reader requires a visual-only body.
+        r.ignore(Unused::Battle, &["_yAnimateOffset", "_yAnimateSpeed"]);
+    }
+    let time = r.real("_time")?;
+    r.check(
+        time > 0.,
+        "_time",
+        Projectiles("require positive tracking time"),
+    );
+    let kind = super::movement::Amiya {
+        s2,
+        time,
+        duration: crate::engine::Fp::from_float(r.time("_startDuration")?),
+        distance: r.real("_startDistance")?,
+        z: r.real("_zOffset")?,
+    };
+    r.movement(kind)
+}
+
+pub(in crate::parts) fn bombd(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::Bombd {
+        base: r.advanced()?,
+        time: r.real("_fallingTime")?,
+        speed: r.real("_fallingSpeed")?,
+    };
+    r.movement(kind)
+}
+
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
     r.movement(kind)

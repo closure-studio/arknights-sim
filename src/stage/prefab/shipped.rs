@@ -847,7 +847,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 31] = [
+const BUILT: [(&str, &str); 34] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -856,6 +856,9 @@ const BUILT: [(&str, &str); 31] = [
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
     ("AdvancedMovementWithRandomBodyOffset", "Movement/Advanced"),
+    ("AmiyaDefaultMovement", "Movement/Amiya"),
+    ("AmiyaS2Movement", "Movement/Amiya"),
+    ("BombdMovement", "Movement/Bombd"),
     ("HarpoonMovement", "Movement/Harpoon"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
@@ -1065,6 +1068,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
     let keys = [
+        "projectile_amiya_logic",
+        "projectile_amiya_s2_logic",
+        "projectile_bombd",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
         "projectile_chr_veen_s3",
