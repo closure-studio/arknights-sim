@@ -168,6 +168,44 @@ pub(super) fn fire(
 }
 
 #[test]
+fn a_shot_reads_the_baked_socket_and_tweens_in_world_space() {
+    use crate::engine::{Fp, Tween};
+    let data = arrow("test", 1., 5.);
+    let (mut b, a, [enemy, ..]) = super::projectile_rule_tests::field(data.clone());
+    let shot = fire(&mut b, &a, &data, enemy);
+    let id = b.ability_owner(&a);
+    let aim = b.aim_at(id, MountKind(2));
+    let unit = b.unit_mut(id);
+    unit.clips = Shipped::clips("enemy_2037_sygirl");
+    unit.playback = None;
+    unit.mount_sample = None;
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    b.tick_animation(id, 0.);
+    let v = [1., 0., 0.];
+    let [x, y, z] = b.mount_direction(&aim, v).unwrap().unwrap();
+    assert!(x.abs() > 0.94 && y < -0.25 && z > 0.14, "{x} {y} {z}");
+    let [u, ..] = b.mount_vector(&aim, v).unwrap().unwrap();
+    assert!(u / x > 0. && u / x < 1.);
+    assert_eq!(b.mount_direction(&crate::entity::Aim::None, v), Ok(None));
+    let (a, c) = b.stage().map.anchor();
+    let [x, y, z] = b.shot(shot).position;
+    assert_eq!(b.shot_world_position(shot), [x + a, y + c, z]);
+    let start = 0.126789;
+    b.start_tween(
+        Tween::new(Fp::from(0), Fp::from(1), Fp::from(2), move |b, t| {
+            b.set_shot_world_position(shot, [start, t.as_float(), 0.]);
+        })
+        .ease_out_expo(),
+    );
+    let mut copy = b.clone();
+    copy.tick_tweens(Fp::from(1));
+    assert_eq!(copy.shot(shot).position, [start - a, 0.96875 - c, 0.]);
+    assert_eq!(b.shot(shot).position, [start - a, -c, 0.]);
+    copy.tick_tweens(Fp::from(1));
+    assert_eq!(copy.shot(shot).position, [start - a, 1. - c, 0.]);
+}
+
+#[test]
 fn mesh_mount_is_checked_when_the_projectile_reads_it_not_at_cast() {
     let run = super::ability_tests::load("main_01-08", &[]);
     let mut b = super::side_tests::start(run);

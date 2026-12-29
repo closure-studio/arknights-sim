@@ -14,6 +14,7 @@ pub struct Tween {
     end: Fp,
     duration: Fp,
     delay: Fp,
+    out_expo: bool,
     on_update: Callback<Fp>,
     on_stop: Option<Callback<()>>,
 }
@@ -36,9 +37,17 @@ impl Tween {
             end,
             duration,
             delay: Fp::from(0),
+            out_expo: false,
             on_update: Arc::new(on_update),
             on_stop: None,
         }
+    }
+
+    /// SetEase(easeOutExpo) 2ED59EC/2ED63D8, applied before the FP conversion at 3A52180.
+    #[allow(dead_code, reason = "W3 x1 movement")]
+    pub(crate) fn ease_out_expo(mut self) -> Self {
+        self.out_expo = true;
+        self
     }
 
     /// Tween.SetDelay (0x3A52520).
@@ -78,6 +87,7 @@ impl Running {
             end,
             duration,
             delay,
+            out_expo,
             ..
         } = &mut self.tween;
         if delay.above(Fp::from(0)) {
@@ -91,6 +101,14 @@ impl Running {
         self.elapsed = self.elapsed + dt;
         Some(if self.elapsed >= *duration {
             (*end, true)
+        } else if *out_expo {
+            // Interpolator.easeOutExpo 9960F10.
+            let t = (self.elapsed / *duration).as_float();
+            let a = start.as_float();
+            (
+                Fp::from_float(a + (end.as_float() - a) * (1. - (-10. * t).exp2())),
+                false,
+            )
         } else {
             (*start + (*end - *start) * (self.elapsed / *duration), false)
         })

@@ -1,7 +1,7 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Aim, MountKind};
+use crate::entity::{Aim, Mixing, MountKind, MountTrack};
 use crate::stage::GridPosition;
 
 impl BattleController {
@@ -38,6 +38,21 @@ impl BattleController {
         self.aim_point(&self.aim_at(id, kind)).unwrap().unwrap()
     }
 
+    // 2708024: last refresh, falling back to playback before the first one.
+    fn baked_mount(
+        &self,
+        id: InstanceId,
+        kind: MountKind,
+    ) -> Option<(&MountTrack, f32, Option<&Mixing>)> {
+        let unit = self.unit(id);
+        let (clip, time, from) = unit
+            .mount_sample
+            .as_ref()
+            .map(|s| (&s.clip, s.time, s.from.as_ref()))
+            .or_else(|| unit.playback.as_ref().map(|p| (&p.clip, p.elapsed, None)))?;
+        Some((clip.mounts.get(&kind)?, time, from))
+    }
+
     /// Unit.GetMountPoint 2BC8BC4, 2705D84. Also used for the enemy's steering foot.
     pub(super) fn mount_local(&self, id: InstanceId, kind: MountKind) -> Result<[f32; 3], ()> {
         let unit = self.unit(id);
@@ -66,18 +81,11 @@ impl BattleController {
             return Err(());
         }
         let pose = unit.pose();
-        // shortcut: before the first refresh use playback, not pooled points or origin (2708024), until recorded.
-        let sample = unit
-            .mount_sample
-            .as_ref()
-            .map(|s| (&s.clip, s.time, s.from.as_ref()))
-            .or_else(|| unit.playback.as_ref().map(|p| (&p.clip, p.elapsed, None)));
-        let baked = sample.and_then(|(clip, time, from)| {
-            let track = clip.mounts.get(&kind)?;
+        let baked = self.baked_mount(id, kind).and_then(|(track, time, from)| {
             let Some(from) = from else {
                 return track.point(time, pose, unit.animation_face() == 2);
             };
-            track.mixed(kind, time, pose, from)
+            track.mixed_point(kind, time, pose, from)
         });
         let still = || {
             let body = unit.body.as_ref()?;
@@ -87,6 +95,66 @@ impl BattleController {
             Some(frame.map_or(point, |frame| frame.point(point, pose)))
         };
         Ok(baked.or_else(still).unwrap_or([0.; 3]))
+    }
+
+    fn socket_vector(&self, aim: &Aim, v: [f32; 3], scaled: bool) -> Result<Option<[f32; 3]>, ()> {
+        let Aim::Mount(ptr, kind) = *aim else {
+            return Ok(None);
+        };
+        let Some(id) = ptr.lock(self) else {
+            return Ok(None);
+        };
+        if kind == MountKind::GROUND {
+            return Ok(Some(v));
+        }
+        let unit = self.unit(id);
+        let pose = unit.pose();
+        let face = if unit.animation_face() == 2 {
+            2
+        } else {
+            usize::from(pose.back)
+        };
+        if let Some(v) = self
+            .baked_mount(id, kind)
+            .and_then(|(track, time, from)| track.vector((kind, time, face, from), pose, v, scaled))
+        {
+            return Ok(Some(v));
+        }
+        self.refuse_action(BattleError::Mount {
+            frame: self.fixed_frame_cnt(),
+            unit: self.unit_key(id).into(),
+            uid: self.instance_uid(id),
+            mount: format!("{} TRS", kind.0),
+            clip: unit
+                .playback
+                .as_ref()
+                .map_or_else(|| "missing bake".into(), |p| p.face.name.clone()),
+        });
+        Err(())
+    }
+    /// TransformVector 2ED58E0/2ED61F8 includes socket and parent scales.
+    #[allow(dead_code, reason = "W3 x1 movement")]
+    pub(crate) fn mount_vector(&self, aim: &Aim, v: [f32; 3]) -> Result<Option<[f32; 3]>, ()> {
+        self.socket_vector(aim, v, true)
+    }
+    /// TransformDirection 2ED8C18: no scale, None only for an absent mount.
+    #[allow(dead_code, reason = "W3 x2 movement")]
+    pub(crate) fn mount_direction(&self, aim: &Aim, v: [f32; 3]) -> Result<Option<[f32; 3]>, ()> {
+        self.socket_vector(aim, v, false)
+    }
+    /// 2ED58B0: read the transform, not the projectile's mapPositionV3.
+    #[allow(dead_code, reason = "W3 x1 movement")]
+    pub(crate) fn shot_world_position(&self, id: InstanceId) -> [f32; 3] {
+        let (a, b) = self.stage().map.anchor();
+        let [x, y, z] = self.shot(id).position;
+        [x + a, y + b, z]
+    }
+    /// 2ED5EA0/2ED6904: tween writes world coordinates without movement rounding.
+    #[allow(dead_code, reason = "W3 x1 movement")]
+    pub(crate) fn set_shot_world_position(&mut self, id: InstanceId, [x, y, z]: [f32; 3]) {
+        let (a, b) = self.stage().map.anchor();
+        self.shot_mut(id).position = [x - a, y - b, z];
+        self.moved_colliders(id);
     }
 
     /// Tile.mapPositionV3.
