@@ -297,6 +297,35 @@ fn a_clip_without_an_end_animation_runs_on_through_a_skill() {
     }
 }
 
+/// 303B6A8: the buffs of a stopped skill are only marked (274E864). `wisdel_s_3` gives the mode back when the list is
+/// looked at next (30-p50 battle 1, F2287 and F2288).
+#[test]
+fn the_mode_of_a_stopped_skill_lasts_until_its_buffs_are_looked_at() {
+    let (data, prefabs) = &*DATA;
+    let mut input = input(&[("char_1035_wisdel", 1, (1, 2), 1)]);
+    let own = &mut input.squad[0];
+    (own.phase, own.level, own.skill, own.skill_level) = (2, 90, 2, 10);
+    own.card = 0x8000_0001;
+    input.operations[0].card = own.card;
+    let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
+    run.initial = run.cap;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
+    let mut b = start(run);
+    run_to(&mut b, 60);
+    let id = only(&b);
+    fill(&mut b, id);
+    assert!(b.use_skill(id));
+    // The buff comes with the event of its animation.
+    run_to(&mut b, 100);
+    let on = b.unit(id).mode;
+    assert_ne!(on, 0);
+    b.stop_affect(&b.main_skill(id));
+    assert!(!b.skill_affecting(id));
+    assert_eq!(b.unit(id).mode, on);
+    run_to(&mut b, 101);
+    assert_eq!(b.unit(id).mode, 0);
+}
+
 #[test]
 fn a_stunned_operator_casts_as_soon_as_the_flag_is_gone() {
     let (mut b, id) = charged(SPOT, &[(50, 2)]);

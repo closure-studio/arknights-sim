@@ -336,10 +336,26 @@ pub(super) fn touched(
                 _ => None,
             })
         };
-        if short(aura.name) != "ProjectileAuraAbility"
-            && matches!(short(child.name), "AutoLoadBoxRange" | "ConstBoxRange")
-            && h.chain(child.owner).find_map(body) == Some((owner, true))
-        {
+        let same_body = short(aura.name) != "ProjectileAuraAbility"
+            && h.chain(child.owner).find_map(body) == Some((owner, true));
+        // InitCollidersIfNot 2A9BA08 gives the radius to the circle that is there, which the aura has too.
+        if same_body && short(child.name) == "CircleRange" {
+            let asked = colliders(f, h, child.owner, true, false)?.shapes;
+            let met = colliders(f, h, child.owner, true, true)?.shapes;
+            f.check(
+                own.shapes.len() == 1 && asked.len() == 1 && asked == met,
+                "Collider2D",
+                Scope("require the centred circle of the child range as the only collider"),
+            );
+            return Ok((
+                *path,
+                RangeData {
+                    solid,
+                    ..data.clone()
+                },
+            ));
+        }
+        if same_body && matches!(short(child.name), "AutoLoadBoxRange" | "ConstBoxRange") {
             let another = common::subtree(h, owner).any(|c| {
                 c.id != *path
                     && modes::is_range(c.name)

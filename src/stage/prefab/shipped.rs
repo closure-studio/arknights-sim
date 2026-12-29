@@ -1835,13 +1835,10 @@ fn aura_keeps_its_static_solid_and_ignores_unreset_child_boxes() {
     let loaded = load("sktok_larva");
     let aura = loaded.specs.last().unwrap();
     let selector = &loaded.searches.selectors[aura.selector.unwrap().0];
+    // The circle that its selector sizes (2A9BA08) is the one that stops others.
     let solid = aura.range.unwrap();
-    assert_ne!(selector.range, Some(solid));
+    assert_eq!(selector.range, Some(solid));
     assert_eq!(loaded.searches.ranges[solid.0].solid, Some(12));
-    assert_eq!(
-        loaded.searches.ranges[selector.range.unwrap().0].solid,
-        None
-    );
 
     let loaded = load("sktok_dancdol");
     assert_eq!(loaded.specs.last().unwrap().selector, None);
