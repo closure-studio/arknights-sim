@@ -26,19 +26,19 @@ pub(crate) enum Shape {
 impl Shape {
     /// Whether it overlaps a circle of this `radius` around `at`.
     pub(crate) fn touches(&self, at: Vec2, radius: f32) -> bool {
-        match *self {
+        let (x, y, reach) = match *self {
             Self::Circle {
                 center,
                 radius: own,
-            } => within(center, at, own + radius),
+            } => (center.0 - at.0, center.1 - at.1, own + radius),
             Self::Box { center, size } => {
-                // Box2D polygon skin expands each box by twice linearSlop.
-                let r = radius + 0.01;
                 let a = ((center.0 - at.0).abs() - size.0 / 2.).max(0.);
                 let b = ((center.1 - at.1).abs() - size.1 / 2.).max(0.);
-                a * a + b * b <= r * r
+                (a, b, radius + 0.01) // Box2D polygon skin
             }
-        }
+        };
+        // b2Distance 587A5C/587AA0, b2TestOverlap 587680.
+        (x * x + y * y).sqrt() - reach < 10. * f32::EPSILON
     }
     /// It as it lies for a unit that faces `direction`.
     pub(crate) fn turned(self, direction: u8) -> Self {
@@ -747,6 +747,22 @@ impl BattleController {
         let units = options.sides().flat_map(|side| self.tables().of_side(side));
         units.copied().filter(within).collect()
     }
+}
+
+#[test]
+fn overlap_uses_a_strict_gap_after_the_radii() {
+    let wall = Shape::Box {
+        center: (0., 4.),
+        size: (1., 1.),
+    };
+    assert!(wall.touches((0., f32::from_bits(0x4093_851f)), 0.1));
+    assert!(!wall.touches((0., f32::from_bits(0x4093_8522)), 0.1));
+    let circle = Shape::Circle {
+        center: (0., 0.),
+        radius: 0.5,
+    };
+    assert!(circle.touches((1. + 9. * f32::EPSILON, 0.), 0.5));
+    assert!(!circle.touches((1. + 10. * f32::EPSILON, 0.), 0.5));
 }
 
 #[test]
