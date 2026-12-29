@@ -1191,7 +1191,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let host = n.bool("_baseOnHostAtk")?;
     let no_source = n.bool("_noSource")?;
     let only_calculate = n.bool("_onlyUseSourceOnCalculateDamage")?;
-    if site.preprocess == super::Preprocess::Carrier && (host || no_source) {
+    if site.preprocess != super::Preprocess::None && (host || no_source) {
         return Err(n.reject(
             if host { "_baseOnHostAtk" } else { "_noSource" },
             Data("require ordinary source damage for a carrier projectile"),

@@ -88,11 +88,17 @@ pub(crate) enum Preprocess {
     None,
     Shared,
     Carrier,
+    Projectile,
 }
 
 impl Preprocess {
+    /// A shared ProjectileActionBehaviour list is bound by Adds before registration.
     pub(crate) fn shared(enabled: bool) -> Self {
-        if enabled { Self::Shared } else { Self::None }
+        if enabled {
+            Self::Projectile
+        } else {
+            Self::None
+        }
     }
 }
 
@@ -112,7 +118,11 @@ pub(crate) struct Site<'a, 't> {
 impl<'t> Site<'_, 't> {
     fn nested(&mut self, preprocess: bool) -> Site<'_, 't> {
         Site {
-            preprocess: Preprocess::shared(preprocess),
+            preprocess: if preprocess {
+                Preprocess::Shared
+            } else {
+                Preprocess::None
+            },
             t: &mut *self.t,
             ..*self
         }
