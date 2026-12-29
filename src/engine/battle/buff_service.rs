@@ -229,7 +229,6 @@ impl BattleController {
     }
 
     /// 2754334, 274CD80: mark the live queue in order without promoting the next entry.
-    #[allow(dead_code, reason = "W4 299")]
     pub(crate) fn clear_override_group(&mut self, target: InstanceId, key: &str) {
         let mut at = 0;
         while let Some(uid) = self.unit(target).buffs.queued(key, at) {

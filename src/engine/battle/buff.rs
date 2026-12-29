@@ -150,7 +150,6 @@ impl BattleController {
         }
     }
     /// Character.traitAbility 302D98C is the component, even before attachment.
-    #[allow(dead_code, reason = "W4 x3")]
     pub(crate) fn own_trait_ability(&self, id: InstanceId) -> Option<crate::entity::AbilityRef> {
         if !self.is_character(id) {
             return None;
@@ -645,7 +644,6 @@ impl BattleController {
         }
     }
     /// 2BC67B8 checks the buff object, even after it has left the enabled list.
-    #[allow(dead_code, reason = "W1 190")]
     pub(crate) fn has_sp_showed_buff(&self, id: InstanceId) -> bool {
         self.unit(id)
             .sp_showed_buff

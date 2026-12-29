@@ -711,7 +711,6 @@ impl Unit {
         }
     }
     /// 3217970 tests the active face; 26A64C0 and 26C4D6C then set all faces.
-    #[allow(dead_code, reason = "W1 279")]
     pub(crate) fn set_spine_skin(&mut self, key: &str, fail_if_unchanged: bool) -> bool {
         let Some(data) = &self.clips.6 else {
             return false;

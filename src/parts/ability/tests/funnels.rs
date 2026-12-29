@@ -9,7 +9,12 @@ const WHITW2: &str = "char_1038_whitw2";
 const VOLLEY: (AssetKind, &str, &str) = (Character, WHITW2, "MultiFunnelsNormalAttack");
 
 /// What `source` has dealt to `target` since the row `from` of the trace.
-fn dealt(b: &BattleController, source: InstanceId, target: InstanceId, from: usize) -> Vec<f32> {
+pub(super) fn dealt(
+    b: &BattleController,
+    source: InstanceId,
+    target: InstanceId,
+    from: usize,
+) -> Vec<f32> {
     let (source, target) = (b.instance_uid(source), b.instance_uid(target));
     let rows = b.trace().unwrap()[from..].iter();
     let rows = rows.filter_map(|row| match row.event {
@@ -25,7 +30,7 @@ fn dealt(b: &BattleController, source: InstanceId, target: InstanceId, from: usi
     rows.collect()
 }
 /// An enemy that stands where it is and takes whatever comes, without resistance.
-fn dummy(b: &mut BattleController, id: InstanceId) {
+pub(super) fn dummy(b: &mut BattleController, id: InstanceId) {
     for (attribute, value) in [
         (Attribute::MaxHp, 1_000_000),
         (Attribute::Res, 0),
@@ -35,28 +40,31 @@ fn dummy(b: &mut BattleController, id: InstanceId) {
     }
     b.unit_mut(id).hp = Fp::from(1_000_000);
 }
-fn near(got: &[f32], want: &[f32]) {
+pub(super) fn near(got: &[f32], want: &[f32]) {
     let close = |(got, want): (&f32, &f32)| (got - want).abs() < 0.001;
     let all = got.len() == want.len() && got.iter().zip(want).all(close);
     assert!(all, "{got:?} instead of {want:?}");
 }
 
-/// 302DAB0 and 30F6504 with the trait of the shipped operator: 20% more by 15% for each hit on the same enemy, up to
-/// 110%. Another enemy starts again.
-#[test]
-fn a_funnel_hits_the_same_enemy_harder_each_time() {
+/// A battle in which this operator alone is deployed at once. `skill` counts from 0.
+pub(super) fn posted(
+    character: &str,
+    phase: usize,
+    skill: i32,
+    ((row, col), direction): ((i32, i32), u8),
+) -> BattleController {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let data = GameData::open(&root.join("data")).unwrap();
     let prefabs = PrefabData::open(&root.join("prefab_data")).unwrap();
     let input = Input {
         squad: vec![Member {
             card: 1,
-            character: ROCKR.into(),
-            phase: 0,
+            character: character.into(),
+            phase,
             level: 1,
             favor: 0,
             potential: 0,
-            skill: 0,
+            skill,
             skill_level: 7,
             module: None,
         }],
@@ -64,8 +72,8 @@ fn a_funnel_hits_the_same_enemy_harder_each_time() {
             stamp: 0,
             op: 0,
             card: 1,
-            tile: GridPosition { row: 4, col: 5 },
-            direction: 2,
+            tile: GridPosition { row, col },
+            direction,
         }],
     };
     let mut run = Run::load(&data, "main_00-01", &prefabs, &input).unwrap();
@@ -73,6 +81,14 @@ fn a_funnel_hits_the_same_enemy_harder_each_time() {
     let mut b = BattleController::new(0);
     b.record_trace();
     b.start_game(Arc::new(run));
+    b
+}
+
+/// 302DAB0 and 30F6504 with the trait of the shipped operator: 20% more by 15% for each hit on the same enemy, up to
+/// 110%. Another enemy starts again.
+#[test]
+fn a_funnel_hits_the_same_enemy_harder_each_time() {
+    let mut b = posted(ROCKR, 0, 0, ((4, 5), 2));
     let mut met = Vec::new();
     while met.len() < 2 {
         assert!(b.fixed_frame_cnt() < 9000);

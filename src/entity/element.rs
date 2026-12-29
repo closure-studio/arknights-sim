@@ -86,7 +86,6 @@ impl Elements {
         self.left[element as usize] = left;
     }
     /// 27B37C8 / 2B089B4: if no element is strictly below maxEp, minEpType is NONE.
-    #[allow(dead_code, reason = "W3 37")]
     pub fn minimum(&self, max: Fp) -> Fp {
         self.left[1..]
             .iter()

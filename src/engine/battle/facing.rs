@@ -141,7 +141,6 @@ impl BattleController {
     }
 
     /// 2B87A74/27B6C8C: the enemy's body policy sees the previous face.
-    #[allow(dead_code, reason = "W1 275")]
     pub(crate) fn set_body_and_face_direction(&mut self, id: InstanceId, to: Vec2, force: bool) {
         let dir = if self.is_enemy(id) {
             self.enemy(id).body_direction(to)

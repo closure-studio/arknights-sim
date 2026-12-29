@@ -3,8 +3,8 @@
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
-    action, attack, aura, buff, fallen, funnel, group, heal, passive, projectile_aura, steal, tile,
-    toggle, trace, unique, wrapper,
+    action, attack, aura, buff, fallen, funnel, group, heal, passive, projectile_aura, stack,
+    steal, tile, toggle, trace, unique, wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -742,12 +742,31 @@ pub(in crate::parts) fn wrapper(r: &mut Row<'_>) -> Result<Class> {
         pre,
     }))
 }
-pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
+fn trace_offset(r: &mut Row<'_>) -> Result<(f32, f32)> {
     let mut random = (0., 0.);
     r.below("_traceRandomOffset", &mut |v| {
         random = (v.real("x")?, v.real("y")?);
         Ok(())
     })?;
+    Ok(random)
+}
+pub(in crate::parts) fn simple_trace(r: &mut Row<'_>) -> Result<Class> {
+    r.flags(Abilities, &[("_enableForceTraceTile", 0)]);
+    let near = r.real("_reachedThreshold")?;
+    let buffs = r.buffs("_buffsWhenReachedTarget")?;
+    Ok(Arc::new(trace::SimpleTrace {
+        period: Fp::from_float(r.fp_number("_searchCoolDown")?),
+        targets: r.truth("_enableTraceTarget")?,
+        random: trace_offset(r)?,
+        forced: r.truth("_forceTraceTarget")?,
+        eps: Fp::from_float(r.fp_number("_updateDistSqrEps")?),
+        stops_near: r.truth("_stopAffectIfInSqrEps")?,
+        nearby: r.truth("_findNearbyReachableTile")?,
+        reached: r.truth("_disableWhenReached")?.then_some((near, buffs)),
+        still: r.truth("_dontUpdateTargetOnTick")?,
+    }))
+}
+pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
     let prior = r.number(
         "_priorTraceHeightType",
         &[("LOWLAND", 0), ("HIGHLAND", 1), ("E_NUM", 2)],
@@ -756,7 +775,7 @@ pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
         period: Fp::from_float(r.real("_searchCoolDown")?),
         targets: r.truth("_enableTraceTarget")?,
         tiles: r.truth("_enableForceTraceTile")?,
-        random,
+        random: trace_offset(r)?,
         forced: r.truth("_forceTraceTarget")?,
         prior: [Some(false), Some(true), None][prior as usize],
         places: r.tiles("_traceTileSelector")?,
@@ -830,16 +849,32 @@ pub(in crate::parts) fn carrier(r: &mut Row<'_>) -> Result<Class> {
         ignored: r.members("_ignoredProjectileEvents", &events, rule)?,
     }))
 }
+fn families(r: &mut Row<'_>, name: &'static str) -> Result<u32> {
+    let families = r.whole(name)? as u32;
+    if families & !31 != 0 {
+        return Err(r.reject(name, Data("require only ability family bits")));
+    }
+    Ok(families)
+}
+/// BrownbTalent_1
+pub(in crate::parts) fn same_target_stack(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    let buff = r.buff("_stackBuff", true)?;
+    if buff.group().is_none() {
+        let rule = Data("require a buff that others can override");
+        return Err(r.reject("_stackBuff", rule));
+    }
+    Ok(Arc::new(stack::SameTargetStack {
+        buff,
+        families: families(r, "_targetFamilyMask")?,
+        first_only: r.truth("_onlyApplyOnFirstSpell")?,
+        not_itself: r.truth("_ignoreOwnerAsTarget")?,
+    }))
+}
 pub(in crate::parts) fn attachment(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
-    let families = r.whole("_targetFamilyMask")? as u32;
-    if families & !31 != 0 {
-        return Err(r.reject(
-            "_targetFamilyMask",
-            Data("require only ability family bits"),
-        ));
-    }
+    let families = families(r, "_targetFamilyMask")?;
     Ok(Arc::new(passive::PassiveAttachment {
         families,
         buffs: r.buffs("_additiveActiveBuffs")?,
@@ -1490,9 +1525,71 @@ pub(in crate::parts) fn owner_actions(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
+    scale_from(r, None)
+}
+pub(in crate::parts) fn talent_scale(r: &mut Row<'_>) -> Result<Behaviour> {
+    if r.validator("_ownerValidator")?.is_some() {
+        return Err(r.reject("_ownerValidator", Abilities("require none")));
+    }
+    let key = r.text("_talentKey")?;
+    scale_from(r, Some(key))
+}
+fn scale_from(r: &mut Row<'_>, talent: Option<String>) -> Result<Behaviour> {
     Ok(Arc::new(scale::TraitAttack {
+        talent,
         default: r.real("_defaultValue")?,
         overwrite: r.truth("_overwrite")?,
+    }))
+}
+/// GlazeTalentAbilityTrigger
+pub(in crate::parts) fn far_hit(r: &mut Row<'_>) -> Result<Behaviour> {
+    // 3117EF4: only what it does at an ATTACK is there.
+    r.flags(Abilities, &[("_timing", 1)]);
+    Ok(Arc::new(hook::FarHit {
+        families: families(r, "_mask")?,
+        buff: r.buff("_buff", false)?,
+    }))
+}
+/// AnimationEmitBehaviour
+pub(in crate::parts) fn emit_animation(r: &mut Row<'_>) -> Result<Behaviour> {
+    let (mut shows, mut hooks) = (vec![], vec![]);
+    let clip = |o: &mut dyn Fields, name| -> Result<Arc<str>> {
+        let own = o.word(name)?.unwrap_or_default();
+        if own.is_empty() {
+            return Err(o.reject(name, Data("require a clip")));
+        }
+        Ok(own.into())
+    };
+    r.each("_settings", &mut |o| {
+        let event = AbilityEvent::ALL.get(o.whole("ev")? as usize).copied();
+        shows.push(animation::Shown {
+            event: event.ok_or_else(|| {
+                let rule = Data("require an AbilityStandard event from 0 to 8");
+                o.reject("ev", rule)
+            })?,
+            clip: clip(o, "anim")?,
+            restart: o.truth("forceFromStart")?,
+            turn: o.truth("faceToIdleDirection")?,
+            able: o.truth("checkCanUseAbilityFlag")?,
+            idle: o.truth("checkCannotUseWhenNotIdle")?,
+        });
+        Ok(())
+    })?;
+    r.each("_hookSettings", &mut |o| {
+        hooks.push(animation::Hook {
+            buff: o.word("buffKey")?.unwrap_or_default(),
+            from: clip(o, "fromAnimKey")?,
+            to: clip(o, "toAnimKey")?,
+        });
+        Ok(())
+    })?;
+    let shown = shows.iter().map(|show| ("anim", &show.clip));
+    let hooked = hooks.iter().map(|hook| ("toAnimKey", &hook.to));
+    r.animation_keys(&shown.chain(hooked).collect::<Vec<_>>(), &[], true);
+    Ok(Arc::new(animation::Emit {
+        shows,
+        hooks,
+        ability: r.truth("_hookAbilityAnim")?,
     }))
 }
 pub(in crate::parts) fn trait_heal(r: &mut Row<'_>) -> Result<Behaviour> {

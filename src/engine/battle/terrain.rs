@@ -79,7 +79,6 @@ impl B {
         }
     }
     /// Tile.Init 2986AB8 / CompareTo 2995B94: option edits do not recreate the tile.
-    #[allow(dead_code, reason = "W3 292/307")]
     pub(crate) fn tile_uid(&self, g: Grid) -> u32 {
         self.terrain.cells[&g].uid
     }
