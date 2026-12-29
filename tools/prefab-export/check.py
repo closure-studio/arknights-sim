@@ -202,8 +202,10 @@ class Check:
             expect(type(size) is int and size > 0 and re.fullmatch('[0-9a-f]{64}', digest), f'actions: bad pin {name}')
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
+            # Only a LineEffectEmitterDynamic can be without a child.
+            named = sum(s in ('OnPlayEmitter', 'RandomEmitter') for s in scripts)
             expect(key and isinstance(children, list) and all(k in rows for k in children)
-                   and ('OnPlayEmitter' in scripts) <= bool(children) <= bool(EMITTERS & set(scripts))
+                   and named <= len(children) and bool(children) <= bool(EMITTERS & set(scripts))
                    and sum(s in ROOTS for s in scripts) == 1
                    and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer'},
                    f'actions: unverified component or missing child of {key}')
