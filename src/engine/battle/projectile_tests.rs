@@ -607,6 +607,95 @@ fn an_attack_event_launches_from_the_fresh_muzzle_and_default_refreshes_at_once(
 }
 
 #[test]
+fn a_front_intro_delays_the_attack_and_only_guards_the_missing_back() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    for key in ["char_225_haak", "char_4219_yukari", "char_2012_typhon"] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips(key);
+        let events = brought(&mut b, id, &[UnitEvent::Attack]);
+        b.play_at_speed(id, "Idle", 1.).unwrap();
+        let target = "Attack_Down_Loop";
+        let length = b.clip_time(id, target).unwrap().0;
+        assert_eq!(b.play_at_speed(id, target, 1.), Some(length));
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, "Attack_Down_Begin", "{key}");
+        let intro = play.face.duration;
+        let mut turn = b.clone();
+        turn.face_to(id, (0., 1.), true, false);
+        assert!(turn.game().unwrap().checked_result().is_err());
+        b.tick_animation(id, intro);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, target);
+        assert_eq!(play.elapsed, 0.);
+        assert!(events.lock().unwrap().is_empty());
+        b.tick_animation(id, play.face.markers[0].0 + 0.001);
+        assert_eq!(events.lock().unwrap().len(), 1);
+        b.play_at_speed(id, "Idle", 1.).unwrap();
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, "Attack_Down_End");
+        b.tick_animation(id, play.face.duration);
+        b.face_to(id, (0., 1.), true, false);
+        assert!(b.unit(id).pose().back);
+        assert!(b.game().unwrap().checked_result().is_ok());
+    }
+}
+
+#[test]
+fn a_transition_queues_by_raw_name_even_when_the_key_differs() {
+    for (key, to, via) in [
+        ("enemy_10124_uashld", "Move", "Move_Begin"),
+        ("char_4134_cetsyr", "Stun", "Stun_Begin"),
+        ("char_4193_lemuen", "Idle", "Attack_Down_End"),
+    ] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips(key);
+        let from = if to == "Idle" {
+            "Attack_Down_Loop"
+        } else {
+            "Idle"
+        };
+        b.play_at_speed(id, from, 1.).unwrap();
+        b.play_at_speed(id, to, 1.).unwrap();
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, via, "{key}");
+        let name = play.queued.as_ref().unwrap().faces[0]
+            .as_ref()
+            .unwrap()
+            .name
+            .clone();
+        b.tick_animation(id, play.face.duration);
+        assert_eq!(b.unit(id).playback.as_ref().unwrap().face.name, name);
+    }
+}
+
+#[test]
+fn a_queued_crossfade_shortens_the_intro_but_only_its_entry_blends_mounts() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_1012_skadi2");
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.tick_animation(id, 0.25);
+    b.play_at_speed(id, "Stun", 1.).unwrap();
+    b.tick_animation(id, 0.0625);
+    let unit = b.unit(id);
+    assert_eq!(&*unit.playback.as_ref().unwrap().face.name, "Stun_Begin");
+    assert!(unit.mount_sample.as_ref().unwrap().from.is_some());
+    b.tick_animation(id, 0.8125);
+    assert!(b.unit(id).playback.as_ref().unwrap().queued.is_some());
+    // 1.0 - 0.1: cross the queue delay before the end of the intro.
+    b.tick_animation(id, 0.0625);
+    let unit = b.unit(id);
+    let play = unit.playback.as_ref().unwrap();
+    assert_eq!(&*play.face.name, "Stun");
+    assert_eq!(play.elapsed, 0.9375 - 0.9);
+    assert_eq!(unit.mount_sample.as_ref().unwrap().time, 0.9375);
+    b.tick_animation(id, 0.03125);
+    let sample = b.unit(id).mount_sample.as_ref().unwrap();
+    assert!(sample.from.is_none());
+    assert_eq!(sample.time, 0.03125);
+}
+
+#[test]
 fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
     let (mut b, id) = super::ability_component_tests::owner();
     b.unit_mut(id).clips = Shipped::clips("char_4051_akkord");

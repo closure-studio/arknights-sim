@@ -89,8 +89,15 @@ impl SpineMix {
     }
 }
 
-/// [source, target, intro], plus the attack path, facing rule and turn refusal for a front-only target.
-type Transition = ([String; 3], Option<(i64, bool, Refusal)>);
+/// 26BBA48: the intro is a raw one-shot, not another request through the unit's animation keys.
+#[derive(Clone)]
+pub(crate) struct Transition {
+    pub from: String,
+    pub to: String,
+    pub intro: Arc<Animation>,
+    pub attack: Option<(i64, bool)>,
+    pub front: Option<Refusal>,
+}
 /// 26BBE80 names a combined skin after its key, not after any of its paths.
 #[derive(Default)]
 pub(crate) struct SpineSkins {
@@ -243,7 +250,7 @@ pub(crate) struct Playback {
     pub loop_time: f32,
     pub next: usize,
     pub queued: Option<Arc<Animation>>,
-    /// Only this playback, including its queued target, needs the front skeleton.
+    /// Until the first clip with both faces, turning would need an unexported track.
     pub front_only: Option<Refusal>,
     pub just_handed_off: bool,
 }
@@ -320,6 +327,9 @@ impl Playback {
         };
         self.face = face.clone();
         self.clip = clip.clone();
+        if self.clip.faces[1].is_some() {
+            self.front_only = None;
+        }
         self.queued = None;
         self.spine.index = index;
         let track = self.spine.track();

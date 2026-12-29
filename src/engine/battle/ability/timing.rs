@@ -554,37 +554,37 @@ impl BattleController {
         let index = unit.animation_face();
         let transition = unit.playback.as_ref().and_then(|current| {
             let target = clip.faces[index].as_ref().or(clip.faces[0].as_ref())?;
-            let edge = unit.clips.2.iter().find(|([from, to, _], _)| {
-                from == current.face.name.as_ref() && to == target.name.as_ref()
+            let edge = unit.clips.2.iter().find(|edge| {
+                edge.from == current.face.name.as_ref() && edge.to == target.name.as_ref()
             })?;
             Some((current, edge))
         });
         let mut front_only = None;
-        let (clip, face, queued) = if let Some((current, ([_, to, via], down))) = transition {
+        let (clip, face, queued) = if let Some((current, edge)) = transition {
             // Bake can lead Spine by one update (26B9A20/9A9C, 93F734C). Don't guess the
             // source of a second mix on that boundary when either edge needs the front.
-            let guard = current
-                .front_only
-                .as_ref()
-                .or_else(|| down.as_ref().map(|(_, _, r)| r));
+            let guard = current.front_only.as_ref().or(edge.front.as_ref());
             if let Some(cause) = guard.filter(|_| current.just_handed_off) {
                 self.refuse_mix(id, cause.clone());
                 return false;
             }
-            let index = if let Some((path, targeted, cause)) = down {
-                let attack = unit.modes[unit.mode].attack.as_ref();
-                let matches = by.as_ref().is_some_and(|a| {
-                    self.ability(a).path == *path
-                        && if *targeted {
-                            crate::entity::parse_direction(unit.face_to, 0.) == 2
-                                && attack.is_some_and(|group| {
-                                    self.ability(group).children.iter().any(|(c, _)| c == a)
-                                })
-                        } else {
-                            unit.direction == 2 && Some(a) == attack
-                        }
+            let index = if let Some(cause) = &edge.front {
+                let matches = edge.attack.is_none_or(|(path, targeted)| {
+                    let attack = unit.modes[unit.mode].attack.as_ref();
+                    key == edge.to
+                        && by.as_ref().is_some_and(|a| {
+                            self.ability(a).path == path
+                                && if targeted {
+                                    crate::entity::parse_direction(unit.face_to, 0.) == 2
+                                        && attack.is_some_and(|group| {
+                                            self.ability(group).children.iter().any(|(c, _)| c == a)
+                                        })
+                                } else {
+                                    unit.direction == 2 && Some(a) == attack
+                                }
+                        })
                 });
-                if unit.pose().back || key != to || !matches {
+                if unit.pose().back || !matches {
                     self.refuse_mix(id, cause.clone());
                     return false;
                 }
@@ -593,10 +593,10 @@ impl BattleController {
             } else {
                 index
             };
-            let middle = unit.clips.0[via.as_str()].clone();
+            let middle = edge.intro.clone();
             let face = middle.faces[index]
                 .clone()
-                .expect("transition has both faces");
+                .expect("validated transition face");
             (middle, face, Some(clip))
         } else {
             let Some(face) = clip.faces[index].clone() else {
@@ -652,12 +652,22 @@ impl BattleController {
         play.advance(dt);
         // OnTick 27039E8: both the event and the queue handoff see this update's points.
         unit.mount_sample = Some(play.mount_sample());
-        // _UpdateMixingAnim 2704600–27046BC carries the excess time into the destination.
-        if play.queued.is_some() && play.elapsed >= play.face.duration {
-            play.start_queued(index, play.elapsed - play.face.duration);
-            play.just_handed_off = true;
-            // 2703A04–0C checks markers before advancing the queue. The intro is silent.
-            return;
+        // 93FB388 → 2705774/84: AddAnimation subtracts the pair's fade before converting to FP.
+        if let Some(target) = play
+            .queued
+            .as_ref()
+            .and_then(|next| next.faces[index].as_ref())
+        {
+            let fade = unit.clips.4[index]
+                .as_ref()
+                .map_or(0., |m| m.duration(&play.face.name, &target.name));
+            let delay = Fp::from_float(play.face.duration - fade);
+            if Fp::from_float(play.elapsed) >= delay {
+                // 2703A04–0C, 27046BC: only the silent intro sees this tick, then carry the excess.
+                play.start_queued(index, play.elapsed - delay.as_float());
+                play.just_handed_off = true;
+                return;
+            }
         }
         while let Some(play) = &mut self.unit_mut(id).playback {
             let Some(marker) = play.next_marker() else {
