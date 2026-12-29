@@ -859,6 +859,13 @@ fn a_trigger_counts_first_then_runs_behaviours_before_the_tile() {
     #[derive(Debug)]
     struct Part(u8);
     impl crate::parts::tile::TileClass for Part {
+        fn init(&self, b: &mut B, g: Grid) {
+            let board = &mut b.tile_mut(g).board;
+            assert_eq!(board.int("dynamic").unwrap_or(0), i32::from(self.0 - 1));
+            if self.0 < 3 {
+                board.put("dynamic", Number(self.0.into()));
+            }
+        }
         fn triggerable(&self, _: &B, _: Grid, n: i32) -> bool {
             n == 0
         }
@@ -870,6 +877,8 @@ fn a_trigger_counts_first_then_runs_behaviours_before_the_tile() {
     }
     let mut r = load("main_00-01", &[]);
     let tile = r.stage.map.tile_mut(G);
+    let stage = crate::stage::Stage::load(&DATA.0, "act16d5_02", &DATA.1).unwrap();
+    tile.terrain = stage.map.tile(Grid { row: 4, col: 3 }).terrain.clone();
     tile.class = Arc::new(Part(3));
     tile.behaviours = vec![
         Arc::new(Part(1)) as Arc<dyn crate::parts::tile::TileClass>,
@@ -877,6 +886,7 @@ fn a_trigger_counts_first_then_runs_behaviours_before_the_tile() {
     ]
     .into();
     let mut b = start(r);
+    assert_eq!(b.tile_mode(G), Some(2));
     b.cell_state(G).add(Vec::<u8>::new());
     assert!(b.trigger_tile(G));
     assert_eq!(b.cell(G).get::<Vec<u8>>(), &[1, 2, 3]);
