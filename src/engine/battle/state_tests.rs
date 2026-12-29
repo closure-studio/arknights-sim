@@ -220,6 +220,23 @@ fn an_enemy_is_stunned_before_it_is_frozen_and_does_not_move_in_either() {
     assert_ne!(b.enemy(id).map_position(), position);
 }
 
+/// 2B96724–54: the exit reports the flag, not whether the state is being entered.
+#[test]
+fn a_frozen_enemy_that_is_stunned_tells_that_it_is_still_frozen() {
+    let (mut b, id) = hound();
+    advance_until(&mut b, |b| state(b, id) == EnemyState::Move as i32);
+    b.put(id, None, gives("own", &[Flag::Frozen]));
+    run_for(&mut b, 1);
+    assert_eq!(b.enemy(id).state(), Some(EnemyState::Frozen));
+    let [still, thawed] =
+        [true, false].map(|on| states(&mut b, id, UnitEvent::Frozen(on), |_, _, _| {}));
+    b.put(id, None, gives("other", &[Flag::Stunned]));
+    run_for(&mut b, 1);
+    assert_eq!(b.enemy(id).state(), Some(EnemyState::Stun));
+    assert_eq!(*still.lock().unwrap(), [EnemyState::Frozen as i32]);
+    assert!(thawed.lock().unwrap().is_empty());
+}
+
 #[test]
 fn thaw_restarts_the_loop_but_not_the_stopped_attack_events() {
     for key in ["Move", "Attack"] {
