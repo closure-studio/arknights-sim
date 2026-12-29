@@ -249,12 +249,18 @@ fn a_dynamic_body_only_moves_by_forces_along_the_ground() {
         (2, json!(false)),
         (5, json!("40000000")),
         (6, json!("3f000000")),
-        (1, json!(2)),
+        (1, json!(1)), // Kinematic
     ] {
         let mut record = saber();
         record[4][2][slot] = own;
         admits_edit(&record);
     }
+    // Static bodies do not follow the root writeback path (561CF0). No writeback when disabled.
+    let mut record = saber();
+    record[4][2][1] = json!(2);
+    rejects_edit(&record, "Rigidbody2D.m_BodyType");
+    record[4][2][2] = json!(false);
+    admits_edit(&record);
     let capsule = |r: &Value| {
         let objects = r.as_array().unwrap();
         objects.iter().position(|o| o[1] == "CapsuleCollider2D")
