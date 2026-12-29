@@ -1,6 +1,7 @@
 //! What an ability gives to whoever is on one of its tiles, and how long it holds a tile.
 use super::funnels::dummy;
 use super::*;
+use crate::entity::BattleSide;
 use crate::parts::ability::listener::lease;
 use crate::stage::GridPosition as Grid;
 use serde_json::Value;
@@ -133,11 +134,11 @@ fn a_tile_gives_buffs_to_the_character_on_it_and_to_the_next_one() {
         assert_eq!(gives(&mut copy, (other, ON), |b| cast(b, &a, id)), n);
         assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), n);
     }
-    b.switch_side(id, crate::entity::BattleSide::Enemy);
+    b.switch_side(id, BattleSide::Enemy);
     assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), 0);
     give(&mut b, id, other, MARK);
     assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), 1);
-    b.switch_side(id, crate::entity::BattleSide::Ally);
+    b.switch_side(id, BattleSide::Ally);
 
     let card = b.card_of(id).unwrap();
     assert_eq!(
@@ -157,6 +158,29 @@ fn a_tile_gives_buffs_to_the_character_on_it_and_to_the_next_one() {
     let came = b.trace().unwrap()[from..].iter();
     let came = came.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == ON));
     assert_eq!(came.count(), 1);
+}
+
+/// 315312C and 3154804: the validators take the side of the source once, with the data of the ability (2B2524C).
+#[test]
+fn a_listener_keeps_the_side_that_its_owner_had_at_first() {
+    let names = [
+        "blaze2_s_2[on_tile]",
+        "blaze2_s_2[leave_tile]",
+        "shu_t_1[char]",
+    ];
+    for (from, key) in [(BLAZE, names[0]), (SHU, names[2])] {
+        for side in [BattleSide::Ally, BattleSide::Enemy] {
+            let (mut b, a, [id, other, enemy]) = listening(from, &[], &names, &[]);
+            step(&mut b, enemy, OWN);
+            b.switch_side(other, side);
+            let to = if from == BLAZE { enemy } else { id };
+            assert_eq!(
+                gives(&mut b, (to, key), |b| cast(b, &a, id)),
+                2,
+                "{key} {side:?}"
+            );
+        }
+    }
 }
 
 const OXI: From = (Character, "char_4247_oxi", "TimedTileLeaseAbility");
