@@ -219,6 +219,36 @@ fn lisa_heal_aura_uses_the_two_boxes_of_its_child_selector() {
     }
 }
 
+/// 2A9BA08: the talent of `trap_075_bgarmn` sets the circle below its aura to `range_radius` 1; the prefab has 0.4.
+#[test]
+fn an_aura_has_the_radius_that_its_selector_gives_to_the_child_circle() {
+    use crate::stage::{GameData, GridPosition, Input, Run};
+
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let run = Run::load(
+        &data,
+        "act19side_03",
+        &super::shipped::LEVEL_INPUTS,
+        &Input::default(),
+    )
+    .unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let device = b.bottom(GridPosition { row: 5, col: 8 }).unwrap();
+    let mut parts = b.unit(device).attached.iter();
+    let aura = parts.find(|a| b.ability(a).name == "AuraAbility").unwrap();
+    let aura = aura.clone();
+    let selector = b.ability(&aura).selector.clone().unwrap();
+    assert_eq!(b.ability(&aura).collider, b.selector(&selector).range);
+    // The first enemies of the stage pass at a distance of one tile, which 0.4 would never meet.
+    let mut met = false;
+    for _ in 0..700 {
+        b.on_tick(|_, _| {});
+        met |= !b.aura_rows(device).is_empty();
+    }
+    assert!(met);
+}
+
 #[test]
 fn w3_sorts_use_capacity_and_exclude_stuns() {
     let (mut b, a, c) = edited_neighbours(|_| {});
