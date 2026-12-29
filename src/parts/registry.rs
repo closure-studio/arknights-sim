@@ -780,6 +780,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
     ("SelfSelectorInCertainCondition", selector::conditional_self),
+    ("TargetRootTileSelector", tile::target_root),
     ("TileSelector", tile::tiles),
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
@@ -793,7 +794,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "EmpgrdTalentSelector", "EnemyOnlyBlockedSelector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "SecondaryFilterExAdvancedSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
-    "TargetRootTileSelector", "Tiles.RouteNextCheckPointTileSelector",
+    "Tiles.RouteNextCheckPointTileSelector",
 ]}
 
 /// `Torappu.Battle.<class>` of the triggers.
@@ -1125,8 +1126,16 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::preferred,
     },
     TileFilter {
+        number: 11,
+        shorten: tile::around_owner,
+    },
+    TileFilter {
         number: 16,
         shorten: tile::vacant,
+    },
+    TileFilter {
+        number: 17,
+        shorten: tile::around_input,
     },
 ];
 
@@ -1158,6 +1167,7 @@ static SORTS: &[Sort] = &[
     kind(27, sort::mass_des),
     kind(29, sort::sleeping_first),
     kind(34, sort::newest),
+    kind(37, sort::hp_then_ep),
     kind(39, sort::hp_then_newest),
     kind(42, sort::block_count),
     kind(43, sort::resistable),

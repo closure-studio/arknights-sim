@@ -21,8 +21,18 @@ fn targeting() -> Targeting {
 }
 
 fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -> SelectorRef {
+    selector_with(b, owner, key, path, &[])
+}
+
+fn selector_with(
+    b: &mut BattleController,
+    owner: InstanceId,
+    key: &str,
+    path: i64,
+    changes: &[(&str, serde_json::Value)],
+) -> SelectorRef {
     let mut searches = Searches::default();
-    let slot = Shipped::sample(key, &[], |_, _, h| {
+    let slot = Shipped::sample(key, changes, |_, _, h| {
         let tiles = h.components[&h.ids[&path]].name.ends_with("TileSelector");
         Faults::read(|f| Ok(super::selector(f, h, Some(path), tiles)?.set_up(&mut searches)))
             .unwrap()

@@ -75,6 +75,15 @@ pub(in crate::parts) fn hp_ratio_not_full_asc(
     ratio.below(Fp::from(1)).then(|| plain(ratio)).flatten()
 }
 
+/// 2B08888: HP is the prior weight, and a recovering gauge counts as full.
+pub(in crate::parts) fn hp_then_ep(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    let prior = hp_ratio(b, id);
+    let max = b.max_ep(id);
+    let ep = &b.unit(id).ep;
+    let weight = if ep.recovering { max } else { ep.minimum(max) };
+    (prior.below(Fp::from(1)) || weight.below(max)).then_some(Weights { prior, weight })
+}
+
 fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     let weight = -battle.hatred(id);
     Some(Weights { prior, weight })

@@ -199,6 +199,35 @@ fn read_selector(
         });
     }
     let mut children = Vec::new();
+    if name == "TargetRootTileSelector" {
+        if h.components
+            .values()
+            .any(|c| c.owner == 0 && c.data.declares("_actionController"))
+        {
+            return Err(f.reject(
+                name,
+                Scope("require the selector transform on a unit, not a projectile"),
+            ));
+        }
+        let child = ability::reference(f, h, d, "_selector")?
+            .and_then(|k| h.components.get(&k))
+            .ok_or_else(|| f.reject("_selector", Data("require a local selector")))?;
+        if child.id == component.id || stack.contains(&child.id) {
+            return Err(f.reject(
+                "_selector",
+                Data("require acyclic local selector references"),
+            ));
+        }
+        stack.push(component.id);
+        children.push(read_selector(
+            &f.below("_selector."),
+            h,
+            Some(child.id),
+            d.is("_selectorIsTile", 1),
+            stack,
+        )?);
+        stack.pop();
+    }
     for field in ["_rangeSelectorsList", "_selectorGroup"]
         .into_iter()
         .filter(|&key| d.declares(key))

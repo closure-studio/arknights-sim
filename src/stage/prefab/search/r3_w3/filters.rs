@@ -160,6 +160,114 @@ fn filtered(b: &mut BattleController, s: &SelectorRef, mut tiles: Vec<Grid>) -> 
 }
 
 #[test]
+fn nearl_ranks_occupied_tiles_by_hatred_then_tile_uid_before_filling_neighbours() {
+    let (mut b, owner, a, c) = crowd();
+    let s = selector(&mut b, owner, "skill/skchr_nearl2_3", 2187672139474909758);
+    let Grid { row, col } = b.grid(owner);
+    b.unit_mut(owner).direction = 1;
+    let front = Grid { row, col: col + 1 };
+    let back = Grid { row, col: col - 1 };
+    let move_to = |b: &mut BattleController, id, tile: Grid| {
+        b.set_position(id, tile.center());
+        b.update_current_tile(id, false);
+    };
+    let draws = b.random_imp().drawn;
+    move_to(&mut b, a, back);
+    assert_eq!(filtered(&mut b, &s, vec![front, back]), [back]);
+    move_to(&mut b, a, Grid { row: 1, col: 1 });
+    assert_eq!(filtered(&mut b, &s, vec![back, front]), [front]);
+    move_to(&mut b, a, back);
+    move_to(&mut b, c, front);
+    assert_eq!(filtered(&mut b, &s, vec![front, back]), [back]);
+    let delta = b.hatred(a) - b.hatred(c);
+    b.set_hatred_offset(c, delta);
+    assert_eq!(b.hatred(a), b.hatred(c));
+    let mut both = [front, back];
+    both.sort_by_key(|&t| b.tile_uid(t));
+    assert_eq!(filtered(&mut b, &s, vec![both[1], both[0]]), [both[0]]);
+    assert_eq!(b.random_imp().drawn, draws);
+}
+
+#[test]
+fn dusk_keeps_the_input_point_first_only_if_no_character_occupies_it() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_2015_dusk",
+        3855720234356902856,
+    );
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    b.selector_mut(&s).ability = Some(attack.clone());
+    b.unit_mut(owner).direction = 1;
+    let draws = b.random_imp().drawn;
+    for center in [Grid { row: 1, col: 2 }, b.grid(owner)] {
+        let Grid { row, col } = center;
+        let front = Grid { row, col: col + 1 };
+        let back = Grid { row, col: col - 1 };
+        b.ability_mut(&attack).cast.point = center.center();
+        let expected = if center == b.grid(owner) {
+            [front, back]
+        } else {
+            [center, front]
+        };
+        assert_eq!(filtered(&mut b, &s, vec![back, center, front]), expected);
+    }
+    b.ability_mut(&attack).cast.point = (2., 2.);
+    let left = Grid { row: 3, col: 2 };
+    let right = Grid { row: 1, col: 2 };
+    assert_eq!(filtered(&mut b, &s, vec![right, left]), [left, right]);
+    assert_eq!(b.random_imp().drawn, draws);
+}
+
+#[test]
+fn shrknt_searches_at_the_input_but_checks_roots_at_the_parent_transform() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    b.release_from_blocker(id);
+    let at = Grid { row: 1, col: 1 };
+    b.set_position(id, at.center());
+    b.update_current_tile(id, false);
+    for outside in [true, false] {
+        let mut b = b.clone();
+        let changes = [("_allowOutRangeTile", json!(0))];
+        let s = selector_with(
+            &mut b,
+            owner,
+            "enemy/enemy_10047_shrknt",
+            4321907944691585156,
+            if outside { &[] } else { &changes },
+        );
+        let expected = if outside { vec![at] } else { vec![] };
+        assert_eq!(b.find_tiles_at(&s, at.center()), expected);
+        let here = b.grid(owner);
+        b.set_position(id, here.center());
+        b.update_current_tile(id, false);
+        assert_eq!(b.find_tiles_at(&s, here.center()), [here]);
+    }
+}
+
+#[test]
+fn shrknt_can_keep_two_targets_on_the_same_tile() {
+    let (b, owner, a, _) = crowd();
+    let here = b.grid(a);
+    for (allow, expected) in [(1, vec![here, here]), (0, vec![here])] {
+        let mut b = b.clone();
+        let s = selector_with(
+            &mut b,
+            owner,
+            "enemy/enemy_10047_shrknt",
+            4321907944691585156,
+            &[("_allowDuplicatedRootTile", json!(allow))],
+        );
+        let child = b.selector(&s).children[0].clone();
+        b.selector_mut(&child).given.most = 2;
+        b.selector_mut(&s).given.most = 2;
+        assert_eq!(b.find_tiles_at(&s, here.center()), expected);
+    }
+}
+
+#[test]
 fn milu_promotes_only_matching_enemies_after_the_same_shuffle_as_kafka() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let id = enemy(&b);
@@ -324,6 +432,24 @@ fn unsupported_filter_settings_name_the_shipped_field() {
             -9044766189154137248,
             "_checkTypes",
             json!([2]),
+        ),
+        (
+            "skill/skchr_nearl2_3",
+            2187672139474909758,
+            "_alwaysSort",
+            json!(1),
+        ),
+        (
+            "enemy/enemy_10047_shrknt",
+            4321907944691585156,
+            "_selectorIsTile",
+            json!(2),
+        ),
+        (
+            "character/char_1016_agoat2",
+            7078754999802390403,
+            "_postFilter",
+            json!(999),
         ),
         (
             "skill/skchr_kafka_2",

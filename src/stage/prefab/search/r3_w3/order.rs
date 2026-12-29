@@ -19,6 +19,30 @@ fn rope_uses_the_square_and_panda_the_forward_projection() {
 }
 
 #[test]
+fn agoat_prioritizes_hp_then_lowest_ep_but_skips_recovery_at_full_hp() {
+    use crate::entity::Element;
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "character/char_1016_agoat2", 7078754999802390403);
+    for id in [a, c] {
+        b.unit_mut(id).hp = b.unit(id).max_hp();
+        let max = b.max_ep(id);
+        b.unit_mut(id).ep.left.fill(max);
+    }
+    let max = b.max_ep(c);
+    b.unit_mut(c).ep.set(Element::Fire, max / Fp::from(2));
+    b.unit_mut(a).hp = b.unit(a).max_hp() / Fp::from(2);
+    assert_eq!(pick(&mut b, &s, &[c, a]), [a]);
+    b.unit_mut(a).hp = b.unit(a).max_hp();
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+    b.unit_mut(c).ep.recovering = true;
+    assert!(pick(&mut b, &s, &[a, c]).is_empty());
+    b.unit_mut(a).ep.left[0] = b.max_ep(a) - Fp::from(1);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [a]);
+    b.unit_mut(c).ep.recovering = false;
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+}
+
+#[test]
 fn finlpp_rolls_before_discarding_the_full_health_candidates() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "character/char_385_finlpp", -4221965400094556943);
