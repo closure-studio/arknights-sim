@@ -117,6 +117,23 @@ fn a_funnel_hits_the_same_enemy_harder_each_time() {
     }
 }
 
+/// `Funnel_s2` of its second skill launches from SPECIAL_2, which 26B4728 takes from the skeleton: (0.594, 3.713).
+#[test]
+fn a_bake_record_has_more_mount_points_than_the_first_special_ones() {
+    let mut b = posted("char_4054_malist", 2, 1, ((4, 5), 3));
+    while b.operators().next().is_none() {
+        frames(&mut b, 1);
+    }
+    frames(&mut b, 30);
+    let id = b.operators().next().unwrap().0;
+    let ([x, y, _], at) = (
+        b.root_position(id),
+        b.mount_point(id, crate::entity::MountKind(8)),
+    );
+    // Facing left, as the recording 130-r3.17 has the first point of its flight at F3058.
+    near(&[at[0] - x, at[1] - y], &[-0.161, 0.679]);
+}
+
 fn with_trait(shipped: &Shipped, character: &str) -> (BattleController, InstanceId, InstanceId) {
     let mut spec = shipped
         .ability(Character, character, "MultiFunnelTrait")

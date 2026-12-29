@@ -73,8 +73,8 @@ pub(crate) struct Body {
     pub mounts: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
 }
 impl Body {
-    /// FOOT to SPECIAL_1. No bake record has another.
-    pub const MOUNTS: usize = 7;
+    /// Every MountPointType, FOOT to SPECIAL_23.
+    pub const MOUNTS: usize = 30;
 
     /// What places a mount point of this kind.
     pub fn frame(&self, kind: MountKind) -> Option<&Graphic> {

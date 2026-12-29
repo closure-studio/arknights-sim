@@ -288,7 +288,8 @@ fn empty(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points
         Ok(node.and_then(|node| placed(h, c.owner, node)))
     };
     let own = Some(c.owner);
-    Ok([
+    let mut points = [None; Body::MOUNTS];
+    points[..7].copy_from_slice(&[
         placed(h, c.owner, c.owner),
         at("_hitTransform", own)?,
         at("_muzzle", own)?,
@@ -296,7 +297,8 @@ fn empty(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Points
         None,
         at("_specialPoint0", None)?,
         at("_specialPoint1", None)?,
-    ])
+    ]);
+    Ok(points)
 }
 
 /// 26AA744 to 26ABD08. Without a node its muzzle, hit point and head are its foot, which is its first renderer.
