@@ -17,6 +17,8 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Condition {
     Motion(Target, bool),
     Linked(Target, Target),
+    Equal(Target, Target, bool),
+    Available(Target, Comparison, i32),
     EnemyLevel(Target, i32),
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
@@ -178,6 +180,28 @@ pub(in crate::parts) fn side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
             &super::unit::SIDES,
             Data("require one side"),
         )?,
+    )))
+}
+
+pub(in crate::parts) fn equal(o: &mut Object<'_>, explicit: bool) -> Node {
+    let (a, b, both) = if explicit {
+        ("_target1", "_target2", o.bool("_equalIfBothNull")?)
+    } else {
+        ("_lhsType", "_rhsType", true)
+    };
+    Ok(Box::new(Condition::Equal(
+        target(o, a)?,
+        target(o, b)?,
+        both,
+    )))
+}
+
+pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(Unused::Battle, &["_dontShowWarnning"]);
+    Ok(Box::new(Condition::Available(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.int("_count")?,
     )))
 }
 
@@ -593,6 +617,32 @@ impl ActionNode for Condition {
                 let grounded = flags.is_ground_bound() || (!flags.levitates() && b.on_ground(id));
                 grounded == *walk
             }),
+            // 32E4A8C differs from 32F5750 only when both targets are absent.
+            Self::Equal(left, right, both) => {
+                let a = b.action_target(s, *left);
+                let c = b.action_target(s, *right);
+                a == c && (*both || a.is_some())
+            }
+            // 32EEEF4 / 2A555F0 counts charges without checking whether the skill can start.
+            Self::Available(who, cmp, default) => {
+                let (Some(id), Some(_)) =
+                    (b.operator(s, *who).filter(|&id| b.has_skill(id)), board)
+                else {
+                    return false;
+                };
+                let cost = b.skill(id).config.cost;
+                let count = if cost < 1 {
+                    0
+                } else {
+                    (b.unit(id).sp.value() / Fp::from(cost)).as_int()
+                };
+                cmp.test(
+                    Fp::from(count),
+                    b.board(board)
+                        .number("cnt")
+                        .map_or(Fp::from(*default), Fp::from_float),
+                )
+            }
             // 32CAC0C / 2BF823C: both links must exist; only one has to match a card.
             Self::Linked(host, token) => {
                 let (Some(h), Some(t)) = (b.operator(s, *host), b.operator(s, *token)) else {

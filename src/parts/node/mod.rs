@@ -34,6 +34,7 @@ pub(super) mod signals;
 pub(super) mod skill;
 pub(super) mod summon;
 pub(super) mod unit;
+pub(super) mod values;
 #[cfg(test)]
 mod w1_tests;
 #[cfg(test)]

@@ -1,0 +1,392 @@
+//! Assignments between event, buff and ability boards and the terms of a running buff.
+use super::{
+    Site,
+    buff::{attribute, replace_terms},
+    one_of, optional_key, target,
+};
+use crate::engine::{
+    Attribute, BattleController as Battle, BlackboardValue as Value, By, Fp,
+    action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
+    context::{ActionTargetType as Target, Snapshot},
+};
+use crate::entity::Operation;
+use crate::parts::buff::OPERATIONS;
+use crate::read::{Object, Result, Rule::Data, Unused, every};
+
+type Node = Result<Box<dyn ActionNode>>;
+
+#[derive(Debug)]
+enum Assign {
+    Decay,
+    Dynamic(Target, Attribute, Option<String>),
+    Random {
+        key: String,
+        min: String,
+        max: String,
+        integer: bool,
+    },
+    Defaults(Vec<(String, Value, bool)>),
+    Remaining {
+        attr: Attribute,
+        op: Operation,
+        inverse: bool,
+        end: f32,
+    },
+    Progress {
+        target: Target,
+        attr: Attribute,
+        op: Operation,
+        min: Option<String>,
+        max: Option<String>,
+    },
+}
+
+pub(in crate::parts) fn decay(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Decay))
+}
+pub(in crate::parts) fn dynamic(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Dynamic(
+        target(o, "_targetType")?,
+        attribute(o)?,
+        optional_key(o, "_scaleVar")?,
+    )))
+}
+pub(in crate::parts) fn random(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = optional_key(o, "_targetKey")?.unwrap_or_default();
+    Ok(Box::new(Assign::Random {
+        min: format!("{key}_min"),
+        max: format!("{key}_max"),
+        key,
+        integer: o.bool("_convertToInt")?,
+    }))
+}
+pub(in crate::parts) fn defaults(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let settings = o.get("_defaultSettings")?;
+    if settings.value.is_null() {
+        return Ok(Box::new(Assign::Defaults(vec![])));
+    }
+    let entries = every(settings.indexed()?.map(|entry| {
+        let mut d = entry.object()?;
+        let key = optional_key(&mut d, "key")?.unwrap_or_default();
+        let value = if let Some(text) = optional_key(&mut d, "valStr")? {
+            d.ignore(Unused::Native, &["val"]);
+            Value::String(text)
+        } else {
+            Value::Number(d.float("val")?)
+        };
+        let overwrite = d.bool("overrideIfExists")?;
+        d.close();
+        Ok((key, value, overwrite))
+    }))?;
+    Ok(Box::new(Assign::Defaults(entries)))
+}
+pub(in crate::parts) fn remaining(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Remaining {
+        attr: attribute(o)?,
+        op: one_of(
+            o,
+            "_formulaType",
+            &OPERATIONS,
+            Data("require an attribute operation"),
+        )?,
+        inverse: o.bool("_isInversed")?,
+        end: o.float("_endTime")?,
+    }))
+}
+pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Progress {
+        target: target(o, "_targetType")?,
+        attr: attribute(o)?,
+        op: if o.bool("_isFinalScale")? {
+            Operation::FinalScaler
+        } else {
+            Operation::Multiplier
+        },
+        min: o
+            .get("_guaranteedPercentageString")?
+            .nullable_string()?
+            .map(str::to_owned),
+        max: o
+            .get("_maxPercentageString")?
+            .nullable_string()?
+            .map(str::to_owned),
+    }))
+}
+
+impl ActionNode for Assign {
+    fn allowed_source(&self) -> SourceType {
+        if matches!(self, Self::Remaining { .. }) {
+            BUFF
+        } else {
+            ALL
+        }
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let zero = Fp::from(0);
+        let one = Fp::from(1);
+        match self {
+            // 31BEB44 / 273DD44: the interval, not the initial delay or frame delta.
+            Self::Decay => {
+                let (Some(own), Some(_)) = (s.buff, board) else {
+                    return false;
+                };
+                let Some(speed) = b.board(board).number("dynamic_spd") else {
+                    return false;
+                };
+                let Some(buff) = b.unit(own.target).buffs.state(own.uid) else {
+                    return false;
+                };
+                let value =
+                    b.fp(board, "dynamic", 0.) - Fp::from_float(speed) * buff.trigger_interval();
+                b.write(board, "dynamic", Value::Number(value.max(zero).as_float()));
+            }
+            // 31A0884 samples the effective attribute only at the assignment.
+            Self::Dynamic(who, attr, scale) => {
+                let (Some(id), Some(_)) = (b.action_target(s, *who), board) else {
+                    return false;
+                };
+                let value =
+                    b.unit(id).get(*attr) * scale.as_ref().map_or(one, |key| b.fp(board, key, 1.));
+                b.write(board, "dynamic", Value::Number(value.as_float()));
+            }
+            // 3286920: equal bounds still draw; missing bounds never do.
+            Self::Random {
+                key,
+                min,
+                max,
+                integer,
+            } => {
+                if key.is_empty() {
+                    return false;
+                }
+                let bb = b.board(board);
+                let Some(lo) = bb.number(min) else {
+                    return false;
+                };
+                let Some(hi) = bb.number(max) else {
+                    return false;
+                };
+                let value = b
+                    .random_imp()
+                    .range_fp(Fp::from_float(lo), Fp::from_float(hi));
+                b.write(
+                    board,
+                    key,
+                    Value::Number(if *integer {
+                        value.as_int() as f32
+                    } else {
+                        value.as_float()
+                    }),
+                );
+            }
+            // 31A9190: a repeated key sees the assignments preceding it.
+            Self::Defaults(entries) => {
+                if board.is_none() || entries.is_empty() {
+                    return false;
+                }
+                for (key, value, overwrite) in entries {
+                    if !key.is_empty() && (!b.board(board).has(key) || *overwrite) {
+                        b.write(board, key, value.clone());
+                    }
+                }
+            }
+            // 31BE0F8 / 273DC44: only the explicit end-time branch clamps the ratio.
+            Self::Remaining {
+                attr,
+                op,
+                inverse,
+                end,
+            } => {
+                let Some(own) = s.buff else { return false };
+                let buffs = &b.unit(own.target).buffs;
+                let Some(buff) = buffs.state(own.uid) else {
+                    return false;
+                };
+                let Some(base) = b.board(buffs.board(own.uid)).number(attr.row().name) else {
+                    return false;
+                };
+                let base = Fp::from_float(base);
+                let ratio = if *end > crate::math::EPS {
+                    let end = Fp::from_float(*end);
+                    let span = buff.lifetime - end;
+                    if span.above(zero) {
+                        ((buff.remaining - end) / span).clamp(zero, one)
+                    } else {
+                        one
+                    }
+                } else if buff.remaining < zero {
+                    one
+                } else {
+                    buff.remaining / buff.lifetime
+                };
+                let value = if *inverse {
+                    base + ratio * (-base)
+                } else {
+                    ratio * base
+                };
+                replace_terms(b, own, *attr, *op, value);
+            }
+            // 3330634 / 333084C: float, not CheckCurrentLevelProgressRatio's FP, and 100% bypasses the cap.
+            Self::Progress {
+                target,
+                attr,
+                op,
+                min,
+                max,
+            } => {
+                let (Some(own), Some(_)) = (s.buff, b.action_target(s, *target)) else {
+                    return false;
+                };
+                let scheduler = b.scheduler(b.current_sid());
+                if scheduler.total == 0 {
+                    return false;
+                }
+                let ratio = scheduler.counts.finished as f32 / scheduler.total as f32;
+                let read = |key: &String| b.board(board).number(key);
+                let lo = min.as_ref().and_then(read).unwrap_or(0.1);
+                let hi = max.as_ref().and_then(read).unwrap_or(0.8);
+                let mut value = ratio.max(lo);
+                if value != 1. {
+                    value = value.min(hi);
+                }
+                replace_terms(b, own, *attr, *op, Fp::from_float(value - 1.));
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+enum Ability {
+    Other(Target, String),
+    Snapshot,
+    Buff,
+}
+#[derive(Debug)]
+enum FromBoard {
+    Ability,
+    Buff(String),
+    Event,
+}
+#[derive(Debug)]
+struct Modify {
+    ability: Ability,
+    key: String,
+    from: FromBoard,
+    read: Option<String>,
+    fallback: Value,
+    refresh: bool,
+}
+
+pub(in crate::parts) fn modify(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let ability = if o.bool("_useOtherAbility")? {
+        o.ignore(Unused::Native, &["_useSnapshotAbility"]);
+        Ability::Other(
+            target(o, "_abilityOwnerType")?,
+            optional_key(o, "_abilityName")?.unwrap_or_default(),
+        )
+    } else {
+        o.ignore(Unused::Native, &["_abilityOwnerType", "_abilityName"]);
+        if o.bool("_useSnapshotAbility")? {
+            Ability::Snapshot
+        } else {
+            Ability::Buff
+        }
+    };
+    let from = if o.bool("fromAbilityBlackBoard")? {
+        o.ignore(Unused::Native, &["_fromBuffBlackboard", "_buffKey"]);
+        FromBoard::Ability
+    } else if o.bool("_fromBuffBlackboard")? {
+        optional_key(o, "_buffKey")?.map_or(FromBoard::Event, FromBoard::Buff)
+    } else {
+        o.ignore(Unused::Native, &["_buffKey"]);
+        FromBoard::Event
+    };
+    let fallback = if o.bool("_assignString")? {
+        o.ignore(Unused::Native, &["_value"]);
+        Value::String(o.string("_stringValue")?.into())
+    } else {
+        o.ignore(Unused::Native, &["_stringValue"]);
+        Value::Number(o.float("_value")?)
+    };
+    Ok(Box::new(Modify {
+        ability,
+        key: optional_key(o, "_blackboardKeys")?.unwrap_or_default(),
+        from,
+        read: optional_key(o, "_fromBlackboardKeys")?,
+        fallback,
+        refresh: o.bool("_isUpdateSelector")?,
+    }))
+}
+
+impl ActionNode for Modify {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32FF7F0: assign one key directly; the selector may re-enter and read it immediately.
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let ability = match &self.ability {
+            Ability::Other(who, literal) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let name = b.board(board).text(super::ABILITY).unwrap_or(literal);
+                if name.is_empty() {
+                    return false;
+                }
+                b.named_ability(id, name)
+            }
+            Ability::Snapshot => s.ability.clone(),
+            Ability::Buff => s
+                .buff
+                .and_then(|own| b.buff_ability(own))
+                .and_then(|p| p.lock(b).cloned()),
+        };
+        let Some(a) = ability.filter(|_| !self.key.is_empty()) else {
+            return false;
+        };
+        let dest = b.ability(&a).board.clone();
+        let source = match &self.from {
+            FromBoard::Ability => Some(&dest),
+            FromBoard::Event => board,
+            FromBoard::Buff(key) => {
+                let Some(own) = s.buff else { return false };
+                let Some(found) = b.enabled_buffs(own.target, key, By::Anyone).next() else {
+                    return false;
+                };
+                b.unit(found.target).buffs.board(found.uid)
+            }
+        };
+        let value = source
+            .zip(self.read.as_deref())
+            .and_then(|(h, key)| {
+                let bb = b.board(Some(h));
+                match self.fallback {
+                    Value::Number(_) => bb
+                        .number(key)
+                        .map(|v| Value::Number(Fp::from_float(v).as_float())),
+                    Value::String(_) => bb.text(key).map(|v| Value::String(v.into())),
+                }
+            })
+            .unwrap_or_else(|| self.fallback.clone());
+        b.write(Some(&dest), &self.key, value);
+        if self.refresh {
+            b.update_selector(&a);
+        }
+        true
+    }
+}

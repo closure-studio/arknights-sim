@@ -19,6 +19,8 @@ use crate::stage::{
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod values;
+
 const FILE: &str = "data/battle/buff_template_data.json";
 fn template(name: &str) -> Value {
     static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
