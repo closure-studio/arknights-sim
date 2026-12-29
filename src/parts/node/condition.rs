@@ -883,23 +883,12 @@ impl ActionNode for Condition {
                 .ability
                 .as_ref()
                 .is_some_and(|a| mask & (1 << b.ability(a).family as u32) != 0),
-            // 32EE824 / 2B7FE50: enemy hosts are looked up across both sides by allocation.
+            // 32EE824.
             Self::SkillIndex(who, index, host) => {
                 let Some(id) = b.action_target(s, *who) else {
                     return false;
                 };
-                let owner = if !host {
-                    Some(id)
-                } else if b.is_enemy(id) {
-                    let enemy = b.enemy(id);
-                    b.tables().all().iter().copied().find(|&unit| {
-                        enemy.options.summon
-                            && enemy.host_uid != 0
-                            && b.instance_uid(unit) == enemy.host_uid
-                    })
-                } else {
-                    b.fetch_host(id)
-                };
+                let owner = if *host { b.host_of(id) } else { Some(id) };
                 owner.is_some_and(|id| {
                     b.is_character(id) && *index >= 0 && b.character_data(id).member.skill == *index
                 })

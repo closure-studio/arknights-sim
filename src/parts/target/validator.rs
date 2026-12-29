@@ -56,19 +56,7 @@ impl ValidatorClass for FilterBuff {
         owner: Option<InstanceId>,
         id: InstanceId,
     ) -> bool {
-        let target = if !self.host {
-            Some(id)
-        } else if b.is_enemy(id) {
-            // Enemy.FetchHost 2B7FE50 searches both sides, including valid units without HP.
-            let uid = b.enemy(id).host_uid;
-            b.tables()
-                .all()
-                .iter()
-                .copied()
-                .find(|&unit| uid != 0 && b.instance_uid(unit) == uid)
-        } else {
-            b.fetch_host(id)
-        };
+        let target = if self.host { b.host_of(id) } else { Some(id) };
         let Some(target) = target else { return false };
         let by = if self.from_owner {
             By::Only(owner)

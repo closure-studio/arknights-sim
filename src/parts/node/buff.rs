@@ -515,7 +515,7 @@ impl ActionNode for AttachDerived {
             return false;
         };
         if self.host {
-            let Some(host) = b.fetch_host(id) else {
+            let Some(host) = b.host_of(id) else {
                 return false;
             };
             id = host;
