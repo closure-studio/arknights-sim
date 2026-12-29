@@ -22,6 +22,7 @@ pub(crate) mod level;
 pub(super) mod live;
 pub(super) mod log;
 pub(super) mod modifier;
+pub(super) mod palsy;
 pub(super) mod player;
 pub(super) mod projectile;
 pub(super) mod query;
@@ -74,6 +75,19 @@ pub(crate) struct Subject {
     pub own: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Preprocess {
+    None,
+    Shared,
+    Carrier,
+}
+
+impl Preprocess {
+    pub(crate) fn shared(enabled: bool) -> Self {
+        if enabled { Self::Shared } else { Self::None }
+    }
+}
+
 /// Where the nodes that are being read are, and what they can refer to.
 pub(crate) struct Site<'a, 't> {
     event: BuffEvent,
@@ -83,14 +97,14 @@ pub(crate) struct Site<'a, 't> {
     /// Its template, behind those that create it, each with its buff.
     names: &'a [(&'a str, Subject)],
     /// RegisterActions 29E65BC and PreprocessActionsForProjectile 268BC30 visit only direct entries.
-    preprocess: bool,
+    preprocess: Preprocess,
     t: &'a mut Templates<'t>,
 }
 
 impl<'t> Site<'_, 't> {
     fn nested(&mut self, preprocess: bool) -> Site<'_, 't> {
         Site {
-            preprocess,
+            preprocess: Preprocess::shared(preprocess),
             t: &mut *self.t,
             ..*self
         }
@@ -217,6 +231,10 @@ pub(crate) struct Templates<'a> {
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
+    /// A target of another unit's buff is known only after assembling both sides.
+    pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
+    /// Non-card instances referenced by the abilities that were actually read.
+    pub instances: Vec<(crate::stage::Member, PathBuf)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
     pub read: BTreeMap<String, BuffTemplate>,
@@ -242,6 +260,8 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            recipient_modes: BTreeMap::new(),
+            instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
         }
@@ -253,7 +273,7 @@ impl<'a> Templates<'a> {
         board: &Blackboard,
         user: User<'_>,
     ) -> Result<ActionList> {
-        self.component_actions(field, board, user, false)
+        self.component_actions(field, board, user, Preprocess::None)
     }
 
     pub(crate) fn component_actions(
@@ -261,7 +281,7 @@ impl<'a> Templates<'a> {
         field: Field<'_>,
         board: &Blackboard,
         user: User<'_>,
-        preprocess: bool,
+        preprocess: Preprocess,
     ) -> Result<ActionList> {
         let mut site = Site {
             event: BuffEvent::AbilitySpellOn,
@@ -352,7 +372,7 @@ impl<'a> Templates<'a> {
                 board,
                 user,
                 names,
-                preprocess: false,
+                preprocess: Preprocess::None,
                 t: self,
             };
             let list = list(nodes, &mut site);
@@ -383,6 +403,8 @@ impl<'a> Templates<'a> {
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
+            recipient_modes: BTreeMap::new(),
+            instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: self.breaks.clone(),
             ..*self
@@ -409,14 +431,20 @@ impl<'a> Templates<'a> {
             }))
         })
         .map_err(|e| user.log.report_all(e.failures().iter().cloned()))?;
-        self.breaks = pending.breaks;
+        self.merge(pending);
+        Ok(())
+    }
+
+    pub(crate) fn merge(&mut self, pending: Templates<'_>) {
+        self.breaks.extend(pending.breaks);
+        self.instances.extend(pending.instances);
         for (key, template) in pending.read {
             self.read.entry(key).or_insert(template);
         }
         self.shots.extend(pending.shots);
         self.modes.extend(pending.modes);
+        self.recipient_modes.extend(pending.recipient_modes);
         self.environments.extend(pending.environments);
-        Ok(())
     }
 
     /// The forces of `kind` and the member with the index of the level 0 (2735E20, 2736124).

@@ -790,6 +790,163 @@ fn a_heal_takes_its_scale_from_the_trait() {
     }
 }
 
+#[test]
+fn ice_shield_replaces_an_occupant_and_seals_empty_ground_without_a_card() {
+    use crate::engine::{Direct, GameMode, PlayerSide, scheduler::MAIN};
+    use crate::stage::GridPosition;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Default)]
+    struct Probes(AtomicUsize);
+    impl GameMode for Probes {
+        fn need_preprocess_predefined(&self) -> bool {
+            true
+        }
+        fn preprocess_character_card(&self, b: &mut BattleController, id: InstanceId) {
+            if b.character_data(id).is_token() {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_123_fang".into(),
+            phase: 0,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: -1,
+            skill_level: 0,
+            module: None,
+        }],
+        ..Default::default()
+    };
+    let tables = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let run = Run::load(&tables, "main_04-10", &prefabs, &input).unwrap();
+    let probes = Arc::new(Probes::default());
+    let mut b = BattleController::with_game_mode(probes.clone(), 0, 0);
+    b.start_game(run.into());
+    let route = b.stage().routes.level[1].clone().unwrap();
+    let boss = b
+        .spawn_with_route(MAIN, "enemy_1505_frstar", route, &Default::default())
+        .unwrap();
+    frames(&mut b, 2);
+    let a = b.named_ability(boss, "IceShield").unwrap();
+    let at = GridPosition { row: 3, col: 4 };
+    for occupied in [false, true] {
+        let mut b = b.clone();
+        let old = occupied.then(|| {
+            b.create_runtime_instance(0, at, 1, PlayerSide::Default, Direct::default())
+                .unwrap()
+        });
+        b.cast_on_tile(&a, at, &b.ability_effects(&a));
+        if let Some(old) = old {
+            assert!(!b.alive(old));
+        }
+        let id = b.bottom(at).unwrap();
+        let m = &b.character_data(id).member;
+        assert_eq!(m.character, "trap_004_iceblock");
+        assert_eq!((m.level, m.card, b.unit(id).direction), (0, 0, 3));
+        assert_eq!(b.unit(id).side, b.unit(boss).side);
+        assert_eq!(b.unit(id).hp, Fp::from(100));
+        let next = GridPosition { col: 5, ..at };
+        b.cast_on_tile(&a, next, &b.ability_effects(&a));
+        assert_ne!(b.bottom(next).unwrap(), id);
+        assert_eq!(b.bottom(at), Some(id));
+    }
+    assert_eq!(probes.0.load(Ordering::Relaxed), 0);
+    let from = (Enemy, "enemy_1505_frstar", "SpawnTokenOnTileAbility");
+    let mut changed = checks::changed(from, from.2, &[("_spawnLikePredefine", json!(1))]);
+    let a = attach_of(&changed, &mut b, boss, from, &[]);
+    for i in 1..=2 {
+        let mut copy = b.clone();
+        for col in [4, 5] {
+            copy.cast_on_tile(&a, GridPosition { col, ..at }, &copy.ability_effects(&a));
+            assert_eq!(probes.0.load(Ordering::Relaxed), i);
+        }
+    }
+    changed.set(Enemy, from.1, (from.2, "_spawnSelf"), json!(1));
+    assert!(changed.ability(Enemy, from.1, from.2).is_err());
+}
+
+#[test]
+fn bell_aura_switches_only_the_marked_recipient_and_restores_it_on_leave() {
+    use crate::engine::scheduler::MAIN;
+    use crate::stage::GridPosition;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let run = Run::load(&data, "act18d3_ex01", &prefabs, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    // Spawn outside both auras, then deliver the same two contacts with and without the mark.
+    let route = b.stage().routes.level[2].clone().unwrap();
+    let robot = b
+        .spawn_with_route(MAIN, "enemy_1155_dsrobt", route, &Default::default())
+        .unwrap();
+    frames(&mut b, 2);
+    let bell = b.bottom(GridPosition { row: 4, col: 4 }).unwrap();
+    let aura = b.named_ability(bell, "ActiveUpAura").unwrap();
+    let key = "bell_t_2[active]";
+    assert_eq!(b.unit(robot).mode, 0);
+    let mut unmarked = b.clone();
+    assert!(unmarked.remove_buff_by_key(robot, "bell_active[mark]"));
+    unmarked.contact(&aura, robot, true);
+    assert_eq!(unmarked.unit(robot).mode, 0);
+    assert_eq!(buffs(&unmarked, bell, key), 0);
+    b.contact(&aura, robot, true);
+    b.contact(&aura, robot, true);
+    assert_eq!(b.unit(robot).mode, 1);
+    assert_eq!(b.unit(bell).mode, 0);
+    assert_eq!(buffs(&b, bell, key), 1);
+    b.contact(&aura, robot, false);
+    // 274199C only marks the aura. Its ON_BUFF_FINISH runs at 2744500.
+    assert_eq!(b.unit(robot).mode, 1);
+    b.finish_buffs(robot);
+    assert_eq!(b.unit(robot).mode, 0);
+    assert_eq!(buffs(&b, bell, key), 0);
+}
+
+#[test]
+fn bslime_hit_uses_the_last_handout_only_when_the_source_is_gone() {
+    use crate::engine::action::FROM_PROJECTILE;
+    use crate::engine::context::AttackInfo;
+    let (mut b, target, id) = both();
+    let specs = SHIPPED
+        .ability(Enemy, "enemy_1021_bslime", "BslimeTalent_1")
+        .unwrap()
+        .specs;
+    let make = |b: &mut BattleController| {
+        let a = b.make_abilities(id, &specs).pop().unwrap();
+        b.give_ability(&a, id, &data(&[]));
+        a
+    };
+    let a = make(&mut b);
+    let other = make(&mut b);
+    let board = b.ability(&a).board.clone();
+    let first = b.shot_actions(&a, 0).unwrap();
+    let before = b.unit(id).atk();
+    b.overwrite_raw(id, Attribute::Atk, before + Fp::from(100), true);
+    let after = b.unit(id).atk();
+    assert_ne!(before, after);
+    b.shot_actions(&other, 0).unwrap();
+    let hit = |mut b: BattleController, live: bool, atk| {
+        let mut s = b.snapshot();
+        s.source = live.then_some(id);
+        s.target = Some(target);
+        let info = AttackInfo::new(atk, DamageType::Physical, Fp::from(1));
+        let expected = b.unit(target).calculate(&info, live.then(|| b.unit(id)));
+        let hp = b.unit(target).hp;
+        assert!(b.run_actions(&first, Some(&board), FROM_PROJECTILE, &mut s));
+        assert_eq!(hp - b.unit(target).hp, expected);
+    };
+    hit(b.clone(), true, after);
+    let fork = b.clone();
+    b.shot_actions(&a, 1).unwrap();
+    hit(b, false, after);
+    hit(fork, false, before);
+}
+
 /// 30BF6B0: enemy_2131_dyfire has its buff as long as the ability is attached.
 /// 30BF578: enemy_1105_tyokai gains a token as its projectile hits, reaches its target or hits a tile (0 to 2), but
 /// not at any other event nor at those of `_ignoredProjectileEvents`. The test launches the projectile, not its buff.

@@ -63,7 +63,7 @@ impl GiantBoss {
 }
 
 /// An AdvancedCharacterInst, unless it names nobody (get_isValid 4429B6C).
-fn token(d: &mut dyn Fields) -> Result<Option<Member>> {
+pub(in crate::parts) fn token(d: &mut (impl Fields + ?Sized)) -> Result<Option<Member>> {
     let mut own = None;
     d.below("_tokenToSpawn", &mut |d| {
         let mut inst = None;

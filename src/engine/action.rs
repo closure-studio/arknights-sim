@@ -35,6 +35,10 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn shield_mask(&self) -> Option<u32> {
         None
     }
+    /// Bind an instance-local projectile node; immutable nodes stay in the shared list.
+    fn bind_hit(&self, _: &mut BattleController) -> Option<Arc<dyn ActionNode>> {
+        None
+    }
     fn prepare_shot(&self, _: &mut BattleController, _: Option<super::InstanceId>) {}
     fn purpose(&self) -> u8 {
         0

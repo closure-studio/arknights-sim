@@ -43,7 +43,7 @@ fn actions(nodes: &Value, preprocess: bool) -> Result<ActionList, crate::read::L
                 file,
                 path: "actions",
             },
-            preprocess,
+            super::Preprocess::shared(preprocess),
         )
     })
 }
@@ -76,6 +76,40 @@ fn character_cast_is_not_a_side_test() {
         err.contains("_targetType: require an ActionTargetType"),
         "{err}"
     );
+}
+
+#[test]
+fn sanity_attacks_load_their_break_before_battle() {
+    let run = Run::load(&DATA, "act18d3_05", &LEVEL_INPUTS, &Default::default()).unwrap();
+    assert_eq!(run.breaks.keys().collect::<Vec<_>>(), ["ep_break_sanity"]);
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let route = b.stage().routes.level[0].clone().unwrap();
+    let id = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1151_dslntc",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        b.on_tick(|_, _| {});
+    }
+    let hp = b.unit(id).hp;
+    let left = b.unit(id).ep.left(Element::Sanity);
+    for (damage, broken) in [(left - Fp::from(1), false), (left, true)] {
+        let mut b = b.clone();
+        let mut hit = b.element_damage(damage, Element::Sanity, None, id);
+        assert!(b.apply_modifier(id, &mut hit, false));
+        assert_eq!(b.unit(id).ep.recovering, broken);
+        let blast = Fp::from(6000) * Fp::from(100) * Fp::from_float(0.01);
+        assert_eq!(hp - b.unit(id).hp, if broken { blast } else { Fp::from(0) });
+        assert_eq!(
+            b.stack_of(id, "palsy[stack]", By::Anyone, false),
+            if broken { 3 } else { 0 }
+        );
+    }
 }
 
 #[test]

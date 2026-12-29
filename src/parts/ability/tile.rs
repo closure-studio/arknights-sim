@@ -1,12 +1,12 @@
 //! CastOnTileAbility 3046CCC/3047520. Tile order and input inclusion are independent of unit selection.
 use super::ranged::{Plain, Ranged};
 use crate::engine::{
-    BattleController as B, Spawn, SpawnResult,
+    BattleController as B, Direct, InstanceId, Spawn, SpawnResult,
     ability::{AbilityClass, Animated, BuffList},
     action::ActionList,
 };
-use crate::entity::{AbilityRef, Aim, Effects, TargetSource};
-use crate::stage::GridPosition as Grid;
+use crate::entity::{AbilityRef, Aim, Assignment, BattleSide, Effects, States, TargetSource};
+use crate::stage::{GridPosition as Grid, Member};
 
 #[derive(Debug)]
 pub(crate) struct Tiles<T> {
@@ -126,6 +126,97 @@ impl AbilityClass for Projectile {
         self.base.shoot(b, a, Aim::Tile(at));
     }
 }
+impl Action {
+    /// AbstractSpawnTokenOnTileAbility 3040680: the occupant takes the actions even on a blacklisted tile.
+    fn hit_occupant(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
+        if let Some(target) = b.bottom(at) {
+            let effects = Effects {
+                actions: Some(self.actions.clone()),
+                ..effects.clone()
+            };
+            b.cast_on_target(a, Some(target), &effects);
+            if let Some(s) = b.ability_selector(a) {
+                b.selector_cast_on(&s, target);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Instance {
+    pub base: Action,
+    pub member: Option<Member>,
+    pub way: u8,
+    pub check: bool,
+    pub spawned: BuffList,
+    pub side: Option<BattleSide>,
+    pub blacklist: Vec<String>,
+    pub force: bool,
+    pub preprocess: bool,
+}
+#[derive(Clone, Default)]
+struct TokenData {
+    index: Option<usize>,
+    preprocess: bool,
+}
+impl AbilityClass for Instance {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn apply_way(&self, _: &B, _: &AbilityRef) -> u8 {
+        self.way
+    }
+    fn init_state(&self, state: &mut States) {
+        self.base.init_state(state);
+        state.add(TokenData::default());
+    }
+    /// 30549E0: the process mark belongs to this assignment, not to the cast or tile.
+    fn set_data(&self, b: &mut B, a: &AbilityRef, id: InstanceId, data: &Assignment) {
+        self.base.set_data(b, a, id, data);
+        let index = self.member.as_ref().map(|m| {
+            // Presets with identical data can be renumbered at placement; runtime rows follow them.
+            b.running_game()
+                .run
+                .squad
+                .iter()
+                .rposition(|d| d.member == *m)
+                .expect("a run loads the token of each ability")
+        });
+        *b.ability_mut(a).own.get_mut() = TokenData {
+            index,
+            preprocess: self.preprocess,
+        };
+    }
+    /// 3054CD0: force clears the tile but does not bypass CreateRuntimeInstance's checks.
+    fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
+        self.base.hit_occupant(b, a, at, effects);
+        if self.blacklist.iter().any(|key| key == &*b.tile(at).key) {
+            return;
+        }
+        let Some(index) = b.ability(a).own.get::<TokenData>().index else {
+            return;
+        };
+        if self.force {
+            b.clear_characters(at);
+        }
+        let owner = b.unit(b.ability_owner(a));
+        let side = owner.player_side;
+        let options = Direct {
+            check_build: self.check,
+            allegiance: Some(self.side.unwrap_or(owner.side)),
+            skip_preprocess: !b.ability(a).own.get::<TokenData>().preprocess,
+            ..Default::default()
+        };
+        let spawned = b.create_runtime_instance(index, at, 3, side, options);
+        b.ability_mut(a).own.get_mut::<TokenData>().preprocess = false;
+        if let Some(id) = spawned {
+            for data in self.spawned.iter() {
+                b.give_ability_buff(a, id, data);
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ById {
     pub base: Action,
@@ -146,18 +237,9 @@ impl AbilityClass for ById {
     fn apply_way(&self, _: &B, _: &AbilityRef) -> u8 {
         self.way
     }
-    /// AbstractSpawnTokenOnTileAbility 3040680 and SpawnTokenOnTileByIDAbility 30551E4.
+    /// SpawnTokenOnTileByIDAbility 30551E4.
     fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
-        if let Some(target) = b.bottom(at) {
-            let effects = Effects {
-                actions: Some(self.base.actions.clone()),
-                ..effects.clone()
-            };
-            b.cast_on_target(a, Some(target), &effects);
-            if let Some(s) = b.ability_selector(a) {
-                b.selector_cast_on(&s, target);
-            }
-        }
+        self.base.hit_occupant(b, a, at, effects);
         let Some(owner) = b.ability(a).owner.lock(b).filter(|&id| b.is_character(id)) else {
             return;
         };

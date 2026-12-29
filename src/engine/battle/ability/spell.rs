@@ -85,18 +85,21 @@ impl BattleController {
         let mut snapshot = self.snapshot();
         self.run_actions(list, Some(&board), FROM_ABILITY, &mut snapshot);
     }
-    /// 26920D0, Enemy.CanDoAbilitySpellOn 2B8E14C. A skill cast is not an attack slot.
+    /// Enemy.CanDoAbilitySpellOn 2B8E14C, also queried by 32CE104 before the spell.
+    pub(crate) fn palsy_interrupts(&self, a: &AbilityRef) -> bool {
+        let owner = self.ability_owner(a);
+        self.is_enemy(owner)
+            && !self.ignores_palsy(a)
+            && matches!(self.ability(a).family, Family::Attack | Family::Combat)
+            && self.unit(owner).has(Flag::Palsy)
+    }
+    /// 26920D0. A skill cast is not an attack slot.
     pub(crate) fn standard_spell_start(&mut self, a: &AbilityRef) -> bool {
         if !self.owner_can_spell(a) {
             self.finish_cast(a, FinishReason::OwnerDead, false);
             return false;
         }
-        let owner = self.ability_owner(a);
-        if self.is_enemy(owner)
-            && !self.ignores_palsy(a)
-            && matches!(self.ability(a).family, Family::Attack | Family::Combat)
-            && self.unit(owner).has(Flag::Palsy)
-        {
+        if self.palsy_interrupts(a) {
             self.finish_cast(a, FinishReason::Palsy, false);
             return false;
         }

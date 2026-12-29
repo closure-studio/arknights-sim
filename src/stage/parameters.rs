@@ -12,6 +12,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 const CHARACTERS: &str = "excel/character_table.json";
+const TOKENS: &str = "excel/token_table.json";
 const FORMS: &str = "excel/char_patch_table.json";
 const SKILLS: &str = "excel/skill_table.json";
 const MODULES: &str = "excel/uniequip_table.json";
@@ -517,6 +518,8 @@ impl Conversion<'_> {
 pub(super) struct MemberTables {
     pub(super) character_file: PathBuf,
     characters: Rows,
+    token_file: PathBuf,
+    tokens: Rows,
     form_file: PathBuf,
     /// By the ID of an operator, its forms. The rows of all but the first are in `forms`.
     infos: Rows,
@@ -537,6 +540,7 @@ impl MemberTables {
     }
     pub(super) fn over(&mut self, below: &Self) {
         self.characters.over(&below.characters);
+        self.tokens.over(&below.tokens);
         self.infos.over(&below.infos);
         self.forms.over(&below.forms);
         self.skills.over(&below.skills);
@@ -545,6 +549,7 @@ impl MemberTables {
     }
     pub(super) fn open(log: &Log, data_root: &Path) -> Result<Self> {
         let character_file = data_root.join(CHARACTERS);
+        let token_file = data_root.join(TOKENS);
         let form_file = data_root.join(FORMS);
         let skill_file = data_root.join(SKILLS);
         let module_file = data_root.join(MODULES);
@@ -557,6 +562,8 @@ impl MemberTables {
         let mut patches = patches?;
         Ok(Self {
             characters: Rows::new(characters?),
+            tokens: Rows::new(log.json(&token_file)?),
+            token_file,
             infos: Rows::new(patches["infos"].take()),
             forms: Rows::new(patches["patchChars"].take()),
             skills: Rows::new(skills?),
@@ -594,9 +601,23 @@ impl MemberTables {
         options: Conversion<'_>,
     ) -> Result<CharacterRow<'a>> {
         let fail = |field, rule| m.reject(log, file, field, Data(rule));
-        let known = self.character(&m.character);
+        // 4633488–4633510: only a token gets the second lookup, after CharacterDB.
+        let known = self.character(&m.character).or_else(|| {
+            if !options.token {
+                return None;
+            }
+            Some((
+                m.character.clone(),
+                self.token_file.as_path(),
+                self.tokens.get(&m.character)?,
+            ))
+        });
         let (id, table, value) = known.ok_or_else(|| {
-            let rule = "require a character_table id or a form of char_patch_table";
+            let rule = if options.token {
+                "require a character or token_table id"
+            } else {
+                "require a character_table id or a form of char_patch_table"
+            };
             fail("character", rule)
         })?;
         let mut row = Field {
@@ -617,17 +638,27 @@ impl MemberTables {
         });
         let phase = phase.map(|mut phase| {
             let level = phase.int("maxLevel").and_then(|max| {
-                let known = (1..=max).contains(&m.level).then_some(());
-                known.ok_or_else(|| fail("level", "require 1 through phase maxLevel"))
+                // 2BD90D0 keeps a serialized level zero; 7104124 uses the first keyframe.
+                let (min, rule) = if options.token && m.card == 0 {
+                    (0, "require 0 through phase maxLevel")
+                } else {
+                    (1, "require 1 through phase maxLevel")
+                };
+                let known = (min..=max).contains(&m.level).then_some(());
+                known.ok_or_else(|| fail("level", rule))
             });
             (phase, level)
         });
         // Without a phase and a level nothing says what the member has unlocked.
         let placed = phase.as_ref().map_err(|&e| e).and_then(|(_, level)| *level);
         let skill = self.select(log, m, &mut row, placed, file, options.token);
-        let additions = row
-            .get("potentialRanks")
-            .and_then(|ranks| rank_additions(&ranks, m));
+        let additions = row.get("potentialRanks").and_then(|ranks| {
+            if options.token && m.potential == 0 && ranks.value.is_null() {
+                Ok(Additions::default())
+            } else {
+                rank_additions(&ranks, m)
+            }
+        });
         let module = self.module(log, m, placed, file, &options);
         let bundle = |bundle: Field<'_>, source: &dyn Fn(usize) -> Source| {
             placed?;

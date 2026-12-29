@@ -40,8 +40,20 @@ impl AbilityClass for Carrier {
         if event > 2 || self.ignored.contains(&event.into()) {
             return None;
         }
-        b.prepare_shot(a, &self.actions);
-        Some(self.actions.clone())
+        let list = if let Some(list) = b.ability(a).own.find::<ActionList>() {
+            list.clone()
+        } else {
+            let mut list = self.actions.clone();
+            for (i, node) in self.actions.nodes().enumerate() {
+                if let Some(hit) = node.bind_hit(b) {
+                    list = list.with(&self.actions.shared(i), hit);
+                }
+            }
+            b.ability_mut(a).own.add(list.clone());
+            list
+        };
+        b.prepare_shot(a, &list);
+        Some(list)
     }
 }
 #[derive(Debug)]

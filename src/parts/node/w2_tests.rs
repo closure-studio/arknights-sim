@@ -220,21 +220,12 @@ fn boundary_nearl_branches_use_live_damage_not_a_projectile_cache() {
 fn boundary_only_direct_preprocessed_hits_need_a_cache() {
     use crate::stage::{AssetKind, prefab::shipped::Shipped};
     let shipped = Shipped::open();
-    let carrier = shipped
+    shipped
         .ability(AssetKind::Enemy, "enemy_1067_snslime_2", "BslimeTalent_1")
-        .err()
         .unwrap();
-    for (why, field) in [
-        (carrier, "_projectileActions.SerializedState[0].$type"),
-        (
-            shipped.projectile("projectile_chr_rosmon_s1").unwrap_err(),
-            "_actions.SerializedState[3].$type",
-        ),
-    ] {
-        let reason =
-            format!("{field}: require AdvancedApplyDamage without projectile preprocessing");
-        assert!(why.to_string().contains(&reason), "{why}");
-    }
+    let why = shipped.projectile("projectile_chr_rosmon_s1").unwrap_err();
+    let reason = "_actions.SerializedState[3].$type: require AdvancedApplyDamage without projectile preprocessing";
+    assert!(why.to_string().contains(reason), "{why}");
     for key in [
         "projectile_chr_ines_guard_back",
         "projectile_enemy_shchmr_fire_damage",

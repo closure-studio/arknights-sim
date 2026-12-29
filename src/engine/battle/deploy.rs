@@ -27,6 +27,7 @@ pub(crate) struct Direct {
     pub force: bool,
     pub check_build: bool,
     pub preset: bool,
+    pub skip_preprocess: bool,
     pub allegiance: Option<BattleSide>,
 }
 struct BuildCheck<'a> {
@@ -495,6 +496,7 @@ impl BattleController {
             Direct {
                 force: true,
                 preset: true,
+                skip_preprocess: true,
                 ..Default::default()
             },
         ) else {
@@ -548,7 +550,7 @@ impl BattleController {
         if !self.on_map(tile) || direction > 3 {
             return None;
         }
-        if !options.preset {
+        if !options.skip_preprocess {
             self.preprocess_instance(data, side);
         }
         let spec = Build {

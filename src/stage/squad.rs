@@ -825,8 +825,8 @@ pub(super) fn fighters(
             Ok(data)
         },
     );
-    let squad = squad.collect();
-    let enemies = enemies
+    let mut squad: Vec<_> = squad.collect();
+    let enemies: Vec<_> = enemies
         .iter()
         .map(|entry| {
             let mut spec = loader.enemy(entry)?;
@@ -847,6 +847,59 @@ pub(super) fn fighters(
             Ok(spec)
         })
         .collect();
+    // 3054CA8: a serialized instance has its own skill, talents and templates, never a deck slot.
+    let first_instance = squad.len();
+    while let Some((m, origin)) = loader.templates.instances.pop() {
+        if squad[first_instance..]
+            .iter()
+            .flatten()
+            .any(|d| d.member == m)
+        {
+            continue;
+        }
+        let conversion = super::parameters::Conversion {
+            token: true,
+            ..Default::default()
+        };
+        let row = data.members.convert(log, &m, &origin, conversion)?;
+        if row.id != m.character || !matches!(row.profession, "TRAP" | "TOKEN") {
+            return Err(log.refuse(&origin, "_tokenToSpawn", Data("require a token or trap")));
+        }
+        let raw = collect::templates(
+            log,
+            data,
+            std::iter::empty(),
+            prefabs,
+            prefabs.launchers(log, &m.character, &row.parameters, &row.prefabs),
+            row.parameters.boards(),
+        )?;
+        let mut nested = Loader {
+            templates: Templates::new(
+                NODES,
+                &raw,
+                (&data.buffs, &data.breaks),
+                (&data.root, prefabs),
+            ),
+            file: &origin,
+            ..loader
+        };
+        let token = nested.character(&m, row)?;
+        if !token.is_token() {
+            return Err(log.refuse(&origin, "_tokenToSpawn", Data("require a token prefab")));
+        }
+        squad.push(Ok(token));
+        loader.templates.merge(nested.templates);
+    }
+    for (&mode, (file, path)) in &loader.templates.recipient_modes {
+        let allies = squad.iter().flatten().map(|d| &d.combat);
+        let foes = enemies.iter().flatten().map(|d| &d.combat);
+        for combat in allies.chain(foes) {
+            // Unit.SwitchMode 2BC7A30 ignores an index the recipient does not have.
+            if mode < combat.modes.len() {
+                executes(log, combat, mode, path, file)?;
+            }
+        }
+    }
     let Templates {
         environments,
         read,

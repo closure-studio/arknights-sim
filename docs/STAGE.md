@@ -76,7 +76,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 数据来源和错误顺序
 
-`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`battle/ep_breakbuff_table.json`、`excel/character_table.json`、`excel/char_patch_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
+`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`battle/ep_breakbuff_table.json`、`excel/character_table.json`、`excel/token_table.json`、`excel/char_patch_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
 
 一次加载报出全部失败，`LoadError::failures` 按读取顺序给出（[src/read.rs](../src/read.rs)）：先是关卡行和关卡侧表，再是关卡文件，最后是阵容、敌人和操作。读不出来的一项只跳过依赖它的部分；文字相同的失败只报一次。每条失败属于三类之一（`Failure::kind`）：
 
@@ -107,6 +107,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `attributes`（`EnemyRow::read`） | spRecoveryPerSec。12 个免疫成员（`IMMUNITIES`，`src/entity/flags.rs`）为真时各记一次永久的免疫计数，见「免疫」 |
 
 **敌人数据的读取。** 每个数据库条目和 `overwrittenData` 只由 `EnemyRow::read` 读一次，`Stage::load`、`Run::load` 和 `GameData::assemble` 共用；`EnemyLayers` 是唯一的叠加规则：每个成员取最后一个已定义它的层，都未定义则保留 AttributesData 构造默认值。读取的成员缺失报 `Shape`，路径为 `<敌人 id>.value[i].enemyData.…` 或 `enemyDbRefs[i].overwrittenData.…`。数据库 2,522 个条目的成员全部齐全，故一律必需。5,725 份 `overwrittenData` 中，下列所读成员有缺省，缺省视为未定义：motion、notCountInTotal（各 103 份）、tauntLevel（8）、epDamageResistance、epResistance（各 103）、damageHitratePhysical、damageHitrateMagical（各 214）、epBreakRecoverSpeed（608）、blockVolume（1,388）；其余必需。
+
+**地块实例。** `SpawnTokenOnTileAbility` 的 `_tokenToSpawn` 是独立实例，不是 `SpawnTokenOnTileByIDAbility` 的宿主关联卡。仅转换召唤物时，角色表与形态表未命中再查 `token_table`（4633488–4633510）。实例的等级 0 保持原值，属性取第一个关键帧（2BD90D0、7104124）。逐格先向已有角色施放动作，再检查黑名单和生成条件；`_spawnLikePredefine` 只对本次赋值后的首次生成尝试生效（3040680、30549E0、3054CD0）。未支持 `_spawnSelf`。
 
 **干员行的读取。** 运行和装配共用 `MemberTables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。12 个免疫成员取干员等级所在两帧中较低的一帧（`0x434EB8C`–`EC3C`），与敌人的一样各记一次永久的免疫计数；信赖帧的不起作用（`0x434E8D4`）。随包数据的这些帧中全部为 false。
 
@@ -166,6 +168,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `requirements.lock.txt` | `15a69f841a4fba21e01a41654dad9beb7d93b6e5a97c6c01419e0269af30bc88` |
 | `enemy_database.json`（游戏数据 `levels/enemydata/`） | `bd6f6c1c6dceb4601a3d1e8c4596af4cde4d2f4b46d2c4353e1f7623208e6e50` |
 | `character_table.json`（游戏数据 `excel/`） | `b69abc286d207b5c66afbb8f736cd7b90b283efca36fc9f59abcb44560e28773` |
+| `token_table.json`（游戏数据 `excel/`） | `9e20f88ce631e15113f385d29a539a9ff6455c50f693ab6541e73745c922146b` |
 | `skill_table.json`（游戏数据 `excel/`） | `8697371e5a75f3a961b5bc9648a4f27b1eb0381cecbd530aa5a80a5656860169` |
 | `uniequip_table.json`（游戏数据 `excel/`） | `64228ec7f0fd0a70bc60e052f2282cd7782ce552d047f6f0ead459bf43289be9` |
 | `battle_equip_table.json`（游戏数据 `excel/`） | `8234235bc8d3b603e2b385960fe4f2e134dfb1a74aa8365f6e0d51467a8ed2c9` |
@@ -185,6 +188,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `bake/<键>.json` | 3,174 个 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`）。干员用 `<键>_defaultskin`，召唤物和装置用 `<键>_default`，敌人按预制体键取。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致。时间和 trsData 为 binary32 位型。 |
 | `spine/<CAB>_<pathID>.json` | 3,239 个 SkeletonDataAsset。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
 | `spine_mix.json` | `mixes.py` 从同版原包增量导出的骨架混合表。用 spine 键和摘要绑定；`defaultMix` 和 `mixes` 中的 `duration` 是 binary32 位串。`from`、`to` 为该骨架的原动画名，区分方向，显式零优先于默认值。`unavailable` 按包列出缺少原始输入的骨架，保留原取样方式，不作为零混合证明。 |
+
+**MeshAnimator 补充索引。** [legacy/clips.json](../prefab_data/legacy/clips.json) 与[来源包清单](../prefab_data/legacy/sources.json)由 [legacy.py](../tools/prefab-export/README.md#meshanimator-的-legacy-片段) 单独生成，不改 `manifest.json`、`unread.json` 和基础包清单。此版 114 个唯一引用，13 条 `clips`，101 条 `missing`；两表按 `(source,pathID)` 排序。`source` 为本包名或 `externals[fileID-1]` 原文。`name,wrapMode,sampleRate,first,last` 取片名、循环方式、采样率和全曲线首末键时间；`paths` 为相对 Animation 的所有曲线路径；`curves` 仅保留挂点及祖先的通道（`path,kind,pre,post,order,keys`）。键依次为时间、值、入/出斜率、加权模式、入/出权重，浮点均为 binary32 位型。`PrefabData::open` 校验补充索引的资源版本、摘要和曲线结构。`legacy_clip(bundle,fileID,pathID)` 不按名称补缺。`open_over` 可复用同版基础索引，提供新索引时整份替换。缺包不代表挂点静止。
 
 **MeshAnimator 补充索引。** [legacy/clips.json](../prefab_data/legacy/clips.json) 与[来源包清单](../prefab_data/legacy/sources.json)由 [legacy.py](../tools/prefab-export/README.md#meshanimator-的-legacy-片段) 单独生成，不改 `manifest.json`、`unread.json` 和基础包清单。此版 114 个唯一引用，13 条 `clips`，101 条 `missing`；两表按 `(source,pathID)` 排序。`source` 为本包名或 `externals[fileID-1]` 原文。`name,wrapMode,sampleRate,first,last` 取片名、循环方式、采样率和全曲线首末键时间；`paths` 为相对 Animation 的所有曲线路径；`curves` 仅保留挂点及祖先的通道（`path,kind,pre,post,order,keys`）。键依次为时间、值、入/出斜率、加权模式、入/出权重，浮点均为 binary32 位型。`PrefabData::open` 校验补充索引的资源版本、摘要和曲线结构。`legacy_clip(bundle,fileID,pathID)` 不按名称补缺。`open_over` 可复用同版基础索引，提供新索引时整份替换。缺包不代表挂点静止。
 
