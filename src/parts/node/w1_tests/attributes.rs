@@ -129,7 +129,18 @@ fn a_funnel_mark_checks_the_source_mode_and_the_layer() {
     b.unit_mut(enemy).map_layer = crate::engine::PlayerSide::SideB;
     assert!(!b.run_actions(&check, None, BUFF, &mut s));
     b.unit_mut(enemy).map_layer = b.unit(id).map_layer;
+    let selector = b.mode_selector(id).unwrap();
+    let range = b.selector(&selector).range.clone().unwrap();
+    b.set_position(enemy, (x + 0.55, y));
+    assert!(!b.range_holds_target(&range, enemy));
+    assert!(b.range_touches(&range, enemy));
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
     b.set_position(enemy, (x + 5., y));
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    b.set_position(enemy, (x + 0.1, y));
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    let options = b.selector_mut(&selector).options.as_mut().unwrap();
+    std::sync::Arc::make_mut(&mut options.data).motion = (false, true);
     assert!(!b.run_actions(&check, None, BUFF, &mut s));
 }
 
