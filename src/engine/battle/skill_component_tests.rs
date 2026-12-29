@@ -3,7 +3,7 @@ use super::skill_tests::{alone, alone_on, fill, only, run_to};
 use super::*;
 use crate::engine::{BlackboardValue as Value, InstanceId};
 use crate::entity::{Character, Registrant, Replaced};
-use crate::stage::prefab::registered_tests::skill_part;
+use crate::stage::prefab::registered_tests::{skill_behaviour, skill_part};
 use std::sync::Arc;
 
 pub(super) fn charged() -> (BattleController, InstanceId) {
@@ -28,8 +28,8 @@ fn behaviour(
     changes: &[(&str, Json)],
     buffs: &[&str],
 ) -> usize {
-    let (class, range) = skill_part(key, changes).behaviours.remove(0);
-    assert_eq!(range.len(), buffs.len(), "{key}");
+    let (class, count) = skill_behaviour(key, changes);
+    assert_eq!(count, buffs.len(), "{key}");
     let i = b.skill(id).behaviours.len();
     b.skill_mut(id).behaviours.push((
         class,

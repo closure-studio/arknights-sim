@@ -19,6 +19,22 @@ pub(crate) fn skill_part(key: &str, changes: &[(&str, Value)]) -> skill::SkillPa
     })
 }
 
+/// The first behaviour beside a skill and how many buffs it gives. The rest of the prefab may be unsupported.
+pub(crate) fn skill_behaviour(
+    key: &str,
+    changes: &[(&str, Value)],
+) -> (Arc<dyn crate::entity::SkillBehaviour>, usize) {
+    record(&format!("skill/{key}"), changes, |_, h| {
+        let mut roots = h.components.values().filter(|c| c.owner == 0);
+        let (c, reader) = roots
+            .find_map(|c| Some((c, find(SKILL_BEHAVIOURS, common::short(c.name))?)))
+            .unwrap();
+        let mut buffs = Vec::new();
+        let part = Faults::read(|f| skill::behaviour(f, c, reader, &mut buffs)).unwrap();
+        (part, buffs.len())
+    })
+}
+
 pub(crate) fn talent_part(
     key: &str,
     changes: &[(&str, Value)],
