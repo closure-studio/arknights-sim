@@ -482,20 +482,25 @@ impl BattleController {
             let guard = current
                 .front_only
                 .as_ref()
-                .or_else(|| down.as_ref().map(|(_, r)| r));
+                .or_else(|| down.as_ref().map(|(_, _, r)| r));
             if let Some(cause) = guard.filter(|_| current.just_handed_off) {
                 self.refuse_mix(id, cause.clone());
                 return false;
             }
-            let index = if let Some((path, cause)) = down {
-                if unit.pose().back
-                    || unit.direction != 2
-                    || key != to
-                    || !by.as_ref().is_some_and(|a| {
-                        Some(a) == unit.modes[unit.mode].attack.as_ref()
-                            && self.ability(a).path == *path
-                    })
-                {
+            let index = if let Some((path, targeted, cause)) = down {
+                let attack = unit.modes[unit.mode].attack.as_ref();
+                let matches = by.as_ref().is_some_and(|a| {
+                    self.ability(a).path == *path
+                        && if *targeted {
+                            crate::entity::parse_direction(unit.face_to, 0.) == 2
+                                && attack.is_some_and(|group| {
+                                    self.ability(group).children.iter().any(|(c, _)| c == a)
+                                })
+                        } else {
+                            unit.direction == 2 && Some(a) == attack
+                        }
+                });
+                if unit.pose().back || key != to || !matches {
                     self.refuse_mix(id, cause.clone());
                     return false;
                 }
@@ -515,7 +520,11 @@ impl BattleController {
             };
             (clip, face, None)
         };
-        let play = Playback {
+        let unit = self.unit_mut(id);
+        let mut spine = unit.playback.take().map(|p| p.spine).unwrap_or_default();
+        spine.start(&unit.clips, index, &face, 0.);
+        let mut play = Playback {
+            spine,
             by,
             queued,
             front_only,
@@ -527,14 +536,17 @@ impl BattleController {
             loop_time: 0.,
             next: 0,
         };
-        let unit = self.unit_mut(id);
         if unit.clips.refresh_on_set(&play.face.name) {
             unit.mount_sample = Some(play.mount_sample());
         }
         unit.playback = Some(play);
         true
     }
+    #[cfg(test)]
     pub(crate) fn tick_animation(&mut self, id: InstanceId, dt: f32) {
+        self.tick_animation_fp(id, Fp::from_float(dt));
+    }
+    pub(crate) fn tick_animation_fp(&mut self, id: InstanceId, dt: Fp) {
         let front = self.guard_front_mix(id);
         let unit = self.unit_mut(id);
         let index = if front { 0 } else { unit.animation_face() };
@@ -542,8 +554,12 @@ impl BattleController {
             return;
         };
         play.just_handed_off = false;
-        let step = dt * play.speed;
+        let step = dt.as_float() * play.speed;
         play.elapsed += step;
+        // 2703928 and 27039A8 use different clocks, both at the new speed.
+        if let Some(from) = &mut play.spine.from {
+            from.time = from.time + Fp::from_float(play.speed) * dt;
+        }
         if play.clip.looping {
             play.loop_time += step;
         }
@@ -568,6 +584,13 @@ impl BattleController {
                 Marker::End => UnitEvent::AnimationEnd,
             };
             self.emit(event, id, arg);
+        }
+        // 26B9A20–9A9C: a marker can replace the track before Spine applies the pose.
+        let unit = self.unit_mut(id);
+        let index = unit.animation_face();
+        if let Some(play) = &mut unit.playback {
+            play.spine
+                .apply(index, &play.clip, dt.as_float() * play.speed);
         }
     }
 }

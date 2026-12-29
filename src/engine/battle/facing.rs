@@ -61,6 +61,7 @@ impl BattleController {
         // _TryGotoMixTarget 26B177C: a turn skips the rest of the transition.
         if p.queued.is_some() {
             p.start_queued(index, 0.);
+            p.spine.apply(index, &p.clip, 0.);
             unit.mount_sample = Some(p.mount_sample());
             return;
         }
@@ -72,6 +73,9 @@ impl BattleController {
             p.elapsed = (p.elapsed / p.face.duration * face.duration).clamp(0., 1.);
             p.next = face.markers.partition_point(|(t, _)| *t < p.elapsed);
             p.face = face;
+            // 2705D4C rebuilds from the destination skeleton, not the outgoing face.
+            p.spine.start(&unit.clips, index, &p.face, p.elapsed);
+            p.spine.apply(index, &p.clip, 0.);
             // OnSyncAnimationState 2705C10, 2705D64 samples the synchronized track once.
             if p.clip.looping {
                 p.loop_time = p.elapsed;

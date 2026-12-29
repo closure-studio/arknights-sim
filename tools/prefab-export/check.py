@@ -5,6 +5,7 @@ every reference, and the baked events against the event keys of the Spine skelet
 """
 import json
 import re
+import struct
 import sys
 from collections import Counter
 from graphlib import TopologicalSorter
@@ -55,6 +56,8 @@ class Check:
         actions = 'actions/effect_index.json'
         if (root / actions).is_file():
             files.update((actions, 'actions/sources.json'))
+        if (root / 'spine_mix.json').is_file():
+            files.add('spine_mix.json')
         found = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
         expect(found == files, f'files that only the directory or only the manifest has: {sorted(found ^ files)}')
 
@@ -83,6 +86,8 @@ class Check:
                 self.spines[key] = {name: events for name, _, events in record['animations']}
             else:
                 self.prefab(record, where, self.bundles[kind, key])
+        if 'spine_mix.json' in files:
+            self.mixes(self.load('spine_mix.json'), manifest, zero_mix)
         for (kind, key), record in records.items():
             if kind == 'bake':
                 owner = next((o for o in (('skin', key), ('enemy', key), ('token', key.removesuffix('_default')))
@@ -91,6 +96,24 @@ class Check:
                     self.n['bakes without owner'] += 1
                     continue
                 self.events(record, records[owner], self.bundles[owner], f'bake/{key}')
+
+    def mixes(self, table, manifest, zero):
+        absent = table['unavailable']
+        rows = [r for r in manifest['prefabs'] if r['kind'] == 'spine']
+        expect(table['resource'] == manifest['resource'] and increasing(absent)
+               and set(absent) <= {r['bundle'] for r in rows}, 'spine_mix.json: resource or unavailable bundles')
+        known = [r for r in rows if r['bundle'] not in absent]
+        expect([r['key'] for r in known] == [r['key'] for r in table['spines']], 'spine_mix.json: skeleton list')
+        for record, row in zip(known, table['spines']):
+            key = row['key']
+            pairs = [(r['from'], r['to']) for r in row['mixes']]
+            expect(row['fnv1a64'] == record['fnv1a64'] and len(set(pairs)) == len(pairs)
+                   and all(k and k in self.spines[key] for p in pairs for k in p), f'{key}: mix digest or pair')
+            for d in [row['defaultMix'], *(r['duration'] for r in row['mixes'])]:
+                expect(isinstance(d, str) and HEX8.fullmatch(d), f'{key}: mix duration bits')
+                value, = struct.unpack('>f', bytes.fromhex(d))
+                expect(0 <= value < 2**31 and (value * 2**32).is_integer()
+                       and (record['bundle'] not in zero or value == 0), f'{key}: mix duration')
 
     def actions(self, index, sources, resource, records):
         rows, pins = sources['effects'], sources['pins']

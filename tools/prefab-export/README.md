@@ -52,6 +52,12 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 
 本次版本 `26-12-23-16-37-55-81331393`：从同版测试安装和本地包重导全部 11 个键。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
+## 补导骨架混合时长
+
+`python mixes.py <APK 或仅含同版 MonoScript 的 zip> <Bundles 目录> <原导出的 bundles.txt> <prefab_data 目录>`
+
+仅新建 `spine_mix.json`。按原清单及 `bundles.txt` 校验资源版本、包 SHA-256、CAB、SkeletonDataAsset 的 pathID 和既有 spine 记录摘要。`defaultMix` 和有向动画对的 `duration` 均保留 binary32 位型；名称取骨架动画名，重复对取最后一项，显式零不省略。没有原包的骨架按包列入 `unavailable`，不能据此认定时长为零。原 `_mixSettings` 的 `zeroMixBundles` 证明不变。
+
 ## 补齐缺失的包
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。

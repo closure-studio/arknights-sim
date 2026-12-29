@@ -1,8 +1,88 @@
 //! Animation rows resolve to one timeline and set of mount tracks per face.
 use super::*;
+use crate::engine::Fp;
 use crate::entity::{
-    Animation, Body, Clips, Graphic, Marker, MountKind, MountTrack, Refusal, Timeline, Track,
+    Animation, Body, Clips, Graphic, Marker, MountKind, MountTrack, Refusal, SpineMix, Timeline,
+    Track,
 };
+
+pub(super) fn mixes(
+    field: Field<'_>,
+    resource: &str,
+    records: &mut BTreeMap<Arc<str>, Record>,
+) -> Checked<()> {
+    fn duration(f: Field<'_>) -> Checked<f32> {
+        let d = f32::from_bits(f.bits()?);
+        f.require(
+            d >= 0. && d < i32::MAX as f32 && Fp::from_float(d).as_float() == d,
+            Data("require a finite nonnegative mix duration representable in FP"),
+        )?;
+        Ok(d)
+    }
+    let mut root = field.object()?;
+    let version = root.get("resource")?;
+    version.require(
+        version.string()? == resource,
+        Data("require the manifest resource"),
+    )?;
+    let mut absent = BTreeSet::new();
+    for bundle in root.get("unavailable")?.indexed()? {
+        let name = bundle.string()?;
+        if !absent.insert(name) || !records.values().any(|r| r.bundle.as_deref() == Some(name)) {
+            return Err(bundle.shape("a unique unavailable spine bundle"));
+        }
+    }
+    let rows = root.get("spines")?;
+    for row in rows.indexed()? {
+        let mut row = row.object()?;
+        let key = row.get("key")?;
+        let Some(record) = records.get_mut(key.string()?) else {
+            return Err(key.shape("a spine key in the manifest"));
+        };
+        if record.mix.is_some() || record.bundle.as_deref().is_none_or(|b| absent.contains(b)) {
+            return Err(key.shape("a unique available skeleton"));
+        }
+        let digest = row.get("fnv1a64")?;
+        if digest.string()? != record.digest.as_ref() {
+            return Err(digest.shape("the digest of this skeleton in the manifest"));
+        }
+        let mut mix = SpineMix {
+            default: duration(row.get("defaultMix")?)?,
+            ..Default::default()
+        };
+        for pair in row.get("mixes")?.indexed()? {
+            let mut pair = pair.object()?;
+            let from = pair.string("from")?;
+            let to = pair.string("to")?;
+            let d = duration(pair.get("duration")?)?;
+            let targets = mix.pairs.entry(from.to_owned()).or_default();
+            if from.is_empty() || to.is_empty() || targets.insert(to.to_owned(), d).is_some() {
+                return Err(pair.reject("to", Data("require a unique nonempty animation pair")));
+            }
+            pair.close();
+        }
+        if record.zero_mix
+            && (mix.default != 0.
+                || mix
+                    .pairs
+                    .values()
+                    .flat_map(|p| p.values())
+                    .any(|&v| v != 0.))
+        {
+            return Err(key.shape("no nonzero duration in a zeroMixBundles skeleton"));
+        }
+        row.close();
+        record.mix = Some(Arc::new(mix));
+    }
+    if records
+        .values()
+        .any(|r| r.mix.is_none() && r.bundle.as_deref().is_none_or(|b| !absent.contains(b)))
+    {
+        return Err(rows.shape("one row per available skeleton"));
+    }
+    root.close();
+    Ok(())
+}
 
 #[derive(Default)]
 pub(super) struct Three {
@@ -44,6 +124,7 @@ pub(super) struct Animations {
     skip_zero_frame: BTreeMap<Arc<str>, bool>,
     mixes: Vec<Mix>,
     pub(super) zero_mix_faces: usize,
+    pub(super) spine_mix: [Option<Arc<SpineMix>>; 3],
     pub(super) local_spine: bool,
     pub(super) faces: Option<&'static [&'static str]>,
     pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
@@ -88,7 +169,7 @@ impl Face {
 struct Mix {
     pair: [Option<String>; 2],
     between: Option<String>,
-    down: Option<(i64, Refusal)>,
+    down: Option<(i64, bool, Refusal)>,
 }
 fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
     let text = |name| Some(entry.value(name)?.as_str()?.to_owned());
@@ -113,7 +194,7 @@ impl Animations {
     pub(super) fn down_mixes(
         &mut self,
         file: &Path,
-        attacks: &BTreeMap<String, (i64, String)>,
+        attacks: &BTreeMap<String, (i64, String, Vec<MountKind>)>,
         spines: [&Value; 2],
         bake: &Value,
     ) {
@@ -134,7 +215,7 @@ impl Animations {
                 return None;
             };
             let via = mix.between.as_deref()?;
-            let &(path, ref base) = attacks.get(to)?;
+            let (path, base, shots) = attacks.get(to)?;
             let [target, absent, _] = self.clips.get(to)?;
             let [(time, Marker::Attack)] = target.events.as_slice() else {
                 return None;
@@ -146,6 +227,7 @@ impl Animations {
                 || base == via
                 || *time > duration
                 || !target.mounts.contains_key(&MountKind::HIT)
+                || shots.iter().any(|k| !target.mounts.contains_key(k))
                 || absent.duration.is_some()
                 || absent.invalid.is_some()
                 || !absent.events.is_empty()
@@ -210,10 +292,10 @@ impl Animations {
             }
             let edge = format!("_mixSettings {from} -> {via} -> {to}");
             let rule = Abilities(
-                "require a direct down attack on the front, without a back turn or a second mix at handoff",
+                "require a verified down attack on the front, without a back turn or a second mix at handoff",
             );
             let error = Log::load::<()>(|log| Err(log.refuse(file, edge, rule))).err()?;
-            Some((path, Refusal(Arc::new(error))))
+            Some((*path, !shots.is_empty(), Refusal(Arc::new(error))))
         };
         for mix in &mut self.mixes {
             mix.down = admit(mix);
@@ -436,7 +518,11 @@ impl Animations {
                 .filter_map(|m| Some((self.transition(m)?.map(str::to_owned), m.down.clone())))
                 .collect(),
             self.skip_zero_frame.clone(),
+            self.spine_mix.clone(),
         );
+        if self.face_count() == 1 {
+            table.4[1] = table.4[0].clone();
+        }
         for (key, row) in &self.rows {
             let Some(row) = row else { continue };
             let count = self.face_count();
@@ -634,7 +720,59 @@ fn a_zero_length_baked_pose_cannot_time_an_ability() {
 }
 
 #[test]
-fn down_melee_mixes_only_admit_the_six_retained_attack_edges() {
+fn spine_mix_checks_the_skeleton_digest_pairs_and_fp_durations() {
+    use serde_json::json;
+    let data = &*shipped::LEVEL_INPUTS;
+    let (key, record) = data.records[&AssetKind::Spine].first_key_value().unwrap();
+    let file = Path::new("spine_mix.json");
+    let pair = json!({"from":"Idle", "to":"Attack", "duration":"00000000"});
+    let mut row = json!({"key": &**key, "fnv1a64": &*record.digest,
+                         "defaultMix":"00000000", "mixes":[pair, pair]});
+    let error = |row: &Value| {
+        let value = json!({"resource": data.resource(), "unavailable":[], "spines":[row]});
+        let mut own = record.unread();
+        own.mix = None;
+        let mut records = BTreeMap::from([(key.clone(), own)]);
+        Log::load(|log| {
+            mixes(
+                Field::root(log, file, &value),
+                data.resource(),
+                &mut records,
+            )
+        })
+        .unwrap_err()
+        .to_string()
+    };
+    assert!(error(&row).contains("mixes[1].to"));
+    row["mixes"] = json!([]);
+    for bits in ["bf800000", "7fc00000", "00000001", "7f7fffff"] {
+        row["defaultMix"] = json!(bits);
+        assert!(error(&row).contains("spine_mix.json: spines[0].defaultMix"));
+    }
+    row["fnv1a64"] = json!("stale");
+    assert!(error(&row).contains("spines[0].fnv1a64"));
+}
+
+#[test]
+fn spine_mix_resolves_raw_names_and_zero_overrides_on_one_face_only() {
+    let clips = shipped::Shipped::clips("enemy_1010_demon");
+    let name = &clips.0["Move"].faces[0].as_ref().unwrap().name;
+    let mix = clips.4[0].as_ref().unwrap();
+    assert_eq!(mix.duration("Attack", name).to_bits(), 0x3e4c_cccd);
+    assert_eq!(mix.duration("Idle", name), 0.);
+    let clips = shipped::Shipped::clips("char_010_chen");
+    let duration = |i: usize| {
+        clips.4[i]
+            .as_ref()
+            .unwrap()
+            .duration("Skill_3", "Skill_End_3")
+    };
+    assert_eq!(duration(0), 0.);
+    assert_eq!(duration(1).to_bits(), 0x3dcc_cccd);
+}
+
+#[test]
+fn down_mixes_require_a_verified_direct_or_target_facing_attack() {
     let p = &*shipped::LEVEL_INPUTS;
     for key in [
         "char_1034_jesca2",
@@ -654,6 +792,17 @@ fn down_melee_mixes_only_admit_the_six_retained_attack_edges() {
         let down: Vec<_> = edges
             .filter(|[_, to, _]| a.clips[*to][1].duration.is_none())
             .collect();
+        if key == "char_493_firwhl" {
+            // 306C7D8 uses the selected child's target direction, not deployment.
+            assert_eq!(
+                down,
+                [
+                    ["Skill_2_Idle", "Attack_Down", "Skill_2_End"],
+                    ["Skill_2_Loop", "Attack_Down", "Skill_2_End"],
+                ]
+            );
+            continue;
+        }
         if key != "char_4051_akkord" {
             assert!(down.is_empty(), "{key}: {down:?}");
             continue;

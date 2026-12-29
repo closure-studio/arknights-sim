@@ -616,14 +616,14 @@ impl BattleController {
             index += 1;
         }
     }
-    pub(super) fn late_tick(&mut self, id: InstanceId, dt: f32) {
+    pub(super) fn late_tick(&mut self, id: InstanceId, dt: Fp) {
         if matches!(
             self.object_manager.instances[id.0].content,
             Content::Preview(_) | Content::Plain(..) | Content::Projectile(_)
         ) {
             return;
         }
-        self.tick_animation(id, dt);
+        self.tick_animation_fp(id, dt);
     }
     pub(super) fn tick_content(&mut self, id: InstanceId, dt: Fp) {
         // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not

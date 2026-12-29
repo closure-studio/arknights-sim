@@ -1,4 +1,5 @@
 //! Runtime animation rows. Logical keys and animation names are different (26B041C).
+use crate::engine::Fp;
 use crate::entity::{AbilityRef, MountKind, MountTrack, Refusal};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -60,8 +61,24 @@ pub(crate) enum Faces {
         fallback: bool,
     },
 }
-/// [source, target, intro], plus the attack path and turn refusal for a front-only target.
-type Transition = ([String; 3], Option<(i64, Refusal)>);
+/// 93FB480: an explicit zero wins over the default. Names belong to this skeleton.
+#[derive(Default)]
+pub(crate) struct SpineMix {
+    pub default: f32,
+    pub pairs: BTreeMap<String, BTreeMap<String, f32>>,
+}
+impl SpineMix {
+    pub fn duration(&self, from: &str, to: &str) -> f32 {
+        self.pairs
+            .get(from)
+            .and_then(|row| row.get(to))
+            .copied()
+            .unwrap_or(self.default)
+    }
+}
+
+/// [source, target, intro], plus the attack path, facing rule and turn refusal for a front-only target.
+type Transition = ([String; 3], Option<(i64, bool, Refusal)>);
 #[derive(Clone, Default)]
 pub(crate) struct Clips(
     pub BTreeMap<Arc<str>, Arc<Animation>>,
@@ -69,6 +86,7 @@ pub(crate) struct Clips(
     pub Vec<Transition>,
     /// BakedAnimData.skipZeroFrameUpdate by face key (270501C).
     pub BTreeMap<Arc<str>, bool>,
+    pub [Option<Arc<SpineMix>>; 3],
 );
 impl Clips {
     /// OnSetAnimation 2702970–27029A0 looks up the raw clip name, not the current face.
@@ -119,8 +137,64 @@ impl Animation {
     }
 }
 
+/// 2704C50: only the immediate predecessor, not a blend of the previous blend.
+#[derive(Clone)]
+pub(crate) struct Mixing {
+    pub clip: Arc<Animation>,
+    pub face: usize,
+    pub time: Fp,
+    pub duration: Fp,
+}
+#[derive(Clone)]
+pub(crate) struct MountSample {
+    pub clip: Arc<Animation>,
+    pub time: f32,
+    pub from: Option<Mixing>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SpineState {
+    // SetAnimation rolls an unapplied request back to its predecessor (93FAEB4–AF34).
+    applied: [Option<(Arc<Animation>, f32)>; 3],
+    pub time: f32,
+    pub from: Option<Mixing>,
+}
+impl SpineState {
+    pub fn start(&mut self, clips: &Clips, index: usize, target: &Timeline, time: f32) {
+        self.time = time;
+        self.from = None;
+        let Some(mix) = &clips.4[index] else { return };
+        let Some((clip, elapsed)) = &self.applied[index] else {
+            return;
+        };
+        let Some(face) = &clip.faces[index] else {
+            return;
+        };
+        let duration = mix.duration(&face.name, &target.name);
+        if duration > 0. && time < duration {
+            // TrackEntry.AnimationTime 93F9340 wraps loops but clamps one-shots.
+            let old = if clip.looping && face.duration > 0. {
+                elapsed % face.duration
+            } else {
+                elapsed.min(face.duration)
+            };
+            self.from = Some(Mixing {
+                clip: clip.clone(),
+                face: index,
+                time: Fp::from_float(old),
+                duration: Fp::from_float(duration),
+            });
+        }
+    }
+    pub fn apply(&mut self, index: usize, clip: &Arc<Animation>, step: f32) {
+        self.time += step;
+        self.applied[index] = Some((clip.clone(), self.time));
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Playback {
+    pub spine: SpineState,
     pub by: Option<AbilityRef>,
     pub clip: Arc<Animation>,
     pub face: Arc<Timeline>,
@@ -135,14 +209,26 @@ pub(crate) struct Playback {
     pub just_handed_off: bool,
 }
 impl Playback {
-    pub fn mount_sample(&self) -> (Arc<Animation>, f32) {
+    pub fn mount_sample(&mut self) -> MountSample {
         // 2704100–270412C: fmodf wraps even at equality, before any marker is sent.
         let time = if self.clip.looping && self.face.duration > 0. {
             self.loop_time % self.face.duration
         } else {
             self.elapsed
         };
-        (self.clip.clone(), time)
+        if self
+            .spine
+            .from
+            .as_ref()
+            .is_some_and(|m| Fp::from_float(time) >= m.duration)
+        {
+            self.spine.from = None;
+        }
+        MountSample {
+            clip: self.clip.clone(),
+            time,
+            from: self.spine.from.clone(),
+        }
     }
     pub fn start_queued(&mut self, index: usize, elapsed: f32) {
         let Some(clip) = &self.queued else { return };
@@ -152,6 +238,8 @@ impl Playback {
         self.face = face.clone();
         self.clip = clip.clone();
         self.queued = None;
+        self.spine.time = elapsed;
+        self.spine.from = None;
         self.elapsed = elapsed;
         self.next = 0;
     }

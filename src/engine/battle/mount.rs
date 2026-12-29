@@ -45,11 +45,14 @@ impl BattleController {
         let sample = unit
             .mount_sample
             .as_ref()
-            .map(|(clip, time)| (clip, *time))
-            .or_else(|| unit.playback.as_ref().map(|p| (&p.clip, p.elapsed)));
-        let baked = sample.and_then(|(clip, time)| {
+            .map(|s| (&s.clip, s.time, s.from.as_ref()))
+            .or_else(|| unit.playback.as_ref().map(|p| (&p.clip, p.elapsed, None)));
+        let baked = sample.and_then(|(clip, time, from)| {
             let track = clip.mounts.get(&kind)?;
-            track.point(time, pose, unit.animation_face() == 2)
+            let Some(from) = from else {
+                return track.point(time, pose, unit.animation_face() == 2);
+            };
+            track.mixed(kind, time, pose, from)
         });
         let still = || {
             let body = unit.body.as_ref()?;

@@ -198,7 +198,7 @@ def text(tree):
 class Bundle:
     """One parsed bundle: its objects with their type keys and values."""
 
-    def __init__(self, name, data, scripts):
+    def __init__(self, name, data, scripts, selected=None):
         self.name = name
         env = UnityPy.load(data)
         (archive,) = env.files.values()
@@ -214,6 +214,8 @@ class Bundle:
         self.objects = dict(sorted(file.objects.items()))
         self.types, self.trees = {}, {}
         for pid, obj in self.objects.items():
+            if selected is not None and pid not in selected:
+                continue
             with context(f'object {pid} {obj.type.name}'):
                 if not file._enable_type_tree or obj.serialized_type is None or obj.serialized_type.node is None:
                     raise ValueError('no serialized typetree nodes')
