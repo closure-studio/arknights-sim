@@ -3,10 +3,8 @@ use crate::engine::{
     BuffId, OptionsData, TargetOptions,
     action::{ActionList, FROM_ENVIRONMENT},
 };
-use crate::entity::{BuffData, Dictionary};
+use crate::entity::Dictionary;
 use crate::parts::{
-    buff,
-    node::User,
     target::options::target_options,
     tile::{Handler, TileHandler},
 };
@@ -131,20 +129,7 @@ struct BuffTiles {
 }
 pub(crate) fn buff_tiles(o: &mut Object<'_>, l: &mut Load<'_>) -> Result<Arc<dyn Executor>> {
     let options = options(o, "_targetOptions")?;
-    let mut requests = vec![];
-    o.each("_buffs", &mut |f| {
-        requests.push(buff::component_request(f)?);
-        Ok(())
-    })?;
-    let user = User {
-        log: o.field.log,
-        file: o.field.file,
-        path: &o.field.path,
-    };
-    let buffs = l
-        .effects
-        .compile(l.data, l.p, user, l.bb, &requests, o)?
-        .into();
+    let buffs = l.buffs(o, "_buffs")?.into();
     o.ignore(Unused::Battle, &["_effectOnTile"]);
     Ok(Arc::new(BuffTiles {
         options,

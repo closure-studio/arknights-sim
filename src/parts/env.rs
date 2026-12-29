@@ -1,10 +1,12 @@
 use super::registry::{ENV_EXECUTORS, ENV_MANAGERS, VISUAL_ENV};
 use crate::engine::{
-    BattleController as B, BattleEvent, Blackboard, BoardRef, Fp, InstanceId as Id, ObjectPtr,
+    BattleController as B, BattleEvent, Blackboard, BlackboardValue, BoardRef, Fp,
+    InstanceId as Id, ObjectPtr,
     env::{Change, Component, Executor, Manager, Part},
     scheduler::{MAIN, Pick},
 };
-use crate::entity::{AbilityRef, BattleSide};
+use crate::entity::{AbilityRef, BattleSide, BuffData};
+use crate::parts::{buff, node::User};
 use crate::read::{Field, Fields, Object, Result, Rule::Data, Unused, every};
 use crate::stage::{
     GameData, GridPosition as Grid, PrefabData,
@@ -12,6 +14,7 @@ use crate::stage::{
 };
 use std::sync::Arc;
 mod actions;
+pub(crate) mod music;
 pub(crate) mod pollute;
 mod sight;
 #[cfg(test)]
@@ -35,6 +38,35 @@ pub(crate) struct Load<'a> {
     p: &'a PrefabData,
     effects: &'a mut Effects,
     bb: &'a Blackboard,
+}
+impl Load<'_> {
+    fn compile(&mut self, o: &Object<'_>, from: &[buff::Request]) -> Result<Vec<Arc<BuffData>>> {
+        let user = User {
+            log: o.field.log,
+            file: o.field.file,
+            path: &o.field.path,
+        };
+        let (data, p) = (self.data, self.p);
+        self.effects.compile(data, p, user, self.bb, from, o)
+    }
+    /// The BuffData in the field `name`, or each of the list there.
+    fn buff(&mut self, o: &mut Object<'_>, name: &'static str) -> Result<Arc<BuffData>> {
+        let mut request = None;
+        o.below(name, &mut |f| {
+            request = Some(buff::component_request(f)?);
+            Ok(())
+        })?;
+        let request = request.expect("it has been read");
+        Ok(self.compile(o, &[request])?.remove(0))
+    }
+    fn buffs(&mut self, o: &mut Object<'_>, name: &'static str) -> Result<Vec<Arc<BuffData>>> {
+        let mut requests = vec![];
+        o.each(name, &mut |f| {
+            requests.push(buff::component_request(f)?);
+            Ok(())
+        })?;
+        self.compile(o, &requests)
+    }
 }
 pub(crate) struct Env {
     pub key: String,

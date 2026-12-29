@@ -18,15 +18,18 @@ use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
 static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
 
+type Loaded = std::result::Result<(Env, Effects), LoadError>;
 /// The managers of an environment without its executors.
-pub(super) fn managers(
-    key: &str,
-    board: &[(&str, V)],
-) -> std::result::Result<(Env, Effects), LoadError> {
-    let mut bb = Blackboard::default();
-    for (key, value) in board {
-        bb.put(key, value.clone());
-    }
+pub(super) fn managers(key: &str, board: &[(&str, V)]) -> Loaded {
+    edited_managers(key, board, |_| {})
+}
+/// With their fields after this `edit`.
+pub(super) fn edited_managers(key: &str, board: &[(&str, V)], edit: impl Fn(&mut Value)) -> Loaded {
+    // Some of them have several entries of a key.
+    let bb = board
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), value.clone()));
+    let bb: Blackboard = bb.collect();
     let mut effects = Effects::default();
     let managers = Log::load(|log| {
         let kind = crate::stage::AssetKind::EnvSystem;
@@ -42,6 +45,11 @@ pub(super) fn managers(
             Some((script, read))
         });
         every(own.map(|(script, read)| {
+            let mut script = crate::stage::prefab::Script {
+                name: script.name.clone(),
+                fields: script.fields.clone(),
+            };
+            edit(&mut script.fields);
             let mut item = script.object(log, file)?;
             let manager = read(&mut item, &mut load)?;
             item.close();
@@ -102,15 +110,10 @@ pub(super) fn node(
     })
 }
 /// Whether the actions of a buff on `id` succeed, and what they write.
-pub(super) fn run(
-    b: &mut B,
-    id: Id,
-    list: &ActionList,
-    board: &[(&str, f32)],
-) -> (bool, Blackboard) {
+pub(super) fn run(b: &mut B, id: Id, list: &ActionList, board: &[(&str, V)]) -> (bool, Blackboard) {
     let mut own = Blackboard::default();
-    for &(key, value) in board {
-        own.put(key, V::Number(value));
+    for (key, value) in board {
+        own.put(key, value.clone());
     }
     let own = b.boards.insert(own);
     let mut s = b.snapshot();
