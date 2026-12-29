@@ -116,6 +116,45 @@ fn cetsyr_copies_the_next_projectile_key_to_the_named_ability() {
 }
 
 #[test]
+fn presaint_uses_the_first_named_attachment_not_the_parent_skill() {
+    let raw = row(
+        "enemy_presaint_multi_attack[calculate]",
+        "ModifyAbilityBlackboard",
+    );
+    let empty = checked_node(raw.clone(), "_abilityOwnerType");
+    let (mut b, id, mut s) = values::with_skill();
+    let attack = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let skill = s.ability.clone().unwrap();
+    let (a, skill_board) = (
+        b.ability(&attack).board.clone(),
+        b.ability(&skill).board.clone(),
+    );
+    assert_ne!(a, skill_board);
+    b.unit_mut(id).attached = vec![attack.clone(), skill.clone()];
+    let name = |b: &mut Battle, ability: &crate::entity::AbilityRef, key: &str| {
+        std::sync::Arc::make_mut(&mut b.ability_mut(ability).meta).name = key.into();
+    };
+    name(&mut b, &attack, "first");
+    name(&mut b, &skill, "second");
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "times", V::Number(3.));
+    assert!(!b.run_actions(&empty, Some(&h), BUFF, &mut s));
+    let mut literal = raw;
+    literal["_abilityName"] = json!("second");
+    let literal = checked_node(literal, "_abilityName");
+    b.write(Some(&h), "ability_name", V::String("first".into()));
+    assert!(b.run_actions(&literal, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&a)).int("times"), Some(3));
+    name(&mut b, &skill, "first");
+    b.write(Some(&h), "times", V::Number(5.));
+    assert!(b.run_actions(&empty, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&a)).int("times"), Some(5));
+    assert!(!b.board(Some(&skill_board)).has("times"));
+}
+
+#[test]
 fn threye_tests_dark_recovery_on_the_damage_recipient_not_the_owner() {
     use crate::engine::{BuffEvent, context::AttackInfo};
     use crate::entity::Element;
