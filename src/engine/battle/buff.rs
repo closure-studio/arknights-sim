@@ -630,7 +630,6 @@ impl BattleController {
     }
 
     /// SetSpShowedBuff 2BC60A0/2BC6150: the advanced overload leaves the countdown untouched.
-    #[allow(dead_code, reason = "W1 190")]
     pub(crate) fn set_sp_showed_buff(
         &mut self,
         id: InstanceId,
