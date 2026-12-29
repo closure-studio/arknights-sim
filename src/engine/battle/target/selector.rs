@@ -437,7 +437,7 @@ impl BattleController {
         let options = own.options.clone()?;
         let ask = Ask {
             options: &options,
-            by: selector,
+            by: Some(selector),
         };
         self.find_in_range(range, at, &ask)
     }
