@@ -464,6 +464,69 @@ struct Count {
     peeling: i32,
 }
 
+#[derive(Debug)]
+struct AttachDerived {
+    source: ActionTargetType,
+    key: String,
+    host: bool,
+    ends: bool,
+    orphan: bool,
+}
+
+pub(in crate::parts) fn attach_derived(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    if n.bool("_loadFromBlackboard")? {
+        return Err(n.reject(
+            "_loadFromBlackboard",
+            Data("require a static parent buff key"),
+        ));
+    }
+    Ok(Box::new(AttachDerived {
+        source: target(n, "_sourceType")?,
+        key: n.string("_buffKey")?.into(),
+        host: n.bool("_attachToSourceHost")?,
+        ends: n.bool("_finishDerivedBuffIfParentFinish")?,
+        orphan: n.bool("_finishDerivedBuffIfNoParent")?,
+    }))
+}
+impl ActionNode for AttachDerived {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(mut id) = b
+            .action_target(s, self.source)
+            .filter(|&id| b.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        if self.host {
+            let Some(host) = b.fetch_host(id) else {
+                return false;
+            };
+            id = host;
+        }
+        let parent = b.enabled_buffs(id, &self.key, By::Anyone).next();
+        if let Some(child) = s.buff {
+            if let Some(parent) = parent {
+                b.derive(child, parent, self.ends);
+            } else if self.orphan {
+                b.mark_finish(child, true);
+            }
+        }
+        true
+    }
+}
+
 pub(super) fn derived(n: &mut Object<'_>) -> Result<Option<bool>> {
     let enabled = n.bool("_isDerivedBuff")?;
     if enabled {
