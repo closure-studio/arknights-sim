@@ -66,6 +66,32 @@ fn real_check_inherits_aura_awake() {
 }
 
 impl Tree {
+    // 2FDBE6C/2FDBF7C allocate per mode. Only one mode is active, so its boxes can be shared if identical.
+    pub(crate) fn shared_boxes(
+        &self,
+        talents: &[crate::entity::TalentSpec],
+        searches: &crate::entity::Searches,
+        ranges: &crate::engine::RangeTable,
+    ) -> bool {
+        use crate::engine::{ObjectPtr, Range};
+        searches
+            .ranges
+            .iter()
+            .filter(|r| self.boxes.contains(&r.path))
+            .all(|r| {
+                let mut boxes = talents
+                    .iter()
+                    .filter(|t| self.paths.contains_key(&t.path))
+                    .map(|t| {
+                        let mut range = Range::new(r.clone(), ObjectPtr::NULL);
+                        range.init(&t.data.range, &t.data.board, ranges);
+                        range.shapes
+                    });
+                boxes
+                    .next()
+                    .is_none_or(|first| boxes.all(|other| first == other))
+            })
+    }
     pub(super) fn read(
         h: &Hierarchy<'_>,
         key: &str,

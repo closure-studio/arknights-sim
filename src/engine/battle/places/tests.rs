@@ -137,6 +137,31 @@ fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
 }
 
 #[test]
+fn a_module_can_share_a_range_only_when_the_modes_load_the_same_boxes() {
+    let mut setup = input(&[("char_213_mostma", 1, (2, 6), 3)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level) = (2, 90);
+    m.module = Some(crate::stage::Module {
+        id: "uniequip_002_mostma".into(),
+        level: 3,
+    });
+    let mut run = Run::load(&DATA.0, "main_01-01", &DATA.1, &setup).unwrap();
+    let op = &mut run.squad[0];
+    let tree = &op.combat.modules[0];
+    let searches = &op.combat.searches;
+    assert!(tree.shared_boxes(&op.talents, searches, &run.ranges));
+    let mut modes: Vec<_> = op
+        .talents
+        .iter_mut()
+        .filter(|t| tree.paths.contains_key(&t.path))
+        .collect();
+    assert_eq!(modes.len(), 2);
+    assert_ne!(modes[0].mode, modes[1].mode);
+    modes[1].data.range.id = Some("b-1".into());
+    assert!(!tree.shared_boxes(&op.talents, searches, &run.ranges));
+}
+
+#[test]
 fn a_module_aura_borrows_places_before_the_next_operator() {
     let mut setup = input(&[
         ("char_325_bison", 30, (3, 4), 1),

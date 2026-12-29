@@ -205,6 +205,34 @@ pub(crate) struct Range {
 }
 
 impl Range {
+    pub(crate) fn new(data: RangeData, owner: ObjectPtr) -> Self {
+        Self {
+            data,
+            projectile: None,
+            owner,
+            origin: None,
+            grids: Arc::default(),
+            listening: false,
+            grid_board: None,
+            shapes: Vec::new(),
+            loaded: None,
+            extend: Fp::from(0),
+        }
+    }
+    pub(crate) fn init(
+        &mut self,
+        options: &RangeOptions,
+        board: &Blackboard,
+        table: &RangeTable,
+    ) -> Arc<dyn RangeClass> {
+        let mut options = options.clone();
+        if let Some(id) = board.text("range_id").filter(|_| self.data.reads_board) {
+            options.id = Some(id.into());
+        }
+        let class = Arc::clone(&self.data.class);
+        class.init(self, &options, table);
+        class
+    }
     pub(crate) fn path(&self) -> i64 {
         self.data.path
     }
@@ -416,18 +444,7 @@ impl BattleController {
         data: RangeData,
         owner: ObjectPtr,
     ) -> RangeRef {
-        self.ranges.insert(Range {
-            data,
-            projectile: None,
-            owner,
-            origin: None,
-            grids: Arc::default(),
-            listening: false,
-            grid_board: None,
-            shapes: Vec::new(),
-            loaded: None,
-            extend: Fp::from(0),
-        })
+        self.ranges.insert(Range::new(data, owner))
     }
 
     /// One of a projectile, which is no unit's and which nothing turns or extends.
@@ -496,12 +513,7 @@ impl BattleController {
     ) {
         let run = Arc::clone(&self.running_game().run);
         let own = self.ranges.get_mut(range);
-        let mut options = options.clone();
-        if let Some(id) = board.text("range_id").filter(|_| own.data.reads_board) {
-            options.id = Some(id.into());
-        }
-        let class = Arc::clone(&own.data.class);
-        class.init(own, &options, &run.ranges);
+        let class = own.init(options, board, &run.ranges);
         self.sync_range_places(range);
         let own = self.ranges.get_mut(range);
         let listen = own.grid_board.is_none();

@@ -305,9 +305,15 @@ impl Talents {
         // _PreprocessEquip 2B6C188/198 processes talents before the trait.
         for part in parts.talents.iter().chain(&parts.trait_ability) {
             prefabs.module_part(log, part)?;
-            combat
-                .modules
-                .push(prefabs.tree(log, AssetKind::Module, &part.key)?);
+            let tree = prefabs.tree(log, AssetKind::Module, &part.key)?;
+            if !tree.shared_boxes(&result.active, &combat.searches, loader.ranges) {
+                return Err(log.refuse(
+                    &part.file,
+                    &part.path,
+                    crate::read::Rule::Scope("require identical module range boxes across modes"),
+                ));
+            }
+            combat.modules.push(tree);
         }
         Ok((result, combat))
     }
