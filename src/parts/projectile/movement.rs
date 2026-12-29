@@ -10,7 +10,7 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
-mod orbit;
+pub(in crate::parts) mod orbit;
 mod start;
 pub(super) use orbit::Orbit;
 pub(super) use start::{Amiya, Bombd};

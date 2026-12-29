@@ -48,6 +48,37 @@ fn volley(b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> Vec<[
 }
 
 #[test]
+fn x68_cetsyr_reads_the_local_transform_back_each_turn() {
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    b.character_mut(id).tile = crate::stage::GridPosition { row: 5, col: 6 };
+    let a = attach(
+        &mut b,
+        id,
+        (Character, "char_4134_cetsyr", REED.2),
+        &[("cnt", 3.), ("range_radius", 1.15), ("dynamic_spd", 30.)],
+    );
+    let before = b.shots();
+    b.cast_start(&a);
+    assert_eq!(volley(&mut b, &a, id).len(), 3);
+    let first = b.shots().into_iter().find(|p| !before.contains(p)).unwrap();
+    let shot = first.lock(&b).unwrap();
+    // 110-p5x-witness.1, uid 21: F1262, F1272 and F1320.
+    let mut tick = 0;
+    for (until, x, y) in [
+        (2, 0x40a0caf2, 0x408c7fc0),
+        (12, 0x40a4a736, 0x4087604e),
+        (60, 0x40c0001c, 0x407666d2),
+    ] {
+        while tick < until {
+            b.common_tick_shot(shot, crate::engine::FIXED_DELTA_TIME_FP);
+            tick += 1;
+        }
+        let [px, py, _] = b.shot(shot).position;
+        assert_eq!((px.to_bits(), py.to_bits()), (x, y), "tick {tick}");
+    }
+}
+
+#[test]
 fn x70_cetsyr_captures_the_key_then_reverses_live_positions_only_for_equal_counts() {
     let next = "projectile_chr_cetsyr_talent_s3";
     let (mut b, id, _) = edited_neighbours(|run| {
