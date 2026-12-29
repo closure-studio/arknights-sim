@@ -1252,6 +1252,62 @@ impl ActionNode for ClearCharacterSp {
     }
 }
 
+/// InterruptCharacterAttack 31D7BD4. InterruptIfNot's result does not gate either cooldown update.
+#[derive(Debug)]
+struct InterruptAttack {
+    who: ActionTargetType,
+    force: bool,
+    reset: bool,
+    clear: bool,
+}
+pub(in crate::parts) fn interrupt_attack(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(InterruptAttack {
+        who: target(o, "_charFrom")?,
+        force: o.bool("_forceUseCharacterAttack")?,
+        reset: o.bool("_resetCD")?,
+        clear: o.bool("_resetAndClearCD")?,
+    }))
+}
+impl ActionNode for InterruptAttack {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.who)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let kind = if !self.force && b.in_combat(id) {
+            Channel::Combat
+        } else {
+            Channel::Attack
+        };
+        let Some(a) = b.channel(id, kind) else {
+            return false;
+        };
+        b.interrupt_ability(&a);
+        if self.reset {
+            b.end_cooldown(&a, crate::entity::FinishReason::Interrupted, true);
+        }
+        if self.clear {
+            b.reset_cooldown(&a, false);
+        }
+        true
+    }
+}
+
 /// SpShowBuff 31C03B4. CheckCharSkillAffecting also reads this display state.
 #[derive(Debug)]
 struct SpShowBuff {

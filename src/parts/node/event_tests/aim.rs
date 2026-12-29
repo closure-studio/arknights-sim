@@ -82,3 +82,41 @@ fn lemuen_turns_the_source_towards_the_mark_without_changing_body_direction() {
     assert_eq!(b.unit(id).face_to, (0., 1.));
     assert_eq!(b.unit(id).direction, direction);
 }
+
+#[test]
+fn lemuen_interrupts_combat_only_while_blocking_and_gnosis_forces_attack() {
+    let stop = node(EFFECT, "InterruptCharacterAttack", "_charFrom");
+    let reset = node("gnosis_s_3", "InterruptCharacterAttack", "_resetCD");
+    let clear = node(
+        "jesca2_s_3[bomb]",
+        "InterruptCharacterAttack",
+        "_resetAndClearCD",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, id, enemy));
+    assert!(!b.run_actions(&stop, None, BUFF, &mut s));
+    s.buff = Some(attach(&mut b, id, id));
+    let attack = b.channel(id, Channel::Attack).unwrap();
+    let combat = b.channel(other, Channel::Attack).unwrap();
+    let mode = b.unit(id).mode;
+    b.unit_mut(id).modes[mode].combat = None;
+    b.hold(id, &[enemy]);
+    assert!(!b.run_actions(&stop, None, BUFF, &mut s));
+    b.ability_mut(&attack).cooldown.make_ready();
+    assert!(b.run_actions(&reset, None, BUFF, &mut s));
+    assert!(!b.ability(&attack).cooldown.ready());
+    assert!(b.run_actions(&clear, None, BUFF, &mut s));
+    assert!(b.ability(&attack).cooldown.ready());
+    b.unit_mut(id).modes[mode].combat = Some(combat.clone());
+    b.interrupt_ability(&combat);
+    b.ability_mut(&combat).cooldown.make_ready();
+    assert!(b.cast_on(&combat, Some(enemy), None, false));
+    assert!(b.run_actions(&stop, None, BUFF, &mut s));
+    assert_eq!(
+        b.ability(&combat).cast.reason,
+        Some(crate::entity::FinishReason::Interrupted)
+    );
+    b.hold(id, &[]);
+    assert!(b.run_actions(&stop, None, BUFF, &mut s));
+}

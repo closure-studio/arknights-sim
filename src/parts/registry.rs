@@ -670,6 +670,7 @@ nodes! {
     ("IfTarget", if_target),
     ("EnemyFallDown", enemy_fall_down),
     ("InstantKill", instant_kill),
+    ("InterruptCharacterAttack", super::node::unit::interrupt_attack),
     ("InterruptCharacterSkill", interrupt_skill),
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
     ("Knockback", |v,s| knockback(v,s,false)),
