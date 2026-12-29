@@ -194,6 +194,9 @@ impl BattleController {
             return self.selector_contains(&selector, at, false);
         }
         let index = usize::try_from(skill.ranges.index).unwrap_or(u.default_mode);
+        if !self.usable_mode(id, index) {
+            return false;
+        }
         if let Some(key) = u.combat.modes.get(index).and_then(|mode| mode.display) {
             return inside(key);
         }
