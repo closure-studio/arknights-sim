@@ -936,6 +936,23 @@ fn leaving_a_wall_moves_the_last_sensor_pair_into_its_hole() {
 }
 
 #[test]
+fn a_teleport_does_not_extend_the_fat_box_by_displacement() {
+    let (mut b, _, [id, _]) = super::super::side_tests::four();
+    let i = b.places.root(id).unwrap().index;
+    for pos in [(2., 2.), (6., 3.)] {
+        b.set_position(id, pos);
+        b.enter_contacts();
+        let w = b.places.stack.order();
+        let leaf = &w.leaves[i];
+        let p = leaf.proxy.unwrap();
+        assert_eq!((p.pose.at[0], p.pose.at[1]), pos);
+        let padded = p.bounds(w.anchor).padded((0., 0.));
+        let fat = leaf.fat.unwrap();
+        assert_eq!((fat.lower, fat.upper), (padded.lower, padded.upper));
+    }
+}
+
+#[test]
 fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
     let (b, [a, b_id], _) = super::super::side_tests::four();
     let mut world = Order::default();

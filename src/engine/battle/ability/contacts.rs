@@ -352,6 +352,50 @@ mod tests {
     }
 
     #[test]
+    fn destroying_loaded_boxes_on_a_range_change_does_not_send_exit() {
+        let (mut b, [owner, other], _, range, _) = scene();
+        let uid = b.instance_uid(other);
+        assert_eq!(held(&b, owner, uid), Some(1));
+        let options = crate::engine::RangeOptions {
+            id: Some("1-1".into()),
+            radius: -1.,
+        };
+        let rows = told(&mut b, uid, |b| b.update_range_options(&range, &options));
+        assert_eq!(b.ranges.get(&range).shapes.len(), 1);
+        assert!(rows.is_empty());
+        assert_eq!(held(&b, owner, uid), Some(1));
+    }
+
+    #[test]
+    fn finish_sees_no_abilities_and_the_mode_does_not_detach_twice() {
+        use crate::engine::{Listener, UnitEvent};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let (mut b, [owner, _], a, ..) = scene();
+        let i = (0..b.unit(owner).talents.len())
+            .find(|&i| b.talent_ability(owner, i).as_ref() == Some(&a))
+            .unwrap();
+        assert!(b.unit(owner).talents[i].spec.mode.is_some());
+        assert!(b.ability(&a).attached);
+        let heard = Arc::new(AtomicBool::new(false));
+        let mark = heard.clone();
+        let listener: Listener = Arc::new(move |b, _| {
+            assert!(b.unit(owner).attached.is_empty());
+            assert!(!b.ability(&a).attached);
+            mark.store(true, Ordering::Relaxed);
+        });
+        b.unit_mut(owner)
+            .events
+            .listen(UnitEvent::Finish, true, &listener);
+        b.suicide(owner, false, true);
+        assert!(heard.load(Ordering::Relaxed));
+        // BasicTalent.Detach would have cleared its owner flag.
+        assert!(b.unit(owner).talents[i].owner);
+    }
+
+    #[test]
     fn changing_boxes_with_the_same_count_exits_and_enters() {
         let (mut b, [owner, other], _, range, _) = scene();
         let uid = b.instance_uid(other);

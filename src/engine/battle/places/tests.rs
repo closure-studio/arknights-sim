@@ -162,6 +162,30 @@ fn a_module_can_share_a_range_only_when_the_modes_load_the_same_boxes() {
 }
 
 #[test]
+fn modules_take_places_before_the_skill_and_return_them_in_forward_order() {
+    // Use a prefab with an enabled circle in each slot to make each allocation observable.
+    let (_, [id, _], _) = super::super::side_tests::four();
+    let tree = crate::stage::prefab::colliders::enemy_tree(SLIME);
+    let mut places = super::Places::default();
+    places.allocate(id, &tree, &[tree.clone(), tree.clone()], Some(&tree));
+    let body = &places.bodies[&id];
+    let first = |o: &super::Object| o.under(0).find_map(|f| f.place).unwrap();
+    let [a, b] = [first(&body.modules[0]), first(&body.modules[1])];
+    let skill = first(body.skill.as_ref().unwrap());
+    assert!(a.index < b.index && b.index < skill.index);
+    places.recycle(id);
+    let released = |p| {
+        places
+            .stack
+            .free
+            .iter()
+            .position(|&slot| slot == p)
+            .unwrap()
+    };
+    assert!(released(skill) < released(a) && released(a) < released(b));
+}
+
+#[test]
 fn a_module_aura_borrows_places_before_the_next_operator() {
     let mut setup = input(&[
         ("char_325_bison", 30, (3, 4), 1),
@@ -178,6 +202,16 @@ fn a_module_aura_borrows_places_before_the_next_operator() {
     let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
     run.initial = run.cap;
     let mut b = start(run);
+    let card = b.find_card(PlayerSide::Default, 1).unwrap();
+    let dummy = b.make_dummy(card);
+    let modules = &b.places.bodies[&dummy].modules;
+    assert_eq!(modules[0].tree.key.as_ref(), "bison_equip_1_3_p2");
+    assert_eq!(modules[1].tree.key.as_ref(), "bison_equip_1_3_p1");
+    let &[talent] = modules[0].tree.talents.as_slice() else {
+        panic!()
+    };
+    assert!(!modules[0].active[talent]);
+    b.release_dummy(dummy);
     run_to(&mut b, 30);
     let first = only(&b);
     let path = b.unit(first).talents[0].spec.path;
