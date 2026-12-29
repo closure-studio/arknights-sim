@@ -38,6 +38,7 @@ pub(crate) trait ShotRow: Fields {
     fn range(&self, name: &'static str) -> Result<Option<RangeData>>;
     /// Those of the component itself.
     fn colliders(&self) -> Result<Colliders>;
+    fn wake_shapes(&self) -> Result<Option<Vec<Shape>>>;
     /// The selector of units, or of `tiles`.
     fn search(&self, name: &'static str, tiles: bool) -> Result<Option<Search>>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
@@ -537,7 +538,8 @@ pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> 
 }
 pub(in crate::parts) fn multi(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let once_reached = r.truth("_hitAfterReached")?;
-    r.hits(Multi { once_reached })
+    let wake = r.wake_shapes()?;
+    r.hits(Multi { once_reached, wake })
 }
 pub(in crate::parts) fn scaled(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let extra = (
