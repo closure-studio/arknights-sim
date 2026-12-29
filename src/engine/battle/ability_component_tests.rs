@@ -1242,7 +1242,7 @@ impl ValidatorClass for AliveBelowFull {
         b.unit(id).hp < b.unit(id).max_hp()
     }
 }
-fn aura_grants() -> aura::Grants {
+pub(super) fn aura_grants() -> aura::Grants {
     let options = OptionsData {
         side: 0,
         any_side: true,

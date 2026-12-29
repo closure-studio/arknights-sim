@@ -44,6 +44,21 @@ impl OptionsData {
     /// Of ActionPurposeMask.
     pub const DAMAGE: u8 = 1;
     pub const HEAL: u8 = 1 << 1;
+
+    /// TargetValidator.VerifyOnlyMotionAndCategory (2B53DB0 → 2BF7D88).
+    pub(crate) fn motion_and_category(&self, battle: &BattleController, id: InstanceId) -> bool {
+        let moves = if battle.on_ground(id) {
+            self.motion.0
+        } else {
+            self.motion.1
+        };
+        let category = if battle.is_enemy(id) {
+            Self::DEFAULT
+        } else {
+            battle.character(id).category
+        };
+        moves && self.category & category != 0
+    }
 }
 
 /// The same for one who searches. A change of its side, or of its motion once it is gone, does not reach it.
@@ -122,17 +137,7 @@ impl TargetOptions {
     /// BattleUtil.VerifyTarget 2BF7D88 and _VerifyAdvanced 2B25538.
     pub(crate) fn verify_any_side(&self, battle: &BattleController, id: InstanceId) -> bool {
         let data = &*self.data;
-        let (walks, flies) = data.motion;
-        let moves = match battle.on_ground(id) {
-            true => walks,
-            false => flies,
-        };
-        let category = if battle.is_enemy(id) {
-            OptionsData::DEFAULT
-        } else {
-            battle.character(id).category
-        };
-        if !moves || data.category & category == 0 {
+        if !data.motion_and_category(battle, id) {
             return false;
         }
         if !data.advanced {
