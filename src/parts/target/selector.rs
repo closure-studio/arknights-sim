@@ -711,6 +711,7 @@ struct Blocked {
     /// with `_allowZeroBlockCntLimit` (2BF911C).
     least: Option<i32>,
     rest: Option<Rest>,
+    sleeping: Option<bool>,
 }
 #[derive(Debug)]
 struct Rest {
@@ -734,12 +735,25 @@ pub(in crate::parts) fn rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass
         buff: f.word("_excludeBuffKey")?,
         flag,
     };
-    read_blocked(f, Some(rest))
+    read_blocked(f, Some(rest), None)
 }
 pub(in crate::parts) fn blocked_or_advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    read_blocked(f, None)
+    read_blocked(f, None, None)
 }
-fn read_blocked(f: &mut dyn Fields, rest: Option<Rest>) -> Result<Arc<dyn SelectorClass>> {
+pub(in crate::parts) fn sleeping_first(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    f.member(
+        "_abnormalComboWithHighPriority",
+        &[("SLEEPING", 0)],
+        Scope("require SLEEPING"),
+    )?;
+    let nearby = f.truth("_selectBlockRadiusSquareWithHighPrior")?;
+    read_blocked(f, None, Some(nearby))
+}
+fn read_blocked(
+    f: &mut dyn Fields,
+    rest: Option<Rest>,
+    sleeping: Option<bool>,
+) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f);
     let limited = f.truth("_limitedMaxTargetNumToBlockedCnt");
     let zero = f.truth("_allowZeroBlockCntLimit");
@@ -748,6 +762,7 @@ fn read_blocked(f: &mut dyn Fields, rest: Option<Rest>) -> Result<Arc<dyn Select
         base: base?,
         least: limited?.then_some(least),
         rest,
+        sleeping,
     }))
 }
 
@@ -779,17 +794,43 @@ impl SelectorClass for Blocked {
         if let Some(least) = self.least {
             most = most.min(battle.block_cnt(owner).max(least) as usize);
         }
+        let limit = if self.sleeping.is_some() {
+            usize::MAX
+        } else {
+            most
+        };
         let blocked = battle.alive(owner).then(|| battle.blocked_by(owner));
         for id in blocked.unwrap_or_default() {
-            if battle.selector(own).taken.len() >= most {
+            if battle.selector(own).taken.len() >= limit {
                 break;
             }
             if self.validates(battle, own, id) {
                 battle.selector_mut(own).taken.push(id);
             }
         }
+        if self.sleeping == Some(true) && battle.is_character(owner) {
+            let mut nearby = battle
+                .tables()
+                .of_type(true)
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    battle.within_block_range(owner, id, 0.)
+                        && battle.on_ground(owner) == battle.on_ground(id)
+                        && super::sort::sleeping(battle, id)
+                })
+                .collect();
+            // 2AC5BB0/67EDD30: the budget counts volume, which is zero for every entry.
+            let by = battle.reference(owner);
+            battle.rank(&mut nearby, sorts(29).unwrap(), &by, usize::MAX);
+            for id in nearby {
+                if self.validates(battle, own, id) {
+                    battle.selector_mut(own).taken.push(id);
+                }
+            }
+        }
         // 2AC66A4.
-        if battle.selector(own).taken.len() < most {
+        if battle.selector(own).taken.len() < limit {
             let mut others = battle.search_range(own, at).unwrap_or_default();
             if self.rest.is_some() {
                 self.post_filter(battle, own, &mut others);
@@ -798,9 +839,13 @@ impl SelectorClass for Blocked {
             }
             battle.selector_mut(own).taken.extend(others);
         }
-        let taken = &mut battle.selector_mut(own).taken;
+        let mut taken = std::mem::take(&mut battle.selector_mut(own).taken);
+        if self.sleeping.is_some() {
+            // 2AC5474: stable across blocked, blockable and ordinary range, before truncation.
+            taken.sort_by_key(|&id| !super::sort::sleeping(battle, id));
+        }
         taken.truncate(most);
-        Some(std::mem::take(taken))
+        Some(taken)
     }
     /// 2AC8AEC: these stable passes apply only to the non-blocked tail.
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {

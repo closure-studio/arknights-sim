@@ -5,6 +5,8 @@ use crate::engine::{
 };
 use crate::entity::{Searches, Targeting};
 
+mod order;
+
 fn targeting() -> Targeting {
     Targeting {
         ability: None,
@@ -33,6 +35,27 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 
 fn enemy(b: &BattleController) -> InstanceId {
     b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0
+}
+
+fn crowd() -> (BattleController, InstanceId, InstanceId, InstanceId) {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let a = enemy(&b);
+    let route = b.cursor(b.main_cursor(a)).route.clone();
+    let c = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    for id in [a, c] {
+        b.release_from_blocker(id);
+        b.set_position(id, b.ability_position(owner));
+        b.update_current_tile(id, false);
+    }
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(2));
+    (b, owner, a, c)
 }
 
 fn mark(b: &mut BattleController, id: InstanceId, key: &str, flags: Vec<Flag>) {
