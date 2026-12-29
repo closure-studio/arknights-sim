@@ -227,6 +227,19 @@ fn an_attack_of_several_hits_can_count_once() {
     refusal(BROWNB, BROWNB.2, "_targetFamilyMask", json!(32));
 }
 
+/// 30BEAC8 has none for AddPassiveBuffs 268BA14, so nothing reads `_buffs`.
+#[test]
+fn a_stacking_talent_gives_no_buffs_as_it_is_attached() {
+    let own = changed(
+        BROWNB,
+        BROWNB.2,
+        &[("_buffs", json!([super::extras::plain("extra")]))],
+    );
+    let (mut b, id, _) = two();
+    attach_of(&own, &mut b, id, BROWNB, &[("max_stack_cnt", 9.)]);
+    assert_eq!(buffs(&b, id, "extra"), 0);
+}
+
 /// 3110AA8: a cast of skchr_texas2_2 starts with `Start_2` and ends with `Idle` from its start, unless its owner cannot
 /// use abilities.
 #[test]

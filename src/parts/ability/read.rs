@@ -868,7 +868,8 @@ fn families(r: &mut Row<'_>, name: &'static str) -> Result<u32> {
 }
 /// BrownbTalent_1
 pub(in crate::parts) fn same_target_stack(r: &mut Row<'_>) -> Result<Class> {
-    passive(r)?;
+    // 30BEB28 returns null.
+    r.ignore(Unused::Native, &["_buffs"]);
     let buff = r.buff("_stackBuff", true)?;
     if buff.group().is_none() {
         let rule = Data("require a buff that others can override");
