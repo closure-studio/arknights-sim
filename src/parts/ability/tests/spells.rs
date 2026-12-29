@@ -7,6 +7,7 @@ use crate::parts::ability::toggle::toggled;
 
 const HSGUMA: (AssetKind, &str, &str) = (Skill, "skchr_hsguma_3", "ChannelingMeleeAttack");
 const XDROCK: (AssetKind, &str, &str) = (Enemy, "enemy_10145_xdrock", "MeleeAttackWithSplashDmg");
+const HEADB: (AssetKind, &str, &str) = (Skill, "skchr_headb2_3", "MultiMeleeAttackWithSplashDmg");
 const SHWAZ: (AssetKind, &str, &str) = (
     Character,
     "char_340_shwaz",
@@ -226,21 +227,53 @@ fn a_splash_hits_all_but_the_input_target() {
     refusal(XDROCK, XDROCK.2, "_splashAtkScale", json!("7f7fffff"));
 }
 
+fn repeated_splash(fields: &[(&str, serde_json::Value)]) -> Shipped {
+    let mut own = changed(HEADB, HEADB.2, fields);
+    // Its template needs the node AddAbilityBlackboard, which has nothing to do with the hits.
+    own.drop(HEADB.0, HEADB.1, "BuffDuringCastingFixed");
+    own
+}
+
+/// 3019D18, 301A6E0: both kinds of splash roll with the float from SetData, even for empty buff lists.
+#[test]
+fn melee_buff_rolls_use_the_assigned_float() {
+    let repeated = repeated_splash(&[]);
+    for (own, from) in [(&*SHIPPED, XDROCK), (&repeated, HEADB)] {
+        for (initial, changed, expected) in [
+            (None, Some(0.5), None),
+            (Some(0.5), Some(1.), Some(0.5)),
+            (Some(0.99999), None, None),
+            (Some(0.99998), None, Some(0.99998)),
+        ] {
+            let (mut b, id, target) = both();
+            let board = initial.map(|p| ("buff_prob", p));
+            let a = attach_of(own, &mut b, id, from, board.as_slice());
+            if let Some(p) = changed {
+                b.assign_ability_board(&a, "buff_prob", BlackboardValue::Number(p));
+            }
+            let start = b.trace().unwrap().len();
+            b.cast_on_target(&a, Some(target), &b.ability_effects(&a));
+            assert_eq!(
+                take_rolls(&mut b, start),
+                expected.as_slice(),
+                "{} {initial:?}",
+                from.2
+            );
+        }
+    }
+}
+
 /// 301E32C, 301E7C4 and 301E03C: skchr_headb2_3 looks before each spell for whom it faces. That one takes the main hit
 /// and the others in reach the splash. Without anyone the attack goes on, unless it needs a target.
 #[test]
 fn a_repeated_splash_looks_for_its_input_target_before_each_hit() {
-    let from = (Skill, "skchr_headb2_3", "MultiMeleeAttackWithSplashDmg");
+    let from = HEADB;
     let start = ("_selectTargetTiming", json!(0));
     let keeps = ("_refreshInputTargetOnCheckSpell", json!(0));
     let needs = ("_allowNoTarget", json!(0));
     let [shipped, at_start, keeps, needs] =
-        [vec![], vec![start.clone()], vec![start, keeps], vec![needs]].map(|fields| {
-            let mut own = changed(from, from.2, &fields);
-            // Its template needs the node AddAbilityBlackboard, which has nothing to do with the hits.
-            own.drop(from.0, from.1, "BuffDuringCastingFixed");
-            own
-        });
+        [vec![], vec![start.clone()], vec![start, keeps], vec![needs]]
+            .map(|fields| repeated_splash(&fields));
     let (main, splash) = ((100, 0x80000), (50, 0x100000));
     // What each of the five hits does to the first enemy, which leaves after two, and to the other, which leaves
     // after four. With `both` the targets of the start stay, and it looks right after a hit, before the first leaves.
