@@ -3,8 +3,8 @@
 use super::hit::BasicAttack;
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
-    action, attack, aura, buff, fallen, group, heal, passive, projectile_aura, steal, tile, toggle,
-    trace, unique, wrapper,
+    action, attack, aura, buff, fallen, funnel, group, heal, passive, projectile_aura, steal, tile,
+    toggle, trace, unique, wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -782,6 +782,21 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
+}
+pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    // Only a MultiFunnelRemoteAttack and its projectiles ask for it (30F6BEC).
+    r.flags(Abilities, &[("_useFunnelSearchNameAsDataKey", 0)]);
+    for key in ["init_atk_scale", "delta_atk_scale", "max_atk_scale"] {
+        r.check_fp_override(key)?;
+    }
+    Ok(Arc::new(funnel::FunnelTrait {
+        first: r.fp_number("_initAtkScale")?,
+        delta: r.fp_number("_deltaAtkScale")?,
+        most: r.fp_number("_maxAtkScale")?,
+        stacks: r.whole("_maxStackCnt")?,
+        volley: r.truth("_normalAttackMultiFunnelsButSingleAbility")?,
+    }))
 }
 pub(in crate::parts) fn fallen(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
@@ -1756,6 +1771,16 @@ pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {
         r,
         Ok(ranged::Waiting),
     )?)))
+}
+pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(funnel::Funnel(shooter(r, Ok(ranged::Plain))?)))
+}
+pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_funnelActions")?;
+    // The counts of a MultiFunnelExtraActiveCntAbility come from AddFunnelAbilityActiveCnt 32FC82C alone,
+    // a node that no part is registered for.
+    r.ignore(Unused::Native, &["_useExtraActiveCntAbility"]);
+    Ok(Arc::new(funnel::Funnels(shooter(r, Ok(ranged::Plain))?)))
 }
 pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(run::Emitter {
