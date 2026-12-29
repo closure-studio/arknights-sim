@@ -162,20 +162,24 @@ impl PeriodicTicker {
             count: period,
         }
     }
-    /// Next 3E6E8CC.
+    /// Reset(true) 3E6E884.
     pub fn restart(&mut self) {
         self.count = self.period;
     }
-    /// Tick 3E6E8AC and, if it is ready then, Next.
-    pub fn due(&mut self) -> bool {
-        if self.count > 0 {
-            self.count -= 1;
-        }
+    /// Next 3E6E8CC: nothing changes while the period runs.
+    pub fn next(&mut self) -> bool {
         let ready = self.count == 0;
         if ready {
             self.restart();
         }
         ready
+    }
+    /// Tick 3E6E8AC and Next.
+    pub fn due(&mut self) -> bool {
+        if self.count > 0 {
+            self.count -= 1;
+        }
+        self.next()
     }
 }
 

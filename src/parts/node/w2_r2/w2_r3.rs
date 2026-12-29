@@ -145,16 +145,25 @@ fn lemuen_trait_detaches_and_reattaches_once() {
 }
 
 #[test]
-fn takila_resets_block_search_only_on_a_character() {
+fn takila_searches_for_blockees_at_once_only_on_a_character() {
     let key = "takila_s_cast";
     let loaded = read(key, Event::BuffStart, &[], |_| {}).unwrap();
     let list = loaded[key].lists[&Event::BuffStart].clone();
     let (mut b, owner, _) = edited_neighbours(|r| r.templates.extend(loaded));
     let mut s = b.snapshot();
     assert!(!b.run_actions(&list, None, BUFF, &mut s));
-    b.unit_mut(owner).block.search = crate::engine::PeriodicTicker::new(4);
+    // One call of two is over.
+    let mut search = crate::engine::PeriodicTicker::waiting(2);
+    assert!(!search.due());
+    b.unit_mut(owner).block.search = search;
+    let from = b.trace().unwrap().len();
     attach(&mut b, owner, owner, key, Blackboard::default());
-    assert!(!b.unit_mut(owner).block.search.due());
+    let rows = &b.trace().unwrap()[from..];
+    let forced =
+        |r: &crate::trace::Record| matches!(r.event, crate::trace::Event::Search { force: 1, .. });
+    assert!(rows.iter().any(forced));
+    // Next 3E6E8CC changes nothing while the period runs.
+    assert!(b.unit_mut(owner).block.search.due());
     reject(key, Event::BuffStart, "_targetType", |l| {
         l[0]["_targetType"] = json!("MISSING")
     });

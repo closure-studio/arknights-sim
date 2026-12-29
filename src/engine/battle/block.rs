@@ -268,12 +268,12 @@ impl BattleController {
             self.search_blockee(id, true);
         }
     }
-    /// BlockManager.SearchBlockee 2BB13B8 once its period is over, which begins anew when it is forced.
+    /// BlockManager.SearchBlockee 2BB13B8 once its period is over. A forced one in between leaves the period as it is.
     pub(crate) fn common_search_blockee(&mut self, id: InstanceId, force: bool) {
         let uid = self.instance_uid(id);
         let search = &mut self.unit_mut(id).block.search;
         if force {
-            search.restart();
+            search.next();
         } else if !search.due() {
             return;
         }
