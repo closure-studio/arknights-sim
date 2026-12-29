@@ -449,6 +449,8 @@ nodes! {
     ("CheckAbnormalResistance", palsy::resistance),
     ("CheckBuffAbnormalResistance", palsy::buff_resistance),
     ("DiceByBuffKeys", palsy::dice),
+    ("CalculateFeverSpShowBuffRemainingProgress", super::node::r3_w3::skill::fever),
+    ("RestartCastSkill", super::node::r3_w3::skill::restart),
     ("CheckCharacterInIdleState", super::node::r3_w3::state::idle),
     ("PlayUnitAnimation", super::node::r3_w3::state::play),
     ("CheckCharSkillAvailable", super::node::r3_w3::state::available),

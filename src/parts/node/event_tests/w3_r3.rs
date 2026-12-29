@@ -3,6 +3,7 @@ use crate::engine::{Attribute, context::AttackInfo};
 use crate::entity::DamageType::{Arts, Physical, Pure};
 
 mod mode;
+mod skill;
 mod state;
 
 fn deployed(key: &str, skill: i32, row: i32) -> (Battle, InstanceId, Snapshot) {

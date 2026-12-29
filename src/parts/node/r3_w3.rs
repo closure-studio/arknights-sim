@@ -9,6 +9,7 @@ use crate::parts::target::Comparison;
 use crate::read::{Object, Result, Rule::Data};
 
 pub(in crate::parts) mod fear;
+pub(in crate::parts) mod skill;
 pub(in crate::parts) mod state;
 
 type Node = Result<Box<dyn ActionNode>>;
