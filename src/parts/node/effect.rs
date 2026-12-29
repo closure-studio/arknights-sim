@@ -20,7 +20,6 @@ pub(in crate::parts) fn replace_pairs(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    use crate::engine::buff_event::Aims;
     let who = target(o, "_target")?;
     let overwrite = o.bool("_isOverwrite")?;
     let pairs = crate::read::every(o.get("_replaceAnimPairs")?.indexed()?.map(|field| {
@@ -42,9 +41,7 @@ pub(in crate::parts) fn replace_pairs(
         Some(i)
     };
     // 33530C0: all possible destinations must be checked against the receiving unit at load.
-    let own =
-        who == Target::BuffOwner || who == Target::Target && site.event.row().aims == Aims::Owner;
-    if !site.to.own || !own {
+    if !site.owns(who) {
         return Err(o.reject(
             "_target",
             Data("require animation changes on the loaded unit"),

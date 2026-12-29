@@ -52,6 +52,7 @@ mod w3_tests;
 
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
+use crate::engine::buff_event::Aims;
 use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, Forces};
 use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag, ProjectileData};
@@ -127,6 +128,13 @@ impl<'t> Site<'_, 't> {
             t: &mut *self.t,
             ..*self
         }
+    }
+    /// Whether `who` names the unit that is being read. The target of a component's own list is whomever its
+    /// ability reaches (315CBF0).
+    fn owns(&self, who: ActionTargetType) -> bool {
+        let aimed = !self.names.is_empty() && self.event.row().aims == Aims::Owner;
+        self.to.own
+            && (who == ActionTargetType::BuffOwner || who == ActionTargetType::Target && aimed)
     }
 }
 

@@ -1,7 +1,6 @@
 //! Nodes that make buffs and end them.
 use super::{BUFF_KEY, BuffKey, Site, Subject, User, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
-use crate::engine::buff_event::Aims;
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, Blackboard, BlackboardValue, BuffId, By, Fp};
 use crate::entity::{ATTRIBUTES, Attribute, BuffData, COMBOS, Operation, Terms};
@@ -976,12 +975,7 @@ fn created_template(
         return Err(node.reject(&field, Data("require a template of this name")));
     }
     let to = Subject {
-        own: site.to.own
-            && match owner {
-                Some(ActionTargetType::BuffOwner) => true,
-                Some(ActionTargetType::Target) => site.event.row().aims == Aims::Owner,
-                _ => false,
-            },
+        own: owner.is_some_and(|owner| site.owns(owner)),
     };
     // One that creates itself is known from here on.
     if !site.names.contains(&(next, to)) {

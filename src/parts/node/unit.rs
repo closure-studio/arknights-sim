@@ -358,7 +358,7 @@ pub(in crate::parts) fn switch_mode(
     // `refuse_mode` checks one from the board, which is only known when the node runs.
     if !default && !from_board {
         if let Ok(mode) = usize::try_from(own) {
-            if site.to.own {
+            if site.owns(target) {
                 site.t.modes.push((index.path, mode));
             } else {
                 site.t

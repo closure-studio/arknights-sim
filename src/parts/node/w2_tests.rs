@@ -87,6 +87,34 @@ pub(super) fn templates(
     })
 }
 
+/// 315CBF0: the target of an event about the owner is the owner, that of a component's own list whomever its
+/// ability reaches. The modes of that unit count, not those of the one that is being read.
+#[test]
+fn a_literal_mode_is_one_of_the_unit_that_the_node_reaches() {
+    let (name, root) = ("glady_s_3[end]", Path::new("data"));
+    let file = root.join("battle/buff_template_data.json");
+    let raw: BTreeMap<String, serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let (buffs, rows, board) = (BuffTable::new(root), BTreeMap::new(), Blackboard::default());
+    let read = |component: bool| {
+        Log::load(|log| {
+            let mut t = Templates::new(NODES, &raw, (&buffs, &rows), (root, &LEVEL_INPUTS));
+            let (file, path) = (&*file, name);
+            let user = User { log, file, path };
+            if component {
+                let list = &raw[name]["eventToActions"]["ON_BUFF_START"];
+                let list = Field::root(log, file, list);
+                t.component_actions(list, &board, user, super::Preprocess::None)?;
+            } else {
+                t.read(&[(name, Subject { own: true })], &board, user)?;
+            }
+            Ok((t.modes.len(), t.recipient_modes.len()))
+        })
+    };
+    assert_eq!(read(false).unwrap(), (1, 0));
+    assert_eq!(read(true).unwrap(), (0, 1));
+}
+
 fn load(
     names: &[&str],
     event: BuffEvent,
