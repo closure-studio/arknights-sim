@@ -1456,6 +1456,14 @@ fn global_aura_rechecks_only_when_the_timer_fires_and_forgets_all_listeners() {
     b.tick_ability(&a, Fp::from(1));
     assert!(!keys(&b, id).contains(&"aura"));
     b.unit_mut(id).hp = hp - Fp::from(1);
+    // 30803D4 takes Update's return value even when isReady is true one frame earlier.
+    let mut fork = b.clone();
+    for _ in 0..60 {
+        fork.tick_ability(&a, crate::engine::FIXED_DELTA_TIME_FP);
+    }
+    assert!(!keys(&fork, id).contains(&"aura"));
+    fork.tick_ability(&a, crate::engine::FIXED_DELTA_TIME_FP);
+    assert!(keys(&fork, id).contains(&"aura"));
     b.tick_ability(&a, Fp::from(1));
     assert!(!keys(&b, id).contains(&"aura"));
     b.tick_ability(&a, Fp::from(1));

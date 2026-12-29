@@ -525,8 +525,7 @@ impl AbilityClass for GlobalAura {
         let Some(timer) = &mut b.ability_mut(a).own.get_mut::<Watching>().timer else {
             return;
         };
-        timer.update(dt);
-        if timer.ready() {
+        if timer.update(dt) {
             timer.restart();
             self.refresh(b, a);
         }
