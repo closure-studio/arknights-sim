@@ -168,23 +168,17 @@ pub(in crate::parts) fn switch_mode(
     let (restart, default, from_board) = (restart?, default?, from_board?);
     let target = target?;
     let own = index.int()?;
-    if !default {
-        use crate::engine::BuffEvent::{BuffFinish, BuffStart, BuffTrigger};
-        let own_unit = site.to.own
-            && (target == ActionTargetType::BuffOwner
-                || target == ActionTargetType::Target
-                    && matches!(site.event, BuffStart | BuffFinish | BuffTrigger));
-        let mode = usize::try_from(own).ok();
-        if from_board || !own_unit {
-            // A mutable board can select any existing mode; the source need not own the buff (31D7234).
-            if from_board || mode.is_some() {
+    // `refuse_mode` checks one from the board, which is only known when the node runs.
+    if !default && !from_board {
+        if let Ok(mode) = usize::try_from(own) {
+            if site.to.own {
+                site.t.modes.push((index.path, mode));
+            } else {
                 site.t
                     .recipient_modes
-                    .entry(if from_board { None } else { mode })
+                    .entry(mode)
                     .or_insert_with(|| (index.file.to_path_buf(), index.path));
             }
-        } else if let Some(mode) = mode {
-            site.t.modes.push((index.path, mode));
         }
     }
     Ok(Box::new(SwitchMode {
