@@ -164,6 +164,8 @@ pub(crate) struct Metadata {
     pub signal: Option<Arc<str>>,
     pub prefix: Arc<str>,
     pub interrupt_on_detach: bool,
+    /// AbilityStandard is the declaring class of _ignoreIfOwnerDead (cs 20337).
+    pub standard: bool,
     pub ignore_dead: bool,
     pub passive_on_dummy: bool,
     pub force_harm: bool,
@@ -312,6 +314,14 @@ pub(crate) struct Ability {
     pub subscriptions: Vec<(UnitEvent, Listener)>,
     pub on_start: Option<Started>,
     pub on_finish: Option<Finished>,
+}
+
+impl Ability {
+    /// 3255744: a standard ability can have an empty list; never reacquire or deduplicate it.
+    #[allow(dead_code, reason = "W1 269")]
+    pub(crate) fn locked_targets(&self) -> Option<&[ObjectPtr]> {
+        self.meta.standard.then_some(&self.cast.targets)
+    }
 }
 
 #[derive(Clone)]

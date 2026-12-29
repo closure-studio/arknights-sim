@@ -171,6 +171,7 @@ pub(super) fn spec(class: impl AbilityClass + 'static) -> AbilitySpec {
             prefix: "".into(),
             signal: None,
             interrupt_on_detach: false,
+            standard: true,
             ignore_dead: false,
             passive_on_dummy: false,
             force_harm: false,
@@ -190,6 +191,18 @@ pub(super) fn install(b: &mut BattleController, id: InstanceId, spec: AbilitySpe
     a
 }
 /// 2689A08
+#[test]
+fn locked_targets_distinguish_an_empty_standard_cast_from_a_nonstandard_one() {
+    let (mut b, id) = owner();
+    let a = install(&mut b, id, spec(animated()));
+    assert_eq!(b.ability(&a).locked_targets(), Some([].as_slice()));
+    let ptr = ObjectPtr::new(&b, id);
+    b.ability_mut(&a).cast.targets.extend([ptr, ptr]);
+    assert_eq!(b.ability(&a).locked_targets(), Some([ptr, ptr].as_slice()));
+    Arc::make_mut(&mut b.ability_mut(&a).meta).standard = false;
+    assert_eq!(b.ability(&a).locked_targets(), None);
+}
+
 #[test]
 fn an_own_signal_stands_behind_the_given_one() {
     let (mut b, id) = owner();

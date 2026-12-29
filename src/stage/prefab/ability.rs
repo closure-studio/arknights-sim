@@ -430,6 +430,7 @@ impl Row<'_, '_, '_> {
             signal: self.raw().word("_overrideSignalId")?.map(Arc::from),
             interrupt_on_detach: self.raw().truth("_interruptAbilityOnDetach")?,
             passive_on_dummy: self.raw().truth("_attachPassiveBuffsOnDummy")?,
+            standard: self.c.data.declares("_ignoreIfOwnerDead"),
             ignore_dead: self.raw().truth("_ignoreIfOwnerDead")?,
             force_harm: self.raw().truth("_forceAsDmgOrHealAbility")?,
             passive: self.passive.clone(),
