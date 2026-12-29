@@ -257,14 +257,28 @@ fn a_buff_puts_another_clip_in_the_place_of_an_attack() {
     let from = (Enemy, "enemy_10022_vtskny", "MeleeAttack");
     let class = "AnimationEmitBehaviour";
     let alone = changed(from, class, &[("_hookAbilityAnim", json!(0))]);
-    for (shipped, mark, clip) in [
-        (&*SHIPPED, "enemy_vtmstr_equip_mark[A]", "Skill"),
-        (&*SHIPPED, "enemy_vtmstr_equip_mark[B]", "Attack"),
-        (&alone, "enemy_vtmstr_equip_mark[A]", "Attack"),
+    let clips = Shipped::clips(from.1);
+    let mut scaled = clips.clone();
+    let rates = &mut Arc::make_mut(&mut scaled).0;
+    Arc::make_mut(rates.get_mut("Attack").unwrap()).speed = 0.5;
+    Arc::make_mut(rates.get_mut("Skill").unwrap()).speed = 1.5;
+    let marked = "enemy_vtmstr_equip_mark[A]";
+    for (shipped, mark, animations, clip, speed) in [
+        (&*SHIPPED, marked, &clips, "Skill", 2.),
+        // 3110F68, 26B8A50: (1 / 0.25) * 0.5 * 1.5.
+        (&*SHIPPED, marked, &scaled, "Skill", 3.),
+        (
+            &*SHIPPED,
+            "enemy_vtmstr_equip_mark[B]",
+            &clips,
+            "Attack",
+            2.,
+        ),
+        (&alone, marked, &clips, "Attack", 2.),
     ] {
         let (mut b, _, target) = two();
         let id = b.enemies().next().unwrap().0;
-        b.unit_mut(id).clips = Shipped::clips(from.1);
+        b.unit_mut(id).clips = animations.clone();
         b.overwrite_raw(id, Attribute::BaseAttackTime, Fp::from(1), true);
         b.overwrite_raw(id, Attribute::AttackSpeed, Fp::from(200), true);
         give(&mut b, id, mark, vec![]);
@@ -272,7 +286,7 @@ fn a_buff_puts_another_clip_in_the_place_of_an_attack() {
         cast(&mut b, &a, target);
         let play = b.unit(id).playback.as_ref().unwrap();
         assert_eq!(play.face.name.as_ref(), clip);
-        assert_eq!(play.speed, 2.);
+        assert_eq!(play.speed, speed);
         frames(&mut b, 9);
         assert_eq!(b.ability(&a).cast.spells, 1);
     }
