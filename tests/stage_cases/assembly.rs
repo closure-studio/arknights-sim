@@ -365,7 +365,8 @@ fn abilities_outside_the_slots_are_listed() {
     assert!(first.ability.path_id != 0);
     assert!(unit.modes[0].unsupported.is_none());
     let error = unit.modes[1].unsupported.as_ref().unwrap().to_string();
-    assert!(error.contains("SimpleTraceTargetAbility"), "{error}");
+    let selector = "_modes[1]._generalAbilities[0]._selector._postFilter: not registered";
+    assert!(error.contains(selector), "{error}");
 
     // A null entry is no ability.
     let unit = enemy("enemy_1032_katar");

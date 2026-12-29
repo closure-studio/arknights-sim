@@ -434,10 +434,8 @@ fn a_form_brings_its_own_kit_and_fights_under_the_id_of_the_operator() {
     assert_eq!(skill, expected);
     let of_module = |board: &Source| matches!(board, Source::Module { module, phase: 2, .. } if module == "uniequip_002_amiya3");
     assert!(own.talents.iter().any(|t| of_module(&t.board.source)));
-    // One of her parts has no class yet. Nothing else keeps her out.
-    let refused = only(Run::load(&MIRROR, ID, &PREFABS, &medic)).to_string();
-    let part = "char_1037_amiya3._commonAbilities[0]_selector.AdvancedSelectorWithAbnormalFlag";
-    assert!(refused.contains(part), "{refused}");
+
+    Run::load(&MIRROR, ID, &PREFABS, &medic).unwrap();
 
     let guard = squad("char_1001_amiya2 2 80 50 5 0 7");
     let root = Root::write(&FIXTURE);
