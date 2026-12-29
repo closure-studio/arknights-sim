@@ -497,21 +497,12 @@ fn a_toggle_can_attach_other_abilities() {
     }
 }
 
-/// The mage's independent range override still prevents loading its projectile.
+/// 2E9E228: the chain of the mage has a range of its own, besides its element damage.
 #[test]
-fn a_chain_with_element_damage_still_checks_the_range() {
-    SHIPPED
-        .ability(Character, "char_306_leizi", "RangedAttack")
-        .unwrap();
-    let why = SHIPPED
-        .ability(Enemy, "enemy_1225_dkmage", "RangedAttack")
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        why.contains("_rangeToLoad") && !why.contains("_elementDamageType"),
-        "{why}"
-    );
+fn chains_with_element_damage_and_an_own_range_load() {
+    for (kind, key) in [(Character, "char_306_leizi"), (Enemy, "enemy_1225_dkmage")] {
+        SHIPPED.ability(kind, key, "RangedAttack").unwrap();
+    }
 }
 
 #[test]
