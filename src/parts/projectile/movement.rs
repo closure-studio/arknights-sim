@@ -4,7 +4,7 @@ use crate::engine::projectile::ProjectilePart;
 use crate::engine::{
     Arg, BattleController, CoroutineId, Fp, InstanceId, Listener, ObjectPtr, UnitEvent,
 };
-use crate::entity::{Aim, MountKind, PartRef, States, rotate};
+use crate::entity::{Aim, MountKind, PartRef, States};
 use crate::math::{DIRECTIONS, EPS};
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
@@ -382,8 +382,8 @@ fn smooth(old: Vec3, new: Vec3, by: Fp, always: bool) -> Vec3 {
 }
 /// LitePhysicsUtil.Rotate 2AACB98 about (0, 0, -1).
 fn turned(v: Vec3, angle: Fp) -> Vec3 {
-    let half = angle.as_float().to_radians() * 0.5;
-    rotate([0., 0., -half.sin(), half.cos()], v)
+    let (sin, cos) = orbit::half_angle(angle.as_float());
+    orbit::rotate_z((-sin, cos), v)
 }
 
 impl Call<'_> {
@@ -1449,6 +1449,12 @@ impl Moving for Bounced {
     fn bounces(&self) -> bool {
         true
     }
+}
+
+#[test]
+fn r3_w3_aigis_spread_at_zero_ratio_rotates_about_negative_z() {
+    let [x, y, _] = turned([1., 0., 0.], Fp::from(-40));
+    assert_eq!((x.to_bits(), y.to_bits()), (0x3f441b7d, 0x3f248dbb));
 }
 
 #[test]
