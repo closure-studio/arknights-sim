@@ -137,7 +137,7 @@ impl Slot<'_, '_> {
         self.value(name).is_some_and(|value| *value == number)
     }
     /// Whether it is an empty string or list, or a null reference.
-    pub(super) fn empty(&self, name: &'static str) -> bool {
+    fn empty(&self, name: &'static str) -> bool {
         self.get(name).is_ok_and(|s| match s.pointer() {
             Ok((_, id)) => id == 0,
             Err(_) => *s.field.value == "" || s.field.array().is_ok_and(|list| list.is_empty()),

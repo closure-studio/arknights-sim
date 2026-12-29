@@ -73,7 +73,8 @@ pub(super) fn behaviour(
     let mut raw = Raw(&path, &c.data);
     common::requests(&path, c, requests, |_, _| {})?;
     // 2A5C410: FeverCommonBehaviour asks it before its skill starts a fever.
-    if c.data.declares("_validator") && !c.data.empty("_validator") {
+    let validator = || c.data.get("_validator").and_then(|v| v.pointer());
+    if c.data.declares("_validator") && !matches!(validator(), Ok((0, 0))) {
         return Err(path.reject("_validator", Skills("require null")));
     }
     let part = match reader {
@@ -449,20 +450,24 @@ fn skill_abilities_of_a_selectable_group_are_referenced() {
 }
 #[test]
 fn what_a_skill_behaviour_cannot_do_is_refused() {
-    let load = |key| {
-        super::shipped::Shipped::sample(key, &[], |file, _, h| {
+    let load = |key, changes: &[(&str, Value)]| {
+        super::shipped::Shipped::sample(key, changes, |file, _, h| {
             SkillPrefab::read(file, h).unwrap().part
         })
     };
-    assert!(load("skill/skchr_tmoris_2").is_ok());
-    for (key, field) in [
-        ("skill/skchr_tmoris_1", "FeverCommonBehaviour._validator"),
+    assert!(load("skill/skchr_tmoris_2", &[]).is_ok());
+    let validator = "FeverCommonBehaviour._validator";
+    let torn = [("_validator", serde_json::json!([]))];
+    for (key, changes, field) in [
+        ("skill/skchr_tmoris_1", &[][..], validator),
+        ("skill/skchr_tmoris_2", &torn, validator),
         (
             "skill/skchr_kalts2_3",
+            &[],
             "Torappu.Battle.Kalts2StatesRecorder",
         ),
     ] {
-        let why = load(key).err().unwrap();
+        let why = load(key, changes).err().unwrap();
         assert!(why.iter().any(|(path, _)| path.ends_with(field)), "{why:?}");
     }
 }

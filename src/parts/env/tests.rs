@@ -136,7 +136,7 @@ fn a_script_of_an_environment_gives_a_buff_without_a_source() {
         });
         let has = |b: &B, by| b.enabled_buffs(id, key, by).next().is_some();
         assert!(run(&mut b, id, &give, &[]).0);
-        assert!(has(&b, By::Anyone) && !has(&b, By::Only(Some(id))));
+        assert!(has(&b, By::Only(None)));
         assert!(b.unit(id).has(Flag::SkillNotActivatable));
         let parent = b.enabled_buffs(id, "test", By::Anyone).next().unwrap();
         b.remove_buff(parent);
