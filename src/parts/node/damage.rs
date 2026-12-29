@@ -132,14 +132,15 @@ impl ActionNode for BleedingReset {
 struct Bleeding {
     damage: String,
     base: String,
-    duration: String,
+    duration: Option<String>,
+    kind: DamageType,
     ignore_sp: bool,
 }
 
 pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
-    if kind != DamageType::Pure {
-        return Err(n.reject("_damageType", Data("require PURE")));
+    if !matches!(kind, DamageType::Pure | DamageType::Element) {
+        return Err(n.reject("_damageType", Data("require PURE or ELEMENT")));
     }
     if attack != BUFF_ATTACK {
         return Err(n.reject("_attackType", Data("require BUFF")));
@@ -147,8 +148,15 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     if n.string("_elementDamageType")? != "NONE" {
         return Err(n.reject("_elementDamageType", Data("require NONE")));
     }
-    if !n.bool("_isIncreasingToCap")? {
-        return Err(n.reject("_isIncreasingToCap", Data("require increasing damage")));
+    let increasing = n.bool("_isIncreasingToCap")?;
+    if !increasing {
+        if kind != DamageType::Element {
+            return Err(n.reject(
+                "_isIncreasingToCap",
+                Data("require increasing PURE or flat ELEMENT damage"),
+            ));
+        }
+        n.ignore(Unused::Native, &["_durationToIncreaseKey"]);
     }
     for flag in ["_isRatioToMaxHp", "_isEnvDamage", "_skipModifierEvent"] {
         if n.bool(flag)? {
@@ -170,7 +178,10 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     Ok(Box::new(Bleeding {
         damage: key("_damageKey")?,
         base: key("_baseDamageKey")?,
-        duration: key("_durationToIncreaseKey")?,
+        duration: increasing
+            .then(|| key("_durationToIncreaseKey"))
+            .transpose()?,
+        kind,
         ignore_sp: n.bool("_ignoreForSp")?,
     }))
 }
@@ -205,17 +216,19 @@ impl ActionNode for Bleeding {
             elapsed = Fp::from(0);
             b.write(board, "dynamic", BlackboardValue::Number(0.));
         }
-        let damage = b.fp(board, &self.damage, 0.);
-        elapsed = elapsed + period;
-        // 4351278 rounds the saved value to float, not the current tick's ratio.
-        b.write(
-            board,
-            "dynamic",
-            BlackboardValue::Number(elapsed.as_float()),
-        );
-        let ratio = (elapsed / b.fp(board, &self.duration, 0.)).clamp(Fp::from(0), Fp::from(1));
-        let atk = (damage * ratio + b.fp(board, &self.base, 0.)) * period;
-        let info = AttackInfo::new(atk, DamageType::Pure, Fp::from(1));
+        let mut damage = b.fp(board, &self.damage, 0.);
+        if let Some(duration) = &self.duration {
+            elapsed = elapsed + period;
+            // 4351278 rounds the saved value to float, not the current tick's ratio.
+            b.write(
+                board,
+                "dynamic",
+                BlackboardValue::Number(elapsed.as_float()),
+            );
+            damage = damage * (elapsed / b.fp(board, duration, 0.)).clamp(Fp::from(0), Fp::from(1));
+        }
+        let atk = (damage + b.fp(board, &self.base, 0.)) * period;
+        let info = AttackInfo::new(atk, self.kind, Fp::from(1));
         let mut hit = b.damage_by_atk(None, target, info, false);
         hit.attack_type = BUFF_ATTACK;
         hit.ignore_for_sp = self.ignore_sp; // 3231F8C–3231F9C.
@@ -226,6 +239,163 @@ impl ActionNode for Bleeding {
             hit.flags |= ENVIRONMENT;
         }
         b.apply_modifier(target, &mut hit, false)
+    }
+}
+
+#[derive(Debug)]
+struct Equalize {
+    source: Target,
+    target: Target,
+    ratio: Option<f32>,
+    skip: bool,
+}
+pub(in crate::parts) fn equalize(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let ratio = if n.bool("_useSourceHpRatio")? {
+        n.ignore(Unused::Native, &["_hpRatio"]);
+        None
+    } else {
+        Some(n.float("_hpRatio")?)
+    };
+    Ok(Box::new(Equalize {
+        source: target(n, "_source")?,
+        target: target(n, "_target")?,
+        ratio,
+        skip: n.bool("_skipModifierEvent")?,
+    }))
+}
+impl ActionNode for Equalize {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((from, to)) = b
+            .action_target(s, self.source)
+            .zip(b.action_target(s, self.target))
+        else {
+            return false;
+        };
+        let ratio = |id| {
+            let u = b.unit(id);
+            (u.hp / u.max_hp()).clamp(Fp::from(0), Fp::from(1))
+        };
+        let wanted = self
+            .ratio
+            .map_or_else(|| ratio(from), |r| b.fp(board, "hp_ratio", r));
+        let mut hp = Modifier::hp(
+            (wanted - ratio(to)) * b.unit(to).max_hp(),
+            ObjectPtr::new(b, to),
+        );
+        hp.source = Some(ObjectPtr::new(b, from));
+        if self.skip {
+            hp.flags |= Modifier::SKIP_MODIFIER_EVENT;
+        }
+        b.apply_modifier(to, &mut hp, false)
+    }
+}
+
+#[derive(Debug)]
+struct Recalculate;
+pub(in crate::parts) fn recalculate(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Recalculate))
+}
+impl ActionNode for Recalculate {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        1
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let old = &s.modifier;
+        if old.is_cancelled() || !old.is_damage() {
+            return false;
+        }
+        let Some(from) = old.source(b).filter(|&id| b.is_character(id)) else {
+            return false;
+        };
+        let Some(to) = old.target.and_then(|t| t.lock(b)) else {
+            return false;
+        };
+        let scale = current_attack(b, from)
+            .and_then(|a| crate::parts::ability::hit::original_scale(b, &a))
+            .unwrap_or(Fp::from(0));
+        let info = AttackInfo::new(b.unit(from).atk(), old.damage.unwrap(), scale);
+        let mut hit = b.damage_by_atk(Some(from), to, info, false);
+        hit.apply_way = old.apply_way;
+        hit.attack_type = old.attack_type;
+        s.modifier = hit;
+        true
+    }
+}
+
+#[derive(Debug)]
+struct MovementDamage {
+    source: Target,
+    target: Target,
+    init: bool,
+    kind: DamageType,
+    attack: u8,
+}
+pub(in crate::parts) fn movement_damage(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let (kind, attack) = damage_fields(n)?;
+    Ok(Box::new(MovementDamage {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        init: n.bool("_isInit")?,
+        kind,
+        attack,
+    }))
+}
+impl ActionNode for MovementDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        1
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(to) = b.action_target(s, self.target).filter(|&id| b.is_enemy(id)) else {
+            return false;
+        };
+        let now = b.enemy(to).travel.distance;
+        let delta = (Fp::from_float(now) - b.fp(board, "dynamic", now)).max(Fp::from(0));
+        let atk = delta * b.fp(board, "value", 1.);
+        b.write(board, "dynamic", BlackboardValue::Number(now));
+        // 3227170: jumps above four tiles advance the baseline but do not hurt.
+        if self.init || delta > Fp::from(4) {
+            return true;
+        }
+        let from = b
+            .action_target(s, self.source)
+            .map(|id| ObjectPtr::new(b, id));
+        let info = AttackInfo::new(atk, self.kind, Fp::from(1));
+        // 3227260: the calculation has no source, the resulting modifier does.
+        let mut calc = info;
+        let value = b.calculate_damage(None, to, &mut calc, false);
+        let mut hit = Modifier::damage(value, &info, from, ObjectPtr::new(b, to));
+        hit.attack_type = self.attack;
+        b.apply_modifier(to, &mut hit, false)
     }
 }
 
@@ -789,21 +959,28 @@ struct AoeHeal {
     exclude: bool,
     scale: String,
     force: bool,
+    effect: Option<(std::sync::Arc<crate::parts::effect::Index>, String)>,
 }
 
-pub(in crate::parts) fn aoe_heal(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    if n.bool("_createEffect")? {
-        return Err(n.reject(
-            "_createEffect",
-            Data("require a heal without an unindexed effect"),
-        ));
-    }
-    n.ignore(Unused::Native, &["_healEffectKey"]);
+pub(in crate::parts) fn aoe_heal(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let effect = if n.bool("_createEffect")? {
+        let fallback = optional_key(n, "_healEffectKey")?.unwrap_or_default();
+        let key = site.board.text("effect").unwrap_or(&fallback);
+        if key.is_empty() {
+            return Err(n.reject("_createEffect", Data("require an indexed heal effect")));
+        }
+        let index = effect_index(n, site, key, "_createEffect")?;
+        Some((index, fallback))
+    } else {
+        n.ignore(Unused::Native, &["_healEffectKey"]);
+        None
+    };
     if n.bool("_useAttackRange")? {
         return Err(n.reject("_useAttackRange", Data("require a named healing range")));
     }
     let sides = &[("ALLY", BattleSide::Ally), ("ENEMY", BattleSide::Enemy)];
     Ok(Box::new(AoeHeal {
+        effect,
         source: target(n, "_sourceType")?,
         target: target(n, "_targetType")?,
         side: one_of(n, "_sourceSideType", sides, Data("require ALLY or ENEMY"))?,
@@ -862,6 +1039,10 @@ impl ActionNode for AoeHeal {
             let amount = b.unit(target).calculate(&info, None);
             let mut heal = Modifier::heal(amount, ptr, ObjectPtr::new(b, id));
             b.apply_modifier(id, &mut heal, self.force);
+            if let Some((index, fallback)) = &self.effect {
+                let key = b.board(board).text("effect").unwrap_or(fallback).to_owned();
+                create_effect(index, b, &key, source, id);
+            }
         }
         true
     }
@@ -1235,6 +1416,51 @@ struct Splash {
     effects: Option<std::sync::Arc<crate::parts::effect::Index>>,
 }
 
+fn effect_index(
+    n: &Object<'_>,
+    site: &Site<'_, '_>,
+    key: &str,
+    field: &str,
+) -> Result<std::sync::Arc<crate::parts::effect::Index>> {
+    let p = site.t.prefabs;
+    let index = p.effects.as_ref().or(p.action_effects.as_ref());
+    if !key.is_empty() && !index.is_some_and(|i| i.knows(key)) {
+        return Err(n.reject(
+            field,
+            Data("require an effect or explicit null in effect_index.json"),
+        ));
+    }
+    Ok(index.cloned().unwrap_or_default())
+}
+fn create_effect(
+    index: &crate::parts::effect::Index,
+    b: &mut BattleController,
+    key: &str,
+    source: Option<crate::engine::InstanceId>,
+    id: crate::engine::InstanceId,
+) {
+    if !key.is_empty() && !index.knows(key) {
+        b.refuse_effect(key.to_owned());
+    } else {
+        index.create(b, key, source, Some(id), false);
+    }
+}
+
+// Character.GetCurrentAttackOrCombatAbility 2B6E310.
+fn current_attack(
+    b: &BattleController,
+    source: crate::engine::InstanceId,
+) -> Option<crate::entity::AbilityRef> {
+    use crate::engine::ability::Channel;
+    if !b.is_character(source) {
+        return None;
+    }
+    b.in_combat(source)
+        .then(|| b.channel(source, Channel::Combat))
+        .flatten()
+        .or_else(|| b.channel(source, Channel::Attack))
+}
+
 pub(in crate::parts) fn splash(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
     let exclude = if n.bool("_excludeTarget")? {
@@ -1244,16 +1470,8 @@ pub(in crate::parts) fn splash(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> N
         None
     };
     let effects = if n.bool("_createEffect")? {
-        let prefabs = site.t.prefabs;
-        let index = prefabs.effects.as_ref().or(prefabs.action_effects.as_ref());
         let key = site.board.text("effect").unwrap_or_default();
-        if !key.is_empty() && !index.is_some_and(|i| i.knows(key)) {
-            return Err(n.reject(
-                "blackboard[effect]",
-                Data("require an effect or explicit null in effect_index.json"),
-            ));
-        }
-        Some(index.cloned().unwrap_or_default())
+        Some(effect_index(n, site, key, "blackboard[effect]")?)
     } else {
         None
     };
@@ -1280,7 +1498,6 @@ impl ActionNode for Splash {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        use crate::engine::ability::Channel;
         use crate::parts::ability::hit::{merge_scale, original_scale};
 
         // 3230D78 / 32317F8: both failure exits bypass the unlock at 3231330.
@@ -1291,16 +1508,8 @@ impl ActionNode for Splash {
         };
         let scale = b.fp(board, &self.scale, 1.);
         let effect = b.board(board).text("effect").unwrap_or_default().to_owned();
-        // Character.GetCurrentAttackOrCombatAbility 2B6E310.
         let current = || {
-            if !b.is_character(source) {
-                return None;
-            }
-            let combat = b
-                .in_combat(source)
-                .then(|| b.channel(source, Channel::Combat))
-                .flatten();
-            let ability = combat.or_else(|| b.channel(source, Channel::Attack))?;
+            let ability = current_attack(b, source)?;
             Some((original_scale(b, &ability)?, b.ability_selector(&ability)?))
         };
         if let Some((original, selector)) = current() {
@@ -1321,11 +1530,7 @@ impl ActionNode for Splash {
                 hit.attack_type = self.attack;
                 b.apply_modifier(id, &mut hit, false);
                 if let Some(index) = &self.effects {
-                    if !effect.is_empty() && !index.knows(&effect) {
-                        b.refuse_effect(effect.clone());
-                    } else {
-                        index.create(b, &effect, Some(source), Some(id), false);
-                    }
+                    create_effect(index, b, &effect, Some(source), id);
                 }
             }
             if self.exclude.is_some() {

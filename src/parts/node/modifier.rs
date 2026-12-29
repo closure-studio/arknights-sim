@@ -345,9 +345,80 @@ impl ActionNode for AtkScaleUp {
     }
 }
 
+pub(super) fn damage_mask(node: &mut Object<'_>) -> Result<Option<u32>> {
+    if node.bool("_filterDamageType")? {
+        Ok(Some(one_of(node, "_damageMask", &MASKS, Data(MASK))?))
+    } else {
+        node.ignore(Unused::Native, &["_damageMask"]);
+        Ok(None)
+    }
+}
+
+#[derive(Debug)]
+struct DistanceScale {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    mask: Option<u32>,
+    ways: u8,
+    min: f32,
+    scale: f32,
+    reverse: bool,
+}
+pub(in crate::parts) fn distance_scale(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(DistanceScale {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        mask: damage_mask(n)?,
+        ways: way_mask(n)?,
+        min: n.float("_minTriggerDistance")?,
+        scale: n.float("_maxScale")?,
+        reverse: n.bool("_reverseDistance")?,
+    }))
+}
+impl ActionNode for DistanceScale {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((from, to)) = b
+            .action_target(s, self.source)
+            .zip(b.action_target(s, self.target))
+        else {
+            return false;
+        };
+        let m = &mut s.modifier;
+        if m.is_cancelled() && m.is_damage()
+            || self.mask.is_some_and(|mask| !within(mask, m.damage))
+            || m.apply_way & !self.ways != 0
+        {
+            return false;
+        }
+        let min = b.fp(board, "min_dist", self.min);
+        let max = b.fp(board, "max_dist", 100.); // MAP_MAX_MAGNITUDE 26860B0
+        let scale = b.fp(board, SCALE, self.scale);
+        let [a, z] = [from, to].map(|id| b.root_position(id));
+        let (x, y) = (a[0] - z[0], a[1] - z[1]);
+        let mut d = Fp::from_float((x * x + y * y).sqrt()).min(max);
+        if self.reverse {
+            d = (max - d).max(Fp::from(0));
+        }
+        m.set_value(m.value() * (Fp::from(1) + scale * (d - min).max(Fp::from(0)) / (max - min)));
+        true
+    }
+}
+
 /// DamageScale 322C0B4.
 #[derive(Debug)]
 struct DamageScale {
+    ep: bool,
+    element: Option<crate::entity::Element>,
     ways: u8,
     modifier: Option<String>,
     /// `_damageMask`, if it filters.
@@ -362,15 +433,26 @@ struct DamageScale {
 
 pub(in crate::parts) fn damage_scale(
     node: &mut Object<'_>,
-    _: &mut Site<'_, '_>,
+    ep: bool,
 ) -> Result<Box<dyn ActionNode>> {
-    let mask = one_of(node, "_damageMask", &MASKS, Data(MASK));
-    let mask = match node.bool("_filterDamageType")? {
-        true => Some(mask?),
-        false => None,
+    let mask = if ep { None } else { damage_mask(node)? };
+    let element = if ep && node.bool("_filterElementType")? {
+        Some(one_of(
+            node,
+            "_elementType",
+            &crate::entity::ELEMENT_NAMES,
+            Data("require an ElementType"),
+        )?)
+    } else {
+        if ep {
+            node.ignore(Unused::Native, &["_elementType"]);
+        }
+        None
     };
     let ways = way_mask(node)?;
-    let modifier = if node.bool("_filterModifierKey")? {
+    let modifier = if ep {
+        None
+    } else if node.bool("_filterModifierKey")? {
         Some(node.get("_modifierKey")?.string()?.to_owned())
     } else {
         node.ignore(Unused::Native, &["_modifierKey"]);
@@ -381,9 +463,15 @@ pub(in crate::parts) fn damage_scale(
     let one_minus = node.bool("_isOneMinus");
     let (key, cached) = (
         optional_key(node, "_customKey"),
-        optional_key(node, "_cachedDeltaValueToBBKey"),
+        if ep {
+            Ok(None)
+        } else {
+            optional_key(node, "_cachedDeltaValueToBBKey")
+        },
     );
     Ok(Box::new(DamageScale {
+        ep,
+        element,
         ways,
         modifier,
         mask,
@@ -408,8 +496,9 @@ impl ActionNode for DamageScale {
     ) -> bool {
         let hit = &mut snapshot.modifier;
         // 322C1DC-1FC: one that is cancelled goes on if it is no damage.
-        let gone = hit.is_cancelled() && hit.is_damage();
+        let gone = hit.is_cancelled() && (self.ep || hit.is_damage());
         if gone
+            || self.element.is_some_and(|kind| hit.element != Some(kind))
             || self.mask.is_some_and(|mask| !within(mask, hit.damage))
             || hit.apply_way & !self.ways != 0
             || self.modifier.as_ref().is_some_and(|key| !hit.has_key(key))
@@ -426,10 +515,16 @@ impl ActionNode for DamageScale {
             // 322C2BC.
             Some(None) => return false,
         };
-        let own = if self.one_minus { ONE_MINUS } else { SCALE };
+        let own = match (self.ep, self.one_minus) {
+            (true, true) => "ep_damage_resistance",
+            (true, false) => "ep_damage_scale",
+            (false, true) => ONE_MINUS,
+            (false, false) => SCALE,
+        };
         let by = battle.fp(board, self.key.as_deref().unwrap_or(own), 1.);
         let (zero, one, count) = (Fp::from(0), Fp::from(1), Fp::from(count));
         let scale = match self.valid {
+            _ if self.ep && self.one_minus => (one - by).max(zero),
             _ if self.one_minus => (one - by * count).max(zero),
             Some(_) => by.max(zero) * count + one,
             None => by,

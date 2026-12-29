@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "w2_r3_damage.rs"]
+mod hits;
+
 #[test]
 fn lemuen_trait_detaches_and_reattaches_once() {
     let key = "lemuen_mode_default";
