@@ -366,6 +366,15 @@ impl BattleController {
         self.selector(selector).class.clone().bound(self, selector);
     }
 
+    /// 2B3A5EC: the selector shares its range's transform, not the position of the query.
+    #[allow(dead_code, reason = "W3 253")]
+    pub(crate) fn selector_position(&self, selector: &SelectorRef) -> Option<Vec2> {
+        let range = self.grid_range(self.selector(selector).range.as_ref()?);
+        let owner = range.owner.lock(self)?;
+        let [x, y, _] = self.through_world(self.range_position(owner, range));
+        Some((x, y))
+    }
+
     /// FindTargets_DISPOSE 2B25D3C from where its unit is.
     pub(crate) fn find_targets(&mut self, selector: &SelectorRef) -> Option<Vec<InstanceId>> {
         let own = self.selectors.get(selector);

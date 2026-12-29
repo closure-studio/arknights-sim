@@ -43,23 +43,25 @@ impl Sort {
     }
 }
 
-/// FilterUtil.WeightedTarget.CompareTo 85EDA84: the lower weight first, in steps of `gap`. Two large
-/// weights compare by whole units and then by the steps of the rest, and one of each as they are.
-fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
-    let floor = |weight: Fp| Fp::from(weight.as_int());
-    let size = |weight: Fp| weight.max(-weight).cmp(&Fp::from(1_000_000));
-    let (a, b) = match (size(a), size(b)) {
-        (Ordering::Less, Ordering::Less) => (floor(a / gap), floor(b / gap)),
-        (Ordering::Greater, Ordering::Greater) if floor(a) == floor(b) => {
-            (floor((a - floor(a)) / gap), floor((b - floor(b)) / gap))
+impl Weights {
+    /// FilterUtil.WeightedTarget.CompareTo 85EDA84: the lower weight first, in steps of `gap`. Two large
+    /// weights compare by whole units and then by the steps of the rest, and one of each as they are.
+    pub(crate) fn compare(a: Fp, b: Fp, gap: Fp) -> Ordering {
+        let floor = |weight: Fp| Fp::from(weight.as_int());
+        let size = |weight: Fp| weight.max(-weight).cmp(&Fp::from(1_000_000));
+        let (a, b) = match (size(a), size(b)) {
+            (Ordering::Less, Ordering::Less) => (floor(a / gap), floor(b / gap)),
+            (Ordering::Greater, Ordering::Greater) if floor(a) == floor(b) => {
+                (floor((a - floor(a)) / gap), floor((b - floor(b)) / gap))
+            }
+            (Ordering::Greater, Ordering::Greater) => (floor(a), floor(b)),
+            _ => (a, b),
+        };
+        if a.near(b) {
+            Ordering::Equal
+        } else {
+            a.cmp(&b)
         }
-        (Ordering::Greater, Ordering::Greater) => (floor(a), floor(b)),
-        _ => (a, b),
-    };
-    if a.near(b) {
-        Ordering::Equal
-    } else {
-        a.cmp(&b)
     }
 }
 
@@ -90,7 +92,7 @@ impl BattleController {
             let uid = self.instance_uid(id);
             let place = queue.iter().position(|(other, other_uid, _)| {
                 let order = own.prior.cmp(&other.prior);
-                let order = order.then_with(|| compare(own.weight, other.weight, gap));
+                let order = order.then_with(|| Weights::compare(own.weight, other.weight, gap));
                 // 27C49B0.
                 order.then_with(|| uid.cmp(other_uid)).is_le()
             });
@@ -107,6 +109,7 @@ mod tests {
 
     #[test]
     fn weights_compare_in_steps_that_depend_on_their_size() {
+        let compare = Weights::compare;
         use Ordering::{Equal, Greater, Less};
         let gap = Fp::from_float(0.1);
         let taunt = Fp::from(100_000_000);

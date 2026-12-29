@@ -30,6 +30,7 @@ struct Grants {
 }
 #[derive(Clone)]
 struct Cell {
+    uid: u32,
     own: States,
     listeners: Vec<Handler>,
     checks: Vec<Handler>,
@@ -49,7 +50,7 @@ fn change(list: &mut Vec<Handler>, h: &Handler, add: bool) {
 impl B {
     pub(super) fn init_cells(&mut self) {
         self.terrain = Tiles::default();
-        for g in self.all_tiles() {
+        for (i, g) in self.all_tiles().enumerate() {
             let t = self.tile(g);
             let current = t
                 .terrain
@@ -61,6 +62,7 @@ impl B {
             self.terrain.cells.insert(
                 g,
                 Cell {
+                    uid: i as u32 + 1,
                     own: States::default(),
                     listeners: vec![],
                     checks: vec![],
@@ -75,6 +77,11 @@ impl B {
         for g in self.all_tiles() {
             self.tile_parts(g, |part, b| part.init(b, g));
         }
+    }
+    /// Tile.Init 2986AB8 / CompareTo 2995B94: option edits do not recreate the tile.
+    #[allow(dead_code, reason = "W3 292/307")]
+    pub(crate) fn tile_uid(&self, g: Grid) -> u32 {
+        self.terrain.cells[&g].uid
     }
     fn live(&mut self, g: Grid) -> &mut Cell {
         self.terrain.cells.get_mut(&g).unwrap()

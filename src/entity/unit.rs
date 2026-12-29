@@ -183,7 +183,7 @@ impl BattleSide {
 pub(crate) struct Kept {
     pub hp: Fp,
     pub es: Fp,
-    pub ep: [Fp; ELEMENTS.len()],
+    pub ep: [Fp; ELEMENTS.len() + 1],
     pub max_es_ratio: Fp,
     pub face_to: Vec2,
     pub direction: u8,
@@ -264,6 +264,8 @@ pub(crate) struct Unit {
     /// First Unity animation to touch each mount's transform chain.
     pub moved: BTreeMap<MountKind, Arc<str>>,
     pub buffs: Buffs,
+    pub sp_showed_buff: Option<BuffId>,
+    pub sp_countdown: bool,
     /// Entity.m_eventPool.
     pub events: EventPool<UnitEvent>,
     /// m_stateMachine.
@@ -560,6 +562,8 @@ impl Unit {
             moved: kept.moved,
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
+            sp_showed_buff: None,
+            sp_countdown: false,
             events: EventPool::default(),
             machine: StateMachine::new(),
             finish_reason: None,
