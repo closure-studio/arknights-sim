@@ -157,6 +157,18 @@ pub(super) struct Order {
     pub extra: Vec<(Toucher, u32, usize, Place)>,
 }
 
+impl crate::engine::BattleController {
+    /// 2A9B254: waking a body that is still awake would restart its sleep timer.
+    pub(crate) fn wake_sleeping_root(&mut self, id: InstanceId) {
+        let Some(rest) = self.places.stack.order().rest.get_mut(&(id, None)) else {
+            return;
+        };
+        if matches!(rest, Rest::StartAsleep) || matches!(rest, Rest::Idle(t) if *t >= 0.5) {
+            *rest = Rest::Idle(0.);
+        }
+    }
+}
+
 impl Order {
     pub fn register(&mut self, id: InstanceId, obj: &Object) {
         for &(child, rest) in &obj.tree.rest {
@@ -251,9 +263,17 @@ impl Order {
         if i >= self.leaves.len() {
             self.leaves.resize_with(i + 1, Leaf::default);
         }
-        // SyncTransforms teleports a moved body, not the children rebuilt relative to it (57DF24).
-        if proxy.target.is_some() && self.leaves[i].proxy.is_some() && self.changed(i, proxy.pose) {
-            self.wake(proxy.body);
+        // 57DFB8–C8: a moved static rigidbody wakes every neighbour, unlike a bodyless fixture.
+        if proxy.body.is_some()
+            && self.leaves[i]
+                .proxy
+                .is_some_and(|p| p.pose.changed(proxy.pose))
+        {
+            if self.stationary(proxy.body) {
+                self.stir(proxy.body);
+            } else {
+                self.wake(proxy.body);
+            }
         }
         let leaf = &mut self.leaves[i];
         if !leaf.seen {
@@ -1014,6 +1034,15 @@ fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
     moved.pose.at[0] = 0.01;
     step(&mut copy, moved);
     assert!(copy.contacts[0].touching);
+    // 57DFC8: a static aura's body, rather than the target's own root, moves.
+    let mut storm = world.clone();
+    storm.rest.insert(range.body.unwrap(), Rest::Static);
+    let mut aura = range;
+    aura.pose.at[0] = 0.01;
+    storm.put(0, root);
+    storm.put(1, aura);
+    storm.collide();
+    assert!(storm.contacts[0].touching);
     world.leaves[0].fat = Some(Bounds {
         lower: (5., 0.),
         upper: (6., 1.),

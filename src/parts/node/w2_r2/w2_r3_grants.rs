@@ -238,6 +238,17 @@ fn hadiya_display_range_rechecks_the_current_target_position() {
             usize::from(inside)
         );
     }
+    let other = read(key, e, &["empty"], |l| {
+        only(l, 1);
+        l[0]["_sourceType"] = json!("SOURCE");
+    })
+    .unwrap();
+    let list = &other[key].lists[&e];
+    for source in [None, Some(enemy)] {
+        s.source = source;
+        assert!(base.run_actions(list, Some(&bb), BUFF, &mut s));
+        assert_eq!(base.enabled_buffs(enemy, "stun", By::Anyone).count(), 0);
+    }
     reject(key, e, "_rangeTargetSideType", |l| {
         only(l, 1);
         l[0]["_rangeTargetSideType"] = json!("ALL");
@@ -289,6 +300,11 @@ fn ltrock_decrements_empty_tiles_and_counts_only_changes() {
             (Some(0), Some(1))
         );
     }
+    b.write(Some(&bb), "count", V::Number(9.));
+    b.write(Some(&bb), "range_id", V::String("missing_range".into()));
+    assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    assert_eq!(b.board(Some(&bb)).int("count"), Some(0));
+    assert_eq!(b.tile_mode(occupied), Some(1));
     reject(key, e, "_operation", |l| {
         only(l, 0);
         l[0]["_operation"] = json!("BAD");

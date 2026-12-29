@@ -483,6 +483,17 @@ impl ShotRow for Row<'_, '_, '_> {
         self.check_place(self.c.owner);
         search::colliders(self.f, self.h, self.c.owner, true, false)
     }
+    /// 2EAF1CC: GetComponents, not GetComponentsInChildren. A circle query can ignore its offset.
+    fn wake_shapes(&self) -> Checked<Option<Vec<Shape>>> {
+        let range = self.beside(self.c, "_rangeToLoad", "Range", modes::is_range)?;
+        if range.is_some_and(|r| r.owner == self.c.owner) {
+            return Ok(None);
+        }
+        self.check_place(self.c.owner);
+        Ok(Some(
+            search::colliders(self.f, self.h, self.c.owner, false, false)?.shapes,
+        ))
+    }
     fn search(&self, name: &'static str, tiles: bool) -> Checked<Option<Search>> {
         let found = self.beside(self.c, name, "TargetSelector", modes::is_selector)?;
         let read = found.map(|c| {

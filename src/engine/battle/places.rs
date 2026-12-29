@@ -270,7 +270,7 @@ pub(in crate::engine) struct Places {
 
 impl Places {
     // 49FC444. Materialize unused preloads lazily: their Awake happened before the scene existed.
-    fn take(&mut self, tree: &Arc<Tree>) -> Object {
+    fn take(&mut self, tree: &Arc<Tree>, only_unbalanced: bool) -> Object {
         let pool = self.pools.entry(tree.key.clone()).or_insert_with(|| Pool {
             unused: tree.preload,
             spare: vec![],
@@ -307,8 +307,10 @@ impl Places {
                 obj.enable(stack, n, false, |_| true);
             }
             obj.set(stack, 0, true);
-            // Unit.OnAllocate 2BCFB5C calls Enemy.OnAwake only once, after activation.
-            obj.solid(stack, false);
+            // Enemy._InitPhysics (2B8CA90) resets only the switchable solid on first activation.
+            if only_unbalanced {
+                obj.solid(stack, false);
+            }
             obj
         };
         for &n in &tree.modes {
@@ -326,19 +328,20 @@ impl Places {
         tree: &Arc<Tree>,
         modules: &[Arc<Tree>],
         skill: Option<&Arc<Tree>>,
+        only_unbalanced: bool,
     ) {
-        let main = self.take(tree);
+        let main = self.take(tree, only_unbalanced);
         // Character._AssignData 2B5FCBC/CF0; OnRecycle 2B68788 reverses these groups.
         let modules = modules
             .iter()
             .enumerate()
             .map(|(i, tree)| {
-                let mut obj = self.take(tree);
+                let mut obj = self.take(tree, false);
                 obj.module = Some(i);
                 obj
             })
             .collect();
-        let skill = skill.map(|s| self.take(s));
+        let skill = skill.map(|s| self.take(s, false));
         self.bodies.insert(
             id,
             Body {
@@ -376,7 +379,7 @@ impl Places {
         a: AbilityRef,
         mode: Option<usize>,
     ) {
-        let mut obj = self.take(tree);
+        let mut obj = self.take(tree, false);
         let body = self.bodies.get_mut(&id).unwrap();
         if let Some(&n) = mode.and_then(|m| body.main.tree.modes.get(m)) {
             obj.set(&mut self.stack, 0, body.main.live(n));

@@ -82,12 +82,11 @@ impl BattleController {
             return;
         }
         self.rewrite_tile(at, origin.clone(), None);
-        if let Some(id) = self
+        // GetTopToken (29970B0) walks the sorted slots forward, before the alive check.
+        let token = self
             .occupants(at)
-            .filter(|&id| self.unit(id).class.token_data().is_some())
-            .last()
-            .filter(|&id| self.alive(id))
-        {
+            .find(|&id| self.unit(id).class.token_data().is_some());
+        if let Some(id) = token.filter(|&id| self.alive(id)) {
             self.write_token_tile(id, at, false);
         }
     }
@@ -234,26 +233,18 @@ impl BattleController {
                 .as_ref()
                 .is_some_and(|t| t.rally)
     }
-    fn restart_main_trigger(&mut self, id: Id) {
-        let attack = self
-            .channel(id, super::ability::Channel::Attack)
-            .filter(|a| self.ability(a).attached);
-        if let Some((t, a)) = self.attack_trigger(id).zip(attack) {
-            self.reset_trigger(&t, &self.targeting(&a));
-        }
-    }
     pub(super) fn change_token_category(&mut self, id: Id, category: i32) {
         self.character_mut(id).category = category;
     }
     /// 2BAD6DC invokes this on a flagged mode change, not on Token.SwitchCategory 2BB9388.
     fn token_category_changed(&mut self, id: Id) {
-        self.restart_main_trigger(id);
+        self.rejoin_auras(id);
         self.retry_globals(id, true);
         self.mode.clone().tile_category_changed(self, id);
     }
     pub(crate) fn rally_dead(&mut self, id: Id) {
         self.emit(BattleEvent::RallypointDead, id, Arg::Nothing);
-        self.mode.clone().tile_rally(self, id, false);
+        self.tile_rally(id, false);
     }
     /// 2BB951C and 3341D30 enter the same service (2B6E854) with different outer work.
     pub(crate) fn rally_reborn(&mut self, id: Id, recover: bool) -> bool {
@@ -263,12 +254,12 @@ impl BattleController {
         if recover {
             self.set_hp(id, self.unit(id).max_hp(), HpSwitches::default());
         } else {
-            self.mode.clone().tile_rally(self, id, false);
+            self.tile_rally(id, false);
         }
-        self.mode.clone().tile_rally(self, id, true);
+        self.tile_rally(id, true);
         self.retry_globals(id, false);
         self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
-        self.restart_main_trigger(id);
+        self.rejoin_auras(id);
         self.grant_deck_buffs(id, true);
         if !recover {
             self.emit(BattleEvent::RallypointlikeSwitch, id, Arg::Nothing);

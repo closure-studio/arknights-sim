@@ -114,9 +114,6 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
     }
     fn drop_item(&self, _: &mut BattleController, _: InstanceId) {}
     fn exclude_from_tile_reset(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
-    fn tile_rally(&self, b: &mut BattleController, id: InstanceId, active: bool) {
-        b.terrain_crossing(b.grid(id), id, active);
-    }
     fn tile_category_changed(&self, _: &mut BattleController, _: InstanceId) {}
     fn tile_change(
         &self,

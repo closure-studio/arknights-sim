@@ -161,6 +161,10 @@ fn enemy_rebirth_resets_samples_before_release_and_only_the_final_death_counts()
         b.board(b.unit(id).buffs.board(uid)).number("distance")
     };
     assert_eq!(measure(&mut b), Some(before.distance));
+    let no_rally: crate::engine::Listener =
+        Arc::new(|_, _| panic!("ordinary rebirth is not a rally"));
+    b.events
+        .listen(BattleEvent::RallypointReborn, false, &no_rally);
     let counts = b.game().unwrap().counts();
     grant(&mut b, id, false);
     b.suicide(id, false, false);

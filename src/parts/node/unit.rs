@@ -2,14 +2,44 @@
 use super::{ABILITY, MODE, Site, one_of, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{
-    Arg, BattleController, BattleEvent, Forces, Fp, Reason, UnitEvent, ability::Channel,
-};
+use crate::engine::{Arg, BattleController, Forces, Fp, Reason, UnitEvent, ability::Channel};
 use crate::entity::{AbilityRef, BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
 use crate::read::Rule::{Abilities, Data};
 use crate::read::{Fields, Object, Result, Unused};
 use crate::stage::map::MotionMode;
+
+/// CheckManhattanDistance 32EA514, GridPosition.manhattan 4155B54.
+#[derive(Debug)]
+struct Manhattan(i32, i32);
+
+pub(in crate::parts) fn manhattan(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Manhattan(n.int("_minDist")?, n.int("_maxDist")?)))
+}
+
+impl ActionNode for Manhattan {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((from, to)) = s.source.zip(s.target) else {
+            return false;
+        };
+        let (a, z) = (b.grid(from), b.grid(to));
+        let d = a.row.abs_diff(z.row).wrapping_add(a.col.abs_diff(z.col)) as i32;
+        d >= self.0 && (self.1 < 0 || d <= self.1)
+    }
+}
 
 #[derive(Debug)]
 pub(in crate::parts) enum CharacterAction {
@@ -1179,10 +1209,7 @@ impl ActionNode for OnRallyPointLikeReborn {
         let Some(id) = battle.operator(snapshot, self.target) else {
             return false;
         };
-        battle.rejoin_auras(id);
-        // 3341D6C.
-        battle.emit(BattleEvent::RallypointlikeSwitch, id, Arg::Nothing);
-        true
+        battle.rally_reborn(id, false)
     }
 }
 
