@@ -692,8 +692,8 @@ impl Animations {
                     Data("require a single positive finite duration per face"),
                 ));
             }
-            // 26B8C74 sets even a zero-length pose before returning its time. It cannot time an ability.
-            clip.duration = time.filter(|&t| t > 0. || self.skip_zero_frame.contains_key(name));
+            // 26B24FC–2510: FindAnimation makes even a zero-length pose playable, not a timer.
+            clip.duration = time;
             if self.local_spine {
                 for event in row[2].as_array().into_iter().flatten() {
                     clip.event(file, &event[0], &event[1]);
