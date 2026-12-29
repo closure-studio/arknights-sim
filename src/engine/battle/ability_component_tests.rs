@@ -1100,7 +1100,8 @@ fn mode_and_replacement_use_the_live_attachment_order_and_clamp_only_the_remaind
         *check.lock().unwrap() = true;
         b.set_direction(id, (direction + 1) % 4);
     });
-    b.events.listen(BattleEvent::RangeChanged, false, &cb);
+    // Only the notification from the mode itself should turn the unit, not the turn back.
+    b.events.listen(BattleEvent::RangeChanged, true, &cb);
     assert!(b.switch_ability_mode(id, index, false, false, false));
     assert!(*seen.lock().unwrap());
     assert_eq!(b.unit(id).direction, direction);

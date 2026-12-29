@@ -893,6 +893,28 @@ fn selector_excludes_until_the_explicit_clear() {
 }
 
 #[test]
+fn body_turns_announce_the_range_before_the_character_direction() {
+    use crate::engine::BattleEvent::{CharacterDirectionChanged, RangeChanged};
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    for (event, n) in [(RangeChanged, 42), (CharacterDirectionChanged, 61)] {
+        let seen = events.clone();
+        let listen: crate::engine::Listener = Arc::new(move |_, (who, _)| {
+            if who == Some(id) {
+                seen.lock().unwrap().push(n);
+            }
+        });
+        b.events.listen(event, false, &listen);
+    }
+    let dir = (b.unit(id).direction + 1) % 4;
+    b.set_direction(id, dir);
+    b.set_direction(id, dir);
+    assert_eq!(*events.lock().unwrap(), [42, 61]);
+    b.set_body_and_face_direction(id, crate::math::DIRECTIONS[dir as usize], true);
+    assert_eq!(*events.lock().unwrap(), [42, 61, 42, 61]);
+}
+
+#[test]
 fn direction_rebuilds_world_grids_only_for_the_owner() {
     let (mut b, id, [other, ..]) = field([(5., 4.), (5., 3.5)]);
     let mut finder = Finder::all("DminonS3Range", json!({"_includeAnchorItself":true}));
@@ -1084,7 +1106,18 @@ fn borrowed_geometry_preserves_the_callers_options() {
     assert!(!first.is_empty());
     assert_eq!(first, b.attack_range_tiles(owner, false));
     b.set_direction(owner, 1);
-    assert_eq!(b.unit(owner).attack_tiles, [None, None]);
+    // 29CD1CC reads both lists synchronously. A circle covers the same cells after a turn.
+    let row = b
+        .attack_ranges()
+        .iter()
+        .find(|row| row.id == owner)
+        .unwrap();
+    assert_eq!(row.current, first);
+    assert_eq!(row.origin, first);
+    assert_eq!(
+        b.unit(owner).attack_tiles,
+        [Some(first.clone()), Some(first)]
+    );
 }
 
 #[test]

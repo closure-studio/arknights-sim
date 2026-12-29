@@ -87,15 +87,42 @@ impl BattleController {
 
     /// The setter 27B0660: the buffs of the unit hear of a change before it and after it.
     pub(crate) fn set_direction(&mut self, id: InstanceId, direction: u8) {
-        if self.unit(id).direction == direction {
-            return;
+        self.set_body_direction(id, direction, false);
+    }
+
+    /// 27B69A8: forcing the same direction repeats the virtual notification, not the buff setter.
+    pub(crate) fn set_body_direction(
+        &mut self,
+        id: InstanceId,
+        direction: u8,
+        force: bool,
+    ) -> bool {
+        if self.unit(id).direction != direction {
+            self.raise(BuffEvent::BeforeDirectionChange, id, Layer::default());
+            self.unit_mut(id).direction = direction;
+            self.moved_colliders(id);
+            self.raise(BuffEvent::DirectionChanged, id, Layer::default());
+        } else if !force {
+            return false;
         }
-        self.raise(BuffEvent::BeforeDirectionChange, id, Layer::default());
-        self.unit_mut(id).direction = direction;
-        self.moved_colliders(id);
-        self.unit_mut(id).attack_tiles = [None, None];
-        self.raise(BuffEvent::DirectionChanged, id, Layer::default());
+        // 27C4214 → 2BCF0E0 → 27C4314, before Character.OnDirectionChanged emits 61.
+        if self.borned(id) && self.instance_uid(id) != 0 {
+            self.range_changed(id);
+        }
         self.direction_changed(id);
+        true
+    }
+
+    /// 2B87A74/27B6C8C: the enemy's body policy sees the previous face.
+    #[allow(dead_code, reason = "W1 275")]
+    pub(crate) fn set_body_and_face_direction(&mut self, id: InstanceId, to: Vec2, force: bool) {
+        let dir = if self.is_enemy(id) {
+            self.enemy(id).body_direction(to)
+        } else {
+            crate::entity::parse_direction(to, 0.)
+        };
+        self.set_body_direction(id, dir, force);
+        self.face_to(id, to, force, false);
     }
 
     /// PlayAnimationInternal 26A62DC-63F4 for an animation that the back does not have, if that shows
