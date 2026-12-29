@@ -50,8 +50,9 @@ fn state(b: &B) -> &Gems {
 fn gem(b: &B, at: Grid) -> Id {
     state(b).gems.get(&at).unwrap().enemy.lock(b).unwrap()
 }
+type Near = (Vec<Grid>, Vec<Grid>);
 /// The tiles of each area, and of its patches the clear gems and the polluted ones next to them.
-fn areas(b: &B) -> Vec<(Vec<Grid>, Vec<(Vec<Grid>, Vec<Grid>)>)> {
+fn areas(b: &B) -> Vec<(Vec<Grid>, Vec<Near>)> {
     let patch = |own: &Patch| (own.clear.clone(), own.near.clone());
     let each = state(b).areas.iter();
     let each = each.map(|(_, own)| (own.tiles.clone(), own.patches.iter().map(patch).collect()));
