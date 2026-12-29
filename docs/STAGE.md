@@ -53,7 +53,7 @@ done
 
 ## 支持集和加载失败
 
-**自动切换。** 默认模式和 `SwitchMode` 节点的字面目标在加载时检查。黑板选出的模式、开关技能和复活指定的模式在切换时检查。`SwitchMode` 指定的模式不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
+**自动切换。** 默认模式和单位切换自己的 `SwitchMode` 字面目标在加载时检查。切换别的单位、黑板选出的模式、开关技能和复活指定的模式在切换时检查；技能范围和节点按模式号读的范围、黑板在读取时检查。`SwitchMode` 指定的模式不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
 
 **单位动作特效。** 有全局 `effect_index.json` 时只用它；否则仅 `CreateEffect` 可用 [actions/effect_index.json](../prefab_data/actions/effect_index.json)，不用于地块、弹道或监听器。覆盖目录中的同类索引整份替换，不合并。`_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../tools/prefab-export/README.md#单位动作特效)。
 
