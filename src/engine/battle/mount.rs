@@ -2,7 +2,6 @@
 use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
 use crate::entity::{Aim, MountKind, MountSample, MountTrack};
-use crate::stage::GridPosition;
 
 impl BattleController {
     /// Entity.mapPositionV3.
@@ -152,28 +151,6 @@ impl BattleController {
         let (a, b) = self.stage().map.anchor();
         self.shot_mut(id).position = [x - a, y - b, z];
         self.moved_colliders(id);
-    }
-
-    /// Tile.mapPositionV3.
-    pub(crate) fn tile_point(&self, tile: GridPosition) -> [f32; 3] {
-        let game = self.game().expect("units exist only in a game");
-        let (x, y) = tile.center();
-        if !self.on_map(tile) {
-            return [x, y, 0.];
-        }
-        let cell = self.tile(tile);
-        [
-            x,
-            y,
-            cell.overlap_height.map_or(
-                if cell.highland {
-                    -game.run.highland
-                } else {
-                    0.
-                },
-                |h| -h,
-            ),
-        ]
     }
 
     /// A vanished target permits a cached position; an unreadable one does not.
