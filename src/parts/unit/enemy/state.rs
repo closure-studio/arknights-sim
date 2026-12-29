@@ -147,6 +147,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B95894.
         EnemyState::Palsy => {
             if battle.unit(id).has(Flag::Palsying) {
+                // Stop 2B959B0.
+                battle.unit_mut(id).playback = None;
                 battle.raise(BuffEvent::TriggerPalsy, id, Layer::default());
             } else {
                 battle.request_state(id, StateMachine::DEFAULT);
@@ -161,6 +163,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         EnemyState::Levitate => {
             battle.release_block(id);
             battle.give_flags(id, Provider::State, flags(state), true);
+            // 2B96DD0: no event of an attack that it breaks off comes any more.
+            battle.play_state_clip(id, "Idle", false);
             let up = battle.unit(id).attributes.flags.has(Flag::Levitate);
             tell(battle, id, UnitEvent::Levitate(up));
             battle.raise(BuffEvent::EnterLevitateState, id, Layer::default());
@@ -221,6 +225,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         EnemyState::FallDown => {
             battle.reset_physics(id);
             battle.release_block(id);
+            // Stop 2B98B28.
+            battle.unit_mut(id).playback = None;
         }
         // 2B99970. Its object is off once the graphic has faded.
         EnemyState::Disappear => {

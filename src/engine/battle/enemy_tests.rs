@@ -847,8 +847,12 @@ fn a_palsied_enemy_that_comes_down_first_walks() {
         b.end_buff(id, up.uid);
         run_for(&mut b, 1);
         let first = state(&b, id);
+        let walks = b.unit(id).playback.is_some();
         run_for(&mut b, 1);
         assert_eq!([first, state(&b, id)], states);
+        // Stop 2B959B0. There is no Stun clip.
+        let plays = [walks, b.unit(id).playback.is_some()];
+        assert_eq!(plays, [flag == Flag::Palsying, false]);
         let shakes = if flag == Flag::Palsying {
             " TriggerPalsy"
         } else {
@@ -1371,7 +1375,10 @@ fn a_hole_takes_who_walks_onto_it() {
         !falls.fall_down(id, at(3, 2), MotionMode::Walk),
         "it is not there"
     );
+    falls.play_state_clip(id, "Attack", false).unwrap();
     falls.request_state(id, EnemyState::FallDown as i32);
+    // Stop 2B98B28.
+    assert!(falls.unit(id).playback.is_none());
     for next in 1..=16 {
         falls.request_state(id, next);
         assert_eq!(state(&falls, id), EnemyState::FallDown, "{next}");

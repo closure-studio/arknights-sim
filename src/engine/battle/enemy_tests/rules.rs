@@ -227,12 +227,21 @@ fn a_lift_is_told_as_its_state_begins_and_ends() {
         let events = &mut b.unit_mut(id).events;
         events.listen(UnitEvent::Levitate(on), false, &hears);
     }
+    let plays = |b: &BattleController, key: &str| {
+        let unit = b.unit(id);
+        let clip = unit.playback.as_ref().map(|p| &p.clip);
+        clip.is_some_and(|clip| Arc::ptr_eq(clip, &unit.clips.0[key]))
+    };
+    b.play_state_clip(id, "Attack", false).unwrap();
     let up = give(&mut b, id, "up", &[Flag::Levitate]).unwrap();
     // Neither the flag nor a second one of it says anything.
     let more = give(&mut b, id, "more", &[Flag::ForceLevitate, Flag::Levitate]).unwrap();
     assert_eq!(log.take(), "");
+    assert!(plays(&b, "Attack"));
     run_for(&mut b, 1);
     assert_eq!(log.take(), "true EnterLevitateState");
+    // 2B96DD0: the events of the clip that it breaks off do not come.
+    assert!(plays(&b, "Idle"));
     b.end_buff(id, up.uid);
     run_for(&mut b, 1);
     assert_eq!(log.take(), "");
