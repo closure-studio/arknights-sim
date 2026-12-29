@@ -994,6 +994,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("BldskTalent_1", Ability(ability::fallen)),
     ("StealAttributeAbility", Ability(ability::steal)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
+    (
+        "AroundTargetRangedAttack",
+        Scaled(ability::around::around, "atk_scale"),
+    ),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     (
         "RangedAttackWithControllProjectile",
