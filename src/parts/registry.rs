@@ -313,6 +313,7 @@ nodes! {
         "CheckTargetSkillDurationType" => duration,
         "CheckUnitInRebornState" => in_reborn,
         "ForceEnterSkillOverloadProgress" => overload,
+        "ForceHideSkillRangeToShow" => hide_range,
         "LockCharacterSkillProgress" => lock,
         "MarkCurrentHpRatio" => mark,
         "ModifyCharacterSkillAbilityBlackboard" => modify_board,

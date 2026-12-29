@@ -189,6 +189,7 @@ impl Talents {
                 *id = reach(id.as_deref(), -1.)?.id.map(|v| v.to_string());
             }
             let state = SkillState {
+                hide_range: part.hide_range, // CastSkill.AssignData 2A627C8
                 maximum: board
                     .int("skill_max_trigger_time")
                     .unwrap_or(fields.maximum),

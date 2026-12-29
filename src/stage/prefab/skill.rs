@@ -23,6 +23,7 @@ pub(crate) struct SkillPart {
     pub class: Arc<dyn SkillClass>,
     pub fields: Arc<SkillFields>,
     pub(in crate::stage) trigger: Option<TriggerPrefab>,
+    pub(in crate::stage) hide_range: bool,
     pub(in crate::stage) display: Option<(i64, crate::engine::RangeData)>,
     pub main: i64,
     pub other_roots: Vec<i64>,
@@ -194,6 +195,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     } else {
         Vec::new()
     };
+    let hide_range = flag("_hideRangeToShow")?;
     let fields = SkillFields {
         requires_token: flag("_onlyAvailableWhenTokenValid")?,
         counter: counter.is_some(),
@@ -221,6 +223,8 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         no_target: flag("_allowNoTarget")?,
         like_attack: flag("_shouldCastLikeAttack")?,
         cast: d.declares("_isRemoteControlled"),
+        force_show_range: flag("_forceToShowRange")?,
+        use_base_range: flag("_forceUseBaseShowRange")?,
         remote: flag("_isRemoteControlled")?,
         skip_sp: flag("_skipSpCheckInSkillState")?,
         protect: flag("_uninterruptibleOnAbilityPredelay")?,
@@ -376,6 +380,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     Ok(SkillPart {
         class,
         fields: Arc::new(fields),
+        hide_range,
         trigger,
         display,
         main: main.id,
