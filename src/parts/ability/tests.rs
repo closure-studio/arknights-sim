@@ -25,6 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 mod casts;
 mod checks;
 mod extras;
+mod funnels;
 mod spells;
 mod steals;
 
@@ -61,11 +62,12 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "projectile_on_killed",
         "steal_attr_target",
         "switch_mode_restart_fsm",
+        "whitw2_t[try_silenced]",
         "yato2_t1_mag_dmg",
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 10], "{:?}", log.failures());
+    assert_eq!(failed, [false; 11], "{:?}", log.failures());
     read
 });
 

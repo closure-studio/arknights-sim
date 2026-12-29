@@ -953,6 +953,19 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "MultiRangedAttack",
         Scaled(ability::multi_ranged, "atk_scale"),
     ),
+    (
+        "MultiFunnelExtraActiveCntAbility",
+        Ability(ability::passive),
+    ),
+    (
+        "MultiFunnelNormalAttack",
+        Scaled(ability::funnel, "atk_scale"),
+    ),
+    (
+        "MultiFunnelsNormalAttack",
+        Scaled(ability::funnels, "atk_scale"),
+    ),
+    ("MultiFunnelTrait", Ability(ability::funnel_trait)),
     ("PassiveAttachmentAbility", Ability(ability::attachment)),
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),

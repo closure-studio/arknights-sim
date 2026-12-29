@@ -253,6 +253,22 @@ fn shipped_component_readers() {
             -3714856342256237814,
         ),
         ("MultiMeleeAttack", "enemy_10027_vtsk", 8561928419525538706),
+        (
+            "MultiFunnelExtraActiveCntAbility",
+            "char_1038_whitw2",
+            -4441046347458117315,
+        ),
+        (
+            "MultiFunnelNormalAttack",
+            "char_4054_malist",
+            4490310067924651580,
+        ),
+        (
+            "MultiFunnelsNormalAttack",
+            "char_1038_whitw2",
+            1782122181183635773,
+        ),
+        ("MultiFunnelTrait", "char_4054_malist", -7822346840377504196),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
             "NoPreOneshotAnimation",
@@ -512,6 +528,15 @@ fn shipped_component_readers() {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(classes, expected);
+        } else if name == "MultiFunnelsNormalAttack" {
+            let refusal = result.unwrap_err();
+            let mut classes = refusal.failures().iter().map(|e| match e {
+                crate::read::Failure::Unregistered { class, .. } => class.as_str(),
+                _ => panic!("{e}"),
+            });
+            // One beside each funnel.
+            let emitter = "Torappu.Battle.Abilities.FunnelEffectEmitter";
+            assert!(classes.all(|class| class == emitter), "{refusal}");
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(
