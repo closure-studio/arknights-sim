@@ -166,8 +166,8 @@ fn nodes_ask_and_change_the_water_under_a_unit() {
         assert_eq!(run(&mut b, id, &inside, &[]).0, on);
         assert_eq!(run(&mut b, id, &water, &[]).0, on);
         assert_eq!(run(&mut b, id, &above, &[]).0, on);
-        assert!(!run(&mut b, id, &above, &[("value", 40.)]).0);
-        assert_eq!(run(&mut b, id, &above, &[("value", 39.)]).0, on);
+        assert!(!run(&mut b, id, &above, &[("value", V::Number(40.))]).0);
+        assert_eq!(run(&mut b, id, &above, &[("value", V::Number(39.))]).0, on);
     }
     b.pollute_area(HERE, 20);
     for (tile, ratio, value) in [
@@ -183,8 +183,8 @@ fn nodes_ask_and_change_the_water_under_a_unit() {
         );
         assert_eq!(run(&mut b, wall, &list, &[]).1.number("dynamic"), Some(-1.));
     }
-    assert!(run(&mut b, road, &area, &[("value", 60.)]).0);
-    assert!(!run(&mut b, road, &area, &[("value", 61.)]).0);
+    assert!(run(&mut b, road, &area, &[("value", V::Number(60.))]).0);
+    assert!(!run(&mut b, road, &area, &[("value", V::Number(61.))]).0);
     // The area of the road reaches 0: it is still water, and no longer polluted.
     let clean = node(
         "enemy_dhzts_reborn_drink",
@@ -192,9 +192,9 @@ fn nodes_ask_and_change_the_water_under_a_unit() {
         &[],
     )
     .unwrap();
-    assert!(run(&mut b, wall, &clean, &[("value", -100.)]).0);
+    assert!(run(&mut b, wall, &clean, &[("value", V::Number(-100.))]).0);
     assert!(run(&mut b, road, &inside, &[]).0);
-    assert!(run(&mut b, road, &clean, &[("value", -100.)]).0);
+    assert!(run(&mut b, road, &clean, &[("value", V::Number(-100.))]).0);
     assert!(!run(&mut b, road, &inside, &[]).0);
     assert!(run(&mut b, road, &water, &[]).0);
     // Without the environment there is nothing to ask.
@@ -217,9 +217,14 @@ fn what_dies_beside_the_water_pollutes_each_area_once() {
     let near = node("enemy_dhnzzh_passive_hit", "Act31SideAddAreaPollute", &[]).unwrap();
     let own = node("enemy_dhele_enhance_addpv", "Act31SideAddAreaPollute", &[]).unwrap();
     for (id, list, board, by) in [
-        (road, &near, &[("value", 3.)][..], 3),
-        (wall, &near, &[("value", 3.)], 3),
-        (wall, &near, &[("value", 3.), ("range_radius", 0.5)], 0),
+        (road, &near, &[("value", V::Number(3.))][..], 3),
+        (wall, &near, &[("value", V::Number(3.))], 3),
+        (
+            wall,
+            &near,
+            &[("value", V::Number(3.)), ("range_radius", V::Number(0.5))],
+            0,
+        ),
         (road, &own, &[], 5),
         (wall, &own, &[], 0),
     ] {

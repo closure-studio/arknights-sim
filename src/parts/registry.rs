@@ -52,6 +52,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("EmitGameEventManager", env::events),
     ("UnitBornFinishManager", env::births),
     ("PollutedAreaManager", env::pollute::pollution),
+    ("Act29SideManager", env::music::music),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -387,6 +388,8 @@ nodes! {
     ("TriggerEnvSystem",super::node::level::trigger_env),
     ("CreateNoSourceBuff", super::node::envs::no_source),
     ("IsRallyPoint", super::node::envs::rally_point),
+    ("Act29SideCheckCurrentAudioType", super::node::envs::music_is),
+    ("Act29SideSwitchCurretnAudioType", super::node::envs::switch_music),
     ("Act31SideAddAreaPollute", super::node::envs::pollute),
     ("Act31SideAssignAreaPolluteValueToBB", super::node::envs::assign_pollution),
     ("Act31SideCheckInPolluteArea", super::node::envs::in_pollution),

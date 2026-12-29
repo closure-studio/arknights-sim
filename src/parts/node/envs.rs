@@ -8,6 +8,7 @@ use crate::engine::{
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::BuffData;
+use crate::parts::env::music::{Mood, Switch};
 use crate::parts::env::pollute::POLLUTED;
 use crate::parts::target::Comparison;
 use crate::read::{Object, Result, Rule::Data};
@@ -76,6 +77,88 @@ impl ActionNode for RallyPoint {
         s: &mut Snapshot,
     ) -> bool {
         b.action_target(s, self.0).is_some_and(|id| b.is_rally(id))
+    }
+}
+
+/// Act29SideCheckCurrentAudioType 3332A74
+#[derive(Debug)]
+struct MusicIs(String, Mood);
+pub(in crate::parts) fn music_is(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = o.string("_evnSysKey")?.into();
+    let moods = [
+        ("None", Mood::None),
+        ("Enthusiastic", Mood::Enthusiastic),
+        ("Depressed", Mood::Depressed),
+    ];
+    let mood = super::one_of(o, "_audioType", &moods, Data("require an AudioType"))?;
+    Ok(Box::new(MusicIs(key, mood)))
+}
+impl ActionNode for MusicIs {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        b.mood(&self.0) == Some(self.1)
+    }
+}
+
+/// Act29SideSwitchCurretnAudioType 3332D1C
+#[derive(Debug)]
+struct SwitchMusic {
+    key: String,
+    /// The entry of the board that names the mood.
+    from: String,
+    mutes: bool,
+    opposite: bool,
+    by_boss: bool,
+    first: bool,
+}
+pub(in crate::parts) fn switch_music(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(SwitchMusic {
+        key: o.string("_evnSysKey")?.into(),
+        from: o.string("_typeKey")?.into(),
+        mutes: o.bool("_muteAudio")?,
+        opposite: o.bool("_switchToOposite")?,
+        by_boss: o.bool("_isTriggeredByBoss")?,
+        first: o.bool("_isFirstTime")?,
+    }))
+}
+impl ActionNode for SwitchMusic {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        let board = b.board(board);
+        let time = Fp::from_float(board.number("duration").unwrap_or(0.));
+        let named = match board.text(&self.from) {
+            Some("enthusiastic") => Mood::Enthusiastic,
+            Some("depressed") => Mood::Depressed,
+            _ => Mood::None,
+        };
+        let change = match (self.mutes, self.opposite, self.by_boss) {
+            (true, ..) => Switch::Mute,
+            (_, true, false) => Switch::Turn,
+            (_, opposite, _) => Switch::Boss {
+                mood: (!opposite).then_some(named),
+                first: self.first && !opposite,
+                time,
+            },
+        };
+        b.change_mood(&self.key, change)
     }
 }
 
