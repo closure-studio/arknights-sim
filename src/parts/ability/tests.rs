@@ -25,6 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 mod around;
 mod casts;
 mod checks;
+mod conditional;
 mod emitters;
 mod extras;
 mod funnels;
