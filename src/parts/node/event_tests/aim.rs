@@ -20,6 +20,11 @@ fn attack_buff(b: &mut Battle, id: InstanceId, s: &mut Snapshot) -> AbilityRef {
 #[test]
 fn lemuen_overwrites_the_buff_attack_but_swire_merges_with_the_original_scale() {
     let reset = node(AIM, "ResetAbilityAtkScale", "_overwriteAtkScale");
+    let restore = node(
+        "orchd2_t_2[use_power]",
+        "ResetAbilityAtkScale",
+        "_defaultAtkScale",
+    );
     let named = node("swire2_skill_3", "ResetAbilityAtkScale", "_abilityName");
     let (mut b, id, mut s) = values::with_skill();
     let h = b.boards.insert(Blackboard::default());
@@ -38,10 +43,13 @@ fn lemuen_overwrites_the_buff_attack_but_swire_merges_with_the_original_scale() 
     b.write(Some(&h), "atk_scale", V::Number(2.));
     assert!(b.run_actions(&named, Some(&h), BUFF, &mut s));
     assert_eq!(b.hit_state(&hit).scale, original * Fp::from(2));
+    b.scale_attack(&a, Fp::from(3), true);
+    assert!(b.run_actions(&restore, Some(&h), BUFF, &mut s));
+    assert_eq!(b.hit_state(&hit).scale, original);
 }
 
 #[test]
-fn lemuen_checks_every_live_target_against_current_scale_and_exact_defence() {
+fn lemuen_checks_even_dead_targets_against_current_scale_and_exact_defence() {
     let mut raw = row(AIM, "CheckAbilityDamageDeadly");
     let physical = checked_node(raw.clone(), "_damageType");
     raw["_damageType"] = json!("MAGICAL");
@@ -67,6 +75,9 @@ fn lemuen_checks_every_live_target_against_current_scale_and_exact_defence() {
     b.unit_mut(other).hp = Fp::from(1);
     b.unit_mut(other).overwrite(Attribute::Def, Fp::from(201));
     assert!(!b.run_actions(&physical, None, BUFF, &mut s));
+    b.unit_mut(other).hp = Fp::from(0);
+    b.unit_mut(other).overwrite(Attribute::Def, Fp::from(200));
+    assert!(b.run_actions(&physical, None, BUFF, &mut s));
 }
 
 #[test]
@@ -75,6 +86,7 @@ fn lemuen_turns_the_source_towards_the_mark_without_changing_body_direction() {
     let (mut b, id, other, mut s) = owner();
     let direction = b.unit(id).direction;
     b.unit_mut(id).fixed = true;
+    assert!(b.run_actions(&face, None, BUFF, &mut s)); // The self buff needs no turn.
     s.buff = None;
     assert!(!b.run_actions(&face, None, BUFF, &mut s));
     s.buff = Some(attach(&mut b, other, id));
@@ -151,10 +163,25 @@ fn a_line_requires_an_indexed_dynamic_emitter_not_just_an_effect() {
         error.contains("effect_index.json") && error.contains("_effectKey"),
         "{error}"
     );
+
+    // 321436C: the gem's whitelist replaces the trail with common_empty, which has no emitter.
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let run =
+        crate::stage::Run::load(&data, "act35side_07", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let (gem, _) = b
+        .enemies()
+        .find(|(_, e)| e.prefab_key() == "enemy_10009_sggem")
+        .unwrap();
+    let source = moving_enemy(&mut b);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, gem, source));
+    assert!(!b.run_actions(&line, None, BUFF, &mut s));
 }
 
 #[test]
-fn lemuen_marks_only_live_cast_targets_and_ends_the_marks_with_the_parent() {
+fn lemuen_marks_cast_targets_even_at_zero_hp_and_ends_the_marks_with_the_parent() {
     let mut bad = row(AIM, "CreateBuffToCastedTargets");
     bad["_buffSource"] = json!("MISSING");
     let error = load(json!([bad])).unwrap_err().to_string();
@@ -182,6 +209,8 @@ fn lemuen_marks_only_live_cast_targets_and_ends_the_marks_with_the_parent() {
         ObjectPtr::new(&b, enemy),
     ];
     b.ability_mut(&a).cast.targets = targets;
+    b.unit_mut(enemy).hp = Fp::from(0);
+    assert!(!b.alive(enemy));
     give(&mut b, &mut s);
     b.write(Some(&h), "marker", V::Number(8.));
     for target in [other, enemy] {
