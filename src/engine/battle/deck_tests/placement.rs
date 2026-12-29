@@ -611,7 +611,8 @@ fn host_lookup_and_the_attack_snapshot_have_different_lifetimes() {
         vec![],
     );
     assert_eq!(by_link.found(&b, host), [token]);
-    assert_eq!(by_link.found(&b, token), [host]);
+    assert!(by_link.found(&b, token).is_empty());
+    assert_eq!(b.fetch_host(token), Some(host));
     let original = b
         .card(b.card_of(host).unwrap())
         .snapshot
