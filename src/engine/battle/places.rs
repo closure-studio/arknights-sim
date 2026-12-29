@@ -148,7 +148,14 @@ impl Object {
         }
     }
     // FetchCollidersByRangeId 2A942E8. Unchanged boxes survive both assignment and recycling.
-    fn load(&mut self, stack: &mut Stack, path: i64, id: Option<&Arc<str>>, count: usize) {
+    fn load(
+        &mut self,
+        stack: &mut Stack,
+        owner: InstanceId,
+        path: i64,
+        id: Option<&Arc<str>>,
+        count: usize,
+    ) {
         let node = self.tree.paths[&path];
         if self.tree.lite.contains(&path) {
             self.enable(stack, node, false, |c| c.kind == Collider::Circle);
@@ -169,6 +176,10 @@ impl Object {
         }
         self.enable(stack, node, false, |_| true);
         let live = self.live(node);
+        // FetchCollidersByRangeId 2A94550: the setters on new live boxes rebuild them.
+        if live && count > 0 {
+            stack.order.stir(Some((owner, self.tree.nodes[node].body)));
+        }
         for _ in 0..count {
             let mut c = Fixture {
                 kind: Collider::Box,
@@ -299,9 +310,15 @@ impl Places {
                 dynamics: vec![],
             },
         );
+        for obj in self.bodies[&id].objects() {
+            self.stack.order.register(id, &obj.tree);
+        }
     }
     pub(in crate::engine) fn recycle(&mut self, id: InstanceId) {
         if let Some(body) = self.bodies.remove(&id) {
+            for obj in body.objects() {
+                self.stack.order.unregister(id, &obj.tree);
+            }
             if let Some(skill) = body.skill {
                 self.give(skill);
             }
@@ -326,6 +343,7 @@ impl Places {
         if let Some(&n) = mode.and_then(|m| body.main.tree.modes.get(m)) {
             obj.set(&mut self.stack, 0, body.main.live(n));
         }
+        self.stack.order.register(id, tree);
         body.dynamics.push((a, mode, obj));
     }
     pub(super) fn remove_dynamic(&mut self, id: InstanceId, a: &AbilityRef) {
@@ -334,6 +352,7 @@ impl Places {
         };
         if let Some(i) = body.dynamics.iter().position(|d| &d.0 == a) {
             let (_, _, obj) = body.dynamics.remove(i);
+            self.stack.order.unregister(id, &obj.tree);
             self.give(obj);
         }
     }
@@ -387,7 +406,7 @@ impl Places {
     }
     pub(super) fn load(&mut self, id: InstanceId, path: i64, key: Option<&Arc<str>>, count: usize) {
         if let Some(obj) = self.bodies.get_mut(&id).and_then(|b| b.object(path)) {
-            obj.load(&mut self.stack, path, key, count);
+            obj.load(&mut self.stack, id, path, key, count);
         }
     }
     pub(super) fn aura(&mut self, id: InstanceId, path: i64, on: bool) {

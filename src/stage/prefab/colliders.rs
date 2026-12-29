@@ -22,8 +22,16 @@ pub(crate) struct Node {
     pub colliders: Vec<(i64, Collider, bool)>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Rest {
+    Static,
+    StartAsleep,
+    Idle(f32),
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Tree {
+    pub rest: Vec<(Option<i64>, Rest)>,
     pub key: Arc<str>,
     pub preload: u8,
     pub nodes: Vec<Node>,
@@ -87,7 +95,21 @@ impl Tree {
                         kind,
                         AssetKind::Character | AssetKind::Token | AssetKind::Enemy
                     );
-                bodies[c.owner] = Some(((!root).then_some(c.id), r.simulated));
+                let id = (!root).then_some(c.id);
+                bodies[c.owner] = Some((id, r.simulated));
+                // 57DCD8; DoAttach 30701B8 sets an aura's own moving body to NeverSleep.
+                let aura = h
+                    .components
+                    .values()
+                    .any(|a| a.owner == c.owner && a.data.declares("_ignoreOwnerFakeDeath"));
+                let rest = match (r.kind, r.sleeping) {
+                    (2, _) => Rest::Static,
+                    (_, 0) => continue,
+                    _ if aura => continue,
+                    (_, 2) => Rest::StartAsleep,
+                    _ => Rest::Idle(0.),
+                };
+                tree.rest.push((id, rest));
             }
         }
         for i in 1..bodies.len() {

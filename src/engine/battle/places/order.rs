@@ -3,8 +3,10 @@ use super::Place;
 use crate::engine::{InstanceId, ObjectPtr, Shape};
 use crate::entity::{Bounds, SKIN, Toucher, layers_meet};
 use crate::math::{EPS, Vec2, within};
+use crate::stage::prefab::colliders::{Rest, Tree};
 use std::collections::HashMap;
 
+type BodyId = (InstanceId, Option<i64>);
 type Key = [usize; 2];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,7 +34,7 @@ pub(super) struct Proxy {
     pub shape: Shape,
     pub layer: i32,
     // None is the static ground. A child rigidbody is distinct from its unit.
-    pub body: Option<(InstanceId, Option<i64>)>,
+    pub body: Option<BodyId>,
     pub target: Option<ObjectPtr>,
 }
 
@@ -133,6 +135,7 @@ struct Pair {
 pub(super) struct Order {
     pub anchor: Vec2,
     leaves: Vec<Leaf>,
+    rest: HashMap<BodyId, Rest>,
     contacts: Vec<Contact>,
     serial: u64,
     pairs: Vec<Pair>,
@@ -143,12 +146,60 @@ pub(super) struct Order {
 }
 
 impl Order {
+    pub fn register(&mut self, id: InstanceId, tree: &Tree) {
+        for &(child, rest) in &tree.rest {
+            self.rest.insert((id, child), rest);
+        }
+    }
+    pub fn unregister(&mut self, id: InstanceId, tree: &Tree) {
+        for &(child, _) in &tree.rest {
+            self.rest.remove(&(id, child));
+        }
+    }
+    fn bodies(&self, key: Key) -> [Option<BodyId>; 2] {
+        key.map(|i| self.leaves[i].proxy.unwrap().body)
+    }
+    fn stationary(&self, body: Option<BodyId>) -> bool {
+        body.is_none_or(|b| matches!(self.rest.get(&b), Some(Rest::Static)))
+    }
+    fn awake(&self, key: Key) -> bool {
+        self.bodies(key)
+            .into_iter()
+            .flatten()
+            .any(|b| match self.rest.get(&b) {
+                None => true,
+                Some(Rest::Idle(t)) => *t < 0.5,
+                _ => false,
+            })
+    }
+    fn wake(&mut self, body: Option<BodyId>) {
+        if let Some(Rest::Idle(t)) = body.and_then(|b| self.rest.get_mut(&b)) {
+            *t = 0.;
+        }
+    }
+    // 56F904/56F8C4: rebuilding one fixture wakes the neighbours of the entire body.
+    pub fn stir(&mut self, body: Option<BodyId>) {
+        for i in 0..self.contacts.len() {
+            let [a, b] = self.bodies(self.contacts[i].key);
+            if a == body {
+                self.wake(b);
+            }
+            if b == body {
+                self.wake(a);
+            }
+        }
+        self.wake(body);
+    }
     pub fn created(&mut self) {
         self.new_fixture = true;
     }
     pub fn put(&mut self, i: usize, mut proxy: Proxy) {
         if i >= self.leaves.len() {
             self.leaves.resize_with(i + 1, Leaf::default);
+        }
+        // SyncTransforms teleports a moved body, not the children rebuilt relative to it (57DF24).
+        if proxy.target.is_some() && self.leaves[i].proxy.is_some() && self.changed(i, proxy.pose) {
+            self.wake(proxy.body);
         }
         let leaf = &mut self.leaves[i];
         if !leaf.seen {
@@ -195,7 +246,7 @@ impl Order {
         self.leaves
             .get(i)
             .and_then(|l| l.proxy)
-            .is_some_and(|p| p.pose.changed(pose))
+            .is_none_or(|p| p.pose.changed(pose))
     }
     fn notify(&mut self, key: Key, change: Change) {
         for [a, b] in [key, [key[1], key[0]]] {
@@ -280,10 +331,11 @@ impl Order {
             _ => true,
         };
         if changed {
-            self.rebuild(i);
+            self.rebuild(i, old.body);
         }
     }
-    pub fn rebuild(&mut self, i: usize) {
+    pub fn rebuild(&mut self, i: usize, body: Option<BodyId>) {
+        self.stir(body);
         if self.leaves.get(i).is_some_and(|l| l.fat.is_some()) {
             self.unlink(i);
             self.leaves[i].fat = None;
@@ -322,7 +374,11 @@ impl Order {
                 let (Some(q), Some(g)) = (b.proxy, b.fat) else {
                     continue;
                 };
-                if p.body == q.body || !f.overlaps(&g) || !layers_meet(p.layer, q.layer) {
+                if p.body == q.body
+                    || !f.overlaps(&g)
+                    || !layers_meet(p.layer, q.layer)
+                    || self.stationary(p.body) && self.stationary(q.body)
+                {
                     continue;
                 }
                 let key = [i.min(j), i.max(j)];
@@ -333,6 +389,12 @@ impl Order {
         }
         found.sort_unstable();
         for key in found {
+            // AddPair 58DA94: a sensor on a static body wakes its partner.
+            let [a, b] = self.bodies(key);
+            if self.stationary(a) || self.stationary(b) {
+                self.wake(a);
+                self.wake(b);
+            }
             for i in key {
                 self.leaves[i].edges.push(self.contacts.len());
             }
@@ -372,6 +434,10 @@ impl Order {
         }
         let mut i = 0;
         while i < self.contacts.len() {
+            if !self.awake(self.contacts[i].key) {
+                i += 1;
+                continue;
+            }
             let [a, b] = self.contacts[i].key;
             if !self.leaves[a]
                 .fat
@@ -411,13 +477,23 @@ impl Order {
             }
         }
     }
-    pub fn finish(&mut self) {
+    pub fn finish(&mut self, dt: f32) {
+        // 58E24C: sensors do not join islands. The fixed f32 step reaches 0.5 on tick 16.
+        for rest in self.rest.values_mut() {
+            match rest {
+                Rest::Idle(t) if *t < 0.5 => *t += dt,
+                Rest::StartAsleep => *rest = Rest::Idle(0.5),
+                _ => {}
+            }
+        }
         self.append();
         // 58FEB0: the world list is newest first, independent of holes in the contact array.
         let mut world: Vec<_> = (0..self.contacts.len()).collect();
         world.sort_unstable_by_key(|&i| std::cmp::Reverse(self.contacts[i].serial));
         for i in world {
-            self.update(i);
+            if self.awake(self.contacts[i].key) {
+                self.update(i);
+            }
         }
         // 56F020: process the record that filled an exit's hole before advancing.
         let mut i = 0;
@@ -430,7 +506,7 @@ impl Order {
             if !touch {
                 self.exit(i, true);
             } else {
-                if !enter {
+                if !enter && self.awake(key) {
                     self.notify(key, Change::Stay);
                 }
                 i += 1;
@@ -588,6 +664,62 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
 }
 
 #[test]
+fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
+    let (b, [a, b_id], _) = super::super::side_tests::four();
+    let mut world = Order::default();
+    for id in [a, b_id] {
+        world.register(id, &b.places.bodies[&id].main.tree);
+    }
+    let root = Proxy {
+        pose: Pose {
+            at: [0.; 3],
+            facing: (1., 0.),
+            tilt: 1.,
+        },
+        shape: Shape::Circle {
+            center: (0., 0.),
+            radius: 0.1,
+        },
+        layer: 10,
+        body: Some((a, None)),
+        target: Some(ObjectPtr::new(&b, a)),
+    };
+    let range = Proxy {
+        body: Some((b_id, None)),
+        layer: 12,
+        target: None,
+        ..root
+    };
+    let step = |w: &mut Order, p| {
+        w.put(0, p);
+        w.put(1, range);
+        w.collide();
+        w.finish(crate::engine::FIXED_DELTA_TIME_FP.as_float());
+    };
+    for _ in 0..16 {
+        world.finish(crate::engine::FIXED_DELTA_TIME_FP.as_float());
+    }
+    world.created();
+    step(&mut world, root);
+    assert!(!world.contacts[0].touching);
+    assert!(world.pairs.is_empty());
+    let mut copy = world.clone();
+    let mut moved = root;
+    moved.pose.at[0] = 0.01;
+    step(&mut copy, moved);
+    assert!(copy.contacts[0].touching);
+    world.leaves[0].fat = Some(Bounds {
+        lower: (5., 0.),
+        upper: (6., 1.),
+    });
+    step(&mut world, root);
+    assert_eq!(world.contacts.len(), 1);
+    world.stir(range.body);
+    step(&mut world, root);
+    assert!(world.contacts.is_empty());
+}
+
+#[test]
 fn contacts_and_pairs_fill_their_own_holes() {
     let (_, id) = super::super::ability_component_tests::owner();
     let mut world = Order::default();
@@ -619,7 +751,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
         // A layer match on the same body never becomes a contact.
         w.put(4, Proxy { layer: 12, ..root });
         w.collide();
-        w.finish();
+        w.finish(0.);
         w.pairs.iter().map(|p| p.key[1]).collect::<Vec<_>>()
     };
     world.created();
@@ -627,7 +759,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
     assert_eq!(world.contacts.len(), 3);
     // Leave the first fat AABB: the last contact moves into its slot before Begin.
     assert_eq!(step(&mut world, [1., 0., 0.]), [3, 2]);
-    world.rebuild(3);
+    world.rebuild(3, Some((id, Some(2))));
     assert!(!world.pairs[0].touching);
     assert_eq!(step(&mut world, [0.; 3]), [3, 2, 1]);
     assert_eq!(

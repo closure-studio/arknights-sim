@@ -84,7 +84,7 @@ impl BattleController {
                 let order = &mut self.places.stack.order;
                 for (p, _, _) in self.places.bodies[&id].main.live_fixtures(0) {
                     if order.changed(p.index, pose) {
-                        order.rebuild(p.index);
+                        order.rebuild(p.index, None);
                     }
                 }
             } else {
@@ -95,7 +95,7 @@ impl BattleController {
                     let order = &mut self.places.stack.order;
                     for (p, node, _) in self.places.bodies[&id].fixtures(path) {
                         if node.body.is_none() && order.turned(p.index, pose) {
-                            order.rebuild(p.index);
+                            order.rebuild(p.index, Some((id, None)));
                         }
                     }
                 }
@@ -115,9 +115,12 @@ impl BattleController {
         // 2AB0548/5B8: the query moves to z=0. Restoring it before Step finds no contacts to destroy.
         if let Some(body) = self.places.bodies.get(&id) {
             // A body on the range itself moves with the query; one above it does not.
-            for (p, _, on_parent) in body.fixtures(range.path()) {
+            for (p, node, on_parent) in body.fixtures(range.path()) {
                 if on_parent {
-                    self.places.stack.order.rebuild(p.index);
+                    self.places
+                        .stack
+                        .order
+                        .rebuild(p.index, Some((id, node.body)));
                 }
             }
         }
@@ -280,14 +283,14 @@ impl BattleController {
         order.collide();
         self.places.stack.order = order;
     }
-    pub(in crate::engine::battle) fn finish_colliders(&mut self) {
+    pub(in crate::engine::battle) fn finish_colliders(&mut self, dt: f32) {
         let mut order = std::mem::take(&mut self.places.stack.order);
         for (id, enemy) in self.enemies() {
             if let Some(root) = self.places.root(id) {
                 order.synchronize(id, root.index, enemy.map_position());
             }
         }
-        order.finish();
+        order.finish(dt);
         self.places.stack.order = order;
     }
 }

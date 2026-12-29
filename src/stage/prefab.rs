@@ -1279,6 +1279,7 @@ pub(super) struct Enemy {
 
 pub(super) struct Rigidbody {
     pub kind: i32,
+    pub sleeping: i32,
     pub simulated: bool,
     pub auto_mass: bool,
     pub mass: u32,
@@ -1421,6 +1422,13 @@ impl<'a> PrefabObject<'a> {
             }
             "Rigidbody2D" => Kind::Rigidbody2D(Rigidbody {
                 kind: d.get("m_BodyType")?.typed("int")?.int()?,
+                sleeping: {
+                    let mode = d.get("m_SleepingMode")?;
+                    match mode.typed("int")?.int()? {
+                        n @ 0..=2 => n,
+                        _ => return Err(mode.field.shape("NeverSleep, StartAwake or StartAsleep")),
+                    }
+                },
                 simulated: d.get("m_Simulated")?.typed("bool")?.bool()?,
                 auto_mass: d.get("m_UseAutoMass")?.typed("bool")?.bool()?,
                 mass: d.bits("m_Mass")?,

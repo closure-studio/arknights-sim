@@ -162,11 +162,11 @@ impl BattleController {
     #[cfg(test)]
     pub(in crate::engine) fn enter_contacts(&mut self) {
         self.collide();
-        self.finish_contacts();
+        self.finish_contacts(0.);
     }
-    pub(in crate::engine) fn finish_contacts(&mut self) {
+    pub(in crate::engine) fn finish_contacts(&mut self, dt: f32) {
         // Physics2D.Simulate (26D9650) snapshots every pair before the first callback.
-        self.finish_colliders();
+        self.finish_colliders(dt);
         let mut borders = Vec::new();
         for i in 0..self.contacts.len() {
             let Toucher::Part(me) = self.contacts[i].owner else {
