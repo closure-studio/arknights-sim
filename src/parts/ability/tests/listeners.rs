@@ -1,4 +1,5 @@
 //! What an ability gives to whoever is on one of its tiles, and how long it holds a tile.
+use super::extras::plain;
 use super::funnels::dummy;
 use super::*;
 use crate::entity::BattleSide;
@@ -141,24 +142,28 @@ fn a_tile_gives_buffs_to_the_character_on_it_and_to_the_next_one() {
     assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), 1);
     b.switch_side(id, BattleSide::Ally);
 
+    let from = b.trace().unwrap().len();
+    moves(&mut b, id, OWN);
+    let came = b.trace().unwrap()[from..].iter();
+    let came = came.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == ON));
+    assert_eq!(came.count(), 1);
+}
+
+/// The operator leaves, and comes back on that tile.
+fn moves(b: &mut BattleController, id: InstanceId, to: Grid) -> InstanceId {
     let card = b.card_of(id).unwrap();
-    assert_eq!(
-        gives(&mut b, (id, ON), |b| assert!(
-            b.withdraw(id, false, true, false)
-        )),
-        0
-    );
-    frames(&mut b, 1);
+    assert!(b.withdraw(id, false, true, false));
+    frames(b, 1);
     let how = crate::engine::Spawn {
         force: true,
         free: true,
         ..Default::default()
     };
-    let from = b.trace().unwrap().len();
-    b.spawn_card(card, OWN, 1, how);
-    let came = b.trace().unwrap()[from..].iter();
-    let came = came.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == ON));
-    assert_eq!(came.count(), 1);
+    let came = b.spawn_card(card, to, 1, how);
+    let crate::engine::SpawnResult::Succeeded(Some(id)) = came else {
+        panic!("{came:?}");
+    };
+    id
 }
 
 /// 315312C and 3154804: the validators take the side of the source once, with the data of the ability (2B2524C).
@@ -180,6 +185,92 @@ fn a_listener_keeps_the_side_that_its_owner_had_at_first() {
                 2,
                 "{key} {side:?}"
             );
+        }
+    }
+}
+
+const TO_CHARACTERS: &str = "BuffToCharacterTileListener";
+/// 3153EF8: `_useBlackList` leaves out devices that say so themselves.
+#[test]
+fn a_tile_can_leave_out_devices_that_take_no_buffs() {
+    const ON: &str = "shu_t_1[char]";
+    for (black, marked, n) in [(1, true, 0), (0, true, 2), (1, false, 2)] {
+        let changes = [((TO_CHARACTERS, "_useBlackList"), json!(black))];
+        let (mut b, a, [id, ..]) = listening(SHU, &changes, &[ON], &[]);
+        let data = b.character(id).data;
+        let run = Arc::make_mut(&mut b.running_game().run);
+        run.squad[data].token = Some(crate::entity::card::TokenData {
+            no_tile_buff: marked,
+            policy: crate::entity::card::Policy::Default,
+            side: BattleSide::Ally,
+            infinite: false,
+            recharge_once: false,
+            hidden: false,
+            ignore_excluded: false,
+            initial: 0,
+            rally: false,
+            category: 1,
+            rewrite: false,
+            rewrite_all: false,
+            height_only: false,
+            height_by_self: false,
+            allow_block: false,
+            sync_sp: false,
+            resource: false,
+            trap: false,
+            filter_tags: vec![],
+            offset: Grid { row: 0, col: 0 },
+        });
+        assert_eq!(
+            gives(&mut b, (id, ON), |b| cast(b, &a, id)),
+            n,
+            "{black} {marked}"
+        );
+    }
+}
+
+/// 315358C: with `_includeAllBuildSlots` everybody on the tile, or else only the lowest.
+#[test]
+fn a_tile_gives_to_the_lowest_character_or_to_all() {
+    const ON: &str = "shu_t_1[char]";
+    for (all, n) in [(0, 0), (1, 2)] {
+        let changes = [((TO_CHARACTERS, "_includeAllBuildSlots"), json!(all))];
+        let (mut b, a, [id, other, _]) = listening(SHU, &changes, &[ON], &[]);
+        let g = b.root_tile(other).unwrap();
+        let card = b.character_data(id).member.card;
+        let below = &mut b.character_mut(other).build_condition;
+        below.overlap.source("", card, false);
+        (b.tile_mut(g).overlap, b.tile_mut(g).buildable) = (true, 3);
+        let id = moves(&mut b, id, g);
+        assert_eq!(b.occupants(g).collect::<Vec<_>>(), [other, id]);
+        let mut copy = b.clone();
+        assert_eq!(gives(&mut copy, (other, ON), |b| cast(b, &a, other)), 2);
+        assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, other)), n);
+    }
+}
+
+/// 3154938 and 3153258: `_clearBuffWhenAbilityDetached` ends what the tiles have given.
+#[test]
+fn buffs_from_a_tile_can_outlast_its_ability() {
+    for (from, class) in [(BLAZE, "BuffToEnemyTileListener"), (SHU, TO_CHARACTERS)] {
+        for (clears, left) in [(0, 1), (1, 0)] {
+            let changes = [
+                // One that lasts. Those of char_2025_shu end at once.
+                ((class, "_buffsWhenCasted"), json!([plain("lasts")])),
+                ((class, "_clearBuffWhenAbilityDetached"), json!(clears)),
+            ];
+            let names = [
+                "blaze2_s_2[on_tile]",
+                "blaze2_s_2[leave_tile]",
+                "shu_t_1[char]",
+            ];
+            let (mut b, a, [id, _, enemy]) = listening(from, &changes, &names, &[]);
+            step(&mut b, enemy, OWN);
+            cast(&mut b, &a, id);
+            let to = if from == BLAZE { enemy } else { id };
+            assert_eq!(buffs(&b, to, "lasts"), 1, "{class}");
+            b.detach_ability(&a);
+            assert_eq!(buffs(&b, to, "lasts"), left, "{class}");
         }
     }
 }
