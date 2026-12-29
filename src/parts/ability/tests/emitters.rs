@@ -101,14 +101,23 @@ fn mode_is_checked_again_at_the_hit_not_cached_at_cast_start() {
         &["judge_skill_01_hit_02", "judge_attack_start_01_down"],
     );
     let before = b.random_trivial().drawn;
+    let modes = &mut Arc::make_mut(&mut b.unit_mut(id).combat).modes;
+    let mut second = modes[0].clone();
+    second.path_id += 1;
+    *modes = vec![modes[0].clone(), second, modes[0].clone()];
     let important = b.random_imp().drawn;
-    for (mode, face, expected) in [(0, (1., 0.), 0), (0, (0., -1.), 1), (1, (0., -1.), 1)] {
+    for (mode, face, expected) in [
+        (0, (1., 0.), 0),
+        (0, (0., -1.), 1),
+        (1, (0., -1.), 1),
+        (2, (0., -1.), 2),
+    ] {
         b.unit_mut(id).mode = mode;
         b.unit_mut(id).face_to = face;
         b.behaviours(&a, |b, c, i| c.event(b, &a, i, AbilityEvent::CastStart));
         assert_eq!(b.random_trivial().drawn - before, expected);
     }
-    for (mode, expected) in [(1, 2), (0, 2)] {
+    for (mode, expected) in [(1, 3), (0, 3)] {
         b.unit_mut(id).mode = mode;
         b.behaviours(&a, |b, c, i| c.cast_on_target(b, &a, i, Some(target)));
         assert_eq!(b.random_trivial().drawn - before, expected);

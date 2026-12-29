@@ -27,6 +27,7 @@ use crate::read::{Fields, Reader, Result, Topic, Unused, every};
 use std::sync::Arc;
 
 pub(in crate::parts) mod around;
+pub(in crate::parts) mod conditional;
 pub(in crate::parts) mod emitters;
 
 type Class = Arc<dyn AbilityClass>;
