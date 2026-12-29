@@ -631,7 +631,7 @@ impl BattleController {
 
     /// The enemy `id` has entered UNBALANCE, or leaves it.
     pub(crate) fn register_physics(&mut self, id: InstanceId) {
-        self.places.capsule(id, true);
+        self.places.solid(id, true);
         self.object_manager.physic_objects.push(id);
     }
     pub(crate) fn unregister_physics(&mut self, id: InstanceId) {

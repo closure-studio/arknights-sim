@@ -35,19 +35,20 @@ pub(crate) struct Tree {
     pub auras: Vec<usize>,
     pub lite: Vec<i64>,
     pub boxes: Vec<i64>,
+    pub solid: Option<i64>,
     pub shot_shapes: BTreeMap<i64, Shape>,
+}
+
+#[cfg(test)]
+pub(crate) fn enemy_tree(key: &str) -> Arc<Tree> {
+    super::shipped::LEVEL_INPUTS
+        .tree(&super::Log::default(), AssetKind::Enemy, key)
+        .unwrap()
 }
 
 #[test]
 fn real_check_inherits_aura_awake() {
-    let data = super::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
-    let tree = data
-        .tree(
-            &super::Log::default(),
-            AssetKind::Enemy,
-            "enemy_5508_hrgyfsh",
-        )
-        .unwrap();
+    let tree = enemy_tree("enemy_5508_hrgyfsh");
     // One AuraAbility and three AuraAbilityRealCheck, each with a circle on its own object.
     assert_eq!(tree.auras.len(), 4);
     for &node in &tree.auras {
@@ -75,6 +76,9 @@ impl Tree {
             preload,
             ..Self::default()
         };
+        if kind == AssetKind::Enemy {
+            tree.solid = super::enemy::solid_collider(h).map(|c| c.id);
+        }
         let mut bodies = vec![None; h.nodes.len()];
         for c in h.components.values() {
             if let Kind::Rigidbody2D(r) = &c.kind {

@@ -32,6 +32,22 @@ fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
 }
 
 #[test]
+fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
+    let tree = crate::stage::prefab::colliders::enemy_tree("enemy_1236_bouncy");
+    let mut b = start(load("main_00-01", &[]));
+    advance_until(&mut b, |b| find(b, SLIME).is_some());
+    let id = find(&b, SLIME).unwrap();
+    b.places.recycle(id);
+    b.places.allocate(id, &tree, &[], None);
+    let root = b.places.root(id).unwrap();
+    assert_eq!(b.places.part(id, 0), [root]);
+    b.register_physics(id);
+    assert_eq!(b.places.part(id, 0).len(), 2);
+    b.reset_physics(id);
+    assert_eq!(b.places.part(id, 0), [root]);
+}
+
+#[test]
 fn a_module_aura_borrows_places_before_the_next_operator() {
     let mut setup = input(&[
         ("char_325_bison", 30, (3, 4), 1),

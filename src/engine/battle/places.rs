@@ -142,9 +142,9 @@ impl Object {
             self.set(stack, n, on);
         }
     }
-    fn capsule(&mut self, stack: &mut Stack, on: bool) {
-        if !self.active.is_empty() {
-            self.enable(stack, 0, on, |c| c.kind == Collider::Capsule);
+    fn solid(&mut self, stack: &mut Stack, on: bool) {
+        if let Some(path) = self.tree.solid {
+            self.enable(stack, 0, on, |c| c.source == path);
         }
     }
     // FetchCollidersByRangeId 2A942E8. Unchanged boxes survive both assignment and recycling.
@@ -267,7 +267,7 @@ impl Places {
             }
             obj.set(stack, 0, true);
             // Unit.OnAllocate 2BCFB5C calls Enemy.OnAwake only once, after activation.
-            obj.capsule(stack, false);
+            obj.solid(stack, false);
             obj
         };
         for &n in &tree.modes {
@@ -380,9 +380,9 @@ impl Places {
             body.main.set(&mut self.stack, 0, on);
         }
     }
-    pub(in crate::engine) fn capsule(&mut self, id: InstanceId, on: bool) {
+    pub(in crate::engine) fn solid(&mut self, id: InstanceId, on: bool) {
         if let Some(body) = self.bodies.get_mut(&id) {
-            body.main.capsule(&mut self.stack, on);
+            body.main.solid(&mut self.stack, on);
         }
     }
     pub(super) fn load(&mut self, id: InstanceId, path: i64, key: Option<&Arc<str>>, count: usize) {

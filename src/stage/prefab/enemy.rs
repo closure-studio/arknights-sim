@@ -109,7 +109,7 @@ pub(super) fn is_solid(c: &Component<'_>) -> bool {
 
 /// Enemy._InitPhysics 2B8CA10-44: the first collider of the body that is no trigger, of whatever shape. The body has
 /// none of an object that is off (GetAttachedColliders).
-fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
+pub(super) fn solid_collider<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     let body = |n: usize| own(h, n).any(|c| matches!(c.kind, Kind::Rigidbody2D(_)));
     // Another body has the colliders below it.
     let ours = |c: &&Component<'_>| {
@@ -117,8 +117,11 @@ fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
         let mut below = h.chain(c.owner).take_while(|&n| n != 0);
         above.find(|&n| body(n)) == Some(0) && below.all(|n| h.nodes[n].active)
     };
-    let mut solids = h.components.values().filter(|c| is_solid(c)).filter(ours);
-    let Some(c) = solids.next() else {
+    h.components.values().filter(|c| is_solid(c)).find(ours)
+}
+
+fn solid(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Option<Solid>> {
+    let Some(c) = solid_collider(h) else {
         return Ok(None);
     };
     let below = &f.below(&format!("{} {}.", h.nodes[c.owner].name, short(c.name)));
