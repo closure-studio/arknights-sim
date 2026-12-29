@@ -493,6 +493,10 @@ impl BattleController {
     /// ResetReachedOffset 297CD14, by chance within `most`.
     pub(crate) fn reset_reached_offset(&mut self, at: At, most: Vec2) {
         let offset = self.map_random().vector2(most);
+        self.set_reached_offset(at, offset);
+    }
+    /// ResetReachedOffset 297CDA0 with randomize=false, before RegisterTraceTile.
+    pub(crate) fn set_reached_offset(&mut self, at: At, offset: Vec2) {
         let cursor = self.cursor_mut(at);
         (cursor.marked, cursor.reached_offset) = (false, offset);
     }
