@@ -263,6 +263,12 @@ impl ActionNode for Contains {
 #[derive(Debug)]
 enum Finish {
     Owner,
+    Host(Target, Option<String>),
+    DeckUid {
+        uid: String,
+        key: String,
+        integer: bool,
+    },
     Key {
         key: Option<String>,
         all: bool,
@@ -283,9 +289,28 @@ pub(in crate::parts) fn finish_by_key(v: &mut Object<'_>, _: &mut Site<'_, '_>) 
         only: v.bool("_onlyOwner")?,
     }))
 }
+pub(in crate::parts) fn finish_host(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Finish::Host(
+        target(v, "_sourceType")?,
+        optional_key(v, "_cardBuffKey")?,
+    )))
+}
+
+pub(in crate::parts) fn finish_uid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    v.ignore(Unused::Native, &["_deckBuff"]);
+    Ok(Box::new(Finish::DeckUid {
+        uid: optional_key(v, "_blackBoardKey")?.unwrap_or_default(),
+        key: optional_key(v, "_deckBuffKey")?.unwrap_or_default(),
+        integer: v.bool("_readUIDFromInt")?,
+    }))
+}
+
 impl ActionNode for Finish {
     fn allowed_source(&self) -> SourceType {
-        BUFF
+        match self {
+            Self::Host(..) | Self::DeckUid { .. } => ALL,
+            _ => BUFF,
+        }
     }
     fn execute(
         &self,
@@ -295,6 +320,42 @@ impl ActionNode for Finish {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
+        if let Self::DeckUid { uid, key, integer } = self {
+            let bb = b.board(board);
+            if key.is_empty() || uid.is_empty() || !bb.has(uid) {
+                return false;
+            }
+            let uid = if *integer {
+                bb.int(uid).unwrap_or_default() as u32
+            } else {
+                bb.text(uid)
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or_default()
+            };
+            let mut found = false;
+            for side in b.active_sides() {
+                if let Some(c) = b.find_card(side, uid) {
+                    found = true;
+                    b.finish_grants(c, key);
+                }
+            }
+            return found;
+        }
+        if let Self::Host(from, key) = self {
+            let Some(c) = b
+                .action_target(s, *from)
+                .and_then(|id| b.related_card(id, true))
+            else {
+                return false;
+            };
+            if !b.card(c).buffs.is_empty() {
+                b.card_mut(c)
+                    .buffs
+                    .retain(|buff| key.as_ref() != Some(&buff.key));
+                b.recompute_card(c);
+            }
+            return true;
+        }
         let Some(own) = s.buff else {
             return false;
         };
@@ -346,6 +407,7 @@ impl ActionNode for Finish {
                 buffs.retain(|buff| match self {
                     Self::Owner => buff.source != Some(own) || buff.owner != owner,
                     Self::Key { key, .. } => key.as_ref().is_none_or(|k| k != &buff.key),
+                    Self::Host(..) | Self::DeckUid { .. } => unreachable!(),
                 });
                 b.recompute_card(c);
             }

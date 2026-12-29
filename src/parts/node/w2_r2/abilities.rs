@@ -36,6 +36,9 @@ fn mounted(
     a
 }
 
+#[path = "w2_r3.rs"]
+mod w2_r3;
+
 #[test]
 fn trigger_ability_uses_the_fire_field_source_and_target() {
     let (key, event) = ("burn_s_2", Event::BuffStart);
@@ -43,11 +46,11 @@ fn trigger_ability_uses_the_fire_field_source_and_target() {
     let normal = loaded[key].lists[&event].clone();
     let checked = read(key, event, &[], |l| l[0]["_useCastResult"] = json!(true)).unwrap();
     for (field, invalid) in [
-        ("_ownerType", json!("TARGET")),
-        ("_targetType", json!("SOURCE")),
-        ("_castDirectly", json!(true)),
-        ("_triggerHostAbility", json!(true)),
-        ("_useFirstActiveAbility", json!(true)),
+        ("_ownerType", json!("MISSING")),
+        ("_targetType", json!("MISSING")),
+        ("_castDirectly", json!(1)),
+        ("_triggerHostAbility", json!(1)),
+        ("_useFirstActiveAbility", json!(1)),
     ] {
         reject(key, event, field, |l| l[0][field] = invalid);
     }

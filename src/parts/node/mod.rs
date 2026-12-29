@@ -237,7 +237,7 @@ pub(crate) struct Templates<'a> {
     /// Literal switch destinations only. A mutable board is read by the node at execution.
     pub modes: Vec<(String, usize)>,
     /// A target of another unit's buff is known only after assembling both sides.
-    pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
+    pub recipient_modes: BTreeMap<Option<usize>, (PathBuf, String)>,
     /// Non-card instances referenced by the abilities that were actually read.
     pub instances: Vec<(crate::stage::Member, PathBuf)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
