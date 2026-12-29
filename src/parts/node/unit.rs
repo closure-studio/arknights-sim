@@ -355,17 +355,10 @@ pub(in crate::parts) fn switch_mode(
     let (restart, default, from_board) = (restart?, default?, from_board?);
     let target = target?;
     let own = index.int()?;
-    // `refuse_mode` checks one from the board, which is only known when the node runs.
-    if !default && !from_board {
+    // `refuse_mode` checks one from the board or of another unit: both are only known when the node runs.
+    if !default && !from_board && site.owns(target) {
         if let Ok(mode) = usize::try_from(own) {
-            if site.owns(target) {
-                site.t.modes.push((index.path, mode));
-            } else {
-                site.t
-                    .recipient_modes
-                    .entry(mode)
-                    .or_insert_with(|| (index.file.to_path_buf(), index.path));
-            }
+            site.t.modes.push((index.path, mode));
         }
     }
     Ok(Box::new(SwitchMode {

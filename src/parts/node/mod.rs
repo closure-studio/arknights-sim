@@ -261,8 +261,6 @@ pub(crate) struct Templates<'a> {
     pub modes: Vec<(String, usize)>,
     /// Per-unit requests, including those from its skills, talents and nested grants.
     pub animation: Option<crate::stage::prefab::AnimationPlan>,
-    /// A target of another unit's buff is known only after assembling both sides.
-    pub recipient_modes: BTreeMap<usize, (PathBuf, String)>,
     /// Non-card instances referenced by the abilities that were actually read.
     pub instances: Vec<(crate::stage::Member, PathBuf)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
@@ -291,7 +289,6 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
-            recipient_modes: BTreeMap::new(),
             instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
@@ -435,7 +432,6 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
-            recipient_modes: BTreeMap::new(),
             instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: self.breaks.clone(),
@@ -475,7 +471,6 @@ impl<'a> Templates<'a> {
         }
         self.shots.extend(pending.shots);
         self.modes.extend(pending.modes);
-        self.recipient_modes.extend(pending.recipient_modes);
         self.environments.extend(pending.environments);
     }
 

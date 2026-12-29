@@ -652,9 +652,11 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     }
 }
 
-/// 2BC7A30: the bell's switch targets a recipient, not the bell's own mode graph.
+/// 2BC7A30: the bell's switch targets a recipient, not the bell's own mode graph. Only a unit that it reaches
+/// needs the mode.
 #[test]
 fn bell_aura_refuses_an_unexecutable_recipient_mode() {
+    use crate::engine::{BattleController, scheduler::MAIN};
     let mut own = Shipped::open();
     own.change(AssetKind::Enemy, "enemy_1155_dsrobt", |own, record| {
         let attack = record
@@ -671,18 +673,24 @@ fn bell_aura_refuses_an_unexecutable_recipient_mode() {
         );
     });
     decode_unit(&mut own.prefabs, "enemy_1155_dsrobt");
-    let err = crate::stage::Run::load(&own.data, "act18d3_ex01", &own.prefabs, &Default::default())
-        .err()
-        .unwrap()
-        .to_string();
+    let run = crate::stage::Run::load(&own.data, "act18d3_ex01", &own.prefabs, &Default::default())
+        .unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let route = b.stage().routes.level[2].clone().unwrap();
+    let robot = b
+        .spawn_with_route(MAIN, "enemy_1155_dsrobt", route, &Default::default())
+        .unwrap();
+    let Request::Own(buff) = wanted("bell_active_up[aura]") else {
+        unreachable!()
+    };
+    assert!(b.game().unwrap().checked_result().is_ok());
+    let to = (robot, Some(robot));
+    b.create_buff(to, &buff, Blackboard::default(), None, None);
+    let err = b.game().unwrap().checked_result().unwrap_err().to_string();
+    let why = "prefab_data/manifest.json: enemy_1155_dsrobt._modes[1]._combat._timeMode: require a clock from 0 to 3";
     assert!(
-        err.lines()
-            .any(|line| line.contains("prefab_data/manifest.json: trap_038_dsbell.")
-                && line.contains("bell_active_up[aura].eventToActions.ON_BUFF_START[2]._modeIndex mode 1: require a mode that a run executes")),
-        "{err}"
-    );
-    assert!(
-        err.contains("prefab_data/manifest.json: enemy_1155_dsrobt._modes[1]._combat._timeMode: require a clock from 0 to 3"),
+        err.starts_with("F0 enemy_1155_dsrobt") && err.contains(why),
         "{err}"
     );
 }
