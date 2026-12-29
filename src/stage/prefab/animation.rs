@@ -125,6 +125,7 @@ pub(super) struct Animations {
     clips: BTreeMap<String, [Face; 3]>,
     skip_zero_frame: BTreeMap<Arc<str>, bool>,
     mixes: Vec<Mix>,
+    mix_file: PathBuf,
     pub(super) zero_mix_faces: usize,
     pub(super) spine_mix: [Option<Arc<SpineMix>>; 3],
     pub(super) local_spine: bool,
@@ -304,45 +305,93 @@ impl Animations {
         }
     }
 
-    /// Queue the target after a silent one-shot (26BBA48–26BBAC8). AddAnimation subtracts the
-    /// Spine crossfade from the delay (93FB380), so require zero on both skeletons.
+    /// 26BBA48–26BBAC8: queue a target after a silent one-shot. 93FB388 subtracts
+    /// the pair's Spine crossfade from the delay, not necessarily the bundle default.
     fn transition<'a>(&self, mix: &'a Mix) -> Option<[&'a str; 3]> {
         let [Some(from), Some(to)] = &mix.pair else {
             return None;
         };
         let via = mix.between.as_deref()?;
-        if self.zero_mix_faces != 2 || self.face_count() != 2 || from.is_empty() {
+        let count = self.face_count();
+        if !(1..=2).contains(&count) || from.is_empty() || via.is_empty() || to.is_empty() {
             return None;
         }
-        if mix.down.is_some() {
+        if mix.down.is_some() && self.zero_mix_faces == 2 {
             return Some([from, to, via]);
         }
-        for (key, intro) in [(via, true), (to.as_str(), false)] {
-            let row = self.rows.get(key)?.as_ref()?;
-            if key.is_empty() || row.name != key || (intro && row.looping) {
-                return None;
-            }
-            let faces = self.clips.get(key)?;
-            for face in &faces[..2] {
-                let duration = face.duration?;
-                if face.invalid.is_some()
-                    || face.events.iter().any(|&(t, marker)| {
-                        intro || row.looping || marker != Marker::Attack || t > duration
-                    })
-                    || face.mounts.values().any(Option::is_none)
+        let intro = self.clips.get(via)?;
+        let target = self.clips.get(to)?;
+        let absent = |face: &Face| {
+            face.duration.is_none()
+                && face.invalid.is_none()
+                && face.events.is_empty()
+                && face.mounts.is_empty()
+        };
+        // 26A62DC forces a front-only target forward. A front-only source also proves
+        // which skeleton supplied AnimationName. Never infer that from the spelling.
+        let front = count == 2
+            && absent(&intro[1])
+            && (absent(&target[1]) || absent(&self.clips.get(from)?[1]));
+        let faces = if front { 1 } else { count };
+        if self.zero_mix_faces != count {
+            for (face, mix) in intro[..faces].iter().zip(&self.spine_mix) {
+                let mix = mix.as_ref()?;
+                let delay = face.duration? - mix.duration(via, to);
+                // The entry can start from an earlier applied track (93FAEB4). Do not
+                // admit overlapping fades: handoff never initializes a second source.
+                if delay <= 0.
+                    || mix.default > delay
+                    || mix
+                        .pairs
+                        .values()
+                        .any(|r| r.get(via).is_some_and(|&duration| duration > delay))
                 {
                     return None;
                 }
             }
-            if !intro && !row.looping {
-                // A turn may skip the intro, so both faces must supply the same mounts throughout.
-                let mounts = &faces[0].mounts;
-                for face in [&faces[1], &self.clips[via][0], &self.clips[via][1]] {
-                    if !mounts.keys().eq(face.mounts.keys()) {
-                        return None;
-                    }
-                }
+        }
+        let mut rows = self.rows.values().flatten().filter(|r| r.name == *to);
+        let looping = rows.next()?.looping;
+        if rows.any(|r| r.looping != looping)
+            || self
+                .rows
+                .get(via)
+                .is_some_and(|r| r.as_ref().is_none_or(|r| r.looping))
+        {
+            return None;
+        }
+        let valid = |f: &Face| {
+            f.duration.is_some() && f.invalid.is_none() && f.mounts.values().all(Option::is_some)
+        };
+        for face in &intro[..faces] {
+            if !valid(face) || !face.events.is_empty() {
+                return None;
             }
+        }
+        let targets = if front && absent(&target[1]) {
+            1
+        } else {
+            count
+        };
+        for face in &target[..targets] {
+            let duration = face.duration?;
+            if !valid(face)
+                || face
+                    .events
+                    .iter()
+                    .any(|&(t, marker)| looping || marker != Marker::Attack || t > duration)
+            {
+                return None;
+            }
+        }
+        // A turn may skip the intro. A guarded front must still have every target mount.
+        if (!looping || front || count == 1)
+            && intro[..faces]
+                .iter()
+                .chain(&target[..targets])
+                .any(|f| !target[0].mounts.keys().eq(f.mounts.keys()))
+        {
+            return None;
         }
         Some([from, to, via])
     }
@@ -376,7 +425,7 @@ impl Animations {
             !mixed,
             "_mixSettings",
             Abilities(
-                "require none between two animations that a unit which attacks plays in a run",
+                "require none between two playable clips unless the intro is silent, with verified faces, mounts, events and nonoverlapping Spine delays",
             ),
         );
     }
@@ -492,6 +541,9 @@ impl Animations {
                 down: None,
             }),
         }
+        if !self.mixes.is_empty() {
+            self.mix_file = animator.field.file.into();
+        }
         for row in animator.get("_animations")?.elements()? {
             let text = |name| -> Result<String> {
                 Ok(row.get(name)?.typed("string")?.string()?.to_owned())
@@ -516,37 +568,17 @@ impl Animations {
         Ok(())
     }
     pub(super) fn runtime(&self, skeleton: &Graphic) -> Clips {
-        let mut table = Clips(
-            BTreeMap::new(),
-            self.three
-                .as_ref()
-                .map_or_else(Default::default, |v| crate::entity::Faces::Three {
-                    fallback: v.fallback,
-                }),
-            self.mixes
-                .iter()
-                .filter_map(|m| Some((self.transition(m)?.map(str::to_owned), m.down.clone())))
-                .collect(),
-            self.skip_zero_frame.clone(),
-            self.spine_mix.clone(),
-            None,
-            self.skins.clone(),
-        );
-        if self.face_count() == 1 {
-            table.4[1] = table.4[0].clone();
-        }
-        for (key, row) in &self.rows {
-            let Some(row) = row else { continue };
+        let build = |name: &str, speed: f32, looping: bool| {
             let count = self.face_count();
             let mut faces = std::array::from_fn(|i| {
-                let (name, face) = self.named_face(&row.name, i)?;
+                let (name, face) = self.named_face(name, i)?;
                 face.timeline(name)
             });
             if count == 1 {
                 faces[1] = faces[0].clone();
             }
             if faces.iter().all(Option::is_none) {
-                continue;
+                return None;
             }
             let mounts = (0..Body::MOUNTS as u8)
                 .map(MountKind)
@@ -561,7 +593,7 @@ impl Animations {
                         if i >= count || faces[i].is_none() {
                             return None;
                         }
-                        self.face(&row.name, i)?.mounts.get(&kind)?.clone()
+                        self.face(name, i)?.mounts.get(&kind)?.clone()
                     });
                     if count == 1 {
                         tracks[1] = tracks[0].clone();
@@ -578,15 +610,69 @@ impl Animations {
                     ))
                 })
                 .collect();
-            table.0.insert(
-                Arc::from(key.as_str()),
-                Arc::new(Animation {
-                    faces,
-                    mounts,
-                    speed: row.speed,
-                    looping: row.looping,
+            Some(Arc::new(Animation {
+                faces,
+                mounts,
+                speed,
+                looping,
+            }))
+        };
+        let rows = self
+            .rows
+            .iter()
+            .filter_map(|(key, row)| {
+                let row = row.as_ref()?;
+                Some((
+                    Arc::from(key.as_str()),
+                    build(&row.name, row.speed, row.looping)?,
+                ))
+            })
+            .collect();
+        let transitions = self
+            .mixes
+            .iter()
+            .filter_map(|m| {
+                let [from, to, via] = self.transition(m)?;
+                let intro = build(via, 1., false)?;
+                let front = if let Some((_, _, cause)) = &m.down {
+                    Some(cause.clone())
+                } else if intro.faces[1].is_none() {
+                    let edge = format!("_mixSettings {from} -> {via} -> {to}");
+                    let rule =
+                        Abilities("require the front while the transition lacks a back track");
+                    let error = Log::load::<()>(|log| Err(log.refuse(&self.mix_file, edge, rule)))
+                        .unwrap_err();
+                    Some(Refusal(Arc::new(error)))
+                } else {
+                    None
+                };
+                Some(crate::entity::Transition {
+                    from: from.into(),
+                    to: to.into(),
+                    intro,
+                    front,
+                    attack: m
+                        .down
+                        .as_ref()
+                        .map(|(path, targeted, _)| (*path, *targeted)),
+                })
+            })
+            .collect();
+        let mut table = Clips(
+            rows,
+            self.three
+                .as_ref()
+                .map_or_else(Default::default, |v| crate::entity::Faces::Three {
+                    fallback: v.fallback,
                 }),
-            );
+            transitions,
+            self.skip_zero_frame.clone(),
+            self.spine_mix.clone(),
+            None,
+            self.skins.clone(),
+        );
+        if self.face_count() == 1 {
+            table.4[1] = table.4[0].clone();
         }
         table
     }
@@ -811,7 +897,7 @@ fn spine_mix_resolves_raw_names_and_zero_overrides_on_one_face_only() {
 }
 
 #[test]
-fn down_mixes_require_a_verified_direct_or_target_facing_attack() {
+fn a_two_face_intro_to_a_front_attack_requires_a_verified_cast_path() {
     let p = &*shipped::LEVEL_INPUTS;
     for key in [
         "char_1034_jesca2",
@@ -829,7 +915,9 @@ fn down_mixes_require_a_verified_direct_or_target_facing_attack() {
         let a = &p.fighter(key).animations;
         let edges = a.mixes.iter().filter_map(|m| a.transition(m));
         let down: Vec<_> = edges
-            .filter(|[_, to, _]| a.clips[*to][1].duration.is_none())
+            .filter(|[_, to, via]| {
+                a.clips[*to][1].duration.is_none() && a.clips[*via][1].duration.is_some()
+            })
             .collect();
         if key == "char_493_firwhl" {
             // 306C7D8 uses the selected child's target direction, not deployment.
@@ -1037,6 +1125,16 @@ fn mode_transition_requires_two_complete_faces_and_a_silent_intro() {
     assert!(admitted(&data));
     data.zero_mix_faces = 1;
     assert!(!admitted(&data));
+    for (duration, ok) in [(0.25, true), (0.5, true), (0.625, false)] {
+        data.spine_mix = std::array::from_fn(|_| {
+            Some(Arc::new(SpineMix {
+                default: duration,
+                ..Default::default()
+            }))
+        });
+        assert_eq!(admitted(&data), ok);
+    }
+    data.spine_mix = Default::default();
     data.zero_mix_faces = 2;
     let set_loop = |data: &mut Animations, key: &str, value| {
         data.rows.get_mut(key).unwrap().as_mut().unwrap().looping = value;
