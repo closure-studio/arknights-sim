@@ -181,7 +181,7 @@ impl SelectorClass for OfProjectiles {
             return Vec::new();
         };
         let sides = battle.unit(owner).side.convert(self.side);
-        let mut found = battle.shots();
+        let mut found = battle.enumerate_shots();
         found.retain(|ptr| {
             ptr.lock(battle).is_some_and(|id| {
                 let shot = battle.shot(id);
