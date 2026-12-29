@@ -74,6 +74,19 @@ pub(crate) struct Subject {
     pub own: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Preprocess {
+    None,
+    Shared,
+    Carrier,
+}
+
+impl Preprocess {
+    pub(crate) fn shared(enabled: bool) -> Self {
+        if enabled { Self::Shared } else { Self::None }
+    }
+}
+
 /// Where the nodes that are being read are, and what they can refer to.
 pub(crate) struct Site<'a, 't> {
     event: BuffEvent,
@@ -83,14 +96,14 @@ pub(crate) struct Site<'a, 't> {
     /// Its template, behind those that create it, each with its buff.
     names: &'a [(&'a str, Subject)],
     /// RegisterActions 29E65BC and PreprocessActionsForProjectile 268BC30 visit only direct entries.
-    preprocess: bool,
+    preprocess: Preprocess,
     t: &'a mut Templates<'t>,
 }
 
 impl<'t> Site<'_, 't> {
     fn nested(&mut self, preprocess: bool) -> Site<'_, 't> {
         Site {
-            preprocess,
+            preprocess: Preprocess::shared(preprocess),
             t: &mut *self.t,
             ..*self
         }
@@ -253,7 +266,7 @@ impl<'a> Templates<'a> {
         board: &Blackboard,
         user: User<'_>,
     ) -> Result<ActionList> {
-        self.component_actions(field, board, user, false)
+        self.component_actions(field, board, user, Preprocess::None)
     }
 
     pub(crate) fn component_actions(
@@ -261,7 +274,7 @@ impl<'a> Templates<'a> {
         field: Field<'_>,
         board: &Blackboard,
         user: User<'_>,
-        preprocess: bool,
+        preprocess: Preprocess,
     ) -> Result<ActionList> {
         let mut site = Site {
             event: BuffEvent::AbilitySpellOn,
@@ -352,7 +365,7 @@ impl<'a> Templates<'a> {
                 board,
                 user,
                 names,
-                preprocess: false,
+                preprocess: Preprocess::None,
                 t: self,
             };
             let list = list(nodes, &mut site);

@@ -43,7 +43,7 @@ fn actions(nodes: &Value, preprocess: bool) -> Result<ActionList, crate::read::L
                 file,
                 path: "actions",
             },
-            preprocess,
+            super::Preprocess::shared(preprocess),
         )
     })
 }

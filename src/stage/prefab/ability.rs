@@ -12,7 +12,7 @@ use crate::parts::ability::listener::{Conveyor, LISTENERS};
 use crate::parts::ability::read::AbilityRow;
 use crate::parts::ability::read::Entry::{Buff, Plain, Scaled};
 use crate::parts::checker::Checker;
-use crate::parts::node::{Subject, Templates, User};
+use crate::parts::node::{Preprocess, Subject, Templates, User};
 use crate::parts::{ABILITIES, BEHAVIOURS, CHECKERS, VALIDATORS, find};
 use std::collections::BTreeSet;
 
@@ -175,7 +175,7 @@ pub(super) fn actions(
     user: User<'_>,
     templates: Option<&mut Templates<'_>>,
 ) -> Checked<ActionList> {
-    component_actions(f, data, name, board, user, templates, false)
+    component_actions(f, data, name, board, user, templates, Preprocess::None)
 }
 
 pub(super) fn component_actions(
@@ -185,7 +185,7 @@ pub(super) fn component_actions(
     board: &Blackboard,
     user: User<'_>,
     templates: Option<&mut Templates<'_>>,
-    preprocess: bool,
+    preprocess: Preprocess,
 ) -> Checked<ActionList> {
     let missing = |_| f.reject(name, Data("require an ActionArray"));
     let d = data.get(name).map_err(missing)?;
@@ -596,8 +596,13 @@ impl AbilityRow for Row<'_, '_, '_> {
             ..
         } = *self.sources;
         // BslimeTalent_1 and RangedAttackWithExtraActions preprocess the list for their projectile (30BF68C, 3036D90).
-        let preprocess =
-            name == "_projectileActions" || class(self.c) == Some("RangedAttackWithExtraActions");
+        let preprocess = match (class(self.c), name) {
+            (Some("BslimeTalent_1"), "_projectileActions") => Preprocess::Carrier,
+            (Some("RangedAttackWithExtraActions"), _) | (_, "_projectileActions") => {
+                Preprocess::Shared
+            }
+            _ => Preprocess::None,
+        };
         component_actions(
             self.f,
             &self.c.data,

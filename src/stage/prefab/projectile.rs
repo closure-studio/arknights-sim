@@ -479,6 +479,7 @@ impl ShotRow for Row<'_, '_, '_> {
             .c
             .data
             .on(self.f, Projectiles, "_preprocessActionsForProjectile")?;
+        use crate::parts::node::Preprocess;
         component_actions(
             self.f,
             &self.c.data,
@@ -486,7 +487,7 @@ impl ShotRow for Row<'_, '_, '_> {
             by.board,
             by.user,
             templates,
-            preprocess,
+            Preprocess::shared(preprocess),
         )
     }
     fn pull_forces(&self) -> Checked<Forces> {

@@ -790,6 +790,46 @@ fn a_heal_takes_its_scale_from_the_trait() {
     }
 }
 
+#[test]
+fn bslime_hit_uses_the_last_handout_only_when_the_source_is_gone() {
+    use crate::engine::action::FROM_PROJECTILE;
+    use crate::engine::context::AttackInfo;
+    let (mut b, target, id) = both();
+    let specs = SHIPPED
+        .ability(Enemy, "enemy_1021_bslime", "BslimeTalent_1")
+        .unwrap()
+        .specs;
+    let make = |b: &mut BattleController| {
+        let a = b.make_abilities(id, &specs).pop().unwrap();
+        b.give_ability(&a, id, &data(&[]));
+        a
+    };
+    let a = make(&mut b);
+    let other = make(&mut b);
+    let board = b.ability(&a).board.clone();
+    let first = b.shot_actions(&a, 0).unwrap();
+    let before = b.unit(id).atk();
+    b.overwrite_raw(id, Attribute::Atk, before + Fp::from(100), true);
+    let after = b.unit(id).atk();
+    assert_ne!(before, after);
+    b.shot_actions(&other, 0).unwrap();
+    let hit = |mut b: BattleController, live: bool, atk| {
+        let mut s = b.snapshot();
+        s.source = live.then_some(id);
+        s.target = Some(target);
+        let info = AttackInfo::new(atk, DamageType::Physical, Fp::from(1));
+        let expected = b.unit(target).calculate(&info, live.then(|| b.unit(id)));
+        let hp = b.unit(target).hp;
+        assert!(b.run_actions(&first, Some(&board), FROM_PROJECTILE, &mut s));
+        assert_eq!(hp - b.unit(target).hp, expected);
+    };
+    hit(b.clone(), true, after);
+    let fork = b.clone();
+    b.shot_actions(&a, 1).unwrap();
+    hit(b, false, after);
+    hit(fork, false, before);
+}
+
 /// 30BF6B0: enemy_2131_dyfire has its buff as long as the ability is attached.
 /// 30BF578: enemy_1105_tyokai gains a token as its projectile hits, reaches its target or hits a tile (0 to 2), but
 /// not at any other event nor at those of `_ignoredProjectileEvents`. The test launches the projectile, not its buff.

@@ -708,7 +708,7 @@ struct AdvancedHeal {
 
 pub(in crate::parts) fn advanced_heal(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let dynamic = n.bool("_useDynamicVar")?;
-    if !dynamic && site.preprocess {
+    if !dynamic && site.preprocess != super::Preprocess::None {
         return Err(n.reject(
             "_useDynamicVar",
             Data("projectile heals require dynamic attack without a node cache"),
@@ -910,7 +910,7 @@ impl ActionNode for FixedHeal {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Strike {
     source: Target,
     target: Target,
@@ -925,7 +925,7 @@ struct Strike {
     final_value: bool,
     power: Power,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Power {
     Fixed {
         recipient: Target,
@@ -936,6 +936,7 @@ enum Power {
     },
     Advanced {
         cache: Option<String>,
+        shot: Option<crate::entity::HitRef>,
         default: f32,
         way: u8,
         miss: u32,
@@ -999,7 +1000,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             Data("require a buff template for cached attack"),
         ));
     }
-    if site.preprocess {
+    if site.preprocess == super::Preprocess::Shared {
         return Err(n.reject(
             "$type",
             Data("require AdvancedApplyDamage without projectile preprocessing"),
@@ -1008,6 +1009,12 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let host = n.bool("_baseOnHostAtk")?;
     let no_source = n.bool("_noSource")?;
     let only_calculate = n.bool("_onlyUseSourceOnCalculateDamage")?;
+    if site.preprocess == super::Preprocess::Carrier && (host || no_source) {
+        return Err(n.reject(
+            if host { "_baseOnHostAtk" } else { "_noSource" },
+            Data("require ordinary source damage for a carrier projectile"),
+        ));
+    }
     let cache = if force {
         if !n.bool("_getCachedAtkFromBlackboard")? {
             return Err(n.reject(
@@ -1064,6 +1071,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         final_value: n.bool("_assignFinalDamageToBB")?,
         power: Power::Advanced {
             cache,
+            shot: None,
             default: n.float("_defaultAtkScale")?,
             way: way(n, "_applyWay")?,
             miss: one_of(n, "_ignoreMissFlag", &MASKS, Data(MASK))?,
@@ -1076,6 +1084,19 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
 }
 
 impl ActionNode for Strike {
+    fn bind_hit(&self, b: &mut BattleController) -> Option<std::sync::Arc<dyn ActionNode>> {
+        let mut node = self.clone();
+        let Power::Advanced { shot, .. } = &mut node.power else {
+            return None;
+        };
+        *shot = Some(b.make_hit(Fp::from(1)));
+        Some(std::sync::Arc::new(node))
+    }
+    fn prepare_shot(&self, b: &mut BattleController, source: Option<crate::engine::InstanceId>) {
+        if let Power::Advanced { shot: Some(h), .. } = &self.power {
+            b.cache_attack(h, source);
+        }
+    }
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -1116,6 +1137,7 @@ impl ActionNode for Strike {
             }
             &Power::Advanced {
                 ref cache,
+                ref shot,
                 default,
                 way,
                 miss,
@@ -1132,6 +1154,12 @@ impl ActionNode for Strike {
                         *slot = Fp::from_float(value);
                     }
                     *slot
+                });
+                // 3223A74: a live source wins unless the cache was explicitly requested.
+                let cached = cached.or_else(|| {
+                    shot.as_ref()
+                        .filter(|_| source.is_none())
+                        .map(|h| b.hit_state(h).cached)
                 });
                 let Some(id) = target else { return false };
                 let info = |b: &BattleController, atk| {

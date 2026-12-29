@@ -203,7 +203,7 @@ pub(in crate::parts) fn apply_element_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    if site.preprocess {
+    if site.preprocess != super::Preprocess::None {
         return Err(node.reject(
             "$type",
             Data("require ApplyElementDamage without projectile preprocessing"),
