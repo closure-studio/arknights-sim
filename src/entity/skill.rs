@@ -258,6 +258,8 @@ pub(crate) struct Skill {
     pub class: Arc<dyn SkillClass>,
     pub fields: Arc<SkillFields>,
     pub kind: SkillType,
+    /// SkillData.duration, whatever its board says by now.
+    pub duration: f32,
     pub duration_type: i32,
     pub config: Recovery,
     pub board: Arc<Blackboard>,

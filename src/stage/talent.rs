@@ -200,6 +200,7 @@ impl Talents {
                 class: part.class.clone(),
                 fields,
                 kind: s.skill_type,
+                duration: s.duration,
                 duration_type: s.duration_type,
                 config: resolved.recovery,
                 board,

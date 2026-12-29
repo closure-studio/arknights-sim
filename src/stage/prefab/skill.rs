@@ -72,6 +72,10 @@ pub(super) fn behaviour(
     let path = f.below(&format!("{}.", short(c.name)));
     let mut raw = Raw(&path, &c.data);
     common::requests(&path, c, requests, |_, _| {})?;
+    // 2A5C410: FeverCommonBehaviour asks it before its skill starts a fever.
+    if c.data.declares("_validator") && !c.data.empty("_validator") {
+        return Err(path.reject("_validator", Skills("require null")));
+    }
     let part = match reader {
         Plain(read) => read(&mut raw)?,
         Singles(read, keys) => {
@@ -441,6 +445,25 @@ fn skill_abilities_of_a_selectable_group_are_referenced() {
         let why = why.err().unwrap();
         let orphan = "ReplacementSkillFixed._abilities.Torappu.Battle.Abilities.MeleeAttack";
         assert!(why.iter().any(|(path, _)| path == orphan), "{key}: {why:?}");
+    }
+}
+#[test]
+fn what_a_skill_behaviour_cannot_do_is_refused() {
+    let load = |key| {
+        super::shipped::Shipped::sample(key, &[], |file, _, h| {
+            SkillPrefab::read(file, h).unwrap().part
+        })
+    };
+    assert!(load("skill/skchr_tmoris_2").is_ok());
+    for (key, field) in [
+        ("skill/skchr_tmoris_1", "FeverCommonBehaviour._validator"),
+        (
+            "skill/skchr_kalts2_3",
+            "Torappu.Battle.Kalts2StatesRecorder",
+        ),
+    ] {
+        let why = load(key).err().unwrap();
+        assert!(why.iter().any(|(path, _)| path.ends_with(field)), "{why:?}");
     }
 }
 /// 2E33340 only shows that the skill is ready.

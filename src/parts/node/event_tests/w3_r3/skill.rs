@@ -205,9 +205,11 @@ fn mortis_casts_beside_a_fever_and_refuses_to_join_one() {
     }
     b.update_cooldown(&a, Fp::from(100), true, false);
     assert!(b.skill_affecting(id));
+    let board = Arc::make_mut(&mut b.skill_mut(id).board);
+    let duration = Fp::from_float(board.number("duration").unwrap());
+    board.put("duration", V::Number(7.)); // 2A5C50C reads the row of the skill, not this.
     b.stop_affect(&a);
     b.on_tick(|_, _| {});
-    let duration = Fp::from_float(b.skill(id).board.number("duration").unwrap());
     let cooldown = &b.ability(&a).cooldown;
     assert!(cooldown.period == duration && cooldown.ready());
 

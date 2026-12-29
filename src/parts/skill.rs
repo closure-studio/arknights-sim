@@ -816,7 +816,6 @@ pub(super) fn fever(d: &mut dyn Fields) -> Result<Behaviour> {
             "_skipSkillStateTickJoinFever",
             "_buffAfterFever",
             "_continusCastWhenInFever",
-            "_validator",
             "_updateCoolDownIfInterrupt",
         ],
     );
@@ -835,12 +834,12 @@ impl SkillBehaviour for Fever {
             }
             // 2A5C578, whether there was a fever or not.
             SkillEvent::End if self.cooldown => {
-                let time = b.skill(id).board.number("duration").unwrap_or(-1.);
-                b.update_cooldown(&b.main_skill(id), Fp::from_float(time), false, false);
+                let time = Fp::from_float(b.skill(id).duration);
+                b.update_cooldown(&b.main_skill(id), time, false, false);
             }
             _ => {}
         }
-        // 2A5B3B0 and 2A5B1D0 join one that runs.
+        // 2A5B3B0 and 2A5B1D0 join one that runs, at the latest when the own skill is over.
         if matches!(event, SkillEvent::Succeed | SkillEvent::Tick(_))
             && b.fever(&self.key).is_some_and(|(_, active)| active)
         {
