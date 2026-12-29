@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::{Buff, ability::Channel};
+use crate::engine::{Attribute, Buff, ability::Channel};
 use crate::entity::AbilityRef;
 
 const AIM: &str = "lemuen_s2_aim_attack";
@@ -37,4 +37,33 @@ fn lemuen_overwrites_the_buff_attack_but_swire_merges_with_the_original_scale() 
     b.write(Some(&h), "atk_scale", V::Number(2.));
     assert!(b.run_actions(&named, Some(&h), BUFF, &mut s));
     assert_eq!(b.hit_state(&hit).scale, original * Fp::from(2));
+}
+
+#[test]
+fn lemuen_checks_every_live_target_against_current_scale_and_exact_defence() {
+    let mut raw = row(AIM, "CheckAbilityDamageDeadly");
+    let physical = checked_node(raw.clone(), "_damageType");
+    raw["_damageType"] = json!("MAGICAL");
+    let arts = checked_node(raw, "_sourceType");
+    let (mut b, id, other, mut s) = owner();
+    let a = attack_buff(&mut b, id, &mut s);
+    b.ability_mut(&a).cast.targets.clear();
+    assert!(!b.run_actions(&physical, None, BUFF, &mut s));
+    let targets = vec![
+        ObjectPtr::NULL,
+        ObjectPtr::new(&b, id),
+        ObjectPtr::new(&b, other),
+    ];
+    b.ability_mut(&a).cast.targets = targets;
+    b.unit_mut(id).overwrite(Attribute::Atk, Fp::from(100));
+    b.unit_mut(other).overwrite(Attribute::Def, Fp::from(30));
+    b.unit_mut(other).hp = Fp::from(170);
+    b.scale_attack(&a, Fp::from(2), true);
+    assert!(b.run_actions(&physical, None, BUFF, &mut s));
+    assert!(!b.run_actions(&arts, None, BUFF, &mut s));
+    b.unit_mut(other).hp = Fp::from(170) + Fp::from_raw(1);
+    assert!(!b.run_actions(&physical, None, BUFF, &mut s));
+    b.unit_mut(other).hp = Fp::from(1);
+    b.unit_mut(other).overwrite(Attribute::Def, Fp::from(201));
+    assert!(!b.run_actions(&physical, None, BUFF, &mut s));
 }

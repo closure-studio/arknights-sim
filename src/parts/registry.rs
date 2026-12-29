@@ -523,6 +523,7 @@ nodes! {
     ("CheckTargetRootTile",super::node::query::root),
     ("CheckHeightTypeInRange", super::node::query::highlands),
     ("CheckDamageType", super::node::impact::check_damage),
+    ("CheckAbilityDamageDeadly", super::node::impact::deadly),
     ("CheckCharSkillAffecting", super::node::condition::affecting),
     ("CheckHasCharacterInRange", super::node::query::character_in_range),
     ("CheckHasEnemyInRange",super::node::query::in_range),
