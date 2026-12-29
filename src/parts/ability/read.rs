@@ -26,6 +26,8 @@ use crate::read::Rule::{self, Abilities, Data, Scope};
 use crate::read::{Fields, Reader, Result, Topic, Unused, every};
 use std::sync::Arc;
 
+pub(in crate::parts) mod emitters;
+
 type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
 

@@ -1032,6 +1032,12 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("BuffToOwner", ability::owner_buffs),
     ("BuffToOwnerDuringAbility", ability::during),
     ("ChannelingEffectEmitter", ability::channeling_effect),
+    (
+        "ChannelingEffectGroupEmitter",
+        ability::emitters::channel_group,
+    ),
+    ("RangeEffectEmitter", ability::emitters::area),
+    ("UberEffectEmitterInCertainMode", ability::emitters::in_mode),
     ("MultiHitUberEffectEmitter", ability::multi_hit_effects),
     ("NoPreOneshotAnimation", ability::no_pre),
     ("PauseEffectDuringCasting", ability::paused_effect),
