@@ -218,6 +218,38 @@ fn an_enemy_is_stunned_before_it_is_frozen_and_does_not_move_in_either() {
 
 /// 27B12D8 and 2BB1644-64: a frozen operator attacks nobody, but holds whom it blocks.
 #[test]
+fn thaw_restarts_the_loop_but_not_the_stopped_attack_events() {
+    for key in ["Move", "Attack"] {
+        let (mut b, id) = hound();
+        b.play_at_speed(id, key, 0.5).unwrap();
+        let speed = b.unit(id).playback.as_ref().unwrap().speed;
+        b.tick_animation(id, 0.25);
+        let events = super::modifier_tests::brought(&mut b, id, &[UnitEvent::Attack]);
+        b.request_state(id, EnemyState::Frozen as i32);
+        let mut still = b.clone();
+        b.tick_animation(id, 2.);
+        assert!(b.unit(id).playback.is_none());
+        // Disappear does not ask for a new animation on entry.
+        b.request_state(id, EnemyState::Disappear as i32);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&play.clip, &b.unit(id).clips.0[key]));
+        assert_eq!((play.elapsed, play.speed), (0., speed));
+        b.tick_animation(id, 2.);
+        assert!(events.lock().unwrap().is_empty());
+        if key == "Move" {
+            assert!(b.unit(id).playback.as_ref().unwrap().elapsed > 0.);
+        } else {
+            assert!(b.play_animation(id, key, true));
+            b.tick_animation(id, 1.);
+            assert_eq!(events.lock().unwrap().len(), 1);
+        }
+        assert!(still.unit(id).playback.is_none());
+        still.request_state(id, EnemyState::Disappear as i32);
+        assert_eq!(still.unit(id).playback.as_ref().unwrap().speed, speed);
+    }
+}
+
+#[test]
 fn a_frozen_operator_goes_on_blocking() {
     let (mut b, spot) = crowd();
     let blocked = b.blocked_by(spot);

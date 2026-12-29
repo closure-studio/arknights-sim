@@ -55,6 +55,36 @@ fn nodes_find_the_host_of_a_summoned_enemy() {
 }
 
 #[test]
+fn unbalance_replaces_the_attack_before_its_marker() {
+    let (mut b, id) = hound();
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    b.tick_animation(id, 0.5);
+    let mut walking = b.clone();
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    b.knock_back(id, RIGHT, FORCES[4], true);
+    assert_eq!(state(&b, id), EnemyState::Unbalance);
+    b.tick_animation(id, 0.2);
+    assert!(events.lock().unwrap().is_empty());
+    assert_eq!(&*b.unit(id).playback.as_ref().unwrap().face.name, "Default");
+    let events = brought(&mut walking, id, &[UnitEvent::Attack]);
+    walking.tick_animation(id, 0.2);
+    assert_eq!(events.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_ball_enters_unbalance_rolling_with_its_rigidbody() {
+    use crate::stage::prefab::shipped::Shipped;
+    for (x, clip) in [(-1., "Move2"), (0., "Move"), (1., "Move")] {
+        let (mut b, id) = hound();
+        b.unit_mut(id).class = enemy_class("enemy/enemy_4017_muinbl");
+        b.unit_mut(id).clips = Shipped::clips("enemy_4017_muinbl");
+        b.enemy_mut(id).forced.velocity = (x, 1.);
+        b.request_state(id, EnemyState::Unbalance as i32);
+        assert_eq!(&*b.unit(id).playback.as_ref().unwrap().face.name, clip);
+    }
+}
+
+#[test]
 fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
     use crate::entity::{TalentInstance, TalentSpec};
     let unit = enemy_class("enemy/enemy_10111_ymgpck");
