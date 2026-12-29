@@ -12,6 +12,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 const CHARACTERS: &str = "excel/character_table.json";
+const FORMS: &str = "excel/char_patch_table.json";
 const SKILLS: &str = "excel/skill_table.json";
 const MODULES: &str = "excel/uniequip_table.json";
 const MODULE_LEVELS: &str = "excel/battle_equip_table.json";
@@ -454,6 +455,8 @@ fn frame(data: Field<'_>, absent: Attributes) -> Result<Frame> {
 
 /// The row of a member's character at the member's phase.
 pub(super) struct CharacterRow<'a> {
+    /// BattleCharacterData.id, which every form of an operator shares.
+    pub(super) id: String,
     pub token_key: Option<String>,
     pub sub_profession: &'a str,
     pub(super) profession: &'a str,
@@ -514,6 +517,10 @@ impl Conversion<'_> {
 pub(super) struct MemberTables {
     pub(super) character_file: PathBuf,
     characters: Rows,
+    form_file: PathBuf,
+    /// By the ID of an operator, its forms. The rows of all but the first are in `forms`.
+    infos: Rows,
+    forms: Rows,
     skill_file: PathBuf,
     skills: Rows,
     module_file: PathBuf,
@@ -530,29 +537,52 @@ impl MemberTables {
     }
     pub(super) fn over(&mut self, below: &Self) {
         self.characters.over(&below.characters);
+        self.infos.over(&below.infos);
+        self.forms.over(&below.forms);
         self.skills.over(&below.skills);
         self.modules.over(&below.modules);
         self.module_levels.over(&below.module_levels);
     }
     pub(super) fn open(log: &Log, data_root: &Path) -> Result<Self> {
         let character_file = data_root.join(CHARACTERS);
+        let form_file = data_root.join(FORMS);
         let skill_file = data_root.join(SKILLS);
         let module_file = data_root.join(MODULES);
         let module_level_file = data_root.join(MODULE_LEVELS);
         let characters = log.json(&character_file);
+        let patches = log.json(&form_file);
         let skills = log.json(&skill_file);
         let modules = log.json(&module_file);
         let module_levels = log.json(&module_level_file);
+        let mut patches = patches?;
         Ok(Self {
             characters: Rows::new(characters?),
+            infos: Rows::new(patches["infos"].take()),
+            forms: Rows::new(patches["patchChars"].take()),
             skills: Rows::new(skills?),
             modules: Rows::new(modules?["equipDict"].take()),
             module_levels: Rows::new(module_levels?),
             character_file,
+            form_file,
             skill_file,
             module_file,
             module_level_file,
         })
+    }
+
+    /// BattleCharacterData.id of a character or of the form of one, the file of its row, and the row
+    /// (TryGetCharData 4633324).
+    fn character(&self, key: &str) -> Option<(String, &Path, &Value)> {
+        if let Some(row) = self.characters.get(key) {
+            return Some((key.into(), &self.character_file, row));
+        }
+        let listed = |info: &Value| {
+            let forms = info["tmplIds"].as_array();
+            forms.is_some_and(|forms| forms.iter().any(|form| form == key))
+        };
+        let mut ids = self.infos.keys();
+        let id = ids.find(|id| self.infos.get(id).is_some_and(listed))?;
+        Some((id.into(), &self.form_file, self.forms.get(key)?))
     }
 
     /// `file` names the input that lists the member.
@@ -564,11 +594,14 @@ impl MemberTables {
         options: Conversion<'_>,
     ) -> Result<CharacterRow<'a>> {
         let fail = |field, rule| m.reject(log, file, field, Data(rule));
-        let value = self.characters.get(&m.character);
-        let value = value.ok_or_else(|| fail("character", "require a character_table id"))?;
+        let known = self.character(&m.character);
+        let (id, table, value) = known.ok_or_else(|| {
+            let rule = "require a character_table id or a form of char_patch_table";
+            fail("character", rule)
+        })?;
         let mut row = Field {
             path: m.character.clone(),
-            ..Field::root(log, &self.character_file, value)
+            ..Field::root(log, table, value)
         }
         .object()?;
         let max_potential = row.int("maxPotentialLevel");
@@ -664,9 +697,9 @@ impl MemberTables {
             let frames = phase
                 .get("attributesKeyFrames")
                 .and_then(|frames| keyframes(&frames, |data| frame(data, constructed())));
-            // 2BD9068.
+            // 2BD9064.
             let own =
-                |key: Option<&str>| key.is_none_or(|key| key.is_empty() || key == m.character);
+                |key: Option<&str>| key.filter(|key| !key.is_empty()).unwrap_or(&id) == m.character;
             let rule = Skills("require the prefab with the ID of the character");
             phase.verify("characterPrefabKey", Field::nullable_string, own, rule);
             phase.ignore(Unused::Battle, &["evolveCost"]);
@@ -769,6 +802,7 @@ impl MemberTables {
         };
         options.override_boards(&mut parameters);
         Ok(CharacterRow {
+            id,
             token_key,
             sub_profession,
             profession: profession?,

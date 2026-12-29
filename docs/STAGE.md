@@ -76,7 +76,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 ### 数据来源和错误顺序
 
-`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`battle/ep_breakbuff_table.json`、`excel/character_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
+`GameData::open` 一次读取 `excel/stage_table.json`、`levels/enemydata/enemy_database.json`、`excel/story_table.json`、`battle/battle_misc_table.json`、`battle/level_script_table.json`、`battle/ep_breakbuff_table.json`、`excel/character_table.json`、`excel/char_patch_table.json`、`excel/skill_table.json`、`excel/uniequip_table.json`、`excel/battle_equip_table.json`。它们提供关卡身份、等级条目、剧情条件、场景重定向和脚本索引。按需读的关卡文件提供选项、地图、路线、波次、动作、敌人引用和 Map 种子。镜像是第三方提取结果，不含预制体的控制器常量、挂点和地块类，也不给出局内分配前的 UID 计数器。
 
 一次加载报出全部失败，`LoadError::failures` 按读取顺序给出（[src/read.rs](../src/read.rs)）：先是关卡行和关卡侧表，再是关卡文件，最后是阵容、敌人和操作。读不出来的一项只跳过依赖它的部分；文字相同的失败只报一次。每条失败属于三类之一（`Failure::kind`）：
 
@@ -110,7 +110,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **干员行的读取。** 运行和装配共用 `MemberTables::member`（`src/stage/parameters.rs`）的结果，所读成员缺失报 `Shape`。属性帧中从 epDamageResistance 起的五个成员在 character_table 的 6,013 帧中全部缺省：阶段帧保留构造默认值，信赖帧按增量 0 处理。12 个免疫成员取干员等级所在两帧中较低的一帧（`0x434EB8C`–`EC3C`），与敌人的一样各记一次永久的免疫计数；信赖帧的不起作用（`0x434E8D4`）。随包数据的这些帧中全部为 false。
 
-干员行、它的阶段、关键帧、天赋和特性、技能槽、专精，以及模组的两张表，读完都收尾：没有读过、也没有按名忽略的成员报 `Unread`。国家、组织和小队取 `mainPower` 和 `subPower` 中的，行里的同名三项只供界面（`0x2BD9188`–`B8`，随包数据中两处相同）。`characterPrefabKey` 须为空或干员自己的 ID（`0x2BD9068`）。原版在战斗里读、规则还没有的：`position`、`rarity`（P6，校验器和卡牌筛选），`overrideTokenKey`、`tokenKey`、`tokenAttributeBlackboard`（T11，召唤物）。
+干员行、它的阶段、关键帧、天赋和特性、技能槽、专精，以及模组的两张表，读完都收尾：没有读过、也没有按名忽略的成员报 `Unread`。国家、组织和小队取 `mainPower` 和 `subPower` 中的，行里的同名三项只供界面（`0x2BD9188`–`B8`，随包数据中两处相同）。`characterPrefabKey` 须是成员所用形态的 ID，为空时算干员的 ID（`0x2BD9064`）。原版在战斗里读、规则还没有的：`position`、`rarity`（P6，校验器和卡牌筛选），`overrideTokenKey`、`tokenKey`、`tokenAttributeBlackboard`（T11，召唤物）。
 
 **关卡行的可选成员。** `sixStarStageId` 用于导航（`0x4C64E8C`），`sixStarDisplayRewardList` 用于奖励展示（`0x4C650A4`）。加载器按名忽略两者，也不根据下列选关、功能入口和展示字段自动选择符文包或玩法：sixStarBaseDesc、advancedRuneIdList1、advancedRuneIdList2、canUseCharm、canUseFirework、canUseTech、canUseTrapTool、canUseBattlePerformance、useSpecialSizeMapPreview、battleFinishLoadingPicId、extraCondition、extraInfo。未分类的字段仍报 `Unread`。
 
@@ -1231,7 +1231,7 @@ member <card> <character> <phase> <level> <favor> <potential> <skill> <skill_lev
 op <stamp> <op> <card> <row> <col> <direction>
 ```
 
-`skill` 为 −1 时 `skill_level` 须为 0，否则须为正。没有模组时省略末两项。`favor` 是信赖的战斗阶段 favorBattlePhase（BattleCharacterData +4C），不是信赖点数。`stamp` 是 f32 的位型；`op` 为 0 部署、1 撤退、2 技能；方向依次为上右下左；行从下向上计。战斗种子不是 Map 种子。
+`skill` 为 −1 时 `skill_level` 须为 0，否则须为正。没有模组时省略末两项。`character` 是使用中的形态：BattleCharacterData 的 tmplId（+20），为空时取 id（+10）；医疗形态的阿米娅是 `char_1037_amiya3`，不是 `char_002_amiya`。她的行（`char_patch_table`）、技能和模组都按形态查，战斗中各形态共用 id，`deploy` 和 `log` 写的是 id。`favor` 是信赖的战斗阶段 favorBattlePhase（BattleCharacterData +4C），不是信赖点数。`stamp` 是 f32 的位型；`op` 为 0 部署、1 撤退、2 技能；方向依次为上右下左；行从下向上计。战斗种子不是 Map 种子。
 
 ### 行和采样点
 
@@ -1250,7 +1250,7 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `cost_max` side value、`cost_min` side value | SetMaxCost 2732DE8、SetMinCost 27331A4 返回，只在存的值改变时 |
 | `life_temp` side value | SetTempLifePoint 26CDFF4 返回，只在改变时；side 为 0 时写本方 |
 | `allocate` uid class | RegisterBObject 26D9EA0 入口 |
-| `deploy` uid card character x:f y:f direction | _BuildAtInternal 2B5ED40 入口 |
+| `deploy` uid card character x:f y:f direction | _BuildAtInternal 2B5ED40 入口。character 是 BattleCharacterData.id，不分形态 |
 | `init` uid slots | Entity.Init 27BCA6C 返回 |
 | `panel` uid hp slots | Entity.OnBorn 27BFD78 入口 |
 | `unit_state` uid from to | OnStateChanged 462C8E0 入口。停机为 OnTerminate 462CA58 入口，曾有状态时才写，to 为 −1 |

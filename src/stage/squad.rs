@@ -33,6 +33,7 @@ pub struct Input {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
     pub card: u32,
+    /// The form of the operator (tmplId), if it has more than one, else its ID.
     pub character: String,
     pub phase: usize,
     pub level: i32,
@@ -87,6 +88,7 @@ pub struct Operation {
 pub(crate) struct CharacterData {
     pub name: &'static str,
     pub class: Arc<dyn UnitClass>,
+    /// Its `character` is BattleCharacterData.id here, which all forms share (2B5FC98).
     pub member: Member,
     pub alias: String,
     pub panel: Panel,
@@ -396,8 +398,11 @@ impl Loader<'_> {
             overlap_buffs,
             overlap_board,
             replacements,
-            member: m.clone(),
-            alias: m.character.clone(),
+            alias: row.id.clone(),
+            member: Member {
+                character: row.id,
+                ..m.clone()
+            },
             panel,
             immunities: *immunities,
             combat,
@@ -671,7 +676,7 @@ pub(super) fn fighters(
                 continue;
             };
             let filter = super::rune::CharacterFilter {
-                name: &m.character,
+                name: &row.id,
                 card: m.card,
                 prof,
                 build,

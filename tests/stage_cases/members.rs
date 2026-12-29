@@ -1,13 +1,16 @@
 //! What potential ranks and a module give a member, and the tiles that take an operator.
 //! Croissant E2 L80 at full trust has 3520 + 150 HP, 380 ATK, 710 + 60 DEF, cost 22, block 3 and a
 //! redeploy time of 70 s.
-use crate::common::{CHARS, CUT, ID, LEVEL, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, replay};
+use crate::common::{
+    CHARS, CUT, FORMS, ID, LEVEL, MIRROR, MODULE_LEVELS, MODULES, PREFABS, Root, only, replay,
+    shipped,
+};
 use arknights_sim::engine::BattleController;
 use arknights_sim::stage::{
     BlackboardValue as V, GameData, GridPosition, Input, Member, MemberParameters, Module,
     Operation, Parameters, Run, Source, UnitRef,
 };
-use arknights_sim::trace::Event;
+use arknights_sim::trace::{Event, Trace};
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 
@@ -410,6 +413,57 @@ fn candidates_of_a_module_stand_in_the_list_of_the_member() {
         assert_eq!(board.blackboard.number("prob"), Some(prob));
         assert_eq!(board.source, source);
     }
+}
+
+/// The header names the form of an operator (tmplId), by which native finds its row, skills and modules
+/// (4633324). In the battle all forms have the ID of the operator (2B5FC98), which the rows name.
+#[test]
+fn a_form_brings_its_own_kit_and_fights_under_the_id_of_the_operator() {
+    let squad = |member: &str| {
+        let head = format!("trace 3 test\nstage {ID}\nrun seed=0\nmember 2147483649 {member}\n");
+        let ops = "op 3f800000 0 2147483649 3 5 1\nop 40000000 1 2147483649 3 5 1\n";
+        Trace::parse(&(head + ops)).unwrap().header.input
+    };
+    let medic = squad("char_1037_amiya3 2 80 100 5 0 10 uniequip_002_amiya3 3");
+    let own = parameters(&MIRROR, &medic.squad[0]).unwrap();
+    let skill = own.skill.unwrap().board.source;
+    let expected = Source::Skill {
+        id: "skchr_amiya3_1".into(),
+        level: 10,
+    };
+    assert_eq!(skill, expected);
+    let of_module = |board: &Source| matches!(board, Source::Module { module, phase: 2, .. } if module == "uniequip_002_amiya3");
+    assert!(own.talents.iter().any(|t| of_module(&t.board.source)));
+    // One of her parts has no class yet. Nothing else keeps her out.
+    let refused = only(Run::load(&MIRROR, ID, &PREFABS, &medic)).to_string();
+    let part = "char_1037_amiya3._commonAbilities[0]_selector.AdvancedSelectorWithAbnormalFlag";
+    assert!(refused.contains(part), "{refused}");
+
+    let guard = squad("char_1001_amiya2 2 80 50 5 0 7");
+    let root = Root::write(&FIXTURE);
+    let run = Run::load(&root.data(), ID, &PREFABS, &guard).unwrap();
+    let mut battle = replay::recorded(Arc::new(run), 0);
+    replay::advance_to(&mut battle, 70);
+    let named = battle
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::Deploy { character, .. } => Some(character.as_str()),
+            Event::Log { source, .. } if source.kind == 1 => Some(source.key.as_str()),
+            _ => None,
+        });
+    assert_eq!(named.collect::<Vec<_>>(), ["char_002_amiya"; 2]);
+
+    // Without a key of its own a form has the prefab of that ID (2BD9064).
+    let mut cut = FIXTURE.clone();
+    cut[FORMS]["patchChars"] = shipped(FORMS, "patchChars");
+    let phase = &mut cut[FORMS]["patchChars"]["char_1001_amiya2"]["phases"][2];
+    phase["characterPrefabKey"] = Value::Null;
+    let root = Root::write(&cut);
+    let refused = only(Run::load(&root.data(), ID, &PREFABS, &guard)).to_string();
+    let path = format!("{FORMS}: char_1001_amiya2.phases[2].characterPrefabKey");
+    assert!(refused.contains(&path), "{refused}");
 }
 
 #[test]

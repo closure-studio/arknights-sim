@@ -449,6 +449,42 @@ fn wiring_card_operator_and_level_enemy_use_distinct_filters() {
     assert!(belongs(PlayerSide::Default, 255));
     assert!(!belongs(PlayerSide::SideA, 255));
 }
+/// Rune.Verify 2E399B4 and 2E3A43C compare the ID of the operator, whatever the form.
+#[test]
+fn a_rune_of_an_operator_holds_for_each_form() {
+    use crate::stage::{Input, Member, Run, StoryState, prefab::shipped::LEVEL_INPUTS};
+    use serde_json::json;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let input = Input {
+        squad: vec![Member {
+            character: "char_1001_amiya2".into(),
+            card: 1,
+            phase: 0,
+            level: 1,
+            skill: -1,
+            skill_level: 0,
+            favor: 0,
+            potential: 0,
+            module: None,
+        }],
+        operations: vec![],
+    };
+    let range = |id| {
+        let runes = [json!({
+            "key": "char_attack_range_assign", "professionMask": 1023,
+            "blackboard": [{"key": "char", "valueStr": id}, {"key": "range_id", "valueStr": "3-1"}],
+        })];
+        let story = StoryState::cleared("main_00-01");
+        let input = BattleInput {
+            runes: &runes,
+            ..BattleInput::replay(&input, &story)
+        };
+        let run = Run::load_with(&data, "main_00-01", &LEVEL_INPUTS, input).unwrap();
+        run.squad[0].base_range.clone()
+    };
+    assert_eq!(range("char_002_amiya").as_deref(), Some("3-1"));
+    assert_eq!(range("char_1001_amiya2").as_deref(), Some("1-1"));
+}
 #[test]
 fn rune_inputs_preserve_priority_keys_and_round_after_each_group() {
     let keys = RUNES.iter().map(|r| r.0).collect::<BTreeSet<_>>();

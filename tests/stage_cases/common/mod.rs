@@ -21,6 +21,7 @@ pub(super) const STORIES: &str = "excel/story_table.json";
 pub(super) const MISC: &str = "battle/battle_misc_table.json";
 pub(super) const SCRIPTS: &str = "battle/level_script_table.json";
 pub(super) const CHARS: &str = "excel/character_table.json";
+pub(super) const FORMS: &str = "excel/char_patch_table.json";
 pub(super) const SKILLS: &str = "excel/skill_table.json";
 pub(super) const MODULES: &str = "excel/uniequip_table.json";
 pub(super) const MODULE_LEVELS: &str = "excel/battle_equip_table.json";
@@ -186,7 +187,7 @@ pub(super) static CUT: LazyLock<Value> = LazyLock::new(|| {
         "excel/enemy_handbook_table.json": handbook,
         LEVEL: read(LEVEL), DB: {"enemies": rows}, STORIES: {STORY: stories[STORY]},
         MISC: {"levelScenePairs": {}, "tileTypeDict": {}, "miscConfig": {"slowDownTemplateKey": "slow_down", "defaultDozeAnim": "Idle", "palsyLimitedStackCnt": 2}},
-        SCRIPTS: read(SCRIPTS), CHARS: {}, SKILLS: {},
+        SCRIPTS: read(SCRIPTS), CHARS: {}, FORMS: {}, SKILLS: {},
         MODULES: {"equipDict": {}}, MODULE_LEVELS: {},
         TEMPLATES: templates,
         BUFFS: {},
