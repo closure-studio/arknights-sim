@@ -3,7 +3,7 @@ use crate::engine::{
     Arg,
     battle::{
         ability_tests,
-        side_tests::{DATA, start},
+        side_tests::{DATA, advance_until, start},
     },
     scheduler::MAIN,
 };
@@ -68,6 +68,57 @@ fn wiring_shipped_environment_runs_global_actions_on_the_system_board() {
     b.emit(BattleEvent::Playing, None, Arg::Nothing);
     assert_eq!(b.board(Some(&channel)).int("multiplier"), Some(3));
 }
+#[test]
+fn wiring_tile_buff_rechecks_in_reused_slot_order() {
+    use crate::entity::BattleSide;
+    use crate::trace::Event;
+    let key = "env_026_act41side";
+    let p = crate::stage::prefab::shipped::tile_buff_only(key);
+    let mut r = ability_tests::load("main_00-01", &[]);
+    let fx = Arc::make_mut(&mut r.stage.effects);
+    let env =
+        crate::read::Log::load(|log| Env::read((&DATA.0, &p, fx), log, key, Blackboard::default()))
+            .unwrap();
+    fx.env.push(Arc::new(env));
+    r.templates.extend(fx.templates.clone());
+    let mut b = start(r);
+    advance_until(&mut b, |b| b.enemies().count() >= 3);
+    let [one, two, three] = {
+        let mut ids = b.enemies();
+        std::array::from_fn(|_| ids.next().unwrap().0)
+    };
+    let g = Grid { row: 1, col: 2 };
+    let change = Change {
+        name: "in_sight",
+        tile: Some(g),
+        ..Default::default()
+    };
+    b.change_env(b.env(key).unwrap().uid, change);
+    let mut cross = |id, tile: Grid| {
+        b.set_position(id, tile.center());
+        b.update_current_tile(id, false);
+    };
+    cross(one, g);
+    cross(two, g);
+    cross(one, Grid { row: 1, col: 3 });
+    cross(three, g);
+    for id in [two, three] {
+        b.switch_side(id, BattleSide::Ally);
+    }
+    let at = b.trace().unwrap().len();
+    for _ in 0..3 {
+        b.tick_environment(b.delta_play_time_fp());
+    }
+    let off: Vec<_> = b.trace().unwrap()[at..]
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::BuffOff { uid, .. } => Some(uid),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(off, [three, two].map(|id| b.instance_uid(id)));
+}
+
 #[test]
 fn wiring_shipped_environment_dispatches_the_registered_branch() {
     let mut r = level();

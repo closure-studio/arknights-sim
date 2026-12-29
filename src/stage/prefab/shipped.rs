@@ -57,6 +57,25 @@ pub(crate) fn season(p: &PrefabData) -> Arc<dyn crate::parts::tile::TileClass> {
     .unwrap()
 }
 
+/// Keep the shipped executor and its system, without the unsupported sight managers.
+pub(crate) fn tile_buff_only(key: &str) -> PrefabData {
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let kind = AssetKind::EnvSystem;
+    p.scripts(&Log::default(), kind, key).unwrap();
+    let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
+    let record = row.loaded.get_mut().unwrap().as_mut().unwrap();
+    let Part::Scripts(scripts) = &mut record.part else {
+        unreachable!()
+    };
+    scripts.retain(|c| {
+        matches!(
+            c.name.as_str(),
+            "GlobalEnvSystem" | "EnvEnableBuffToTargetsOnTile"
+        )
+    });
+    p
+}
+
 pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> =
     std::sync::LazyLock::new(|| PrefabData::open(Path::new("prefab_data")).unwrap());
 #[test]
