@@ -1777,6 +1777,33 @@ fn aura_keeps_its_static_solid_and_ignores_unreset_child_boxes() {
     assert_eq!(loaded.searches.paths.0, [3733418431832988839_i64.into()]);
 }
 
+/// 3071D04: what an enemy has that is no trigger belongs to its body or to an aura, which has no material.
+#[test]
+fn a_solid_collider_of_an_enemy_is_of_its_body_or_of_an_aura() {
+    const KEY: &str = "enemy_1524_bldkgt";
+    let check = |edit: &dyn Fn(&mut Shipped)| {
+        let mut own = Shipped::open();
+        edit(&mut own);
+        decode_unit(&mut own.prefabs, KEY);
+        let checked = Log::load(|log| own.prefabs.check_unit(log, KEY));
+        checked.map_err(|why| why.to_string())
+    };
+    check(&|_| ()).unwrap();
+    let why = check(&|own| {
+        own.change(AssetKind::Enemy, KEY, |_, record| {
+            let solid = |c: &&mut Value| c[1] == "CircleCollider2D" && c[2][4] == false;
+            record.iter_mut().find(solid).unwrap()[2][3] = json!([0, 5]);
+        })
+    });
+    let why = why.unwrap_err();
+    assert!(
+        why.contains("CircleCollider2D.m_Material: require none"),
+        "{why}"
+    );
+    let why = check(&|own| own.drop(AssetKind::Enemy, KEY, "AuraAbility")).unwrap_err();
+    assert!(why.contains("CircleCollider2D.m_IsTrigger"), "{why}");
+}
+
 /// `projectile_angel` has an offset and no other body, `projectile_yuki_s2` another body without a collider.
 #[test]
 fn an_offset_is_refused_only_if_a_collider_moves_with_it() {
