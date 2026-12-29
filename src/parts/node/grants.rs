@@ -704,8 +704,11 @@ impl ActionNode for InRange {
                     // 31B6784–31B67B0 keeps the empty list when the cast fails.
                     break 'display Vec::new();
                 };
+                let index = usize::try_from(*mode).unwrap_or(b.unit(id).mode);
+                if !b.usable_mode(id, index) {
+                    return false;
+                }
                 let u = b.unit(id);
-                let index = usize::try_from(*mode).unwrap_or(u.mode);
                 let main = u.combat.modes.get(index).and_then(|spec| {
                     spec.display.map(|k| &u.selectors[k.0]).or_else(|| {
                         b.trigger(u.modes.get(index)?.trigger.as_ref()?)

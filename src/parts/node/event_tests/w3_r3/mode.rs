@@ -135,6 +135,27 @@ fn x50_retimes_the_duration_of_a_channel_that_opts_in() {
     assert_eq!(b.duration(&a), Fp::from(35));
 }
 
+/// 31B67E8 looks for targets in the range of mode 2, whatever the current one is.
+#[test]
+fn the_range_of_a_refused_mode_does_not_pass_for_an_empty_one() {
+    use crate::engine::{BattleError, BuffEvent};
+    use crate::read::{Log, Rule};
+    let (mut b, id, mut s) = deployed("char_394_hadiya", 1, 3);
+    let own = &b.game().unwrap().run.templates["hadiya_t_1"];
+    let list = own.lists[&BuffEvent::BuffTrigger].clone();
+    let bb = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    assert!(b.game().unwrap().checked_result().is_ok());
+    let error = Log::load::<()>(|log| {
+        Err(log.refuse("test".as_ref(), "_modes[2]", Rule::Data("bad range")))
+    });
+    let refusal = crate::entity::Refusal(error.unwrap_err().into());
+    std::sync::Arc::make_mut(&mut b.unit_mut(id).combat).modes[2].refusal = Some(refusal);
+    assert!(!b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    let error = b.game().unwrap().checked_result().unwrap_err();
+    assert!(matches!(error, BattleError::Mode(error) if error.mode == 2));
+}
+
 #[test]
 fn hadiya_extends_the_period_without_losing_elapsed_time() {
     let list = node(
