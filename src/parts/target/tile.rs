@@ -25,6 +25,7 @@ struct CharacterFilter {
     exclude_camouflaged: bool,
     keys: Vec<String>,
     random: bool,
+    by_distance: bool,
 }
 
 /// _DoFilter 2B2FD24 and _CheckCharacter 2B3BCA8. An enemy on the tile is not its Character.
@@ -124,6 +125,30 @@ pub(in crate::parts) fn vacant(
 ) {
     let selector = b.selector(s);
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
+}
+
+/// 2B318B4: shrink before the general shuffle in OnPostFilter, even when unsorted.
+pub(in crate::parts) fn nearest_vacant(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        return;
+    };
+    without_character(b, s, tiles);
+    let selector = b.selector(s);
+    if selector.own.get::<Arc<CharacterFilter>>().by_distance {
+        let (x, y) = b.ability_position(owner);
+        let distance = |t: GridPosition| {
+            let (u, v) = t.center();
+            (u - x) * (u - x) + (v - y) * (v - y)
+        };
+        // 2B3F3D4: both centers are integral; only ties fall within MathUtil.Equals.
+        tiles.sort_by(|&a, &c| distance(a).total_cmp(&distance(c)));
+    }
+    tiles.truncate(selector.given.most);
 }
 
 /// 2B308E0 and 2B2F050 both discard occupied character tiles before testing entities.
@@ -504,11 +529,6 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
     let filter = filter?;
     let (keys, random, all) = if filter.number == 8 {
         let random = f.truth("_randomBeforeShrink")?;
-        if random {
-            f.ignore(Unused::Native, &["_tileSortType"]);
-        } else if f.whole("_tileSortType")? != 0 {
-            return Err(f.reject("_tileSortType", Scope("require unsorted tile preferences")));
-        }
         (
             f.words("_tileOrTokenIdListPreferred")?,
             random,
@@ -519,24 +539,49 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             Unused::Native,
             &[
                 "_tileOrTokenIdListPreferred",
-                "_tileSortType",
                 "_excludeAllCharacter",
                 "_randomBeforeShrink",
             ],
         );
-        (Vec::new(), false, false)
+        (Vec::new(), false, filter.number == 27)
     };
-    let characters = if matches!(filter.number, 2 | 8) {
-        Some(Arc::new(CharacterFilter {
+    let by_distance = match filter.number {
+        27 => match f.whole("_tileSortType")? {
+            0 => false,
+            2 => true,
+            _ => {
+                return Err(f.reject(
+                    "_tileSortType",
+                    Scope("filter 27 requires no sort or stable nearest first"),
+                ));
+            }
+        },
+        8 if !random => {
+            if f.whole("_tileSortType")? != 0 {
+                return Err(f.reject("_tileSortType", Scope("require unsorted tile preferences")));
+            }
+            false
+        }
+        _ => {
+            f.ignore(Unused::Native, &["_tileSortType"]);
+            false
+        }
+    };
+    let exclude_camouflaged = if matches!(filter.number, 2 | 8) {
+        f.truth("_excludeCamouflagCharacter")?
+    } else {
+        f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
+        false
+    };
+    let characters = matches!(filter.number, 2 | 8 | 27).then(|| {
+        Arc::new(CharacterFilter {
             all,
             keys,
             random,
-            exclude_camouflaged: f.truth("_excludeCamouflagCharacter")?,
-        }))
-    } else {
-        f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
-        None
-    };
+            by_distance,
+            exclude_camouflaged,
+        })
+    });
     f.ignore(
         Unused::Native,
         &[

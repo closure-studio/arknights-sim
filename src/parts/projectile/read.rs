@@ -475,6 +475,21 @@ pub(in crate::parts) fn bombd(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
     r.movement(kind)
 }
 
+pub(in crate::parts) fn highland(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // 2EA0BCC/2EA0C5C: start and end are bits of TileTypesMask.
+    let kinds =
+        (i32::from(r.truth("_checkTileStart")?) << 3) | (i32::from(r.truth("_checkTileEnd")?) << 2);
+    Ok(Arc::new(super::movement::Highland {
+        turn: r.truth("_changeDirectionWhenHit")?,
+        clear: r.truth("_clearTargetsAlreadyHitListWhenHit")?,
+        distance: r.real("_hitDistance")?,
+        eps: r.real("_hitEps")?,
+        highland: r.truth("_checkHitHighland")?,
+        edge: r.truth("_checkHitMapEdge")?,
+        kinds,
+    }))
+}
+
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
     r.movement(kind)

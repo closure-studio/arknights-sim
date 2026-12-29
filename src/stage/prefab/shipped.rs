@@ -420,19 +420,89 @@ pub(crate) fn inline_buff(asset: &str, class: &str, key: &str) -> Arc<BuffData> 
     })
 }
 
-/// Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
-fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
-    let kind = p.unit_kind(key).unwrap();
+/// Shipped::change stores raw records. Run the normal decoder on the edited inputs.
+fn decode_part<'a>(p: &'a mut PrefabData, kind: AssetKind, key: &str) -> &'a mut Part {
     let record = p.entry(kind, key).unwrap();
     let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
     let (part, tree) = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
     let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
     let loaded = row.loaded.get_mut().unwrap().as_mut().unwrap();
     (loaded.part, loaded.tree) = (part, tree);
-    let Part::Unit(unit) = &mut loaded.part else {
+    &mut loaded.part
+}
+
+fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
+    let kind = p.unit_kind(key).unwrap();
+    let Part::Unit(unit) = decode_part(p, kind, key) else {
         unreachable!()
     };
     unit
+}
+
+/// Isolate the real preset and its damage chain from the unindexed CreateEffect steps,
+/// the other attack's Die2 clock and the ruins' finish actions. Only test-local copies change.
+pub(super) fn pillar_fixture(input: &crate::stage::Input) -> crate::stage::Run {
+    use crate::read::Table;
+    use std::io::Write;
+    let mut own = Shipped::open();
+    let row = |key| {
+        own.data
+            .templates
+            .get(&Log::default(), key)
+            .unwrap()
+            .unwrap()
+    };
+    let mut pillar = row("trap_dupilr_trait[ondead]");
+    let turn = &mut pillar["eventToActions"]["ON_TAKE_DAMAGE"][5];
+    for branch in ["_leftNodes", "_rightNodes", "_upNodes", "_downNodes"] {
+        let effect = turn[branch].as_array_mut().unwrap().pop().unwrap();
+        assert!(
+            effect["_effectKey"]
+                .as_str()
+                .unwrap()
+                .starts_with("stonePillar_collapse_01_")
+        );
+    }
+    let mut stone = row("enemy_dugago_t[stone]");
+    let effect = stone["eventToActions"]["ON_BUFF_FINISH"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    assert_eq!(effect["_effectKey"], "enemy_dugago _2_start_01");
+    let subset = json!({"trap_dupilr_trait[ondead]":pillar, "enemy_dugago_t[stone]":stone});
+    let key = "sktok_dupilr";
+    own.change(AssetKind::Skill, key, |own, rows| {
+        let other = rows
+            .iter_mut()
+            .find(|c| c[0] == 7208765597318040976_i64)
+            .unwrap();
+        set_field(
+            &own.prefabs.schema,
+            std::slice::from_mut(other),
+            None,
+            "_timeMode",
+            json!(2),
+        );
+    });
+    own.set(
+        AssetKind::Skill,
+        key,
+        ("SpawnTokenOnTileAbility", "_addBuffsToSpawnedToken"),
+        json!(0),
+    );
+    decode_part(&mut own.prefabs, AssetKind::Skill, key);
+    let file =
+        std::env::temp_dir().join(format!("arknights-sim-pillar-{}.json", std::process::id()));
+    std::fs::File::create_new(&file)
+        .unwrap()
+        .write_all(subset.to_string().as_bytes())
+        .unwrap();
+    let mut overlay = Table::new(file.clone());
+    overlay.over(&own.data.templates);
+    own.data.templates = overlay;
+    let run = crate::stage::Run::load(&own.data, "main_09-08", &own.prefabs, input);
+    std::fs::remove_file(file).unwrap();
+    run.unwrap()
 }
 
 /// Keep the deployed hosts, their talents and the tokens' preview modifiers. No token attacks here.
@@ -847,7 +917,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 34] = [
+const BUILT: [(&str, &str); 35] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -860,6 +930,7 @@ const BUILT: [(&str, &str); 34] = [
     ("AmiyaS2Movement", "Movement/Amiya"),
     ("BombdMovement", "Movement/Bombd"),
     ("HarpoonMovement", "Movement/Harpoon"),
+    ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
     ("AuraHitBehaviour", "AuraHit"),
@@ -885,18 +956,16 @@ const BUILT: [(&str, &str); 34] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 9] = [
+const LATER: [(&str, &[&str]); 7] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
-    ("projectile_chr_rosmon_s1", &["AdvancedApplyDamage.$type"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
     ),
-    ("projectile_chr_yukari_s1_final", &["CreateBuffAllowAll"]),
     (
         "projectile_enemy_bdguad",
         &["BoomerHitBehaviour", "FarthestPointMovement"],
@@ -1089,8 +1158,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_rosmon_after_shock",
+        "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
         "projectile_chr_yukari_s1",
+        "projectile_chr_yukari_s1_final",
         "projectile_crossbow",
         "projectile_enemy_catapt",
         "projectile_enemy_csbln",
@@ -1105,6 +1176,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_yuki_s2",
         "projectile_rope_s1",
         "projectile_chr_chen2_s2",
+        "projectile_chr_chen3_s3",
         "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
@@ -1227,13 +1299,6 @@ fn a_new_part_is_built_by_its_row_alone() {
 fn missing(why: &Failure) -> &str {
     match why {
         Failure::Unregistered { class, .. } => class,
-        Failure::Refused { path, rule, .. }
-            if path.ends_with(".$type")
-                && rule.text()
-                    == "require AdvancedApplyDamage without projectile preprocessing" =>
-        {
-            "AdvancedApplyDamage.$type"
-        }
         Failure::Refused { path, rule, .. } if rule.text() == "not registered" => {
             path.rsplit([' ', '.']).next().unwrap()
         }

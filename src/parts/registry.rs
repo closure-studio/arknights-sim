@@ -793,6 +793,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorIgnoredHitRange", selector::ignore_hit_range),
     ("AdvancedSelectorWithValidatorFilter", selector::advanced),
     ("AdvancedSelectorWithBuffStackcount", selector::stack_count),
     ("AdvancedSelectorWithEnemyOptions", selector::enemy_options),
@@ -833,7 +834,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
     "AdvancedSelectorBaseOnOwnerTile", "AdvancedSelectorClemnt", "AdvancedSelectorForSandboxV3Gather",
-    "AdvancedSelectorIgnoredHitRange", "AdvancedSelectorInSandbox", "AdvancedSelectorNightm",
+    "AdvancedSelectorInSandbox", "AdvancedSelectorNightm",
     "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithElementBreak",
     "AdvancedSelectorWithExCludeWhenSucceeded", "AdvancedSelectorWithGroupTag", "AdvancedSelectorWithInstanceUid",
@@ -1118,6 +1119,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("AmiyaS2Movement", Acts(|r| projectile::amiya(r, true))),
     ("BombdMovement", Acts(projectile::bombd)),
     ("HarpoonMovement", Acts(projectile::harpoon)),
+    (
+        "ChangeStateWithHighlandBehaviour",
+        Acts(projectile::highland),
+    ),
     ("ChainLightningHitBehaviour", Acts(projectile::chain)),
     // 2E9D4A8, 2E9D2DC: the line is owned by the display part, not a second hit.
     ("ChainLightningEffectBehaviour", Shown),
@@ -1195,6 +1200,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 17,
         shorten: tile::around_input,
+    },
+    TileFilter {
+        number: 27,
+        shorten: tile::nearest_vacant,
     },
 ];
 
