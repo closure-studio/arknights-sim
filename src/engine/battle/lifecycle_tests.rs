@@ -548,6 +548,19 @@ fn mesh_enemies(key: &str) -> BattleController {
     start(run)
 }
 
+#[test]
+fn a_predefined_mesh_can_sample_before_the_first_battle_tick() {
+    use crate::entity::MountKind;
+    use crate::stage::prefab::shipped::Shipped;
+    let mut run = load("act5d0_02", &[]);
+    let trap = run.squad.iter_mut().find(|c| c.placed.is_some()).unwrap();
+    trap.combat.clips = (*Shipped::clips("trap_154_mugtps")).clone();
+    let b = start(run);
+    let id = b.predefined_character("trap_008_farm#1").unwrap();
+    assert_eq!(b.fixed_frame_cnt(), 0);
+    assert!(b.mount_local(id, MountKind(0)).is_err());
+}
+
 // 110-p5x-uncounted.0: both ristar births read the original foot before Unity samples the clip.
 #[test]
 fn an_automatic_mesh_clip_leaves_the_birth_foot_intact_until_sampling() {

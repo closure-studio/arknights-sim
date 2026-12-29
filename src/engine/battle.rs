@@ -635,6 +635,8 @@ impl BattleController {
     }
 
     fn begin_play(&mut self) {
+        // Predefines (26D1C54) can already have been sampled before UI StartGame (3441C70).
+        self.sample_automatic_clips();
         self.ready_and_start();
     }
 
