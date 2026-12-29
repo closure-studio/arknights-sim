@@ -1,5 +1,5 @@
 //! A projectile in the object table. `engine::battle::projectile` runs it; nothing here has a flow.
-use super::{AbilityPtr, Attachment, BattleSide, BuffData, States};
+use super::{AbilityPtr, Attachments, BattleSide, BuffData, States};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
 use crate::engine::{BoardRef, BuffId, CoroutineHost, Fp, InstanceId, ObjectPtr, PlayerSide};
@@ -113,7 +113,7 @@ pub(crate) struct PartRef {
 pub(crate) struct Payload {
     pub board: BoardRef,
     pub buffs: Vec<Arc<BuffData>>,
-    pub attachments: Arc<[Attachment]>,
+    pub attachments: Attachments,
     pub actions: [ActionList; ProjectileEvent::ALL.len()],
     /// What it has put on whom, and which of the closing ones.
     pub given: super::Dictionary<ObjectPtr, Vec<BuffId>>,

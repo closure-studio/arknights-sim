@@ -231,7 +231,7 @@ pub(crate) struct Unit {
     pub aura_attachments: u32,
     /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
-    pub attachments: Vec<Attachment>,
+    pub(super) attachments: Vec<Attachment>,
     pub trait_board: Option<Arc<Blackboard>>,
     pub dummy: bool,
     /// What it finds its targets with, and each part of it in the battle.
@@ -303,6 +303,29 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    /// 27BBBF4: re-register at the end of only the selected family lists.
+    pub(crate) fn register_attachment(&mut self, entry: Attachment) {
+        self.attachments.retain_mut(|other| {
+            if other.by == entry.by && other.behaviour == entry.behaviour {
+                other.families &= !entry.families;
+            }
+            other.families != 0
+        });
+        if entry.families != 0 {
+            self.attachments.push(entry);
+        }
+    }
+    /// 27BBEC8 removes this component from all families.
+    pub(crate) fn unregister_attachment(&mut self, by: &AbilityRef, behaviour: Option<usize>) {
+        self.attachments
+            .retain(|e| &e.by != by || e.behaviour != behaviour);
+    }
+    pub(crate) fn attachment(&self, family: Family, index: usize) -> Option<&Attachment> {
+        self.attachments
+            .iter()
+            .filter(|x| x.families & (1 << family as u32) != 0)
+            .nth(index)
+    }
     /// What it leaves in its pool from the place `at`.
     pub fn kept(&self, at: Vec2) -> Kept {
         let mut skins = self.skins.clone();

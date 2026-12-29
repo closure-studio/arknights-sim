@@ -821,6 +821,34 @@ fn tile_none_keeps_literal_sides_and_skips_source_checks() {
 }
 
 #[test]
+fn a_trigger_counts_first_then_runs_behaviours_before_the_tile() {
+    #[derive(Debug)]
+    struct Part(u8);
+    impl crate::parts::tile::TileClass for Part {
+        fn triggerable(&self, _: &B, _: Grid, n: i32) -> bool {
+            n == 0
+        }
+        fn trigger(&self, b: &mut B, g: Grid, n: i32) {
+            assert_eq!(n, 1);
+            assert!(!b.trigger_tile(g));
+            b.cell_state(g).get_mut::<Vec<u8>>().push(self.0);
+        }
+    }
+    let mut r = load("main_00-01", &[]);
+    let tile = r.stage.map.tile_mut(G);
+    tile.class = Arc::new(Part(3));
+    tile.behaviours = vec![
+        Arc::new(Part(1)) as Arc<dyn crate::parts::tile::TileClass>,
+        Arc::new(Part(2)),
+    ]
+    .into();
+    let mut b = start(r);
+    b.cell_state(G).add(Vec::<u8>::new());
+    assert!(b.trigger_tile(G));
+    assert_eq!(b.cell(G).get::<Vec<u8>>(), &[1, 2, 3]);
+}
+
+#[test]
 fn trigger_limit_and_mode_refresh() {
     let mut r = load("main_00-01", &[]);
     let toggle=Log::load(|log|{

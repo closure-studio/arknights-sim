@@ -348,14 +348,14 @@ fn a_hit_tells_its_source_and_then_gives_buffs_before_its_list_runs() {
         learn(Arc::make_mut(&mut b.running_game().run));
         let board = b.boards.insert(Blackboard::default());
         let own = b.ability_owner(a);
-        b.unit_mut(own).attachments.push(Attachment {
-            families: !0,
-            probability: 1.,
-            buffs: vec![more].into(),
+        b.unit_mut(own).register_attachment(Attachment::buffs(
+            a,
+            !0,
+            1.,
+            vec![more].into(),
             board,
-            by: a.clone(),
-            check: None,
-        });
+            None,
+        ));
         plain
     };
     type Edit = fn(&mut Controller);
@@ -373,13 +373,14 @@ fn a_hit_tells_its_source_and_then_gives_buffs_before_its_list_runs() {
         edit(&mut data.base.controller);
         let shot = Arc::new(data);
         let (mut b, a, [one, two, _]) = field(shot.clone());
-        let plain = given(&mut b, &a, &log);
         let own = owner(&b);
         let hears = log.clone();
         does(&mut b, own, BuffEvent::ProjectileHitTarget, move |_, _| {
             hears.say("108".into());
         });
         let id = fire(&mut b, &a, &shot, one);
+        // 29E459C retains the family list itself, including additions during flight.
+        let plain = given(&mut b, &a, &log);
         b.shot_mut(id).missed = missed;
         b.register_buffs(id, &[plain], false);
         b.register_actions(
@@ -408,6 +409,45 @@ fn a_hit_tells_its_source_and_then_gives_buffs_before_its_list_runs() {
         let has = [one, two].map(|id| ["plain", "more"].map(|key| keys(&b, id).contains(&key)));
         assert_eq!(has, expected);
     }
+}
+
+#[test]
+fn a_spell_and_its_shot_share_the_live_order_of_component_attachments() {
+    let shot = Arc::new(made("test", piercing(9.), vec![]));
+    let (mut b, a, [one, two, ..]) = field(shot.clone());
+    let own = owner(&b);
+    let id = fire(&mut b, &a, &shot, one);
+    let effects = b.ability_effects(&a);
+    let log = Log::default();
+    let entry = |slot, families, name: &'static str| {
+        let log = log.clone();
+        Attachment {
+            by: a.clone(),
+            behaviour: slot,
+            families,
+            apply: Arc::new(move |b, by, target, source, attack, _| {
+                assert_eq!(source, Some(own));
+                assert_eq!(attack.unwrap().lock(b), Some(by));
+                assert!(target == one || target == two);
+                log.say(name.into());
+            }),
+        }
+    };
+    let mask = 1 << b.ability(&a).family as u32;
+    b.unit_mut(own)
+        .register_attachment(entry(Some(0), !0, "old"));
+    b.unit_mut(own)
+        .register_attachment(entry(None, mask, "talent"));
+    b.unit_mut(own)
+        .register_attachment(entry(Some(1), !mask, "other"));
+    b.unit_mut(own)
+        .register_attachment(entry(Some(0), mask, "behaviour"));
+    let mut fork = b.clone();
+    b.unit_mut(own).unregister_attachment(&a, None);
+    assert!(b.hit_with(id, one, false));
+    assert_eq!(log.take(), "behaviour");
+    fork.standard_target_hit(&a, Some(two), &effects);
+    assert_eq!(log.take(), "talent behaviour");
 }
 
 /// `_createNewBlackboard`: without it the ability reads what a projectile writes, 99 before all.

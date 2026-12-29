@@ -106,8 +106,13 @@ impl B {
         if t.conditions == 16 || !t.class.triggerable(self, g, n) {
             return false;
         }
+        // 2992D84, 29892AC → 2989744: only OnTrigger calls the behaviours before the body.
+        let (base, parts) = (t.class.clone(), t.behaviours.clone());
         self.live(g).triggers = n + 1;
-        self.tile_parts(g, |p, b| p.trigger(b, g, n + 1));
+        for p in parts.iter() {
+            p.trigger(self, g, n + 1);
+        }
+        base.trigger(self, g, n + 1);
         true
     }
     pub(crate) fn tile_listeners(&self, g: Grid) -> &[Handler] {

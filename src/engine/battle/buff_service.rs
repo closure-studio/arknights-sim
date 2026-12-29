@@ -228,6 +228,16 @@ impl BattleController {
         self.unit_mut(target).buffs.set_time(uid, time);
     }
 
+    /// 2754334, 274CD80: mark the live queue in order without promoting the next entry.
+    #[allow(dead_code, reason = "W4 299")]
+    pub(crate) fn clear_override_group(&mut self, target: InstanceId, key: &str) {
+        let mut at = 0;
+        while let Some(uid) = self.unit(target).buffs.queued(key, at) {
+            self.mark_finish(BuffId { target, uid }, false);
+            at += 1;
+        }
+    }
+
     /// The group of `own`, but among the buffs of `id`, takes `most` into its stack from now on
     /// (31B1070-10AC). Returns whether there is one.
     pub(crate) fn set_max_stack(&mut self, id: InstanceId, own: BuffId, most: i32) -> bool {

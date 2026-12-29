@@ -3,10 +3,10 @@ use crate::engine::ability::{AbilityClass, BehaviourClass, HitState};
 use crate::engine::action::ActionList;
 use crate::engine::heap::Handle;
 use crate::engine::{
-    BattleController, Blackboard, BoardRef, BuffId, CoroutineHost, Fp, Listener, ObjectPtr,
-    PeriodicTimer, UnitEvent,
+    BattleController, Blackboard, BoardRef, BuffId, CoroutineHost, Fp, InstanceId, Listener,
+    ObjectPtr, PeriodicTimer, UnitEvent,
 };
-use crate::engine::{RangeOptions, RangeRef, SelectorRef, TriggerRef, Validator};
+use crate::engine::{RangeOptions, RangeRef, SelectorRef, TriggerRef};
 use crate::entity::{BuffData, RangeId, SelectorId, TriggerId};
 use crate::math::Vec2;
 use std::any::Any;
@@ -324,20 +324,34 @@ impl Ability {
     }
 }
 
+pub(crate) type ApplyAttachment = Arc<
+    dyn Fn(
+            &mut BattleController,
+            &AbilityRef,
+            InstanceId,
+            Option<InstanceId>,
+            Option<&AbilityPtr>,
+            &BoardRef,
+        ) + Send
+        + Sync
+        + UnwindSafe
+        + RefUnwindSafe,
+>;
+
 #[derive(Clone)]
 pub(crate) struct Attachment {
     pub families: u32,
-    pub probability: f32,
-    pub buffs: Arc<[Arc<BuffData>]>,
-    pub board: BoardRef,
     pub by: AbilityRef,
-    pub check: Option<Validator>,
+    pub behaviour: Option<usize>,
+    pub apply: ApplyAttachment,
 }
 
-/// Immutable handout for one spell or for the projectile that receives it.
+/// 27BBBE8, 29E459C: the spell or shot retains the family list, not a copy of its entries.
+pub(crate) type Attachments = Option<(ObjectPtr, Family)>;
+
 #[derive(Clone, Default)]
 pub(crate) struct Effects {
     pub buffs: Arc<[Arc<BuffData>]>,
-    pub attachments: Arc<[Attachment]>,
+    pub attachments: Attachments,
     pub actions: Option<ActionList>,
 }

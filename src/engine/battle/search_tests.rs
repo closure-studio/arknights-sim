@@ -371,6 +371,31 @@ fn a_query_asks_again_only_for_whom_it_has_not_taken() {
     assert_eq!(*asked, [first, first, second, second]);
 }
 
+#[test]
+fn a_tile_queries_the_physical_range_without_a_selector_but_still_checks_the_side() {
+    let (mut b, operator, [first, second]) = field([(5., 3.), (5., 4.)]);
+    let shape = Shape::Box {
+        center: (0., 0.5),
+        size: (0.5, 2.),
+    };
+    let class = Arc::new(Second::default());
+    let finder = Finder::new(class.clone(), vec![shape, shape]);
+    let s = finder.give(&mut b, operator);
+    let options = b.selector(&s).options.clone().unwrap();
+    let data = b.unit(operator).searches.ranges.last().unwrap().clone();
+    let range = b.make_free_range(data);
+    b.reset_range(&range, &finder.options, &finder.board);
+    let ask = crate::engine::Ask {
+        options: &options,
+        by: None,
+    };
+    assert_eq!(
+        b.find_in_range(&range, (5., 3.), &ask).unwrap(),
+        [first, second]
+    );
+    assert!(class.0.lock().unwrap().is_empty());
+}
+
 fn birth_effects(b: &BattleController, source: u32) -> Vec<(u32, u32)> {
     b.trace()
         .unwrap()
