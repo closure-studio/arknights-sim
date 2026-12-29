@@ -54,16 +54,85 @@ fn tmoris_installs_reachable_fear_tiles_away_from_the_buff_source() {
     b.enemy_mut(id).place(tile(3).center());
     let own = attach(&mut b, id, source);
     s.buff = Some(own);
-    for (col, wanted) in [(2, true), (4, false)] {
+    let cross = |row| GridPosition { row, col: 5 };
+    for (col, wanted) in [
+        (
+            2,
+            vec![
+                tile(4),
+                GridPosition { row: 4, col: 4 },
+                cross(1),
+                cross(2),
+                tile(5),
+                tile(6),
+                tile(7),
+            ],
+        ),
+        (4, vec![tile(0), tile(1), tile(2)]),
+    ] {
         b.character_mut(source).tile = tile(col);
         assert!(b.run_actions(&add, None, BUFF, &mut s));
         let (by, tiles) = b.enemy(id).fears.last().unwrap();
         assert_eq!(*by, own);
-        assert_eq!(tiles.contains(&tile(4)), wanted);
-        assert!(!tiles.contains(&tile(3)) && !tiles.contains(&tile(8)));
+        assert_eq!(*tiles, wanted);
         assert!(b.run_actions(&remove, None, BUFF, &mut s));
         assert!(b.enemy(id).fears.is_empty());
     }
+    let hole = LEVEL_INPUTS
+        .tile(&Log::default(), "tile_hole")
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    b.tile_mut(tile(1)).class = hole.class.clone();
+    assert!(b.run_actions(&add, None, BUFF, &mut s));
+    assert_eq!(b.enemy(id).fears.last().unwrap().1, [tile(0), tile(2)]);
+    assert!(b.run_actions(&remove, None, BUFF, &mut s));
+    s.buff = b
+        .add_buff(
+            id,
+            None,
+            crate::engine::Buff {
+                key: "no_source".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    assert!(b.run_actions(&add, None, BUFF, &mut s));
+    assert!(b.enemy(id).fears.last().unwrap().1.is_empty());
+}
+
+#[test]
+fn x50_retimes_the_duration_of_a_channel_that_opts_in() {
+    use crate::stage::{AssetKind::Skill, prefab::shipped::Shipped};
+    use std::sync::Arc;
+    let (mut b, id, _, mut s) = owner();
+    let mut shipped = Shipped::open();
+    let (key, class) = ("skchr_hsguma_3", "ChannelingMeleeAttack");
+    shipped.set(Skill, key, (class, "_enableUpdateCooldown"), json!(1));
+    let mut found = shipped.ability(Skill, key, class).unwrap();
+    b.unit_mut(id).searches = Arc::new(found.searches);
+    b.set_up_searches(id);
+    for spec in &mut found.specs {
+        spec.active = true;
+    }
+    let a = b.make_abilities(id, &found.specs).pop().unwrap();
+    Arc::make_mut(&mut b.ability_mut(&a).meta).name = "S2Ability".into();
+    b.attach_ability(&a, id, false);
+    b.update_cooldown(&a, Fp::from(20), true, false);
+    b.ability_mut(&a).cooldown.update(Fp::from(2));
+    let list = node(
+        "hadiya_s_2[extand_time]",
+        "ExtendAbilityCooldown",
+        "_keepPassedTime",
+    );
+    let bb = b.boards.insert(Blackboard::default());
+    b.write(Some(&bb), "duration", V::Number(15.));
+    assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    assert_eq!(b.ability(&a).cooldown.remaining, Fp::from(33));
+    assert_eq!(b.duration(&a), Fp::from(35));
 }
 
 #[test]

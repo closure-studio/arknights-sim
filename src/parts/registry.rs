@@ -619,6 +619,7 @@ nodes! {
     ("AssignAttributeAsDynamicVarToBB", super::node::values::dynamic),
     ("RandomSetter", super::node::values::random),
     ("EnsureBlackboardDefaultValue", super::node::values::defaults),
+    ("AddAbilityBlackboard", super::node::ability_board::read),
     ("ModifyAbilityBlackboard", super::node::values::modify),
     ("ResetAbilityAtkScale", super::node::values::reset_scale),
     ("RemainingRatioToAttributeModifier", super::node::values::remaining),
@@ -1187,6 +1188,11 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ),
     ("AmiyaS2Movement", Acts(|r| projectile::amiya(r, true))),
     ("BombdMovement", Acts(projectile::bombd)),
+    ("RotateAroundMovement", Acts(projectile::orbit)),
+    (
+        "CoolDownAfterHitBehaviour",
+        Shaped(projectile::cooldown_hit),
+    ),
     ("HarpoonMovement", Acts(projectile::harpoon)),
     (
         "ChangeStateWithHighlandBehaviour",

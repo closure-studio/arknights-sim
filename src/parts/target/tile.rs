@@ -799,9 +799,8 @@ impl SelectorClass for Tiles {
         given
     }
     fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
-        // A unit can rebind without SetData. Projectiles use the payload board handed to SetData.
-        let selector = b.selector(s);
-        let ability = selector.ability.as_ref().filter(|_| selector.object == 0);
+        // 2EBC190 / 2B2C834: Reset reads the ability even after SetData read a projectile payload.
+        let ability = b.selector(s).ability.as_ref();
         let reset = ability.map(|a| self.read_board(b.board(Some(&b.ability(a).board))).most);
         let selector = b.selector_mut(s);
         if let Some(limit) = selector.own.find_mut::<TileLimit>() {
