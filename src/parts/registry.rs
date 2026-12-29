@@ -51,6 +51,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("OxiFireRainSlotManager", env::rain),
     ("EmitGameEventManager", env::events),
     ("UnitBornFinishManager", env::births),
+    ("PollutedAreaManager", env::pollute::pollution),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -68,6 +69,8 @@ pub(crate) const VISUAL_ENV: &[&str] = &[
     "EnvAudioSignalToTile",
     "EnvLineCoverTiles",
     "EnvEffectToTile",
+    // 2805E10
+    "EnvPolluteTileExecutor",
 ];
 use super::target::range::{self, RangeReader};
 use super::target::selector::{self, SelectorReader};
@@ -382,6 +385,15 @@ nodes! {
     ("SetRuntimeMapTag",super::node::level::set_tag),
     ("CheckContainsEnvSystem",super::node::level::has_env),
     ("TriggerEnvSystem",super::node::level::trigger_env),
+    ("CreateNoSourceBuff", super::node::envs::no_source),
+    ("IsRallyPoint", super::node::envs::rally_point),
+    ("Act31SideAddAreaPollute", super::node::envs::pollute),
+    ("Act31SideAssignAreaPolluteValueToBB", super::node::envs::assign_pollution),
+    ("Act31SideCheckInPolluteArea", super::node::envs::in_pollution),
+    ("Act31SideCheckRootTilePolluteValue", super::node::envs::compare_pollution),
+    ("Act31SideCheckTileInWaterArea", super::node::envs::in_water),
+    ("Act31SidePurifyAreaPollute", super::node::envs::pollute_area),
+    ("Act31SideTriggerRebuildAreas", super::node::envs::rebuild_areas),
     ("RaiseDialogue",super::node::level::signal),
     ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysExecuteNodeList", super::node::flow::always_execute),
