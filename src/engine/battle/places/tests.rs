@@ -4,6 +4,95 @@ use super::super::skill_tests::{only, run_to};
 use crate::engine::{Blackboard, PlayerSide, RangeOptions};
 use crate::stage::Run;
 
+fn pushed_contacts(pusher: &str, level: i32, skill: i32, frame: u32, exit: bool) -> Vec<u32> {
+    use crate::engine::Attribute;
+    use crate::stage::Operation;
+    use crate::trace::Event;
+    let mut setup = if exit {
+        input(&[
+            (pusher, 60, (3, 5), 1),
+            ("char_393_toledo", 400, (2, 7), 1),
+            ("char_4079_haini", 700, (4, 7), 1),
+        ])
+    } else {
+        input(&[
+            (pusher, 60, (3, 4), 1),
+            ("char_213_mostma", 90, (2, 7), 1),
+            ("char_373_lionhd", 120, (4, 7), 1),
+        ])
+    };
+    for (m, level) in setup
+        .squad
+        .iter_mut()
+        .zip([level, if exit { 80 } else { 90 }, 80])
+    {
+        (m.phase, m.level, m.skill, m.skill_level) = (2, level, 0, 7);
+    }
+    setup.squad[0].skill = skill;
+    for op in setup.operations.clone() {
+        let first = f32::from_bits(op.stamp);
+        setup.operations.extend((1..=frame / 30).map(|s| Operation {
+            stamp: (first + s as f32).to_bits(),
+            op: 2,
+            ..op
+        }));
+    }
+    setup.operations.sort_by_key(|op| op.stamp);
+    let mut run = Run::load(&DATA.0, "main_01-07", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    for _ in 0..=frame {
+        b.on_tick(|_, _| {});
+        if !exit {
+            let ids: Vec<_> = b
+                .enemies()
+                .map(|(id, _)| id)
+                .filter(|&id| b.alive(id))
+                .collect();
+            for id in ids {
+                b.unit_mut(id).hp = b.unit(id).get(Attribute::MaxHp);
+            }
+        }
+    }
+    b.trace()
+        .unwrap()
+        .iter()
+        .filter(|row| row.frame == frame)
+        .filter_map(|row| match row.event {
+            Event::Touch {
+                uid, target: 46, ..
+            }
+            | Event::Untouch {
+                uid, target: 46, ..
+            } if !exit => Some(uid),
+            Event::Untouch {
+                uid, target: 176, ..
+            } if exit => Some(uid),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_push_can_end_two_aura_contacts_in_the_same_step() {
+    assert_eq!(
+        pushed_contacts("char_277_sqrrel", 70, 0, 3624, true),
+        [22, 35]
+    );
+}
+
+#[test]
+fn a_push_changes_existing_sensor_contacts_newest_first() {
+    assert_eq!(
+        [
+            pushed_contacts("char_277_sqrrel", 70, 0, 1932, false),
+            pushed_contacts("char_277_sqrrel", 70, 1, 1885, false),
+            pushed_contacts("char_241_panda", 80, 0, 1978, false),
+        ],
+        [[18, 15], [18, 15], [15, 18]]
+    );
+}
+
 #[test]
 fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
     let mut b = start(load("main_00-01", &[]));

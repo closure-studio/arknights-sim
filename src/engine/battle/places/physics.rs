@@ -125,7 +125,7 @@ impl BattleController {
     pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.places.stack.order.messages)
     }
-    pub(in crate::engine::battle) fn step_colliders(&mut self) {
+    pub(in crate::engine) fn collide(&mut self) {
         self.sync_colliders();
         let mut order = std::mem::take(&mut self.places.stack.order);
         order.anchor = self.game().map_or((0., 0.), |g| g.stage().map.anchor());
@@ -277,7 +277,17 @@ impl BattleController {
                 self.places.stack.free.push(order.extra.swap_remove(i).3);
             }
         }
-        order.step();
+        order.collide();
+        self.places.stack.order = order;
+    }
+    pub(in crate::engine::battle) fn finish_colliders(&mut self) {
+        let mut order = std::mem::take(&mut self.places.stack.order);
+        for (id, enemy) in self.enemies() {
+            if let Some(root) = self.places.root(id) {
+                order.synchronize(id, root.index, enemy.map_position());
+            }
+        }
+        order.finish();
         self.places.stack.order = order;
     }
 }

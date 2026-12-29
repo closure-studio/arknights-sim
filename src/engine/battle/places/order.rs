@@ -118,6 +118,7 @@ struct Leaf {
 #[derive(Clone, Copy)]
 struct Contact {
     key: Key,
+    serial: u64,
     touching: bool,
 }
 
@@ -133,6 +134,7 @@ pub(super) struct Order {
     pub anchor: Vec2,
     leaves: Vec<Leaf>,
     contacts: Vec<Contact>,
+    serial: u64,
     pairs: Vec<Pair>,
     pair_index: HashMap<Key, usize>,
     new_fixture: bool,
@@ -334,10 +336,15 @@ impl Order {
             for i in key {
                 self.leaves[i].edges.push(self.contacts.len());
             }
+            self.serial += 1;
             self.contacts.push(Contact {
                 key,
+                serial: self.serial,
                 touching: false,
             });
+        }
+        for leaf in &mut self.leaves {
+            leaf.moved = false;
         }
     }
     fn update(&mut self, i: usize) {
@@ -353,15 +360,14 @@ impl Order {
             self.set_touching(key, touching);
         }
     }
-    pub fn step(&mut self) {
+    pub fn collide(&mut self) {
         for i in 0..self.leaves.len() {
             if !self.leaves[i].seen && self.leaves[i].proxy.is_some() {
                 self.remove(i, true);
             }
         }
-        // 58FD60/58D570/58F2E0: movement alone creates contacts at the end, visited newest first.
-        let start = std::mem::take(&mut self.new_fixture);
-        if start {
+        // 58FD60/58D570: Collide sees the poses before Solve.
+        if std::mem::take(&mut self.new_fixture) {
             self.append();
         }
         let mut i = 0;
@@ -378,11 +384,40 @@ impl Order {
             self.update(i);
             i += 1;
         }
-        if !start {
-            self.append();
-            for j in (i..self.contacts.len()).rev() {
-                self.update(j);
+    }
+    // 58D27C: only motion in Solve sweeps the fixture and extends its fat box along the displacement.
+    pub fn synchronize(&mut self, id: InstanceId, root: usize, (x, y): Vec2) {
+        let Some(p) = self.leaves.get(root).and_then(|l| l.proxy) else {
+            return;
+        };
+        let [a, b, _] = p.pose.at;
+        let (u, v) = self.anchor;
+        let motion = ((x + u) - (a + u), (y + v) - (b + v));
+        if motion == (0., 0.) {
+            return;
+        }
+        for leaf in &mut self.leaves {
+            let Some(p) = &mut leaf.proxy else { continue };
+            if p.body != Some((id, None)) {
+                continue;
             }
+            let before = p.bounds(self.anchor);
+            p.pose.at[0] = x + (p.pose.at[0] - a);
+            p.pose.at[1] = y + (p.pose.at[1] - b);
+            let swept = before.joined(p.bounds(self.anchor));
+            if !leaf.fat.unwrap().contains(&swept) {
+                leaf.fat = Some(swept.padded(motion));
+                leaf.moved = true;
+            }
+        }
+    }
+    pub fn finish(&mut self) {
+        self.append();
+        // 58FEB0: the world list is newest first, independent of holes in the contact array.
+        let mut world: Vec<_> = (0..self.contacts.len()).collect();
+        world.sort_unstable_by_key(|&i| std::cmp::Reverse(self.contacts[i].serial));
+        for i in world {
+            self.update(i);
         }
         // 56F020: process the record that filled an exit's hole before advancing.
         let mut i = 0;
@@ -403,7 +438,6 @@ impl Order {
         }
         for l in &mut self.leaves {
             l.seen = false;
-            l.moved = false;
         }
     }
 }
@@ -584,7 +618,8 @@ fn contacts_and_pairs_fill_their_own_holes() {
         }
         // A layer match on the same body never becomes a contact.
         w.put(4, Proxy { layer: 12, ..root });
-        w.step();
+        w.collide();
+        w.finish();
         w.pairs.iter().map(|p| p.key[1]).collect::<Vec<_>>()
     };
     world.created();

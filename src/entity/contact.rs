@@ -278,7 +278,7 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
-    fn joined(self, other: Self) -> Self {
+    pub(crate) fn joined(self, other: Self) -> Self {
         let (low, high) = (other.lower, other.upper);
         Self {
             lower: (self.lower.0.min(low.0), self.lower.1.min(low.1)),
