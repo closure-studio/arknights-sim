@@ -299,7 +299,8 @@ impl ActionNode for Op {
                 b.write(src, key, Value::Number(value.as_float()));
                 true
             }
-            // 31A64D4.
+            // 31A64D4, 31A65C0: without a board there is nothing to write to.
+            Self::Hp(..) if src.is_none() => false,
             Self::Hp(who, key) => {
                 let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
                     return false;

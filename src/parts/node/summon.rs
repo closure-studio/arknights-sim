@@ -987,7 +987,6 @@ impl ActionNode for OnFoundTiles {
             }
             let p = Spawn {
                 free: true,
-                force: self.force,
                 keep_state: self.keep_state,
                 ..Spawn::default()
             };

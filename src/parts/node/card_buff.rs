@@ -188,7 +188,8 @@ impl Add {
             3 => Lifetime::Sync(source),
             4 => Lifetime::Immediate,
             5 => Lifetime::AllNext,
-            _ => Lifetime::Limited(Fp::from_float(board.number("duration").unwrap_or(0.))),
+            // 279AA00: no time is set here, and one below zero does not run out (279B2AC).
+            _ => Lifetime::Limited(Fp::from(-1)),
         };
         let owner = ObjectPtr::new(b, source.target);
         b.add_card_buff(

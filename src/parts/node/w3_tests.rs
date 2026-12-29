@@ -51,6 +51,27 @@ fn runtime_route_spawns_at_the_snapshot_and_only_the_host_kills_its_token() {
     assert!(!b.alive(child));
 }
 
+/// 31A65C0: a list that runs without a board, as that of a football (2BA72F4), has nothing to write to.
+#[test]
+fn a_ratio_without_a_board_is_not_written() {
+    let mut actions = vec![];
+    let (mut b, _, target) = edited_neighbours(|run| {
+        actions = scheduler_nodes(&[("AssignHpRatioToBB", "pckstp_a[display_hp]")], run);
+    });
+    let (node, board) = (actions[0].node(0), b.global_board(0));
+    let mut s = b.snapshot();
+    let own = Buff {
+        key: "own".into(),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    };
+    s.buff = b.add_buff(target, None, own).unwrap();
+    assert!(node.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert_eq!(b.board(Some(&board)).number("cur_hp_ratio"), Some(1.));
+    assert!(!node.execute(&mut b, None, BUFF, &mut s));
+}
+
 #[test]
 fn parrot_changes_motion_and_reenters_its_tile_after_release() {
     let mut actions = vec![];
