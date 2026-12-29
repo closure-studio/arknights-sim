@@ -251,16 +251,13 @@ pub(in crate::parts) fn limits(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         ),
     )
 }
+pub(super) const CATEGORIES: &[(&str, i32)] =
+    &[("DEFAULT", 1), ("TRAP_OR_ITEM", 2), ("OBSTACLE", 4)];
+
 pub(in crate::parts) fn category(v: &mut Object<'_>, token: bool) -> Node {
     command(
         Target::Target,
-        Action::Category(
-            v.mask(
-                "_category",
-                &[("DEFAULT", 1), ("TRAP_OR_ITEM", 2), ("OBSTACLE", 4)],
-            )?,
-            token,
-        ),
+        Action::Category(v.mask("_category", CATEGORIES)?, token),
     )
 }
 pub(in crate::parts) fn reborn(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {

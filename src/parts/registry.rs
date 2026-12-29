@@ -343,6 +343,7 @@ nodes! {
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
+    ("SpawnTokenInCharacterRangeById", summon::in_character_range),
     ("SummonEnemyOnTargetTileWithRuntimeRoute",|o,s| summon::tile(o,s,true)),
     ("SummonTrackingEnemyWithFixedDirection",summon::fixed),
     ("MoveNextLevelBranch",schedule::next),
