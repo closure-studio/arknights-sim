@@ -196,6 +196,37 @@ impl BattleController {
                     );
                 }
             }
+            // A live fixture need not belong to a registered range (e.g. an unused selector).
+            for object in body.objects() {
+                for (p, node, f) in object.live_fixtures(0) {
+                    if order.seen(p.index) || Some(f.source) == object.tree.solid {
+                        continue;
+                    }
+                    let Some(&(turns, shapes)) = object.tree.shapes.get(&f.source) else {
+                        continue;
+                    };
+                    let d = if turns { unit.direction } else { 0 };
+                    let pose = Pose {
+                        at: self.root_position(id),
+                        facing: turned_up((1., 0.), (4 - d) % 4),
+                        tilt: 1.,
+                    };
+                    let body = Some((id, node.body));
+                    if node.body.is_none() && order.turned(p.index, pose) {
+                        order.rebuild(p.index, body);
+                    }
+                    order.put(
+                        p.index,
+                        Proxy {
+                            body,
+                            layer: node.layer,
+                            pose,
+                            shape: shapes[d as usize],
+                            target: None,
+                        },
+                    );
+                }
+            }
         }
         for id in self.projectile_ids() {
             let Some(body) = self.places.bodies.get(&id) else {
@@ -204,14 +235,14 @@ impl BattleController {
             let pose = self.shot_pose(id);
             let rigid = self.shot(id).data.has_body.then_some((id, None));
             for (p, node, f) in body.main.live_fixtures(0) {
-                if let Some(shape) = body.main.tree.shot_shapes.get(&f.source) {
+                if let Some((_, shapes)) = body.main.tree.shapes.get(&f.source) {
                     order.put(
                         p.index,
                         Proxy {
                             body: rigid,
                             layer: node.layer,
                             pose,
-                            shape: shape.tilted(pose.tilt),
+                            shape: shapes[0].tilted(pose.tilt),
                             target: None,
                         },
                     );

@@ -776,6 +776,65 @@ fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
 }
 
 #[test]
+fn a_numbered_selector_outside_the_range_list_still_holds_contacts() {
+    use super::super::{
+        ability_tests::input,
+        search_tests::Finder,
+        side_tests::{DATA, start},
+        skill_tests::{only, run_to},
+    };
+    use crate::engine::{Blackboard, RangeOptions};
+    use crate::entity::Searches;
+    use crate::stage::Run;
+    let mut setup = input(&[("char_253_greyy", 60, (2, 5), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 70, 1, 7);
+    let mut run = Run::load(&DATA.0, "main_01-07", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 61);
+    let id = only(&b);
+    let path = 2685286106381066881;
+    assert!(
+        b.unit(id)
+            .ranges
+            .iter()
+            .all(|r| b.ranges.get(r).path() != path)
+    );
+    let i = b.places.colliders(id, path)[0].index;
+    let leaf = &b.places.stack.order.leaves[i];
+    let proxy = leaf.proxy.expect("the live selector occupies its leaf");
+    assert_eq!(
+        proxy.shape,
+        Shape::Circle {
+            center: (0., 0.),
+            radius: 1.1
+        }
+    );
+    assert!(leaf.fat.is_some());
+    let mut searches = Searches::default();
+    Finder::circle(1.1, serde_json::json!({})).add(&mut searches);
+    let mut data = searches.ranges.pop().unwrap();
+    data.path = path;
+    let range = b.make_range(data, ObjectPtr::new(&b, id));
+    b.reset_range(
+        &range,
+        &RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+        &Blackboard::default(),
+    );
+    let selector = b.mode_selector(id).unwrap();
+    for at in [(3., 2.), (4., 2.)] {
+        b.search_geometry(&selector, &range, at).unwrap();
+        assert!(b.places.stack.order.leaves[i].fat.is_none());
+        b.enter_contacts();
+        assert!(b.places.stack.order.leaves[i].fat.is_some());
+    }
+}
+
+#[test]
 fn a_shot_can_enter_a_unit_before_the_border_in_the_last_pass() {
     use super::super::{
         modifier_tests::Log,

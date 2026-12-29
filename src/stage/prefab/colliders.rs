@@ -44,7 +44,7 @@ pub(crate) struct Tree {
     pub lite: Vec<i64>,
     pub boxes: Vec<i64>,
     pub solid: Option<i64>,
-    pub shot_shapes: BTreeMap<i64, Shape>,
+    pub shapes: BTreeMap<i64, (bool, [Shape; 4])>,
 }
 
 #[cfg(test)]
@@ -158,11 +158,18 @@ impl Tree {
                 }
             };
             if bodies[c.owner].is_none_or(|(_, simulated)| simulated) {
-                if kind == AssetKind::Projectile {
-                    if let Some(own) = super::search::shape(c, true) {
+                if let Some(own) = super::search::shape(c, true) {
+                    let (turns, shapes) = if kind == AssetKind::Projectile {
                         let (frame, _) = h.frame(c.owner, 0, |_| None);
-                        tree.shot_shapes.insert(c.id, own.in_frame(frame));
-                    }
+                        (false, [own.in_frame(frame); 4])
+                    } else {
+                        let (turns, frames) = super::search::fixture_placement(h, c.owner);
+                        (
+                            turns,
+                            frames.map_or([own; 4], |f| (*f).map(|(frame, _)| own.in_frame(frame))),
+                        )
+                    };
+                    tree.shapes.insert(c.id, (turns, shapes));
                 }
                 nodes[c.owner]
                     .colliders

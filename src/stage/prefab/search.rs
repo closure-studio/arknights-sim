@@ -399,6 +399,16 @@ fn check_axes(f: &Faults<'_>, frame: &crate::entity::Frame) {
 /// FaceTo2d replaces localRotation, not localPosition (27B6B48, 27B6C30, 2BFE904).
 /// A skill turns as a whole (2B6C8F4); a mode without a body turns its own object (2BD0FEC).
 fn placement(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) -> (bool, Option<Arc<Frames>>) {
+    let placement = fixture_placement(h, node);
+    if let Some(frames) = &placement.1 {
+        for (frame, _) in frames.iter() {
+            check_axes(f, frame);
+        }
+    }
+    placement
+}
+
+pub(super) fn fixture_placement(h: &Hierarchy<'_>, node: usize) -> (bool, Option<Arc<Frames>>) {
     let mut pivots = Vec::new();
     let mut unit = false;
     for c in h.components.values() {
@@ -434,7 +444,6 @@ fn placement(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) -> (bool, Option<Ar
     }
     let frames = [0, 1, 2, 3].map(|d| {
         let (mut frame, z) = h.frame(node, 0, |n| pivots.contains(&n).then_some(d));
-        check_axes(f, &frame);
         if !pivots.is_empty() && !pivots.contains(&0) {
             let unturn = |v| crate::engine::turned_up(v, d);
             frame.axes = frame.axes.map(unturn);
