@@ -67,6 +67,59 @@ fn rounded((x, y): Vec2) -> Vec2 {
     (round4(x), round4(y))
 }
 
+/// 2B98950 runs before the coroutine that pushes it (26D9764).
+#[test]
+fn position_writeback_precedes_a_late_push() {
+    let (mut b, id) = hound();
+    b.on_tick(|_, _| {}); // BORN -> MOVE, before the first step.
+    let mut walking = b.clone();
+    b.invoke_next_fixed_frame(None, move |b| b.knock_back(id, RIGHT, LEVEL_1, true));
+    for battle in [&mut walking, &mut b] {
+        battle.on_tick(|_, _| {});
+    }
+    let x = walking.enemy(id).map_position().0;
+    assert_eq!(walking.enemy(id).state(), Some(EnemyState::Move));
+    assert_ne!(x, round4(x));
+    assert_eq!(x, (round4(x) - 4.) + 4.);
+    assert_eq!(b.enemy(id).state(), Some(EnemyState::Unbalance));
+    assert_eq!(b.enemy(id).map_position().0, x);
+    b.on_tick(|_, _| {});
+    let pushed = b.enemy(id).map_position();
+    assert_ne!(pushed.0, x);
+    assert_eq!(pushed, rounded(pushed));
+}
+
+/// 2B9A9F4 switches off the body after the ninth simulation; 2B908E8 keeps running.
+#[test]
+fn position_writeback_stops_after_the_disappear_coroutine() {
+    let (mut b, id) = hound();
+    b.set_position(id, (0.1, 3.));
+    b.set_disappeared(id, true);
+    super::buff_tests::run_for(&mut b, 9);
+    assert!(b.enemy(id).hidden);
+    let trip = (0.1_f32 - 4.) + 4.;
+    assert_eq!(b.enemy(id).map_position().0, trip);
+    b.on_tick(|_, _| {});
+    assert_eq!(b.enemy(id).map_position().0, 0.1);
+    b.set_disappeared(id, false);
+    b.on_tick(|_, _| {});
+    assert_eq!(b.enemy(id).map_position().0, trip);
+}
+
+/// 561CF4 / 561E20: the simulated flag, not the ability to take forces, gates write-back.
+#[test]
+fn a_stationary_kinematic_body_writes_back_only_while_simulated() {
+    let (mut b, id) = hound();
+    b.enemy_mut(id).body.dynamic = false;
+    for (simulated, expected) in [(true, (0.1_f32 - 4.) + 4.), (false, 0.1)] {
+        b.enemy_mut(id).body.simulated = simulated;
+        b.set_position(id, (0.1, 3.));
+        assert_eq!(b.enemy(id).map_position().0, 0.1);
+        b.simulate_physics(b.delta_play_time());
+        assert_eq!(b.enemy(id).map_position().0, expected);
+    }
+}
+
 #[test]
 fn a_free_push_slides_by_the_native_path() {
     let (mut b, id) = hound();
@@ -77,14 +130,13 @@ fn a_free_push_slides_by_the_native_path() {
         1445, 2836, 4172, 5454, 6681, 7854, 8972, 10036, 11046, 12001, 12901, 13747, 14539, 15276,
         15958, 16586, 17160, 17679, 18144, 18554, 18910, 19211, 19458, 19650, 19788, 19871,
     ];
-    // The world space of the map begins at x = -4.
-    let round_trip = |x: i32| (x as f32 / 1e4 - 4.) + 4.;
+    // 2B98950 stores the local position after the physics write-back, not before.
     let bits: Vec<_> = path.iter().map(|p| p.0.to_bits()).collect();
-    assert_eq!(bits, expected.map(|x| round_trip(x).to_bits()));
+    assert_eq!(bits, expected.map(|x| (x as f32 / 1e4).to_bits()));
     assert!(path.iter().all(|p| p.1 == 3.));
     // Update 27 finds it slow enough, before the physics, and only the next one walks.
     assert_eq!(next, Some(EnemyState::Move));
-    assert_eq!(b.enemy(id).map_position(), path[25]);
+    assert_eq!(b.enemy(id).map_position(), ((path[25].0 - 4.) + 4., 3.));
     b.on_tick(|_, _| {});
     assert!(b.enemy(id).map_position().0 > path[25].0);
 }
@@ -389,7 +441,8 @@ fn a_dead_enemy_slides_no_further() {
     let position = b.enemy(id).map_position();
     b.finish_me(id, Reason::HpZero);
     b.on_tick(|_, _| {});
-    assert_eq!(b.enemy(id).map_position(), position);
+    // 2B97CC4 / 2B89F74 wake the body; 2B97D24 unregisters the rounding callback.
+    assert_eq!(b.enemy(id).map_position(), ((position.0 - 4.) + 4., 3.));
 }
 
 #[test]
@@ -543,7 +596,7 @@ fn a_push_among_tiles_takes_the_native_path() {
                 break;
             }
             b.object_manager.simulate(&map, &[], dt.as_float());
-            b.enemy_mut(id).after_simulate(&map);
+            b.set_position(id, b.enemy(id).map_position());
             let (x, y) = b.enemy(id).map_position();
             let whole = |v: f32| (v * 1e4).round() as i32;
             path.push((whole(x), whole(y)));

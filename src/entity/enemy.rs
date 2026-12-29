@@ -412,17 +412,29 @@ impl Enemy {
 
     /// 2B89FD4: only the default policy disables the solid outside UNBALANCE.
     pub(crate) fn solid(&self) -> Option<&Solid> {
-        self.body.solid.as_ref().filter(|_| self.physics_enabled())
+        self.body
+            .solid
+            .as_ref()
+            .filter(|_| self.body_active() && self.solid_enabled())
     }
 
-    fn physics_enabled(&self) -> bool {
+    fn body_active(&self) -> bool {
+        self.body.simulated && !self.hidden && !self.unit.dummy
+    }
+
+    fn solid_enabled(&self) -> bool {
         !self.unit.class.only_unbalanced() || self.state() == Some(EnemyState::Unbalance)
     }
 
     pub(crate) fn physics_motion(&mut self, uid: u32, anchor: Vec2) -> Option<Motion<'_>> {
+        if uid == 0 || !self.body_active() {
+            return None;
+        }
+        // Unity 561E20: a sleeping root gets no write. A changed pose wakes it (57DFE4);
+        // without a change the round trip of the last write is already idempotent.
         self.position.0 += anchor.0;
         self.position.1 += anchor.1;
-        if !self.body.dynamic || !self.physics_enabled() {
+        if !self.body.dynamic || !self.solid_enabled() {
             self.position.0 -= anchor.0;
             self.position.1 -= anchor.1;
             return None;
@@ -435,13 +447,6 @@ impl Enemy {
             force: std::mem::take(&mut self.forced.force),
             contacts: &mut self.forced.contacts,
         })
-    }
-
-    /// UnbalanceState.OnAfterPhysicSimulate 2B98950 stores what it reads.
-    pub(crate) fn after_simulate(&mut self, map: &TileMap) {
-        let (anchor, end) = (map.anchor(), store(self.position));
-        let world = (end.0 + anchor.0, end.1 + anchor.1);
-        self.position = (world.0 - anchor.0, world.1 - anchor.1);
     }
 
     /// Whether it slides beside a highland tile by less than `scope`: _CheckCollideWithHighLand 2B97D2C. It
