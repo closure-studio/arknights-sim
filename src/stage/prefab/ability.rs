@@ -5,7 +5,8 @@ use crate::engine::ability::BuffList;
 use crate::engine::action::ActionList;
 use crate::engine::{Blackboard, Fp, Validator};
 use crate::entity::{
-    AbilitySpec, Clips, ComponentKey, Metadata, ProjectileData, Searches, SelectorId, TriggerId,
+    AbilitySpec, BuffData, Clips, ComponentKey, Metadata, ProjectileData, Searches, SelectorId,
+    TriggerId,
 };
 use crate::parts::ability::group;
 use crate::parts::ability::listener::{Conveyor, LISTENERS};
@@ -409,6 +410,11 @@ impl Components {
     }
 }
 impl Row<'_, '_, '_> {
+    fn resolved(&mut self, name: &'static str, from: &[Request], own: bool) -> Checked<BuffList> {
+        let (f, templates) = (self.f, self.sources.templates.as_deref_mut());
+        let (board, user) = (self.sources.board, self.sources.user);
+        resolved(f, name, from, board, user, templates, own)
+    }
     fn raw(&self) -> Raw<'_> {
         Raw(self.f, &self.c.data)
     }
@@ -550,13 +556,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             self.c.data.value(name);
             buffs
         } else {
-            read = if name == "_uniqueBuff" {
-                let missing = |_| self.f.reject(name, Data("require BuffData"));
-                let own = self.c.data.get(name).map_err(missing)?;
-                vec![super::request(self.f, &own, talent::anywhere)?]
-            } else {
-                talent::buffs(self.f, self.c, name, talent::anywhere)?
-            };
+            read = talent::buffs(self.f, self.c, name, talent::anywhere)?;
             &read
         };
         let own = class(self.c) == Some("AnimatedActionToOwnerAbility")
@@ -580,21 +580,21 @@ impl AbilityRow for Row<'_, '_, '_> {
                             | "BuffToCastTargets"
                     )
                 );
-        let Sources {
-            board,
-            user,
-            ref mut templates,
-            ..
-        } = *self.sources;
-        resolved(
-            self.f,
-            name,
-            buffs,
-            board,
-            user,
-            templates.as_deref_mut(),
-            own,
-        )
+        self.resolved(name, buffs, own)
+    }
+    fn buff(&mut self, name: &'static str, own: bool) -> Checked<Arc<BuffData>> {
+        let missing = |_| self.f.reject(name, Data("require BuffData"));
+        let data = self.c.data.get(name).map_err(missing)?;
+        let request = super::request(self.f, &data, talent::anywhere)?;
+        Ok(self.resolved(name, &[request], own)?[0].clone())
+    }
+    fn table_buff(&mut self, name: &'static str, key: String, own: bool) -> Checked<Arc<BuffData>> {
+        let request = Request::Entry {
+            key,
+            board: Blackboard::default(),
+            place: talent::anywhere,
+        };
+        Ok(self.resolved(name, &[request], own)?[0].clone())
     }
     fn actions(&mut self, name: &'static str) -> Checked<ActionList> {
         let Sources {

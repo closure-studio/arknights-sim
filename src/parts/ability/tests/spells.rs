@@ -12,7 +12,12 @@ const SHWAZ: (AssetKind, &str, &str) = (
 );
 
 /// The text of what refuses the ability with this `field` of `class`.
-fn refusal(from: (AssetKind, &str, &str), class: &str, field: &str, value: serde_json::Value) {
+pub(super) fn refusal(
+    from: (AssetKind, &str, &str),
+    class: &str,
+    field: &str,
+    value: serde_json::Value,
+) {
     let own = changed(from, class, &[(field, value)]);
     let bad = own.ability(from.0, from.1, from.2).err();
     let bad = bad.unwrap_or_else(|| panic!("{field}")).to_string();
