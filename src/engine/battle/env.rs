@@ -3,7 +3,7 @@
 mod tests;
 use super::BattleController as B;
 use crate::engine::{BattleEvent, Blackboard, BoardRef, Fp, InstanceId, Listener, ObjectPtr};
-use crate::entity::States;
+use crate::entity::{Dictionary, States};
 use crate::parts::env::Env;
 use crate::stage::{GridPosition as Grid, effects::Effects, story::Command};
 use std::{
@@ -75,8 +75,7 @@ pub(crate) trait Executor: Component {
 }
 #[derive(Default, Clone)]
 pub(super) struct Environments {
-    slots: Vec<Option<System>>,
-    free: Vec<usize>,
+    systems: Dictionary<u32, System>,
     next: u32,
     pub(super) marks: BTreeMap<(i32, i32), i32>,
     pub(super) circuits: [Vec<(ObjectPtr, i32)>; 2],
@@ -156,24 +155,16 @@ impl B {
     }
     pub(crate) fn env(&self, key: &str) -> Option<&System> {
         self.environments
-            .slots
+            .systems
             .iter()
-            .flatten()
-            .find(|e| e.def.key == key)
+            .find(|(_, e)| e.def.key == key)
+            .map(|(_, e)| e)
     }
     pub(crate) fn environment(&self, uid: u32) -> Option<&System> {
-        self.environments
-            .slots
-            .iter()
-            .flatten()
-            .find(|e| e.uid == uid)
+        self.environments.systems.get(&uid)
     }
     fn env_mut(&mut self, uid: u32) -> Option<&mut System> {
-        self.environments
-            .slots
-            .iter_mut()
-            .flatten()
-            .find(|e| e.uid == uid)
+        self.environments.systems.get_mut(&uid)
     }
     pub(crate) fn env_state(&mut self, me: Part) -> &mut States {
         &mut self.env_mut(me.uid).unwrap().state[me.index]
@@ -194,10 +185,9 @@ impl B {
     }
     fn snapshot_env(&self) -> Vec<(u32, Arc<Env>)> {
         self.environments
-            .slots
+            .systems
             .iter()
-            .flatten()
-            .map(|s| (s.uid, s.def.clone()))
+            .map(|(uid, s)| (*uid, s.def.clone()))
             .collect()
     }
     fn env_pass(&mut self, uid: u32, def: &Env, pass: Pass) {
@@ -255,18 +245,14 @@ impl B {
         let all = &mut self.environments;
         all.next = all.next.wrapping_add(1);
         let uid = all.next;
-        let system = Some(System {
+        let system = System {
             uid,
             board,
             state: vec![States::default(); def.managers.len() + def.executors.len()],
             def: def.clone(),
             listeners: vec![],
-        });
-        if let Some(i) = all.free.pop() {
-            all.slots[i] = system;
-        } else {
-            all.slots.push(system);
-        }
+        };
+        all.systems.set(uid, system);
         self.env_pass(uid, &def, Pass::Init);
         assert!(
             !duplicate,
@@ -279,14 +265,7 @@ impl B {
         let Some(s) = self.env(key) else { return };
         let (uid, def) = (s.uid, s.def.clone());
         self.env_pass(uid, &def, Pass::Destroy);
-        let env = &mut self.environments;
-        if let Some(i) = env
-            .slots
-            .iter()
-            .position(|e| e.as_ref().is_some_and(|s| s.uid == uid))
-        {
-            let s = env.slots[i].take().unwrap();
-            env.free.push(i);
+        if let Some(s) = self.environments.systems.remove(&uid) {
             for (event, cb) in s.listeners {
                 self.events.forget(event, &cb);
             }

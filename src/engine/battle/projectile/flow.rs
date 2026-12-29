@@ -125,12 +125,10 @@ impl BattleController {
         let data = self.shot(id).data.clone();
         let controller = &data.base.controller;
         if controller.detach_on_stop {
-            let given = std::mem::take(&mut self.shot_mut(id).payload.given);
-            self.take_back(given);
+            self.take_back(id, |p| &p.given);
         }
         if controller.detach_closing {
-            let given = std::mem::take(&mut self.shot_mut(id).payload.closing);
-            self.take_back(given);
+            self.take_back(id, |p| &p.closing);
         }
         // 29EBA04: anything above can have eliminated it by now.
         if self.shot(id).eliminated {

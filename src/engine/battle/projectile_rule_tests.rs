@@ -510,6 +510,35 @@ fn a_hit_is_scaled_for_each_target_and_an_extra_list_is_registered_again() {
     }
 }
 
+/// 29EC500 frees a slot that 29EB8D0 later enumerates on stop.
+#[test]
+fn projectile_recipient_slots_survive_a_target_leaving() {
+    let mut data = made("test", piercing(5.), vec![]);
+    data.base.fix_left = true;
+    data.base.controller.detach_on_leave = true;
+    data.base.controller.detach_on_stop = true;
+    let shot = Arc::new(data);
+    let (mut b, a, [one, two, three]) = field(shot.clone());
+    let id = fire(&mut b, &a, &shot, one);
+    b.register_buffs(id, &[grants("plain")], false);
+    assert!(b.hit_with(id, one, false));
+    assert!(b.hit_with(id, two, false));
+    b.hit_target_left(id, one);
+    assert!(b.hit_with(id, three, false));
+    let at = b.trace().unwrap().len();
+    b.stop_shot(id);
+    let off = b.trace().unwrap()[at..]
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::BuffOff { uid, .. } => Some(uid),
+            _ => None,
+        });
+    assert_eq!(
+        off.collect::<Vec<_>>(),
+        [three, two].map(|i| b.instance_uid(i))
+    );
+}
+
 /// `_fixDealHitTargetLeft` 29E7668.
 #[test]
 fn whoever_leaves_loses_the_record_or_only_the_buffs_of_a_hit_that_failed() {

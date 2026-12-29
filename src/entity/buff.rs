@@ -204,49 +204,13 @@ impl BuffState {
 /// OverrideGroup (cs 288909): the buffs of one unit of which one acts. It lasts without any.
 #[derive(Clone)]
 struct Group {
-    key: String,
     /// The type, m_maxStackCnt and m_maxValidStackCnt are those of whichever buff came first.
     limits: Limits,
     /// By [`BuffState::rank`].
     queue: Vec<u32>,
 }
 
-/// m_buffOverrideMap, a Dictionary: in the order of their coming, but the next one takes the place that
-/// has been left last.
-#[derive(Clone, Default)]
-struct Groups {
-    slots: Vec<Option<Group>>,
-    free: Vec<usize>,
-}
-
-impl Groups {
-    fn iter(&self) -> impl Iterator<Item = &Group> {
-        self.slots.iter().flatten()
-    }
-    fn get(&self, key: &str) -> Option<&Group> {
-        self.iter().find(|group| group.key == key)
-    }
-    fn get_mut(&mut self, key: &str) -> Option<&mut Group> {
-        let mut groups = self.slots.iter_mut().flatten();
-        groups.find(|group| group.key == key)
-    }
-    fn add(&mut self, group: Group) {
-        match self.free.pop() {
-            Some(place) => self.slots[place] = Some(group),
-            None => self.slots.push(Some(group)),
-        }
-    }
-    /// _ClearBuffOverrideMapWithWhiteList 275BA84.
-    fn keep(&mut self, keys: &[&str]) {
-        for (place, slot) in self.slots.iter_mut().enumerate() {
-            let other = |group: &Group| !keys.contains(&group.key.as_str());
-            if slot.as_ref().is_some_and(other) {
-                *slot = None;
-                self.free.push(place);
-            }
-        }
-    }
-}
+type Groups = super::Dictionary<String, Group>;
 
 /// What a group does with a new buff. Only one that stays joins it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,7 +363,7 @@ impl Buffs {
     /// for next.
     pub fn recycle(&mut self, uid: u32) {
         self.objects.remove(&uid);
-        for group in self.groups.slots.iter_mut().flatten() {
+        for group in self.groups.values_mut() {
             group.queue.retain(|&other| other != uid);
         }
     }
@@ -476,14 +440,14 @@ impl Buffs {
         let Some(card) = card else {
             // GetOverrideKeyCandidate 27543E0.
             let mut groups = self.groups.iter();
-            let first = groups.find(|group| group.key.starts_with(&shared));
-            return Some(first.map_or(shared, |group| group.key.clone()));
+            let first = groups.find(|(key, _)| key.starts_with(&shared));
+            return Some(first.map_or(shared, |(key, _)| key.clone()));
         };
         let own = format!("{shared}{card}");
         // EnsureOverrideIndependentKey 27545BC: the one that is removed leaves its place.
         if self.groups.get(&own).is_none() {
-            if let Some(group) = self.groups.get_mut(&shared) {
-                group.key.clone_from(&own);
+            if let Some(group) = self.groups.remove(&shared) {
+                self.groups.set(own.clone(), group);
             }
         }
         Some(own)
@@ -527,7 +491,7 @@ impl Buffs {
         let key = new.group.as_ref().expect("a buff of a group joins it");
         if self.groups.get(key).is_none() {
             let (key, queue) = (key.clone(), Vec::new());
-            self.groups.add(Group { key, limits, queue });
+            self.groups.set(key, Group { limits, queue });
         }
         let group = self.groups.get_mut(key).expect("it was added");
         if group.queue.is_empty() {
@@ -784,7 +748,7 @@ impl Buffs {
     pub fn clear(&mut self) {
         self.list.clear();
         self.uids.clear();
-        self.groups = Groups::default();
+        self.groups.clear();
     }
     /// The end of ClearWithWhiteList 275B6D4-6F8: `kept` are the ones with these `keys` that the walks
     /// have found. Nothing asks for the first one of the list (274C03C-F8). One with another key that is
@@ -805,7 +769,16 @@ impl Buffs {
         }
         let groups = kept.iter().filter_map(|uid| self.objects.get(uid));
         let groups: Vec<_> = groups.filter_map(|buff| buff.group.as_deref()).collect();
-        self.groups.keep(&groups);
+        // 275BC2C–275BD2C: snapshot the keys to remove in enumeration order.
+        let drop: Vec<_> = self
+            .groups
+            .iter()
+            .filter(|(k, _)| !groups.contains(&k.as_str()))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in drop {
+            self.groups.remove(&key);
+        }
         self.uids.retain(|uid| kept.contains(uid));
     }
     /// The periodic trigger of Buff.OnTick (274472C-27447BC): whether it comes now. What an update takes

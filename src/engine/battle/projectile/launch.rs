@@ -369,13 +369,13 @@ impl BattleController {
                 attachments: self.attachments(a),
                 actions: ProjectileEvent::ALL
                     .map(|event| self.shot_actions(a, event as u8).unwrap_or_default()),
-                given: Vec::new(),
-                closing: Vec::new(),
+                given: Default::default(),
+                closing: Default::default(),
                 times: 0,
             },
             Origin::Projectile(id) => Payload {
-                given: Vec::new(),
-                closing: Vec::new(),
+                given: Default::default(),
+                closing: Default::default(),
                 times: 0,
                 ..self.shot(*id).payload.clone()
             },

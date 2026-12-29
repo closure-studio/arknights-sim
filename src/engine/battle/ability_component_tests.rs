@@ -1209,6 +1209,45 @@ fn aura_grants() -> aura::Grants {
         },
     }
 }
+/// 307097C enumerates the dictionary itself, not the order of the last contacts.
+#[test]
+fn aura_recipient_slots_are_reused_last_freed_first() {
+    let (mut b, owner) = super::buff_tests::crowd();
+    let [one, two, three]: [_; 3] = b.blocked_by(owner).try_into().unwrap();
+    let mut s = spec(aura::Aura {
+        grants: aura_grants(),
+        leave: true,
+        once: false,
+        fake_death: false,
+        real_check: false,
+    });
+    s.range = Some(crate::entity::RangeId(0));
+    let a = install(&mut b, owner, s);
+    for id in [one, two, three] {
+        b.unit_mut(id).hp = b.unit(id).max_hp() - Fp::from(1);
+        b.contact(&a, id, true);
+    }
+    let detach = |mut b: BattleController| {
+        let at = b.trace().unwrap().len();
+        b.detach_ability(&a);
+        b.trace().unwrap()[at..]
+            .iter()
+            .filter_map(|r| match r.event {
+                crate::trace::Event::BuffOff { uid, .. } => Some(uid),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let [x, y, z] = [one, two, three].map(|id| b.instance_uid(id));
+    assert_eq!(detach(b.clone()), [x, y, z]);
+    for entered in [false, true] {
+        for id in [one, two] {
+            b.contact(&a, id, entered);
+        }
+    }
+    assert_eq!(detach(b), [y, x, z]);
+}
+
 #[test]
 fn aura_retries_only_rejections_and_real_check_revokes_at_the_next_tenth_tick() {
     // D17: buff.rs:326 recorded a rejected target permanently.

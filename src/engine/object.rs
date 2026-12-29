@@ -5,8 +5,8 @@ use super::{BattleController, Enemy, Fp, UnitClass, UnitTweens};
 use crate::entity::{
     BattleSide, Character, ELEMENTS, Kept, Motion, Obstacle, ObstacleKey, Projectile, Spare, Unit,
 };
-use crate::stage::map::TileMap;
 use crate::stage::GridPosition;
+use crate::stage::map::TileMap;
 use crate::trace::Event;
 use std::collections::BTreeMap;
 use std::sync::Arc;
