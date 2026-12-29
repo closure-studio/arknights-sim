@@ -1,6 +1,7 @@
 //! Skill nodes operating on the current skill, not the requested player operation.
 use super::*;
 use crate::engine::{BlackboardValue as Value, Modifier, ObjectPtr};
+use crate::parts::skill::Ammunition;
 
 #[derive(Debug)]
 enum Skill {
@@ -10,6 +11,8 @@ enum Skill {
         remaining: String,
     },
     Restart(bool),
+    Spare,
+    Remaining(String),
 }
 #[derive(Debug)]
 struct OnSkill(Target, Skill);
@@ -31,6 +34,17 @@ pub(in crate::parts) fn restart(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
     Ok(Box::new(OnSkill(
         target(o, "_targetType")?,
         Skill::Restart(o.bool("forceRechargeSP")?),
+    )))
+}
+
+pub(in crate::parts) fn spare(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnSkill(target(o, "_targetType")?, Skill::Spare)))
+}
+
+pub(in crate::parts) fn remaining(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnSkill(
+        target(o, "_targetType")?,
+        Skill::Remaining(o.string("_blackboardKey")?.into()),
     )))
 }
 
@@ -80,6 +94,25 @@ impl ActionNode for OnSkill {
                     remaining,
                     Value::Number(((duration - time) / duration).as_float()),
                 );
+                true
+            }
+            // 32ABBB8: a normal skill succeeds without rolling the dice.
+            Skill::Spare => {
+                if board.is_none() {
+                    return false;
+                }
+                Ammunition::spare(b, id, b.fp(board, "prob", 1.));
+                true
+            }
+            // 31A7EB0: a missing progress source and a missing skill are distinct.
+            Skill::Remaining(key) => {
+                let Some(ammo) = b.skill(id).state.own.find::<Ammunition>() else {
+                    return false;
+                };
+                if key.is_empty() || board.is_none() {
+                    return false;
+                }
+                b.write(board, key, Value::Number(ammo.remaining(b) as f32));
                 true
             }
             // 3259940: recharge from snapshot.source, then call CastSkill.UseSkill directly.

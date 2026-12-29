@@ -10,7 +10,6 @@ use crate::entity::{
 mod ammo;
 use crate::read::{Fields, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;
-#[cfg(test)]
 pub(crate) use ammo::Ammunition;
 pub(super) use ammo::{AmmoChange, ammo, burst};
 use std::sync::Arc;

@@ -2,6 +2,71 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
+fn noirc2_replaces_all_def_terms_with_a_bounded_multiplier() {
+    let list = node(
+        "limit_bonus[def]",
+        "HpRatioToAttributeMul",
+        "_attributeType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let buff = s.buff.unwrap();
+    let board = b.boards.insert(talent("char_1030_noirc2", 0, 2));
+    b.update_terms(buff, Attribute::Def, |t| t.addition = Fp::from(1));
+    for (ratio, want) in [(1., 0.), (0.2, 0.5)] {
+        b.unit_mut(id).hp = b.unit(id).max_hp() * Fp::from_float(ratio);
+        assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert_eq!(
+            b.unit(id).buffs.terms(buff.uid, Attribute::Def),
+            Some(&crate::entity::Terms {
+                multiplier: Fp::from_float(want),
+                ..Default::default()
+            })
+        );
+    }
+}
+
+#[test]
+fn chen2_spares_the_current_shot_and_lemuen_reads_the_counter() {
+    use crate::{entity::AbilityEvent, parts::behaviour::counter::Count};
+    let spare = node("spareShot", "CharSkillNotCountTimes", "_targetType");
+    let read = node(
+        "lemuen_attack_end_audio_s",
+        "AssignAmmoSkillRemainingCountToBB",
+        "_blackboardKey",
+    );
+    let (mut b, id, mut s) = deployed("char_1013_chen2", 1, 4);
+    b.switch_mode(id, 2).unwrap();
+    let group = b.unit(id).modes[2].attack.clone().unwrap();
+    let (a, i) = b
+        .ability(&group)
+        .children
+        .iter()
+        .find_map(|(a, _)| b.behaviour_index::<Count>(a).map(|i| (a.clone(), i)))
+        .unwrap();
+    b.ability_mut(&a).cast.active = true;
+    let count = b.behaviour_mut::<Count>(&a, i);
+    count.maximum = 5;
+    count.used = 2;
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    for (prob, want) in [(1., 3), (0., 2)] {
+        let mut b = b.clone();
+        b.write(h, "prob", V::Number(prob));
+        assert!(b.run_actions(&spare, h, BUFF, &mut s));
+        b.ability_event(&a, AbilityEvent::SpellOn);
+        assert!(b.run_actions(&read, h, BUFF, &mut s));
+        assert_eq!(b.board(h).int("cur_cnt"), Some(want));
+    }
+    let (mut b, _, mut s) = values::with_skill();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.write(h, "cur_cnt", V::Number(7.));
+    assert!(b.run_actions(&spare, h, BUFF, &mut s));
+    assert!(!b.run_actions(&read, h, BUFF, &mut s));
+    assert_eq!(b.board(h).int("cur_cnt"), Some(7));
+}
+
+#[test]
 fn mortis_publishes_the_same_remaining_time_during_fever() {
     let list = node(
         "fever_skill_cast_progress_buff",
