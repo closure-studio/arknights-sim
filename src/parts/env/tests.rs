@@ -1,13 +1,15 @@
 //! Shipped environments in a battle of main_01-01, on the road of its row 3 and columns 4 and 5.
 use super::*;
 use crate::engine::{
-    BlackboardValue as V,
+    BlackboardValue as V, By, Flag,
     action::{ActionList, BUFF},
     edited_neighbours,
 };
+use crate::entity::card::TokenData;
 use crate::parts::NODES;
 use crate::parts::buff::BuffTable;
 use crate::parts::node::{Templates, User};
+use crate::parts::unit::PLAIN;
 use crate::read::{LoadError, Log};
 use crate::stage::{
     Run,
@@ -87,7 +89,7 @@ pub(super) fn node(
         assert!(own.get(field).is_some(), "{field}");
         own[field] = value.clone();
     }
-    let raw = BTreeMap::new();
+    let raw = BTreeMap::from([("empty".to_owned(), TABLE["empty"].clone())]);
     let (buffs, breaks) = (BuffTable::new(&DATA.root), BTreeMap::new());
     let tables = (&buffs, &breaks);
     let mut t = Templates::new(NODES, &raw, tables, (&DATA.root, &LEVEL_INPUTS));
@@ -121,6 +123,47 @@ pub(super) fn run(b: &mut B, id: Id, list: &ActionList, board: &[(&str, V)]) -> 
     s.tile = b.root_tile(id);
     let done = b.run_actions(list, Some(&own), BUFF, &mut s);
     (done, b.board(Some(&own)).clone())
+}
+/// 31C4F40: nobody is the source, and only a derived one ends with the buff whose script gave it.
+#[test]
+fn a_script_of_an_environment_gives_a_buff_without_a_source() {
+    let key = "env_act46side[no_skill]";
+    for derived in [false, true] {
+        let fields = [("_isDerivedBuff", Value::from(derived))];
+        let give = node("env_act46side[banned]", "CreateNoSourceBuff", &fields).unwrap();
+        let (mut b, id, _) = edited_neighbours(|r| {
+            r.templates.entry("empty".into()).or_default();
+        });
+        let has = |b: &B, by| b.enabled_buffs(id, key, by).next().is_some();
+        assert!(run(&mut b, id, &give, &[]).0);
+        assert!(has(&b, By::Anyone) && !has(&b, By::Only(Some(id))));
+        assert!(b.unit(id).has(Flag::SkillNotActivatable));
+        let parent = b.enabled_buffs(id, "test", By::Anyone).next().unwrap();
+        b.remove_buff(parent);
+        assert_eq!(has(&b, By::Anyone), !derived);
+        let mut s = b.snapshot();
+        assert!(!b.run_actions(&give, None, BUFF, &mut s));
+    }
+}
+/// 32F6578 asks for the class of the unit, which the data of its card tells here.
+#[test]
+fn a_script_of_an_environment_knows_a_rally_point_from_another_device() {
+    let ask = node("enemy_mhrors_clean_area", "IsRallyPoint", &[]).unwrap();
+    for rally in [None, Some(false), Some(true)] {
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let data = b.character(id).data;
+        let own = |rally| TokenData { rally, ..PLAIN };
+        Arc::make_mut(&mut b.running_game().run).squad[data].token = rally.map(own);
+        assert_eq!(run(&mut b, id, &ask, &[]).0, rally == Some(true));
+    }
+    let mode = ("_checkIsInRallyPointMode", Value::from(true));
+    let refused = node("enemy_mhrors_clean_area", "IsRallyPoint", &[mode]);
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("InRallyPointMode")
+    );
 }
 #[test]
 fn fever_ensure_creates_the_manager_once_without_a_buff_owner() {
