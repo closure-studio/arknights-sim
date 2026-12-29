@@ -31,13 +31,88 @@ fn rosmon_module_three_squad() {
         id: "uniequip_003_rosmon".into(),
         level: 3,
     };
-    match run(&squad("char_391_rosmon", 1, Some(module))) {
-        Ok(run) => assert!(run.templates.contains_key(TRAIT)),
-        Err(err) => assert!(
-            matches!(err.failures(), [crate::stage::Failure::Unregistered {class, path, ..}] if class == "SpawnTokenInCharacterRangeById" && path.contains("rosmon_e_003_summon[self]")),
-            "{err}"
-        ),
+    let mut input = squad("char_391_rosmon", 1, Some(module));
+    input.operations.push(Operation {
+        stamp: 0,
+        op: 0,
+        card: input.squad[0].card,
+        tile: GridPosition { row: 1, col: 2 },
+        direction: 1,
+    });
+    let mut run = run(&input).unwrap();
+    assert!(run.templates.contains_key(TRAIT));
+    let key = "rosmon_e_003_summon[self]";
+    let list = run.templates[key].lists[&Event::BuffStart].clone();
+    run.initial = run.cap;
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
     }
+    let host = b.operators().next().unwrap().0;
+    assert_eq!(b.tokens(host).count(), 0);
+    let mut s = b.snapshot();
+    s.buff = b
+        .add_buff(
+            host,
+            Some(host),
+            Buff {
+                key: key.into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    let spawn = list.node(0);
+    let mut occupied = b.clone();
+    let far = GridPosition { row: 3, col: 4 };
+    for (at, hatred) in [(GridPosition { row: 2, col: 3 }, 0), (far, 100)] {
+        let route = occupied.stage().routes.level[2].clone();
+        let enemy = occupied
+            .spawn_enemy(
+                crate::engine::scheduler::MAIN,
+                "enemy_1007_slime",
+                route,
+                false,
+                Default::default(),
+            )
+            .unwrap();
+        occupied.enemy_mut(enemy).place(at.center());
+        occupied.update_current_tile(enemy, false);
+        occupied.set_hatred_offset(enemy, Fp::from(hatred));
+    }
+    assert!(spawn.execute(&mut occupied, None, BUFF, &mut s));
+    assert_eq!(occupied.grid(occupied.tokens(host).next().unwrap()), far);
+    assert_eq!(b.tokens(host).count(), 0);
+    assert!(spawn.execute(&mut b, None, BUFF, &mut s));
+    let token = b.tokens(host).next().unwrap();
+    assert_eq!(
+        b.character_data(token).member.character,
+        "token_10012_rosmon_shield"
+    );
+    assert_eq!(b.grid(token), GridPosition { row: 2, col: 2 });
+    assert_eq!(b.unit(token).direction, 3);
+    let wrong = read(key, Event::BuffStart, &[], |l| {
+        l[0]["_tokenId"] = json!("no_such_card")
+    })
+    .unwrap();
+    assert!(
+        !wrong[key].lists[&Event::BuffStart]
+            .node(0)
+            .execute(&mut b, None, BUFF, &mut s)
+    );
+    let card = b.related_card(host, true).unwrap();
+    b.card_mut(card).deployed = b.card(card).max_deploy;
+    assert!(b.max_deployed(card));
+    assert!(spawn.execute(&mut b, None, BUFF, &mut s));
+    assert_eq!(b.tokens(host).count(), 1);
+    reject(key, Event::BuffStart, "_maxTileCnt", |l| {
+        l[0]["_maxTileCnt"] = json!(-1)
+    });
+    reject(key, Event::BuffStart, "_targetMotion", |l| {
+        l[0]["_targetMotion"] = json!("INVALID")
+    });
 }
 
 #[test]
