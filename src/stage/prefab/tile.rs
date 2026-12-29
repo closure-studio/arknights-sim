@@ -43,7 +43,11 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
     let mut mode = 0;
     let mut enemy_switch = false;
     if base.data.declares("_dynamicBuffs") {
-        mode = row.whole("_modeIndex")? as usize;
+        if base.name == "Torappu.Battle.DynamicBuffTileFixed" {
+            row.ignore(Unused::Native, &["_modeIndex"]);
+        } else {
+            mode = row.whole("_modeIndex")? as usize;
+        }
         row.each("_dynamicBuffs", &mut |m| {
             let mut list = vec![];
             m.each("buffs", &mut |v| {

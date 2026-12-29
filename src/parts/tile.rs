@@ -96,6 +96,8 @@ impl TileClass for Hole {
 
 pub(crate) use live::Fire;
 mod live;
+#[cfg(test)]
+mod w2_r3;
 pub(crate) use live::{BEHAVIOURS, New, TILES};
 
 pub(crate) type Condition = Arc<dyn BuildCondition>;

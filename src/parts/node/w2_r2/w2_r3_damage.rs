@@ -92,6 +92,73 @@ fn dslily_and_acelem_select_static_and_live_elements() {
 }
 
 #[test]
+fn dslily_bound_cache_uses_the_launch_side_only_after_the_source_is_gone() {
+    let (key, e) = ("dslily_attack[damage]", Event::BuffTrigger);
+    let templates = read(key, e, &[], |l| only(l, 2)).unwrap();
+    let list = &templates[key].lists[&e];
+    let (mut b, from, to) = edited_neighbours(|_| {});
+    let mut slot = None;
+    let node = list.shared(0);
+    let bound = list.with(&node, node.bind_hit(&mut b, &mut slot).unwrap());
+    b.preprocess_actions(&bound, Some(from));
+    let atk = b.unit(from).atk();
+    let before = b.unit(to).ep.left(Element::Sanity);
+    let mut s = b.snapshot();
+    s.target = Some(to);
+    let mut bb = Blackboard::default();
+    bb.put("ep_damage_ratio", V::Number(0.25));
+    let bb = b.boards.insert(bb);
+    b.unit_mut(from).side = crate::entity::BattleSide::Enemy;
+    assert!(!b.run_actions(&bound, Some(&bb), BUFF, &mut s));
+    b.unit_mut(to).side = crate::entity::BattleSide::Enemy;
+    assert!(b.run_actions(&bound, Some(&bb), BUFF, &mut s));
+    assert_eq!(
+        before - b.unit(to).ep.left(Element::Sanity),
+        atk * Fp::from_float(0.25)
+    );
+    let mut other = b.clone();
+    other.preprocess_actions(&bound, None);
+    assert!(!other.run_actions(&bound, Some(&bb), BUFF, &mut s));
+    assert!(b.run_actions(&bound, Some(&bb), BUFF, &mut s));
+}
+
+#[test]
+fn dsuply_uses_the_first_active_stack_and_keeps_zero_on_reentry() {
+    let (key, e) = ("enemy_dsuply_t[aura]", Event::CalculateDamage);
+    let loaded = read(key, e, &[], |_| {}).unwrap();
+    let list = loaded[key].lists[&e].clone();
+    let (mut b, from, to) = edited_neighbours(|r| r.templates.extend(loaded));
+    let mut bb = Blackboard::default();
+    bb.put("ep_damage_ratio", V::Number(0.25));
+    let board = b.boards.insert(bb.clone());
+    let mut s = b.snapshot();
+    s.target = Some(to);
+    s.buff = Some(attach(&mut b, from, from, key, bb));
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    b.add_buff(
+        from,
+        Some(from),
+        Buff {
+            key: "enemy_dsuply_t[attr_buff]".into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap();
+    b.remove_board_key(&board, "ep_damage_ratio");
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    let before = b.unit(to).ep.left(Element::Dark);
+    b.write(Some(&board), "ep_damage_ratio", V::Number(0.25));
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(
+        before - b.unit(to).ep.left(Element::Dark),
+        b.unit(from).atk() * Fp::from_float(0.25)
+    );
+}
+
+#[test]
 fn aegiret_uses_damage_value_and_mberry_reduces_the_ep_hit() {
     let (key, e) = ("aegiret_s_1[ally]", Event::AfterOutputDamage);
     let loaded = read(key, e, &[], |l| only(l, 1)).unwrap();

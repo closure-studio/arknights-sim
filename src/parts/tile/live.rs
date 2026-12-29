@@ -10,6 +10,10 @@ use std::sync::Arc;
 #[derive(Debug)]
 struct Fixed;
 impl TileClass for Fixed {
+    fn initial_mode(&self, t: &crate::stage::Tile, _: usize) -> usize {
+        // 298ADD4 overwrites the prefab index even without a level blackboard.
+        t.board.int("dynamic").unwrap_or(0) as usize
+    }
     fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
         let d = b.tile(g).terrain.as_ref().unwrap();
         TargetOptions::bind_from(d.options.clone(), b, d.side, ObjectPtr::NULL).verify(b, id)

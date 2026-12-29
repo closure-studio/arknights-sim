@@ -1032,6 +1032,7 @@ impl ActionNode for AoeHeal {
                 Some(by) => (b.unit(by).atk(), id),
                 None => {
                     let Some(to) = s.target else { return false };
+                    // AOEHeal is not a projectile preprocessor; its cached attack stays at -1 (325F638).
                     (Fp::from(-1), to)
                 }
             };
@@ -1416,7 +1417,7 @@ struct Splash {
     effects: Option<std::sync::Arc<crate::parts::effect::Index>>,
 }
 
-fn effect_index(
+pub(super) fn effect_index(
     n: &Object<'_>,
     site: &Site<'_, '_>,
     key: &str,
