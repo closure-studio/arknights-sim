@@ -144,6 +144,12 @@ impl Aura {
         }
         true
     }
+    fn exit(&self, b: &mut BattleController, a: &AbilityRef, target: InstanceId) {
+        // 3071414 precedes both DealTargetLeft and the dictionary removal.
+        if b.alive_or_dying(target) {
+            take(b, a, ObjectPtr::new(b, target), self.leave);
+        }
+    }
 }
 impl AbilityClass for Aura {
     fn base(&self) -> Option<&dyn AbilityClass> {
@@ -217,7 +223,7 @@ impl AbilityClass for Aura {
                 .get_mut::<Overlaps>()
                 .checked
                 .retain(|p| *p != ptr);
-            take(b, a, ptr, self.leave);
+            self.exit(b, a, id);
         }
     }
     fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
@@ -236,12 +242,13 @@ impl AbilityClass for Aura {
             if !b.ability(a).attached {
                 break;
             }
-            let target = ptr.lock(b);
-            let valid = target.is_some_and(|id| self.enter(b, a, id));
+            let Some(id) = ptr.lock(b) else {
+                continue; // 30735CC, 30726F0
+            };
+            let valid = self.enter(b, a, id);
             if self.real_check && !valid {
-                take(b, a, ptr, self.leave);
-            }
-            if target.is_none() || valid && !self.real_check {
+                self.exit(b, a, id);
+            } else if valid && !self.real_check {
                 b.ability_mut(a)
                     .own
                     .get_mut::<Overlaps>()

@@ -1209,34 +1209,68 @@ fn aura_grants() -> aura::Grants {
         },
     }
 }
-/// 307097C enumerates the dictionary itself, not the order of the last contacts.
-#[test]
-fn aura_recipient_slots_are_reused_last_freed_first() {
+fn aura_crowd(real_check: bool) -> (BattleController, AbilityRef, [InstanceId; 3]) {
     let (mut b, owner) = super::buff_tests::crowd();
-    let [one, two, three]: [_; 3] = b.blocked_by(owner).try_into().unwrap();
+    let ids = b.blocked_by(owner).try_into().unwrap();
     let mut s = spec(aura::Aura {
         grants: aura_grants(),
         leave: true,
         once: false,
         fake_death: false,
-        real_check: false,
+        real_check,
     });
     s.range = Some(crate::entity::RangeId(0));
     let a = install(&mut b, owner, s);
-    for id in [one, two, three] {
+    for id in ids {
         b.unit_mut(id).hp = b.unit(id).max_hp() - Fp::from(1);
+    }
+    (b, a, ids)
+}
+
+fn aura_off(b: &BattleController, at: usize) -> Vec<u32> {
+    b.trace().unwrap()[at..]
+        .iter()
+        .filter_map(|r| match r.event {
+            crate::trace::Event::BuffOff { uid, .. } => Some(uid),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn aura_real_check_keeps_dead_and_recycled_slots_until_detach() {
+    let (mut b, a, [one, two, three]) = aura_crowd(true);
+    b.contact(&a, one, true);
+    b.contact(&a, two, true);
+    let expected = [two, three].map(|id| b.instance_uid(id));
+    b.unit_mut(one).hp = Fp::from(0);
+    let off = [false, true].map(|recycle| {
+        let mut b = b.clone();
+        if recycle {
+            b.recycle_unit(one);
+        }
+        let at = b.trace().unwrap().len();
+        for _ in 0..10 {
+            b.tick_ability(&a, b.delta_play_time_fp());
+        }
+        b.contact(&a, three, true);
+        b.detach_ability(&a);
+        aura_off(&b, at)
+    });
+    assert_eq!(off, [expected; 2]);
+}
+
+/// 307097C enumerates the dictionary itself, not the order of the last contacts.
+#[test]
+fn aura_recipient_slots_are_reused_last_freed_first() {
+    let (mut b, a, [one, two, three]) = aura_crowd(false);
+    for id in [one, two, three] {
         b.contact(&a, id, true);
     }
     let detach = |mut b: BattleController| {
         let at = b.trace().unwrap().len();
         b.detach_ability(&a);
-        b.trace().unwrap()[at..]
-            .iter()
-            .filter_map(|r| match r.event {
-                crate::trace::Event::BuffOff { uid, .. } => Some(uid),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
+        aura_off(&b, at)
     };
     let [x, y, z] = [one, two, three].map(|id| b.instance_uid(id));
     assert_eq!(detach(b.clone()), [x, y, z]);
