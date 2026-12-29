@@ -61,6 +61,7 @@ impl BattleController {
         // _TryGotoMixTarget 26B177C: a turn skips the rest of the transition.
         if p.queued.is_some() {
             p.start_queued(index, 0.);
+            unit.mount_sample = Some(p.mount_sample());
             return;
         }
         if let Some(face) = p.clip.faces[index]

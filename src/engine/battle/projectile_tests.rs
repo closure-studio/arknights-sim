@@ -370,6 +370,9 @@ fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
     let half = b.clip_time(id, "Skill_2_Begin").unwrap().0 / 2.;
     b.tick_animation(id, half);
     let intro = muzzle(&b);
+    let mut skipped = b.clone();
+    skipped.face_to(id, (0., 1.), true, false);
+    assert!(skipped.unit(id).pose().back);
     b.tick_animation(id, half);
     assert!(b.unit(id).playback.as_ref().unwrap().just_handed_off);
     assert_eq!(muzzle(&b), intro);
@@ -378,6 +381,10 @@ fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
     let synced = muzzle(&turned);
     turned.tick_animation(id, 0.);
     assert_eq!(muzzle(&turned), synced);
+    // Skipping the intro samples the same first frame on the back (26B42E8, 26B4448).
+    assert_eq!(muzzle(&skipped), synced);
+    skipped.tick_animation(id, 0.);
+    assert_eq!(muzzle(&skipped), synced);
     b.tick_animation(id, b.delta_play_time());
     assert_ne!(muzzle(&b), intro);
 }
