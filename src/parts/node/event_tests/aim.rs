@@ -200,3 +200,17 @@ fn lemuen_marks_only_live_cast_targets_and_ends_the_marks_with_the_parent() {
         assert_eq!(b.unfinished_buffs(target, EFFECT, By::Anyone).count(), 0);
     }
 }
+
+#[test]
+fn lemuen_second_skill_enters_its_board_selected_aim_mode() {
+    let (mut b, id, _) = w3_r3::deployed("char_4193_lemuen", 1, 4);
+    assert_ne!(b.unit(id).mode, 2);
+    let sp = &mut b.unit_mut(id).sp;
+    sp.set(Fp::from(sp.max));
+    assert!(b.cast_skill(id, false));
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+        assert!(b.game().unwrap().checked_result().unwrap().is_none());
+    }
+    assert_eq!(b.unit(id).mode, 2);
+}

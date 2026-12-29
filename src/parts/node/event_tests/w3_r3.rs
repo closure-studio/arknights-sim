@@ -6,7 +6,7 @@ mod mode;
 mod skill;
 mod state;
 
-fn deployed(key: &str, skill: i32, row: i32) -> (Battle, InstanceId, Snapshot) {
+pub(super) fn deployed(key: &str, skill: i32, row: i32) -> (Battle, InstanceId, Snapshot) {
     use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
     static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
     let input = Input {
