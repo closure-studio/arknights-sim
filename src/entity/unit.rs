@@ -511,10 +511,6 @@ impl Unit {
         kept: Kept,
     ) -> Self {
         let get = |own| panel.get(own);
-        let mut moved = kept.moved;
-        if let Some(clip) = combat.clips.mesh().and_then(|m| m.automatic.as_ref()) {
-            clip.start(&mut moved);
-        }
         Self {
             class,
             object: kept.object,
@@ -560,7 +556,7 @@ impl Unit {
             clips: Arc::new(combat.clips.clone()),
             playback: None,
             mount_sample: None,
-            moved,
+            moved: kept.moved,
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
             events: EventPool::default(),

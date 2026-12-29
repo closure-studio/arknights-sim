@@ -119,6 +119,8 @@ pub(super) struct ObjectManager {
     tables: UnitTables,
     /// Bodies exist at ON_BORN (27BFE2C), before RegisterUnit (2BCFA7C), even for loading presets.
     unit_bodies: Vec<InstanceId>,
+    /// Legacy Animation components waiting for their first sample, not a Spine update.
+    automatic: Vec<ObjectPtr>,
     /// Those that were recycled in this frame. Native goes on reading such an object through its plain
     /// references, so each keeps what it was until the frame is over.
     recycled: Vec<InstanceId>,
@@ -166,6 +168,7 @@ impl ObjectManager {
             physic_objects: Vec::new(),
             tables: UnitTables::default(),
             unit_bodies: Vec::new(),
+            automatic: Vec::new(),
             recycled: Vec::new(),
             spares: BTreeMap::new(),
         }
@@ -409,8 +412,12 @@ impl BattleController {
         self.set_up_searches(id);
         self.init_abilities(id, dummy);
         self.init_unit(id, dummy);
-        self.unit_mut(id).inited = true;
+        let unit = self.unit_mut(id);
+        unit.inited = true;
         if !dummy {
+            if unit.clips.mesh().is_some_and(|m| m.automatic.is_some()) {
+                self.object_manager.automatic.push(ObjectPtr::new(self, id));
+            }
             self.object_manager.unit_bodies.push(id);
         }
         let (zero, hp) = (Fp::from(0), self.init_hp(id));
@@ -577,6 +584,25 @@ impl BattleController {
         self.unregister_b_object(id);
         self.object_manager.instances[id.0].instance_uid = None;
         self.object_manager.recycled.push(id);
+    }
+
+    /// Unity 4909F4 starts playback, but only the player loop (477A20 → 494E98/EC4) samples it.
+    pub(super) fn sample_automatic_clips(&mut self) {
+        let mut pending = std::mem::take(&mut self.object_manager.automatic);
+        pending.retain(|ptr| {
+            let Some(id) = ptr.lock(self) else {
+                return false;
+            };
+            if !self.unit_object_active(id) {
+                return true;
+            }
+            let unit = self.unit_mut(id);
+            if let Some(clip) = unit.clips.mesh().and_then(|m| m.automatic.as_ref()) {
+                clip.start(&mut unit.moved);
+            }
+            false
+        });
+        self.object_manager.automatic = pending;
     }
 
     /// Drops what was in the slots of this frame, unless they have been allocated again.

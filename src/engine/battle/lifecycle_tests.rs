@@ -533,19 +533,67 @@ fn an_enemy_from_the_pool_looks_where_the_last_one_did() {
     assert_eq!(log.take(), "35:3");
 }
 
-#[test]
-fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
-    use crate::entity::MountKind;
+fn mesh_enemies(key: &str) -> BattleController {
     use crate::stage::prefab::shipped::Shipped;
     let mut run = load("main_00-01", &[]);
-    let clips = Shipped::clips("enemy_1236_bouncy");
+    let clips = Shipped::clips(key);
     for enemy in &mut run.enemies {
         enemy.combat.clips = (*clips).clone();
     }
     for enemy in &mut run.stage.enemies.0 {
-        Arc::make_mut(&mut enemy.prefab).soles = None;
+        let prefab = Arc::make_mut(&mut enemy.prefab);
+        prefab.soles = None;
+        prefab.holder = (0., 0.); // Both mesh graphics are at the root, unlike the slime's skeleton.
     }
-    let mut b = start(run);
+    start(run)
+}
+
+// 110-p5x-uncounted.0: both ristar births read the original foot before Unity samples the clip.
+#[test]
+fn an_automatic_mesh_clip_leaves_the_birth_foot_intact_until_sampling() {
+    use crate::entity::MountKind;
+    let mut b = mesh_enemies("enemy_1334_ristar");
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    b.game().unwrap().checked_result().unwrap();
+    let id = b.enemies().next().unwrap().0;
+    let uid = b.instance_uid(id);
+    let feet = b.trace().unwrap().iter().find_map(|r| match r.event {
+        Event::Foot { uid: own, offset } if own == uid => Some(offset),
+        _ => None,
+    });
+    assert_eq!(feet, Some((0, 0)));
+    assert!(b.mount_local(id, MountKind(0)).is_err());
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(error.contains("FOOT after m_Animation(7,"), "{error}");
+}
+
+#[test]
+fn a_hidden_mesh_waits_for_the_first_active_frame_to_sample() {
+    use crate::engine::TickEvent;
+    use crate::entity::MountKind;
+    let mut b = mesh_enemies("enemy_1334_ristar");
+    let hide: Listener = Arc::new(|b, (id, _)| b.show_object(id.unwrap(), false));
+    b.events.listen(BattleEvent::UnitBorn, true, &hide);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    let foot = MountKind(0);
+    assert!(b.mount_local(id, foot).is_ok());
+    b.show_object(id, true);
+    b.enemy_mut(id).born_remaining = Fp::from(1); // Don't start an explicit Idle on leaving BORN.
+    let mut before_sample = None;
+    b.on_tick(|b, event| {
+        if event == TickEvent::LateTick(id) {
+            before_sample = Some(b.mount_local(id, foot));
+        }
+    });
+    assert!(matches!(before_sample, Some(Ok(_))));
+    assert!(b.mount_local(id, foot).is_err());
+}
+
+#[test]
+fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
+    use crate::entity::MountKind;
+    let mut b = mesh_enemies("enemy_1236_bouncy");
     advance_until(&mut b, |b| b.enemies().next().is_some());
     let first = b.enemies().next().unwrap().0;
     let object = b.unit(first).object;

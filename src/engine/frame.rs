@@ -146,6 +146,8 @@ impl BattleController {
         self.empty_slots();
         self.set_phase(None);
         self.record_frame_end();
+        // shortcut: allow a Unity sample between ticks until the render schedule is available.
+        self.sample_automatic_clips();
     }
 
     /// `dt` is the step that the frame took at its head. An object may scale its own copy of it.
