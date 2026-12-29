@@ -381,6 +381,40 @@ impl Shipped {
     }
 }
 
+/// Read one serialized grant without requiring every other effect of the ability.
+pub(crate) fn inline_buff(asset: &str, class: &str, key: &str) -> Arc<BuffData> {
+    Shipped::sample(asset, &[], |_, _, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| short(c.name) == class)
+            .unwrap();
+        Faults::read(|f| super::talent::buffs(f, c, "_buffs", |_, _| {}))
+            .unwrap()
+            .into_iter()
+            .find_map(|r| match r {
+                Request::Own(data) if data.key == key => Some(data),
+                _ => None,
+            })
+            .unwrap()
+    })
+}
+
+/// Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
+fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
+    let kind = p.unit_kind(key).unwrap();
+    let record = p.entry(kind, key).unwrap();
+    let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
+    let part = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+    let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
+    let loaded = row.loaded.get_mut().unwrap().as_mut().unwrap();
+    loaded.part = part;
+    let Part::Unit(unit) = &mut loaded.part else {
+        unreachable!()
+    };
+    unit
+}
+
 /// Keep the deployed hosts, their talents and the tokens' preview modifiers. No token attacks here.
 pub(crate) fn stock_prefabs() -> PrefabData {
     use AssetKind::{Character, Token};
@@ -450,23 +484,13 @@ pub(crate) fn stock_prefabs() -> PrefabData {
             }
         });
     }
-    // Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
-    let p = &mut own.prefabs;
     for key in local.into_iter().chain([ray, beast, graft]) {
-        let kind = p.unit_kind(key).unwrap();
-        let record = p.entry(kind, key).unwrap();
-        let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
-        let mut part = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+        let unit = decode_unit(&mut own.prefabs, key);
         // Neither undrawn token has a readable hit mount in the bake.
         if key == local[0] || key == graft {
-            let Part::Unit(unit) = &mut part else {
-                unreachable!()
-            };
             unit.animations.fixed[usize::from(crate::entity::MountKind::HIT.0)] =
                 Some([[0.; 3]; 2]);
         }
-        let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
-        row.loaded.get_mut().unwrap().as_mut().unwrap().part = part;
     }
     own.prefabs
 }
@@ -488,6 +512,41 @@ pub(super) fn set_field(
         Some(&mut part[2][i])
     });
     *slot.unwrap_or_else(|| panic!("{class:?} {field}")) = value;
+}
+
+/// 2BC7A30: the bell's switch targets a recipient, not the bell's own mode graph.
+#[test]
+fn bell_aura_refuses_an_unexecutable_recipient_mode() {
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, "enemy_1155_dsrobt", |own, record| {
+        let attack = record
+            .iter_mut()
+            .filter(|v| short(v[1].as_str().unwrap()) == "MeleeAttack")
+            .nth(1)
+            .unwrap();
+        set_field(
+            &own.prefabs.schema,
+            std::slice::from_mut(attack),
+            None,
+            "_timeMode",
+            json!(4),
+        );
+    });
+    decode_unit(&mut own.prefabs, "enemy_1155_dsrobt");
+    let err = crate::stage::Run::load(&own.data, "act18d3_ex01", &own.prefabs, &Default::default())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.lines()
+            .any(|line| line.contains("prefab_data/manifest.json: trap_038_dsbell.")
+                && line.contains("bell_active_up[aura].eventToActions.ON_BUFF_START[2]._modeIndex mode 1: require a mode that a run executes")),
+        "{err}"
+    );
+    assert!(
+        err.contains("prefab_data/manifest.json: enemy_1155_dsrobt._modes[1]._combat._timeMode: require a clock from 0 to 3"),
+        "{err}"
+    );
 }
 
 /// The buffs in the lists of an ability, which a squad asks for by what it has read of them.
