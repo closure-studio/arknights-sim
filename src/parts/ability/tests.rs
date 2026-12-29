@@ -77,7 +77,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 14], "{:?}", log.failures());
+    assert_eq!(failed, [false; 15], "{:?}", log.failures());
     read
 });
 
