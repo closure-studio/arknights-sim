@@ -1,0 +1,231 @@
+//! What a hit or a cast sets off beside the attack itself.
+use super::casts::strike;
+use super::checks::changed;
+use super::funnels::{dealt, dummy, near, posted};
+use super::spells::refusal;
+use super::*;
+use crate::engine::{Buff, Flag};
+
+const BROWNB: (AssetKind, &str, &str) = (Character, "char_137_brownb", "BrownbTalent_1");
+
+fn give(b: &mut BattleController, id: InstanceId, key: &str, flags: Vec<Flag>) {
+    let own = Buff {
+        key: key.into(),
+        lifetime: None,
+        modifiers: Vec::new(),
+        flags,
+    };
+    b.add_buff(id, None, own).unwrap().unwrap();
+}
+fn stack(b: &BattleController, id: InstanceId) -> i32 {
+    b.unit(id).buffs.group_stack("brownb_t_1")
+}
+
+/// 314EA44: enemy_1235_dsbskr scales its attack by the talent of its name. Another name leaves the default, and so does
+/// a talent whose ability has no data.
+#[test]
+fn an_attack_takes_its_scale_from_a_talent() {
+    let from = (Enemy, "enemy_1235_dsbskr", "MeleeAttack");
+    for (key, filled, scale) in [
+        ("Combat", true, 2.),
+        ("Attack", true, 1.),
+        ("Combat", false, 1.),
+    ] {
+        let (mut b, id, _) = two();
+        let target = b.enemies().next().unwrap().0;
+        dummy(&mut b, target);
+        let talent = b.talent_ability(id, 0).unwrap();
+        b.unit_mut(id).talents[0].spec.key = key.into();
+        let board = if filled {
+            &[("atk_scale", 2.)][..]
+        } else {
+            &[]
+        };
+        b.give_ability(&talent, id, &data(board));
+        let a = attach(&mut b, id, from, &[]);
+        let start = b.trace().unwrap().len();
+        strike(&mut b, &a, target);
+        let atk = b.unit(id).atk().as_float();
+        near(&dealt(&b, id, target, start), &[atk * scale]);
+    }
+}
+
+/// 3116DD4: char_302_glaze can stun an enemy that has left its range when the shot hits. No dice are thrown for one in
+/// it, or without a chance.
+#[test]
+fn a_hit_outside_the_range_can_stun() {
+    for (chance, leaves, stuns) in [(1., true, 1), (1., false, 0), (0., true, 0)] {
+        let mut b = posted("char_302_glaze", 2, 0, ((4, 5), 2));
+        let from = loop {
+            assert!(b.fixed_frame_cnt() < 3000);
+            let from = b.trace().unwrap().len();
+            frames(&mut b, 1);
+            let mut rows = b.trace().unwrap()[from..].iter();
+            if rows.any(|r| matches!(r.event, Event::Launch { .. })) {
+                break from;
+            }
+        };
+        let id = b.operators().next().unwrap().0;
+        let target = b.enemies().next().unwrap().0;
+        dummy(&mut b, target);
+        let talent = b.talent_ability(id, 0).unwrap();
+        b.assign_ability_board(&talent, "buff_prob", BlackboardValue::Number(chance));
+        if leaves {
+            b.enemy_mut(target).place((9., 0.));
+        }
+        frames(&mut b, 10);
+        assert_eq!(dealt(&b, id, target, from).len(), 1);
+        let rows = b.trace().unwrap()[from..].iter();
+        let dice = rows.filter(|r| matches!(r.event, Event::Dice { .. }));
+        assert_eq!((dice.count(), buffs(&b, target, "stun")), (stuns, stuns));
+    }
+    let from = (Character, "char_302_glaze", "EmptyAbility");
+    refusal(from, "GlazeTalentAbilityTrigger", "_timing", json!(0));
+}
+
+/// 30BEDCC: char_137_brownb has one more buff for each attack on the same enemy, up to the most of the talent and of
+/// the skill (30BEBF8). Another enemy starts again.
+#[test]
+fn attacks_on_the_same_enemy_stack_until_another_is_hit() {
+    for (extra, most) in [(None, 5), (Some(2.), 7)] {
+        let mut b = posted("char_137_brownb", 2, 1, ((3, 5), 3));
+        while b.operators().next().is_none() {
+            frames(&mut b, 1);
+        }
+        let id = b.operators().next().unwrap().0;
+        if let Some(extra) = extra {
+            let board = Arc::make_mut(&mut b.skill_mut(id).board);
+            board.put("max_stack_cnt", BlackboardValue::Number(extra));
+            let talent = b.talent_ability(id, 0).unwrap();
+            b.detach_ability(&talent);
+            b.attach_ability(&talent, id, false);
+        }
+        // Each attack has two hits. Answers with whom it hits last and the stack after each hit.
+        let hits = |b: &mut BattleController, count| {
+            let (mut met, mut stacks) = (None, vec![]);
+            while stacks.len() < count {
+                assert!(b.fixed_frame_cnt() < 9000);
+                let from = b.trace().unwrap().len();
+                frames(b, 1);
+                let hit = |enemy: &InstanceId| !dealt(b, id, *enemy, from).is_empty();
+                let enemy = b.enemies().map(|(id, _)| id).find(hit);
+                if let Some(enemy) = enemy {
+                    b.unit_mut(enemy).hp = b.unit(enemy).max_hp();
+                    met = Some(enemy);
+                    stacks.push(stack(b, id));
+                }
+            }
+            (met.unwrap(), stacks)
+        };
+        let (first, stacks) = hits(&mut b, 16);
+        let climb: Vec<_> = (2..18).map(|n| most.min(n / 2)).collect();
+        assert_eq!(stacks, climb);
+        b.finish_me(first, Reason::Withdraw);
+        let (_, stacks) = hits(&mut b, 4);
+        assert_eq!(stacks, [1, 1, 2, 2]);
+    }
+}
+/// 30BEDCC: whom it hits again after another is a new target as well.
+#[test]
+fn a_target_that_comes_back_starts_again() {
+    let (mut b, one, other) = two();
+    let id = b.enemies().next().unwrap().0;
+    attach(&mut b, id, BROWNB, &[("max_stack_cnt", 9.)]);
+    let a = attach(
+        &mut b,
+        id,
+        (Enemy, "enemy_10027_vtsk", "MultiMeleeAttack"),
+        &[],
+    );
+    b.ability_mut(&a).family = Family::Attack;
+    let stacks = [one, one, other, one, one].map(|target| {
+        strike(&mut b, &a, target);
+        stack(&b, id)
+    });
+    assert_eq!(stacks, [1, 2, 1, 1, 2]);
+}
+/// `_onlyApplyOnFirstSpell`: an attack of char_137_brownb counts once. Without it each of three hits does, unless it
+/// is one on its owner and `_ignoreOwnerAsTarget` is set, as for enemy_1590_muama.
+#[test]
+fn an_attack_of_several_hits_can_count_once() {
+    let first = "_onlyApplyOnFirstSpell";
+    let each = changed(BROWNB, BROWNB.2, &[(first, json!(0))]);
+    let others = changed(
+        BROWNB,
+        BROWNB.2,
+        &[(first, json!(0)), ("_ignoreOwnerAsTarget", json!(1))],
+    );
+    for (shipped, itself, count) in [
+        (&*SHIPPED, false, 1),
+        (&each, false, 3),
+        (&others, false, 3),
+        (&others, true, 0),
+    ] {
+        let (mut b, _, target) = two();
+        let id = b.enemies().next().unwrap().0;
+        attach_of(shipped, &mut b, id, BROWNB, &[("max_stack_cnt", 9.)]);
+        let a = attach(
+            &mut b,
+            id,
+            (Enemy, "enemy_10027_vtsk", "MultiMeleeAttack"),
+            &[],
+        );
+        b.ability_mut(&a).family = Family::Attack;
+        cast(&mut b, &a, if itself { id } else { target });
+        for _ in 0..3 {
+            b.emit(UnitEvent::Attack, id, Arg::Nothing);
+            frames(&mut b, 10);
+        }
+        assert_eq!((b.ability(&a).cast.spells, stack(&b, id)), (3, count));
+    }
+    refusal(BROWNB, BROWNB.2, "_targetFamilyMask", json!(32));
+}
+
+/// 3110AA8: a cast of skchr_texas2_2 starts with `Start_2` and ends with `Idle` from its start, unless its owner cannot
+/// use abilities.
+#[test]
+fn a_cast_plays_the_clips_of_its_events() {
+    for held in [false, true] {
+        let (mut b, id, target) = both();
+        b.unit_mut(id).clips = Shipped::clips("char_1028_texas2");
+        let a = attach(&mut b, id, (Skill, "skchr_texas2_2", "MeleeAttack"), &[]);
+        let clip = |b: &BattleController| {
+            let play = b.unit(id).playback.as_ref().unwrap();
+            (play.face.name.to_string(), play.elapsed)
+        };
+        let before = clip(&b);
+        if held {
+            give(&mut b, id, "held", vec![Flag::Stunned]);
+        }
+        cast(&mut b, &a, target);
+        let start = ("Start_2".to_owned(), 0.);
+        assert_eq!(clip(&b), if held { before.clone() } else { start });
+        b.interrupt_ability(&a);
+        let end = if held { before } else { ("Idle".into(), 0.) };
+        assert_eq!(clip(&b), end);
+    }
+}
+/// 3110D80 and 3111140: a buff on its owner puts another clip in the place of the one of the attack.
+#[test]
+fn a_buff_puts_another_clip_in_the_place_of_an_attack() {
+    let from = (Enemy, "enemy_10022_vtskny", "MeleeAttack");
+    let class = "AnimationEmitBehaviour";
+    let alone = changed(from, class, &[("_hookAbilityAnim", json!(0))]);
+    for (shipped, mark, clip) in [
+        (&*SHIPPED, "enemy_vtmstr_equip_mark[A]", "Skill"),
+        (&*SHIPPED, "enemy_vtmstr_equip_mark[B]", "Attack"),
+        (&alone, "enemy_vtmstr_equip_mark[A]", "Attack"),
+    ] {
+        let (mut b, _, target) = two();
+        let id = b.enemies().next().unwrap().0;
+        b.unit_mut(id).clips = Shipped::clips(from.1);
+        give(&mut b, id, mark, vec![]);
+        let a = attach_of(shipped, &mut b, id, from, &[]);
+        cast(&mut b, &a, target);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(play.face.name.as_ref(), clip);
+    }
+    let hook = |clip| json!([["mark", "Attack", clip]]);
+    refusal(from, class, "_hookSettings", hook(""));
+    refusal(from, class, "_settings", json!([[9, "Idle", 0, 0, 0, 0]]));
+}

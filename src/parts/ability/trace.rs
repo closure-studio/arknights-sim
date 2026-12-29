@@ -1,17 +1,19 @@
 //! TraceTargetAbility (cs 1126876) and what it has from BaseTraceTargetAbility (cs 265258): an enemy leaves its route
-//! for a place from which it can attack whom it has chosen, or for a tile alone.
+//! for a place from which it can attack whom it has chosen, or for a tile alone. SimpleTraceTargetAbility (cs 1023650)
+//! only follows whom it is cast on.
 use super::passive::Passive;
 use crate::engine::ability::{AbilityClass, BuffList, Channel};
 use crate::engine::{
-    Arg, BattleController, BattleEvent, Fp, InstanceId, Listener, ObjectPtr, RangeOptions,
-    SelectorRef,
+    Arg, BattleController, BattleEvent, Fp, InstanceId, Listener, ObjectPtr, RangeOptions, Routine,
+    SelectorRef, wait_for_fixed_seconds,
 };
 use crate::entity::cursor::At;
 use crate::entity::{
-    AbilityRef, Assignment, Finished, SelectorId, States, TargetSource, Targeting,
+    AbilityRef, Assignment, Effects, Finished, SelectorId, States, TargetSource, Targeting,
 };
-use crate::math::Vec2;
+use crate::math::{DIRECTIONS, Vec2, within};
 use crate::stage::GridPosition;
+use crate::stage::map::FOUR;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -56,6 +58,21 @@ struct Tracing {
     given: bool,
     listeners: Vec<(BattleEvent, Listener)>,
 }
+impl Tracing {
+    fn new(targets: bool, tiles: bool) -> Self {
+        Self {
+            on: true,
+            targets,
+            tiles,
+            target: None,
+            tile: None,
+            tile_radius: 0.,
+            host: None,
+            given: false,
+            listeners: Vec::new(),
+        }
+    }
+}
 
 fn own<'b>(b: &'b BattleController, a: &AbilityRef) -> &'b Tracing {
     b.ability(a).own.get()
@@ -85,6 +102,34 @@ fn takes_tiles(b: &BattleController, a: &AbilityRef) -> bool {
 fn cursor(b: &mut BattleController, a: &AbilityRef) -> At {
     let id = b.ability_owner(a);
     b.trace_cursor_of(id)
+}
+/// RegisterTraceTile 30B7610: with `forced` it does not ask whether it can reach the tile.
+fn register_tile(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    tile: GridPosition,
+    random: Vec2,
+    forced: bool,
+) -> bool {
+    let at = cursor(b, a);
+    let mode = b.enemy(at.id).motion();
+    if own(b, a).tile != Some(tile) || b.cursor(at).data.mode != mode {
+        let route = b.trace_route(tile, mode, false);
+        // CheckReachable 2983090 of the tile itself.
+        if !forced && !b.route_leads(&route, tile) {
+            return false;
+        }
+        own_mut(b, a).tile = Some(tile);
+        b.change_route(at, route);
+        b.reset_reached_offset(at, random);
+    }
+    if !forced && !b.trace_leads(at) {
+        return false;
+    }
+    if b.cursor(at).marked {
+        b.reset_reached_offset(at, random);
+    }
+    true
 }
 /// The selector `selector` takes `id` by itself (_SelectorVerifyTarget 31059BC).
 fn takes(b: &mut BattleController, selector: &SelectorRef, id: InstanceId) -> bool {
@@ -121,27 +166,8 @@ impl TraceTarget {
         b.find_tiles_at(&selector, (x, y))
     }
 
-    /// RegisterTraceTile 30B7610.
     fn register_tile(&self, b: &mut BattleController, a: &AbilityRef, tile: GridPosition) -> bool {
-        let at = cursor(b, a);
-        let mode = b.enemy(at.id).motion();
-        if own(b, a).tile != Some(tile) || b.cursor(at).data.mode != mode {
-            let route = b.trace_route(tile, mode, false);
-            // CheckReachable 2983090 of the tile itself.
-            if !self.forced && !b.route_leads(&route, tile) {
-                return false;
-            }
-            own_mut(b, a).tile = Some(tile);
-            b.change_route(at, route);
-            b.reset_reached_offset(at, self.random);
-        }
-        if !self.forced && !b.trace_leads(at) {
-            return false;
-        }
-        if b.cursor(at).marked {
-            b.reset_reached_offset(at, self.random);
-        }
-        true
+        register_tile(b, a, tile, self.random, self.forced)
     }
     /// CanTargetBeTraced 3104BA8.
     fn can_trace(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) -> bool {
@@ -342,17 +368,7 @@ impl AbilityClass for TraceTarget {
         Some(&Passive)
     }
     fn init_state(&self, own: &mut States) {
-        own.add(Tracing {
-            on: true,
-            targets: self.targets,
-            tiles: self.tiles,
-            target: None,
-            tile: None,
-            tile_radius: 0.,
-            host: None,
-            given: false,
-            listeners: Vec::new(),
-        });
+        own.add(Tracing::new(self.targets, self.tiles));
     }
     fn cooldown(&self, _: &BattleController, _: &AbilityRef) -> Fp {
         self.period
@@ -504,6 +520,221 @@ impl AbilityClass for TraceTarget {
         for data in self.reached.iter() {
             own_mut(b, a).given = true;
             b.give_ability_buff(a, at.id, data);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SimpleTrace {
+    /// `_searchCoolDown`.
+    pub period: Fp,
+    pub targets: bool,
+    pub random: Vec2,
+    pub forced: bool,
+    /// `_updateDistSqrEps`: how far the target goes before it looks for the way again.
+    pub eps: Fp,
+    /// `_stopAffectIfInSqrEps`: it lets the target go as near as that.
+    pub stops_near: bool,
+    /// `_findNearbyReachableTile`: beside a target that it cannot reach will do.
+    pub nearby: bool,
+    /// `_disableWhenReached`, `_reachedThreshold` and `_buffsWhenReachedTarget`.
+    pub reached: Option<(f32, BuffList)>,
+    /// `_dontUpdateTargetOnTick`.
+    pub still: bool,
+}
+#[derive(Clone, Copy)]
+struct Followed {
+    /// m_lastMapPosition: where the target was when it found the way.
+    last: Vec2,
+    /// m_tracePositionCursor: it has asked for the cursor of its enemy.
+    cursor: bool,
+}
+fn distance(a: Vec2, b: Vec2) -> Fp {
+    let [x, y] = [(a.0, b.0), (a.1, b.1)].map(|(a, b)| Fp::from_float(a) - Fp::from_float(b));
+    x * x + y * y
+}
+
+impl SimpleTrace {
+    /// 30FF848.
+    fn traces(b: &BattleController, a: &AbilityRef) -> bool {
+        let own = own(b, a);
+        own.targets && own.on
+    }
+    /// _CleanTraceTarget 30FFCB4.
+    fn clean(b: &mut BattleController, a: &AbilityRef) {
+        let own = own_mut(b, a);
+        (own.tile, own.target, own.targets) = (None, None, false);
+        let followed = b.ability_mut(a).own.get_mut::<Followed>();
+        let held = std::mem::take(&mut followed.cursor);
+        if held && b.ability(a).owner.lock(b).is_some() {
+            let at = cursor(b, a);
+            b.cursor_mut(at).marked = true;
+        }
+    }
+    /// _TryUpdateTraceTargetRoute 30FFE38. The offset is no draw (297CDA0), but a new way draws another one.
+    fn lead_to(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) -> bool {
+        let owner = b.ability_owner(a);
+        let Some(mut tile) = b.root_tile(id) else {
+            return false;
+        };
+        let (grid, [x, y, _]) = (b.grid(id), b.root_position(id));
+        let center = grid.center();
+        let mut offset = (x - center.0, y - center.1);
+        let (mode, start) = (b.enemy(owner).motion(), b.grid(owner));
+        let far = |to| b.stage().path_distance(mode, to, start, 0);
+        if self.nearby && far(tile).is_none() {
+            let mut least = i32::MAX;
+            for (way, (row, col)) in DIRECTIONS.into_iter().zip(FOUR) {
+                let beside = GridPosition {
+                    row: grid.row + row,
+                    col: grid.col + col,
+                };
+                let there = b.map().contains(beside).then(|| far(beside)).flatten();
+                if let Some(distance) = there.filter(|&distance| distance < least) {
+                    (least, tile) = (distance, beside);
+                    offset = (way.0 * -0.25, way.1 * -0.25);
+                }
+            }
+        }
+        b.ability_mut(a).own.get_mut::<Followed>().cursor = true;
+        let at = cursor(b, a);
+        b.set_reached_offset(at, offset);
+        let leads = register_tile(b, a, tile, self.random, self.forced);
+        if leads {
+            own_mut(b, a).target = Some(ObjectPtr::new(b, id));
+        }
+        leads
+    }
+    /// _UpdateTraceTarget 3100320.
+    fn update(&self, b: &mut BattleController, a: &AbilityRef) {
+        let Some(id) = target(b, a).filter(|&id| b.alive(id)) else {
+            return Self::clean(b, a);
+        };
+        let place = |b: &BattleController, id| {
+            let [x, y, _] = b.root_position(id);
+            (x, y)
+        };
+        let at = place(b, id);
+        if distance(at, b.ability(a).own.get::<Followed>().last).above(self.eps) {
+            if !self.lead_to(b, a, id) {
+                return Self::clean(b, a);
+            }
+            b.ability_mut(a).own.get_mut::<Followed>().last = at;
+        }
+        let owner = b.ability_owner(a);
+        if self.stops_near && distance(place(b, owner), at).at_most(self.eps) {
+            b.stop_affect(a);
+        }
+    }
+    /// _CheckReached 310070C.
+    fn check_reached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let owner = b.ability_owner(a);
+        let (Some((near, buffs)), Some(tile)) = (&self.reached, own(b, a).tile) else {
+            return;
+        };
+        if within(tile.center(), b.enemy(owner).map_position(), *near) {
+            for data in buffs.iter() {
+                b.give_ability_buff(a, owner, data);
+            }
+            Self::clean(b, a);
+        }
+    }
+}
+
+impl AbilityClass for SimpleTrace {
+    fn init_state(&self, own: &mut States) {
+        own.add(Tracing::new(self.targets, false));
+        own.add(Followed {
+            last: (-1., -1.),
+            cursor: false,
+        });
+    }
+    fn cooldown(&self, _: &BattleController, _: &AbilityRef) -> Fp {
+        self.period
+    }
+    fn target_source(&self, _: &BattleController, _: &AbilityRef) -> TargetSource {
+        TargetSource::Owner
+    }
+    /// 30FF9F8: neither the cooldown nor whom it follows keeps it from another cast.
+    fn ready(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        b.ability(a).attached
+    }
+    /// 30FF934.
+    fn affecting(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        Self::traces(b, a) && has_target(b, a)
+    }
+    /// 30BC408.
+    fn trace_cursor(&self, b: &BattleController, a: &AbilityRef) -> Option<bool> {
+        let own = own(b, a);
+        own.on.then_some(own.tile.is_some())
+    }
+
+    /// 30BC964.
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        b.common_set_ability_data(a, owner, data);
+        let own = own_mut(b, a);
+        (own.tile, own.target, own.targets) = (None, None, self.targets);
+        b.ability_mut(a).own.get_mut::<Followed>().cursor = false;
+    }
+    /// 30FFA64.
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        b.standard_attached(a);
+        let owner = b.ability_owner(a);
+        b.enemy_mut(owner).tracer = Some(a.clone());
+        b.ability_mut(a).own.get_mut::<Followed>().last = (-1., -1.);
+    }
+    /// 30FFB14.
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        b.stop_affect(a);
+        b.standard_detached(a);
+        if let Some(owner) = b.ability(a).owner.lock(b) {
+            b.enemy_mut(owner).tracer = None;
+        }
+    }
+    /// 30FFBAC: it does not end a cast.
+    fn stop_affect(&self, b: &mut BattleController, a: &AbilityRef) {
+        if b.affecting(a) {
+            b.behaviours(a, |b, class, i| class.stop_affect(b, a, i));
+        }
+        Self::clean(b, a);
+    }
+
+    /// 30BCC8C and 30BCD78: one step each.
+    fn wait_predelay(&self, _: &mut BattleController, _: &AbilityRef) -> Routine {
+        wait_for_fixed_seconds(0.)
+    }
+    fn wait_postdelay(&self, _: &mut BattleController, _: &AbilityRef) -> Routine {
+        wait_for_fixed_seconds(0.)
+    }
+    /// 30FFD68.
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        _: &Effects,
+    ) {
+        if target.is_some_and(|id| self.lead_to(b, a, id)) {
+            own_mut(b, a).targets = true;
+        } else {
+            Self::clean(b, a);
+        }
+    }
+    /// 31001D8.
+    fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
+        b.standard_tick(a, dt);
+        let timer = b.ability(a).cooldown;
+        let due = timer.period.above(Fp::from(0)) && timer.ready();
+        if !self.still && Self::traces(b, a) && due {
+            self.update(b, a);
+            self.check_reached(b, a);
+            b.ability_mut(a).cooldown.restart();
         }
     }
 }

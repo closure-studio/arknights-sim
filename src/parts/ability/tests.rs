@@ -26,8 +26,10 @@ mod casts;
 mod checks;
 mod extras;
 mod funnels;
+mod hits;
 mod spells;
 mod steals;
+mod traces;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
 
@@ -53,6 +55,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     let shot = BlackboardValue::String("projectile_enemy_tyokai".into());
     board.put("projectile", shot);
     let failed = [
+        "achunt_s_1[reached]",
         "empty",
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
@@ -67,7 +70,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 11], "{:?}", log.failures());
+    assert_eq!(failed, [false; 12], "{:?}", log.failures());
     read
 });
 

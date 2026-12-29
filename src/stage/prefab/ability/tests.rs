@@ -165,6 +165,27 @@ fn shipped_component_readers() {
             6927881506065636496,
         ),
         ("ActionToOwner", "enemy_10075_mpwrj", -2470850090434906687),
+        (
+            "AnimationEmitBehaviour",
+            "skchr_texas2_3",
+            8182571744640294431,
+        ),
+        ("BrownbTalent_1", "char_137_brownb", -8991322498556606152),
+        (
+            "GlazeTalentAbilityTrigger",
+            "char_302_glaze",
+            -450731498933231037,
+        ),
+        (
+            "SimpleTraceTargetAbility",
+            "enemy_9017_achunt",
+            7340292368333402276,
+        ),
+        (
+            "UpdateAtkScaleByTalentData",
+            "enemy_1235_dsbskr",
+            -6140512899857811094,
+        ),
         ("BuffDuringCasting", "skchr_pinecn_1", 5273609396462033418),
         (
             "BuffDuringCastingFixed",

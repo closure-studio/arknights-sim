@@ -1,11 +1,14 @@
-//! UpdateAtkScaleByTraitData snapshots the trait when data are assigned, not at each cast.
+//! UpdateAtkScaleByTraitData and UpdateAtkScaleByTalentData snapshot the trait or a talent when data are assigned, not
+//! at each cast.
 use crate::engine::ability::BehaviourClass;
 use crate::engine::projectile::Scaling;
-use crate::engine::{BattleController, Fp};
+use crate::engine::{BattleController, Blackboard, Fp, InstanceId};
 use crate::entity::{AbilityRef, PartState};
 
 #[derive(Debug)]
 pub(crate) struct TraitAttack {
+    /// `_talentKey` of an UpdateAtkScaleByTalentData.
+    pub talent: Option<String>,
     pub default: f32,
     pub overwrite: bool,
 }
@@ -39,19 +42,29 @@ impl BehaviourClass for HostAttack {
         }
     }
 }
+/// 314EA44: the first talent of this name whose ability has any data.
+fn talent_board<'b>(b: &'b BattleController, id: InstanceId, key: &str) -> Option<&'b Blackboard> {
+    let talents = b.unit(id).talents.iter().enumerate();
+    let named = talents.filter(|(_, talent)| *talent.spec.key == *key);
+    let mut boards = named.filter_map(|(i, _)| {
+        let ability = b.talent_ability(id, i)?;
+        Some(b.board(Some(&b.ability(&ability).board)))
+    });
+    boards.find(|board| !board.entries().is_empty())
+}
 impl BehaviourClass for TraitAttack {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Factor::default())
     }
     fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
         let owner = b.ability_owner(a);
-        let factor = b
-            .unit(owner)
-            .trait_board
-            .as_ref()
-            .and_then(|v| v.number("atk_scale"))
-            .unwrap_or(self.default);
-        b.behaviour_mut::<Factor>(a, i).0 = Fp::from_float(factor);
+        let own = match &self.talent {
+            None => b.unit(owner).trait_board.as_deref(),
+            Some(key) => talent_board(b, owner, key),
+        };
+        let factor = own.and_then(|board| board.number("atk_scale"));
+        let factor = Fp::from_float(factor.unwrap_or(self.default));
+        b.behaviour_mut::<Factor>(a, i).0 = factor;
     }
     /// 314F144 does not replace the node, so a shot already in flight sees the change.
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {

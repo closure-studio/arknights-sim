@@ -1,11 +1,11 @@
 //! ThreePartChannelingAnimation runs on the behaviour's own coroutine host (3113858).
 use crate::engine::ability::BehaviourClass;
 use crate::engine::{
-    Arg, BattleController, CoroutineId, Listener, Routine, Step, UnitEvent, wait_for_fixed_seconds,
-    wait_while_for_fixed_seconds,
+    Arg, BattleController, By, CoroutineId, InstanceId, Listener, Routine, Step, UnitEvent,
+    wait_for_fixed_seconds, wait_while_for_fixed_seconds,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, FinishReason, PartState, SpeedTiming, parse_direction,
+    AbilityEvent, AbilityRef, Character, FinishReason, PartState, SpeedTiming, parse_direction,
 };
 use std::sync::Arc;
 
@@ -108,6 +108,72 @@ impl BehaviourClass for UberAnimation {
         // 3136C10–70, 26B8A3C: keep the original timing; the replacement supplies its own rate.
         if let Some((_, rate)) = b.clip_time(b.ability_owner(a), key) {
             b.play_ability_clip(a, key, b.ability(a).speed * rate);
+        }
+    }
+}
+
+/// AnimationEmitBehaviour
+#[derive(Debug)]
+pub(crate) struct Emit {
+    pub shows: Vec<Shown>,
+    pub hooks: Vec<Hook>,
+    /// `_hookAbilityAnim`.
+    pub ability: bool,
+}
+#[derive(Debug)]
+pub(crate) struct Shown {
+    pub event: AbilityEvent,
+    pub clip: Arc<str>,
+    pub restart: bool,
+    /// `faceToIdleDirection`, `checkCanUseAbilityFlag` and `checkCannotUseWhenNotIdle`.
+    pub turn: bool,
+    pub able: bool,
+    pub idle: bool,
+}
+/// While its owner has the buff, the clip `to` takes the place of `from`.
+#[derive(Debug)]
+pub(crate) struct Hook {
+    pub buff: String,
+    pub from: Arc<str>,
+    pub to: Arc<str>,
+}
+impl Emit {
+    fn hook(&self, b: &BattleController, id: InstanceId, clip: &str) -> Option<&Arc<str>> {
+        let mut hooks = self.hooks.iter().filter(|hook| *hook.from == *clip);
+        let hook = hooks.find(|hook| b.enabled_buffs(id, &hook.buff, By::Anyone).next().is_some());
+        hook.map(|hook| &hook.to)
+    }
+}
+impl BehaviourClass for Emit {
+    /// 311090C, 3110AA8.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
+        let owner = b.ability(a).owner.lock(b);
+        let Some(id) = owner.filter(|&id| b.alive(id)) else {
+            return;
+        };
+        for show in self.shows.iter().filter(|show| show.event == event) {
+            let unit = b.unit(id);
+            if show.able && !unit.can_use_ability()
+                || show.idle && unit.machine.current() != Character::IDLE
+            {
+                continue;
+            }
+            // 3110FBC
+            if show.turn && b.is_enemy(id) {
+                b.face_direction(id, false);
+            } else if show.turn {
+                b.try_face_idle(id);
+            }
+            let clip = self.hook(b, id, &show.clip).unwrap_or(&show.clip);
+            b.play_animation(id, clip, show.restart);
+        }
+    }
+    /// 3110D80, after the ability has started its own.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
+        let id = b.ability_owner(a);
+        let clip = b.anim_key(a).filter(|_| self.ability);
+        if let Some(clip) = clip.and_then(|clip| self.hook(b, id, &clip)) {
+            b.play_animation(id, clip, true);
         }
     }
 }

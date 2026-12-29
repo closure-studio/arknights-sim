@@ -1,7 +1,8 @@
 //! Buff behaviours share the ability board but not their armed flags or grant IDs.
 use crate::engine::ability::{BehaviourClass, BuffList};
 use crate::engine::{BattleController, BuffId, Fp, InstanceId, ObjectPtr, Sort};
-use crate::entity::{AbilityEvent, AbilityRef, FinishReason, PartState};
+use crate::entity::{AbilityEvent, AbilityRef, Attachment, BuffData, FinishReason, PartState};
+use std::sync::Arc;
 
 fn grant(b: &mut BattleController, a: &AbilityRef, buffs: &BuffList) {
     if let Some(owner) = b.ability(a).owner.lock(b) {
@@ -40,6 +41,41 @@ impl BehaviourClass for AfterAffecting {
     fn stop_affect(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
         if self.stop_only {
             grant(b, a, &self.buffs);
+        }
+    }
+}
+/// GlazeTalentAbilityTrigger
+#[derive(Debug)]
+pub(crate) struct FarHit {
+    /// `_mask`.
+    pub families: u32,
+    pub buff: Arc<BuffData>,
+}
+impl BehaviourClass for FarHit {
+    /// 3117DF0
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        let owner = b.ability_owner(a);
+        if event == AbilityEvent::Detached {
+            b.unit_mut(owner).unregister_attachment(a, Some(i));
+        } else if event == AbilityEvent::Attached {
+            let data = self.buff.clone();
+            let extra = Attachment {
+                by: a.clone(),
+                behaviour: Some(i),
+                families: self.families,
+                apply: Arc::new(move |b, by, target, source, attack, _| {
+                    // 3116DD4, 31170EC: the attack is the ability of the buff, the talent has its board.
+                    let selector = attack.and_then(|attack| attack.lock(b));
+                    let selector = selector.and_then(|attack| b.ability_selector(&attack));
+                    let near = selector.is_some_and(|own| b.selector_holds(&own, target));
+                    let board = b.ability(by).board.clone();
+                    let share = b.board(Some(&board)).number("buff_prob").unwrap_or(0.);
+                    if !near && share > 0. && b.dice(share) {
+                        b.new_buff_from_boards(target, source, &data, &board, None, attack);
+                    }
+                }),
+            };
+            b.unit_mut(owner).register_attachment(extra);
         }
     }
 }

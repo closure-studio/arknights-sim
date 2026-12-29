@@ -1,0 +1,134 @@
+//! SimpleTraceTargetAbility.
+use super::checks::changed;
+use super::*;
+use crate::engine::Buff;
+use crate::entity::cursor::{At, Slot};
+use crate::stage::GridPosition;
+
+const CLASS: &str = "SimpleTraceTargetAbility";
+const HUNTER: (AssetKind, &str, &str) = (Enemy, "enemy_9017_achunt", CLASS);
+const DOG: (AssetKind, &str, &str) = (Enemy, "enemy_9018_actrpa", CLASS);
+const REACHED: &str = "achunt_s_1[reached]";
+
+fn mark(b: &mut BattleController, id: InstanceId, key: &str) {
+    let own = Buff {
+        key: key.into(),
+        lifetime: None,
+        modifiers: Vec::new(),
+        flags: Vec::new(),
+    };
+    b.add_buff(id, None, own).unwrap().unwrap();
+}
+/// Where it goes and how far beside the middle of the tile.
+fn goal(b: &BattleController, id: InstanceId) -> (GridPosition, (f32, f32)) {
+    let slot = Slot::Trace;
+    let cursor = b.cursor(At { id, slot });
+    (cursor.data.end, cursor.reached_offset)
+}
+/// Two enemies, of which the second follows the first.
+fn pack(shipped: &Shipped) -> (BattleController, AbilityRef, [InstanceId; 2]) {
+    let (mut b, _, _) = two();
+    while b.enemies().count() < 2 {
+        frames(&mut b, 1);
+    }
+    let ids: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+    mark(&mut b, ids[0], "achunt_trace_target");
+    let a = attach_of(shipped, &mut b, ids[1], DOG, &[]);
+    (b, a, [ids[0], ids[1]])
+}
+
+/// 30FFE38, 310070C: enemy_9017_achunt goes for an operator on the ground. Only a new way draws an offset, within 0.4;
+/// the next search, 0.3 s later, puts the one of the target in its place (297CDA0). 0.4 from the middle of the tile it
+/// gives itself the buff once and is back on its route. Who blocks it, or dies, keeps it from that.
+#[test]
+fn a_hunter_follows_its_target_until_it_is_there() {
+    let spot = GridPosition { row: 3, col: 5 };
+    for (room, dies) in [(0, false), (1, false), (0, true)] {
+        let (mut b, target, _) = two();
+        let id = b.enemies().next().unwrap().0;
+        b.overwrite_raw(target, Attribute::BlockCnt, Fp::from(room), true);
+        b.unit_mut(id).overwrite(Attribute::MoveSpeed, Fp::from(2));
+        let a = attach(&mut b, id, HUNTER, &[]);
+        cast(&mut b, &a, target);
+        assert!(!b.uses_trace_cursor(id));
+        frames(&mut b, 1);
+        assert!(b.uses_trace_cursor(id) && b.affecting(&a));
+        let (end, (x, y)) = goal(&b, id);
+        assert!(end == spot && (x, y) != (0., 0.) && x.abs() <= 0.4 && y.abs() <= 0.4);
+        frames(&mut b, 10);
+        assert_eq!(goal(&b, id), (spot, (0., 0.)));
+        if dies {
+            b.suicide(target, false, true);
+        }
+        let start = b.trace().unwrap().len();
+        let mut last = b.enemy(id).map_position();
+        for _ in 0..200 {
+            if !b.uses_trace_cursor(id) {
+                break;
+            }
+            last = b.enemy(id).map_position();
+            frames(&mut b, 1);
+        }
+        let reached = room == 0 && !dies;
+        assert_eq!(b.uses_trace_cursor(id), room == 1);
+        assert_eq!(b.affecting(&a), room == 1);
+        let far = (5. - last.0).hypot(3. - last.1);
+        assert_eq!(far < 0.7, room == 1 || reached, "{far}");
+        frames(&mut b, 20);
+        let given = b.trace().unwrap()[start..].iter();
+        let given =
+            given.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == REACHED));
+        assert_eq!(given.count(), usize::from(reached));
+    }
+}
+
+/// 30FFE38: the nearest of the four tiles beside one that it cannot reach will do, a quarter of the way to it. Without
+/// `_findNearbyReachableTile` it stays on its route.
+#[test]
+fn a_tracer_goes_beside_a_tile_that_it_cannot_reach() {
+    let alone = changed(DOG, CLASS, &[("_findNearbyReachableTile", json!(0))]);
+    for (shipped, finds) in [(&*SHIPPED, true), (&alone, false)] {
+        let (mut b, a, [front, id]) = pack(shipped);
+        let high = GridPosition { row: 4, col: 5 };
+        b.enemy_mut(front).place(high.center());
+        b.enemy_mut(front).registered = Some(high);
+        cast(&mut b, &a, front);
+        frames(&mut b, 10);
+        let found = b.uses_trace_cursor(id).then(|| goal(&b, id));
+        let beside = GridPosition { row: 4, col: 4 };
+        assert_eq!(found, finds.then_some((beside, (0.25, 0.))));
+    }
+}
+
+/// 3100320: it looks for the way again only when the target has gone further than `_updateDistSqrEps`, 0.5 tiles, and
+/// with `_stopAffectIfInSqrEps` lets it go as near as that. `_dontUpdateTargetOnTick` leaves both out (3100254).
+#[test]
+fn a_tracer_looks_again_when_its_target_has_moved() {
+    let with = |field| changed(DOG, CLASS, &[(field, json!(1))]);
+    let stops = with("_stopAffectIfInSqrEps");
+    let still = with("_dontUpdateTargetOnTick");
+    for (shipped, near, looks) in [
+        (&*SHIPPED, false, true),
+        (&stops, true, true),
+        (&still, false, false),
+    ] {
+        let (mut b, a, [front, id]) = pack(shipped);
+        cast(&mut b, &a, front);
+        frames(&mut b, 20);
+        let (x, y) = b.enemy(front).map_position();
+        let from = goal(&b, id);
+        assert_eq!(from.1 == (x - 4., y - 3.), looks);
+        for (step, moves) in [(0.45, false), (0.55, looks)] {
+            b.enemy_mut(front).place((x - step, y));
+            frames(&mut b, 1);
+            b.enemy_mut(front).place((x - step, y));
+            frames(&mut b, 9);
+            assert_eq!(goal(&b, id) != from, moves, "{step}");
+        }
+        b.enemy_mut(front).place((x, y));
+        frames(&mut b, 80);
+        assert_eq!(b.uses_trace_cursor(id), !near);
+        b.detach_ability(&a);
+        assert!(!b.uses_trace_cursor(id) && b.enemy(id).tracer.is_none());
+    }
+}
