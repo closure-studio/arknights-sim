@@ -353,6 +353,21 @@ fn x39_chen3_turns_after_moving_and_clears_only_the_already_hit_list() {
         );
         assert_eq!(b.random_imp().drawn, draws);
     }
+    let mut ring = b.clone();
+    for (row, col) in [(2, 3), (1, 2), (2, 1), (3, 2)] {
+        ring.tile_mut(GridPosition { row, col }).highland = true;
+    }
+    for (ticks, at) in [
+        (1, [2.25, 2., 0.]),
+        (6, [2.2, 1.75, 0.]),
+        (10, [1.75, 1.8, 0.]),
+        (10, [1.8, 2.25, 0.]),
+    ] {
+        for _ in 0..ticks {
+            ring.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        }
+        assert_eq!(ring.shot(id).position, at);
+    }
     let mut close = b.clone();
     close.tile_mut(next).highland = true;
     close.shot_mut(id).position[0] = 2.44;

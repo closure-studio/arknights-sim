@@ -275,6 +275,28 @@ fn shrknt_retains_the_current_tile_limit_until_reset() {
 }
 
 #[test]
+fn projectile_tile_reset_overrides_the_payload_limit_with_the_ability_limit() {
+    use crate::engine::{Blackboard, BlackboardValue::Number};
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "projectile/projectile_candle",
+        2154143058173926986,
+    );
+    b.selector_mut(&s).object = 1;
+    let a = b.unit(owner).modes[0].attack.clone().unwrap();
+    let mut board = Blackboard::default();
+    board.put("max_cnt", Number(1.));
+    b.merge_ability_board(&a, &board);
+    board.put("max_cnt", Number(3.));
+    b.read_selector_board(&s, &board);
+    assert_eq!(b.selector(&s).given.most, 3);
+    b.bind_selector(&s, &b.targeting(&a), None);
+    assert_eq!(b.selector(&s).given.most, 1);
+}
+
+#[test]
 fn shrknt_can_keep_two_targets_on_the_same_tile() {
     let (b, owner, a, _) = crowd();
     let here = b.grid(a);
@@ -489,6 +511,13 @@ fn x40_wisdel_and_siege_remove_build_slots_before_shrinking_without_draws() {
         );
         b.leave_character_tiles(other);
         assert_eq!(filtered(&mut b, &s, vec![far, a, c, here]), empty, "{key}");
+        if key == "skill/skchr_wisdel_3" {
+            let diagonal = Grid {
+                row: a.row,
+                col: c.col,
+            };
+            assert_eq!(filtered(&mut b, &s, vec![far, diagonal]), [diagonal, far]);
+        }
         assert_eq!(b.random_imp().drawn, draws);
     }
 }

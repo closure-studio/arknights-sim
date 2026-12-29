@@ -117,7 +117,7 @@ impl ActionNode for Action {
                 };
                 if let Some(a) = b.named_ability(id, name) {
                     let period = b.fp(board, key, 0.) + b.ability(&a).cooldown.period;
-                    b.change_cooldown(&a, period, *wait, *keep);
+                    b.update_cooldown(&a, period, *wait, *keep);
                 }
                 true
             }

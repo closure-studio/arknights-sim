@@ -92,8 +92,6 @@ impl Ammunition {
         let skip = b.dice(probability.as_float());
         if b.skill(id).state.own.get::<Self>().sources.is_empty() {
             config.fetch(b, id);
-        } else {
-            update_max(b, id);
         }
         let current = b.skill(id).state.own.get::<Self>().current(b.unit(id).mode);
         if let Some((a, i)) = current.filter(|(a, _)| b.affecting(a)) {
@@ -359,7 +357,8 @@ impl AmmoChange {
             } else {
                 changes[i].1 = key.as_ref().map_or(0, |k| board.int(k).unwrap_or(*base));
             }
-            if b.skill_affecting(id) {
+            // 2A688A0 / 2A68A10: a live magazine keeps its limit until the next fetch.
+            if !b.skill_affecting(id) {
                 update_max(b, id);
             }
         }
