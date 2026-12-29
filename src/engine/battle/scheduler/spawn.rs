@@ -40,7 +40,13 @@ impl B {
         let mut delay = 0.;
         let mut valid_count = Some(1);
         if let Some(id) = mode.allocate_enemy(self, spec.name) {
-            self.places.allocate(id, &spec.combat.tree, &[], None);
+            self.places.allocate(
+                id,
+                &spec.combat.tree,
+                &[],
+                None,
+                spec.class.only_unbalanced(),
+            );
             let kept = self
                 .running_game()
                 .pooled
