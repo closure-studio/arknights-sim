@@ -25,6 +25,10 @@
       2356929,
       "2d8135c725275f95ddec346436274c97f527cb4c75e62152329192f07396bd75"
     ],
+    "battle/prefabs/effects/battery.4aa963.ab": [
+      77016,
+      "d53cc69f01c725b753aab44e9088b3a1a8f2bb0b275601fe9d632aa097c4c481"
+    ],
     "battle/prefabs/effects/botany.cf34bd.ab": [
       454859,
       "ce62d76a4a1efdd7c08c860f4f4d20c0899789fcfe5ea72b953fd3c86ca46bfe"
@@ -129,6 +133,14 @@
       149185,
       "98f7966d920fc48b46e9625582dfa03bd99e10ea673767f978a4bf7e0347cb4e"
     ],
+    "battle/prefabs/effects/laios.218eb7.ab": [
+      179956,
+      "717d7d27572441504b3b438dd886d51464b95be8dc8600753d35c1b81b143143"
+    ],
+    "battle/prefabs/effects/lava2.0a411c.ab": [
+      751370,
+      "ea2cd6332bf680c7c8d8dc2c8409ab0f430e00669a9ed018e42b8f85f827dce8"
+    ],
     "battle/prefabs/effects/lemuen.be1f8d.ab": [
       1797846,
       "a7451f5c58ed1a6b7b040aab1385b851f47ea33d4890efdaeabfe6842dd2d300"
@@ -156,6 +168,10 @@
     "battle/prefabs/effects/luton.42a210.ab": [
       320062,
       "f9aedcd0b8d3ae6f19ba5f06c70e83e3ec4ccc11c713fac624586b4dd24632c2"
+    ],
+    "battle/prefabs/effects/malist.f3e08f.ab": [
+      390184,
+      "e51021109e13127a67c453d8503f7e8bebf3983cd42f99a7f278cca5a35a6fbc"
     ],
     "battle/prefabs/effects/mantra.e9ad09.ab": [
       2141184,
@@ -205,6 +221,10 @@
       234524,
       "270ec5f68c90ae3a6b2c093038fec1f7c55fa1c504133524020c187be36a7013"
     ],
+    "battle/prefabs/effects/pallas.494ff2.ab": [
+      385012,
+      "b5bdf982e3ea0004d6380ffd0c0e67b1e602cd07239718759b4daf12d54f8296"
+    ],
     "battle/prefabs/effects/pedro.065ca6.ab": [
       169690,
       "bde1446a3d058c6282aa70e9042ea6a12f061b9ed713b979082b2541f27da74c"
@@ -249,6 +269,14 @@
       1449752,
       "9770d3673c0d9acbcb56c26c90bdd941aa4c741b76c331850314cae4b840cc6b"
     ],
+    "battle/prefabs/effects/rockr.ea62b0.ab": [
+      536637,
+      "5be73cf15a0b275004c0e407d8db6347e763216d8e3624328e0a60d2df2353c0"
+    ],
+    "battle/prefabs/effects/rogue.e4563f.ab": [
+      635791,
+      "53c44aed4e17e5edbb0432a4ca0fcc3f12f16a4ce4f4c72ca0ff939c1cf80ad9"
+    ],
     "battle/prefabs/effects/saga.3817ef.ab": [
       738276,
       "492cd55f4c36b6e76360dbaa0b80b9941707fc548807d4ddbbad011bfd7e2159"
@@ -261,6 +289,10 @@
       272598,
       "d4166ecbe2adaaf2a83d457652b47a698e57223e6ecb7e337770db533e9db990"
     ],
+    "battle/prefabs/effects/sfsui.92501a.ab": [
+      248887,
+      "2cdf526a10a6166c58333fe4ac1ba6cea26a87fa76ad554ced80d88f48578bd5"
+    ],
     "battle/prefabs/effects/skadi2.8a6877.ab": [
       653697,
       "baaf32029442412e96ca12c1f15b377078c1b956174dadf2dc0dab45588bc8bd"
@@ -272,6 +304,10 @@
     "battle/prefabs/effects/spuria.2d37e2.ab": [
       262926,
       "e8b58402041dee96a4067e5585a69baccc87a506af5bbf62c04b2da17238edec"
+    ],
+    "battle/prefabs/effects/stonepillar.657b68.ab": [
+      258600,
+      "76a22ea55fdba2d2bd3fc22076dcd74cd1c670437df25b29684a3af0a5a3ebd6"
     ],
     "battle/prefabs/effects/takila.53f80d.ab": [
       494080,
@@ -293,9 +329,17 @@
       412188,
       "0d32f2f6a4e302ee2c0d03bd7f692f17f6a9b4e720b0a5a5d357a030e31501db"
     ],
+    "battle/prefabs/effects/tmslot.060166.ab": [
+      261953,
+      "4f9c353f79dfcba5fb15c5b915c4755c5d2ab0461e001394ddd043fefc48da89"
+    ],
     "battle/prefabs/effects/tomimi.04becf.ab": [
       280111,
       "1b9caeebc4eb1f1d9f2a7641699a12198526f0de2e3a37cb40f453082d2a8946"
+    ],
+    "battle/prefabs/effects/tower.6b7051.ab": [
+      160123,
+      "db0bd1aae6f1ad63dab4dd0360fe0ee786f930fbe799ec564aeaa9e3f493f282"
     ],
     "battle/prefabs/effects/trap.c45186.ab": [
       10693112,
@@ -522,6 +566,13 @@
       ],
       "children": []
     },
+    "battery_buff_01_hit": {
+      "bundle": "battle/prefabs/effects/battery.4aa963.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "botany_skill_01_hit_02": {
       "bundle": "battle/prefabs/effects/botany.cf34bd.ab",
       "scripts": [
@@ -655,6 +706,16 @@
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "common_full_of_energy_buff_02": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "FxUVTweener",
+        "FxUVTweener"
       ],
       "children": []
     },
@@ -844,6 +905,24 @@
       ],
       "children": []
     },
+    "enemy_bgball_oneStage_buff_01_beHit": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_0.2db2ce.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "enemy_bgball_twoStage_buff_01_beHit": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_0.2db2ce.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
     "enemy_bhrgrd_buff_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_0.2db2ce.ab",
       "scripts": [
@@ -872,6 +951,25 @@
         "PauseAnotherEffect",
         "FxUVTweener",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "enemy_blkswb_buff_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_0.2db2ce.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "enemy_blkswb_buff_02": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_0.2db2ce.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
       ],
       "children": []
     },
@@ -1061,6 +1159,13 @@
       ],
       "children": []
     },
+    "enemy_csdoll_skill_01_buff_hit": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_2.1042c4.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "enemy_cshost_tokenBreak_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_2.1042c4.ab",
       "scripts": [
@@ -1131,6 +1236,13 @@
       "scripts": [
         "ParticleEffect",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "enemy_dugago _2_start_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },
@@ -1676,6 +1788,20 @@
       ],
       "children": []
     },
+    "enemy_mtslm_die": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_9.65a2aa.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_muama_back_end": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_17.662318.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "enemy_mubsbl_attack_hit_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_9.65a2aa.ab",
       "scripts": [
@@ -1758,6 +1884,13 @@
     },
     "enemy_musupg_skill_02_start": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_18.7b8774.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_mutwin_back_end": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_17.662318.ab",
       "scripts": [
         "ParticleEffect"
       ],
@@ -2217,6 +2350,15 @@
       ],
       "children": []
     },
+    "enemy_trwlpl_end-vomit_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_13.97027a.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "enemy_ubdg_attack_02_hit": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_17.662318.ab",
       "scripts": [
@@ -2436,9 +2578,25 @@
       ],
       "children": []
     },
+    "enemy_yhhshp_birth_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_14.b78a07.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "enemy_yhhshp_skill_01_01_hit": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_14.b78a07.ab",
       "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_yhhshp_skill_01_02": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_14.b78a07.ab",
+      "scripts": [
+        "FxDelay",
         "ParticleEffect"
       ],
       "children": []
@@ -2569,6 +2727,51 @@
       "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "horn_skill_02_start_01_02": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "horn_skill_02_start_01_02_02": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "horn_skill_02_start_01_02_03": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "horn_skill_02_start_01_02_04": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "horn_skill_02_start_01_02_05": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
       ],
       "children": []
     },
@@ -2751,6 +2954,21 @@
       ],
       "children": []
     },
+    "laios_skill_01_buff": {
+      "bundle": "battle/prefabs/effects/laios.218eb7.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "lava2_skill02_hit": {
+      "bundle": "battle/prefabs/effects/lava2.0a411c.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "lemuen_skill_03_crosshair_01": {
       "bundle": "battle/prefabs/effects/lemuen.be1f8d.ab",
       "scripts": [
@@ -2826,6 +3044,13 @@
       ],
       "children": []
     },
+    "malist_hit_extra": {
+      "bundle": "battle/prefabs/effects/malist.f3e08f.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "mantra_bounce_hit_01": {
       "bundle": "battle/prefabs/effects/mantra.e9ad09.ab",
       "scripts": [
@@ -2885,6 +3110,14 @@
       "bundle": "battle/prefabs/effects/map.3bed45.ab",
       "scripts": [
         "ProjectileEffect"
+      ],
+      "children": []
+    },
+    "map_electric_grid_start_01": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener"
       ],
       "children": []
     },
@@ -2954,8 +3187,22 @@
       ],
       "children": []
     },
+    "mizuki_skill_03_hit": {
+      "bundle": "battle/prefabs/effects/mizuki.b6172f.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "mlynar_attack_01_hit_01": {
       "bundle": "battle/prefabs/effects/mlynar.bfe3ed.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "morgan_block_01": {
+      "bundle": "battle/prefabs/effects/morgan.126bb4.ab",
       "scripts": [
         "ParticleEffect"
       ],
@@ -2999,6 +3246,14 @@
         "FxUVTweener",
         "FxUVTweener",
         "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "mudrok_buff_01_hit": {
+      "bundle": "battle/prefabs/effects/mudrok.6e8dc3.ab",
+      "scripts": [
+        "ParticleEffect",
         "FxUVTweener"
       ],
       "children": []
@@ -3049,6 +3304,15 @@
       "bundle": "battle/prefabs/effects/odda.392bbd.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "pallas_buff_01_start": {
+      "bundle": "battle/prefabs/effects/pallas.494ff2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
       ],
       "children": []
     },
@@ -3129,6 +3393,13 @@
       ],
       "children": []
     },
+    "qanik_skill_02_hit_2": {
+      "bundle": "battle/prefabs/effects/qanik.bca00f.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "qanik_skill_02_hit_blow": {
       "bundle": "battle/prefabs/effects/qanik.bca00f.ab",
       "scripts": [
@@ -3196,6 +3467,37 @@
     },
     "rmixer_skill_02_start_02": {
       "bundle": "battle/prefabs/effects/rmixer.4e3a3a.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "rockr_stun_01": {
+      "bundle": "battle/prefabs/effects/rockr.ea62b0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "rockr_stun_02": {
+      "bundle": "battle/prefabs/effects/rockr.ea62b0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "rogue_3_relic_fight_23": {
+      "bundle": "battle/prefabs/effects/rogue.e4563f.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "rogue_3_relic_fight_24": {
+      "bundle": "battle/prefabs/effects/rogue.e4563f.ab",
       "scripts": [
         "ParticleEffect"
       ],
@@ -3335,6 +3637,13 @@
       ],
       "children": []
     },
+    "sfsui_ball_idle_01_hit": {
+      "bundle": "battle/prefabs/effects/sfsui.92501a.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "skadi2_skill_01_hit": {
       "bundle": "battle/prefabs/effects/skadi2.8a6877.ab",
       "scripts": [
@@ -3377,6 +3686,38 @@
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "stonePillar_collapse_01_down": {
+      "bundle": "battle/prefabs/effects/stonepillar.657b68.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "stonePillar_collapse_01_left": {
+      "bundle": "battle/prefabs/effects/stonepillar.657b68.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "stonePillar_collapse_01_right": {
+      "bundle": "battle/prefabs/effects/stonepillar.657b68.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "stonePillar_collapse_01_up": {
+      "bundle": "battle/prefabs/effects/stonepillar.657b68.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener"
       ],
       "children": []
     },
@@ -3455,6 +3796,13 @@
       ],
       "children": []
     },
+    "tmslot_hit_01": {
+      "bundle": "battle/prefabs/effects/tmslot.060166.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "token_10030_mlyss_wtrman_c0_to_c1": {
       "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
       "scripts": [
@@ -3472,6 +3820,14 @@
       "children": []
     },
     "token_10030_mlyss_wtrman_c0_to_c3": {
+      "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_10030_mlyss_wtrman_c1_to_c0": {
       "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
       "scripts": [
         "FxDelay",
@@ -3498,6 +3854,22 @@
     "token_10030_mlyss_wtrman_c2_skill_03_range_01": {
       "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
       "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_10030_mlyss_wtrman_c2_to_c0": {
+      "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_10030_mlyss_wtrman_c3_to_c0": {
+      "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
+      "scripts": [
+        "FxDelay",
         "ParticleEffect"
       ],
       "children": []
@@ -3587,10 +3959,36 @@
       ],
       "children": []
     },
+    "token_soul_03_reborn_die_01": {
+      "bundle": "pkgrps/btl_pfb_fx_token_2.4f434c.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "token_soul_03_reborn_die_02": {
+      "bundle": "pkgrps/btl_pfb_fx_token_2.4f434c.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
     "tomimi_skill_02_hit_02": {
       "bundle": "battle/prefabs/effects/tomimi.04becf.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tower_snatch_01_start": {
+      "bundle": "battle/prefabs/effects/tower.6b7051.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
       ],
       "children": []
     },
@@ -3609,6 +4007,22 @@
         "FxDelay",
         "ParticleEffect",
         "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "trap_ads_buff_die": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
+    "trap_ads_buff_start": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },
@@ -3641,9 +4055,66 @@
       ],
       "children": []
     },
+    "trap_cjbtow_skill_start_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cjgtow_skill_start_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "trap_dhtl_built": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_dsjtzd_start_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_dsjtzd_start_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_dsjtzd_start_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_larva_attack_die": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_ltnova_activited": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_ltnova_burst_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
         "ParticleEffect"
       ],
       "children": []
@@ -3653,6 +4124,43 @@
       "scripts": [
         "FxDelay",
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_rockfl_start_01_down": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_rockfl_start_01_left": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_rockfl_start_01_right": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_rockfl_start_01_up": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_sbomb_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect",
+        "FxUVTweener"
       ],
       "children": []
     },
@@ -3673,6 +4181,36 @@
     "trap_skzth_range_01": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_stmpq_end_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_totalattack_start": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_trbox_start1_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_trpot_jili_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
         "ParticleEffect"
       ],
       "children": []
