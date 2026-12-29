@@ -136,6 +136,23 @@ impl Clips {
     pub fn refresh_on_set(&self, name: &str) -> bool {
         self.3.get(name) == Some(&false)
     }
+    /// 26B4B98–BC4: reset can refresh Default, but OnReset does not clear the point cache.
+    pub fn reset_mounts(&self, previous: Option<MountSample>) -> Option<MountSample> {
+        let Some(clip) = self.0.get("Default") else {
+            return previous;
+        };
+        let face = clip.faces[0].as_ref()?;
+        let refresh = self.refresh_on_set(&face.name);
+        if !refresh && previous.is_some() {
+            return previous;
+        }
+        Some(MountSample {
+            clip: clip.clone(),
+            face: refresh.then_some(0),
+            time: 0.,
+            from: None,
+        })
+    }
     pub fn three(&self) -> bool {
         matches!(self.1, Faces::Three { .. })
     }
@@ -192,6 +209,8 @@ pub(crate) struct Mixing {
 #[derive(Clone)]
 pub(crate) struct MountSample {
     pub clip: Arc<Animation>,
+    /// A newly allocated cache point has no parent until the first refresh (2706BC8).
+    pub face: Option<usize>,
     pub time: f32,
     pub from: Option<Mixing>,
 }
@@ -323,6 +342,7 @@ impl Playback {
     }
     pub fn mount_sample(&mut self) -> MountSample {
         let time = self.elapsed;
+        let face = self.spine.index;
         let track = self.spine.track();
         if track
             .from
@@ -333,6 +353,7 @@ impl Playback {
         }
         MountSample {
             clip: self.clip.clone(),
+            face: Some(face),
             time,
             from: track.from.clone(),
         }

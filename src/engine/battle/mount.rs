@@ -1,7 +1,7 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Aim, Mixing, MountKind, MountTrack};
+use crate::entity::{Aim, MountKind, MountSample, MountTrack};
 use crate::stage::GridPosition;
 
 impl BattleController {
@@ -38,19 +38,20 @@ impl BattleController {
         self.aim_point(&self.aim_at(id, kind)).unwrap().unwrap()
     }
 
-    // 2708024: last refresh, falling back to playback before the first one.
-    fn baked_mount(
-        &self,
-        id: InstanceId,
-        kind: MountKind,
-    ) -> Option<(&MountTrack, f32, Option<&Mixing>)> {
+    fn baked_mount(&self, id: InstanceId, kind: MountKind) -> Option<(&MountTrack, &MountSample)> {
+        let sample = self.unit(id).mount_sample.as_ref()?;
+        Some((sample.clip.mounts.get(&kind)?, sample))
+    }
+
+    // 2705554–90 allocates missing points before 2706BC8 parents them to a skeleton.
+    fn unparented_mount(&self, id: InstanceId, kind: MountKind) -> bool {
         let unit = self.unit(id);
-        let (clip, time, from) = unit
-            .mount_sample
-            .as_ref()
-            .map(|s| (&s.clip, s.time, s.from.as_ref()))
-            .or_else(|| unit.playback.as_ref().map(|p| (&p.clip, p.elapsed, None)))?;
-        Some((clip.mounts.get(&kind)?, time, from))
+        unit.mount_sample.as_ref().is_none_or(|s| s.face.is_none())
+            && (self.baked_mount(id, kind).is_some()
+                || unit
+                    .playback
+                    .as_ref()
+                    .is_some_and(|p| p.clip.mounts.contains_key(&kind)))
     }
 
     /// Unit.GetMountPoint 2BC8BC4, 2705D84. Also used for the enemy's steering foot.
@@ -81,11 +82,12 @@ impl BattleController {
             return Err(());
         }
         let pose = unit.pose();
-        let baked = self.baked_mount(id, kind).and_then(|(track, time, from)| {
-            let Some(from) = from else {
-                return track.point(time, pose, unit.animation_face() == 2);
-            };
-            track.mixed_point(kind, time, pose, from)
+        let baked = self.baked_mount(id, kind).and_then(|(track, sample)| {
+            let face = sample.face?;
+            if let Some(from) = &sample.from {
+                return track.mixed_point(kind, sample.time, pose, from);
+            }
+            track.point(sample.time, pose, face == 2)
         });
         let still = || {
             let body = unit.body.as_ref()?;
@@ -104,20 +106,19 @@ impl BattleController {
         let Some(id) = ptr.lock(self) else {
             return Ok(None);
         };
-        if kind == MountKind::GROUND {
+        if kind == MountKind::GROUND || self.unparented_mount(id, kind) {
             return Ok(Some(v));
         }
         let unit = self.unit(id);
         let pose = unit.pose();
-        let face = if unit.animation_face() == 2 {
-            2
-        } else {
-            usize::from(pose.back)
-        };
-        if let Some(v) = self
-            .baked_mount(id, kind)
-            .and_then(|(track, time, from)| track.vector((kind, time, face, from), pose, v, scaled))
-        {
+        if let Some(v) = self.baked_mount(id, kind).and_then(|(track, sample)| {
+            track.vector(
+                (kind, sample.time, sample.face?, sample.from.as_ref()),
+                pose,
+                v,
+                scaled,
+            )
+        }) {
             return Ok(Some(v));
         }
         self.refuse_action(BattleError::Mount {
@@ -191,6 +192,9 @@ impl BattleController {
                 // 27B6EE0 uses the unit itself, without its graphic.
                 Some(if kind == MountKind::GROUND {
                     self.through_world(self.root_position(id))
+                } else if self.unparented_mount(id, kind) {
+                    let (x, y) = self.stage().map.anchor();
+                    [-x, -y, 0.]
                 } else {
                     self.mount(id, self.mount_local(id, kind)?)
                 })

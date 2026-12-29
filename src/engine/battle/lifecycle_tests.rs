@@ -726,6 +726,42 @@ fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
 }
 
 #[test]
+fn a_baked_point_before_the_first_update_is_fresh_only_on_first_allocation() {
+    use crate::entity::MountKind;
+    let mut b = start(load("main_00-01", &[]));
+    let points = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = points.clone();
+    let born: Listener = Arc::new(move |b, (id, _)| {
+        let id = id.unwrap();
+        let point = b.mount_point(id, MountKind::HIT);
+        let sample = b
+            .unit(id)
+            .mount_sample
+            .as_ref()
+            .and_then(|s| s.face.map(|_| s.time));
+        seen.lock()
+            .unwrap()
+            .push((b.unit(id).object, point, sample));
+    });
+    b.events.listen(BattleEvent::UnitPostBorn, false, &born);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    let object = b.unit(id).object;
+    let (x, y) = b.stage().map.anchor();
+    assert_eq!(points.lock().unwrap()[0], (object, [-x, -y, 0.], None));
+    b.play_at_speed(id, "Move", 1.).unwrap();
+    b.tick_animation(id, 0.125);
+    let last = b.unit(id).mount_sample.as_ref().unwrap().time;
+    assert!(last > 0.);
+    assert_ne!(b.mount_point(id, MountKind::HIT), [-x, -y, 0.]);
+    b.finish_me(id, Reason::Other);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let (second, point, time) = points.lock().unwrap()[1];
+    assert_eq!((second, time), (object, Some(last)));
+    assert_ne!(point, [-x, -y, 0.]);
+}
+
+#[test]
 fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
     let mut run = load("main_00-01", &[]);
     for enemy in &mut run.stage.enemies.0 {
