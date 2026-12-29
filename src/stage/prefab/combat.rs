@@ -253,7 +253,7 @@ struct Facing {
     single: bool,
     half_turn: Fp,
 }
-fn root_enemy(h: &Hierarchy<'_>) -> bool {
+pub(super) fn root_enemy(h: &Hierarchy<'_>) -> bool {
     let mut root = h.components.values().filter(|c| c.owner == 0);
     root.any(|c| matches!(c.kind, Kind::Enemy(_)))
 }
@@ -1189,12 +1189,10 @@ impl PrefabData {
     ) -> Checked<()> {
         let fighter = self.fighter(key);
         let clips = &fighter.animations;
-        let end = fighter
-            .enemy
-            .iter()
-            .flatten()
-            .any(|e| e.specific_dead || e.specific_exit);
-        if end || mode.attack.is_some() || mode.combat.is_some() {
+        let enemy = fighter.enemy.iter().flatten().next();
+        let dead = enemy.is_some_and(|e| e.specific_dead);
+        let exit = enemy.is_some_and(|e| e.specific_exit);
+        if dead || exit || mode.attack.is_some() || mode.combat.is_some() {
             if let Some(missing) = self.missing_skeletons(log, key) {
                 return Err(missing);
             }
@@ -1202,6 +1200,26 @@ impl PrefabData {
         self.judge(log, key, "", |f| {
             let hook = mode.animations.iter().find(|h| h.when.is_none());
             let play = |key: &str| hook.map_or(Some(key), |h| h.key(key)).map(str::to_owned);
+            if let Some(mesh) = &clips.mesh {
+                // 2B5E1B0, 2B722F0, 2B93104, 2B93EBC: only these clocks need an optional clip's length.
+                let timed = [
+                    ("Born", fighter.deployment.real_born),
+                    ("Die", dead || fighter.deployment.specific_die),
+                    ("ReachExit", exit),
+                ];
+                for (state, needed) in timed {
+                    if !needed {
+                        continue;
+                    }
+                    let conditional = mode.animations.iter().filter(|h| h.when.is_some());
+                    let names = conditional.filter_map(|h| h.key(state));
+                    for name in names.chain(play(state).as_deref()) {
+                        if mesh.clips.contains_key(name) {
+                            clips.check(f, name, &[]);
+                        }
+                    }
+                }
+            }
             let used = &mut parts.played;
             used.extend(animation::STATES.into_iter().filter_map(play));
             for names in parts.animations.values() {
@@ -1627,6 +1645,26 @@ impl shipped::Shipped {
         let (clips, ..) = Log::load(|log| shipped::LEVEL_INPUTS.stand(log, key)).unwrap();
         Arc::new(clips)
     }
+}
+
+#[test]
+fn mesh_mount_uses_the_reset_skin_root() {
+    for key in ["trap_007_ballis", "trap_214_dqballis", "trap_1644_akbowf"] {
+        let clips = shipped::Shipped::clips(key);
+        assert_eq!(
+            clips.mesh().unwrap().points[&MountKind(2)][2],
+            -0.3412,
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn mesh_mount_follows_the_parent_of_the_trap_animator() {
+    let clips = shipped::Shipped::clips("trap_218_fttree");
+    let points = &clips.mesh().unwrap().points;
+    assert_eq!(points[&MountKind(1)], [0., 0.29300004, 0.5074909]);
+    assert_eq!(points[&MountKind(3)], [0., 0.00356403, -0.31382686]);
 }
 
 #[test]

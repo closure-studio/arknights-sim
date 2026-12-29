@@ -907,6 +907,23 @@ fn bell_aura_switches_only_the_marked_recipient_and_restores_it_on_leave() {
     assert_eq!(buffs(&b, bell, key), 0);
 }
 
+/// 2BCAE60: a pooled component keeps its path, but takes the new assignment's actions.
+#[test]
+fn bslime_reuse_does_not_hand_out_the_previous_action_list() {
+    let (mut b, _, id) = both();
+    let from = (Enemy, "enemy_1021_bslime", "BslimeTalent_1");
+    let a = attach(&mut b, id, from, &[]);
+    let first = b.shot_actions(&a, 0).unwrap();
+    b.detach_ability(&a);
+    let empty = checks::changed(from, from.2, &[("_projectileActions", json!(["[]", []]))]);
+    let specs = empty.ability(from.0, from.1, from.2).unwrap().specs;
+    let reused = b.take_abilities(id, &specs, &mut vec![a.clone()]);
+    assert_eq!(reused.last(), Some(&a));
+    b.give_ability(&a, id, &data(&[]));
+    assert_eq!(b.shot_actions(&a, 0).unwrap().len(), 0);
+    assert_eq!(first.len(), 1);
+}
+
 #[test]
 fn bslime_hit_uses_the_last_handout_only_when_the_source_is_gone() {
     use crate::engine::action::FROM_PROJECTILE;
@@ -942,6 +959,10 @@ fn bslime_hit_uses_the_last_handout_only_when_the_source_is_gone() {
     };
     hit(b.clone(), true, after);
     let fork = b.clone();
+    let reused = b.take_abilities(id, &specs, &mut vec![a.clone()]);
+    assert_eq!(reused.last(), Some(&a));
+    b.give_ability(&a, id, &data(&[]));
+    hit(b.clone(), false, before);
     b.shot_actions(&a, 1).unwrap();
     hit(b, false, after);
     hit(fork, false, before);

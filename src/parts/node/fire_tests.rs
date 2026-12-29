@@ -2,7 +2,8 @@ use super::{BuffTable, Field, Log, Path, Templates, User};
 use crate::engine::{
     Attribute, BattleController, Blackboard,
     BlackboardValue::Number,
-    BuffEvent, By, Fp, ObjectPtr,
+    BuffEvent, BuffId, By, EnemyState, Fp, InstanceId, ObjectPtr,
+    ability::Channel,
     action::{ActionList, BUFF, FROM_PROJECTILE},
     context::AttackInfo,
     edited_neighbours,
@@ -78,8 +79,7 @@ fn character_cast_is_not_a_side_test() {
     );
 }
 
-#[test]
-fn sanity_attacks_load_their_break_before_battle() {
+fn sanity_enemy() -> (BattleController, InstanceId) {
     let run = Run::load(&DATA, "act18d3_05", &LEVEL_INPUTS, &Default::default()).unwrap();
     assert_eq!(run.breaks.keys().collect::<Vec<_>>(), ["ep_break_sanity"]);
     let mut b = BattleController::new(0);
@@ -96,6 +96,184 @@ fn sanity_attacks_load_their_break_before_battle() {
     for _ in 0..2 {
         b.on_tick(|_, _| {});
     }
+    (b, id)
+}
+
+fn break_sanity(b: &mut BattleController, id: InstanceId) -> BuffId {
+    let left = b.unit(id).ep.left(Element::Sanity);
+    let mut hit = b.element_damage(left, Element::Sanity, None, id);
+    assert!(b.apply_modifier(id, &mut hit, false));
+    b.enabled_buffs(id, "palsy[stack]", By::Anyone)
+        .next()
+        .unwrap()
+}
+
+/// 2B8E14C, 32CDDD8, 31BD078: the stack has no periodic triggers, but PALSY forces one.
+#[test]
+fn palsy_interrupt_consumes_one_stack_and_enters_palsy() {
+    let (mut b, id) = sanity_enemy();
+    let stack = break_sanity(&mut b, id);
+    assert!(!b.unit(id).buffs.can_trigger(stack.uid, false));
+    let a = b.channel(id, Channel::Combat).unwrap();
+    b.start_casting(&a);
+    assert!(
+        b.enabled_buffs(id, "palsy_trigger", By::Anyone)
+            .next()
+            .is_some()
+    );
+    let draws = b.random_imp().drawn;
+    assert!(!b.standard_spell_start(&a));
+    assert_eq!(
+        b.ability(&a).cast.reason,
+        Some(crate::entity::FinishReason::Palsy)
+    );
+    assert_eq!(b.enemy(id).state(), Some(EnemyState::Palsy));
+    assert_eq!(b.stack_of(id, "palsy[stack]", By::Anyone, false), 2);
+    assert_eq!(b.random_imp().drawn, draws);
+}
+
+/// 32CF310, 32CF558, 333ABD8: resistance before or after the break starts a new full interval.
+#[test]
+fn palsy_resistance_restarts_decay_at_the_current_rate() {
+    let (mut battle, id) = sanity_enemy();
+    let board = super::w2_tests::enemy("enemy_2157_shadvr", "state");
+    let listener = template("enemy_tenaci_abnormal_listener");
+    let grant = &listener["eventToActions"]["ON_OTHER_BUFF_START"][5]["_succeedNodes"][0]["_buff"];
+    let resist = Log::load(|log| {
+        let mut grant = Field::root(log, Path::new(FILE), grant).object()?;
+        let request = crate::parts::buff::request(&mut grant, |_, _| {})?;
+        grant.close();
+        Ok(request)
+    })
+    .unwrap();
+    let crate::parts::buff::Request::Own(resist) = resist else {
+        unreachable!()
+    };
+    assert_eq!(resist.key, "enemy_tenaci_abnormal_resist[palsy]");
+    let loaded =
+        super::w2_tests::templates(&["enemy_tenaci_abnormal_resist", "empty"], &board).unwrap();
+    std::sync::Arc::make_mut(&mut battle.running_game().run)
+        .templates
+        .extend(loaded);
+    let grant = |b: &mut BattleController| {
+        b.create_buff((id, Some(id)), &resist, resist.join(&board), None, None);
+    };
+    for early in [true, false] {
+        let mut b = battle.clone();
+        if early {
+            grant(&mut b);
+        }
+        break_sanity(&mut b, id);
+        if !early {
+            grant(&mut b);
+            b.on_tick(|_, _| {});
+        }
+        let timer = b
+            .enabled_buffs(id, "palsy_resistance_timer", By::Anyone)
+            .next()
+            .unwrap();
+        let period = |b: &BattleController| {
+            b.unit(id)
+                .buffs
+                .state(timer.uid)
+                .unwrap()
+                .trigger_interval()
+        };
+        assert_eq!(period(&b), Fp::from(5));
+        grant(&mut b);
+        b.trigger_buff(timer);
+        assert_eq!(b.stack_of(id, "palsy[stack]", By::Anyone, false), 2);
+        // Two 50% stacks reach the template's minimum interval, not zero.
+        assert_eq!(period(&b), Fp::from_float(0.03));
+        let half = Fp::from_float(0.015);
+        assert!(!b.unit_mut(id).buffs.triggers(timer.uid, half));
+        assert!(b.unit_mut(id).buffs.triggers(timer.uid, half));
+    }
+}
+
+fn db_buff(b: &mut BattleController, id: InstanceId, key: &str) -> BuffId {
+    let data = Log::load(|log| {
+        let user = User {
+            log,
+            file: Path::new(FILE),
+            path: key,
+        };
+        BuffTable::new(Path::new("data")).entry(user, key, &Blackboard::default(), |_, _| {})
+    })
+    .unwrap();
+    b.create_buff(
+        (id, Some(id)),
+        &data,
+        data.join(&Blackboard::default()),
+        None,
+        None,
+    )
+    .unwrap()
+}
+
+/// 32D82A0: the newly applied buff is the main buff, not the listener.
+#[test]
+fn palsy_notices_status_resistance_applied_after_the_break() {
+    let (mut b, id) = sanity_enemy();
+    break_sanity(&mut b, id);
+    let count = |b: &BattleController| {
+        b.enabled_buffs(id, "palsy_resistance_timer", By::Anyone)
+            .count()
+    };
+    assert_eq!(count(&b), 0);
+    db_buff(&mut b, id, "status_resistance[inf]");
+    assert_eq!(count(&b), 1);
+}
+
+/// 32864E0, 3B38F08: the actual aura supplies the chance; the stack rolls the complement once.
+#[test]
+fn palsy_retain_rolls_once_for_mantras_aura() {
+    use crate::stage::prefab::shipped::inline_buff;
+    let board = super::w2_tests::talent("char_4204_mantra", 0, 0);
+    let retain = inline_buff(
+        "character/char_4204_mantra",
+        "GlobalAuraAbility",
+        "palsy_prob_retain",
+    );
+    let (mut b, id) = sanity_enemy();
+    let stack = break_sanity(&mut b, id);
+    b.create_buff((id, None), &retain, retain.join(&board), None, None)
+        .unwrap();
+    let before = b.random_imp().drawn;
+    let spent = b.clone().dice(1. - board.number("prob").unwrap());
+    b.trigger_buff(stack);
+    assert_eq!(b.random_imp().drawn - before, 1);
+    assert_eq!(
+        b.stack_of(id, "palsy[stack]", By::Anyone, false),
+        3 - i32::from(spent)
+    );
+}
+
+/// 31BD224, 274174C: a non-forced output trigger can use its last charge only once.
+#[test]
+fn trigger_buff_respects_the_remaining_count() {
+    use crate::stage::prefab::shipped::inline_buff;
+    let key = "brownb_s_2";
+    let data = inline_buff("skill/skchr_brownb_2", "ActiveBuffAbility", key);
+    let mut board = Blackboard::default();
+    board.put("duration", Number(10.));
+    board.put("trig_cnt", Number(1.));
+    let loaded = super::w2_tests::templates(&[key], &board).unwrap();
+    let list = loaded[key].lists[&BuffEvent::OutputModifier].clone();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(loaded));
+    let own = b
+        .create_buff((id, Some(id)), &data, data.join(&board), None, None)
+        .unwrap();
+    let mut s = b.snapshot();
+    s.buff = Some(own);
+    assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(true));
+    assert!(b.unit(id).buffs.can_trigger(own.uid, true));
+    assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(false));
+}
+
+#[test]
+fn sanity_attacks_load_their_break_before_battle() {
+    let (b, id) = sanity_enemy();
     let hp = b.unit(id).hp;
     let left = b.unit(id).ep.left(Element::Sanity);
     for (damage, broken) in [(left - Fp::from(1), false), (left, true)] {

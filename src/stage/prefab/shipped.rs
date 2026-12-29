@@ -401,6 +401,40 @@ impl Shipped {
     }
 }
 
+/// Read one serialized grant without requiring every other effect of the ability.
+pub(crate) fn inline_buff(asset: &str, class: &str, key: &str) -> Arc<BuffData> {
+    Shipped::sample(asset, &[], |_, _, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| short(c.name) == class)
+            .unwrap();
+        Faults::read(|f| super::talent::buffs(f, c, "_buffs", |_, _| {}))
+            .unwrap()
+            .into_iter()
+            .find_map(|r| match r {
+                Request::Own(data) if data.key == key => Some(data),
+                _ => None,
+            })
+            .unwrap()
+    })
+}
+
+/// Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
+fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
+    let kind = p.unit_kind(key).unwrap();
+    let record = p.entry(kind, key).unwrap();
+    let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
+    let (part, tree) = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+    let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
+    let loaded = row.loaded.get_mut().unwrap().as_mut().unwrap();
+    (loaded.part, loaded.tree) = (part, tree);
+    let Part::Unit(unit) = &mut loaded.part else {
+        unreachable!()
+    };
+    unit
+}
+
 /// Keep the deployed hosts, their talents and the tokens' preview modifiers. No token attacks here.
 pub(crate) fn stock_prefabs() -> PrefabData {
     use AssetKind::{Character, Token};
@@ -470,23 +504,13 @@ pub(crate) fn stock_prefabs() -> PrefabData {
             }
         });
     }
-    // Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
-    let p = &mut own.prefabs;
     for key in local.into_iter().chain([ray, beast, graft]) {
-        let kind = p.unit_kind(key).unwrap();
-        let record = p.entry(kind, key).unwrap();
-        let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
-        let (mut part, _) = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+        let unit = decode_unit(&mut own.prefabs, key);
         // Neither undrawn token has a readable hit mount in the bake.
         if key == local[0] || key == graft {
-            let Part::Unit(unit) = &mut part else {
-                unreachable!()
-            };
             unit.animations.fixed[usize::from(crate::entity::MountKind::HIT.0)] =
                 Some([[0.; 3]; 2]);
         }
-        let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
-        row.loaded.get_mut().unwrap().as_mut().unwrap().part = part;
     }
     own.prefabs
 }
@@ -508,6 +532,154 @@ pub(super) fn set_field(
         Some(&mut part[2][i])
     });
     *slot.unwrap_or_else(|| panic!("{class:?} {field}")) = value;
+}
+
+/// 3054DA8–3054F28: force clears the occupant, not the blacklist or build checks.
+#[test]
+fn tile_spawn_checks_the_ground_and_gives_the_spawned_token_its_side_and_buff() {
+    use crate::engine::{BattleController, By, Fp, scheduler::MAIN};
+    use crate::entity::BattleSide;
+    use crate::stage::{GridPosition, Run};
+    use AssetKind::Enemy;
+    let mut own = Shipped::open();
+    let class = "SpawnTokenOnTileAbility";
+    let boss = "enemy_1505_frstar";
+    // Keep IceShield's loadable owner and selector; neither donor's whole stage is required.
+    let mut copy = |key, flag, fields: &[&'static str]| {
+        Shipped::sample(key, &[], |_, _, h| {
+            let spawn = h
+                .components
+                .values()
+                .find(|c| short(c.name) == class && c.data.is(flag, 1))
+                .unwrap();
+            for field in std::iter::once(flag).chain(fields.iter().copied()) {
+                own.set(
+                    Enemy,
+                    boss,
+                    (class, field),
+                    spawn.data.value(field).unwrap().clone(),
+                );
+            }
+        });
+    };
+    copy(
+        "enemy/enemy_2119_dyshhj",
+        "_checkBuildableType",
+        &[
+            "_tokenToSpawn",
+            "_actions",
+            "_addBuffsToSpawnedToken",
+            "_buffsToToken",
+        ],
+    );
+    copy("enemy/enemy_10136_pycblk", "_specifySide", &["_sideType"]);
+    own.set(Enemy, boss, (class, "_tileBlackList"), json!(["tile_wall"]));
+    own.set(Enemy, boss, (class, "_forceSpawn"), json!(1));
+    decode_unit(&mut own.prefabs, boss);
+    let run = Run::load(&own.data, "main_04-10", &own.prefabs, &Default::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let route = b.stage().routes.level[1].clone().unwrap();
+    let owner = b
+        .spawn_with_route(MAIN, boss, route, &Default::default())
+        .unwrap();
+    b.on_tick(|_, _| {});
+    b.on_tick(|_, _| {});
+    let a = b.named_ability(owner, "IceShield").unwrap();
+    let board = b.ability(&a).board.clone();
+    b.write(Some(&board), "block_duration", BlackboardValue::Number(20.));
+    let cast = |b: &mut BattleController, row, col| {
+        let at = GridPosition { row, col };
+        b.cast_on_tile(&a, at, &b.ability_effects(&a));
+        b.bottom(at)
+    };
+    assert_eq!(cast(&mut b, 3, 3), None); // Unbuildable floor.
+    assert_eq!(cast(&mut b, 2, 4), None); // Buildable, but blacklisted.
+    let id = cast(&mut b, 3, 4).unwrap();
+    assert_eq!(b.character_data(id).member.character, "trap_055_tileblock");
+    assert_eq!(b.unit(owner).side, BattleSide::Enemy);
+    assert_eq!(b.unit(id).side, BattleSide::Ally);
+    let key = "enemy_dyshhj_tile_block_withdraw";
+    let buff = b
+        .enabled_buffs(id, key, By::Only(Some(owner)))
+        .next()
+        .expect("spawned token's withdrawal buff");
+    assert_eq!(b.buff_ability(buff).unwrap().lock(&b), Some(&a));
+    assert_eq!(
+        b.unit(id).buffs.state(buff.uid).unwrap().lifetime,
+        Fp::from(20)
+    );
+    let uid = b.instance_uid(id);
+    let next = cast(&mut b, 3, 4).unwrap();
+    assert_ne!(b.instance_uid(next), uid);
+}
+
+#[test]
+fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
+    let mut own = Shipped::open();
+    let check = |p: &PrefabData, key, character| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        p.check_modes(key, graph, character).remove(0)
+    };
+    let flame = "trap_021_flame";
+    assert!(check(&own.prefabs, flame, true).is_none());
+    own.set(
+        AssetKind::Token,
+        flame,
+        ("Trap", "_useSpecificDeadAnim"),
+        json!(1),
+    );
+    decode_unit(&mut own.prefabs, flame);
+    let enemy = "enemy_1007_slime";
+    own.set(
+        AssetKind::Enemy,
+        enemy,
+        ("Enemy", "_useSpecificDeadAnim"),
+        json!(1),
+    );
+    decode_unit(&mut own.prefabs, enemy).animations.mesh =
+        Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+    for (key, state) in [("trap_440_xbalis", "Born"), (flame, "Die"), (enemy, "Die")] {
+        let err = check(&own.prefabs, key, key != enemy)
+            .expect(key)
+            .to_string();
+        assert!(err.contains(&format!("prefab_data/manifest.json: {key}.{state}.duration: require the legacy clip for timing")), "{err}");
+    }
+}
+
+/// 2BC7A30: the bell's switch targets a recipient, not the bell's own mode graph.
+#[test]
+fn bell_aura_refuses_an_unexecutable_recipient_mode() {
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, "enemy_1155_dsrobt", |own, record| {
+        let attack = record
+            .iter_mut()
+            .filter(|v| short(v[1].as_str().unwrap()) == "MeleeAttack")
+            .nth(1)
+            .unwrap();
+        set_field(
+            &own.prefabs.schema,
+            std::slice::from_mut(attack),
+            None,
+            "_timeMode",
+            json!(4),
+        );
+    });
+    decode_unit(&mut own.prefabs, "enemy_1155_dsrobt");
+    let err = crate::stage::Run::load(&own.data, "act18d3_ex01", &own.prefabs, &Default::default())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.lines()
+            .any(|line| line.contains("prefab_data/manifest.json: trap_038_dsbell.")
+                && line.contains("bell_active_up[aura].eventToActions.ON_BUFF_START[2]._modeIndex mode 1: require a mode that a run executes")),
+        "{err}"
+    );
+    assert!(
+        err.contains("prefab_data/manifest.json: enemy_1155_dsrobt._modes[1]._combat._timeMode: require a clock from 0 to 3"),
+        "{err}"
+    );
 }
 
 /// The buffs in the lists of an ability, which a squad asks for by what it has read of them.

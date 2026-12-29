@@ -357,7 +357,13 @@ impl<G: Plan> AbilityClass for Group<G> {
             jobs_mut(b, a).period = self.plan.period(b, a);
             b.update_cooldown(a, b.cooldown(a), false, true);
         }
-        b.attack_time_changed(a, b.cooldown(a));
+        // 30ABD90, 3062444: without the explicit refresh, indexed groups still sample the child.
+        let time = if !self.after_attach && !self.plan.attack_period() {
+            self.plan.period(b, a)
+        } else {
+            b.cooldown(a)
+        };
+        b.attack_time_changed(a, time);
     }
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
         b.common_detach(a);

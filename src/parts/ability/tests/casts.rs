@@ -236,6 +236,23 @@ fn attack_speed(b: &BattleController, id: InstanceId) -> Fp {
     b.unit(id).get(Attribute::AttackSpeed)
 }
 
+/// 30ABD90–30ABE10: a replacement can sit detached while its owner gains attack speed.
+#[test]
+fn selectable_borrows_the_child_clock_at_attach() {
+    let (mut b, id, _) = both();
+    let from = (Character, "char_493_firwhl", "AbilitySelectableGroup");
+    let group = attach(&mut b, id, from, &[]);
+    let old = b.cooldown(&group);
+    b.detach_ability(&group);
+    b.overwrite_raw(id, Attribute::AttackSpeed, Fp::from(150), true);
+    let child = b.ability(&group).children[0].0.clone();
+    assert_ne!(b.cooldown(&child), old);
+    assert_eq!(b.cooldown(&group), old);
+    b.attach_ability(&group, id, false);
+    b.reset_cooldown(&group, true);
+    assert_eq!(b.ability(&group).cooldown.remaining, b.cooldown(&child));
+}
+
 /// Reset clears the cursor (3065714); the first pick increments it before indexing (3066C24).
 #[test]
 fn loop_group_restarts_on_reattach_but_not_on_interrupt() {

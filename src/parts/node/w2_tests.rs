@@ -12,7 +12,7 @@ use crate::stage::{GameData, Parameters, UnitRef, prefab::shipped::LEVEL_INPUTS}
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-fn talent(character: &str, index: usize, candidate: usize) -> Blackboard {
+pub(super) fn talent(character: &str, index: usize, candidate: usize) -> Blackboard {
     const FILE: &str = "data/excel/character_table.json";
     static CHARS: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
     Log::load(|log| {
@@ -25,7 +25,7 @@ fn talent(character: &str, index: usize, candidate: usize) -> Blackboard {
 
 static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
 
-fn enemy(key: &str, talent: &str) -> Blackboard {
+pub(super) fn enemy(key: &str, talent: &str) -> Blackboard {
     let row = DATA
         .assemble(&LEVEL_INPUTS, UnitRef::Enemy { key, level: 0 })
         .unwrap();
@@ -59,7 +59,7 @@ fn parent(b: &BattleController, id: InstanceId) -> Snapshot {
     s
 }
 
-fn templates(
+pub(super) fn templates(
     names: &[&str],
     board: &Blackboard,
 ) -> Result<BTreeMap<String, super::BuffTemplate>, crate::read::LoadError> {

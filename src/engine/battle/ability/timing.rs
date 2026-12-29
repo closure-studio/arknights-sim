@@ -447,6 +447,11 @@ impl BattleController {
         normalize: bool,
     ) -> Option<f32> {
         let speed = if normalize {
+            // 2B5E1B0, 26AB85C, 26AB5FC: the mesh clip's length cancels its playback speed.
+            if self.unit(id).clips.mesh().is_some() && self.has_clip(id, key) {
+                let played = self.play_clip(id, None, key, 1.);
+                return Some(if played { 1. } else { 0. });
+            }
             self.clip_time(id, key).map_or(1., |t| t.0)
         } else {
             1.
