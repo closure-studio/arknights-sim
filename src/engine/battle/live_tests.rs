@@ -736,6 +736,29 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
         ));
         assert!(matches!(birth.next(), Some(Event::Panel { .. })));
     }
+    struct NoCrossing;
+    impl crate::parts::tile::TileHandler for NoCrossing {
+        fn crossing(&self, _: &mut B, _: Grid, _: crate::engine::InstanceId, _: bool) {
+            panic!("a rally does not move the unit");
+        }
+    }
+    let mut switched = b.clone();
+    let listener: crate::parts::tile::Handler = Arc::new(NoCrossing);
+    switched.tile_handler(switched.grid(id), &listener, true);
+    let healing = |b: &B| {
+        b.enabled_buffs(id, "tile_healing", crate::engine::By::Anyone)
+            .next()
+            .unwrap()
+    };
+    let old = healing(&switched);
+    assert!(switched.remove_buff(old));
+    assert!(super::node_tests::run(
+        &mut switched,
+        id,
+        0,
+        &[super::node_tests::rally()]
+    ));
+    assert_ne!(healing(&switched), old);
     b.leave_character_tiles(id);
     assert_eq!(
         b.enabled_buffs(id, "tile_healing", crate::engine::By::Anyone)

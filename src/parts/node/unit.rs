@@ -2,9 +2,7 @@
 use super::{ABILITY, MODE, Site, one_of, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{
-    Arg, BattleController, BattleEvent, Forces, Fp, Reason, UnitEvent, ability::Channel,
-};
+use crate::engine::{Arg, BattleController, Forces, Fp, Reason, UnitEvent, ability::Channel};
 use crate::entity::{AbilityRef, BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
 use crate::read::Rule::{Abilities, Data};
@@ -1179,10 +1177,7 @@ impl ActionNode for OnRallyPointLikeReborn {
         let Some(id) = battle.operator(snapshot, self.target) else {
             return false;
         };
-        battle.rejoin_auras(id);
-        // 3341D6C.
-        battle.emit(BattleEvent::RallypointlikeSwitch, id, Arg::Nothing);
-        true
+        battle.rally_reborn(id, false)
     }
 }
 

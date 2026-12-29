@@ -222,6 +222,31 @@ impl B {
             }
         }
     }
+    // 298D440 clears only dynamic grants. 2987CE8 reapplies the base without a crossing.
+    pub(super) fn tile_rally(&mut self, id: Id, active: bool) {
+        let g = self.character(id).tile;
+        let Some(def) = &self.tile(g).terrain else {
+            return;
+        };
+        if active {
+            if TargetOptions::bind_from(def.options.clone(), self, def.side, ObjectPtr::NULL)
+                .verify(self, id)
+            {
+                self.grant_tile(g, id, false, false);
+                self.grant_tile(g, id, true, false);
+            }
+        } else {
+            let p = ObjectPtr::new(self, id);
+            if let Some(i) = self.live(g).grants.iter().position(|(key, _)| *key == p) {
+                self.clear_dynamic_grants(g, i);
+            }
+        }
+    }
+    fn clear_dynamic_grants(&mut self, g: Grid, i: usize) {
+        for buff in std::mem::take(&mut self.live(g).grants[i].1.dynamic) {
+            self.remove_buff(buff);
+        }
+    }
     pub(crate) fn grant_tile(&mut self, g: Grid, id: Id, entered: bool, switch: bool) {
         let Some(def) = self.tile(g).terrain.clone() else {
             return;
@@ -266,9 +291,7 @@ impl B {
                 return;
             }
             // 298CD7C: a mode switch clears only the dynamic IDs.
-            for buff in std::mem::take(&mut self.live(g).grants[i].1.dynamic) {
-                self.remove_buff(buff);
-            }
+            self.clear_dynamic_grants(g, i);
         } else {
             self.live(g).grants.push((p, Grants::default()));
         }

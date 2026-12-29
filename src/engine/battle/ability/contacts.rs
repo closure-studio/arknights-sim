@@ -1,7 +1,7 @@
 //! Contacts are dispatched inside the physics step, before AfterSimulate writes the rounded position.
 use super::super::places::{Change, Message};
 use crate::engine::projectile::Touch;
-use crate::engine::{Arg, BattleController, BattleEvent, InstanceId, RangeRef, Shape};
+use crate::engine::{BattleController, InstanceId, RangeRef, Shape};
 use crate::entity::{AbilityRef, Contacts, PartRef, Toucher};
 use crate::math::Vec2;
 use crate::trace::Event;
@@ -216,9 +216,8 @@ impl BattleController {
             }
         }
     }
-    /// 2B6E89C: notify global listeners before switching the collider off. Re-entry is next step.
-    pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
-        self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
+    /// 2B6E8C0/2B8A050: retire root contacts now; re-entry is next step.
+    pub(in crate::engine::battle) fn rejoin_auras(&mut self, id: InstanceId) {
         self.places.reactivate_root(id);
         self.dispatch_contacts();
     }
