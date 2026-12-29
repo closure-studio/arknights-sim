@@ -43,6 +43,30 @@ fn clemnt_includes_side_hits_but_not_those_from_behind() {
 }
 
 #[test]
+fn tmoris_installs_reachable_fear_tiles_away_from_the_buff_source() {
+    use crate::stage::GridPosition;
+    let add = node("fear_buff", "AddFearTargetTiles", "_maxDegree");
+    let remove = node("fear_buff", "RemoveFearTargetTiles", "_targetType");
+    let (mut b, source, _, mut s) = owner();
+    assert!(!b.run_actions(&add, None, BUFF, &mut s));
+    let id = moving_enemy(&mut b);
+    let tile = |col| GridPosition { row: 3, col };
+    b.enemy_mut(id).place(tile(3).center());
+    let own = attach(&mut b, id, source);
+    s.buff = Some(own);
+    for (col, wanted) in [(2, true), (4, false)] {
+        b.character_mut(source).tile = tile(col);
+        assert!(b.run_actions(&add, None, BUFF, &mut s));
+        let (by, tiles) = b.enemy(id).fears.last().unwrap();
+        assert_eq!(*by, own);
+        assert_eq!(tiles.contains(&tile(4)), wanted);
+        assert!(!tiles.contains(&tile(3)) && !tiles.contains(&tile(8)));
+        assert!(b.run_actions(&remove, None, BUFF, &mut s));
+        assert!(b.enemy(id).fears.is_empty());
+    }
+}
+
+#[test]
 fn hadiya_extends_the_period_without_losing_elapsed_time() {
     let list = node(
         "hadiya_s_2[extand_time]",

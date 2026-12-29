@@ -8,6 +8,8 @@ use crate::engine::{
 use crate::parts::target::Comparison;
 use crate::read::{Object, Result, Rule::Data};
 
+pub(in crate::parts) mod fear;
+
 type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]

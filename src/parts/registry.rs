@@ -451,6 +451,8 @@ nodes! {
     ("DiceByBuffKeys", palsy::dice),
     ("CheckTileTypeCntInAttackRange", super::node::r3_w3::tiles),
     ("CheckIfTargetGridPosInFrontOfSourceDeployDirection", super::node::r3_w3::front),
+    ("AddFearTargetTiles", super::node::r3_w3::fear::add),
+    ("RemoveFearTargetTiles", super::node::r3_w3::fear::remove),
     ("ExtendAbilityCooldown", super::node::r3_w3::extend),
     ("CheckSkillIndex",super::node::condition::skill_index),
     ("CheckHasSp",super::node::condition::has_sp),
