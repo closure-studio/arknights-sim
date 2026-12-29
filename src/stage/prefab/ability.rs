@@ -314,7 +314,9 @@ impl Components {
                         &f.below("_selector."),
                         h,
                         Some(component.id),
-                        built.as_ref().is_ok_and(|class| class.targets_tiles()),
+                        // Only the nodes of others ask an EmptyAbility what it finds (336E1F4).
+                        name == "EmptyAbility" && component.name.ends_with("TileSelector")
+                            || built.as_ref().is_ok_and(|class| class.targets_tiles()),
                     )
                 })
                 .transpose()?;

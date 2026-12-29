@@ -9,10 +9,16 @@ use crate::entity::card::{CardBuff, Lifetime};
 use crate::read::{Object, Result, Rule::Data, Unused};
 
 type Node = Result<Box<dyn ActionNode>>;
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kin {
+    Token,
+    Host,
+}
 #[derive(Debug)]
 struct Add {
     target: Target,
-    linked: bool,
+    /// The card is that of its host, for a token, or else that of its token.
+    linked: Option<Kin>,
     filter: Option<(Option<i32>, i32)>,
     inherit: bool,
     ratio: bool,
@@ -21,8 +27,8 @@ struct Add {
     limit: bool,
     life: i32,
 }
-fn read(v: &mut Object<'_>, linked: bool, filter: Option<(Option<i32>, i32)>) -> Node {
-    let (to, inherit) = if linked || filter.is_some() {
+fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<(Option<i32>, i32)>) -> Node {
+    let (to, inherit) = if linked.is_some() || filter.is_some() {
         (Target::BuffOwner, true)
     } else {
         (target(v, "_target")?, !v.bool("_donotInheritBlackboard")?)
@@ -60,7 +66,7 @@ fn read(v: &mut Object<'_>, linked: bool, filter: Option<(Option<i32>, i32)>) ->
     }))
 }
 pub(in crate::parts) fn create(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    read(v, false, None)
+    read(v, None, None)
 }
 pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     use crate::parts::target::options::{PROFESSIONS, RARITIES};
@@ -68,16 +74,20 @@ pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     let mask = v.mask("_rarity", RARITIES)?;
     // 31CBD38 ORs the flags, including composite entries such as TOKEN, TRAP.
     let group = v.get("_profession")?.masks(PROFESSIONS)?;
-    read(v, false, Some((Some(mask), group)))
+    read(v, None, Some((Some(mask), group)))
 }
 /// 31CA368 uses a single profession mask and never asks for rarity.
 pub(in crate::parts) fn profession(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     use crate::read::Fields;
     let group = v.mask("_profession", crate::parts::target::options::PROFESSIONS)?;
-    read(v, false, Some((None, group)))
+    read(v, None, Some((None, group)))
 }
 pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    read(v, true, None)
+    read(v, Some(Kin::Token), None)
+}
+/// 31D1124.
+pub(in crate::parts) fn host(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    read(v, Some(Kin::Host), None)
 }
 impl ActionNode for Add {
     fn allowed_source(&self) -> SourceType {
@@ -115,10 +125,12 @@ impl ActionNode for Add {
             return true;
         }
         let Some(c) = b.action_target(s, self.target).and_then(|id| {
-            if self.linked && (!b.is_character(id) || b.character_data(id).is_token()) {
+            let wants =
+                |kin| b.is_character(id) && b.character_data(id).is_token() == (kin == Kin::Host);
+            if !self.linked.is_none_or(wants) {
                 return None;
             }
-            b.related_card(id, self.linked)
+            b.related_card(id, self.linked.is_some())
         }) else {
             return false;
         };

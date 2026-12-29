@@ -46,7 +46,12 @@ impl Blackboard {
 
     /// Whether any entry has the key, whatever its type.
     pub(crate) fn has(&self, key: &str) -> bool {
-        self.keyed(key).next().is_some()
+        self.get(key).is_some()
+    }
+
+    /// TryGetInternalData 435253C: the first entry that has the key, whatever its type.
+    pub(crate) fn get(&self, key: &str) -> Option<&BlackboardValue> {
+        self.keyed(key).next()
     }
 
     fn keyed(&self, key: &str) -> impl Iterator<Item = &BlackboardValue> {

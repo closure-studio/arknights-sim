@@ -11,6 +11,7 @@ use crate::engine::{
 use crate::entity::{
     ADDITION, AbilityBuff, BUFF_ATTACK, BuffData, DamageType, Flag, MELEE, NORMAL, RANGED, SPLASH,
 };
+use crate::parts::target::Comparison;
 use crate::read::Rule::{Abilities, Data, Projectiles};
 use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
@@ -163,6 +164,63 @@ impl ActionNode for OnModifier {
             }
         }
         true
+    }
+}
+
+/// CompareModifierValueWithTargetType 3277E98.
+#[derive(Debug)]
+struct AgainstHp {
+    target: ActionTargetType,
+    op: Comparison,
+    /// `_ignoreEs`: the shield does not count.
+    bare: bool,
+    /// `_ratio` of the maximum instead.
+    ratio: Option<f32>,
+}
+
+pub(in crate::parts) fn against_hp(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let rule = Data("require HP: no buff of the game compares life points");
+    one_of(n, "_targetType", &[("HP", ())], rule)?;
+    let ratio = if n.bool("_useMaxRatio")? {
+        n.ignore(Unused::Native, &["_ignoreEs"]);
+        Some(n.float("_ratio")?)
+    } else {
+        n.ignore(Unused::Native, &["_ratio"]);
+        None
+    };
+    Ok(Box::new(AgainstHp {
+        target: target(n, "_modifierTarget")?,
+        op: Comparison::read(n, "_condType")?,
+        bare: ratio.is_none() && n.bool("_ignoreEs")?,
+        ratio,
+    }))
+}
+
+impl ActionNode for AgainstHp {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        if s.modifier.is_cancelled() {
+            return false;
+        }
+        let unit = b.unit(id);
+        let hp = match self.ratio {
+            Some(ratio) => unit.max_hp() * b.fp(board, "ratio", ratio),
+            None if self.bare => unit.hp,
+            None => unit.es + unit.hp,
+        };
+        self.op.test(s.modifier.value(), hp)
     }
 }
 

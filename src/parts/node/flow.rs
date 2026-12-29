@@ -116,6 +116,86 @@ impl ActionNode for AlwaysExecute {
     }
 }
 
+/// Loop 32E5294.
+#[derive(Debug)]
+struct Loop {
+    turns: Turns,
+    body: ActionList,
+    /// `_stopWhenPreviousSucceed`: what the body returns for it to end there.
+    until: bool,
+}
+#[derive(Debug)]
+enum Turns {
+    /// One for each of these, after its pairs have copied one entry of the board to another.
+    Mapped(Vec<Vec<(String, String)>>),
+    Counted(Option<String>, i32),
+}
+
+pub(in crate::parts) fn repeat(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mut site = site.nested(false);
+    let body = o.get("_loopBody").and_then(|body| list(body, &mut site));
+    let turns = if o.bool("_useMappingList")? {
+        o.ignore(Unused::Native, &["_loopCnt", "_loopCntKey"]);
+        let turn = |row: crate::read::Field<'_>| {
+            let mut row = row.object()?;
+            let pairs = row.get("mapping")?.indexed()?.map(|pair| {
+                let mut pair = pair.object()?;
+                let names = (pair.string("source")?.into(), pair.string("target")?.into());
+                pair.close();
+                Ok(names)
+            });
+            let pairs = crate::read::every(pairs);
+            row.close();
+            pairs
+        };
+        let rows = o.get("_keyMappingList")?.indexed()?.map(turn);
+        Turns::Mapped(crate::read::every(rows)?)
+    } else {
+        o.ignore(Unused::Native, &["_keyMappingList"]);
+        Turns::Counted(optional_key(o, "_loopCntKey")?, o.int("_loopCnt")?)
+    };
+    Ok(Box::new(Loop {
+        turns,
+        body: body?,
+        until: o.bool("_stopWhenPreviousSucceed")?,
+    }))
+}
+
+impl ActionNode for Loop {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        // 32E5590.
+        let mut turn =
+            |b: &mut BattleController| b.run_actions(&self.body, board, source, s) != self.until;
+        match &self.turns {
+            Turns::Mapped(rows) => rows.iter().all(|pairs| {
+                for (from, to) in pairs {
+                    if let Some(value) = b.board(board).get(from).cloned() {
+                        b.write(board, to, value);
+                    }
+                }
+                turn(b)
+            }),
+            Turns::Counted(key, own) => {
+                let written = key.as_deref().and_then(|key| b.board(board).int(key));
+                (0..written.unwrap_or(*own)).all(|_| turn(b))
+            }
+        }
+    }
+}
+
 /// IfElse 32E3520.
 #[derive(Debug)]
 struct IfElse {

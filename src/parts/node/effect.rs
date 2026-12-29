@@ -129,6 +129,38 @@ pub(in crate::parts) fn finish(
     let at = Where::Finish(coords(o)?, target(o, "_targetType")?);
     read(o, site, at)
 }
+/// ShakeCamera 333B4EC, of which a run keeps only whether the next node comes.
+#[derive(Debug)]
+struct Shake {
+    without_source: bool,
+}
+pub(in crate::parts) fn shake(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    o.ignore(
+        Unused::Battle,
+        &["_duration", "_strength", "_vibrato", "_randomness"],
+    );
+    Ok(Box::new(Shake {
+        without_source: o.bool("_allowNoSource")?,
+    }))
+}
+impl ActionNode for Shake {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        _: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        s.source.is_some() || self.without_source
+    }
+}
 impl ActionNode for Create {
     fn allowed_source(&self) -> SourceType {
         ALL

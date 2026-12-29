@@ -577,6 +577,12 @@ impl Buffs {
         let buff = self.objects.get(&uid).filter(|buff| buff.enabled)?;
         buff.terms.get(&attribute)
     }
+    /// What Buff.CheckAttributeModifier 274335C compares: the same, whether or not it acts. An attribute that
+    /// it leaves alone has the values of 27402D0.
+    pub fn raw_terms(&self, uid: u32, attribute: Attribute) -> Option<Terms> {
+        let buff = self.objects.get(&uid)?;
+        Some(buff.terms.get(&attribute).copied().unwrap_or_default())
+    }
     /// The attributes that this one modifies, in ascending order.
     pub fn attributes(&self, uid: u32) -> Vec<Attribute> {
         let buff = self.objects.get(&uid);

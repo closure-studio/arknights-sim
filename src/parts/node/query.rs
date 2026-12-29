@@ -1,10 +1,11 @@
 //! Nodes that query units and buffs, and those that write what they find.
-use super::{BUFF_KEY, BuffKey, Site, one_of, optional_key, target};
+use super::{BUFF_KEY, BuffKey, Site, change::attribute_field, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{
     BattleController, BlackboardValue, BuffId, By, Fp, InstanceId, ability::Channel,
 };
+use crate::entity::{Attribute, Operation};
 use crate::parts::target::Comparison;
 use crate::read::Rule::{Data, Projectiles};
 use crate::read::{Fields, Object, Result, Unused};
@@ -464,11 +465,13 @@ fn known(
     Some(By::Only(Some(source)))
 }
 
-/// CheckContainsBuff 32D6680.
+/// CheckContainsBuff 32D6680, and CheckHostContainsBuff 32D7C44.
 #[derive(Debug)]
 struct CheckContainsBuff {
     host: bool,
     target: ActionTargetType,
+    /// It asks the host of the target instead.
+    of_host: bool,
     /// None for the one that the board names, which is all that counts then (32D67B4).
     keys: Option<Vec<String>>,
     /// `isAND`: it asks for all of them.
@@ -498,9 +501,24 @@ pub(in crate::parts) fn check_contains(
     Ok(Box::new(CheckContainsBuff {
         host,
         target: aim?,
+        of_host: false,
         keys: keys?,
         all: all?,
         source: source?,
+    }))
+}
+
+pub(in crate::parts) fn host_contains(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(CheckContainsBuff {
+        host: false,
+        target: target(node, "_targetType")?,
+        of_host: true,
+        keys: Some(node.words("_buffKeys")?),
+        all: node.bool("isAND")?,
+        source: None,
     }))
 }
 
@@ -516,7 +534,12 @@ impl ActionNode for CheckContainsBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(target) = battle.action_target(snapshot, self.target) else {
+        let target = battle.action_target(snapshot, self.target);
+        let host = |id| match self.of_host {
+            true => battle.fetch_host(id),
+            false => Some(id),
+        };
+        let Some(target) = target.and_then(host) else {
             return false;
         };
         // A source that is gone finds the buffs without one (2754DDC).
@@ -911,15 +934,144 @@ impl ActionNode for FromOthers {
             return false;
         };
         if let Some(to) = s.buff.and_then(|own| board_of(b, own)) {
-            let value = b
-                .board(Some(&from))
-                .entries()
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(&self.key))
-                .map_or(BlackboardValue::Number(0.), |(_, v)| v.clone());
-            b.write(Some(&to), &self.to, value);
+            let value = b.board(Some(&from)).get(&self.key).cloned();
+            b.write(
+                Some(&to),
+                &self.to,
+                value.unwrap_or(BlackboardValue::Number(0.)),
+            );
         }
         true
+    }
+}
+
+/// AssignBuffBlackboardFromAbility 319C70C.
+#[derive(Debug)]
+struct FromAbility {
+    target: ActionTargetType,
+    host: bool,
+    /// None for that of the skill.
+    ability: Option<String>,
+    key: String,
+    to: String,
+}
+
+pub(in crate::parts) fn from_ability(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let ability = if o.bool("_useSkillAbility")? {
+        o.ignore(Unused::Native, &["_abilityName"]);
+        None
+    } else {
+        Some(o.word("_abilityName")?.unwrap_or_default())
+    };
+    Ok(Box::new(FromAbility {
+        target: target(o, "_targetType")?,
+        host: o.bool("_useTargetHost")?,
+        ability,
+        key: o.string("_blackboardKeyInAbility")?.into(),
+        to: o.string("_assignedBlackboardKey")?.into(),
+    }))
+}
+
+impl ActionNode for FromAbility {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let mut target = b.action_target(s, self.target);
+        if self.host {
+            target = target.and_then(|id| b.fetch_host(id));
+        }
+        let ability = target.and_then(|id| match &self.ability {
+            Some(name) => b.named_ability(id, name),
+            None => b.has_skill(id).then(|| b.main_skill(id)),
+        });
+        let Some(from) = ability.map(|a| b.ability(&a).board.clone()) else {
+            return false;
+        };
+        let Some(to) = s.buff.and_then(|own| board_of(b, own)) else {
+            return false;
+        };
+        let value = b.board(Some(&from)).get(&self.key).cloned();
+        b.write(
+            Some(&to),
+            &self.to,
+            value.unwrap_or(BlackboardValue::Number(0.)),
+        );
+        true
+    }
+}
+
+/// CheckBuffAttributeModifierChanged 3219C8C: whether the terms of a buff are no longer what its source would
+/// give it now.
+#[derive(Debug)]
+struct TermsChanged {
+    source: ActionTargetType,
+    from: Attribute,
+    of: Attribute,
+    kind: Operation,
+    derived: bool,
+}
+
+pub(in crate::parts) fn terms_changed(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let kinds = [
+        ("ADDITION", Operation::Addition),
+        ("MULTIPLIER", Operation::Multiplier),
+        ("FINAL_ADDITION", Operation::FinalAddition),
+        ("FINAL_SCALER", Operation::FinalScaler),
+    ];
+    Ok(Box::new(TermsChanged {
+        source: target(o, "_sourceType")?,
+        from: attribute_field(o.get("_sourceAttributeType")?)?,
+        of: attribute_field(o.get("_buffAttributeType")?)?,
+        kind: one_of(o, "_formulaType", &kinds, Data("require a FormulaItemType"))?,
+        derived: o.bool("_useFirstDerivedBuff")?,
+    }))
+}
+
+impl ActionNode for TermsChanged {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((own, source)) = s.buff.zip(b.action_target(s, self.source)) else {
+            return false;
+        };
+        let terms = |buff: BuffId| b.any_unit(buff.target)?.buffs.raw_terms(buff.uid, self.of);
+        let terms = if self.derived {
+            // 3219E48: the first that is still there; without one there is something to do.
+            let buffs = &b.unit(own.target).buffs;
+            let mut derived = (0..).map_while(|i| buffs.derived(own.uid, i));
+            derived.find_map(terms)
+        } else {
+            terms(own)
+        };
+        let Some(mut terms) = terms else {
+            return true;
+        };
+        let scale = b.fp(board, self.from.row().name, 0.);
+        !terms
+            .of(self.kind)
+            .near(b.unit(source).get(self.from) * scale)
     }
 }
 

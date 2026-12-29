@@ -598,7 +598,8 @@ impl BattleController {
             && !card.ignore_limit
             && card.deployed >= card.max_deploy
     }
-    /// Draw 27883B4: the callers here all pass false for forceReduceRemainingCnt and dontUpdateState.
+    /// Draw 27883B4: the callers here all pass false for forceReduceRemainingCnt, and those with
+    /// dontUpdateState draw freely, which leaves [`Self::card_drawn`].
     pub(super) fn draw(&mut self, c: CardRef, free: bool) {
         let t = self.card_data(c).token.clone();
         let card = self.card_mut(c);
@@ -617,6 +618,10 @@ impl BattleController {
                 }
             }
         }
+        self.card_drawn(c);
+    }
+    /// Deck.OnCardDrawn, 2788514.
+    pub(super) fn card_drawn(&mut self, c: CardRef) {
         let mut combos = std::mem::take(&mut self.running_game().player_mut(c.side).deck.combos);
         for combo in &mut combos {
             combo.drawn(self, c);

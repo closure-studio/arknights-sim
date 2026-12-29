@@ -16,6 +16,8 @@ pub(crate) struct Spawn {
     pub free: bool,
     pub force: bool,
     pub ignore_advanced: bool,
+    /// dontUpdateState, for a free one only: its card stays as it is (2788490).
+    pub keep_state: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpawnResult {
@@ -1014,7 +1016,11 @@ impl BattleController {
             self.modify_cost(Some(id), -self.card_cost(c));
         }
         if self.alive_or_dying(id) {
-            self.draw(c, p.free);
+            if p.keep_state {
+                self.card_drawn(c);
+            } else {
+                self.draw(c, p.free);
+            }
             if let Some(link) = self
                 .linked_card(c)
                 .filter(|_| !self.card_data(c).is_token())
