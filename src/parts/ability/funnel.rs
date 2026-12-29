@@ -3,7 +3,6 @@ use super::group::children;
 use super::passive::Passive;
 use super::ranged::{Plain, Ranged};
 use crate::engine::ability::AbilityClass;
-use crate::engine::projectile::Scaling;
 use crate::engine::{BattleController, Fp, InstanceId, ObjectPtr};
 use crate::entity::{AbilityRef, Assignment, Effects, States};
 
@@ -128,11 +127,7 @@ impl AbilityClass for Funnel {
         effects: &Effects,
     ) {
         if let Some(scale) = next_scale(b, a, target) {
-            let how = Scaling {
-                overwrite: true,
-                ..Scaling::default()
-            };
-            b.scale_shot(a, Fp::from_float(scale), how);
+            b.scale_attack(a, Fp::from_float(scale), true);
         }
         self.0.cast_on_target(b, a, target, effects);
     }

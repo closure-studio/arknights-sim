@@ -1,6 +1,6 @@
 //! TimedTileLeaseAbility: tiles that its owner holds for a while, each until its own time is over.
 use super::{Attach, casted_times, remove, selects};
-use crate::engine::{BattleController as B, Fp, ability::AbilityClass};
+use crate::engine::{BattleController as B, Fp, InstanceId as Id, ability::AbilityClass};
 use crate::entity::{AbilityRef, States};
 use crate::stage::GridPosition as Grid;
 
@@ -22,8 +22,15 @@ struct Held {
     by: Lease,
     duration: Fp,
     capacity: usize,
-    /// Each tile with its end, the one that was refreshed last at the end.
-    tiles: Vec<(Grid, Fp)>,
+    /// The one that was refreshed last is at the end.
+    tiles: Vec<Tile>,
+}
+#[derive(Clone)]
+struct Tile {
+    g: Grid,
+    until: Fp,
+    /// The key under which it shares its effect.
+    effect: String,
 }
 fn held<'b>(b: &'b mut B, a: &AbilityRef) -> &'b mut Held {
     b.ability_mut(a).own.get_mut()
@@ -59,9 +66,10 @@ impl Lease {
             expire(b, a, now);
         }
         let tiles = &mut held(b, a).tiles;
-        if let Some(at) = tiles.iter().position(|own| own.0 == g) {
-            tiles.remove(at);
-            tiles.push((g, now + duration));
+        if let Some(at) = tiles.iter().position(|own| own.g == g) {
+            let own = tiles.remove(at);
+            let until = now + duration;
+            tiles.push(Tile { until, ..own });
             return true;
         }
         // _TryAttachLeaseTile 305D728
@@ -74,47 +82,56 @@ impl Lease {
         if held(b, a).tiles.len() >= capacity {
             end(b, a, 0);
         }
-        held(b, a).tiles.push((g, now + duration));
-        if !self.effect.is_empty() {
-            b.share_tile_effect(g, &self.effect, a, false);
+        let mut effect = self.effect.clone();
+        if !effect.is_empty() {
+            // ResolveSharedEffectKey 299C8E4
+            let index = b.game().unwrap().run.effects.clone().unwrap();
+            effect = index
+                .replaced(b, &self.effect, Some(b.ability_owner(a)))
+                .into();
         }
+        if !effect.is_empty() {
+            b.share_tile_effect(g, &effect, a, false);
+        }
+        let until = now + duration;
+        held(b, a).tiles.push(Tile { g, until, effect });
         true
     }
-    fn drop_effect(&self, b: &mut B, a: &AbilityRef, g: Grid) {
-        if !self.effect.is_empty() {
-            b.release_tile_effect(g, &self.effect, a);
-        }
-    }
-    /// _ClearLeaseState 305CF48 leaves the tiles themselves to its base.
-    fn forget(&self, b: &mut B, a: &AbilityRef) {
-        for (g, _) in std::mem::take(&mut held(b, a).tiles) {
-            self.drop_effect(b, a, g);
-        }
+}
+/// _ClearLeaseState 305CF48 leaves the tiles themselves to its base.
+fn forget(b: &mut B, a: &AbilityRef) {
+    for own in std::mem::take(&mut held(b, a).tiles) {
+        b.release_tile_effect(own.g, &own.effect, a);
     }
 }
 /// _ReleaseLease 8438660
 fn end(b: &mut B, a: &AbilityRef, at: usize) {
-    let own = held(b, a);
-    let (g, by) = (own.tiles.remove(at).0, own.by.clone());
-    by.drop_effect(b, a, g);
-    remove(b, a, g);
+    let own = held(b, a).tiles.remove(at);
+    b.release_tile_effect(own.g, &own.effect, a);
+    remove(b, a, own.g);
 }
 /// Expire 8438088: the one whose time is over first, and of those the one that was refreshed first.
 fn expire(b: &mut B, a: &AbilityRef, now: Fp) {
     loop {
         let tiles = held(b, a).tiles.iter().enumerate();
-        let over = tiles.filter(|(_, own)| own.1 <= now);
-        let Some((at, _)) = over.min_by_key(|(_, own)| own.1) else {
+        let over = tiles.filter(|(_, own)| own.until <= now);
+        let Some((at, _)) = over.min_by_key(|(_, own)| own.until) else {
             return;
         };
         end(b, a, at);
     }
 }
+/// The first one with this name. 67A3AE4 asks for the class before the name.
+pub(crate) fn named(b: &B, owner: Id, name: &str) -> Option<AbilityRef> {
+    let is = |a: &&AbilityRef| {
+        let own = b.ability(a);
+        own.own.find::<Held>().is_some() && *own.meta.name == *name
+    };
+    b.unit(owner).attached.iter().find(is).cloned()
+}
 /// RefreshLease 305D054 and, for a time of its own, 305D34C.
 pub(crate) fn refresh(b: &mut B, a: &AbilityRef, g: Grid, duration: Option<Fp>) -> bool {
-    let Some(by) = b.ability(a).own.find::<Held>().map(|own| own.by.clone()) else {
-        return false;
-    };
+    let by = held(b, a).by.clone();
     selects(b, a, g) && by.hold(b, a, g, duration)
 }
 impl AbilityClass for Lease {
@@ -133,7 +150,7 @@ impl AbilityClass for Lease {
     /// 305CB40
     fn reset(&self, b: &mut B, a: &AbilityRef) {
         self.base.reset(b, a);
-        self.forget(b, a);
+        forget(b, a);
         let (duration, capacity) = self.setting(b, a).unwrap_or_default();
         let own = held(b, a);
         (own.duration, own.capacity) = (duration, capacity);
@@ -147,6 +164,6 @@ impl AbilityClass for Lease {
     /// 305CED4
     fn detached(&self, b: &mut B, a: &AbilityRef) {
         self.base.detached(b, a);
-        self.forget(b, a);
+        forget(b, a);
     }
 }

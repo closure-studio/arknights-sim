@@ -2,10 +2,10 @@
 use super::{Part, casted_times, own, own_mut};
 use crate::engine::action::BoardRef;
 use crate::engine::{
-    BattleController as B, BlackboardValue::Number, BuffId, By, InstanceId as Id, Validator,
-    ability::BuffList,
+    BattleController as B, BlackboardValue::Number, BuffId, By, InstanceId as Id, TargetOptions,
+    Validator, ability::BuffList,
 };
-use crate::entity::{AbilityPtr, AbilityRef, States};
+use crate::entity::{AbilityPtr, AbilityRef, BattleSide, States};
 use crate::parts::ability::read::Row;
 use crate::read::{Result, Unused};
 use crate::stage::GridPosition as Grid;
@@ -44,16 +44,29 @@ pub(crate) const GIVERS: &[(&str, Read)] = &[
 /// m_buffs, each with whether it came as an enemy entered, and m_blackboard.
 #[derive(Clone)]
 struct Given {
+    /// Of the owner when the ability got its data (315312C, 3154804).
+    side: BattleSide,
     board: BoardRef,
     buffs: Vec<(BuffId, bool)>,
 }
-fn given(b: &mut B) -> States {
+fn given(b: &mut B, a: &AbilityRef) -> States {
     let mut own = States::default();
     own.add(Given {
+        side: b.unit(b.ability_owner(a)).side,
         board: b.boards.insert(Default::default()),
         buffs: vec![],
     });
     own
+}
+/// Whether the validator, if there is one, takes `id`. It goes by the side in [`Given`].
+fn takes(b: &mut B, me: Me<'_>, v: Option<&Validator>, id: Id) -> bool {
+    let Some(v) = v else { return true };
+    let (side, owner) = (own::<Given>(b, me).side, b.ability(me.0).owner);
+    let bind = |b: &B, data| Some(TargetOptions::bind_from(data, b, side, owner));
+    let mut checks = std::mem::take(&mut b.ability_mut(me.0).validators);
+    let result = b.checks_take(v, &mut checks, &bind, owner.lock(b), id, false);
+    b.ability_mut(me.0).validators = checks;
+    result
 }
 /// The common part of 3154FCC and 31539A4.
 fn give(b: &mut B, me: Me<'_>, buffs: &BuffList, id: Id, entered: bool) {
@@ -113,10 +126,7 @@ struct ToEnemies {
 impl ToEnemies {
     /// _BuffToEnemy 3154FCC
     fn give(&self, b: &mut B, me: Me<'_>, buffs: &BuffList, id: Id, entered: bool) {
-        if !buffs.is_empty()
-            && owner_lives(b, me.0)
-            && (self.check.as_ref()).is_none_or(|v| b.validator_takes(v, me.0, id, false))
-        {
+        if !buffs.is_empty() && owner_lives(b, me.0) && takes(b, me, self.check.as_ref(), id) {
             give(b, me, buffs, id, entered);
         }
     }
@@ -133,8 +143,8 @@ impl Part for ToEnemies {
     fn check(&self) -> Option<&Validator> {
         self.check.as_ref()
     }
-    fn state(&self, b: &mut B, _: &AbilityRef) -> States {
-        given(b)
+    fn state(&self, b: &mut B, a: &AbilityRef) -> States {
+        given(b, a)
     }
     fn refreshed(&self, b: &mut B, me: Me<'_>, g: Grid) {
         let here = b.enemies_on(g).to_vec();
@@ -197,8 +207,7 @@ impl ToCharacters {
         let has = |key: &String| b.enabled_buffs(id, key, By::Anyone).next().is_some();
         if buffs.is_empty()
             || !owner_lives(b, me.0)
-            || !self.takes.iter().any(has)
-                && (self.check.as_ref()).is_some_and(|v| !b.validator_takes(v, me.0, id, false))
+            || !self.takes.iter().any(has) && !takes(b, me, self.check.as_ref(), id)
         {
             return;
         }
@@ -223,8 +232,8 @@ impl Part for ToCharacters {
     fn check(&self) -> Option<&Validator> {
         self.check.as_ref()
     }
-    fn state(&self, b: &mut B, _: &AbilityRef) -> States {
-        given(b)
+    fn state(&self, b: &mut B, a: &AbilityRef) -> States {
+        given(b, a)
     }
     fn refreshed(&self, b: &mut B, me: Me<'_>, g: Grid) {
         self.give_on(b, me, &self.buffs, g);

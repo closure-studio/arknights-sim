@@ -1,7 +1,10 @@
 //! What an ability gives to whoever is on one of its tiles, and how long it holds a tile.
+use super::extras::plain;
 use super::funnels::dummy;
 use super::*;
+use crate::entity::BattleSide;
 use crate::parts::ability::listener::lease;
+use crate::read::Field;
 use crate::stage::GridPosition as Grid;
 use serde_json::Value;
 
@@ -60,7 +63,7 @@ fn step(b: &mut BattleController, enemy: InstanceId, to: Grid) {
 }
 
 /// How many buffs with this key `act` gives the unit, also those that end at once.
-fn gives(
+pub(super) fn gives(
     b: &mut BattleController,
     (id, key): (InstanceId, &str),
     act: impl FnOnce(&mut BattleController),
@@ -133,30 +136,143 @@ fn a_tile_gives_buffs_to_the_character_on_it_and_to_the_next_one() {
         assert_eq!(gives(&mut copy, (other, ON), |b| cast(b, &a, id)), n);
         assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), n);
     }
-    b.switch_side(id, crate::entity::BattleSide::Enemy);
+    b.switch_side(id, BattleSide::Enemy);
     assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), 0);
     give(&mut b, id, other, MARK);
     assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, id)), 1);
-    b.switch_side(id, crate::entity::BattleSide::Ally);
+    b.switch_side(id, BattleSide::Ally);
 
+    let from = b.trace().unwrap().len();
+    moves(&mut b, id, OWN);
+    let came = b.trace().unwrap()[from..].iter();
+    let came = came.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == ON));
+    assert_eq!(came.count(), 1);
+}
+
+/// The operator leaves, and comes back on that tile.
+fn moves(b: &mut BattleController, id: InstanceId, to: Grid) -> InstanceId {
     let card = b.card_of(id).unwrap();
-    assert_eq!(
-        gives(&mut b, (id, ON), |b| assert!(
-            b.withdraw(id, false, true, false)
-        )),
-        0
-    );
-    frames(&mut b, 1);
+    assert!(b.withdraw(id, false, true, false));
+    frames(b, 1);
     let how = crate::engine::Spawn {
         force: true,
         free: true,
         ..Default::default()
     };
-    let from = b.trace().unwrap().len();
-    b.spawn_card(card, OWN, 1, how);
-    let came = b.trace().unwrap()[from..].iter();
-    let came = came.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == ON));
-    assert_eq!(came.count(), 1);
+    let came = b.spawn_card(card, to, 1, how);
+    let crate::engine::SpawnResult::Succeeded(Some(id)) = came else {
+        panic!("{came:?}");
+    };
+    id
+}
+
+/// 315312C and 3154804: the validators take the side of the source once, with the data of the ability (2B2524C).
+#[test]
+fn a_listener_keeps_the_side_that_its_owner_had_at_first() {
+    let names = [
+        "blaze2_s_2[on_tile]",
+        "blaze2_s_2[leave_tile]",
+        "shu_t_1[char]",
+    ];
+    for (from, key) in [(BLAZE, names[0]), (SHU, names[2])] {
+        for side in [BattleSide::Ally, BattleSide::Enemy] {
+            let (mut b, a, [id, other, enemy]) = listening(from, &[], &names, &[]);
+            step(&mut b, enemy, OWN);
+            b.switch_side(other, side);
+            let to = if from == BLAZE { enemy } else { id };
+            assert_eq!(
+                gives(&mut b, (to, key), |b| cast(b, &a, id)),
+                2,
+                "{key} {side:?}"
+            );
+        }
+    }
+}
+
+const TO_CHARACTERS: &str = "BuffToCharacterTileListener";
+/// 3153EF8: `_useBlackList` leaves out devices that say so themselves.
+#[test]
+fn a_tile_can_leave_out_devices_that_take_no_buffs() {
+    const ON: &str = "shu_t_1[char]";
+    for (black, marked, n) in [(1, true, 0), (0, true, 2), (1, false, 2)] {
+        let changes = [((TO_CHARACTERS, "_useBlackList"), json!(black))];
+        let (mut b, a, [id, ..]) = listening(SHU, &changes, &[ON], &[]);
+        let data = b.character(id).data;
+        let run = Arc::make_mut(&mut b.running_game().run);
+        run.squad[data].token = Some(crate::entity::card::TokenData {
+            no_tile_buff: marked,
+            policy: crate::entity::card::Policy::Default,
+            side: BattleSide::Ally,
+            infinite: false,
+            recharge_once: false,
+            hidden: false,
+            ignore_excluded: false,
+            initial: 0,
+            rally: false,
+            category: 1,
+            rewrite: false,
+            rewrite_all: false,
+            height_only: false,
+            height_by_self: false,
+            allow_block: false,
+            sync_sp: false,
+            resource: false,
+            trap: false,
+            filter_tags: vec![],
+            offset: Grid { row: 0, col: 0 },
+        });
+        assert_eq!(
+            gives(&mut b, (id, ON), |b| cast(b, &a, id)),
+            n,
+            "{black} {marked}"
+        );
+    }
+}
+
+/// 315358C: with `_includeAllBuildSlots` everybody on the tile, or else only the lowest.
+#[test]
+fn a_tile_gives_to_the_lowest_character_or_to_all() {
+    const ON: &str = "shu_t_1[char]";
+    for (all, n) in [(0, 0), (1, 2)] {
+        let changes = [((TO_CHARACTERS, "_includeAllBuildSlots"), json!(all))];
+        let (mut b, a, [id, other, _]) = listening(SHU, &changes, &[ON], &[]);
+        let g = b.root_tile(other).unwrap();
+        let card = b.character_data(id).member.card;
+        let below = &mut b.character_mut(other).build_condition;
+        below.overlap.source("", card, false);
+        (b.tile_mut(g).overlap, b.tile_mut(g).buildable) = (true, 3);
+        let id = moves(&mut b, id, g);
+        assert_eq!(b.occupants(g).collect::<Vec<_>>(), [other, id]);
+        let mut copy = b.clone();
+        assert_eq!(gives(&mut copy, (other, ON), |b| cast(b, &a, other)), 2);
+        assert_eq!(gives(&mut b, (id, ON), |b| cast(b, &a, other)), n);
+    }
+}
+
+/// 3154938 and 3153258: `_clearBuffWhenAbilityDetached` ends what the tiles have given.
+#[test]
+fn buffs_from_a_tile_can_outlast_its_ability() {
+    for (from, class) in [(BLAZE, "BuffToEnemyTileListener"), (SHU, TO_CHARACTERS)] {
+        for (clears, left) in [(0, 1), (1, 0)] {
+            let changes = [
+                // One that lasts. Those of char_2025_shu end at once.
+                ((class, "_buffsWhenCasted"), json!([plain("lasts")])),
+                ((class, "_clearBuffWhenAbilityDetached"), json!(clears)),
+            ];
+            let names = [
+                "blaze2_s_2[on_tile]",
+                "blaze2_s_2[leave_tile]",
+                "shu_t_1[char]",
+            ];
+            let (mut b, a, [id, _, enemy]) = listening(from, &changes, &names, &[]);
+            step(&mut b, enemy, OWN);
+            cast(&mut b, &a, id);
+            let to = if from == BLAZE { enemy } else { id };
+            assert_eq!(buffs(&b, to, "lasts"), 1, "{class}");
+            b.detach_ability(&a);
+            assert_eq!(buffs(&b, to, "lasts"), left, "{class}");
+        }
+    }
 }
 
 const OXI: From = (Character, "char_4247_oxi", "TimedTileLeaseAbility");
@@ -214,6 +330,36 @@ fn a_leased_tile_lasts_its_time_from_the_last_visit_on() {
     }
 }
 
+/// 299C8E4: a skin can have another effect in place of the one of the field, here one that draws nothing.
+#[test]
+fn a_leased_tile_shows_the_effect_that_its_owner_has_instead() {
+    let (mut b, a, [_, other, _]) = field(&[], 2.);
+    let mut skinned = b.clone();
+    let turn = json!([{
+        "$type": "EffectRandomRotate", "_ignoreOwnerValid": true,
+        "_rotateAlongXAxis": true, "_rotateAlongYAxis": false, "_rotateAlongZAxis": false,
+        "_minRotateAngleAlongXAxis": 0, "_maxRotateAngleAlongXAxis": 1,
+    }]);
+    let raw = json!({
+        "replace": {(b.unit_key(other)): {"oxi_buff_01": "plain"}},
+        "effects": {"oxi_buff_01": turn, "plain": null},
+    });
+    let read = |log: &Log| {
+        crate::parts::effect::Index::read(Field::root(log, Path::new("effect_index.json"), &raw))
+    };
+    let run = &mut skinned.running_game().run;
+    Arc::make_mut(run).effects = Some(Arc::new(Log::load(read).unwrap()));
+    for (b, n) in [(&mut b, 1), (&mut skinned, 0)] {
+        let new = made(b, |b| assert!(lease::refresh(b, &a, FRONT, None)));
+        assert_eq!(new, n);
+        // It is released under the same key, and comes back with the next visit.
+        pass(b, &a, 91);
+        assert_eq!(held(b), []);
+        let new = made(b, |b| assert!(lease::refresh(b, &a, FRONT, None)));
+        assert_eq!(new, n);
+    }
+}
+
 /// 8437954 and 305D728: what a new tile meets when all are taken, or if the ability is cast on it already.
 #[test]
 fn a_lease_beyond_its_capacity_is_refused_or_ends_the_oldest() {
@@ -242,7 +388,8 @@ fn a_lease_beyond_its_capacity_is_refused_or_ends_the_oldest() {
     assert_eq!(held(&b), []);
 }
 
-/// 32C6C60: whoever has oxi_t_2_trail leaves a field of its source behind.
+/// 32C6C60: whoever has oxi_t_2_trail leaves a field of its source behind. Another ability with the name of the field
+/// does not hide it (67A3AE4).
 #[test]
 fn a_trail_leases_each_tile_to_which_its_owner_comes() {
     let (mut b, a, [id, other, enemy]) = field(&[], 2.);
@@ -253,6 +400,10 @@ fn a_trail_leases_each_tile_to_which_its_owner_comes() {
     step(&mut copy, enemy, FRONT);
     assert_eq!(held(&copy), []);
     step(&mut b, enemy, FRONT);
+    let first = b.unit(other).attached[0].clone();
+    assert!(first != a);
+    let name = b.ability(&a).meta.name.clone();
+    Arc::make_mut(&mut b.ability_mut(&first).meta).name = name;
     give(&mut b, enemy, other, trail);
     assert_eq!(held(&b), [FRONT]);
     step(&mut b, enemy, OWN);

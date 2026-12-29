@@ -461,11 +461,11 @@ pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
     let effect = r.text("_effectKey")?;
     if !effect.is_empty() {
         r.check_effect("_effectKey", &effect)?;
-        // Natively the leases and the settings each hold an effect for themselves.
+        // Natively the leases and the settings each hold an effect for themselves, and two keys can become the same one.
         r.check(
-            base.settings.iter().all(|setting| setting.key != effect),
+            base.settings.iter().all(|setting| setting.key.is_empty()),
             "_effectKey",
-            Abilities("require another effect than those of _effectSettings"),
+            Abilities("require no effect in _effectSettings"),
         );
     }
     let part = Lease {
@@ -868,7 +868,8 @@ fn families(r: &mut Row<'_>, name: &'static str) -> Result<u32> {
 }
 /// BrownbTalent_1
 pub(in crate::parts) fn same_target_stack(r: &mut Row<'_>) -> Result<Class> {
-    passive(r)?;
+    // 30BEB28 returns null.
+    r.ignore(Unused::Native, &["_buffs"]);
     let buff = r.buff("_stackBuff", true)?;
     if buff.group().is_none() {
         let rule = Data("require a buff that others can override");

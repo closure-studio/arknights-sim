@@ -45,7 +45,7 @@ impl ActionNode for Refresh {
         if self.ability.is_empty() {
             return false;
         }
-        let Some(a) = b.named_ability(owner, &self.ability) else {
+        let Some(a) = lease::named(b, owner, &self.ability) else {
             return false;
         };
         let duration = match &self.duration {
