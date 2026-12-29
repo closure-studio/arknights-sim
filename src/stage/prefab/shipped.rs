@@ -1686,7 +1686,9 @@ fn aura_boxes_require_the_bound_selector_on_the_same_body() {
     let loaded = read(&own).unwrap();
     let aura = loaded.specs.last().unwrap();
     let selector = &loaded.searches.selectors[aura.selector.unwrap().0];
-    assert_eq!(aura.range.unwrap(), selector.range.unwrap());
+    let own_range = aura.range.unwrap();
+    assert_ne!(own_range, selector.range.unwrap());
+    assert_eq!(loaded.searches.paths.0[own_range.0], aura.path.into());
 
     // The other Heal mode has an identical selector, but its boxes belong to another body.
     for path in [0, 6803305626833202713i64] {
@@ -1742,7 +1744,9 @@ fn aura_boxes_require_the_bound_selector_on_the_same_body() {
             record[transform][2][field] = value;
         });
         let loaded = read(&own).unwrap();
-        let range = loaded.specs.last().unwrap().range.unwrap().0;
+        let aura = loaded.specs.last().unwrap();
+        let selector = &loaded.searches.selectors[aura.selector.unwrap().0];
+        let range = selector.range.unwrap().0;
         let frames = loaded.searches.ranges[range].frames.as_deref().unwrap();
         for (frame, _) in frames {
             assert_eq!(shape((1., 2.), (1., 3.)).in_frame(*frame), placed);

@@ -211,7 +211,9 @@ fn lisa_heal_aura_uses_the_two_boxes_of_its_child_selector() {
             b.unit(target).get(Attribute::HpRecovery) > Fp::default(),
             inside
         );
-        assert_eq!(heal.collider.as_ref(), Some(range));
+        let own = heal.collider.as_ref().unwrap();
+        assert_ne!(own, range);
+        assert!(b.range_shapes(own).is_empty());
         assert_eq!(b.grid_range(range).solid(), None);
         assert!(b.switch_ability_mode(source, 0, true, false, false));
         assert_eq!(heals(&b), 0);

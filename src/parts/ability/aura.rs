@@ -180,6 +180,7 @@ impl AbilityClass for Aura {
         b.aura_colliders(owner, &range, b.ability(a).attached, true);
     }
     fn extend_updated(&self, b: &mut BattleController, a: &AbilityRef, value: Fp) {
+        b.extend_selector_range(a, value); // 3070E3C, before the range on the aura itself.
         if let Some(range) = b.ability(a).collider.clone() {
             b.extend_range(&range, value, false);
         }
