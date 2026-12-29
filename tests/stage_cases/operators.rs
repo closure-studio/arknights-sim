@@ -362,6 +362,58 @@ fn run_admission_rejects_unsupported_inputs_with_context() {
     assert!(error.contains("prefab"), "{error}");
 }
 
+/// 26DB694 numbers a device of the level when it places it, and a replay finds it by that number
+/// (270BB94). It has no card to deploy.
+#[test]
+fn a_replay_casts_the_skill_of_a_device_of_the_level_by_its_number() {
+    let load = |id: &str, second: u8, op, card| {
+        let operation = Operation {
+            stamp: f32::from(second).to_bits(),
+            op,
+            card,
+            tile: GridPosition { row: 0, col: 0 },
+            direction: 0,
+        };
+        let input = Input {
+            operations: vec![operation],
+            ..input(&[], &[])
+        };
+        Run::load(&MIRROR, id, &PREFABS, &input).map_err(|e| e.to_string())
+    };
+    // The only device of 1-8 has a manual skill, and like every unit of the level it cannot be withdrawn (2B5C2A8).
+    let play = |second, op, card| {
+        let run = load("main_01-08", second, op, card).unwrap();
+        let mut battle = recorded(Arc::new(run), 0);
+        advance_to(&mut battle, 700);
+        let rows = battle.trace().unwrap().iter();
+        let of_the_device = rows.filter_map(|r| match r.event {
+            Event::Deploy { card, .. } => Some((r.frame, format!("deploy {card}"))),
+            Event::Cast { uid: 9, .. } => Some((r.frame, "cast".into())),
+            Event::CharRecycle { uid: 9 } => Some((r.frame, "recycle".into())),
+            _ => None,
+        });
+        of_the_device.collect::<Vec<_>>()
+    };
+    let placed = (0, "deploy 1".to_string());
+    for (second, op, card) in [(20, 2, 2), (20, 1, 1)] {
+        assert_eq!(play(second, op, card), [placed.clone()], "{op} {card}");
+    }
+    let spent = [placed, (600, "cast".into()), (675, "recycle".into())];
+    assert_eq!(play(20, 2, 1), spent);
+    for (id, op, card) in [
+        ("main_01-08", 0, 1),
+        ("main_01-08", 1, 0),
+        ("main_01-08", 1, 1 << 28),
+        ("main_00-01", 1, 1),
+    ] {
+        let error = load(id, 1, op, card).err().unwrap();
+        assert!(
+            error.contains("operation.card"),
+            "{id} {op} {card}: {error}"
+        );
+    }
+}
+
 /// Only an operator for high ground needs the height of it.
 #[test]
 fn a_fixed_table_is_read_once_and_a_missing_one_is_told_to_every_load_that_needs_it() {

@@ -1146,22 +1146,31 @@ impl Run {
         let mut timed = Ok(());
         let operations = input.operations.iter().map(|op| {
             let refuse = |field, rule| log.refuse(&file, field, Data(rule));
+            let command = request(log, op, level, &file);
             let character = input
                 .squad
                 .iter()
                 .find(|m| m.card == op.card)
                 .map(|m| m.character.as_str())
                 .or_else(|| {
-                    fighters
-                        .as_ref()
-                        .ok()?
-                        .squad
-                        .iter()
-                        .flatten()
-                        .find(|d| d.placed.is_none() && !d.npc && d.member.card == op.card)
-                        .map(|d| d.member.character.as_str())
+                    let deck = fighters.as_ref().ok()?;
+                    let mut own = deck.squad.iter().flatten();
+                    let card = own
+                        .clone()
+                        .find(|d| d.placed.is_none() && !d.npc && d.member.card == op.card);
+                    // 26DB694 numbers a device of the level when it places it, and that has no card to deploy.
+                    let numbered = (deck.card_counter + 1..1 << 28).contains(&op.card);
+                    let device = !matches!(command, Ok(Command::Spawn))
+                        && numbered
+                        && own.any(|d| d.placed.is_some());
+                    card.map(|d| d.member.character.as_str())
+                        .or(device.then_some(""))
                 })
-                .ok_or_else(|| refuse("operation.card", "require a squad card"));
+                .ok_or_else(|| {
+                    let rule =
+                        "require a squad card, or for a withdrawal or skill a device of the level";
+                    refuse("operation.card", rule)
+                });
             let stamp = f32::from_bits(op.stamp);
             if !(0.0..2147483648.).contains(&stamp) {
                 let rule = "require nonnegative FP-representable f32 times";
@@ -1173,7 +1182,7 @@ impl Run {
                 character: character?.into(),
                 tile: op.tile,
                 direction: op.direction,
-                command: request(log, op, level, &file)?,
+                command: command?,
                 extra: None,
             })
         });
