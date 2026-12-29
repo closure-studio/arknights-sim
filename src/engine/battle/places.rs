@@ -1,8 +1,10 @@
-//! The order of new Physics2D pairs depends only on the relative leaf numbers. A leaf and its
-//! parent are taken and returned together, so no spatial tree is needed to reproduce that order.
+//! Fixture lifetimes and their relative Box2D leaf numbers. A leaf and its parent are recycled together.
+mod order;
+mod physics;
 use super::InstanceId;
 use crate::entity::{AbilityRef, EnemySkillSpec};
 use crate::stage::prefab::colliders::{Collider, Tree};
+pub(super) use order::{Change, Message};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -20,10 +22,12 @@ pub(super) struct Place {
 struct Stack {
     next: usize,
     free: Vec<Place>,
+    order: order::Order,
 }
 
 impl Stack {
     fn take(&mut self) -> Place {
+        self.order.created();
         if let Some(mut slot) = self.free.pop() {
             slot.generation += 1;
             return slot;
@@ -49,7 +53,13 @@ impl Fixture {
     fn sync(&mut self, stack: &mut Stack, live: bool) {
         if self.enabled && live {
             self.place.get_or_insert_with(|| stack.take());
-        } else if let Some(place) = self.place.take() {
+        } else {
+            self.release(stack, true);
+        }
+    }
+    fn release(&mut self, stack: &mut Stack, send_exit: bool) {
+        if let Some(place) = self.place.take() {
+            stack.order.remove(place.index, send_exit);
             stack.free.push(place);
         }
     }
@@ -152,7 +162,8 @@ impl Object {
                 if c.source != path {
                     return true;
                 }
-                c.sync(stack, false);
+                // DestroyImmediate (2A93DEC) removes the pair without an Exit callback.
+                c.release(stack, false);
                 false
             });
         }
@@ -193,6 +204,12 @@ struct Body {
 }
 
 impl Body {
+    fn objects(&self) -> impl Iterator<Item = &Object> {
+        std::iter::once(&self.main)
+            .chain(&self.modules)
+            .chain(&self.skill)
+            .chain(self.dynamics.iter().map(|d| &d.2))
+    }
     fn object(&mut self, path: i64) -> Option<&mut Object> {
         std::iter::once(&mut self.main)
             .chain(&mut self.modules)
@@ -207,6 +224,7 @@ pub(in crate::engine) struct Places {
     stack: Stack,
     pools: BTreeMap<Arc<str>, Pool>,
     bodies: HashMap<InstanceId, Body>,
+    dirty: Vec<InstanceId>,
 }
 
 impl Places {
@@ -389,7 +407,7 @@ impl Places {
             }
         }
     }
-    // 2B8A050: reactivating the enemy's main trigger retires its previous contacts.
+    // 2B8A050, 2B6E8C0: both enemies and operators retire the old root contacts.
     pub(super) fn reactivate_root(&mut self, id: InstanceId) {
         if let Some(c) = self
             .bodies
@@ -426,11 +444,7 @@ impl Places {
         let Some(body) = self.bodies.get(&id) else {
             return vec![];
         };
-        let mut objects = std::iter::once(&body.main)
-            .chain(&body.modules)
-            .chain(&body.skill)
-            .chain(body.dynamics.iter().map(|d| &d.2));
-        let Some(obj) = objects.find(|o| o.tree.paths.contains_key(&path)) else {
+        let Some(obj) = body.objects().find(|o| o.tree.paths.contains_key(&path)) else {
             return vec![];
         };
         obj.under(obj.tree.paths[&path])

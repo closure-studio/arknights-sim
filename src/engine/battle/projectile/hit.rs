@@ -137,6 +137,7 @@ impl BattleController {
         shapes: &[Shape],
         options: &TargetOptions,
     ) -> Vec<InstanceId> {
+        self.sync_colliders();
         self.overlap_by(
             shapes,
             options,

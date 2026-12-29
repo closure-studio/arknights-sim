@@ -91,6 +91,7 @@ impl BattleController {
         }
         self.raise(BuffEvent::BeforeDirectionChange, id, Layer::default());
         self.unit_mut(id).direction = direction;
+        self.moved_colliders(id);
         self.unit_mut(id).attack_tiles = [None, None];
         self.raise(BuffEvent::DirectionChanged, id, Layer::default());
         self.direction_changed(id);

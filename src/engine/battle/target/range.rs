@@ -34,7 +34,7 @@ impl Shape {
             Self::Box { center, size } => {
                 let a = ((center.0 - at.0).abs() - size.0 / 2.).max(0.);
                 let b = ((center.1 - at.1).abs() - size.1 / 2.).max(0.);
-                (a, b, radius + 0.01) // Box2D polygon skin
+                (a, b, radius + crate::entity::SKIN)
             }
         };
         // b2Distance 587A5C/587AA0, b2TestOverlap 587680.
@@ -424,6 +424,8 @@ impl BattleController {
         if let Some(id) = r.projectile.or_else(|| r.owner.lock(self)) {
             self.places
                 .load(id, r.path(), r.loaded.as_ref(), r.shapes.len());
+            self.places.reshape(id, r);
+            self.dispatch_contacts();
         }
     }
 
@@ -502,6 +504,7 @@ impl BattleController {
             (own.shapes, own.extend) = (shapes, extend);
             let owner = own.owner;
             if let Some(id) = owner.lock(self) {
+                self.places.reshape(id, self.ranges.get(range));
                 self.unit_mut(id).attack_tiles = [None, None];
             }
         }
@@ -648,6 +651,7 @@ impl BattleController {
 
     /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a range.
     pub(crate) fn overlap(&mut self, own: &Range, at: Vec2, ask: &Ask<'_>) -> Vec<InstanceId> {
+        self.sync_search(own, at);
         let direction = self.range_direction(own);
         self.overlap_by(
             &own.shapes,

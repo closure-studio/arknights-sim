@@ -42,6 +42,12 @@ const MEETS: &[(i32, i32)] = &[
     (28, 14),
 ];
 
+pub(crate) fn layers_meet(one: i32, other: i32) -> bool {
+    MEETS
+        .iter()
+        .any(|&(a, b)| (one, other) == (a, b) || (one, other) == (b, a))
+}
+
 /// Where the object of a collider lies in the space of its body.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame {
@@ -179,9 +185,7 @@ impl Solid {
 
     /// Whether a collider in the layer `other` stops it.
     pub(crate) fn meets(&self, other: i32) -> bool {
-        let pair =
-            |&(a, b): &(i32, i32)| (self.layer, other) == (a, b) || (self.layer, other) == (b, a);
-        MEETS.iter().any(pair)
+        layers_meet(self.layer, other)
     }
     fn hull(&self) -> Hull {
         let corners = if self.round {
@@ -207,7 +211,7 @@ const LEAST_RADIUS: f32 = 0.0001;
 const MOST_RADIUS: f32 = 1_000_000.;
 const THIN: f32 = f32::from_bits(0x36d1_b717);
 /// The skin of a box, Physics2D.defaultContactOffset, and of both shapes together.
-const SKIN: f32 = 0.01;
+pub(crate) const SKIN: f32 = 0.01;
 /// Physics2D.velocityThreshold, below which nothing bounces.
 const BOUNCING: f32 = 1.;
 const VELOCITY_ITERATIONS: u32 = 8;
@@ -266,9 +270,9 @@ fn support(points: &[Vec2], axis: Vec2) -> usize {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Bounds {
-    pub(super) lower: Vec2,
-    pub(super) upper: Vec2,
+pub(crate) struct Bounds {
+    pub lower: Vec2,
+    pub upper: Vec2,
 }
 
 impl Bounds {
@@ -279,20 +283,20 @@ impl Bounds {
             upper: (self.upper.0.max(high.0), self.upper.1.max(high.1)),
         }
     }
-    fn contains(&self, other: &Self) -> bool {
+    pub fn contains(&self, other: &Self) -> bool {
         self.lower.0 <= other.lower.0
             && self.lower.1 <= other.lower.1
             && other.upper.0 <= self.upper.0
             && other.upper.1 <= self.upper.1
     }
-    fn overlaps(&self, other: &Self) -> bool {
+    pub fn overlaps(&self, other: &Self) -> bool {
         other.lower.0 <= self.upper.0
             && other.lower.1 <= self.upper.1
             && self.lower.0 <= other.upper.0
             && self.lower.1 <= other.upper.1
     }
     /// The box that the broad phase keeps (5853D4, 5855D4): it runs ahead of the motion.
-    fn padded(self, motion: Vec2) -> Self {
+    pub fn padded(self, motion: Vec2) -> Self {
         let (x, y) = scale(2., motion);
         let (lower, upper) = (self.lower, self.upper);
         Self {

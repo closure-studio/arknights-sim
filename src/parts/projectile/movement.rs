@@ -313,6 +313,7 @@ impl Call<'_> {
     }
     fn place(&self, b: &mut BattleController, at: Vec3) {
         b.shot_mut(self.me.projectile).position = at.map(crate::math::round4);
+        b.moved_colliders(self.me.projectile);
     }
     fn number(&self, b: &BattleController, key: &str, absent: f32) -> f32 {
         let board = &b.shot(self.me.projectile).payload.board;
@@ -436,6 +437,7 @@ impl Call<'_> {
         };
         let shot = b.shot_mut(self.me.projectile);
         (shot.facing, shot.tilt) = ((y, -x), tilt);
+        b.moved_colliders(self.me.projectile);
     }
 
     /// CheckReached 29DDAFC.

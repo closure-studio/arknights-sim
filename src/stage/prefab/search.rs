@@ -442,6 +442,32 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
     assert_eq!(centre(&h), (0.5, -1.));
 }
 
+/// Collider in the coordinates of the range or projectile that carries it.
+pub(super) fn shape(
+    c: &Component<'_>,
+    at: (f32, f32),
+    scale: f32,
+    use_offset: bool,
+) -> Option<Shape> {
+    let center = |[x, y]: [u32; 2]| {
+        (
+            at.0 + f32::from_bits(x) * scale,
+            at.1 + f32::from_bits(y) * scale,
+        )
+    };
+    match c.kind {
+        Kind::CircleCollider2D { radius, offset, .. } => Some(Shape::Circle {
+            center: if use_offset { center(offset) } else { at },
+            radius: f32::from_bits(radius) * scale.abs(),
+        }),
+        Kind::BoxCollider2D { offset, size, .. } => Some(Shape::Box {
+            center: center(offset),
+            size: size.map(|v| f32::from_bits(v) * scale.abs()).into(),
+        }),
+        _ => None,
+    }
+}
+
 /// What a range on the object `owner` takes from it and, with `whole`, from those below it
 /// (PhysicsRange.FetchColliders 2AB1124), as it lies for a unit that faces up. In `physics` a circle lies where its
 /// offset says, and not where a query looks for it.
@@ -487,28 +513,13 @@ pub(super) fn colliders(
             c.name,
             rule,
         );
-        shapes.push(match c.kind {
-            Kind::CircleCollider2D { radius, offset, .. } => {
-                let offset = offset.map(f32::from_bits);
-                if shapes.is_empty() {
-                    first = offset.into();
-                }
-                let [x, y] = if fixed || physics { offset } else { [0.; 2] };
-                Shape::Circle {
-                    center: (place(0) + x, place(1) + y),
-                    radius: f32::from_bits(radius),
-                }
-            }
-            Kind::BoxCollider2D { offset, size, .. } => {
-                let [x, y] = offset.map(f32::from_bits);
-                let [width, height] = size.map(f32::from_bits);
-                Shape::Box {
-                    center: (place(0) + x, place(1) + y),
-                    size: (width, height),
-                }
-            }
-            _ => return Err(f.reject(c.name, Scope("require circles and boxes"))),
-        });
+        if let (true, Kind::CircleCollider2D { offset, .. }) = (shapes.is_empty(), &c.kind) {
+            first = offset.map(f32::from_bits).into();
+        }
+        shapes.push(
+            shape(c, (place(0), place(1)), 1., fixed || physics)
+                .ok_or_else(|| f.reject(c.name, Scope("require circles and boxes")))?,
+        );
     }
     // TransformVector 2A99C44: a tilt about its own x axis leaves the radius as it is.
     let about_x = |n: usize| {

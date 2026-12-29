@@ -1,23 +1,15 @@
 //! Contacts are dispatched inside the physics step, before AfterSimulate writes the rounded position.
-use super::super::places::Place;
+use super::super::places::{Change, Message};
 use crate::engine::projectile::Touch;
-use crate::engine::{
-    Arg, BattleController, BattleEvent, InstanceId, ObjectPtr, RangeRef, Shape, turned_up,
-};
+use crate::engine::{Arg, BattleController, BattleEvent, InstanceId, RangeRef, Shape};
 use crate::entity::{AbilityRef, Contacts, PartRef, Toucher};
 use crate::math::Vec2;
 use crate::trace::Event;
 
-// UpdatePairs 58D708. Existing broad-phase contacts provisionally use the same order.
-fn enter_key(owner: Option<&Place>, target: Place) -> (usize, usize) {
-    owner.map_or((usize::MAX, usize::MAX), |p| {
-        (p.index.min(target.index), p.index.max(target.index))
-    })
-}
-
 impl BattleController {
     pub(crate) fn aura_colliders(&mut self, id: InstanceId, range: &RangeRef, on: bool) {
         self.places.aura(id, self.ranges.get(range).path(), on);
+        self.dispatch_contacts();
     }
 
     /// AuraAbility.DoAttach 3070028, before anything that the attachment brings.
@@ -72,53 +64,6 @@ impl BattleController {
 
     pub(crate) fn aura_units(&self) -> Vec<InstanceId> {
         self.tables().all().to_vec()
-    }
-    fn touching(&self, owner: &Toucher, target: InstanceId) -> Vec<usize> {
-        match owner {
-            Toucher::Aura(a, range) => {
-                let Some(owner) = self.ability(a).owner.lock(self) else {
-                    return vec![];
-                };
-                if !self.unit_object_active(owner) {
-                    return vec![];
-                }
-                let (origin, point) = (self.ability_position(owner), self.ability_position(target));
-                let range = self.ranges.get(range);
-                let local = turned_up(
-                    (point.0 - origin.0, point.1 - origin.1),
-                    self.range_direction(range),
-                );
-                let radius = self.unit(target).body_radius();
-                range
-                    .shapes
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, s)| s.touches(local, radius).then_some(i))
-                    .collect()
-            }
-            Toucher::Part(me) => self
-                .part_colliders(*me)
-                .iter()
-                .enumerate()
-                .filter_map(|(i, shape)| {
-                    self.shot_touches(me.projectile, shape, target).then_some(i)
-                })
-                .collect(),
-        }
-    }
-    fn deliver_contact(&mut self, owner: &Toucher, id: InstanceId, entered: bool) {
-        if self.watch(owner).is_none() {
-            return;
-        }
-        match owner {
-            Toucher::Aura(a, _) => {
-                if self.meets(a, id, entered) {
-                    self.handle_contact(owner, id, entered, |b, id| b.contact(a, id, entered));
-                }
-            }
-            Toucher::Part(me) if entered => self.touch_part(*me, Touch::Enter(id)),
-            Toucher::Part(me) => self.touch_part(*me, Touch::Exit(id)),
-        }
     }
     fn watch(&mut self, owner: &Toucher) -> Option<&mut Contacts> {
         self.contacts.iter_mut().find(|c| &c.owner == owner)
@@ -210,106 +155,63 @@ impl BattleController {
         let class = self.shot(me.projectile).parts[me.index].class.clone();
         class.touch(self, me, what);
     }
-    fn part_colliders(&self, me: PartRef) -> Vec<Shape> {
+    pub(in crate::engine::battle) fn part_colliders(&self, me: PartRef) -> Vec<Shape> {
         let class = self.shot(me.projectile).parts[me.index].class.clone();
         class.colliders(self, me)
     }
     pub(in crate::engine) fn enter_contacts(&mut self) {
-        if self.contacts.is_empty() {
-            return;
-        }
         // Physics2D.Simulate (26D9650) snapshots every pair before the first callback.
-        enum Delivery {
-            Enter,
-            Exit(usize, ObjectPtr),
-            Stay(PartRef, ObjectPtr),
-            Border(PartRef),
-        }
-        let mut events = Vec::new();
-        let mut enters = Vec::new();
-        let mut units: Vec<_> = self.units().map(|(id, _)| id).collect();
-        units.sort_by_key(|&id| self.instance_uid(id));
-        let units: Vec<_> = units
-            .into_iter()
-            .map(|id| ObjectPtr::new(self, id))
-            .collect();
-        let owners: Vec<_> = self.contacts.iter().map(|c| c.owner.clone()).collect();
-        for (index, owner) in owners.iter().enumerate() {
-            let places = match owner {
-                Toucher::Aura(a, range) => {
-                    let Some(id) = self.ability(a).owner.lock(self) else {
-                        continue;
-                    };
-                    self.places.colliders(id, self.ranges.get(range).path())
-                }
-                Toucher::Part(me) => {
-                    if self.instance_uid(me.projectile) == 0 || !self.borned(me.projectile) {
-                        continue;
-                    }
-                    let node = self.shot(me.projectile).data.shape_nodes[me.index];
-                    if self.meet_border(*me) {
-                        events.push(Delivery::Border(*me));
-                    }
-                    self.places.part(me.projectile, node)
-                }
+        self.step_colliders();
+        let mut borders = Vec::new();
+        for i in 0..self.contacts.len() {
+            let Toucher::Part(me) = self.contacts[i].owner else {
+                continue;
             };
-            // A unit that is gone takes its colliders with it, and nobody hears of that.
-            let Some(c) = self.watch(owner) else { continue };
-            c.pairs
-                .retain(|uid, _| units.binary_search_by_key(uid, |p| p.cached_uid()).is_ok());
-            for &ptr in &units {
-                let Some(id) = ptr.lock(self) else { continue };
-                let root = self.places.root(id);
-                let hits = root.map_or_else(Vec::new, |_| self.touching(owner, id));
-                let watch = self.watch(owner).unwrap();
-                let uid = ptr.cached_uid();
-                let old = watch.pairs.remove(&uid).unwrap_or_default();
-                let count = hits.len();
-                for &i in hits
-                    .iter()
-                    .filter(|i| !old.contains(i))
-                    .take(count.saturating_sub(old.len()))
-                {
-                    enters.push((enter_key(places.get(i), root.unwrap()), index, ptr));
-                    events.push(Delivery::Enter);
-                }
-                for _ in count..old.len() {
-                    events.push(Delivery::Exit(index, ptr));
-                }
-                if let Toucher::Part(me) = owner {
-                    if !old.is_empty() && count > 0 {
-                        events.push(Delivery::Stay(*me, ptr));
-                    }
-                }
-                if count > 0 {
-                    watch.pairs.insert(uid, hits);
-                }
+            if self.instance_uid(me.projectile) != 0
+                && self.borned(me.projectile)
+                && self.meet_border(me)
+            {
+                borders.push(me);
             }
         }
-        enters.sort_by_key(|e| e.0);
-        let mut enters = enters.into_iter();
-        for event in events {
-            let (index, ptr, entered) = match event {
-                Delivery::Enter => {
-                    let (_, i, p) = enters.next().unwrap();
-                    (i, p, true)
-                }
-                Delivery::Exit(i, p) => (i, p, false),
-                Delivery::Stay(me, p) => {
-                    if let (Some(id), Some(_)) = (p.lock(self), self.watch(&Toucher::Part(me))) {
-                        self.touch_part(me, Touch::Stay(id));
-                    }
-                    continue;
-                }
-                Delivery::Border(me) => {
-                    if self.watch(&Toucher::Part(me)).is_some() {
-                        self.touch_part(me, Touch::Border);
-                    }
-                    continue;
-                }
+        let messages = self.contact_messages();
+        for me in borders {
+            if self.watch(&Toucher::Part(me)).is_some() {
+                self.touch_part(me, Touch::Border);
+            }
+        }
+        self.deliver_messages(messages);
+    }
+    pub(in crate::engine::battle) fn dispatch_contacts(&mut self) {
+        let messages = self.contact_messages();
+        self.deliver_messages(messages);
+    }
+    fn deliver_messages(&mut self, messages: Vec<Message>) {
+        for (owner, serial, target, change) in messages {
+            let Some(id) = target.lock(self) else {
+                continue;
             };
-            if let Some(id) = ptr.lock(self) {
-                self.deliver_contact(&owners[index], id, entered);
+            // An earlier callback can detach the aura or recycle the projectile's slot.
+            let Some(watch) = self.watch(&owner) else {
+                continue;
+            };
+            match &owner {
+                Toucher::Aura(a, _) => {
+                    let entered = change == Change::Enter;
+                    if watch.index == serial && self.meets(a, id, entered) {
+                        self.handle_contact(&owner, id, entered, |b, id| b.contact(a, id, entered));
+                    }
+                }
+                Toucher::Part(me) => {
+                    if self.instance_uid(me.projectile) == serial {
+                        let touch = match change {
+                            Change::Enter => Touch::Enter(id),
+                            Change::Stay => Touch::Stay(id),
+                            Change::Exit => Touch::Exit(id),
+                        };
+                        self.touch_part(*me, touch);
+                    }
+                }
             }
         }
     }
@@ -328,7 +230,7 @@ impl BattleController {
             let shape = shape.tilted(shot.tilt);
             let mut walls = walls.iter();
             walls.any(|&((a, b), (w, h))| {
-                meets(&shape, shot.facing, (a - x, b - y), (w * 0.5, h * 0.5))
+                shape.meets_box(shot.facing, (a - x, b - y), (w * 0.5, h * 0.5))
             })
         });
         self.watch(&Toucher::Part(me))
@@ -337,54 +239,47 @@ impl BattleController {
     /// 2B6E89C: notify global listeners before switching the collider off. Re-entry is next step.
     pub(crate) fn rejoin_auras(&mut self, id: InstanceId) {
         self.emit(BattleEvent::RallypointReborn, id, Arg::Nothing);
-        if self.is_enemy(id) {
-            self.places.reactivate_root(id);
-        }
-        let owners: Vec<_> = self.contacts.iter().map(|c| c.owner.clone()).collect();
-        for owner in owners {
-            let own = matches!(&owner, Toucher::Aura(a, _) if self.ability(a).owner.lock(self) == Some(id));
-            if !own {
-                let uid = self.instance_uid(id);
-                let old = self
-                    .watch(&owner)
-                    .and_then(|watch| watch.pairs.remove(&uid));
-                for _ in old.unwrap_or_default() {
-                    self.deliver_contact(&owner, id, false);
-                }
-            }
-        }
+        self.places.reactivate_root(id);
+        self.dispatch_contacts();
     }
 }
 
-/// Whether a collider, turned with its body by this angle, overlaps the box around `at` with half of its size.
-fn meets(shape: &Shape, (cos, sin): Vec2, (x, y): Vec2, (wide, high): Vec2) -> bool {
-    // Its centre as the body sees it.
-    let (x, y) = (x * cos + y * sin, y * cos - x * sin);
-    match *shape {
-        Shape::Circle {
-            center: (a, b),
-            radius,
-        } => {
-            let (dx, dy) = (a - x, b - y);
-            let wall = Shape::Box {
-                center: (0., 0.),
-                size: (wide * 2., high * 2.),
-            };
-            wall.touches((dx * cos - dy * sin, dx * sin + dy * cos), radius)
-        }
-        Shape::Box {
-            center: (a, b),
-            size: (width, height),
-        } => {
-            let (dx, dy) = (a - x, b - y);
-            let (width, height) = (width / 2., height / 2.);
-            let (c, s) = (cos.abs(), sin.abs());
-            // Along the axes of the one and of the other, each with the skin of Shape::touches.
-            let far = |distance: f32, own: f32, other: f32| distance.abs() > own + other + 0.02;
-            !(far(dx, width, wide * c + high * s)
-                || far(dy, height, wide * s + high * c)
-                || far(dx * cos - dy * sin, wide, width * c + height * s)
-                || far(dx * sin + dy * cos, high, width * s + height * c))
+impl Shape {
+    /// Whether a collider, turned with its body by this angle, overlaps the box around `at` with half of its size.
+    pub(in crate::engine::battle) fn meets_box(
+        &self,
+        (cos, sin): Vec2,
+        (x, y): Vec2,
+        (wide, high): Vec2,
+    ) -> bool {
+        // Its centre as the body sees it.
+        let (x, y) = (x * cos + y * sin, y * cos - x * sin);
+        match *self {
+            Shape::Circle {
+                center: (a, b),
+                radius,
+            } => {
+                let (dx, dy) = (a - x, b - y);
+                let wall = Shape::Box {
+                    center: (0., 0.),
+                    size: (wide * 2., high * 2.),
+                };
+                wall.touches((dx * cos - dy * sin, dx * sin + dy * cos), radius)
+            }
+            Shape::Box {
+                center: (a, b),
+                size: (width, height),
+            } => {
+                let (dx, dy) = (a - x, b - y);
+                let (width, height) = (width / 2., height / 2.);
+                let (c, s) = (cos.abs(), sin.abs());
+                // Along the axes of the one and of the other, each with the skin of Shape::touches.
+                let far = |distance: f32, own: f32, other: f32| distance.abs() > own + other + 0.02;
+                !(far(dx, width, wide * c + high * s)
+                    || far(dy, height, wide * s + high * c)
+                    || far(dx * cos - dy * sin, wide, width * c + height * s)
+                    || far(dx * sin + dy * cos, high, width * s + height * c))
+            }
         }
     }
 }
@@ -481,6 +376,35 @@ mod tests {
         assert_eq!(meet(&two), (vec!["touch", "new", "touch"], Some(2)));
         assert_eq!(meet(&one), (vec!["untouch"], Some(1)));
         assert_eq!(meet(&[]), (vec!["untouch", "off"], None));
+    }
+
+    #[test]
+    fn changing_boxes_with_the_same_count_exits_and_enters() {
+        let (mut b, [owner, other], _, range, _) = scene();
+        let uid = b.instance_uid(other);
+        assert_eq!(held(&b, owner, uid), Some(1));
+        b.ranges.get_mut(&range).shapes.swap(0, 1);
+        let rows = told(&mut b, uid, BattleController::enter_contacts);
+        assert_eq!(rows, ["untouch", "off", "touch", "new"]);
+        assert_eq!(held(&b, owner, uid), Some(1));
+    }
+
+    #[test]
+    fn reactivating_an_operator_retires_its_root_contacts_immediately() {
+        let (mut b, [_, other], _, _, _) = scene();
+        let uid = b.instance_uid(other);
+        let before = b.places.root(other).unwrap();
+        assert_eq!(
+            told(&mut b, uid, |b| b.rejoin_auras(other)),
+            ["untouch", "off"]
+        );
+        let after = b.places.root(other).unwrap();
+        assert_eq!(before.index, after.index);
+        assert_ne!(before, after);
+        assert_eq!(
+            told(&mut b, uid, BattleController::enter_contacts),
+            ["touch", "new"]
+        );
     }
 
     /// 3071944 takes no exit of anybody dead, whose entry so outlives even its object, until the clear.

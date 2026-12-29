@@ -38,7 +38,9 @@ pub use buff::{AttributeModifier, Buff, Operation};
 pub(crate) use buff::{BuffState, Buffs, Given, Joined};
 pub use buff_data::BuffData;
 pub(crate) use buff_data::{AbilityBuff, Change, LifeType, Limits, OverrideType, Trigger};
-pub(crate) use contact::{BodySpec, Frame, Material, Motion, Obstacle, ObstacleKey, Solid};
+pub(crate) use contact::{
+    BodySpec, Bounds, Frame, Material, Motion, Obstacle, ObstacleKey, SKIN, Solid, layers_meet,
+};
 pub(crate) use contacts::{Contacts, Toucher};
 pub(crate) use dictionary::Dictionary;
 pub(crate) use element::{ELEMENT_NAMES, ELEMENTS, Element, ElementBreak};

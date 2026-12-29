@@ -1,0 +1,271 @@
+//! Feed current shapes to the broad phase once per step. Queries only invalidate changed fixtures.
+use super::order::{Message, Pose, Proxy};
+use super::{Body, Fixture, InstanceId, Object, Place};
+use crate::engine::{BattleController, ObjectPtr, Range, Shape, turned_up};
+use crate::entity::Toucher;
+use crate::math::{EPS, Vec2};
+use crate::stage::prefab::colliders::Node;
+
+impl Object {
+    fn live_fixtures(&self, node: usize) -> impl Iterator<Item = (Place, &Node, &Fixture)> {
+        self.tree.nodes.get(node).into_iter().flat_map(move |n| {
+            (node..n.end).flat_map(move |i| {
+                self.fixtures[i]
+                    .iter()
+                    .filter_map(move |f| Some((f.place?, &self.tree.nodes[i], f)))
+            })
+        })
+    }
+}
+
+impl Body {
+    fn fixtures(&self, path: i64) -> impl Iterator<Item = (Place, &Node)> {
+        self.objects()
+            .find_map(|o| Some((o, *o.tree.paths.get(&path)?)))
+            .into_iter()
+            .flat_map(|(obj, n)| obj.live_fixtures(n))
+            .map(|(p, n, _)| (p, n))
+    }
+}
+
+impl super::Places {
+    pub(in crate::engine::battle) fn reshape(&mut self, id: InstanceId, range: &Range) {
+        if let Some(body) = self.bodies.get(&id) {
+            for ((p, _), &shape) in body.fixtures(range.path()).zip(&range.shapes) {
+                self.stack.order.reshape(p.index, shape);
+            }
+        }
+    }
+}
+
+impl BattleController {
+    fn range_pose(&self, id: InstanceId, range: &Range) -> Pose {
+        Pose {
+            at: self.root_position(id),
+            facing: turned_up((1., 0.), (4 - self.range_direction(range)) % 4),
+            tilt: 1.,
+        }
+    }
+    fn shot_pose(&self, id: InstanceId) -> Pose {
+        let shot = self.shot(id);
+        Pose {
+            at: shot.position,
+            facing: shot.facing,
+            tilt: shot.tilt,
+        }
+    }
+    pub(crate) fn moved_colliders(&mut self, id: InstanceId) {
+        if !self.places.dirty.contains(&id) {
+            self.places.dirty.push(id);
+        }
+    }
+    // SyncTransforms 561264: compare against the pose of the fixture, not against the last setter.
+    pub(in crate::engine::battle) fn sync_colliders(&mut self) {
+        let mut dirty = std::mem::take(&mut self.places.dirty);
+        for id in dirty.drain(..) {
+            if !self.places.bodies.contains_key(&id) {
+                continue;
+            }
+            if self.is_projectile(id) {
+                if self.shot(id).data.has_body {
+                    continue;
+                }
+                let pose = self.shot_pose(id);
+                let order = &mut self.places.stack.order;
+                for (p, _, _) in self.places.bodies[&id].main.live_fixtures(0) {
+                    if order.changed(p.index, pose) {
+                        order.rebuild(p.index);
+                    }
+                }
+            } else {
+                for i in 0..self.unit(id).ranges.len() {
+                    let r = self.ranges.get(&self.unit(id).ranges[i]);
+                    let pose = self.range_pose(id, r);
+                    let path = r.path();
+                    let order = &mut self.places.stack.order;
+                    for (p, node) in self.places.bodies[&id].fixtures(path) {
+                        if node.body.is_none() && order.turned(p.index, pose) {
+                            order.rebuild(p.index);
+                        }
+                    }
+                }
+            }
+        }
+        self.places.dirty = dirty;
+    }
+    pub(in crate::engine::battle) fn sync_search(&mut self, range: &Range, at: Vec2) {
+        self.sync_colliders();
+        let Some(id) = range.owner.lock(self) else {
+            return;
+        };
+        let [x, y, z] = self.root_position(id);
+        if (at.0 - x).abs() <= EPS && (at.1 - y).abs() <= EPS && z.abs() <= EPS {
+            return;
+        }
+        // 2AB0548/5B8: the query moves to z=0. Restoring it before Step finds no contacts to destroy.
+        if let Some(body) = self.places.bodies.get(&id) {
+            for (p, node) in body.fixtures(range.path()) {
+                if node.body.is_none() {
+                    self.places.stack.order.rebuild(p.index);
+                }
+            }
+        }
+    }
+    pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.places.stack.order.messages)
+    }
+    pub(in crate::engine::battle) fn step_colliders(&mut self) {
+        self.sync_colliders();
+        let mut order = std::mem::take(&mut self.places.stack.order);
+        order.anchor = self.game().map_or((0., 0.), |g| g.stage().map.anchor());
+        for (id, unit) in self.units() {
+            let Some(body) = self.places.bodies.get(&id) else {
+                continue;
+            };
+            if let Some(root) = self.places.root(id) {
+                order.put(
+                    root.index,
+                    Proxy {
+                        body: Some((id, None)),
+                        layer: body.main.tree.nodes[0].layer,
+                        target: Some(ObjectPtr::new(self, id)),
+                        pose: Pose {
+                            at: self.root_position(id),
+                            facing: (1., 0.),
+                            tilt: 1.,
+                        },
+                        shape: Shape::Circle {
+                            center: (0., 0.),
+                            radius: unit.body_radius(),
+                        },
+                    },
+                );
+            }
+            for r in &unit.ranges {
+                let r = self.ranges.get(r);
+                if r.shapes.is_empty() {
+                    continue;
+                }
+                let pose = self.range_pose(id, r);
+                for ((p, node), &shape) in body.fixtures(r.path()).zip(&r.shapes) {
+                    order.put(
+                        p.index,
+                        Proxy {
+                            body: Some((id, node.body)),
+                            layer: node.layer,
+                            pose,
+                            shape,
+                            target: None,
+                        },
+                    );
+                }
+            }
+        }
+        for id in self.projectile_ids() {
+            let Some(body) = self.places.bodies.get(&id) else {
+                continue;
+            };
+            let pose = self.shot_pose(id);
+            let rigid = self.shot(id).data.has_body.then_some((id, None));
+            for (p, node, f) in body.main.live_fixtures(0) {
+                if let Some(shape) = body.main.tree.shot_shapes.get(&f.source) {
+                    order.put(
+                        p.index,
+                        Proxy {
+                            body: rigid,
+                            layer: node.layer,
+                            pose,
+                            shape: shape.tilted(pose.tilt),
+                            target: None,
+                        },
+                    );
+                }
+            }
+            for (_, r) in &self.shot(id).ranges {
+                let r = self.ranges.get(r);
+                for ((p, node), &shape) in body.fixtures(r.path()).zip(&r.shapes) {
+                    order.put(
+                        p.index,
+                        Proxy {
+                            body: rigid,
+                            layer: node.layer,
+                            pose,
+                            shape: shape.tilted(pose.tilt),
+                            target: None,
+                        },
+                    );
+                }
+            }
+        }
+        for watch in &self.contacts {
+            let owner = &watch.owner;
+            let (places, shapes, pose, body, layer, serial) = match owner {
+                Toucher::Aura(a, r) => {
+                    let Some(id) = self.ability(a).owner.lock(self) else {
+                        continue;
+                    };
+                    if !self.unit_object_active(id) {
+                        continue;
+                    }
+                    let r = self.ranges.get(r);
+                    (
+                        self.places.colliders(id, r.path()),
+                        r.shapes.clone(),
+                        self.range_pose(id, r),
+                        Some((id, Some(r.path()))),
+                        12,
+                        watch.index,
+                    )
+                }
+                Toucher::Part(me) => {
+                    let id = me.projectile;
+                    if self.instance_uid(id) == 0 || !self.borned(id) {
+                        continue;
+                    }
+                    let data = &self.shot(id).data;
+                    (
+                        self.places.part(id, data.shape_nodes[me.index]),
+                        self.part_colliders(*me),
+                        self.shot_pose(id),
+                        data.has_body.then_some((id, None)),
+                        14,
+                        self.instance_uid(id),
+                    )
+                }
+            };
+            for (j, shape) in shapes.into_iter().enumerate() {
+                let p = if let Some(p) = places.get(j) {
+                    *p
+                } else {
+                    // Shapes installed by code have no serialized fixture. Give them the same lifecycle.
+                    order
+                        .extra
+                        .iter()
+                        .find(|(o, s, k, _)| o == owner && *s == serial && *k == j)
+                        .map(|e| e.3)
+                        .unwrap_or_else(|| {
+                            let p = self.places.stack.take();
+                            order.created();
+                            order.extra.push((owner.clone(), serial, j, p));
+                            p
+                        })
+                };
+                let proxy = Proxy {
+                    body,
+                    layer,
+                    pose,
+                    shape: shape.tilted(pose.tilt),
+                    target: None,
+                };
+                order.watch(p.index, proxy, owner.clone(), serial);
+            }
+        }
+        for i in (0..order.extra.len()).rev() {
+            if !order.seen(order.extra[i].3.index) {
+                self.places.stack.free.push(order.extra.swap_remove(i).3);
+            }
+        }
+        order.step();
+        self.places.stack.order = order;
+    }
+}

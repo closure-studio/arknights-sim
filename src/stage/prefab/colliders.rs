@@ -1,5 +1,6 @@
 //! Immutable part of the pooled physics objects. `Hierarchy` already follows Transform and component order.
 use super::{AssetKind, Graph, Hierarchy, Kind, Result, common::short, modes};
+use crate::engine::Shape;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -15,6 +16,9 @@ pub(crate) struct Node {
     pub parent: Option<usize>,
     pub end: usize,
     pub active: bool,
+    pub layer: i32,
+    /// A rigidbody below the unit root, including one on a skill or module.
+    pub body: Option<i64>,
     pub colliders: Vec<(i64, Collider, bool)>,
 }
 
@@ -31,6 +35,7 @@ pub(crate) struct Tree {
     pub auras: Vec<usize>,
     pub lite: Vec<i64>,
     pub boxes: Vec<i64>,
+    pub shot_shapes: BTreeMap<i64, Shape>,
 }
 
 #[test]
@@ -70,6 +75,22 @@ impl Tree {
             preload,
             ..Self::default()
         };
+        let mut bodies = vec![None; h.nodes.len()];
+        for c in h.components.values() {
+            if let Kind::Rigidbody2D(r) = &c.kind {
+                let root = c.owner == 0
+                    && matches!(
+                        kind,
+                        AssetKind::Character | AssetKind::Token | AssetKind::Enemy
+                    );
+                bodies[c.owner] = Some(((!root).then_some(c.id), r.simulated));
+            }
+        }
+        for i in 1..bodies.len() {
+            if bodies[i].is_none() {
+                bodies[i] = h.nodes[i].parent.and_then(|p| bodies[p]);
+            }
+        }
         let mut nodes: Vec<_> = h
             .nodes
             .iter()
@@ -78,6 +99,8 @@ impl Tree {
                 parent: n.parent,
                 end: i + 1,
                 active: n.active,
+                layer: n.layer,
+                body: bodies[i].and_then(|b| b.0),
                 colliders: vec![],
             })
             .collect();
@@ -108,13 +131,21 @@ impl Tree {
                     continue;
                 }
             };
-            let simulated = h.chain(c.owner).find_map(|n| {
-                h.components.values().find_map(|r| match &r.kind {
-                    Kind::Rigidbody2D(body) if r.owner == n => Some(body.simulated),
-                    _ => None,
-                })
-            });
-            if simulated != Some(false) {
+            if bodies[c.owner].is_none_or(|(_, simulated)| simulated) {
+                if kind == AssetKind::Projectile {
+                    let mut at = (0., 0.);
+                    let mut scale = 1.;
+                    for n in h.chain(c.owner).take_while(|&n| n != 0) {
+                        let node = &h.nodes[n];
+                        let s = f32::from_bits(node.scale[0]);
+                        at.0 = at.0 * s + f32::from_bits(node.position[0]);
+                        at.1 = at.1 * s + f32::from_bits(node.position[1]);
+                        scale *= s;
+                    }
+                    if let Some(own) = super::search::shape(c, at, scale, true) {
+                        tree.shot_shapes.insert(c.id, own);
+                    }
+                }
                 nodes[c.owner]
                     .colliders
                     .push((c.id, shape, c.data.flag("m_Enabled")? != 0));
