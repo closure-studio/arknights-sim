@@ -117,21 +117,26 @@ fn a_funnel_hits_the_same_enemy_harder_each_time() {
     }
 }
 
-/// `Funnel_s2` of its second skill launches from SPECIAL_2, which 26B4728 takes from the skeleton: (0.594, 3.713).
-#[test]
-fn a_bake_record_has_more_mount_points_than_the_first_special_ones() {
-    let mut b = posted("char_4054_malist", 2, 1, ((4, 5), 3));
+/// Where this operator, facing left, has its SPECIAL_2.
+fn special(character: &str, phase: usize, skill: i32) -> [f32; 2] {
+    let mut b = posted(character, phase, skill, ((4, 5), 3));
     while b.operators().next().is_none() {
         frames(&mut b, 1);
     }
     frames(&mut b, 30);
     let id = b.operators().next().unwrap().0;
-    let ([x, y, _], at) = (
-        b.root_position(id),
-        b.mount_point(id, crate::entity::MountKind(8)),
-    );
-    // Facing left, as the recording 130-r3.17 has the first point of its flight at F3058.
-    near(&[at[0] - x, at[1] - y], &[-0.161, 0.679]);
+    let at = b.mount_point(id, crate::entity::MountKind(8));
+    let [x, y, _] = b.root_position(id);
+    [at[0] - x, at[1] - y]
+}
+
+#[test]
+fn a_bake_record_has_more_mount_points_than_the_first_special_ones() {
+    // `Funnel_s2` of its second skill launches from there, 26A57EC. The recording 130-r3.17 has the first point of its
+    // flight at F3059.
+    near(&special("char_4054_malist", 2, 1), &[-0.161, 0.679]);
+    // 2706B3C: this one hangs on the node of the animator, which neither turns nor shrinks as the faces do.
+    near(&special("char_4027_heyak", 0, 0)[..1], &[-1.]);
 }
 
 fn with_trait(shipped: &Shipped, character: &str) -> (BattleController, InstanceId, InstanceId) {

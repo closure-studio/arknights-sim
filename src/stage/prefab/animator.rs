@@ -124,14 +124,36 @@ pub(super) struct Spine {
     pub bare: Vec<MountKind>,
 }
 
-/// The points of GetMountPoint (26B45C0, 26A5630) that a bake record has beside the foot, on a SingleSpineAnimator
-/// and in each face of another animator.
-const POINTS: [(u8, &str, &str); 5] = [
+/// The points of GetMountPoint (26B45C0, 26A5630) that a bake record has beside the foot, on a SingleSpineAnimator,
+/// whose last one is SPECIAL_15 (26B462C), and in each face of another animator.
+const POINTS: [(u8, &str, &str); 27] = [
     (1, "_hitTransform", "hitTransform"),
     (2, "_muzzleTransform", "muzzlaTransform"),
     (3, "_headTransform", "headTransform"),
     (5, "_specialPoint0", "specialPoint0"),
     (6, "_specialPoint1", "specialPoint1"),
+    (8, "_specialPoint2", "specialPoint2"),
+    (9, "_specialPoint3", "specialPoint3"),
+    (10, "_specialPoint4", "specialPoint4"),
+    (11, "_specialPoint5", "specialPoint5"),
+    (12, "_specialPoint6", "specialPoint6"),
+    (13, "_specialPoint7", "specialPoint7"),
+    (14, "_specialPoint8", "specialPoint8"),
+    (15, "_specialPoint9", "specialPoint9"),
+    (16, "_specialPoint10", "specialPoint10"),
+    (17, "_specialPoint11", "specialPoint11"),
+    (18, "_specialPoint12", "specialPoint12"),
+    (19, "_specialPoint13", "specialPoint13"),
+    (20, "_specialPoint14", "specialPoint14"),
+    (21, "_specialPoint15", "specialPoint15"),
+    (22, "_specialPoint16", "specialPoint16"),
+    (23, "_specialPoint17", "specialPoint17"),
+    (24, "_specialPoint18", "specialPoint18"),
+    (25, "_specialPoint19", "specialPoint19"),
+    (26, "_specialPoint20", "specialPoint20"),
+    (27, "_specialPoint21", "specialPoint21"),
+    (28, "_specialPoint22", "specialPoint22"),
+    (29, "_specialPoint23", "specialPoint23"),
 ];
 
 /// The skeleton of a face, by its component, and the nodes of [`POINTS`].
@@ -146,7 +168,8 @@ pub(super) fn faces(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Che
         let rule = Data("require one of this prefab");
         let own = read(d, skeleton)?.ok_or_else(|| f.reject(skeleton, rule))?;
         let mut points = [None; POINTS.len()];
-        for (point, (_, own, each)) in points.iter_mut().zip(POINTS) {
+        let count = if single { 19 } else { POINTS.len() };
+        for (point, (_, own, each)) in points.iter_mut().zip(POINTS).take(count) {
             let node = read(d, if single { own } else { each })?;
             *point = node.and_then(|k| h.components.get(&k)).map(|c| c.owner);
         }
