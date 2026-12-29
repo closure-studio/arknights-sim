@@ -706,7 +706,13 @@ impl BattleController {
         id: InstanceId,
         range: &Range,
     ) -> [f32; 3] {
-        let [x, y, z] = self.root_position(id);
+        let mut at = self.root_position(id);
+        if self.is_enemy(id) {
+            at = self
+                .places
+                .range_root(id, range.path(), self.unit(id).direction, at);
+        }
+        let [x, y, z] = at;
         let d = self.range_direction(range);
         let (frame, dz) = range.frame(d);
         let (dx, dy) = turned_up(frame.origin, (4 - d) % 4);

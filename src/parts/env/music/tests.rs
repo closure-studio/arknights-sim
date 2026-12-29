@@ -194,7 +194,31 @@ fn portals_open_one_after_another() {
     }
     assert_eq!(open(&b), [0, 0]);
     b.emit(BattleEvent::GameStart, None, Arg::Nothing);
+    assert_eq!(open(&b), [0, 0]);
+    b.emit(BattleEvent::Playing, None, Arg::Nothing);
     assert_eq!(open(&b), at);
+}
+
+#[test]
+fn first_portal_opens_after_the_wave_and_playing() {
+    use super::super::tests::DATA;
+    use crate::stage::{Run, prefab::shipped::LEVEL_INPUTS};
+    use crate::trace::Event;
+    let run = Run::load(&DATA, "act29side_08", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = B::new(0);
+    b.record_trace();
+    b.start_game(run.into());
+    let trace = b.take_trace().unwrap();
+    let mut rows = trace.iter().map(|r| &r.event);
+    assert!(rows.any(|e| matches!(
+        e,
+        Event::Wave {
+            completed: 0,
+            state: 0
+        }
+    )));
+    assert!(rows.any(|e| matches!(e, Event::State { from: 1, to: 2, .. })));
+    assert!(rows.any(|e| matches!(e, Event::BuffNew {key, ..} if key == OPEN)));
 }
 
 #[test]

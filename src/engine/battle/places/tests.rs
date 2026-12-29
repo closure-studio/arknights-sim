@@ -154,6 +154,51 @@ fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
 }
 
 #[test]
+fn a_push_leaves_a_static_child_in_place_and_recycling_keeps_its_offset() {
+    use super::super::{Reason, push_tests::FORCES};
+    use crate::engine::{BattleController, InstanceId, scheduler::MAIN};
+    const KEY: &str = "enemy_1209_sfden";
+    let aura = |b: &BattleController, id: InstanceId| {
+        b.unit(id)
+            .attached
+            .iter()
+            .find_map(|a| b.ability(a).collider.clone())
+    };
+    let mut b = start(load("act15side_08", &[]));
+    advance_until(&mut b, |b| find(b, KEY).is_some());
+    let id = find(&b, KEY).unwrap();
+    advance_until(&mut b, |b| aura(b, id).is_some());
+    let range = aura(&b, id).unwrap();
+    let object = b.unit(id).object;
+    b.set_position(id, (2., 6.));
+    assert!(b.range_holds(&range, (2., 6.)));
+    let mut other = b.clone();
+    b.knock_back(id, (1., 0.), FORCES[4], true);
+    for _ in 0..20 {
+        b.simulate_physics(b.delta_play_time());
+    }
+    let at = b.enemy(id).map_position();
+    assert!(at.0 > 4.5, "{at:?}");
+    assert!(b.range_holds(&range, (2., 6.)));
+    assert!(!b.range_holds(&range, at));
+    other.set_position(id, at);
+    assert!(other.range_holds(&range, at));
+
+    b.finish_me(id, Reason::Other);
+    advance_until(&mut b, |b| b.instance_uid(id) == 0);
+    let route = b.stage().routes.level[3].clone();
+    let next = b
+        .spawn_enemy(MAIN, KEY, route, false, Default::default())
+        .unwrap();
+    assert_eq!(b.unit(next).object, object);
+    advance_until(&mut b, |b| aura(b, next).is_some());
+    let range = aura(&b, next).unwrap();
+    b.set_position(next, (at.0 + 1., 6.));
+    assert!(b.range_holds(&range, (3., 6.)));
+    assert!(!b.range_holds(&range, b.enemy(next).map_position()));
+}
+
+#[test]
 fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
     let tree = crate::stage::prefab::colliders::enemy_tree("enemy_1236_bouncy");
     let mut b = start(load("main_00-01", &[]));
@@ -423,6 +468,34 @@ fn death_returns_the_enemy_skill_circles_in_priority_order_before_recycle() {
     b.suicide(id, false, true);
     assert!(b.places.root(id).is_some());
     assert!(b.places.stack.free.ends_with(&circles.concat()));
+}
+
+#[test]
+fn a_child_selector_loads_its_boxes_after_the_aura_collects_colliders() {
+    let mut setup = input(&[("char_101_sora", 30, (3, 2), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 80, 0, 7);
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 60);
+    let id = only(&b);
+    let [default, skill] = [0, 1].map(|i| b.unit(id).modes[i].attack.clone().unwrap());
+    let selector = b.ability_selector(&skill).unwrap();
+    let range = b.selector(&selector).range.clone().unwrap();
+    assert!(b.range_shapes(&range).is_empty());
+
+    // Default has already run in previews; the other mode has never attached.
+    let path = b.ability(&default).path.into();
+    assert_eq!(b.places.colliders(id, path).len(), 3);
+    assert!(b.switch_ability_mode(id, 1, false, false, false));
+    assert!(b.places.colliders(id, path).is_empty());
+    let path = b.ability(&skill).path.into();
+    let boxes = b.places.colliders(id, path);
+    assert!(!boxes.is_empty());
+    assert_eq!(boxes.len(), b.range_shapes(&range).len());
+    b.detach_ability(&skill);
+    assert_eq!(b.places.colliders(id, path), boxes);
 }
 
 #[test]

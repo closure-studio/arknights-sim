@@ -211,7 +211,9 @@ fn lisa_heal_aura_uses_the_two_boxes_of_its_child_selector() {
             b.unit(target).get(Attribute::HpRecovery) > Fp::default(),
             inside
         );
-        assert_eq!(heal.collider.as_ref(), Some(range));
+        let own = heal.collider.as_ref().unwrap();
+        assert_ne!(own, range);
+        assert!(b.range_shapes(own).is_empty());
         assert_eq!(b.grid_range(range).solid(), None);
         assert!(b.switch_ability_mode(source, 0, true, false, false));
         assert_eq!(heals(&b), 0);
@@ -240,12 +242,19 @@ fn an_aura_has_the_radius_that_its_selector_gives_to_the_child_circle() {
     let aura = aura.clone();
     let selector = b.ability(&aura).selector.clone().unwrap();
     assert_eq!(b.ability(&aura).collider, b.selector(&selector).range);
-    // The first enemies of the stage pass at a distance of one tile, which 0.4 would never meet.
-    let mut met = false;
-    for _ in 0..700 {
+    // The first enemies of the stage pass at a distance of one tile, which 0.4 would never meet. The device itself
+    // is inside all the time.
+    let own = b.instance_uid(device);
+    let met = (0..700).any(|_| {
         b.on_tick(|_, _| {});
-        met |= !b.aura_rows(device).is_empty();
-    }
+        let rows = b.aura_rows(device);
+        rows.iter().any(|row| {
+            let crate::trace::Event::AuraEnd { targets, .. } = row else {
+                return false;
+            };
+            targets.iter().any(|&(uid, _)| uid != own)
+        })
+    });
     assert!(met);
 }
 

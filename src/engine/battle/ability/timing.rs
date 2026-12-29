@@ -233,7 +233,11 @@ impl AbilityClass for Animated {
     }
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId, dummy: bool) {
         let value = match &self.clock {
-            Clock::Animation => b.clip_time(id, &self.keys[0]).map(|(length, _)| length),
+            // 306B258 hands `_cooldown` itself to the animator, which writes 0 for a key that it does not play.
+            Clock::Animation => Some(
+                b.clip_time(id, &self.keys[0])
+                    .map_or(0., |(length, _)| length),
+            ),
             Clock::Board(key) => b.board(Some(&b.ability(a).board)).number(key),
             _ => None,
         };

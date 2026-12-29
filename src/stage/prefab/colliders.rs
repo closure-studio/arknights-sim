@@ -32,6 +32,8 @@ pub(crate) enum Rest {
 #[derive(Debug, Default)]
 pub(crate) struct Tree {
     pub rest: Vec<(Option<i64>, Rest)>,
+    /// Simulated static nodes below a movable root, and whether their parent turns.
+    pub static_children: Vec<(usize, bool)>,
     pub key: Arc<str>,
     pub preload: u8,
     pub nodes: Vec<Node>,
@@ -124,6 +126,16 @@ impl Tree {
                     );
                 let id = (!root).then_some(c.id);
                 bodies[c.owner] = Some((id, r.simulated));
+                if r.kind == 2
+                    && r.simulated
+                    && matches!(kind, AssetKind::Enemy | AssetKind::DynamicAbility)
+                    && !root
+                {
+                    let turns = h.nodes[c.owner]
+                        .parent
+                        .is_some_and(|p| super::search::fixture_placement(h, p).0);
+                    tree.static_children.push((c.owner, turns));
+                }
                 // 57DCD8; DoAttach 30701B8 sets an aura's own moving body to NeverSleep.
                 let aura = h
                     .components

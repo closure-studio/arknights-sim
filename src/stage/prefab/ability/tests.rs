@@ -80,6 +80,7 @@ fn shipped_component_readers() {
             "rogue_2_attack_speed_up[life_point]",
             164623443379256591,
         ),
+        ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "AroundTargetRangedAttack",

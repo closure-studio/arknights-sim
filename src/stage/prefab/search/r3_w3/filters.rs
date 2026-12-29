@@ -248,6 +248,33 @@ fn shrknt_searches_at_the_input_but_checks_roots_at_the_parent_transform() {
 }
 
 #[test]
+fn shrknt_retains_the_current_tile_limit_until_reset() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_10047_shrknt",
+        4321907944691585156,
+    );
+    let initial = b.selector(&s).given.most;
+    let mut board = crate::engine::Blackboard::default();
+    board.put("max_cnt", crate::engine::BlackboardValue::Number(7.));
+    assert_ne!(initial, 7);
+    b.read_selector_board(&s, &board);
+    assert_eq!(b.selector(&s).given.most, 7);
+    b.read_selector_board(&s, &Default::default());
+    assert_eq!(b.selector(&s).given.most, 7);
+    b.reset_selector(&s, &targeting(), None);
+    assert_eq!(b.selector(&s).given.most, initial);
+    // Reset without SetData takes the ability's board, not the last one handed to the selector.
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let target = b.targeting(&attack);
+    b.read_selector_board(&s, &board);
+    b.bind_selector(&s, &target, None);
+    assert_eq!(b.selector(&s).given.most, initial);
+}
+
+#[test]
 fn shrknt_can_keep_two_targets_on_the_same_tile() {
     let (b, owner, a, _) = crowd();
     let here = b.grid(a);
@@ -348,7 +375,8 @@ fn nhtank_refunds_a_target_death_but_not_an_interrupted_precast() {
     let i = b.find_enemy_skill(id, "PollutedRangedAtk", true).unwrap();
     let skill = &b.enemy(id).skills[i];
     let behaviour = skill.spec.behaviours[0].clone();
-    assert!(b.at_precast(&skill.ability));
+    let ability = skill.ability.clone();
+    assert!(b.at_precast(&ability));
     let cost = skill.spec.cost;
     assert!(cost > 0);
     b.clear_sp(id, true);
@@ -361,6 +389,29 @@ fn nhtank_refunds_a_target_death_but_not_an_interrupted_precast() {
         behaviour.cast_finish(&mut b, id, i, reason);
         assert_eq!(b.unit(id).sp.value(), Fp::from(expected));
     }
+    let off = Shipped::sample(
+        "enemy/enemy_1272_nhtank",
+        &[("_recoverSpIfNoTarget", json!(0))],
+        |_, _, h| {
+            let d = &h.components[&h.ids[&5120164570704560653]].data;
+            let read = crate::parts::find(
+                crate::parts::ENEMY_SKILL_BEHAVIOURS,
+                "RecoverSpForEnemySkill",
+            )
+            .unwrap();
+            Faults::read(|f| read(&mut super::super::super::Raw(f, d))).unwrap()
+        },
+    );
+    off.cast_finish(&mut b, id, i, FinishReason::TargetDead);
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+    b.unit_mut(id).sp.set(Fp::from(cost));
+    b.reset_cooldown(&ability, false);
+    assert!(b.trigger_enemy_skill(id, i, Some(id), false));
+    assert!(b.affecting(&ability));
+    assert!(!b.at_precast(&ability));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+    assert!(b.finish_cast(&ability, FinishReason::TargetDead, false));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
 }
 
 #[test]

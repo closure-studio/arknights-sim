@@ -154,9 +154,38 @@ impl BattleController {
                 .mode_selector(id)
                 .is_some_and(|s| self.selector_contains(&s, at, true));
         }
-        u.modes[u.mode]
-            .trigger
-            .as_ref()
+        if let Some(trigger) = &u.modes[u.mode].trigger {
+            return self.trigger_contains(trigger, at);
+        }
+        // 2B5BD68: only the character's range can fall back to its skill, not attackRangeTiles.
+        if !self.is_character(id) || !self.has_skill(id) {
+            return false;
+        }
+        let skill = self.skill(id);
+        if skill.state.hide_range {
+            return false;
+        }
+        // 2A62300 / 2A55B90: an explicit display precedes the range ID gate and trigger.
+        if let Some(display) = skill.display.filter(|_| !skill.fields.use_base_range) {
+            return self.point_in_range(&u.ranges[display.0], at, false);
+        }
+        if !skill.fields.force_show_range && skill.ranges.skill.as_deref().is_none_or(str::is_empty)
+        {
+            return false;
+        }
+        if let Some(trigger) = skill.trigger.filter(|_| !skill.fields.use_base_range) {
+            return self.trigger_contains(&u.triggers[trigger.0], at);
+        }
+        if let Some(selector) = self.ability_selector(&self.main_skill(id)) {
+            return self.selector_contains(&selector, at, false);
+        }
+        let index = usize::try_from(skill.ranges.index).unwrap_or(u.default_mode);
+        if let Some(key) = u.combat.modes.get(index).and_then(|mode| mode.display) {
+            return inside(key);
+        }
+        u.modes
+            .get(index)
+            .and_then(|m| m.trigger.as_ref())
             .is_some_and(|t| self.trigger_contains(t, at))
     }
 

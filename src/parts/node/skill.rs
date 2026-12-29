@@ -15,6 +15,7 @@ struct Node(ActionTargetType, Action);
 enum Action {
     Free(bool),
     Manual(bool),
+    HideRange(bool),
     Range(i32),
     Pending,
     Overload,
@@ -69,6 +70,7 @@ readers! {
     };
     free(n,"_targetType")=>Action::Free(n.bool("_noSp")?);
     manual(n,"_targetType")=>Action::Manual(n.bool("_value")?);
+    hide_range(n,"_target")=>Action::HideRange(n.bool("_hide")?);
     range(n,"_targetType")=>Action::Range(n.int("_mode")?);
     duration(n,"_targetType")=>{
         let field=n.get("_checkTypes")?;
@@ -190,6 +192,7 @@ impl ActionNode for Node {
                     }
                 }
             }
+            Action::HideRange(_) if !b.is_character(id) => return false,
             _ if !b.has_skill(id) => return false,
             Action::Duration(types) => return types.contains(&b.skill(id).duration_type),
             Action::Pending => b.skill_mut(id).state.pending_appear = true,
@@ -198,6 +201,12 @@ impl ActionNode for Node {
             // 32AD8B0: only a cast skill has the manual-only latch.
             Action::Manual(_) if !b.skill(id).fields.cast => return false,
             Action::Manual(value) => b.skill_mut(id).state.manual_only = *value,
+            // 3366CA4: skills other than CastSkill also succeed, without a write.
+            Action::HideRange(hide) => {
+                if b.skill(id).fields.cast {
+                    b.skill_mut(id).state.hide_range = *hide;
+                }
+            }
             Action::Overload => return b.force_overload(id),
             Action::Trigger(check) => {
                 return (!check || b.skill_cast_check(id)) && b.op_trig_skill(id, true, false);

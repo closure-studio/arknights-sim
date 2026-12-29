@@ -53,6 +53,10 @@
       408082,
       "0fa5bbe5f8fb71209b66724273d1f033cb735a09459c714c654b6cae073ea678"
     ],
+    "battle/prefabs/effects/chen3.9b1576.ab": [
+      991996,
+      "2295855845a1468add2478a2cc7dd79bc5624343ad590b23470e65c21d8f434e"
+    ],
     "battle/prefabs/effects/chilc.d83e82.ab": [
       181862,
       "f95a0578c70eec9cea027b9aade215c95fb565d3ca665906910de33cbfd97a4e"
@@ -578,6 +582,13 @@
       ],
       "children": []
     },
+    "ascln_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/ascln.5be38d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "battery_buff_01_hit": {
       "bundle": "battle/prefabs/effects/battery.4aa963.ab",
       "scripts": [
@@ -632,6 +643,21 @@
       "bundle": "battle/prefabs/effects/char.2c5b09.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "chen3_Shield_buff_02": {
+      "bundle": "battle/prefabs/effects/chen3.9b1576.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "chen3_buff_start_01": {
+      "bundle": "battle/prefabs/effects/chen3.9b1576.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVRotation"
       ],
       "children": []
     },
@@ -1146,6 +1172,24 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_cjgost_buff_05": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "enemy_cjstel_buff_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FxUVRotation"
       ],
       "children": []
     },
@@ -2665,6 +2709,14 @@
       "scripts": [
         "ParticleEffect",
         "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "enemy_yhhshp_skill_01_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_14.b78a07.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
       ],
       "children": []
     },

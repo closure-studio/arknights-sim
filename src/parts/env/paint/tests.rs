@@ -56,6 +56,16 @@ fn turns(b: &mut B, at: Grid) -> u32 {
         .unwrap()
 }
 
+#[test]
+fn initial_paint_waits_for_playing() {
+    let (mut b, _, _) = painted(&[("init_ally_tiles", V::String("(3,5)".into()))]);
+    b.change_color(HERE, None);
+    b.emit(BattleEvent::GameStart, None, Arg::Nothing);
+    assert_eq!(color(&b, HERE), None);
+    b.emit(BattleEvent::Playing, None, Arg::Nothing);
+    assert_eq!(color(&b, HERE), ALLY);
+}
+
 /// 28256E4, 2825A30, 2829964 and 2824088: a tile without a color takes one at once, any other the next time that it
 /// looks, and it loses it after its duration. Whoever stands on it has what its color gives.
 #[test]

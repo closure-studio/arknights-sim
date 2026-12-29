@@ -17,9 +17,15 @@ fn duruin_checks_the_snapshot_grid_distance_at_finish() {
     let target = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
     let (x, y) = b.grid(source).center();
     let mut s = b.snapshot();
+    b.enemy_mut(target).place((x + 1., y));
     s.source = Some(source);
+    s.target = None;
     assert!(!b.run_actions(list, None, BUFF, &mut s));
+    s.source = None;
     s.target = Some(target);
+    assert!(!b.run_actions(list, None, BUFF, &mut s));
+    s.source = Some(source);
+    assert!(b.run_actions(list, None, BUFF, &mut s));
     for (dx, dy, want) in [
         (0., 0., false),
         (1., 0., true),
