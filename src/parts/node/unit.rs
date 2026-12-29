@@ -1245,26 +1245,37 @@ impl ActionNode for ClearCharacterSp {
     }
 }
 
-/// SpShowBuff 31C03B4. It has no effect in a battle: it only chooses what the interface shows. Whom it
-/// means still decides whether the nodes after it run.
+/// SpShowBuff 31C03B4. CheckCharSkillAffecting also reads this display state.
 #[derive(Debug)]
 struct SpShowBuff {
     target: ActionTargetType,
+    key: Option<String>,
+    countdown: Option<bool>,
 }
 
 pub(in crate::parts) fn sp_show_buff(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let shows = &[
-        "_spShowBuffKey",
-        "_isSelf",
-        "_isSkillCountDown",
-        "_advancedShowType",
-    ];
-    node.ignore(Unused::Battle, shows);
-    let target = target(node, "_targetType")?;
-    Ok(Box::new(SpShowBuff { target }))
+    let key = if node.bool("_isSelf")? {
+        node.ignore(Unused::Native, &["_spShowBuffKey"]);
+        None
+    } else {
+        Some(super::optional_key(node, "_spShowBuffKey")?.unwrap_or_default())
+    };
+    let countdown = match node.string("_advancedShowType")? {
+        "NONE" => Some(node.bool("_isSkillCountDown")?),
+        "USE_BLACKBOARD_DELTA_AS_RATIO" | "USE_BLACKBOARD_DELTA_AS_ADDTION" => {
+            node.ignore(Unused::Native, &["_isSkillCountDown"]);
+            None
+        }
+        _ => return Err(node.reject("_advancedShowType", Data("require an SP display mode"))),
+    };
+    Ok(Box::new(SpShowBuff {
+        target: target(node, "_targetType")?,
+        key,
+        countdown,
+    }))
 }
 
 impl ActionNode for SpShowBuff {
@@ -1279,7 +1290,20 @@ impl ActionNode for SpShowBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        battle.action_target(snapshot, self.target).is_some()
+        let Some(id) = battle
+            .action_target(snapshot, self.target)
+            .filter(|&id| battle.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        let buff = match &self.key {
+            Some(key) => battle
+                .enabled_buffs(id, key, crate::engine::By::Anyone)
+                .next(),
+            None => snapshot.buff,
+        };
+        battle.set_sp_showed_buff(id, buff, self.countdown);
+        true
     }
 }
 

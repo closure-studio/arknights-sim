@@ -31,6 +31,7 @@ struct Grants {
 #[derive(Clone)]
 struct Cell {
     uid: u32,
+    z: f32,
     own: States,
     listeners: Vec<Handler>,
     checks: Vec<Handler>,
@@ -50,8 +51,10 @@ fn change(list: &mut Vec<Handler>, h: &Handler, add: bool) {
 impl B {
     pub(super) fn init_cells(&mut self) {
         self.terrain = Tiles::default();
+        let high = self.game().unwrap().run.highland;
         for (i, g) in self.all_tiles().enumerate() {
             let t = self.tile(g);
+            let z = if t.highland { -high } else { 0. };
             let current = t
                 .terrain
                 .as_ref()
@@ -63,6 +66,7 @@ impl B {
                 g,
                 Cell {
                     uid: i as u32 + 1,
+                    z,
                     own: States::default(),
                     listeners: vec![],
                     checks: vec![],
@@ -76,7 +80,13 @@ impl B {
         }
         for g in self.all_tiles() {
             self.tile_parts(g, |part, b| part.init(b, g));
+            // 2999208 fixes the transform after ImportInit, before any token overwrites.
+            self.live(g).z -= self.tile(g).height;
         }
+    }
+    pub(crate) fn tile_point(&self, g: Grid) -> [f32; 3] {
+        let (x, y) = g.center();
+        [x, y, self.terrain.cells.get(&g).map_or(0., |cell| cell.z)]
     }
     /// Tile.Init 2986AB8 / CompareTo 2995B94: option edits do not recreate the tile.
     pub(crate) fn tile_uid(&self, g: Grid) -> u32 {

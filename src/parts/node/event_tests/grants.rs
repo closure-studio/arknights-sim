@@ -57,6 +57,46 @@ fn yukari_can_give_levitate_from_a_shot_without_a_parent_buff() {
 }
 
 #[test]
+fn ltniak_gives_the_last_registered_operator_the_first_hit() {
+    use crate::trace::Event;
+    let key = "enemy_ltniak[AOE_dmg_s2]";
+    let hit = "enemy_ltniak[magic_dmg_s2]";
+    let loaded = templates(&[key, hit, "empty"], &Blackboard::default()).unwrap();
+    let list = loaded[key].lists[&BuffEvent::BuffStart].clone();
+    let (mut b, first, last) = edited_neighbours(|run| run.templates.extend(loaded));
+    // The second operator is still in its birth animation at frame 700.
+    for _ in 0..60 {
+        b.on_tick(|_, _| {});
+    }
+    let enemy = moving_enemy(&mut b);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, enemy, enemy));
+    let h = b.boards.insert(Blackboard::default());
+    let order = |b: &mut Battle| {
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s.clone()));
+        b.trace()
+            .unwrap()
+            .iter()
+            .filter_map(|row| match &row.event {
+                Event::BuffNew { uid, key, .. } if key == hit => Some(*uid),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(&mut b.clone()),
+        [b.instance_uid(last), b.instance_uid(first)]
+    );
+    b.unregister_unit(first);
+    let join: crate::engine::Listener = std::sync::Arc::new(move |b, _| b.register_unit(first));
+    b.unit_mut(last)
+        .events
+        .listen(crate::engine::UnitEvent::BuffStart, false, &join);
+    assert_eq!(order(&mut b), [b.instance_uid(last)]);
+    assert_eq!(b.tables().all().last(), Some(&first));
+}
+
+#[test]
 fn supctl_delivers_only_to_allies_in_the_sources_layer() {
     let key = "supctl_t_2[trigger]";
     let mut board = Blackboard::default();
