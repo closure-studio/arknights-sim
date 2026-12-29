@@ -25,6 +25,7 @@ enum Impact {
     Recovering(Target, Option<Element>),
     ElementDamage(Option<Element>),
     AttackType(Option<DamageType>),
+    Deadly(Target, DamageType),
     IgnoreSp,
     Hp(Target, Comparison, Fp),
     Share(u32),
@@ -170,6 +171,12 @@ fn damage_type(o: &mut Object<'_>) -> Result<DamageType> {
         Data("require a damage type"),
     )
 }
+pub(in crate::parts) fn deadly(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Deadly(
+        target(o, "_sourceType")?,
+        damage_type(o)?,
+    )))
+}
 pub(in crate::parts) fn check_damage(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let kind = if o.bool("_checkAttackInfo")? {
         Some(damage_type(o)?)
@@ -239,6 +246,27 @@ impl ActionNode for Impact {
                 m.is_element_damage() && (kind.is_none() || m.element == *kind)
             }
             // 32DC1B8: disabling the check does not switch it to the modifier.
+            // 322940C: no minimum damage or other steps of the regular damage calculation.
+            Self::Deadly(who, kind) => {
+                let Some(a) = super::unit::parent_ability(b, s) else {
+                    return false;
+                };
+                let Some(hit) = b.damage_node(&a) else {
+                    return false;
+                };
+                let targets = &b.ability(&a).cast.targets;
+                if targets.is_empty() || *kind != DamageType::Physical {
+                    return false;
+                }
+                let Some(source) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let damage = b.unit(source).atk() * b.hit_state(&hit).scale;
+                targets.iter().filter_map(|p| p.lock(b)).any(|id| {
+                    let unit = b.unit(id);
+                    damage - unit.get(crate::engine::Attribute::Def) >= unit.hp
+                })
+            }
             Self::AttackType(kind) => kind.is_none() || s.atk_info.damage == *kind,
             // 3276440: independent of cancellation.
             Self::IgnoreSp => m.ignore_for_sp,

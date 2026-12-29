@@ -23,6 +23,7 @@ enum Play {
 #[derive(Debug, Default)]
 pub(crate) struct Index {
     effects: BTreeMap<String, Option<Vec<Play>>>,
+    pub(crate) line_emitters: Option<BTreeSet<String>>,
     replace: BTreeMap<String, BTreeMap<String, String>>,
     whitelist: BTreeMap<String, Vec<String>>,
 }
@@ -33,7 +34,32 @@ impl Index {
             return Ok(None);
         }
         let value = log.json(&file)?;
-        Self::read(Field::root(log, &file, &value)).map(|v| Some(Arc::new(v)))
+        let mut index = Self::read(Field::root(log, &file, &value))?;
+        // Unlike the draw list, the export's component inventory distinguishes lines from particles.
+        let file = dir.join("sources.json");
+        if !matches!(file.try_exists(), Ok(false)) {
+            let value = log.json(&file)?;
+            let mut rows = Field::root(log, &file, &value)
+                .object()?
+                .get("effects")?
+                .object()?;
+            let mut lines = BTreeSet::new();
+            for (key, steps) in &index.effects {
+                if steps.is_none() {
+                    continue;
+                }
+                let mut row = rows.get(key)?.object()?;
+                if row
+                    .words("scripts")?
+                    .iter()
+                    .any(|name| name == "LineEffectEmitterDynamic")
+                {
+                    lines.insert(key.clone());
+                }
+            }
+            index.line_emitters = Some(lines);
+        }
+        Ok(Some(Arc::new(index)))
     }
     pub(crate) fn read(f: Field<'_>) -> Result<Self> {
         let mut root = f.clone().object()?;
