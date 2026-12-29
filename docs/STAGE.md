@@ -1262,7 +1262,7 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `create` uid key extra:b route x:f y:f | CreateEnemy 26DDA00 返回 |
 | `spawn` C | _DoSpawn 的 MoveNext 2A3C808 返回 true |
 | `ledger` C | _OnEnemyRecycled 2A36DDC 返回 |
-| `modify` uid source target_type damage_type amount real applied:b reason | ApplyModifier 27A9F3C 返回，每次调用都写。uid 是目标，费用等不属于单位的改变为 0 |
+| `modify` uid source target_type damage_type amount real applied:b reason | ApplyModifier 27A9F3C 返回，每次调用都写。uid 是目标 |
 | `hp`、`sp`、`es` uid before after | SetHpInternal 27BD378、DoSetSpInternal 27BDD18、SetEsInternal 27B2E28 返回，只在改变时 |
 | `ep` uid element before after | SetEpInternal 27BDFF4 返回，只在改变时 |
 | `hp_zero` uid no_source:b skip_reborn:b | Unit.OnHpZero 2BD05B0 入口 |
