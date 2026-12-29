@@ -1193,6 +1193,15 @@
       ],
       "children": []
     },
+    "enemy_cjtaot_buff_04": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
     "enemy_cnvbln_hit_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_2.1042c4.ab",
       "scripts": [
