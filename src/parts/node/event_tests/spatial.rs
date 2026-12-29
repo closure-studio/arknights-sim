@@ -206,7 +206,9 @@ fn dupilr_uses_the_shot_position_before_the_modifier_and_event_sources() {
 #[test]
 fn mhkryk_uses_the_face_sign_and_flash_offsets_the_attackers_column() {
     let name = "CheckIfSourceGridPosFaceTargetGridPos";
-    let front = node("enemy_mhkryk_weakness", name, "_faceType");
+    let events = &template("enemy_mhkryk_weakness")["eventToActions"];
+    let front = checked_node(events["ON_TAKE_DAMAGE"][0].clone(), "_faceType");
+    let back = checked_node(events["ON_APPLIED_MODIFIER"][1].clone(), "_faceIfSameCol");
     let flash = node("trap_mhflsb_flash", name, "_faceIfSameCol");
     let (mut b, id, _, mut s) = owner();
     let e = moving_enemy(&mut b);
@@ -222,6 +224,7 @@ fn mhkryk_uses_the_face_sign_and_flash_offsets_the_attackers_column() {
     for (dx, want) in [(-1., true), (0., false), (1., false)] {
         b.set_position(e, (x + dx, y + 1.));
         assert_eq!(b.run_actions(&front, None, BUFF, &mut s), want);
+        assert_eq!(b.run_actions(&back, None, BUFF, &mut s), !want);
     }
     for (dir, want) in [((1., 0.), true), ((0., 1.), false)] {
         b.face_to(id, dir, true, false);

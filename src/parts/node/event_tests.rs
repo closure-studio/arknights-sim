@@ -53,7 +53,9 @@ fn load(nodes: Value) -> Result<ActionList, LoadError> {
     })
 }
 fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
-    let mut real = row(key, name);
+    checked_node(row(key, name), bad_field)
+}
+fn checked_node(mut real: Value, bad_field: &str) -> ActionList {
     let list = load(json!([real])).unwrap();
     assert!(real.get(bad_field).is_some());
     real[bad_field] = json!({"invalid":true});

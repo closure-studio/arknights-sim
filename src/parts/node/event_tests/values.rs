@@ -214,7 +214,9 @@ pub(super) fn with_skill() -> (Battle, InstanceId, Snapshot) {
 fn takila_checks_whole_charges_and_updates_the_buff_ability() {
     let key = "takila_s_2_enhance_judge";
     let gate = node(key, "CompareCharSkillAvailableCnt", "_condType");
-    let modify = node(key, "ModifyAbilityBlackboard", "_isUpdateSelector");
+    let start = &template(key)["eventToActions"]["ON_BUFF_START"][0];
+    let modify = checked_node(start["_succeedNodes"][1].clone(), "_isUpdateSelector");
+    let ordinary = load(start["_failNodes"].clone()).unwrap();
     let (mut b, id, mut s) = with_skill();
     let a = s.ability.take().unwrap();
     let dest = b.ability(&a).board.clone();
@@ -226,7 +228,10 @@ fn takila_checks_whole_charges_and_updates_the_buff_ability() {
         b.unit_mut(id).sp.set(Fp::from_float(sp));
         assert_eq!(b.run_actions(&gate, h, BUFF, &mut s), expected);
     }
+    b.write(h, "duration", V::Number(12.));
     b.write(h, "enhance_duration", V::Number(30.));
+    assert!(b.run_actions(&ordinary, h, BUFF, &mut s));
+    assert_eq!(b.board(Some(&dest)).int("duration_plus"), Some(12));
     assert!(b.run_actions(&modify, h, BUFF, &mut s));
     assert_eq!(b.board(Some(&dest)).int("duration_plus"), Some(30));
     b.remove_board_key(&board, "enhance_duration");
