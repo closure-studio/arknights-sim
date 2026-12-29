@@ -268,6 +268,50 @@ impl ActionNode for TargetInRange {
 }
 
 #[derive(Debug)]
+struct Highlands(ActionTargetType, Area, Comparison, i32);
+
+pub(in crate::parts) fn highlands(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Highlands(
+        target(o, "m_sourceType")?,
+        Area::Tiles(o.word("_rangeId")?.unwrap_or_default()),
+        Comparison::read(o, "_condType")?,
+        o.int("_checkCnt")?,
+    )))
+}
+impl ActionNode for Highlands {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32EA414 sets the non-serialized height to HIGHLAND; 2AACC48 skips off-map cells.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(id), Some(_)) = (b.action_target(s, self.0), board) else {
+            return false;
+        };
+        let Some(Coverage::Tiles(tiles)) = self.1.resolve(b, id, board, None) else {
+            return false;
+        };
+        let n = tiles
+            .into_iter()
+            .filter(|&p| b.on_map(p) && b.tile(p).highland)
+            .count();
+        self.2.test(
+            Fp::from(n as i32),
+            Fp::from(b.board(board).int("cnt").unwrap_or(self.3)),
+        )
+    }
+}
+
+#[derive(Debug)]
 struct CharacterInRange {
     center: ActionTargetType,
     area: Area,

@@ -50,7 +50,9 @@ enum Condition {
     CharacterOrTokenOrTrap(Target),
     Family(i32),
     AbilityName(String, bool),
+    ValidTargets(Comparison),
     SpType(Target, i32),
+    Affecting(Target, bool, bool),
     TriggerCount(Target, bool, Comparison, i32),
     SkillIndex(Target, i32, bool),
     HasSp(Target, Comparison, String, i32),
@@ -352,6 +354,13 @@ pub(in crate::parts) fn character_or_token_or_trap(
     )?)))
 }
 
+pub(in crate::parts) fn valid_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ValidTargets(Comparison::read(
+        o,
+        "_condType",
+    )?)))
+}
+
 pub(in crate::parts) fn ability_name(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::AbilityName(
         o.string("_abilityName")?.into(),
@@ -383,6 +392,13 @@ pub(in crate::parts) fn sp_type(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
     Ok(Box::new(Condition::SpType(target(o, "_targetType")?, kind)))
 }
 
+pub(in crate::parts) fn affecting(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Affecting(
+        target(o, "_targetType")?,
+        o.bool("_checkTargetHost")?,
+        o.bool("_checkSpShowedBuff")?,
+    )))
+}
 pub(in crate::parts) fn trigger_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::TriggerCount(
         target(o, "_target")?,
@@ -821,6 +837,21 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id)),
             // 32CD918: searchName has already resolved the alias in the prefab reader.
+            // 3255744: count live entries in this cast, including duplicates.
+            Self::ValidTargets(cmp) => {
+                let Some(targets) = s
+                    .ability
+                    .as_ref()
+                    .and_then(|a| b.ability(a).locked_targets())
+                else {
+                    return false;
+                };
+                let n = targets
+                    .iter()
+                    .filter(|p| p.lock(b).is_some_and(|id| b.alive(id)))
+                    .count();
+                cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.))
+            }
             Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
                 let m = &b.ability(a).meta;
                 let actual = if *search { &m.name } else { &m.object_name };
@@ -830,6 +861,14 @@ impl ActionNode for Condition {
             Self::SpType(who, kind) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.unit(id).sp.kinds == *kind),
+            // 32EDCA8: the displayed buff belongs to the selected host, the countdown to the original target.
+            Self::Affecting(who, host, show) => b.operator(s, *who).is_some_and(|id| {
+                let selected = if *host { b.fetch_host(id) } else { Some(id) };
+                selected.is_some_and(|unit| {
+                    b.has_skill(unit) && b.skill_affecting(unit)
+                        || *show && b.has_sp_showed_buff(unit) && !b.unit(id).sp_countdown
+                })
+            }),
             // 32EF5C0: even a request for the current count falls back if the skill is absent.
             Self::TriggerCount(who, current, cmp, n) => b.operator(s, *who).is_some_and(|id| {
                 let count = if *current && b.has_skill(id) {
