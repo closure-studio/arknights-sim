@@ -50,6 +50,27 @@ fn an_attack_takes_its_scale_from_a_talent() {
     }
 }
 
+/// 314EE54: the same behaviour on a non-attack must leave the cast alone.
+#[test]
+fn a_talent_scale_ignores_a_non_attack() {
+    let (mut b, id, target) = both();
+    let attack = SHIPPED
+        .ability(Enemy, "enemy_1235_dsbskr", "MeleeAttack")
+        .unwrap();
+    let mut empty = SHIPPED
+        .ability(Enemy, "enemy_6013_smith", "EmptyActiveAbility")
+        .unwrap();
+    let spec = empty.specs.last_mut().unwrap();
+    spec.active = true;
+    spec.behaviours = attack.specs.last().unwrap().behaviours.clone();
+    assert!(!spec.behaviours.is_empty());
+    let a = b.make_abilities(id, &empty.specs).pop().unwrap();
+    b.give_ability(&a, id, &data(&[]));
+    b.attach_ability(&a, id, false);
+    cast(&mut b, &a, target);
+    assert!(b.damage_node(&a).is_none());
+}
+
 /// 3116DD4: char_302_glaze can stun an enemy that has left its range when the shot hits. No dice are thrown for one in
 /// it, or without a chance.
 #[test]
@@ -81,6 +102,31 @@ fn a_hit_outside_the_range_can_stun() {
     }
     let from = (Character, "char_302_glaze", "EmptyAbility");
     refusal(from, "GlazeTalentAbilityTrigger", "_timing", json!(0));
+}
+
+/// 3116ECC: skill one extends the attack, but not the talent's selector.
+#[test]
+fn glaze_rolls_for_a_hit_in_the_extension_of_skill_one() {
+    let mut b = posted("char_302_glaze", 2, 0, ((3, 2), 1));
+    while b.enemies().next().is_none() || b.operators().next().is_none() {
+        assert!(b.fixed_frame_cnt() < 3000);
+        frames(&mut b, 1);
+    }
+    let id = b.operators().next().unwrap().0;
+    let target = b.enemies().next().unwrap().0;
+    dummy(&mut b, target);
+    b.enemy_mut(target).place((6., 2.));
+    b.change_own_sp(id, Fp::from(100), true);
+    assert!(b.op_trig_skill(id, false, false));
+    let start = b.trace().unwrap().len();
+    for _ in 0..180 {
+        frames(&mut b, 1);
+        if !dealt(&b, id, target, start).is_empty() {
+            break;
+        }
+    }
+    assert_eq!(dealt(&b, id, target, start).len(), 1);
+    assert_eq!(take_rolls(&mut b, start), [0.25]);
 }
 
 /// 30BEDCC: char_137_brownb has one more buff for each attack on the same enemy, up to the most of the talent and of
@@ -219,11 +265,16 @@ fn a_buff_puts_another_clip_in_the_place_of_an_attack() {
         let (mut b, _, target) = two();
         let id = b.enemies().next().unwrap().0;
         b.unit_mut(id).clips = Shipped::clips(from.1);
+        b.overwrite_raw(id, Attribute::BaseAttackTime, Fp::from(1), true);
+        b.overwrite_raw(id, Attribute::AttackSpeed, Fp::from(200), true);
         give(&mut b, id, mark, vec![]);
         let a = attach_of(shipped, &mut b, id, from, &[]);
         cast(&mut b, &a, target);
         let play = b.unit(id).playback.as_ref().unwrap();
         assert_eq!(play.face.name.as_ref(), clip);
+        assert_eq!(play.speed, 2.);
+        frames(&mut b, 9);
+        assert_eq!(b.ability(&a).cast.spells, 1);
     }
     let hook = |clip| json!([["mark", "Attack", clip]]);
     refusal(from, class, "_hookSettings", hook(""));

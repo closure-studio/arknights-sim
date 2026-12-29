@@ -63,12 +63,12 @@ pub(crate) trait TriggerClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe 
     }
     /// Search (slot 13). Whether it says yes and whether it has a target are not the same.
     fn search(&self, battle: &mut BattleController, own: &TriggerRef, force: bool) -> bool;
-    /// Reset (slot 12) of its selector, with SetData (slot 11) before it.
+    /// Reset (slot 12) binds the selector without assigning its board.
     fn reset(&self, battle: &mut BattleController, own: &TriggerRef, ability: &Targeting) {
         if let Some(selector) = battle.trigger(own).selector.clone() {
             // 2B47FB0 gives its Validator, that of a TileTrigger none (2B4AF84).
             let extra = self.extends().then(|| own.clone());
-            battle.reset_selector(&selector, ability, extra);
+            battle.bind_selector(&selector, ability, extra);
         }
     }
     /// RangedSelectorTrigger.Validator can waive the trigger's extra visibility check (2B49568).
@@ -114,8 +114,22 @@ impl BattleController {
         })
     }
 
-    /// Reset for an ability of its unit. It can search at once.
+    /// SelectorTrigger.SetData 2B4A280 and GroupTrigger.SetData 2B46128.
+    fn read_trigger_board(&mut self, trigger: &TriggerRef, board: &crate::engine::Blackboard) {
+        if let Some(selector) = self.trigger(trigger).selector.clone() {
+            self.read_selector_board(&selector, board);
+        }
+        for child in self.trigger(trigger).children.clone() {
+            self.read_trigger_board(&child, board);
+        }
+    }
+    /// SetData and then Reset for an ability of its unit.
     pub(crate) fn reset_trigger(&mut self, trigger: &TriggerRef, ability: &Targeting) {
+        self.read_trigger_board(trigger, &ability.board);
+        self.bind_trigger(trigger, ability);
+    }
+    /// Reset alone (2B47FB0). It can search at once.
+    pub(crate) fn bind_trigger(&mut self, trigger: &TriggerRef, ability: &Targeting) {
         let own = self.trigger_mut(trigger);
         let class = Arc::clone(&own.class);
         own.own = Default::default();

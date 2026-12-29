@@ -64,9 +64,8 @@ impl BehaviourClass for FarHit {
                 behaviour: Some(i),
                 families: self.families,
                 apply: Arc::new(move |b, by, target, source, attack, _| {
-                    // 3116DD4, 31170EC: the attack is the ability of the buff, the talent has its board.
-                    let selector = attack.and_then(|attack| attack.lock(b));
-                    let selector = selector.and_then(|attack| b.ability_selector(attack));
+                    // 3116ECC, 31171AC: the talent checks its own range; the attack grants the buff.
+                    let selector = b.ability_selector(by);
                     let near = selector.is_some_and(|own| b.selector_holds(&own, target));
                     let board = b.ability(by).board.clone();
                     let share = b.board(Some(&board)).number("buff_prob").unwrap_or(0.);

@@ -173,7 +173,8 @@ impl BehaviourClass for Emit {
         let id = b.ability_owner(a);
         let clip = b.anim_key(a).filter(|_| self.ability);
         if let Some(clip) = clip.and_then(|clip| self.hook(b, id, &clip)) {
-            b.play_animation(id, clip, true);
+            let rate = b.clip_time(id, clip).map_or(1., |(_, rate)| rate);
+            b.play_ability_clip(a, clip, b.anim_speed(a) * rate);
         }
     }
 }

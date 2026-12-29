@@ -465,16 +465,11 @@ impl TriggerClass for Group {
         battle.trigger_mut(own).last = target;
         true
     }
-    /// Reset 2B45F0C and SetData 2B46060. A child that it does not reset hears of the board alone.
+    /// 2B46030: Reset propagates only with the flag; SetData is independent.
     fn reset(&self, battle: &mut BattleController, own: &TriggerRef, ability: &Targeting) {
-        for child in battle.trigger(own).children.clone() {
-            match self.resets {
-                true => battle.reset_trigger(&child, ability),
-                false => {
-                    if let Some(selector) = battle.trigger(&child).selector.clone() {
-                        battle.read_selector_board(&selector, &ability.board);
-                    }
-                }
+        if self.resets {
+            for child in battle.trigger(own).children.clone() {
+                battle.bind_trigger(&child, ability);
             }
         }
     }

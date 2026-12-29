@@ -149,6 +149,16 @@ fn frames(b: &mut BattleController, count: u32) {
     }
 }
 
+fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
+    b.take_trace().unwrap()[start..]
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::Dice { prob, .. } => Some(f32::from_bits(prob)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// 3118ED4, 31190AC and 31191F4, 3119448, 31195F8.
 #[test]
 fn casting_buffs_last_from_the_start_of_a_cast_to_its_finish() {

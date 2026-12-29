@@ -66,9 +66,11 @@ impl BehaviourClass for TraitAttack {
         let factor = Fp::from_float(factor.unwrap_or(self.default));
         b.behaviour_mut::<Factor>(a, i).0 = factor;
     }
-    /// 314F144 does not replace the node, so a shot already in flight sees the change.
+    /// 314EE54, 314F1C0: only a basic attack has a node to scale, including for shots in flight.
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
-        b.scale_attack(a, b.behaviour::<Factor>(a, i).0, self.overwrite);
+        if b.damage_node(a).is_some() {
+            b.scale_attack(a, b.behaviour::<Factor>(a, i).0, self.overwrite);
+        }
     }
 }
 /// UpdateHealScaleByTraitData

@@ -21,9 +21,28 @@ pub(crate) struct MeleeAttack {
     pub base: BasicAttack,
     pub input_first: bool,
 }
+/// m_buffProb (3019D18) survives later assignments to the board.
+#[derive(Clone, Copy)]
+struct BuffChance(f32);
 impl AbilityClass for MeleeAttack {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(BuffChance(1.));
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        self.base.set_data(b, a, owner, data);
+        let board = b.board(Some(&b.ability(a).board));
+        let chance = board.number("buff_prob").unwrap_or(1.);
+        b.ability_mut(a).own.get_mut::<BuffChance>().0 = chance;
     }
     fn apply_way(&self, _: &BattleController, _: &AbilityRef) -> u8 {
         MELEE
@@ -41,8 +60,9 @@ impl AbilityClass for MeleeAttack {
         }
     }
     fn buffs_apply(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
-        let prob = b.fp(Some(&b.ability(a).board), "buff_prob", 1.);
-        !prob.below(Fp::from(1)) || b.dice(prob.as_float())
+        // 301A6E0, 99EA770: float GE, not the fixed-point comparison.
+        let prob = b.ability(a).own.get::<BuffChance>().0;
+        prob >= 1. - crate::math::EPS || b.dice(prob)
     }
     /// 301A8A8, after the unconditional tail replacement of 26946AC.
     fn update_targets(&self, b: &mut BattleController, a: &AbilityRef, refresh: bool) -> bool {
@@ -367,17 +387,20 @@ impl RangedKind for Several {
 }
 
 #[derive(Debug)]
-pub(crate) enum Refresh {
-    Current,
-    Trigger(TriggerId),
+pub(crate) struct Refresh {
+    pub enabled: bool,
+    pub trigger: Option<TriggerId>,
 }
 impl Refresh {
     /// Makes whom the trigger finds the input target. There can be no trigger, and it can find nobody.
     fn search(&self, b: &mut BattleController, a: &AbilityRef) -> Option<Option<InstanceId>> {
+        if !self.enabled {
+            return None;
+        }
         let id = b.ability_owner(a);
-        let trigger = match self {
-            Self::Current => b.attack_trigger(id),
-            Self::Trigger(t) => Some(b.unit(id).triggers[t.0].clone()),
+        let trigger = match self.trigger {
+            None => b.attack_trigger(id),
+            Some(t) => Some(b.unit(id).triggers[t.0].clone()),
         }?;
         b.search_trigger(&trigger, false);
         let found = b.trigger_target(&trigger);
@@ -603,9 +626,9 @@ impl AbilityClass for MultiSplash {
         data: &Assignment,
     ) {
         self.base.set_data(b, a, owner, data);
-        if let Some(Refresh::Trigger(t)) = self.refresh_target {
+        if let Some(t) = self.refresh_target.as_ref().and_then(|r| r.trigger) {
             let trigger = b.unit(owner).triggers[t.0].clone();
-            b.reset_trigger(&trigger, &b.targeting(a));
+            b.bind_trigger(&trigger, &b.targeting(a));
         }
     }
     /// 301E32C
