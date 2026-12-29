@@ -32,6 +32,27 @@ fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
 }
 
 #[test]
+fn a_child_skill_range_first_takes_a_place_at_birth() {
+    let mut setup = input(&[("char_294_ayer", 1, (2, 2), 1)]);
+    let m = &mut setup.squad[0];
+    (m.phase, m.skill, m.skill_level) = (1, 1, 1);
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    let mut b = start(run);
+    let card = b.find_card(PlayerSide::Default, 1).unwrap();
+    let dummy = b.make_dummy(card);
+    let skill = b.places.bodies[&dummy].skill.as_ref().unwrap();
+    let &[path] = skill.tree.boxes.as_slice() else {
+        panic!("expected HitBlockee's x-4")
+    };
+    assert!(b.places.colliders(dummy, path).is_empty());
+    b.release_dummy(dummy);
+    run_to(&mut b, 1);
+    let id = only(&b);
+    assert_eq!(b.places.colliders(id, path).len(), 1);
+}
+
+#[test]
 fn dummy_skill_boxes_and_live_mode_auras_have_separate_lifetimes() {
     let mut setup = input(&[
         ("char_201_moeshd", 1, (2, 2), 1),

@@ -368,14 +368,14 @@ impl Attach {
     }
 }
 impl SkillClass for Attach {
-    // 2A50FC4 passes the main ability to every selector.
+    // 2A52E3C collects only root components; 2A50FC4 passes the main ability to each.
     fn init(&self, b: &mut Battle, id: Id) {
         let main = b.main_skill(id);
         let targeting = b.targeting(&main);
         let mut abilities = vec![main];
         abilities.extend(
             b.skill(id)
-                .extra
+                .other_roots
                 .iter()
                 .map(|k| b.unit(id).parts[k.0].clone()),
         );

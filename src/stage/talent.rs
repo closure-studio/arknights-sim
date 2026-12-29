@@ -207,6 +207,7 @@ impl Talents {
                     .display
                     .clone()
                     .map(|r| Arc::make_mut(&mut combat.searches).range(r)),
+                other_roots: part.other_roots.iter().map(|path| keys[path]).collect(),
                 extra,
                 retrigger,
                 behaviours,

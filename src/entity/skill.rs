@@ -260,6 +260,7 @@ pub(crate) struct Skill {
     pub board: Arc<Blackboard>,
     pub trigger: Option<TriggerId>,
     pub display: Option<super::RangeId>,
+    pub other_roots: Vec<ComponentKey>,
     pub extra: Vec<ComponentKey>,
     pub retrigger: Option<ComponentKey>,
     pub discard: Vec<Arc<BuffData>>,

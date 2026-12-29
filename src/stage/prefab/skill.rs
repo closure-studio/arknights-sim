@@ -25,6 +25,7 @@ pub(crate) struct SkillPart {
     pub(in crate::stage) trigger: Option<TriggerPrefab>,
     pub(in crate::stage) display: Option<(i64, crate::engine::RangeData)>,
     pub main: i64,
+    pub other_roots: Vec<i64>,
     /// Each with what its signal has behind that of the skill, or without a signal.
     pub extra: Vec<(i64, Option<String>)>,
     pub retrigger: Option<(i64, Option<String>)>,
@@ -262,11 +263,15 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         .next()
         .ok_or_else(|| own.reject("ability", Data("require a main ability on the root")))?;
     let beside: Vec<_> = extra.iter().chain(&retrigger).map(|own| own.0).collect();
-    if let Some(other) = roots.find(|c| !beside.contains(&c.id)) {
-        return Err(own.reject(
-            &format!("_abilities.{}", other.name),
-            Data("require one unambiguous main ability"),
-        ));
+    let mut other_roots = Vec::new();
+    for other in roots {
+        if !beside.contains(&other.id) {
+            return Err(own.reject(
+                &format!("_abilities.{}", other.name),
+                Data("require one unambiguous main ability"),
+            ));
+        }
+        other_roots.push(other.id);
     }
     let mut referenced = std::collections::BTreeSet::new();
     // 3142200: ExtraAbilities is a behaviour beside the ability that owns its children.
@@ -369,6 +374,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         trigger,
         display,
         main: main.id,
+        other_roots,
         extra,
         retrigger,
         tiles,
