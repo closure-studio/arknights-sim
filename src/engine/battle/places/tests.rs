@@ -154,6 +154,51 @@ fn a_fresh_enemy_borrows_a_place_for_its_capsule_but_a_recycled_one_does_not() {
 }
 
 #[test]
+fn a_push_leaves_a_static_child_in_place_and_recycling_keeps_its_offset() {
+    use super::super::{Reason, push_tests::FORCES};
+    use crate::engine::{BattleController, InstanceId, scheduler::MAIN};
+    const KEY: &str = "enemy_1209_sfden";
+    let aura = |b: &BattleController, id: InstanceId| {
+        b.unit(id)
+            .attached
+            .iter()
+            .find_map(|a| b.ability(a).collider.clone())
+    };
+    let mut b = start(load("act15side_08", &[]));
+    advance_until(&mut b, |b| find(b, KEY).is_some());
+    let id = find(&b, KEY).unwrap();
+    advance_until(&mut b, |b| aura(b, id).is_some());
+    let range = aura(&b, id).unwrap();
+    let object = b.unit(id).object;
+    b.set_position(id, (2., 6.));
+    assert!(b.range_holds(&range, (2., 6.)));
+    let mut other = b.clone();
+    b.knock_back(id, (1., 0.), FORCES[4], true);
+    for _ in 0..20 {
+        b.simulate_physics(b.delta_play_time());
+    }
+    let at = b.enemy(id).map_position();
+    assert!(at.0 > 4.5, "{at:?}");
+    assert!(b.range_holds(&range, (2., 6.)));
+    assert!(!b.range_holds(&range, at));
+    other.set_position(id, at);
+    assert!(other.range_holds(&range, at));
+
+    b.finish_me(id, Reason::Other);
+    advance_until(&mut b, |b| b.instance_uid(id) == 0);
+    let route = b.stage().routes.level[3].clone();
+    let next = b
+        .spawn_enemy(MAIN, KEY, route, false, Default::default())
+        .unwrap();
+    assert_eq!(b.unit(next).object, object);
+    advance_until(&mut b, |b| aura(b, next).is_some());
+    let range = aura(&b, next).unwrap();
+    b.set_position(next, (at.0 + 1., 6.));
+    assert!(b.range_holds(&range, (3., 6.)));
+    assert!(!b.range_holds(&range, b.enemy(next).map_position()));
+}
+
+#[test]
 fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
     let tree = crate::stage::prefab::colliders::enemy_tree("enemy_1236_bouncy");
     let mut b = start(load("main_00-01", &[]));

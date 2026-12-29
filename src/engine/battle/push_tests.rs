@@ -587,7 +587,6 @@ fn a_push_among_tiles_takes_the_native_path() {
         let (mut b, id) = hound();
         put(&mut b, id, from);
         b.knock_back(id, nds(direction), force, true);
-        let map = b.map().clone();
         let mut path = Vec::new();
         loop {
             let dt = b.advance_clock();
@@ -595,7 +594,7 @@ fn a_push_among_tiles_takes_the_native_path() {
             if b.enemy(id).state() != Some(EnemyState::Unbalance) {
                 break;
             }
-            b.object_manager.simulate(&map, &[], dt.as_float());
+            b.simulate_bodies(&[], dt.as_float());
             b.set_position(id, b.enemy(id).map_position());
             let (x, y) = b.enemy(id).map_position();
             let whole = |v: f32| (v * 1e4).round() as i32;
