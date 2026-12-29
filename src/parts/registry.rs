@@ -431,6 +431,7 @@ nodes! {
     ("AssignBuffBlackboard", assign_board),
     ("AssignBuffBlackboardFromOthers",super::node::query::from_others),
     ("AssignBuffBlackboardFromAbility", super::node::query::from_ability),
+    ("CheckBuffRemainingTime", super::node::condition::remaining_time),
     ("CheckBuffAttributeModifierChanged", super::node::query::terms_changed),
     ("AddBuffBlackboard",super::node::query::add_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
