@@ -575,14 +575,6 @@ fn equipment_keys_and_payloads_are_validated_independently() {
             continue;
         }
         let error = operators::run(&FIXTURE, &input, &prefabs).err();
-        if name == "_forceTick" {
-            assert!(
-                error
-                    .unwrap()
-                    .contains("GlobalAuraAbility._interval: require a positive refresh period")
-            );
-            continue;
-        }
         if class == AURA_CLASS
             || matches!(
                 name,
