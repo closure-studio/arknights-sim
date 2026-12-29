@@ -592,6 +592,18 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
     assert!(ResetAt::Frame.due(time, Fp::from(1)));
     assert!(ResetAt::Epsilon.due(Fp::from(0), time));
     assert!(!ResetAt::Never.due(Fp::from(0), time));
+    // The same ability, timed by a clip that its unit has, or does not play.
+    for (key, seconds) in [("Up", 3), ("Missing", 0)] {
+        let mut s = animated();
+        s.clock = Clock::Animation;
+        s.delay = 1.5;
+        s.keys[0] = key.into();
+        let a = install(&mut b, id, spec(s));
+        assert_eq!(b.cooldown(&a), Fp::from(seconds), "{key}");
+        assert!(b.cast_direct(&a, None, false));
+        let pre = b.ability(&a).class.pre_delay(&b, &a);
+        assert_eq!(pre, Fp::from_float(1.5).min(Fp::from(seconds)), "{key}");
+    }
 }
 
 #[test]
