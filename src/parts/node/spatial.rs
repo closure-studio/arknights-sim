@@ -27,6 +27,7 @@ enum Face {
 
 #[derive(Debug)]
 enum Spatial {
+    AttackRange,
     HitRange(Target),
     MovesOnly(Target, bool),
     Turn {
@@ -110,6 +111,20 @@ pub(in crate::parts) fn turn(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         include_face,
         force: o.bool("_force")?,
     }))
+}
+
+pub(in crate::parts) fn attack_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    super::require(
+        o,
+        Data,
+        super::wants! {
+            "_sourceType": "\"BUFF_SOURCE\"",
+            "_targetType": "\"BUFF_OWNER\"",
+            "_useSourceHost": "false",
+            "_useOverlap": "true",
+        },
+    );
+    Ok(Box::new(Spatial::AttackRange))
 }
 
 pub(in crate::parts) fn hit_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -323,6 +338,34 @@ impl ActionNode for Spatial {
                         from,
                         s,
                     )
+            }
+            // 32E7A80 / 32E8240: use the mode's geometry and options, not the selector's validator or count.
+            Self::AttackRange => {
+                let (Some(from), Some(to)) = (
+                    b.action_target(s, Target::BuffSource),
+                    b.action_target(s, Target::BuffOwner),
+                ) else {
+                    return false;
+                };
+                let (Some(owner), Some(other)) = (b.any_unit(from), b.any_unit(to)) else {
+                    return false;
+                };
+                if owner.map_layer != other.map_layer {
+                    return false;
+                }
+                let Some(sel) = b.mode_selector(from) else {
+                    return false;
+                };
+                let sel = b.selector(&sel);
+                let (Some(range), Some(options)) = (sel.range.clone(), sel.options.clone()) else {
+                    return false;
+                };
+                let ask = crate::engine::Ask {
+                    options: &options,
+                    by: None,
+                };
+                b.find_in_range(&range, b.ability_position(from), &ask)
+                    .is_some_and(|ids| ids.contains(&to))
             }
             // 32EB004: absence of a target is a pass, unlike the distance checks.
             Self::HitRange(who) => b.action_target(s, *who).is_none_or(|id| {
