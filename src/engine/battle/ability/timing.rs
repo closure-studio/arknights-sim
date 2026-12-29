@@ -417,10 +417,44 @@ impl BattleController {
             Step::Done
         })
     }
+    /// SimpleUnitAnimatorHooker.ChangeReplaceAnimPairs 26B2B94.
+    #[allow(dead_code, reason = "W1 235")]
+    pub(crate) fn change_animation_pairs(
+        &mut self,
+        id: InstanceId,
+        change: &crate::entity::AnimationChange,
+    ) -> bool {
+        if !change.overwrite && change.pairs.is_empty() {
+            return false;
+        }
+        let unit = self.unit_mut(id);
+        let Some(mode) = unit.modes.get(change.mode.unwrap_or(unit.mode)) else {
+            return false;
+        };
+        let Some(hook) = mode.animations.first().filter(|h| h.when.is_none()) else {
+            return false;
+        };
+        if change.overwrite {
+            unit.animation_pairs.insert(hook.path, change.pairs.clone());
+        } else {
+            let pairs = unit
+                .animation_pairs
+                .entry(hook.path)
+                .or_insert_with(|| hook.pairs.clone());
+            for pair in &change.pairs {
+                if let Some(old) = pairs.iter_mut().find(|p| p[0] == pair[0]) {
+                    old.clone_from(pair);
+                } else {
+                    pairs.push(pair.clone());
+                }
+            }
+        }
+        true
+    }
     fn clip_key<'a>(&'a self, id: InstanceId, key: &'a str, play: bool) -> Option<&'a str> {
         let unit = self.unit(id);
         let from = play.then(|| unit.playback.as_ref().map_or("", |p| p.face.name.as_ref()));
-        Clips::resolve_key(key, &unit.modes[unit.mode].animations, self, from)
+        Clips::resolve_key(key, unit, self, from)
     }
     pub(crate) fn has_clip(&self, id: InstanceId, key: &str) -> bool {
         if let Some(mesh) = self.unit(id).clips.mesh() {

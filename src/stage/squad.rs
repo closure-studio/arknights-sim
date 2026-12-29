@@ -333,6 +333,7 @@ impl Loader<'_> {
         }));
         let reaches = reaches?;
         self.templates.modes.clear();
+        self.templates.animation = Some(Default::default());
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!()
         };
@@ -347,6 +348,11 @@ impl Loader<'_> {
             let rate = Attribute::SpRecovery;
             panel.set(rate, rate.clamp(s.config.increments[0]));
         }
+        self.templates
+            .animation
+            .take()
+            .unwrap()
+            .check(log, p, &m.character, &combat)?;
         let modes = std::mem::take(&mut self.templates.modes);
         for (place, mode) in modes {
             executes(log, &combat, mode, &place, file)?;

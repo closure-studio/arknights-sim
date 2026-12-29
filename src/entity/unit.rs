@@ -191,6 +191,7 @@ pub(crate) struct Kept {
     pub shown_left: bool,
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
+    pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
     pub parts: Vec<AbilityRef>,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
@@ -263,6 +264,8 @@ pub(crate) struct Unit {
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
     pub moved: BTreeMap<MountKind, Arc<str>>,
+    /// 26B3108 builds the hooker's list at Awake, not on reuse.
+    pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
     pub buffs: Buffs,
     pub sp_showed_buff: Option<BuffId>,
     pub sp_countdown: bool,
@@ -310,6 +313,7 @@ impl Unit {
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
             moved: self.moved.clone(),
+            animation_pairs: self.animation_pairs.clone(),
             parts: self.parts.clone(),
             object: self.object,
             last: Some((self.side, at)),
@@ -560,6 +564,7 @@ impl Unit {
             playback: None,
             mount_sample: None,
             moved: kept.moved,
+            animation_pairs: kept.animation_pairs,
             escape: [Fp::default(); 2],
             buffs: Buffs::default(),
             sp_showed_buff: None,

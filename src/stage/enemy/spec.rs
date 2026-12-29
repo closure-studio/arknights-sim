@@ -157,6 +157,7 @@ impl Loader<'_> {
             own.map(Some).ok_or_else(missing)
         }))?;
         self.templates.modes.clear();
+        self.templates.animation = Some(Default::default());
         let templates = &mut self.templates;
         let mut combat = prefabs.combat(log, key, false, options, Some(templates), beside)?;
         let refers = refers
@@ -224,6 +225,11 @@ impl Loader<'_> {
             };
             talent(user, t, prefab, data, ability, &mut combat, templates)
         }))?;
+        templates
+            .animation
+            .take()
+            .unwrap()
+            .check(log, prefabs, key, &combat)?;
         for (place, mode) in std::mem::take(&mut templates.modes) {
             executes(log, &combat, mode, &place, file)?;
         }

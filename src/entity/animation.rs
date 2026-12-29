@@ -33,8 +33,17 @@ type Check = dyn Fn(&crate::engine::BattleController) -> bool
     + Sync
     + std::panic::UnwindSafe
     + std::panic::RefUnwindSafe;
+/// 33530C0: no index means the mode current at execution, not at load.
+#[derive(Clone, Debug)]
+pub(crate) struct AnimationChange {
+    pub mode: Option<usize>,
+    pub pairs: Vec<[String; 2]>,
+    pub overwrite: bool,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct AnimationHook {
+    pub path: i64,
     pub when: Option<Arc<Check>>,
     pub pairs: Vec<[String; 2]>,
     pub excluded: Vec<String>,
@@ -42,11 +51,14 @@ pub(crate) struct AnimationHook {
 }
 impl AnimationHook {
     pub fn key<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        self.replace(key, &self.pairs)
+    }
+    fn replace<'a>(&'a self, key: &'a str, pairs: &'a [[String; 2]]) -> Option<&'a str> {
         if self.excluded.iter().any(|k| k == key) {
             return None;
         }
         Some(
-            self.pairs
+            pairs
                 .iter()
                 .find(|p| p[0] == key)
                 .map_or(key, |p| p[1].as_str()),
@@ -103,17 +115,19 @@ impl Clips {
     /// 26F0A58: the first valid hook wins even if it leaves the key alone.
     pub fn resolve_key<'a>(
         key: &'a str,
-        hooks: &'a [AnimationHook],
+        unit: &'a crate::entity::Unit,
         battle: &crate::engine::BattleController,
         from: Option<&str>,
     ) -> Option<&'a str> {
-        let active = hooks
+        let active = unit.modes[unit.mode]
+            .animations
             .iter()
             .find(|h| h.when.as_ref().is_none_or(|test| test(battle)));
         let Some(h) = active else {
             return Some(key);
         };
-        let target = h.key(key)?;
+        let pairs = unit.animation_pairs.get(&h.path).unwrap_or(&h.pairs);
+        let target = h.replace(key, pairs)?;
         // 26B0824: only playback checks the current raw name against the replaced key.
         if target.is_empty()
             || h.when.is_none()
