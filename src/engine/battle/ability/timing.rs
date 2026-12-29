@@ -256,7 +256,7 @@ impl AbilityClass for Animated {
         }
         let times = self.times(b, a);
         *b.ability_mut(a).own.get_mut() = times;
-        Some((1. / times.scale) * times.speed)
+        Some(b.anim_speed(a))
     }
     fn attack_time_changed(&self, b: &mut BattleController, a: &AbilityRef, time: Fp) {
         if matches!(self.clock, Clock::Attack) {
@@ -345,6 +345,11 @@ impl AbilityClass for Animated {
 }
 
 impl BattleController {
+    /// 3110F68–6C: the original animation's speed before behaviour overrides and clamping.
+    pub(crate) fn anim_speed(&self, a: &AbilityRef) -> f32 {
+        let times = self.ability(a).own.get::<Times>();
+        (1. / times.scale) * times.speed
+    }
     pub(crate) fn anim_scale(&self, a: &AbilityRef) -> f32 {
         self.ability(a).own.get::<Times>().scale
     }

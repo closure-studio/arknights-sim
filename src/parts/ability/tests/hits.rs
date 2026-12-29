@@ -265,11 +265,16 @@ fn a_buff_puts_another_clip_in_the_place_of_an_attack() {
         let (mut b, _, target) = two();
         let id = b.enemies().next().unwrap().0;
         b.unit_mut(id).clips = Shipped::clips(from.1);
+        b.overwrite_raw(id, Attribute::BaseAttackTime, Fp::from(1), true);
+        b.overwrite_raw(id, Attribute::AttackSpeed, Fp::from(200), true);
         give(&mut b, id, mark, vec![]);
         let a = attach_of(shipped, &mut b, id, from, &[]);
         cast(&mut b, &a, target);
         let play = b.unit(id).playback.as_ref().unwrap();
         assert_eq!(play.face.name.as_ref(), clip);
+        assert_eq!(play.speed, 2.);
+        frames(&mut b, 9);
+        assert_eq!(b.ability(&a).cast.spells, 1);
     }
     let hook = |clip| json!([["mark", "Attack", clip]]);
     refusal(from, class, "_hookSettings", hook(""));
