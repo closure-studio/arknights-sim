@@ -287,9 +287,13 @@ pub(crate) struct Playback {
     pub queued: Option<Arc<Animation>>,
     /// Until the first clip with both faces, turning would need an unexported track.
     pub front_only: Option<Refusal>,
-    pub just_handed_off: bool,
+    /// During the bake handoff the skeleton still shows the intro (93F734C).
+    pub handoff_from: Option<Arc<str>>,
 }
 impl Playback {
+    pub fn spine_name(&self) -> &str {
+        self.handoff_from.as_deref().unwrap_or(&self.face.name)
+    }
     /// AnimationName 9432AE4 leaves a matching loop alone; only a turn seeks it (26B4424).
     pub fn start(&mut self, clips: &Clips, index: usize, sync: Option<f32>) {
         let last = self.spine.track().last;
@@ -388,7 +392,13 @@ impl Playback {
         }
     }
     pub fn start_queued(&mut self, index: usize, elapsed: f32) {
-        let Some(clip) = &self.queued else { return };
+        let Some(clip) = self
+            .queued
+            .as_ref()
+            .or_else(|| self.handoff_from.as_ref().map(|_| &self.clip))
+        else {
+            return;
+        };
         let Some(face) = &clip.faces[index] else {
             return;
         };
@@ -398,6 +408,7 @@ impl Playback {
             self.front_only = None;
         }
         self.queued = None;
+        self.handoff_from = None;
         self.spine.index = index;
         let track = self.spine.track();
         track.current = Some(self.clip.clone());

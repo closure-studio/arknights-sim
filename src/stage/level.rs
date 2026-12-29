@@ -72,6 +72,7 @@ pub struct GameData {
     quiet_finish: BTreeSet<String>,
     scenes: BTreeSet<String>,
     slowing: String,
+    doze: (Arc<str>, f32),
     limited_palsy: i32,
     /// The kinds of the tiles by their keys (`tileTypeDict`).
     tile_kinds: BTreeMap<String, i32>,
@@ -196,6 +197,7 @@ struct Misc {
     pairs: BTreeSet<String>,
     /// The template of the buff that slows a unit down.
     slowing: String,
+    doze: (Arc<str>, f32),
     limited_palsy: i32,
     /// The kinds of the tiles by their keys.
     kinds: BTreeMap<String, i32>,
@@ -213,18 +215,12 @@ fn misc(log: &Log, root: &Path) -> Result<Misc> {
         let slowing = config.get("slowDownTemplateKey");
         // DOZE plays it (2B75304). A unit that attacks has no events in it (`check_replacements`).
         let doze = config.get("defaultDozeAnim").and_then(|doze| {
-            doze.check(doze.string()? == "Idle", Abilities("require Idle"));
-            Ok(())
+            let key = doze.string()?;
+            doze.check(key == "Idle", Abilities("require Idle"));
+            Ok(Arc::from(key))
         });
-        // Animations, and another game mode.
-        config.ignore(
-            Unused::Battle,
-            &[
-                "palsyOverflowEffect",
-                "defaultDozeAnimPlaybackSpeed",
-                "AUTOCHESS",
-            ],
-        );
+        let speed = config.float("defaultDozeAnimPlaybackSpeed");
+        config.ignore(Unused::Battle, &["palsyOverflowEffect", "AUTOCHESS"]);
         let limited = config.int("palsyLimitedStackCnt");
         // 3285E08 treats a null table and an empty one alike.
         let prd = match config.optional("prdBaseProbs") {
@@ -234,19 +230,24 @@ fn misc(log: &Log, root: &Path) -> Result<Misc> {
             _ => Ok(Arc::default()),
         };
         config.close();
-        doze?;
-        Ok((slowing?.string()?.to_owned(), limited?, prd?))
+        Ok((
+            slowing?.string()?.to_owned(),
+            limited?,
+            prd?,
+            (doze?, speed?),
+        ))
     });
     let kinds = table.get("tileTypeDict").and_then(tile_kinds);
     let shown = &["effectBlacklist", "particleEffectManagerConfigs"];
     table.ignore(Unused::Battle, shown);
     table.close();
     let pairs = pairs?.iter().map(|key| key.to_lowercase()).collect();
-    let (slowing, limited_palsy, prd) = slowing?;
+    let (slowing, limited_palsy, prd, doze) = slowing?;
     Ok(Misc {
         prd,
         pairs,
         slowing,
+        doze,
         limited_palsy,
         kinds: kinds?,
     })
@@ -339,6 +340,7 @@ impl GameData {
             scenes,
             slowing,
             limited_palsy,
+            doze: misc.doze,
             prd: misc.prd,
             tile_kinds: misc.kinds,
             scripts: scripts?,
@@ -549,6 +551,7 @@ pub struct Stage {
     /// `slowDownTemplateKey`: the buff with this template lasts as long as it says on a unit that is slowed
     /// down.
     pub(crate) slowing: String,
+    pub(crate) doze: (Arc<str>, f32),
     /// How many stacks of the palsy a unit takes, and how many under a limit (PalsyController.Reset 2BCF6F0).
     pub(crate) palsy: (i32, i32),
     /// What the break of each element brings, if it brings anything.
@@ -910,6 +913,7 @@ impl Stage {
             waves: waves?,
             branches: branches?,
             slowing: data.slowing.clone(),
+            doze: data.doze.clone(),
             palsy: (palsy?, data.limited_palsy),
             breaks: data.breaks.clone(),
         })

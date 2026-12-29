@@ -16,6 +16,7 @@ pub(crate) enum Toucher {
 pub(crate) struct Contacts {
     pub owner: Toucher,
     pub index: u32,
+    pub part_range: Option<RangeRef>,
     /// m_targetMap: TargetRef.refCnt by the UID of the key. Nobody exits once dead, so those stay until the clear.
     pub inside: BTreeMap<u32, u32>,
 }
@@ -25,7 +26,14 @@ impl Contacts {
         Self {
             owner,
             index,
+            part_range: None,
             inside: BTreeMap::new(),
+        }
+    }
+    pub fn range(&self) -> Option<&RangeRef> {
+        match &self.owner {
+            Toucher::Aura(_, r) => Some(r),
+            Toucher::Part(_) => self.part_range.as_ref(),
         }
     }
     /// DoMultiEnter 7DB5018 and DoMultiExit 7DB51BC: whether it is the first pair with this target, or was the last.

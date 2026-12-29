@@ -13,8 +13,8 @@ fn playing(b: &BattleController, id: InstanceId) -> &Playback {
     b.unit(id).playback.as_ref().unwrap()
 }
 
-fn akkord(direction: u8) -> (BattleController, InstanceId) {
-    let mut input = super::input(&[("char_4051_akkord", 1, (4, 5), direction)]);
+fn second_skill(key: &str, tile: (i32, i32), direction: u8) -> (BattleController, InstanceId) {
+    let mut input = super::input(&[(key, 1, tile, direction)]);
     let member = &mut input.squad[0];
     (member.phase, member.skill, member.skill_level) = (1, 1, 7);
     let (data, prefabs) = &*super::DATA;
@@ -22,10 +22,30 @@ fn akkord(direction: u8) -> (BattleController, InstanceId) {
     run.initial = run.cap;
     let mut b = super::start(run);
     run_to(&mut b, 50);
-    let id = operator(&b, "char_4051_akkord");
+    let id = operator(&b, key);
     assert_eq!(&*playing(&b, id).face.name, "Idle");
+    (b, id)
+}
+
+fn akkord(direction: u8) -> (BattleController, InstanceId) {
+    let (mut b, id) = second_skill("char_4051_akkord", (4, 5), direction);
     assert!(b.switch_mode(id, 1).unwrap());
     (b, id)
+}
+
+#[test]
+fn grabds_keeps_the_skill_intro_and_its_muzzle_across_the_mode_restart() {
+    use crate::engine::battle::skill_tests::fill;
+    use crate::entity::MountKind;
+    let (mut b, id) = second_skill("char_4122_grabds", (1, 2), 1);
+    run_to(&mut b, 60);
+    let idle = b.mount_point(id, MountKind(2));
+    fill(&mut b, id);
+    assert!(b.use_skill(id));
+    run_to(&mut b, 66);
+    assert_eq!(b.unit(id).mode_index(), 1);
+    assert_eq!(&*playing(&b, id).face.name, "Skill_2_Begin");
+    assert_ne!(b.mount_point(id, MountKind(2)), idle);
 }
 
 #[test]
@@ -150,7 +170,7 @@ fn down_melee_checks_the_marker_only_after_handoff_and_replaces_the_queue_on_ree
 }
 
 #[test]
-fn down_melee_does_not_guess_a_reverse_mix_on_the_handoff_tick() {
+fn down_melee_uses_the_intro_as_source_on_the_handoff_tick() {
     let (mut b, id) = akkord(2);
     let attack = b.unit(id).modes[1].attack.clone().unwrap();
     assert!(b.cast_direct(&attack, None, true));
@@ -161,13 +181,11 @@ fn down_melee_does_not_guess_a_reverse_mix_on_the_handoff_tick() {
         }
         let mut reverse = b.clone();
         reverse.play_at_speed(id, "Attack", 1.).unwrap();
-        assert_eq!(reverse.game().unwrap().checked_result().is_err(), tick == 9);
-        if tick != 9 {
-            assert_eq!(
-                &*playing(&reverse, id).face.name,
-                if tick == 8 { "Attack" } else { "Skill_2_End" }
-            );
-        }
+        assert!(reverse.game().unwrap().checked_result().is_ok());
+        assert_eq!(
+            &*playing(&reverse, id).face.name,
+            if tick <= 9 { "Attack" } else { "Skill_2_End" }
+        );
     }
 }
 

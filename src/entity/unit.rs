@@ -264,6 +264,7 @@ pub(crate) struct Unit {
     pub playback: Option<Playback>,
     /// CurrentAniState stores the resolved request, not the name of a face or a mix intro.
     pub animator_state: Option<(Arc<str>, f32)>,
+    pub frozen_animation: Option<(Arc<str>, f32)>,
     pub stopped_bake: Option<Arc<super::Timeline>>,
     /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
     pub mount_sample: Option<MountSample>,
@@ -602,8 +603,12 @@ impl Unit {
             clips: Arc::new(combat.clips.clone()),
             playback: None,
             animator_state: None,
+            frozen_animation: None,
             stopped_bake: None,
-            mount_sample: combat.clips.reset_mounts(kept.mount_sample),
+            // On first use Reset precedes TryInitialize (2BCBCEC, 273BCC4 → 26BADBC).
+            mount_sample: kept
+                .last
+                .and_then(|_| combat.clips.reset_mounts(kept.mount_sample)),
             moved: kept.moved,
             animation_pairs: kept.animation_pairs,
             skins: if kept.skins.is_empty() {

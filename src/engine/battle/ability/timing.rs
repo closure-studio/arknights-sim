@@ -461,7 +461,7 @@ impl BattleController {
     }
     fn clip_key<'a>(&'a self, id: InstanceId, key: &'a str, play: bool) -> Option<&'a str> {
         let unit = self.unit(id);
-        let from = play.then(|| unit.playback.as_ref().map_or("", |p| p.face.name.as_ref()));
+        let from = play.then(|| unit.playback.as_ref().map_or("", Playback::spine_name));
         Clips::resolve_key(key, unit, self, from)
     }
     pub(crate) fn has_clip(&self, id: InstanceId, key: &str) -> bool {
@@ -569,20 +569,13 @@ impl BattleController {
         let index = unit.animation_face();
         let transition = unit.playback.as_ref().and_then(|current| {
             let target = clip.faces[index].as_ref().or(clip.faces[0].as_ref())?;
-            let edge = unit.clips.2.iter().find(|edge| {
-                edge.from == current.face.name.as_ref() && edge.to == target.name.as_ref()
-            })?;
-            Some((current, edge))
+            unit.clips
+                .2
+                .iter()
+                .find(|edge| edge.from == current.spine_name() && edge.to == target.name.as_ref())
         });
         let mut front_only = None;
-        let (clip, face, queued) = if let Some((current, edge)) = transition {
-            // Bake can lead Spine by one update (26B9A20/9A9C, 93F734C). Don't guess the
-            // source of a second mix on that boundary when either edge needs the front.
-            let guard = current.front_only.as_ref().or(edge.front.as_ref());
-            if let Some(cause) = guard.filter(|_| current.just_handed_off) {
-                self.refuse_mix(id, cause.clone());
-                return false;
-            }
+        let (clip, face, queued) = if let Some(edge) = transition {
             let index = if let Some(cause) = &edge.front {
                 let matches = edge.attack.is_none_or(|(path, targeted)| {
                     let attack = unit.modes[unit.mode].attack.as_ref();
@@ -631,9 +624,13 @@ impl BattleController {
         {
             unit.stopped_bake = None;
         }
-        // 9432B34–5C / 26B8C10: changing speed alone does not reset a track or its events.
+        // 27025E0: only one-shots skip the bake's resync to the last applied pose.
         if let Some(current) = unit.playback.as_mut().filter(|p| {
-            !force && queued.is_none() && p.face.name == face.name && p.clip.looping == clip.looping
+            !force
+                && !clip.looping
+                && !p.clip.looping
+                && queued.is_none()
+                && p.spine_name() == face.name.as_ref()
         }) {
             current.speed = speed;
             return true;
@@ -648,7 +645,7 @@ impl BattleController {
             by,
             queued,
             front_only,
-            just_handed_off: false,
+            handoff_from: None,
             clip,
             face,
             speed,
@@ -675,7 +672,6 @@ impl BattleController {
         let Some(play) = &mut unit.playback else {
             return;
         };
-        play.just_handed_off = false;
         if unit.stopped_bake.is_some() {
             play.spine
                 .apply(index, &play.clip, dt.as_float() * play.speed);
@@ -696,8 +692,11 @@ impl BattleController {
             let delay = Fp::from_float(play.face.duration - fade);
             if Fp::from_float(play.elapsed) >= delay {
                 // 2703A04–0C, 27046BC: only the silent intro sees this tick, then carry the excess.
+                let from = play.face.name.clone();
+                play.spine
+                    .apply(index, &play.clip, dt.as_float() * play.speed);
                 play.start_queued(index, play.elapsed - delay.as_float());
-                play.just_handed_off = true;
+                play.handoff_from = Some(from);
                 return;
             }
         }
@@ -706,6 +705,7 @@ impl BattleController {
         let unit = self.unit_mut(id);
         let index = unit.animation_face();
         if let Some(play) = &mut unit.playback {
+            play.handoff_from = None;
             play.spine
                 .apply(index, &play.clip, dt.as_float() * play.speed);
         }

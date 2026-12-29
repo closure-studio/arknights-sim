@@ -621,6 +621,16 @@ fn an_enemy_shuns_a_hole_and_starts_at_once_without_steering() {
     assert_eq!((first(&b, false), first(&b, true)), (0.03125, 0.015_625));
 }
 
+#[test]
+fn a_moving_enemy_picks_up_slow_down_without_reentering_move() {
+    let (mut b, id) = hound();
+    advance_until(&mut b, |b| state(b, id) == EnemyState::Move);
+    let speed = b.unit(id).playback.as_ref().unwrap().speed;
+    b.overwrite_raw(id, Attribute::SlowDown, Fp::from_float(0.5), true);
+    assert_eq!(state(&b, id), EnemyState::Move);
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().speed, speed * 0.5);
+}
+
 // 29D3C70 samples both multipliers again on the next step, not just at spawn.
 #[test]
 fn movement_reads_the_live_speed_and_stage_multiplier_on_each_step() {

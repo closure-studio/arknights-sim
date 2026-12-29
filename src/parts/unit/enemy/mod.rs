@@ -72,6 +72,12 @@ impl UnitClass for EnemyClass {
         old: Fp,
     ) {
         battle.common_attribute_changed(id, attribute, old);
+        // 2B88744: update the current MoveState without entering it again.
+        if matches!(attribute, Attribute::MoveSpeed | Attribute::SlowDown)
+            && battle.enemy(id).state() == Some(EnemyState::Move)
+        {
+            state::play_move(battle, id, battle.enemy(id).hanging);
+        }
         if attribute == Attribute::BlockCnt {
             // 2B88758-70.
             battle.limit_blockees(id);

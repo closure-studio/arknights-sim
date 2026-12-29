@@ -642,6 +642,30 @@ fn a_front_intro_delays_the_attack_and_only_guards_the_missing_back() {
 }
 
 #[test]
+fn the_handoff_tick_still_has_the_intro_on_the_skeleton() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_2012_typhon");
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.play_at_speed(id, "Attack_Loop", 1.).unwrap();
+    let intro = &b.unit(id).playback.as_ref().unwrap().face;
+    assert_eq!(&*intro.name, "Attack_Begin");
+    b.tick_animation(id, intro.duration + 0.01);
+    let mut turned = b.clone();
+    let mut later = b.clone();
+    later.tick_animation(id, b.delta_play_time());
+    for (battle, expected) in [(&mut b, "Idle"), (&mut later, "Attack_End")] {
+        battle.play_at_speed(id, "Idle", 1.).unwrap();
+        assert_eq!(
+            &*battle.unit(id).playback.as_ref().unwrap().face.name,
+            expected
+        );
+    }
+    turned.face_to(id, (0., 1.), true, false);
+    assert_eq!(turned.unit(id).playback.as_ref().unwrap().elapsed, 0.);
+}
+
+#[test]
 fn a_transition_queues_by_raw_name_even_when_the_key_differs() {
     for (key, to, via) in [
         ("enemy_10124_uashld", "Move", "Move_Begin"),
@@ -709,7 +733,7 @@ fn a_queued_muzzle_changes_on_face_sync_or_the_next_tick_not_at_handoff() {
     skipped.face_to(id, (0., 1.), true, false);
     assert!(skipped.unit(id).pose().back);
     b.tick_animation(id, half);
-    assert!(b.unit(id).playback.as_ref().unwrap().just_handed_off);
+    assert!(b.unit(id).playback.as_ref().unwrap().handoff_from.is_some());
     assert_eq!(muzzle(&b), intro);
     let mut turned = b.clone();
     turned.face_to(id, (0., 1.), true, false);
@@ -743,6 +767,19 @@ fn replaying_a_loop_keeps_the_track_and_past_markers_even_from_a_callback() {
     b.tick_animation(id, dt);
     let applied = b.unit(id).playback.as_ref().unwrap().elapsed;
     let mut direct = b.clone();
+    let mut repeated = b.clone();
+    let replay: Listener = Arc::new(move |b, _| {
+        b.play_at_speed(id, "Move", 1.).unwrap();
+    });
+    repeated
+        .unit_mut(id)
+        .events
+        .listen(UnitEvent::AnimationEnd, true, &replay);
+    repeated.tick_animation(id, dt);
+    assert_eq!(
+        repeated.unit(id).playback.as_ref().unwrap().elapsed,
+        applied
+    );
     let again = a.clone();
     let replay: Listener = Arc::new(move |b, _| b.play_ability_clip(&again, "Move", 2.));
     b.unit_mut(id)
@@ -822,7 +859,7 @@ fn a_loop_turn_rearms_the_first_attack_when_sync_wraps_to_zero() {
 }
 
 #[test]
-fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
+fn a_loop_turn_that_wraps_finishes_the_destination_attack_timeline_first() {
     use super::modifier_tests::brought;
     use crate::engine::UnitEvent;
     let (mut b, id) = super::ability_component_tests::owner();
@@ -838,6 +875,20 @@ fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
     assert_eq!(events.lock().unwrap().len(), 2);
     b.tick_animation(id, 0.03);
     assert_eq!(events.lock().unwrap().len(), 3);
+
+    // Only the destination still has an OnAttack to finish.
+    let (mut b, id) = super::ability_component_tests::owner();
+    let mut clips = Shipped::clips("char_391_rosmon");
+    let clip = Arc::make_mut(Arc::make_mut(&mut clips).0.get_mut("Skill_3_Loop").unwrap());
+    Arc::make_mut(clip.faces[0].as_mut().unwrap()).markers = Arc::default();
+    b.unit_mut(id).clips = clips;
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Skill_3_Loop", 1.).unwrap();
+    b.tick_animation(id, 0.02);
+    b.tick_animation(id, 0.02);
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(events.lock().unwrap().len(), 1);
 }
 
 #[test]
@@ -913,8 +964,12 @@ fn a_looping_muzzle_wraps_at_equality_and_survives_a_skipped_default_and_stop() 
     assert_ne!(moved, start);
     assert_eq!(b.play_at_speed(id, "Default", 1.), Some(0.));
     assert_eq!(muzzle(&b), moved);
+    let face = b.unit(id).playback.as_ref().unwrap().face.clone();
     b.stop_state(id);
-    assert!(b.unit(id).playback.is_none());
+    assert!(Arc::ptr_eq(
+        &b.unit(id).playback.as_ref().unwrap().face,
+        &face
+    ));
     assert_eq!(muzzle(&b), moved);
     b.face_to(id, (1., 0.), true, false);
     assert_ne!(muzzle(&b), moved);
@@ -957,7 +1012,7 @@ fn a_queued_loop_ignores_the_intro_excess_until_a_turn_syncs_its_clock() {
     let dt = b.delta_play_time();
     b.tick_animation(id, intro + dt);
     let play = b.unit(id).playback.as_ref().unwrap();
-    assert!(play.just_handed_off && play.elapsed > 0.);
+    assert!(play.handoff_from.is_some() && play.elapsed > 0.);
     b.tick_animation(id, dt);
     assert_eq!(point(&b), fresh(&b, dt));
 

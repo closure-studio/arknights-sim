@@ -40,9 +40,10 @@ impl BattleController {
         }
     }
     /// The colliders of a part meet others until its projectile goes.
-    pub(crate) fn watch_part(&mut self, me: PartRef) {
-        self.contacts
-            .push(Contacts::new(Toucher::Part(me), me.index as u32));
+    pub(crate) fn watch_part(&mut self, me: PartRef, range: Option<RangeRef>) {
+        let mut watch = Contacts::new(Toucher::Part(me), me.index as u32);
+        watch.part_range = range;
+        self.contacts.push(watch);
     }
     pub(in crate::engine::battle) fn unwatch_shot(&mut self, id: InstanceId) {
         self.contacts
@@ -355,6 +356,37 @@ mod tests {
         assert_eq!(meet(&two), (vec!["touch", "new", "touch"], Some(2)));
         assert_eq!(meet(&one), (vec!["untouch"], Some(1)));
         assert_eq!(meet(&[]), (vec!["untouch", "off"], None));
+    }
+
+    #[test]
+    fn rebuilding_the_same_aura_tiles_retires_old_pairs_after_physics() {
+        let (mut b, [owner, other], _, range, _) = scene();
+        let uid = b.instance_uid(other);
+        let tile = b.grid(other);
+        b.replace_range_tiles(&range, owner, vec![tile]);
+        run_for(&mut b, 1);
+        assert_eq!(held(&b, owner, uid), Some(2));
+        b.replace_range_tiles(&range, owner, vec![tile]);
+        use crate::engine::{Phase, TickEvent};
+        let mut fork = b.clone();
+        for branch in [&mut b, &mut fork] {
+            let events = told(branch, uid, |b| {
+                b.on_tick(|b, event| {
+                    if event == TickEvent::Phase(Phase::CoroutineSimulateTick) {
+                        assert_eq!(held(b, owner, uid), Some(3));
+                    }
+                });
+            });
+            assert_eq!(events, ["touch", "untouch"]);
+            assert_eq!(held(branch, owner, uid), Some(2));
+            assert!(told(branch, uid, |b| run_for(b, 1)).is_empty());
+        }
+        assert_eq!(
+            told(&mut b, uid, |b| b.destroy_pending(&range, true)),
+            ["untouch"]
+        );
+        assert_eq!(held(&b, owner, uid), Some(1));
+        assert_eq!(held(&fork, owner, uid), Some(2));
     }
 
     #[test]

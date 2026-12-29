@@ -55,10 +55,6 @@ impl B {
         for (i, g) in self.all_tiles().enumerate() {
             let t = self.tile(g);
             let z = if t.highland { -high } else { 0. };
-            let current = t
-                .terrain
-                .as_ref()
-                .map_or(0, |d| t.class.initial_mode(t, d.mode));
             if t.class.ticking() || t.behaviours.iter().any(|v| v.ticking()) {
                 self.terrain.active.push(g);
             }
@@ -73,13 +69,22 @@ impl B {
                     holds: vec![],
                     shared: Default::default(),
                     triggers: 0,
-                    current,
+                    current: 0,
                     grants: vec![],
                 },
             );
         }
         for g in self.all_tiles() {
-            self.tile_parts(g, |part, b| part.init(b, g));
+            // Tile.Init 2986F20: behaviours can write the board read by derived classes (298ADD4).
+            for part in self.tile(g).behaviours.clone().iter() {
+                part.init(self, g);
+            }
+            let tile = self.tile(g);
+            let class = tile.class.clone();
+            if let Some(terrain) = &tile.terrain {
+                self.live(g).current = class.initial_mode(tile, terrain.mode);
+            }
+            class.init(self, g);
             // 2999208 fixes the transform after ImportInit, before any token overwrites.
             self.live(g).z -= self.tile(g).height;
         }
@@ -115,7 +120,7 @@ impl B {
         if t.conditions == 16 || !t.class.triggerable(self, g, n) {
             return false;
         }
-        // 2992D84, 29892AC → 2989744: only OnTrigger calls the behaviours before the body.
+        // 2992D84, 29892AC → 2989744: like Init, OnTrigger runs behaviours before the body.
         let (base, parts) = (t.class.clone(), t.behaviours.clone());
         self.live(g).triggers = n + 1;
         for p in parts.iter() {

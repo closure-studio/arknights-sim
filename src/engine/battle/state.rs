@@ -1,8 +1,8 @@
 //! The state machine of a unit. What its states do is a matter of its class. OnStateChanged 462C8E0 and
 //! OnTerminate 462CA58 tell nobody in a battle; the first one follows the entry of the new state (462C4BC).
 use super::{BattleController, ability::Channel};
-use crate::engine::InstanceId;
-use crate::entity::StateMachine;
+use crate::engine::{Arg, InstanceId, UnitEvent};
+use crate::entity::{Flag, Provider, StateMachine};
 use crate::trace::Event;
 
 impl BattleController {
@@ -62,7 +62,7 @@ impl BattleController {
         if next == StateMachine::STOPPED {
             // An FSM restart keeps the track left by the exit callback, including an end clip.
             let unit = self.unit_mut(id);
-            if unit.finish_reason.is_some() || unit.clips.2.is_empty() {
+            if unit.finish_reason.is_some() {
                 unit.playback = None;
             }
         } else {
@@ -74,9 +74,31 @@ impl BattleController {
             to: next,
         });
     }
+    // 2B75AE8/2B9647C stop before ON_FROZEN; 2B75DC8/2B967BC replay after it, without force.
+    pub(crate) fn frozen_state(&mut self, id: InstanceId, entering: bool) {
+        if entering {
+            let unit = self.unit_mut(id);
+            unit.frozen_animation = unit.stop_animation();
+        }
+        self.emit(
+            UnitEvent::Frozen(self.unit(id).has(Flag::Frozen)),
+            id,
+            Arg::Nothing,
+        );
+        if !entering {
+            if let Some((key, speed)) = self.unit_mut(id).frozen_animation.take() {
+                self.play_at_speed(id, &key, speed);
+            }
+        }
+        self.give_flags(id, Provider::State, &[Flag::Disarmed], entering);
+    }
     /// The first cast of ATTACK, on what the state before it has found. One that starts again searches by
     /// itself (2B7351C, 2B926E4), and without any target the state ends at once.
     pub(crate) fn enter_attack(&mut self, id: InstanceId, last: i32) {
+        if self.dialog_target(id) {
+            self.request_state(id, crate::entity::Character::DIALOG);
+            return;
+        }
         // OnEnter 2B73490–51C checks readiness before a restart can search again.
         let ready = self.has_channel(id, Channel::Attack)
             && self.attack_trigger(id).is_some_and(|t| {

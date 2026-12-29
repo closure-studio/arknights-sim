@@ -17,7 +17,6 @@ fn flags(state: EnemyState) -> &'static [Flag] {
     match state {
         EnemyState::Unbalance => &[Flag::BlockFree],
         EnemyState::Disappear => &[Flag::BlockFree, Flag::Invincible, Flag::UnbalanceImmune],
-        EnemyState::Frozen => &[Flag::Disarmed],
         EnemyState::Levitate => &[Flag::BlockFree, Flag::UnbalanceImmune, Flag::Disarmed],
         EnemyState::Blink => &[Flag::BlockFree, Flag::Invincible, Flag::UnbalanceImmune],
         _ => &[],
@@ -56,7 +55,7 @@ pub(super) fn lets_out(battle: &BattleController, id: InstanceId, next: i32) -> 
 }
 
 // PlayMoveAnim 2B82258; get_moveSpdTotalScale divides the current value by the raw one (2B7D5C4).
-fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
+pub(super) fn play_move(b: &mut BattleController, id: InstanceId, hanging: bool) {
     let slow = crate::engine::ability::anim_slow_down(b, id);
     if hanging || !b.has_clip(id, "Move") {
         b.play_at_speed(id, "Idle", slow);
@@ -154,13 +153,7 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
                 battle.request_state(id, StateMachine::DEFAULT);
             }
         }
-        // 2B96400–47C.
-        EnemyState::Frozen => {
-            let enemy = battle.enemy_mut(id);
-            enemy.frozen_animation = enemy.unit.stop_animation();
-            tell(battle, id, UnitEvent::Frozen(true));
-            battle.give_flags(id, Provider::State, flags(state), true);
-        }
+        EnemyState::Frozen => battle.frozen_state(id, true),
         // 2B96C94. The shaking of its graphic is for the eye.
         EnemyState::Levitate => {
             battle.release_block(id);
@@ -281,15 +274,7 @@ pub(super) fn leave(battle: &mut BattleController, id: InstanceId) {
                 battle.interrupt_ability(&ability);
             }
         }
-        // 2B96670.
-        EnemyState::Frozen => {
-            tell(battle, id, UnitEvent::Frozen(false));
-            // 2B967BC: replay without forcing the baked timeline to restart.
-            if let Some((key, speed)) = battle.enemy_mut(id).frozen_animation.take() {
-                battle.play_at_speed(id, &key, speed);
-            }
-            battle.give_flags(id, Provider::State, flags(state), false);
-        }
+        EnemyState::Frozen => battle.frozen_state(id, false),
         // 2B99B5C.
         EnemyState::Disappear => {
             let hiding = std::mem::replace(&mut battle.enemy_mut(id).hiding, CoroutineId::NULL);

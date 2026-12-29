@@ -75,7 +75,7 @@ impl AbilityClass for ProjectileAura {
     fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
         Passive.tick_ability(b, a, dt);
         let range = b.ability(a).collider.clone().expect("an aura has a range");
-        for ptr in b.shots() {
+        for ptr in b.enumerate_shots() {
             let Some(id) = ptr.lock(b).filter(|&id| self.takes(b, a, id)) else {
                 continue;
             };

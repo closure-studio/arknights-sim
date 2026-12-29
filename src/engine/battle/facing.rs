@@ -65,7 +65,7 @@ impl BattleController {
         };
         // _TryGotoMixTarget 26B177C: a turn skips the rest of the transition.
         unit.stopped_bake = None;
-        if p.queued.is_some() {
+        if p.queued.is_some() || p.handoff_from.is_some() {
             p.start_queued(index, 0.);
             p.spine.apply(index, &p.clip, 0.);
             unit.mount_sample = Some(p.mount_sample());
@@ -84,13 +84,13 @@ impl BattleController {
             // 26B4364–4424 reads the unwrapped Spine track (+0x88), not the baked point clock.
             let time = (p.face.duration > 0.)
                 .then(|| (p.spine.track().time / p.face.duration * face.duration).clamp(0., 1.));
-            let old = std::mem::replace(&mut p.face, face.clone());
+            p.face = face.clone();
             p.start(&unit.clips, index, time);
             let last = p.spine.track().last;
-            // 2705C20–D04 finishes the old timeline before the new face's points are read.
+            // 26A51A4/26B431C: the destination's timeline is already bound at 2705C28.
             if p.clip.looping && last > p.elapsed {
                 let arg = p.by.clone().map_or(Arg::Nothing, Arg::Ability);
-                for &(when, marker) in old.markers.iter() {
+                for &(when, marker) in face.markers.iter() {
                     if marker == Marker::Attack && when > last {
                         self.emit(UnitEvent::Attack, id, arg.clone());
                         if self

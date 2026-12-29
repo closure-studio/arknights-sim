@@ -748,9 +748,16 @@ fn a_baked_point_before_the_first_update_is_fresh_only_on_first_allocation() {
     let id = b.enemies().next().unwrap().0;
     let object = b.unit(id).object;
     let (x, y) = b.stage().map.anchor();
-    assert_eq!(points.lock().unwrap()[0], (object, [-x, -y, 0.], None));
+    let mut static_mounts = b.clone();
+    static_mounts.unit_mut(id).mount_sample = None;
+    let hit = static_mounts.mount_point(id, MountKind::HIT);
+    let foot = static_mounts.mount_point(id, MountKind(0));
+    assert_ne!(hit, [-x, -y, 0.]);
+    assert_eq!(points.lock().unwrap()[0], (object, hit, None));
     b.play_at_speed(id, "Move", 1.).unwrap();
+    assert_eq!(b.mount_point(id, MountKind(0)), foot);
     b.tick_animation(id, 0.125);
+    assert_eq!(b.mount_point(id, MountKind(0)), foot);
     let last = b.unit(id).mount_sample.as_ref().unwrap().time;
     assert!(last > 0.);
     assert_ne!(b.mount_point(id, MountKind::HIT), [-x, -y, 0.]);

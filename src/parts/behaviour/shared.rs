@@ -97,11 +97,10 @@ impl BehaviourClass for Shared {
         match event {
             AbilityEvent::Attached if self.attach => self.bind(b, a, i),
             AbilityEvent::Detached => {
-                if self.clear {
-                    let id = b.ability_owner(a);
-                    let range = b.unit(id).ranges[self.range.0].clone();
-                    b.replace_range_tiles(&range, id, Vec::new());
-                }
+                // 314D024–40: old batches are always destroyed; the flag adds the active batch.
+                let id = b.ability_owner(a);
+                let range = b.unit(id).ranges[self.range.0].clone();
+                b.destroy_pending(&range, self.clear);
                 if self.attach {
                     Self::unbind(b, a, i);
                 }

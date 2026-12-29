@@ -514,6 +514,27 @@ impl Places {
     pub(super) fn root(&self, id: InstanceId) -> Option<Place> {
         self.root_collider(id).map(|(place, _)| place)
     }
+    // 3149DE8: disabling a pending box exits its pairs; survivors keep their actual places.
+    pub(super) fn retire_boxes(&mut self, owner: &crate::entity::Toucher, first: usize, n: usize) {
+        let stack = &mut self.stack;
+        let order = stack.order.get_mut().unwrap();
+        for slot in first..first + n {
+            if let Some(i) = order
+                .extra
+                .iter()
+                .position(|(o, _, j, _)| o == owner && *j == slot)
+            {
+                let place = order.extra.swap_remove(i).3;
+                order.remove(place.index, true);
+                stack.free.push(place);
+            }
+        }
+        for (o, _, slot, _) in &mut order.extra {
+            if o == owner && *slot >= first + n {
+                *slot -= n;
+            }
+        }
+    }
     pub(super) fn part(&self, id: InstanceId, node: usize) -> Vec<Place> {
         self.bodies
             .get(&id)

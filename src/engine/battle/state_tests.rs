@@ -168,6 +168,10 @@ fn a_state_tells_of_itself_before_its_flag_changes() {
             let own = Arc::clone(&log);
             let listener: Listener = Arc::new(move |b, _| {
                 let disarmed = b.unit(id).has(Flag::Disarmed);
+                if event == DozeChanged {
+                    let play = b.unit(id).playback.as_ref().unwrap();
+                    assert_eq!((&*play.face.name, play.speed), ("Idle", 0.65));
+                }
                 own.lock().unwrap().push((event, disarmed));
             });
             b.unit_mut(id).events.listen(event, false, &listener);
@@ -216,7 +220,6 @@ fn an_enemy_is_stunned_before_it_is_frozen_and_does_not_move_in_either() {
     assert_ne!(b.enemy(id).map_position(), position);
 }
 
-/// 27B12D8 and 2BB1644-64: a frozen operator attacks nobody, but holds whom it blocks.
 #[test]
 fn thaw_restarts_the_loop_but_not_the_stopped_attack_events() {
     for key in ["Move", "Attack"] {
@@ -249,6 +252,29 @@ fn thaw_restarts_the_loop_but_not_the_stopped_attack_events() {
     }
 }
 
+#[test]
+fn a_frozen_operator_stops_before_the_attack_marker_and_replays_after_the_exit_event() {
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.play_at_speed(id, "Attack", 0.5).unwrap();
+    let events = super::modifier_tests::brought(&mut b, id, &[UnitEvent::Attack]);
+    let uid = b.put(id, None, gives("own", &[Flag::Frozen]));
+    b.request_state(id, Character::FROZEN);
+    b.tick_animation(id, 2.);
+    assert!(events.lock().unwrap().is_empty());
+    let exit = states(&mut b, id, UnitEvent::Frozen(false), |b, id, _| {
+        assert!(b.unit(id).playback.is_none());
+    });
+    b.end_buff(id, uid);
+    b.stop_state(id);
+    assert_eq!(*exit.lock().unwrap(), [Character::FROZEN]);
+    let play = b.unit(id).playback.as_ref().unwrap();
+    assert_eq!(
+        (&*play.face.name, play.elapsed, play.speed),
+        ("Attack", 0., 0.5)
+    );
+}
+
+/// 27B12D8 and 2BB1644-64: a frozen operator attacks nobody, but holds whom it blocks.
 #[test]
 fn a_frozen_operator_goes_on_blocking() {
     let (mut b, spot) = crowd();

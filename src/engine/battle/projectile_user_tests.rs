@@ -390,6 +390,49 @@ pub(super) fn any() -> Check {
     }
 }
 
+#[test]
+fn a_projectile_aura_checks_the_last_slot_first_on_both_crossings() {
+    #[derive(Debug)]
+    struct Watch(Log);
+    impl crate::engine::ability::BehaviourClass for Watch {
+        fn projectile(
+            &self,
+            b: &mut BattleController,
+            _: &AbilityRef,
+            _: usize,
+            id: InstanceId,
+            entered: bool,
+        ) {
+            self.0.say(format!(
+                "{}{}",
+                if entered { '+' } else { '-' },
+                b.instance_uid(id)
+            ));
+        }
+    }
+    let mut data = made("slow", simple(9.), vec![moves(1.)]);
+    data.base.main = Some("main".into());
+    let shot = Arc::new(data);
+    let (mut b, a, _) = field(shot.clone());
+    let log = Log::default();
+    let aura = aura(&mut b, any(), Watch(log.clone()));
+    let far = [6., 2., 0.];
+    let ids = [(); 2].map(|_| fire_at(&mut b, &a, &shot, Aim::Fixed(far)));
+    let [first, last] = ids.map(|id| b.instance_uid(id));
+    b.tick_ability(&aura, Fp::from(0));
+    for id in ids {
+        b.shot_mut(id).position = far;
+    }
+    b.tick_ability(&aura, Fp::from(0));
+    assert_eq!(log.take(), format!("+{last} +{first} -{last} -{first}"));
+    // Unregister swaps the tail into the hole, so the second slot now comes first.
+    let third = fire_at(&mut b, &a, &shot, Aim::Fixed(far));
+    b.stop_shot(ids[0]);
+    b.shot_mut(ids[1]).position = b.shot(third).position;
+    b.tick_ability(&aura, Fp::from(0));
+    assert_eq!(log.take(), format!("+{last} +{}", b.instance_uid(third)));
+}
+
 /// 308B830, 314733C.
 #[test]
 fn an_aura_slows_a_projectile_with_a_main_effect_as_long_as_it_is_within() {
