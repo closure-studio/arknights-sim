@@ -481,6 +481,9 @@ fn an_emitter_shoots_at_the_cast_targets_as_the_cast_starts() {
         let launched = rows.filter(|row| matches!(row.event, Event::Launch { .. }));
         assert_eq!(launched.count(), shot, "dead {dead}");
         assert_eq!(b.managed_shots(id).len() - before, managed, "dead {dead}");
+        // 303BA34: whom they hit gets the buffs of the ability.
+        frames(&mut b, 30);
+        assert_eq!(buffs(&b, target, "ines_t_2[enemy]") > 0, shot > 0);
     }
     refusal(ines, class, "_emitEvent", json!(9));
 }
