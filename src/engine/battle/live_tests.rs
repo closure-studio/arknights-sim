@@ -302,6 +302,42 @@ static INDEXED: LazyLock<PrefabData> = LazyLock::new(|| {
     p
 });
 #[test]
+fn a_buff_effect_is_created_once_until_its_last_release() {
+    let (mut b, id) = owner();
+    let give = |b: &mut B, key: &str, instant: bool| {
+        let mut given = super::buff_service_tests::alone("shown");
+        given.edit().template = None;
+        if instant {
+            given = given.lasts(0.);
+        }
+        b.create_buff_with_effect(
+            (id, None),
+            &given.data,
+            Blackboard::default(),
+            None,
+            None,
+            Some((key.into(), INDEXED.effects.clone().unwrap())),
+        )
+    };
+    let mut rng = b.random_trivial().clone();
+    assert!(give(&mut b, "spin", true).is_none());
+    let a = give(&mut b, "spin", false).unwrap();
+    let c = give(&mut b, "spin", false).unwrap();
+    rng.next();
+    assert_eq!(b.random_trivial().next(), rng.next());
+    let fork = b.clone();
+    for (buff, count) in [(a, 1), (c, 0)] {
+        b.end_buff(id, buff.uid);
+        b.finish_buffs(id);
+        assert_eq!(b.unit(id).buffs.effects.len(), count);
+    }
+    assert_eq!(fork.unit(id).buffs.effects["spin"].1, 2);
+    give(&mut b, "spin", false).unwrap();
+    rng.next();
+    assert_eq!(b.random_trivial().next(), rng.next());
+}
+
+#[test]
 fn a_replacement_must_not_reenter_its_emitter() {
     let v = json!({"effects":{"a":[{"$type":"EmitterRandomGroup","_dontCheckOwner":true,"_useMainEffectPos":false,"_selfExcluded":true,"_effectPickFrom":["b"]}],"b":[]},"replace":{"unit":{"b":"a"}}});
     let err = Log::load(|log| Index::read(Field::root(log, Path::new("effect_index.json"), &v)))

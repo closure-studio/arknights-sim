@@ -5,6 +5,7 @@ use crate::engine::action::ActionList;
 use crate::engine::{
     Blackboard, BoardRef, BuffEvent, BuffId, Call, Fp, ObjectPtr, PrecisePeriodicTimer,
 };
+use crate::parts::effect::{Effect, Index};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -52,6 +53,8 @@ pub(crate) struct BuffState {
     pub shield_mask: Option<u32>,
     pub triggerable: bool,
     pub data: Arc<BuffData>,
+    /// 273F370: resolved before OnStart, including for a deferred start.
+    pub effect: Option<(Effect, Arc<Index>)>,
     /// Buff.blackboard, which is its own from its creation on.
     board: BoardRef,
     lists: Lists,
@@ -157,6 +160,7 @@ impl BuffState {
                 .and_then(|list| list.nodes().find_map(|n| n.shield_mask())),
             triggerable: triggers > 0,
             data: Arc::clone(data),
+            effect: None,
             board: own,
             lists: Lists::clone(&template.lists),
             // BuffConfig.GetOnEventPriority 2BEE49C.
@@ -255,6 +259,8 @@ struct Walk {
 #[derive(Clone, Default)]
 pub(crate) struct Buffs {
     objects: BTreeMap<u32, BuffState>,
+    /// The original key identifies the holder even if the source replaces the effect.
+    pub effects: BTreeMap<Effect, (Effect, u32)>,
     /// m_buffs. A UID that is recycled here stands for an invalid pointer.
     list: Vec<u32>,
     /// m_buffUidMap, which [`Self::mapped`] asks.
