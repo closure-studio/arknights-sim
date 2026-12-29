@@ -132,3 +132,51 @@ fn a_tracer_looks_again_when_its_target_has_moved() {
         assert!(!b.uses_trace_cursor(id) && b.enemy(id).tracer.is_none());
     }
 }
+
+/// 3100194 keeps the target itself and 30BC548 asks for no UID: an enemy that comes out of the pool in the object of the
+/// target before the next search is followed on.
+#[test]
+fn a_tracer_follows_whoever_its_target_comes_back_as() {
+    let late = changed(DOG, CLASS, &[("_searchCoolDown", json!("42c80000"))]);
+    let (mut b, _, _) = two();
+    let slimes = |b: &BattleController| -> Vec<_> {
+        let all = b.enemies().map(|(id, _)| id);
+        all.filter(|&id| b.alive(id) && b.unit_key(id) == "enemy_1007_slime_2")
+            .collect()
+    };
+    let mut found = slimes(&b);
+    for _ in 0..3600 {
+        if found.len() > 1 {
+            break;
+        }
+        frames(&mut b, 1);
+        found = slimes(&b);
+    }
+    let (front, id) = (found[0], found[1]);
+    super::funnels::dummy(&mut b, id);
+    mark(&mut b, front, "achunt_trace_target");
+    let a = attach_of(&late, &mut b, id, DOG, &[]);
+    cast(&mut b, &a, front);
+    frames(&mut b, 1);
+    assert!(b.affecting(&a));
+    let object = b.unit(front).object;
+    b.finish_me(front, Reason::Withdraw);
+    assert!(!b.affecting(&a));
+    let next = |b: &BattleController| {
+        let mut all = slimes(b).into_iter();
+        all.find(|&id| b.unit(id).object == object)
+    };
+    for _ in 0..1800 {
+        if next(&b).is_some() {
+            break;
+        }
+        frames(&mut b, 1);
+    }
+    let next = next(&b).unwrap();
+    assert_ne!(next, front);
+    assert!(b.affecting(&a));
+    b.ability_mut(&a).cooldown.make_ready();
+    frames(&mut b, 1);
+    assert!(b.uses_trace_cursor(id) && b.affecting(&a));
+    assert_eq!(goal(&b, id).0, b.root_tile(next).unwrap());
+}

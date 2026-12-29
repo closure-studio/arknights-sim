@@ -548,6 +548,8 @@ struct Followed {
     last: Vec2,
     /// m_tracePositionCursor: it has asked for the cursor of its enemy.
     cursor: bool,
+    /// Which object the target is.
+    object: u32,
 }
 fn distance(a: Vec2, b: Vec2) -> Fp {
     let [x, y] = [(a.0, b.0), (a.1, b.1)].map(|(a, b)| Fp::from_float(a) - Fp::from_float(b));
@@ -559,6 +561,18 @@ impl SimpleTrace {
     fn traces(b: &BattleController, a: &AbilityRef) -> bool {
         let own = own(b, a);
         own.targets && own.on
+    }
+    /// m_traceTarget is an object itself (3100194, 30BC548). One that comes back out of its pool is still the target.
+    fn target(b: &BattleController, a: &AbilityRef) -> Option<InstanceId> {
+        let target = own(b, a).target?;
+        let id = target.lock(b).or_else(|| {
+            let object = b.ability(a).own.get::<Followed>().object;
+            let units = |enemy| b.tables().of_type(enemy).iter().copied();
+            units(true)
+                .chain(units(false))
+                .find(|&id| b.unit(id).object == object)
+        });
+        id.filter(|&id| b.alive(id))
     }
     /// _CleanTraceTarget 30FFCB4.
     fn clean(b: &mut BattleController, a: &AbilityRef) {
@@ -602,12 +616,14 @@ impl SimpleTrace {
         let leads = register_tile(b, a, tile, self.random, self.forced);
         if leads {
             own_mut(b, a).target = Some(ObjectPtr::new(b, id));
+            let object = b.unit(id).object;
+            b.ability_mut(a).own.get_mut::<Followed>().object = object;
         }
         leads
     }
     /// _UpdateTraceTarget 3100320.
     fn update(&self, b: &mut BattleController, a: &AbilityRef) {
-        let Some(id) = target(b, a).filter(|&id| b.alive(id)) else {
+        let Some(id) = Self::target(b, a) else {
             return Self::clean(b, a);
         };
         let place = |b: &BattleController, id| {
@@ -647,6 +663,7 @@ impl AbilityClass for SimpleTrace {
         own.add(Followed {
             last: (-1., -1.),
             cursor: false,
+            object: 0,
         });
     }
     fn cooldown(&self, _: &BattleController, _: &AbilityRef) -> Fp {
@@ -661,7 +678,7 @@ impl AbilityClass for SimpleTrace {
     }
     /// 30FF934.
     fn affecting(&self, b: &BattleController, a: &AbilityRef) -> bool {
-        Self::traces(b, a) && has_target(b, a)
+        Self::traces(b, a) && Self::target(b, a).is_some() && own(b, a).tile.is_some()
     }
     /// 30BC408.
     fn trace_cursor(&self, b: &BattleController, a: &AbilityRef) -> Option<bool> {
