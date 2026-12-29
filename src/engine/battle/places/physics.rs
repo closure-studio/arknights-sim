@@ -339,7 +339,7 @@ impl BattleController {
         }
         for watch in &self.contacts {
             let owner = &watch.owner;
-            let (places, shapes, pose, body, layer, serial): (_, Vec<_>, _, _, _, _) = match owner {
+            let (places, mut shapes, pose, body, layer, serial) = match owner {
                 Toucher::Aura(a, r) => {
                     let Some(id) = self.ability(a).owner.lock(self) else {
                         continue;
@@ -373,6 +373,10 @@ impl BattleController {
                     )
                 }
             };
+            if let Some(r) = watch.range() {
+                let range = self.ranges.get(r);
+                range.include_pending(&mut shapes, self.range_direction(range));
+            }
             // Unity also tells the object of a rigidbody of the contacts of colliders below it, such as the boxes of
             // the selector there that the trigger of the mode uses.
             if let Some((id, Some(path))) = body.filter(|_| matches!(owner, Toucher::Aura(..))) {

@@ -45,7 +45,7 @@ impl Batch {
             ..Self::default()
         };
     }
-    fn rebuild(b: &mut BattleController, me: PartRef, dir: u8) {
+    fn rebuild(b: &mut BattleController, me: PartRef, dir: u8, defer: bool) {
         let own = b.shot_part::<Self>(me);
         let Some(range) = own.range.clone() else {
             return;
@@ -54,6 +54,12 @@ impl Batch {
         let tiles = own.tiles.clone();
         b.set_shot_tiles(&range, tile, &tiles, dir);
         b.shot_part_mut::<Self>(me).anchor = Some(tile);
+        if defer {
+            b.retire_after_physics(&range, me.projectile);
+        } else {
+            // Snapshot._FlushColliderBatch 2EC5A2C disables the old boxes immediately.
+            b.destroy_pending(&range, false);
+        }
     }
     fn stop(b: &mut BattleController, me: PartRef) {
         let own = b.shot_part_mut::<Self>(me);
@@ -61,7 +67,7 @@ impl Batch {
         if let Some(listener) = own.listener.take() {
             b.events.forget(AttackTilesUpdated, &listener);
         }
-        Self::rebuild(b, me, 0);
+        Self::rebuild(b, me, 0, false);
     }
 }
 /// 2EC49F8: absolute grid positions are sampled once, not when it reaches the target.
@@ -82,7 +88,7 @@ impl ProjectilePart for Snapshot {
         }
     }
     fn born(&self, b: &mut BattleController, me: PartRef) {
-        Batch::rebuild(b, me, 0);
+        Batch::rebuild(b, me, 0, false);
     }
     fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
         if self.reanchor
@@ -90,7 +96,7 @@ impl ProjectilePart for Snapshot {
                 .anchor
                 .is_some_and(|tile| tile != at(b, me))
         {
-            Batch::rebuild(b, me, 0);
+            Batch::rebuild(b, me, 0, false);
         }
     }
     fn stopped(&self, b: &mut BattleController, me: PartRef) {
@@ -138,7 +144,7 @@ impl Respawn {
         let batch = b.shot_part_mut::<Batch>(me);
         batch.source = ptr;
         batch.tiles = tiles;
-        Batch::rebuild(b, me, dir);
+        Batch::rebuild(b, me, dir, true);
     }
 }
 impl ProjectilePart for Respawn {
@@ -234,7 +240,7 @@ impl AuraHit {
     }
     fn watch(b: &mut BattleController, me: PartRef) {
         b.shot_part_mut::<Waiting>(me).watches = true;
-        b.watch_part(me);
+        b.watch_part(me, b.shot_part::<Waiting>(me).range.clone());
     }
     /// _DoTargetCheckAndEnter 2E980E4: false for one that it does not take now.
     fn enter(&self, b: &mut BattleController, me: PartRef, target: InstanceId) -> bool {

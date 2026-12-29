@@ -195,6 +195,8 @@ pub(crate) struct Range {
     pub origin: Option<Vec<Shape>>,
     /// m_allColliders.
     pub shapes: Vec<Shape>,
+    /// Retired extern boxes are still physical, but no longer part of range queries.
+    pending: Vec<Shape>,
     /// m_loadedRangeId.
     pub loaded: Option<Arc<str>>,
     pub grids: Arc<[GridPosition]>,
@@ -220,12 +222,38 @@ impl Range {
             ..self.frame(direction).0
         }
     }
-    pub(crate) fn projected(&self, direction: u8) -> impl Iterator<Item = Shape> {
-        let frame = if self.projectile.is_some() {
+    // 3149884: even an unchanged box is replaced, not edited in place.
+    fn mark_pending(&mut self) {
+        let origin = self.origin.get_or_insert_with(|| self.shapes.clone());
+        self.pending
+            .extend(self.shapes.iter().skip(origin.len()).copied());
+        self.shapes.clone_from(origin);
+    }
+    pub(in crate::engine::battle) fn include_pending(
+        &self,
+        shapes: &mut Vec<Shape>,
+        direction: u8,
+    ) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let start = self.origin.as_ref().unwrap().len();
+        let frame = self.projection(direction);
+        // Preserve the fixture indices of earlier batches until DestroyPending.
+        shapes.splice(
+            start..start,
+            self.pending.iter().map(|shape| shape.in_frame(frame)),
+        );
+    }
+    fn projection(&self, direction: u8) -> Frame {
+        if self.projectile.is_some() {
             self.frame(direction).0
         } else {
             self.query_frame(direction)
-        };
+        }
+    }
+    pub(crate) fn projected(&self, direction: u8) -> impl Iterator<Item = Shape> {
+        let frame = self.projection(direction);
         self.shapes.iter().map(move |s| s.in_frame(frame))
     }
     pub(in crate::engine::battle) fn mounted(&self, direction: u8) -> impl Iterator<Item = Shape> {
@@ -393,15 +421,39 @@ impl BattleController {
             })
             .collect();
         let range = self.ranges.get_mut(r);
-        let shapes = range
-            .origin
-            .get_or_insert_with(|| range.shapes.clone())
-            .clone();
-        range.shapes = shapes;
+        range.mark_pending();
         range
             .shapes
             .extend_from_slice(&RangeRow::new(offsets).boxes);
         self.range_changed(id);
+        self.retire_after_physics(r, id);
+    }
+    /// 314D53C, 2EB9D48 → 314A270: one yield, not a whole frame from now.
+    pub(crate) fn retire_after_physics(&mut self, r: &RangeRef, id: InstanceId) {
+        let host = self.is_projectile(id).then(|| self.shot(id).host);
+        let owner = ObjectPtr::new(self, id);
+        let r = r.clone();
+        self.invoke_next_fixed_frame(host, move |b| {
+            if owner.lock(b).is_some() {
+                b.destroy_pending(&r, false);
+            }
+        });
+    }
+    pub(crate) fn destroy_pending(&mut self, r: &RangeRef, clear: bool) {
+        let range = self.ranges.get_mut(r);
+        if clear {
+            range.mark_pending();
+        }
+        let n = range.pending.len();
+        if n == 0 {
+            return;
+        }
+        range.pending.clear();
+        let first = range.origin.as_ref().unwrap().len();
+        for watch in self.contacts.iter().filter(|w| w.range() == Some(r)) {
+            self.places.retire_boxes(&watch.owner, first, n);
+        }
+        self.dispatch_contacts();
     }
     pub(crate) fn range_changed(&mut self, id: InstanceId) {
         self.unit_mut(id).attack_tiles = [None, None];
@@ -425,6 +477,7 @@ impl BattleController {
             listening: false,
             grid_board: None,
             shapes: Vec::new(),
+            pending: Vec::new(),
             loaded: None,
             extend: Fp::from(0),
         })
@@ -455,10 +508,7 @@ impl BattleController {
             })
             .collect();
         let range = self.ranges.get_mut(r);
-        range.shapes = range
-            .origin
-            .get_or_insert_with(|| range.shapes.clone())
-            .clone();
+        range.mark_pending();
         // Group boxes in source coordinates, then turn the batch back to map axes.
         for &shape in RangeRow::new(offsets).boxes.iter() {
             if let Shape::Box { center, size } = shape {

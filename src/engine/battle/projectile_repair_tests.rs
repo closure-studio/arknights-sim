@@ -911,7 +911,7 @@ fn only_a_delay_above_zero_draws() {
 pub(super) struct Feels(pub Log, pub Vec<Shape>);
 impl ProjectilePart for Feels {
     fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
-        b.watch_part(me);
+        b.watch_part(me, None);
     }
     fn born(&self, _: &mut BattleController, _: PartRef) {
         self.0.say("born".into());

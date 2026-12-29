@@ -69,7 +69,7 @@ impl Hit {
             found: 0,
         };
         if self.only_marks || !self.on_reach && !self.on_stop {
-            b.watch_part(me);
+            b.watch_part(me, b.shot_part::<Hitting>(me).range.clone());
         }
     }
     /// 2EABCD0.
