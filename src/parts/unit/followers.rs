@@ -54,7 +54,7 @@ impl UnitClass for Follower {
         };
         // IsHanging 2B8AC90.
         let host = battle.enemy(own);
-        let hangs = host.state() == Some(EnemyState::Move) && host.hanging;
+        let hangs = host.state() == Some(EnemyState::Move) && host.move_hanging();
         battle.enemy_mut(id).hanging = hangs;
         battle.set_position(id, battle.enemy(own).map_position());
     }

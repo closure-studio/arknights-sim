@@ -372,6 +372,10 @@ impl Enemy {
             self.unit.has(Flag::Frozen).then_some(EnemyState::Frozen)
         }
     }
+    /// MoveState.isHanging 2B91738–70, unlike DialogState and isMovingBySelf.
+    pub(crate) fn move_hanging(&self) -> bool {
+        self.hanging || self.unit.attributes.flags.is_ground_bound()
+    }
     /// changeableMotionMode 27AFDEC.
     pub(crate) fn motion(&self) -> MotionMode {
         let flags = &self.unit.attributes.flags;
