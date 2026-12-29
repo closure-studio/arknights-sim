@@ -98,7 +98,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 关卡表顶层（`GameData::open`） | mapThemes、tileInfo、forceOpenTable、timelyStageDropInfo、overrideDropInfo、overrideUnlockInfo、timelyTable、stageValidInfo、stageFogInfo、diffGroupTable、storyStageShowGroup、specialBattleFinishStageData、recordRewardData、apProtectZoneInfo、antiSpoilerDict、storylines、storylineStorySets、storylineTags、storylineConst、cgGalleryDisplays、cgGalleryGroups、cgGalleryCgs、sixStarRuneData、sixStarMilestoneInfo、sixStarCompatibleInfo、conditionalDropInfo |
 | 关卡行（`GameData::read_level`） | unlockCondition、zoneId、code、name、description、hardStagedId、sixStarStageId、dangerLevel、dangerPoint、loadingPicId、canPractice、apCost、apFailReturn、etItemId、etCost、etFailReturn、etButtonStyle、apProtectTimes、diamondOnceDrop、practiceTicketCost、dailyStageDifficulty、expGain、goldGain、loseExpGain、loseGoldGain、passFavor、completeFavor、slProgress、displayMainItem、hilightMark、bossMark、appearanceStyle、stageDropInfo、levelMapId、canMultipleBattle、startButtonOverrideId、mainStageId、sixStarDisplayRewardList |
-| `battle_misc_table`（`misc`） | effectBlacklist、particleEffectManagerConfigs；`miscConfig` 忽略 palsyOverflowEffect、defaultDozeAnimPlaybackSpeed、defaultDozeAnim、AUTOCHESS；prdBaseProbs 等 P6 |
+| `battle_misc_table`（`misc`） | effectBlacklist、particleEffectManagerConfigs；`miscConfig` 忽略 palsyOverflowEffect、AUTOCHESS；prdBaseProbs 等 P6 |
 | 关卡根、`options` | 根的 levelId、environmentSe；选项的 displayRestTime 只供显示，enemyTauntLevelPow、deployCostPostDelta、deployCostPostDeltaMinCost 不从文件取值 |
 | 波次和片段 | name |
 | 动作（`action`） | isValid、actionId、randomType、refreshType；非 SPAWN 的 count、interval、autoPreviewRoute、autoDisplayEnemyInfo；除 SPAWN 和预览外的 routeIndex |
