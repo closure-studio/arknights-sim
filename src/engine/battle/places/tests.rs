@@ -74,6 +74,39 @@ fn pushed_contacts(pusher: &str, level: i32, skill: i32, frame: u32, exit: bool)
 }
 
 #[test]
+fn a_box_root_is_found_touched_and_reactivated_as_a_box() {
+    use super::super::projectile_rule_tests::{hit, hits, impacts, piercing};
+    use super::super::projectile_tests::{fire, made};
+    use std::sync::Arc;
+    let mut run = load("act18d3_09", &[("char_208_melan", 300, (4, 9), 3)]);
+    run.initial = run.cap;
+    let mut b = start(run);
+    run_to(&mut b, 301);
+    let boss = find(&b, "enemy_1521_dslily").unwrap();
+    assert_eq!(b.unit(boss).body_radius(), 0.);
+    let owner = only(&b);
+    let selector = b.mode_selector(owner).unwrap();
+    assert!(b.find_targets(&selector).unwrap().contains(&boss));
+
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let hit = hit(0.1);
+    let circle = hit.around.own[0];
+    let data = Arc::new(made("test", piercing(2.), vec![hits(hit)]));
+    let shot = fire(&mut b, &attack, &data, boss);
+    // The box is centred a tile above the root and covers the upper, not the lower corner.
+    b.shot_mut(shot).position = [8., 2., 0.];
+    assert!(!b.shot_touches(shot, &circle, boss));
+    b.shot_mut(shot).position = [8., 6., 0.];
+    assert!(b.shot_touches(shot, &circle, boss));
+    let uid = b.instance_uid(shot);
+    run_to(&mut b, 302);
+    assert!(impacts(&b, uid).iter().any(|r| r.0 == b.instance_uid(boss)));
+    let root = b.places.root(boss).unwrap();
+    b.rejoin_auras(boss);
+    assert_ne!(b.places.root(boss).unwrap(), root);
+}
+
+#[test]
 fn a_push_can_end_two_aura_contacts_in_the_same_step() {
     assert_eq!(
         pushed_contacts("char_277_sqrrel", 70, 0, 3624, true),
@@ -127,7 +160,7 @@ fn unbalance_enables_only_the_solid_circle_on_the_root_body() {
     advance_until(&mut b, |b| find(b, SLIME).is_some());
     let id = find(&b, SLIME).unwrap();
     b.places.recycle(id);
-    b.places.allocate(id, &tree, &[], None);
+    b.places.allocate(id, &tree, &[], None, true);
     let root = b.places.root(id).unwrap();
     assert_eq!(b.places.part(id, 0), [root]);
     b.register_physics(id);
@@ -194,7 +227,7 @@ fn modules_take_places_before_the_skill_and_return_them_in_forward_order() {
     let (_, [id, _], _) = super::super::side_tests::four();
     let tree = crate::stage::prefab::colliders::enemy_tree(SLIME);
     let mut places = super::Places::default();
-    places.allocate(id, &tree, &[tree.clone(), tree.clone()], Some(&tree));
+    places.allocate(id, &tree, &[tree.clone(), tree.clone()], Some(&tree), false);
     let body = &places.bodies[&id];
     let first = |o: &super::Object| o.under(0).find_map(|f| f.place).unwrap();
     let [a, b] = [first(&body.modules[0]), first(&body.modules[1])];

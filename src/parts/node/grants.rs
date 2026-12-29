@@ -697,11 +697,12 @@ impl ActionNode for InRange {
                 };
                 found
             }
-            Search::Display { target, mode, side } => {
+            Search::Display { target, mode, side } => 'display: {
                 let Some(id) =
                     (if *target { Some(anchor) } else { source }).filter(|&id| b.is_character(id))
                 else {
-                    return false;
+                    // 31B6784–31B67B0 keeps the empty list when the cast fails.
+                    break 'display Vec::new();
                 };
                 let u = b.unit(id);
                 let index = usize::try_from(*mode).unwrap_or(u.mode);

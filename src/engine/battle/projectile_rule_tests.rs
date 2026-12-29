@@ -1148,9 +1148,9 @@ fn an_aura_of_a_projectile_takes_refused_ones_later_and_forgets_those_who_leave(
     assert_eq!(impacts(&b, uid).len(), 2);
 }
 
-/// 56F020: a static sensor wakes its target on creation, but cannot keep sending Stay alone.
+/// 2A9B254: the first check at ten does nothing while the target is awake.
 #[test]
-fn a_multiple_hit_without_a_body_stops_when_its_target_sleeps() {
+fn a_multiple_hit_without_a_body_wakes_a_sleeping_target_every_ten_ticks() {
     let part = Hits {
         hit: Hit {
             options: asks(1, (true, true)),
@@ -1158,6 +1158,7 @@ fn a_multiple_hit_without_a_body_stops_when_its_target_sleeps() {
         },
         kind: Multi {
             once_reached: false,
+            wake: None,
         },
     };
     let mut data = made("test", piercing(60.), vec![Arc::new(part)]);
@@ -1171,15 +1172,20 @@ fn a_multiple_hit_without_a_body_stops_when_its_target_sleeps() {
     let uid = b.instance_uid(id);
     run_for(&mut b, 15);
     assert_eq!(impacts(&b, uid).len(), 15);
-    run_for(&mut b, 2);
+    run_for(&mut b, 4);
     assert_eq!(impacts(&b, uid).len(), 15);
+    run_for(&mut b, 1);
+    assert_eq!(impacts(&b, uid).len(), 16);
 }
 
 /// MultiHitBehaviour hits those who stay in every physics step, once it has arrived if it says so.
 #[test]
 fn a_multiple_hit_goes_on_as_long_as_somebody_is_within() {
     let scene = |once_reached| {
-        let kind = Multi { once_reached };
+        let kind = Multi {
+            once_reached,
+            wake: None,
+        };
         let part = Hits {
             hit: hit(0.2),
             kind,

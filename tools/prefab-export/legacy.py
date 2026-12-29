@@ -11,7 +11,8 @@ import sys
 import UnityPy
 from export import Bundles, check_environment, dumps, fnv1a64, lines, members
 
-MESH = 'Torappu.Battle.MeshAnimator'
+# The derived one switches renderers (26B6D88). Its clips are those of the other (26B68A4).
+MESHES = 'Torappu.Battle.MeshAnimator', 'Torappu.Battle.MeshChangeableAnimator'
 
 
 def mounts(objects, mesh, root):
@@ -59,13 +60,13 @@ def references(root, manifest):
         if row['kind'] in ('bake', 'spine'):
             continue
         data = (root / row['kind'] / (row['key'] + '.json')).read_bytes()
-        if MESH.encode() not in data:
+        if not any(mesh.encode() in data for mesh in MESHES):
             continue
         if fnv1a64(data) != row['fnv1a64']:
             raise ValueError(f'{row["key"]}: prefab digest differs from the manifest')
         objects = {pid: (t, dict(zip(fields[t], v, strict=True))) for pid, t, v in json.loads(data)}
         for t, mesh in objects.values():
-            if t != MESH or mesh['_animation'] == [0, 0]:
+            if t not in MESHES or mesh['_animation'] == [0, 0]:
                 continue
             file, pid = mesh['_animation']
             if file or objects[pid][0] != 'Animation':
@@ -110,7 +111,7 @@ def clip(tree, points):
             if row['path'] in points:
                 curves.append(curve(row, kind))
     return dict(name=tree['m_Name'], wrapMode=tree['m_WrapMode'], sampleRate=bits(tree['m_SampleRate']),
-                first=bits(min(times)), last=bits(max(times)), paths=sorted(paths), curves=curves)
+                first=bits(min(times, default=0.)), last=bits(max(times, default=0.)), paths=sorted(paths), curves=curves)
 
 
 def export(apk, pulled, root):

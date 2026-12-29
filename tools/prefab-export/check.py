@@ -17,9 +17,17 @@ BAKE = ['asset', 'signature', 'faces', 'events', 'mountPoints']
 SPINE = ['skeletonDataAsset', 'skeletonJSON', 'hash', 'version', 'animations']
 INTEGERS = {'SInt16', 'UInt16', 'UInt8', 'int', 'unsigned int', 'SInt64'}
 HEX8 = re.compile(r'[0-9a-f]{8}')
-# Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C, 3399A70
+# Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C, 3399A70, 339A5C4
+# FlyToPredefinedLocation 338E3F8: a tween, whose end only the interface listens to (event 21 of 26E80B8).
 COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
-            'FinishEffectViaOwnerBuff', 'PauseAnotherEffect'}
+            'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PlayAnimationBehaviour',
+            'FlyToPredefinedLocation'}
+# The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
+# ProjectileEffect 33B7CEC: a rotation; a random angle or a delay is refused when it is exported.
+# SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
+ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
+# What gives an effect its children.
+EMITTERS = {'OnPlayEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic'}
 
 
 def fnv1a64(data):
@@ -133,7 +141,7 @@ class Check:
                 continue
             bundle = self.bundles[key]
             for _, kind, data in objects:
-                if kind != 'Torappu.Battle.MeshAnimator':
+                if kind not in ('Torappu.Battle.MeshAnimator', 'Torappu.Battle.MeshChangeableAnimator'):
                     continue
                 fields = [f[1] for f in self.trees[kind][3]]
                 file, pid = data[fields.index('_animation')]
@@ -166,7 +174,7 @@ class Check:
                 return n
             lo, hi = value(clip['first']), value(clip['last'])
             expect(lo <= hi and value(clip['sampleRate']) > 0 and clip['name'] and clip['wrapMode'] in (0, 1, 2, 4, 8)
-                   and clip['paths'] and increasing(clip['paths']), f'{where}: clip metadata')
+                   and increasing(clip['paths']), f'{where}: clip metadata')
             seen = set()
             for c in clip['curves']:
                 channel = c['path'], c['kind']
@@ -177,10 +185,12 @@ class Check:
                 for t, v, left, right, mode, a, b in c['keys']:
                     times.append(value(t))
                     expect(mode in range(4), f'{where}: weighted mode')
-                    for vector in (v, left, right, a, b):
+                    for i, vector in enumerate((v, left, right, a, b)):
                         expect(len(vector) == width, f'{where}: vector dimension')
                         for x in vector:
-                            value(x)
+                            # Unity holds a value up to the next key by an infinite slope.
+                            if i not in (1, 2) or x != '7f800000':
+                                value(x)
                 expect(increasing(times) and lo <= times[0] <= times[-1] <= hi, f'{where}: key times')
 
     @staticmethod
@@ -194,10 +204,12 @@ class Check:
             expect(type(size) is int and size > 0 and re.fullmatch('[0-9a-f]{64}', digest), f'actions: bad pin {name}')
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
+            # Only a LineEffectEmitterDynamic can be without a child.
+            named = sum(s in ('OnPlayEmitter', 'RandomEmitter') for s in scripts)
             expect(key and isinstance(children, list) and all(k in rows for k in children)
-                   and bool(children) == ('OnPlayEmitter' in scripts)
-                   and scripts.count('ParticleEffect') + scripts.count('EmptyEffect') == 1
-                   and set(scripts) <= COSMETIC | {'ParticleEffect', 'EmptyEffect', 'FollowMountPoint', 'OnPlayEmitter', 'OnPlayAudioPlayer'},
+                   and named <= len(children) and bool(children) <= bool(EMITTERS & set(scripts))
+                   and sum(s in ROOTS for s in scripts) == 1
+                   and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer'},
                    f'actions: unverified component or missing child of {key}')
         TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
 

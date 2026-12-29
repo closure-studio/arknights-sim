@@ -699,6 +699,7 @@ impl Unit {
         });
     }
     /// The radius of its trigger collider.
+    #[cfg(test)]
     pub(crate) fn body_radius(&self) -> f32 {
         self.body.as_ref().map_or(0., |body| body.radius)
     }

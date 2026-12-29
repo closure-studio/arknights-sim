@@ -20,7 +20,6 @@ pub(in crate::parts) fn replace_pairs(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    use crate::engine::buff_event::Aims;
     let who = target(o, "_target")?;
     let overwrite = o.bool("_isOverwrite")?;
     let pairs = crate::read::every(o.get("_replaceAnimPairs")?.indexed()?.map(|field| {
@@ -42,9 +41,7 @@ pub(in crate::parts) fn replace_pairs(
         Some(i)
     };
     // 33530C0: all possible destinations must be checked against the receiving unit at load.
-    let own =
-        who == Target::BuffOwner || who == Target::Target && site.event.row().aims == Aims::Owner;
-    if !site.to.own || !own {
+    if !site.owns(who) {
         return Err(o.reject(
             "_target",
             Data("require animation changes on the loaded unit"),
@@ -110,6 +107,7 @@ impl ActionNode for Animator {
 
 #[derive(Debug)]
 enum Where {
+    Preview(String, i32),
     Unit {
         target: Target,
         source: Target,
@@ -136,15 +134,25 @@ fn coords(o: &mut Object<'_>) -> Result<Option<(String, String)>> {
 }
 fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn ActionNode>> {
     let prefabs = site.t.prefabs;
-    let key = o.string("_effectKey")?;
-    let unit = matches!(at, Where::Unit { .. });
-    // 31D9C40. Check each user's joined board, but keep the original key on the shared template.
-    let requested = if unit && key.is_empty() {
-        site.board.text("effect").unwrap_or_default()
+    let preview = matches!(at, Where::Preview(..));
+    let (field, key) = if preview {
+        (
+            "_overridePreviewEffect",
+            o.get("_overridePreviewEffect")?
+                .nullable_string()?
+                .unwrap_or_default(),
+        )
+    } else {
+        ("_effectKey", o.string("_effectKey")?)
+    };
+    let dynamic = preview || matches!(at, Where::Unit { .. });
+    // 31D9C40 / 336410C: previews consult the board even with a nonempty default.
+    let requested = if preview || dynamic && key.is_empty() {
+        site.board.text("effect").unwrap_or(key)
     } else {
         key
     };
-    let (index, file) = if unit && prefabs.effects.is_none() {
+    let (index, file) = if dynamic && prefabs.effects.is_none() {
         (
             &prefabs.action_effects,
             prefabs.manifest.with_file_name("actions").join(FILE),
@@ -153,7 +161,7 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
         (&prefabs.effects, prefabs.manifest.with_file_name(FILE))
     };
     let missing = match index {
-        None if !unit || !requested.is_empty() => Some("require effect_index.json"),
+        None if !dynamic || !requested.is_empty() => Some("require effect_index.json"),
         Some(i) if !requested.is_empty() && !i.knows(requested) => {
             Some("require an effect or explicit null")
         }
@@ -162,7 +170,7 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     if let Some(rule) = missing {
         return Err(site.user.log.refuse(
             &file,
-            format!("{}._effectKey ({requested})", site.user.path),
+            format!("{}.{field} ({requested})", site.user.path),
             Data(rule),
         ));
     }
@@ -172,6 +180,21 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
         at,
     }))
 }
+pub(in crate::parts) fn preview(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    if o.string("_showType")? != "FROM_BRANCH" {
+        return Err(o.reject("_showType", Data("require a branch preview")));
+    }
+    o.ignore(Unused::Native, &["_targetType", "_fromCurrentPos"]);
+    let at = Where::Preview(
+        super::optional_key(o, "_branchId")?.unwrap_or_default(),
+        o.int("_actionIndex")?,
+    );
+    read(o, site, at)
+}
+
 pub(in crate::parts) fn create(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
@@ -345,6 +368,30 @@ impl ActionNode for Create {
                 if *hold {
                     b.hold_tile_effect(g, key, effect);
                 }
+                true
+            }
+            // 33642C8: picking the next phase advances the branch even on a bad index.
+            Where::Preview(branch, index) => {
+                let bb = b.board(board);
+                let effect = bb.text("effect").unwrap_or(&self.key).to_owned();
+                let name = bb.text("branch_id").unwrap_or(branch).to_owned();
+                if name.is_empty() || b.game().is_none() {
+                    return false;
+                }
+                let index = bb.int("action_index").unwrap_or(*index);
+                let sid = b.current_sid();
+                let Some((route, _)) = b.branch_route(sid, &name, index) else {
+                    return false;
+                };
+                // 2C04B48: the anonymous trail runs before PreviewCreated; null uses the default.
+                if !effect.is_empty() {
+                    if !self.index.knows(&effect) {
+                        b.refuse_effect(effect);
+                        return false;
+                    }
+                    self.index.create(b, &effect, None, None, false);
+                }
+                b.spawn_preview(sid, route, None, None);
                 true
             }
             Where::Finish(coords, target) => {

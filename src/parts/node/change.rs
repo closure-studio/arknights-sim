@@ -282,9 +282,10 @@ impl ActionNode for UpdateBuffAttributeModifier {
     }
 }
 
-/// HpRatioToAttributeAdd 321A550, BaseHpRatioToAttribute.CalculateFinalValue 321A0C4.
+/// HpRatioToAttributeAdd 321A550 and Mul 321A6FC share CalculateFinalValue 321A0C4.
 #[derive(Debug)]
-struct HpRatioAdd {
+struct HpRatio {
+    operation: crate::entity::Operation,
     attribute: Attribute,
     source: ActionTargetType,
     override_source: bool,
@@ -298,9 +299,24 @@ pub(in crate::parts) fn hp_ratio_add(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
+    hp_ratio(n, crate::entity::Operation::Addition)
+}
+
+pub(in crate::parts) fn hp_ratio_mul(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    hp_ratio(n, crate::entity::Operation::Multiplier)
+}
+
+fn hp_ratio(
+    n: &mut Object<'_>,
+    operation: crate::entity::Operation,
+) -> Result<Box<dyn ActionNode>> {
     let attribute = attribute(n)?;
     let key = attribute.row().name;
-    Ok(Box::new(HpRatioAdd {
+    Ok(Box::new(HpRatio {
+        operation,
         attribute,
         source: target(n, "_hpRatioSource")?,
         override_source: n.bool("_overrideSource")?,
@@ -311,7 +327,7 @@ pub(in crate::parts) fn hp_ratio_add(
     }))
 }
 
-impl ActionNode for HpRatioAdd {
+impl ActionNode for HpRatio {
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -346,13 +362,7 @@ impl ActionNode for HpRatioAdd {
             (hp - min) / (max - min)
         };
         let value = low + amount.clamp(Fp::from(0), Fp::from(1)) * (high - low);
-        super::buff::replace_terms(
-            b,
-            buff,
-            self.attribute,
-            crate::entity::Operation::Addition,
-            value,
-        );
+        super::buff::replace_terms(b, buff, self.attribute, self.operation, value);
         true
     }
 }

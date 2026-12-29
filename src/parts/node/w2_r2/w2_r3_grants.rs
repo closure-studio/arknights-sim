@@ -17,6 +17,122 @@ fn mark(b: &mut Battle, to: Id, from: Id, key: &str) -> BuffId {
 }
 
 #[test]
+fn peak_performance_uses_the_action_board_or_the_literal_for_each_grant() {
+    let (key, e) = ("peak_performance", Event::BuffTrigger);
+    let (atk, speed) = ("peak_performance[atk]", "peak_performance[attack_speed]");
+    let base = talent("char_4083_chimes", 2);
+    assert_eq!(base.number("atk"), Some(0.2));
+    let mut alternate = base.clone();
+    alternate.put("BUFF_KEY", V::String(speed.into()));
+    let file = Path::new("data/battle/buff_template_data.json");
+    let templates = Table::new(file.into());
+    let mut raw = Log::load(|log| {
+        let mut row = templates.get(log, key)?.unwrap();
+        let nodes = &mut row["eventToActions"]["ON_BUFF_TRIGGER"];
+        let grants = &mut nodes[0]["_succeedNodes"][2]["_nodes"];
+        *nodes = json!([
+            grants[0][0]["_succeedNodes"][0],
+            grants[1][0]["_succeedNodes"][0]
+        ]);
+        Ok(BTreeMap::from([
+            (key.to_owned(), row),
+            ("empty".into(), templates.get(log, "empty")?.unwrap()),
+        ]))
+    })
+    .unwrap();
+    let load = |raw: &BTreeMap<String, Value>, boards: &[&Blackboard]| {
+        Log::load(|log| {
+            let root = Path::new("data");
+            let buffs = BuffTable::new(root);
+            let rows = BTreeMap::new();
+            let mut t = Templates::new(NODES, raw, (&buffs, &rows), (root, &LEVEL_INPUTS));
+            for board in boards {
+                t.read(
+                    &[(key, Subject { own: true })],
+                    board,
+                    User {
+                        log,
+                        file,
+                        path: key,
+                    },
+                )?;
+            }
+            Ok((t.read, t.breaks))
+        })
+    };
+    let (loaded, entries) = load(&raw, &[&base, &alternate]).unwrap();
+    let list = loaded[key].lists[&e].clone();
+    let (mut b, from, to) = edited_neighbours(|r| {
+        r.templates.extend(loaded);
+        r.breaks.extend(entries);
+    });
+    let parent = attach(&mut b, to, from, key, base.clone());
+    let mut s = b.snapshot();
+    s.buff = Some(parent);
+    let board = b.boards.insert(alternate);
+    for (i, expected) in [(0, speed), (0, atk), (1, speed)] {
+        let mut branch = b.clone();
+        assert!(
+            list.node(i)
+                .execute(&mut branch, Some(&board), BUFF, &mut s)
+        );
+        let child = branch
+            .enabled_buffs(to, expected, By::Only(Some(from)))
+            .next()
+            .unwrap();
+        assert_eq!(branch.unit(to).buffs.derived(parent.uid, 0), Some(child));
+        assert_eq!(
+            branch
+                .board(branch.unit(to).buffs.board(child.uid))
+                .number("atk"),
+            Some(0.2)
+        );
+        b.remove_board_key(&board, "buff_key");
+    }
+    let mut bad = base.clone();
+    bad.put("buff_key", V::String("not_in_the_buff_table".into()));
+    let runtime = b.boards.insert(bad.clone());
+    let mut missing = b.snapshot();
+    assert!(
+        !list
+            .node(0)
+            .execute(&mut b, Some(&runtime), BUFF, &mut missing)
+    );
+    assert!(b.game().unwrap().checked_result().is_ok());
+    assert!(!list.node(0).execute(&mut b, Some(&runtime), BUFF, &mut s));
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(
+        error.contains("not_in_the_buff_table")
+            && error.contains(&format!("F{}", b.fixed_frame_cnt())),
+        "{error}"
+    );
+    let why = load(&raw, &[&base, &bad]).err().unwrap().to_string();
+    assert!(
+        why.contains("blackboard[buff_key]") && why.contains("not_in_the_buff_table"),
+        "{why}"
+    );
+    let events = &mut raw.get_mut(key).unwrap()["eventToActions"];
+    events["ON_BUFF_START"] = json!([{
+        "$type": "EnsureBlackboardDefaultValue",
+        "_defaultSettings": [{"key":"buff_key", "val":0., "valStr":"sluggish", "overrideIfExists":true}]
+    }]);
+    let (_, entries) = load(&raw, &[&base]).unwrap();
+    assert!(entries.contains_key("sluggish"));
+    raw.get_mut(key).unwrap()["eventToActions"]["ON_BUFF_START"] = json!([{
+        "$type": "AssignValueToBB", "_blackboardSource":"CURRENT", "_keySource":"CONSTANT",
+        "_blackboardKey":"Buff_Key", "_keyTargetType":"TARGET", "_value":0.,
+        "_copyFromKey":"other", "_assignString":true
+    }]);
+    let why = load(&raw, &[&base]).err().unwrap().to_string();
+    assert!(
+        why.contains("buff_template_data.json")
+            && why.contains("_blackboardKey")
+            && why.contains("buff_key"),
+        "{why}"
+    );
+}
+
+#[test]
 fn etouch_links_the_child_or_marks_an_orphan_for_finish() {
     let (key, e) = ("enemy_etouch_ally_buff", Event::BuffStart);
     let loaded = read(key, e, &[], |_| {}).unwrap();
@@ -137,6 +253,17 @@ fn hadiya_display_range_rechecks_the_current_target_position() {
             usize::from(inside)
         );
     }
+    let other = read(key, e, &["empty"], |l| {
+        only(l, 1);
+        l[0]["_sourceType"] = json!("SOURCE");
+    })
+    .unwrap();
+    let list = &other[key].lists[&e];
+    for source in [None, Some(enemy)] {
+        s.source = source;
+        assert!(base.run_actions(list, Some(&bb), BUFF, &mut s));
+        assert_eq!(base.enabled_buffs(enemy, "stun", By::Anyone).count(), 0);
+    }
     reject(key, e, "_rangeTargetSideType", |l| {
         only(l, 1);
         l[0]["_rangeTargetSideType"] = json!("ALL");
@@ -188,6 +315,11 @@ fn ltrock_decrements_empty_tiles_and_counts_only_changes() {
             (Some(0), Some(1))
         );
     }
+    b.write(Some(&bb), "count", V::Number(9.));
+    b.write(Some(&bb), "range_id", V::String("missing_range".into()));
+    assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    assert_eq!(b.board(Some(&bb)).int("count"), Some(0));
+    assert_eq!(b.tile_mode(occupied), Some(1));
     reject(key, e, "_operation", |l| {
         only(l, 0);
         l[0]["_operation"] = json!("BAD");

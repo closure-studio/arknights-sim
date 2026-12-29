@@ -26,6 +26,10 @@ use crate::read::Rule::{self, Abilities, Data, Scope};
 use crate::read::{Fields, Reader, Result, Topic, Unused, every};
 use std::sync::Arc;
 
+pub(in crate::parts) mod around;
+pub(in crate::parts) mod conditional;
+pub(in crate::parts) mod emitters;
+
 type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
 
@@ -80,6 +84,8 @@ pub(crate) trait AbilityRow: Fields {
     fn child(&self, name: &'static str) -> Result<Option<usize>>;
     /// `_abilityLoopSettings`, if they are `used`.
     fn loops(&self, used: bool) -> Result<Vec<(i32, Validator)>>;
+    /// `_conditionalActions`: what the owner has to pass, the event of the projectile and the actions of each.
+    fn conditional_actions(&mut self) -> Result<Vec<(Option<Validator>, i32, ActionList)>>;
 }
 pub(crate) type Row<'r> = dyn AbilityRow + 'r;
 pub(crate) type AbilityReader = fn(&mut Row<'_>) -> Result<Class>;
@@ -955,10 +961,7 @@ pub(in crate::parts) fn global(r: &mut Row<'_>) -> Result<Class> {
     let seconds = r.real("_interval")?;
     let interval = if r.truth("_forceTick")? {
         let period = Fp::from_float(seconds);
-        if period <= Fp::from(0) {
-            return Err(r.reject("_interval", Data("require a positive refresh period")));
-        }
-        Some(period)
+        period.above(Fp::from(0)).then_some(period)
     } else {
         None
     };
@@ -1385,6 +1388,19 @@ pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.heal(false)?))
+}
+pub(in crate::parts) fn multi_melee_heal(r: &mut Row<'_>) -> Result<Class> {
+    let additional = r.whole("_additionalTimes")?;
+    r.check(
+        additional < i32::MAX,
+        "_additionalTimes",
+        Data("require a representable spell count"),
+    );
+    Ok(Arc::new(heal::MultiMeleeHeal {
+        base: r.heal(false)?,
+        additional,
+        delta: r.fp_number("_triggerDelta")?,
+    }))
 }
 pub(in crate::parts) fn ranged_heal(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(heal::RangedHeal {

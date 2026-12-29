@@ -38,6 +38,7 @@ pub(crate) trait ShotRow: Fields {
     fn range(&self, name: &'static str) -> Result<Option<RangeData>>;
     /// Those of the component itself.
     fn colliders(&self) -> Result<Colliders>;
+    fn wake_shapes(&self) -> Result<Option<Vec<Shape>>>;
     /// The selector of units, or of `tiles`.
     fn search(&self, name: &'static str, tiles: bool) -> Result<Option<Search>>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
@@ -467,12 +468,34 @@ pub(in crate::parts) fn amiya(r: &mut Row<'_>, s2: bool) -> Result<Arc<dyn Proje
 }
 
 pub(in crate::parts) fn bombd(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let base = r.advanced()?;
+    // Comeback calls virtual OnInit (2ED2450), restarting the fall (2ED8B7C).
+    r.check(
+        !base.comes_back,
+        "_comeBack",
+        Projectiles("a second fall on return is not supported"),
+    );
     let kind = super::movement::Bombd {
-        base: r.advanced()?,
+        base,
         time: r.real("_fallingTime")?,
         speed: r.real("_fallingSpeed")?,
     };
     r.movement(kind)
+}
+
+pub(in crate::parts) fn highland(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // 2EA0BCC/2EA0C5C: start and end are bits of TileTypesMask.
+    let kinds =
+        (i32::from(r.truth("_checkTileStart")?) << 3) | (i32::from(r.truth("_checkTileEnd")?) << 2);
+    Ok(Arc::new(super::movement::Highland {
+        turn: r.truth("_changeDirectionWhenHit")?,
+        clear: r.truth("_clearTargetsAlreadyHitListWhenHit")?,
+        distance: r.real("_hitDistance")?,
+        eps: r.real("_hitEps")?,
+        highland: r.truth("_checkHitHighland")?,
+        edge: r.truth("_checkHitMapEdge")?,
+        kinds,
+    }))
 }
 
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
@@ -537,7 +560,8 @@ pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> 
 }
 pub(in crate::parts) fn multi(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let once_reached = r.truth("_hitAfterReached")?;
-    r.hits(Multi { once_reached })
+    let wake = r.wake_shapes()?;
+    r.hits(Multi { once_reached, wake })
 }
 pub(in crate::parts) fn scaled(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let extra = (

@@ -140,12 +140,12 @@ impl AbilityClass for ActiveBuff {
         b.ability_event(a, AbilityEvent::SpellOn);
         true
     }
+    /// 303B6A8: its buffs are only marked (274E864). What their finish does waits for the next look at the list.
     fn stop_affect(&self, b: &mut BattleController, a: &AbilityRef) {
         self.base.stop_affect(b, a);
         let granted = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Granted>().instances);
         for buff in granted {
             b.remove_buff(buff);
-            b.finish_buffs(buff.target);
         }
         b.finish_cast(a, FinishReason::Normal, true);
         b.reset_cooldown(a, false);

@@ -22,8 +22,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
+mod around;
 mod casts;
 mod checks;
+mod conditional;
+mod emitters;
 mod extras;
 mod funnels;
 mod hits;
@@ -56,6 +59,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     board.put("projectile", shot);
     let failed = [
         "achunt_s_1[reached]",
+        "agoat2_s_3[heal_clear]",
         "empty",
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
@@ -70,7 +74,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     ]
     .map(|name| all.read(&[(name, own)], &board, user).is_err());
     let read = all.read;
-    assert_eq!(failed, [false; 12], "{:?}", log.failures());
+    assert_eq!(failed, [false; 13], "{:?}", log.failures());
     read
 });
 

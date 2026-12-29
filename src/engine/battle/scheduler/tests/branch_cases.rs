@@ -369,6 +369,26 @@ fn delayed_paths_capture_progress_and_have_asymmetric_cancellation() {
         };
         b.delay_summon(MAIN, p);
     };
+    let mut detour = b.clone();
+    let diverted = detour.runtime_route(0, RouteData::new(MotionMode::Walk, from, from));
+    assert!(detour.try_swap_route(host, diverted));
+    begin(&mut detour, parameters.clone());
+    begin(&mut detour, follow.clone());
+    assert!(detour.restore_route(host));
+    detour.cursor_mut(at).index = 3;
+    tick(&mut detour);
+    let summoned = &detour.scheduler(MAIN).wave_enemies;
+    assert_eq!(summoned.len(), 2);
+    for &child in summoned {
+        let c = detour.cursor(detour.move_cursor(child));
+        assert_eq!(c.index, 2);
+        assert_eq!(
+            detour.stage().routes.get(&c.route).data.end,
+            detour.stage().routes.get(&route).data.end
+        );
+    }
+    assert_eq!(detour.cursor(detour.move_cursor(summoned[0])).route, route);
+    log.lock().unwrap().clear();
     begin(&mut b, parameters.clone());
     begin(&mut b, follow.clone());
     assert_eq!(*log.lock().unwrap(), ["start", "start"]);

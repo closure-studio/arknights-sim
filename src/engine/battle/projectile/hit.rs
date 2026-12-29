@@ -123,12 +123,8 @@ impl BattleController {
         target: InstanceId,
     ) -> bool {
         let shot = self.shot(id);
-        let ([x, y, _], (cos, sin)) = (shot.position, shot.facing);
-        let [a, b, _] = self.root_position(target);
-        let (dx, dy) = (a - x, b - y);
-        let radius = self.unit(target).body_radius();
-        let shape = shape.tilted(shot.tilt);
-        shape.touches((dx * cos + dy * sin, dy * cos - dx * sin), radius)
+        let [x, y, _] = shot.position;
+        self.touches_root(&shape.tilted(shot.tilt), (x, y), shot.facing, target)
     }
     /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a projectile.
     pub(crate) fn find_around(

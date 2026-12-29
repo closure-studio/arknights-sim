@@ -354,6 +354,7 @@ impl Shipped {
                     user,
                     templates: Some(templates),
                     clips: None,
+                    hooks: &[],
                     skill: None,
                 };
                 let mut own = h.components.iter().filter(|(_, c)| short(c.name) == class);
@@ -420,16 +421,20 @@ pub(crate) fn inline_buff(asset: &str, class: &str, key: &str) -> Arc<BuffData> 
     })
 }
 
-/// Shipped::change stores raw records. Run the normal unit decoder on the edited inputs.
-fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
-    let kind = p.unit_kind(key).unwrap();
+/// Shipped::change stores raw records. Run the normal decoder on the edited inputs.
+fn decode_part<'a>(p: &'a mut PrefabData, kind: AssetKind, key: &str) -> &'a mut Part {
     let record = p.entry(kind, key).unwrap();
     let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
     let (part, tree) = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
     let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
     let loaded = row.loaded.get_mut().unwrap().as_mut().unwrap();
     (loaded.part, loaded.tree) = (part, tree);
-    let Part::Unit(unit) = &mut loaded.part else {
+    &mut loaded.part
+}
+
+fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
+    let kind = p.unit_kind(key).unwrap();
+    let Part::Unit(unit) = decode_part(p, kind, key) else {
         unreachable!()
     };
     unit
@@ -847,7 +852,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
     ("SandboxV3ResTrap", "token/trap_516_xb2wod"),
 ];
 /// What each entry of the two tables becomes.
-const BUILT: [(&str, &str); 34] = [
+const BUILT: [(&str, &str); 35] = [
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -860,6 +865,7 @@ const BUILT: [(&str, &str); 34] = [
     ("AmiyaS2Movement", "Movement/Amiya"),
     ("BombdMovement", "Movement/Bombd"),
     ("HarpoonMovement", "Movement/Harpoon"),
+    ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
     ("AuraHitBehaviour", "AuraHit"),
@@ -885,18 +891,16 @@ const BUILT: [(&str, &str); 34] = [
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 9] = [
+const LATER: [(&str, &[&str]); 7] = [
     ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
     ),
-    ("projectile_chr_rosmon_s1", &["AdvancedApplyDamage.$type"]),
     (
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
     ),
-    ("projectile_chr_yukari_s1_final", &["CreateBuffAllowAll"]),
     (
         "projectile_enemy_bdguad",
         &["BoomerHitBehaviour", "FarthestPointMovement"],
@@ -1089,8 +1093,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_rosmon_after_shock",
+        "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
         "projectile_chr_yukari_s1",
+        "projectile_chr_yukari_s1_final",
         "projectile_crossbow",
         "projectile_enemy_catapt",
         "projectile_enemy_csbln",
@@ -1105,6 +1111,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_yuki_s2",
         "projectile_rope_s1",
         "projectile_chr_chen2_s2",
+        "projectile_chr_chen3_s3",
         "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
@@ -1227,13 +1234,6 @@ fn a_new_part_is_built_by_its_row_alone() {
 fn missing(why: &Failure) -> &str {
     match why {
         Failure::Unregistered { class, .. } => class,
-        Failure::Refused { path, rule, .. }
-            if path.ends_with(".$type")
-                && rule.text()
-                    == "require AdvancedApplyDamage without projectile preprocessing" =>
-        {
-            "AdvancedApplyDamage.$type"
-        }
         Failure::Refused { path, rule, .. } if rule.text() == "not registered" => {
             path.rsplit([' ', '.']).next().unwrap()
         }
@@ -1770,13 +1770,10 @@ fn aura_keeps_its_static_solid_and_ignores_unreset_child_boxes() {
     let loaded = load("sktok_larva");
     let aura = loaded.specs.last().unwrap();
     let selector = &loaded.searches.selectors[aura.selector.unwrap().0];
+    // The circle that its selector sizes (2A9BA08) is the one that stops others.
     let solid = aura.range.unwrap();
-    assert_ne!(selector.range, Some(solid));
+    assert_eq!(selector.range, Some(solid));
     assert_eq!(loaded.searches.ranges[solid.0].solid, Some(12));
-    assert_eq!(
-        loaded.searches.ranges[selector.range.unwrap().0].solid,
-        None
-    );
 
     let loaded = load("sktok_dancdol");
     assert_eq!(loaded.specs.last().unwrap().selector, None);

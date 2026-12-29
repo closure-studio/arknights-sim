@@ -721,10 +721,36 @@ impl BattleController {
 
     /// Whether the body of `target` overlaps the collider around `at`.
     fn touches(&self, shape: &Shape, at: Vec2, direction: u8, target: InstanceId) -> bool {
+        let facing = turned_up((1., 0.), (4 - direction) % 4);
+        self.touches_root(shape, at, facing, target)
+    }
+
+    /// OverlapArea and OverlapCircle (2A9AC08/C78) both test the actual, unturned root fixture.
+    pub(in crate::engine::battle) fn touches_root(
+        &self,
+        shape: &Shape,
+        at: Vec2,
+        (c, s): Vec2,
+        target: InstanceId,
+    ) -> bool {
+        let Some((_, root)) = self.places.root_collider(target) else {
+            return false;
+        };
         let [x, y, _] = self.root_position(target);
-        let body = self.unit(target).body.as_ref();
-        let radius = body.expect("a run with a squad loads every body").radius;
-        shape.touches(turned_up((x - at.0, y - at.1), direction), radius)
+        let (x, y) = (x - at.0, y - at.1);
+        match root {
+            Shape::Circle {
+                center: (a, b),
+                radius,
+            } => {
+                let (x, y) = (x + a, y + b);
+                shape.touches((x * c + y * s, y * c - x * s), radius)
+            }
+            Shape::Box {
+                center: (a, b),
+                size: (w, h),
+            } => shape.meets_box((c, s), (x + a, y + b), (w * 0.5, h * 0.5)),
+        }
     }
 
     /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a range.

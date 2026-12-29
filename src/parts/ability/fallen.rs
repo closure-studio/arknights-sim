@@ -88,6 +88,10 @@ impl Fallen {
         if let Some(at) = others.iter().position(|&other| other == id) {
             others.remove(at);
         }
+        // 30BD3F8 skips Uniform itself, including its empty-range trace.
+        if others.is_empty() {
+            return;
+        }
         if let Some(&ally) = b.random_imp().uniform(&others) {
             b.give_ability_buff(a, ally, &self.ally);
         }

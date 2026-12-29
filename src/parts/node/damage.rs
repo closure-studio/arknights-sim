@@ -401,6 +401,9 @@ impl ActionNode for MovementDamage {
 
 /// NoSourceDamage.Execute 3224604.
 pub(in crate::parts) fn no_source(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    no_source_damage(n)
+}
+pub(in crate::parts) fn no_source_damage(n: &mut Object<'_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
     let original = if n.bool("_setOriginalSource")? {
         Some(target(n, "_originalSourceType")?)

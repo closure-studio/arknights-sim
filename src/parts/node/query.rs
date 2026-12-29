@@ -580,7 +580,7 @@ impl ActionNode for CheckContainsBuff {
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
         let host = |id| match self.of_host {
-            true => battle.fetch_host(id),
+            true => battle.host_of(id),
             false => Some(id),
         };
         let Some(target) = target.and_then(host) else {
@@ -589,7 +589,7 @@ impl ActionNode for CheckContainsBuff {
         // A source that is gone finds the buffs without one (2754DDC).
         let source = self.source.map(|own| battle.action_target(snapshot, own));
         let by = if self.host {
-            let Some(host) = source.flatten().and_then(|id| battle.fetch_host(id)) else {
+            let Some(host) = source.flatten().and_then(|id| battle.host_of(id)) else {
                 return false;
             };
             By::Only(Some(host))
@@ -695,7 +695,7 @@ impl ActionNode for FilterByBuffStackCount {
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
         let target = if self.host {
-            target.and_then(|id| battle.fetch_host(id))
+            target.and_then(|id| battle.host_of(id))
         } else {
             target
         };

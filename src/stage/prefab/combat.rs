@@ -1390,6 +1390,7 @@ impl PrefabData {
                                 },
                                 templates: None,
                                 clips: Some(&clips),
+                                hooks: &[],
                                 skill: None,
                             };
                             let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
@@ -1461,6 +1462,7 @@ impl PrefabData {
                         },
                         templates: templates.as_deref_mut(),
                         clips: Some(&clips),
+                        hooks: &[],
                         skill: None,
                     };
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
@@ -1513,6 +1515,7 @@ impl PrefabData {
                     },
                     templates: templates.as_deref_mut(),
                     clips: Some(&clips),
+                    hooks: &[],
                     skill: None,
                 };
                 let index = h.ids[&own.ability.path_id];
@@ -1537,6 +1540,7 @@ impl PrefabData {
                     },
                     templates: templates.as_deref_mut(),
                     clips: Some(&clips),
+                    hooks: &[],
                     skill: None,
                 };
                 let index = h.ids[&path_id];
@@ -1629,6 +1633,7 @@ impl PrefabData {
                 user,
                 templates: Some(templates),
                 clips: Some(&combat.clips),
+                hooks: &[],
                 skill: None,
             };
             Faults::read(|f| parts.read(f, &mut src, root))
@@ -1643,11 +1648,13 @@ impl PrefabData {
             at_root,
         })
     }
+    /// Adds the ability of a skill, a talent or a trait, which attaches in `mode`, or in the default one.
     pub(in crate::stage) fn add_ability(
         &self,
         user: User<'_>,
         key: &str,
         path: Option<i64>,
+        mode: Option<usize>,
         data: Assignment,
         combat: &mut Combat,
         templates: &mut Templates<'_>,
@@ -1694,6 +1701,7 @@ impl PrefabData {
                 user,
                 templates: Some(templates),
                 clips: Some(&combat.clips),
+                hooks: &combat.modes[mode.unwrap_or(combat.default_mode)].animations,
                 skill: self.skill(user.log, key).and_then(|s| s.part.as_ref().ok()),
             };
             let result = Faults::read(|f| {

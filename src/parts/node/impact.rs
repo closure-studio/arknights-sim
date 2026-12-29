@@ -1,4 +1,6 @@
 //! Conditions and assignments that run inside a modifier or an elemental break.
+pub(in crate::parts) mod weak;
+
 use super::{Site, one_of, optional_key, target};
 use crate::engine::{
     BattleController,
@@ -60,10 +62,12 @@ pub(in crate::parts) fn recovery_type(o: &mut Object<'_>, site: &mut Site<'_, '_
     let who = target(o, "_target")?;
     let skip = o.bool("_skipInEPBreakRecoveryCheck")?;
     // 32E213C dereferences the target before its null check.
-    if !skip && (who != Target::BuffOwner || site.names.is_empty()) {
+    let guaranteed = who == Target::BuffOwner
+        || who == Target::ModifierTarget && site.event == crate::engine::BuffEvent::OutputDamage;
+    if !skip && (!guaranteed || site.names.is_empty()) {
         return Err(o.reject(
             "_target",
-            Data("require a guaranteed buff owner when testing recovery"),
+            Data("require buff owner or output damage recipient when testing recovery"),
         ));
     }
     let kind = element(o.string("_recoveryType")?)

@@ -347,7 +347,9 @@ fn a_replacement_must_not_reenter_its_emitter() {
 #[test]
 fn factory_result_gates_successor_and_nested_draws() {
     let mut request = node("enemy_nhapos_t[born]", "/ON_OWNER_KILLED/0");
-    let err = read(&DATA.1, json!([request.clone()])).unwrap_err();
+    let mut unlisted = request.clone();
+    unlisted["_effectKey"] = json!("absent");
+    let err = read(&DATA.1, json!([unlisted])).unwrap_err();
     assert!(err.to_string().contains("effect_index.json"));
     let (mut b, id) = owner();
     let mut s = snapshot(&b, id);
@@ -734,6 +736,29 @@ fn healing_tile_grants_only_on_allied_entry_before_birth() {
         ));
         assert!(matches!(birth.next(), Some(Event::Panel { .. })));
     }
+    struct NoCrossing;
+    impl crate::parts::tile::TileHandler for NoCrossing {
+        fn crossing(&self, _: &mut B, _: Grid, _: crate::engine::InstanceId, _: bool) {
+            panic!("a rally does not move the unit");
+        }
+    }
+    let mut switched = b.clone();
+    let listener: crate::parts::tile::Handler = Arc::new(NoCrossing);
+    switched.tile_handler(switched.grid(id), &listener, true);
+    let healing = |b: &B| {
+        b.enabled_buffs(id, "tile_healing", crate::engine::By::Anyone)
+            .next()
+            .unwrap()
+    };
+    let old = healing(&switched);
+    assert!(switched.remove_buff(old));
+    assert!(super::node_tests::run(
+        &mut switched,
+        id,
+        0,
+        &[super::node_tests::rally()]
+    ));
+    assert_ne!(healing(&switched), old);
     b.leave_character_tiles(id);
     assert_eq!(
         b.enabled_buffs(id, "tile_healing", crate::engine::By::Anyone)

@@ -16,6 +16,16 @@ use crate::trace::Event;
 pub(crate) struct EnemyClass;
 
 impl BattleController {
+    /// Unit.FetchHost, whose override for an enemy 2B7FE50 searches both sides, also units without HP.
+    pub(in crate::parts) fn host_of(&self, id: InstanceId) -> Option<InstanceId> {
+        if !self.is_enemy(id) {
+            return self.fetch_host(id);
+        }
+        let own = self.enemy(id);
+        let mut units = self.tables().all().iter().copied();
+        units.find(|&unit| own.options.summon && self.instance_uid(unit) == own.host_uid)
+    }
+
     /// InitFaceTo 2B87800, also repeated after moving a summoned enemy.
     pub(crate) fn init_enemy_face(&mut self, id: InstanceId) {
         if self.enemy(id).prefab.born_facing {

@@ -672,10 +672,9 @@ impl BattleController {
             if !self.pay(id) {
                 return false;
             }
+            // 2A658DC: a cost of nothing is paid as well.
             let cost = self.skill(id).board.int("cost").unwrap_or(0).max(0);
-            if cost != 0 {
-                self.modify_cost_with(Some(id), -cost, flags);
-            }
+            self.modify_cost_with(Some(id), -cost, flags);
         }
         let once = self.skill_once(id, state);
         let cast = if let Some(target) = target {

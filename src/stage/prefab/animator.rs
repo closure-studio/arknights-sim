@@ -221,22 +221,26 @@ pub(super) fn spine(
         )
     };
     let graphic = shared(nodes.iter().map(|&n| frame(n)).collect()).ok_or_else(missing)?;
-    let parent = |n: usize| h.nodes[n].parent.expect("below the root");
+    let parent = |n: usize, field| {
+        let rule = Data("require a node below the root of the prefab");
+        h.nodes[n].parent.ok_or_else(|| f.reject(field, rule))
+    };
     let (mut elsewhere, mut bare) = (Vec::new(), Vec::new());
     // The foot is the skeleton itself.
     if nodes
         .iter()
         .any(|&n| joint(h, n, Hinge::Skeleton).at != [0.; 3])
     {
-        let feet = nodes.iter().map(|&n| frame(parent(n))).collect();
+        let feet = every(nodes.iter().map(|&n| Ok(frame(parent(n, "_skeleton")?))))?;
         elsewhere.push((MountKind(0), shared(feet)));
     }
-    for (i, (kind, ..)) in POINTS.into_iter().enumerate() {
+    for (i, (kind, own, each)) in POINTS.into_iter().enumerate() {
         let kind = MountKind(kind);
         let named = faces.iter().zip(&nodes);
-        let named =
-            named.filter_map(|((_, points), &skeleton)| Some((parent(points[i]?), skeleton)));
-        let named: Vec<_> = named.collect();
+        let named = named.filter_map(|((_, points), &skeleton)| Some((points[i]?, skeleton)));
+        let named: Vec<_> = every(named.map(|(point, skeleton)| {
+            Ok((parent(point, if single { own } else { each })?, skeleton))
+        }))?;
         if named.is_empty() && kind.0 <= 3 {
             // SingleSpineAnimator.Init 26B3C58 takes itself for the first two; the other getters ask for the foot.
             if single && kind.0 < 3 {

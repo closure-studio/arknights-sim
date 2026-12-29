@@ -5,7 +5,9 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::scheduler::summon::{
     Delayed, FixedSpawn, Grant, Path, RouteSpawn, RuntimeSpawn,
 };
-use crate::engine::{BattleController as B, Fp, Spawn, SpawnResult};
+use crate::engine::{
+    BattleController as B, Fp, OptionsData, Spawn, SpawnResult, TargetOptions, Weights,
+};
 use crate::entity::BuffData;
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition;
@@ -734,6 +736,150 @@ impl ActionNode for Tile {
     }
 }
 
+/// SpawnTokenInCharacterRangeById 336E958.
+#[derive(Debug)]
+struct InCharacterRange {
+    host: ActionTargetType,
+    target: ActionTargetType,
+    token: String,
+    count: usize,
+    options: Arc<OptionsData>,
+    limit: bool,
+    extra: bool,
+}
+
+pub(in crate::parts) fn in_character_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Part {
+    use crate::parts::target::options::{MOTIONS, SIDES};
+    let motion = o.mask("_targetMotion", MOTIONS)?;
+    let options = OptionsData {
+        side: o.mask("_targetSide", SIDES)? as u8,
+        any_side: false,
+        motion: (motion & 1 != 0, motion & 2 != 0),
+        category: o.mask("_targetCategory", super::card::CATEGORIES)?,
+        advanced: true,
+        excluded_buffs: vec![],
+        unit_types: None,
+        ignore_target_free: false,
+        only_some: false,
+        spared: crate::entity::Spared::NONE,
+        ignore_motion: false,
+        ignore_ally_free: false,
+        ignore_heal_free: false,
+        excluded_flag: None,
+        contained_flag: None,
+        professions: 0,
+        purpose: 0,
+    };
+    Ok(Box::new(InCharacterRange {
+        host: target(o, "_hostType")?,
+        target: target(o, "_targetType")?,
+        token: optional_key(o, "_tokenId")?.unwrap_or_default(),
+        count: o
+            .int("_maxTileCnt")?
+            .try_into()
+            .map_err(|_| o.reject("_maxTileCnt", Data("require a nonnegative tile count")))?,
+        options: Arc::new(options),
+        limit: o.bool("_checkTokenMaxDeployCnt")?,
+        extra: o.bool("_checkExtraBuildableCheckers")?,
+    }))
+}
+
+impl ActionNode for InCharacterRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(host) = b
+            .action_target(s, self.host)
+            .filter(|&id| b.is_character(id) && !b.character_data(id).is_token())
+        else {
+            return false;
+        };
+        let Some(target) = b
+            .action_target(s, self.target)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let Some(card) = b
+            .related_card(host, true)
+            .filter(|&c| !self.token.is_empty() && b.card_data(c).member.character == self.token)
+        else {
+            return false;
+        };
+        if self.limit && b.max_deployed(card) {
+            return true;
+        }
+        // 336EDDC: the default mode's own range, not the current attack or display selector.
+        let unit = b.unit(target);
+        let Some(range) = unit.modes[unit.default_mode].general_range.id.as_deref() else {
+            return true;
+        };
+        let center = b.grid(target);
+        let mut tiles = b.footprint(range, center, unit.direction);
+        // 336F7E0 checks as manual without checking the host; 336F0C8 spawns freely, not manually.
+        let free = Spawn {
+            free: true,
+            ..Spawn::default()
+        };
+        let manual = Spawn {
+            manual: true,
+            ..free
+        };
+        tiles.retain(|&at| b.on_map(at) && b.can_deploy(card, at, manual));
+        let options = TargetOptions::bind(self.options.clone(), b, host);
+        let mut occupied = 0;
+        for i in 0..tiles.len() {
+            if b.enemies_on(tiles[i])
+                .iter()
+                .any(|&id| options.verify(b, id))
+            {
+                tiles.swap(i, occupied);
+                occupied += 1;
+            }
+        }
+        // 336FC70 weighs every enemy on an admitted tile, not just the admitting one.
+        let rank = |tiles: &mut [GridPosition], weight: &dyn Fn(GridPosition) -> Fp| {
+            tiles.sort_by(|&a, &c| {
+                Weights::compare(weight(a), weight(c), Fp::EN3)
+                    .then_with(|| b.tile_uid(a).cmp(&b.tile_uid(c)))
+            });
+        };
+        rank(&mut tiles[..occupied], &|at| {
+            b.enemies_on(at)
+                .iter()
+                .map(|&id| -b.hatred(id))
+                .max()
+                .unwrap()
+        });
+        if occupied < self.count.min(tiles.len()) {
+            // 336F7A4 skips the first remaining tile only after a nonempty first pass.
+            let start = if occupied == 0 { 0 } else { occupied + 1 };
+            rank(&mut tiles[start..], &|at| {
+                let d = at.row.abs_diff(center.row) + at.col.abs_diff(center.col);
+                Fp::from_float(-1. / d.max(1) as f32)
+            });
+        }
+        for at in tiles.into_iter().take(self.count) {
+            if self.extra && !b.extra_buildable(at, None) {
+                continue;
+            }
+            b.spawn_card(card, at, 3, free);
+            if self.limit && b.max_deployed(card) {
+                break;
+            }
+        }
+        true
+    }
+}
+
 /// SpawnTokenByIdUseAbilitySelector 336DE2C.
 #[derive(Debug)]
 struct OnFoundTiles {
@@ -841,7 +987,6 @@ impl ActionNode for OnFoundTiles {
             }
             let p = Spawn {
                 free: true,
-                force: self.force,
                 keep_state: self.keep_state,
                 ..Spawn::default()
             };

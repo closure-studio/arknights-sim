@@ -19,6 +19,7 @@ pub(super) mod finish;
 #[cfg(test)]
 mod fire_tests;
 pub(crate) mod flow;
+pub(super) mod give;
 pub(super) mod grants;
 pub(crate) mod hit;
 pub(super) mod impact;
@@ -30,6 +31,7 @@ pub(super) mod palsy;
 pub(super) mod player;
 pub(super) mod projectile;
 pub(super) mod query;
+pub(super) mod r3_w3;
 pub(super) mod respawn;
 pub(super) mod schedule;
 pub(super) mod signals;
@@ -51,6 +53,7 @@ mod w3_tests;
 
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};
+use crate::engine::buff_event::Aims;
 use crate::engine::context::ActionTargetType;
 use crate::engine::{BattleController, Blackboard, BuffEvent, Forces};
 use crate::entity::{BuffData, BuffTemplate, Element, ElementBreak, FLAGS, Flag, ProjectileData};
@@ -126,6 +129,13 @@ impl<'t> Site<'_, 't> {
             t: &mut *self.t,
             ..*self
         }
+    }
+    /// Whether `who` names the unit that is being read. The target of a component's own list is whomever its
+    /// ability reaches (315CBF0).
+    fn owns(&self, who: ActionTargetType) -> bool {
+        let aimed = !self.names.is_empty() && self.event.row().aims == Aims::Owner;
+        self.to.own
+            && (who == ActionTargetType::BuffOwner || who == ActionTargetType::Target && aimed)
     }
 }
 
@@ -258,7 +268,7 @@ pub(crate) struct Templates<'a> {
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
     /// them.
     pub read: BTreeMap<String, BuffTemplate>,
-    /// By key: every buff of a break that a node can bring about.
+    /// BuffDB entries indexed by key at run time, for element breaks and board-selected grants.
     pub breaks: BTreeMap<String, Arc<BuffData>>,
 }
 
@@ -510,6 +520,7 @@ fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>
     let class = node.get("$type")?;
     let short = node_name(class.string()?);
     let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
+    buff::check_key_write(&node, short)?;
     let read = read(&mut node, site)?;
     node.close();
     Ok(read)

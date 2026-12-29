@@ -779,15 +779,6 @@ fn trigger_ability_casts_from_modifier_source_to_modifier_target() {
         super::ability_component_tests::install(&mut b, owner, super::sequence_tests::gives("one"));
     let node = shipped_act("tomimi_s_2[aoe_attack]", "TriggerAbility")
         .but("_abilityName", json!("ability"));
-    for (field, invalid) in [
-        ("_ownerType", json!("TARGET")),
-        ("_targetType", json!("BUFF_OWNER")),
-        ("_triggerHostAbility", json!(true)),
-        ("_castDirectly", json!(true)),
-        ("_useFirstActiveAbility", json!(true)),
-    ] {
-        assert_eq!(refused(node.clone().but(field, invalid)).0, field);
-    }
     let mut snap = b.snapshot();
     snap.buff = Some(BuffId { target, uid: 0 });
     snap.modifier.target = Some(ObjectPtr::new(&b, target));

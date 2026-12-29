@@ -1,9 +1,53 @@
 use super::*;
 
+#[path = "w2_r3_boards.rs"]
+mod boards;
 #[path = "w2_r3_grants.rs"]
 mod grants;
 #[path = "w2_r3_damage.rs"]
 mod hits;
+
+#[test]
+fn duruin_checks_the_snapshot_grid_distance_at_finish() {
+    let (key, e) = ("enemy_duruin[spawned]", Event::BuffFinish);
+    let condition = |l: &mut Value| *l = json!([l[0]["_rightNodes"][0]["_conditionNode"]]);
+    let loaded = read(key, e, &[], condition).unwrap();
+    let list = &loaded[key].lists[&e];
+    let (mut b, source, _) = edited_neighbours(|_| {});
+    let target = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let (x, y) = b.grid(source).center();
+    let mut s = b.snapshot();
+    s.source = Some(source);
+    assert!(!b.run_actions(list, None, BUFF, &mut s));
+    s.target = Some(target);
+    for (dx, dy, want) in [
+        (0., 0., false),
+        (1., 0., true),
+        (0., -1., true),
+        (1., 1., false),
+        (2., 0., false),
+    ] {
+        b.enemy_mut(target).place((x + dx, y + dy));
+        assert_eq!(b.run_actions(list, None, BUFF, &mut s), want);
+    }
+    let unbounded = read(key, e, &[], |l| {
+        condition(l);
+        l[0]["_maxDist"] = json!(-1);
+    })
+    .unwrap();
+    assert!(b.run_actions(&unbounded[key].lists[&e], None, BUFF, &mut s));
+    reject(key, e, "_minDist", |l| {
+        condition(l);
+        l[0]["_minDist"] = json!(false);
+    });
+}
+
+#[test]
+fn duruin_finish_is_registered_for_all_four_directions() {
+    let key = "enemy_duruin[spawned]";
+    let loaded = read(key, Event::BuffFinish, &[], |_| {}).unwrap();
+    assert_eq!(loaded[key].lists[&Event::BuffFinish].len(), 1);
+}
 
 #[test]
 fn fthlgj_changes_the_route_and_an_explicit_board_mode_overrides_flight() {

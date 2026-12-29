@@ -264,7 +264,8 @@ impl Component for Keeper {
                 own.started = true;
             }
         };
-        b.env_listen(me.uid, BattleEvent::GameStart, Arc::new(start));
+        // 2833350 subscribes to ON_GAME_START (26F0924), not ON_GAME_PRE_START.
+        b.env_listen(me.uid, BattleEvent::Playing, Arc::new(start));
         // 2837718
         let born = |b: &mut B, (id, _): (Option<Id>, Arg)| {
             let own = b.gems().filter(|own| own.started);

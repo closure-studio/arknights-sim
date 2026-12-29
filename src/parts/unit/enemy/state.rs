@@ -93,6 +93,11 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
             let delay = battle.enemy(id).prefab.birth_delay(starts);
             let delay = if delay <= EPS { 0. } else { delay };
             battle.enemy_mut(id).born_remaining = Fp::from_float(delay);
+            // _PlayAnimation 2B90B00: a clip of its own takes exactly that long.
+            if delay > 0. {
+                let seconds = battle.clip_time(id, "Born").map_or(delay, |t| t.0);
+                battle.play_at_speed(id, "Born", seconds / delay);
+            }
         }
         // 2B919B4.
         EnemyState::Move | EnemyState::Dialog => {
@@ -142,6 +147,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         // 2B95894.
         EnemyState::Palsy => {
             if battle.unit(id).has(Flag::Palsying) {
+                // Stop 2B959B0.
+                battle.unit_mut(id).playback = None;
                 battle.raise(BuffEvent::TriggerPalsy, id, Layer::default());
             } else {
                 battle.request_state(id, StateMachine::DEFAULT);
@@ -156,6 +163,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         EnemyState::Levitate => {
             battle.release_block(id);
             battle.give_flags(id, Provider::State, flags(state), true);
+            // 2B96DD0: no event of an attack that it breaks off comes any more.
+            battle.play_state_clip(id, "Idle", false);
             let up = battle.unit(id).attributes.flags.has(Flag::Levitate);
             tell(battle, id, UnitEvent::Levitate(up));
             battle.raise(BuffEvent::EnterLevitateState, id, Layer::default());
@@ -216,6 +225,8 @@ pub(super) fn enter(battle: &mut BattleController, id: InstanceId, last: i32) {
         EnemyState::FallDown => {
             battle.reset_physics(id);
             battle.release_block(id);
+            // Stop 2B98B28.
+            battle.unit_mut(id).playback = None;
         }
         // 2B99970. Its object is off once the graphic has faded.
         EnemyState::Disappear => {

@@ -395,8 +395,172 @@ fn noirc2_filters_on_the_current_stack_of_its_counter() {
 }
 
 #[test]
+fn x40_wisdel_and_siege_remove_build_slots_before_shrinking_without_draws() {
+    let (b, owner, other) = edited_neighbours(|_| {});
+    let here = b.grid(owner);
+    let a = b.grid(other);
+    let c = Grid {
+        row: here.row,
+        col: here.col + 1,
+    };
+    let far = Grid {
+        row: here.row,
+        col: here.col + 2,
+    };
+    assert_eq!(a.row, here.row + 1);
+    for (key, path, empty, occupied) in [
+        (
+            "skill/skchr_wisdel_3",
+            7608985129167683739,
+            vec![a, c],
+            vec![c, far],
+        ),
+        (
+            "character/char_1035_wisdel",
+            8470049151863188959,
+            vec![a],
+            vec![c],
+        ),
+        (
+            "skill/skchr_siege2_3",
+            -2101696823433779005,
+            vec![far, a, c],
+            vec![far, c],
+        ),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, owner, key, path);
+        let draws = b.random_imp().drawn;
+        assert_eq!(
+            filtered(&mut b, &s, vec![far, a, c, here]),
+            occupied,
+            "{key}"
+        );
+        b.leave_character_tiles(other);
+        assert_eq!(filtered(&mut b, &s, vec![far, a, c, here]), empty, "{key}");
+        assert_eq!(b.random_imp().drawn, draws);
+    }
+}
+
+#[test]
+fn x40_wisdel_and_nearl_load_with_their_linked_tokens() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = &crate::stage::prefab::shipped::LEVEL_INPUTS;
+    for key in ["char_1014_nearl2", "char_1035_wisdel"] {
+        let input = Input {
+            squad: vec![Member {
+                card: 0x8000_0001,
+                character: key.into(),
+                phase: 2,
+                level: 90,
+                favor: 0,
+                potential: 0,
+                skill: 2,
+                skill_level: 10,
+                module: None,
+            }],
+            operations: vec![],
+        };
+        let run = Run::load(&data, "main_01-01", prefabs, &input).unwrap();
+        assert!(
+            run.squad
+                .iter()
+                .any(|d| d.member.character == key && d.linked != 0)
+        );
+    }
+}
+
+#[test]
+fn x38_preset_pillar_falls_away_from_the_operator_who_hits_it() {
+    use crate::engine::By;
+    let card = 0x8000_0001;
+    let input = Input {
+        squad: vec![Member {
+            card,
+            character: "char_208_melan".into(),
+            phase: 1,
+            level: 55,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 1,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: 0,
+            op: 0,
+            card,
+            tile: Grid { row: 5, col: 4 },
+            direction: 1,
+        }],
+    };
+    let mut b = battle("main_09-08", &input);
+    for _ in 0..32 {
+        b.on_tick(|_, _| {});
+    }
+    let [_, pillar, next, _] = [1, 2, 3, 4].map(|n| {
+        b.predefined_character(&format!("trap_043_dupilr#{n}"))
+            .unwrap()
+    });
+    let source = b
+        .operators()
+        .find(|(_, m)| m.character == "char_208_melan")
+        .unwrap()
+        .0;
+    let s = b
+        .unit(pillar)
+        .selectors
+        .iter()
+        .find(|s| b.selector(s).class.ignores_hit_range())
+        .unwrap()
+        .clone();
+    let mut control = b.clone();
+    control.reset_selector(&s, &targeting(), None);
+    assert!(!control.in_hit_range(next, Some(pillar), control.grid(pillar)));
+    assert!(control.validates(&s, next));
+    control.selector_mut(&s).class = Shipped::sample("skill/sktok_dupilr", &[], |_, _, h| {
+        let c = &h.components[&h.ids[&-3286852421249086064]];
+        let read = crate::parts::find(crate::parts::SELECTORS, "AdvancedSelector").unwrap();
+        Faults::read(|f| read(&mut super::super::Raw(f, &c.data))).unwrap()
+    });
+    assert!(!control.validates(&s, next));
+    assert_eq!(b.grid(source), input.operations[0].tile);
+    assert_eq!(b.grid(pillar), Grid { row: 5, col: 5 });
+    assert_eq!(b.unit(pillar).direction, 0);
+    let has = |b: &BattleController, key| b.stack_of(pillar, key, By::Anyone, false) > 0;
+    for key in [
+        "dupilr_trait[startdead]",
+        "dupilr_trait[candead]",
+        "duplir_s[DeadLike]",
+    ] {
+        for _ in 0..600 {
+            if has(&b, key) {
+                break;
+            }
+            b.on_tick(|_, _| {});
+        }
+        assert!(has(&b, key), "{key} at frame {}", b.fixed_frame_cnt());
+        assert_eq!(b.unit(pillar).hp, Fp::from(1));
+    }
+    assert_eq!((b.unit(pillar).direction, b.unit(pillar).mode), (1, 0));
+    assert!(b.skill_affecting(pillar));
+}
+
+#[test]
 fn unsupported_filter_settings_name_the_shipped_field() {
     for (key, path, field, bad) in [
+        (
+            "skill/skchr_wisdel_3",
+            7608985129167683739,
+            "_tileSortType",
+            json!(3),
+        ),
+        (
+            "skill/sktok_dupilr",
+            -3286852421249086064,
+            "_postFilter",
+            json!(999),
+        ),
         (
             "character/char_423_blemsh",
             -8966484943908287186,

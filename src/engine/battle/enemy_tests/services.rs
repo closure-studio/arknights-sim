@@ -1,7 +1,8 @@
+use super::super::buff_service_tests::alone;
 use super::super::node_tests::{run, shipped_act};
 use super::*;
 use crate::engine::{
-    GameMode, UnitClass,
+    By, GameMode, UnitClass,
     ability::Channel,
     scheduler::{MAIN, Options},
 };
@@ -32,6 +33,27 @@ fn host_and_token_selectors_follow_the_live_uid() {
     }
 }
 
+/// Unit.FetchHost is virtual: that of an enemy 2B7FE50 asks whether it was summoned and searches both sides.
+#[test]
+fn nodes_find_the_host_of_a_summoned_enemy() {
+    let (mut b, [host, child]) = slimes(|_, _| {});
+    b.enemy_mut(child).host_uid = b.instance_uid(host);
+    b.put(host, None, alone("trap_ac_controller_mark"));
+    b.put(host, None, alone("dctwch_summon_counter"));
+    let own = b.put(child, Some(child), alone("own"));
+    let ask = shipped_act("acsgnt[bond-buff]", "CheckHostContainsBuff");
+    let end = shipped_act("dctwch_summoned_lifecycle", "FinishBuffsById");
+    let acts = [ask, end];
+    for summoned in [false, true] {
+        b.enemy_mut(child).options.summon = summoned;
+        assert_eq!(run(&mut b, child, own, &acts[..1]), summoned);
+        assert_eq!(run(&mut b, child, own, &acts[1..]), summoned);
+        b.finish_buffs(host);
+        let left = b.enabled_buffs(host, "dctwch_summon_counter", By::Anyone);
+        assert_eq!(left.count(), usize::from(!summoned));
+    }
+}
+
 #[test]
 fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
     use crate::entity::{TalentInstance, TalentSpec};
@@ -56,8 +78,14 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
         data,
     };
     b.unit_mut(id).talents = vec![TalentInstance::new(spec)];
+    let initial = b.places.part(id, 0);
+    b.register_physics(id);
+    let active = b.places.part(id, 0);
     b.reset_physics(id);
     b.reset_physics(other);
+    assert_eq!(initial, active);
+    assert_eq!(b.places.part(id, 0), active);
+    assert!(b.places.part(other, 0).len() < active.len());
     let mut fork = b.clone();
     fork.assign_talents(id, false, None);
     let material = fork.enemy(id).solid().unwrap().material;

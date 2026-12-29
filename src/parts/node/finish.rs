@@ -91,7 +91,7 @@ impl ActionNode for FinishBuffsById {
             return true;
         };
         let target = if self.host {
-            let Some(host) = battle.fetch_host(target) else {
+            let Some(host) = battle.host_of(target) else {
                 return false;
             };
             host
@@ -217,7 +217,7 @@ impl ActionNode for FinishBuffsByIdByBuffSource {
         let target = battle.action_target(snapshot, self.target);
         let source = battle.action_target(snapshot, self.source);
         let source = if self.host {
-            source.and_then(|id| battle.fetch_host(id))
+            source.and_then(|id| battle.host_of(id))
         } else {
             source
         };

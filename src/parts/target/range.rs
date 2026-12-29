@@ -399,16 +399,24 @@ impl RangeClass for LiteCircle {
         let Some(&Shape::Circle { radius, .. }) = range.shapes.first() else {
             return Vec::new();
         };
-        let radius = radius.max(0.);
-        let mut tiles: Vec<_> = battle.all_tiles().collect();
-        tiles.retain(|tile| {
-            let (x, y) = tile.center();
-            let square = (x - at.0) * (x - at.0) + (y - at.1) * (y - at.1);
-            square.sqrt() - radius <= EPS
-        });
-        tiles.sort_by_key(|tile| tile.col);
-        tiles
+        circle_tiles(battle, at, radius)
     }
+}
+
+pub(in crate::parts) fn circle_tiles(
+    battle: &BattleController,
+    at: Vec2,
+    radius: f32,
+) -> Vec<GridPosition> {
+    let radius = radius.max(0.);
+    let mut tiles: Vec<_> = battle.all_tiles().collect();
+    tiles.retain(|tile| {
+        let (x, y) = tile.center();
+        let square = (x - at.0) * (x - at.0) + (y - at.1) * (y - at.1);
+        square.sqrt() - radius <= EPS
+    });
+    tiles.sort_by_key(|tile| tile.col);
+    tiles
 }
 
 /// GlobalRange 2AA91CC: every unit, in the order of their table.

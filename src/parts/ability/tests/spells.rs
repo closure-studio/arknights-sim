@@ -26,6 +26,73 @@ pub(super) fn refusal(
     assert!(bad.contains(field), "{bad}");
 }
 
+#[test]
+fn agoat2_multi_melee_heal_is_bound_to_s3_mode_two() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_1016_agoat2".into(),
+            phase: 2,
+            level: 90,
+            favor: 100,
+            potential: 2,
+            skill: 2,
+            skill_level: 10,
+            module: Some(crate::stage::Module {
+                id: "uniequip_002_agoat2".into(),
+                level: 3,
+            }),
+        }],
+        operations: vec![],
+    };
+    let run = Run::load(
+        &data,
+        "main_01-07",
+        &crate::stage::prefab::shipped::LEVEL_INPUTS,
+        &input,
+    )
+    .unwrap();
+    let combat = &run.squad[0].combat;
+    let mode = &combat.modes[2];
+    assert!(mode.refusal.is_none());
+    assert_eq!(
+        combat.abilities[mode.attack.unwrap().0].path,
+        298229981973768067
+    );
+}
+
+#[test]
+fn agoat2_multi_melee_heal_waits_between_heals_of_one_cast() {
+    let from = (Character, "char_1016_agoat2", "MultiMeleeHeal");
+    let once = changed(from, from.2, &[("_additionalTimes", json!(0))]);
+    for (own, count) in [(&*SHIPPED, 5), (&once, 1)] {
+        let (mut b, id, target) = two();
+        let a = attach_of(own, &mut b, id, from, &[("heal_scale", 1.)]);
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(10), true);
+        // The secondary filter prefers a unit without the previous spell's healed marker.
+        b.unit_mut(id).hp = b.unit(id).max_hp() / Fp::from(2);
+        b.unit_mut(target).hp = Fp::from(1);
+        let mut hp = b.unit(id).hp + b.unit(target).hp;
+        cast(&mut b, &a, target);
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        let mut hits = Vec::new();
+        for frame in 1..=45 {
+            frames(&mut b, 1);
+            let next = b.unit(id).hp + b.unit(target).hp;
+            if next != hp {
+                assert_eq!(next - hp, b.unit(id).atk());
+                hp = next;
+                hits.push(frame);
+            }
+        }
+        assert_eq!(hits.len(), count, "{hits:?}");
+        assert!(hits.windows(2).all(|p| p[1] - p[0] == 6), "{hits:?}");
+        assert_eq!(b.ability(&a).cast.spells, count as i32);
+    }
+    refusal(from, from.2, "_triggerDelta", json!("7f7fffff"));
+}
+
 /// 3019D38 and 3019E70: a spell each `interval` for as long as more than `_postDelayChecker` of the duration is left.
 /// The board has the last word on the interval (3019AAC).
 #[test]

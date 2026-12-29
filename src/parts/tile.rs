@@ -33,6 +33,9 @@ pub(crate) type Handler = Arc<dyn TileHandler>;
 
 /// What a class of tiles does otherwise than Tile.
 pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
+    fn is_hole(&self) -> bool {
+        false
+    }
     fn init(&self, _: &mut BattleController, _: GridPosition) {}
     fn preprocess(&self, _: &mut crate::stage::Tile) {}
     fn before_locate(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}
@@ -41,10 +44,13 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         false
     }
     fn trigger(&self, _: &mut BattleController, _: GridPosition, _: i32) {}
+    /// GravityButtonTile also releases a vacant button when the scheduled poll fails.
+    fn idle_trigger(&self, _: &mut BattleController, _: GridPosition) {}
     fn start(&self, _: &mut BattleController, _: GridPosition) {}
     fn end(&self, _: &mut BattleController, _: GridPosition) {}
-    fn initial_mode(&self, _: &crate::stage::Tile, mode: usize) -> usize {
-        mode
+    fn initial_mode(&self, t: &crate::stage::Tile, _: usize) -> usize {
+        // DynamicBuffTile.Init 298ADD4 overwrites the prefab index even without a level blackboard.
+        t.board.int("dynamic").unwrap_or(0) as usize
     }
     fn ticking(&self) -> bool {
         false
@@ -78,6 +84,9 @@ impl TileClass for Plain {}
 #[derive(Debug)]
 struct Hole;
 impl TileClass for Hole {
+    fn is_hole(&self) -> bool {
+        true
+    }
     /// 2990C48.
     fn move_cost(&self, _: bool) -> i32 {
         1_000_000
@@ -96,6 +105,7 @@ impl TileClass for Hole {
 
 pub(crate) use live::Fire;
 mod live;
+pub(crate) mod trigger;
 #[cfg(test)]
 mod w2_r3;
 pub(crate) use live::{BEHAVIOURS, New, TILES};
