@@ -33,6 +33,7 @@ pub(super) mod respawn;
 pub(super) mod schedule;
 pub(super) mod signals;
 pub(super) mod skill;
+pub(super) mod spatial;
 pub(super) mod summon;
 pub(super) mod unit;
 pub(super) mod values;

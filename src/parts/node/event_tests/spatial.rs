@@ -1,0 +1,144 @@
+use super::*;
+
+#[test]
+fn stormcoord_compares_start_with_final_target_and_tjgly_writes_row_first() {
+    let key = "enemy_stormcoord[lock_hp]";
+    node(key, "AssignGridPositionToBlackboard", "_targetType");
+    node(key, "FilterByGridManhattanDistance", "_condType");
+    let events = &template(key)["eventToActions"];
+    let begin = load(events["ON_BUFF_START"].clone()).unwrap();
+    let end = load(events["ON_GAME_OVER"].clone()).unwrap();
+    let text = node(
+        "enemy_tjgly_dive",
+        "AssignGridPositionToBlackboard",
+        "_useConstLocationKey",
+    );
+    let (mut b, _, _, mut s) = owner();
+    let id = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, id, id));
+    let h = b.boards.insert(Blackboard::default());
+    let h = Some(&h);
+    b.set_position(id, (5., 2.));
+    assert!(b.run_actions(&begin, h, BUFF, &mut s));
+    assert!(b.run_actions(&text, h, BUFF, &mut s));
+    assert_eq!(b.board(h).text("location"), Some("(2,5)"));
+    assert_eq!(b.board(h).int("begin_row"), Some(2));
+    s.target = None;
+    assert!(!b.run_actions(&end, h, BUFF, &mut s));
+    assert_eq!(b.board(h).int("end_col"), None);
+    s.target = Some(id);
+    for (col, want) in [(6, false), (7, true)] {
+        b.set_position(id, (col as f32, 3.));
+        assert_eq!(b.run_actions(&end, h, BUFF, &mut s), want);
+        assert_eq!(b.board(h).int("end_col"), Some(col));
+    }
+}
+
+#[test]
+fn horn_reads_body_direction_and_blower_uses_the_last_enemy_move() {
+    let horn = node(
+        "horn_s_3[overload_switch_effect]",
+        "CheckCharacterDefaultDirection",
+        "_direction",
+    );
+    let equal = node("blower_s_character[equal]", "CheckDirection", "_judgeType");
+    let opposite = node("blower_s_character[opposite]", "CheckDirection", "_source");
+    let vertical = node("blower_s_character[vertical]", "CheckDirection", "_target");
+    let (mut b, id, other, mut s) = owner();
+    s.buff = Some(attach(&mut b, other, id));
+    b.set_direction(id, 1);
+    for (dir, want) in [(0, 2), (1, 0), (3, 1)] {
+        b.set_direction(other, dir);
+        b.unit_mut(other).face_to = (0., 1.);
+        assert_eq!(b.run_actions(&horn, None, BUFF, &mut s), dir == 0);
+        for (i, test) in [&equal, &opposite, &vertical].into_iter().enumerate() {
+            assert_eq!(b.run_actions(test, None, BUFF, &mut s), i == want);
+        }
+    }
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    b.unit_mut(enemy).direction = 1;
+    b.enemy_mut(enemy).last_direction = (-1., 0.);
+    assert!(b.run_actions(&opposite, None, BUFF, &mut s));
+    assert!(!b.run_actions(&equal, None, BUFF, &mut s));
+}
+
+#[test]
+fn etouch_tests_a_circle_not_a_diamond() {
+    let key = "enemy_etouch_summoned[trace]";
+    let near = node(key, "CheckDistance", "_radius");
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    let (x, y) = b.ability_position(id);
+    for (dx, want) in [(0.4, true), (0.5, false)] {
+        b.set_position(enemy, (x + dx, y + 0.4));
+        assert_eq!(b.run_actions(&near, None, BUFF, &mut s), want);
+    }
+    let mut raw = row(key, "CheckDistance");
+    raw["_checkCertainPosition"] = json!(true);
+    assert!(
+        load(json!([raw]))
+            .unwrap_err()
+            .to_string()
+            .contains("_checkCertainPosition")
+    );
+}
+
+#[test]
+fn lumen_compares_the_ability_object_not_its_alias() {
+    let key = "lumen_s_3[ammo]";
+    let object = node(key, "FilterAbilityName", "_abilityName");
+    let mut raw = row(key, "FilterAbilityName");
+    raw["_useSearchName"] = json!(true);
+    let alias = load(json!([raw])).unwrap();
+    let (mut b, _, mut s) = values::with_skill();
+    let meta = std::sync::Arc::make_mut(&mut b.ability_mut(s.ability.as_ref().unwrap()).meta);
+    meta.object_name = "Special".into();
+    meta.name = "special".into();
+    assert!(b.run_actions(&object, None, BUFF, &mut s));
+    assert!(!b.run_actions(&alias, None, BUFF, &mut s));
+    s.ability = None;
+    assert!(!b.run_actions(&object, None, BUFF, &mut s));
+}
+
+#[test]
+fn odda_requires_exact_sp_type_and_vvana_counts_only_this_deployment() {
+    let sp = node("odda_s1_fx_ctrl", "FilterByTargetSPType", "_spType");
+    let local = node("vvana_s_3[check]", "FilterSkillTriggerdCnt", "_compareType");
+    let all = node("almond_t_1", "FilterSkillTriggerdCnt", "_useCurTriggerCnt");
+    let (mut b, id, mut s) = values::with_skill();
+    for (kind, want) in [(2, true), (3, false)] {
+        b.unit_mut(id).sp.kinds = kind;
+        assert_eq!(b.run_actions(&sp, None, BUFF, &mut s), want);
+    }
+    assert!(!b.run_actions(&all, None, BUFF, &mut s));
+    b.cast_succeeds(id);
+    assert!(b.run_actions(&local, None, BUFF, &mut s));
+    b.skill_mut(id).state.count = 0;
+    assert!(!b.run_actions(&local, None, BUFF, &mut s));
+    assert!(b.run_actions(&all, None, BUFF, &mut s));
+    b.character_mut(id).skill = None;
+    assert!(b.run_actions(&local, None, BUFF, &mut s));
+}
+
+#[test]
+fn brownb_rechecks_triggerable_without_consuming_the_second_charge() {
+    use crate::{engine::BuffEvent, stage::prefab::shipped::inline_buff};
+    let key = "brownb_s_2";
+    let data = inline_buff("skill/skchr_brownb_2", "ActiveBuffAbility", key);
+    let mut bb = Blackboard::default();
+    bb.put("duration", V::Number(10.));
+    bb.put("trig_cnt", V::Number(2.));
+    let loaded = templates(&[key], &bb).unwrap();
+    let list = loaded[key].lists[&BuffEvent::OutputModifier].clone();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(loaded));
+    let mut s = b.snapshot();
+    s.buff = b.create_buff((id, Some(id)), &data, data.join(&bb), None, None);
+    for want in [true, false] {
+        assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(true));
+        for _ in 0..2 {
+            assert_eq!(b.run_node(&list, 1, true, None, BUFF, &mut s), Some(want));
+        }
+    }
+}

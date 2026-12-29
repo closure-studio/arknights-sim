@@ -107,6 +107,77 @@ fn fp_text(value: Fp) -> String {
     text
 }
 
+fn add(b: &mut BattleController, name: String, addition: i32) {
+    if b.mode_state.find::<ExtraStats>().is_none() {
+        b.mode_state.add(ExtraStats::default());
+    }
+    let count = b
+        .mode_state
+        .get_mut::<ExtraStats>()
+        .0
+        .entry(name)
+        .or_default();
+    *count = count.wrapping_add(addition);
+}
+
+fn key<'a>(
+    b: &'a BattleController,
+    board: Option<&BoardRef>,
+    from_board: bool,
+    fallback: &'a str,
+) -> &'a str {
+    if from_board {
+        b.board(board).text("key").unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+#[derive(Debug)]
+struct Global {
+    prefix: String,
+    key: String,
+    from_board: bool,
+    addition: i32,
+}
+
+pub(in crate::parts) fn global(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let field = n.get("_logType")?;
+    // 3196840: only SIMPLE reserves an empty unit column.
+    let prefix = match field.string()? {
+        "SIMPLE" => "SIMPLE,,".into(),
+        kind @ ("NONE" | "DETAILED" | "ATTRIBUTE" | "CHARACTER_SKILL" | "HIDDEN_WAVE_START"
+        | "HIDDEN_WAVE_END" | "PLAY_TIME" | "RUNE") => format!("{kind},"),
+        _ => return Err(field.reject(Data("require a LogType"))),
+    };
+    Ok(Box::new(Global {
+        prefix,
+        key: optional_key(n, "_key")?.unwrap_or_default(),
+        from_board: n.bool("_loadKeyFromBlackBoard")?,
+        addition: n.int("_additionValue")?,
+    }))
+}
+impl ActionNode for Global {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        let name = self.prefix.clone() + key(b, board, self.from_board, &self.key);
+        add(b, name, self.addition);
+        true
+    }
+}
+
 impl ActionNode for LogExtra {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -119,11 +190,7 @@ impl ActionNode for LogExtra {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let key = if self.from_board {
-            b.board(board).text("key").unwrap_or(&self.key)
-        } else {
-            &self.key
-        };
+        let key = key(b, board, self.from_board, &self.key);
         let Some(mut id) = b.action_target(s, self.target) else {
             return false;
         };
@@ -182,16 +249,7 @@ impl ActionNode for LogExtra {
             .as_deref()
             .and_then(|k| b.board(board).int(k))
             .unwrap_or(self.addition);
-        if b.mode_state.find::<ExtraStats>().is_none() {
-            b.mode_state.add(ExtraStats::default());
-        }
-        let count = b
-            .mode_state
-            .get_mut::<ExtraStats>()
-            .0
-            .entry(name)
-            .or_default();
-        *count = count.wrapping_add(addition);
+        add(b, name, addition);
         true
     }
 }
@@ -272,6 +330,40 @@ mod tests {
         other.finish_me(id, Reason::Withdraw);
         assert_eq!(b.mode_state.get::<ExtraStats>().0[&name], 2);
         assert_eq!(other.mode_state.get::<ExtraStats>().0[&name], 1);
+    }
+
+    #[test]
+    fn melee_built_aggregates_without_a_target_and_only_reads_key_on_request() {
+        let load = |kind: &str, read: bool| {
+            template("common_char_melee_built", |events| {
+                let start = &mut events["ON_BUFF_START"];
+                let mut action = start[0]["_succeedNodes"][0]["_succeedNodes"][0].take();
+                action["_loadKeyFromBlackBoard"] = read.into();
+                action["_logType"] = kind.into();
+                *start = Value::Array(vec![action]);
+            })
+        };
+        let (mut b, _, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        let h = b.boards.insert(Blackboard::default());
+        b.write(Some(&h), "key", BlackboardValue::String("test".into()));
+        for (kind, read, name, n) in [
+            ("SIMPLE", false, "SIMPLE,,melee_built", 1),
+            ("SIMPLE", true, "SIMPLE,,test", 1),
+            ("SIMPLE", false, "SIMPLE,,melee_built", 2),
+            ("PLAY_TIME", true, "PLAY_TIME,test", 1),
+        ] {
+            let row = load(kind, read).unwrap();
+            assert!(b.run_actions(&row.lists[&BuffEvent::BuffStart], Some(&h), BUFF, &mut s));
+            assert_eq!(b.mode_state.get::<ExtraStats>().0[name], n);
+        }
+        assert!(
+            load("UNKNOWN", false)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("_logType")
+        );
     }
 
     #[test]

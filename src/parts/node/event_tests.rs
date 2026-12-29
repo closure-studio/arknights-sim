@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 mod impact;
+mod spatial;
 mod values;
 
 const FILE: &str = "data/battle/buff_template_data.json";

@@ -48,6 +48,9 @@ enum Condition {
     Character(Target),
     CharacterOrTokenOrTrap(Target),
     Family(i32),
+    AbilityName(String, bool),
+    SpType(Target, i32),
+    TriggerCount(Target, bool, Comparison, i32),
     SkillIndex(Target, i32, bool),
     HasSp(Target, Comparison, String, i32),
     AttackState(Target, bool),
@@ -334,6 +337,46 @@ pub(in crate::parts) fn character_or_token_or_trap(
         o,
         "_targetType",
     )?)))
+}
+
+pub(in crate::parts) fn ability_name(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::AbilityName(
+        o.string("_abilityName")?.into(),
+        o.bool("_useSearchName")?,
+    )))
+}
+
+pub(in crate::parts) fn sp_type(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::{entity::Recovery, stage::SpSource};
+    let [time, attack, hit, _] = Recovery::KEYS;
+    let (a, h, t) = (
+        SpSource::Attack as i32,
+        SpSource::Hit as i32,
+        SpSource::Time as i32,
+    );
+    let kind = one_of(
+        o,
+        "_spType",
+        &[
+            ("NONE", 0),
+            (time, t),
+            (attack, a),
+            (hit, h),
+            ("ATTACK_OR_DAMAGE", a | h),
+            ("ALL", a | h | t),
+        ],
+        Data("require an SpType"),
+    )?;
+    Ok(Box::new(Condition::SpType(target(o, "_targetType")?, kind)))
+}
+
+pub(in crate::parts) fn trigger_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::TriggerCount(
+        target(o, "_target")?,
+        o.bool("_useCurTriggerCnt")?,
+        Comparison::read(o, "_compareType")?,
+        o.int("_count")?,
+    )))
 }
 
 pub(in crate::parts) fn family(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -759,6 +802,25 @@ impl ActionNode for Condition {
             Self::CharacterOrTokenOrTrap(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id)),
+            // 32CD918: searchName has already resolved the alias in the prefab reader.
+            Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
+                let m = &b.ability(a).meta;
+                let actual = if *search { &m.name } else { &m.object_name };
+                actual.as_ref() == name
+            }),
+            // 32F6388: exact type, unlike ModifySp's mask.
+            Self::SpType(who, kind) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.unit(id).sp.kinds == *kind),
+            // 32EF5C0: even a request for the current count falls back if the skill is absent.
+            Self::TriggerCount(who, current, cmp, n) => b.operator(s, *who).is_some_and(|id| {
+                let count = if *current && b.has_skill(id) {
+                    b.skill(id).state.count
+                } else {
+                    b.shared(id).skill_count
+                };
+                cmp.test(Fp::from(count), Fp::from(*n))
+            }),
             // 32CD73C / 9A19A78
             Self::Family(mask) => s
                 .ability
