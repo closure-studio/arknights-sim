@@ -1,0 +1,32 @@
+{
+  "resource": "26-12-23-16-37-55-81331393",
+  "pins": {
+    "arts/maps/common/meshes/s_common_emp_01.ed6701.ab": [
+      76436,
+      "482fd65f92ffa65e0a6119467760964f268f4e9efffd7d365963309c10fa9ad1"
+    ],
+    "battle/prefabs/skins/trap.358983.ab": [
+      696080,
+      "d38ca1db75ed9591a5c8924e5bcda8daa1b6df94a9bed8bf6802214431c484f4"
+    ],
+    "bce5e3eb57fef9d3d7cf4bb413231f8f.idx": [
+      36744332,
+      "b41737acd563028c3b8cee3f67287807b7673d54cfc87f69022c034d324e5daa"
+    ],
+    "pkgrps/btl_pfb_tokens_1.f31710.ab": [
+      1826678,
+      "721494567984c3a1fa1273428b389baa156b69c6c01c4e52b50dfb6a308ccd53"
+    ],
+    "pkgrps/btl_pfb_tokens_6.440845.ab": [
+      2932752,
+      "b68d67aa2ededfedbfd35a174c848f600e8daead8f4659f2e7d1fd1a82c5a62f"
+    ]
+  },
+  "bundles": {
+    "archive:/CAB-2d4135ca7df10854a48b3bb26e67004f/CAB-2d4135ca7df10854a48b3bb26e67004f": "arts/maps/common/meshes/s_common_emp_01.ed6701.ab",
+    "battle/prefabs/skins/trap.358983.ab": "battle/prefabs/skins/trap.358983.ab",
+    "pkgrps/btl_pfb_tokens_1.f31710.ab": "pkgrps/btl_pfb_tokens_1.f31710.ab",
+    "pkgrps/btl_pfb_tokens_6.440845.ab": "pkgrps/btl_pfb_tokens_6.440845.ab"
+  },
+  "fnv1a64": "4c0928c50ec2b73e"
+}
