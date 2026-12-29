@@ -253,7 +253,7 @@ struct Facing {
     single: bool,
     half_turn: Fp,
 }
-fn root_enemy(h: &Hierarchy<'_>) -> bool {
+pub(super) fn root_enemy(h: &Hierarchy<'_>) -> bool {
     let mut root = h.components.values().filter(|c| c.owner == 0);
     root.any(|c| matches!(c.kind, Kind::Enemy(_)))
 }
@@ -1637,6 +1637,14 @@ fn mesh_mount_uses_the_reset_skin_root() {
             "{key}"
         );
     }
+}
+
+#[test]
+fn mesh_mount_follows_the_parent_of_the_trap_animator() {
+    let clips = shipped::Shipped::clips("trap_218_fttree");
+    let points = &clips.mesh().unwrap().points;
+    assert_eq!(points[&MountKind(1)], [0., 0.29300004, 0.5074909]);
+    assert_eq!(points[&MountKind(3)], [0., 0.00356403, -0.31382686]);
 }
 
 #[test]

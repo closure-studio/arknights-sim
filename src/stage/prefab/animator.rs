@@ -8,8 +8,7 @@ use crate::entity::{Body, Graphic, Hinge, Joint, Mesh, MeshClip, MountKind, rota
 use crate::parts::{STILL_ANIMATORS, Still, find};
 use crate::read::Unused;
 
-/// By MountPointType: where each point is from the unit, but for x and y of the node of the animator, which the holder
-/// of the unit adds. `None` is one that the prefab does not tell.
+/// Mounts relative to the unit, excluding the enemy holder's x and y. `None` for an unreadable point.
 type Points = [Option<[f32; 3]>; Body::MOUNTS];
 
 pub(super) fn is_still(c: &Component<'_>) -> bool {
@@ -80,8 +79,13 @@ fn within(h: &Hierarchy<'_>, above: usize, node: usize) -> Option<[f32; 3]> {
     None
 }
 
-/// Where a node is from the one of the animator, turned and scaled with it.
+/// Where the mount lies on its unit. Only enemies add the holder's x and y at runtime.
 fn placed(h: &Hierarchy<'_>, animator: usize, node: usize) -> Option<[f32; 3]> {
+    if animator != 0 && !super::combat::root_enemy(h) {
+        // 29D32A8 → Unity 2D388C: follow the whole transform chain of a local graphic.
+        h.chain(node).find(|&n| n == animator)?;
+        return within(h, 0, node);
+    }
     let own = joint(h, animator, Hinge::Still);
     let [a, b, c] = turned(&own, within(h, animator, node)?);
     Some([a, b, c + own.at[2]])
