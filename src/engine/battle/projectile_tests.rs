@@ -859,7 +859,7 @@ fn a_loop_turn_rearms_the_first_attack_when_sync_wraps_to_zero() {
 }
 
 #[test]
-fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
+fn a_loop_turn_that_wraps_finishes_the_destination_attack_timeline_first() {
     use super::modifier_tests::brought;
     use crate::engine::UnitEvent;
     let (mut b, id) = super::ability_component_tests::owner();
@@ -875,6 +875,20 @@ fn a_loop_turn_that_wraps_finishes_the_old_attack_timeline_first() {
     assert_eq!(events.lock().unwrap().len(), 2);
     b.tick_animation(id, 0.03);
     assert_eq!(events.lock().unwrap().len(), 3);
+
+    // Only the destination still has an OnAttack to finish.
+    let (mut b, id) = super::ability_component_tests::owner();
+    let mut clips = Shipped::clips("char_391_rosmon");
+    let clip = Arc::make_mut(Arc::make_mut(&mut clips).0.get_mut("Skill_3_Loop").unwrap());
+    Arc::make_mut(clip.faces[0].as_mut().unwrap()).markers = Arc::default();
+    b.unit_mut(id).clips = clips;
+    b.face_to(id, (0., -1.), true, false);
+    b.play_at_speed(id, "Skill_3_Loop", 1.).unwrap();
+    b.tick_animation(id, 0.02);
+    b.tick_animation(id, 0.02);
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    b.face_to(id, (0., 1.), true, false);
+    assert_eq!(events.lock().unwrap().len(), 1);
 }
 
 #[test]
