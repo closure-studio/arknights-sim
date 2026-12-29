@@ -946,10 +946,7 @@ pub(in crate::parts) fn global(r: &mut Row<'_>) -> Result<Class> {
     let seconds = r.real("_interval")?;
     let interval = if r.truth("_forceTick")? {
         let period = Fp::from_float(seconds);
-        if period <= Fp::from(0) {
-            return Err(r.reject("_interval", Data("require a positive refresh period")));
-        }
-        Some(period)
+        period.above(Fp::from(0)).then_some(period)
     } else {
         None
     };

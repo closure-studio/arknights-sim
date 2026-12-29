@@ -132,6 +132,60 @@ fn a_global_aura_leaves_its_unit_before_it_clears_the_others() {
     assert_eq!(buffs(&b, id, given), 0);
 }
 
+/// 307D57C, 308039C: the interval gates refresh, not the initial grant.
+#[test]
+fn siege_global_aura_only_rechecks_with_a_positive_period() {
+    let siege = (Character, "char_112_siege", "GlobalAuraAbility");
+    let key = "siege_t_1";
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: siege.1.into(),
+            phase: 2,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 7,
+            module: None,
+        }],
+        operations: vec![crate::stage::Operation {
+            stamp: 0,
+            op: 0,
+            card: 1,
+            tile: GridPosition { row: 3, col: 5 },
+            direction: 1,
+        }],
+    };
+    let data = GameData::open(Path::new("data")).unwrap();
+    let mut run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+    run.initial = run.cap;
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    frames(&mut b, 30);
+    let id = b.operators().next().unwrap().0;
+    let buff = b.enabled_buffs(id, key, By::Only(Some(id))).next().unwrap();
+    let a = b.buff_ability(buff).unwrap().lock(&b).unwrap().clone();
+    for (period, left) in [(None, 1), (Some(-1_f32), 1), (Some(1_f32), 0)] {
+        let mut b = b.clone();
+        let a = if let Some(seconds) = period {
+            b.detach_ability(&a);
+            let edited = changed(
+                siege,
+                siege.2,
+                &[("_interval", json!(format!("{:08x}", seconds.to_bits())))],
+            );
+            attach_of(&edited, &mut b, id, siege, &[])
+        } else {
+            a.clone()
+        };
+        assert_eq!(buffs(&b, id, key), 1);
+        b.character_mut(id).category = 0;
+        b.tick_ability(&a, Fp::from(1));
+        assert_eq!(buffs(&b, id, key), left, "{period:?}");
+    }
+}
+
 const ACTIONS: &str = "RangedAttackWithExtraActions";
 /// 3036BCC: a shot of enemy_1128_spmage hits its target, and its `_actions` switch the tile where it ends. Those wait for
 /// `_actionEvent`, and `_overwriteAbilityActions`, which only the edited ones set, leaves out the hit of the shot itself.

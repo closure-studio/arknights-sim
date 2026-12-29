@@ -188,6 +188,20 @@ fn a_death_in_range_gives_to_the_owner_and_to_one_other() {
         }
         frames(&mut start, 1);
     }
+    let mut alone = start.clone();
+    alone.finish_me(other, Reason::Withdraw);
+    bldsk(&mut alone, id, "x-3");
+    let from = alone.trace().unwrap().len();
+    alone.finish_me(enemy, Reason::HpZero);
+    assert_eq!(made(&alone, from, KEYS[0]), [alone.instance_uid(id)]);
+    assert!(made(&alone, from, KEYS[1]).is_empty());
+    let rows = alone.take_trace().unwrap();
+    assert!(
+        !rows[from..]
+            .iter()
+            .any(|r| matches!(r.event, Event::Range { .. }))
+    );
+
     for (range, gone, reason, count) in [
         ("x-3", enemy, Reason::HpZero, 1),
         ("x-3", enemy, Reason::ReachExit, 0),

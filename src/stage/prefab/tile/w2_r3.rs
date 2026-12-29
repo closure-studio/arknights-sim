@@ -265,6 +265,9 @@ fn gravity_signal_is_owned_by_the_pressed_button_and_requires_enough_block() {
         .overwrite(crate::entity::Attribute::BlockCnt, Fp::from(0));
     assert!(b.trigger_tile(g));
     assert_eq!(signal(&b), -1);
+    assert!(b.has_tile_effect(g, effect));
+    b.set_body_direction(ctrl, 0, false);
+    def.class.idle_trigger(&mut b, g);
     assert!(!b.has_tile_effect(g, effect));
     assert_eq!(signal(&other), 2);
     assert!(other.has_tile_effect(g, effect));

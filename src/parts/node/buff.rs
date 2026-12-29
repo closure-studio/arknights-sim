@@ -878,6 +878,9 @@ impl ActionNode for CreateBuff {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
+        let Some(owner) = battle.action_target(snapshot, self.owner) else {
+            return false;
+        };
         let selected;
         let data = match &self.data {
             Grant::Fixed(data) => data,
@@ -889,15 +892,26 @@ impl ActionNode for CreateBuff {
                     literal.as_ref().expect("literal checked at load")
                 } else {
                     let Some(entry) = battle.game().and_then(|g| g.run.breaks.get(&id)) else {
+                        // 27B7C4C throws; report the missing data in the recipient's active mode.
+                        let error = crate::read::Log::load::<()>(|log| {
+                            Err(log.refuse(
+                                "buff_table.json".as_ref(),
+                                id,
+                                Data("CreateBuffById selected a buff that was not loaded"),
+                            ))
+                        })
+                        .unwrap_err();
+                        battle.refuse_mode(
+                            owner,
+                            battle.unit(owner).mode,
+                            crate::entity::Refusal(Arc::new(error)),
+                        );
                         return false;
                     };
                     selected = entry.clone();
                     &selected
                 }
             }
-        };
-        let Some(owner) = battle.action_target(snapshot, self.owner) else {
-            return false;
         };
         let source = self.source.unwrap_or(ActionTargetType::BuffSource);
         let times = self.count.as_ref().map_or(1, |count| {
