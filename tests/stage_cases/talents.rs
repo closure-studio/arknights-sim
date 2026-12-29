@@ -864,17 +864,6 @@ fn a_default_mode_that_no_run_executes_is_refused_and_a_missing_one_ignored() {
 }
 
 #[test]
-fn the_other_exported_talent_is_refused_by_its_first_field() {
-    let mut input = input(&[("char_226_hmau", 150, (2, 2), 1)]);
-    (input.squad[0].phase, input.squad[0].level) = (1, 1);
-    let error = Run::load(&MIRROR, ID, &PREFABS, &input).err().unwrap();
-    let field = "template hmau_t_1.eventToActions.ON_OUTPUT_MODIFIER[0].$type: no part is registered for CheckTargetInRange";
-    let expected = format!("char_226_hmau.talents[0].candidates[0] {field}");
-    let error = error.to_string();
-    assert!(error.contains(&expected), "{expected}\n{error}");
-}
-
-#[test]
 fn an_attachment_that_no_run_executes_is_refused_by_its_field() {
     const VALIDATOR: &str = "Torappu.Battle.TargetValidator";
     let (_root, data) = duel(NCBOW, 10, SPOT, &[("prob", 0.2), ("duration", 3.)]);

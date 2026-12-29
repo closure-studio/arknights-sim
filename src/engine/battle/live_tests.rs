@@ -347,7 +347,9 @@ fn a_replacement_must_not_reenter_its_emitter() {
 #[test]
 fn factory_result_gates_successor_and_nested_draws() {
     let mut request = node("enemy_nhapos_t[born]", "/ON_OWNER_KILLED/0");
-    let err = read(&DATA.1, json!([request.clone()])).unwrap_err();
+    let mut unlisted = request.clone();
+    unlisted["_effectKey"] = json!("absent");
+    let err = read(&DATA.1, json!([unlisted])).unwrap_err();
     assert!(err.to_string().contains("effect_index.json"));
     let (mut b, id) = owner();
     let mut s = snapshot(&b, id);
