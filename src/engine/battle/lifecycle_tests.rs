@@ -701,9 +701,15 @@ fn a_unit_gets_each_of_its_elements_after_its_hp() {
     }
     let mut b = start(run);
     advance_until(&mut b, |b| b.enemies().next().is_some());
-    assert_eq!(log.take(), "0 7:true 7:true 7:true 7:true 7:true");
-    let (_, enemy) = b.enemies().next().unwrap();
+    assert_eq!(log.take(), "0 7:true 7:true 7:true 7:true 7:true 7:true");
+    let (id, enemy) = b.enemies().next().unwrap();
     assert_eq!(enemy.unit.ep.left(Element::Fire), Fp::from(100));
+    let ep = &mut b.unit_mut(id).ep;
+    let max = Fp::from(200);
+    ep.rescale(Fp::from(100), max);
+    assert_eq!(ep.minimum(max), Fp::from(100));
+    ep.set(Element::Fire, Fp::from(150));
+    assert_eq!(ep.minimum(max), Fp::from(150));
 }
 
 /// 27C09C0 and 27BF9A4: a unit that is recycled has no buff any more, also none that came after its end, but

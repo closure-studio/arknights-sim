@@ -183,7 +183,7 @@ impl BattleSide {
 pub(crate) struct Kept {
     pub hp: Fp,
     pub es: Fp,
-    pub ep: [Fp; ELEMENTS.len()],
+    pub ep: [Fp; ELEMENTS.len() + 1],
     pub max_es_ratio: Fp,
     pub face_to: Vec2,
     pub direction: u8,

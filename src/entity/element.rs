@@ -49,7 +49,7 @@ impl ElementBreak {
 /// Entity.m_epArray and m_epRecoverTimer with the EPController (cs 490622) of the unit.
 #[derive(Clone)]
 pub(crate) struct Elements {
-    pub left: [Fp; ELEMENTS.len()],
+    pub left: [Fp; ELEMENTS.len() + 1],
     /// A point of each element at a time.
     pub timer: PrecisePeriodicTimer,
     /// m_isInBreakRecovery.
@@ -64,7 +64,7 @@ pub(crate) struct Elements {
 }
 
 impl Elements {
-    pub fn new(left: [Fp; ELEMENTS.len()], period: Fp) -> Self {
+    pub fn new(left: [Fp; ELEMENTS.len() + 1], period: Fp) -> Self {
         Self {
             left,
             timer: PrecisePeriodicTimer::new(period),
@@ -80,13 +80,25 @@ impl Elements {
     }
     /// What is left before `element` breaks.
     pub fn left(&self, element: Element) -> Fp {
-        self.left[element as usize - 1]
+        self.left[element as usize]
     }
     pub fn set(&mut self, element: Element, left: Fp) {
-        self.left[element as usize - 1] = left;
+        self.left[element as usize] = left;
     }
-    /// 27C393C-CC: each keeps its share of the `old` maximum. Nobody hears of it.
+    /// 27B37C8 / 2B089B4: if no element is strictly below maxEp, minEpType is NONE.
+    #[allow(dead_code, reason = "W3 37")]
+    pub fn minimum(&self, max: Fp) -> Fp {
+        self.left[1..]
+            .iter()
+            .copied()
+            .min()
+            .filter(|&value| value < max)
+            .unwrap_or(self.left[0])
+    }
+    /// 27C393C-CC: only real elements keep their share of the `old` maximum.
     pub fn rescale(&mut self, old: Fp, max: Fp) {
-        self.left = self.left.map(|left| left / old * max);
+        for left in &mut self.left[1..] {
+            *left = *left / old * max;
+        }
     }
 }
