@@ -352,6 +352,11 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
             tile.buildable = original;
             restored.restore_tile(PASS);
             assert_eq!(restored.tile(PASS).cost, 1);
+            // TopToken checks the live class, not the card's cached deployment data.
+            restored.unit_mut(id).class = b.unit(b.bottom(ROAD).unwrap()).class.clone();
+            restored.tile_mut(PASS).cost = 2;
+            restored.restore_tile(PASS);
+            assert_eq!(restored.tile(PASS).cost, 1);
             b.finish_me(id, Reason::Other);
             assert!(open(&b) && b.tile(PASS).cost == 1);
         }
