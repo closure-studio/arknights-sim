@@ -439,12 +439,12 @@ fn a_live_hit_mount_follows_the_clip_and_elapsed_time_not_the_launch_pose() {
     use crate::entity::{Animation, Graphic, Marker, MountKind, MountTrack, Timeline, Track};
     let (mut b, id) = owner();
     let aim = b.aim_at(id, MountKind::HIT);
-    let timeline = Arc::new(Timeline {
-        name: Default::default(),
-        duration: 1.,
-        markers: vec![(0.25, Marker::Start), (0.75, Marker::End)].into(),
-    });
     for (name, y) in [("first", 1.), ("next", 4.)] {
+        let timeline = Arc::new(Timeline {
+            name: name.into(),
+            duration: 1.,
+            markers: vec![(0.25, Marker::Start), (0.75, Marker::End)].into(),
+        });
         let track = Arc::new(Track::new(1, vec![[0., y, 0.], [0., y + 1., 0.]]));
         let mount = MountTrack {
             graphic: Graphic::upright([1.; 3]),
@@ -523,6 +523,15 @@ fn face_changes_sync_progress_and_the_first_live_hook_wins() {
     let active = |b: &BattleController| b.unit(id).playback.as_ref().unwrap().face.clone();
     assert_eq!(active(&b).markers[0].0, 2. / 30.);
     b.tick_animation(id, 2. / 30.);
+    let mut replay = b.clone();
+    let clock = |b: &BattleController| {
+        let p = b.unit(id).playback.as_ref().unwrap();
+        (p.elapsed, p.next)
+    };
+    assert!(replay.play_animation(id, "base", false));
+    assert_eq!(clock(&replay), clock(&b));
+    assert!(replay.play_animation(id, "base", true));
+    assert_eq!(clock(&replay), (0., 0));
     let mut fork = b.clone();
     fork.face_to(id, (0., -1.), true, false);
     assert_eq!(fork.clip_time(id, "base").unwrap().0, 9. / 30.);
