@@ -305,6 +305,34 @@ fn b1_oxi_delayed_graphic_requires_a_draw_free_main_effect() {
 }
 
 #[test]
+fn b1_nasti_shield_uses_the_summoners_attack_context() {
+    use crate::engine::BuffEvent;
+    let key = "nasti_nstchr_m2[update_shield]";
+    let core = "nasti_nstchr_m2[shield_core]";
+    let loaded = templates(&[key, core, "empty"], &Blackboard::default()).unwrap();
+    let list = loaded[key].lists[&BuffEvent::BuffStart].clone();
+    let (mut b, host, owner) = edited_neighbours(|run| run.templates.extend(loaded));
+    let child = moving_enemy(&mut b);
+    b.enemy_mut(child).host_uid = b.instance_uid(host);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, owner, child));
+    let board = b.boards.insert(Blackboard::default());
+    for summoned in [false, true] {
+        b.enemy_mut(child).options.summon = summoned;
+        assert_eq!(
+            list.node(2).execute(&mut b, Some(&board), BUFF, &mut s),
+            summoned
+        );
+        assert_eq!(
+            b.enabled_buffs(owner, core, By::Only(Some(host)))
+                .next()
+                .is_some(),
+            summoned
+        );
+    }
+}
+
+#[test]
 fn b1_nasti_triggers_derived_buffs_not_the_parent() {
     let list = node(
         "nasti_nstchr_m2[dec_blood]",
