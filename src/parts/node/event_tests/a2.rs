@@ -469,3 +469,117 @@ fn a2_renatu_attach_as_derived_buff_and_is_target_giant_boss() {
     s.buff = Some(attach(&mut b, enemy, id));
     assert!(!b.run_actions(&giant, None, BUFF, &mut s));
 }
+
+#[test]
+fn a2_character_shared_blackboard_add_and_filter() {
+    let add_str = node(
+        "trap_lhtree_composite",
+        "AddCharacterSharedBlackboard",
+        "_isStringBB",
+    );
+    let filter = node(
+        "act1autochess_band28_buff",
+        "FilterByCharacterSharedBlackboard",
+        "_condType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "range_id", V::String("3-1".into()));
+    assert!(b.run_actions(&add_str, Some(&h), BUFF, &mut s));
+    assert_eq!(b.shared_data(id).text("range_id"), Some("3-1"));
+    // Counterexample: enemy target returns false.
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(!b.run_actions(&add_str, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&filter, Some(&h), BUFF, &mut s));
+    // FilterByCharacterSharedBlackboard: reborn_mask defaults to 0 (== 0 -> true), setting 1 -> false.
+    s.buff = Some(attach(&mut b, id, id));
+    assert!(b.run_actions(&filter, Some(&h), BUFF, &mut s));
+    b.shared_data(id).put("reborn_mask", V::Number(1.));
+    assert!(!b.run_actions(&filter, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn a2_makiri_deck_selector_and_sequence_order_nodes() {
+    // Load makiri_s_1 (CreateCardBuffByDeckSequenceOrder) and makiri_s_2 (CreateDeckBuffWithDeckSelector + CreateCardBuffWithDeckSelector).
+    let seq = node(
+        "makiri_s_1",
+        "CreateCardBuffByDeckSequenceOrder",
+        "_selectOrder",
+    );
+    let card_sel = node("makiri_s_2", "CreateCardBuffWithDeckSelector", "_source");
+    let raw_deck = row("makiri_s_2", "CreateDeckBuffWithDeckSelector");
+    let root = Path::new("data");
+    let file = Path::new(FILE);
+    let buffs = BuffTable::new(root);
+    let mut raw = BTreeMap::new();
+    raw.insert("empty".into(), template("empty").clone());
+    let breaks = BTreeMap::new();
+    let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+    let nodes_json = json!([raw_deck]);
+    let deck_sel = Log::load(|log| {
+        t.ability_actions(
+            Field::root(log, file, &nodes_json),
+            &Blackboard::default(),
+            User {
+                log,
+                file,
+                path: "actions",
+            },
+        )
+    })
+    .unwrap();
+
+    // Build a deck with two extra un-deployed cards in hand:
+    // card 3 (SNIPER, profession=2, cost=10) and card 4 (TANK, profession=4, cost=10).
+    // By sort_hand (cost, profession), card 3 comes before card 4 in hand.
+    let (mut b, id, _) = edited_neighbours(|run| {
+        let mut c3 = run.squad[0].clone();
+        c3.member.card = 3;
+        c3.profession = 2; // SNIPER
+        let mut c4 = run.squad[0].clone();
+        c4.member.card = 4;
+        c4.profession = 4; // TANK
+        run.squad.push(c3);
+        run.squad.push(c4);
+    });
+    let side = b.unit(id).player_side;
+    let c3 = b.find_card(side, 3).unwrap();
+    let c4 = b.find_card(side, 4).unwrap();
+    assert!(b.in_hand(c3) && b.in_hand(c4));
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, id, id));
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "cnt", V::Number(1.));
+    b.write(Some(&h), "cost", V::Number(-2.));
+
+    // CreateCardBuffByDeckSequenceOrder (FROM_RIGHT, cnt=1): only the rightmost in-hand card (c4) gets a card buff.
+    assert!(b.run_actions(&seq, Some(&h), BUFF, &mut s));
+    assert!(b.card(c3).buffs.is_empty());
+    assert_eq!(b.card(c4).buffs.len(), 1);
+    // Counterexample: missing buff returns false.
+    let mut no_buff = s.clone();
+    no_buff.buff = None;
+    assert!(!b.run_actions(&seq, Some(&h), BUFF, &mut no_buff));
+    assert!(!b.run_actions(&card_sel, Some(&h), BUFF, &mut no_buff));
+    assert!(!b.run_actions(&deck_sel, Some(&h), BUFF, &mut no_buff));
+
+    // CreateCardBuffWithDeckSelector & CreateDeckBuffWithDeckSelector (TANK, SUPPORT):
+    // c4 (TANK) gets both makiri_s_2[cost] and makiri_s_2[attr]; c3 (SNIPER) gets neither.
+    assert!(b.run_actions(&card_sel, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&deck_sel, Some(&h), BUFF, &mut s));
+    assert!(b.card(c4).buffs.iter().any(|x| x.key == "makiri_s_2[cost]"));
+    assert!(
+        b.card(c4)
+            .grants
+            .iter()
+            .any(|g| g.key == "makiri_s_2[attr]")
+    );
+    assert!(!b.card(c3).buffs.iter().any(|x| x.key == "makiri_s_2[cost]"));
+    assert!(
+        !b.card(c3)
+            .grants
+            .iter()
+            .any(|g| g.key == "makiri_s_2[attr]")
+    );
+}

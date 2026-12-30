@@ -45,6 +45,13 @@ enum Condition {
     },
     SourceProjectileKey(Option<String>),
     GiantBoss(Target),
+    SharedBoard {
+        who: Target,
+        key: Option<String>,
+        rhs: f32,
+        rhs_key: Option<String>,
+        compare: Comparison,
+    },
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
     RootHeight(Target, bool),
@@ -364,6 +371,17 @@ pub(in crate::parts) fn source_projectile_key(o: &mut Object<'_>, _: &mut Site<'
 /// IsTargetGiantBoss 32E16F0.
 pub(in crate::parts) fn giant_boss(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::GiantBoss(target(o, "_target")?)))
+}
+
+/// FilterByCharacterSharedBlackboard 32D4FEC.
+pub(in crate::parts) fn shared_board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::SharedBoard {
+        who: target(o, "_target")?,
+        key: optional_key(o, "_blackboardKey")?,
+        rhs: o.get("_valueToCompare")?.float()?,
+        rhs_key: optional_key(o, "_valueToCompareKey")?,
+        compare: Comparison::read(o, "_condType")?,
+    }))
 }
 
 pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1033,6 +1051,27 @@ impl ActionNode for Condition {
             Self::GiantBoss(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && b.is_giant_boss(id)),
+            // 32D4FEC: compares sharedData.blackboard FP value against BB or literal float.
+            Self::SharedBoard {
+                who,
+                key,
+                rhs,
+                rhs_key,
+                compare,
+            } => {
+                let Some(id) = b.operator(s, *who) else {
+                    return false;
+                };
+                let Some(key) = key.as_deref() else {
+                    return false;
+                };
+                let lhs = Fp::from_float(b.shared_data(id).number(key).unwrap_or(0.));
+                let rhs_f = rhs_key
+                    .as_deref()
+                    .and_then(|k| b.board(board).number(k))
+                    .unwrap_or(*rhs);
+                compare.test(lhs, Fp::from_float(rhs_f))
+            }
             // 32F222C / 2B7B184: the committed state, not the requested one.
             Self::Born(who) => b
                 .action_target(s, *who)

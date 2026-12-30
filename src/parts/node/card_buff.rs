@@ -6,7 +6,8 @@ use crate::engine::{
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::card::{CardBuff, Lifetime};
-use crate::read::{Object, Result, Rule::Data, Unused};
+use crate::parts::card::Selector;
+use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,6 +25,13 @@ enum Filter {
     Profession(Option<i32>, i32),
     Tag(String),
     Deck(String),
+    Selector(Selector, Target),
+    SequenceOrder {
+        selector: Selector,
+        order: i32,
+        count: i32,
+        use_token: bool,
+    },
 }
 #[derive(Debug)]
 struct Add {
@@ -132,6 +140,39 @@ pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 pub(in crate::parts) fn host(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     read(v, Some(Kin::Host), None)
 }
+/// CreateCardBuffWithDeckSelector 31CC900.
+pub(in crate::parts) fn by_selector(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let selector = Selector::read(v, "_deckSelector")?;
+    let who = target(v, "_source")?;
+    read(v, None, Some(Filter::Selector(selector, who)))
+}
+/// CreateCardBuffByDeckSequenceOrder 31CAF54.
+pub(in crate::parts) fn by_sequence_order(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    const ORDERS: &[(&str, i32)] = &[
+        ("NONE", 0),
+        ("FROM_LEFT", 2),
+        ("MIDDLE", 4),
+        ("FROM_RIGHT", 8),
+        ("FROM_LEFT_OR_RIGHT", 10),
+        ("NEXT_TO_RIGHT", 16),
+        ("NEXT_TO_LEFT", 32),
+        ("NEXT_TO", 48),
+    ];
+    let order = v.mask("_selectOrder", ORDERS)?;
+    let selector = Selector::read(v, "_deckSelector")?;
+    let count = v.int("_count")?;
+    let use_token = v.bool("_useTokenAsSourceCard")?;
+    read(
+        v,
+        None,
+        Some(Filter::SequenceOrder {
+            selector,
+            order,
+            count,
+            use_token,
+        }),
+    )
+}
 impl ActionNode for Add {
     fn allowed_source(&self) -> SourceType {
         BUFF
@@ -149,6 +190,38 @@ impl ActionNode for Add {
             return false;
         };
         if let Some(filter) = &self.filter {
+            match filter {
+                // CreateCardBuffWithDeckSelector 31CC900 / CollectByDeckSelector 27840C0.
+                Filter::Selector(selector, who) => {
+                    let Some(card) = b.operator(s, *who).and_then(|id| b.card_of(id)) else {
+                        return false;
+                    };
+                    for c in super::deck::collect_by_selector(b, card, selector) {
+                        self.add(b, c, given, source, None);
+                    }
+                    return true;
+                }
+                // CreateCardBuffByDeckSequenceOrder 31CAF54 / CollectBySelectOrder 2783C5C.
+                Filter::SequenceOrder {
+                    selector,
+                    order,
+                    count,
+                    use_token,
+                } => {
+                    let Some(id) = b.operator(s, Target::BuffOwner) else {
+                        return false;
+                    };
+                    let Some(card) = b.related_card(id, *use_token) else {
+                        return false;
+                    };
+                    let cnt = b.board(given).int("cnt").unwrap_or(*count);
+                    for c in super::deck::collect_by_order(b, card, selector, *order, cnt) {
+                        self.add(b, c, given, source, None);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
             if matches!(filter, Filter::Deck(key) if key.is_empty() || !b.is_character(source.target))
             {
                 return false;
@@ -193,6 +266,7 @@ impl ActionNode for Add {
                         }
                         Filter::Tag(tag) => data.tags.contains(tag),
                         Filter::Deck(key) => super::deck::has(b, c, key),
+                        Filter::Selector(..) | Filter::SequenceOrder { .. } => unreachable!(),
                     }
                 })
                 .collect();
