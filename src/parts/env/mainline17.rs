@@ -4,7 +4,9 @@ use crate::engine::scheduler::summon::{RouteSpawn, RuntimeSpawn};
 use crate::parts::target::tile::Options;
 use crate::stage::map::MotionMode;
 
-struct Summons {
+struct Controller(Arc<Summons>);
+
+pub(in crate::parts) struct Summons {
     key: String,
     cap: i32,
     tiles: Options,
@@ -25,7 +27,7 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, load: &mut Load<'_>) -> Result<
         1 => MotionMode::Fly,
         _ => return Err(o.reject("_motionMode", Data("require WALK or FLY"))),
     };
-    Ok(Arc::new(Summons {
+    let rules = Summons {
         key: o.string("_enemyKey")?.into(),
         cap: o.whole("_maxTileNum")?,
         tiles,
@@ -39,11 +41,14 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, load: &mut Load<'_>) -> Result<
         wait: o.real("_waitTime")?,
         offset: o.real("_offset")?,
         buffs: load.buffs(o, "_buffsToEnemy")?,
-    }))
+    };
+    Ok(Arc::new(Controller(Arc::new(rules))))
 }
 
 #[derive(Clone)]
 struct Field {
+    me: Part,
+    rules: Arc<Summons>,
     boundary: Option<[i32; 4]>,
     cap: i32,
     reserved: Vec<(Grid, Id)>,
@@ -80,13 +85,15 @@ impl Field {
     }
 }
 
-impl Component for Summons {
+impl Component for Controller {
     fn init(&self, b: &mut B, me: Part) {
         let system = b.environment(me.uid).unwrap();
         let boundary = Field::first(b.board(Some(&system.board)));
         b.env_state(me).add(Field {
+            me,
+            rules: self.0.clone(),
             boundary,
-            cap: self.cap,
+            cap: self.0.cap,
             reserved: vec![],
         });
         // 2943170. The environment owns both the listener and the reservations.
@@ -104,7 +111,7 @@ impl Component for Summons {
         );
     }
 }
-impl Manager for Summons {
+impl Manager for Controller {
     // 2941E64
     fn trigger(
         &self,
@@ -115,7 +122,7 @@ impl Manager for Summons {
         board: Option<&BoardRef>,
     ) {
         let Some(source) = source else { return };
-        let spawned = self.summon(b, me, source, board);
+        let spawned = self.0.summon(b, me, source, board);
         if board.is_some() {
             b.write(
                 board,
@@ -125,6 +132,12 @@ impl Manager for Summons {
         }
     }
 }
+// 336B1CC: the same field handles both whole-map and explicit tile requests.
+pub(in crate::parts) fn manager(b: &B) -> Option<(Part, Arc<Summons>)> {
+    let state = b.env("env_v073_mainline17_ctrl")?.find::<Field>()?;
+    Some((state.me, state.rules.clone()))
+}
+
 impl Summons {
     // 2942064: max_cnt persists; enemy_key only overrides this request.
     fn summon(&self, b: &mut B, me: Part, source: Id, board: Option<&BoardRef>) -> bool {
@@ -142,10 +155,22 @@ impl Summons {
             b.random_imp().shuffle(&mut tiles, count);
             tiles.truncate(cap);
         }
-        if tiles.is_empty() {
+        self.spawn_tiles(b, me, source, board, tiles, cap)
+    }
+
+    // 2942BD4 filters again before spawning; only the reservation check is per spawn.
+    pub(in crate::parts) fn spawn_tiles(
+        &self,
+        b: &mut B,
+        me: Part,
+        source: Id,
+        board: Option<&BoardRef>,
+        mut tiles: Vec<Grid>,
+        count: usize,
+    ) -> bool {
+        if tiles.is_empty() || count == 0 {
             return false;
         }
-        // 2942BD4 filters again before spawning; only the reservation check is per spawn.
         let key = board
             .and_then(|h| b.board(Some(h)).text("enemy_key"))
             .unwrap_or(&self.key)
@@ -156,7 +181,7 @@ impl Summons {
         let state = b.environment(me.uid).unwrap().find::<Field>().unwrap();
         tiles.retain(|&at| state.available(b, &self.tiles, at));
         let mut any = false;
-        for start in tiles {
+        for start in tiles.into_iter().take(count) {
             if b.env_state(me).get::<Field>().reserved(start) {
                 continue;
             }
@@ -192,6 +217,35 @@ impl Summons {
             any = true;
         }
         any
+    }
+}
+
+#[test]
+fn b5_mucow_uses_the_first_available_box_tiles_without_the_map_cap() {
+    use super::tests::{managers, neighbours, node, run};
+    use crate::engine::BlackboardValue as V;
+    let key = "env_v073_mainline17_ctrl";
+    let env = managers(key, &[]).unwrap();
+    let (b, source, _) = neighbours(env, |_| {});
+    let action = node("enemy_mucow_t", "SummonEnemyToTilesByMainline17", &[]).unwrap();
+    let tiles = b.footprint("x-4", b.grid(source), b.unit(source).direction);
+    let field = b.env(key).unwrap().find::<Field>().unwrap();
+    let available: Vec<_> = tiles
+        .into_iter()
+        .filter(|&at| field.available(&b, &field.rules.tiles, at))
+        .collect();
+    assert!(available.len() >= 2);
+    for count in [0, 1, 2] {
+        let mut b = b.clone();
+        let input = [
+            ("max_cnt", V::Number(count as f32)),
+            ("enemy_key", V::String("enemy_1000_gopro".into())),
+        ];
+        assert_eq!(run(&mut b, source, &action, &input).0, count != 0);
+        let state = b.env(key).unwrap().find::<Field>().unwrap();
+        assert_eq!(state.cap, field.cap);
+        let reserved: Vec<_> = state.reserved.iter().map(|&(at, _)| at).collect();
+        assert_eq!(reserved, available[..count]);
     }
 }
 

@@ -260,6 +260,11 @@ fn shipped_component_readers() {
             "svash2_equip_1_2_p2",
             -8898539420386388375,
         ),
+        (
+            "EnergyBuffAbility",
+            "enemy_1353_esabr",
+            -7305844398714164039,
+        ),
         ("EmptyAbility", "char_4016_kazema", 2737766979915450470),
         (
             "TriggerWhenTakenDamageAbility",

@@ -15,6 +15,7 @@ struct ExtraStats(BTreeMap<String, i32>);
 #[derive(Debug)]
 enum Kind {
     Simple,
+    Frame,
     Detailed,
     Attribute(&'static str),
     Skill,
@@ -31,6 +32,22 @@ struct LogExtra {
     target: ActionTargetType,
     addition: i32,
     addition_key: Option<String>,
+}
+
+// 31957C8/3195830, 3195A60: SIMPLE keyed by the fixed frame, not play time.
+pub(in crate::parts) fn frame(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(LogExtra {
+        kind: Kind::Frame,
+        key: optional_key(n, "_key")?.unwrap_or_default(),
+        from_board: false,
+        host: false,
+        target: target(n, "_target")?,
+        addition: 1,
+        addition_key: None,
+    }))
 }
 
 pub(in crate::parts) fn extra(
@@ -237,6 +254,7 @@ impl ActionNode for LogExtra {
             id = b.fetch_host(id).unwrap_or(id);
         }
         let name = match &self.kind {
+            Kind::Frame => format!("SIMPLE,{},{}_{key}", b.unit_key(id), b.fixed_frame_cnt()),
             Kind::Simple => format!("SIMPLE,{},{key}", b.unit_key(id)),
             Kind::Detailed => format!("DETAILED,{},{},{key}", b.unit_key(id), b.instance_uid(id)),
             Kind::Attribute(attr) => {
@@ -337,6 +355,46 @@ mod tests {
             )?;
             Ok(t.read.remove(key).unwrap())
         })
+    }
+
+    #[test]
+    fn b5_winfire_groups_only_the_same_fixed_frame() {
+        let row = template("trap_winfrie_burn_log", |events| {
+            events["ON_BUFF_START"].as_array_mut().unwrap().remove(0);
+        })
+        .unwrap();
+        let list = &row.lists[&BuffEvent::BuffStart];
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        assert!(!b.run_actions(list, None, BUFF, &mut s));
+        s.buff = b
+            .add_buff(
+                id,
+                Some(id),
+                crate::engine::Buff {
+                    key: "test".into(),
+                    lifetime: None,
+                    modifiers: vec![],
+                    flags: vec![],
+                },
+            )
+            .unwrap();
+        let key = |b: &BattleController| {
+            format!(
+                "SIMPLE,{},{}_burning_count",
+                b.unit_key(id),
+                b.fixed_frame_cnt()
+            )
+        };
+        let first = key(&b);
+        for _ in 0..2 {
+            assert!(b.run_actions(list, None, BUFF, &mut s));
+        }
+        b.on_tick(|_, _| {});
+        assert!(b.run_actions(list, None, BUFF, &mut s));
+        let counts = &b.mode_state.get::<ExtraStats>().0;
+        assert_eq!(counts[&first], 2);
+        assert_eq!(counts[&key(&b)], 1);
     }
 
     #[test]

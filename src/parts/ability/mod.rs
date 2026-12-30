@@ -4,6 +4,7 @@ pub(crate) mod aura;
 pub(crate) mod boomberang;
 pub(crate) mod buff;
 mod charge;
+pub(in crate::parts) mod energy;
 pub(crate) mod fallen;
 pub(crate) mod funnel;
 pub(crate) mod group;

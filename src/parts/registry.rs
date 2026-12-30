@@ -300,6 +300,7 @@ talents! {
     ("AppearSyncedTalent", talent::presence),
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
+    ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     ("FootBallHudPluginTalent", super::unit::bar),
@@ -360,6 +361,7 @@ nodes! {
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
+    ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
     ("SpawnTokenOnTargetTile", summon::spawn_token),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
     ("SpawnTokenInCharacterRangeById", summon::in_character_range),
@@ -842,6 +844,7 @@ nodes! {
     ("RallyPointReborn", card_node::reborn),
     ("CheckFirstRallyPointMode", card_node::first),
     ("LogExtraBattleInfo", super::node::log::extra),
+    ("LogExtraBattleInfoUseFrameCntAsKey", super::node::log::frame),
     ("LogExtraBattleInfoForTile", |n, _| super::node::log::tile(n)),
     ("LogExtraBattleInfoWithNoTarget", super::node::log::global),
     ("ModifyCost", modify_cost),
@@ -1203,6 +1206,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("PassiveBuffAbility", Ability(ability::passive)),
     ("BldskTalent_1", Ability(ability::fallen)),
     ("BrownbTalent_1", Ability(ability::same_target_stack)),
+    ("EnergyBuffAbility", Ability(ability::energy)),
     ("StealAttributeAbility", Ability(ability::steal)),
     ("ProjectileAuraAbility", Ability(ability::projectiles)),
     (
