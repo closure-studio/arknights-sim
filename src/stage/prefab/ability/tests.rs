@@ -207,6 +207,11 @@ fn shipped_component_readers() {
         ("AuraAbility", "char_201_moeshd", -6038215527418810552),
         ("RangedHeal", "char_226_hmau", 4315002402244877747),
         (
+            "ContinuouslyRangedHeal",
+            "char_4041_chnut",
+            1740831891809314917,
+        ),
+        (
             "PassiveAttachmentAbility",
             "char_284_spot",
             -6735377907623944374,
@@ -651,15 +656,8 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if matches!(
-            name,
-            "BurstAttackGroup" | "AbilityChargeableGroup" | "MultiChargeRangedAttack"
-        ) {
-            let expected = [if name == "BurstAttackGroup" {
-                "Torappu.Battle.Abilities.BehaviourLink"
-            } else {
-                "Torappu.Battle.Abilities.MultiChargeUberEffectEmitter"
-            }];
+        if name == "BurstAttackGroup" {
+            let expected = ["Torappu.Battle.Abilities.BehaviourLink"];
             let refusal = result.unwrap_err();
             let classes = refusal
                 .failures()

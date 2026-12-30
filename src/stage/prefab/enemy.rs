@@ -80,6 +80,7 @@ const SHOWN: &[&str] = &[
     "EffectWhenPlayAnimation",
     "EmptyAnimator",
     "FaceSwitcher",
+    "FixedMountPoint", // 27CC064: constructor only; no runtime binding to the animation.
     "MeshAnimator",
     "ReadyEnemySkillEffect",
     "ShadowController",
