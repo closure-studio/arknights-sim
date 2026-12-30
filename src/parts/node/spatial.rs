@@ -39,6 +39,8 @@ enum Spatial {
     HitRange(Target),
     FaceTo(Target, Target, bool),
     FaceDefault(Target, bool),
+    FaceIdle(Target),
+    RelativeDirection(Target, Target, String),
     MovesOnly(Target, bool),
     Turn {
         who: Target,
@@ -246,6 +248,18 @@ pub(in crate::parts) fn ristar(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     Ok(Box::new(Spatial::Ristar(source)))
 }
 
+pub(in crate::parts) fn face_idle(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::FaceIdle(target(o, "_target")?)))
+}
+
+pub(in crate::parts) fn relative_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::RelativeDirection(
+        target(o, "_sourceType")?,
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+    )))
+}
+
 pub(in crate::parts) fn assign_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let linked = o.bool("_fromTokenOrHost")?;
     let face = if linked {
@@ -423,6 +437,28 @@ impl ActionNode for Spatial {
                 b.face_direction(id, *force);
                 true
             }),
+            // 32551A0: the character need not actually turn (2B67BB8).
+            Self::FaceIdle(who) => b.operator(s, *who).is_some_and(|id| {
+                b.try_face_idle(id);
+                true
+            }),
+            // 31A358C: exactly one nonzero grid component; GRID_FOUR_WAYS (41563C8).
+            Self::RelativeDirection(source, target, key) => {
+                let (Some(a), Some(z)) = (b.action_target(s, *source), b.action_target(s, *target))
+                else {
+                    return false;
+                };
+                let (a, z) = (b.grid(a), b.grid(z));
+                if key.is_empty() || (a.row == z.row) == (a.col == z.col) {
+                    return false;
+                }
+                let delta = (
+                    z.col.wrapping_sub(a.col) as f32,
+                    z.row.wrapping_sub(a.row) as f32,
+                );
+                b.write(board, key, V::Number(parse_direction(delta, 0.).into()));
+                true
+            }
             Self::FaceTo(who, source, force) => {
                 let (Some(id), Some(from)) =
                     (b.action_target(s, *who), b.action_target(s, *source))
