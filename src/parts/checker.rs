@@ -127,13 +127,18 @@ impl Blocked {
         }
         let owner = b.ability_owner(a);
         let targets = b.blockees(owner);
-        let mut old = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Blocking>().given);
-        let mut given = Vec::new();
+        let mut given = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Blocking>().given);
+        // 309D5AC–309D96C: release backwards before adding newcomers in block order.
+        for i in (0..given.len()).rev() {
+            if given[i].0.lock(b).is_some_and(|id| !targets.contains(&id)) {
+                for buff in given.remove(i).1 {
+                    b.remove_buff(buff);
+                }
+            }
+        }
         for id in targets {
             let ptr = ObjectPtr::new(b, id);
-            if let Some(i) = old.iter().position(|v| v.0 == ptr) {
-                given.push(old.remove(i));
-            } else {
+            if !given.iter().any(|v| v.0 == ptr) {
                 given.push((
                     ptr,
                     buffs
@@ -144,11 +149,6 @@ impl Blocked {
             }
         }
         b.ability_mut(a).own.get_mut::<Blocking>().given = given;
-        for (_, list) in old {
-            for buff in list {
-                b.remove_buff(buff);
-            }
-        }
     }
 }
 impl Checker for Blocked {
