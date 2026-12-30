@@ -915,13 +915,13 @@ member 2147483817 char_129_bluep 2 80 0 5 0 7
 
 #[test]
 fn a_refused_mode_does_not_contribute_its_delayed_shot_or_effects() {
-    let (data, prefabs) = &*DATA;
+    let prefabs = without_action_effects(&["heyak_skill_02_trail_01", "logos_talent_trail_01"]);
     let load = |other: &str| {
         let text = format!(
             "trace 4 test\nstage main_00-01\nrun seed=78182649\nmember 2147483813 char_4027_heyak 2 60 100 0 2 10\n{other}"
         );
         let h = crate::trace::Trace::parse(&text).unwrap().header;
-        Run::load(data, &h.stage_id, prefabs, &h.input)
+        Run::load(&DATA.0, &h.stage_id, &prefabs, &h.input)
     };
     let run = load("").unwrap();
     let why = &run.squad[0].combat.modes[2].refusal.as_ref().unwrap().0;
@@ -937,15 +937,18 @@ fn a_refused_mode_does_not_contribute_its_delayed_shot_or_effects() {
         .unwrap()
         .to_string();
     assert!(why.contains("projectile_chr_logos_t"), "{why}");
+    assert!(why.contains("logos_talent_trail_01"), "{why}");
     assert!(!why.contains("heyak_skill_02_trail_01"), "{why}");
 }
 
-fn without_action_effect(key: &str) -> crate::stage::PrefabData {
+fn without_action_effects(keys: &[&str]) -> crate::stage::PrefabData {
     let mut missing = crate::stage::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
     let file = std::path::Path::new("prefab_data/actions/effect_index.json");
     let index = crate::read::Log::load(|log| {
         let mut v = log.json(file)?;
-        assert!(v["effects"].as_object_mut().unwrap().remove(key).is_some());
+        for &key in keys {
+            assert!(v["effects"].as_object_mut().unwrap().remove(key).is_some());
+        }
         crate::parts::effect::Index::read(crate::read::Field::root(log, file, &v))
     })
     .unwrap();
@@ -968,7 +971,7 @@ member 2147483820 char_332_archet 2 90 0 5 0 7
     .header;
     Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
     let key = "enemy_lrmm_range_01";
-    let missing = without_action_effect(key);
+    let missing = without_action_effects(&[key]);
     let why = Run::load(data, &h.stage_id, &missing, &h.input)
         .err()
         .unwrap()
@@ -997,7 +1000,7 @@ op 40c22216 0 2147483813 5 10 0
     .header;
     let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
     // The same battle with the index from before the gem export must still fail closed.
-    let missing = without_action_effect("trap_sglink_00");
+    let missing = without_action_effects(&["trap_sglink_00"]);
     let why = Run::load(data, &h.stage_id, &missing, &h.input)
         .err()
         .unwrap()
@@ -1062,8 +1065,14 @@ fn a_delayed_shot_with_only_visual_effects_draws_once_from_the_replay_stream() {
         ("SimpleProjectile", "_mainEffect"),
         json!("common_empty"),
     );
+    own.projectile(key).unwrap();
+    let draws = "enemy_dhtb_attack_1_hit_1";
+    own.set(SHOT, key, ("SimpleProjectile", "_mainEffect"), json!(draws));
     let why = own.projectile(key).unwrap_err().to_string();
-    assert!(why.contains("common_empty"), "{why}");
+    assert!(
+        why.contains(draws) && why.contains("_randomDelayToBorn"),
+        "{why}"
+    );
 }
 
 /// 29E6084: a limit below zero is zero, and a zero draws nothing (29E49C4).

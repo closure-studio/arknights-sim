@@ -162,7 +162,7 @@ fn a_cosmetic_emitter_does_not_draw_or_allocate_a_battle_object() {
 }
 
 #[test]
-fn the_unit_index_does_not_license_tile_effects_or_projectiles() {
+fn the_actions_index_only_licenses_verified_visual_tile_creation() {
     assert!(DATA.1.effects.is_none());
     let mut v: Value = serde_json::from_str(include_str!(
         "../../../../prefab_data/actions/effect_index.json"
@@ -183,9 +183,22 @@ fn the_unit_index_does_not_license_tile_effects_or_projectiles() {
     let mut tile = node("enemy_vtsk_skillRange", "/ON_BUFF_FINISH/0");
     tile["_effectKey"] = json!(TUYE);
     let finish = json!({"$type":"FinishSpecifiedTileHoldingEffect","_tileKeyRow":"","_tileKeyCol":"","_targetType":"TARGET","_effectKey":TUYE});
-    for request in [tile, finish] {
-        let why = read(&DATA.1, json!([request])).unwrap_err().to_string();
-        assert!(why.contains("require effect_index.json"), "{why}");
+    read(&DATA.1, json!([tile])).unwrap();
+    let mut unindexed = PrefabData::open(Path::new("prefab_data")).unwrap();
+    unindexed.action_effects = None;
+    let mut draws = tile.clone();
+    let key = "enemy_dhtb_attack_1_hit_1";
+    draws["_effectKey"] = json!(key);
+    for (p, request, name) in [
+        (&unindexed, tile, TUYE),
+        (&DATA.1, draws, key),
+        (&DATA.1, finish, TUYE),
+    ] {
+        let why = read(p, json!([request])).unwrap_err().to_string();
+        assert!(
+            why.contains("require effect_index.json") && why.contains(name),
+            "{why}"
+        );
     }
 }
 
