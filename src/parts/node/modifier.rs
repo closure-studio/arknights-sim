@@ -23,6 +23,8 @@ enum OnModifier {
     Ensure(Option<String>),
     Cancel(CancelReason),
     IgnoreCancel(u32),
+    IgnoreMiss(u32),
+    HpScale(Fp),
     CancelledBy(CancelReason),
     HpFloor,
     IsDamage,
@@ -85,6 +87,16 @@ pub(in crate::parts) fn ignore_cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) 
     )))
 }
 
+pub(in crate::parts) fn ignore_miss(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mask = one_of(n, "_ignoreMissFlag", &MASKS, Data(MASK))?;
+    Ok(Box::new(OnModifier::IgnoreMiss(mask)))
+}
+
+pub(in crate::parts) fn hp_scale(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let start = Fp::from_float(n.float("_startHpRatio")?);
+    Ok(Box::new(OnModifier::HpScale(start)))
+}
+
 pub(in crate::parts) fn cancelled_by(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(OnModifier::CancelledBy(cancel_reason(n)?)))
 }
@@ -139,6 +151,20 @@ impl ActionNode for OnModifier {
             Self::Delta(target, op) => {
                 return m.target_type() == *target
                     && crate::parts::target::tile::compare(m.real_delta, *op, Fp::default());
+            }
+            // 327854C / 29D1138: isOr is false even with an existing flag.
+            Self::IgnoreMiss(mask) => m.ignore_miss = *mask,
+            // 32195F8: the two MathUtil.LE guards skip the increase, not subsequent nodes.
+            Self::HpScale(start) => {
+                let Some(ratio) = super::condition::hp_ratio(b, s, ActionTargetType::Target) else {
+                    return false;
+                };
+                let gap = *start - ratio;
+                let step = b.fp(board, "hp_ratio_drop", 0.);
+                let up = b.fp(board, "atk_scale_up", 0.);
+                if !gap.at_most(Fp::default()) && !step.at_most(Fp::default()) {
+                    s.atk_info.atk_scale = s.atk_info.atk_scale + gap * up / step;
+                }
             }
             // 3278648, 29D1150: NONE leaves the existing mask intact and still succeeds.
             Self::IgnoreCancel(mask) => m.ignore_cancel |= mask,

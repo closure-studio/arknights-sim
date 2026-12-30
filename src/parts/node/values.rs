@@ -17,6 +17,10 @@ type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
 enum Assign {
+    Existing(String),
+    Funnel {
+        reset: bool,
+    },
     Decay,
     Dynamic(Target, Attribute, Option<String>),
     Random {
@@ -42,6 +46,16 @@ enum Assign {
     },
 }
 
+pub(in crate::parts) fn existing(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Existing(
+        o.string("_extraDurationKey")?.into(),
+    )))
+}
+pub(in crate::parts) fn funnel(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Funnel {
+        reset: o.bool("_resetToOne")?,
+    }))
+}
 pub(in crate::parts) fn decay(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::Decay))
 }
@@ -128,7 +142,7 @@ pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 
 impl ActionNode for Assign {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self, Self::Remaining { .. }) {
+        if matches!(self, Self::Remaining { .. } | Self::Existing(_)) {
             BUFF
         } else {
             ALL
@@ -145,6 +159,27 @@ impl ActionNode for Assign {
         let zero = Fp::from(0);
         let one = Fp::from(1);
         match self {
+            // 3197F80 / 273DBCC / 4351278: accumulated time, including on finish.
+            Self::Existing(key) => {
+                let Some(own) = s.buff else { return false };
+                let Some(buff) = b.unit(own.target).buffs.state(own.uid) else {
+                    return false;
+                };
+                b.write(board, key, Value::Number(buff.existing.as_float()));
+            }
+            // 332E760: only the source's MultiFunnelTrait qualifies.
+            Self::Funnel { reset } => {
+                use crate::parts::ability::funnel;
+                let Some(a) = s.source.and_then(|id| funnel::remote::talent(b, id)) else {
+                    return false;
+                };
+                let scale = if *reset {
+                    1.
+                } else {
+                    b.board(board).number("scale").unwrap_or(1.)
+                };
+                funnel::update_max(b, &a, scale);
+            }
             // 3255AEC–B74: both the buff and the unit must exist.
             Self::UiScale(who) => {
                 return s.buff.is_some()
