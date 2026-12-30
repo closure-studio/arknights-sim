@@ -62,6 +62,14 @@ fn jobs_mut<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Jobs {
 fn child(b: &BattleController, a: &AbilityRef, i: usize) -> AbilityRef {
     b.ability(a).children[i].0.clone()
 }
+/// 306862C, 30AB158, 30A5D94: the signal numbers slots, not distinct children.
+pub(super) fn child_data(data: &Assignment, index: usize) -> Assignment {
+    let signal = format!("{}.{}", data.signal.as_deref().unwrap_or(""), index + 1);
+    Assignment {
+        signal: Some(signal.into()),
+        ..data.clone()
+    }
+}
 pub(super) fn children(b: &BattleController, a: &AbilityRef) -> Vec<AbilityRef> {
     b.ability(a)
         .children
@@ -281,15 +289,7 @@ impl<G: Plan> AbilityClass for Group<G> {
             if self.escape {
                 jobs_mut(b, a).escape = jobs(b, a).escape.max(b.escape_time(&c));
             }
-            let signal = format!("{}.{i}", data.signal.as_deref().unwrap_or(""));
-            b.give_ability(
-                &c,
-                id,
-                &Assignment {
-                    signal: Some(signal.into()),
-                    ..data.clone()
-                },
-            );
+            b.give_ability(&c, id, &child_data(data, i));
             if let Some(t) = trigger {
                 b.reset_trigger(&t, &b.targeting(&c));
             }

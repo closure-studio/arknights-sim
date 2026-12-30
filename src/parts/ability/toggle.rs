@@ -1,7 +1,7 @@
 //! ToggleablePassiveBuffAbility and what is built on it: ToggleableOnlyOncePassiveBuffAbility,
 //! ToggleablePassiveAbilityGroup and ToggleablePassiveWrapperAbility. A change to the checker need not change the
 //! toggle.
-use super::group::children;
+use super::group::{child_data, children};
 use super::passive::Passive;
 use crate::engine::ability::{AbilityClass, BuffList};
 use crate::engine::{BattleController, BuffId, Fp, InstanceId};
@@ -245,12 +245,7 @@ impl AbilityClass for Group {
     ) {
         self.0.set_data(b, a, id, data);
         for (i, child) in children(b, a).iter().enumerate() {
-            let signal = format!("{}.{}", data.signal.as_deref().unwrap_or(""), i + 1);
-            let data = Assignment {
-                signal: Some(signal.into()),
-                ..data.clone()
-            };
-            b.give_ability(child, id, &data);
+            b.give_ability(child, id, &child_data(data, i));
         }
     }
 }
