@@ -316,6 +316,28 @@ fn mesh_mount_turns_the_same_cannon_muzzle_in_place() {
 }
 
 #[test]
+fn a_trap_with_a_fixed_rotation_is_born_without_the_lean_to_the_routes() {
+    // 2B698C4: isFixedRotation skips TryGetInitialLOrR; act13d5_06 has two UP ballistas right of all starts.
+    let mut b = super::side_tests::start(super::ability_tests::load("act13d5_06", &[]));
+    for _ in 0..3 {
+        b.on_tick(|_, _| {});
+    }
+    let mut seen = Vec::new();
+    for col in [8, 9] {
+        let id = b
+            .bottom(crate::stage::GridPosition { row: 2, col })
+            .unwrap();
+        let muzzle = b.aim_at(id, MountKind(2));
+        let ([x, y, _], [u, v, _]) = (b.aim_point(&muzzle).unwrap().unwrap(), b.root_position(id));
+        seen.push((
+            b.unit(id).face_to,
+            [x - u, y - v].map(|v| (v * 1e4).round() as i32),
+        ));
+    }
+    assert_eq!(seen, [((0., 1.), [-692, 1588]); 2]);
+}
+
+#[test]
 fn mesh_mount_distinguishes_the_fixed_muzzle_from_the_moving_special_point() {
     let mut b = super::side_tests::start(super::ability_tests::load("main_01-08", &[]));
     let id = b
