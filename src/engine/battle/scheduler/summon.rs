@@ -303,13 +303,6 @@ impl B {
         self.runtime_enemy(s, key, (serial, data), p.host, &p.spawn, p.grant.as_ref())
     }
     /// 2A337BC has its own checkpoint array and no offset draw or registration.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "2A337BC: the route-array summon caller belongs to P6"
-        )
-    )]
     pub(crate) fn spawn_array(
         &mut self,
         s: Sid,
