@@ -42,7 +42,8 @@ def routing(root, manifest, keys):
 
 def inspect(bundle, path, key):
     owner = bundle.roots[path]
-    scripts, children = [], []
+    scripts, children, steps = [], [], []
+    particle = None
     roots = 0
     for pid in bundle.hierarchy(owner):
         if not bundle.script(pid):
@@ -60,6 +61,19 @@ def inspect(bundle, path, key):
             raise ValueError(f'{key}: random or delayed {name}')
         if root and name in {f'Torappu.Battle.Effects.{r}' for r in ROOTS}:
             roots += 1
+            if name == 'Torappu.Battle.Effects.ParticleEffect':
+                particle = tree
+        elif root and name == 'Torappu.Battle.Effects.EffectRandomRotate':
+            # 338C060 consumes randomTrivial on play, once per enabled axis in XYZ order.
+            step = {'$type': scripts[-1], '_ignoreOwnerValid': bool(tree['_ignoreOwnerValid']),
+                    '_rotateYFlipLOrR': bool(tree['_rotateYFlipLOrR'])}
+            for axis in 'XYZ':
+                flag = f'_rotateAlong{axis}Axis'
+                step[flag] = bool(tree[flag])
+                for limit in ('min', 'max'):
+                    field = f'_{limit}RotateAngleAlong{axis}Axis'
+                    step[field] = tree[field]
+            steps.append(step)
         elif root and name == 'Torappu.Battle.Effects.OnPlayEmitter':
             if tree['_preDelay'] != 0 or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
@@ -78,7 +92,12 @@ def inspect(bundle, path, key):
             raise ValueError(f'{key}: unsupported component or placement: {name}')
     if roots != 1:
         raise ValueError(f'{key}: require one enabled root effect')
-    return dict(bundle=bundle.name, scripts=scripts, children=children)
+    row = dict(bundle=bundle.name, scripts=scripts, children=children)
+    if steps:
+        if not particle or particle['_delayToPlay'] or particle['_randomPlayDelay'] or children:
+            raise ValueError(f'{key}: require immediate particle rotation without children')
+        row['steps'] = steps
+    return row
 
 
 def closure(bundles, keys, old):
@@ -117,12 +136,15 @@ def closure(bundles, keys, old):
             rows[key] = inspect(parsed[name], path, key)
         pending.extend(rows[key]['children'])
     TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
+    for key, row in rows.items():
+        if any('steps' in rows[child] for child in row['children']):
+            raise ValueError(f'{key}: emitter children must have no battle steps')
     return dict(sorted(rows.items()))
 
 
 def render(resource, pins, rows, whitelist):
     # 3398BF0: only after checking every child may an emitter be folded to no battle steps.
-    index = dict(effects={key: [] for key in rows}, whitelist=whitelist)
+    index = dict(effects={key: row.get('steps', []) for key, row in rows.items()}, whitelist=whitelist)
     sources = dict(resource=resource, pins=dict(sorted(pins.items())), effects=rows)
     return (json.dumps(sources, indent=2) + '\n').encode(), (dumps(index) + '\n').encode()
 

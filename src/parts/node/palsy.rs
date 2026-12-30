@@ -31,8 +31,14 @@ pub(in crate::parts) fn finish_reason(n: &mut Object<'_>, _: &mut Site<'_, '_>) 
     Ok(Box::new(Action::FinishReason(one_of(
         n,
         "_finishReason",
-        &[("PALSY", FinishReason::Palsy)],
-        Data("require PALSY"),
+        &[
+            ("NORMAL_EXIT", FinishReason::Normal),
+            ("INTERRUPTED", FinishReason::Interrupted),
+            ("OWNER_DEAD", FinishReason::OwnerDead),
+            ("TARGET_DEAD", FinishReason::TargetDead),
+            ("PALSY", FinishReason::Palsy),
+        ],
+        Data("require an Ability.FinishReason"),
     )?)))
 }
 
@@ -118,11 +124,10 @@ impl ActionNode for Action {
         s: &mut Snapshot,
     ) -> bool {
         match self {
-            // 32CDE8C, 32CDED0.
-            Self::FinishReason(reason) => s
-                .ability
-                .as_ref()
-                .is_some_and(|a| b.ability(a).cast.reason == Some(*reason)),
+            // 32CDE8C, 32CDED0: the getter defaults to NORMAL_EXIT until OnCastEnd (2692EFC).
+            Self::FinishReason(reason) => s.ability.as_ref().is_some_and(|a| {
+                b.ability(a).cast.reason.unwrap_or(FinishReason::Normal) == *reason
+            }),
             // 32CE0B8-32CE13C.
             Self::Ignores(unset, skip) => s.ability.as_ref().is_some_and(|a| {
                 let ignores = if *skip {

@@ -149,7 +149,7 @@ fn open_saber(record: &Value) -> (Root, Result<PrefabData, LoadError>) {
 }
 
 #[test]
-fn birth_switches_are_read_and_a_turned_root_is_refused() {
+fn birth_switches_are_read_and_the_factory_resets_the_enemy_root() {
     // [object, 2, field, ...] slots from the saber record and schema.json.
     for (slot, value) in [
         (30, json!(1)),          // _useSpecificReachExitAnim
@@ -164,14 +164,16 @@ fn birth_switches_are_read_and_a_turned_root_is_refused() {
         record[2][2][slot] = value;
         admits_edit(&record);
     }
-    for (pointer, value, path) in [
-        ("/2/2/37", json!(2), "_onlyDelayToBornOnTileStart"),
-        ("/1/2/1/0", json!("3f000000"), "m_LocalRotation"),
-        ("/1/2/3/2", json!("40000000"), "m_LocalRotation"),
+    let mut invalid = saber();
+    invalid[2][2][37] = json!(2);
+    rejects_edit(&invalid, "_onlyDelayToBornOnTileStart");
+    for (pointer, value) in [
+        ("/1/2/1/0", json!("3f000000")),
+        ("/1/2/3/2", json!("40000000")),
     ] {
         let mut record = saber();
         *record.pointer_mut(pointer).unwrap() = value;
-        rejects_edit(&record, path);
+        admits_edit(&record);
     }
     // enemy_1183_mlasrt and others are saved switched off.
     let mut off = saber();

@@ -160,6 +160,33 @@ fn filtered(b: &mut BattleController, s: &SelectorRef, mut tiles: Vec<Grid>) -> 
 }
 
 #[test]
+fn dhele_prefers_its_blocker_to_the_highest_hatred_before_limiting() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    // The second operator is still invincible during Born.
+    for _ in 0..40 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = enemy(&b);
+    b.release_from_blocker(owner);
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1393_dhele",
+        -6486293251739868829,
+    );
+    let (first, second) = (b.grid(c), b.grid(a));
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(2));
+    b.set_position(owner, b.ability_position(a));
+    let draws = b.random_imp().drawn;
+    assert_eq!(filtered(&mut b, &s, vec![first]), [first]);
+    assert_eq!(filtered(&mut b, &s, vec![second, first]), [first]);
+    b.add_blockee(a, owner);
+    assert_eq!(b.blocker(owner), Some(a));
+    assert_eq!(filtered(&mut b, &s, vec![second, first]), [second]);
+    assert_eq!(b.random_imp().drawn, draws);
+}
+
+#[test]
 fn nearl_ranks_occupied_tiles_by_hatred_then_tile_uid_before_filling_neighbours() {
     let (mut b, owner, a, c) = crowd();
     let s = selector(&mut b, owner, "skill/skchr_nearl2_3", 2187672139474909758);

@@ -1,5 +1,4 @@
 //! What the prefab of an enemy says of it beside its modes, talents and skills.
-use super::animator::identity;
 use super::common::short;
 use super::*;
 use crate::engine::RangeData;
@@ -266,12 +265,7 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         return Err(f.reject(unit.name, rule));
     };
     let class = own.class.as_ref().map_err(|broken| f.reject_all(broken))?;
-    let node = &h.nodes[0];
-    f.check(
-        identity(node),
-        "m_LocalRotation",
-        Enemies("require a root that is neither turned nor scaled"),
-    );
+    // 49FC6AC / 29FC974 replace the enemy root's rotation and scale before _InitPhysics.
     let controller = self::own(h, 0).find(|c| c.name.ends_with("MoveController"));
     // What a run does with the others depends on who refers to them.
     for c in h.components.values().filter(|c| c.mono) {
@@ -369,6 +363,7 @@ fn is_part(c: &Component<'_>) -> bool {
     let name = short(c.name);
     modes::is_ability(c)
         || modes::is_selector(c.name)
+        || find(crate::parts::TRIGGERS, name).is_some_and(|(_, read)| read.is_some())
         || modes::is_range(c.name)
         || c.name.starts_with("Torappu.Battle.Abilities.")
         || ["Trigger", "Validator", "UnitMode"]

@@ -8,14 +8,14 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The buff templates of these `requests`, those of the breaks of the elements and those that they create, each
-/// once, by name, with those of the projectiles that these records of prefabs and these `boards` name. One that
+/// once, by name, with those of the projectiles that these decoded records or actions and these `boards` name. One that
 /// a table lacks is left out: whoever uses it reports that.
 pub(super) fn templates<'a>(
     log: &Log,
     data: &GameData,
     requests: impl Iterator<Item = &'a Request>,
     prefabs: &PrefabData,
-    launchers: impl Iterator<Item = &'a Value>,
+    launchers: impl Iterator<Item = Value>,
     boards: impl Iterator<Item = &'a Blackboard>,
 ) -> Result<BTreeMap<String, Value>> {
     let mut found = BTreeMap::new();
@@ -41,7 +41,6 @@ pub(super) fn templates<'a>(
         shots.board(log, data, board, &mut wanted)?;
     }
     for record in launchers {
-        let record = prefabs.named(record);
         shots.references(log, data, &record, &mut wanted)?;
         shots.launches(&record);
     }
@@ -248,6 +247,43 @@ fn the_unit_index_covers_effects_of_every_element_break() {
 }
 
 #[test]
+fn pollution_collects_the_template_from_decoded_environment_actions() {
+    use super::prefab::shipped::LEVEL_INPUTS;
+    let key = "env_010_act31side_pollute";
+    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let record: Value = serde_json::from_str(
+        LEVEL_INPUTS
+            .asset_record(AssetKind::EnvSystem, key)
+            .unwrap(),
+    )
+    .unwrap();
+    let mut nodes: Value = serde_json::from_str(record[5][2][7][0].as_str().unwrap()).unwrap();
+    let collect = |nodes: &Value| {
+        Log::load(|log| {
+            templates(
+                log,
+                &data,
+                std::iter::empty(),
+                &LEVEL_INPUTS,
+                std::iter::once(nodes.clone()),
+                std::iter::empty(),
+            )
+        })
+        .unwrap()
+    };
+    let found = collect(&nodes);
+    for key in [
+        "[env]effect_for_pollute",
+        "[env]character_in_pollute",
+        "[env]character_in_pollute[rally_first]",
+    ] {
+        assert!(found.contains_key(key), "{key}");
+    }
+    nodes[0]["_buff"]["templateKey"] = Value::from("missing_template");
+    assert!(!collect(&nodes).contains_key("[env]effect_for_pollute"));
+}
+
+#[test]
 fn only_grants_follow_buff_ids_including_board_fallbacks() {
     use super::prefab::shipped::LEVEL_INPUTS;
     let data = GameData::open(std::path::Path::new("data")).unwrap();
@@ -307,7 +343,7 @@ fn a_board_buff_key_brings_its_template_into_the_run() {
             &data,
             [].iter(),
             &LEVEL_INPUTS,
-            [].iter(),
+            std::iter::empty(),
             [&board].into_iter(),
         )
     })

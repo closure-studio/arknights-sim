@@ -60,6 +60,7 @@ enum Condition {
     CharacterOrTokenOrTrap(Target),
     Family(i32),
     AbilityName(String, bool),
+    SpellCount(Comparison, Fp),
     ValidTargets(Comparison),
     SpType(Target, i32),
     Affecting(Target, bool, bool),
@@ -397,6 +398,14 @@ pub(in crate::parts) fn character_or_token_or_trap(
         o,
         "_targetType",
     )?)))
+}
+
+pub(in crate::parts) fn spell_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(Unused::Native, &["_ownerType"]);
+    Ok(Box::new(Condition::SpellCount(
+        Comparison::read(o, "_condType")?,
+        Fp::from_float(o.float("_compareValue")?),
+    )))
 }
 
 pub(in crate::parts) fn valid_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -916,6 +925,11 @@ impl ActionNode for Condition {
             Self::CharacterOrTokenOrTrap(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id)),
+            // 32CDB08: the event ability, independent of _ownerType.
+            Self::SpellCount(cmp, value) => s.ability.as_ref().is_some_and(|a| {
+                let a = b.ability(a);
+                a.meta.standard && cmp.test(Fp::from(a.cast.spells), *value)
+            }),
             // 3255744: count live entries in this cast, including duplicates.
             Self::ValidTargets(cmp) => {
                 let Some(targets) = s

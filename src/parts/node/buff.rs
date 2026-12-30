@@ -6,7 +6,7 @@ use crate::engine::{BattleController, Blackboard, BlackboardValue, BuffId, By, F
 use crate::entity::{ATTRIBUTES, Attribute, BuffData, COMBOS, Operation, Terms};
 use crate::parts::buff::{OPERATIONS, check, request};
 use crate::read::Rule::Data;
-use crate::read::{Field, Object, Result, Unused, every};
+use crate::read::{Field, Fields, Object, Result, Unused, every};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -183,6 +183,47 @@ impl ActionNode for AssignFromShot {
         let value = b.fp(Some(&b.shot(id).payload.board), &self.0, 0.);
         b.write(board, &self.1, BlackboardValue::Number(value.as_float()));
         true
+    }
+}
+
+/// 31BDEC8 → 27B85D0 → 2753708. The last trigger publishes false before its actions.
+#[derive(Debug)]
+struct CheckTriggerableBuffsByKeys {
+    target: ActionTargetType,
+    exclude: bool,
+    keys: Vec<String>,
+}
+pub(in crate::parts) fn triggerable_keys(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(CheckTriggerableBuffsByKeys {
+        target: target(v, "_targetType")?,
+        exclude: v.bool("_excludeThisBuff")?,
+        keys: v.words("_buffKeys")?,
+    }))
+}
+impl ActionNode for CheckTriggerableBuffsByKeys {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = b.action_target(s, self.target) else {
+            return false;
+        };
+        let buffs = &b.unit(target).buffs;
+        !self.keys.is_empty()
+            && buffs.listed().any(|uid| {
+                (!self.exclude || s.buff != Some(BuffId { target, uid }))
+                    && buffs.acts(uid)
+                    && buffs.state(uid).is_some_and(|state| {
+                        state.triggerable && self.keys.contains(&state.data.key)
+                    })
+            })
     }
 }
 

@@ -97,6 +97,27 @@ fn a_capsule_of_any_size_is_read_with_the_place_of_its_object() {
     assert!(off.body.solid.is_none());
 }
 
+#[test]
+fn sphond_root_is_reset_but_child_colliders_keep_their_scale() {
+    let mut rows = record("enemy_1122_sphond_2");
+    let original = within(rows.clone(), read).unwrap();
+    rows[1][2][1] = bits([0., 0., 0., 1.]);
+    rows[1][2][SCALE] = bits([1., 1., 1.]);
+    let reset = within(rows, read).unwrap();
+    assert_eq!(original.holder, reset.holder);
+    assert_eq!(
+        original.body.solid.map(|s| s.ends),
+        reset.body.solid.map(|s| s.ends)
+    );
+    let baseline = saber(|_| {}).unwrap().body.solid.unwrap();
+    let scaled = saber(|r| r[HOLDER][2][SCALE] = bits([2., 2., 2.]))
+        .unwrap()
+        .body
+        .solid
+        .unwrap();
+    assert_eq!(scaled.radius, baseline.radius * 2.);
+}
+
 /// 58F4B8, 2B8C910-9D8 and 2B8F368: how its body looks for contacts, and the radius of the first collider of its
 /// root, which is none without one.
 #[test]
