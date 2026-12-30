@@ -67,9 +67,10 @@ impl BattleController {
         // 26B42CC tests the playing intro before looking at its queued target, even at handoff.
         let playing = p.spine_clip();
         let face = playing.faces[index].clone();
-        if face.is_none() || p.queued.is_some() || p.handoff_from.is_some() {
-            let hit = face.is_some();
-            if !p.rebind_face(&unit.clips, index, hit) {
+        let target = face.as_ref().and_then(|_| p.mix_target()).cloned();
+        if face.is_none() || target.is_some() {
+            let hit = target.is_some();
+            if !p.rebind_face(&unit.clips, index, target) {
                 unit.playback = None;
             } else if hit {
                 // 26B17A0 → 26B4448: apply and sample at zero delta, without a seek.
