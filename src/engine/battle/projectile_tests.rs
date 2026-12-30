@@ -1125,6 +1125,32 @@ fn a_holder_offset_does_not_replace_an_enemys_spine_or_root_height() {
 }
 
 #[test]
+fn a_holder_height_node_moves_the_muzzle_but_not_the_unit_or_ground() {
+    use super::{
+        buff_service_tests::alone,
+        node_tests::{run, shipped_act},
+    };
+    use crate::engine::Fp;
+    let (mut b, id) = turning(1311);
+    let uid = b.put(id, None, alone("flight"));
+    let rise = shipped_act("ctrail_height_ctrl[tween]", "ModifyGraphicHolderHeight")
+        .with("height_offset", 1.)
+        .with("height_duration", 2.);
+    let root = b.root_position(id);
+    let ground = b.mount_point(id, MountKind::GROUND);
+    let muzzle = |b: &BattleController| b.mount_point(id, MountKind(2));
+    let [x, y, z] = muzzle(&b);
+    assert!(run(&mut b, id, uid, &[rise]));
+    b.tick_tweens(Fp::from(1));
+    assert_eq!(muzzle(&b), [x, y, z - 0.75]);
+    let land = shipped_act("ctrail_height_ctrl[finish]", "ModifyGraphicHolderHeight");
+    assert!(run(&mut b, id, uid, &[land]));
+    assert_eq!(muzzle(&b), [x, y, z]);
+    assert_eq!(b.root_position(id), root);
+    assert_eq!(b.mount_point(id, MountKind::GROUND), ground);
+}
+
+#[test]
 fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     let (mut b, id) = turning(1314);
     let target = b.enemies().next().unwrap().0;

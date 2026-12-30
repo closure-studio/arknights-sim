@@ -831,6 +831,7 @@ nodes! {
     ("SetBuffLifeTimeAndRemainingTime", set_time),
     ("SetCharacterMaxEs", set_max_es),
     ("SetMaxMinusHpRatio", set_max_minus_hp),
+    ("ModifyGraphicHolderHeight", super::node::unit::holder_height),
     ("SetDisappear", set_disappear),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
