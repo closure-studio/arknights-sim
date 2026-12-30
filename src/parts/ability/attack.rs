@@ -341,7 +341,7 @@ impl ActionNode for ApplySplit {
 }
 
 /// What the spells of a MultiRangedAttack shoot, and from where.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Several {
     /// `_additionalProjectiles`, or `_additionalProjectile` alone: of the second spell and those after it.
     pub later: Vec<Arc<ProjectileData>>,

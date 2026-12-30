@@ -180,6 +180,69 @@ impl TriggerClass for HunterBullet {
     }
 }
 
+/// FuzeSkill2Trigger (2B44DD8, 2B44E50, 2B44EB8, 2B44FDC, 2B4534C, 2B45568).
+#[derive(Debug)]
+struct FuzeSkill2;
+
+pub(in crate::parts) fn fuze_skill2(_: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(FuzeSkill2))
+}
+impl TriggerClass for FuzeSkill2 {
+    /// 2B44E50: isReadyToTrig always returns true.
+    fn ready(&self, _: &BattleController, _: &crate::engine::Trigger) -> bool {
+        true
+    }
+    /// 2B45568: CheckTargetIn always returns true.
+    fn contains(
+        &self,
+        _: &BattleController,
+        _: &crate::engine::Trigger,
+        _: crate::math::Vec2,
+    ) -> bool {
+        true
+    }
+    /// 2B44FDC, 2B4534C: two tiles ahead along owner.direction; first must be HIGHLAND
+    /// (origin or current) or hold Trap "trap_141_sheltr", second must be WALK-passable.
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
+        b.trigger_mut(t).last = None;
+        let Some(owner) = b.trigger(t).owner.lock(b) else {
+            return false;
+        };
+        let pos = b.root_position(owner);
+        let grid = crate::stage::GridPosition::from_vector_position(pos[0], pos[1]);
+        let dir = b.unit(owner).direction as usize;
+        const DELTA: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+        let Some(&(dr, dc)) = DELTA.get(dir) else {
+            return false;
+        };
+        let p1 = crate::stage::GridPosition {
+            row: grid.row + dr,
+            col: grid.col + dc,
+        };
+        let p2 = crate::stage::GridPosition {
+            row: grid.row + dr * 2,
+            col: grid.col + dc * 2,
+        };
+        if !b.on_map(p1) || !b.on_map(p2) {
+            return false;
+        }
+        let origin_highland = b.game().is_some_and(|g| g.run.stage.map.tile(p1).highland);
+        let live_highland = b.tile(p1).highland;
+        let valid_trap = b.bottom(p1).is_some_and(|id| {
+            b.unit(id).class.token_data().is_some_and(|t| t.trap)
+                && b.character_data(id).member.character == "trap_141_sheltr"
+        });
+        if !(origin_highland || live_highland || valid_trap) {
+            return false;
+        }
+        if !b.map().passable(p2, crate::stage::map::MotionMode::Walk) {
+            return false;
+        }
+        b.trigger_mut(t).last = Some(ObjectPtr::new(b, owner));
+        true
+    }
+}
+
 #[derive(Debug)]
 struct Conditional {
     base: Selects,
