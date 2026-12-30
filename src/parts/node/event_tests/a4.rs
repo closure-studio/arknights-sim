@@ -146,3 +146,46 @@ fn laios_shares_enemy_keys_but_kichi_keeps_them_local() {
     assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
     assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
 }
+
+#[test]
+fn windft_triggers_the_wrench_and_grants_sp_to_its_selected_ally() {
+    use crate::engine::{BuffEvent, SpawnResult};
+    let (mut b, id, spawn) = token_projectile::deploy("char_433_windft", 0);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, id, id));
+    let trigger = node("windft_s_1", "TriggerTokensAbility", "_abilityName");
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    assert!(!b.run_actions(&trigger, h, BUFF, &mut s));
+    let card = b.token_card(id).unwrap();
+    let mut at = b.grid(id);
+    at.col -= 1;
+    let SpawnResult::Succeeded(Some(token)) = b.spawn_card(card, at, 1, spawn) else {
+        panic!("wrench did not deploy");
+    };
+    for _ in 0..45 {
+        b.on_tick(|_, _| {});
+    }
+    assert!(
+        b.enabled_buffs(id, "windft_wrench_t", By::Anyone)
+            .next()
+            .is_some()
+    );
+    let ability = b.named_ability(token, "ModifySp").unwrap();
+    b.write(h, "ability_name", V::String("missing".into()));
+    assert!(!b.run_actions(&trigger, h, BUFF, &mut s));
+    b.remove_board_key(&board, "ability_name");
+    assert!(b.run_actions(&trigger, h, BUFF, &mut s));
+    assert!(b.ability(&ability).cast.first);
+
+    let key = "windft_wrench_t_check_flag";
+    let loaded = templates(&[key, "windft_s_1_modify_sp"], &Blackboard::default()).unwrap();
+    let grant = &loaded[key].lists[&BuffEvent::BuffStart];
+    b.write(h, "sp", V::Number(2.));
+    b.unit_mut(id).sp.set(Fp::from(0));
+    s.buff = None;
+    assert!(!b.run_actions(grant, h, BUFF, &mut s));
+    s.buff = Some(attach(&mut b, token, token));
+    assert!(b.run_actions(grant, h, BUFF, &mut s));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(2));
+}

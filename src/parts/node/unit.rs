@@ -1173,6 +1173,67 @@ struct Merge {
     exclude: Option<ActionTargetType>,
 }
 
+/// TriggerTokensAbility 3374384.
+#[derive(Debug)]
+struct TriggerTokens {
+    owner: ActionTargetType,
+    name: String,
+    asks: bool,
+}
+
+pub(in crate::parts) fn trigger_tokens(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(TriggerTokens {
+        owner: target(n, "_ownerType")?,
+        name: n.word("_abilityName")?.unwrap_or_default(),
+        asks: n.bool("_checkCanUseAblityFlag")?,
+    }))
+}
+
+impl ActionNode for TriggerTokens {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(owner) = b
+            .action_target(s, self.owner)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let name = b
+            .board(board)
+            .text(ABILITY)
+            .unwrap_or(&self.name)
+            .to_owned();
+        if name.is_empty() {
+            return false;
+        }
+        // 3374560: snapshot before the first cast can change the list.
+        let tokens: Vec<_> = b.token_or_host(owner).take(128).collect();
+        let mut found = false;
+        for id in tokens {
+            if self.asks && !b.unit(id).can_attack() {
+                return false;
+            }
+            if let Some(a) = b.named_ability(id, &name) {
+                b.cast_direct(&a, None, true);
+                found = true;
+            }
+        }
+        found
+    }
+}
+
 /// TriggerAbility 3302554 and TriggerAbilityMergeBB 33029EC.
 #[derive(Debug)]
 struct TriggerAbility {

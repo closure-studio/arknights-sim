@@ -106,7 +106,7 @@ pub(crate) struct BasicAttack {
 pub(super) struct Marks(pub u32);
 /// The assigned list and its original epDamageRatio, independent of the last chain jump.
 #[derive(Clone, Default)]
-struct BasicState(Option<HitList<Damage>>, Fp);
+pub(in crate::parts) struct BasicState(Option<HitList<Damage>>, Fp);
 
 /// AbstractBasicAttack.atkScale 3017FB4, not the current damage node's scale (30181C8).
 pub(in crate::parts) fn original_scale(b: &BattleController, a: &AbilityRef) -> Option<Fp> {
