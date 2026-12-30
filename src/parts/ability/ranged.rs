@@ -340,10 +340,11 @@ impl<T: AbilityClass + 'static> AbilityClass for WithActions<T> {
         event: u8,
     ) -> Option<ActionList> {
         let own = (event == 0 && !self.alone).then(|| b.basic_actions(a));
-        let more = (event == self.event && !self.actions.is_empty()).then_some(&self.actions);
+        let more = (event == self.event && !self.actions.is_empty())
+            .then(|| b.bind_shared_hits(a, &self.actions));
         let actions = match (own.flatten(), more) {
-            (Some(own), Some(more)) => own.joined(more),
-            (own, more) => own.or_else(|| more.cloned())?,
+            (Some(own), Some(more)) => own.joined(&more),
+            (own, more) => own.or(more)?,
         };
         b.prepare_shot(a, &actions);
         Some(actions)

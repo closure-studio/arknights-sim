@@ -1350,6 +1350,7 @@ enum Power {
     },
     Advanced {
         force: bool,
+        with_source: bool,
         cache: Option<String>,
         shot: Option<crate::entity::HitRef>,
         default: f32,
@@ -1410,16 +1411,11 @@ pub(in crate::parts) fn fixed(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let force = n.bool("_forceUseProjectileCachedAtk")?;
     let carrier = site.preprocess == super::Preprocess::Carrier;
-    if force && site.names.is_empty() && !carrier {
+    let shared_list = site.preprocess == super::Preprocess::Shared;
+    if force && site.names.is_empty() && !carrier && !shared_list {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",
             Data("require a buff template for cached attack"),
-        ));
-    }
-    if site.preprocess == super::Preprocess::Shared {
-        return Err(n.reject(
-            "$type",
-            Data("require AdvancedApplyDamage without projectile preprocessing"),
         ));
     }
     let host = n.bool("_baseOnHostAtk")?;
@@ -1431,9 +1427,10 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             Data("require ordinary source damage for a carrier projectile"),
         ));
     }
+    let mut with_source = false;
     let cache = if force {
         let from_board = n.bool("_getCachedAtkFromBlackboard")?;
-        if !from_board && !carrier {
+        if !from_board && !carrier && !shared_list {
             return Err(n.reject(
                 "_getCachedAtkFromBlackboard",
                 Data("require a blackboard cache"),
@@ -1445,7 +1442,8 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         if no_source && !only_calculate {
             return Err(n.reject("_noSource", Data("require cached attack, not source.atk")));
         }
-        if n.bool("_useSourceWhenUseCachedAtk")? {
+        with_source = n.bool("_useSourceWhenUseCachedAtk")?;
+        if with_source && !shared_list {
             return Err(n.reject(
                 "_useSourceWhenUseCachedAtk",
                 Data("require sourceless cached damage"),
@@ -1499,6 +1497,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         final_value: n.bool("_assignFinalDamageToBB")?,
         power: Power::Advanced {
             force,
+            with_source,
             cache,
             shot: None,
             default: n.float("_defaultAtkScale")?,
@@ -1570,6 +1569,7 @@ impl ActionNode for Strike {
             }
             &Power::Advanced {
                 force,
+                with_source,
                 ref cache,
                 ref shot,
                 default,
@@ -1583,7 +1583,10 @@ impl ActionNode for Strike {
                 // 322426C / 322387C: a missing key retains the node's last value, even on a failed hit.
                 let cached = cache.as_ref().map(|key| {
                     let value = b.board(board).number(key);
-                    let slot = me.value(b, Fp::from(-1));
+                    let slot = match shot {
+                        Some(h) => &mut b.hit_states.get_mut(h).cached,
+                        None => me.value(b, Fp::from(-1)),
+                    };
                     if let Some(value) = value {
                         *slot = Fp::from_float(value);
                     }
@@ -1603,8 +1606,9 @@ impl ActionNode for Strike {
                     if source.is_none() && atk < Fp::from(0) {
                         return false;
                     }
-                    // 3223AA4: no source attribution even if the original attacker is still present.
-                    b.damage_by_atk(None, id, info(b, atk), false)
+                    // 3223A4C / 3223AA4: attribution is opt-in even if the source is still present.
+                    let by = source.filter(|_| with_source);
+                    b.damage_by_atk(by, id, info(b, atk), by.is_some())
                 } else {
                     let Some(by) = source else { return false };
                     if host {

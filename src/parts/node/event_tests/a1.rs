@@ -163,6 +163,51 @@ fn coldshot_deploys_reload_cooldown_and_hunter_bullet_trigger() {
 }
 
 #[test]
+fn snhunt_projectiles_share_the_last_launch_attack_only_without_a_source() {
+    use crate::engine::{Attribute, action::FROM_ABILITY, context::AttackInfo};
+    use crate::entity::{AbilityEvent, DamageType, ProjectileEvent};
+
+    let (mut b, owner, mut s) = w3_r3::deployed("char_4211_snhunt", 0, 4);
+    let target = moving_enemy(&mut b);
+    let a = b
+        .unit(owner)
+        .parts
+        .iter()
+        .find(|a| b.ability(a).name == "AnimatedActionToTargetAbility")
+        .unwrap()
+        .clone();
+    let actions = b.event_actions(&a, AbilityEvent::SpellOn).unwrap();
+    let board = b.ability(&a).board.clone();
+    s.ability = Some(a);
+    s.target = Some(target);
+    let shots = [100, 200].map(|atk| {
+        b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(atk));
+        let before = b.shots();
+        let emit = actions.node(1);
+        assert!(emit.execute(&mut b, Some(&board), FROM_ABILITY, &mut s));
+        let shot = b.shots().into_iter().find(|p| !before.contains(p)).unwrap();
+        (shot.lock(&b).unwrap(), b.unit(owner).atk())
+    });
+    assert_ne!(shots[0].1, shots[1].1);
+    b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(300));
+    let shot = shots[0].0;
+    let event = ProjectileEvent::HitObject;
+    for (by, atk) in [(Some(owner), b.unit(owner).atk()), (None, shots[1].1)] {
+        let mut fork = b.clone();
+        if by.is_none() {
+            fork.shot_mut(shot).source = ObjectPtr::NULL;
+        }
+        let scale = fork.fp(Some(&fork.shot(shot).payload.board), "atk_scale", 1.);
+        let info = AttackInfo::new(atk, DamageType::Physical, scale);
+        let expected = b.unit(target).calculate(&info, by.map(|id| b.unit(id)));
+        assert!(expected > Fp::from(0));
+        let before = fork.unit(target).hp;
+        fork.run_shot_actions(shot, event, Some(target));
+        assert_eq!(before - fork.unit(target).hp, expected);
+    }
+}
+
+#[test]
 fn fuze_skill2_trigger_and_ranged_attack() {
     let (mut b, id, _) = w3_r3::deployed("char_4126_fuze", 1, 3);
     // Fuze S2 trigger is loaded from skchr_fuze_2 through the real skill loader.

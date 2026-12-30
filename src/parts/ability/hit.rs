@@ -228,7 +228,38 @@ impl<D: DamageKind> AbilityClass for BasicAttack<D> {
         Some(before)
     }
 }
+/// Direct serialized lists own distinct nodes; their shots share the same bindings (29E68C0, 268BFF8).
+#[derive(Clone, Default)]
+struct SharedHits(Vec<(Arc<dyn ActionNode>, ActionList)>);
+
 impl BattleController {
+    pub(in crate::parts) fn bind_shared_hits(
+        &mut self,
+        a: &AbilityRef,
+        list: &ActionList,
+    ) -> ActionList {
+        if list.is_empty() {
+            return list.clone();
+        }
+        let first = list.shared(0);
+        if let Some(hits) = self.ability(a).own.find::<SharedHits>() {
+            if let Some((_, bound)) = hits.0.iter().find(|(key, _)| Arc::ptr_eq(key, &first)) {
+                return bound.clone();
+            }
+        }
+        let mut bound = list.clone();
+        for (i, node) in list.nodes().enumerate() {
+            if let Some(hit) = node.bind_hit(self, &mut None) {
+                bound = bound.with(&list.shared(i), hit);
+            }
+        }
+        let own = &mut self.ability_mut(a).own;
+        if own.find::<SharedHits>().is_none() {
+            own.add(SharedHits::default());
+        }
+        own.get_mut::<SharedHits>().0.push((first, bound.clone()));
+        bound
+    }
     pub(crate) fn make_hit(&mut self, scale: Fp) -> HitRef {
         self.hit_states.insert(HitState::new(scale))
     }
