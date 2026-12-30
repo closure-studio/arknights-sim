@@ -116,6 +116,11 @@ fn shipped_component_readers() {
             338931503518903152,
         ),
         (
+            "ExistCertainCharacterToggleChecker",
+            "otter_equip_1_1_p1",
+            -3177735667122169993,
+        ),
+        (
             "ProfessionCntToggleChecker",
             "char_340_shwaz",
             5660739853082749808,

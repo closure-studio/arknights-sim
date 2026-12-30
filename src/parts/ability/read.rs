@@ -1951,6 +1951,19 @@ pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         reverse: r.truth("_reverseToggle")?,
     }))
 }
+pub(in crate::parts) fn certain_character(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let key = if r.truth("_chooseMyToken")? {
+        r.ignore(Unused::Native, &["_charKey"]);
+        None
+    } else {
+        Some(r.text("_charKey")?)
+    };
+    Ok(Arc::new(checker::CertainCharacter {
+        key,
+        inverse: r.truth("_inverse")?,
+        least: r.whole("_minCnt")?,
+    }))
+}
 pub(in crate::parts) fn professions(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     // Every shipped one leaves it out. With it an unchanged toggle would start again.
     r.flags(Abilities, &[("_forceToggleFlag", 0)]);

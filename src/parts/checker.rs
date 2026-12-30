@@ -506,11 +506,11 @@ impl Checker for Adjacent {
                 toggle::set(b, &me, on, false);
             }
         });
-        hear_units(b, a, listener);
+        hear_units(b, a, listener, &UNITS);
     }
     /// 3098A5C
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
-        forget_units(b, a);
+        forget_units(b, a, &UNITS);
     }
     fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
         None
@@ -522,15 +522,20 @@ const UNITS: [BattleEvent; 3] = [
     BattleEvent::RallypointReborn,
     BattleEvent::UnitFinish,
 ];
-fn hear_units(b: &mut BattleController, a: &AbilityRef, listener: Listener) {
-    for event in UNITS {
+fn hear_units(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    listener: Listener,
+    events: &[BattleEvent],
+) {
+    for &event in events {
         b.events.listen(event, false, &listener);
     }
     b.ability_mut(a).own.get_mut::<Heard>().0 = Some(listener);
 }
-fn forget_units(b: &mut BattleController, a: &AbilityRef) {
+fn forget_units(b: &mut BattleController, a: &AbilityRef, events: &[BattleEvent]) {
     if let Some(listener) = b.ability_mut(a).own.get_mut::<Heard>().0.take() {
-        for event in UNITS {
+        for &event in events {
             b.events.forget(event, &listener);
         }
     }
@@ -553,6 +558,72 @@ pub(crate) enum Count {
 }
 #[derive(Clone, Default)]
 struct Least(i32);
+fn load_least(b: &mut BattleController, a: &AbilityRef, fallback: i32) {
+    let least = b.board(Some(&b.ability(a).board)).int("cnt");
+    *b.ability_mut(a).own.get_mut() = Least(least.unwrap_or(fallback));
+}
+
+/// 309F630 / 32CAA2C: compare data.uniqueId, not the unit's own link back to its host.
+pub(super) fn live_card(b: &BattleController, id: InstanceId, uid: u32) -> bool {
+    b.is_character(id) && b.alive(id) && b.character_data(id).member.card == uid
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CertainCharacter {
+    pub key: Option<String>,
+    pub inverse: bool,
+    pub least: i32,
+}
+const BIRTH_FINISH: [BattleEvent; 2] = [BattleEvent::UnitBorn, BattleEvent::UnitFinish];
+impl Checker for CertainCharacter {
+    fn init(&self, state: &mut States) {
+        state.add(Heard::default());
+        state.add(Least(self.least));
+    }
+    // 309EF4C
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        load_least(b, a, self.least);
+    }
+    // 309F2E8 / 309F350: inversion does not apply to a missing or dead owner.
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let Some(owner) = b.ability(a).owner.lock(b) else {
+            return false;
+        };
+        if !b.is_character(owner) || !b.alive(owner) {
+            return false;
+        }
+        let units = b.tables().of_side(b.unit(owner).side);
+        let count = units
+            .iter()
+            .filter(|&&id| match &self.key {
+                Some(key) => b.alive(id) && b.unit_key(id) == key,
+                None => live_card(b, id, b.character_data(owner).linked),
+            })
+            .count();
+        (count as i32 >= b.ability(a).own.get::<Least>().0) ^ self.inverse
+    }
+    // 309F000 / 309F87C: despite the callback name, no rally-point rebirth.
+    fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let (class, me) = (self.clone(), a.clone());
+        let listener: Listener = Arc::new(move |b, (unit, _)| {
+            let (Some(owner), Some(unit)) = (b.ability(&me).owner.lock(b), unit) else {
+                return;
+            };
+            if b.unit(unit).side == b.unit(owner).side {
+                let on = class.initial(b, &me);
+                toggle::set(b, &me, on, false);
+            }
+        });
+        hear_units(b, a, listener, &BIRTH_FINISH);
+    }
+    // 309F174
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        forget_units(b, a, &BIRTH_FINISH);
+    }
+    fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
+        None
+    }
+}
 impl Professions {
     /// 30A13C8
     fn holds(&self, b: &BattleController, a: &AbilityRef, owner: InstanceId) -> bool {
@@ -583,8 +654,7 @@ impl Checker for Professions {
     }
     /// 30A1468
     fn load(&self, b: &mut BattleController, a: &AbilityRef) {
-        let least = b.board(Some(&b.ability(a).board)).int("cnt");
-        *b.ability_mut(a).own.get_mut() = Least(least.unwrap_or(self.least));
+        load_least(b, a, self.least);
     }
     fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
         self.holds(b, a, b.ability_owner(a))
@@ -602,10 +672,10 @@ impl Checker for Professions {
                 toggle::turn(b, &me, toggle::toggled(b, &me));
             }
         });
-        hear_units(b, a, listener);
+        hear_units(b, a, listener, &UNITS);
     }
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
-        forget_units(b, a);
+        forget_units(b, a, &UNITS);
     }
     fn tick(&self, _: &mut BattleController, _: &AbilityRef, _: Fp) -> Option<bool> {
         None

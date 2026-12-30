@@ -550,6 +550,7 @@ nodes! {
     ("CheckEnemyLevelMask", |o, _| super::node::condition::level(o, true)),
     ("CheckEnemyInBornState", super::node::condition::born),
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
+    ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
     ("ChangeCharBlockMode", super::node::unit::change_block_mode),
@@ -1329,6 +1330,10 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
         super::checker::rogue(r)
     }),
     ("BlockedToggleChecker", ability::blocked),
+    (
+        "ExistCertainCharacterToggleChecker",
+        ability::certain_character,
+    ),
     ("ProfessionCntToggleChecker", ability::professions),
     ("GameTagToggleChecker", |r| ability::game_tag(r)),
     ("MapTagToggleChecker", |r| ability::map_tags(r)),
