@@ -65,6 +65,7 @@ enum Spatial {
         key: Option<String>,
         fallback: i32,
     },
+    FaceDirection(Target, i32),
     DefaultDirection(Target, i32, Option<String>),
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
@@ -257,6 +258,12 @@ pub(super) fn cardinal(o: &mut Object<'_>, from_source: bool) -> Result<i32> {
         "E_NUM" if from_source => Ok(4),
         _ => Err(o.reject("_direction", Data("require a cardinal direction"))),
     }
+}
+pub(in crate::parts) fn face_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::FaceDirection(
+        target(o, "_target")?,
+        cardinal(o, false)?,
+    )))
 }
 pub(in crate::parts) fn default_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let dir = cardinal(o, false)?;
@@ -558,6 +565,11 @@ impl ActionNode for Spatial {
                 let d = r1.abs_diff(r2).wrapping_add(c1.abs_diff(c2));
                 compare.test(Fp::from(d as i32), Fp::from(limit))
             }
+            // 32DDE70 / 27AF994: sample the face vector, not the body or sprite.
+            Self::FaceDirection(who, dir) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some_and(|u| i32::from(parse_direction(u.face_to, 0.)) == *dir),
             // 32DC350: current direction, not faceTo.
             Self::DefaultDirection(who, dir, key) => b.operator(s, *who).is_some_and(|id| {
                 let want = key
