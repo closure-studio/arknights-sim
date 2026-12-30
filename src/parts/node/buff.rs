@@ -6,7 +6,7 @@ use crate::engine::{BattleController, Blackboard, BlackboardValue, BuffId, By, F
 use crate::entity::{ATTRIBUTES, Attribute, BuffData, COMBOS, Operation, Terms};
 use crate::parts::buff::{OPERATIONS, check, request};
 use crate::read::Rule::Data;
-use crate::read::{Field, Object, Result, Unused, every};
+use crate::read::{Field, Fields, Object, Result, Unused, every};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -144,6 +144,37 @@ impl ActionNode for ClearAllBuffs {
 }
 
 type Node = Result<Box<dyn ActionNode>>;
+
+#[derive(Debug)]
+struct AssignToShot(Vec<String>);
+pub(in crate::parts) fn to_shot(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(AssignToShot(v.words("_blackboardKeys")?)))
+}
+impl ActionNode for AssignToShot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31A7C10: assign existing entries to the live payload; do not replace the board.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = s.projectile.filter(|_| !self.0.is_empty()) else {
+            return false;
+        };
+        let to = b.shot(id).payload.board.clone();
+        for key in &self.0 {
+            if let Some(value) = b.board(board).get(key).cloned() {
+                b.write(Some(&to), key, value);
+            }
+        }
+        true
+    }
+}
 
 #[derive(Debug)]
 struct AssignFromShot(String, String, bool);

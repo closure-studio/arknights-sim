@@ -49,6 +49,13 @@ enum Spatial {
         same: Face,
         offset: f32,
     },
+    AssignDirection {
+        who: Target,
+        key: String,
+        reverse: bool,
+        linked: bool,
+        face: bool,
+    },
     Assign(Target, Option<(String, String)>),
     Manhattan {
         first: (String, String),
@@ -188,6 +195,23 @@ fn source_position(b: &BattleController, s: &Snapshot) -> Vec2 {
         .map_or((0., 0.), |id| b.ability_position(id))
 }
 
+pub(in crate::parts) fn assign_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let linked = o.bool("_fromTokenOrHost")?;
+    let face = if linked {
+        o.ignore(Unused::Native, &["_useFaceLOrR"]);
+        false
+    } else {
+        o.bool("_useFaceLOrR")?
+    };
+    Ok(Box::new(Spatial::AssignDirection {
+        who: target(o, "_targetType")?,
+        key: o.string("_blackboardKey")?.into(),
+        reverse: o.bool("_isReverse")?,
+        linked,
+        face,
+    }))
+}
+
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let keys = if o.bool("_useConstLocationKey")? {
         o.ignore(Unused::Native, &["_gridRowKey", "_gridColKey"]);
@@ -215,7 +239,7 @@ pub(in crate::parts) fn manhattan(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         fallback: o.int("_compareValue")?,
     }))
 }
-fn cardinal(o: &mut Object<'_>, from_source: bool) -> Result<i32> {
+pub(super) fn cardinal(o: &mut Object<'_>, from_source: bool) -> Result<i32> {
     match o.string("_direction")? {
         "UP" => Ok(0),
         "RIGHT" => Ok(1),
@@ -433,6 +457,44 @@ impl ActionNode for Spatial {
                 face == *want
             }
             // 33350AC: row precedes column even when the keys alias.
+            Self::AssignDirection {
+                who,
+                key,
+                reverse,
+                linked,
+                face,
+            } => {
+                let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let Some(unit) = b.any_unit(id) else {
+                    return false;
+                };
+                let mut dir = if *linked {
+                    if !b.is_character(id) {
+                        return false;
+                    }
+                    let Some(first) = b.token_or_host(id).next() else {
+                        return false;
+                    };
+                    // 31A3F14–F94: reversal uses the original, but still requires the link.
+                    if *reverse {
+                        unit.direction
+                    } else {
+                        b.unit(first).direction
+                    }
+                } else if *face {
+                    // 31A405C, 26A4CC8: horizontal face, not the deployment direction.
+                    if unit.left { 3 } else { 1 }
+                } else {
+                    unit.direction
+                };
+                if *reverse && dir < 4 {
+                    dir = (dir + 2) % 4;
+                }
+                b.write(board, key, V::Number(dir.into()));
+                true
+            }
             Self::Assign(who, keys) => {
                 let Some(id) = b.action_target(s, *who) else {
                     return false;

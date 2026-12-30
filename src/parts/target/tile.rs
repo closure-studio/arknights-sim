@@ -167,6 +167,38 @@ pub(in crate::parts) fn vacant(
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
 }
 
+/// 2B33C50–DC4, 2BFEF30: retain the origin, but not diagonals on the forward side.
+pub(in crate::parts) fn forward(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    use crate::math::{DIRECTIONS, EPS, is_zero};
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        return;
+    };
+    let Some(&(dx, dy)) = DIRECTIONS.get(usize::from(b.unit(owner).direction)) else {
+        return;
+    };
+    let (x, y) = b.ability_position(owner);
+    let offset = |tile: GridPosition| {
+        let (u, v) = tile.center();
+        (u - x, v - y)
+    };
+    tiles.retain(|&tile| {
+        let (u, v) = offset(tile);
+        is_zero((u, v)) || (dx * v - dy * u).abs() <= EPS && dx * u + dy * v > EPS
+    });
+    // 2B3FBA8: farthest first before the general shuffle.
+    let distance = |tile| {
+        let (u, v) = offset(tile);
+        u * u + v * v
+    };
+    tiles.sort_by(|&a, &c| distance(c).total_cmp(&distance(a)));
+    tiles.truncate(selector.given.most);
+}
+
 /// 2B318B4: shrink before the general shuffle in OnPostFilter, even when unsorted.
 pub(in crate::parts) fn nearest_vacant(
     b: &mut BattleController,

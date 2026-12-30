@@ -366,6 +366,7 @@ nodes! {
     ("SandboxCheckHasResource",live::resource),
     ("SandboxIsPlacedItem",live::placed),
     ("CreateEffect",effect::create),
+    ("CreateEffectOnProjectile",effect::projectile),
     ("CreateLineEffect",effect::line),
     ("ShakeCamera", effect::shake),
     ("CreateTileEffect",effect::tile),
@@ -443,6 +444,8 @@ nodes! {
     ("RecordCurrentHpRatio", super::node::calculation::record_hp),
     ("AtkScaleUp", atk_scale_up),
     ("AssignBBFromProjectile", super::node::buff::from_shot),
+    ("AssignBBForProjectile", super::node::buff::to_shot),
+    ("AssignDirectionToBB", super::node::spatial::assign_direction),
     ("ApplyCacheAtkDamageByBuffBlackBoardCnt", super::node::modifier::counted_damage),
     ("ApplyCacheAtkDamageFromBuff", super::node::modifier::cached_damage),
     ("CheckTriggerable", super::node::buff::triggerable),
@@ -1200,6 +1203,11 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
+    ("ConditionalGridStopMovement", Acts(projectile::grid_stop)),
+    (
+        "ProjectileBBIncreaseByGridBehaviour",
+        Acts(projectile::increase),
+    ),
     (
         "AdvancedMovementWithRandomBodyOffset",
         Acts(projectile::random_body),
@@ -1295,6 +1303,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 11,
         shorten: tile::around_owner,
+    },
+    TileFilter {
+        number: 12,
+        shorten: tile::forward,
     },
     TileFilter {
         number: 16,
