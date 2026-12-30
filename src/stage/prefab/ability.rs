@@ -11,8 +11,8 @@ use crate::entity::{
 use crate::parts::ability::group;
 use crate::parts::ability::listener::gift::GIVERS;
 use crate::parts::ability::listener::{LISTENERS, Part};
-use crate::parts::ability::read::AbilityRow;
 use crate::parts::ability::read::Entry::{Buff, Plain, Scaled};
+use crate::parts::ability::read::{AbilityRow, ItemReader};
 use crate::parts::checker::Checker;
 use crate::parts::node::{Preprocess, Subject, Templates, User};
 use crate::parts::{ABILITIES, BEHAVIOURS, CHECKERS, VALIDATORS, find};
@@ -468,6 +468,7 @@ impl Components {
             };
             Ok((selector.map(|s| s.set_up(row.sources.searches)), range))
         });
+        let configured = row.children.len();
         let mut behaviours = Vec::new();
         let mut errors = None;
         for (&key, part) in &h.components {
@@ -597,10 +598,13 @@ impl Components {
                 Ok(v) => {
                     part.data.close(&path);
                     behaviours.push(v);
-                    // A group takes every child of an ability for its own.
+                    // 30AB134: only _abilityConfigs belong to the selectable group's cast list.
+                    let separate = name == "ExtraAbilities"
+                        && class(c) == Some("AbilitySelectableGroup")
+                        && row.children.len() == configured;
                     let rule = Abilities("require an ability without children of its own");
                     path.check(
-                        children.is_empty() || row.children.is_empty(),
+                        children.is_empty() || row.children.is_empty() || separate,
                         "_abilities",
                         rule,
                     );
@@ -910,7 +914,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         &mut self,
         name: &'static str,
         validator_field: &'static str,
-        read: &mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Checked<()>,
+        read: ItemReader<'_>,
     ) -> Checked<()> {
         let missing = |_| self.f.reject(name, Data("require a list"));
         let h = self.sources.hierarchy;

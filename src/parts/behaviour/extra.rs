@@ -18,21 +18,31 @@ impl BehaviourClass for DefaultBlackboard {
     }
 }
 
-/// The abilities are the children of the one beside it, which has no others.
+/// The loader links this behaviour's list after the ability's own slots.
 #[derive(Debug)]
-pub(crate) struct Extra;
+pub(crate) struct Extra {
+    pub named: bool,
+    pub count: usize,
+}
 impl BehaviourClass for Extra {
     /// 3142200
     fn set_data(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
         let own = b.ability(a);
-        let data = Assignment {
+        let mut data = Assignment {
             family: own.family,
             signal: own.signal.clone(),
             board: Arc::new(b.board(Some(&own.board)).clone()),
             range: own.range.clone(),
         };
         let owner = b.ability_owner(a);
-        for (child, _) in b.ability(a).children.clone() {
+        for i in own.children.len() - self.count..own.children.len() {
+            let child = b.ability(a).children[i].0.clone();
+            if self.named {
+                // 314230C: Object.name, not the ability's search name.
+                let signal = b.ability(a).signal.as_deref().unwrap_or_default();
+                let name = &b.ability(&child).meta.object_name;
+                data.signal = Some(format!("{signal}.{name}").into());
+            }
             b.give_ability(&child, owner, &data);
         }
     }
@@ -42,7 +52,9 @@ impl BehaviourClass for Extra {
             return;
         }
         let owner = b.ability(a).owner.lock(b);
-        for (child, _) in b.ability(a).children.clone() {
+        let end = b.ability(a).children.len();
+        for i in end - self.count..end {
+            let child = b.ability(a).children[i].0.clone();
             match owner {
                 Some(owner) if event == AbilityEvent::Attached => {
                     b.attach_ability(&child, owner, false);
