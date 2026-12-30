@@ -12,7 +12,6 @@ use crate::math::round_int;
 use crate::parts::env::gems::{GEMS, Kind};
 use crate::parts::env::music::{Mood, Switch};
 use crate::parts::env::paint::{Color, PAINT};
-use crate::parts::env::pollute::POLLUTED;
 use crate::parts::target::Comparison;
 use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
@@ -472,9 +471,11 @@ struct Water {
 }
 #[derive(Debug)]
 enum Act {
-    Holds,
+    Holds(bool),
+    Pump(String),
     Polluted,
     Compare {
+        behind: bool,
         area: bool,
         op: Comparison,
         key: String,
@@ -498,21 +499,30 @@ fn water(o: &mut Object<'_>, act: Act) -> Node {
     let of = target(o, "_sourceType")?;
     Ok(Box::new(Water { of, act }))
 }
-/// `_checkSourceBehindTile`: only trap_dhsb_t_1 has it, whose other nodes are not there either.
-fn own_tile(o: &mut Object<'_>) -> Result<()> {
-    let field = o.get("_checkSourceBehindTile")?;
-    field.require(!field.bool()?, Data("require the tile of the unit itself"))
+/// Map.TryGetTargetBehindTile 29711A4 uses mapPosition, not the last registered tile.
+fn behind(b: &B, id: crate::engine::InstanceId) -> Option<Grid> {
+    if b.instance_uid(id) == 0 {
+        return None;
+    }
+    let &(dy, dx) = crate::stage::map::FOUR.get(b.unit(id).direction as usize)?;
+    let [x, y, _] = b.root_position(id);
+    let tile = Grid::from_vector_position(x - dx as f32, y - dy as f32);
+    b.on_map(tile).then_some(tile)
+}
+pub(in crate::parts) fn pump(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let range = o.string("_rangeId")?.to_owned();
+    water(o, Act::Pump(range))
 }
 pub(in crate::parts) fn in_water(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    own_tile(o)?;
-    water(o, Act::Holds)
+    let behind = o.bool("_checkSourceBehindTile")?;
+    water(o, Act::Holds(behind))
 }
 pub(in crate::parts) fn in_pollution(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     water(o, Act::Polluted)
 }
 pub(in crate::parts) fn compare_pollution(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    own_tile(o)?;
     let act = Act::Compare {
+        behind: o.bool("_checkSourceBehindTile")?,
         area: o.bool("_needAreaPV")?,
         op: Comparison::read(o, "_condType")?,
         key: o.string("_checkValueKey")?.into(),
@@ -559,21 +569,42 @@ impl ActionNode for Water {
         let Some(id) = b.action_target(s, self.of) else {
             return false;
         };
-        if b.env(POLLUTED).is_none() {
+        if !b.has_pollution() {
             return false;
         }
-        // 3162EEC/2F94: a projectile's tile is mandatory even with a valid source.
-        let at = if matches!(self.act, Act::Slowly { snapshot: true, .. }) {
-            if s.tile.is_none() {
-                return false;
+        let at = match self.act {
+            // 3162054 / 31623A0: unlike a dry tile, a missing neighbour fails before comparing.
+            Act::Holds(true) | Act::Compare { behind: true, .. } => {
+                let Some(at) = behind(b, id) else {
+                    return false;
+                };
+                Some(at)
             }
-            s.tile
-        } else {
-            b.root_tile(id)
+            // 3162EEC/2F94: a projectile's tile is mandatory even with a valid source.
+            Act::Slowly { snapshot: true, .. } => {
+                let Some(at) = s.tile else { return false };
+                Some(at)
+            }
+            _ => b.root_tile(id),
         };
         let value = |area| at.and_then(|at| b.water_value(at, area));
         match &self.act {
-            Act::Holds => return value(false).is_some(),
+            Act::Holds(_) => return value(false).is_some(),
+            // 31614FC: water in the facing box, target pollution from behind.
+            Act::Pump(default) => {
+                let range = board
+                    .and_then(|bb| b.board(Some(bb)).text("range_id"))
+                    .unwrap_or(default);
+                let mut tiles = box_of(b, (b.grid(id), b.unit(id).direction), range);
+                tiles.retain(|&g| b.is_water(g));
+                if tiles.is_empty() {
+                    return false;
+                }
+                let Some(source) = behind(b, id) else {
+                    return false;
+                };
+                b.flush_water(&tiles, b.water_value(source, true).unwrap_or(-1));
+            }
             // 2946C04
             Act::Polluted => return value(true).is_some_and(|value| value > 0),
             Act::Compare {
@@ -581,6 +612,7 @@ impl ActionNode for Water {
                 op,
                 key,
                 value: least,
+                ..
             } => {
                 let least = b.board(board).int(key).unwrap_or(*least);
                 let value = value(*area).unwrap_or(-1);

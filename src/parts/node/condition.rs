@@ -54,6 +54,7 @@ enum Condition {
     EnemyHud(Target),
     Mesh(Target),
     Shadow(Target),
+    EffectTransform(Target),
     Disappeared(Target),
     Moving(Target),
     Alive(Target),
@@ -370,6 +371,11 @@ pub(in crate::parts) fn disable_hud(o: &mut Object<'_>, _: &mut Site<'_, '_>) ->
     Ok(Box::new(Condition::EnemyHud(target(o, "_target")?)))
 }
 
+pub(in crate::parts) fn effect_transform(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_enabled")?;
+    let who = target(o, "_targetType")?;
+    Ok(Box::new(Condition::EffectTransform(who)))
+}
 pub(in crate::parts) fn shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_enabled")?;
     Ok(Box::new(Condition::Shadow(target(o, "_targetType")?)))
@@ -974,6 +980,11 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .and_then(|id| b.root_tile(id))
                 .is_some_and(|at| keys.iter().any(|k| k == &*b.tile(at).key) != *exclude),
+            // 32167DC: both setting and clearing require the serialized Transform.
+            Self::EffectTransform(who) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some_and(|u| u.combat.tree.effect_transform),
             // 3216A40: SetActiveIfNecessary is visual; the return depends on the reference.
             Self::Shadow(who) => b
                 .action_target(s, *who)

@@ -1185,9 +1185,13 @@ pub(in crate::parts) fn parallel(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn sequence(r: &mut Row<'_>) -> Result<Class> {
     r.add_children("_abilities")?;
-    let field = "_interruptableSubAbilityIndice";
-    let indices = r.numbers(field)?.into_iter();
-    let interruptible = every(indices.map(|n| r.index(field, n)))?;
+    // 3069578 tests membership of the current child, not a subscript from the list.
+    let interruptible = r
+        .numbers("_interruptableSubAbilityIndice")?
+        .into_iter()
+        .filter_map(|n| usize::try_from(n).ok())
+        .filter(|&i| i < r.children())
+        .collect();
     let enabled = r.truth("_enableLoop")?;
     let loops = r.loops(enabled)?.into_iter();
     let loops = every(loops.map(|(n, check)| Ok((r.index("loopIndex", n)?, check))))?;
