@@ -1949,6 +1949,33 @@ fn a_heal_and_its_element_node_use_independent_scales() {
 }
 
 #[test]
+fn the_block_checker_ends_released_targets_backwards_but_detaches_forwards() {
+    let (mut b, id) = super::buff_tests::crowd();
+    let checker = crate::parts::checker::Blocked {
+        min: 1,
+        max: -1,
+        use_min: true,
+        buffs: vec![grant("held", 4)].into(),
+    };
+    let toggle = crate::parts::ability::toggle::Toggle {
+        checker: Arc::new(checker),
+        inverse: false,
+        off_on_detach: true,
+        unmanaged: Arc::default(),
+        off: Arc::default(),
+    };
+    let a = install(&mut b, id, spec(toggle));
+    let mut held = b.blockee_uids(id);
+    let at = b.trace().unwrap().len();
+    let mut detached = b.clone();
+    detached.detach_ability(&a);
+    assert_eq!(aura_off(&detached, at), held);
+    b.clear_blockees(id);
+    held.reverse();
+    assert_eq!(aura_off(&b, at), held);
+}
+
+#[test]
 fn the_block_checker_uses_the_board_bound_and_changes_which_passives_are_owned() {
     use crate::parts::ability::toggle::Toggle;
     use crate::parts::checker::Blocked;
