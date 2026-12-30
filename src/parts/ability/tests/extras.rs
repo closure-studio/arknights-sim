@@ -186,6 +186,39 @@ fn siege_global_aura_only_rechecks_with_a_positive_period() {
     }
 }
 
+/// 30573F4 / 3371304: ThrowSoil keeps its object hit and only runs the spawn on the projectile tile.
+#[test]
+fn a6_throw_soil_keeps_the_object_hit_and_requires_a_snapshot_tile() {
+    use crate::engine::action::FROM_PROJECTILE;
+    let (mut b, target, owner) = both();
+    let class = "ProjectileToTileWithExtraActionsAbility";
+    let from = (Enemy, "enemy_10257_dsjtsz", class);
+    let a = attach(&mut b, owner, from, &[]);
+    assert_eq!(b.shot_actions(&a, 0).unwrap().len(), 1);
+    assert!(b.shot_actions(&a, 1).is_none());
+    let list = b.shot_actions(&a, 2).unwrap();
+    let board = b.ability(&a).board.clone();
+    let mut s = b.snapshot();
+    s.source = Some(owner);
+    s.target = Some(target);
+    assert!(!b.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
+    s.tile = b.root_tile(target);
+    assert!(b.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
+
+    for (replace, count) in [(1, 1), (0, 2)] {
+        let fields = [
+            ("_extraActionEvent", json!(0)),
+            ("_overwriteHitObjectActions", json!(replace)),
+        ];
+        let edited = changed(from, class, &fields);
+        let (mut b, _, owner) = both();
+        let a = attach_of(&edited, &mut b, owner, from, &[]);
+        assert!(b.shot_actions(&a, 2).is_none());
+        assert_eq!(b.shot_actions(&a, 0).unwrap().len(), count);
+        assert_eq!(b.purpose(&a) == 0, replace == 1);
+    }
+}
+
 const ACTIONS: &str = "RangedAttackWithExtraActions";
 /// 3036BCC: a shot of enemy_1128_spmage hits its target, and its `_actions` switch the tile where it ends. Those wait for
 /// `_actionEvent`, and `_overwriteAbilityActions`, which only the edited ones set, leaves out the hit of the shot itself.

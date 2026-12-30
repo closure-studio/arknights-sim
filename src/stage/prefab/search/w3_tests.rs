@@ -621,6 +621,48 @@ fn w3_dangling_selector_settings_report_the_entry() {
 }
 
 #[test]
+fn a6_cross_checks_owner_center_only_for_search_and_rush_uses_last_direction() {
+    let (mut b, target, _) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    let mut origin = b.grid(target);
+    origin.col -= 1;
+    let (x, y) = origin.center();
+    b.set_position(id, (x, y));
+    b.update_current_tile(id, true);
+    let s = selector(
+        &mut b,
+        id,
+        "enemy/enemy_2157_shadvr",
+        -6782662415660626367,
+        &[],
+    );
+    let r = b.selector(&s).range.clone().unwrap();
+    let tiles = b.find_tiles_in_range(&r, (x, y));
+    assert_eq!(tiles.len(), b.map().height + b.map().width - 1);
+    assert_eq!(tiles.iter().filter(|&&t| t == origin).count(), 1);
+    assert!(b.search_range(&s, (x, y)).unwrap().contains(&target));
+    b.set_position(id, (x + 0.25, y));
+    assert!(b.range_holds_target(&r, target));
+    assert!(b.find_tiles_in_range(&r, (x, y)).is_empty());
+    assert!(b.search_range(&s, (x, y)).unwrap().is_empty());
+
+    let rush = selector(
+        &mut b,
+        id,
+        "enemy/enemy_10258_dsjccs",
+        2072177311605579925,
+        &[],
+    );
+    for (dx, hit) in [(1., true), (-1., false)] {
+        b.enemy_mut(id).last_direction = (dx, 0.);
+        assert_eq!(
+            b.search_range(&rush, (x, y)).unwrap().contains(&target),
+            hit
+        );
+    }
+}
+
+#[test]
 fn a6_throw_soil_keeps_occupied_trenches_and_sorts_only_the_cast() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let near = b.root_tile(other).unwrap();
