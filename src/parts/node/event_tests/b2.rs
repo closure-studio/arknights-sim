@@ -35,6 +35,10 @@ fn equipment_occupies_its_root_until_finish_and_blocks_a_second_pick() {
         !tiles.is_empty()
     };
     assert!(available(&mut b));
+    let mut raised = b.clone();
+    raised.tile_mut(at).highland = true;
+    raised.tile_mut(at).buildable = 0;
+    assert!(available(&mut raised));
     assert!(b.run_actions(&born, None, BUFF, &mut s));
     assert_eq!(b.tile(at).board.int("act37side_equip"), Some(1));
     assert!(!available(&mut b));

@@ -59,7 +59,7 @@ pub(in crate::parts) fn equipment(
     }
     tiles.retain(|&at| {
         let tile = b.tile(at);
-        let usable = if tile.highland {
+        let usable = if b.original_highland(at) {
             tile.buildable != 0
         } else {
             b.map().passable(at, crate::stage::map::MotionMode::Walk)

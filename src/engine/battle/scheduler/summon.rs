@@ -291,7 +291,7 @@ impl B {
         let (x, y) = self.map_random().vector2((p.offset, p.offset));
         let (a, b) = p.start.center();
         let tile = Grid::from_vector_position(a + x, b + y);
-        if !p.avoid_highland || (self.on_map(tile) && !self.tile(tile).highland) {
+        if !p.avoid_highland || (self.on_map(tile) && !self.original_highland(tile)) {
             data.spawn_offset = (x, y);
         }
         data.every_checkpoint = true;
