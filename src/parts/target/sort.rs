@@ -50,6 +50,15 @@ pub(in crate::parts) fn linked_hp(
     Some(weights)
 }
 
+/// 2B0B140: absolute missing SP first, even at full HP.
+pub(in crate::parts) fn sp_loss_hp(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    let sp = &b.unit(id).sp;
+    Some(Weights {
+        prior: sp.value() - Fp::from(sp.max),
+        weight: hp_ratio(b, id),
+    })
+}
+
 /// Entity.hpRatio 27B2FE4.
 pub(in crate::parts) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
     let unit = battle.unit(id);
@@ -241,14 +250,34 @@ pub(in crate::parts) fn sleeping_mass(
     Some(weights)
 }
 
+// 27557AC locks listed entries, not just enabled ones.
+fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
+    let buffs = &b.unit(id).buffs;
+    buffs.listed().any(|uid| buffs.resistable(uid))
+}
+
+/// 2B07A9C: only a listed resistable buff admits a full-health candidate.
+pub(in crate::parts) fn resistable_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    let weight = hp_ratio(b, id);
+    if has_resistable(b, id) {
+        return plain(weight);
+    }
+    weight.below(Fp::from(1)).then_some(Weights {
+        prior: Fp::from(1),
+        weight,
+    })
+}
+
 pub(in crate::parts) fn resistable(
     b: &mut BattleController,
     id: InstanceId,
     source: &Reference,
 ) -> Own {
-    // 27557AC locks listed entries, not just enabled ones.
-    let buffs = &b.unit(id).buffs;
-    if !buffs.listed().any(|uid| buffs.resistable(uid)) {
+    if !has_resistable(b, id) {
         return None;
     }
     hp_ratio_not_full_asc(b, id, source)

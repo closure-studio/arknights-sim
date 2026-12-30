@@ -69,6 +69,11 @@ fn shipped_component_readers() {
     let mut failures = Vec::new();
     for (name, key, id) in [
         (
+            "ExCludeCastTargetsWhenSucceeded",
+            "enemy_10123_uareap",
+            -2397411212858688835,
+        ),
+        (
             "AbilityChargeableGroup",
             "char_297_hamoni",
             -622562832898567667,
@@ -176,6 +181,7 @@ fn shipped_component_readers() {
             -3350176013360532189,
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
+        ("TriggerTileAbility", "sktok_creep", 7259081508745631842),
         (
             "AnimatedActionCastOnTileAbility",
             "enemy_1573_pyczog",
@@ -282,6 +288,7 @@ fn shipped_component_readers() {
             "enemy_1235_dsbskr",
             -6140512899857811094,
         ),
+        ("ExtraPassiveBuff", "skchr_tiger_1", -3801413969036653256),
         ("BuffDuringCasting", "skchr_pinecn_1", 5273609396462033418),
         (
             "BuffDuringCastingFixed",
@@ -409,6 +416,11 @@ fn shipped_component_readers() {
         ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
+        (
+            "NoTargetRangedAttack",
+            "enemy_10211_murad",
+            -3297816983592835983,
+        ),
         (
             "NoPreOneshotAnimation",
             "enemy_1010_demon",
@@ -622,6 +634,7 @@ fn shipped_component_readers() {
                         name,
                         "AttachListenerToTileAbility"
                             | "TimedTileLeaseAbility"
+                            | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileAbility"
                             | "SpawnTokenOnTileAbility"
@@ -752,6 +765,25 @@ fn read_enemy(p: &PrefabData, record: &[Value]) -> std::result::Result<String, S
     });
     own.map(|own| own.name.to_owned())
         .map_err(|why| why.to_string())
+}
+
+#[test]
+fn r4_b4_extra_spine_layers_do_not_add_battle_components() {
+    let p = &*super::super::shipped::LEVEL_INPUTS;
+    let mut record: Vec<Value> =
+        serde_json::from_str(p.enemy_record("enemy_10066_ftxjl").unwrap()).unwrap();
+    let with = read_enemy(p, &record).unwrap();
+    for class in ["SpineMixExtraLayer", "BuffBlackboardExtraLayer"] {
+        let at = record
+            .iter()
+            .position(|r| r[1].as_str().unwrap().ends_with(class))
+            .unwrap();
+        let id = record.remove(at)[0].clone();
+        for root in record.iter_mut().filter(|r| r[1] == "GameObject") {
+            root[2][0].as_array_mut().unwrap().retain(|c| c[0][1] != id);
+        }
+        assert_eq!(read_enemy(p, &record).unwrap(), with);
+    }
 }
 
 /// 2706B3C asks for the parent of a mount point. That of a prefab's root is not in its record.

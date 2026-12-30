@@ -5,7 +5,7 @@ use crate::engine::{
     BattleController, Blackboard, By, Fp, Given, InstanceId, ObjectPtr, OptionsData, Reference,
     Selector, SelectorClass, SelectorRef, Sort,
 };
-use crate::entity::FLAGS;
+use crate::entity::{AbilityEvent, AbilityRef, FLAGS};
 use crate::math::{EPS, Vec2};
 use crate::parts::sorts;
 use crate::read::Rule::Scope;
@@ -418,14 +418,14 @@ pub(super) fn enemy_matches(
 }
 
 /// Trap.CheckHasFilterTag 2BC2E98 adds its own tags to the character rule.
-pub(super) fn has_tag(b: &BattleController, id: InstanceId, tag: &String) -> bool {
+pub(in crate::parts) fn has_tag(b: &BattleController, id: InstanceId, tag: &str) -> bool {
     if b.is_enemy(id) {
-        b.enemy(id).tags.contains(tag)
+        b.enemy(id).tags.iter().any(|own| own == tag)
     } else {
         b.character_data(id)
             .token
             .as_ref()
-            .is_some_and(|t| t.filter_tags.contains(tag))
+            .is_some_and(|t| t.filter_tags.iter().any(|own| own == tag))
     }
 }
 
@@ -723,10 +723,63 @@ impl SelectorClass for Plain {
     }
 }
 
+// 2ABB6BC: ListSet<Entity> keeps the object itself, not an allocation UID.
+#[derive(Clone, Default)]
+struct Succeeded(Vec<InstanceId>);
+
+#[derive(Debug)]
+pub(in crate::parts) struct ExcludeSucceeded(pub bool);
+impl ExcludeSucceeded {
+    // 3141BF4: only the matching selector owns a success list.
+    fn targets<'a>(
+        &self,
+        b: &'a mut BattleController,
+        a: &AbilityRef,
+    ) -> Option<&'a mut Succeeded> {
+        let s = b.ability_selector(a)?;
+        b.selector_mut(&s).own.find_mut()
+    }
+    fn clear(&self, b: &mut BattleController, a: &AbilityRef) {
+        if let Some(cache) = self.targets(b, a) {
+            cache.0.clear();
+        }
+    }
+}
+impl crate::engine::ability::BehaviourClass for ExcludeSucceeded {
+    // 3141F94: the skill's object is enabled before attachment.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Attached {
+            self.clear(b, a);
+        }
+    }
+    // 314201C/2074
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
+        if self.0 {
+            self.clear(b, a);
+        }
+    }
+    // 3142168, 2ABB664
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        _: usize,
+        target: Option<InstanceId>,
+    ) {
+        let Some(cache) = self.targets(b, a) else {
+            return;
+        };
+        if let Some(id) = target.filter(|id| !cache.0.contains(id)) {
+            cache.0.push(id);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ValidatorFilter {
     pub base: Arc<dyn SelectorClass>,
     pub settings: Vec<(crate::engine::Validator, bool, bool)>,
+    pub exclude_succeeded: bool,
 }
 impl SelectorClass for ValidatorFilter {
     fn can_exclude(&self) -> bool {
@@ -741,7 +794,26 @@ impl SelectorClass for ValidatorFilter {
     fn takes_camouflaged(&self) -> bool {
         self.base.takes_camouflaged()
     }
+    // 2ABB574–5C4: retry the entire range search once, even if the cache was empty.
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let mut found = b.search_range(s, at)?;
+        self.post_filter(b, s, &mut found);
+        if self.exclude_succeeded && found.is_empty() {
+            b.selector_mut(s).own.get_mut::<Succeeded>().0.clear();
+            return self.base.find_targets(b, s, at);
+        }
+        Some(found)
+    }
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        // 2ABB490–4C4: exclude before the base sort and limit, including VerifyTarget.
+        if let Some(cache) = b.selector(s).own.find::<Succeeded>() {
+            found.retain(|id| !cache.0.contains(id));
+        }
         self.base.post_filter(b, s, found);
     }
     /// 2B20370: Reset, not a later SetData, initializes the nested validators.
@@ -757,8 +829,15 @@ impl SelectorClass for ValidatorFilter {
             v.set_data(board, &mut checks);
         }
         let own = &mut b.selector_mut(s).own;
-        *own = Default::default();
-        own.add(checks);
+        if let Some(previous) = own.find_mut::<crate::engine::Checks>() {
+            *previous = checks;
+        } else {
+            own.add(checks);
+            // 2ABB314: Awake, not a subsequent validator Reset.
+            if self.exclude_succeeded {
+                own.add(Succeeded::default());
+            }
+        }
     }
     /// 2B20690: side bypass and expected result belong to each entry separately.
     fn validates(&self, b: &mut BattleController, s: &SelectorRef, id: InstanceId) -> bool {

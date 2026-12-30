@@ -162,6 +162,18 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
         .collect()
 }
 
+#[test]
+fn r4_b6_extra_passive_lasts_until_detach_not_cast_end() {
+    let (mut b, id, target) = both();
+    let a = attach(&mut b, id, (Skill, "skchr_tiger_1", "MeleeAttack"), &[]);
+    assert_eq!(buffs(&b, id, "tiger_s_1"), 1);
+    cast(&mut b, &a, target);
+    b.interrupt_ability(&a);
+    assert_eq!(buffs(&b, id, "tiger_s_1"), 1);
+    b.detach_ability(&a);
+    assert_eq!(buffs(&b, id, "tiger_s_1"), 0);
+}
+
 /// 3118ED4, 31190AC and 31191F4, 3119448, 31195F8.
 #[test]
 fn casting_buffs_last_from_the_start_of_a_cast_to_its_finish() {
@@ -817,6 +829,35 @@ fn a_heal_takes_its_scale_from_the_trait() {
             assert_eq!(gained, expected, "{own_trait:?} {ratio:?} {cast_of}");
             b.interrupt_ability(&a);
         }
+    }
+}
+
+#[test]
+fn creep_skill_cast_triggers_only_a_triggerable_tile() {
+    use crate::stage::GridPosition;
+    #[derive(Debug)]
+    struct Cell(bool);
+    impl crate::parts::tile::TileClass for Cell {
+        fn triggerable(&self, _: &BattleController, _: GridPosition, _: i32) -> bool {
+            self.0
+        }
+        fn trigger(&self, b: &mut BattleController, g: GridPosition, _: i32) {
+            b.tile_mut(g).blockable = Some(true);
+        }
+    }
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "sktok_creep", "TriggerTileAbility"),
+        &[],
+    );
+    let at = b.grid(id);
+    for enabled in [false, true] {
+        b.tile_mut(at).class = Arc::new(Cell(enabled));
+        b.tile_mut(at).blockable = Some(false);
+        b.cast_on_tile(&a, at, &b.ability_effects(&a));
+        assert_eq!(b.tile(at).blockable, Some(enabled));
     }
 }
 

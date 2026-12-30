@@ -179,6 +179,21 @@ fn take_owned(b: &mut BattleController, a: &AbilityRef, i: usize) {
         b.remove_buff(buff);
     }
 }
+/// 311D13C: one UID list per behaviour, independent of casts and the ability's own passives.
+#[derive(Debug)]
+pub(crate) struct ExtraPassive(pub BuffList);
+impl BehaviourClass for ExtraPassive {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Owned::default())
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        match event {
+            AbilityEvent::Attached => give_owned(b, a, i, &self.0),
+            AbilityEvent::Detached if b.ability(a).owner.lock(b).is_some() => take_owned(b, a, i),
+            _ => {}
+        }
+    }
+}
 impl BehaviourClass for During {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Owned::default())

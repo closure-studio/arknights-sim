@@ -77,6 +77,21 @@ fn aprot_adds_its_blockee_once_even_outside_the_circle() {
 }
 
 #[test]
+fn r4_b6_hlsprt_prioritizes_absolute_sp_loss_over_hp_ratio() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "enemy/enemy_10089_hlsprt", -5974684744126591457);
+    b.unit_mut(a).hp = Fp::from(1);
+    b.unit_mut(c).hp = b.unit(c).max_hp();
+    for id in [a, c] {
+        b.unit_mut(id).sp.max = 10;
+        b.unit_mut(id).sp.set(Fp::from(1));
+    }
+    assert_eq!(pick(&mut b, &s, &[c, a]), [a]);
+    b.unit_mut(c).sp.max = 11;
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+}
+
+#[test]
 fn papyrs_starts_at_the_input_tile_and_restarts_each_search() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(
@@ -157,6 +172,52 @@ fn filtered(b: &mut BattleController, s: &SelectorRef, mut tiles: Vec<Grid>) -> 
         .clone()
         .post_filter_tiles(b, s, &mut tiles);
     tiles
+}
+
+#[test]
+fn r4_b4_tree_trigger_searches_units_but_the_tree_node_queries_tiles() {
+    use crate::stage::prefab::shipped::shipped_trigger;
+    let (mut b, owner, a, c) = crowd();
+    let mut searches = Searches::default();
+    let slot = shipped_trigger("token/trap_218_fttree", 2452024951538501448, &mut searches);
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let trigger = b.unit(owner).triggers[slot.0].clone();
+    b.reset_trigger(&trigger, &targeting());
+    let s = b.trigger(&trigger).selector.clone().unwrap();
+    assert!(b.find_tiles(&s).is_empty());
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(a));
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(-1));
+    assert!(b.hatred(c) > b.hatred(a));
+    assert_eq!(b.find_targets(&s).unwrap(), [c, a]);
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(c)); // _keepTarget is false.
+}
+
+#[test]
+fn r4_b4_drink_limits_tiles_but_not_units_with_the_same_selector() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    for _ in 0..40 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = enemy(&b);
+    b.release_from_blocker(owner);
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1393_dhele_2",
+        -5631870148375869177,
+    );
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(2));
+    let mut ids = vec![a, c];
+    b.selector(&s)
+        .class
+        .clone()
+        .post_filter(&mut b, &s, &mut ids);
+    assert_eq!(ids, [c, a]);
+    let tiles = vec![b.grid(a), b.grid(c)];
+    assert_eq!(filtered(&mut b, &s, tiles), [b.grid(c)]);
 }
 
 #[test]

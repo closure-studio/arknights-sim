@@ -52,6 +52,7 @@ enum Condition {
     TileInfo(Target, i32),
     EnemyHud(Target),
     Mesh(Target),
+    Shadow(Target),
     Disappeared(Target),
     Moving(Target),
     Alive(Target),
@@ -62,7 +63,10 @@ enum Condition {
     AbilityName(String, bool),
     SpellCount(Comparison, Fp),
     ValidTargets(Comparison),
+    AssignTargets(String),
+    Id(Target, String, String, Vec<String>, bool),
     SpType(Target, i32),
+    NextAttack(Target),
     Affecting(Target, bool, bool),
     TriggerCount(Target, bool, Comparison, i32),
     SkillIndex(Target, i32, bool),
@@ -358,6 +362,11 @@ pub(in crate::parts) fn disable_hud(o: &mut Object<'_>, _: &mut Site<'_, '_>) ->
     Ok(Box::new(Condition::EnemyHud(target(o, "_target")?)))
 }
 
+pub(in crate::parts) fn shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_enabled")?;
+    Ok(Box::new(Condition::Shadow(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_rendererCurModeIndex")?;
     o.int("_rendererIndex")?;
@@ -408,6 +417,20 @@ pub(in crate::parts) fn spell_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) ->
     )))
 }
 
+pub(in crate::parts) fn filter_id(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Id(
+        target(o, "_targetType")?,
+        o.word("_filterIdKey")?.unwrap_or_default(),
+        o.word("_filterId")?.unwrap_or_default(),
+        o.words("_filterIds")?,
+        o.bool("_isUnset")?,
+    )))
+}
+pub(in crate::parts) fn assign_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::AssignTargets(
+        o.word("_targetKey")?.unwrap_or_default(),
+    )))
+}
 pub(in crate::parts) fn valid_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::ValidTargets(Comparison::read(
         o,
@@ -444,6 +467,10 @@ pub(in crate::parts) fn sp_type(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         Data("require an SpType"),
     )?;
     Ok(Box::new(Condition::SpType(target(o, "_targetType")?, kind)))
+}
+
+pub(in crate::parts) fn next_attack(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::NextAttack(target(o, "_targetType")?)))
 }
 
 pub(in crate::parts) fn affecting(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -895,6 +922,11 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .and_then(|id| b.root_tile(id))
                 .is_some_and(|at| keys.iter().any(|k| k == &*b.tile(at).key) != *exclude),
+            // 3216A40: SetActiveIfNecessary is visual; the return depends on the reference.
+            Self::Shadow(who) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some_and(|u| u.combat.tree.shadow),
             // 3351020: a renderer toggle is visual, and even a unit without that animator succeeds.
             Self::Mesh(who) => b
                 .action_target(s, *who)
@@ -930,8 +962,18 @@ impl ActionNode for Condition {
                 let a = b.ability(a);
                 a.meta.standard && cmp.test(Fp::from(a.cast.spells), *value)
             }),
-            // 3255744: count live entries in this cast, including duplicates.
-            Self::ValidTargets(cmp) => {
+            // 32E24B8–2564: unset negates the union, never a missing target.
+            Self::Id(who, key, fallback, ids, unset) => {
+                b.action_target(s, *who).is_some_and(|id| {
+                    let actual = b.unit_key(id);
+                    let wanted = board
+                        .and_then(|h| b.board(Some(h)).text(key))
+                        .unwrap_or(fallback);
+                    (actual == wanted || ids.iter().any(|k| k == actual)) != *unset
+                })
+            }
+            // 3255744, 31ABBC8: count live entries in this cast, including duplicates.
+            Self::ValidTargets(_) | Self::AssignTargets(_) => {
                 let Some(targets) = s
                     .ability
                     .as_ref()
@@ -943,7 +985,14 @@ impl ActionNode for Condition {
                     .iter()
                     .filter(|p| p.lock(b).is_some_and(|id| b.alive(id)))
                     .count();
-                cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.))
+                match self {
+                    Self::ValidTargets(cmp) => cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.)),
+                    Self::AssignTargets(key) if !key.is_empty() => {
+                        b.write(board, key, BlackboardValue::Number(n as f32));
+                        true
+                    }
+                    _ => false,
+                }
             }
             // 32CD918: searchName has already resolved the alias in the prefab reader.
             Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
@@ -955,6 +1004,13 @@ impl ActionNode for Condition {
             Self::SpType(who, kind) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.unit(id).sp.kinds == *kind),
+            // 32ED654–32ED920: the skill's ability itself, not the current attack channel.
+            Self::NextAttack(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_character(id)
+                    && b.has_skill(id)
+                    && b.skill(id).class.next_attack()
+                    && s.ability.as_ref() == Some(&b.main_skill(id))
+            }),
             // 32EDCA8: the displayed buff belongs to the selected host, the countdown to the original target.
             Self::Affecting(who, host, show) => b.operator(s, *who).is_some_and(|id| {
                 let selected = if *host { b.fetch_host(id) } else { Some(id) };

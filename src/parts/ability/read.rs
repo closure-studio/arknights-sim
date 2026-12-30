@@ -484,6 +484,11 @@ pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
     };
     tiles(r, part.base.base.force_face, part)
 }
+pub(in crate::parts) fn trigger_tile(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Native, &["_useDynamicAttackType"]);
+    let base = r.animated()?;
+    tiles(r, base.force_face, tile::Trigger(base))
+}
 pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
     tiles(r, action.base.force_face, action)
@@ -1479,6 +1484,41 @@ pub(in crate::parts) fn multi_splash(r: &mut Row<'_>) -> Result<Class> {
         refresh_target: refresh_target(r, true)?,
     }))
 }
+pub(in crate::parts) fn no_target(r: &mut Row<'_>) -> Result<Class> {
+    fn volley(r: &mut Row<'_>) -> Result<Class> {
+        // DirectionAngle 3033DDC–3033E44, in SharedConsts.Direction order.
+        let direction = r.whole("_mainDirction")?;
+        let Some(&angle) = [90., -180., -90., 0.].get(direction as usize) else {
+            return Err(r.reject("_mainDirction", Abilities("require a cardinal direction")));
+        };
+        let kind = r.several();
+        let base = shooter(r, kind)?;
+        for shot in std::iter::once(&base.own.shot)
+            .chain(&base.kind.later)
+            .chain(&base.kind.last)
+        {
+            r.check(
+                shot.parts
+                    .iter()
+                    .any(|(name, _)| *name == "SectorFarthestPointMovement"),
+                "_projectileKey",
+                Abilities("require a movement that consumes the projectile root rotation"),
+            );
+        }
+        Ok(Arc::new(ranged::NoTarget {
+            base,
+            angle,
+            from_board: r.truth("_loadFromBlackboard")?,
+            sector: r.truth("_isSectorProjectileMovement")?,
+            count: r.whole("_projectileNum")?,
+            start: r.real("_startRotateAngleZ")?,
+            end: r.real("_endRotateAngleZ")?,
+            spacing: r.real("_perOffset")?,
+        }))
+    }
+    r.flags(Abilities, &[("_splitDamage", 0)]);
+    Ok(Arc::new(repeated(r, volley, true)?))
+}
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
     r.flags(Abilities, &[("_splitDamage", 0)]);
     Ok(Arc::new(repeated(r, several, true)?))
@@ -1623,6 +1663,9 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
         attach: r.truth("_bindOnAttach")?,
         clear: r.truth("_clearCollidersOnDetach")?,
     }))
+}
+pub(in crate::parts) fn extra_passive(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(hook::ExtraPassive(r.buffs("_passiveBuffs")?)))
 }
 pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::During {
@@ -1907,6 +1950,11 @@ pub(in crate::parts) fn same_target(r: &mut Row<'_>) -> Result<Behaviour> {
         same: r.buffs("_buffsWhenCastOnSameTarget")?,
         switched: r.buffs("_buffsWhenSwitchTarget")?,
     }))
+}
+pub(in crate::parts) fn exclude_succeeded(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(crate::parts::target::selector::ExcludeSucceeded(
+        r.truth("_clearSelectorCacheWhenCastOnTarget")?,
+    )))
 }
 pub(in crate::parts) fn cast_targets(r: &mut Row<'_>) -> Result<Behaviour> {
     let number = r.whole("_postFilter")?;

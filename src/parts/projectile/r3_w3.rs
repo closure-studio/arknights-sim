@@ -25,6 +25,38 @@ fn play_attack(b: &mut BattleController, owner: InstanceId, key: &str) -> Aim {
 }
 
 #[test]
+fn b3_sector_uses_the_source_unless_a_constant_direction_is_requested() {
+    let key = "projectile_enemy_murad";
+    let mut shipped = Shipped::open();
+    let (b, owner, _) = edited_neighbours(|_| {});
+    for fixed in [false, true] {
+        if fixed {
+            shipped.set(
+                AssetKind::Projectile,
+                key,
+                ("SectorFarthestPointMovement", "_useConstDirection"),
+                json!(1),
+            );
+        }
+        let mut b = b.clone();
+        let data = shipped.projectile(key).unwrap();
+        let id = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([3., 3., 0.]),
+                target: Aim::Fixed([5., 3., 0.]),
+            })
+            .unwrap();
+        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        assert_eq!(
+            b.shot(id).position,
+            if fixed { [3., 3.2, 0.] } else { [2.8, 3., 0.] }
+        );
+    }
+}
+
+#[test]
 fn r4_a1_forcer_stops_tracking_only_when_the_enemy_is_balanced() {
     let data = Shipped::open()
         .projectile("projectile_chr_forcer_s2")

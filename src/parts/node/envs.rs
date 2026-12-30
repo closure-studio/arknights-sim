@@ -18,6 +18,8 @@ use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
+pub(in crate::parts) mod shadow;
+
 type Node = Result<Box<dyn ActionNode>>;
 
 /// CreateNoSourceBuff 31C4F40, with which the scripts of environments add theirs.
@@ -57,6 +59,36 @@ impl ActionNode for NoSource {
             b.derive(new, parent, true);
         }
         true
+    }
+}
+
+/// 3375C40–3375CB0 / 294103C. Env::read rejects the boss manager itself before play.
+#[derive(Debug)]
+struct Firewall;
+pub(in crate::parts) fn firewall(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(
+        Unused::Native,
+        &["_radiationSourceType", "_createForAllWalls"],
+    );
+    Ok(Box::new(Firewall))
+}
+impl ActionNode for Firewall {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        assert!(
+            b.env("env_v073_mainline17_boss_ctrl").is_none(),
+            "Mainline17BossManager is not registered"
+        );
+        false
     }
 }
 

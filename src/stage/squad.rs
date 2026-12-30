@@ -1420,7 +1420,6 @@ mod tests {
                             "char_249_mlyss" => &[
                                 expected,
                                 "SetTilesEnableOverlap",
-                                "CreateCardBuffToAllCard",
                                 "FilterSubProfessionAttackType",
                                 "ReplaceAbilityDamageType",
                             ],

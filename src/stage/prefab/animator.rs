@@ -21,14 +21,14 @@ pub(super) fn still(
     h: &Hierarchy<'_>,
     data: &PrefabData,
     bundle: Option<&str>,
-) -> Checked<Option<(Points, Option<Arc<Mesh>>)>> {
+) -> Checked<Option<(Points, Option<Arc<Mesh>>, bool)>> {
     let found = super::combat::own_animator(h).and_then(|c| {
         let kind = find(STILL_ANIMATORS, short(c.name))?;
         Some((c, kind))
     });
     let read = found.map(|(c, kind)| {
         let below = &f.below(&format!("{}.", short(c.name)));
-        let result = match kind {
+        let (points, mesh) = match kind {
             Still::Empty => (empty(below, h, c)?, None),
             Still::Mesh | Still::Scene => {
                 let scene = matches!(kind, Still::Scene);
@@ -44,7 +44,7 @@ pub(super) fn still(
             }
         };
         c.data.close(below);
-        Ok(result)
+        Ok((points, mesh, matches!(kind, Still::Scene)))
     });
     read.transpose()
 }

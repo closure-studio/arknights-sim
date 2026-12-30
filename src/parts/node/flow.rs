@@ -11,55 +11,45 @@ use crate::read::Rule::{Abilities, Data};
 use crate::read::{Object, Result, Unused};
 use std::sync::Arc;
 
-/// AlwaysNext 32E2C0C.
+/// AlwaysNext 32E2C0C, IfNot 32E3D50 and Empty 31D36BC differ only in their gate.
 #[derive(Debug)]
-pub(crate) struct AlwaysNext;
+pub(crate) enum Pass {
+    AlwaysNext,
+    IfNot,
+    Empty,
+}
 
 pub(in crate::parts) fn always_next(
     _: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    Ok(Box::new(AlwaysNext))
+    Ok(Box::new(Pass::AlwaysNext))
 }
 
-impl ActionNode for AlwaysNext {
-    fn allowed_source(&self) -> SourceType {
-        ALL
-    }
-    /// 32E2BA8.
-    fn execute_condition(&self) -> ExecuteCondition {
-        ExecuteCondition::Always
-    }
-    fn execute(
-        &self,
-        _: &mut BattleController,
-        _: NodeRef<'_>,
-        _: Option<&BoardRef>,
-        _: SourceType,
-        _: &mut Snapshot,
-    ) -> bool {
-        true
-    }
+pub(in crate::parts) fn empty(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Pass::Empty))
 }
-
-/// IfNot 32E3D50.
-#[derive(Debug)]
-struct IfNot;
 
 pub(in crate::parts) fn if_not(
     _: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    Ok(Box::new(IfNot))
+    Ok(Box::new(Pass::IfNot))
 }
 
-impl ActionNode for IfNot {
+impl ActionNode for Pass {
     fn allowed_source(&self) -> SourceType {
         ALL
     }
-    /// 32E3CE8.
     fn execute_condition(&self) -> ExecuteCondition {
-        ExecuteCondition::PreviousFailed
+        match self {
+            Self::AlwaysNext => ExecuteCondition::Always, // 32E2BA8
+            Self::IfNot => ExecuteCondition::PreviousFailed, // 32E3CE8
+            Self::Empty => ExecuteCondition::PreviousSucceed, // 315CA60
+        }
     }
     fn execute(
         &self,

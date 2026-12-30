@@ -268,6 +268,7 @@ impl Animations {
                     || row.looping
                     || row.speed != 1.
                     || face.invalid.is_some()
+                    || face.duration? == 0.
                     || !target.mounts.keys().eq(face.mounts.keys())
                     || face.mounts.values().any(Option::is_none)
                     || mounts.iter().filter(matches).count() != face.mounts.len()
@@ -371,15 +372,23 @@ impl Animations {
                         .all(|&(t, marker)| !silent && marker == Marker::Attack && t <= duration)
                 })
         };
+        for face in &intro[..faces] {
+            if !valid(face, self.local_spine) || face.duration? == 0. {
+                return None;
+            }
+        }
         let targets = if front && absent(&target[1]) {
             1
         } else {
             count
         };
-        if !intro[..faces].iter().all(|f| valid(f, self.local_spine))
-            || !target[..targets].iter().all(|f| valid(f, looping))
-        {
-            return None;
+        for face in &target[..targets] {
+            // 93FB29C/368: the previous clip times the handoff, not the queued pose.
+            if !valid(face, looping)
+                || (face.duration? == 0. && (count != 1 || looping || !face.events.is_empty()))
+            {
+                return None;
+            }
         }
         // A turn may skip the intro. A guarded front must still have every target mount.
         if (!looping || front || count == 1)
@@ -402,7 +411,7 @@ impl Animations {
             && [from, via, to].iter().all(|key| {
                 self.clips.get(*key).is_some_and(|faces| {
                     let f = &faces[0];
-                    f.duration.is_some()
+                    f.duration.is_some_and(|t| t > 0.)
                         && f.invalid.is_none()
                         && !f.mounts.is_empty()
                         && f.mounts.values().all(Option::is_some)
@@ -534,6 +543,11 @@ impl Animations {
                 continue;
             };
             found = true;
+            f.check(
+                duration > 0.,
+                "duration",
+                Data("require a single positive finite duration per face"),
+            );
             f.check(
                 face.events.iter().all(|(t, _)| *t <= duration),
                 "events",
@@ -708,10 +722,10 @@ impl Animations {
             };
             let time = plain(file, &row[1]).bits().ok().map(f32::from_bits);
             let time = time.filter(|t| t.is_finite() && *t >= 0.);
-            if clip.duration.is_some() || time.is_none_or(|t| t == 0.) {
+            if clip.duration.is_some() || time.is_none() {
                 clip.invalid = Some((
                     "duration",
-                    Data("require a single positive finite duration per face"),
+                    Data("require a single finite nonnegative duration per face"),
                 ));
             }
             // 26B24FC–2510: FindAnimation makes even a zero-length pose playable, not a timer.
@@ -871,6 +885,29 @@ fn track(file: &Path, m: &Value) -> Option<Track> {
     let scale = channels(&mut data, frames)?;
     data.is_empty()
         .then(|| Track::baked(interval, pos, rotation, scale))
+}
+
+#[test]
+fn uashld_can_queue_a_silent_pose_but_cannot_time_the_intro_with_it() {
+    let a = &shipped::LEVEL_INPUTS
+        .fighter("enemy_10124_uashld")
+        .animations;
+    Faults::read(|f| {
+        a.check_mixes(f, a.rows.keys().map(String::as_str));
+        Ok(())
+    })
+    .unwrap();
+    let mut edge = Mix {
+        pair: [Some("Move_Loop".into()), Some("Default".into())],
+        between: Some("Move_End".into()),
+        down: None,
+    };
+    assert_eq!(a.face("Default", 0).unwrap().duration, Some(0.));
+    assert!(a.transition(&edge).is_some());
+    edge.pair[1] = Some("Idle".into());
+    assert!(a.transition(&edge).is_some());
+    edge.between = Some("Default".into());
+    assert!(a.transition(&edge).is_none());
 }
 
 #[test]
