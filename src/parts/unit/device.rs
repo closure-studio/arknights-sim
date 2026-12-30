@@ -146,6 +146,9 @@ impl UnitClass for Trap {
     fn recycle_delay(&self, b: &B, id: I) -> f32 {
         self.delay.unwrap_or_else(|| self.base.recycle_delay(b, id))
     }
+    fn always_block_free(&self, _: &B, _: I) -> bool {
+        self.free
+    }
     fn block_radius_square(&self, _: &B, _: I) -> f32 {
         self.radius
     }

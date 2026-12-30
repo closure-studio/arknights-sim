@@ -167,11 +167,13 @@ impl UnitClass for CharacterClass {
             return;
         }
         Self::update_tile_height(battle, id);
-        // 2B68DA4-CC follow the flags, not the state.
-        if battle.unit(id).blocks_none() {
-            battle.clear_blockees(id);
+        // 2B68D94–E30: only regular block updates skip always-free traps.
+        if !battle.always_block_free(id) {
+            if battle.unit(id).blocks_none() {
+                battle.clear_blockees(id);
+            }
+            battle.tick_block(id);
         }
-        battle.tick_block(id);
         battle.tick_skill(id, dt);
     }
 

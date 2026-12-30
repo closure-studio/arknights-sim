@@ -381,8 +381,9 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
             half_turn: Fp::default(),
         });
     }
-    let single = turning(h).filter(|c| c.name == ANIMATORS[0]);
-    if let Some(animator) = single {
+    // 26AFBF8: MultiSpineAnimator also ignores vertical direction changes.
+    let single = turning(h).filter(|c| c.name == ANIMATORS[0] || c.name == ANIMATORS[3]);
+    if let Some(animator) = single.filter(|c| c.name == ANIMATORS[0]) {
         let flags = &[("_neverImmediatelyFaceSwitcher", 0)];
         animator.data.flags(f, Abilities, flags);
     }
@@ -413,7 +414,7 @@ pub(super) const RESTS: Rule = Abilities("require no rotation, or one too small 
 /// have left of a rounded one.
 pub(super) fn rests([x, y, z, w]: [u32; 4]) -> bool {
     let [x, y, z, w] = [x, y, z, w].map(f32::from_bits);
-    [x, w] == [0., 1.] && y.abs() < 1e-7 && z.abs() < 1e-7
+    w == 1. && x.abs() < 1e-7 && y.abs() < 1e-7 && z.abs() < 1e-7
 }
 
 /// BuildCondition is evaluated against the current tile at deployment, not at replay decode.
@@ -2068,13 +2069,8 @@ fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
     let key = "trap_186_cnvfwks";
     let p = &*shipped::LEVEL_INPUTS;
     let unit = p.fighter(key);
-    assert!(
-        unit.invalid
-            .iter()
-            .all(|(field, _)| field.ends_with(" m_LocalRotation")),
-        "{:?}",
-        unit.invalid
-    );
+    assert!(unit.invalid.is_empty(), "{:?}", unit.invalid);
+    assert!(unit.facing.as_ref().unwrap().as_ref().unwrap().single);
     assert_eq!(unit.animations.duration("Idle"), Some(1.));
     assert_eq!(unit.skeletons.len(), 1);
     assert_eq!(unit.skeletons[0].asset, 2888383763309173890);
@@ -2085,13 +2081,7 @@ fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
     shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
         next.graphic(h, false, p, None);
     });
-    assert!(
-        next.invalid
-            .iter()
-            .all(|(field, _)| field.ends_with(" m_LocalRotation")),
-        "{:?}",
-        next.invalid
-    );
+    assert!(next.invalid.is_empty(), "{:?}", next.invalid);
     assert_eq!(next.skeletons[0].asset, -1202900908785459464);
 }
 

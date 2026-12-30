@@ -64,7 +64,7 @@ pub(crate) struct Body {
     pub graphic: Option<Graphic>,
     /// The mount points that hang on another node than the skeleton, each with the nodes above it.
     pub elsewhere: Vec<(MountKind, Graphic)>,
-    /// SingleSpineAnimator ignores vertical facing, including on tokens and traps.
+    /// SingleSpineAnimator and MultiSpineAnimator ignore vertical facing.
     pub single: bool,
     /// Half of `_switchTime`, the time a turn takes.
     pub half_turn: Fp,
