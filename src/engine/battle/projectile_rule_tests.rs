@@ -626,6 +626,35 @@ fn whoever_leaves_loses_the_record_or_only_the_buffs_of_a_hit_that_failed() {
 }
 
 #[test]
+fn a_loaded_circle_touches_the_border_at_its_offset_not_its_query_center() {
+    let shipped = crate::stage::prefab::shipped::Shipped::open();
+    let shot = shipped.projectile("projectile_chr_rdoc_s2_logic").unwrap();
+    let (mut b, a, _) = field(shot.clone());
+    let top = b.game().unwrap().stage().map.height as f32 - 0.5;
+    let id = b
+        .launch(Launch {
+            data: &shot,
+            from: Origin::Ability(a),
+            start: Aim::Fixed([2., top - 0.1, 0.]),
+            target: Aim::Fixed([2., top + 2., 0.]),
+        })
+        .unwrap();
+    let range = b.grid_range(&b.shot(id).ranges[0].1);
+    assert_eq!(
+        range.projected(0).next(),
+        Some(Shape::Circle {
+            center: (0., 0.),
+            radius: 0.2,
+        })
+    );
+    b.enter_contacts();
+    assert!(!b.shot(id).stopped);
+    b.shot_mut(id).position[1] = top + 0.1;
+    b.enter_contacts();
+    assert!(b.shot(id).stopped);
+}
+
+#[test]
 fn a_collider_hits_whom_it_enters_and_ends_at_the_border() {
     let scene = |passes| {
         let contact = Hit {

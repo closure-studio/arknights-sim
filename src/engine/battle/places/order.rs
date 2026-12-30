@@ -39,6 +39,15 @@ pub(super) struct Proxy {
 }
 
 impl Proxy {
+    // 2A9BC6C: a range resizes the shot's existing circle, not its serialized offset.
+    fn shot_shape(self, shape: Shape) -> Shape {
+        match (self.shape, shape) {
+            (Shape::Circle { center, .. }, Shape::Circle { radius, .. }) => {
+                Shape::Circle { center, radius }
+            }
+            _ => shape,
+        }
+    }
     fn center(&self) -> Vec2 {
         let (x, y) = match self.shape {
             Shape::Circle { center, .. } | Shape::Box { center, .. } => center,
@@ -293,6 +302,12 @@ impl Order {
             leaf.moved = true;
         }
     }
+    pub fn put_shot_shape(&mut self, i: usize, mut proxy: Proxy) {
+        if self.seen(i) {
+            proxy.shape = self.leaves[i].proxy.unwrap().shot_shape(proxy.shape);
+        }
+        self.put(i, proxy);
+    }
     pub fn watch(&mut self, i: usize, mut proxy: Proxy, owner: Toucher, index: u32) {
         if self.seen(i) {
             let known = self.leaves[i].proxy.unwrap();
@@ -302,7 +317,10 @@ impl Order {
                 proxy.body = known.body;
             }
         }
-        self.put(i, proxy);
+        match owner {
+            Toucher::Part(_) => self.put_shot_shape(i, proxy),
+            Toucher::Aura(..) => self.put(i, proxy),
+        }
         self.leaves[i].listeners.push((owner, index));
     }
     /// One more listener to a collider that lies in this step already.
@@ -400,11 +418,13 @@ impl Order {
         }
     }
     // 2AB0370/384: size and offset setters rebuild the fixture before the next query.
-    pub fn reshape(&mut self, i: usize, shape: Shape) {
+    pub fn reshape(&mut self, i: usize, shape: Shape, shot: bool) {
         let Some(old) = self.leaves.get(i).and_then(|l| l.proxy) else {
             return;
         };
-        let changed = match (old.shape, shape.tilted(old.pose.tilt)) {
+        let shape = shape.tilted(old.pose.tilt);
+        let shape = if shot { old.shot_shape(shape) } else { shape };
+        let changed = match (old.shape, shape) {
             // 579E60, 56FB58 and 56E2E0 use different thresholds.
             (Shape::Box { center: a, size: s }, Shape::Box { center: b, size: t }) => {
                 !within(a, b, EPS) || !within(s, t, EPS)
