@@ -2,7 +2,9 @@
 use super::{ABILITY, MODE, Site, one_of, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{Arg, BattleController, Forces, Fp, Reason, UnitEvent, ability::Channel};
+use crate::engine::{
+    Arg, BattleController, Forces, Fp, InstanceId, Reason, UnitEvent, ability::Channel,
+};
 use crate::entity::{AbilityRef, BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
 use crate::read::Rule::{Abilities, Data};
@@ -664,8 +666,19 @@ impl ActionNode for SwitchMode {
 
 #[derive(Debug)]
 enum Selection {
-    Count { floor: f32, key: String },
-    Cast { check: bool, fail_empty: bool },
+    Count {
+        floor: f32,
+        key: String,
+    },
+    Cast {
+        check: bool,
+        fail_empty: bool,
+    },
+    Merge {
+        check: bool,
+        ready: bool,
+        direct: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -698,8 +711,24 @@ pub(in crate::parts) fn trigger_selected(
     with_selector(v, action)
 }
 
+/// TriggerAbilityUseSelectorMergeBB 3303FF4.
+pub(in crate::parts) fn trigger_selected_merge(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let action = Selection::Merge {
+        check: v.bool("_checkSrcCastable")?,
+        ready: v.bool("_checkAbilityIsReady")?,
+        direct: v.bool("_castDirectly")?,
+    };
+    with_selector(v, action)
+}
+
 fn with_selector(v: &mut Object<'_>, action: Selection) -> Result<Box<dyn ActionNode>> {
-    let exclude = if v.bool("_excludeTarget")? {
+    let exclude = if matches!(action, Selection::Merge { direct: true, .. }) {
+        v.ignore(Unused::Native, &["_excludeTarget", "_excludeTargetType"]);
+        None
+    } else if v.bool("_excludeTarget")? {
         Some(target(v, "_excludeTargetType")?)
     } else {
         v.ignore(Unused::Native, &["_excludeTargetType"]);
@@ -708,7 +737,11 @@ fn with_selector(v: &mut Object<'_>, action: Selection) -> Result<Box<dyn Action
     Ok(Box::new(WithSelector {
         from: target(v, "_sourceType")?,
         at: target(v, "_targetType")?,
-        name: v.string("_abilityName")?.into(),
+        name: if matches!(action, Selection::Merge { .. }) {
+            v.word("_abilityName")?.unwrap_or_default()
+        } else {
+            v.string("_abilityName")?.into()
+        },
         exclude,
         action,
     }))
@@ -729,6 +762,22 @@ impl ActionNode for WithSelector {
         else {
             return false;
         };
+        if let Selection::Merge { check, .. } = self.action {
+            use crate::entity::Flag;
+            let Some(unit) = b.any_unit(from) else {
+                return false;
+            };
+            // Entity.inAbnormalState 27B5DB0 includes silence but not disarm.
+            if check
+                && (unit.has(Flag::Silenced)
+                    || unit.stunned()
+                    || unit.has(Flag::Frozen)
+                    || unit.has(Flag::Levitate)
+                    || unit.has(Flag::Doze))
+            {
+                return false;
+            }
+        }
         if matches!(self.action, Selection::Cast { check: true, .. }) && !b.unit(from).can_attack()
         {
             return false;
@@ -741,6 +790,16 @@ impl ActionNode for WithSelector {
         let Some(ability) = b.named_ability(from, name) else {
             return false;
         };
+        let minimum = match &self.action {
+            Selection::Count { key, floor } => Some(bb.number(key).unwrap_or(*floor)),
+            Selection::Merge { .. } => {
+                // 3304240: assign the full board before testing the selector or readiness.
+                let destination = b.ability(&ability).board.clone();
+                b.extend_board(&destination, &bb.clone());
+                None
+            }
+            Selection::Cast { .. } => None,
+        };
         let Some(selector) = b.ability_selector(&ability) else {
             return matches!(
                 self.action,
@@ -750,10 +809,16 @@ impl ActionNode for WithSelector {
                 }
             );
         };
-        let minimum = match &self.action {
-            Selection::Count { key, floor } => Some(bb.number(key).unwrap_or(*floor)),
-            Selection::Cast { .. } => None,
-        };
+        if let Selection::Merge { ready, direct, .. } = self.action {
+            if ready && !b.ready(&ability) {
+                return false;
+            }
+            if direct {
+                // 330433C: slot 35 is CastToTarget even on this path.
+                b.cast_on(&ability, Some(at), None, true);
+                return true;
+            }
+        }
         if let Some(exclude) = self.exclude {
             if !b.selector(&selector).class.can_exclude() {
                 return false;
@@ -781,10 +846,11 @@ impl ActionNode for WithSelector {
             }
             any || matches!(
                 self.action,
-                Selection::Cast {
-                    fail_empty: false,
-                    ..
-                }
+                Selection::Merge { .. }
+                    | Selection::Cast {
+                        fail_empty: false,
+                        ..
+                    }
             )
         };
         if self.exclude.is_some() {
@@ -1382,6 +1448,83 @@ pub(in crate::parts) fn trigger_ability(
     }))
 }
 
+/// TryFindFirstAttachedAbility 27BA408.
+fn attached(
+    b: &BattleController,
+    owner: InstanceId,
+    name: &str,
+    active: bool,
+) -> Option<AbilityRef> {
+    if !active {
+        return b.named_ability(owner, name);
+    }
+    b.unit(owner)
+        .attached
+        .iter()
+        .find(|a| {
+            let a = b.ability(a);
+            a.meta.name.as_ref() == name && b.coroutine_host_active(a.host)
+        })
+        .cloned()
+}
+
+#[derive(Debug)]
+struct QueueTile {
+    tile: ActionTargetType,
+    owner: ActionTargetType,
+    name: String,
+    active: bool,
+    ignore_range: bool,
+}
+
+pub(in crate::parts) fn queue_tile(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(QueueTile {
+        tile: target(n, "_tileTargetType")?,
+        owner: target(n, "_selectorOwnerType")?,
+        name: n.word("_abilityName")?.unwrap_or_default(),
+        active: n.bool("_useFirstActiveAbility")?,
+        ignore_range: n.bool("_ignoreRangeCheck")?,
+    }))
+}
+
+impl ActionNode for QueueTile {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// NecromancerAssignTargetTileToSelector 3362C50.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = b.action_target(s, self.tile) else {
+            return false;
+        };
+        let Some(owner) = b.action_target(s, self.owner) else {
+            return false;
+        };
+        let Some(tile) = b.root_tile(target) else {
+            return false;
+        };
+        let name = b.board(board).text(ABILITY).unwrap_or(&self.name);
+        if name.is_empty() {
+            return false;
+        }
+        let Some(ability) = attached(b, owner, name, self.active) else {
+            return true; // 3362E38: unlike a missing selector, a missing ability succeeds.
+        };
+        b.ability_selector(&ability).is_some_and(|sel| {
+            crate::parts::target::tile::necromancer::push(b, &sel, tile, self.ignore_range)
+        })
+    }
+}
+
 impl ActionNode for TriggerAbility {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -1428,20 +1571,7 @@ impl ActionNode for TriggerAbility {
         } else {
             owner
         };
-        let named = if self.active {
-            battle
-                .unit(owner)
-                .attached
-                .iter()
-                .find(|a| {
-                    let a = battle.ability(a);
-                    a.meta.name.as_ref() == name && battle.coroutine_host_active(a.host)
-                })
-                .cloned()
-        } else {
-            battle.named_ability(owner, name)
-        };
-        let Some(ability) = named else {
+        let Some(ability) = attached(battle, owner, name, self.active) else {
             return false;
         };
         if self.waits && battle.ability(&ability).cast.active {

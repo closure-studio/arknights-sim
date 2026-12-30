@@ -116,6 +116,51 @@ fn crab(skill: i32) -> (Battle, InstanceId, InstanceId, Snapshot) {
 }
 
 #[test]
+fn a6_necras_counts_only_the_sources_linked_non_predefined_tokens() {
+    let list = node("necras_t_1", "AssignTokenCntToBB", "_useTargetHost");
+    let (mut b, _, token, mut s) = crab(0);
+    let board = b.boards.insert(Blackboard::default());
+    for (predefined, expected) in [(false, 1.), (true, 0.)] {
+        b.character_mut(token).predefined = predefined;
+        assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert_eq!(
+            b.board(Some(&board)).number("current_token_cnt"),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn a6_dorothy_token_triggers_the_hosts_attack_stack_only_while_linked() {
+    let list = node(
+        "doroth_token[withdraw]",
+        "TriggerHostsBuffsByKeys",
+        "_isEnemy",
+    );
+    let (mut b, host, how) = deploy("char_4048_doroth", 1);
+    let card = b.token_card(host).unwrap();
+    let SpawnResult::Succeeded(Some(token)) =
+        b.spawn_card(card, GridPosition { row: 3, col: 4 }, 1, how)
+    else {
+        panic!("mine did not deploy");
+    };
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, token, host));
+    let has_stack = |b: &Battle| {
+        b.enabled_buffs(host, "doroth_t_2[atk]", By::Anyone)
+            .next()
+            .is_some()
+    };
+    assert!(!has_stack(&b));
+    let mut unlinked = b.clone();
+    unlinked.character_mut(token).card_uid = u32::MAX;
+    assert!(!unlinked.run_actions(&list, None, BUFF, &mut s));
+    assert!(!has_stack(&unlinked));
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert!(has_stack(&b));
+}
+
+#[test]
 fn a4_bstalk_heal_token_rejects_reentry_from_the_modifier_not_the_event_target() {
     let list = node("bstalk_s_1", "HealToken", "_ignoreHealFree");
     let (mut b, owner, token, mut s) = crab(0);

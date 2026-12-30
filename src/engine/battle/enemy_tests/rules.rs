@@ -732,6 +732,74 @@ fn an_enemy_finds_its_host_and_a_host_first_those_on_its_side() {
     assert_eq!(b.hosts_of(ids[1]), []);
 }
 
+/// 3259E88: the aura writes the counter, but only an enemy hit resets the executing board.
+#[test]
+fn ristar_records_the_aura_the_attacker_or_the_flight() {
+    use super::super::node_tests::shipped_act;
+    use super::super::projectile_tests::arrow;
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+
+    let mut run = load("main_01-01", &[(SPOT, 1, (3, 5), 1)]);
+    let own = template(&run, HOUND);
+    turn_into(&mut run, own, "enemy_1334_ristar");
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().count() >= 2);
+    run_for(&mut b, 2);
+    let spot = b.operators().next().unwrap().0;
+    let (id, other) = {
+        let mut enemies = b.enemies().map(|(id, _)| id);
+        (enemies.next().unwrap(), enemies.next().unwrap())
+    };
+    b.set_position(id, (4., 3.));
+    b.set_position(other, (4., 4.));
+    let aura = shipped_act("enemy_cbsisy_move_ristar", "RistarRecordDirection");
+    let mut s = Snapshot {
+        source: Some(spot),
+        target: Some(id),
+        ..b.snapshot()
+    };
+    assert!(!run_as(&mut b, &[aura.clone()], BUFF, &mut s));
+    let key = "enemy_ristar_hit_counter";
+    let hit = shipped_act(key, "RistarRecordDirection").with("hit_count", 3.);
+    let event = BuffEvent::BuffTrigger;
+    let counter = with(buff(key, &[]), &[(event, vec![hit])]);
+    let f = b.bring(id, None, counter).unwrap();
+    let check = |b: &BattleController| {
+        let board = b.board(b.unit(id).buffs.board(f.uid));
+        (board.int("ally_source_direction"), board.int("hit_count"))
+    };
+    assert!(run_as(&mut b, &[aura], BUFF, &mut s));
+    assert_eq!(check(&b), (Some(3), Some(3)));
+    let record = |b: &mut BattleController, source, shot: Option<InstanceId>| {
+        let from = ObjectPtr::new(b, source);
+        let projectile = shot.map(|p| ObjectPtr::new(b, p));
+        b.within(
+            |top| {
+                top.modifier.source = Some(from);
+                top.projectile = projectile;
+            },
+            |b| b.run_buff(event, f),
+        );
+        check(b)
+    };
+    b.unit_mut(spot).direction = 1;
+    assert_eq!(record(&mut b, spot, None), (Some(1), Some(3)));
+    b.unit_mut(id).own.get_mut::<Hits>().count = 3;
+    assert_eq!(record(&mut b, other, None), (Some(2), Some(0)));
+    assert_eq!(b.unit(id).own.get::<Hits>().count, 0);
+    let shot = b
+        .launch(Launch {
+            data: &arrow("test", 1., 5.),
+            from: Origin::Unit(other, b.channel(spot, Channel::Attack).unwrap()),
+            start: Aim::Fixed([5., 2., 0.]),
+            target: Aim::Fixed([5., 5., 0.]),
+        })
+        .unwrap();
+    b.shot_mut(shot).position = [5., 3., 0.];
+    assert_eq!(record(&mut b, other, Some(shot)), (Some(0), Some(0)));
+}
+
 /// 2BA4828, 2BA4730, 2BA4714: damage only reads the count of the hits, and only in the modes for that. The first
 /// reading finds the buff that a later push fills.
 #[test]

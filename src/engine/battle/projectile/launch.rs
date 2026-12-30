@@ -212,7 +212,7 @@ impl BattleController {
                 forced: false,
                 count: 0,
                 hits: Vec::new(),
-                position: [0.; 3],
+                position: [x, y, z].map(round4),
                 facing: (1., 0.),
                 tilt: 1.,
                 host,
@@ -224,9 +224,6 @@ impl BattleController {
                 eliminatable: false,
             },
         );
-        // 29E3F3C: Entity.Init takes its position from the start, not the source.
-        let shot = self.shot_mut(id);
-        shot.position = [shot.start_at.0, shot.start_at.1, z].map(round4);
         self.record(Event::Launch {
             uid,
             source: source.cached_uid(),
