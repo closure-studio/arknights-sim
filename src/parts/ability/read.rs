@@ -697,10 +697,29 @@ pub(in crate::parts) fn charge_group(r: &mut Row<'_>) -> Result<Class> {
         attach: r.truth("_attachAndDetach")?,
     }))
 }
+pub(in crate::parts) fn ex_charge_group(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_abilities")?;
+    Ok(Arc::new(charge::ExGroup))
+}
+pub(in crate::parts) fn ex_charge_reactor(r: &mut Row<'_>) -> Result<Class> {
+    let key = r.text("_exProjectileKey")?;
+    let extra = charge::ExtraShot {
+        shot: r.projectile("_exProjectileKey", &key)?,
+        points: r.mounts("_exMounts")?,
+        max: r.whole("_maxExChargeTimes")?,
+        check: r.validator("_targetValidator")?,
+        force: r.truth("_forceExCharge")?,
+        refresh: r.truth("_refreshBlackboardOnAttached")?,
+    };
+    reactor(r, Some(extra))
+}
 pub(in crate::parts) fn charge_reactor(r: &mut Row<'_>) -> Result<Class> {
+    reactor(r, None)
+}
+fn reactor(r: &mut Row<'_>, extra: Option<charge::ExtraShot>) -> Result<Class> {
     let points = r.mounts("_mountPointForProjectiles")?;
     Ok(Arc::new(charge::Reactor {
-        base: shooter(r, Ok(charge::Stored(points)))?,
+        base: shooter(r, Ok(charge::Stored { points, extra }))?,
         max: r.whole("_maxChargeTimes")?,
     }))
 }

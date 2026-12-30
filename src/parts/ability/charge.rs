@@ -4,9 +4,13 @@ use super::hit::original_scale;
 use super::ranged::{Ranged, RangedKind, Shooting, track};
 use crate::engine::ability::AbilityClass;
 use crate::engine::projectile::{Launch, Origin};
-use crate::engine::{BattleController as Battle, Fp, InstanceId, Routine, wait_for_fixed_seconds};
+use crate::engine::{
+    BattleController as Battle, Fp, InstanceId, ObjectPtr, Routine, Validator,
+    wait_for_fixed_seconds,
+};
 use crate::entity::{
-    AbilityEvent, AbilityRef, Aim, Assignment, Effects, FinishReason, Finished, MountKind, States,
+    AbilityEvent, AbilityRef, Aim, Assignment, Effects, FinishReason, Finished, MountKind,
+    ProjectileData, States,
 };
 use std::sync::Arc;
 
@@ -17,6 +21,68 @@ struct Counter {
     charging: bool,
     group: Option<AbilityRef>,
     active: Option<AbilityRef>,
+    extra: Option<Extra>,
+}
+#[derive(Clone, Default)]
+struct Extra {
+    times: i32,
+    max: i32,
+    sync: Option<AbilityRef>,
+    target: Option<ObjectPtr>,
+}
+#[derive(Clone, Copy, Default)]
+struct Saved(i32, i32);
+
+#[derive(Debug)]
+pub(super) struct ExGroup;
+impl AbilityClass for ExGroup {
+    fn init_state(&self, own: &mut States) {
+        own.add(Saved::default());
+    }
+    fn ready(&self, _: &Battle, _: &AbilityRef) -> bool {
+        true
+    }
+    fn cooldown(&self, _: &Battle, _: &AbilityRef) -> Fp {
+        Fp::from(0)
+    }
+    // 30608E8: this group only synchronizes on detach/attach, not on each charge.
+    fn set_data(&self, b: &mut Battle, a: &AbilityRef, id: InstanceId, data: &Assignment) {
+        b.common_set_ability_data(a, id, data);
+        *b.ability_mut(a).own.get_mut::<Saved>() = Saved::default();
+        for child in children(b, a) {
+            b.give_ability(&child, id, data);
+            counter_mut(b, &child).extra.as_mut().unwrap().sync = Some(a.clone());
+        }
+    }
+    // 30613C8 / 30614B4
+    fn wait_predelay(&self, _: &mut Battle, _: &AbilityRef) -> Routine {
+        wait_for_fixed_seconds(0.)
+    }
+    fn wait_postdelay(&self, _: &mut Battle, _: &AbilityRef) -> Routine {
+        wait_for_fixed_seconds(0.)
+    }
+}
+
+// 3026424: 3055ABC spends one ex shot before touching the ordinary reserve.
+#[allow(
+    dead_code,
+    reason = "called by EbnhlzS2SpawnTokenAbility in the dependent package"
+)]
+pub(super) fn consume_charge_times(b: &mut Battle, a: &AbilityRef) -> bool {
+    let Some(state) = b.ability_mut(a).own.find_mut::<Counter>() else {
+        return false;
+    };
+    let Some(extra) = &mut state.extra else {
+        return false;
+    };
+    if extra.times > 0 {
+        extra.times -= 1;
+    } else if state.times > 0 {
+        state.times -= 1;
+    } else {
+        return false;
+    }
+    true
 }
 fn counter<'a>(b: &'a Battle, a: &AbilityRef) -> &'a Counter {
     b.ability(a).own.get()
@@ -115,9 +181,63 @@ impl AbilityClass for Group {
 }
 
 #[derive(Debug)]
-pub(super) struct Stored(pub Vec<MountKind>);
+pub(super) struct ExtraShot {
+    pub points: Vec<MountKind>,
+    pub shot: Arc<ProjectileData>,
+    pub max: i32,
+    pub force: bool,
+    pub refresh: bool,
+    pub check: Option<Validator>,
+}
+impl ExtraShot {
+    // 3025E58: a missing validator never qualifies a target.
+    fn valid(&self, b: &mut Battle, a: &AbilityRef, id: InstanceId) -> bool {
+        self.check
+            .as_ref()
+            .is_some_and(|v| b.validator_takes(v, a, id, false))
+    }
+    fn limit(&self, b: &Battle, a: &AbilityRef) -> i32 {
+        b.board(Some(&b.ability(a).board))
+            .int("times_2")
+            .unwrap_or(self.max)
+    }
+}
+#[derive(Debug)]
+pub(super) struct Stored {
+    pub points: Vec<MountKind>,
+    pub extra: Option<ExtraShot>,
+}
+// 3022300 / 302603C: both volleys append to the ranged list, including fake projectiles.
+fn volley(
+    b: &mut Battle,
+    a: &AbilityRef,
+    target: Aim,
+    points: &[MountKind],
+    data: &Arc<ProjectileData>,
+    count: fn(&Counter) -> i32,
+) -> bool {
+    if count(counter(b, a)) > points.len() as i32 {
+        return false;
+    }
+    for (i, &mount) in points.iter().enumerate() {
+        if i as i32 >= count(counter(b, a)) {
+            break;
+        }
+        if let Some(id) = b.launch(Launch {
+            data,
+            from: Origin::Ability(a.clone()),
+            start: b.aim_at(b.ability_owner(a), mount),
+            target,
+        }) {
+            track(b, a, id);
+            if let Some(graphic) = b.shot(id).graphic.lock(b) {
+                track(b, a, graphic);
+            }
+        }
+    }
+    true
+}
 impl RangedKind for Stored {
-    // 3022300: all shots enter the ranged list here, not via the single return slot.
     fn create(
         &self,
         b: &mut Battle,
@@ -125,26 +245,18 @@ impl RangedKind for Stored {
         own: &Shooting,
         target: Aim,
     ) -> Option<InstanceId> {
-        if counter(b, a).times > self.0.len() as i32 {
-            return None;
+        if volley(b, a, target, &self.points, &own.shot, |c| c.times) {
+            set_times(b, a, 0);
         }
-        for (i, &mount) in self.0.iter().enumerate() {
-            if i as i32 >= counter(b, a).times {
-                break;
-            }
-            if let Some(id) = b.launch(Launch {
-                data: &own.shot,
-                from: Origin::Ability(a.clone()),
-                start: b.aim_at(b.ability_owner(a), mount),
-                target,
-            }) {
-                track(b, a, id);
-                if let Some(graphic) = b.shot(id).graphic.lock(b) {
-                    track(b, a, graphic);
-                }
-            }
+        let extra = self.extra.as_ref()?;
+        let id = counter(b, a).extra.as_ref()?.target?.lock(b)?;
+        if extra.valid(b, a, id)
+            && volley(b, a, target, &extra.points, &extra.shot, |c| {
+                c.extra.as_ref().unwrap().times
+            })
+        {
+            counter_mut(b, a).extra.as_mut()?.times = 0;
         }
-        set_times(b, a, 0);
         None
     }
 }
@@ -167,8 +279,55 @@ impl AbilityClass for Reactor {
     fn set_data(&self, b: &mut Battle, a: &AbilityRef, id: InstanceId, data: &Assignment) {
         self.base.set_data(b, a, id, data);
         assign(b, a, self.max);
+        // 3025858: validator receives the assignment, capacities use the projected board.
+        if let Some(ex) = &self.base.kind.extra {
+            if let Some(check) = &ex.check {
+                check.set_data(&data.board, &mut b.ability_mut(a).validators);
+            }
+            let mut max = ex.limit(b, a);
+            let state = counter_mut(b, a);
+            if ex.force {
+                max += state.max;
+                state.max = 0;
+            }
+            let extra = state.extra.get_or_insert_default();
+            extra.max = max;
+            extra.times = 0;
+        }
     }
-    // 3022184: never take the parent's callback.
+    // 3025A88: spill each pool's excess into the other, then clamp again.
+    fn attached(&self, b: &mut Battle, a: &AbilityRef) {
+        if let Some(group) = counter(b, a).extra.as_ref().and_then(|e| e.sync.clone()) {
+            let ex = self.base.kind.extra.as_ref().unwrap();
+            if ex.refresh {
+                b.ability_mut(a).board = b.ability(&group).board.clone();
+                counter_mut(b, a).extra.as_mut().unwrap().max = ex.limit(b, a);
+            }
+            let Saved(normal, bonus) = *b.ability(&group).own.get();
+            let state = counter_mut(b, a);
+            let extra = state.extra.as_mut().unwrap();
+            let keep = normal.min(state.max);
+            let keep_ex = bonus.min(extra.max);
+            state.times = (keep + (bonus - keep_ex)).min(state.max);
+            extra.times = (keep_ex + (normal - keep)).min(extra.max);
+        }
+        self.base.attached(b, a);
+    }
+    // 3025C80: the base detach runs before the transfer.
+    fn detached(&self, b: &mut Battle, a: &AbilityRef) {
+        self.base.detached(b, a);
+        let state = counter_mut(b, a);
+        let Some(extra) = &mut state.extra else {
+            return;
+        };
+        if let Some(group) = extra.sync.clone() {
+            let saved = Saved(state.times, extra.times);
+            state.times = 0;
+            extra.times = 0;
+            *b.ability_mut(&group).own.get_mut() = saved;
+        }
+    }
+    // 3022184 / 3025D64: never take the parent's callback.
     fn cast_on(
         &self,
         b: &mut Battle,
@@ -178,7 +337,16 @@ impl AbilityClass for Reactor {
         first: bool,
     ) -> bool {
         let state = counter(b, a);
-        (state.charging || state.times > 0) && self.base.cast_on(b, a, target, None, first)
+        let fire = state.charging
+            || state.times > 0
+            || state.extra.as_ref().is_some_and(|e| e.times > 0)
+                && self
+                    .base
+                    .kind
+                    .extra
+                    .as_ref()
+                    .is_some_and(|ex| target.is_some_and(|id| ex.valid(b, a, id)));
+        fire && self.base.cast_on(b, a, target, None, first)
     }
     // 3023330, 305E920
     fn cast_on_target(
@@ -188,6 +356,11 @@ impl AbilityClass for Reactor {
         target: Option<InstanceId>,
         effects: &Effects,
     ) {
+        // 3026000: keep the actual cast target, not the projectile destination.
+        if self.base.kind.extra.is_some() {
+            counter_mut(b, a).extra.as_mut().unwrap().target =
+                target.map(|id| ObjectPtr::new(b, id));
+        }
         self.base.cast_on_target(b, a, target, effects);
         if let Some(group) = counter(b, a).group.clone() {
             b.behaviours(&group, |b, c, i| c.cast_on_target(b, &group, i, target));
@@ -225,16 +398,11 @@ pub(super) struct Multi {
     pub attach: bool,
     pub keys: [Arc<str>; 3],
 }
-fn store(b: &Battle, a: &AbilityRef) -> AbilityRef {
-    b.own_trait_ability(b.ability_owner(a))
-        .expect("validated charge trait")
-}
-// 302C340, 305EEC0
-fn charging(b: &mut Battle, a: &AbilityRef, value: bool) {
+// 302C340, 305EEC0, 3026774 (the separate ex bit only drives visuals).
+fn charging(b: &mut Battle, a: &AbilityRef, root: &AbilityRef, value: bool) {
     b.ability_mut(a).own.get_mut::<Charging>().0 = value;
-    let root = store(b, a);
-    counter_mut(b, &root).charging = value;
-    if let Some(child) = counter(b, &root).active.clone() {
+    counter_mut(b, root).charging = value;
+    if let Some(child) = counter(b, root).active.clone() {
         counter_mut(b, &child).charging = value;
     }
 }
@@ -253,9 +421,19 @@ fn select(b: &mut Battle, root: &AbilityRef, next: Option<AbilityRef>) {
     counter_mut(b, root).active = next;
 }
 impl Multi {
-    fn reactor(&self, b: &Battle, root: &AbilityRef) -> AbilityRef {
-        self.slot
-            .map_or_else(|| root.clone(), |i| b.ability(root).children[i].0.clone())
+    // 302C288 / 302C4DC: a sync group is not _chargeableGroup. Address its child directly.
+    fn links(&self, b: &Battle, a: &AbilityRef) -> (AbilityRef, AbilityRef) {
+        let root = b
+            .own_trait_ability(b.ability_owner(a))
+            .expect("validated charge trait");
+        let child = self
+            .slot
+            .map_or_else(|| root.clone(), |i| b.ability(&root).children[i].0.clone());
+        if b.ability(&root).own.find::<Saved>().is_some() {
+            (child.clone(), child)
+        } else {
+            (root, child)
+        }
     }
 }
 impl AbilityClass for Multi {
@@ -269,33 +447,32 @@ impl AbilityClass for Multi {
     // 302BF84, 302C05C
     fn attached(&self, b: &mut Battle, a: &AbilityRef) {
         self.base.attached(b, a);
-        let root = store(b, a);
-        let child = self.reactor(b, &root);
+        let (root, child) = self.links(b, a);
         if self.attach {
             b.attach_ability(&child, b.ability_owner(a), false);
         }
         b.charge_scale(&child, original_scale(b, a));
-        if self.slot.is_some() {
+        if child != root {
             select(b, &root, Some(child));
         }
     }
     fn detached(&self, b: &mut Battle, a: &AbilityRef) {
         self.base.detached(b, a);
-        let root = store(b, a);
-        let child = self.reactor(b, &root);
+        let (root, child) = self.links(b, a);
         b.interrupt_ability(&child);
         b.charge_scale(&child, None);
         if self.attach {
             b.detach_ability(&child);
         }
-        if self.slot.is_some() {
+        if child != root {
             select(b, &root, None);
         }
     }
     // 302D654, 302C420, 305ECFC, 3022960
     fn always_trigger(&self, b: &Battle, a: &AbilityRef) -> bool {
-        let state = counter(b, &store(b, a));
-        state.times < state.max
+        // 3026828
+        let state = counter(b, &self.links(b, a).0);
+        state.times < state.max || state.extra.as_ref().is_some_and(|e| e.times < e.max)
     }
     // 302C150
     fn cast_on(
@@ -306,13 +483,13 @@ impl AbilityClass for Multi {
         once: Option<Finished>,
         first: bool,
     ) -> bool {
-        charging(b, a, false);
-        let root = store(b, a);
+        let (root, _) = self.links(b, a);
+        charging(b, a, &root, false);
         if target.is_none() && b.ready(a) {
             if !self.always_trigger(b, a) {
                 return false;
             }
-            charging(b, a, true);
+            charging(b, a, &root, true);
             target = b.ability(a).owner.lock(b);
             event(b, &root, AbilityEvent::CastStart);
         } else {
@@ -329,19 +506,25 @@ impl AbilityClass for Multi {
         effects: &Effects,
     ) {
         if b.ability(a).own.get::<Charging>().0 {
-            let root = store(b, a);
+            let (root, _) = self.links(b, a);
             event(b, &root, AbilityEvent::SpellOn);
-            counter_mut(b, &root).times += 1;
+            // 30266CC: fill ordinary shots first.
+            let state = counter_mut(b, &root);
+            if let Some(extra) = state.extra.as_mut().filter(|_| state.times >= state.max) {
+                extra.times += 1;
+            } else {
+                state.times += 1;
+            }
         }
         self.base.cast_on_target(b, a, target, effects);
     }
     // 302CE6C, 305E78C, 3022ADC
     fn cast_end(&self, b: &mut Battle, a: &AbilityRef, reason: FinishReason) {
         self.base.cast_end(b, a, reason);
+        let (root, _) = self.links(b, a);
         if b.ability(a).own.get::<Charging>().0 {
-            charging(b, a, false);
+            charging(b, a, &root, false);
         } else {
-            let root = store(b, a);
             b.finish_cast(&root, reason, false);
             if let Some(child) = counter(b, &root).active.clone() {
                 b.finish_cast(&child, reason, false);

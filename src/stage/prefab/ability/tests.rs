@@ -79,6 +79,16 @@ fn shipped_component_readers() {
             -622562832898567667,
         ),
         (
+            "AbilityExChargeGroup",
+            "char_4110_delphn",
+            2416990502198958835,
+        ),
+        (
+            "ExChargeRangedAttack",
+            "char_4110_delphn",
+            6247754941558610675,
+        ),
+        (
             "ChargeRangedAttack",
             "char_297_hamoni",
             -7033500973103558131,
