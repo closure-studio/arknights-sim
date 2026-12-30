@@ -116,6 +116,21 @@ fn crab(skill: i32) -> (Battle, InstanceId, InstanceId, Snapshot) {
 }
 
 #[test]
+fn a6_necras_counts_only_the_sources_linked_non_predefined_tokens() {
+    let list = node("necras_t_1", "AssignTokenCntToBB", "_useTargetHost");
+    let (mut b, _, token, mut s) = crab(0);
+    let board = b.boards.insert(Blackboard::default());
+    for (predefined, expected) in [(false, 1.), (true, 0.)] {
+        b.character_mut(token).predefined = predefined;
+        assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert_eq!(
+            b.board(Some(&board)).number("current_token_cnt"),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn a4_bstalk_heal_token_rejects_reentry_from_the_modifier_not_the_event_target() {
     let list = node("bstalk_s_1", "HealToken", "_ignoreHealFree");
     let (mut b, owner, token, mut s) = crab(0);

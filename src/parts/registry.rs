@@ -559,6 +559,7 @@ nodes! {
     ("FilterByExecuteBlackboardValue",super::node::condition::execute_board),
     ("FilterByBlackboardValue",super::node::condition::board),
     ("FilterByCharacterSharedBlackboard", super::node::condition::shared_board),
+    ("AssignTokenCntToBB", super::node::calculation::token_count),
     ("AssignCurrentBlockNumToBB",super::node::calculation::blocked),
     ("AssignCharacterSkillSpCostToBB",super::node::calculation::sp_cost),
     ("CheckRemainTime",super::node::condition::remain_time),
@@ -912,6 +913,7 @@ nodes! {
     ("UpdateAbilityCoolDown", super::node::unit::cooldown),
     ("InterruptAbility", super::node::unit::interrupt),
     ("InterruptEnemyAbility", super::node::unit::interrupt_enemy),
+    ("NecromancerAssignTargetTileToSelector", super::node::unit::queue_tile),
     ("TriggerAbilityUseSelector", super::node::unit::trigger_selected),
     ("ModifyBoomberangMaxCnt", |v, _| {
         let reset = v.bool("_reset")?;
@@ -1037,6 +1039,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
     ("SelfSelectorInCertainCondition", selector::conditional_self),
+    ("NecromancerQueueTileSelector", tile::necromancer::read),
     ("BobbTileSelector", tile::bobb),
     ("TargetRootTileSelector", tile::target_root),
     ("TileSelector", tile::tiles),
@@ -1056,7 +1059,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "CertainSideSelector",
     "ChainedSelectorWithSelectorGroup", "ChainedSelectorWithTargetFreeUnit", "EddSkillSelector",
     "EmpgrdTalentSelector", "EnemyOnlyBlockedSelector", "Kalts2Selector",
-    "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "NecromancerQueueTileSelector",
+    "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NecromancerUpgradeTokenSelector", "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
     "SecondaryFilterExAdvancedSelector", "SequenceGroupSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
