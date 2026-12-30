@@ -109,6 +109,41 @@ impl ValidatorClass for SkillDuration {
 }
 
 #[derive(Debug)]
+struct GridInFront {
+    include_line: bool,
+    offset: i32,
+}
+
+pub(in crate::parts) fn grid_in_front(f: &mut dyn Fields) -> Result<Validator> {
+    let filter = GridInFront {
+        include_line: f.truth("_includeSameLine")?,
+        offset: f.whole("_offset")?,
+    };
+    options(f, Arc::new(filter))
+}
+
+impl ValidatorClass for GridInFront {
+    // 2B4F744: only the perpendicular axis is limited by _offset.
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        let Some(owner) = owner.filter(|&o| b.is_character(o)) else {
+            return false;
+        };
+        let (a, t) = (b.grid(owner), b.grid(id));
+        let (row, col) = (t.row - a.row, t.col - a.col);
+        let (dy, dx) = crate::stage::map::FOUR[b.unit(owner).direction as usize];
+        let dot = row * dy + col * dx;
+        let lateral = if dx == 0 { col } else { row };
+        (dot > 0 || self.include_line && dot == 0) && lateral.abs() <= self.offset
+    }
+}
+
+#[derive(Debug)]
 struct InAttackRange;
 
 pub(in crate::parts) fn in_attack_range(f: &mut dyn Fields) -> Result<Validator> {
