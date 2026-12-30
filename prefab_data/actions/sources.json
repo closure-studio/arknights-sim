@@ -1458,6 +1458,17 @@
       ],
       "children": []
     },
+    "enemy_dusocr_2_attack_01_trail": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "PauseEffectIfNotMove",
+        "FinishEffectIf",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
     "enemy_dusocr_2_attack_01_trail_Die": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
       "scripts": [
