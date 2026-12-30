@@ -241,8 +241,23 @@ impl BuffKey {
     }
 }
 
+/// Projectile delays share randomTrivial with effects, including those read before the launcher.
+#[derive(Clone, Default)]
+pub(crate) struct DelayChecks {
+    pub delayed: bool,
+    pub unverified: Vec<(PathBuf, String)>,
+}
+
+impl DelayChecks {
+    pub fn merge(&mut self, other: Self) {
+        self.delayed |= other.delayed;
+        self.unverified.extend(other.unverified);
+    }
+}
+
 /// Makes nodes of the raw buff templates.
 pub(crate) struct Templates<'a> {
+    pub delays: DelayChecks,
     /// What reads each class of a node.
     nodes: &'a [(&'static str, NodeReader)],
     /// By name: every one that the squad needs.
@@ -282,6 +297,7 @@ impl<'a> Templates<'a> {
         (data_root, prefabs): (&Path, &'a PrefabData),
     ) -> Self {
         Self {
+            delays: DelayChecks::default(),
             nodes,
             raw,
             buffs,
@@ -298,6 +314,33 @@ impl<'a> Templates<'a> {
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn skipped_effect(&mut self, user: User<'_>, field: &str, key: &str) {
+        let index = self
+            .prefabs
+            .effects
+            .as_ref()
+            .or(self.prefabs.action_effects.as_ref());
+        if !key.is_empty() && !index.is_some_and(|i| i.visual_on_any_unit(key)) {
+            self.delays
+                .unverified
+                .push((user.file.into(), format!("{}.{field} {key}", user.path)));
+        }
+    }
+
+    pub(crate) fn buff_template<'b>(
+        &mut self,
+        data: &'b BuffData,
+        user: User<'_>,
+    ) -> Option<&'b str> {
+        let name = data.template.as_deref()?;
+        if let Some(key) = &data.override_effect {
+            self.skipped_effect(user, &format!("{}.overrideEffectKey", data.key), key);
+        } else if let Some(key) = self.raw.get(name).and_then(|v| v["effectKey"].as_str()) {
+            self.skipped_effect(user, &format!("{name}.effectKey"), key);
+        }
+        Some(name)
     }
 
     pub(crate) fn ability_actions(
@@ -431,6 +474,7 @@ impl<'a> Templates<'a> {
         // A rejected mode may share this loader with a later one. Keep recursive references local
         // until both boards and all their derived templates have passed validation.
         let mut pending = Self {
+            delays: DelayChecks::default(),
             constants: self.constants.clone(),
             launching: self.launching.clone(),
             environments: Default::default(),
@@ -455,7 +499,9 @@ impl<'a> Templates<'a> {
                     .buffs
                     .entry(user, key, &Blackboard::default(), |_, _| ())?;
                 pending.breaks.insert(key.clone(), Arc::clone(&data));
-                let name = data.template.as_deref().expect("one that is read has it");
+                let name = pending
+                    .buff_template(&data, user)
+                    .expect("one that is read has it");
                 every(
                     boards
                         .iter()
@@ -470,6 +516,7 @@ impl<'a> Templates<'a> {
     }
 
     pub(crate) fn merge(&mut self, pending: Templates<'_>) {
+        self.delays.merge(pending.delays);
         self.breaks.extend(pending.breaks);
         self.instances.extend(pending.instances);
         for (key, template) in pending.read {

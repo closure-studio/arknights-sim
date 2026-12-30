@@ -885,6 +885,45 @@ fn a_key_that_nobody_has_read_launches_nothing() {
 }
 
 #[test]
+fn a_delayed_shot_needs_the_earlier_effect_draws_of_the_whole_battle() {
+    let (data, prefabs) = &*DATA;
+    let load = |stage, squad| {
+        let trace = format!("trace 4 test\nstage {stage}\nrun seed=78182649\n{squad}");
+        let header = crate::trace::Trace::parse(&trace).unwrap().header;
+        Run::load(data, stage, prefabs, &header.input)
+    };
+    load(
+        "main_04-02",
+        "member 2147483813 char_102_texas 2 80 0 5 1 7
+member 2147483814 char_476_blkngt 2 80 0 5 0 7
+member 2147483815 char_148_nearl 2 80 0 5 0 7
+member 2147483816 char_108_silent 2 80 50 5 1 7 uniequip_002_silent 3
+member 2147483817 char_129_bluep 2 80 0 5 0 7
+",
+    )
+    .unwrap();
+    let early = "member 2147483814 char_4121_zuole 2 80 0 5 0 7\n";
+    load("main_04-02", early).unwrap();
+    let mixed = format!("{early}member 2147483813 char_102_texas 2 80 0 5 1 7\n");
+    let why = load("main_04-02", &mixed)
+        .err()
+        .expect("an indexed rotation still draws")
+        .to_string();
+    assert!(why.contains("zuole_skill_01_hit_01"), "{why}");
+    load("act35side_07", "").unwrap();
+    let why = load(
+        "act35side_07",
+        "member 2147483813 char_1028_texas2 2 90 0 5 2 7\n",
+    )
+    .err()
+    .expect("the gem's unmodelled effect changes the delay")
+    .to_string();
+    for field in [".json", "overrideEffectKey", "trap_sglink_00"] {
+        assert!(why.contains(field), "{why}");
+    }
+}
+
+#[test]
 fn a_delayed_shot_with_only_visual_effects_draws_once_from_the_replay_stream() {
     let mut own = Shipped::open();
     let key = "projectile_sword_rain";

@@ -448,6 +448,7 @@ impl Loader<'_> {
 /// templates of every buff that they can give, the buffs of the breaks that they can bring about, and the ranges.
 #[derive(Default)]
 pub(super) struct Fighters {
+    delays: crate::parts::node::DelayChecks,
     card_counter: u32,
     environments: std::collections::BTreeSet<String>,
     pub squad: Vec<Result<CharacterData>>,
@@ -909,6 +910,7 @@ pub(super) fn fighters(
         loader.templates.merge(nested.templates);
     }
     let Templates {
+        delays,
         environments,
         read,
         breaks,
@@ -916,6 +918,7 @@ pub(super) fn fighters(
         ..
     } = loader.templates;
     Ok(Fighters {
+        delays,
         card_counter: counter,
         environments,
         squad,
@@ -1255,6 +1258,18 @@ impl Run {
             .chain(std::mem::take(&mut effects.required))
         {
             effects.require_environment(log, data, prefabs, &key)?;
+        }
+        fighters.delays.merge(std::mem::take(&mut effects.delays));
+        if fighters.delays.delayed {
+            for (file, field) in fighters.delays.unverified {
+                log.refuse(
+                    &file,
+                    field,
+                    crate::read::Rule::Projectiles(
+                        "_randomDelayToBorn requires a draw-free effect in effect_index.json",
+                    ),
+                );
+            }
         }
         stage.check_manager_enemies(log, &file)?;
         fighters.templates.extend(stage.effects.templates.clone());

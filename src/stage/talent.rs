@@ -77,6 +77,9 @@ impl Talents {
                 file,
                 path: &path,
             };
+            for (field, key) in &part.effects {
+                templates.skipped_effect(user, field, key);
+            }
             let data = Assignment {
                 board: board.clone(),
                 family: Family::Skill,
@@ -145,7 +148,7 @@ impl Talents {
                 .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
             let mut load = |range: std::ops::Range<usize>| {
                 every(resolved.buffs[range].iter().cloned().map(|data| {
-                    if let Some(name) = data.template.as_deref() {
+                    if let Some(name) = templates.buff_template(&data, user) {
                         templates.read(
                             &[(name, Subject { own: true })],
                             &data.join(&board),
@@ -380,7 +383,7 @@ pub(super) fn talent(
     let grants = every(prefab.grants.iter().map(|requests| {
         every(requests.iter().map(|request| {
             let buff = templates.buffs.resolve(user, request)?;
-            if let Some(name) = buff.template.as_deref() {
+            if let Some(name) = templates.buff_template(&buff, user) {
                 templates.read(
                     &[(name, Subject { own: true })],
                     &buff.join(&t.raw.blackboard),

@@ -1133,7 +1133,10 @@ fn created_template(
     field: &str,
     site: &mut Site<'_, '_>,
 ) -> Result<Arc<BuffData>> {
-    let next = data.template.as_deref().expect("one that is read has it");
+    let next = site
+        .t
+        .buff_template(&data, site.user)
+        .expect("one that is read has it");
     if !site.t.has(next) {
         let field = format!("{field} {next}");
         return Err(node.reject(&field, Data("require a template of this name")));

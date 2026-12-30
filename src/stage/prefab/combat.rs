@@ -1094,6 +1094,13 @@ fn read_mode(
 ) -> Checked<ModeSpec> {
     let h = src.hierarchy;
     let own = &h.components[&h.ids[&mode.path_id]].data;
+    if let Some(t) = src.templates.as_deref_mut() {
+        own.visual_keys(
+            src.user,
+            t,
+            &["_overrideStartEffect", "_overrideDeadEffect"],
+        );
+    }
     // GenerateSignalId 2BC9F10.
     let zero = own.on(f, Abilities, "_includeIndexZero")?;
     let number = match own.on(f, Abilities, "_addIndexToSignalId")? && (index > 0 || zero) {
@@ -1758,6 +1765,15 @@ impl PrefabData {
                 .components
                 .values()
                 .find(|c| c.owner == 0 && c.data.declares("_modes"));
+            if let (Some(c), Some(t)) = (unit, templates.as_deref_mut()) {
+                let user = User {
+                    log,
+                    file: &self.manifest,
+                    path: key,
+                };
+                c.data
+                    .visual_keys(user, t, &["_startEffect", "_deadEffect", "_dropEffect"]);
+            }
             let own = unit.and_then(|c| match &c.kind {
                 Kind::Enemy(own) => Some((own.class.as_ref().ok()?.actions()?, &c.data)),
                 _ => None,

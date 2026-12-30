@@ -277,11 +277,7 @@ fn data(
     let stoppers = STOPPERS.iter().filter(|(name, _)| !forgotten(name));
     let stoppers = every(stoppers.map(|&(name, flag)| Ok(u64::from(d.truth(name)?) * flag.bit())));
     // Only Entity.AddBuffEffect reads the last one (27BE854).
-    let shown = [
-        "audioSignal",
-        "overrideEffectKey",
-        "enableInitDirectionFromSource",
-    ];
+    let shown = ["audioSignal", "enableInitDirectionFromSource"];
     d.ignore(Unused::Battle, &shown);
     below?;
     let (masks, changes) = attributes.expect("the attributes were read");
@@ -289,6 +285,7 @@ fn data(
         damage_missable: damage_missable?,
         key: key?,
         template: template?,
+        override_effect: d.word("overrideEffectKey")?.map(Into::into),
         life: life?,
         lifetime: lifetime?,
         duration_key: duration_key?,
