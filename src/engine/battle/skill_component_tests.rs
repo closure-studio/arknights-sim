@@ -219,6 +219,40 @@ fn retrigger_charges_before_a_target_miss_and_refreshes_for_the_next_cast() {
     assert!(!b.ability(&a).attached);
 }
 
+// 2A572A0, 2A59260: skchr_texas2_1 ends once more before its owner casts it again after a kill.
+#[test]
+fn every_end_of_a_skill_is_told_unless_the_attack_told_it_ahead() {
+    use crate::engine::event_pool::{Arg, Listener, UnitEvent};
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    let (mut b, id) = charged();
+    let count = Arc::new(AtomicU32::new(0));
+    let heard = count.clone();
+    let hear: Listener = Arc::new(move |_, _| {
+        heard.fetch_add(1, Relaxed);
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::SkillEnd, false, &hear);
+    let mut told = |run: &dyn Fn(&mut BattleController)| {
+        run(&mut b);
+        count.swap(0, Relaxed)
+    };
+    told(&|b| b.skill_start(id));
+    assert_eq!(told(&|b| b.skill_end(id)), 1);
+    assert_eq!(told(&|b| b.skill_end(id)), 1);
+
+    let attacked = |b: &mut BattleController| b.emit(UnitEvent::AttackFinished, id, Arg::Nothing);
+    told(&|b| {
+        Arc::make_mut(&mut b.skill_mut(id).fields).early_end = true;
+        b.skill_start(id);
+    });
+    assert_eq!(told(&attacked), 1);
+    assert_eq!(told(&attacked), 0);
+    assert_eq!(told(&|b| b.skill_end(id)), 0);
+    told(&|b| b.skill_start(id));
+    assert_eq!(told(&|b| b.skill_end(id)), 1);
+}
+
 #[test]
 fn during_replaces_its_grants_but_after_leaves_them_to_expire() {
     let (mut b, id) = charged();

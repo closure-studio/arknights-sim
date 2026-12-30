@@ -702,7 +702,9 @@ impl BattleController {
         if self.skill(id).fields.early_end {
             let owner = ObjectPtr::new(self, id);
             let l: Listener = Arc::new(move |b, _| {
-                if let Some(id) = owner.lock(b) {
+                // 2A59214-2A59260: only this way of telling it is remembered.
+                let Some(id) = owner.lock(b) else { return };
+                if !std::mem::replace(&mut b.skill_mut(id).state.reported, true) {
                     b.notify_skill_end(id);
                 }
             });
@@ -753,7 +755,6 @@ impl BattleController {
         }
     }
     fn notify_skill_end(&mut self, id: InstanceId) {
-        self.skill_mut(id).state.reported = true;
         self.notify_ability(&self.main_skill(id), BuffEvent::SkillFinish);
         self.emit(UnitEvent::SkillEnd, id, Arg::Nothing);
     }
