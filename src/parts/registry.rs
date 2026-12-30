@@ -1067,6 +1067,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Scaled(ability::multi_splash, "atk_scale"),
     ),
     (
+        "NoTargetRangedAttack",
+        Scaled(ability::no_target, "atk_scale"),
+    ),
+    (
         "MultiRangedAttack",
         Scaled(ability::multi_ranged, "atk_scale"),
     ),
@@ -1252,6 +1256,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
+    ("SectorFarthestPointMovement", Acts(projectile::sector)),
     ("ConditionalGridStopMovement", Acts(projectile::grid_stop)),
     (
         "ProjectileBBIncreaseByGridBehaviour",

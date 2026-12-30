@@ -1479,6 +1479,41 @@ pub(in crate::parts) fn multi_splash(r: &mut Row<'_>) -> Result<Class> {
         refresh_target: refresh_target(r, true)?,
     }))
 }
+pub(in crate::parts) fn no_target(r: &mut Row<'_>) -> Result<Class> {
+    fn volley(r: &mut Row<'_>) -> Result<Class> {
+        // DirectionAngle 3033DDC–3033E44, in SharedConsts.Direction order.
+        let direction = r.whole("_mainDirction")?;
+        let Some(&angle) = [90., -180., -90., 0.].get(direction as usize) else {
+            return Err(r.reject("_mainDirction", Abilities("require a cardinal direction")));
+        };
+        let kind = r.several();
+        let base = shooter(r, kind)?;
+        for shot in std::iter::once(&base.own.shot)
+            .chain(&base.kind.later)
+            .chain(&base.kind.last)
+        {
+            r.check(
+                shot.parts
+                    .iter()
+                    .any(|(name, _)| *name == "SectorFarthestPointMovement"),
+                "_projectileKey",
+                Abilities("require a movement that consumes the projectile root rotation"),
+            );
+        }
+        Ok(Arc::new(ranged::NoTarget {
+            base,
+            angle,
+            from_board: r.truth("_loadFromBlackboard")?,
+            sector: r.truth("_isSectorProjectileMovement")?,
+            count: r.whole("_projectileNum")?,
+            start: r.real("_startRotateAngleZ")?,
+            end: r.real("_endRotateAngleZ")?,
+            spacing: r.real("_perOffset")?,
+        }))
+    }
+    r.flags(Abilities, &[("_splitDamage", 0)]);
+    Ok(Arc::new(repeated(r, volley, true)?))
+}
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
     r.flags(Abilities, &[("_splitDamage", 0)]);
     Ok(Arc::new(repeated(r, several, true)?))
