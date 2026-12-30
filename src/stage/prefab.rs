@@ -548,9 +548,7 @@ impl PrefabData {
                     };
                     if let Some(data) = self.load(log, Bake, &bake)? {
                         let file = &self.entry(Bake, &bake).unwrap().file;
-                        fighter
-                            .animations
-                            .bake(Field::root(log, file, &data.value))?;
+                        fighter.bake(&h, Field::root(log, file, &data.value))?;
                     }
                     let mut bundle = record.bundle.as_deref();
                     tree = colliders::Tree::read(&h, key, kind, Some(&graph)).map_err(fail)?;

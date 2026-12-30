@@ -130,7 +130,7 @@ pub(super) struct Animations {
     pub(super) spine_mix: [Option<Arc<SpineMix>>; 3],
     pub(super) local_spine: bool,
     uniform_bake: bool,
-    pub(super) faces: Option<&'static [&'static str]>,
+    pub(super) faces: Option<usize>,
     pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
     pub(super) elsewhere: Vec<(MountKind, Option<Graphic>)>,
 }
@@ -464,13 +464,13 @@ impl Animations {
         );
     }
     pub(super) fn still(&self) -> bool {
-        self.faces.is_some_and(<[_]>::is_empty)
+        self.faces == Some(0)
     }
     fn face_count(&self) -> usize {
         if self.three.is_some() {
             3
         } else {
-            self.faces.map_or(0, <[_]>::len)
+            self.faces.unwrap_or(0)
         }
     }
     fn named_face(&self, name: &str, i: usize) -> Option<(&str, &Face)> {
@@ -746,8 +746,15 @@ impl Animations {
         }
     }
     pub(super) fn bake(&mut self, record: Field<'_>) -> Checked<()> {
+        self.bake_selected(record, None)
+    }
+    pub(super) fn bake_selected(
+        &mut self,
+        record: Field<'_>,
+        multi: Option<(usize, usize)>,
+    ) -> Checked<()> {
         let (file, v) = (record.file, record.value);
-        for row in record.object()?.get("faces")?.indexed()? {
+        for row in record.clone().object()?.get("faces")?.indexed()? {
             let mut face = row.object()?;
             let key = face.get("face")?;
             let skip = face.bool("skipZeroFrameUpdate")?;
@@ -765,11 +772,25 @@ impl Animations {
                     .iter()
                     .all(|key| self.skip_zero_frame.contains_key(*key))
         };
-        // Those of a MultiSpineAnimator, which has no reader.
-        let Some(&faces) = FACES.iter().find(known) else {
+        // MultiSpineAnimator.GetFaceKey 26ADEA0/26AF1F0: decimal index, not transform order.
+        let selected;
+        let single;
+        let faces = if let Some((index, count)) = multi {
+            if index >= count
+                || count != self.skip_zero_frame.len()
+                || !(0..count).all(|i| self.skip_zero_frame.contains_key(i.to_string().as_str()))
+            {
+                return Err(record.reject(Data("require one decimal bake face per skeleton")));
+            }
+            selected = index.to_string();
+            single = [selected.as_str()];
+            &single[..]
+        } else if let Some(&faces) = FACES.iter().find(known) {
+            faces
+        } else {
             return Ok(());
         };
-        self.faces = Some(faces);
+        self.faces = Some(faces.len());
         let index = |v: &Value| faces.iter().position(|key| v.as_str() == Some(key));
         let mut tracks = BTreeSet::new();
         for row in v["events"].as_array().into_iter().flatten() {
@@ -895,6 +916,34 @@ fn track(file: &Path, m: &Value) -> Option<Track> {
     let scale = channels(&mut data, frames)?;
     data.is_empty()
         .then(|| Track::baked(interval, pos, rotation, scale))
+}
+
+#[test]
+fn r4_b1_indexed_bake_uses_just_the_selected_marker_and_socket() {
+    let p = &*shipped::LEVEL_INPUTS;
+    let key = "trap_186_cnvfwks";
+    let unit = p.fighter(key);
+    assert_eq!(unit.animations.faces, Some(1));
+    assert_eq!(
+        unit.animations.attack("Attack_1").unwrap().to_bits(),
+        0x3f111111
+    );
+    assert!(unit.animations.has_hit());
+    let name = "trap_186_cnvfwks_default";
+    let file = &p.entry(AssetKind::Bake, name).unwrap().file;
+    let mut raw = p
+        .value(&Log::default(), AssetKind::Bake, name)
+        .unwrap()
+        .unwrap()
+        .clone();
+    raw["events"][0][2][0] = serde_json::json!("3e800000");
+    let marker = |i| {
+        let mut data = Animations::default();
+        Log::load(|log| data.bake_selected(Field::root(log, file, &raw), Some((i, 4)))).unwrap();
+        data.clips["Attack_1"][0].events[0].0.to_bits()
+    };
+    assert_eq!(marker(0), 0x3e800000);
+    assert_eq!(marker(1), 0x3f111111);
 }
 
 #[test]
@@ -1226,7 +1275,7 @@ fn mode_transition_requires_complete_faces_and_valid_attack_markers() {
         down: None,
     };
     let mut data = Animations {
-        faces: Some(&["Front", "Back"]),
+        faces: Some(2),
         zero_mix_faces: 2,
         ..Default::default()
     };
