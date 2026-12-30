@@ -110,6 +110,76 @@ impl TriggerClass for Boomberang {
     }
 }
 
+/// HunterBulletTrigger (2B47BA0, 2B47F14, 2B4818C, 2B4822C).
+#[derive(Debug)]
+struct HunterBullet {
+    base: Selects,
+    valid: Vec<i32>,
+    check_reload: bool,
+    reload_flag: i32,
+}
+#[derive(Clone, Default)]
+struct CachedTrait(Option<crate::entity::AbilityRef>);
+
+pub(in crate::parts) fn hunter_bullet(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(HunterBullet {
+        base: Selects::read(f)?,
+        valid: f.members(
+            "_triggerValidType",
+            &[("FULL", 0), ("HAS_BULLET_BUT_NOT_FULL", 1), ("ZERO", 2)],
+            Data("require a HunterBulletType"),
+        )?,
+        check_reload: f.truth("_checkReloadFlag")?,
+        reload_flag: f.whole("_reloadFlag")?,
+    }))
+}
+impl TriggerClass for HunterBullet {
+    fn period(&self) -> u32 {
+        self.base.period
+    }
+    fn extends(&self) -> bool {
+        true
+    }
+    // 2B47F14: clear cached m_traitAbility on Reset.
+    fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
+        self.base.reset(b, t, ability);
+        b.trigger_mut(t).own.add(CachedTrait(None));
+    }
+    // 2B4818C, 2B4822C: gate base.Search on trait BB RELOAD_FLAG and cnt/max_cnt.
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, force: bool) -> bool {
+        let ta = b
+            .trigger(t)
+            .own
+            .find::<CachedTrait>()
+            .and_then(|c| c.0.clone())
+            .or_else(|| {
+                let ta = b
+                    .trigger(t)
+                    .owner
+                    .lock(b)
+                    .and_then(|id| crate::parts::node::calculation::trait_ability(b, id));
+                b.trigger_mut(t).own.add(CachedTrait(ta.clone()));
+                ta
+            });
+        let Some(ta) = ta else {
+            return false;
+        };
+        let bb = b.board(Some(&b.ability(&ta).board));
+        if self.check_reload && bb.int("RELOAD_FLAG").unwrap_or(0) != self.reload_flag {
+            return false;
+        }
+        let cnt = bb.int("cnt").unwrap_or(0);
+        let max_cnt = bb.int("max_cnt").unwrap_or(0);
+        let ok = self.valid.iter().any(|&kind| match kind {
+            0 => cnt == max_cnt,
+            1 => cnt >= 1 && cnt < max_cnt,
+            2 => cnt == 0,
+            _ => false,
+        });
+        ok && self.base.search(b, t, force)
+    }
+}
+
 #[derive(Debug)]
 struct Conditional {
     base: Selects,

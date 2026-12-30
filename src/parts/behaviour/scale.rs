@@ -2,8 +2,13 @@
 //! at each cast.
 use crate::engine::ability::BehaviourClass;
 use crate::engine::projectile::Scaling;
-use crate::engine::{BattleController, Blackboard, Fp, InstanceId};
-use crate::entity::{AbilityRef, PartState};
+use crate::engine::{
+    BattleController, Blackboard, Fp, InstanceId, TargetOptions, Validator, ValidatorClass,
+};
+use crate::entity::{AbilityEvent, AbilityRef, PartState, States};
+use crate::parts::ability::hit::merge_scale;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(crate) struct TraitAttack {
@@ -182,5 +187,175 @@ impl Rest {
             (self.since - from) / (to - from)
         };
         low + share.clamp(Fp::from(0), Fp::from(1)) * (high - low)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScaleSource {
+    Talent = 0,
+    Trait = 1,
+    SpellCnt = 2,
+}
+
+#[derive(Debug)]
+pub(crate) struct SourceConfig {
+    pub source: ScaleSource,
+    pub talent_key: String,
+    pub default: f32,
+    pub key: String,
+    pub spell_cnt: i32,
+    pub validator: Option<Validator>,
+}
+
+/// UpdateAtkScaleFromSourceData (314F310–315028C).
+#[derive(Debug)]
+pub(crate) struct SourceScale {
+    pub configs: Vec<SourceConfig>,
+    pub overwrite: bool,
+    pub each: bool,
+}
+
+#[derive(Clone, Default)]
+struct SourceScaleState {
+    entries: Vec<(usize, Fp)>,
+    spell_cnts: BTreeMap<i32, usize>,
+    checks: Vec<Vec<(Arc<dyn ValidatorClass>, States)>>,
+    spell_cnt: i32,
+}
+
+impl SourceScale {
+    fn owner_valid(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        cfg_idx: usize,
+        owner: InstanceId,
+    ) -> bool {
+        let Some(v) = &self.configs[cfg_idx].validator else {
+            return true;
+        };
+        let mut checks =
+            std::mem::take(&mut b.behaviour_mut::<SourceScaleState>(a, i).checks[cfg_idx]);
+        let ok = b.checks_take(
+            v,
+            &mut checks,
+            &|b, o| Some(TargetOptions::bind(o, b, owner)),
+            Some(owner),
+            owner,
+            false,
+        );
+        b.behaviour_mut::<SourceScaleState>(a, i).checks[cfg_idx] = checks;
+        ok
+    }
+
+    /// 314FC4C: merge snapshotted trait/talent scales whose optional validator passes.
+    fn trait_or_talent_scale(&self, b: &mut BattleController, a: &AbilityRef, i: usize) -> Fp {
+        let owner = b.ability_owner(a);
+        let entries = b.behaviour::<SourceScaleState>(a, i).entries.clone();
+        let mut acc = Fp::from(1);
+        for (cfg_idx, val) in entries {
+            if self.owner_valid(b, a, i, cfg_idx, owner) {
+                acc = merge_scale(acc, val);
+            }
+        }
+        acc
+    }
+
+    fn apply(&self, b: &mut BattleController, a: &AbilityRef, scale: Fp) {
+        if b.damage_node(a).is_none() {
+            return;
+        }
+        if self.each {
+            b.scale_shot(
+                a,
+                scale,
+                Scaling {
+                    overwrite: self.overwrite,
+                    ..Scaling::default()
+                },
+            );
+        } else {
+            b.scale_attack(a, scale, self.overwrite);
+        }
+    }
+}
+
+impl BehaviourClass for SourceScale {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(SourceScaleState::default())
+    }
+    /// 314F310, 314F6E8, 314F844.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let Some(owner) = b.ability(a).owner.lock(b) else {
+            b.behaviour_mut::<SourceScaleState>(a, i).entries.clear();
+            return;
+        };
+        if !b.is_character(owner) {
+            b.behaviour_mut::<SourceScaleState>(a, i).entries.clear();
+            return;
+        }
+        let board = b.board(Some(&b.ability(a).board)).clone();
+        let mut entries = Vec::new();
+        let mut spell_cnts = b.behaviour::<SourceScaleState>(a, i).spell_cnts.clone();
+        let mut checks = vec![Vec::new(); self.configs.len()];
+        for (idx, cfg) in self.configs.iter().enumerate() {
+            match cfg.source {
+                ScaleSource::Talent => {
+                    if let Some(tb) = talent_board(b, owner, &cfg.talent_key) {
+                        let val = tb.number(&cfg.key).unwrap_or(cfg.default);
+                        entries.push((idx, Fp::from_float(val)));
+                    }
+                }
+                ScaleSource::Trait => {
+                    if let Some(tb) = b.unit(owner).trait_board.as_deref() {
+                        if !tb.entries().is_empty() {
+                            let val = tb.number(&cfg.key).unwrap_or(cfg.default);
+                            entries.push((idx, Fp::from_float(val)));
+                        }
+                    }
+                }
+                ScaleSource::SpellCnt => {
+                    if cfg.spell_cnt >= 0 {
+                        spell_cnts.entry(cfg.spell_cnt).or_insert(idx);
+                    }
+                }
+            }
+            if let Some(v) = &cfg.validator {
+                v.set_data(&board, &mut checks[idx]);
+            }
+        }
+        let state = b.behaviour_mut::<SourceScaleState>(a, i);
+        state.entries = entries;
+        state.spell_cnts = spell_cnts;
+        state.checks = checks;
+    }
+    /// 314FAB4.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let scale = self.trait_or_talent_scale(b, a, i);
+        self.apply(b, a, scale);
+        b.behaviour_mut::<SourceScaleState>(a, i).spell_cnt = 0;
+    }
+    /// 314FEE0, 314FF84.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        let (cnt, cfg_idx) = {
+            let state = b.behaviour::<SourceScaleState>(a, i);
+            (
+                state.spell_cnt,
+                state.spell_cnts.get(&state.spell_cnt).copied(),
+            )
+        };
+        if let Some(cfg_idx) = cfg_idx {
+            let owner = b.ability_owner(a);
+            if self.owner_valid(b, a, i, cfg_idx, owner) {
+                let base = self.trait_or_talent_scale(b, a, i);
+                let cfg = &self.configs[cfg_idx];
+                let extra = b.fp(Some(&b.ability(a).board), &cfg.key, cfg.default);
+                self.apply(b, a, merge_scale(base, extra));
+            }
+        }
+        if event == AbilityEvent::SpellOn {
+            b.behaviour_mut::<SourceScaleState>(a, i).spell_cnt = cnt + 1;
+        }
     }
 }

@@ -100,6 +100,16 @@ fn shipped_component_readers() {
         ),
         ("CammouTrait", "char_328_cammou", 3344138887319431462),
         (
+            "ReloadAnimatedAbility",
+            "char_4104_coldst",
+            2711397879937533657,
+        ),
+        (
+            "UpdateAtkScaleFromSourceData",
+            "char_4104_coldst",
+            2072608166835881689,
+        ),
+        (
             "FunnelNormalAttack",
             "char_328_cammou",
             -8074322430056552154,
