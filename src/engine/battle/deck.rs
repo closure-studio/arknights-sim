@@ -103,12 +103,12 @@ impl Deck {
     }
 }
 impl Card {
+    // Card.Init 278E914–9A8 and ResetRespawnTime 2787140 use the panel, not card buffs.
+    fn reset_timer_period(&mut self) {
+        self.timer_period = Fp::from(self.snapshot.int(Attribute::RespawnTime).max(0));
+    }
     pub fn reset_respawn(&mut self, wait: bool) {
-        self.timer_period = Fp::from(
-            self.snapshot
-                .int(crate::entity::Attribute::RespawnTime)
-                .max(0),
-        );
+        self.reset_timer_period();
         self.remaining = Some(if wait {
             self.timer_period
         } else {
@@ -262,7 +262,7 @@ impl BattleController {
             card: self.card_data(c).member.card,
             from: from as u8,
             to: to as u8,
-            period: card.period.raw_value(),
+            period: card.timer_period.raw_value(),
             finishes: card.finishes,
         });
         if self.mode.kind() == 4 && held != self.in_hand(c) {
@@ -423,6 +423,7 @@ impl BattleController {
             }
             for c in self.hand(side).collect::<Vec<_>>() {
                 self.preview(c, false, &mut modifiers);
+                self.card_mut(c).reset_timer_period();
                 let token = self.card_data(c).token.clone();
                 if token.is_some_and(|t| !t.infinite) {
                     let card = self.card_mut(c);
