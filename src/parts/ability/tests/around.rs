@@ -48,6 +48,115 @@ fn volley(b: &mut BattleController, a: &AbilityRef, target: InstanceId) -> Vec<[
 }
 
 #[test]
+fn b3_lrmzrd_keeps_shots_across_casts_and_mirrors_only_the_start() {
+    let (mut b, owner, target) = two();
+    let from = (
+        Enemy,
+        "enemy_1431_lrmzrd",
+        "RangedAttackWithProjectilesRotatingAround",
+    );
+    let a = attach(
+        &mut b,
+        owner,
+        from,
+        &[("radius", 1.25), ("projectile_count_each_trigger", 2.)],
+    );
+    let [x, y, z] = b.root_position(target);
+    let before = b.shots();
+    let effects = b.ability_effects(&a);
+    for left in [false, true] {
+        b.unit_mut(owner).left = left;
+        b.cast_start(&a);
+        b.cast_on_target(&a, Some(target), &effects);
+    }
+    let shots: Vec<_> = b
+        .shots()
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .collect();
+    assert_eq!(shots.len(), 4);
+    for (i, p) in shots.iter().enumerate() {
+        let shot = b.shot(p.lock(&b).unwrap());
+        assert!(!shot.stopped);
+        assert_eq!(shot.trace.unwrap().lock(&b), Some(target));
+        assert_eq!(shot.position, [x + if i < 2 { 1.25 } else { -1.25 }, y, z]);
+    }
+    b.detach_ability(&a);
+    assert!(
+        shots
+            .iter()
+            .all(|p| p.lock(&b).is_none_or(|id| b.shot(id).stopped))
+    );
+}
+
+#[test]
+fn b3_lrmzrd_detach_stops_a_reused_fireball_but_not_another_object() {
+    let (mut b, first, second) = two();
+    let from = (
+        Enemy,
+        "enemy_1431_lrmzrd",
+        "RangedAttackWithProjectilesRotatingAround",
+    );
+    let a = attach(&mut b, first, from, &[]);
+    let other = attach(&mut b, second, from, &[]);
+    let shoot = |b: &mut BattleController, a: &AbilityRef| {
+        let effects = b.ability_effects(a);
+        b.cast_on_target(a, Some(b.ability_owner(a)), &effects);
+        *b.shots().last().unwrap()
+    };
+    let old = shoot(&mut b, &a);
+    let host = b.shot(old.lock(&b).unwrap()).host;
+    for reuse in [false, true] {
+        let mut b = b.clone();
+        if reuse {
+            assert!(b.hit_with(old.lock(&b).unwrap(), second, false));
+            assert!(old.lock(&b).is_none());
+        }
+        let next = shoot(&mut b, &other);
+        assert_eq!(b.shot(next.lock(&b).unwrap()).host == host, reuse);
+        b.detach_ability(&a);
+        assert_eq!(next.lock(&b).is_none(), reuse);
+    }
+}
+
+#[test]
+fn b3_lrtsia_steps_by_whole_degrees_and_resets_on_assignment() {
+    let (mut b, owner, _) = two();
+    let from = (
+        Enemy,
+        "enemy_1554_lrtsia",
+        "RangedAttackWithProjectilesRotatingAround",
+    );
+    let a = attach(
+        &mut b,
+        owner,
+        from,
+        &[("projectile_count_each_trigger", 7.)],
+    );
+    b.unit_mut(owner).left = false;
+    let [x, y, z] = b.root_position(owner);
+    let before = b.shots();
+    let effects = b.ability_effects(&a);
+    b.cast_on_target(&a, Some(owner), &effects);
+    let shots: Vec<_> = b
+        .shots()
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .collect();
+    assert_eq!(shots.len(), 7);
+    let position = |i: usize| b.shot(shots[i].lock(&b).unwrap()).position;
+    assert_eq!(position(0), [x + 1., y, z]);
+    let (sin, cos) = 51_f32.to_radians().sin_cos();
+    assert_eq!(position(1), [x + cos, y + sin, z].map(crate::math::round4));
+    b.give_ability(&a, owner, &data(&[]));
+    assert!(
+        shots
+            .iter()
+            .all(|p| p.lock(&b).is_none_or(|id| b.shot(id).stopped))
+    );
+}
+
+#[test]
 fn x68_cetsyr_reads_the_local_transform_back_each_turn() {
     let (mut b, id, _) = edited_neighbours(|_| {});
     b.character_mut(id).tile = crate::stage::GridPosition { row: 5, col: 6 };

@@ -263,6 +263,8 @@ pub(crate) struct Templates<'a> {
     pub modes: Vec<(String, usize)>,
     /// Per-unit requests, including those from its skills, talents and nested grants.
     pub animation: Option<crate::stage::prefab::AnimationPlan>,
+    /// Character being assigned, including its dynamic abilities; not inherited by nested loads.
+    pub instance_owner: Option<crate::stage::Member>,
     /// Non-card instances referenced by the abilities that were actually read.
     pub instances: Vec<(crate::stage::Member, PathBuf)>,
     /// By name: every one that was read. The fields alone decide its nodes, so whoever uses one shares
@@ -291,6 +293,7 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
+            instance_owner: None,
             instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: BTreeMap::new(),
@@ -434,6 +437,7 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
+            instance_owner: None,
             instances: Vec::new(),
             read: BTreeMap::new(),
             breaks: self.breaks.clone(),

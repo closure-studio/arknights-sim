@@ -251,7 +251,18 @@ impl ActionNode for OnCharacter {
 }
 
 #[derive(Debug)]
-struct UpdateAttack(ActionTargetType, i32);
+struct UpdateAttack(ActionTargetType, i32, Option<i32>);
+
+pub(in crate::parts) fn attack_max_target(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(UpdateAttack(
+        target(n, "_targetType")?,
+        n.int("_modeIndex")?,
+        Some(n.int("_maxTarget")?),
+    )))
+}
 
 pub(in crate::parts) fn modify_attack(
     n: &mut Object<'_>,
@@ -260,6 +271,7 @@ pub(in crate::parts) fn modify_attack(
     Ok(Box::new(UpdateAttack(
         target(n, "_targetType")?,
         n.int("_modeIndex")?,
+        None,
     )))
 }
 
@@ -281,20 +293,28 @@ impl ActionNode for UpdateAttack {
         else {
             return false;
         };
-        let Some(values) = board
-            .map(|bb| b.boards.get(bb))
-            .filter(|bb| !bb.entries().is_empty())
-        else {
+        let Some(values) = board.map(|bb| b.boards.get(bb)) else {
             return false;
         };
+        if self.2.is_none() && values.entries().is_empty() {
+            return false;
+        }
         let values = values.clone();
-        // 332DBA8, 2BD1588: update the attacks of the modes, not the current replacement.
+        // 332DBA8, 2BD1588 / 2BD1038: update mode attacks, not the current replacement.
         for i in 0..b.unit(id).modes.len() {
             if self.1 >= 0 && self.1 as usize != i {
                 continue;
             }
             if let Some(a) = b.unit(id).modes[i].attack.clone() {
-                b.update_board(&a, &values);
+                if let Some(default) = self.2 {
+                    // 332DE34 / 2BD1188: AssignBlackboard, then UpdateSelector.
+                    let n = values.int("max_target").unwrap_or(default);
+                    let value = crate::engine::BlackboardValue::Number(n as f32);
+                    b.assign_ability_board(&a, "max_target", value);
+                    b.update_selector(&a);
+                } else {
+                    b.update_board(&a, &values);
+                }
             }
         }
         true
@@ -815,6 +835,68 @@ impl ActionNode for Expand {
         b.add_range_pattern(&r, b.grid(id), &key)
     }
 }
+#[derive(Debug)]
+struct AbilityRange {
+    target: ActionTargetType,
+    source: ActionTargetType,
+    name: String,
+    range: String,
+    allow_missing: bool,
+}
+pub(in crate::parts) fn ability_range(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(AbilityRange {
+        target: target(v, "_target")?,
+        source: target(v, "_source")?,
+        name: v.word("_abilityName")?.unwrap_or_default(),
+        range: v.word("_rangeId")?.unwrap_or_default(),
+        allow_missing: v.bool("_allowNoRangeSelector")?,
+    }))
+}
+impl ActionNode for AbilityRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// 33001B8: the source is checked even though it supplies no range.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let character = |t| b.action_target(s, t).filter(|&id| b.is_character(id));
+        let (Some(to), Some(_)) = (character(self.target), character(self.source)) else {
+            return false;
+        };
+        let board = b.board(board);
+        let key = board.text("range_id").unwrap_or(&self.range);
+        let name = board.text("ability_name").unwrap_or(&self.name);
+        if name.is_empty() || key.is_empty() {
+            return false;
+        }
+        let Some(a) = b.named_ability(to, name) else {
+            return false;
+        };
+        let range = b
+            .ability_selector(&a)
+            .and_then(|s| b.selector(&s).range.clone());
+        if range.is_none() && !self.allow_missing {
+            return false;
+        }
+        // 33005D8 keeps the other ability options; 3300698 passes fresh range options.
+        let id = Some(key.into());
+        b.ability_mut(&a).range.id = id.clone();
+        if let Some(r) = range {
+            b.update_range_options(&r, &crate::engine::RangeOptions { id, radius: 0. });
+        }
+        true
+    }
+}
+
 #[derive(Debug)]
 struct ModifyRange {
     target: ActionTargetType,

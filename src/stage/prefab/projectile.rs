@@ -68,6 +68,7 @@ impl PrefabData {
 fn part(c: &Component<'_>) -> Option<(&'static str, ShotPart)> {
     let name = match c.name {
         "Torappu.Battle.CacheAtkToBBBehaviour" => "CacheAtkToBBBehaviour",
+        "Torappu.Battle.ScaleAtkScaleViaTimeRatioBehaviour" => "ScaleAtkScaleViaTimeRatioBehaviour",
         "Torappu.Battle.ProjectileTileMarkBehaviour" => "ProjectileTileMarkBehaviour",
         name => name.strip_prefix(PARTS)?,
     };

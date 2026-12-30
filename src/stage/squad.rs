@@ -336,6 +336,7 @@ impl Loader<'_> {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!()
         };
+        self.templates.instance_owner = token.then(|| m.clone());
         let (talents, combat) = Talents::read(self, m, parameters, &plan, &parts, &reaches, reach)?;
         let place = format!("squad[{}].default", m.card);
         executes(log, &combat, plan.default_mode, &place, file)?;
@@ -840,6 +841,7 @@ pub(super) fn fighters(
         },
     );
     let mut squad: Vec<_> = squad.collect();
+    loader.templates.instance_owner = None;
     let enemies: Vec<_> = enemies
         .iter()
         .map(|entry| {
@@ -861,7 +863,7 @@ pub(super) fn fighters(
             Ok(spec)
         })
         .collect();
-    // 3054CA8: a serialized instance has its own skill, talents and templates, never a deck slot.
+    // 3054CA8: a runtime instance has its own skill, talents and templates, never a deck slot.
     let first_instance = squad.len();
     while let Some((m, origin)) = loader.templates.instances.pop() {
         if squad[first_instance..]

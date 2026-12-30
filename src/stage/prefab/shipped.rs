@@ -693,6 +693,34 @@ fn r4_b4_display_and_attack_share_the_shipped_tree_selector() {
 }
 
 #[test]
+fn b6_treant_uses_its_child_mesh_without_a_separate_skin_or_bake() {
+    let key = "trap_219_fttreant";
+    let p = &*LEVEL_INPUTS;
+    Log::load(|log| p.check_operator(log, key)).unwrap();
+    let clips = Shipped::clips(key);
+    let mesh = clips.mesh().unwrap();
+    assert!(mesh.points.contains_key(&crate::entity::MountKind::HIT));
+    assert_eq!(&*mesh.clips["Born"].name, "Appear");
+    assert!(mesh.timing("Born").is_some());
+
+    let mut changed = Shipped::open();
+    changed.drop(AssetKind::Token, key, "MeshAnimator");
+    decode_unit(&mut changed.prefabs, key);
+    let missing = &changed.prefabs;
+    let err = Log::load(|log| missing.check_operator(log, key)).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("registered character prefab and default skin")
+    );
+    let err = Log::load(|log| {
+        missing.missing_animation(log, key);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("BakeMuzzleData"));
+}
+
+#[test]
 fn the_scene_controller_has_no_hit_point_unless_the_transform_is_stable() {
     let key = "trap_042_tidectrl";
     let clips = Shipped::clips(key);
@@ -738,6 +766,27 @@ fn b3_rift_missing_mesh_key_has_zero_time_but_a_missing_export_is_unknown() {
     Arc::make_mut(&mut clips).5 = Some(Arc::new(mesh));
     let error = load(&clips).err().unwrap().to_string();
     assert!(error.contains("_animKey: require a clip"), "{error}");
+}
+
+#[test]
+fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
+    let key = "enemy_1420_lrmm";
+    let check = |p: &PrefabData| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        p.check_modes(key, graph, false).remove(0)
+    };
+    assert!(check(&LEVEL_INPUTS).is_none());
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |_, rows| {
+        let trigger = rows
+            .iter_mut()
+            .find(|r| r[1] == "Torappu.Battle.NeverTrigger")
+            .unwrap();
+        trigger[1] = json!("Torappu.Battle.AlwaysTrigger");
+    });
+    decode_unit(&mut own.prefabs, key);
+    let why = check(&own.prefabs).unwrap().to_string();
+    assert!(why.contains("require this clip in the skeleton"), "{why}");
 }
 
 #[test]
@@ -1012,6 +1061,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 /// What each entry of the two tables becomes.
 const BUILT: &[(&str, &str)] = &[
     ("CacheAtkToBBBehaviour", "CacheAtk"),
+    ("ScaleAtkScaleViaTimeRatioBehaviour", "TimeScale"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1019,6 +1069,7 @@ const BUILT: &[(&str, &str)] = &[
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("FarthestPointMovement", "Movement/Farthest"),
     ("SectorFarthestPointMovement", "Movement/Sector"),
     ("ConditionalGridStopMovement", "Movement/Conditional"),
     ("ProjectileBBIncreaseByGridBehaviour", "Increase"),
@@ -1059,7 +1110,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 6] = [
+const LATER: [(&str, &[&str]); 4] = [
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
@@ -1068,12 +1119,7 @@ const LATER: [(&str, &[&str]); 6] = [
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
     ),
-    (
-        "projectile_enemy_bdguad",
-        &["BoomerHitBehaviour", "FarthestPointMovement"],
-    ),
-    ("projectile_enemy_bolicp", &["FarthestPointMovement"]),
-    ("projectile_enemy_bolicp_2", &["FarthestPointMovement"]),
+    ("projectile_enemy_bdguad", &["BoomerHitBehaviour"]),
     ("projectile_enemy_sfsui_s3_ray", &["LaserHitBehaviour"]),
 ];
 
@@ -1262,6 +1308,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_ines_guard_back",
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
+        "projectile_chr_melnte_s2",
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
@@ -1276,6 +1323,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
         "projectile_enemy_murad",
+        "projectile_fcanon",
+        "projectile_enemy_bolicp",
+        "projectile_enemy_bolicp_2",
         "projectile_enemy_shchmr_fire",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",
@@ -1342,7 +1392,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
             let name = short(class);
             let is_part = class.starts_with("Torappu.Battle.Projectiles.")
                 || name == "ProjectileTileMarkBehaviour"
-                || name == "CacheAtkToBBBehaviour";
+                || name == "CacheAtkToBBBehaviour"
+                || name == "ScaleAtkScaleViaTimeRatioBehaviour";
             if is_part || name.ends_with("Projectile") {
                 let entry = BUILT.iter().find(|(own, _)| *own == name);
                 let (_, becomes) = entry.unwrap_or_else(|| panic!("{key}: {name}"));
@@ -1444,6 +1495,12 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
         }
     });
     for (kind, key, class, found) in [
+        (
+            AssetKind::Enemy,
+            "enemy_1431_lrmzrd",
+            "RangedAttackWithProjectilesRotatingAround",
+            "class: Rotating {",
+        ),
         (
             yu,
             "skchr_chyue_3",

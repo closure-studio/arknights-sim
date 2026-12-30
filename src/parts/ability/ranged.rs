@@ -11,6 +11,7 @@ use crate::entity::{
     AbilityEvent, AbilityRef, Aim, Effects, FinishReason, MountKind, ProjectileData, RANGED, States,
 };
 use crate::math::Vec2;
+use crate::parts::node::hit::DamageKind;
 use crate::stage::GridPosition;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
@@ -116,8 +117,8 @@ impl RangedKind for Waiting {
 }
 
 #[derive(Debug)]
-pub(crate) struct Ranged<K> {
-    pub base: BasicAttack,
+pub(crate) struct Ranged<K, D = crate::entity::DamageType> {
+    pub base: BasicAttack<D>,
     pub own: Shooting,
     pub kind: K,
 }
@@ -375,7 +376,7 @@ impl AbilityClass for Controlled {
     }
 }
 
-impl<K: RangedKind> Ranged<K> {
+impl<K: RangedKind, D: DamageKind> Ranged<K, D> {
     pub(super) fn take_shots(&self, b: &mut BattleController, a: &AbilityRef) -> Vec<ObjectPtr> {
         std::mem::take(&mut flying(b, a).shots)
     }
@@ -392,7 +393,7 @@ impl<K: RangedKind> Ranged<K> {
         self.kind.first_places() && b.ability(a).cast.spells >= 1
     }
 }
-impl<K: RangedKind> AbilityClass for Ranged<K> {
+impl<K: RangedKind, D: DamageKind> AbilityClass for Ranged<K, D> {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
     }

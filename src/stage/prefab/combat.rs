@@ -286,6 +286,22 @@ pub(super) fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
             .into_iter()
             .collect(),
     };
+    if let Some(second) = d.value("_duoMountPointType").and_then(kind) {
+        mounts.push(second);
+        if d.value("_multiProjectilePerTarget")
+            .and_then(Value::as_i64)
+            .is_some_and(|n| n > 0)
+        {
+            let extra = d
+                .get("_multiProjectileMountPointTypes")
+                .map_or(Vec::new(), all);
+            if extra.is_empty() {
+                mounts.push(MountKind(2)); // 30254B4
+            } else {
+                mounts.extend(extra);
+            }
+        }
+    }
     // Of the first spells of a MultiRangedAttack.
     if d.is("_enableMountPointGroup", 1) {
         mounts.extend(d.get("_mountPointGroup").map_or(Vec::new(), all));
@@ -675,8 +691,11 @@ impl FighterData {
             };
             self.block = (mode, Raw(f, &c.data).truth("_ignoreBlockMode")?);
             self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
-            self.local_graphic =
-                token && (c.data.empty("_skinHolder") || !c.data.empty("_animator"));
+            // Unit.OnAwake 2BD0328 finds a child UnitAnimator even with an assigned skin holder.
+            self.local_graphic = token
+                && (c.data.empty("_skinHolder")
+                    || !c.data.empty("_animator")
+                    || own_animator(h).is_some());
             if self.local_graphic {
                 // MapDependentTrap 2BB4E0C has no local animator. Without a theme it requests _defaultSkin.
                 if c.data.declares("_defaultSkin") && c.data.empty("_animator") {
@@ -1447,6 +1466,7 @@ impl PrefabData {
         h: &Hierarchy<'_>,
         parts: &mut Components,
         mode: &ModeSpec,
+        def: &UnitMode,
     ) -> Checked<()> {
         let fighter = self.fighter(key);
         let clips = &fighter.animations;
@@ -1508,6 +1528,17 @@ impl PrefabData {
                 let Some(keys) = parts.animations.get(&ability.path) else {
                     continue;
                 };
+                // EmptyAnimator has no clock (26A7EA4); NeverTrigger cannot start this attack (2B493E8).
+                if mode.attack == Some(ComponentKey(index))
+                    && clips.still()
+                    && clips.mesh.is_none()
+                    && def
+                        .trigger
+                        .as_ref()
+                        .is_some_and(|t| t.class == "Torappu.Battle.NeverTrigger")
+                {
+                    continue;
+                }
                 let c = &h.components[&h.ids[&ability.path]];
                 for (key, timed) in keys {
                     let Some(name) = play(key) else { continue };
@@ -1580,7 +1611,7 @@ impl PrefabData {
                                     (key, i),
                                 )
                             })?;
-                            self.check_clips(log, key, h, &mut parts, &spec)
+                            self.check_clips(log, key, h, &mut parts, &spec, def)
                         })
                         .err()
                     })
@@ -1642,7 +1673,7 @@ impl PrefabData {
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
                         read_mode(f, &mut parts, &mut src, def, range.clone(), (key, i))
                     })?;
-                    self.check_clips(log, key, h, &mut parts, &spec)?;
+                    self.check_clips(log, key, h, &mut parts, &spec, def)?;
                     Ok(spec)
                 };
                 let mode = if i == 0 {

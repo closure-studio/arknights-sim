@@ -30,8 +30,12 @@ use std::sync::Arc;
 
 pub(in crate::parts) mod around;
 pub(in crate::parts) mod conditional;
+pub(in crate::parts) mod dsdevr_mark_tile_aura;
+pub(in crate::parts) mod duo;
 pub(in crate::parts) mod durbus;
 pub(in crate::parts) mod emitters;
+pub(in crate::parts) mod rotating;
+pub(in crate::parts) mod summon_enemy_to_tile;
 
 type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
@@ -47,6 +51,7 @@ pub(crate) trait AbilityRow: Fields {
         self.check_fp_override_if(key, |_| true)
     }
     fn check_fp_override_if(&self, key: &str, used: fn(f32) -> bool) -> Result<()>;
+    fn trap_owner(&self) -> Option<&crate::stage::Member>;
     fn instance(&mut self, member: &crate::stage::Member);
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Result<()>;
     fn animation_key(&self) -> Result<Arc<str>>;
@@ -269,6 +274,12 @@ impl Row<'_> {
         self.attack(false)
     }
     fn attack(&mut self, tiles: bool) -> Result<BasicAttack> {
+        let kind = self
+            .damage("_damageType")?
+            .ok_or_else(|| self.reject("_damageType", Abilities("require a main damage type")))?;
+        self.attack_with(tiles, kind)
+    }
+    fn attack_with<D>(&mut self, tiles: bool, kind: D) -> Result<BasicAttack<D>> {
         let element = match self.whole("_elementDamageType")? {
             0 => None,
             n => Some(
@@ -281,9 +292,6 @@ impl Row<'_> {
                     })?,
             ),
         };
-        let kind = self
-            .damage("_damageType")?
-            .ok_or_else(|| self.reject("_damageType", Abilities("require a main damage type")))?;
         let ratio = self.real("_epDamageRatio")?;
         if let Some(element) = element {
             self.element_break(element, ratio)?;
@@ -560,10 +568,24 @@ fn spawned_buffs(r: &mut Row<'_>) -> Result<BuffList> {
 
 pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
     let base = tile_action(r)?;
-    if r.truth("_spawnSelf")? {
-        return Err(r.reject("_spawnSelf", Abilities("require a serialized instance")));
-    }
-    let member = crate::parts::unit::token(r, "favorBattlePhase")?;
+    let spawn_self = r.truth("_spawnSelf")?;
+    let member = if spawn_self {
+        // 3054BE8–3054C98: only Trap supplies data, and only these four fields survive.
+        r.ignore(Unused::Native, &["_tokenToSpawn"]);
+        r.trap_owner().map(|m| crate::stage::Member {
+            character: m.character.clone(),
+            level: m.level,
+            skill: m.skill,
+            skill_level: m.skill_level,
+            card: 0,
+            phase: 0,
+            favor: 0,
+            potential: 0,
+            module: None,
+        })
+    } else {
+        crate::parts::unit::token(r, "favorBattlePhase")?
+    };
     if let Some(token) = &member {
         r.instance(token);
     }
@@ -581,6 +603,7 @@ pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
     let token = tile::Instance {
         base,
         member,
+        spawn_self,
         side,
         way: way as u8,
         check: r.truth("_checkBuildableType")?,
@@ -717,6 +740,14 @@ fn shooting<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<C
     Ok(Arc::new(shooter(r, kind)?))
 }
 fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ranged<K>> {
+    let base = r.basic();
+    shooter_with(r, kind, base)
+}
+fn shooter_with<K, D>(
+    r: &mut Row<'_>,
+    kind: Result<K>,
+    base: Result<BasicAttack<D>>,
+) -> Result<Ranged<K, D>> {
     // Only the preloading asks for them (303185C).
     r.ignore(Unused::Battle, &["_extraProjectileKeys"]);
     let to = match r.whole("_projectileDestination")? {
@@ -746,7 +777,7 @@ fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ra
         r.real("_minPostDelayWhenProjectileInvalid")?,
     );
     // A missing projectile does not hide what else is refused.
-    let (base, shot) = (r.basic(), r.shot());
+    let shot = r.shot();
     let own = Shooting {
         shot: shot?,
         mount: r.mount()?,
@@ -1185,9 +1216,13 @@ pub(in crate::parts) fn parallel(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn sequence(r: &mut Row<'_>) -> Result<Class> {
     r.add_children("_abilities")?;
-    let field = "_interruptableSubAbilityIndice";
-    let indices = r.numbers(field)?.into_iter();
-    let interruptible = every(indices.map(|n| r.index(field, n)))?;
+    // 3069578 tests membership of the current child, not a subscript from the list.
+    let interruptible = r
+        .numbers("_interruptableSubAbilityIndice")?
+        .into_iter()
+        .filter_map(|n| usize::try_from(n).ok())
+        .filter(|&i| i < r.children())
+        .collect();
     let enabled = r.truth("_enableLoop")?;
     let loops = r.loops(enabled)?.into_iter();
     let loops = every(loops.map(|(n, check)| Ok((r.index("loopIndex", n)?, check))))?;
@@ -1490,6 +1525,14 @@ pub(in crate::parts) fn creep_log(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(false)))
 }
+pub(in crate::parts) fn energy(r: &mut Row<'_>) -> Result<Class> {
+    let over = r.truth("_overEnergied")?;
+    let name = r.text("_castAbility")?;
+    Ok(Arc::new(super::energy::Energy {
+        buff: r.buff("_buff", true)?,
+        cast: over.then_some(name),
+    }))
+}
 pub(in crate::parts) fn empty_active(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(true)))
 }
@@ -1543,12 +1586,14 @@ pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.animated()?))
 }
 pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
-    let split = r.truth("_splitDamage")?;
     let attack = attack::MultiAttack {
         refresh_target: refresh_target(r, false)?,
         ..repeated(r, melee, false)?
     };
-    if !split {
+    split_attack(r, attack)
+}
+fn split_attack(r: &mut Row<'_>, attack: attack::MultiAttack) -> Result<Class> {
+    if !r.truth("_splitDamage")? {
         return Ok(Arc::new(attack));
     }
     r.check(
@@ -1563,7 +1608,7 @@ pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
         "_selectTargetSource",
         Abilities("require a target for split damage"),
     );
-    Ok(Arc::new(attack::SplitMelee(attack)))
+    Ok(Arc::new(attack::SplitAttack(attack)))
 }
 pub(in crate::parts) fn multi_splash(r: &mut Row<'_>) -> Result<Class> {
     r.flags(Abilities, &[("_splitDamage", 0)]);
@@ -1608,8 +1653,8 @@ pub(in crate::parts) fn no_target(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(repeated(r, volley, true)?))
 }
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
-    r.flags(Abilities, &[("_splitDamage", 0)]);
-    Ok(Arc::new(repeated(r, several, true)?))
+    let attack = repeated(r, several, true)?;
+    split_attack(r, attack)
 }
 pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.heal(false)?))
@@ -1878,6 +1923,28 @@ pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         max: r.whole("_blockMaxCnt")?,
         use_min: r.truth("_useBlockAsMin")?,
         buffs: r.buffs("_buffsToBlockee")?,
+    }))
+}
+fn visual_marker(r: &mut Row<'_>, field: &'static str) -> Result<()> {
+    let Some(key) = r.word(field)? else {
+        return Ok(());
+    };
+    if !r.unit_effect(field, &key)?.visual_only(&key) {
+        return Err(r.reject(field, Abilities("require a purely visual tile marker")));
+    }
+    Ok(())
+}
+/// 312FD30/312FF48/313026C/3130354: only create and finish the exit marker.
+pub(in crate::parts) fn air_lock(r: &mut Row<'_>) -> Result<Behaviour> {
+    visual_marker(r, "_tileEffect")?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+pub(in crate::parts) fn air_exit(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
+    Ok(Arc::new(checker::AirSupport {
+        initial: r.truth("_isInitToggled")?,
+        reached: r.truth("_toggleWhenReached")?,
+        delay: r.seconds("_restoreDelay")?,
     }))
 }
 pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
@@ -2165,11 +2232,13 @@ fn projectile_event(r: &mut Row<'_>, field: &'static str) -> Result<u8> {
         .ok_or_else(|| r.reject(field, rule))
 }
 pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
+    let kind = r.damage("_damageType")?;
+    let base = r.attack_with(false, kind);
     Ok(Arc::new(ranged::WithActions {
         event: projectile_event(r, "_actionEvent")?,
         actions: r.actions("_actions")?,
         alone: r.truth("_overwriteAbilityActions")?,
-        base: shooter(r, Ok(ranged::Plain))?,
+        base: shooter_with(r, Ok(ranged::Plain), base)?,
     }))
 }
 pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {

@@ -486,6 +486,160 @@ impl ActionNode for Runtime {
 }
 
 #[derive(Debug)]
+struct NearestEnd {
+    source: ActionTargetType,
+    key: String,
+    count: i32,
+    mode: MotionMode,
+    snapshot: bool,
+    passable: bool,
+    avoid: bool,
+    ignore_miss: bool,
+    no_checkpoint: bool,
+    spawn: RouteSpawn,
+    wait: f32,
+    offset: f32,
+    from_source: bool,
+    buffs: Vec<Arc<BuffData>>,
+}
+
+pub(in crate::parts) fn nearest_end(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Part {
+    if o.bool("_autoMotionMode")? {
+        return Err(o.reject("_autoMotionMode", Data("require explicit motion mode")));
+    }
+    let passable = o.bool("_summonOnNearestPassableTile")?;
+    if passable {
+        if o.bool("_limitTilesInRange")? {
+            return Err(o.reject(
+                "_limitTilesInRange",
+                Data("require unrestricted nearest tile"),
+            ));
+        }
+    } else {
+        o.ignore(Unused::Native, &["_limitTilesInRange"]);
+    }
+    o.ignore(Unused::Native, &["_rangeId"]);
+    let source = target(o, "_source")?;
+    let mut buffs = Vec::new();
+    for row in o.get("_buffs")?.items()? {
+        buffs.push(super::buff::new_buff(o, row.object()?, None, site)?);
+    }
+    Ok(Box::new(NearestEnd {
+        source,
+        key: optional_key(o, "_enemyKey")?.unwrap_or_default(),
+        count: o.int("_summonCount")?,
+        mode: one_of(
+            o,
+            "_motionMode",
+            &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+            Data("require a MotionMode"),
+        )?,
+        snapshot: o.bool("_useSnapshotTile")?,
+        passable,
+        avoid: o.bool("_avoidObstacleLike")?,
+        ignore_miss: o.bool("_ignoreMissEndPoint")?,
+        no_checkpoint: o.bool("_noCheckPoint")?,
+        spawn: RouteSpawn {
+            harmless: o.bool("_unharmful")?,
+            always_killed: o.bool("_alwaysCountAsKilled")?,
+            managed: o.bool("_managedByScheduler")?,
+            summon: true,
+            ..Default::default()
+        },
+        wait: o.float("_waitTime")?,
+        offset: o.float("_spawnOffset")?,
+        from_source: o.bool("_useSourceAsBuffSource")?,
+        buffs,
+    }))
+}
+
+impl ActionNode for NearestEnd {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 32B1724 / 2971D40: choose one endpoint, then spend a runtime spawn per attempt.
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b
+            .action_target(s, self.source)
+            .filter(|&id| b.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        let bb = b.board(board);
+        let count = bb.int("cnt").unwrap_or(self.count);
+        let key = bb.text("enemy_key").unwrap_or(&self.key).to_owned();
+        if key.is_empty() {
+            return false;
+        }
+        let (mut start, point) = if self.snapshot {
+            let Some(tile) = s.tile else { return false };
+            (tile, b.tile_point(tile))
+        } else {
+            (b.grid(source), b.root_position(source))
+        };
+        if self.passable {
+            let Some(tile) = nearest(b, point, self.mode.bit(), false) else {
+                return false;
+            };
+            start = tile;
+        }
+        let end = match b.nearest_endpoint(start, false, self.mode, self.avoid) {
+            Some((end, _)) => end,
+            None if self.ignore_miss => start,
+            None => return false,
+        };
+        let bb = b.board(board);
+        let offset = bb.number("offset_bound").unwrap_or(self.offset);
+        let mut spawn = self.spawn.clone();
+        spawn.harmless = bb.truth("is_unharmful").unwrap_or(spawn.harmless);
+        for _ in 0..count {
+            let request = RuntimeSpawn {
+                host: Some(source),
+                start,
+                end,
+                mode: self.mode,
+                wait: self.wait,
+                offset,
+                avoid_highland: false,
+                custom: self.no_checkpoint.then(Vec::new),
+                grant: None,
+                spawn: spawn.clone(),
+            };
+            let Some(id) = b.spawn_runtime(b.current_sid(), &key, request) else {
+                continue;
+            };
+            // 32B1D58: grant only after the scheduler's spawn callback.
+            for buff in &self.buffs {
+                let from = if self.from_source {
+                    Some(source)
+                } else {
+                    s.source
+                };
+                let ability = s
+                    .ability
+                    .as_ref()
+                    .map(|a| crate::entity::AbilityPtr::new(b, a));
+                b.create_buff(
+                    (id, from),
+                    buff,
+                    buff.join(b.board(board)),
+                    ability.as_ref(),
+                    None,
+                );
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 struct Fixed {
     source: ActionTargetType,
     key: String,

@@ -9,6 +9,56 @@ use crate::stage::{
 };
 
 #[test]
+fn b1_ymillu_resolves_the_endpoint_once_and_uses_the_board_count() {
+    let ability = Shipped::open()
+        .ability(
+            crate::stage::AssetKind::Enemy,
+            "enemy_1312_ymillu",
+            "AnimatedActionToOwnerAbility",
+        )
+        .unwrap();
+    let spell = ability
+        .specs
+        .last()
+        .unwrap()
+        .class
+        .concrete()
+        .downcast_ref::<crate::parts::ability::action::ToOwner>()
+        .unwrap();
+    let (mut b, _, _) = edited_neighbours(|_| {});
+    let host = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let board = b.boards.insert(Default::default());
+    let mut s = b.snapshot();
+    s.source = Some(host);
+    assert!(!b.run_actions(&spell.actions, Some(&board), FROM_ABILITY, &mut s));
+    b.write(
+        Some(&board),
+        "enemy_key",
+        BlackboardValue::String("enemy_1000_gopro_2".into()),
+    );
+    let before = b.tables().of_type(true).len();
+    let start = b.grid(host);
+    // 2971FE4 sorts the shared list in place; a second query can reverse a tie.
+    let end = b
+        .clone()
+        .nearest_endpoint(start, false, crate::stage::map::MotionMode::Walk, true)
+        .unwrap()
+        .0;
+    for count in [0, 2] {
+        let mut battle = b.clone();
+        battle.write(Some(&board), "cnt", BlackboardValue::Number(count as f32));
+        assert!(battle.run_actions(&spell.actions, Some(&board), FROM_ABILITY, &mut s));
+        let children = &battle.tables().of_type(true)[before..];
+        assert_eq!(children.len(), count);
+        for &id in children {
+            assert_eq!(battle.enemy(id).host_uid, battle.instance_uid(host));
+            let route = &battle.cursor(battle.main_cursor(id)).data;
+            assert_eq!((route.start, route.end), (start, end));
+        }
+    }
+}
+
+#[test]
 fn runtime_route_spawns_at_the_snapshot_and_only_the_host_kills_its_token() {
     let mut actions = vec![];
     let (mut b, op, _) = edited_neighbours(|run| {

@@ -224,21 +224,39 @@ fn siege_global_aura_only_rechecks_with_a_positive_period() {
 #[test]
 fn a6_throw_soil_keeps_the_object_hit_and_requires_a_snapshot_tile() {
     use crate::engine::action::FROM_PROJECTILE;
-    let (mut b, target, owner) = both();
-    let class = "ProjectileToTileWithExtraActionsAbility";
-    let from = (Enemy, "enemy_10257_dsjtsz", class);
-    let a = attach(&mut b, owner, from, &[]);
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act55side_05", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    frames(&mut b, 30);
+    let (owner, a) = b
+        .enemies()
+        .find_map(|(id, _)| b.named_ability(id, "ThrowSoil").map(|a| (id, a)))
+        .unwrap();
+    let at = b
+        .all_tiles()
+        .find(|&at| &*b.tile(at).key == "tile_trench" && b.bottom(at).is_none())
+        .unwrap();
     assert_eq!(b.shot_actions(&a, 0).unwrap().len(), 1);
     assert!(b.shot_actions(&a, 1).is_none());
     let list = b.shot_actions(&a, 2).unwrap();
     let board = b.ability(&a).board.clone();
     let mut s = b.snapshot();
     s.source = Some(owner);
-    s.target = Some(target);
+    s.target = None;
     assert!(!b.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
-    s.tile = b.root_tile(target);
+    s.tile = Some(at);
+    let mut blank = b.clone();
+    blank.boards.get_mut(&board).remove("token_key");
+    assert!(blank.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
+    assert!(blank.bottom(at).is_none());
     assert!(b.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
+    let trap = b.bottom(at).unwrap();
+    assert_eq!(b.character_data(trap).member.character, "trap_342_dsjhye");
+    assert_eq!(b.unit(trap).side, crate::entity::BattleSide::Enemy);
 
+    let class = "ProjectileToTileWithExtraActionsAbility";
+    let from = (Enemy, "enemy_10257_dsjtsz", class);
     for (replace, count) in [(1, 1), (0, 2)] {
         let fields = [
             ("_extraActionEvent", json!(0)),
@@ -254,6 +272,81 @@ fn a6_throw_soil_keeps_the_object_hit_and_requires_a_snapshot_tile() {
 }
 
 const ACTIONS: &str = "RangedAttackWithExtraActions";
+/// 30191D4, 29EB4B4, 2ECA6AC: the self hit exists, but the tile hit outlives its owner.
+#[test]
+fn b5_inverter_withdraws_before_the_forced_hit_but_still_flips_tiles() {
+    use crate::engine::{PlayerSide, Spawn, SpawnResult};
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act16d5_04", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.record_trace();
+    b.start_game(run.into());
+    frames(&mut b, 1);
+    let at = GridPosition { row: 3, col: 2 };
+    let before = b.tile_mode(at).unwrap();
+    let card = b.hand(PlayerSide::Default).next().unwrap();
+    let how = Spawn {
+        free: true,
+        ..Default::default()
+    };
+    let SpawnResult::Succeeded(Some(owner)) = b.spawn_card(card, at, 1, how) else {
+        panic!("inverter did not deploy");
+    };
+    let uid = b.instance_uid(owner);
+    let a = b.named_ability(owner, "InvertAlly").unwrap();
+    let hit = b.damage_node(&a).unwrap();
+    assert_eq!(
+        b.shot_actions(&a, 0)
+            .unwrap()
+            .nodes()
+            .next()
+            .unwrap()
+            .damage_hit(),
+        Some(&hit)
+    );
+    assert_eq!(b.shot_actions(&a, 2).unwrap().len(), 1);
+    frames(&mut b, 90);
+    let rows = b.trace().unwrap();
+    let shot = rows
+        .iter()
+        .find_map(|r| match &r.event {
+            Event::Launch {
+                source,
+                uid: id,
+                key,
+                ..
+            } if *source == uid && key == "projectile_inverter" => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    let stop = rows
+        .iter()
+        .position(|r| matches!(r.event, Event::ProjStop { uid, .. } if uid == shot))
+        .unwrap();
+    // 27AF010: withdrawal stops the FSM; recycling the character can happen later.
+    assert!(rows[..stop].iter().any(|r| matches!(r.event,
+        Event::UnitState { uid: id, to: crate::entity::StateMachine::STOPPED, .. } if id == uid
+    )));
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r.event, Event::Impact { uid, .. } if uid == shot))
+    );
+    assert_eq!(b.tile_mode(at), Some(1 - before));
+}
+
+#[test]
+#[should_panic(expected = "the attack has a DamageType (2735474)")]
+fn b5_inverter_live_self_hit_reaches_the_native_none_error() {
+    let (mut b, owner, _) = two();
+    let a = attach(&mut b, owner, (Token, "trap_026_inverter", ACTIONS), &[]);
+    let list = b.shot_actions(&a, 0).unwrap();
+    let mut s = b.snapshot();
+    s.source = Some(owner);
+    s.target = Some(owner);
+    b.run_actions(&list, None, crate::engine::action::FROM_PROJECTILE, &mut s);
+}
+
 /// 3036BCC: a shot of enemy_1128_spmage hits its target, and its `_actions` switch the tile where it ends. Those wait for
 /// `_actionEvent`, and `_overwriteAbilityActions`, which only the edited ones set, leaves out the hit of the shot itself.
 #[test]
@@ -668,6 +761,7 @@ fn an_extra_part_refuses_what_it_does_not_read() {
     for (from, class, field, value) in [
         (dqxi, UNIQUE, "_useTileSelectorForSearchCharacter", json!(1)),
         (mage, ACTIONS, "_actionEvent", json!(7)),
+        (mage, ACTIONS, "_damageType", json!(99)),
         (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
         (spuria, flags, "_abnormalCombos", json!([4])),
         (spuria, flags, "_abnormalCombos", json!([-1])),
@@ -723,13 +817,12 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         "_actions.SerializedState[1].$type: require AdvancedApplyDamage without projectile preprocessing",
         "_actions.SerializedState[3].$type: expected required member",
     ][..];
-    let movement = &["FarthestPointMovement: not registered"][..];
+    for key in ["sktok_fcanon", "sktok_fxdtwr_1"] {
+        SHIPPED.ability(Skill, key, ACTIONS).unwrap();
+    }
     for ((kind, key, class), reasons) in [
         ((Skill, "skchr_bgsnow_2", ACTIONS), bow),
         ((Skill, "sktok_bgsnow_2", ACTIONS), bow),
-        ((Skill, "sktok_fcanon", ACTIONS), movement),
-        ((Skill, "sktok_fxdtwr_1", ACTIONS), movement),
-        ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
     ] {
         let why = SHIPPED.ability(kind, key, class).err();
         let why = why.unwrap_or_else(|| panic!("{key} loads")).to_string();
@@ -738,7 +831,6 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         }
     }
     for key in ["projectile_fcanon", "projectile_trap_fxdtwr"] {
-        let why = SHIPPED.projectile(key).err().unwrap().to_string();
-        assert!(why.contains("FarthestPointMovement"), "{key}: {why}");
+        SHIPPED.projectile(key).unwrap();
     }
 }

@@ -161,6 +161,11 @@ fn shipped_component_readers() {
         ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
+            "DuoRangedAttack",
+            "enemy_10018_sgrobh",
+            -8952282891369329267,
+        ),
+        (
             "AroundTargetRangedAttack",
             "char_4134_cetsyr",
             -1198787529979756326,
@@ -260,6 +265,11 @@ fn shipped_component_readers() {
             "svash2_equip_1_2_p2",
             -8898539420386388375,
         ),
+        (
+            "EnergyBuffAbility",
+            "enemy_1353_esabr",
+            -7305844398714164039,
+        ),
         ("EmptyAbility", "char_4016_kazema", 2737766979915450470),
         (
             "TriggerWhenTakenDamageAbility",
@@ -308,6 +318,11 @@ fn shipped_component_readers() {
             "GlazeTalentAbilityTrigger",
             "char_302_glaze",
             -450731498933231037,
+        ),
+        (
+            "DsdevrMarkTileAuraAbility",
+            "enemy_1529_dsdevr",
+            6864276286994159140,
         ),
         ("DurbusAbility", "enemy_1346_ynshp", 4308144818083633095),
         (
@@ -453,6 +468,21 @@ fn shipped_component_readers() {
         ("BoomberangTrait", "char_4100_caper", -6432310474686629787),
         ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
+        (
+            "AirSupportLockEffectBehaviour",
+            "enemy_1145_atkspd",
+            6387098968381394391,
+        ),
+        (
+            "AirSupportReachExitChecker",
+            "enemy_1145_atkspd",
+            -8920277957281313321,
+        ),
+        (
+            "SummonEnemyToTileAbility",
+            "enemy_1141_merbow",
+            -974275331335665197,
+        ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
             "NoTargetRangedAttack",

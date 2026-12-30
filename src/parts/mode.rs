@@ -200,22 +200,37 @@ impl Sandbox {
                 .get(&b.instance_uid(id))
                 .is_some_and(|&(n, cap)| n > 0 && (!full || n >= cap));
         }
-        let key = Self::pack_key(b, id);
+        let n = s.packed_count(b, id);
+        n > 0 && (!full || n >= Self::capacity(b, id))
+    }
+    fn packed_count(&self, b: &B, id: InstanceId) -> i32 {
         let packed = b
             .mode_state
             .find::<Collected>()
-            .map_or(&s.packed, |c| &c.packed);
-        let Some(items) = packed.get(&key) else {
+            .map_or(&self.packed, |c| &c.packed);
+        packed
+            .get(&Self::pack_key(b, id))
+            .into_iter()
+            .flatten()
+            .copied()
+            .fold(0_i32, i32::wrapping_add)
+    }
+    fn capacity(b: &mut B, id: InstanceId) -> i32 {
+        let level = b.global_board(2);
+        b.block_cnt(id)
+            .wrapping_mul(b.board(Some(&level)).int("multiplier").unwrap_or(1))
+    }
+    // 3001E30 / 2FF9A40: even an empty pack can have no room.
+    pub(in crate::parts) fn pack_full(b: &mut B, id: InstanceId) -> bool {
+        let Some(s) = b
+            .game()
+            .and_then(|game| game.inputs.sandbox.as_ref())
+            .filter(|_| b.mode.kind() != 22)
+        else {
             return false;
         };
-        let n = items.iter().copied().fold(0_i32, i32::wrapping_add);
-        if n <= 0 || !full {
-            return n > 0;
-        }
-        let level = b.global_board(2);
-        n >= b
-            .block_cnt(id)
-            .wrapping_mul(b.board(Some(&level)).int("multiplier").unwrap_or(1))
+        let n = s.packed_count(b, id);
+        Self::capacity(b, id).wrapping_sub(n) < 1
     }
     pub fn placed(b: &B, id: InstanceId) -> bool {
         let Some(s) = &b.game().unwrap().inputs.sandbox else {

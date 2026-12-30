@@ -53,7 +53,6 @@ pub(in crate::parts) fn ropes(o: &mut Object<'_>, load: &mut Load<'_>) -> Result
 struct Relation {
     to: Option<Id>,
     count: i32,
-    line: Option<ObjectPtr>,
 }
 #[derive(Clone)]
 struct Ropes {
@@ -61,6 +60,7 @@ struct Ropes {
     options: TargetOptions,
     available: Dictionary<Grid, i32>,
     links: Dictionary<Id, Relation>,
+    managed: Dictionary<Id, Vec<ObjectPtr>>,
     burn: Vec<Id>,
     timer: PeriodicTimer,
     ability: Option<AbilityRef>,
@@ -128,6 +128,7 @@ impl Component for Keeper {
             timer,
             ability: None,
             links: Dictionary::default(),
+            managed: Dictionary::default(),
             burn: Vec::new(),
         });
         let born = move |b: &mut B, (id, _): (Option<Id>, Arg)| {
@@ -237,10 +238,51 @@ impl B {
             start: Aim::Unit(ObjectPtr::new(self, id)),
             target: Aim::Unit(ObjectPtr::new(self, to)),
         });
-        if key == LINE {
-            let line = shot.map(|shot| ObjectPtr::new(self, shot));
-            self.ropes().links.get_mut(&id).unwrap().line = line;
+        if let Some(shot) = shot.filter(|_| key == LINE) {
+            self.manage_rope_shot(id, shot);
         }
+    }
+    pub(in crate::parts) fn has_rope_manager(&self) -> bool {
+        self.env(KEY).and_then(|env| env.find::<Ropes>()).is_some()
+    }
+    /// 282E188 / 282EA84: rope lines and node emissions share the character's list.
+    pub(in crate::parts) fn manage_rope_shot(&mut self, id: Id, shot: Id) {
+        let ptr = ObjectPtr::new(self, shot);
+        let managed = &mut self.ropes().managed;
+        managed.ensure(id);
+        managed.get_mut(&id).unwrap().push(ptr);
+    }
+    /// 282E4C8 / 29E6308 / 2833094: interrupt in order, then prune invalid handles of any key.
+    pub(in crate::parts) fn finish_rope_shots(&mut self, id: Id, key: &str) -> bool {
+        let Some(own) = self.manager_state::<Ropes>(KEY) else {
+            return false;
+        };
+        let Some(shots) = own.managed.get(&id).filter(|_| !key.is_empty()) else {
+            return true;
+        };
+        for ptr in shots.clone() {
+            if let Some(shot) = ptr.lock(self).filter(|&s| &*self.shot(s).data.key == key) {
+                self.stop_shot(shot);
+            }
+        }
+        let mut shots = std::mem::take(self.ropes().managed.get_mut(&id).unwrap());
+        shots.retain(|p| p.lock(self).is_some());
+        self.ropes().managed.set(id, shots);
+        true
+    }
+    /// 282F698: do not disconnect incoming links or remove the source.
+    pub(in crate::parts) fn cut_rope(&mut self, id: Id) -> bool {
+        let Some(own) = self.manager_state::<Ropes>(KEY) else {
+            return false;
+        };
+        if let Some(link) = own.links.get_mut(&id) {
+            let Some(to) = link.to.take() else {
+                return true;
+            };
+            self.modify_ropes(id, -1);
+            self.modify_ropes(to, -1);
+        }
+        self.finish_rope_shots(id, LINE)
     }
     /// 2831B74: the first acceptable peer in post-filter order wins.
     fn connect_rope(&mut self, id: Id) {
@@ -267,7 +309,6 @@ impl B {
                 Relation {
                     to: Some(peer),
                     count: 1,
-                    line: None,
                 },
             );
             if tracked.is_none() {
@@ -340,7 +381,7 @@ impl B {
             self.modify_ropes(to, -1);
         }
         self.ropes().links.remove(&id);
-        self.stop_shots(link.line.as_slice());
+        self.finish_rope_shots(id, LINE);
     }
     /// 282F830
     pub(in crate::parts) fn rope_count(&mut self, id: Id) -> Option<i32> {
@@ -387,6 +428,62 @@ mod tests {
     use super::*;
     use crate::engine::{Spawn, SpawnResult};
     use crate::stage::{Input, Member, Run, prefab::shipped::LEVEL_INPUTS};
+
+    #[test]
+    fn b1_spblls_uses_the_buff_ability_and_interrupts_only_matching_keys() {
+        use super::super::tests::{managers, neighbours};
+        use crate::engine::{Buff, action::BUFF};
+        use crate::stage::prefab::shipped::Shipped;
+        let key = "projectile_spblls";
+        let emit = node(
+            "trap_spblls_emit_projectile",
+            "Act33SideEmitManagedProjectile",
+            &[],
+        )
+        .unwrap();
+        let finish = node("trap_spblls_hit", "Act33SideFinishManagedProjectiles", &[]).unwrap();
+        let (mut b, source, target) = neighbours(managers(KEY, &[]).unwrap(), |run| {
+            run.shots
+                .insert(key.into(), Shipped::open().projectile(key).unwrap());
+        });
+        let ability = b.unit(source).modes[0].attack.clone().unwrap();
+        let ptr = AbilityPtr::new(&b, &ability);
+        let buff = Arc::new(BuffData::from(Buff {
+            key: "test".into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        }));
+        let board = b.boards.insert(Default::default());
+        for by in [None, Some(&ptr)] {
+            let mut battle = b.clone();
+            let mut s = battle.snapshot();
+            s.buff =
+                battle.create_buff((target, Some(source)), &buff, Default::default(), by, None);
+            assert_eq!(
+                battle.run_actions(&emit, Some(&board), BUFF, &mut s),
+                by.is_some()
+            );
+            if by.is_none() {
+                assert!(battle.ropes().managed.get(&source).is_none());
+                continue;
+            }
+            assert!(battle.run_actions(&emit, Some(&board), BUFF, &mut s));
+            let shots = battle.ropes().managed.get(&source).unwrap().clone();
+            assert_eq!(shots.len(), 2);
+            let mut miss = battle.clone();
+            miss.boards
+                .get_mut(&board)
+                .put("projectile", BlackboardValue::String(LINE.into()));
+            assert!(miss.run_actions(&finish, Some(&board), BUFF, &mut s));
+            assert!(battle.run_actions(&finish, Some(&board), BUFF, &mut s));
+            for shot in shots {
+                assert_eq!(&*miss.shot(shot.lock(&miss).unwrap()).data.key, key);
+                assert!(shot.lock(&battle).is_none());
+            }
+            assert!(battle.ropes().managed.get(&source).unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn act33_rope_opens_deployment_and_spreads_only_over_live_links() {
@@ -449,6 +546,25 @@ mod tests {
                 .iter()
                 .any(|shot| &*b.shot(shot.lock(&b).unwrap()).data.key == LINE)
         );
+        let cut = node(
+            "enemy_mmfarm_cut_rope[trigger]",
+            "Act33SideCutRopeBySource",
+            &[],
+        )
+        .unwrap();
+        let line = b.ropes().managed.get(&peer).unwrap()[0];
+        let mut cut_battle = b.clone();
+        let mut s = b.snapshot();
+        let by = crate::engine::action::BUFF;
+        assert!(!cut_battle.run_actions(&cut, None, by, &mut s));
+        assert_eq!(cut_battle.rope_count(peer), Some(1));
+        s.projectile = line.lock(&cut_battle);
+        assert!(cut_battle.run_actions(&cut, None, by, &mut s));
+        assert_eq!(cut_battle.rope_count(a), Some(0));
+        assert_eq!(cut_battle.rope_count(peer), Some(0));
+        assert!(cut_battle.ropes().links.get(&peer).is_some());
+        assert!(line.lock(&cut_battle).is_none());
+        assert!(line.lock(&b).is_some());
         for (battle, linked) in [(&mut b, true), (&mut unlinked, false)] {
             assert_eq!(run(battle, a, &check, &[]).0, !linked);
             assert!(run(battle, a, &collect, &[]).0);

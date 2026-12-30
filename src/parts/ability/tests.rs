@@ -23,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 mod around;
+mod b2;
 mod casts;
 mod charge;
 mod checks;
@@ -64,10 +65,12 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "agoat2_s_3[heal_clear]",
         "empty",
         "bryota_s_2_ally",
+        "enemy_lrmzrd[unlock_skill]",
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
         "excu2_ammo_cost",
         "fartth_t_1",
+        "glady_t_2",
         "headb2_s_3",
         "modify_sp[start]",
         "oxi_t_2_trail",
@@ -163,6 +166,91 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn b4_dsdevr_only_spawns_marks_retained_at_the_next_fixed_step() {
+    use crate::stage::prefab::shipped::LEVEL_INPUTS;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act17side_07", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let ready = |b: &BattleController| {
+        b.enemies()
+            .map(|(id, _)| id)
+            .find(|&id| b.alive(id) && b.root_tile(id).is_some())
+    };
+    for _ in 0..600 {
+        if ready(&b).is_some() {
+            break;
+        }
+        frames(&mut b, 1);
+    }
+    let id = ready(&b).unwrap();
+    let from = (Enemy, "enemy_1529_dsdevr", "DsdevrMarkTileAuraAbility");
+    let spawned = |b: &BattleController| {
+        b.enemies()
+            .filter(|(_, e)| {
+                e.prefab_key() == "enemy_1529_dsdevr_2" && e.host_uid == b.instance_uid(id)
+            })
+            .map(|(id, _)| b.grid(id))
+            .collect::<Vec<_>>()
+    };
+    for (key, max, expected) in [
+        ("buff_dsdevr_remains", 2., 2),
+        ("buff_dsdevr_remains", 1., 1),
+        ("buff_dsdevr_mark", 1., 0),
+    ] {
+        let mut b = b.clone();
+        let a = attach(&mut b, id, from, &[("markp2.max_target", max)]);
+        let buff = crate::engine::Buff {
+            key: key.into(),
+            flags: vec![],
+            lifetime: None,
+            modifiers: vec![],
+        };
+        b.add_buff(id, Some(id), buff).unwrap().unwrap();
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        frames(&mut b, 1);
+        let first = b.root_tile(id).unwrap();
+        for _ in 0..180 {
+            if b.root_tile(id) != Some(first) {
+                break;
+            }
+            frames(&mut b, 1);
+        }
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        frames(&mut b, 1);
+        let nearer = b.root_tile(id).unwrap();
+        assert_ne!(nearer, first);
+        b.detach_ability(&a);
+        assert!(spawned(&b).is_empty());
+        let ranked = [nearer, first];
+        frames(&mut b, 1);
+        assert_eq!(spawned(&b), ranked[..expected.min(1)]);
+        frames(&mut b, 2);
+        assert_eq!(spawned(&b), ranked[..expected]);
+    }
+}
+
+#[test]
+fn b4_dhele_interrupts_the_current_child_by_membership_not_list_bounds() {
+    use crate::parts::ability::group::Jobs;
+    let from = (Enemy, "enemy_1393_dhele", "AbilitySequenceGroup");
+    let field = "_interruptableSubAbilityIndice";
+    let excluded = checks::changed(from, from.2, &[(field, json!([1, 2]))]);
+    for (shipped, interrupted) in [(&*SHIPPED, true), (&excluded, false)] {
+        let (mut b, _, id) = both();
+        let a = attach_of(shipped, &mut b, id, from, &[]);
+        assert_eq!(b.ability(&a).children.len(), 2);
+        let first = b.ability(&a).children[0].0.clone();
+        b.ability_mut(&a).own.get_mut::<Jobs>().selected = Some(0);
+        b.ability_mut(&a).cast.active = true;
+        b.ability_mut(&first).cast.active = true;
+        assert!(b.interrupt_ability(&a));
+        assert_eq!(!b.ability(&first).cast.active, interrupted);
+    }
 }
 
 #[test]
@@ -1021,7 +1109,49 @@ fn ice_shield_replaces_an_occupant_and_seals_empty_ground_without_a_card() {
         }
     }
     changed.set(Enemy, from.1, (from.2, "_spawnSelf"), json!(1));
-    assert!(changed.ability(Enemy, from.1, from.2).is_err());
+    let a = attach_of(&changed, &mut b, boss, from, &[]);
+    b.cast_on_tile(&a, at, &b.ability_effects(&a));
+    assert!(b.bottom(at).is_none()); // 3054BE8: an enemy is not a Trap.
+}
+
+#[test]
+fn b6_tree_spawns_a_fresh_non_card_with_the_live_direction() {
+    let tables = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let run = Run::load(&tables, "act41side_02", &prefabs, &Input::default()).unwrap();
+    let tree = "trap_218_fttree";
+    let mut copies = run
+        .squad
+        .iter()
+        .filter(|d| d.member.character == tree && !d.preset && d.placed.is_none());
+    let member = copies.next().unwrap().member.clone();
+    assert!(copies.next().is_none());
+    assert_eq!(
+        (member.card, member.level, member.skill, member.skill_level),
+        (0, 1, 0, 1)
+    );
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    frames(&mut b, 2);
+    let owner = b
+        .all_tiles()
+        .filter_map(|at| b.bottom(at))
+        .find(|&id| b.unit_key(id) == tree)
+        .unwrap();
+    let a = b.main_skill(owner);
+    let at = b
+        .all_tiles()
+        .find(|&at| b.bottom(at).is_none() && &*b.tile(at).key == "tile_road")
+        .unwrap();
+    for direction in [1, 2] {
+        let mut copy = b.clone();
+        copy.unit_mut(owner).direction = direction;
+        copy.cast_on_tile(&a, at, &copy.ability_effects(&a));
+        let spawned = copy.bottom(at).unwrap();
+        assert_eq!(copy.character_data(spawned).member, member);
+        assert_eq!(copy.unit(spawned).direction, direction);
+        assert_eq!(copy.unit(spawned).side, copy.unit(owner).side);
+    }
 }
 
 #[test]
@@ -1089,6 +1219,37 @@ fn bslime_reuse_does_not_hand_out_the_previous_action_list() {
     b.give_ability(&a, id, &data(&[]));
     assert_eq!(b.shot_actions(&a, 0).unwrap().len(), 0);
     assert_eq!(first.len(), 1);
+}
+
+#[test]
+fn b3_ltlntc_uses_handout_attack_even_while_alive() {
+    use crate::engine::{action::FROM_PROJECTILE, context::AttackInfo};
+    let (mut b, target, id) = both();
+    let specs = SHIPPED
+        .ability(Enemy, "enemy_1089_ltlntc", "BslimeTalent_1")
+        .unwrap()
+        .specs;
+    let a = b.make_abilities(id, &specs).pop().unwrap();
+    b.give_ability(&a, id, &data(&[]));
+    let board = b.ability(&a).board.clone();
+    let first = b.shot_actions(&a, 0).unwrap();
+    let before = b.unit(id).atk();
+    b.overwrite_raw(id, Attribute::Atk, before + Fp::from(100), true);
+    for refresh in [false, true] {
+        let mut b = b.clone();
+        if refresh {
+            b.shot_actions(&a, 0).unwrap();
+        }
+        let atk = if refresh { b.unit(id).atk() } else { before };
+        let info = AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
+        let expected = b.unit(target).calculate(&info, None);
+        let hp = b.unit(target).hp;
+        let mut s = b.snapshot();
+        s.source = Some(id);
+        s.target = Some(target);
+        assert!(b.run_actions(&first, Some(&board), FROM_PROJECTILE, &mut s));
+        assert_eq!(hp - b.unit(target).hp, expected);
+    }
 }
 
 #[test]

@@ -366,6 +366,85 @@ impl ActionNode for Emit {
 }
 
 #[derive(Debug)]
+struct Managed {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    key: Option<String>,
+    mount: MountKind,
+    event: ProjectileEvent,
+    actions: ActionList,
+    additive: bool,
+}
+
+/// 316401C / 31640A4
+pub(in crate::parts) fn managed(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let events = ProjectileEvent::ALL.map(|event| (event.name(), event));
+    Ok(Box::new(Managed {
+        source: target(node, "_sourceType")?,
+        target: target(node, "_targetType")?,
+        key: key(node, site)?,
+        mount: mount(node.get("_mountPoint")?)?,
+        event: one_of(
+            node,
+            "_ev",
+            &events,
+            Data("require an event of a projectile"),
+        )?,
+        actions: list(node.get("_actions")?, &mut site.nested(false))?,
+        additive: !node.bool("_overwriteActions")?,
+    }))
+}
+
+impl ActionNode for Managed {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 3163ADC / 3163FC8 calls 26DF2D4: character selects the skin, ability supplies the logic source.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        by: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b
+            .action_target(s, self.source)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        if !b.has_rope_manager() {
+            return false;
+        }
+        let Some(data) = data(b, board, self.key.as_ref()) else {
+            return false;
+        };
+        let target = b
+            .action_target(s, self.target)
+            .map_or(Aim::None, |id| b.aim_at(id, MountKind::HIT));
+        let Some(ability) = ability(b, by, s, false) else {
+            return false;
+        };
+        let launch = Launch {
+            data: &data,
+            from: Origin::Ability(ability),
+            start: b.aim_at(source, self.mount),
+            target,
+        };
+        let Some(shot) = b.launch_from(launch, Some(source), None) else {
+            return false;
+        };
+        b.register_actions(shot, self.event, &self.actions, self.additive, false);
+        b.manage_rope_shot(source, shot);
+        true
+    }
+}
+
+#[derive(Debug)]
 struct SelectorEmit {
     key: Option<String>,
     source: ActionTargetType,

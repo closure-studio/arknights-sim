@@ -1,4 +1,4 @@
-//! TriggerSpecifiedAbility 332B6CC, of which only the part for a StealAttributeAbility is there.
+//! TriggerSpecifiedAbility 332B6CC: a successful lookup, not the result of a cast.
 use super::{Site, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::{
@@ -9,7 +9,9 @@ use crate::parts::ability::steal::lose;
 use crate::read::{Object, Result, Rule::Abilities};
 
 #[derive(Debug)]
-struct GiveBack {
+struct Trigger {
+    steal: bool,
+    energy: bool,
     owner: ActionTargetType,
     target: ActionTargetType,
     name: Option<String>,
@@ -19,23 +21,21 @@ pub(in crate::parts) fn give_back(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    for (field, wanted) in [
-        ("_triggerStealAttrAbility", true),
-        ("_triggerEnergyBuffAbility", false),
-        ("_triggerProjectileToTileOnceAbilityBySubSelector", false),
-    ] {
-        let field = o.get(field)?;
-        let rule = "require only the steal of an attribute";
-        field.require(field.bool()? == wanted, Abilities(rule))?;
-    }
-    Ok(Box::new(GiveBack {
+    let projectile = o.get("_triggerProjectileToTileOnceAbilityBySubSelector")?;
+    projectile.require(
+        !projectile.bool()?,
+        Abilities("require no projectile subselector"),
+    )?;
+    Ok(Box::new(Trigger {
+        steal: o.bool("_triggerStealAttrAbility")?,
+        energy: o.bool("_triggerEnergyBuffAbility")?,
         owner: target(o, "_ownerType")?,
         target: target(o, "_targetType")?,
         name: super::optional_key(o, "_abilityName")?,
         asks: o.bool("_checkCanUseAblityFlag")?,
     }))
 }
-impl ActionNode for GiveBack {
+impl ActionNode for Trigger {
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -54,12 +54,20 @@ impl ActionNode for GiveBack {
         };
         let written = b.board(board).text("ability_name");
         let name = written.or(self.name.as_deref());
-        let named = name.and_then(|name| b.named_ability(owner, name));
+        let named = name
+            .filter(|name| !name.is_empty())
+            .and_then(|name| b.named_ability(owner, name));
         let Some(ability) = named else {
             return false;
         };
         let target = b.action_target(s, self.target);
-        lose(b, &ability, target, s.buff);
+        if self.steal {
+            lose(b, &ability, target, s.buff);
+        }
+        if self.energy {
+            // 332BA18
+            crate::parts::ability::energy::update(b, &ability);
+        }
         true
     }
 }

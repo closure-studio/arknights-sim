@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn b3_tippi_explicit_auto_request_does_not_search_the_never_trigger() {
+    use crate::stage::SkillType;
+    let trigger = node("tippi_s_2[trigger]", "TriggerAutoSkill", "_useInputTarget");
+    let (mut b, id, s) = w3_r3::deployed("char_4191_tippi", 1, 3);
+    let full = Fp::from(b.unit(id).sp.max);
+    b.unit_mut(id).sp.set(full);
+    assert_eq!(b.skill(id).kind, SkillType::Auto);
+    for (kind, expected) in [(SkillType::Manual, false), (SkillType::Auto, true)] {
+        let mut b = b.clone();
+        b.skill_mut(id).kind = kind;
+        assert!(b.skill_available(id));
+        assert_eq!(
+            b.run_actions(&trigger, None, BUFF, &mut s.clone()),
+            expected
+        );
+        assert_eq!(
+            b.unit(id).sp.value(),
+            if expected { Fp::from(0) } else { full }
+        );
+    }
+}
+
+#[test]
 fn murad_measures_the_buff_pair_and_checks_the_owners_current_block_mode() {
     let distance = node(
         "enemy_murad_pollut_buff",

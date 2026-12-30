@@ -106,7 +106,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         &[
             "_deadEffect",
             "_defaultBodyColor",
-            "_effectTransform",
             "_hideShadowOnRecycle",
             "_hudPluginReplacePairs",
             "_overrideGraphicBound", // Nothing but the interface asks for it (2BC4980).

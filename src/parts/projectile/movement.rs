@@ -10,6 +10,7 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+pub(super) mod farthest;
 pub(super) mod grid;
 pub(in crate::parts) mod orbit;
 pub(super) mod sector;
@@ -278,6 +279,16 @@ impl<K: Moving> ProjectilePart for Movement<K> {
     }
 }
 
+fn face(b: &BattleController, aim: &Aim) -> (f32, f32) {
+    match *aim {
+        Aim::Unit(ptr) | Aim::Mount(ptr, _) | Aim::FaceHit(ptr, _) => {
+            ptr.lock(b).map_or((0., 0.), |id| b.unit(id).face_to)
+        }
+        Aim::Directed(_, face) => face,
+        Aim::None | Aim::Tile(_) | Aim::Shot(_) | Aim::Fixed(_) => (0., 0.),
+    }
+}
+
 fn difference(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -459,15 +470,9 @@ impl Call<'_> {
         let id = self.me.projectile;
         let source = b.shot_source(id);
         let from = source.map_or([0.; 3], |id| b.root_position(id));
-        let face = |b: &BattleController, aim: &Aim| match aim {
-            Aim::Unit(ptr) | Aim::Mount(ptr, _) | Aim::FaceHit(ptr, _) => {
-                ptr.lock(b).map_or([0.; 3], |id| {
-                    let (x, y) = b.unit(id).face_to;
-                    [x, y, 0.]
-                })
-            }
-            Aim::Directed(_, (x, y)) => [*x, *y, 0.],
-            Aim::None | Aim::Tile(_) | Aim::Shot(_) | Aim::Fixed(_) => [0.; 3],
+        let heading = |aim| {
+            let (x, y) = face(b, aim);
+            [x, y, 0.]
         };
         match self.flight.heading {
             Heading::Source(spread) => {
@@ -491,9 +496,9 @@ impl Call<'_> {
                 }
                 turned(direction, angle)
             }
-            Heading::TargetFace => face(b, target),
+            Heading::TargetFace => heading(target),
             Heading::StartToTarget => normalized(difference(to, self.own(b).origin)).0,
-            Heading::StartFace => face(b, start),
+            Heading::StartFace => heading(start),
         }
     }
     fn angle(&self, b: &mut BattleController, spread: Spread) -> Fp {

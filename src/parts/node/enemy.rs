@@ -35,6 +35,7 @@ enum Action {
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
+    ReleasePassengers(Option<String>),
     KillToken(Option<String>),
     Height {
         key: String,
@@ -46,6 +47,7 @@ enum Action {
     Friction(Option<f32>),
     Volume(i32, bool),
     Transport(ActionTargetType, bool),
+    RouteToTarget(ActionTargetType),
     Nearest {
         start: bool,
         independent: bool,
@@ -54,6 +56,23 @@ enum Action {
     Skill(Trigger),
     Blink(blink::Blink),
 }
+pub(in crate::parts) fn passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    super::require(
+        v,
+        Data,
+        super::wants! {
+            "_releaseLastOnly": "false",
+            "_releaseMarkedOnly": "false",
+            "_releaseOnProjectileTracePos": "false",
+            "_releaseOnProjectileCurrentPos": "false",
+        },
+    );
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::ReleasePassengers(super::optional_key(v, "_abilityName")?),
+    )))
+}
+
 pub(in crate::parts) fn grid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_target")?,
@@ -264,6 +283,12 @@ pub(in crate::parts) fn transport(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         Action::Transport(target(v, "_sourceType")?, v.bool("_isBidirectional")?),
     )))
 }
+pub(in crate::parts) fn route_to_target(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::RouteToTarget(target(v, "_enemy")?),
+    )))
+}
 pub(in crate::parts) fn nearest(v: &mut Object<'_>, start: bool) -> Node {
     Ok(Box::new(Command(
         target(v, "_target")?,
@@ -281,7 +306,7 @@ pub(in crate::parts) fn preview(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
 }
 impl ActionNode for Command {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self.1, Action::Nearest { .. }) {
+        if matches!(self.1, Action::Nearest { .. } | Action::RouteToTarget(_)) {
             crate::engine::action::BUFF
         } else {
             ALL
@@ -314,6 +339,25 @@ impl ActionNode for Command {
                     _ => return false,
                 };
                 b.change_motion(id, mode);
+            }
+            // 32584A4 / 2B83780: reconstruct the main route, discarding checkpoints.
+            Action::RouteToTarget(who) => {
+                let Some(enemy) = b.action_target(s, *who).filter(|&e| b.is_enemy(e)) else {
+                    return false;
+                };
+                let Some(end) = b.any_unit(id).and_then(|_| b.root_tile(id)) else {
+                    return false;
+                };
+                b.reconstruct_route(enemy, end, Vec::new());
+            }
+            // DurBusAbilityReleasePassenger 32FE61C: lookup is on the unit, not the snapshot ability.
+            Action::ReleasePassengers(name) => {
+                let name = bb().text("ability_name").or(name.as_deref());
+                let ability = name
+                    .filter(|n| !n.is_empty() && b.any_unit(id).is_some())
+                    .and_then(|n| b.named_ability(id, n));
+                return ability
+                    .is_some_and(|a| crate::parts::ability::read::durbus::release_all(b, &a));
             }
             _ if !b.is_enemy(id) => return false,
             // 32DFD00: slot 227, including the trace ability override (2B7DA1C).

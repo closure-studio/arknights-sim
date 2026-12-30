@@ -15,6 +15,7 @@ struct Water {
     value: i32,
     /// What it still gives to its area.
     extra: i32,
+    flush: i32,
     area: Option<usize>,
 }
 #[derive(Clone)]
@@ -129,6 +130,7 @@ impl Component for Start {
         own.steps = own.steps % 5 + 1;
         if due {
             // 2945990
+            own.handle_flush();
             for tile in own.tiles.values_mut() {
                 if let Some(target) = tile.area.map(|area| own.targets[area]) {
                     if tile.value != target {
@@ -172,6 +174,38 @@ fn around(at: Grid) -> impl Iterator<Item = Grid> {
 }
 
 impl Pollution {
+    /// 29482B8: pending flush follows the tile through splits and joins until this beat.
+    fn handle_flush(&mut self) {
+        if !self.tiles.iter().any(|(_, tile)| tile.flush != 0) {
+            return;
+        }
+        let mut net = vec![0; self.targets.len()];
+        for tile in self.tiles.values_mut() {
+            if let Some(area) = tile.area {
+                net[area] += std::mem::take(&mut tile.flush);
+            }
+        }
+        for (target, by) in self.targets.iter_mut().zip(&mut net) {
+            if *by < 0 {
+                if *target == 0 {
+                    *by = 0;
+                } else {
+                    *target = (*target + *by).max(0);
+                }
+            }
+        }
+        for tile in self.tiles.values_mut() {
+            let Some(area) = tile.area else { continue };
+            let target = &mut self.targets[area];
+            let by = net[area];
+            match by.cmp(&0) {
+                std::cmp::Ordering::Greater => *target = (*target).max(tile.value + by).min(MOST),
+                // VerifyCurPollute 294A168 precedes the ordinary -10 step.
+                std::cmp::Ordering::Less => tile.value = tile.value.min(*target),
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+    }
     /// CheckTileIsWaterField 2946920.
     fn water(&self, b: &B, at: Grid) -> Option<&Water> {
         let own = self.tiles.get(&at)?;
@@ -216,6 +250,29 @@ impl B {
         let tile = own.water(self, at)?;
         let target = tile.area.map(|area| own.targets[area]);
         Some(target.filter(|_| area).unwrap_or(tile.value))
+    }
+    /// 29473C8: keep only the last tile of each area in box order.
+    pub(crate) fn flush_water(&mut self, tiles: &[Grid], value: i32) {
+        if !(0..=MOST).contains(&value) {
+            return;
+        }
+        let Some(own) = self.manager_state::<Pollution>(POLLUTED) else {
+            return;
+        };
+        let mut seen = Vec::new();
+        for at in tiles.iter().rev() {
+            let tile = own.tiles.get_mut(at).expect("water");
+            let Some(area) = tile.area else { continue };
+            if seen.contains(&area) {
+                continue;
+            }
+            seen.push(area);
+            if value == 0 {
+                tile.flush -= 1;
+            } else if value > own.targets[area] {
+                tile.flush += 1;
+            }
+        }
     }
     /// AddAreaPolluteValue 2947194: at once, and by a negative value too.
     pub(crate) fn pollute_area(&mut self, at: Grid, by: i32) {
@@ -274,6 +331,7 @@ impl B {
             // 2946270 resets only the tile that became a ridge.
             tile.value = -1;
             tile.extra = 0;
+            tile.flush = 0;
         } else {
             let sides = around(at).filter_map(|at| own.water(self, at));
             areas.extend(sides.filter_map(|tile| tile.area));

@@ -158,6 +158,7 @@ impl Action {
 pub(crate) struct Instance {
     pub base: Action,
     pub member: Option<Member>,
+    pub spawn_self: bool,
     pub way: u8,
     pub check: bool,
     pub spawned: BuffList,
@@ -219,7 +220,9 @@ impl AbilityClass for Instance {
             skip_preprocess: !b.ability(a).own.get::<TokenData>().preprocess,
             ..Default::default()
         };
-        let spawned = b.create_runtime_instance(index, at, 3, side, options);
+        // 3054E04 reads the owner's direction on each tile, not at assignment.
+        let direction = if self.spawn_self { owner.direction } else { 3 };
+        let spawned = b.create_runtime_instance(index, at, direction, side, options);
         b.ability_mut(a).own.get_mut::<TokenData>().preprocess = false;
         if let Some(id) = spawned {
             for data in self.spawned.iter() {

@@ -37,6 +37,7 @@ pub(crate) struct Tree {
     pub key: Arc<str>,
     pub preload: u8,
     pub shadow: bool,
+    pub effect_transform: bool,
     pub nodes: Vec<Node>,
     pub children_first: Vec<usize>,
     pub paths: BTreeMap<i64, usize>,
@@ -128,6 +129,14 @@ impl Tree {
         }
         let mut bodies = vec![None; h.nodes.len()];
         for c in h.components.values() {
+            // Unit.get_effectTransform 2BC5890 returns this exact Transform.
+            if c.owner == 0 && c.data.declares("_effectTransform") {
+                tree.effect_transform = c
+                    .data
+                    .get("_effectTransform")?
+                    .component(h, "Transform", |t| t.name == "Transform")?
+                    .is_some();
+            }
             // 2BC5C64: the referenced controller, not any ShadowController under the unit.
             if c.owner == 0 && c.data.declares("_shadow") {
                 let shadow = c.data.get("_shadow")?;

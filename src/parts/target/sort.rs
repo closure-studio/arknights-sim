@@ -14,6 +14,11 @@ pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Referen
     plain(Fp::from(0))
 }
 
+/// CREATED_TIME_ASC 2B083D8: the positive FP time; rank breaks ties by UID.
+pub(in crate::parts) fn oldest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    plain(b.unit(id).created)
+}
+
 /// CREATED_TIME_DES 2B082D0, including entities born on the same tick.
 pub(in crate::parts) fn newest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     plain(Fp::default() - b.unit(id).created)
@@ -118,6 +123,27 @@ pub(in crate::parts) fn ep_then_hp(
     })
 }
 
+/// LOWLAND_FIRST_CREATED_TIME_DES 2B05318.
+pub(in crate::parts) fn lowland_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(b.tile(b.root_tile(id)?).highland)),
+        ..newest(b, id, source)?
+    })
+}
+
+/// TILE_HEIGHT_DES 2B09144 / 2993734 includes dynamic and overlap heights.
+pub(in crate::parts) fn height_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(
+        b,
+        id,
+        Fp::from_float(-b.tile(b.root_tile(id)?).locate_height()),
+    )
+}
+
 /// 2B0A048: recovery lowers priority without excluding the candidate.
 pub(in crate::parts) fn not_recovering(
     b: &mut BattleController,
@@ -140,6 +166,14 @@ pub(in crate::parts) fn hp_asc(b: &mut BattleController, id: InstanceId, _: &Ref
 }
 pub(in crate::parts) fn max_hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(b, id, -b.unit(id).max_hp())
+}
+/// 2B06864: current HP doesn't affect the priority.
+pub(in crate::parts) fn max_hp_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, b.unit(id).max_hp())
+}
+/// 2B06114, 2B061D8: epArray[1], even during recovery.
+pub(in crate::parts) fn sanity_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Sanity))
 }
 pub(in crate::parts) fn hp_ratio_des(
     b: &mut BattleController,
@@ -164,6 +198,19 @@ pub(in crate::parts) fn on_axis(
         distance -= (10 + b.unit(id).taunt()) * 1000;
     }
     by_hatred(b, id, Fp::from(distance))
+}
+
+/// CROSS_ONLY_WITH_HATRED_DES 2B09AF0; 2B0219C uses the default gap.
+pub(in crate::parts) fn cross_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let (a, c) = (b.grid(source.id?), b.grid(id));
+    if a.row != c.row && a.col != c.col {
+        return None;
+    }
+    hatred_des(b, id, source)
 }
 
 /// HATRED_DES 2B04A04.

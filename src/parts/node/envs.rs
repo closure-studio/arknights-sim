@@ -27,6 +27,8 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Rope {
     Count(Target, Comparison, i32),
     Collect(Target),
+    Cut(Target),
+    Finish(Target, Option<String>),
     Burn(Target, String, Burn),
 }
 #[derive(Debug)]
@@ -43,6 +45,15 @@ pub(in crate::parts) fn rope_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 }
 pub(in crate::parts) fn collect_rope(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Rope::Collect(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn cut_rope(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Rope::Cut(target(o, "_sourceType")?)))
+}
+pub(in crate::parts) fn finish_rope_shots(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Rope::Finish(
+        target(o, "_targetType")?,
+        super::optional_key(o, "_projectileKey")?,
+    )))
 }
 pub(in crate::parts) fn burn_rope(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let source = target(o, "_sourceType")?;
@@ -82,7 +93,11 @@ impl ActionNode for Rope {
         s: &mut Snapshot,
     ) -> bool {
         let who = match self {
-            Self::Count(who, ..) | Self::Collect(who) | Self::Burn(who, ..) => *who,
+            Self::Count(who, ..)
+            | Self::Collect(who)
+            | Self::Cut(who)
+            | Self::Finish(who, _)
+            | Self::Burn(who, ..) => *who,
         };
         let Some(id) = b.action_target(s, who) else {
             return false;
@@ -95,6 +110,17 @@ impl ActionNode for Rope {
                         .is_some_and(|n| op.test(Fp::from(n), Fp::from(*value)));
             }
             Self::Collect(_) => return b.is_character(id) && b.collect_rope(id),
+            // 3164698 / 31642F4
+            Self::Cut(_) => return b.is_character(id) && b.cut_rope(id),
+            Self::Finish(_, key) => {
+                let key = b
+                    .board(board)
+                    .text(super::projectile::KEY)
+                    .or(key.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                return b.is_character(id) && b.finish_rope_shots(id, &key);
+            }
             Self::Burn(_, key, kind) => (key, kind),
         };
         // 3164D70, 282FEA0, 2830260: both burns reuse the last collection.
@@ -341,6 +367,61 @@ pub(in crate::parts) fn turn_paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     o.ignore(Unused::Battle, &["_effectKey"]);
     Ok(Box::new(Paint::Turn))
 }
+#[derive(Debug)]
+struct SummonToTiles {
+    source: Target,
+    range: String,
+    count: i32,
+    count_key: Option<String>,
+}
+
+pub(in crate::parts) fn mainline17(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let load = o.bool("_loadTileCntFromBlackboard")?;
+    Ok(Box::new(SummonToTiles {
+        source: target(o, "_sourceType")?,
+        range: super::optional_key(o, "_rangeId")?.unwrap_or_default(),
+        count: o.int("_tileCnt")?,
+        count_key: super::optional_key(o, "_tileCntKey")?.filter(|_| load),
+    }))
+}
+
+impl ActionNode for SummonToTiles {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 336B090
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((me, manager)) = crate::parts::env::mainline17::manager(b) else {
+            return false;
+        };
+        let Some(id) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let bb = board.map(|h| b.board(Some(h)));
+        let range = bb.and_then(|bb| bb.text("range_id")).unwrap_or(&self.range);
+        if range.is_empty() {
+            return false;
+        }
+        let tiles = box_of(b, (b.grid(id), b.unit(id).direction), range);
+        if tiles.is_empty() {
+            return false;
+        }
+        let count = self
+            .count_key
+            .as_deref()
+            .and_then(|k| bb?.int(k))
+            .unwrap_or(self.count);
+        count > 0 && manager.spawn_tiles(b, me, id, board, tiles, count as usize)
+    }
+}
+
 /// FindTilesInBox 2AACC48
 pub(super) fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
     if !b.game().unwrap().run.ranges.contains_key(range) {
@@ -417,9 +498,11 @@ struct Water {
 }
 #[derive(Debug)]
 enum Act {
-    Holds,
+    Holds(bool),
+    Pump(String),
     Polluted,
     Compare {
+        behind: bool,
         area: bool,
         op: Comparison,
         key: String,
@@ -443,21 +526,30 @@ fn water(o: &mut Object<'_>, act: Act) -> Node {
     let of = target(o, "_sourceType")?;
     Ok(Box::new(Water { of, act }))
 }
-/// `_checkSourceBehindTile`: only trap_dhsb_t_1 has it, whose other nodes are not there either.
-fn own_tile(o: &mut Object<'_>) -> Result<()> {
-    let field = o.get("_checkSourceBehindTile")?;
-    field.require(!field.bool()?, Data("require the tile of the unit itself"))
+/// Map.TryGetTargetBehindTile 29711A4 uses mapPosition, not the last registered tile.
+fn behind(b: &B, id: crate::engine::InstanceId) -> Option<Grid> {
+    if b.instance_uid(id) == 0 {
+        return None;
+    }
+    let &(dy, dx) = crate::stage::map::FOUR.get(b.unit(id).direction as usize)?;
+    let [x, y, _] = b.root_position(id);
+    let tile = Grid::from_vector_position(x - dx as f32, y - dy as f32);
+    b.on_map(tile).then_some(tile)
+}
+pub(in crate::parts) fn pump(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let range = o.string("_rangeId")?.to_owned();
+    water(o, Act::Pump(range))
 }
 pub(in crate::parts) fn in_water(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    own_tile(o)?;
-    water(o, Act::Holds)
+    let behind = o.bool("_checkSourceBehindTile")?;
+    water(o, Act::Holds(behind))
 }
 pub(in crate::parts) fn in_pollution(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     water(o, Act::Polluted)
 }
 pub(in crate::parts) fn compare_pollution(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    own_tile(o)?;
     let act = Act::Compare {
+        behind: o.bool("_checkSourceBehindTile")?,
         area: o.bool("_needAreaPV")?,
         op: Comparison::read(o, "_condType")?,
         key: o.string("_checkValueKey")?.into(),
@@ -504,21 +596,43 @@ impl ActionNode for Water {
         let Some(id) = b.action_target(s, self.of) else {
             return false;
         };
+        // 3161098: the manager already exists before 2944304 initializes its tiles.
         if b.env(POLLUTED).is_none() {
             return false;
         }
-        // 3162EEC/2F94: a projectile's tile is mandatory even with a valid source.
-        let at = if matches!(self.act, Act::Slowly { snapshot: true, .. }) {
-            if s.tile.is_none() {
-                return false;
+        let at = match self.act {
+            // 3162054 / 31623A0: unlike a dry tile, a missing neighbour fails before comparing.
+            Act::Holds(true) | Act::Compare { behind: true, .. } => {
+                let Some(at) = behind(b, id) else {
+                    return false;
+                };
+                Some(at)
             }
-            s.tile
-        } else {
-            b.root_tile(id)
+            // 3162EEC/2F94: a projectile's tile is mandatory even with a valid source.
+            Act::Slowly { snapshot: true, .. } => {
+                let Some(at) = s.tile else { return false };
+                Some(at)
+            }
+            _ => b.root_tile(id),
         };
         let value = |area| at.and_then(|at| b.water_value(at, area));
         match &self.act {
-            Act::Holds => return value(false).is_some(),
+            Act::Holds(_) => return value(false).is_some(),
+            // 31614FC: water in the facing box, target pollution from behind.
+            Act::Pump(default) => {
+                let range = board
+                    .and_then(|bb| b.board(Some(bb)).text("range_id"))
+                    .unwrap_or(default);
+                let mut tiles = box_of(b, (b.grid(id), b.unit(id).direction), range);
+                tiles.retain(|&g| b.is_water(g));
+                if tiles.is_empty() {
+                    return false;
+                }
+                let Some(source) = behind(b, id) else {
+                    return false;
+                };
+                b.flush_water(&tiles, b.water_value(source, true).unwrap_or(-1));
+            }
             // 2946C04
             Act::Polluted => return value(true).is_some_and(|value| value > 0),
             Act::Compare {
@@ -526,6 +640,7 @@ impl ActionNode for Water {
                 op,
                 key,
                 value: least,
+                ..
             } => {
                 let least = b.board(board).int(key).unwrap_or(*least);
                 let value = value(*area).unwrap_or(-1);

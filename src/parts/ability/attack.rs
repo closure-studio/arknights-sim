@@ -241,9 +241,9 @@ impl AbilityClass for Channeling {
     }
 }
 
-/// MultiMeleeAttack.DoAttach 301C158, OnCastStart 301CBFC, DoApplyActionsOnTarget 301CDC8.
+/// MultiMeleeAttack 301C158/301CBFC/301CDC8 and MultiRangedAttack 302FF00/3030C8C/3030E7C.
 #[derive(Debug)]
-pub(super) struct SplitMelee(pub MultiAttack);
+pub(super) struct SplitAttack(pub MultiAttack);
 
 #[derive(Clone, Default)]
 struct Splitter {
@@ -252,7 +252,7 @@ struct Splitter {
     cached: Vec<(ObjectPtr, Modifier)>,
     prepared: Modifier,
 }
-impl AbilityClass for SplitMelee {
+impl AbilityClass for SplitAttack {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.0)
     }
@@ -262,7 +262,12 @@ impl AbilityClass for SplitMelee {
     }
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
         self.0.attach(b, a, owner, dummy);
-        let node = b.install_split_hit(a, Arc::new(ApplySplit));
+        // 3035320 returns no event actions. 29D30AC restores the ranged list before 302C9DC creates the shot.
+        let melee = b.apply_way(a) == MELEE;
+        let node = b.install_split_hit(
+            a,
+            melee.then(|| Arc::new(ApplySplit) as Arc<dyn ActionNode>),
+        );
         let own = &mut b.ability_mut(a).own;
         let extra = own.get::<Sequence>().extra;
         let split = own.get_mut::<Splitter>();
