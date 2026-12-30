@@ -784,6 +784,7 @@ nodes! {
     ("SetDisableFaceToIdleDirection", card_node::idle_lock),
     ("SetAdditonalBuildCondition", card_node::additional_build),
     ("SetExternWithdrawGainCostFlag", card_node::allow_refund),
+    ("SetCharacterDontOccupyDeployCntFlag", card_node::dont_occupy),
     ("ResetCardRespawnTime", super::node::deck::reset_respawn),
     ("CheckBuildableType", card_node::buildable),
     ("CheckBuildableTypeOfCharacterRootTile", card_node::root),
