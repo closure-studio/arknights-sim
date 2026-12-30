@@ -659,6 +659,26 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     );
     decode_unit(&mut own.prefabs, enemy).animations.mesh =
         Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+    let canoe = "trap_040_canoe";
+    let clips = Shipped::clips(canoe);
+    let die = &clips.mesh().unwrap().clips["Die"];
+    assert_eq!(die.timing, Some((1. / 30., 1.)));
+    assert!(die.moves.is_empty());
+    let check_die = |p: &PrefabData| {
+        Faults::read(|f| {
+            p.fighter(canoe).animations.check(f, "Die", &[]);
+            Ok(())
+        })
+    };
+    check_die(&own.prefabs).unwrap();
+    own.prefabs.legacy = Arc::default();
+    decode_unit(&mut own.prefabs, canoe);
+    assert!(
+        check_die(&own.prefabs)
+            .unwrap_err()
+            .iter()
+            .any(|(path, _)| path == "Die.duration")
+    );
     for (key, state) in [("trap_440_xbalis", "Born"), (flame, "Die"), (enemy, "Die")] {
         let err = check(&own.prefabs, key, key != enemy)
             .expect(key)
