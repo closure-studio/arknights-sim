@@ -75,22 +75,29 @@ pub(crate) enum Graphic {
     },
 }
 /// FlipSkeletonAnimation (26B0CA4): half a turn, whose cosine in f32 is not zero.
-const FLIPPED: [f32; 4] = [0., 1., 0., -4.371139e-8];
+const FLIPPED: [f32; 2] = [1., -4.371139e-8];
 impl Graphic {
+    /// Quaternion.Euler 10C920 → 6F0098: Y × X × Z, with unit cosines for the tiny pitch and roll.
+    fn yaw([pitch, _, roll, _]: [f32; 4], [y, w]: [f32; 2]) -> [f32; 4] {
+        if pitch == 0. {
+            return [y * roll, y, w * roll, w];
+        }
+        let x = w * pitch;
+        let z = -y * pitch;
+        [y * roll + x, y - x * roll, w * roll + z, w - z * roll]
+    }
     /// The rotation of a FaceSwitcher that rests in this one.
     fn rotation(rest: [f32; 4], turn: Option<Turn>) -> [f32; 4] {
         let Some(turn) = turn else {
             return rest;
         };
-        // Quaternion.Euler 10C920 of a quarter: the roll about z is so small that it is its own sine.
-        let roll = rest[2];
         let quarter = |clockwise: bool| {
             let y = if clockwise {
                 FRAC_1_SQRT_2
             } else {
                 -FRAC_1_SQRT_2
             };
-            [y * roll, y, FRAC_1_SQRT_2 * roll, FRAC_1_SQRT_2]
+            Self::yaw(rest, [y, FRAC_1_SQRT_2])
         };
         let (from, to) = match turn.from {
             Some(_) => (rest, quarter(turn.clockwise)),
@@ -142,9 +149,7 @@ impl Graphic {
                     Self::rotation(joint.rotation, pose.turn)
                 }
                 Hinge::Skeleton => {
-                    let roll = joint.rotation[2];
-                    let [_, y, _, w] = if pose.left { FLIPPED } else { [0., 0., 0., 1.] };
-                    [y * roll, y, w * roll, w]
+                    Self::yaw(joint.rotation, if pose.left { FLIPPED } else { [0., 1.] })
                 }
             };
             moved(rotate(turn, sized(point, joint.scale)), [x, y, z])
@@ -309,6 +314,19 @@ impl Graphic {
             below: [Hinge::Face, Hinge::Skeleton].map(joint).into(),
         }
     }
+}
+
+#[test]
+fn a_quarter_turn_keeps_pitch_before_yaw() {
+    let pitch = f32::from_bits(0x333f_ffff);
+    let turn = Turn {
+        from: Some((false, false)),
+        clockwise: true,
+        part: 1.,
+    };
+    let [x, y, z, w] = Graphic::rotation([pitch, 0., 0., 1.], Some(turn));
+    assert!(x > 0. && y > 0.);
+    assert_eq!((x, y), (-z, w));
 }
 
 /// An enemy has its scale above the FaceSwitcher. The quaternions are those of libunity in an

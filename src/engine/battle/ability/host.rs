@@ -366,6 +366,25 @@ impl BattleController {
             self.request_state(id, StateMachine::DEFAULT);
         }
     }
+    /// Unit.InactiveMode 2BCB9F4: only a mode switch also deactivates the components.
+    pub(crate) fn detach_mode(&mut self, id: InstanceId, deactivate: bool) {
+        let u = self.unit(id);
+        let Some(mode) = u.modes.get(u.mode).cloned() else {
+            return;
+        };
+        for a in mode.regular() {
+            self.detach_ability(a);
+        }
+        self.detach_talents(id, true);
+        for d in &mode.dynamics {
+            self.detach_ability(&d.ability);
+        }
+        if deactivate {
+            for a in mode.ordered() {
+                self.activate_ability(a, false);
+            }
+        }
+    }
     /// 2BC7690. Trigger progress belongs to assignment, not to mode activation.
     pub(crate) fn switch_ability_mode(
         &mut self,
@@ -385,17 +404,7 @@ impl BattleController {
             if !self.usable_mode(id, next) {
                 return false;
             }
-            let old = self.unit(id).modes[last].clone();
-            for a in old.regular() {
-                self.detach_ability(a);
-            }
-            self.detach_talents(id, true);
-            for d in &old.dynamics {
-                self.detach_ability(&d.ability);
-            }
-            for a in old.ordered() {
-                self.activate_ability(a, false);
-            }
+            self.detach_mode(id, true);
         }
         self.places
             .mode(id, if initial { next } else { last }, false);
