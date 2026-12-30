@@ -19,6 +19,7 @@ pub(super) mod mainline17;
 pub(crate) mod music;
 pub(crate) mod paint;
 pub(crate) mod pollute;
+pub(super) mod rope;
 mod sight;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,8 @@ pub(crate) fn firework(key: String, level: i32) -> impl Fn(&B) -> bool {
 pub(crate) type ManagerReader = fn(&mut Object<'_>, &mut Load<'_>) -> Result<Arc<dyn Manager>>;
 pub(crate) type ExecutorReader = fn(&mut Object<'_>, &mut Load<'_>) -> Result<Arc<dyn Executor>>;
 pub(crate) struct Load<'a> {
+    key: &'a str,
+    ability: Option<usize>,
     data: &'a GameData,
     p: &'a PrefabData,
     effects: &'a mut Effects,
@@ -107,6 +110,8 @@ impl Env {
         let mut bb = defaults.clone();
         bb.assign(&input);
         let mut load = Load {
+            key,
+            ability: None,
             data,
             p,
             effects,
@@ -114,6 +119,7 @@ impl Env {
         };
         let mut managers = vec![];
         let mut executors = vec![];
+        let mut unbound = vec![];
         for (i, script) in scripts.iter().enumerate() {
             let class = script.name.as_str();
             if i == system || VISUAL_ENV.contains(&class) {
@@ -126,9 +132,16 @@ impl Env {
             } else if let Some(read) = super::find(ENV_MANAGERS, class) {
                 managers.push(read(&mut item, &mut load)?);
             } else {
-                return Err(item.field.unregistered(class));
+                unbound.push((i, item.field, class));
+                continue;
             }
             item.close();
+        }
+        // A manager's referenced ability may precede the manager in the hierarchy.
+        for (i, field, class) in unbound {
+            if Some(i) != load.ability {
+                return Err(field.unregistered(class));
+            }
         }
         let side = BattleSide::from_mask(root.int("_sideType")?)
             .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?;

@@ -20,6 +20,111 @@ use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
 
+#[derive(Debug)]
+enum Rope {
+    Count(Target, Comparison, i32),
+    Collect(Target),
+    Burn(Target, String, Burn),
+}
+#[derive(Debug)]
+enum Burn {
+    Damage(crate::entity::DamageType),
+    Element(crate::entity::Element),
+}
+pub(in crate::parts) fn rope_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Rope::Count(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.int("_valueToCompare")?,
+    )))
+}
+pub(in crate::parts) fn collect_rope(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Rope::Collect(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn burn_rope(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let source = target(o, "_sourceType")?;
+    if o.bool("_isFixedEpDamage")? {
+        o.ignore(Unused::Native, &["_damageType", "_damageKey"]);
+        let element = one_of(
+            o,
+            "_elementDamageType",
+            &crate::entity::ELEMENT_NAMES,
+            Data("require an element"),
+        )?;
+        site.t.read_break(element, site.user)?;
+        Ok(Box::new(Rope::Burn(
+            source,
+            o.string("_fixedEpDamageKey")?.into(),
+            Burn::Element(element),
+        )))
+    } else {
+        o.ignore(Unused::Native, &["_elementDamageType", "_fixedEpDamageKey"]);
+        Ok(Box::new(Rope::Burn(
+            source,
+            o.string("_damageKey")?.into(),
+            Burn::Damage(super::impact::damage_type(o)?),
+        )))
+    }
+}
+impl ActionNode for Rope {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let who = match self {
+            Self::Count(who, ..) | Self::Collect(who) | Self::Burn(who, ..) => *who,
+        };
+        let Some(id) = b.action_target(s, who) else {
+            return false;
+        };
+        let (key, damage) = match self {
+            // 3165174, 31649D0
+            Self::Count(_, op, value) => {
+                return b.is_character(id)
+                    && b.rope_count(id)
+                        .is_some_and(|n| op.test(Fp::from(n), Fp::from(*value)));
+            }
+            Self::Collect(_) => return b.is_character(id) && b.collect_rope(id),
+            Self::Burn(_, key, kind) => (key, kind),
+        };
+        // 3164D70, 282FEA0, 2830260: both burns reuse the last collection.
+        let Some(targets) = b.rope_targets() else {
+            return false;
+        };
+        let value = b.fp(board, key, 0.);
+        let scale = match damage {
+            Burn::Damage(_) => b.fp(board, "atk_scale", 1.),
+            Burn::Element(_) => Fp::from(1),
+        };
+        for to in targets.to_vec() {
+            if !b.alive(to) {
+                continue;
+            }
+            let mut hit = match *damage {
+                Burn::Damage(kind) => {
+                    let info = crate::engine::context::AttackInfo::new(value, kind, scale);
+                    let mut hit = b.damage_by_atk(Some(id), to, info, false);
+                    hit.attack_type = crate::entity::BUFF_ATTACK;
+                    hit
+                }
+                Burn::Element(element) => {
+                    let ep = b.unit(to).resisted_element(value.max(Fp::from(0)));
+                    b.element_damage(ep, element, Some(id), to)
+                }
+            };
+            b.apply_modifier(to, &mut hit, false);
+        }
+        true
+    }
+}
+
 /// CreateNoSourceBuff 31C4F40, with which the scripts of environments add theirs.
 #[derive(Debug)]
 struct NoSource {

@@ -11,6 +11,8 @@ fn invalid_mask_and_status_identify_the_shipped_field() {
     let effects = &mut Effects::default();
     let bb = &Blackboard::default();
     let mut load = Load {
+        key: "env_005_mainline12_sightSystem",
+        ability: None,
         data: &data,
         p,
         effects,
