@@ -522,6 +522,7 @@ nodes! {
     ("FilterByGridManhattanDistance", super::node::spatial::manhattan),
     ("CheckManhattanDistance", super::node::unit::manhattan),
     ("CheckCharacterDefaultDirection", super::node::spatial::default_direction),
+    ("CheckFaceDirection", super::node::spatial::face_direction),
     ("CheckDirection", super::node::spatial::direction),
     ("CheckEntityInAttackRange", super::node::spatial::attack_range),
     ("CheckSourceInHitRange", super::node::spatial::hit_range),

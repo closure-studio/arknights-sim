@@ -57,6 +57,22 @@ fn stormcoord_compares_start_with_final_target_and_tjgly_writes_row_first() {
 }
 
 #[test]
+fn r4_b1_face_direction_reads_the_selected_face_not_the_body() {
+    let up = node("enemy_cliff_blink", "CheckFaceDirection", "_direction");
+    let down = node("vulpis_s_3", "CheckFaceDirection", "_target");
+    let (mut b, owner, target, mut s) = owner();
+    b.set_direction(target, 2);
+    b.unit_mut(owner).face_to = (0., -1.);
+    for (y, pass) in [(1., true), (0.9, false)] {
+        b.unit_mut(target).face_to = (1., y);
+        assert_eq!(b.run_actions(&up, None, BUFF, &mut s), pass);
+        assert!(b.run_actions(&down, None, BUFF, &mut s));
+    }
+    s.target = None;
+    assert!(!b.run_actions(&up, None, BUFF, &mut s));
+}
+
+#[test]
 fn horn_reads_body_direction_and_blower_uses_the_last_enemy_move() {
     let horn = node(
         "horn_s_3[overload_switch_effect]",
