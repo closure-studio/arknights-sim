@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::{CancelReason, context::AttackInfo};
+use crate::engine::{Arg, CancelReason, UnitEvent, ability::Channel, context::AttackInfo};
 use crate::entity::{DamageType, FinishReason};
 
 #[test]
@@ -80,6 +80,75 @@ fn strong_only_writes_the_attached_heal_for_positive_scaled_damage() {
     }
     s.modifier.cancel(CancelReason::Interrupt);
     assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+}
+
+#[test]
+fn caper_waits_for_return_not_the_first_touch_even_on_forced_search() {
+    let (mut b, id, mut s) = w3_r3::deployed("char_4100_caper", 1, 4);
+    let trigger = b.attack_trigger(id).unwrap();
+    let attack = b.channel(id, Channel::Attack).unwrap();
+    let skin = b.unit(id).skins[0].clone();
+    let shot = (0..2400)
+        .find_map(|_| {
+            b.on_tick(|_, _| {});
+            b.shots().into_iter().find(|p| {
+                p.lock(&b)
+                    .is_some_and(|i| b.shot_source(i) == Some(id) && !b.shot(i).only_graphic)
+            })
+        })
+        .expect("Caper fired");
+    let projectile = shot.lock(&b).unwrap();
+    assert!(!b.shot(projectile).reached);
+    assert_ne!(b.unit(id).skins[0], skin);
+    assert!(!b.search_trigger(&trigger, true));
+
+    // Only the already-reached flag distinguishes the two notifications (30BE69C).
+    for returned in [false, true] {
+        let mut copy = b.clone();
+        copy.shot_mut(projectile).reached = returned;
+        copy.emit(UnitEvent::ProjectileReached, id, Arg::Projectile(shot));
+        assert_eq!(copy.search_trigger(&trigger, true), returned);
+        assert_eq!(copy.unit(id).skins[0] == skin, returned);
+    }
+
+    // 313FC88: starting a new volley restores the skin without clearing outstanding shots.
+    let mut next = b.clone();
+    next.behaviours(&attack, |b, c, i| c.cast_start(b, &attack, i));
+    assert_eq!(next.unit(id).skins[0], skin);
+    assert!(!next.search_trigger(&trigger, true));
+    assert_ne!(b.unit(id).skins[0], skin);
+
+    let mut raw = row("caper_s_2", "ModifyBoomberangMaxCnt");
+    let board = b.boards.insert(Blackboard::default());
+    b.write(Some(&board), "cnt", V::Number(2.));
+    for reset in [true, false] {
+        raw["_reset"] = json!(reset);
+        let list = checked_node(raw.clone(), "_reset");
+        let mut copy = b.clone();
+        assert!(copy.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert_eq!(copy.search_trigger(&trigger, true), !reset);
+        copy.shot_mut(projectile).reached = true;
+        copy.emit(UnitEvent::ProjectileReached, id, Arg::Projectile(shot));
+        assert!(copy.search_trigger(&trigger, true));
+    }
+}
+
+#[test]
+fn wscoot_copies_from_the_live_trait_not_the_destination() {
+    let raw = row("wscoot_e_002_tr", "ModifyBlackboardFromTrait");
+    let key = raw["_fromBlackboardKeys"].as_str().unwrap();
+    let list = checked_node(raw.clone(), "_targetType");
+    let (mut b, id, mut s) = w3_r3::deployed("char_445_wscoot", 0, 3);
+    let a = b.own_trait_ability(id).unwrap();
+    let src = b.ability(&a).board.clone();
+    let dst = b.boards.insert(Blackboard::default());
+    let value = b.board(Some(&src)).number(key).unwrap();
+    b.write(Some(&dst), key, V::Number(-1.));
+    assert!(b.run_actions(&list, Some(&dst), BUFF, &mut s));
+    assert_eq!(b.board(Some(&dst)).number(key), Some(value));
+    b.remove_board_key(&src, key);
+    assert!(!b.run_actions(&list, Some(&dst), BUFF, &mut s));
+    assert_eq!(b.board(Some(&dst)).number(key), Some(value));
 }
 
 #[test]
