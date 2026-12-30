@@ -274,7 +274,6 @@ fn shadow_record_time_alone_enables_the_level_deadline() {
     }
 }
 
-/// 31C4F40: nobody is the source, and only a derived one ends with the buff whose script gave it.
 #[test]
 fn r4_b6_sleep_checks_the_live_effect_only_on_boss_boards() {
     let at = Grid { row: 1, col: 2 };
@@ -297,6 +296,7 @@ fn r4_b6_sleep_checks_the_live_effect_only_on_boss_boards() {
     }
 }
 
+/// 31C4F40: nobody is the source, and only a derived one ends with the buff whose script gave it.
 #[test]
 fn a_script_of_an_environment_gives_a_buff_without_a_source() {
     let key = "env_act46side[no_skill]";

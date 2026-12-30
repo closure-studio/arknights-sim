@@ -10,6 +10,7 @@ use crate::read::Unused;
 
 /// Mounts relative to the unit, excluding the enemy holder's x and y. `None` for an unreadable point.
 type Points = [Option<[f32; 3]>; Body::MOUNTS];
+type StillData = (Points, Option<Arc<Mesh>>, bool);
 
 pub(super) fn is_still(c: &Component<'_>) -> bool {
     find(STILL_ANIMATORS, short(c.name)).is_some()
@@ -21,7 +22,7 @@ pub(super) fn still(
     h: &Hierarchy<'_>,
     data: &PrefabData,
     bundle: Option<&str>,
-) -> Checked<Option<(Points, Option<Arc<Mesh>>, bool)>> {
+) -> Checked<Option<StillData>> {
     let found = super::combat::own_animator(h).and_then(|c| {
         let kind = find(STILL_ANIMATORS, short(c.name))?;
         Some((c, kind))

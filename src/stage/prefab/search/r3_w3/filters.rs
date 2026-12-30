@@ -77,6 +77,17 @@ fn aprot_adds_its_blockee_once_even_outside_the_circle() {
 }
 
 #[test]
+fn r4_b6_rfrost_checks_owner_tile_before_ranking() {
+    let (mut b, owner, a, c) = crowd();
+    let s = selector(&mut b, owner, "skill/sktok_rfrost_1", 5946013984755857917);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [a]);
+    let (x, y) = b.ability_position(owner);
+    b.set_position(a, (x + 1., y));
+    b.update_current_tile(a, false);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+}
+
+#[test]
 fn r4_b6_hlsprt_prioritizes_absolute_sp_loss_over_hp_ratio() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "enemy/enemy_10089_hlsprt", -5974684744126591457);

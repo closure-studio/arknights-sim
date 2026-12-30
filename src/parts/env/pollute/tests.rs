@@ -10,7 +10,7 @@ const END: Grid = Grid { row: 3, col: 8 };
 const BELOW: Grid = Grid { row: 0, col: 5 };
 const WALL: Grid = Grid { row: 4, col: 5 };
 
-fn polluted(edit: impl FnOnce(&mut crate::stage::Run)) -> (B, Id, Id) {
+pub(in crate::parts) fn polluted(edit: impl FnOnce(&mut crate::stage::Run)) -> (B, Id, Id) {
     let board = [("init_pollut_value", V::String("3,0:40|4,5:90".into()))];
     neighbours(managers(POLLUTED, &board).unwrap(), edit)
 }

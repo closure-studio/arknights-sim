@@ -305,6 +305,39 @@ impl Checker for Compound {
         b.ability(a).own.get::<Compounded>().delay
     }
 }
+/// 309B900–BC08: sample the threshold at assignment, the attribute on each check.
+#[derive(Debug)]
+pub(super) struct AttributeCheck {
+    pub attr: crate::engine::Attribute,
+    pub op: crate::parts::target::Comparison,
+    pub fallback: f32,
+}
+#[derive(Clone, Default)]
+struct Threshold(Fp);
+impl Checker for AttributeCheck {
+    fn init(&self, state: &mut States) {
+        state.add(Threshold::default());
+    }
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let value = b.fp(Some(&b.ability(a).board), "value", self.fallback);
+        b.ability_mut(a).own.get_mut::<Threshold>().0 = value;
+    }
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let ability = b.ability(a);
+        ability.owner.lock(b).is_some_and(|id| {
+            b.alive(id)
+                && self
+                    .op
+                    .test(b.unit(id).get(self.attr), ability.own.get::<Threshold>().0)
+        })
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        Some(self.initial(b, a))
+    }
+}
+
 /// HpRatioToggleChecker (30A08F4)
 #[derive(Debug)]
 pub(crate) struct HpRatio {
