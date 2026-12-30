@@ -11,6 +11,66 @@ use crate::read::{Object, Result, Rule::Data, Unused};
 use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
+
+/// Card.ContainsDeckBuff 278FC60 → 2796C0C: deck grants, not ordinary card buffs.
+pub(super) fn has(b: &B, c: CardRef, key: &str) -> bool {
+    b.card(c).grants.iter().rev().any(|g| g.key == key)
+}
+
+#[derive(Debug)]
+struct Contains {
+    who: Target,
+    key: String,
+    uid: Option<String>,
+}
+pub(in crate::parts) fn contains(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let uid = if v.bool("_useSpecifiedCardUid")? {
+        Some(v.string("_cardUidBBKey")?.into())
+    } else {
+        v.ignore(Unused::Native, &["_cardUidBBKey"]);
+        None
+    };
+    Ok(Box::new(Contains {
+        who: target(v, "_target")?,
+        key: v.string("_key")?.into(),
+        uid,
+    }))
+}
+impl ActionNode for Contains {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// CheckContainsDeckBuff 31CF2A4.
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b
+            .action_target(s, self.who)
+            .filter(|&id| b.is_character(id))
+        else {
+            return false;
+        };
+        let card = if let Some(key) = &self.uid {
+            let bb = b.board(board);
+            if !bb.has(key) {
+                return false;
+            }
+            b.find_card(
+                b.unit(id).player_side,
+                bb.int(key).unwrap_or_default() as u32,
+            )
+        } else {
+            b.card_of(id)
+        };
+        card.is_some_and(|c| has(b, c, &self.key))
+    }
+}
+
 #[derive(Debug)]
 struct Gift {
     data: Arc<BuffData>,
@@ -123,7 +183,6 @@ impl ActionNode for Create {
             .source
             .map_or(PlayerSide::Default, |id| b.unit(id).player_side);
         let key = &self.gift.data.key;
-        let has = |b: &B, c| b.card(c).grants.iter().any(|g| g.key == *key);
         let cards: Vec<_> = b
             .hand(side)
             .filter(|&c| {
@@ -133,13 +192,13 @@ impl ActionNode for Create {
                 (!self.hand || b.in_hand(c))
                     && (!self.except_tokens || normal)
                     && (!self.only_tokens || !normal)
-                    && !has(b, c)
+                    && !has(b, c, key)
                     && (!self.except || !same)
                     && (!self.only || same)
             })
             .collect();
         for c in cards {
-            if !self.check || !has(b, c) {
+            if !self.check || !has(b, c, key) {
                 self.gift.give(b, c, board, key.to_string());
             }
         }

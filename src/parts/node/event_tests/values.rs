@@ -49,6 +49,59 @@ fn dufrbl_scales_only_ui_and_requires_a_buff() {
 }
 
 #[test]
+fn chiave_checks_the_robot_deck_grant_not_the_held_card_buff() {
+    use crate::engine::{PlayerSide, Spawn, SpawnResult};
+    use crate::stage::{GameData, GridPosition, Input, Member, Run};
+    let check = node("chiave_t_1", "CheckContainsDeckBuff", "_key");
+    let add = node(
+        "chiave_t_1[deck]",
+        "CreateCardBuffFilterByDeckBuff",
+        "_buffKey",
+    );
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_285_medic2".into(),
+            phase: 0,
+            level: 30,
+            favor: 0,
+            potential: 5,
+            skill: -1,
+            skill_level: 0,
+            module: None,
+        }],
+        ..Default::default()
+    };
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let card = b.find_card(PlayerSide::Default, 1).unwrap();
+    let how = Spawn {
+        free: true,
+        ..Default::default()
+    };
+    let SpawnResult::Succeeded(Some(id)) =
+        b.spawn_card(card, GridPosition { row: 4, col: 5 }, 2, how)
+    else {
+        panic!("medic2 did not deploy");
+    };
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, id, id));
+    let h = b.boards.insert(Blackboard::default());
+    for present in [true, false] {
+        if !present {
+            b.finish_grants(card, "supmech_t[flag]");
+        }
+        assert_eq!(b.run_actions(&check, Some(&h), BUFF, &mut s), present);
+        let count = b.card(card).buffs.len();
+        assert!(b.run_actions(&add, Some(&h), BUFF, &mut s));
+        assert_eq!(b.card(card).buffs.len(), count + usize::from(present));
+        assert_eq!(b.card(card).buffs.last().unwrap().source, s.buff);
+    }
+}
+
+#[test]
 fn dhtl_restores_hp_from_dynamic_only_for_a_nonzero_change() {
     let list = node("trap_dhtl_s", "FetchHpToBlackboard", "_isHpRatio");
     let (mut b, id, _, mut s) = owner();
