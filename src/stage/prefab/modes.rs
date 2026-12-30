@@ -495,7 +495,7 @@ fn class_predicates_cover_every_schema_class_of_their_native_base() {
             .filter(|t| accepts(t["type"].as_str().unwrap()))
             .count()
     };
-    assert_eq!(count(&|c| selector_source(c).is_some()), 19);
+    assert_eq!(count(&|c| selector_source(c).is_some()), 20);
     assert_eq!(count(&is_selector), 96);
     assert_eq!(count(&is_range), 18);
 
