@@ -1640,6 +1640,7 @@ static SORTS: &[Sort] = &[
     kind(65, sort::sp_loss_hp),
     kind(75, sort::hp_fly_first),
     kind(80, sort::atk_des_elite_boss_first),
+    kind(78, sort::hp_then_distance),
 ];
 
 const fn kind(

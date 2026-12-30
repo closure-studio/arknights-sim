@@ -163,14 +163,15 @@ fn read_selector(
             Scope("require a chain without a target count modifier"),
         ));
     }
-    if name == "ChainedSelectorWithFilter" {
-        for field in ["_freeJumpValidator", "_extraValidator"] {
-            if ability::reference(f, h, d, field)?.is_some() {
-                return Err(f.reject(field, Scope("require a chain without jump validators")));
-            }
-        }
-    }
-    let mut class = read(&mut Raw(f, d))?;
+    let mut class = if name == "ChainedSelectorWithFilter" {
+        crate::parts::target::selector::chain_with_validators(
+            &mut Raw(f, d),
+            ability::validator(f, h, d, "_freeJumpValidator", None)?,
+            ability::validator(f, h, d, "_extraValidator", None)?,
+        )?
+    } else {
+        read(&mut Raw(f, d))?
+    };
     if d.declares("_validatorFilterSettings") {
         let field = "_validatorFilterSettings";
         let missing = |_| f.reject(field, Data("require a list of validator settings"));

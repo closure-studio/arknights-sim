@@ -270,12 +270,12 @@ pub(super) fn component_actions(
         .component_actions(field, board, user, preprocess)
 }
 /// The validator that the field `key` refers to.
-pub(super) fn validator(
+pub(super) fn validator<'a>(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     data: &Slot<'_, '_>,
     key: &'static str,
-    user: User<'_>,
+    user: impl Into<Option<User<'a>>>,
 ) -> Checked<Option<Validator>> {
     let Some(k) = reference(f, h, data, key)? else {
         return Ok(None);
@@ -283,7 +283,7 @@ pub(super) fn validator(
     let missed = || f.reject(key, Data("require a target validator"));
     let v = h.components.get(&k).ok_or_else(missed)?;
     let own = f.below(&format!("{key}."));
-    read_validator(&own, h, v, Some(user), &mut Vec::new()).map(Some)
+    read_validator(&own, h, v, user.into(), &mut Vec::new()).map(Some)
 }
 impl Slot<'_, '_> {
     // 3137BC8, 312C538: the groups contain the same options as the base emitter.
