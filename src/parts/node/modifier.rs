@@ -745,6 +745,64 @@ impl ActionNode for BlockDamage {
     }
 }
 
+/// BlockElementDamage 322A00C: the shield belongs to the selected buff, not the action list.
+#[derive(Debug)]
+struct BlockElement {
+    other: Option<(ActionTargetType, String)>,
+    key: String,
+}
+
+pub(in crate::parts) fn block_element(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let external = n.bool("_shieldByAnotherSource")?;
+    let key = optional_key(n, "_sourceBuffKey")?;
+    let source = target(n, "_shieldSource")?;
+    Ok(Box::new(BlockElement {
+        other: key.filter(|_| external).map(|key| (source, key)),
+        key: n.string("_shieldBlackboardKey")?.into(),
+    }))
+}
+
+impl ActionNode for BlockElement {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if s.modifier.is_cancelled() || !s.modifier.is_element_damage() {
+            return false;
+        }
+        let shield = match &self.other {
+            None => s.buff,
+            Some((who, key)) => b
+                .action_target(s, *who)
+                .filter(|&id| b.instance_uid(id) != 0 && b.alive(id))
+                .and_then(|id| b.enabled_buffs(id, key, crate::engine::By::Anyone).next()),
+        };
+        let board = shield.and_then(|buff| b.unit(buff.target).buffs.board(buff.uid));
+        let Some(board) = board
+            .filter(|h| !b.board(Some(h)).entries().is_empty())
+            .cloned()
+        else {
+            return false;
+        };
+        let zero = Fp::from(0);
+        let left = b.fp(Some(&board), &self.key, 0.) - s.modifier.value().max(zero);
+        b.write(
+            Some(&board),
+            &self.key,
+            BlackboardValue::Number(left.max(zero).as_float()),
+        );
+        s.modifier.set_value(-left.min(zero));
+        true
+    }
+}
+
 /// ConsumeTrySetHpZeroModifier 3279838.
 #[derive(Debug)]
 struct ConsumeTrySetHpZeroModifier {
