@@ -49,6 +49,11 @@ impl UnitClass for PropLikeEnemy {
         Some(&EnemyClass)
     }
 
+    /// 32E15D0 → 2BB71CC: the mode restriction applies only to a state check.
+    fn is_prop_like(&self, mode: usize, check_state: bool) -> bool {
+        !check_state || self.mode.is_none_or(|own| own == mode as i32)
+    }
+
     /// 2BB6AF8.
     fn write_modifier(
         &self,
@@ -57,8 +62,7 @@ impl UnitClass for PropLikeEnemy {
         modifier: &mut Modifier,
         force: bool,
     ) -> bool {
-        let mode = battle.unit(id).mode as i32;
-        let common = self.mode.is_some_and(|own| own != mode);
+        let common = !self.is_prop_like(battle.unit(id).mode, true);
         match modifier.target_type() {
             TargetType::Hp if !common => {
                 let damage = modifier.damage;
