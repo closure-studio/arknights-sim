@@ -76,6 +76,36 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn motion_changed(&self, _: &mut BattleController, _at: GridPosition, _enemy: InstanceId) {}
 }
 
+/// NightMapController.Init 27EC304: only the live mask changes, not RestoreOptions.
+#[derive(Debug)]
+pub(crate) struct Night;
+#[derive(Clone)]
+struct Marks(i32);
+impl TileClass for Night {
+    fn init(&self, b: &mut BattleController, g: GridPosition) {
+        let mut tile = b.tile(g).clone();
+        tile.conditions = 8;
+        b.try_tile(g, tile, false);
+        b.cell_state(g).add(Marks(1));
+    }
+}
+impl Night {
+    /// 27EC4AC–648: only crossing zero changes the mask and starts the opposite count.
+    pub(crate) fn rewrite(b: &mut BattleController, g: GridPosition, mask: i32) {
+        let overlap = b.tile(g).conditions & mask > 0;
+        let Some(Marks(count)) = b.cell_state(g).find_mut() else {
+            return;
+        };
+        *count += if overlap { 1 } else { -1 };
+        if *count <= 0 {
+            let mut tile = b.tile(g).clone();
+            tile.conditions = mask;
+            b.try_tile(g, tile, false);
+            b.cell_state(g).get_mut::<Marks>().0 = 1;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Plain;
 impl TileClass for Plain {}

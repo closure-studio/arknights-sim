@@ -372,6 +372,7 @@ nodes! {
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("RewriteTileOptions",live::rewrite),
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
+    ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
     ("SwitchDynamicBuffTileMode",live::switch),
     ("TriggerTileInRange",live::trigger),
     ("AddGlobalBlackboard",super::node::level::add),
@@ -509,6 +510,9 @@ nodes! {
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
     ("CheckMotionMode", super::node::condition::motion),
+    ("CheckRouteMotionMode", super::node::condition::route_motion),
+    ("CheckRootTileAdvBuildableMask", super::node::condition::root_mask),
+    ("FilterDistanceToRootTile", super::node::spatial::root_distance),
     ("AssignGridPositionToBlackboard", super::node::spatial::assign),
     ("FilterByGridManhattanDistance", super::node::spatial::manhattan),
     ("CheckManhattanDistance", super::node::unit::manhattan),
@@ -778,6 +782,7 @@ nodes! {
     ("UpdateBuffPriorityBlackboardValues", set_priority),
     ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
+    ("VerifyTargetWithCertainSource", super::node::flow::verify_side),
 }
 
 // Reference resolution precedes construction; a typed PPtr to an unregistered component is not null.

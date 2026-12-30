@@ -1124,9 +1124,11 @@ fn tile_map(
             f.verify(Field::int, |size| size as usize == expected, rule);
         }
     }
+    // 2967700, 296C8BC: map tag matching ignores case.
+    let mut night = false;
     if let Some(tags) = o.optional("tags").filter(|v| !v.value.is_null()) {
         for tag in tags.items()? {
-            tag.string()?;
+            night |= tag.string()?.eq_ignore_ascii_case("NIGHT");
         }
     }
     o.allow(&["effects", "layerRects"], Neutral::Array, Levels);
@@ -1135,7 +1137,14 @@ fn tile_map(
         every(edges.items()?.map(block_edge))
     });
     o.close();
-    let ((width, rows), tiles, edges) = (grid?, tiles?, edges?);
+    let ((width, rows), mut tiles, edges) = (grid?, tiles?, edges?);
+    if night {
+        for tile in tiles.iter_mut().flatten() {
+            let mut parts = tile.behaviours.to_vec();
+            parts.push(Arc::new(crate::parts::tile::Night));
+            tile.behaviours = parts.into();
+        }
+    }
     let height = rows.len();
     let cells = every(rows.into_iter().flatten().map(|cell| {
         let tile = tiles.get(cell.int()? as usize);
