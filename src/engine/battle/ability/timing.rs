@@ -33,7 +33,7 @@ impl AbilityClass for EasyToStart {
         let stop = self.break_on_death;
         let me = a.clone();
         if self.event {
-            return b.wait_attack_event(a, b.ability(a).cast.duration, stop);
+            return b.wait_ability_event(a, UnitEvent::Attack, b.ability(a).cast.duration, stop);
         }
         if !stop {
             return wait_for_fixed_seconds_fp(b.pre_delay(a));
@@ -387,7 +387,13 @@ impl BattleController {
         }
     }
     /// WaitForNextEvent 306EB98: a stopped coroutine never reaches the unsubscribe step.
-    pub(crate) fn wait_attack_event(&mut self, a: &AbilityRef, limit: Fp, stop: bool) -> Routine {
+    pub(crate) fn wait_ability_event(
+        &mut self,
+        a: &AbilityRef,
+        event: UnitEvent,
+        limit: Fp,
+        stop: bool,
+    ) -> Routine {
         let owner = self.ability(a).owner;
         let Some(id) = owner.lock(self) else {
             return wait_for_fixed_seconds_fp(Fp::from(0));
@@ -410,9 +416,7 @@ impl BattleController {
                 })
             })
             .clone();
-        self.unit_mut(id)
-            .events
-            .listen(UnitEvent::Attack, true, &cb);
+        self.unit_mut(id).events.listen(event, true, &cb);
         let me = a.clone();
         let mut start = true;
         Routine::new(move |b| {
@@ -427,7 +431,7 @@ impl BattleController {
                 ));
             }
             if let Some(id) = owner.lock(b) {
-                b.unit_mut(id).events.forget(UnitEvent::Attack, &cb);
+                b.unit_mut(id).events.forget(event, &cb);
             }
             Step::Done
         })
