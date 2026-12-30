@@ -155,6 +155,19 @@ pub(in crate::parts) fn highland_first(
     )
 }
 
+/// HATRED_DES_LOW_LAND_FIRST 2B093E8.
+pub(in crate::parts) fn lowland_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(
+        b,
+        id,
+        Fp::from(i32::from(b.tile(b.root_tile(id)?).highland)),
+    )
+}
+
 /// TILE_HEIGHT_DES 2B09144 / 2993734 includes dynamic and overlap heights.
 pub(in crate::parts) fn height_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(
@@ -278,6 +291,15 @@ pub(in crate::parts) fn block_count(
     _: &Reference,
 ) -> Own {
     by_hatred(b, id, -Fp::from(b.block_cnt(id)))
+}
+
+/// 2B0A890: class before hatred. 2B02188: DEFAULT gap.
+pub(in crate::parts) fn character_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(!b.is_character(id))))
 }
 
 /// HATRED_DES_FLY_FIRST 2B05058.

@@ -93,6 +93,38 @@ fn ex_charge_group_moves_both_reserves_and_checks_the_tag_at_release() {
 }
 
 #[test]
+fn b2_ebnhlz_first_token_attempt_is_free_each_cast() {
+    use crate::parts::ability::charge::consume_charge_times;
+    let (mut b, a, _) = caster("char_4046_ebnhlz", "AbilityExChargeGroup", false);
+    let owner = b.ability_owner(&a);
+    let charged = b.named_ability(owner, "ExChargeAttackDefault").unwrap();
+    b.ability_mut(&a).cooldown.make_ready();
+    assert!(b.cast_on(&a, None, None, true));
+    b.emit(UnitEvent::Attack, owner, Arg::Nothing);
+    frames(&mut b, 1);
+    b.interrupt_ability(&a);
+    let token = attach(
+        &mut b,
+        owner,
+        (Skill, "skchr_ebnhlz_2", "EbnhlzS2SpawnTokenAbility"),
+        &[],
+    );
+    let at = b.grid(owner);
+    let effects = b.ability_effects(&token);
+    b.cast_start(&token);
+    b.cast_on_tile(&token, at, &effects);
+    assert!(consume_charge_times(&mut b.clone(), &charged));
+    for reset in [false, true] {
+        let mut next = b.clone();
+        if reset {
+            next.cast_start(&token);
+        }
+        next.cast_on_tile(&token, at, &effects);
+        assert_eq!(consume_charge_times(&mut next, &charged), reset);
+    }
+}
+
+#[test]
 fn ex_charge_rejects_a_link_to_the_group_instead_of_its_reactor() {
     let mut shipped = Shipped::open();
     let key = "char_4110_delphn";

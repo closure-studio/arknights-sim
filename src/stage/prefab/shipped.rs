@@ -769,6 +769,34 @@ fn b3_rift_missing_mesh_key_has_zero_time_but_a_missing_export_is_unknown() {
 }
 
 #[test]
+fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
+    let key = "enemy_1426_lrthef";
+    let check = |p: &PrefabData| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        p.check_modes(key, graph, false)
+    };
+    let modes = check(&LEVEL_INPUTS);
+    assert_eq!(modes.len(), 2);
+    assert!(modes.iter().all(Option::is_none), "{modes:?}");
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |own, rows| {
+        let class = "Torappu.Battle.SingleSpineAnimator";
+        let fields = own.prefabs.schema[class].tree[3].as_array().unwrap();
+        let i = fields.iter().position(|f| f[1] == "_animations").unwrap();
+        let row = rows.iter_mut().find(|r| r[1] == class).unwrap();
+        row[2][i]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["Attack", "Attack", 0, "3f800000", 1]));
+    });
+    decode_unit(&mut own.prefabs, key);
+    for mode in check(&own.prefabs) {
+        let why = mode.unwrap().to_string();
+        assert!(why.contains("Attack.duration"), "{why}");
+    }
+}
+
+#[test]
 fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
     let key = "enemy_1420_lrmm";
     let check = |p: &PrefabData| {

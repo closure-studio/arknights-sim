@@ -365,6 +365,54 @@ fn selectable_borrows_the_child_clock_at_attach() {
     assert_eq!(b.ability(&group).cooldown.remaining, b.cooldown(&child));
 }
 
+#[test]
+fn fuze_rejects_a_sixth_shot_or_an_unknown_launch_effect() {
+    let from = (Skill, "skchr_fuze_2", "FuzeSkill2RangedAttack");
+    super::spells::refusal(from, from.2, "_additionalTimes", json!(5));
+    super::spells::refusal(from, from.2, "_effectKey", json!("missing-effect"));
+}
+
+/// 30AB660 precedes 30AB694: the cast sees the old clock, the reset borrows the new one.
+#[test]
+fn selectable_starts_before_synchronizing_the_reload_clock() {
+    let mut battle = super::funnels::posted("char_4104_coldst", 2, 0, ((4, 5), 2));
+    frames(&mut battle, 45);
+    let id = battle.operators().next().unwrap().0;
+    let group = battle
+        .unit(id)
+        .parts
+        .iter()
+        .find(|a| battle.ability(a).name == "AbilitySelectableGroup" && battle.ability(a).attached)
+        .unwrap()
+        .clone();
+    let ta = crate::parts::node::calculation::trait_ability(&battle, id).unwrap();
+    let board = battle.ability(&ta).board.clone();
+    let reload = battle.ability(&group).children[2].0.clone();
+    for (child, _) in battle.ability(&group).children.clone() {
+        battle.reset_cooldown(&child, child != reload);
+    }
+    let before = battle.ability(&group).cooldown.period / Fp::from(2);
+    battle.ability_mut(&group).cooldown.remaining = before;
+    let periods = [0.5, -0.25].map(|interval| {
+        let mut b = battle.clone();
+        let interval = BlackboardValue::Number(interval);
+        b.write(Some(&board), "reload_interval", interval);
+        assert!(b.cast_direct(&group, None, false));
+        assert!(b.ability(&reload).cast.active);
+        let mut rows = b.trace().unwrap().iter().rev();
+        let started = rows.find_map(|r| match &r.event {
+            Event::Cast {
+                class, cooldown, ..
+            } if class == "AbilitySelectableGroup" => Some(*cooldown),
+            _ => None,
+        });
+        assert_eq!(started, Some(before.raw_value()));
+        assert_eq!(b.ability(&group).cooldown.remaining, b.cooldown(&reload));
+        b.cooldown(&group)
+    });
+    assert_eq!(periods[0] - periods[1], Fp::from_float(0.75));
+}
+
 /// Reset clears the cursor (3065714); the first pick increments it before indexing (3066C24).
 #[test]
 fn loop_group_restarts_on_reattach_but_not_on_interrupt() {

@@ -1081,6 +1081,9 @@ enum Command {
         wait: bool,
         keep: bool,
     },
+    InterruptCharacter {
+        stop: bool,
+    },
     Interrupt {
         event: bool,
         stop: bool,
@@ -1151,6 +1154,22 @@ pub(in crate::parts) fn cooldown(
     }))
 }
 
+pub(in crate::parts) fn interrupt_character(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(OnAbility {
+        owner: target(n, "_charFrom")?,
+        lookup: Lookup::Named {
+            name: n.string("_abilityName")?.into(),
+            load: true,
+        },
+        command: Command::InterruptCharacter {
+            stop: n.bool("_needStopAffect")?,
+        },
+    }))
+}
+
 pub(in crate::parts) fn interrupt(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
@@ -1215,6 +1234,12 @@ impl ActionNode for OnAbility {
                 } else {
                     name
                 };
+                // 31D82C8/27BA408: accept even an inactive attached ability.
+                if matches!(self.command, Command::InterruptCharacter { .. })
+                    && (!b.is_character(id) || name.is_empty())
+                {
+                    return false;
+                }
                 b.named_ability(id, name)
             }
             Lookup::Skill => b.has_skill(id).then(|| b.main_skill(id)),
@@ -1249,7 +1274,12 @@ impl ActionNode for OnAbility {
             Command::Interrupt { event: true, .. } => {
                 b.emit(UnitEvent::AttackFinished, id, Arg::Ability(a))
             }
-            Command::Interrupt { stop: true, .. } => b.stop_affect(&a),
+            Command::Interrupt { stop: true, .. } | Command::InterruptCharacter { stop: true } => {
+                b.stop_affect(&a)
+            }
+            Command::InterruptCharacter { stop: false } => {
+                b.interrupt_ability(&a);
+            }
             Command::Interrupt { .. } => return b.interrupt_ability(&a),
         }
         true
