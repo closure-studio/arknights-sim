@@ -1303,8 +1303,101 @@ impl PrefabData {
     }
 
     /// What it plays, how it can be hit, and its switcher's logical side, if any.
+    // 283D698/283DAA8 and 26AE844: this index is fixed for all instances of the preset.
+    pub(in crate::stage) fn select_spine(
+        &self,
+        log: &Log,
+        key: &str,
+        index: i32,
+        combat: &mut Combat,
+    ) -> Checked<()> {
+        if index == 0 {
+            return Ok(());
+        }
+        let kind = AssetKind::Token;
+        let Some(record) = self.entry(kind, key) else {
+            return Ok(());
+        };
+        let raw = self.value(log, kind, key)?.unwrap();
+        self.with_hierarchy(log, raw, |h| {
+            let Some(animator) = turning(h).filter(|c| c.name == ANIMATORS[3]) else {
+                return Ok(());
+            };
+            let count = animator
+                .data
+                .value("_faces")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let spine_index = index as usize;
+            if spine_index >= count {
+                return Ok(());
+            }
+            let mut selected = FighterData {
+                spine_index,
+                local_graphic: true,
+                radius: self.fighter(key).radius,
+                ..Default::default()
+            };
+            let name = format!("{key}_default");
+            let bake = self.value(log, AssetKind::Bake, &name)?.ok_or_else(|| {
+                self.reject(log, key, "BakeMuzzleData", Data("require this bake record"))
+            })?;
+            let file = &self.entry(AssetKind::Bake, &name).unwrap().file;
+            selected.bake(h, Field::root(log, file, bake))?;
+            selected.graphic(h, false, self, record.bundle.as_deref());
+            if !selected.invalid.is_empty() {
+                return Err(self.broken(log, key, "", &selected.invalid));
+            }
+            if let Some(bundle) = record.bundle.as_deref() {
+                selected.bind_skeletons(log, bundle, self)?;
+            }
+            if !selected.has_faces() {
+                return Err(self.reject(
+                    log,
+                    key,
+                    "_faces",
+                    Data("require a local loaded skeleton"),
+                ));
+            }
+            let (clips, body, left) = self.stand_for(log, key, &selected)?;
+            // No in-flight synchronization here: only the initial pose is active on allocation.
+            let same = combat.clips.0.iter().all(|(key, prev)| {
+                let Some(next) = clips.0.get(key) else {
+                    return false;
+                };
+                let (Some(a), Some(b)) = (&prev.faces[0], &next.faces[0]) else {
+                    return false;
+                };
+                prev.speed == next.speed
+                    && prev.looping == next.looping
+                    && a.markers == b.markers
+                    && (a.duration == b.duration || prev.looping && a.markers.is_empty())
+                    && prev.mounts.keys().eq(next.mounts.keys())
+            });
+            if !same {
+                return Err(self.reject(
+                    log,
+                    key,
+                    "_faces",
+                    Abilities(
+                        "require matching timed animations and mount keys across switched spines",
+                    ),
+                ));
+            }
+            (combat.clips, combat.body, combat.left) = (clips, body, left);
+            Ok(())
+        })
+    }
+
     fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, Option<bool>)> {
-        let f = self.fighter(key);
+        self.stand_for(log, key, self.fighter(key))
+    }
+    fn stand_for(
+        &self,
+        log: &Log,
+        key: &str,
+        f: &FighterData,
+    ) -> Checked<(Clips, Body, Option<bool>)> {
         let there = f.graphic.is_some() || f.animations.still();
         let graphic = there.then(|| f.graphic.clone()).ok_or_else(|| {
             let rule = Abilities("require this node, or FaceSwitcher in the skin");

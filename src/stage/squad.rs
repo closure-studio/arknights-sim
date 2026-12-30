@@ -1008,6 +1008,23 @@ impl Run {
         let input = opening.player;
         let (file, value, scene) = data.read_level(log, id)?;
         let mut stage = Stage::parse(log, data, id, prefabs, &file, &value, &opening);
+        let inputs = opening
+            .inputs
+            .bind(log, &data.root, opening.mode, opening.runes)?;
+        // 283C534–614 resolves the first trap skill at type + 1 before making the runtime instance.
+        let firework = stage.as_mut().ok().and_then(|s| {
+            let f = s.effects.firework.as_ref()?;
+            s.effects.env.iter().find(|e| e.key == f.env)?;
+            let p = s
+                .presets
+                .tokens
+                .iter_mut()
+                .find(|p| p.member.character == f.trap)?;
+            let side = f.side(&inputs);
+            p.member.skill = 0;
+            p.member.skill_level = side.saturating_add(1);
+            Some((f.trap.clone(), side))
+        });
         let mut npc_keys = std::collections::BTreeSet::new();
         let mut actors = BTreeMap::new();
         if let Ok(s) = &stage {
@@ -1197,6 +1214,16 @@ impl Run {
         let operations: Vec<Result<OpLog>> = operations.collect();
         let mut fighters = fighters?;
         let mut stage = stage?;
+        if let Some((key, side)) = firework {
+            let trap = fighters
+                .squad
+                .iter_mut()
+                .flatten()
+                .find(|d| d.preset && d.member.character == key);
+            if let Some(d) = trap {
+                prefabs.select_spine(log, &key, side, &mut d.combat)?;
+            }
+        }
         let rules = &stage.rules;
         // 2A341C8: keep database rows out of scheduler startup; only a new alias allocates its item.
         let mut npcs = BTreeMap::new();
@@ -1243,9 +1270,6 @@ impl Run {
             let order = a.stamp.partial_cmp(&b.stamp);
             order.expect("a request has a finite time")
         });
-        let inputs = opening
-            .inputs
-            .bind(log, &data.root, opening.mode, opening.runes)?;
         Ok(Self {
             effects: prefabs.effects.clone(),
             inputs: Arc::new(inputs),

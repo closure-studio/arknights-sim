@@ -60,6 +60,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
     ("Act33SideManager", env::rope::ropes),
+    ("Act38SideBattleManager", env::carnival::read),
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
 ];
