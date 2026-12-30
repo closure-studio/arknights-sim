@@ -23,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 mod around;
+mod b2;
 mod casts;
 mod charge;
 mod checks;
@@ -68,6 +69,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "enemy_mcndog_switch",
         "excu2_ammo_cost",
         "fartth_t_1",
+        "glady_t_2",
         "headb2_s_3",
         "modify_sp[start]",
         "oxi_t_2_trail",
@@ -163,6 +165,72 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn b4_dsdevr_only_spawns_marks_retained_at_the_next_fixed_step() {
+    use crate::stage::prefab::shipped::LEVEL_INPUTS;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act17side_07", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let ready = |b: &BattleController| {
+        b.enemies()
+            .map(|(id, _)| id)
+            .find(|&id| b.alive(id) && b.root_tile(id).is_some())
+    };
+    for _ in 0..600 {
+        if ready(&b).is_some() {
+            break;
+        }
+        frames(&mut b, 1);
+    }
+    let id = ready(&b).unwrap();
+    let from = (Enemy, "enemy_1529_dsdevr", "DsdevrMarkTileAuraAbility");
+    let spawned = |b: &BattleController| {
+        b.enemies()
+            .filter(|(_, e)| {
+                e.prefab_key() == "enemy_1529_dsdevr_2" && e.host_uid == b.instance_uid(id)
+            })
+            .map(|(id, _)| b.grid(id))
+            .collect::<Vec<_>>()
+    };
+    for (key, max, expected) in [
+        ("buff_dsdevr_remains", 2., 2),
+        ("buff_dsdevr_remains", 1., 1),
+        ("buff_dsdevr_mark", 1., 0),
+    ] {
+        let mut b = b.clone();
+        let a = attach(&mut b, id, from, &[("markp2.max_target", max)]);
+        let buff = crate::engine::Buff {
+            key: key.into(),
+            flags: vec![],
+            lifetime: None,
+            modifiers: vec![],
+        };
+        b.add_buff(id, Some(id), buff).unwrap().unwrap();
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        frames(&mut b, 1);
+        let first = b.root_tile(id).unwrap();
+        for _ in 0..180 {
+            if b.root_tile(id) != Some(first) {
+                break;
+            }
+            frames(&mut b, 1);
+        }
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
+        frames(&mut b, 1);
+        let nearer = b.root_tile(id).unwrap();
+        assert_ne!(nearer, first);
+        b.detach_ability(&a);
+        assert!(spawned(&b).is_empty());
+        let ranked = [nearer, first];
+        frames(&mut b, 1);
+        assert_eq!(spawned(&b), ranked[..expected.min(1)]);
+        frames(&mut b, 2);
+        assert_eq!(spawned(&b), ranked[..expected]);
+    }
 }
 
 #[test]

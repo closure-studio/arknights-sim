@@ -1199,7 +1199,7 @@ fn an_aura_of_a_projectile_takes_refused_ones_later_and_forgets_those_who_leave(
             children: vec![(false, hurt)],
         }),
         around: hit(0.2).around,
-        on_reach: false,
+        enable_on_reach: None,
         harmless: false,
         ticks: 10,
     };

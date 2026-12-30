@@ -12,6 +12,7 @@ use crate::math::round_int;
 use crate::parts::env::gems::{GEMS, Kind};
 use crate::parts::env::music::{Mood, Switch};
 use crate::parts::env::paint::{Color, PAINT};
+use crate::parts::env::pollute::POLLUTED;
 use crate::parts::target::Comparison;
 use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
@@ -595,7 +596,8 @@ impl ActionNode for Water {
         let Some(id) = b.action_target(s, self.of) else {
             return false;
         };
-        if !b.has_pollution() {
+        // 3161098: the manager already exists before 2944304 initializes its tiles.
+        if b.env(POLLUTED).is_none() {
             return false;
         }
         let at = match self.act {

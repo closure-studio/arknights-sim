@@ -1142,6 +1142,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
+    (
+        "SummonEnemyToTileAbility",
+        Ability(ability::summon_enemy_to_tile::read),
+    ),
     ("CammouTrait", Ability(ability::cammou)),
     (
         "FunnelNormalAttack",
@@ -1256,6 +1260,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "ToggleablePassiveWrapperAbility",
         Ability(ability::toggle_wrapper),
     ),
+    (
+        "DsdevrMarkTileAuraAbility",
+        Ability(ability::dsdevr_mark_tile_aura::read),
+    ),
     ("DurbusAbility", Ability(ability::durbus::read)),
     ("SimpleTraceTargetAbility", Ability(ability::simple_trace)),
     (
@@ -1286,6 +1294,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("BuffToOwnerDuringAbility", ability::during),
     ("AudioOnEventBehaviour", ability::audio_event),
     ("ChannelingEffectEmitter", ability::channeling_effect),
+    ("AirSupportLockEffectBehaviour", ability::air_lock),
     ("FunnelEffectEmitter", ability::funnel_effect),
     (
         "ChannelingEffectGroupEmitter",
@@ -1355,6 +1364,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("AdjacentAllyToggleChecker", ability::adjacent),
     ("AdvancedCompoundToggleChecker", ability::compound),
     ("AttributeChecker", ability::attribute_checker),
+    ("AirSupportReachExitChecker", ability::air_exit),
     ("HpRatioToggleChecker", ability::hp_ratio),
     ("SpRatioToggleChecker", ability::sp_ratio),
     ("RoguelikeModeLifePointToggleChecker", |r| {

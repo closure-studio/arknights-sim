@@ -299,7 +299,7 @@ fn split_melee_calculates_a_new_target_even_on_a_later_segment() {
 }
 
 #[test]
-fn split_melee_refuses_bad_counts_and_does_not_enable_ranged_splitting() {
+fn split_attacks_refuse_bad_counts_and_flags() {
     let melee = (Character, "char_237_gravel", "MultiMeleeAttack");
     let ranged = (Enemy, "enemy_1586_suiy", "MultiRangedAttack");
     for (from, field, value) in [
@@ -308,7 +308,7 @@ fn split_melee_refuses_bad_counts_and_does_not_enable_ranged_splitting() {
         (melee, "_splitDamage", 2),
         (melee, "_allowNoTarget", 1),
         (melee, "_selectTargetSource", 0),
-        (ranged, "_splitDamage", 1),
+        (ranged, "_splitDamage", 2),
     ] {
         let own = changed(from, from.2, &[(field, json!(value))]);
         let bad = own.ability(from.0, from.1, from.2).err().unwrap();
