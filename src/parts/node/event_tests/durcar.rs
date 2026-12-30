@@ -2,6 +2,78 @@ use super::*;
 use crate::stage::GridPosition as Grid;
 
 #[test]
+fn durcar_turn_requires_a_directional_character_and_visits_its_tile_before_the_end() {
+    let name = "EnemyDurcarChangeDirection";
+    let car = node(
+        "enemy_durcar_change_direction",
+        name,
+        "_endPosOffsetAlongDirection",
+    );
+    let fish = node("fish_normal_direction_exec", name, "_routeCanFallInHole");
+    let (mut b, owner, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, owner, enemy));
+    let start = b.grid(owner);
+    let hole = Grid {
+        col: start.col - 1,
+        ..start
+    };
+    let end = Grid {
+        col: start.col - 2,
+        ..start
+    };
+    b.unit_mut(owner).direction = 3;
+    b.tile_mut(hole).kinds |= 2;
+    b.tile_mut(Grid {
+        col: start.col - 3,
+        ..start
+    })
+    .passable = 0;
+    assert!(b.character(owner).build_condition.need_specify_direction);
+    let mut no_turn = b.clone();
+    no_turn
+        .character_mut(owner)
+        .build_condition
+        .need_specify_direction = false;
+    assert!(!no_turn.run_actions(&car, None, BUFF, &mut s));
+    for (list, target) in [(&car, end), (&fish, hole)] {
+        let mut copy = b.clone();
+        assert!(copy.run_actions(list, None, BUFF, &mut s));
+        let route = &copy.cursor(copy.main_cursor(enemy)).data;
+        assert_eq!(route.end, target);
+        assert_eq!(route.checkpoints.len(), 2);
+        assert_eq!(route.checkpoints[0].position, start);
+        assert_eq!(route.checkpoints[0].reach_offset, (0., 0.));
+        assert_eq!(route.checkpoints[1].position, target);
+        assert_eq!(route.checkpoints[1].reach_offset, (-0.5, 0.));
+    }
+    b.tile_mut(start).passable = 0;
+    assert!(b.run_actions(&car, None, BUFF, &mut s));
+    assert_eq!(b.cursor(b.main_cursor(enemy)).data.end, start);
+}
+
+#[test]
+fn durcar_board_turn_uses_the_enemy_origin_and_case_sensitive_direction() {
+    let list = node(
+        "enemy_arctxi_direct",
+        "EnemyDurcarChangeDirection",
+        "_setDirectByBB",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    let board = b.boards.insert(Blackboard::default());
+    let board = Some(&board);
+    b.write(board, "direction", V::String("up".into()));
+    assert!(!b.run_actions(&list, board, BUFF, &mut s));
+    b.write(board, "direction", V::String("UP".into()));
+    assert!(b.run_actions(&list, board, BUFF, &mut s));
+    let steps = &b.cursor(b.main_cursor(enemy)).data.checkpoints;
+    assert_eq!(steps[0].position, b.grid(enemy));
+    assert_eq!(steps[1].reach_offset, (0., 0.5));
+}
+
+#[test]
 fn garage_dispatches_the_source_direction_to_the_shipped_mark_list() {
     let mut defs = templates(&["garage_mark_direction", "empty"], &Blackboard::default()).unwrap();
     let actions = defs["garage_mark_direction"].lists[&crate::engine::BuffEvent::BuffStart].clone();

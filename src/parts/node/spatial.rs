@@ -279,14 +279,18 @@ pub(in crate::parts) fn manhattan(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         fallback: o.int("_compareValue")?,
     }))
 }
+// SharedConsts.DIRECTION_DIC 99E13A0–99E13DC, in FOUR_WAYS order.
+pub(super) fn direction_index(name: &str) -> Option<usize> {
+    ["UP", "RIGHT", "DOWN", "LEFT"]
+        .iter()
+        .position(|&d| d == name)
+}
 pub(super) fn cardinal(o: &mut Object<'_>, from_source: bool) -> Result<i32> {
     match o.string("_direction")? {
-        "UP" => Ok(0),
-        "RIGHT" => Ok(1),
-        "DOWN" => Ok(2),
-        "LEFT" => Ok(3),
         "E_NUM" if from_source => Ok(4),
-        _ => Err(o.reject("_direction", Data("require a cardinal direction"))),
+        name => direction_index(name)
+            .map(|d| d as i32)
+            .ok_or_else(|| o.reject("_direction", Data("require a cardinal direction"))),
     }
 }
 pub(in crate::parts) fn face_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
