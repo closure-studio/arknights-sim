@@ -165,7 +165,7 @@ impl AbilityClass for Bus {
         b.common_attach(a, id, dummy);
     }
     fn detached(&self, b: &mut B, a: &AbilityRef) {
-        self.release.all(b, a, false);
+        self.release.run(b, a, false, DropOff::default());
         b.standard_detached(a);
     }
     fn tick_ability(&self, b: &mut B, a: &AbilityRef, dt: Fp) {
@@ -243,16 +243,27 @@ impl AbilityClass for Bus {
             }
         }
         if !b.alive(host) {
-            self.release.all(b, a, true);
+            self.release.run(b, a, true, DropOff::default());
         } else if changed {
             self.release.refresh(b, a, host);
         }
     }
 }
 
+#[derive(Default)]
+struct DropOff {
+    last: bool,
+    marked: bool,
+    at: Option<crate::math::Vec2>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(in crate::parts) enum PassengerAction {
-    Release,
+    Release {
+        last: bool,
+        marked: bool,
+        trace: bool,
+    },
     Check,
     Mark,
     Search(bool),
@@ -260,12 +271,31 @@ pub(in crate::parts) enum PassengerAction {
 }
 
 impl PassengerAction {
-    pub(in crate::parts) fn run(self, b: &mut B, a: &AbilityRef) -> bool {
+    pub(in crate::parts) fn run(
+        self,
+        b: &mut B,
+        a: &AbilityRef,
+        projectile: Option<InstanceId>,
+    ) -> bool {
         let Some(state) = b.ability_mut(a).own.find_mut::<Passengers>() else {
             return false;
         };
         match self {
-            Self::Release => state.release.clone().all(b, a, true),
+            // 32FE870–928: a missing projectile fails, a missing cached point does not.
+            Self::Release {
+                last,
+                marked,
+                trace,
+            } => {
+                let release = state.release.clone();
+                let at = if trace {
+                    let Some(id) = projectile else { return false };
+                    b.shot(id).trace_at
+                } else {
+                    None
+                };
+                return release.run(b, a, true, DropOff { last, marked, at });
+            }
             // 3089058 / 308917C / 3089240: neither check nor mark locks the pointers.
             Self::Check => return !state.aboard.is_empty(),
             Self::Mark => state.marked.clone_from(&state.aboard),
@@ -318,16 +348,16 @@ impl Release {
         }
     }
 
-    // 3087C50–7F60 / 3087F78–80E4: capture the route only on the host-route path.
-    fn all(&self, b: &mut B, a: &AbilityRef, immediately: bool) {
+    // 3087C50–80E4 / 3088BA4: only ReleaseAll requires a host or copies its route.
+    fn run(&self, b: &mut B, a: &AbilityRef, immediately: bool, drop: DropOff) -> bool {
         let Some(host) = b.ability(a).owner.lock(b) else {
-            return;
+            return !drop.last;
         };
         let enemy_host = b.is_enemy(host);
-        if !enemy_host && (!self.ignore_host || self.host_route) {
-            return;
+        if !drop.last && !enemy_host && (!self.ignore_host || self.host_route) {
+            return true;
         }
-        let route = self.host_route.then(|| {
+        let route = (!drop.last && self.host_route).then(|| {
             let cursor = b.cursor(b.main_cursor(host));
             (cursor.route.clone(), cursor.index)
         });
@@ -338,6 +368,10 @@ impl Release {
             else {
                 continue;
             };
+            // 3087E50 / 30880A4 / 3088DD8: skip unmarked entries, don't consume marks.
+            if drop.marked && !passengers(b, a).marked.contains(&ptr) {
+                continue;
+            }
             let center = b.root_tile(host).filter(|_| enemy_host).map(|g| g.center());
             if let Some((route, index)) = &route {
                 if let Some(at) = center.filter(|_| self.center_before_route) {
@@ -345,19 +379,23 @@ impl Release {
                 }
                 b.reassign_route(id, route.clone(), *index);
             }
-            let mut pos = b.ability_position(host);
-            if self.center {
-                pos = center.unwrap_or(pos);
-            } else {
+            // 3088864–8914: the explicit point still takes both random offsets off center.
+            let mut pos = drop.at.unwrap_or_else(|| {
+                center
+                    .filter(|_| self.center)
+                    .unwrap_or_else(|| b.ability_position(host))
+            });
+            if !self.center {
                 // 3088978 / 3088A50: even a zero bound consumes both draws.
                 pos.0 += b.random_imp().range_float(-self.bound, self.bound);
                 pos.1 += b.random_imp().range_float(-self.bound, self.bound);
             }
-            let a = a.clone();
+            let ability = a.clone();
             let effect = self.release_effect.clone();
             let branch = self.branch_route;
             let buffs = self.buffs.clone();
             let finish = move |b: &mut B| {
+                let a = ability;
                 let Some(id) = ptr.lock(b) else { return };
                 // 3089874–9954: resolve at release, before moving the passenger.
                 if branch {
@@ -398,8 +436,16 @@ impl Release {
                 // 3088B78: the callback outlives the host.
                 b.invoke_async_fixed_seconds(None, finish, self.delay);
             }
+            if drop.last {
+                self.refresh(b, a, host);
+                return true;
+            }
+        }
+        if drop.last {
+            return false;
         }
         self.refresh(b, a, host);
+        true
     }
 }
 

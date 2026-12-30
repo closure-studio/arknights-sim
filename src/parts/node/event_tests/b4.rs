@@ -1,6 +1,63 @@
 use super::*;
 
 #[test]
+fn b4_cnnon_releases_only_a_marked_passenger_at_the_shots_trace_point() {
+    use crate::engine::{
+        action::FROM_PROJECTILE,
+        projectile::{Launch, Origin},
+    };
+    use crate::entity::{Aim, ProjectileEvent};
+    use crate::stage::{AssetKind::Projectile, prefab::shipped::Shipped};
+    let shipped = Shipped::open();
+    let key = "projectile_trap_cnnon_small";
+    let data = shipped.projectile(key).unwrap();
+    let (mut b, owner, other) = edited_neighbours(|run| {
+        run.templates.insert("empty".into(), Default::default());
+    });
+    let id = moving_enemy(&mut b);
+    let a = crate::parts::ability::read::durbus::cannon(&mut b, owner, id, &shipped);
+    let tile = b.grid(other);
+    let p = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(a),
+            start: Aim::Tile(b.grid(owner)),
+            target: Aim::Tile(tile),
+        })
+        .unwrap();
+    let payload = &b.shot(p).payload;
+    let list = payload.actions[ProjectileEvent::Reached as usize].clone();
+    let h = payload.board.clone();
+    let mut s = b.snapshot();
+    s.source = Some(owner);
+    s.projectile = Some(p);
+    assert!(!b.run_actions(&list, Some(&h), FROM_PROJECTILE, &mut s));
+    assert!(b.unit(id).disappeared);
+    s.buff = Some(attach(&mut b, owner, owner));
+    let mark = node(
+        "cnnon_t[mark_passenger]",
+        "DurBusAbilityCheckPassengers",
+        "_markCurrentPassengers",
+    );
+    assert!(b.run_actions(&mark, Some(&h), BUFF, &mut s));
+    s.projectile = None;
+    assert!(!b.run_actions(&list, Some(&h), FROM_PROJECTILE, &mut s));
+    s.projectile = Some(p);
+    assert!(b.run_actions(&list, Some(&h), FROM_PROJECTILE, &mut s));
+    assert!(!b.unit(id).disappeared);
+    assert_eq!(b.grid(id), tile);
+    assert!(!b.run_actions(&list, Some(&h), FROM_PROJECTILE, &mut s));
+    let mut bad = token_projectile::prefab_node(Projectile, key, "DurBusAbilityReleasePassenger");
+    bad["_releaseOnProjectileCurrentPos"] = json!(true);
+    assert!(
+        load(json!([bad]))
+            .unwrap_err()
+            .to_string()
+            .contains("_releaseOnProjectileCurrentPos")
+    );
+}
+
+#[test]
 fn b4_cnnon_checks_its_named_bus_and_kills_only_the_last_hidden_passenger() {
     use crate::parts::ability::read::durbus::cannon;
     use crate::stage::{AssetKind::Projectile, prefab::shipped::Shipped};
