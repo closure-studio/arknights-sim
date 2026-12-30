@@ -526,6 +526,12 @@ impl Row<'_, '_, '_> {
 
 raw_fields!(Row<'_, '_, '_>);
 impl AbilityRow for Row<'_, '_, '_> {
+    fn trap_owner(&self) -> Option<&crate::stage::Member> {
+        let owner = self.sources.templates.as_ref()?.instance_owner.as_ref()?;
+        let fighter = self.sources.prefabs.fighter(&owner.character);
+        let (_, class) = fighter.class.as_ref()?;
+        class.token_data()?.trap.then_some(owner)
+    }
     fn instance(&mut self, member: &crate::stage::Member) {
         if let Some(t) = &mut self.sources.templates {
             t.instances

@@ -690,8 +690,11 @@ impl FighterData {
             };
             self.block = (mode, Raw(f, &c.data).truth("_ignoreBlockMode")?);
             self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
-            self.local_graphic =
-                token && (c.data.empty("_skinHolder") || !c.data.empty("_animator"));
+            // Unit.OnAwake 2BD0328 finds a child UnitAnimator even with an assigned skin holder.
+            self.local_graphic = token
+                && (c.data.empty("_skinHolder")
+                    || !c.data.empty("_animator")
+                    || own_animator(h).is_some());
             if self.local_graphic {
                 // MapDependentTrap 2BB4E0C has no local animator. Without a theme it requests _defaultSkin.
                 if c.data.declares("_defaultSkin") && c.data.empty("_animator") {

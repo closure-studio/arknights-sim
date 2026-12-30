@@ -2,6 +2,7 @@
 use super::*;
 use crate::engine::{By, HitRangeProvider, Listener, OptionsData, TargetOptions};
 use crate::parts::target::selector::has_tag;
+use std::sync::OnceLock;
 
 #[cfg(test)]
 mod tests;
@@ -147,22 +148,26 @@ pub(crate) fn register(o: &mut Object<'_>, _: &mut Load<'_>) -> Result<Arc<dyn E
     }))
 }
 impl Component for Register {
+    // 2806DB4: predefines register before PostInit fills the same provider (280670C).
+    fn init(&self, b: &mut B, me: Part) {
+        b.env_state(me).add(Arc::new(OnceLock::<View>::new()));
+    }
     fn post_init(&self, b: &mut B, me: Part) {
         let side = b.environment(me.uid).unwrap().def.side;
-        let sources = TargetOptions::bind_from(self.sources.clone(), b, side, ObjectPtr::NULL);
-        b.env_state(me).add(Arc::new(View {
-            sources,
+        let provider = b.env_state(me).get::<Arc<OnceLock<View>>>().clone();
+        provider.get_or_init(|| View {
+            sources: TargetOptions::bind_from(self.sources.clone(), b, side, ObjectPtr::NULL),
             radius: self.radius,
             tags: self.tags.clone(),
             buffs: self.buffs.clone(),
-        }));
+        });
     }
 }
 impl Executor for Register {
     fn changed(&self, b: &mut B, me: Part, event: Change<'_>) {
         let Some(id) = event.target else { return };
         if event.name == self.enter {
-            let view = b.env_state(me).get::<Arc<View>>().clone();
+            let view = b.env_state(me).get::<Arc<OnceLock<View>>>().clone();
             b.limit_hits(id, PROVIDER.into(), view);
         } else if event.name == self.leave {
             b.unit_mut(id)
@@ -171,12 +176,15 @@ impl Executor for Register {
         }
     }
 }
-impl HitRangeProvider for View {
+impl HitRangeProvider for OnceLock<View> {
     fn reaches(&self, b: &B, id: Id, source: Option<Id>, _: Grid) -> bool {
-        source.is_none_or(|from| self.visible(b, from, b.root_tile(id)))
+        self.get()
+            .zip(source)
+            .is_none_or(|(view, from)| view.visible(b, from, b.root_tile(id)))
     }
     fn chooses(&self, b: &B, source: Id, at: Grid) -> bool {
-        self.visible(b, source, Some(at))
+        self.get()
+            .is_none_or(|view| view.visible(b, source, Some(at)))
     }
 }
 impl View {
