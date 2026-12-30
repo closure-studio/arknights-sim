@@ -646,11 +646,11 @@ impl ShotRow for Row<'_, '_, '_> {
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
         validator(self.f, self.h, &self.c.data, name, self.by.user)
     }
-    fn buffs(&mut self) -> Checked<crate::engine::ability::BuffList> {
-        let rows = talent::buffs(self.f, self.c, "_buffs", talent::anywhere)?;
+    fn buffs(&mut self, field: &'static str) -> Checked<crate::engine::ability::BuffList> {
+        let rows = talent::buffs(self.f, self.c, field, talent::anywhere)?;
         resolved(
             self.f,
-            "_buffs",
+            field,
             &rows,
             self.by.board,
             self.by.user,

@@ -1,6 +1,65 @@
 use super::*;
 
 #[test]
+fn b1_ray_grants_only_for_a_marked_live_trace() {
+    use crate::engine::{
+        Buff, SpawnResult,
+        projectile::{Launch, Origin},
+    };
+    use crate::entity::Aim;
+    use crate::stage::{GridPosition, prefab::shipped::Shipped};
+    let data = Shipped::open()
+        .projectile("projectile_chr_ray_s2_logic")
+        .unwrap();
+    let (mut b, owner, how) = token_projectile::deploy("char_4117_ray", 1);
+    let card = b.token_card(owner).unwrap();
+    let SpawnResult::Succeeded(Some(token)) =
+        b.spawn_card(card, GridPosition { row: 3, col: 4 }, 1, how)
+    else {
+        panic!("sandbeast did not deploy");
+    };
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+            start: Aim::Fixed([3., 3., 0.]),
+            target: Aim::Unit(ObjectPtr::new(&b, owner)),
+        })
+        .unwrap();
+    assert_eq!(b.shot_target(shot), Some(owner));
+    for marked in [false, true] {
+        let mut b = b.clone();
+        if marked {
+            b.add_buff(
+                owner,
+                Some(owner),
+                Buff {
+                    key: "ray_sndbst_aura".into(),
+                    flags: vec![],
+                    modifiers: vec![],
+                    lifetime: None,
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(b.token_or_host(owner).next(), Some(token));
+        assert_eq!(
+            b.enabled_buffs(owner, "ray_sndbst_aura", By::Anyone)
+                .next()
+                .is_some(),
+            marked
+        );
+        b.reach(shot);
+        assert_eq!(
+            b.trace().unwrap().iter().any(|r| matches!(&r.event,
+            crate::trace::Event::BuffNew { uid, key, .. }
+                if *uid == b.instance_uid(token) && key == "ray_s_2[addBullet]")),
+            marked
+        );
+    }
+}
+
+#[test]
 fn r4_b1_fang_uses_the_card_uid_and_the_raw_key_even_with_use_key_off() {
     use crate::entity::card::Lifetime;
     let mut raw = row("fang2_t_1", "CreateCardBuffToAllCard");

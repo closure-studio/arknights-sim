@@ -1558,6 +1558,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         "ScatteredProjectileHitBehaviour",
         Acts(projectile::scattered),
     ),
+    ("RayS2Behaviour", Acts(projectile::ray)),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
