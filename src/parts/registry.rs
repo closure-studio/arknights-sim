@@ -555,6 +555,8 @@ nodes! {
     ("FilterByExecuteBlackboardValue",super::node::condition::execute_board),
     ("FilterByBlackboardValue",super::node::condition::board),
     ("AssignCurrentBlockNumToBB",super::node::calculation::blocked),
+    ("AssignCharacterSkillSpCostToBB",super::node::calculation::sp_cost),
+    ("CheckRemainTime",super::node::condition::remain_time),
     ("AssignAttributeToBB",super::node::calculation::attribute),
     ("AssignHostAttributeToBB",super::node::calculation::host_attribute),
     ("AssignAttributeRawDataIntoBlackboard",super::node::calculation::raw),

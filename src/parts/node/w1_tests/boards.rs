@@ -393,3 +393,90 @@ fn blackboard_float_equality_requires_present_numeric_key_within_epsilon() {
     assert!(!b.run_actions(&empty_var, Some(&empty_board), BUFF, &mut s));
     rejects(raw, "_compareValue", json!("bad"));
 }
+
+#[test]
+fn character_skill_sp_cost_writes_cost_and_tolerates_missing_skill() {
+    use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
+    let data = GameData::open(Path::new("data")).unwrap();
+    let input = Input {
+        squad: vec![Member {
+            card: 1,
+            character: "char_201_moeshd".into(),
+            phase: 1,
+            level: 30,
+            favor: 0,
+            potential: 0,
+            skill: 0,
+            skill_level: 1,
+            module: None,
+        }],
+        operations: vec![Operation {
+            stamp: (330f32 / 30.).to_bits(),
+            op: 0,
+            card: 1,
+            tile: GridPosition { row: 3, col: 5 },
+            direction: 3,
+        }],
+        ..Default::default()
+    };
+    let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    while b.fixed_frame_cnt() < 340 {
+        b.on_tick(|_, _| {});
+    }
+    let id = b.operators().next().unwrap().0;
+    let mut s = b.snapshot();
+    s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    let mut raw = row("catap2_s2[trigger]", "AssignCharacterSkillSpCostToBB");
+    let key = raw["_blackboardKey"].as_str().unwrap().to_owned();
+    let list = load(std::slice::from_ref(&raw)).unwrap();
+    let expected = b.skill(id).config.cost as f32;
+    assert!(expected > 0.);
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number(&key), Some(expected));
+    // Counterexample: character without a mainSkill still returns true without writing.
+    b.character_mut(id).skill = None;
+    let fresh = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&fresh), BUFF, &mut s));
+    assert_eq!(b.board(Some(&fresh)).number(&key), None);
+    // Missing target or empty key returns false.
+    let saved = s.buff;
+    s.buff = None;
+    assert!(!b.run_actions(&list, Some(&fresh), BUFF, &mut s));
+    s.buff = saved;
+    raw["_blackboardKey"] = json!("");
+    let empty_key = load(&[raw.clone()]).unwrap();
+    assert!(!b.run_actions(&empty_key, Some(&fresh), BUFF, &mut s));
+    rejects(raw, "_targetType", json!("BOGUS"));
+}
+
+#[test]
+fn check_remain_time_compares_snapshot_buff_remaining_time() {
+    let (mut b, id, mut s) = owner();
+    let board = buff_board(&b, &s);
+    let h = Some(&board);
+    let raw = row("iris_s_2_countdown", "CheckRemainTime");
+    let limit = raw["_checkRemainTime"].as_f64().unwrap() as f32;
+    let list = load(std::slice::from_ref(&raw)).unwrap();
+    let buff = crate::engine::Buff {
+        key: "check_remain_time_test".into(),
+        lifetime: Some(Fp::from_float(limit)),
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let own = b.add_buff(id, Some(id), buff).unwrap().unwrap();
+    s.buff = Some(own);
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    // Counterexample: remainingTime > limit returns false.
+    b.unit_mut(id)
+        .buffs
+        .set_time(own.uid, Fp::from_float(limit + 0.5));
+    assert!(!b.run_actions(&list, h, BUFF, &mut s));
+    // Missing snapshot.buff returns false.
+    s.buff = None;
+    assert!(!b.run_actions(&list, h, BUFF, &mut s));
+    rejects(raw, "_checkRemainTime", json!("bad"));
+}
