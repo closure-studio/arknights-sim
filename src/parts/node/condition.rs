@@ -77,6 +77,7 @@ enum Condition {
     EffectTransform(Target),
     Disappeared(Target),
     Moving(Target),
+    Velocity(Target),
     Alive(Target),
     CanAttack(Target),
     Character(Target),
@@ -511,6 +512,10 @@ pub(in crate::parts) fn entity_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) ->
 
 pub(in crate::parts) fn unit_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Disappeared(target(o, "_ownerType")?)))
+}
+
+pub(in crate::parts) fn velocity(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Velocity(target(o, "_targetType")?)))
 }
 
 pub(in crate::parts) fn moving(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1217,6 +1222,14 @@ impl ActionNode for Condition {
                 .and_then(|id| b.any_unit(id))
                 .is_some_and(|u| u.disappeared),
             // 32E3A7C
+            // IfEnemyIsMoving 32E37B0, get_velocity 2B7CDB0: rigidbody, not steering.
+            Self::Velocity(who) => b.action_target(s, *who).is_some_and(|id| {
+                if !b.is_enemy(id) {
+                    return false;
+                }
+                let (x, y) = b.enemy(id).forced.velocity;
+                (x * x + y * y).sqrt() > 0.1
+            }),
             Self::Moving(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && b.moves_by_itself(id)),

@@ -1882,6 +1882,62 @@ enum End {
     Suicide(bool, bool),
 }
 
+/// KillCharacterOnTileIfExists 334176C.
+#[derive(Debug)]
+struct KillOnTile {
+    target: ActionTargetType,
+    trace: bool,
+    skip_clear: bool,
+    no_source: bool,
+    skip_reborn: bool,
+}
+
+pub(in crate::parts) fn kill_on_tile(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(KillOnTile {
+        target: target(o, "_targetType")?,
+        trace: o.bool("_useProjectileTraceMapPos")?,
+        skip_clear: o.bool("_skipClearCharacterIfExists")?,
+        no_source: o.bool("_noSource")?,
+        skip_reborn: o.bool("_skipReborn")?,
+    }))
+}
+
+impl ActionNode for KillOnTile {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let tile = if self.trace {
+            s.projectile
+                .and_then(|id| b.shot(id).trace_at)
+                .map(|(x, y)| crate::stage::GridPosition::from_vector_position(x, y))
+                .filter(|&at| b.map().contains(at))
+        } else {
+            b.action_target(s, self.target)
+                .and_then(|id| b.root_tile(id))
+        };
+        let Some(tile) = tile else { return false };
+        if !self.skip_clear {
+            b.clear_characters(tile);
+        }
+        // 3341A28: read the slot again after ClearCharacterIfExists.
+        if let Some(id) = b.bottom(tile).filter(|&id| b.alive(id)) {
+            b.suicide(id, self.no_source, self.skip_reborn);
+        }
+        true
+    }
+}
+
 /// InstantKill 322B0C8.
 #[derive(Debug)]
 struct InstantKill {

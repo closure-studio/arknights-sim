@@ -15,6 +15,7 @@ enum Action {
     FinishReason(FinishReason),
     Ignores(bool, bool),
     Main(String),
+    BlockFlags(Vec<Flag>),
     Resistance(Target, Flag, Fp),
     BuffResistance(bool, Flag, Fp),
     Dice(Target, String, String, bool),
@@ -47,6 +48,11 @@ pub(in crate::parts) fn ignores_palsy(n: &mut Object<'_>, _: &mut Site<'_, '_>) 
         n.bool("_unset")?,
         n.bool("_skipUnitCheck")?,
     )))
+}
+
+pub(in crate::parts) fn block_flags(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let flags = crate::parts::target::options::abnormal_flags(n)?;
+    Ok(Box::new(Action::BlockFlags(flags)))
 }
 
 pub(in crate::parts) fn main_buff(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -110,7 +116,7 @@ pub(in crate::parts) fn decay(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 impl ActionNode for Action {
     fn allowed_source(&self) -> SourceType {
         match self {
-            Self::TriggerBuff(_) | Self::Add(_) | Self::Decay(..) => BUFF,
+            Self::BlockFlags(_) | Self::TriggerBuff(_) | Self::Add(_) | Self::Decay(..) => BUFF,
             _ => ALL,
         }
     }
@@ -136,6 +142,15 @@ impl ActionNode for Action {
                     !b.palsy_interrupts(a)
                 };
                 ignores != *unset
+            }),
+            // CheckAndBlockBuffByAbnormalFlags 3215F5C / 3216084.
+            Self::BlockFlags(flags) => s.main_buff.is_some_and(|own| {
+                let mask = b.unit(own.target).buffs.masks(own.uid).flags;
+                if !flags.iter().any(|flag| mask & flag.bit() != 0) {
+                    return false;
+                }
+                b.mark_finish(own, true);
+                true
             }),
             // 32D82A0.
             Self::Main(key) => s
