@@ -417,7 +417,6 @@ fn character_skill_sp_cost_writes_cost_and_tolerates_missing_skill() {
             tile: GridPosition { row: 3, col: 5 },
             direction: 3,
         }],
-        ..Default::default()
     };
     let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);

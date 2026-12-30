@@ -34,6 +34,26 @@ pub(super) fn sandbox_hud(d: &mut dyn Fields) -> Result<Class> {
     d.ignore(Unused::Battle, &["_pluginName"]);
     ordinary(d)
 }
+/// CardIconWithNumPluginTalent 2A88EE4/2A88FF8/2A890A4: UI-only card HUD plugin.
+pub(super) fn card_icon_hud(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(
+        Unused::Battle,
+        &[
+            "_checkValidBySkillIndex",
+            "_pluginName",
+            "_isAlwaysAttachedPlugin",
+            "_iconId",
+            "_filterStackedDeckBuffKey",
+            "_alsoDisplayNumByBuffKey",
+            "_useTokenCardAsSourceCard",
+            "_deckSelector",
+            "_selectOrder",
+            "_extraCheckGroups",
+            "_showValidator",
+        ],
+    );
+    ordinary(d)
+}
 pub(super) fn ordinary(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Ordinary))
 }

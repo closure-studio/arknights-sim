@@ -13,8 +13,8 @@ use super::node::element::{
     element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
 };
 use super::node::finish::{
-    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
-    finish_resistable,
+    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_host_buffs,
+    finish_one, finish_resistable,
 };
 use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
@@ -32,7 +32,7 @@ use super::node::query::{assign_board, assign_count, check_contains, filter_by_s
 use super::node::unit::{CharacterAction, on_character};
 use super::node::unit::{
     clear_sp, enemy_fall_down, instant_kill, interrupt_skill, knockback, reborn, set_disappear,
-    sp_show_buff, switch_mode, switch_side, trigger_ability,
+    sp_show_buff, switch_mode, switch_side, trigger_ability, trigger_range_update,
 };
 use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
 use super::projectile::read::{self as projectile, ShotPart};
@@ -301,6 +301,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     // 2A8C7EC/2A8C8F0: HUD-only bullet bar plugin.
@@ -572,6 +573,7 @@ nodes! {
     ("CheckBlockEnemysLevelType", super::node::condition::blocked_enemy_level),
     ("CheckEnemyLevelMaskInRange", super::node::condition::enemy_level_in_range),
     ("CheckSourceProjectileKey", super::node::condition::source_projectile_key),
+    ("IsTargetGiantBoss", super::node::condition::giant_boss),
     ("CheckEnemyInBornState", super::node::condition::born),
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
     ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
@@ -707,6 +709,7 @@ nodes! {
     ("CreateBuffToCastedTargets", super::node::give::casted),
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
     ("AttachAsDerivedBuffById",super::node::buff::attach_derived),
+    ("AttachAsDerivedBuff", super::node::buff::attach_as_derived),
     ("CreateBuffUseTargetAsSource",super::node::grants::from_target),
     ("CreateBuffToHost",super::node::grants::host),
     ("CreateBuffToCertainProfession", super::node::grants::to_profession),
@@ -750,6 +753,7 @@ nodes! {
     ("CalculateTraitAbilityBlackboard", super::node::calculation::calculate_trait),
     ("CheckTraitAbilityBlackboard", super::node::calculation::check_trait),
     ("CheckTargetEpIsFull", super::node::condition::ep_full),
+    ("CheckEnemyIsStayStill", super::node::condition::stay_still),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
     ("ModifyBlackboard", |o, _| super::node::calculation::modify(o, false)),
     ("ModifyBlackboardFromTrait", |o, _| super::node::calculation::modify(o, true)),
@@ -797,6 +801,7 @@ nodes! {
     ("FinishBuff", finish_buff),
     ("FinishSeveralBuffsById", super::node::finish::several),
     ("FinishBuffsById", finish_buffs),
+    ("FinishHostBuffsById", finish_host_buffs),
     ("FinishBuffsOfEveryCharacterById", super::node::finish::every_character),
     ("FinishBuffsOfEveryEnemyById", super::node::finish::every_enemy),
     ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
@@ -911,6 +916,7 @@ nodes! {
     ("CharSearchBlockeeImmediate", |v,_| on_character(v,CharacterAction::SearchBlockee)),
     ("TriggerTokensAbility", super::node::unit::trigger_tokens),
     ("TriggerAbility", |v,_| trigger_ability(v,false)),
+    ("TriggerAttackRangeUpdate", trigger_range_update),
     ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
     ("DurBusAbilityReleasePassenger", super::node::enemy::passengers),
     ("TriggerSpecifiedAbility", super::node::steal::give_back),
@@ -1084,6 +1090,7 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
         "BoomberangAttackTrigger",
         (Owner, Some(trigger::boomberang)),
     ),
+    ("HunterBulletTrigger", (Owner, Some(trigger::hunter_bullet))),
     ("SelectorTrigger", (Owner, Some(trigger::selects))),
     ("TileTrigger", (NoSelector, Some(trigger::tiles))),
     ("BuffTrigger", (NoSelector, None)),
@@ -1178,6 +1185,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
+    ("ReloadAnimatedAbility", Ability(ability::reload_animated)),
     (
         "SummonEnemyToTileAbility",
         Ability(ability::summon_enemy_to_tile::read),
@@ -1324,6 +1332,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
     ("ExtraPassiveBuff", ability::extra_passive),
+    ("DefaultBlackboardBehaviour", ability::default_board),
     ("BuffDuringCasting", ability::casting),
     ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),
@@ -1343,6 +1352,10 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("NoPreOneshotAnimation", ability::no_pre),
     ("PauseEffectDuringCasting", ability::paused_effect),
     ("BoomberangBehaviour", ability::boomberang_behaviour),
+    (
+        "AddBuffViaProjectileAuraBehaviour",
+        ability::projectile_aura_buff,
+    ),
     ("ProjectileMoveScaleBehaviour", ability::move_scale),
     ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
     ("SetAtkScaleAsHostBased", ability::host_on_cast),
@@ -1353,6 +1366,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("UberAnimationEffectEmitter", ability::uber_animation),
     ("UpdateAtkScaleByTalentData", ability::talent_scale),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
+    ("UpdateAtkScaleFromSourceData", ability::source_scale),
     ("UpdateHealScaleByTraitData", ability::trait_heal),
     (
         "ExCludeCastTargetsWhenSucceeded",
@@ -1508,6 +1522,9 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
     ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
+    ("TokenRelayAdvancedMovement", Acts(projectile::token_relay)),
+    ("TokenRelayAudioBehaviour", Shown),
+    ("TokenRelayEffectBehaviour", Shown),
     ("TriggerAudioSignalBehaviour", Shown),
 ];
 

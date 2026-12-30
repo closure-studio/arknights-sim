@@ -1106,6 +1106,9 @@ const BUILT: &[(&str, &str)] = &[
     ("SelectorHitBehaviour", "Selected/Plain"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
+    ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
+    ("TokenRelayAudioBehaviour", "Shown"),
+    ("TokenRelayEffectBehaviour", "Shown"),
     ("TriggerAudioSignalBehaviour", "Shown"),
 ];
 
@@ -1289,6 +1292,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_s2_logic",
         "projectile_bombd",
         "projectile_chr_dminon_dead",
+        "projectile_chr_roland",
         "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
@@ -1502,7 +1506,6 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
     // Neighbours and a range that come with P6.
     let (logos, yu) = (AssetKind::Character, AssetKind::Skill);
     let thorn = "thorn2_equip_1_1_p1";
-    own.drop(logos, thorn, "AddBuffViaProjectileAuraBehaviour");
     // Its buff still requires FilterAbilityFamily and InterruptAbility.
     own.drop(logos, "char_4133_logos", "BuffDuringCastingFixed");
     own.change(yu, "skchr_yu_3", |_, record| {
@@ -1558,6 +1561,12 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             "behaviours: [ProbEliminate { on_enter: true }]",
         ),
         // Its ProjectileValidator asks for an ALCHEMY_UNIT.
+        (
+            logos,
+            thorn,
+            "ProjectileAuraAbility",
+            "behaviours: [AuraBuff(",
+        ),
         (
             logos,
             thorn,

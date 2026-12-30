@@ -639,6 +639,13 @@ pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
     let kind = r.advanced()?;
     r.movement(kind)
 }
+pub(in crate::parts) fn token_relay(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::TokenRelay {
+        base: r.advanced()?,
+        token_height: r.real("_tokenHeight")?,
+    };
+    r.movement(kind)
+}
 pub(in crate::parts) fn paracurve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
     let raise = r.truth("_useRandomHeight")?;

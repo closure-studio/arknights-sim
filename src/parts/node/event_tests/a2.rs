@@ -374,3 +374,98 @@ fn a2_alga_blocked_and_in_range_enemy_level_and_sort_80() {
     b.rank(&mut list, sort, &by, 2);
     assert_eq!(list, vec![enemy, e2]);
 }
+
+#[test]
+fn a2_renatu_default_blackboard_behaviour_fills_only_missing_keys() {
+    let (mut b, id, _) = w3_r3::deployed("char_4241_renatu", 0, 4);
+    let skill_attack = b.main_skill(id);
+    let board = b.ability(&skill_attack).board.clone();
+    // DefaultBlackboardBehaviour on skchr_renatu_1 fills modifier_custom_key = "renatu_s_1".
+    assert_eq!(
+        b.board(Some(&board)).text("modifier_custom_key"),
+        Some("renatu_s_1")
+    );
+    // Counterexample: if the key already exists before set_data, it is not overwritten.
+    b.write(
+        Some(&board),
+        "modifier_custom_key",
+        V::String("kept".into()),
+    );
+    b.behaviours(&skill_attack, |b, c, i| c.set_data(b, &skill_attack, i));
+    assert_eq!(
+        b.board(Some(&board)).text("modifier_custom_key"),
+        Some("kept")
+    );
+}
+
+#[test]
+fn a2_renatu_attach_as_derived_buff_and_is_target_giant_boss() {
+    let raw_node = row("renatu_s_2[enter]", "AttachAsDerivedBuff");
+    let root = Path::new("data");
+    let file = Path::new(FILE);
+    let buffs = BuffTable::new(root);
+    let mut raw = BTreeMap::new();
+    raw.insert("empty".into(), template("empty").clone());
+    let breaks = BTreeMap::new();
+    let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+    let nodes_json = json!([raw_node]);
+    let derived = Log::load(|log| {
+        t.ability_actions(
+            Field::root(log, file, &nodes_json),
+            &Blackboard::default(),
+            User {
+                log,
+                file,
+                path: "actions",
+            },
+        )
+    })
+    .unwrap();
+    let giant = node("renatu_s_2[enter]", "IsTargetGiantBoss", "_target");
+    let loaded = templates(&["empty"], &Blackboard::default()).unwrap();
+    let (mut b, id, other) = edited_neighbours(|run| run.templates.extend(loaded));
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.target = Some(other);
+    let enemy = moving_enemy(&mut b);
+    let h = b.boards.insert(Blackboard::default());
+    // Missing _sourceType (s.buff = None) -> AttachAsDerivedBuff returns false.
+    s.buff = None;
+    assert!(!b.run_actions(&derived, Some(&h), BUFF, &mut s));
+    // BUFF_OWNER = enemy, BUFF_SOURCE = id. Without parent buff on id -> returns true, no child added.
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(b.run_actions(&derived, Some(&h), BUFF, &mut s));
+    assert!(
+        b.enabled_buffs(enemy, "renatu_s_2[binded]", By::Anyone)
+            .next()
+            .is_none()
+    );
+    // Add parent buff renatu_s_2[state] on id -> child renatu_s_2[binded] is added on enemy and linked.
+    let parent = b
+        .add_buff(
+            id,
+            Some(other),
+            crate::engine::Buff {
+                key: "renatu_s_2[state]".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(b.run_actions(&derived, Some(&h), BUFF, &mut s));
+    let child = b
+        .enabled_buffs(enemy, "renatu_s_2[binded]", By::Only(Some(id)))
+        .next()
+        .expect("derived child buff attached with BUFF_SOURCE");
+    // Finishing parent finishes child because _finishDerivedBuffIfParentFinish is true.
+    b.mark_finish(parent, true);
+    assert!(b.unit(enemy).buffs.is_finished(child.uid));
+
+    // IsTargetGiantBoss: false for operator and false for non-giant enemy.
+    s.buff = Some(attach(&mut b, id, id));
+    assert!(!b.run_actions(&giant, None, BUFF, &mut s));
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(!b.run_actions(&giant, None, BUFF, &mut s));
+}

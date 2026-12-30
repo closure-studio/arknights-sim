@@ -100,6 +100,16 @@ fn shipped_component_readers() {
         ),
         ("CammouTrait", "char_328_cammou", 3344138887319431462),
         (
+            "ReloadAnimatedAbility",
+            "char_4104_coldst",
+            2711397879937533657,
+        ),
+        (
+            "UpdateAtkScaleFromSourceData",
+            "char_4104_coldst",
+            2072608166835881689,
+        ),
+        (
             "FunnelNormalAttack",
             "char_328_cammou",
             -8074322430056552154,
@@ -352,6 +362,11 @@ fn shipped_component_readers() {
             -6140512899857811094,
         ),
         ("ExtraPassiveBuff", "skchr_tiger_1", -3801413969036653256),
+        (
+            "DefaultBlackboardBehaviour",
+            "skchr_renatu_1",
+            7984242793452342454,
+        ),
         ("BuffDuringCasting", "skchr_pinecn_1", 5273609396462033418),
         (
             "BuffDuringCastingFixed",
