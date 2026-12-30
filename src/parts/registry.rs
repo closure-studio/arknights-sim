@@ -341,6 +341,7 @@ nodes! {
         "ModifyCharacterSkillAbilityBlackboard" => modify_board,
         "ModifySpData" => modify_data,
         "RestoreCharacterSkillStates" => restore,
+        "SetCastSkillCost" => cast_cost,
         "SetCastSkillManualTriggerOnly" => manual,
         "SetMultiAppearSkillPendingToCast" => pending,
         "SetSkillCastWithNoSp" => free,
@@ -1317,6 +1318,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("BoomberangTrait", Ability(ability::boomberang_trait)),
     ("MultiFunnelTrait", Ability(ability::funnel_trait)),
     ("PassiveAttachmentAbility", Ability(ability::attachment)),
+    (
+        "AutoTriggerSkillAbility",
+        Ability(ability::auto_trigger_skill),
+    ),
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
     ("InstantActionToOwnerAbility", Ability(ability::instant)),
