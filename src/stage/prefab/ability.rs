@@ -872,6 +872,53 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(selections)
     }
+    // 302BF84: modes point into the one trait assigned separately by Character, not copies of it.
+    fn charge_slot(&mut self) -> Checked<Option<usize>> {
+        let grouped = self.truth("_useChargeableGroup")?;
+        let h = self.sources.hierarchy;
+        let root = h
+            .components
+            .values()
+            .find(|c| c.owner == 0 && c.data.declares("_traitAbility"));
+        let pending = Data("require the charge counter of the owner's trait");
+        let field = if grouped {
+            "_chargeableGroup"
+        } else {
+            "_chargeAbility"
+        };
+        let root = root.ok_or_else(|| self.f.reject(field, pending))?;
+        let ability = reference(self.f, h, &self.c.data, "_chargeAbility")?
+            .filter(|i| h.components.get(i).and_then(class) == Some("ChargeRangedAttack"))
+            .ok_or_else(|| {
+                self.f
+                    .reject("_chargeAbility", Data("require a local ChargeRangedAttack"))
+            })?;
+        let own = reference(self.f, h, &root.data, "_traitAbility")?;
+        if !grouped {
+            self.ignore(Unused::Native, &["_chargeableGroup"]);
+            self.check(own == Some(ability), field, pending);
+            return Ok(None);
+        }
+        let group = reference(self.f, h, &self.c.data, field)?
+            .filter(|&i| own == Some(i))
+            .and_then(|i| h.components.get(&i))
+            .filter(|c| class(c) == Some("AbilityChargeableGroup"))
+            .ok_or_else(|| self.f.reject(field, pending))?;
+        let members = group
+            .data
+            .get("_abilities")
+            .map_err(|_| self.f.reject(field, pending))?;
+        let mut members = members
+            .elements()
+            .map_err(|_| self.f.reject(field, pending))?;
+        let index = members.position(|v| v.target(&h.ids).ok() == Some(Some(ability)));
+        index.map(Some).ok_or_else(|| {
+            self.f.reject(
+                "_chargeAbility",
+                Data("require a reactor of the specified group"),
+            )
+        })
+    }
     fn children(&self) -> usize {
         self.children.len()
     }

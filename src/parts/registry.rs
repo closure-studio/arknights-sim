@@ -562,6 +562,7 @@ nodes! {
     ("FilterModifierByRealDelta", super::node::modifier::real_delta),
     ("FilterModifierCancelReason", super::node::modifier::cancelled_by),
     ("EnsureDmgOrHeal", super::node::modifier::ensure),
+    ("SetIgnoreCancelReasonMask", super::node::modifier::ignore_cancel),
     ("CancelModifier", super::node::modifier::cancel),
     ("HpNoLessThanCertainPercentModifier", super::node::modifier::hp_floor),
     ("BlockDamage", block_damage),
@@ -961,6 +962,7 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
 
 /// `Torappu.Battle.Abilities.<class>`, and `Torappu.Battle.EmptyAbility`.
 pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
+    ("AbilityChargeableGroup", Ability(ability::charge_group)),
     ("AbilityFirstSucceedGroup", Ability(ability::first_succeed)),
     ("AbilityParallelGroup", Ability(ability::parallel)),
     ("AbilityRandomGroup", Ability(ability::random)),
@@ -984,6 +986,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AuraAbility", Ability(ability::contacts)),
     ("AuraAbilityRealCheck", Ability(ability::real_check)),
     ("RandomAuraAbility", Ability(ability::random_aura)),
+    (
+        "ChargeRangedAttack",
+        Scaled(ability::charge_reactor, "atk_scale"),
+    ),
     ("EliminateProjectileAbility", Ability(ability::eliminate)),
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
@@ -993,6 +999,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     (
         "MultiMeleeHeal",
         Scaled(ability::multi_melee_heal, "heal_scale"),
+    ),
+    (
+        "MultiChargeRangedAttack",
+        Scaled(ability::multi_charge, "atk_scale"),
     ),
     ("MeleeAttack", Scaled(ability::melee, "atk_scale")),
     (
