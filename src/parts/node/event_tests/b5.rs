@@ -48,3 +48,20 @@ fn roland_idle_reset_requires_a_character_not_a_turn() {
     s.buff = Some(attach(&mut b, enemy, id));
     assert!(!b.run_actions(&reset, None, BUFF, &mut s));
 }
+
+#[test]
+fn play_bgm_requires_the_snapshot_source_and_a_string() {
+    let action = node(
+        "play_bgm_when_buff_finish",
+        "PlayBGM",
+        "_needSourceStateRunning",
+    );
+    let (mut b, _, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "bgm", V::Number(1.));
+    assert!(!b.run_actions(&action, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "bgm", V::String("1".into()));
+    assert!(b.run_actions(&action, Some(&h), BUFF, &mut s));
+    s.source = None;
+    assert!(!b.run_actions(&action, Some(&h), BUFF, &mut s));
+}

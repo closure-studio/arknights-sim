@@ -648,6 +648,7 @@ nodes! {
     ("FilterByTargetHpRatio",super::node::condition::hp),
     ("FilterDeathReason",super::node::condition::death),
     ("PlayAudio",super::node::condition::audio),
+    ("PlayBGM",super::node::condition::bgm),
     ("CheckAbnormalCombo", |v,_|super::node::buff::combo(v,false)),
     ("CheckAbnormalComboImmune", |v,_|super::node::buff::combo(v,true)),
     ("AtkToHpRecovery", super::node::buff::recovery),
