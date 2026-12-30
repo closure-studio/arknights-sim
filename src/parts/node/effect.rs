@@ -209,10 +209,13 @@ pub(in crate::parts) fn projectile(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    if o.bool("_hookProjectileEffectReplacePairs")? {
+    // 3212F8C: an empty launch-time pair list keeps the literal key.
+    if o.bool("_hookProjectileEffectReplacePairs")?
+        && !matches!(site.t.launching.as_slice(), [(_, true)])
+    {
         return Err(o.reject(
             "_hookProjectileEffectReplacePairs",
-            Data("require projectile effect replacement pairs on the shot"),
+            Data("require a known launcher without skin _replaceEffectPairs"),
         ));
     }
     let at = if o.bool("_useAsParent")? {

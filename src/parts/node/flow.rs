@@ -4,7 +4,7 @@ use crate::engine::action::{
     ALL, ActionList, ActionNode, BUFF, BoardRef, ExecuteCondition, NodeRef, SourceType,
 };
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, ObjectPtr, OptionsData, TargetOptions};
+use crate::engine::{BattleController, ObjectPtr, OptionsData, PlayerSide, TargetOptions};
 use crate::entity::{BattleSide, Flag, Spared};
 use crate::parts::target::options::target_options;
 use crate::read::Rule::{Abilities, Data};
@@ -282,6 +282,18 @@ fn branches(
 }
 
 impl ActionNode for IfElse {
+    fn bind_hit(
+        &self,
+        b: &mut BattleController,
+        _: &mut Option<crate::entity::HitRef>,
+    ) -> Option<Arc<dyn ActionNode>> {
+        Some(Arc::new(Self {
+            condition: self.condition.bind_hits(b),
+            and: self.and,
+            then: self.then.bind_hits(b),
+            otherwise: self.otherwise.bind_hits(b),
+        }))
+    }
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -610,5 +622,174 @@ impl ActionNode for VerifyTarget {
             }
         };
         options.verify(battle, target)
+    }
+}
+
+/// ForEachTargetInRange 31D382C.
+#[derive(Clone, Debug)]
+struct ForEachTargetInRange {
+    source: ActionTargetType,
+    pivot: ActionTargetType,
+    from_shot: bool,
+    include_collision: bool,
+    fallback_shot: bool,
+    options: Arc<OptionsData>,
+    area: TargetArea,
+    exclude_pivot: bool,
+    check_alive: bool,
+    actions: ActionList,
+}
+
+#[derive(Clone, Debug)]
+enum TargetArea {
+    Radius(f32),
+    Range(Option<String>),
+}
+
+pub(in crate::parts) fn for_each_target(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let source = target(node, "_sourceType")?;
+    let pivot = target(node, "_pivotType")?;
+    let from_shot = one_of(
+        node,
+        "_centerSource",
+        &[("PIVOT_ENTITY", false), ("PROJECTILE_POSITION", true)],
+        Data("require a RangeCenterSource"),
+    )?;
+    let include_collision = node.bool("_alwaysIncludeCollisionTarget")?;
+    let fallback_shot = node.bool("_useProjectileContextWhenSourceInvalid")?;
+    let options = options(node)?;
+    let area = if node.bool("_useRadius")? {
+        node.ignore(Unused::Native, &["_rangeId"]);
+        TargetArea::Radius(node.float("_radius")?)
+    } else {
+        node.ignore(Unused::Native, &["_radius"]);
+        TargetArea::Range(optional_key(node, "_rangeId")?)
+    };
+    let exclude_pivot = node.bool("_excludePivot")?;
+    let check_alive = node.bool("_checkTargetAlive")?;
+    let mut nested = site.nested(false);
+    nested.per_target = true;
+    let actions = list(node.get("_perTargetActions")?, &mut nested)?;
+    Ok(Box::new(ForEachTargetInRange {
+        source,
+        pivot,
+        from_shot,
+        include_collision,
+        fallback_shot,
+        options,
+        area,
+        exclude_pivot,
+        check_alive,
+        actions,
+    }))
+}
+
+impl ActionNode for ForEachTargetInRange {
+    fn bind_hit(
+        &self,
+        b: &mut BattleController,
+        _: &mut Option<crate::entity::HitRef>,
+    ) -> Option<Arc<dyn ActionNode>> {
+        let mut node = self.clone();
+        node.actions = self.actions.bind_hits(b);
+        Some(Arc::new(node))
+    }
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source_type: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let source = b.action_target(s, self.source);
+        if source.is_none() && (!self.fallback_shot || s.projectile.is_none()) {
+            return false;
+        }
+        let pivot = b.action_target(s, self.pivot);
+        if self.from_shot {
+            if !matches!(self.area, TargetArea::Radius(_)) || s.projectile.is_none() {
+                return false;
+            }
+        } else if pivot.is_none() {
+            return false;
+        }
+        let options = match source {
+            Some(src) => TargetOptions::bind(self.options.clone(), b, src),
+            None => {
+                let side = b.shot(s.projectile.unwrap()).side;
+                TargetOptions::bind_from(self.options.clone(), b, side, ObjectPtr::NULL)
+            }
+        };
+        // 31D4240 compares target.mapLayer == sourceMapLayer. Every tile in shipped levels has
+        // _mapLayer = 0 (DEFAULT), so any launched projectile's sourceMapLayer (31D3AE0) is DEFAULT.
+        let source_layer = source.map_or(PlayerSide::Default, |id| b.unit(id).map_layer);
+        let found = match &self.area {
+            &TargetArea::Radius(radius) => {
+                let center = if self.from_shot {
+                    b.shot(s.projectile.unwrap()).position
+                } else {
+                    b.root_position(pivot.unwrap())
+                };
+                let radius = b.board(board).number("range_radius").unwrap_or(radius);
+                b.find_in_circle(center, radius, false, &options)
+            }
+            TargetArea::Range(own) => {
+                let Some(range) = b
+                    .board(board)
+                    .text("range_id")
+                    .or(own.as_deref())
+                    .filter(|id| !id.is_empty())
+                else {
+                    return false;
+                };
+                let p = pivot.unwrap();
+                b.find_on_tiles(range, b.grid(p), b.unit(p).direction, &options)
+            }
+        };
+        let saved = (s.target, s.main_target, s.tile);
+        let collision = self.from_shot.then_some(s.target).flatten();
+        s.main_target = if self.from_shot {
+            collision.or(s.main_target)
+        } else {
+            pivot
+        };
+        let valid = |b: &BattleController, id, pivot: Option<_>, verify: bool| {
+            b.unit(id).map_layer == source_layer
+                && (!self.exclude_pivot || pivot != Some(id))
+                && (!self.check_alive || b.alive(id))
+                && (!verify || options.verify(b, id))
+        };
+        let mut passed = true;
+        let mut collision_processed = false;
+        if self.from_shot && self.include_collision {
+            if let Some(id) = collision {
+                if valid(b, id, None, true) {
+                    s.target = Some(id);
+                    s.tile = b.root_tile(id);
+                    passed = b.run_actions(&self.actions, board, source_type, s);
+                    collision_processed = true;
+                }
+            }
+        }
+        for id in found {
+            if collision_processed && collision == Some(id) {
+                continue;
+            }
+            if !valid(b, id, pivot, false) {
+                continue;
+            }
+            s.target = Some(id);
+            s.tile = b.root_tile(id);
+            passed &= b.run_actions(&self.actions, board, source_type, s);
+        }
+        (s.target, s.main_target, s.tile) = saved;
+        passed
     }
 }

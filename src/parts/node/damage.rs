@@ -1488,7 +1488,8 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let force = n.bool("_forceUseProjectileCachedAtk")?;
     let carrier = site.preprocess == super::Preprocess::Carrier;
     let shared_list = site.preprocess == super::Preprocess::Shared;
-    if force && site.names.is_empty() && !carrier && !shared_list {
+    let nested = site.per_target && !site.t.launching.is_empty();
+    if force && site.names.is_empty() && !carrier && !shared_list && !nested {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",
             Data("require a buff template for cached attack"),
@@ -1519,7 +1520,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             return Err(n.reject("_noSource", Data("require cached attack, not source.atk")));
         }
         with_source = n.bool("_useSourceWhenUseCachedAtk")?;
-        if with_source && !shared_list {
+        if with_source && !shared_list && !nested {
             return Err(n.reject(
                 "_useSourceWhenUseCachedAtk",
                 Data("require sourceless cached damage"),

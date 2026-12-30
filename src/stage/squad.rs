@@ -338,6 +338,7 @@ impl Loader<'_> {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!()
         };
+        self.templates.no_effect_pairs = p.no_effect_pairs(&m.character);
         self.templates.instance_owner = token.then(|| m.clone());
         let (talents, combat) = Talents::read(self, m, parameters, &plan, &parts, &reaches, reach)?;
         let place = format!("squad[{}].default", m.card);
@@ -844,6 +845,7 @@ pub(super) fn fighters(
         },
     );
     let mut squad: Vec<_> = squad.collect();
+    loader.templates.no_effect_pairs = false;
     loader.templates.instance_owner = None;
     let enemies: Vec<_> = enemies
         .iter()

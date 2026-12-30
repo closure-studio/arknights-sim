@@ -119,6 +119,8 @@ pub(crate) struct Site<'a, 't> {
     names: &'a [(&'a str, Subject)],
     /// RegisterActions 29E65BC and PreprocessActionsForProjectile 268BC30 visit only direct entries.
     preprocess: Preprocess,
+    /// A target supplied by ForEachTargetInRange; its nested hits have no launch preprocessing.
+    pub(super) per_target: bool,
     t: &'a mut Templates<'t>,
 }
 
@@ -272,7 +274,9 @@ pub(crate) struct Templates<'a> {
     constants: PathBuf,
     prefabs: &'a PrefabData,
     /// The projectiles that are being read, each of which launches the next one.
-    launching: Vec<String>,
+    launching: Vec<(String, bool)>,
+    /// Proof for the current squad member only, never for a grant to another unit.
+    pub no_effect_pairs: bool,
     /// By key: every projectile that a node can launch.
     pub environments: std::collections::BTreeSet<String>,
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
@@ -307,6 +311,7 @@ impl<'a> Templates<'a> {
             constants: data_root.join("excel/gamedata_const.json"),
             prefabs,
             launching: Vec::new(),
+            no_effect_pairs: false,
             environments: Default::default(),
             shots: BTreeMap::new(),
             modes: Vec::new(),
@@ -366,6 +371,7 @@ impl<'a> Templates<'a> {
         let mut site = Site {
             event: BuffEvent::AbilitySpellOn,
             preprocess,
+            per_target: false,
             to: Subject { own: true },
             board,
             user,
@@ -382,10 +388,21 @@ impl<'a> Templates<'a> {
         board: &Blackboard,
         user: User<'_>,
     ) -> Result<()> {
-        if self.launching.iter().any(|own| own == key) {
+        self.read_shot(key, board, user, false)
+    }
+
+    fn read_shot(
+        &mut self,
+        key: &str,
+        board: &Blackboard,
+        user: User<'_>,
+        owned: bool,
+    ) -> Result<()> {
+        if self.launching.iter().any(|(own, _)| own == key) {
             return Ok(());
         }
-        self.launching.push(key.into());
+        self.launching
+            .push((key.into(), owned && self.no_effect_pairs));
         let prefabs = self.prefabs;
         let read = Faults::read(|f| {
             let templates = Some(&mut *self);
@@ -453,6 +470,7 @@ impl<'a> Templates<'a> {
                 user,
                 names,
                 preprocess: Preprocess::None,
+                per_target: false,
                 t: self,
             };
             let list = list(nodes, &mut site);

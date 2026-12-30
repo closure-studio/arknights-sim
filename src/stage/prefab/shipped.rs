@@ -1659,6 +1659,39 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
 
 /// The node of each class, and the projectile that it asks for on the way.
 #[test]
+fn b1_projectile_effect_hook_requires_a_proven_empty_launcher_skin() {
+    let mut own = Shipped::open();
+    let key = "projectile_chr_oxi_s_3_heatwave";
+    // Isolate the actual effect from the per-target list on the same projectile.
+    own.change(AssetKind::Projectile, key, |_, rows| {
+        let actions = &mut rows[7][2][5][0];
+        let mut list: Vec<Value> = serde_json::from_str(actions.as_str().unwrap()).unwrap();
+        assert_eq!(list[0]["_hookProjectileEffectReplacePairs"], true);
+        list.truncate(1);
+        *actions = json!(serde_json::to_string(&list).unwrap());
+    });
+    let name = "oxi_s_3_wave";
+    let board = Blackboard::default();
+    let read = |unit, owned| {
+        own.reads_with(vec![wanted(name)], &[], &board, |_, user, templates| {
+            templates.no_effect_pairs = own.prefabs.no_effect_pairs(unit);
+            let to = crate::parts::node::Subject { own: owned };
+            templates.read(&[(name, to)], &board, user)?;
+            assert!(templates.shots.contains_key(key));
+            Ok(())
+        })
+    };
+    read("char_4247_oxi", true).unwrap();
+    for (unit, owned) in [("char_194_leto", true), ("char_4247_oxi", false)] {
+        let error = read(unit, owned).unwrap_err().to_string();
+        assert!(
+            error.contains("_hookProjectileEffectReplacePairs"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn the_nodes_for_projectiles_come_out_of_shipped_data() {
     let own = Shipped::open();
     let key = "projectile_crossbow";
