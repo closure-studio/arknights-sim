@@ -60,6 +60,7 @@ struct Fixture {
     kind: Collider,
     source: i64,
     enabled: bool,
+    trigger: bool,
     /// The auras that switch it: it is in their m_colliders.
     held: Vec<i64>,
     place: Option<Place>,
@@ -68,7 +69,13 @@ struct Fixture {
 impl Fixture {
     fn sync(&mut self, stack: &mut Stack, live: bool) {
         if self.enabled && live {
-            self.place.get_or_insert_with(|| stack.take());
+            self.place.get_or_insert_with(|| {
+                let p = stack.take();
+                if !self.trigger {
+                    stack.order().non_trigger(p.index);
+                }
+                p
+            });
         } else {
             self.release(stack, true);
         }
@@ -101,10 +108,11 @@ impl Object {
             .map(|n| {
                 n.colliders
                     .iter()
-                    .map(|&(source, kind, enabled)| Fixture {
+                    .map(|&(source, kind, enabled, trigger)| Fixture {
                         kind,
                         source,
                         enabled,
+                        trigger,
                         held: Vec::new(),
                         place: None,
                     })
@@ -218,6 +226,7 @@ impl Object {
                 kind: Collider::Box,
                 source: path,
                 enabled: true,
+                trigger: true, // 2A94550
                 held: Vec::new(),
                 place: None,
             };
