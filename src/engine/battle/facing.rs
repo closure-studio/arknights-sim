@@ -90,11 +90,16 @@ impl BattleController {
             if next.looping != src_loop {
                 std::sync::Arc::make_mut(&mut next).looping = src_loop;
             }
-            p.clip = next;
             let time = (duration > 0.)
                 .then(|| (p.spine.track().time / duration * face.duration).clamp(0., 1.));
             p.face = face.clone();
+            let looping = std::mem::replace(&mut p.clip, next).looping;
             p.start(&unit.clips, index, time);
+            // 26B431C → 2702674 hands over the name alone: the event clock keeps its own m_isLoop (2705C04).
+            if p.clip.looping != looping {
+                std::sync::Arc::make_mut(&mut p.clip).looping = looping;
+                p.loop_time = 0.;
+            }
             let last = p.spine.track().last;
             // 26A51A4/26B431C: the destination's timeline is already bound at 2705C28.
             if p.clip.looping && last > p.elapsed {

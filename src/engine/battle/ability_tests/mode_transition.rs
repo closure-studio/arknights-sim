@@ -677,12 +677,17 @@ fn a_missing_intro_keeps_the_track_queue_and_bake_and_copies_request_loop_on_tur
     assert_eq!(u.animator_state, Some((std::sync::Arc::from("Idle"), 2.)));
     assert_eq!(u.mount_sample.as_ref().unwrap().time, old.elapsed);
 
-    // 26B42D4: turning to the other face copies SkeletonAnimation.loop (+138), not TrackEntry.loop.
+    // 26B42D4: turning to the other face copies SkeletonAnimation.loop (+138), not TrackEntry.loop;
+    // the event clock keeps its own loop (2702674), so the marker comes once.
     let mut turned = b.clone();
     turned.face_to(id, (0., 1.), true, false);
     let tp = turned.unit(id).playback.as_ref().unwrap();
     assert_eq!(tp.spine_name(), "Skill_3_Loop");
-    assert!(tp.clip.looping);
+    assert!(tp.spine_clip().looping && !tp.clip.looping);
+    for _ in 0..250 {
+        turned.tick_animation(id, 0.01);
+    }
+    assert_eq!(turned.unit(id).playback.as_ref().unwrap().next, 1);
 
     // Old marker still fires at the new speed; forced target also keeps the track (26B8E58).
     b.tick_animation(id, old.face.markers[0].0 / 2.);
