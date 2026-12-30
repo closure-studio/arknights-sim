@@ -122,6 +122,7 @@ pub(super) struct Animations {
     pub(super) skins: Option<Arc<crate::entity::SpineSkins>>,
     pub(super) three: Option<Three>,
     rows: BTreeMap<String, Option<Row>>,
+    read_keys: bool,
     clips: BTreeMap<String, [Face; 3]>,
     skip_zero_frame: BTreeMap<Arc<str>, bool>,
     mixes: Vec<Mix>,
@@ -526,7 +527,9 @@ impl Animations {
             return;
         }
         let Some(row) = self.rows.get(key) else {
-            f.reject(
+            // 26B26D8 / 26B9040 / 26B912C: a miss in the animator dictionary has zero time.
+            f.check(
+                self.read_keys,
                 &format!("{key}.duration"),
                 Data("require this clip in the skeleton"),
             );
@@ -591,7 +594,7 @@ impl Animations {
             let text = |name| -> Result<String> {
                 Ok(row.get(name)?.typed("string")?.string()?.to_owned())
             };
-            let Ok(key) = text("animKey") else { continue };
+            let key = text("animKey")?;
             let name = text("animName");
             let looping = row.flag("loop");
             let speed = row.bits("speed");
@@ -608,6 +611,7 @@ impl Animations {
             let row = read();
             self.rows.entry(key).or_insert(row);
         }
+        self.read_keys = true;
         Ok(())
     }
     pub(super) fn runtime(&self, skeleton: &Graphic) -> Clips {
