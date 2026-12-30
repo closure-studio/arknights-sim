@@ -541,8 +541,9 @@ impl ActionNode for Create {
                 let Some(key) = key(b) else { return false };
                 let source = b.action_target(s, *source);
                 let by = if *from_target { Some(target) } else { source };
+                // 32145A8: Unit.FetchHost (slot 167) resolves summoned enemy hosts too (2B7FE50).
                 let end = if *host {
-                    let Some(id) = source.and_then(|id| b.fetch_host(id)) else {
+                    let Some(id) = source.and_then(|id| b.host_of(id)) else {
                         return false;
                     };
                     id
