@@ -10,8 +10,11 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+mod curves;
+pub(super) use curves::{BouncedCurve, Brigid};
 pub(super) mod farthest;
 pub(super) mod grid;
+pub(crate) mod grouped;
 pub(in crate::parts) mod orbit;
 pub(super) mod sector;
 mod start;
@@ -149,6 +152,9 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
     fn follows_logic(&self) -> bool {
         false
     }
+    fn end_bounce(&self, _: &mut BattleController, _: Call<'_>) -> bool {
+        false
+    }
     /// Whether it is a BouncedAdvancedMovement.
     fn bounces(&self) -> bool {
         false
@@ -255,6 +261,8 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         let Some(target) = target else {
             b.shot_part_mut::<Motion>(me).reached = true;
             b.shot_mut(me.projectile).reached = true;
+            let returns = self.kind.end_bounce(b, self.call(me));
+            b.shot_part_mut::<Bounce>(me).returns = returns;
             return;
         };
         let own = b.shot_part_mut::<Bounce>(me);
@@ -870,7 +878,7 @@ impl Advanced {
     }
 
     /// _ScheduleDeferredStop 2ED14C8, after which it goes back once.
-    fn end_later(&self, b: &mut BattleController, c: Call<'_>) {
+    fn end_later(&self, b: &mut BattleController, c: Call<'_>, top: impl Moving + Clone) {
         let own = Self::own(b, c.me);
         let (after, before) = (own.after, own.ending.take());
         if let Some(before) = before {
@@ -878,11 +886,10 @@ impl Advanced {
         }
         let (me, kind, flight) = (c.me, self.clone(), c.flight.clone());
         let ending = b.shot_after(me.projectile, after.as_float(), move |b, _| {
-            let top = &kind;
             kind.ends(
                 b,
                 Call {
-                    top,
+                    top: &top,
                     flight: &flight,
                     me,
                 },
@@ -1008,7 +1015,7 @@ impl Moving for Advanced {
         }
         b.ensure_life(c.me.projectile, after, self.untrace);
         if !self.once || !std::mem::replace(&mut Self::own(b, c.me).waited, true) {
-            self.end_later(b, c);
+            self.end_later(b, c, self.clone());
         }
     }
     /// 2ED1ECC.
@@ -1133,9 +1140,18 @@ impl Paracurve {
     fn own(b: &mut BattleController, me: PartRef) -> &mut Curve {
         b.shot_part_mut(me)
     }
-    /// _CalculateNextPosition 2EEEF04. The descent is timed anew in every step, so that it ends at the target.
-    fn next(&self, b: &mut BattleController, c: Call<'_>, dt: f32, resets: bool) -> Option<Vec3> {
-        let end = c.trace_point(b)?;
+    // 2EEDFB0 / 2EDAE24: the height of a place is its z, turned round.
+    fn gravity(t: f32, raise: f32, oz: f32, tz: f32) -> f32 {
+        if t < 0.05 {
+            return 0.;
+        }
+        let drop = (raise - oz + tz).max(0.);
+        2. * (raise + drop + 2. * (raise * drop).sqrt()) / (t * t)
+    }
+    /// 2EEEF04 / 2EDB02C. Only the ordinary curve retimes its descent each step.
+    fn next(b: &mut BattleController, c: Call<'_>, dt: f32, resets: bool) -> Option<Vec3> {
+        let bounce = c.top.bounces();
+        let end = c.top.trace_point(b, c)?;
         c.own_mut(b).target = end;
         let [px, py, pz] = c.position(b);
         let own = b.shot_part_mut::<Curve>(c.me);
@@ -1160,12 +1176,14 @@ impl Paracurve {
             own.velocity <= 0.
         };
         let dz = own.velocity * dt;
-        let z = if own.top && (end[2] - pz).abs() <= dz.abs() {
-            end[2]
+        // 2EDB284 compares signed distances, unlike 2EEEF04.
+        let clamp = if bounce {
+            end[2] - pz <= dz
         } else {
-            pz - dz
+            (end[2] - pz).abs() <= dz.abs()
         };
-        if own.top {
+        let z = if own.top && clamp { end[2] } else { pz - dz };
+        if own.top && !bounce {
             let t = (far(x, y) / own.speed).max(0.01);
             own.gravity = 2. * (end[2] - z + t * own.velocity) / (t * t);
         }
@@ -1206,7 +1224,22 @@ impl Paracurve {
             flight,
             me,
         };
-        kind.next(b, c, b.delta_play_time(), false).unwrap()
+        Self::next(b, c, b.delta_play_time(), false).unwrap()
+    }
+    /// 2EEF47C, before the virtual DoCheckReached.
+    fn advance(b: &mut BattleController, c: Call<'_>, dt: Fp) -> bool {
+        if c.own(b).reached {
+            return false;
+        }
+        let step = dt.as_float();
+        let Some(next) = Self::next(b, c, step, false) else {
+            return false;
+        };
+        c.place(b, next);
+        let own = Self::own(b, c.me);
+        own.velocity -= step * own.gravity;
+        c.turn(b);
+        true
     }
     /// 2EEF5CC, in a slot of its own.
     fn check(&self, b: &mut BattleController, c: Call<'_>) {
@@ -1304,13 +1337,7 @@ impl Moving for Paracurve {
             .map_or(0., |delay| c.number(b, "projectile_delay_time", delay));
         let own = Self::own(b, c.me);
         let t = distance / own.speed;
-        // The height of a place is its z, turned round.
-        let gravity = if t < 0.05 {
-            0.
-        } else {
-            let drop = (raise - oz + tz).max(0.);
-            2. * (raise + drop + 2. * (raise * drop).sqrt()) / (t * t)
-        };
+        let gravity = Self::gravity(t, raise, oz, tz);
         let velocity = (2. * raise * gravity).sqrt();
         (own.gravity, own.velocity) = if inverse {
             (-gravity, velocity - t * gravity)
@@ -1323,22 +1350,13 @@ impl Moving for Paracurve {
     }
     /// 2EEEE84: it only looks where it will fly.
     fn pose(&self, b: &mut BattleController, c: Call<'_>) {
-        self.next(b, c, 0.033, true);
+        Self::next(b, c, 0.033, true);
         c.turn(b);
     }
     fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
-        if c.own(b).reached {
-            return;
+        if Self::advance(b, c, dt) {
+            self.check(b, c);
         }
-        let step = dt.as_float();
-        let Some(next) = self.next(b, c, step, false) else {
-            return;
-        };
-        c.place(b, next);
-        let own = Self::own(b, c.me);
-        own.velocity -= step * own.gravity;
-        c.turn(b);
-        self.check(b, c);
     }
     /// 2EEFCD8: only in the plane.
     fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
@@ -1572,6 +1590,14 @@ struct Bounce {
     first: bool,
     waits: bool,
     delay: f32,
+    returns: bool,
+}
+
+pub(super) fn returns_after_bounce(b: &BattleController, id: InstanceId) -> bool {
+    let shot = b.shot(id);
+    shot.movement
+        .and_then(|i| shot.parts[i].own.find::<Bounce>())
+        .is_some_and(|own| own.returns)
 }
 impl Moving for Bounced {
     fn follows_logic(&self) -> bool {
@@ -1592,7 +1618,7 @@ impl Moving for Bounced {
         start: &Aim,
         target: &Aim,
     ) -> Result<(), ()> {
-        if b.shot_part::<Bounce>(c.me).first {
+        if b.shot_part::<Bounce>(c.me).first && !b.shot_part::<Moved>(c.me).back {
             b.shot_part_mut::<Moved>(c.me).speed = self.later_speed;
         }
         self.base.set_up(b, c, start, target)?;

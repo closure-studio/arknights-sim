@@ -778,6 +778,14 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
     let modes = check(&LEVEL_INPUTS);
     assert_eq!(modes.len(), 2);
     assert!(modes.iter().all(Option::is_none), "{modes:?}");
+    let unbaked = with_unbaked_key(key, "Attack");
+    for mode in check(&unbaked) {
+        let why = mode.unwrap().to_string();
+        assert!(why.contains("Attack.duration"), "{why}");
+    }
+}
+
+pub(super) fn with_unbaked_key(key: &str, clip: &str) -> PrefabData {
     let mut own = Shipped::open();
     own.change(AssetKind::Enemy, key, |own, rows| {
         let class = "Torappu.Battle.SingleSpineAnimator";
@@ -787,13 +795,10 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
         row[2][i]
             .as_array_mut()
             .unwrap()
-            .push(json!(["Attack", "Attack", 0, "3f800000", 1]));
+            .push(json!([clip, clip, 0, "3f800000", 1]));
     });
     decode_unit(&mut own.prefabs, key);
-    for mode in check(&own.prefabs) {
-        let why = mode.unwrap().to_string();
-        assert!(why.contains("Attack.duration"), "{why}");
-    }
+    own.prefabs
 }
 
 #[test]
@@ -1098,6 +1103,7 @@ const BUILT: &[(&str, &str)] = &[
     ("NetCatcherProjectile", "Net"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("GroupedMovement", "Group"),
     ("FarthestPointMovement", "Movement/Farthest"),
     ("SectorFarthestPointMovement", "Movement/Sector"),
     ("ConditionalGridStopMovement", "Movement/Conditional"),
@@ -1120,6 +1126,8 @@ const BUILT: &[(&str, &str)] = &[
     ("RespawnProjectileAuraBehaviour", "Respawn"),
     ("BounceHitBehaviour", "Selected/Bounce"),
     ("BouncedAdvancedMovement", "Movement/Bounced"),
+    ("BouncedWithParacurveMovement", "Movement/BouncedCurve"),
+    ("BrigidS2ParacurveMovement", "Movement/Brigid"),
     ("ChainLightningEffectBehaviour", "Shown"),
     ("EffectBehaviour", "Shown"),
     ("RandomHitEffectBehaviour", "RandomHit"),
@@ -1315,7 +1323,10 @@ pub(crate) fn shipped_trigger(
 #[test]
 fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
-    let parts = PROJECTILE_PARTS.iter().map(|(name, _)| *name);
+    // A movement controller is read via GroupedMovement, not attached as a behaviour.
+    let parts = PROJECTILE_PARTS.iter().filter_map(|(name, part)| {
+        (!matches!(part, crate::parts::projectile::read::ShotPart::TimeSwitch)).then_some(*name)
+    });
     let mut own = Shipped::open();
     let known =
         |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
@@ -1349,6 +1360,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_melnte_s2",
+        "projectile_chr_aigis_s2_1_logic",
+        "projectile_chr_brigid_s1_logic",
+        "projectile_chr_brigid_s2_logic",
         "projectile_chr_ray_s2_logic",
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",

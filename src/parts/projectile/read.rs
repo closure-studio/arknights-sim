@@ -61,6 +61,9 @@ pub(crate) enum ShotPart {
     /// It only shows or sounds.
     Shown,
     Acts(PartReader),
+    /// A group reads its child components and controller through their prefab references.
+    Group,
+    TimeSwitch,
     /// It has colliders, which its body can turn.
     Shaped(PartReader),
     /// It is a movement that goes on to the next target of a BounceHitBehaviour.
@@ -654,7 +657,7 @@ pub(in crate::parts) fn token_relay(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     };
     r.movement(kind)
 }
-pub(in crate::parts) fn paracurve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+fn curve(r: &mut Row<'_>) -> Result<Paracurve> {
     let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
     let raise = r.truth("_useRandomHeight")?;
     let heights = r.vector("_randomHeightRange", &["x", "y"])?;
@@ -669,6 +672,17 @@ pub(in crate::parts) fn paracurve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
         inverse: r.truth("_inverseParacurve")?,
         random_inverse: r.truth("_randomInverseParacurve")?,
         random_raise: raise.then_some((heights[0], heights[1])),
+    };
+    Ok(kind)
+}
+pub(in crate::parts) fn paracurve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = curve(r)?;
+    r.movement(kind)
+}
+pub(in crate::parts) fn brigid(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::Brigid {
+        base: curve(r)?,
+        options: r.options()?,
     };
     r.movement(kind)
 }
@@ -694,15 +708,28 @@ pub(in crate::parts) fn attach(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
     };
     r.movement(kind)
 }
-pub(in crate::parts) fn bounced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+fn bouncing(r: &mut Row<'_>) -> Result<Bounced> {
     let base = r.advanced()?;
-    let rule = Projectiles("require no way back of one that bounces: P6");
-    r.check(!base.comes_back, "_comeBack", rule);
     let kind = Bounced {
         follow: r.truth("_followLogicProjectile")?,
         base,
         later_speed: r.real("_speedAfterFirstReach")?,
         delay: r.real("_delayToBounce")?,
+    };
+    Ok(kind)
+}
+pub(in crate::parts) fn bounced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = bouncing(r)?;
+    let rule = Projectiles("require no way back of one that bounces: P6");
+    r.check(!kind.base.comes_back, "_comeBack", rule);
+    r.movement(kind)
+}
+pub(in crate::parts) fn bounced_curve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::BouncedCurve {
+        base: bouncing(r)?,
+        raise: r.real("_raiseHeight")?,
+        first_only: r.truth("_raiseOnlyOnFirstSegment")?,
+        fixed: r.truth("_fixBaseOnTick")?,
     };
     r.movement(kind)
 }

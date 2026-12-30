@@ -1,4 +1,4 @@
-use super::ability::{Components, Sources};
+use super::ability::{ClipTiming, Components, Sources};
 use super::animation::Animations;
 use super::common::short;
 use super::*;
@@ -191,6 +191,7 @@ pub(crate) struct AnimationPlan {
     pub changes: Vec<crate::entity::AnimationChange>,
     pub(super) mounts: BTreeMap<Arc<str>, Vec<MountKind>>,
     pub(super) emitted: BTreeSet<Arc<str>>,
+    pub(super) required: BTreeSet<Arc<str>>,
 }
 impl AnimationPlan {
     pub(in crate::stage) fn check(
@@ -209,6 +210,9 @@ impl AnimationPlan {
         let clips = &p.fighter(key).animations;
         p.judge(log, key, "animations.", |f| {
             let mut used = BTreeSet::new();
+            let check = |from: &str, to: &str, mounts: &[MountKind]| {
+                clips.check_timing(f, to, mounts, self.required.contains(from));
+            };
             for (index, mode) in combat.modes.iter().enumerate() {
                 if mode.refusal.is_some() {
                     continue;
@@ -223,7 +227,7 @@ impl AnimationPlan {
                     if let Some(to) = hook.map_or(Some(name), |h| h.key(name)) {
                         used.insert(to);
                         if self.emitted.contains(name) {
-                            clips.check(f, to, &self.mounts[name]);
+                            check(name, to, &self.mounts[name]);
                         }
                     }
                 }
@@ -239,7 +243,7 @@ impl AnimationPlan {
                         let mounts = self.mounts.get(from.as_str());
                         // 26B2A14-50: a key that is mapped to itself plays as without a pair, even if it has no clip.
                         if from != to || mounts.is_some() {
-                            clips.check(f, to, mounts.map_or(&[][..], Vec::as_slice));
+                            check(from, to, mounts.map_or(&[][..], Vec::as_slice));
                         }
                         used.insert(to.as_str());
                     }
@@ -252,7 +256,7 @@ impl AnimationPlan {
                                 continue;
                             }
                             if let Some(mounts) = self.mounts.get(from.as_str()) {
-                                clips.check(f, from, mounts);
+                                check(from, from, mounts);
                             }
                             used.insert(from.as_str());
                         }
@@ -1557,16 +1561,17 @@ impl PrefabData {
                     continue;
                 }
                 let c = &h.components[&h.ids[&ability.path]];
-                for (key, timed) in keys {
+                for (key, timing) in keys {
                     let Some(name) = play(key) else { continue };
-                    if *timed {
+                    if *timing != ClipTiming::Untimed {
+                        let required = *timing == ClipTiming::Required;
                         let mounts = shot_mounts(&c.data);
                         for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
                             if let Some(to) = hook.key(key) {
-                                clips.check(f, to, &mounts);
+                                clips.check_timing(f, to, &mounts, required);
                             }
                         }
-                        clips.check(f, &name, &mounts);
+                        clips.check_timing(f, &name, &mounts, required);
                     }
                 }
             }
@@ -2075,12 +2080,15 @@ fn the_hit_point_of_a_stable_mesh_is_its_animator() {
 #[test]
 fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
     use crate::entity::{AnimationChange, AnimationHook};
-    let (b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
     let mut combat = (*b.unit(id).combat).clone();
     combat.modes[0].animations = vec![AnimationHook::default()].into();
-    let check = |plan: &AnimationPlan| {
-        Log::load(|log| plan.check(log, &shipped::LEVEL_INPUTS, "enemy_1201_sfzhi", &combat))
+    let key = "enemy_1201_sfzhi";
+    let unbaked = shipped::with_unbaked_key(key, "missing");
+    let check = |plan: &AnimationPlan, data: &PrefabData| {
+        Log::load(|log| plan.check(log, data, key, &combat))
     };
+    let data = &*shipped::LEVEL_INPUTS;
     let mut plan = AnimationPlan::default();
     plan.changes.push(AnimationChange {
         mode: Some(0),
@@ -2088,32 +2096,42 @@ fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
         overwrite: false,
     });
     plan.mounts.insert("base".into(), vec![MountKind(2)]);
-    check(&plan).unwrap();
+    check(&plan, data).unwrap();
     plan.mounts.get_mut("base").unwrap().push(MountKind(255));
     assert!(
-        check(&plan)
+        check(&plan, data)
             .unwrap_err()
             .to_string()
             .contains("mountPoints")
     );
     plan.mounts.clear();
-    plan.changes[0].pairs[0][1] = "missing".into();
+    plan.changes[0].pairs[0] = ["Attack".into(), "missing".into()];
+    check(&plan, data).unwrap();
     assert!(
-        check(&plan)
+        check(&plan, &unbaked)
             .unwrap_err()
             .to_string()
             .contains("missing.duration")
     );
+    b.unit_mut(id).clips = shipped::Shipped::clips(key);
+    b.unit_mut(id).modes[0].animations = combat.modes[0].animations.clone();
+    assert!(b.play_animation(id, "Idle", true));
+    assert!(b.clip_time(id, "Attack").is_some());
+    assert!(b.change_animation_pairs(id, &plan.changes[0]));
+    assert_eq!(b.clip_time(id, "Attack"), None);
+    assert!(!b.play_animation(id, "Attack", true));
+    assert_eq!(&*b.unit(id).animator_state.as_ref().unwrap().0, "Idle");
     plan.changes[0].pairs[0][0] = "missing".into();
-    check(&plan).unwrap();
+    check(&plan, &unbaked).unwrap();
     plan.changes.clear();
-    plan.emitted.insert("new".into());
-    plan.mounts.insert("new".into(), vec![]);
+    plan.emitted.insert("missing".into());
+    plan.mounts.insert("missing".into(), vec![]);
+    check(&plan, data).unwrap();
     assert!(
-        check(&plan)
+        check(&plan, &unbaked)
             .unwrap_err()
             .to_string()
-            .contains("new.duration")
+            .contains("missing.duration")
     );
 }
 

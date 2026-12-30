@@ -256,6 +256,44 @@ fn b4_dhele_interrupts_the_current_child_by_membership_not_list_bounds() {
 }
 
 #[test]
+fn b5_bbrain_counts_locked_targets_at_spell_on_and_reuses_the_original_values() {
+    let (mut b, owner, other) = two();
+    let from = (Enemy, "enemy_1531_bbrain", "MeleeAttack");
+    let values = &[("atk_scale", 3.), ("stun", 4.)];
+    let mut shipped = Shipped::open();
+    let attack = attach_of(&shipped, &mut b, owner, from, values);
+    shipped.set(
+        Enemy,
+        from.1,
+        ("DivideValueByCastTargetCount", "_blackboardKey"),
+        json!("stun"),
+    );
+    let stun = attach_of(&shipped, &mut b, other, from, values);
+    let board = b.ability(&stun).board.clone();
+    let initial = b.board(Some(&board)).number("stun").unwrap();
+    let hit = b.damage_node(&attack).unwrap();
+    let scale = b.hit_state(&hit).scale;
+    assert!(initial > 0. && scale > Fp::from(0));
+    let targets = [owner, other].map(|id| ObjectPtr::new(&b, id));
+    for (count, event, divisor) in [
+        (2, AbilityEvent::CastStart, 1),
+        (2, AbilityEvent::SpellOn, 2),
+        (0, AbilityEvent::SpellOn, 2),
+        (1, AbilityEvent::SpellOn, 1),
+    ] {
+        for a in [&attack, &stun] {
+            b.ability_mut(a).cast.targets = targets[..count].to_vec();
+            b.ability_event(a, event);
+        }
+        assert_eq!(b.hit_state(&hit).scale, scale / Fp::from(divisor));
+        assert_eq!(
+            b.board(Some(&board)).number("stun"),
+            Some(initial / divisor as f32)
+        );
+    }
+}
+
+#[test]
 fn a1_skybx_children_forward_only_counted_events_to_one_group_counter() {
     use crate::parts::behaviour::counter::Count;
     let (mut b, id, _) = two();

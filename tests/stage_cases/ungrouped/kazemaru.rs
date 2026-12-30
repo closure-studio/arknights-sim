@@ -320,10 +320,26 @@ fn a_mode_needs_the_clips_that_its_hooker_makes_the_states_play() {
     let last = json!([["Idle", "None"], ["Idle", "Idle_B"]]);
     expect(hooker(pairs, last), [None, None]);
     expect(hooker(pairs, json!([["Attack_B", "Attack"]])), [None, None]);
+    let none = json!([["Attack_B", "None"]]);
+    expect(hooker(pairs, none.clone()), [None, None]);
     expect(
-        hooker(pairs, json!([["Attack_B", "None"]])),
-        [None, Some("None.duration: require this clip")],
+        skin(&|animator| {
+            let rows = field(animator, "_animations").as_array_mut().unwrap();
+            rows.iter_mut().find(|row| row[0] == "Attack_B").unwrap()[1] = json!("unbaked");
+        }),
+        [None, Some("Attack_B.duration: require this clip")],
     );
+    // 306EEA0: without an OnAttack marker the wait expires at the full attack time.
+    let (_export, prefabs) = stand(|r| *field(component(r, HOOKER), pairs) = none.clone());
+    let (_root, data) = way(|_| {});
+    let b = standing(&data, &prefabs, 140);
+    let events = story(&b, |event| match event {
+        Event::Cast { uid: OPERATOR, .. } => Some("cast"),
+        Event::AnimEvent { uid: OPERATOR, .. } => Some("marker"),
+        Event::Effect { uid: OPERATOR, .. } => Some("effect"),
+        _ => None,
+    });
+    assert_eq!(events, [(101, "cast"), (136, "effect"), (137, "cast")]);
     expect(hooker("_excludeAnimKeys", json!(["Idle"])), [None, None]);
     let switch = json!([["Idle", "Attack"]]);
     expect(hooker("_disableSwitchSettings", switch), [None, None]);

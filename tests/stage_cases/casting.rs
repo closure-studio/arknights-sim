@@ -74,9 +74,24 @@ fn a_nested_timed_clip_is_required_only_by_its_own_mode() {
     assert_eq!(*key, "Skill_1_A");
     *key = json!("missing_skill_1_a");
     let (_root, prefabs) = edited(&[SLIME, SABER], "character", crosly, &r);
+    assert!(switch(&prefabs, base()).unwrap());
+    let skin = format!("{crosly}_defaultskin");
+    let mut r = record("skin", &skin);
+    let rows = field(
+        component(&mut r, "Torappu.Battle.CharacterAnimator"),
+        "_animations",
+    );
+    let clip = rows
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r[0] == "Skill_1_A")
+        .unwrap();
+    clip[1] = json!("missing_skill_1_a");
+    let (_root, prefabs) = edited(&[SLIME, SABER], "skin", &skin, &r);
     let error = switch(&prefabs, base()).unwrap_err().to_string();
     assert!(
-        error.contains("missing_skill_1_a.duration: require this clip"),
+        error.contains("Skill_1_A.duration: require this clip"),
         "{error}"
     );
 
@@ -96,6 +111,39 @@ fn a_nested_timed_clip_is_required_only_by_its_own_mode() {
         error.contains("missing_attack_a.duration: require this clip"),
         "{error}"
     );
+}
+
+/// 306EEA0, 303F320: no marker is needed to launch after the wait expires.
+#[test]
+fn a_missing_skill_clip_still_launches_the_heal_after_one_attack_period() {
+    use crate::slots::{NCBOW, SPOT};
+    use crate::stun::{BLOCKER, OPERATOR, find};
+    let (_root, data) = arena(NCBOW, |_| {});
+    let mut r = record("character", SPOT);
+    let heal = component(&mut r, "Torappu.Battle.Abilities.RangedHeal");
+    *field(heal, "_animKey") = json!("missing_skill");
+    let (_export, prefabs) = edited(&[NCBOW], "character", SPOT, &r);
+    let run = Run::load(&data, ID, &prefabs, &input(&[BLOCKER])).unwrap();
+    let mut b = replay::recorded(run.into(), 0);
+    replay::advance_to(&mut b, 70);
+    assert!(b.switch_mode(find(&b, OPERATOR), 1).unwrap());
+    replay::advance_to(&mut b, 180);
+    let mut events = b.trace().unwrap().iter().filter_map(|r| match &r.event {
+        Event::Cast {
+            uid: OPERATOR,
+            class,
+            ..
+        } if class == "RangedHeal" => Some((r.frame, "cast")),
+        Event::AnimEvent { uid: OPERATOR, .. } => Some((r.frame, "marker")),
+        Event::Launch {
+            source: OPERATOR, ..
+        } => Some((r.frame, "launch")),
+        _ => None,
+    });
+    let (start, kind) = events.next().unwrap();
+    assert_eq!(kind, "cast");
+    // The first of 36 updates is in the cast frame.
+    assert_eq!(events.next(), Some((start + 35, "launch")));
 }
 
 /// Frames from each of the first two casts of the operator to its attack marker.
