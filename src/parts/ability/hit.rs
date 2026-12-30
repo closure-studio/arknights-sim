@@ -369,6 +369,19 @@ impl BattleController {
             self.replace_damage(a, kind, list.original, false, None);
         }
     }
+    // 3022E4C, 302304C: merge or restore both ApplyDamage nodes, not the element node.
+    pub(super) fn charge_scale(&mut self, a: &AbilityRef, parent: Option<Fp>) {
+        let Some(list) = &self.ability(a).own.get::<BasicState>().0 else {
+            return;
+        };
+        let scale = parent.map_or(list.original, |p| merge_scale(p, list.original));
+        let main = list.main.state.clone();
+        let extra = list.extra.as_ref().map(|node| node.state.clone());
+        self.hit_states.get_mut(&main).scale = scale;
+        if let Some(extra) = extra {
+            self.hit_states.get_mut(&extra).scale = scale;
+        }
+    }
     pub(crate) fn scale_attack(&mut self, a: &AbilityRef, x: Fp, overwrite: bool) {
         if let Some(list) = &self.ability(a).own.get::<BasicState>().0 {
             let scale = list.scale(x, overwrite);
