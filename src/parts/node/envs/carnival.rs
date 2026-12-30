@@ -10,6 +10,9 @@ struct Carnival {
 #[derive(Debug)]
 enum Action {
     CheckLoss,
+    Type(i32),
+    Level(i32),
+    Present,
 }
 fn read(o: &mut Object<'_>, action: Action) -> Node {
     Ok(Box::new(Carnival {
@@ -21,6 +24,28 @@ fn read(o: &mut Object<'_>, action: Action) -> Node {
 
 pub(in crate::parts) fn check_loss(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     read(o, Action::CheckLoss)
+}
+// 3167300/318, 3167320/334, 3167358: the first enabled comparison returns immediately.
+pub(in crate::parts) fn filter(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let action = if o.bool("_checkType")? {
+        o.ignore(Unused::Native, &["_checkLevel", "_fireworkLevel"]);
+        let colors = [("RED", 0), ("BLUE", 1), ("YELLOW", 2), ("GREEN", 3)];
+        Action::Type(one_of(
+            o,
+            "_fireworkType",
+            &colors,
+            Data("require a FireworkType"),
+        )?)
+    } else {
+        o.ignore(Unused::Native, &["_fireworkType"]);
+        if o.bool("_checkLevel")? {
+            Action::Level(o.int("_fireworkLevel")?)
+        } else {
+            o.ignore(Unused::Native, &["_fireworkLevel"]);
+            Action::Present
+        }
+    };
+    read(o, action)
 }
 impl ActionNode for Carnival {
     fn allowed_source(&self) -> SourceType {
@@ -41,6 +66,9 @@ impl ActionNode for Carnival {
             return false;
         };
         match self.action {
+            Action::Type(v) => return manager.side == v,
+            Action::Level(v) => return manager.level == v,
+            Action::Present => {}
             // 31677DC/7834/784C and 283BA90/C0: not a predicate; both paths succeed.
             Action::CheckLoss => {
                 if manager.fun {
