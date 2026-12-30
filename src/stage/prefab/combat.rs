@@ -731,6 +731,21 @@ impl FighterData {
         Ok(())
     }
 
+    pub(super) fn bake(&mut self, h: &Hierarchy<'_>, record: Field<'_>) -> Checked<()> {
+        let multi = turning(h).filter(|c| c.name == ANIMATORS[3]);
+        if let Some(c) = multi {
+            let count = c
+                .data
+                .value("_faces")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            self.animations
+                .bake_selected(record, Some((self.spine_index, count)))
+        } else {
+            self.animations.bake(record)
+        }
+    }
+
     pub(super) fn graphic(
         &mut self,
         h: &Hierarchy<'_>,
@@ -786,7 +801,7 @@ impl FighterData {
             Ok(Some((points, mesh, scene))) => {
                 self.scene_animator = scene;
                 self.animations.mesh = mesh;
-                self.animations.faces = Some(&[]);
+                self.animations.faces = Some(0);
                 self.animations.fixed = points.map(|point| point.map(|point| [point; 2]));
                 return;
             }
@@ -904,7 +919,7 @@ impl FighterData {
     }
 
     pub(super) fn has_faces(&self) -> bool {
-        self.skeletons.len() == self.animations.faces.map_or(0, <[_]>::len)
+        self.skeletons.len() == self.animations.faces.unwrap_or(0)
             && self.skeletons.iter().enumerate().all(|(i, s)| {
                 s.file == 0 && s.loaded && self.skeletons[..i].iter().all(|p| p.asset != s.asset)
             })
@@ -937,7 +952,7 @@ impl FighterData {
             if animator.is_some_and(|own| own.id == c.id) {
                 if self.local_graphic && c.name == ANIMATORS[0] && self.animations.faces.is_none() {
                     self.animations.local_spine = true;
-                    self.animations.faces = Some(&["Default"]);
+                    self.animations.faces = Some(1);
                 }
                 if c.name == ANIMATORS[2] {
                     let Ok(rules) = super::animation::Three::read(&mut Raw(f, &c.data)) else {
