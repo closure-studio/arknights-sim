@@ -1490,6 +1490,14 @@ pub(in crate::parts) fn creep_log(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(false)))
 }
+pub(in crate::parts) fn energy(r: &mut Row<'_>) -> Result<Class> {
+    let over = r.truth("_overEnergied")?;
+    let name = r.text("_castAbility")?;
+    Ok(Arc::new(super::energy::Energy {
+        buff: r.buff("_buff", true)?,
+        cast: over.then_some(name),
+    }))
+}
 pub(in crate::parts) fn empty_active(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(true)))
 }
