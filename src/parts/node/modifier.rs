@@ -25,6 +25,8 @@ enum OnModifier {
     IgnoreCancel(u32),
     IgnoreMiss(u32),
     HpScale(Fp),
+    ZeroScale(Option<u8>),
+    AttackAddition(Option<String>, Option<DamageType>, f32),
     CancelledBy(CancelReason),
     HpFloor,
     IsDamage,
@@ -92,6 +94,30 @@ pub(in crate::parts) fn ignore_miss(n: &mut Object<'_>, _: &mut Site<'_, '_>) ->
     Ok(Box::new(OnModifier::IgnoreMiss(mask)))
 }
 
+pub(in crate::parts) fn zero_scale(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let required = if n.bool("_filterApplyWay")? {
+        Some(way(n, "_applyWay")?)
+    } else {
+        n.ignore(Unused::Native, &["_applyWay"]);
+        None
+    };
+    Ok(Box::new(OnModifier::ZeroScale(required)))
+}
+
+pub(in crate::parts) fn atk_addition(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let damage = if n.bool("_filterDamageType")? {
+        Some(super::impact::damage_type(n)?)
+    } else {
+        n.ignore(Unused::Native, &["_damageType"]);
+        None
+    };
+    Ok(Box::new(OnModifier::AttackAddition(
+        optional_key(n, "_atkAdditionKey")?,
+        damage,
+        n.float("_defaultValue")?,
+    )))
+}
+
 pub(in crate::parts) fn hp_scale(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let start = Fp::from_float(n.float("_startHpRatio")?);
     Ok(Box::new(OnModifier::HpScale(start)))
@@ -154,6 +180,23 @@ impl ActionNode for OnModifier {
             }
             // 327854C / 29D1138: isOr is false even with an existing flag.
             Self::IgnoreMiss(mask) => m.ignore_miss = *mask,
+            // 323316C: clear the attack scale, not the modifier or its cancellation flag.
+            Self::ZeroScale(mask) => {
+                if mask
+                    .is_some_and(|mask| s.target.is_none_or(|id| mask & !b.all_apply_way(id) != 0))
+                {
+                    return false;
+                }
+                s.atk_info.atk_scale = Fp::from(0);
+            }
+            // 3228D30: filter the attack snapshot, not the modifier.
+            Self::AttackAddition(key, damage, fallback) => {
+                let Some(key) = key else { return false };
+                if damage.is_some() && *damage != s.atk_info.damage {
+                    return false;
+                }
+                s.atk_info.addition = s.atk_info.addition + b.fp(board, key, *fallback);
+            }
             // 32195F8: the two MathUtil.LE guards skip the increase, not subsequent nodes.
             Self::HpScale(start) => {
                 let Some(ratio) = super::condition::hp_ratio(b, s, ActionTargetType::Target) else {

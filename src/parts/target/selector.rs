@@ -305,8 +305,15 @@ struct Tagged {
     host: bool,
 }
 pub(in crate::parts) fn tagged(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_tagged(f, false)
+}
+/// AdvancedSelectorWithTagAndBuffKeyIgnoredHitRange.get_ignoreHitRange 2B1F24C.
+pub(in crate::parts) fn tagged_ignored(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_tagged(f, true)
+}
+fn read_tagged(f: &mut dyn Fields, ignore: bool) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Tagged {
-        base: Advanced::read(f)?,
+        base: Advanced::with_options(f, ignore, None)?,
         tag: f.word("_filterTag")?,
         tags: f.words("_filterTagList")?,
         except: f.truth("_tagExcluded")?,
@@ -386,7 +393,9 @@ enum Filter {
     Sandbox(sandbox::Filter),
     OwnerTile(Option<(super::Comparison, i32)>),
     Enemy(EnemyOptions),
+    Mass(super::Comparison, Fp),
     Height(bool),
+    Buildable(i32),
     NoVisionBehind,
     Abnormal {
         flags: Vec<crate::entity::Flag>,
@@ -583,6 +592,23 @@ pub(in crate::parts) fn owner_tile(f: &mut dyn Fields) -> Result<Arc<dyn Selecto
 pub(in crate::parts) fn no_vision_behind(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::NoVisionBehind)))
 }
+pub(in crate::parts) fn buildable(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let kind = f.member(
+        "_buildableType",
+        super::options::BUILDABLE,
+        Scope("require a buildable type"),
+    )?;
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Buildable(kind))))
+}
+pub(in crate::parts) fn mass(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::Mass(
+            super::Comparison::read(f, "_condType")?,
+            Fp::from(f.whole("_massLevel")?),
+        ),
+    )))
+}
 pub(in crate::parts) fn height(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let high = f.member(
         "_heightType",
@@ -740,6 +766,20 @@ impl SelectorClass for Plain {
                     .unwrap_or_default();
                 let rear = crate::stage::GridPosition::from_vector_position(x - dx, y - dy);
                 !battle.on_map(rear) || battle.tile(rear).conditions & 8 != 0
+            });
+        }
+        // AdvancedSelectorWithBuildableType 2ABA2A8: equality, not mask intersection.
+        if let Filter::Buildable(kind) = self.1 {
+            found.retain(|&id| {
+                battle
+                    .root_tile(id)
+                    .is_some_and(|t| battle.tile(t).buildable == kind)
+            });
+        }
+        // 2ABEDF4–2ABF084: compare only enemies, before the base sort and limit.
+        if let Filter::Mass(op, limit) = &self.1 {
+            found.retain(|&id| {
+                battle.is_enemy(id) && op.test(Fp::from(battle.unit(id).mass_level()), *limit)
             });
         }
         if let Filter::Height(high) = self.1 {

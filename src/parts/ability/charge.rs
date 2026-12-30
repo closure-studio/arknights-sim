@@ -64,10 +64,6 @@ impl AbilityClass for ExGroup {
 }
 
 // 3026424: 3055ABC spends one ex shot before touching the ordinary reserve.
-#[allow(
-    dead_code,
-    reason = "called by EbnhlzS2SpawnTokenAbility in the dependent package"
-)]
 pub(super) fn consume_charge_times(b: &mut Battle, a: &AbilityRef) -> bool {
     let Some(state) = b.ability_mut(a).own.find_mut::<Counter>() else {
         return false;

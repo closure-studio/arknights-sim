@@ -1081,6 +1081,9 @@ enum Command {
         wait: bool,
         keep: bool,
     },
+    InterruptCharacter {
+        stop: bool,
+    },
     Interrupt {
         event: bool,
         stop: bool,
@@ -1151,6 +1154,22 @@ pub(in crate::parts) fn cooldown(
     }))
 }
 
+pub(in crate::parts) fn interrupt_character(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(OnAbility {
+        owner: target(n, "_charFrom")?,
+        lookup: Lookup::Named {
+            name: n.string("_abilityName")?.into(),
+            load: true,
+        },
+        command: Command::InterruptCharacter {
+            stop: n.bool("_needStopAffect")?,
+        },
+    }))
+}
+
 pub(in crate::parts) fn interrupt(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
@@ -1215,6 +1234,12 @@ impl ActionNode for OnAbility {
                 } else {
                     name
                 };
+                // 31D82C8/27BA408: accept even an inactive attached ability.
+                if matches!(self.command, Command::InterruptCharacter { .. })
+                    && (!b.is_character(id) || name.is_empty())
+                {
+                    return false;
+                }
                 b.named_ability(id, name)
             }
             Lookup::Skill => b.has_skill(id).then(|| b.main_skill(id)),
@@ -1249,7 +1274,12 @@ impl ActionNode for OnAbility {
             Command::Interrupt { event: true, .. } => {
                 b.emit(UnitEvent::AttackFinished, id, Arg::Ability(a))
             }
-            Command::Interrupt { stop: true, .. } => b.stop_affect(&a),
+            Command::Interrupt { stop: true, .. } | Command::InterruptCharacter { stop: true } => {
+                b.stop_affect(&a)
+            }
+            Command::InterruptCharacter { stop: false } => {
+                b.interrupt_ability(&a);
+            }
             Command::Interrupt { .. } => return b.interrupt_ability(&a),
         }
         true
@@ -1880,6 +1910,62 @@ enum End {
     Exit(bool),
     /// With `_noSource`.
     Suicide(bool, bool),
+}
+
+/// KillCharacterOnTileIfExists 334176C.
+#[derive(Debug)]
+struct KillOnTile {
+    target: ActionTargetType,
+    trace: bool,
+    skip_clear: bool,
+    no_source: bool,
+    skip_reborn: bool,
+}
+
+pub(in crate::parts) fn kill_on_tile(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(KillOnTile {
+        target: target(o, "_targetType")?,
+        trace: o.bool("_useProjectileTraceMapPos")?,
+        skip_clear: o.bool("_skipClearCharacterIfExists")?,
+        no_source: o.bool("_noSource")?,
+        skip_reborn: o.bool("_skipReborn")?,
+    }))
+}
+
+impl ActionNode for KillOnTile {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let tile = if self.trace {
+            s.projectile
+                .and_then(|id| b.shot(id).trace_at)
+                .map(|(x, y)| crate::stage::GridPosition::from_vector_position(x, y))
+                .filter(|&at| b.map().contains(at))
+        } else {
+            b.action_target(s, self.target)
+                .and_then(|id| b.root_tile(id))
+        };
+        let Some(tile) = tile else { return false };
+        if !self.skip_clear {
+            b.clear_characters(tile);
+        }
+        // 3341A28: read the slot again after ClearCharacterIfExists.
+        if let Some(id) = b.bottom(tile).filter(|&id| b.alive(id)) {
+            b.suicide(id, self.no_source, self.skip_reborn);
+        }
+        true
+    }
 }
 
 /// InstantKill 322B0C8.

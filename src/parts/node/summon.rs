@@ -14,8 +14,12 @@ use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
+mod spawn_token_on_range_tile;
 mod spawn_token_on_target_tile;
-pub(in crate::parts) use spawn_token_on_target_tile::read as spawn_token;
+pub(in crate::parts) use spawn_token_on_range_tile::read as spawn_range;
+pub(in crate::parts) use spawn_token_on_target_tile::{
+    conditional as conditional_token, read as spawn_token,
+};
 
 type Part = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
@@ -280,7 +284,7 @@ impl ActionNode for Follow {
 }
 
 /// 2AAE29C: row order breaks ties; an obstacle incurs a map-sized penalty.
-fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
+pub(super) fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
     b.all_tiles()
         .filter(|&p| mask & !b.tile(p).passable == 0)
         .min_by_key(|&p| {
@@ -288,6 +292,85 @@ fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPo
             let sq = (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z);
             (outside && b.tile(p).obstacle_like(0), Fp::from_float(sq))
         })
+}
+
+fn runtime_mode(o: &mut Object<'_>) -> Result<MotionMode> {
+    one_of(
+        o,
+        "_motionMode",
+        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+        Data("require a MotionMode"),
+    )
+}
+
+#[derive(Debug)]
+struct RandomRuntime {
+    source: ActionTargetType,
+    no_source: bool,
+    keys: Vec<String>,
+    mode: MotionMode,
+    wait: f32,
+    offset: f32,
+    spawn: RouteSpawn,
+}
+
+pub(in crate::parts) fn random_runtime(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Part {
+    Ok(Box::new(RandomRuntime {
+        source: target(o, "_source")?,
+        no_source: o.bool("_noSource")?,
+        keys: o.words("_randomEnemys")?,
+        mode: runtime_mode(o)?,
+        wait: o.float("_waitTime")?,
+        offset: o.float("_offset")?,
+        spawn: RouteSpawn {
+            harmless: o.bool("_unharmful")?,
+            always_killed: o.bool("_alwaysCountAsKilled")?,
+            summon: true,
+            ..Default::default()
+        },
+    }))
+}
+
+impl ActionNode for RandomRuntime {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+
+    // 32B0ACC / 32B0D30: validate first, then Uniform on battle RNG, not the map stream.
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let source = b
+            .action_target(s, self.source)
+            .filter(|&id| b.any_unit(id).is_some());
+        if source.is_none() && !self.no_source {
+            return false;
+        }
+        let Some(start) = s.tile else { return false };
+        let Some(key) = b.random_imp().uniform(&self.keys).filter(|k| !k.is_empty()) else {
+            return false;
+        };
+        let host = source.filter(|_| !self.no_source);
+        let request = RuntimeSpawn {
+            host,
+            start,
+            end: host.map_or(GridPosition { row: 0, col: 0 }, |id| b.grid(id)),
+            mode: self.mode,
+            wait: self.wait,
+            offset: self.offset,
+            avoid_highland: false,
+            custom: None,
+            grant: None,
+            spawn: self.spawn.clone(),
+        };
+        b.spawn_runtime(b.current_sid(), key, request);
+        true
+    }
 }
 
 #[derive(Debug)]
@@ -317,12 +400,7 @@ pub(in crate::parts) fn runtime(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> 
     if o.bool("_useRandomEnemy")? {
         return Err(o.reject("_useRandomEnemy", Data("require a single enemy key")));
     }
-    let mode = one_of(
-        o,
-        "_motionMode",
-        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
-        Data("require a MotionMode"),
-    )?;
+    let mode = runtime_mode(o)?;
     let mut keys = |via, row, col| -> Result<_> {
         if !o.bool(via)? {
             o.ignore(Unused::Native, &[row, col]);

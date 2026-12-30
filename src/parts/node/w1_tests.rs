@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 mod attributes;
+mod b3;
 mod boards;
 mod sight;
 mod skills;

@@ -152,7 +152,7 @@ impl Choosing for Bounce {
         own.add(Bouncing::default());
     }
     /// 2E9AB94.
-    fn init(&self, b: &mut BattleController, me: PartRef) {
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &crate::entity::Aim) {
         self.mark(b, me, false);
         let board = b.shot(me.projectile).payload.board.clone();
         let entries = b.board(Some(&board));

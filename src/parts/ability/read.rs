@@ -99,8 +99,8 @@ pub(crate) trait AbilityRow: Fields {
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
-    /// Host path of the unique counter addressed by `_linkedBehaviour`.
-    fn linked_counter(&self) -> Result<Option<i64>>;
+    /// Host paths of the referenced counters, in event delivery order.
+    fn linked_counters(&self) -> Result<Vec<i64>>;
     /// The charge reactor's slot in the trait group; None for a direct charge trait.
     fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
@@ -624,6 +624,17 @@ pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
 }
 
 pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
+    let token = by_id(r)?;
+    tiles(r, token.base.base.force_face, token)
+}
+
+pub(in crate::parts) fn charged_token(r: &mut Row<'_>) -> Result<Class> {
+    let base = by_id(r)?;
+    let name = r.text("_abilityName")?;
+    tiles(r, base.base.base.force_face, tile::Charged { base, name })
+}
+
+fn by_id(r: &mut Row<'_>) -> Result<tile::ById> {
     let base = tile_action(r)?;
     let overlay = if r.truth("_addBuffsIfOverlay")? {
         Some(r.buffs("_buffsToExistToken")?)
@@ -637,7 +648,7 @@ pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
         .ok_or_else(|| r.reject("_tokenId", Data("require a linked token id")))?;
     let way = u8::try_from(r.whole("_applyWay")?)
         .map_err(|_| r.reject("_applyWay", Data("require an ApplyWay")))?;
-    let token = tile::ById {
+    Ok(tile::ById {
         base,
         key,
         overlay,
@@ -648,8 +659,7 @@ pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
         max: r.truth("_checkTokenMaxDeployCnt")?,
         force: r.truth("_forceSpawn")?,
         refresh: r.truth("_refreshTokenCardCooldown")?,
-    };
-    tiles(r, token.base.base.force_face, token)
+    })
 }
 pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(scale::HostAttack::<false>))
@@ -756,6 +766,13 @@ pub(in crate::parts) fn multi_charge(r: &mut Row<'_>) -> Result<Class> {
         keys,
     }))
 }
+pub(in crate::parts) fn cross_ranged(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(ranged::Cross {
+        base: shooter(r, Ok(ranged::Plain))?,
+        eight: r.truth("_useEightDirections")?,
+    }))
+}
+
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     shooting(r, Ok(ranged::Plain))
 }
@@ -1390,7 +1407,7 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(counter::Link(r.linked_counter()?)))
+    Ok(Arc::new(counter::Link(r.linked_counters()?)))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(event_counter(r)?))
@@ -1698,8 +1715,8 @@ pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn fuze_s2_ranged(r: &mut Row<'_>) -> Result<Class> {
     let offset = r.real("_offset")?;
     let begin_offset = r.real("_beginOffset")?;
-    // 3028260: visual muzzle effect (fuze_skill_02_bomb_start_01 has no effect actions).
-    r.ignore(Unused::Battle, &["_effectKey"]);
+    // 3028260: CreateEffect at the fixed launch point.
+    visual_marker(r, "_effectKey")?;
     let mut saved = None;
     let attack = repeated(
         r,
@@ -1711,6 +1728,12 @@ pub(in crate::parts) fn fuze_s2_ranged(r: &mut Row<'_>) -> Result<Class> {
         },
         true,
     )?;
+    // 3028988, 3028038: the native array has five entries, not a repeating final point.
+    r.check(
+        (0..5).contains(&attack.additional),
+        "_additionalTimes",
+        Data("require at most five projectile targets"),
+    );
     let (own, kind) = saved.expect("repeated builds base");
     let base = split_attack(r, attack)?;
     Ok(Arc::new(ranged::FuzeSkill2 {
@@ -2039,6 +2062,23 @@ pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         buffs: r.buffs("_buffsToBlockee")?,
     }))
 }
+// 312CA7C / 312CBD4: iterates cached mounts, without choosing a new one.
+pub(in crate::parts) fn muzzle_group(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.event("_event")?;
+    if let Some(key) = r.word("_muzzleEffect")? {
+        if !r
+            .unit_effect("_muzzleEffect", &key)?
+            .visual_on_any_unit(&key)
+        {
+            return Err(r.reject(
+                "_muzzleEffect",
+                Abilities("require a visual-only muzzle effect"),
+            ));
+        }
+    }
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+
 fn visual_marker(r: &mut Row<'_>, field: &'static str) -> Result<()> {
     let Some(key) = r.word(field)? else {
         return Ok(());

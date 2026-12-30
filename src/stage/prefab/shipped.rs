@@ -769,6 +769,34 @@ fn b3_rift_missing_mesh_key_has_zero_time_but_a_missing_export_is_unknown() {
 }
 
 #[test]
+fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
+    let key = "enemy_1426_lrthef";
+    let check = |p: &PrefabData| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        p.check_modes(key, graph, false)
+    };
+    let modes = check(&LEVEL_INPUTS);
+    assert_eq!(modes.len(), 2);
+    assert!(modes.iter().all(Option::is_none), "{modes:?}");
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |own, rows| {
+        let class = "Torappu.Battle.SingleSpineAnimator";
+        let fields = own.prefabs.schema[class].tree[3].as_array().unwrap();
+        let i = fields.iter().position(|f| f[1] == "_animations").unwrap();
+        let row = rows.iter_mut().find(|r| r[1] == class).unwrap();
+        row[2][i]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["Attack", "Attack", 0, "3f800000", 1]));
+    });
+    decode_unit(&mut own.prefabs, key);
+    for mode in check(&own.prefabs) {
+        let why = mode.unwrap().to_string();
+        assert!(why.contains("Attack.duration"), "{why}");
+    }
+}
+
+#[test]
 fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
     let key = "enemy_1420_lrmm";
     let check = |p: &PrefabData| {
@@ -1094,6 +1122,7 @@ const BUILT: &[(&str, &str)] = &[
     ("BouncedAdvancedMovement", "Movement/Bounced"),
     ("ChainLightningEffectBehaviour", "Shown"),
     ("EffectBehaviour", "Shown"),
+    ("RandomHitEffectBehaviour", "RandomHit"),
     ("HarpoonRenderer", "Shown"),
     ("HitBehaviour", "Hits/Plain"),
     ("ForcerSkill2HitBehaviour", "Forcer"),
@@ -1106,7 +1135,10 @@ const BUILT: &[(&str, &str)] = &[
     ("ScaleableHitBehaviour", "Hits/Scaled"),
     ("ScatteredProjectileHitBehaviour", "Selected/Scattered"),
     ("SelectorForceHitBehaviour", "Selected/Force"),
+    ("RayS2Behaviour", "Ray"),
     ("SelectorHitBehaviour", "Selected/Plain"),
+    ("ShpkgBurstHitBehaviour", "Selected/Burst"),
+    ("ShpkgRayHitBehaviour", "Selected/Ray"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
@@ -1317,6 +1349,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_melnte_s2",
+        "projectile_chr_ray_s2_logic",
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
@@ -1335,6 +1368,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_bolicp",
         "projectile_enemy_bolicp_2",
         "projectile_enemy_shchmr_fire",
+        "projectile_enemy_shpkg_2",
+        "projectile_enemy_shpkg_3",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",
         "projectile_rdrepair",
@@ -1348,6 +1383,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
+        "projectile_enemy_stmkgt_s",
     ];
     // Isolate the missing hit behaviour from the ray's unsupported camera-facing box.
     let ray = "projectile_enemy_sfsui_s3_ray";

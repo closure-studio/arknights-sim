@@ -59,6 +59,7 @@ enum Op {
     Hp(Target, String),
     RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
+    CopyShared(Target, String, Option<String>, bool),
     TokenCount(Target, bool, String),
     Attribute(Target, String, Attribute, AttributeSource, Option<String>),
     Add {
@@ -76,6 +77,12 @@ enum Op {
         copy: Option<String>,
         text: bool,
         value: f32,
+    },
+    ModifyStr {
+        key: String,
+        from: String,
+        value: String,
+        check: bool,
     },
     Modify {
         from_trait: Option<Target>,
@@ -141,6 +148,15 @@ pub(in crate::parts) fn add(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         max: o.word("_maxKey")?,
     }))
 }
+pub(in crate::parts) fn copy_shared(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::CopyShared(
+        target(o, "_target")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+        o.word("_outputKey")?,
+        o.bool("_copyToSharedBlackboard")?,
+    )))
+}
+
 /// AddCharacterSharedBlackboard 3217F58.
 pub(in crate::parts) fn add_shared_board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::AddShared {
@@ -319,6 +335,15 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         value: o.float("_value")?,
     }))
 }
+pub(in crate::parts) fn modify_str(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::ModifyStr {
+        key: o.word("_blackboardKeys")?.unwrap_or_default(),
+        from: o.word("_fromBlackboardKeys")?.unwrap_or_default(),
+        value: o.word("_value")?.unwrap_or_default(),
+        check: o.bool("_checkFromBlackboardValue")?,
+    }))
+}
+
 pub(in crate::parts) fn modify(o: &mut Object<'_>, from_trait: bool) -> Node {
     Ok(Box::new(Op::Modify {
         from_trait: from_trait.then(|| target(o, "_targetType")).transpose()?,
@@ -409,6 +434,24 @@ impl ActionNode for Op {
                     (EnemyKey::CheckShared, Some(id)) => {
                         return b.shared_data(id).int(&key).unwrap_or(0) != 0;
                     }
+                }
+                true
+            }
+            // 3218360: a missing float is still success, without a write.
+            Self::CopyShared(who, key, output, to_shared) => {
+                let Some(id) = b
+                    .action_target(s, *who)
+                    .filter(|&id| b.is_character(id) && !key.is_empty())
+                else {
+                    return false;
+                };
+                let out = output.as_deref().unwrap_or(key);
+                if *to_shared {
+                    if let Some(value) = b.board(src).number(key) {
+                        b.shared_data(id).put(out, Value::Number(value));
+                    }
+                } else if let Some(value) = b.shared_data(id).number(key) {
+                    b.write(src, out, Value::Number(value));
                 }
                 true
             }
@@ -654,6 +697,24 @@ impl ActionNode for Op {
                     Value::Number(copy.as_ref().and_then(|k| bb.number(k)).unwrap_or(*value))
                 };
                 b.write(src, &key, v);
+                true
+            }
+            // ModifyBlackboardStr 3338140: a missing copy reads empty, not the literal.
+            Self::ModifyStr {
+                key,
+                from,
+                value,
+                check,
+            } => {
+                if key.is_empty() || src.is_none() || *check && !b.board(src).has(from) {
+                    return false;
+                }
+                let text = if from.is_empty() {
+                    value.clone()
+                } else {
+                    b.board(src).text(from).unwrap_or_default().into()
+                };
+                b.write(src, key, Value::String(text));
                 true
             }
             // 3337EB4 / 33754E4: ContainsKey accepts text, TryGetFP does not. Only a copied FP can be added.

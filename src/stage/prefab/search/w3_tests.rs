@@ -777,6 +777,53 @@ fn a6_throw_soil_keeps_occupied_trenches_and_sorts_only_the_cast() {
 }
 
 #[test]
+fn b5_cjtaot_prefers_a_character_then_higher_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let other = enemy(&b);
+    let s = selector(
+        &mut b,
+        other,
+        "enemy/enemy_1562_cjtaot",
+        -5805297551374690830,
+        &[],
+    );
+    b.unit_mut(other)
+        .overwrite(Attribute::TauntLevel, Fp::from(10));
+    for (taunt, first) in [(-2, a), (2, c)] {
+        b.unit_mut(c)
+            .overwrite(Attribute::TauntLevel, Fp::from(taunt));
+        assert_eq!(pick(&mut b, &s, &[other, a, c])[0], first);
+    }
+}
+
+#[test]
+fn b5_lydrty_excludes_mark_two_and_characters_independently() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1257_lydrty",
+        -8146872416602796421,
+        &[],
+    );
+    let occupied = b.grid(owner);
+    let free = b
+        .all_tiles()
+        .find(|&at| b.bottom(at).is_none() && b.tile(at).key == b.tile(occupied).key)
+        .unwrap();
+    for (mask, want) in [(1, vec![free]), (2, vec![])] {
+        b.mark_grid(free, mask);
+        let mut tiles = vec![occupied, free];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut tiles);
+        assert_eq!(tiles, want);
+        b.unmark_grid(free, mask);
+    }
+}
+
+#[test]
 fn w3_tile_filters() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let end = b

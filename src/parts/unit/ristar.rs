@@ -50,9 +50,12 @@ fn counter(battle: &mut BattleController, id: InstanceId) -> Option<BoardRef> {
     known.and_then(|own| unit.buffs.board(own.uid).cloned())
 }
 
-/// UpdateHitCount(false) 2BA4730.
-pub(in crate::parts) fn refresh_count(battle: &mut BattleController, id: InstanceId) {
+/// UpdateHitCount 2BA4730.
+pub(in crate::parts) fn refresh_count(battle: &mut BattleController, id: InstanceId, clear: bool) {
     if let Some(board) = counter(battle, id) {
+        if clear {
+            battle.write(Some(&board), "hit_count", BlackboardValue::Number(0.));
+        }
         let count = battle.board(Some(&board)).int("hit_count").unwrap_or(0);
         battle.unit_mut(id).own.get_mut::<Hits>().count = count;
     }
@@ -95,7 +98,7 @@ impl UnitClass for Ristar {
     ) {
         EnemyClass.take_damage(battle, id, modifier, force);
         if self.modes.contains(&(battle.unit(id).mode as i32)) {
-            refresh_count(battle, id);
+            refresh_count(battle, id, false);
         }
     }
 

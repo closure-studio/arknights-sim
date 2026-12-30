@@ -22,6 +22,26 @@ const BLACKLIST: [&str; 4] = ["tile_start", "tile_end", "tile_telin", "tile_telo
 pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut Vec<GridPosition>) {}
 
 #[derive(Clone, Debug)]
+struct EnemyBuff(String);
+
+/// 2B30EB8–2B31118: GetEnemies, not a second TargetOptions query.
+pub(in crate::parts) fn enemy_with_buff(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let key = &b.selector(s).own.get::<EnemyBuff>().0;
+    tiles.retain(|&at| {
+        b.enemies_on(at).iter().any(|&id| {
+            b.instance_uid(id) != 0
+                && b.enabled_buffs(id, key, crate::engine::By::Anyone)
+                    .next()
+                    .is_some()
+        })
+    });
+}
+
+#[derive(Clone, Debug)]
 struct Equipment {
     count: String,
     mark: String,
@@ -75,6 +95,15 @@ fn checks_character(b: &BattleController, selector: &Selector, id: InstanceId) -
 // An enemy on the tile is not its Character.
 fn character(b: &BattleController, selector: &Selector, at: GridPosition) -> Option<InstanceId> {
     b.bottom(at).filter(|&id| checks_character(b, selector, id))
+}
+
+/// 2B2F508/299600C: GetCharacter here bypasses the selector's character options.
+pub(in crate::parts) fn unmarked_empty(
+    b: &mut BattleController,
+    _: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    tiles.retain(|&at| !b.tile_marked(at, 2) && b.bottom(at).is_none());
 }
 
 /// _DoFilter 2B2FD24.
@@ -582,14 +611,22 @@ pub(in crate::parts) struct Options {
 
 impl Options {
     pub(in crate::parts) fn read(f: &mut dyn Fields) -> Result<Self> {
-        let buildable = (f.whole("buildableType"), f.truth("allowNoneBuildableType"));
-        let passable = (f.whole("passableMask"), f.truth("allowNonePassableMask"));
+        let buildable = (
+            f.number("buildableType", super::options::BUILDABLE),
+            f.truth("allowNoneBuildableType"),
+        );
+        let passable = (
+            f.number("passableMask", super::options::MOTIONS),
+            f.truth("allowNonePassableMask"),
+        );
         let either = f.truth("checkBuildableOrPassable");
         let all = f.truth("allowAllAdvancedBuildableMask");
-        let conditions = f.whole("advancedBuildableMask");
+        let conditions = f.number("advancedBuildableMask", crate::parts::tile::ADVANCED);
         let except = f.truth("advancedBuildableMaskExcept");
-        let (asks_height, height) = (f.truth("checkHeightType"), f.whole("heightType"));
-        let (asks_kinds, kinds) = (f.truth("checkTileTypes"), f.whole("tileTypesMask"));
+        let asks_height = f.truth("checkHeightType");
+        let height = f.number("heightType", &[("LOWLAND", 0), ("HIGHLAND", 1)]);
+        let asks_kinds = f.truth("checkTileTypes");
+        let kinds = f.number("tileTypesMask", &[("NONE", 0)]);
         let except_kinds = f.truth("exceptTileTypes");
         let cost = if f.truth("checkTileMoveCost")? {
             Some((
@@ -689,6 +726,7 @@ struct Tiles {
     check_hit: bool,
     characters: Option<Arc<CharacterFilter>>,
     equipment: Option<Equipment>,
+    enemy_buff: Option<EnemyBuff>,
     fixed: Option<FixedDistance>,
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
@@ -876,10 +914,15 @@ fn read_tiles(
         f.ignore(Unused::Native, &["_blackboardKey", "_chrBuffKey"]);
         None
     };
+    let enemy_buff = if filter.number == 33 {
+        Some(EnemyBuff(f.word("_enemyBuffKey")?.unwrap_or_default()))
+    } else {
+        f.ignore(Unused::Native, &["_enemyBuffKey"]);
+        None
+    };
     f.ignore(
         Unused::Native,
         &[
-            "_enemyBuffKey",
             "_distValue",
             "_distCompareType",
             "_enemyKeys",
@@ -926,6 +969,7 @@ fn read_tiles(
         filter,
         characters,
         equipment,
+        enemy_buff,
         fixed,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
@@ -1147,6 +1191,11 @@ impl SelectorClass for Tiles {
             .filter(|_| selector.own.find::<FixedDistance>().is_none())
         {
             selector.own.add(fixed);
+        }
+        if let Some(key) = &self.enemy_buff {
+            if selector.own.find::<EnemyBuff>().is_none() {
+                selector.own.add(key.clone());
+            }
         }
         if let Some(keys) = &self.equipment {
             if selector.own.find::<Equipment>().is_none() {

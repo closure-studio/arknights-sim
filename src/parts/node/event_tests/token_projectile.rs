@@ -80,6 +80,7 @@ pub(super) fn deploy(character: &str, skill: i32) -> (Battle, InstanceId, Spawn)
     let data = GameData::open(Path::new("data")).unwrap();
     let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);
+    b.record_trace();
     b.start_game(run.into());
     let how = Spawn {
         free: true,
