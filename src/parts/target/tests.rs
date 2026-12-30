@@ -255,6 +255,28 @@ fn a1_ctrail_prefers_only_its_own_blockee() {
 }
 
 #[test]
+fn b5_all_keeps_every_candidate_in_creation_order_before_breaking_ties_by_uid() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        c,
+        "character/char_4222_taraxa",
+        -7464911285042612036,
+    );
+    assert!(b.instance_uid(a) < b.instance_uid(c));
+    b.unit_mut(c).created = Fp::from(2);
+    for (time, expected) in [(3, [c, a]), (2, [a, c])] {
+        b.unit_mut(a).created = Fp::from(time);
+        let mut found = vec![a, c];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
 fn a1_taraxa_prefers_flying_block_mode_but_never_full_hp() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "character/char_4222_taraxa", 5064085090217097404);
