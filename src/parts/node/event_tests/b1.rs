@@ -97,19 +97,22 @@ fn r4_b1_firework_tiles_require_a_board_before_reading_the_attack() {
             .unwrap(),
     )
     .unwrap();
-    let serialized = rows
+    let mut actions = rows
         .iter()
-        .find(|r| r[1] == "Torappu.Battle.Abilities.ActionToOwner")
-        .unwrap()[2]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find_map(|v| {
-            v[0].as_str()
-                .filter(|s| s.contains("CreateTileEffectInRange"))
-        })
-        .unwrap();
-    let list = load(serde_json::from_str(serialized).unwrap()).unwrap();
+        .filter(|r| r[1] == "Torappu.Battle.Abilities.ActionToOwner")
+        .filter_map(|r| {
+            let raw = r[2].as_array()?.iter().find_map(|v| {
+                v[0].as_str()
+                    .filter(|s| s.contains("CreateTileEffectInRange"))
+            })?;
+            Some(serde_json::from_str::<Value>(raw).unwrap())
+        });
+    let list = load(actions.next().unwrap()).unwrap();
+    let mut tiles = actions.next().unwrap();
+    assert_eq!(tiles[0]["_effectKey"], "trap_cnvfwks_tile_00");
+    let switchable = load(tiles.clone()).unwrap();
+    tiles[0]["_effectKey"] = json!("unindexed");
+    assert!(load(tiles).unwrap_err().to_string().contains("_effectKey"));
     let (mut b, id, _, mut s) = owner();
     s.ability = b.raw_channel(id, Channel::Attack);
     let attack = s.ability.as_ref().unwrap().clone();
@@ -118,6 +121,7 @@ fn r4_b1_firework_tiles_require_a_board_before_reading_the_attack() {
     b.ability_mut(&attack).selector = b.mode_selector(id);
     assert!(!b.run_actions(&list, None, FROM_ABILITY, &mut s));
     assert!(b.run_actions(&list, Some(&h), FROM_ABILITY, &mut s));
+    assert!(b.run_actions(&switchable, Some(&h), FROM_ABILITY, &mut s));
     let selector = b.ability_selector(&attack).unwrap();
     b.selector_mut(&selector).range = None;
     assert!(!b.run_actions(&list, Some(&h), FROM_ABILITY, &mut s));

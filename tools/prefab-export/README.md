@@ -58,7 +58,7 @@ mapfile -t keys < <(python3 -c 'import json; print(*json.load(open("prefab_data/
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data "${keys[@]}"
 ```
 
-只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或没有随机角度和延迟的 `ProjectileEffect`；根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、即时的 `OnPlayEmitter`、`RandomEmitter` 和 `LineEffectEmitterDynamic`。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或没有随机角度和延迟的 `ProjectileEffect`；根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、即时的 `OnPlayEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic` 和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
