@@ -20,6 +20,7 @@ enum Condition {
     RouteMotion(Target, MotionMode),
     RootMask(Target, i32),
     Linked(Target, Target),
+    OtherTokens(i32),
     Equal(Target, Target, bool),
     Available(Target, Comparison, i32),
     RemainingTime {
@@ -260,6 +261,10 @@ pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         Comparison::read(o, "_condType")?,
         o.int("_count")?,
     )))
+}
+
+pub(in crate::parts) fn other_tokens(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::OtherTokens(o.int("_minCnt")?)))
 }
 
 pub(in crate::parts) fn linked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -756,6 +761,7 @@ impl ActionNode for Condition {
         match self {
             Self::Height(..) => BUFF | crate::engine::action::FROM_ABILITY,
             Self::Linked(..)
+            | Self::OtherTokens(_)
             | Self::Born(..)
             | Self::SkillIndex(..)
             | Self::HasSp(..)
@@ -840,6 +846,28 @@ impl ActionNode for Condition {
                         .number("cnt")
                         .map_or(Fp::from(*default), Fp::from_float),
                 )
+            }
+            // 32CA660: count all sides by the source's forward link, excluding this instance.
+            Self::OtherTokens(min) => {
+                let Some(owner) = b.operator(s, Target::BuffOwner) else {
+                    return false;
+                };
+                let data = b.character_data(owner);
+                if data.linked == 0 || !data.is_token() {
+                    return false;
+                }
+                let Some(host) = b.operator(s, Target::BuffSource) else {
+                    return false;
+                };
+                let host = b.character_data(host);
+                if host.is_token() {
+                    return false;
+                }
+                let least = b.board(board).int("cnt").unwrap_or(*min);
+                let others = b.tables().all().iter().filter(|&&id| {
+                    id != owner && crate::parts::checker::live_card(b, id, host.linked)
+                });
+                others.count() as i32 >= least
             }
             // 32CAC0C / 2BF823C: both links must exist; only one has to match a card.
             Self::Linked(host, token) => {
