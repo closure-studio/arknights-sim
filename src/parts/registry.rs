@@ -341,6 +341,7 @@ nodes! {
         "ModifyCharacterSkillAbilityBlackboard" => modify_board,
         "ModifySpData" => modify_data,
         "RestoreCharacterSkillStates" => restore,
+        "SetCastSkillCost" => cast_cost,
         "SetCastSkillManualTriggerOnly" => manual,
         "SetMultiAppearSkillPendingToCast" => pending,
         "SetSkillCastWithNoSp" => free,

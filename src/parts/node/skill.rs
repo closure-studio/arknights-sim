@@ -15,6 +15,7 @@ struct Node(ActionTargetType, Action);
 #[derive(Debug)]
 enum Action {
     Free(bool),
+    CastCost(i32, Option<String>, Option<String>),
     Manual(bool),
     HideRange(bool),
     Range(i32),
@@ -71,6 +72,7 @@ readers! {
         Action::Ammo(Box::new(crate::parts::skill::AmmoChange{maximum,recover,consume,discard,use_result:n.bool("_useEvtRetAsReturnValue")?}))
     };
     free(n,"_targetType")=>Action::Free(n.bool("_noSp")?);
+    cast_cost(n,"_targetType")=>Action::CastCost(n.int("_value")?,optional_key(n,"_valueBbKey")?,optional_key(n,"_assignOldValueKey")?);
     manual(n,"_targetType")=>Action::Manual(n.bool("_value")?);
     hide_range(n,"_target")=>Action::HideRange(n.bool("_hide")?);
     range(n,"_targetType")=>Action::Range(n.int("_mode")?);
@@ -206,6 +208,23 @@ impl ActionNode for Node {
             Action::Pending => b.skill_mut(id).state.pending_appear = true,
             Action::Range(mode) => b.skill_mut(id).ranges.index = *mode,
             Action::Free(value) => b.skill_mut(id).state.free = *value,
+            // 32AD2AC precedes 32AD378 even when the two keys alias.
+            Action::CastCost(default, key, store) => {
+                if !b.unit(id).class.token_data().is_some_and(|t| t.trap) {
+                    return false;
+                }
+                let Some(old) = b.skill(id).state.required_cost else {
+                    return false;
+                };
+                let cost = key
+                    .as_ref()
+                    .and_then(|k| b.board(board).int(k))
+                    .unwrap_or(*default);
+                if let Some(k) = store {
+                    b.write(board, k, Value::Number(old as f32));
+                }
+                b.skill_mut(id).state.required_cost = Some(cost);
+            }
             // 32AD8B0: only a cast skill has the manual-only latch.
             Action::Manual(_) if !b.skill(id).fields.cast => return false,
             Action::Manual(value) => b.skill_mut(id).state.manual_only = *value,
