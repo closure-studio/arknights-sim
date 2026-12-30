@@ -138,6 +138,39 @@ fn physical_assignment_and_solid_policy_belong_to_one_enemy() {
     );
 }
 #[test]
+fn a_solid_child_notifies_its_attached_ability_even_without_another_unit() {
+    use super::super::ability_component_tests::install;
+    use crate::engine::ability::AbilityClass;
+    use crate::entity::{AbilityRef, ObstacleKey};
+    #[derive(Debug)]
+    struct Count;
+    impl AbilityClass for Count {
+        fn solid_contact(&self, b: &mut BattleController, a: &AbilityRef) {
+            b.ability_mut(a).cast.spells += 1;
+        }
+    }
+    let (mut b, [one, other]) = slimes(|_, _| {});
+    let tree = crate::stage::prefab::colliders::enemy_tree("enemy_1236_bouncy_3");
+    let [a, peer] = [one, other].map(|id| {
+        Arc::make_mut(&mut b.unit_mut(id).combat).tree = tree.clone();
+        let mut part = spec(Count);
+        part.path = 5611112594886837140;
+        install(&mut b, id, part)
+    });
+    let elsewhere = install(&mut b, one, spec(Count));
+    b.enter_collisions(vec![
+        (one, ObstacleKey::Border(0)),
+        (one, ObstacleKey::Aura(1, 2, 0)),
+        (one, ObstacleKey::Unit(b.instance_uid(other))),
+    ]);
+    b.detach_ability(&a);
+    b.enter_collisions(vec![(one, ObstacleKey::Wall(0))]);
+    assert_eq!(
+        [a, peer, elsewhere].map(|a| b.ability(&a).cast.spells),
+        [3, 1, 0]
+    );
+}
+#[test]
 fn a_dynamic_pair_enters_once_and_reports_both_sides() {
     use crate::entity::{Frame, Material, Solid};
     #[derive(Debug)]

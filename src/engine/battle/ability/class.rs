@@ -150,6 +150,7 @@ steps! {
         attach(owner: InstanceId, dummy: bool) = |b,a| b.common_attach(a, owner, dummy);
         detach() = |b,a| b.common_detach(a);
         located() = |b,a| ();
+        solid_contact() = |b,a| ();
         reset() = |b,a| b.reset_ability(a);
         attached() = |b,a| b.standard_attached(a);
         detached() = |b,a| b.standard_detached(a);
