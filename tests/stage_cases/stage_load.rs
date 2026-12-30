@@ -146,6 +146,22 @@ fn a_shipped_environment_loads_without_the_optional_enemy_pack() {
 }
 
 #[test]
+fn scene_pairs_redirect_data_once_by_exact_key_and_keep_the_stage_id() {
+    Stage::load(&MIRROR, "tough_10-01", &PREFABS).unwrap();
+    let mut cut = CUT.clone();
+    let original = cut[STAGES]["stages"][ID]["levelId"].take();
+    cut[STAGES]["stages"][ID]["levelId"] = json!("Other/Level");
+    cut[MISC]["levelScenePairs"] = json!({
+        "Other/Level": {"levelId": original, "sceneId": "not/a/data/path"},
+        "Obt/Main/level_main_00-01": {"levelId": "missing", "sceneId": ""}
+    });
+    let stage = Root::write(&cut).load(&PREFABS).unwrap();
+    assert_eq!(stage.stage_id(), ID);
+    cut[STAGES]["stages"][ID]["levelId"] = json!("other/level");
+    reject(&cut, STAGES, "stages[main_00-01].levelId");
+}
+
+#[test]
 fn navigation_lists_are_not_battle_overrides() {
     load_fields(
         STAGES,
@@ -157,9 +173,6 @@ fn navigation_lists_are_not_battle_overrides() {
             ("runeStageGroups", json!({ID: {}})),
         ],
     );
-    let mut cut = CUT.clone();
-    cut[MISC]["levelScenePairs"]["OBT/MAIN/LEVEL_MAIN_00-01"] = json!("redirect");
-    reject(&cut, STAGES, "stages[main_00-01].levelId");
     // 2E0908C: each script dictionary points to an array of names.
     for (field, key) in [
         ("levelScriptDataLevelDict", "level_main_00-01"),
