@@ -397,9 +397,10 @@ impl Shipped {
     ) -> std::result::Result<T, LoadError> {
         Log::load(|log| {
             let (data, prefabs) = (&self.data, &self.prefabs);
-            let own = launchers.iter().map(|text| prefabs.named(text));
-            own.for_each(|record| asked(&record, &mut requests));
-            let launchers = launchers.iter().copied();
+            let launchers = launchers.iter().map(|text| prefabs.named(text));
+            launchers
+                .clone()
+                .for_each(|record| asked(&record, &mut requests));
             let boards = std::iter::once(board);
             let raw = collect::templates(log, data, requests.iter(), prefabs, launchers, boards)?;
             let tables = (&data.buffs, &data.breaks);

@@ -741,7 +741,10 @@ pub(super) fn fighters(
     let dynamics = rules
         .dynamic_inputs()
         .filter_map(|(key, _)| prefabs.dynamic_record(log, key).ok());
-    let launchers = launchers.chain(foes).chain(dynamics);
+    let launchers = launchers
+        .chain(foes)
+        .chain(dynamics)
+        .map(|row| prefabs.named(row));
     let own = rows.iter().filter_map(|(_, row, ..)| row.as_ref().ok());
     let assigned = rows
         .iter()
@@ -873,7 +876,9 @@ pub(super) fn fighters(
             data,
             std::iter::empty(),
             prefabs,
-            prefabs.launchers(log, &m.character, &row.parameters, &row.prefabs),
+            prefabs
+                .launchers(log, &m.character, &row.parameters, &row.prefabs)
+                .map(|record| prefabs.named(record)),
             row.parameters.boards(),
         )?;
         let mut nested = Loader {

@@ -656,6 +656,7 @@ nodes! {
     ("DamageScaleBaseOnDistance",super::node::modifier::distance_scale),
     ("DamageByDistance",super::node::damage::movement_damage),
     ("EqualizeTargetHpRatio",super::node::damage::equalize),
+    ("FetchHpToBlackboard",super::node::damage::fetch_hp),
     ("RecalculateDamage",super::node::damage::recalculate),
     ("EmitProjectile", emit),
     ("EmitDirectionalMapEdgeProjectileVolley",super::node::projectile::volley),
@@ -1282,6 +1283,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 17,
         shorten: tile::around_input,
+    },
+    TileFilter {
+        number: 26,
+        shorten: tile::blocker_then_hatred,
     },
     TileFilter {
         number: 27,

@@ -797,7 +797,7 @@ impl<'a> Field<'a> {
         let Some(text) = self.value.as_str() else {
             return known_bits(self.int()?, names).ok_or_else(|| self.reject(MASK));
         };
-        text.split(", ").try_fold(0, |bits, part| {
+        text.split(',').map(str::trim).try_fold(0, |bits, part| {
             let (_, bit) = names
                 .iter()
                 .find(|(known, _)| *known == part)
