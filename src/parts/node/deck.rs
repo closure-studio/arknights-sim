@@ -17,6 +17,57 @@ pub(super) fn has(b: &B, c: CardRef, key: &str) -> bool {
     b.card(c).grants.iter().rev().any(|g| g.key == key)
 }
 
+/// CardUtil.CollectByDeckSelector 27840C0: iterates Deck.m_cards (b.hand) and keeps verified cards.
+pub(super) fn collect_by_selector(b: &B, source: CardRef, selector: &Selector) -> Vec<CardRef> {
+    b.hand(source.side)
+        .filter(|&c| selector.verify(b, Some(source), c))
+        .collect()
+}
+
+/// CardUtil.CollectBySelectOrder 2783C5C / _IsInOrderMask 2783AE4 / _IsInOrder 278431C.
+pub(super) fn collect_by_order(
+    b: &B,
+    source: CardRef,
+    selector: &Selector,
+    order_mask: i32,
+    count: i32,
+) -> Vec<CardRef> {
+    let candidates: Vec<_> = b
+        .hand(source.side)
+        .filter(|&c| {
+            selector.verify(b, Some(source), c) || (c == source && b.shown_in_list(source))
+        })
+        .collect();
+    let max_cnt = candidates.len() as i32;
+    candidates
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, _)| in_order_mask(max_cnt, count, order_mask, i as i32))
+        .map(|(_, c)| c)
+        .collect()
+}
+
+/// CardUtil._IsInOrderMask 2783AE4 / _IsInOrder 278431C (with param.sourceCard = null).
+fn in_order_mask(max_cnt: i32, cnt: i32, mask: i32, index: i32) -> bool {
+    (1..=5).any(|order| {
+        (mask & (1 << order)) != 0
+            && match order {
+                // FROM_LEFT 278440C
+                1 => index < cnt,
+                // MIDDLE 278446C
+                2 => {
+                    let start = (max_cnt - cnt).max(0) >> 1;
+                    let end = (start + cnt).min(max_cnt);
+                    index >= start && index < end
+                }
+                // FROM_RIGHT 2784434
+                3 => index >= max_cnt - cnt,
+                // NEXT_TO_RIGHT 2784448 / NEXT_TO_LEFT 2784418: param.sourceCard is null -> false.
+                _ => false,
+            }
+    })
+}
+
 #[derive(Debug)]
 struct Contains {
     who: Target,
@@ -205,6 +256,44 @@ impl ActionNode for Create {
         true
     }
 }
+
+/// CreateDeckBuffWithDeckSelector 3239128 / CardUtil.CollectByDeckSelector 27840C0.
+#[derive(Debug)]
+struct CreateBySelector {
+    gift: Gift,
+    who: Target,
+    selector: Selector,
+}
+pub(in crate::parts) fn create_by_selector(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(CreateBySelector {
+        gift: Gift::read(v, site)?,
+        who: target(v, "_actionSource")?,
+        selector: Selector::read(v, "_deckSelector")?,
+    }))
+}
+impl ActionNode for CreateBySelector {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(card) = b.operator(s, self.who).and_then(|id| b.card_of(id)) else {
+            return false;
+        };
+        let key = &self.gift.data.key;
+        for c in collect_by_selector(b, card, &self.selector) {
+            self.gift.give(b, c, board, key.clone());
+        }
+        true
+    }
+}
+
 #[derive(Debug)]
 struct ResetRespawn(String, bool, bool);
 pub(in crate::parts) fn reset_respawn(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {

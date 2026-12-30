@@ -1,4 +1,4 @@
-use super::{Site, one_of, target};
+use super::{Site, one_of, optional_key, target};
 use crate::engine::{
     Attribute, BattleController as B, BlackboardValue as Value, Fp, InstanceId,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
@@ -41,6 +41,17 @@ pub(in crate::parts) enum EnemyKey {
 #[derive(Debug)]
 enum Op {
     EnemyKey(Target, Target, EnemyKey, bool),
+    AddShared {
+        target: Target,
+        is_string: bool,
+        key: Option<String>,
+        key_from_bb: Option<String>,
+        value: f32,
+        value_str: Option<String>,
+        overwrite: bool,
+        use_value_key: bool,
+        value_key: Option<String>,
+    },
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
@@ -127,6 +138,20 @@ pub(in crate::parts) fn add(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         float: o.bool("_isFloat")?,
         output: o.word("_outputKey")?,
         max: o.word("_maxKey")?,
+    }))
+}
+/// AddCharacterSharedBlackboard 3217F58.
+pub(in crate::parts) fn add_shared_board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::AddShared {
+        target: target(o, "_target")?,
+        is_string: o.bool("_isStringBB")?,
+        key: optional_key(o, "_blackboardKey")?,
+        key_from_bb: optional_key(o, "_bbKeyFromBB")?,
+        value: o.get("_value")?.float()?,
+        value_str: optional_key(o, "_valueStr")?,
+        overwrite: o.bool("_isOverwrite")?,
+        use_value_key: o.bool("_useValueKey")?,
+        value_key: optional_key(o, "_valueKey")?,
     }))
 }
 pub(in crate::parts) fn blocked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -376,6 +401,60 @@ impl ActionNode for Op {
                     (EnemyKey::CheckShared, Some(id)) => {
                         return b.shared_data(id).int(&key).unwrap_or(0) != 0;
                     }
+                }
+                true
+            }
+            // AddCharacterSharedBlackboard 3217F58.
+            Self::AddShared {
+                target,
+                is_string,
+                key,
+                key_from_bb,
+                value,
+                value_str,
+                overwrite,
+                use_value_key,
+                value_key,
+            } => {
+                let Some(id) = b.operator(s, *target) else {
+                    return false;
+                };
+                let resolved = key_from_bb
+                    .as_deref()
+                    .and_then(|k| b.board(src).text(k))
+                    .or(key.as_deref());
+                let Some(resolved) = resolved.filter(|k| !k.is_empty()).map(str::to_owned) else {
+                    return false;
+                };
+                if *is_string {
+                    let text = if *use_value_key {
+                        value_key
+                            .as_deref()
+                            .and_then(|k| b.board(src).text(k))
+                            .or(value_str.as_deref())
+                            .unwrap_or("")
+                    } else {
+                        value_str.as_deref().unwrap_or("")
+                    }
+                    .to_owned();
+                    b.shared_data(id).put(&resolved, Value::String(text));
+                } else {
+                    let num = if *use_value_key {
+                        value_key
+                            .as_deref()
+                            .and_then(|k| b.board(src).number(k))
+                            .unwrap_or(*value)
+                    } else {
+                        *value
+                    };
+                    let final_val = if *overwrite {
+                        num
+                    } else {
+                        b.shared_data(id)
+                            .number(&resolved)
+                            .map_or(num, |prev| prev + num)
+                    };
+                    b.shared_data(id).put(&resolved, Value::Number(final_val));
                 }
                 true
             }
