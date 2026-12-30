@@ -303,6 +303,33 @@ fn made(b: &mut BattleController, act: impl FnOnce(&mut BattleController)) -> us
     (0..5).find(same).unwrap()
 }
 
+#[test]
+fn a_draw_free_lease_keeps_the_tile_without_a_global_index() {
+    let mut own = Shipped::open();
+    let (mut b, _, id) = edited_neighbours(|run| {
+        run.templates.extend(KNOWN.clone());
+        run.templates.insert(
+            "oxi_shared_fire_field_damage".into(),
+            KNOWN["empty"].clone(),
+        );
+        assert!(run.effects.is_none());
+    });
+    let board = [
+        ("oxi_fire_field_lease.talent_duration", 3.),
+        ("oxi_fire_field_lease.talent_capacity", 1.),
+    ];
+    let a = attach_of(&own, &mut b, id, OXI, &board);
+    assert_eq!(
+        made(&mut b, |b| assert!(lease::refresh(b, &a, FRONT, None))),
+        0
+    );
+    assert_eq!(held(&b), [FRONT]);
+    let key = "marcil_skill_03_range_01";
+    own.set(OXI.0, OXI.1, (OXI.2, "_effectKey"), json!(key));
+    let why = own.ability(OXI.0, OXI.1, OXI.2).err().unwrap().to_string();
+    assert!(why.contains(key) && why.contains("_effectKey"), "{why}");
+}
+
 /// 8437954 and 8438088: a tile is held until its time after the last visit is over.
 #[test]
 fn a_leased_tile_lasts_its_time_from_the_last_visit_on() {
