@@ -129,6 +129,7 @@ pub(super) struct Animations {
     pub(super) zero_mix_faces: usize,
     pub(super) spine_mix: [Option<Arc<SpineMix>>; 3],
     pub(super) local_spine: bool,
+    uniform_bake: bool,
     pub(super) faces: Option<&'static [&'static str]>,
     pub(super) fixed: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
     pub(super) elsewhere: Vec<(MountKind, Option<Graphic>)>,
@@ -395,6 +396,30 @@ impl Animations {
         }
         Some([from, to, via])
     }
+    // 26BBA48–AC8, 93FB388: a silent handoff between identical fixed poses needs no
+    // guessed delay. Neither intermediate name may itself select a following mix.
+    fn fixed_mix(&self, mix: &Mix) -> bool {
+        let ([Some(from), Some(to)], Some(via)) = (&mix.pair, &mix.between) else {
+            return false;
+        };
+        self.uniform_bake
+            && [from, via, to].iter().all(|key| {
+                self.clips.get(*key).is_some_and(|faces| {
+                    let f = &faces[0];
+                    f.duration.is_some()
+                        && f.invalid.is_none()
+                        && !f.mounts.is_empty()
+                        && f.mounts.values().all(Option::is_some)
+                })
+            })
+            && self.clips[via][0].events.is_empty()
+            && self.clips[to][0].events.is_empty()
+            && self
+                .mixes
+                .iter()
+                .all(|next| next.pair[0].as_ref().is_some_and(|s| s != via && s != to))
+    }
+
     pub(super) fn check_mixes<'a>(&self, f: &Faults<'_>, keys: impl Iterator<Item = &'a str>) {
         let name = |key| {
             let row = self.rows.get(key)?;
@@ -417,6 +442,7 @@ impl Animations {
         let mixed = self.mixes.iter().any(|mix| {
             mix.pair.iter().all(plays)
                 && self.transition(mix).is_none()
+                && !self.fixed_mix(mix)
                 && !(self.local_spine
                     && mix.between.as_ref().is_some_and(silent)
                     && mix.pair[1].as_ref().is_some_and(silent))
@@ -758,6 +784,24 @@ impl Animations {
                 .mounts
                 .insert(MountKind(kind as u8), track);
         }
+        // Compare all baked channels, including rotation and scale, not just Track::constant.
+        let mut sockets = BTreeMap::new();
+        self.uniform_bake = faces.len() == 1
+            && v["mountPoints"].as_array().is_some_and(|rows| {
+                rows.iter().all(|row| {
+                    let Some(kind) = row[2].as_u64() else {
+                        return false;
+                    };
+                    row[0] == faces[0]
+                        && row[4] == 1
+                        && sockets
+                            .insert(kind, &row[5])
+                            .is_none_or(|old| old == &row[5])
+                }) && self
+                    .clips
+                    .values()
+                    .all(|faces| faces[0].mounts.len() == sockets.len())
+            });
         // Unit.GetMountPoint 2BC8BC4: only a point shared by all tracks is independent of playback.
         let still = |kind, i: usize| {
             let mut points = self.clips.values().filter_map(|faces| {
@@ -1090,6 +1134,30 @@ fn down_melee_requires_an_absent_back_and_matching_raw_tracks() {
         );
         assert!(!admitted(&p, &changed), "{field}");
     }
+}
+
+#[test]
+fn a4_crab_silent_aliases_need_identical_baked_transforms() {
+    let key = "token_10014_bstalk_crab";
+    let a = &shipped::LEVEL_INPUTS.fighter(key).animations;
+    let mix = &a.mixes[0];
+    assert!(a.fixed_mix(mix));
+    let file = Path::new("prefab_data/bake/token_10014_bstalk_crab_default.json");
+    let mut raw: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let check = |raw: &Value| {
+        let mut data = Animations::default();
+        Log::load(|log| data.bake(Field::root(log, file, raw))).unwrap();
+        data.uniform_bake
+    };
+    assert!(check(&raw));
+    let changed = raw["mountPoints"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row[1] == "Y_Die")
+        .unwrap();
+    changed[5][4] = Value::from("3f000000");
+    assert!(!check(&raw));
 }
 
 #[test]

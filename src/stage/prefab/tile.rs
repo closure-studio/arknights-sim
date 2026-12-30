@@ -168,21 +168,10 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                 c.data.close(own);
                 continue;
             }
-            if range.is_some() && c.name == "Torappu.Battle.RunActionsForTile" {
-                // The exported reed reports its final mode. Do not mask other actions in the same list.
-                for name in ["_actionsOnGameStart", "_actionsOnGameOver"] {
-                    let bad = || own.reject(name, Levels("require only tile logging actions"));
-                    let slot = c.data.get(name).map_err(|_| bad())?;
-                    let body = slot.field.value[0].as_str().ok_or_else(bad)?;
-                    let actions: Option<Vec<Value>> =
-                        serde_json::from_str(body).map_err(|_| bad())?;
-                    if actions.iter().flatten().any(|a| {
-                        a["$type"] != "Torappu.Battle.Action.Nodes+LogExtraBattleInfoForTile"
-                    }) {
-                        return Err(bad());
-                    }
-                }
-                c.data.close(own);
+            if c.name == "Torappu.Battle.RunActionsForTile" {
+                let part = &f.below(" RunActionsForTile.");
+                behaviours.push(trigger::run_actions(part, c)?);
+                c.data.close(part);
                 continue;
             }
             if let Some(read) = crate::parts::find(BEHAVIOURS, c.name) {
