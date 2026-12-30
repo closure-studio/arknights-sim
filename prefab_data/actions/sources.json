@@ -4831,6 +4831,13 @@
       ],
       "children": []
     },
+    "trap_dsjhye_end_smoke_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "trap_dsjtzd_start_00": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
