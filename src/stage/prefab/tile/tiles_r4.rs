@@ -139,6 +139,38 @@ fn deepsea_resets_on_last_departure_unless_excluded() {
 }
 
 #[test]
+fn a_grid_stop_projectile_checks_the_live_woodrd_mode() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+
+    let g = Grid { row: 3, col: 4 };
+    let data = GameData::open(Path::new("data")).unwrap();
+    let (mut b, owner, _) = edited_neighbours(|run| place(run, &data, g, "tile_woodrd"));
+    for col in [4, 3] {
+        let tile = b.tile_mut(Grid { row: 3, col });
+        tile.highland = false;
+        tile.passable |= MotionMode::Walk.bit();
+    }
+    let shot = b
+        .launch(Launch {
+            data: &Shipped::open()
+                .projectile("projectile_chr_hdbell_s2_logic")
+                .unwrap(),
+            from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+            start: Aim::Fixed([5., 3., 0.]),
+            target: Aim::Fixed([1., 3., 0.]),
+        })
+        .unwrap();
+    let mut closed = b.clone();
+    assert!(closed.switch_tile(g, 8));
+    assert!(!b.tile(g).class.is_hole());
+    closed.common_tick_shot(shot, Fp::from(1));
+    assert_ne!(closed.instance_uid(shot), 0);
+    b.common_tick_shot(shot, Fp::from(1));
+    assert_eq!(b.instance_uid(shot), 0);
+}
+
+#[test]
 fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
     let g = Grid { row: 0, col: 0 };
     let key = "tile_woodrd";
