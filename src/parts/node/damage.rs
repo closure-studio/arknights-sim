@@ -529,12 +529,11 @@ pub(in crate::parts) fn no_source_damage(n: &mut Object<'_>) -> Node {
 /// NoSourceDamageNew.Execute 3224C84, empty PreprocessForProjectile 3224FE4.
 pub(in crate::parts) fn no_source_new(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
-    n.ignore(Unused::Native, &["_ignoreForSp"]);
     Ok(Box::new(Damage {
         kind,
         attack,
         way: 0,
-        ignore_sp: false,
+        ignore_sp: n.bool("_ignoreForSp")?, // 3224EC4–3224EC8
         flags: flag(n, "_damageWithoutModify", 1 << 4)?
             | flag(n, "_isUndeadable", Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME)?
             | flag(n, "_instantKillLikeDamage", 1 << 13)?,
@@ -1956,6 +1955,32 @@ mod tests {
             )?;
             Ok(t.read.remove(name).unwrap())
         })
+    }
+
+    #[test]
+    fn b3_sgass_suppresses_hit_sp_only_when_requested() {
+        let mut bb = Blackboard::default();
+        bb.put("damage", BlackboardValue::Number(50.));
+        let (mut b, _, to) = crate::engine::edited_neighbours(|_| {});
+        let board = b.boards.insert(bb.clone());
+        let sp = &mut b.unit_mut(to).sp;
+        sp.max = 2;
+        sp.kinds = crate::stage::SpSource::Hit as i32;
+        let mut s = b.snapshot();
+        s.target = Some(to);
+        for (ignore, points) in [(true, 0), (false, 1)] {
+            let row = template("enemy_sgass[damage]", &bb, |events| {
+                if !ignore {
+                    events["ON_BUFF_TRIGGER"][0]["_ignoreForSp"] = false.into();
+                }
+            })
+            .unwrap();
+            let list = &row.lists[&BuffEvent::BuffTrigger];
+            let hp = b.unit(to).hp;
+            assert!(list.node(0).execute(&mut b, Some(&board), BUFF, &mut s));
+            assert!(b.unit(to).hp < hp);
+            assert_eq!(b.unit(to).sp.value(), Fp::from(points));
+        }
     }
 
     #[test]
