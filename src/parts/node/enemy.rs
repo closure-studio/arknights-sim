@@ -38,6 +38,7 @@ enum Action {
         instant: bool,
     },
     RootHeight(bool),
+    Friction(Option<f32>),
     Volume(i32, bool),
     Transport(ActionTargetType, bool),
     Nearest {
@@ -211,6 +212,18 @@ pub(in crate::parts) fn root_height(v: &mut Object<'_>, _: &mut Site<'_, '_>) ->
         Action::RootHeight(v.bool("_instant")?),
     )))
 }
+pub(in crate::parts) fn friction(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let value = if v.bool("_restoreFrictionFactor")? {
+        v.ignore(Unused::Native, &["_frictionFactor"]);
+        None
+    } else {
+        Some(v.float("_frictionFactor")?)
+    };
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::Friction(value),
+    )))
+}
 pub(in crate::parts) fn volume(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_targetType")?,
@@ -314,6 +327,11 @@ impl ActionNode for Command {
                     b.enemy(id).height.target - delta
                 };
                 b.set_height_offset(id, z, *instant);
+            }
+            // 327BB7C → 2B7E08C / 2B7E10C: independent of tile friction and collider material.
+            Action::Friction(value) => {
+                b.enemy_mut(id).forced.friction =
+                    value.map_or(1., |v| bb().number("friction_factor").unwrap_or(v));
             }
             Action::RootHeight(instant) => {
                 let Some(tile) = b.root_tile(id) else {

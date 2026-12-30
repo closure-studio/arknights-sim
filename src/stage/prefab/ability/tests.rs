@@ -181,6 +181,7 @@ fn shipped_component_readers() {
             -3350176013360532189,
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
+        ("CreepTileLogAbility", "trap_061_creep", 21479647573742155),
         ("TriggerTileAbility", "sktok_creep", 7259081508745631842),
         (
             "AnimatedActionCastOnTileAbility",
@@ -544,7 +545,7 @@ fn shipped_component_readers() {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");
         let character = key.starts_with("char_") || skill;
-        let dir = if key.starts_with("token_") {
+        let dir = if key.starts_with("token_") || key.starts_with("trap_") {
             "token"
         } else if key.contains("_equip_") {
             "module"

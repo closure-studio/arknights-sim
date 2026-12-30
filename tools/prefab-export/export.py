@@ -407,10 +407,10 @@ class Export:
         projectiles = set()
         encoded = []
         for pid in rows:
-            tree, name = b.trees[pid], b.types[pid]
-            self.typed(b, pid)
+            tree = b.trees[pid]
             refs = []
-            encoded.append(dumps([pid, name, encode(b.objects[pid].serialized_type.node, tree, f'{pid} {name}', refs)]))
+            name, value = self.typed(b, pid, refs)
+            encoded.append(dumps([pid, name, value]))
             for path, file, target in refs:
                 # A target outside every hierarchy is in unread or the source of a bake or spine record; one inside
                 # another hierarchy must be a record too.
@@ -436,14 +436,29 @@ class Export:
             raise ValueError(f'record key {key!r} does not match {KEY.pattern}')
         self.records[kind, key] = b.name, data
 
-    def typed(self, b, pid):
-        """Adds the type to the schema, or checks that it matches the entry already there."""
+    def typed(self, b, pid, refs):
+        """Encode a component and register its schema, including an inline local collider material."""
         obj, name, script = b.objects[pid], b.types[pid], b.script(pid)
-        tree = tree_schema(obj.serialized_type.node)
+        node, fields = obj.serialized_type.node, b.trees[pid]
+        tree = tree_schema(node)
+        value = encode(node, fields, f'{pid} {name}', refs)
+        if name == 'CircleCollider2D' and not fields['m_Material']['m_FileID']:
+            mid = local(fields['m_Material'])
+            if mid:
+                if b.types.get(mid) != 'PhysicsMaterial2D':
+                    raise ValueError(f'{pid}: expected a local PhysicsMaterial2D at {mid}')
+                material = b.objects[mid].serialized_type.node
+                properties = {c.m_Name: c for c in material.m_Children}
+                pair = [properties[k] for k in ('friction', 'bounciness')]
+                i = next(i for i, c in enumerate(node.m_Children) if c.m_Name == 'm_Material')
+                tree[3][i] = ['PhysicsMaterial2D', 'm_Material', 0, list(map(tree_schema, pair))]
+                value[i] = [encode(c, b.trees[mid][c.m_Name], f'{mid}.{c.m_Name}', refs) for c in pair]
+                name += '+PhysicsMaterial2D'
         entry = {'type': name, 'class': obj.type.name, 'script': script,
                  'assembly': self.scripts.get(script, (None,))[0], 'tree': tree}
         if self.schema.setdefault(name, entry) != entry:
             raise ValueError(f'{pid}: type {name} has two different schemas')
+        return name, value
 
     def bake(self, b, key, pid):
         """bake/<key>.json; absent strings, vectors and tables fail, for the record has no null."""

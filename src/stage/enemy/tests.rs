@@ -27,12 +27,13 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     of_skills.extend(ENEMY_SKILL_BEHAVIOURS.iter().map(|(name, _)| *name));
     let of_talents = BTreeSet::from(["FootBallHudPluginTalent", "HlslpSpHudPluginTalent"]);
     let mut read: BTreeMap<&str, (Option<&str>, usize, usize)> = BTreeMap::new();
-    let material = prefabs.admit_enemy("enemy_1236_bouncy_3").unwrap_err();
-    assert!(
-        material.to_string().contains("PhysicsMaterial2D"),
-        "{material}"
-    );
-    assert!(of_units.remove("BounceEnemy"));
+    let material = |key| {
+        let enemy = prefabs.enemy(&Log::default(), key).unwrap();
+        let value = enemy.body.solid.unwrap().material;
+        (value.friction, value.bounce)
+    };
+    assert_eq!(material("enemy_1236_bouncy_3"), (0., 1.));
+    assert_eq!(material("enemy_1236_bouncy"), (0.4, 0.));
     for key in [
         "enemy_19001_akshep",
         "enemy_19002_akspsp",
@@ -67,6 +68,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
         "enemy_1272_nhtank",
         "enemy_10009_sggem",
         "enemy_1236_bouncy",
+        "enemy_1236_bouncy_3",
     ] {
         let record = prefabs.enemy_record(key).unwrap();
         let verdicts = [

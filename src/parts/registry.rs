@@ -621,6 +621,7 @@ nodes! {
     ("InterruptEnemyCombat",super::node::enemy::interrupt),
     ("AddHeightOffsetToSpine",super::node::enemy::height),
     ("AdjustEnemyHeightToRootTile",super::node::enemy::root_height),
+    ("UpdateFrictionFactor",super::node::enemy::friction),
     ("AddEnemyBlockVolume",super::node::enemy::volume),
     ("Transport",super::node::enemy::transport),
     ("BlinkNode",super::node::enemy::blink),
@@ -1042,6 +1043,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveAbilityWrapper", Ability(ability::wrapper)),
     ("ActiveBuffAbility", Buff(ability::active)),
+    ("CreepTileLogAbility", Ability(ability::creep_log)),
     ("TriggerTileAbility", Ability(ability::trigger_tile)),
     (
         "AnimatedActionCastOnTileAbility",

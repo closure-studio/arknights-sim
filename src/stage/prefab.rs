@@ -1441,7 +1441,7 @@ impl<'a> PrefabObject<'a> {
                 constraints: d.get("m_Constraints")?.typed("int")?.int()?,
                 continuous: d.get("m_CollisionDetection")?.typed("int")?.int()? != 0,
             }),
-            "CircleCollider2D" => Kind::CircleCollider2D {
+            "CircleCollider2D" | "CircleCollider2D+PhysicsMaterial2D" => Kind::CircleCollider2D {
                 radius: d.bits("m_Radius")?,
                 offset: d.get("m_Offset")?.vector(["x", "y"])?,
                 trigger: d.get("m_IsTrigger")?.typed("bool")?.bool()?,
