@@ -87,6 +87,11 @@ pub(crate) struct Tile {
 }
 
 impl Tile {
+    /// 2993734 / 2993A74: the prefab reader requires _locateHeightOffset to be zero.
+    pub(crate) fn locate_height(&self) -> f32 {
+        self.rise + self.height + self.overlap_height.unwrap_or(0.)
+    }
+
     /// isMeleeBlockable 2994AA8.
     pub(crate) fn melee_blockable(&self) -> bool {
         self.blockable.unwrap_or(!self.highland)
@@ -191,8 +196,8 @@ impl TileMap {
         self.contains(p) && self.tiles[self.index(p)].passable & mode.bit() != 0
     }
 
-    /// Tile.IsPassableGoTo (297F998), which only the routes ask, in the direction `to` of [`FOUR`].
-    pub(super) fn goes(&self, p: GridPosition, mode: MotionMode, to: usize) -> bool {
+    /// Tile.IsPassableGoTo (297F998), in the direction `to` of [`FOUR`].
+    pub(crate) fn goes(&self, p: GridPosition, mode: MotionMode, to: usize) -> bool {
         self.passable(p, mode) && self.tile(p).goes[mode as usize] & (1 << to) != 0
     }
 

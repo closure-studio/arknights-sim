@@ -19,6 +19,24 @@ impl AbilityClass for EmptyAbility {
     }
 }
 
+/// ColliderControllerAbility 315B55C: ordinary EmptyAbility until a solid contact begins.
+#[derive(Debug)]
+pub(crate) struct ColliderController;
+impl AbilityClass for ColliderController {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&EmptyAbility(false))
+    }
+    fn solid_contact(&self, b: &mut BattleController, a: &AbilityRef) {
+        let owner = b.ability_owner(a);
+        for i in 0..b.ability(a).children.len() {
+            let child = b.ability(a).children[i].0.clone();
+            // 315B7A0–7B0: reuse the assigned component, not a new SetData.
+            b.detach_ability(&child);
+            b.attach_ability(&child, owner, false);
+        }
+    }
+}
+
 /// The owner is the target and the source of these actions.
 pub(in crate::parts) fn run_on_owner(b: &mut BattleController, a: &AbilityRef, list: &ActionList) {
     let owner = b.ability(a).owner;

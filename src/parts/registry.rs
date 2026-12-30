@@ -63,6 +63,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act38SideBattleManager", env::carnival::read),
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
+    ("Act55SideManager", env::trench::read),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -1051,6 +1052,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveAbilityWrapper", Ability(ability::wrapper)),
     ("ActiveBuffAbility", Buff(ability::active)),
+    (
+        "ColliderControllerAbility",
+        Ability(ability::collider_controller),
+    ),
     ("CreepTileLogAbility", Ability(ability::creep_log)),
     ("TriggerTileAbility", Ability(ability::trigger_tile)),
     (
@@ -1181,6 +1186,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("DurbusAbility", Ability(ability::durbus::read)),
     ("SimpleTraceTargetAbility", Ability(ability::simple_trace)),
+    (
+        "EnemyTraceTargetByPriorityAbility",
+        Ability(ability::priority_trace),
+    ),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
         "TriggerWhenTakenDamageAbility",

@@ -840,6 +840,8 @@ pub(crate) struct Character {
     /// BornState.m_remainingTime.
     pub born_remaining: Fp,
     pub height: f32,
+    /// Character +524; ctor 2B6FC2C and OnRecycle 2B687D4 reset this independently of the transform.
+    pub last_tile_height: f32,
     /// `None` for a member without one.
     pub skill: Option<Skill>,
 }

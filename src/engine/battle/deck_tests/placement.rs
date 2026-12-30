@@ -396,6 +396,52 @@ fn a_failed_runtime_summon_recycles_its_allocation_once() {
 }
 
 #[test]
+fn occupied_height_is_sampled_at_build_then_after_the_live_unit_tick() {
+    for locked in [false, true] {
+        let tags = if locked {
+            vec!["is_height_unchangeable_trap"]
+        } else {
+            vec![]
+        };
+        let mut r = device(
+            "Trap",
+            json!({"_rewriteTileOptions":true,"_filterTag":tags}),
+        );
+        r.squad[1].combat.modes[0].tile = Some(TileEdit {
+            highland: Some(true),
+            rewrite_height: true,
+            height: Some(0.5),
+            ..Default::default()
+        });
+        let mut b = start(r);
+        let place = |b: &mut BattleController, index| {
+            let options = Direct {
+                force: true,
+                ..Default::default()
+            };
+            b.create_runtime_instance(index, ROAD, 1, LOCAL, options)
+                .unwrap()
+        };
+        b.tile_mut(ROAD).height = 0.25;
+        let trap = place(&mut b, 1);
+        let top = place(&mut b, 0);
+        let z = |b: &BattleController| [trap, top].map(|id| b.root_position(id)[2]);
+        assert_eq!(z(&b), [-0.25, -0.75]);
+        b.tile_mut(ROAD).rise = 0.125;
+        assert_eq!(z(&b), [-0.25, -0.75]);
+        for id in [trap, top] {
+            b.tick_unit(id, D);
+        }
+        assert_eq!(z(&b), [-0.375, -0.875]);
+        b.tile_mut(ROAD).overlap_height = Some(0.75);
+        for id in [trap, top] {
+            b.tick_unit(id, D);
+        }
+        assert_eq!(z(&b), [if locked { -0.375 } else { -0.625 }, -1.125]);
+    }
+}
+
+#[test]
 fn options_only_reapplies_trap_placement_not_a_mode_switch() {
     for (class, rewrite, mask, expected) in [
         ("Trap", false, 256, (256, 2)),

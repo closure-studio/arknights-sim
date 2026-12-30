@@ -181,6 +181,11 @@ fn shipped_component_readers() {
             -3350176013360532189,
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
+        (
+            "ColliderControllerAbility",
+            "enemy_1236_bouncy_3",
+            5611112594886837140,
+        ),
         ("CreepTileLogAbility", "trap_061_creep", 21479647573742155),
         ("TriggerTileAbility", "sktok_creep", 7259081508745631842),
         (

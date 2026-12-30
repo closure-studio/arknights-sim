@@ -1171,6 +1171,31 @@ fn a_trait_without_an_ability_scales_a_heal() {
     }
 }
 
+#[test]
+fn bouncy_solid_contact_reattaches_the_referenced_aura_without_reassigning_it() {
+    let (mut b, _, id) = both();
+    let key = "enemy_1236_bouncy_3";
+    let class = "ColliderControllerAbility";
+    let controller = attach(&mut b, id, (Enemy, key, class), &[]);
+    let aura = b.ability(&controller).children[0].0.clone();
+    assert_eq!(b.ability(&aura).path, 550714633275720596);
+    b.give_ability(&aura, id, &data(&[]));
+    b.attach_ability(&aura, id, false);
+    let serial = b.ability(&aura).serial;
+    let mut other = Shipped::open();
+    other.set(Enemy, key, (class, "_abilitiesToRefresh"), json!([[0, 0]]));
+    let empty = attach_of(&other, &mut b, id, (Enemy, key, class), &[]);
+    b.solid_contact(&empty);
+    assert_eq!(b.unit(id).attached.last(), Some(&empty));
+    b.solid_contact(&controller);
+    assert_eq!(b.unit(id).attached.last(), Some(&aura));
+    assert_eq!(b.ability(&aura).serial, serial);
+    assert_eq!(
+        b.unit(id).attached.iter().filter(|a| **a == aura).count(),
+        1
+    );
+}
+
 /// 2687394: the EmptyActiveAbility of char_4130_luton can be cast, and does nothing but last. An EmptyAbility never is
 /// ready (2688E94).
 #[test]

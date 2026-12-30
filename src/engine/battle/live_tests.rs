@@ -650,7 +650,7 @@ fn height_belongs_to_one_cell() {
     b.restore_tile(G);
     assert_eq!(
         (b.tile(G).height, b.tile(H).height, copy.tile(G).height),
-        (0.5, 0.2, 0.2)
+        (0.5, high + 0.2, 0.2)
     );
 }
 #[test]

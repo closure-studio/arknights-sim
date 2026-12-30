@@ -21,6 +21,59 @@ fn mark(b: &mut BattleController, id: InstanceId, key: &str) {
     b.add_buff(id, None, own).unwrap().unwrap();
 }
 #[test]
+fn b2x_dsjxb_uses_the_priority_selector_only_with_a_valid_period() {
+    let from = (
+        Enemy,
+        "enemy_10253_dsjxb",
+        "EnemyTraceTargetByPriorityAbility",
+    );
+    for period in [0., 1.] {
+        let (mut b, target, id) = both();
+        b.set_position(id, (3., 3.));
+        b.update_current_tile(id, false);
+        let a = attach(&mut b, id, from, &[("cooldown", period)]);
+        assert!(!b.cast_direct(&a, None, true));
+        assert!(!b.cast_on(&a, Some(target), None, true));
+        b.tick_ability(&a, Fp::default());
+        assert_eq!(b.uses_trace_cursor(id), period > 0.);
+        if period > 0. {
+            let tile = b.root_tile(target).unwrap();
+            assert_eq!(goal(&b, id).0, tile);
+            assert_eq!(b.ability(&a).cooldown.remaining, Fp::from(1));
+            b.tick_ability(&a, Fp::from(1));
+            assert!(b.ability(&a).cooldown.ready());
+            b.finish_me(target, crate::engine::Reason::Withdraw);
+            assert!(b.uses_trace_cursor(id));
+            let at = b.trace_cursor_of(id);
+            b.cursor_mut(at).marked = true;
+            b.tick_ability(&a, Fp::default());
+            assert!(!b.uses_trace_cursor(id));
+        }
+        b.detach_ability(&a);
+        assert!(b.enemy(id).tracer.is_none());
+    }
+}
+
+#[test]
+fn b2x_acloon_uses_the_random_tile_fallback_without_a_target() {
+    let (mut b, first, second) = two();
+    let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    for operator in [first, second] {
+        b.finish_me(operator, crate::engine::Reason::Withdraw);
+    }
+    let from = (
+        Enemy,
+        "enemy_9012_acloon",
+        "EnemyTraceTargetByPriorityAbility",
+    );
+    let a = attach(&mut b, id, from, &[("default_cooldown", 0.5)]);
+    let draws = b.random_imp().drawn;
+    b.tick_ability(&a, Fp::default());
+    assert!(b.random_imp().drawn > draws);
+    assert_eq!(b.ability(&a).cooldown.remaining, Fp::from_float(0.25));
+}
+
+#[test]
 fn ynshp_only_carries_a_marked_enemy_and_releases_it_after_detach() {
     let (mut b, _, _) = edited_neighbours(|run| {
         // The test host has one mode: keep the grants but isolate SwitchMode.

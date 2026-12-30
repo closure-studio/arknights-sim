@@ -1,7 +1,7 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::{BattleController, BattleError};
 use crate::engine::{InstanceId, ObjectPtr};
-use crate::entity::{Aim, MountKind, MountSample, MountTrack, Pose};
+use crate::entity::{Aim, Graphic, MountKind, MountSample, MountTrack, Pose};
 
 impl BattleController {
     /// Entity.mapPositionV3.
@@ -16,9 +16,14 @@ impl BattleController {
         }
     }
     // MountPoint.mapPositionV3 (29D32A8 → 296F394) goes through world space.
-    fn mount(&self, id: InstanceId, [mut dx, mut dy, dz]: [f32; 3]) -> [f32; 3] {
+    fn mount(&self, id: InstanceId, kind: MountKind, [mut dx, mut dy, dz]: [f32; 3]) -> [f32; 3] {
         let [x, y, z] = self.root_position(id);
-        if self.is_enemy(id) {
+        if self.is_enemy(id)
+            && !matches!(
+                self.unit(id).body.as_ref().and_then(|b| b.frame(kind)),
+                Some(Graphic::Root)
+            )
+        {
             let holder = self.enemy(id).holder;
             dx += holder.0;
             dy += holder.1;
@@ -179,7 +184,7 @@ impl BattleController {
                     let (x, y) = self.stage().map.anchor();
                     [-x, -y, 0.]
                 } else {
-                    self.mount(id, self.mount_local(id, kind)?)
+                    self.mount(id, kind, self.mount_local(id, kind)?)
                 })
             }
             Aim::Tile(tile) => Some(self.tile_point(tile)),

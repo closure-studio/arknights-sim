@@ -765,7 +765,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         let trigger = super::search::any_trigger(self.f, h, component.id)?;
         Ok(Some(trigger.set_up(self.sources.searches)))
     }
-    fn tiles(&mut self, name: &'static str) -> Checked<Option<SelectorId>> {
+    fn selector(&mut self, name: &'static str, tiles: bool) -> Checked<Option<SelectorId>> {
         let h = self.sources.hierarchy;
         let Some(index) = reference(self.f, h, &self.c.data, name)? else {
             return Ok(None);
@@ -774,7 +774,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         let component =
             component.ok_or_else(|| self.f.reject(name, Data("require a selector component")))?;
         let f = &self.f.below(&format!("{name}."));
-        let selector = super::search::selector(f, h, Some(component.id), true)?;
+        let selector = super::search::selector(f, h, Some(component.id), tiles)?;
         Ok(Some(selector.set_up(self.sources.searches)))
     }
     fn listeners(&mut self) -> Checked<Vec<Arc<dyn Part>>> {
@@ -928,6 +928,10 @@ impl AbilityRow for Row<'_, '_, '_> {
                     None,
                 )
             };
+            // 315B790 skips nulls, and an empty refresh list is valid.
+            if name == "_abilitiesToRefresh" && index.is_none() {
+                continue;
+            }
             let key = self.graph.read(
                 &path,
                 self.sources,
@@ -935,7 +939,10 @@ impl AbilityRow for Row<'_, '_, '_> {
             )?;
             self.children.push((key, trigger));
         }
-        if self.children.is_empty() && class(self.c) != Some("ExtraAbilities") {
+        if self.children.is_empty()
+            && class(self.c) != Some("ExtraAbilities")
+            && name != "_abilitiesToRefresh"
+        {
             return Err(self
                 .f
                 .reject(name, Abilities("require at least one child ability")));

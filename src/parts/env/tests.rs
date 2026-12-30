@@ -138,6 +138,85 @@ pub(super) fn run(b: &mut B, id: Id, list: &ActionList, board: &[(&str, V)]) -> 
 }
 
 #[test]
+fn b2x_trench_connects_only_along_walkable_directed_edges() {
+    struct Watch;
+    #[derive(Clone, Default)]
+    struct Sent(Vec<(Grid, bool)>);
+    impl Component for Watch {
+        fn init(&self, b: &mut B, me: Part) {
+            b.env_state(me).add(Sent::default());
+        }
+    }
+    impl Executor for Watch {
+        fn changed(&self, b: &mut B, me: Part, e: Change<'_>) {
+            let attach = match e.name {
+                "connected_trench_buff_attach" => true,
+                "connected_trench_buff_detach" => false,
+                name => panic!("unexpected trench status: {name}"),
+            };
+            b.env_state(me)
+                .get_mut::<Sent>()
+                .0
+                .push((e.tile.unwrap(), attach));
+        }
+    }
+    let key = "env_048_act55side_trench";
+    let at = Grid { row: 3, col: 5 };
+    let above = Grid { row: 4, col: 5 };
+    let apart = Grid { row: 1, col: 3 };
+    let attach = [(above, true), (at, true), (apart, false)];
+    let detach = [(apart, false), (at, false), (above, false)];
+    for (blocked, trap) in [(false, false), (true, false), (false, true)] {
+        let mut effects = Effects::default();
+        let mut board = Blackboard::default();
+        board.put("tile.stun", V::Number(3.));
+        let mut env =
+            Log::load(|log| Env::read((&DATA, &LEVEL_INPUTS, &mut effects), log, key, board))
+                .unwrap();
+        env.executors.push((false, Arc::new(Watch)));
+        let (mut b, operator, second) = neighbours((env, effects), |run| {
+            if trap {
+                run.squad[1].member.character = "trap_342_dsjhye".into();
+            }
+            run.stage.map.tile_mut(apart).key = "tile_trench".into();
+            for (row, col, key) in [
+                (4, 4, "tile_start"),
+                (4, 5, "tile_trench"),
+                (3, 5, "tile_trench"),
+                (3, 6, "tile_end"),
+            ] {
+                let tile = run.stage.map.tile_mut(Grid { row, col });
+                tile.key = key.into();
+                tile.passable |= 1;
+                tile.goes[0] = 15;
+            }
+            if blocked {
+                run.stage.map.tile_mut(at).goes[0] &= !(1 << 1);
+            }
+        });
+        assert_eq!(b.tile(at).board.number("stun"), Some(3.));
+        let has = |b: &B| {
+            b.enabled_buffs(operator, "act55side_trench_connected", By::Anyone)
+                .next()
+                .is_some()
+        };
+        let sent = |b: &B| b.env(key).unwrap().find::<Sent>().unwrap().0.clone();
+        assert_eq!(has(&b), !blocked && !trap);
+        assert_eq!(sent(&b)[..3], if blocked { detach } else { attach });
+        if trap {
+            assert_eq!(sent(&b)[3..], detach);
+            b.finish_me(second, crate::engine::Reason::Withdraw);
+            assert!(!has(&b));
+            frames(&mut b, 1);
+            assert!(has(&b));
+            assert_eq!(sent(&b)[6..], attach);
+        }
+        b.remove_env(key);
+        assert!(!has(&b));
+    }
+}
+
+#[test]
 fn only_the_shipped_scene_cover_is_visual_not_its_manager() {
     let (_, scripts) = Log::load(|log| {
         LEVEL_INPUTS.scripts(

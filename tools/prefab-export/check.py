@@ -21,15 +21,17 @@ HEX8 = re.compile(r'[0-9a-f]{8}')
 # FlyToPredefinedLocation 338E3F8: a tween, whose end only the interface listens to (event 21 of 26E80B8).
 # PauseEffectIfNotMove 339C5BC → 3385350 → 337EE1C: reads enemy movement, pauses only the picture
 # (ParticleEffect 33B6C64); no battle writes or random draws.
+# FinishEffectIf 338D590–784 reads owner/dummy/animator and only calls FinishMe(false).
+# 337DFB4 dispatches the separately checked behaviours; 33B5FD4 stops particles, no battle draw.
 COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
-            'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
+            'FinishEffectIf', 'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
             'PlayAnimationBehaviour', 'FlyToPredefinedLocation'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
 # ProjectileEffect 33B7CEC: a rotation; a random angle or a delay is refused when it is exported.
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
-EMITTERS = {'OnPlayEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect'}
+EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect'}
 
 
 def fnv1a64(data):
