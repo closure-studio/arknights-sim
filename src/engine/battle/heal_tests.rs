@@ -44,6 +44,41 @@ fn a_heal_reaches_the_range_of_the_skill_in_its_mode_only() {
     }
 }
 
+/// 150-r5.10 F1570. In the flight of its second skill the object of the trigger is a child of the one of the
+/// selector. That one loads its range later and switches the boxes below it off (2A9448C), and their
+/// Collider2D.bounds are then only the point of their object. A group loads its own range first.
+#[test]
+fn a_trigger_below_a_range_that_loads_later_finds_only_who_is_on_its_point() {
+    let deck = [
+        ("char_102_texas", 1, (2, 3)),
+        ("char_4222_taraxa", 60, (2, 4)),
+    ];
+    let mut setup = input(&deck.map(|(key, frame, tile)| (key, frame, tile, 1)));
+    let m = &mut setup.squad[1];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 80, 1, 7);
+    let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &setup).unwrap();
+    run.initial = run.cap;
+    run.stage.waves[0].fragments[0].pre_delay = 1000.;
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.operators().count() == 2);
+    let [older, own] = [0, 1].map(|i| b.operators().nth(i).unwrap().0);
+    let found = |b: &BattleController, mode: usize| {
+        let mut b = b.clone();
+        let mode = b.unit(own).modes[mode].clone();
+        let trigger = mode.trigger.unwrap();
+        let selector = b.trigger(&trigger).selector.clone().unwrap();
+        let effect = b.ability_selector(&mode.attack.unwrap());
+        let mut all = |s| b.find_targets(&s).unwrap();
+        (all(selector), effect.map(all))
+    };
+    b.unit_mut(older).hp = Fp::from(1);
+    b.unit_mut(own).hp = Fp::from(500);
+    // One object with one range on the ground.
+    assert_eq!(found(&b, 0), (vec![older], None));
+    assert!(b.switch_ability_mode(own, 5, false, false, false));
+    assert_eq!(found(&b, 5), (vec![own], Some(vec![older])));
+}
+
 /// Sets the HP of a unit whose maximum is `max`.
 fn set_hp(battle: &mut BattleController, id: InstanceId, hp: Fp, max: i32) {
     let unit = battle.unit_mut(id);

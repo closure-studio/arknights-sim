@@ -4,7 +4,7 @@ use super::{Body, Fixture, InstanceId, Object, Place};
 use crate::engine::{BattleController, ObjectPtr, Range, Shape, turned_up};
 use crate::entity::{PartPath, Toucher};
 use crate::math::{EPS, Vec2};
-use crate::stage::prefab::colliders::Node;
+use crate::stage::prefab::colliders::{Collider, Node};
 
 impl Object {
     fn shifted(&self, node: &Node, direction: u8, mut at: [f32; 3]) -> [f32; 3] {
@@ -202,6 +202,33 @@ impl BattleController {
         {
             self.sync_colliders();
         }
+    }
+    /// How each shape of the range is asked at a place: Collider2D.bounds of a box that is off, or whose object
+    /// is, is just the point of its object (Unity 56FBC8, 56FCC8), and 2A9AB60 does not ask whether it is on.
+    pub(in crate::engine::battle) fn asked(&self, range: &Range, direction: u8) -> Vec<Shape> {
+        let path = range.path();
+        let id = range.projectile.or_else(|| range.owner.lock(self));
+        let boxes = id
+            .and_then(|id| {
+                self.places
+                    .bodies
+                    .get(&id)?
+                    .objects()
+                    .find(|o| o.owns(path))
+            })
+            .map(|o| o.fixtures[o.tree.paths[&path.id]].iter())
+            .into_iter()
+            .flatten()
+            .filter(|f| f.kind == Collider::Box && (range.loaded.is_none() || f.source == path.id));
+        let mut off = boxes.map(|f| f.place.is_none());
+        let ask = |shape| match shape {
+            Shape::Box { .. } if off.next() == Some(true) => Shape::Box {
+                center: (0., 0.),
+                size: (0., 0.),
+            },
+            shape => shape,
+        };
+        range.projected(direction).map(ask).collect()
     }
     pub(in crate::engine::battle) fn sync_search(&self, range: &Range, at: Vec2) {
         self.sync_colliders();
