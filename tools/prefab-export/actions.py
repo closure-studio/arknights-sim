@@ -74,8 +74,11 @@ def inspect(bundle, path, key):
                     field = f'_{limit}RotateAngleAlong{axis}Axis'
                     step[field] = tree[field]
             steps.append(step)
-        elif root and name == 'Torappu.Battle.Effects.OnPlayEmitter':
-            if tree['_preDelay'] != 0 or not isinstance(tree['_effects'], list) or not tree['_effects']:
+        elif root and name in ('Torappu.Battle.Effects.OnPlayEmitter', 'Torappu.Battle.Effects.OnFinishEmitter'):
+            # OnFinish 33981B4/824C/82D8/8310 only varies placement, not selection or battle RNG.
+            # GatherEffects 33983BC takes every child; closure rejects children with battle steps.
+            delayed = scripts[-1] == 'OnPlayEmitter' and tree['_preDelay'] != 0
+            if delayed or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
         elif root and name == 'Torappu.Battle.Effects.Act38sideSwitchableEffect':

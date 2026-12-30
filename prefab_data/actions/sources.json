@@ -3417,6 +3417,141 @@
       ],
       "children": []
     },
+    "map_028_juntan_range_B": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_B"
+      ]
+    },
+    "map_028_juntan_range_down_A": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_A"
+      ]
+    },
+    "map_028_juntan_range_down_B": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_B"
+      ]
+    },
+    "map_028_juntan_range_end_A": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "map_028_juntan_range_end_B": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "map_028_juntan_range_left_A": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_A"
+      ]
+    },
+    "map_028_juntan_range_left_B": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_B"
+      ]
+    },
+    "map_028_juntan_range_right_A": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_A"
+      ]
+    },
+    "map_028_juntan_range_right_B": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_B"
+      ]
+    },
+    "map_028_juntan_range_up_A": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_A"
+      ]
+    },
+    "map_028_juntan_range_up_B": {
+      "bundle": "battle/prefabs/effects/map.3bed45.ab",
+      "scripts": [
+        "FxDelay",
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnFinishEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "map_028_juntan_range_end_B"
+      ]
+    },
     "map_038_sign_button_01": {
       "bundle": "battle/prefabs/effects/map.3bed45.ab",
       "scripts": [
