@@ -349,12 +349,7 @@ impl BattleController {
             MotionMode::Fly => enemy.prefab.bound_offset,
         };
         let tile = self.root_tile(id);
-        // Tile.height 2993734.
-        let height = |tile| {
-            let tile = self.map().tile(tile);
-            tile.rise + tile.height + tile.overlap_height.unwrap_or(0.)
-        };
-        -(tile.map_or(0., height) + offset)
+        -(tile.map_or(0., |tile| self.map().tile(tile).locate_height()) + offset)
     }
 
     /// _GetRootTileDeltaHeight 2B8A830.
