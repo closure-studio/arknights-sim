@@ -44,7 +44,7 @@ enum Spatial {
     RootTile(Target, bool, TileKeys),
     AttackRange,
     RootInAttackRange(Target, Target),
-    HitRange(Target),
+    HitRange(Target, Option<Target>),
     FaceTo(Target, Target, bool),
     FaceDefault(Target, bool),
     FaceIdle(Target),
@@ -202,16 +202,27 @@ pub(in crate::parts) fn attack_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -
 }
 
 pub(in crate::parts) fn hit_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    if o.bool("_includeSourceContext")? {
-        return Err(o.reject(
-            "_includeSourceContext",
-            Data(
-                "require context-free hit range; providers cannot receive source side and purpose",
-            ),
-        ));
-    }
-    o.ignore(Unused::Native, &["_sourceType", "_purposeMask"]);
-    Ok(Box::new(Spatial::HitRange(target(o, "_targetType")?)))
+    let source = if o.bool("_includeSourceContext")? {
+        // 32EAF94 passes sourceEntity, sourceSide, and purposeMask. None of the simulator's
+        // providers (2BD3A90, 2BB8834, 2806EA0) read sourceSide or purposeMask; only
+        // ActionPurposeProvider (313B964, absent) reads purposeMask.
+        super::require(
+            o,
+            Data,
+            super::wants! {
+                "_sourceType": "\"SOURCE\"",
+                "_purposeMask": "\"DAMAGE\"",
+            },
+        );
+        Some(Target::Source)
+    } else {
+        o.ignore(Unused::Native, &["_sourceType", "_purposeMask"]);
+        None
+    };
+    Ok(Box::new(Spatial::HitRange(
+        target(o, "_targetType")?,
+        source,
+    )))
 }
 
 pub(in crate::parts) fn facing(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -641,11 +652,12 @@ impl ActionNode for Spatial {
                     .is_some_and(|ids| ids.contains(&to))
             }
             // 32EB004: absence of a target is a pass, unlike the distance checks.
-            Self::HitRange(who) => b.action_target(s, *who).is_none_or(|id| {
+            Self::HitRange(who, source) => b.action_target(s, *who).is_none_or(|id| {
                 let (x, y) = source_position(b, s);
+                let by = source.and_then(|from| b.action_target(s, from));
                 b.in_hit_range(
                     id,
-                    None,
+                    by,
                     crate::stage::GridPosition::from_vector_position(x, y),
                 )
             }),

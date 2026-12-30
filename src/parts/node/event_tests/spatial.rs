@@ -311,11 +311,34 @@ fn dupilr_uses_the_shot_position_before_the_modifier_and_event_sources() {
     assert!(!b.run_actions(&gate, None, BUFF, &mut s));
     let mut raw = row("trap_dupilr_trait", name);
     raw["_includeSourceContext"] = json!(true);
+    raw["_sourceType"] = json!("SOURCE");
+    raw["_purposeMask"] = json!("DAMAGE");
+    let with_ctx = load(json!([raw.clone()])).unwrap();
+    #[derive(Debug)]
+    struct NeedsSource(InstanceId);
+    impl HitRangeProvider for NeedsSource {
+        fn reaches(
+            &self,
+            _: &Battle,
+            _: InstanceId,
+            source: Option<InstanceId>,
+            _: GridPosition,
+        ) -> bool {
+            source == Some(self.0)
+        }
+    }
+    b.unit_mut(other).hit_ranges.clear();
+    b.limit_hits(other, "src".into(), std::sync::Arc::new(NeedsSource(id)));
+    assert!(!b.run_actions(&gate, None, BUFF, &mut s));
+    assert!(b.run_actions(&with_ctx, None, BUFF, &mut s));
+    s.source = None;
+    assert!(!b.run_actions(&with_ctx, None, BUFF, &mut s));
+    raw["_purposeMask"] = json!("HEAL");
     assert!(
         load(json!([raw]))
             .unwrap_err()
             .to_string()
-            .contains("_includeSourceContext")
+            .contains("_purposeMask")
     );
 }
 
