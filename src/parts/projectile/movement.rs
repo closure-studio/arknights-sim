@@ -502,7 +502,8 @@ impl Call<'_> {
                 let source = source.filter(|_| by_face).map(|id| b.unit(id));
                 if source.is_some_and(|unit| {
                     // UP looking left, or DOWN looking right (29DCA54-5C).
-                    unit.direction == 0 && unit.left || unit.direction == 2 && !unit.left
+                    let face = crate::entity::parse_direction(unit.face_to, 0.); // 27AF994
+                    face == 0 && unit.left || face == 2 && !unit.left
                 }) {
                     angle = Fp::from(0) - angle;
                 }

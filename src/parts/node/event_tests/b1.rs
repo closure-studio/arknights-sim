@@ -60,6 +60,37 @@ fn b1_ray_grants_only_for_a_marked_live_trace() {
 }
 
 #[test]
+fn b1_aigis_spread_follows_the_cast_face_not_the_body() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_aigis_s2_1_logic")
+        .unwrap();
+    let (b, source, _, _) = owner();
+    let step = |direction, face| {
+        let mut b = b.clone();
+        let u = b.unit_mut(source);
+        u.direction = direction;
+        u.left = true;
+        u.face_to = face;
+        let [x, y, z] = b.root_position(source);
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([x, y, z]),
+                target: Aim::Fixed([x - 3., y, z]),
+            })
+            .unwrap();
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        b.shot(shot).position
+    };
+    assert_eq!(step(0, (-1., 0.)), step(3, (-1., 0.)));
+    assert_ne!(step(0, (-1., 0.)), step(0, (0., 1.)));
+}
+
+#[test]
 fn b1_aigis_group_switches_before_the_step_on_proximity_or_timer() {
     use crate::engine::projectile::{Launch, Origin};
     use crate::entity::Aim;
