@@ -217,6 +217,7 @@ pub(crate) struct SkillState {
     pub progress_timer: Option<crate::engine::PeriodicTimer>,
     pub locked_progress: Option<Fp>,
     pub own: super::States,
+    pub required_cost: Option<i32>,
     pub retriggers: i32,
     pub retrigger_pending: bool,
     pub retrigger_left: Fp,

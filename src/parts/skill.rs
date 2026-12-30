@@ -683,24 +683,27 @@ impl Retrigger {
 impl SkillClass for Cost {
     fn init(&self, b: &mut Battle, id: Id) {
         b.attach_main_skill(id);
-        if let Some(k) = b.skill(id).retrigger {
+        // 2A65644: only initialization clamps the value read from the skill board.
+        let s = b.skill_mut(id);
+        let cost = s.board.int("cost").or(s.state.required_cost).unwrap_or(0);
+        s.state.required_cost = Some(cost.max(0));
+        if let Some(k) = s.retrigger {
             let a = b.unit(id).parts[k.0].clone();
             b.attach_ability(&a, id, false);
         }
     }
     fn available(&self, b: &mut Battle, id: Id) -> bool {
-        b.cast_available(id)
-            && b.game()
-                .is_some_and(|g| g.cost() >= b.skill(id).board.int("cost").unwrap_or(0).max(0))
+        let cost = b.skill(id).state.required_cost.unwrap_or(0);
+        b.game().is_some_and(|g| g.cost() >= cost) && b.cast_available(id)
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
-        let flags = match self.0 {
+        let flags = |cost| match self.0 {
             None => 0x40000,
             // 2A72778: with no cost it sets none of its bits.
-            Some(_) if b.skill(id).board.int("cost").unwrap_or(0) <= 0 => 0,
+            Some(_) if cost == 0 => 0,
             Some(_) => SECONDARY,
         };
-        let ok = b.cast_main(id, state, Some(flags));
+        let ok = b.cast_main(id, state, Some(&flags));
         if ok && std::mem::take(&mut b.skill_mut(id).state.retrigger_pending) {
             if let (Some(r), Some(k)) = (&self.0, b.skill(id).retrigger) {
                 r.fire(b, id, &b.unit(id).parts[k.0].clone());
@@ -734,7 +737,12 @@ impl SkillClass for Cost {
             return false;
         }
         let s = b.skill(id);
-        let cost = s.board.int(&r.key).unwrap_or(0).max(0);
+        let outside = r.outside && !b.skill_affecting(id);
+        let mut cost = s.board.int(&r.key).unwrap_or(0).max(0);
+        // 2A71190: an outside retrigger needs both amounts, debited separately.
+        if outside {
+            cost = cost.wrapping_add(s.state.required_cost.unwrap_or(0));
+        }
         if b.game().is_none_or(|g| g.cost() < cost)
             || s.state.retriggers >= s.board.int("max_retrigger_cnt").unwrap_or(r.limit)
         {
@@ -750,7 +758,7 @@ impl SkillClass for Cost {
         {
             return false;
         }
-        if r.outside && !b.skill_affecting(id) {
+        if outside {
             b.skill_mut(id).state.retrigger_pending = true;
             let ok = self.use_skill(b, id);
             if !ok {

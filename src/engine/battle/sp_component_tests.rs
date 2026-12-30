@@ -111,6 +111,8 @@ fn a_cost_cast_publishes_the_flags_of_its_own_class() {
         let s = b.skill_mut(id);
         s.class = skill_part(name, &[]).class;
         Arc::make_mut(&mut s.board).put("cost", Value::Number(2.));
+        s.class.clone().init(&mut b, id);
+        Arc::make_mut(&mut b.skill_mut(id).board).put("cost", Value::Number(0.));
         let log = Log::default();
         let seen = log.clone();
         does(&mut b, id, BuffEvent::AppliedModifier, move |_, s| {
