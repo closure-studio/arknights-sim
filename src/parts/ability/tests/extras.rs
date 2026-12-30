@@ -825,19 +825,54 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         let why = own.ability(from.0, from.1, from.2).err().unwrap();
         assert!(why.to_string().contains(field), "{field}: {why}");
     }
-    // Its group has children of its own. They and the extra one need parts that are not registered, so here the group
-    // has the extra one alone, without its selector and buffs.
-    let (kind, key, class) = (Skill, "sktok_gractrl", "AbilityParallelGroup");
-    let child = "AnimatedActionToTargetAbility";
-    own.set(kind, key, (child, "_selector"), json!([0, 0]));
-    own.set(kind, key, (child, "_activeBuffs"), json!([]));
-    let extra = json!([[0, 1853139918657962986_i64]]);
-    own.set(kind, key, (class, "_abilities"), extra);
-    let why = own.ability(kind, key, class).err().unwrap();
-    assert!(
-        why.to_string().contains("without children of its own"),
-        "{why}"
+    own.set(
+        Skill,
+        "sktok_gractrl",
+        (EXTRA, "_abilities"),
+        json!([[0, 0]]),
     );
+    let why = own
+        .ability(Skill, "sktok_gractrl", "AbilityParallelGroup")
+        .err()
+        .unwrap();
+    assert!(why.to_string().contains("require a child ability"), "{why}");
+}
+
+#[test]
+fn gractrl_attaches_the_extra_before_the_auras_but_does_not_cast_it_in_parallel() {
+    let level = Run::load(
+        &GameData::open(Path::new("data")).unwrap(),
+        "act25side_03",
+        &LEVEL_INPUTS,
+        &Input::default(),
+    )
+    .unwrap();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(level.templates));
+    let before = b.unit(id).attached.len();
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "sktok_gractrl", "AbilityParallelGroup"),
+        &[],
+    );
+    let links = b.ability(&a).children.clone();
+    assert_eq!(links.len(), 4);
+    let extra = &links[3].0;
+    assert_eq!(
+        b.named_ability(id, "ristar_slow_start").as_ref(),
+        Some(extra)
+    );
+    assert_eq!(&b.unit(id).attached[before + 1], extra);
+    assert!(b.ready(extra));
+    assert!(!b.active_category(&a));
+    assert!(!b.cast_direct(&a, None, true));
+    b.assign_ability_board(&a, "sample", BlackboardValue::Number(3.));
+    for (i, (child, _)) in links.iter().enumerate() {
+        let board = b.board(Some(&b.ability(child).board));
+        assert_eq!(board.number("sample"), (i < 3).then_some(3.));
+    }
+    b.detach_ability(&a);
+    assert_eq!(b.unit(id).attached.len(), before);
 }
 #[test]
 fn duskls_loads_its_fire_passive_and_checks_the_ratio() {

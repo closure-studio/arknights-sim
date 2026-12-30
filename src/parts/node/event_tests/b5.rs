@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn erob_steal_keeps_negative_zero_unless_a_bound_replaces_it() {
+    let t = template("enemy_erob_steal_energy");
+    let raw = &t["eventToActions"]["ON_BUFF_START"][5]["_failNodes"][2];
+    assert_eq!(raw["_inputKey"], "real_count");
+    let (mut b, _, _, mut s) = owner();
+    let h = b.global_board(0);
+    b.write(Some(&h), "steal", V::Number(-1.));
+    for (field, operand, input, expected) in [
+        (None, 0., 0., -0.0_f32),
+        (Some("_addParamKey"), 0., 0., -0.),
+        (Some("_minusParamKey"), -0., 0., -0.),
+        (Some("_addParamKey"), 3., 1., 2.),
+        (Some("_minusParamKey"), 3., 1., -4.),
+        (Some("_minValueKey"), 0., 0., 0.),
+        (Some("_maxValueKey"), 0., 0., 0.),
+        (Some("_dividedParamKey"), 2., 4., -2.),
+        (Some("_dividedParamKey"), 0., 4., 4.),
+    ] {
+        let mut action = raw.clone();
+        if let Some(key) = field {
+            action[key] = json!("param");
+        }
+        let list = load(json!([action])).unwrap();
+        b.write(Some(&h), "param", V::Number(operand));
+        b.write(Some(&h), "real_count", V::Number(input));
+        assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+        let actual = b.board(Some(&h)).number("real_count").unwrap();
+        assert_eq!(actual.to_bits(), expected.to_bits(), "{field:?} {operand}");
+    }
+}
+
+#[test]
 fn bbrain_split_needs_a_live_mark_source_and_does_not_change_the_original_hit() {
     use crate::entity::DamageType;
     let action = node(
