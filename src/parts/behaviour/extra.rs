@@ -24,7 +24,14 @@ pub(crate) struct Extra {
     pub named: bool,
     pub count: usize,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct ConfigCount(pub usize);
+
 impl BehaviourClass for Extra {
+    fn init(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
+        let own = b.ability_mut(a);
+        own.own.add(ConfigCount(own.children.len() - self.count));
+    }
     /// 3142200
     fn set_data(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
         let own = b.ability(a);

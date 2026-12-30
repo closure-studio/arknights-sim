@@ -801,6 +801,7 @@ fn shipped_component_readers() {
                         graph: &mut graph,
                         children: Vec::new(),
                         passive: Arc::default(),
+                        group_slots: None,
                         touches: false,
                     };
                     if let Some(read) = find(BEHAVIOURS, name) {

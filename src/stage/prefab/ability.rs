@@ -99,6 +99,7 @@ struct Row<'r, 'a, 't> {
     graph: &'r mut Components,
     ability: i64,
     children: Vec<(ComponentKey, Option<TriggerId>)>,
+    group_slots: Option<usize>,
     passive: BuffList,
     touches: bool,
 }
@@ -439,6 +440,7 @@ impl Components {
             graph: self,
             ability: c.id,
             children: Vec::new(),
+            group_slots: None,
             passive: Arc::default(),
             touches: false,
         };
@@ -468,7 +470,6 @@ impl Components {
             };
             Ok((selector.map(|s| s.set_up(row.sources.searches)), range))
         });
-        let configured = row.children.len();
         let mut behaviours = Vec::new();
         let mut errors = None;
         for (&key, part) in &h.components {
@@ -589,6 +590,7 @@ impl Components {
                 graph: row.graph,
                 ability: c.id,
                 children: Vec::new(),
+                group_slots: None,
                 passive: Arc::default(),
                 touches: false,
             };
@@ -598,10 +600,9 @@ impl Components {
                 Ok(v) => {
                     part.data.close(&path);
                     behaviours.push(v);
-                    // 30AB134: only _abilityConfigs belong to the selectable group's cast list.
-                    let separate = name == "ExtraAbilities"
-                        && class(c) == Some("AbilitySelectableGroup")
-                        && row.children.len() == configured;
+                    // 314239C: only ExtraAbilities owns the trailing links, not a second behaviour.
+                    let separate =
+                        name == "ExtraAbilities" && row.group_slots == Some(row.children.len());
                     let rule = Abilities("require an ability without children of its own");
                     path.check(
                         children.is_empty() || row.children.is_empty() || separate,
@@ -978,6 +979,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                     graph: self.graph,
                     ability: self.ability,
                     children: Vec::new(),
+                    group_slots: None,
                     passive: Arc::default(),
                     touches: false,
                 })?
@@ -1029,6 +1031,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             graph: self.graph,
             ability: self.ability,
             children: Vec::new(),
+            group_slots: None,
             passive: Arc::default(),
             touches: false,
         });
@@ -1246,6 +1249,9 @@ impl AbilityRow for Row<'_, '_, '_> {
                 Data("require a reactor of the specified group"),
             )
         })
+    }
+    fn seal_group(&mut self) {
+        self.group_slots = Some(self.children.len());
     }
     fn children(&self) -> usize {
         self.children.len()

@@ -104,6 +104,8 @@ pub(crate) trait AbilityRow: Fields {
     /// The charge reactor's slot in the trait group; None for a direct charge trait.
     fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
+    /// Seal the group's own slots before reading neighbouring behaviours.
+    fn seal_group(&mut self);
     /// Which of them `name` refers to.
     fn child(&self, name: &'static str) -> Result<Option<usize>>;
     /// `_abilityLoopSettings`, if they are `used`.
@@ -1245,6 +1247,7 @@ fn group<G: group::Plan>(
         1..=3 => false,
         _ => return Err(r.reject("_timeMode", Data("require a clock from 0 to 3"))),
     };
+    r.seal_group();
     Ok(Arc::new(group::Group {
         plan: Arc::new(plan),
         speed,
