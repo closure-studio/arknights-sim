@@ -1133,37 +1133,61 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(selections)
     }
-    // 302BF84: modes point into the one trait assigned separately by Character, not copies of it.
-    fn linked_counter(&self) -> Checked<Option<i64>> {
-        let field = "_linkedBehaviour";
+    fn linked_counters(&self) -> Checked<Vec<i64>> {
         let h = self.sources.hierarchy;
-        let Some(key) = reference(self.f, h, &self.c.data, field)? else {
-            return Ok(None);
+        let extra = class(self.c) == Some("TriggerExtraBehaviours");
+        let field = if extra {
+            "_behaviours"
+        } else {
+            "_linkedBehaviour"
         };
         let invalid = || {
-            self.f
-                .reject(field, Data("require one AbilityEventCounter on an ability"))
+            self.f.reject(
+                field,
+                Data("require one local event counter per linked ability"),
+            )
         };
-        let linked = h.components.get(&key).ok_or_else(invalid)?;
-        let beside = h.components.values().filter(|c| c.owner == linked.owner);
-        if class(linked) != Some("AbilityEventCounter")
-            || beside.clone().any(|c| {
-                c.id != linked.id
-                    && matches!(
-                        class(c),
-                        Some("AbilityEventCounter" | "BuffTriggerEventCounter")
-                    )
+        let keys = if extra {
+            let list = self.c.data.get(field).map_err(|_| invalid())?;
+            list.elements()
+                .map_err(|_| invalid())?
+                .map(|p| p.target(&h.ids).ok().flatten().ok_or_else(invalid))
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            reference(self.f, h, &self.c.data, field)?
+                .into_iter()
+                .collect()
+        };
+        let expected = if extra {
+            "BuffTriggerEventCounter"
+        } else {
+            "AbilityEventCounter"
+        };
+        keys.into_iter()
+            .map(|key| {
+                let linked = h.components.get(&key).ok_or_else(invalid)?;
+                let beside = h.components.values().filter(|c| c.owner == linked.owner);
+                if class(linked) != Some(expected)
+                    || beside.clone().any(|c| {
+                        c.id != linked.id
+                            && matches!(
+                                class(c),
+                                Some("AbilityEventCounter" | "BuffTriggerEventCounter")
+                            )
+                    })
+                {
+                    return Err(invalid());
+                }
+                let mut hosts = beside.filter(|c| modes::is_ability(c));
+                let host = hosts.next().ok_or_else(invalid)?;
+                if hosts.next().is_some() {
+                    return Err(invalid());
+                }
+                Ok(host.id)
             })
-        {
-            return Err(invalid());
-        }
-        let mut hosts = beside.filter(|c| modes::is_ability(c));
-        let host = hosts.next().ok_or_else(invalid)?;
-        if hosts.next().is_some() {
-            return Err(invalid());
-        }
-        Ok(Some(host.id))
+            .collect()
     }
+    // 302BF84: modes point into the one trait assigned separately by Character, not copies of it.
     fn charge_slot(&mut self) -> Checked<Option<usize>> {
         let grouped = self.truth("_useChargeableGroup")?;
         let h = self.sources.hierarchy;

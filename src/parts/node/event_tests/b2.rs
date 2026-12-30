@@ -61,6 +61,39 @@ fn equipment_occupies_its_root_until_finish_and_blocks_a_second_pick() {
 }
 
 #[test]
+fn b2_excu2_uses_remaining_progress_at_the_zero_boundary() {
+    let list = node("excu2_t_1", "CheckSkillRemainingProgress", "_condType");
+    let (mut b, id, mut s) = values::with_skill();
+    for (progress, pass) in [(1, false), (0, true)] {
+        b.skill_mut(id).state.locked_progress = Some(Fp::from(progress));
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), pass);
+    }
+}
+
+#[test]
+fn b2_parrot_and_cledub_count_from_the_last_checkpoint() {
+    let name = "CheckEnemyWhetherReachedSomeCheckPoint";
+    let parrot = node("parrot_m1_t[ThrowTrigger]", name, "_backToFront");
+    let dead = node("cledub_m2_t[dead_tri]", name, "_indexBbKey");
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    let at = b.main_cursor(enemy);
+    let mut data = (*b.cursor(at).data).clone();
+    data.checkpoints.clear();
+    data.move_and_wait(1.);
+    b.reconstruct_route(enemy, data.end, data.checkpoints);
+    let board = b.global_board(0);
+    b.cursor_mut(at).index = 1;
+    assert!(!b.run_actions(&parrot, None, BUFF, &mut s));
+    b.cursor_mut(at).index = 2;
+    assert!(b.run_actions(&parrot, None, BUFF, &mut s));
+    assert!(!b.run_actions(&dead, Some(&board), BUFF, &mut s));
+    b.write(Some(&board), "dead_index", V::Number(1.));
+    assert!(b.run_actions(&dead, Some(&board), BUFF, &mut s));
+}
+
+#[test]
 fn vtarsn_discards_checkpoints_only_with_a_buff_source() {
     let list = node(
         "trap_vtarsn_s_changeRoute[work]",
