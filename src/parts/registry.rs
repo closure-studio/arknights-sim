@@ -71,7 +71,7 @@ pub(crate) const VISUAL_ENV: &[&str] = &[
     "EnvFeverDuckingMusic",
     "EnvSceneEffectCoverTiles",
     "EnvAudioSignalToTile",
-    "EnvLineCoverTiles",
+    "EnvLineCoverTiles", // 280596C / 2805A90: only RangeLineEffectHandler.
     "EnvEffectToTile",
     // 2805E10
     "EnvPolluteTileExecutor",
@@ -467,6 +467,7 @@ nodes! {
     ("PlayUnitAnimation", super::node::r3_w3::state::play),
     ("CheckCharSkillAvailable", super::node::r3_w3::state::available),
     ("CheckTileTypeCntInAttackRange", super::node::r3_w3::tiles),
+    ("CheckTileCntInAttackRange", super::node::r3_w3::tile_count),
     ("CheckIfTargetGridPosInFrontOfSourceDeployDirection", super::node::r3_w3::front),
     ("AddFearTargetTiles", super::node::r3_w3::fear::add),
     ("RemoveFearTargetTiles", super::node::r3_w3::fear::remove),
@@ -481,6 +482,7 @@ nodes! {
     ("FilterTargetWithPlayerSide",super::node::condition::player_side),
     ("IfTargetSide",super::node::condition::side),
     ("DisableEnemyHud", super::node::condition::disable_hud),
+    ("EnableShadowController", super::node::condition::shadow),
     ("ChangeAnimatorMeshRenderer", super::node::condition::mesh),
     ("ModifyEnemySpUIFlag",super::node::condition::sp_ui),
     ("CheckEntityDisappeared",super::node::condition::entity_gone),

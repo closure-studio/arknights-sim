@@ -74,6 +74,8 @@ pub(crate) enum BlockCondition {
 
 /// What is there for the eye and the ear. Nothing in a battle asks for it.
 const SHOWN: &[&str] = &[
+    // 26A030C / 26A31F0: reads buff alpha for a separate Spine track only.
+    "BuffBlackboardExtraLayer",
     "CharacterAudioHooker",
     "EffectWhenPlayAnimation",
     "EmptyAnimator",
@@ -84,7 +86,7 @@ const SHOWN: &[&str] = &[
     "SimpleUnitAnimatorHooker",
     "SingleSpineAnimator",
     "SpineEffectEmitter",
-    "SpineMixExtraLayer",
+    "SpineMixExtraLayer", // 26A2D04 / 26A30E8
     "SpineSkinAudioHooker",
 ];
 

@@ -49,6 +49,7 @@ enum Condition {
     TileInfo(Target, i32),
     EnemyHud(Target),
     Mesh(Target),
+    Shadow(Target),
     Disappeared(Target),
     Moving(Target),
     Alive(Target),
@@ -334,6 +335,11 @@ pub(in crate::parts) fn sp_ui(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 
 pub(in crate::parts) fn disable_hud(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::EnemyHud(target(o, "_target")?)))
+}
+
+pub(in crate::parts) fn shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_enabled")?;
+    Ok(Box::new(Condition::Shadow(target(o, "_targetType")?)))
 }
 
 pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -864,6 +870,11 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .and_then(|id| b.root_tile(id))
                 .is_some_and(|at| keys.iter().any(|k| k == &*b.tile(at).key) != *exclude),
+            // 3216A40: SetActiveIfNecessary is visual; the return depends on the reference.
+            Self::Shadow(who) => b
+                .action_target(s, *who)
+                .and_then(|id| b.any_unit(id))
+                .is_some_and(|u| u.combat.tree.shadow),
             // 3351020: a renderer toggle is visual, and even a unit without that animator succeeds.
             Self::Mesh(who) => b
                 .action_target(s, *who)

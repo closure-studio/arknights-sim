@@ -755,6 +755,25 @@ fn read_enemy(p: &PrefabData, record: &[Value]) -> std::result::Result<String, S
         .map_err(|why| why.to_string())
 }
 
+#[test]
+fn r4_b4_extra_spine_layers_do_not_add_battle_components() {
+    let p = &*super::super::shipped::LEVEL_INPUTS;
+    let mut record: Vec<Value> =
+        serde_json::from_str(p.enemy_record("enemy_10066_ftxjl").unwrap()).unwrap();
+    let with = read_enemy(p, &record).unwrap();
+    for class in ["SpineMixExtraLayer", "BuffBlackboardExtraLayer"] {
+        let at = record
+            .iter()
+            .position(|r| r[1].as_str().unwrap().ends_with(class))
+            .unwrap();
+        let id = record.remove(at)[0].clone();
+        for root in record.iter_mut().filter(|r| r[1] == "GameObject") {
+            root[2][0].as_array_mut().unwrap().retain(|c| c[0][1] != id);
+        }
+        assert_eq!(read_enemy(p, &record).unwrap(), with);
+    }
+}
+
 /// 2706B3C asks for the parent of a mount point. That of a prefab's root is not in its record.
 #[test]
 fn a_mount_point_on_the_root_is_refused() {
