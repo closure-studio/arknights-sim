@@ -1033,6 +1033,29 @@ op 40c22216 0 2147483813 5 10 0
     assert_eq!(first, [Some(231), Some(228), Some(234)]);
 }
 
+/// 273BCA0 precedes _InitInline; behaviour initialization (29E48F0) follows its entry.
+#[test]
+fn snsant_net_catcher_draws_before_launch_but_a_movement_draws_after_it() {
+    use crate::trace::Event;
+    let shipped = Shipped::open();
+    for (key, expected) in [("projectile_snsant_s2", "DL"), ("projectile_amiya", "LDD")] {
+        let shot = shipped.projectile(key).unwrap();
+        let (mut b, a, [enemy, ..]) = field(shot.clone());
+        b.ability_mut(&a).cast.input = Some(ObjectPtr::new(&b, enemy));
+        let from = b.trace().unwrap().len();
+        fire(&mut b, &a, &shot, enemy);
+        let order: String = b.take_trace().unwrap()[from..]
+            .iter()
+            .filter_map(|r| match r.event {
+                Event::Launch { .. } => Some('L'),
+                Event::Draw { .. } => Some('D'),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, expected, "{key}");
+    }
+}
+
 #[test]
 fn a_delayed_shot_with_only_visual_effects_draws_once_from_the_replay_stream() {
     let mut own = Shipped::open();
