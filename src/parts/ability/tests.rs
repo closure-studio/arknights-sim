@@ -166,6 +166,25 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
 }
 
 #[test]
+fn b4_dhele_interrupts_the_current_child_by_membership_not_list_bounds() {
+    use crate::parts::ability::group::Jobs;
+    let from = (Enemy, "enemy_1393_dhele", "AbilitySequenceGroup");
+    let field = "_interruptableSubAbilityIndice";
+    let excluded = checks::changed(from, from.2, &[(field, json!([1, 2]))]);
+    for (shipped, interrupted) in [(&*SHIPPED, true), (&excluded, false)] {
+        let (mut b, _, id) = both();
+        let a = attach_of(shipped, &mut b, id, from, &[]);
+        assert_eq!(b.ability(&a).children.len(), 2);
+        let first = b.ability(&a).children[0].0.clone();
+        b.ability_mut(&a).own.get_mut::<Jobs>().selected = Some(0);
+        b.ability_mut(&a).cast.active = true;
+        b.ability_mut(&first).cast.active = true;
+        assert!(b.interrupt_ability(&a));
+        assert_eq!(!b.ability(&first).cast.active, interrupted);
+    }
+}
+
+#[test]
 fn a1_skybx_children_forward_only_counted_events_to_one_group_counter() {
     use crate::parts::behaviour::counter::Count;
     let (mut b, id, _) = two();

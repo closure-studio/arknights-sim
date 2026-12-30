@@ -14,6 +14,54 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn b4_dsshtr_appends_only_verified_creep_units_before_the_hatred_limit() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        enemy,
+        "enemy/enemy_1233_dsshtr",
+        4043228079393367600,
+    );
+    let targeting = b.targeting(b.unit(a).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(1));
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    mark(&mut b, enemy, "buff_creep[tile]");
+    assert_eq!(pick(&mut b), [a]);
+    mark(&mut b, c, "buff_creep[tile]");
+    assert_eq!(pick(&mut b), [c]);
+    mark(&mut b, a, "buff_creep[tile]");
+    assert_eq!(pick(&mut b), [a]);
+}
+
+#[test]
+fn b4_dsdevr_swallow_orders_marks_by_time_then_uid() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "enemy/enemy_1529_dsdevr", 4607886908387071524);
+    for id in [a, c] {
+        mark(&mut b, id, "buff_dsdevr_mark");
+    }
+    assert!(b.instance_uid(a) < b.instance_uid(c));
+    for (delta, expected) in [(0, a), (-1, c), (1, a)] {
+        b.unit_mut(c).created = b.unit(a).created + Fp::from(delta);
+        let mut found = vec![c, a];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+    }
+}
+
+#[test]
 fn a1_ctrail_prefers_only_its_own_blockee() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;

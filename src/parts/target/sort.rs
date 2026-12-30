@@ -14,6 +14,11 @@ pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Referen
     plain(Fp::from(0))
 }
 
+/// CREATED_TIME_ASC 2B083D8: the positive FP time; rank breaks ties by UID.
+pub(in crate::parts) fn oldest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    plain(b.unit(id).created)
+}
+
 /// CREATED_TIME_DES 2B082D0, including entities born on the same tick.
 pub(in crate::parts) fn newest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     plain(Fp::default() - b.unit(id).created)

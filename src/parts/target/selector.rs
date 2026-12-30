@@ -381,6 +381,7 @@ enum Filter {
         immune: bool,
     },
     Name(String),
+    GlobalBuff(String),
     Blocker,
     Extra {
         count: i32,
@@ -588,6 +589,12 @@ pub(in crate::parts) fn by_id(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
         Filter::Name(f.word("_filterID")?.unwrap_or_default()),
     )))
 }
+pub(in crate::parts) fn global_buff(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::GlobalBuff(f.word("_buffKey")?.unwrap_or_default()),
+    )))
+}
 pub(in crate::parts) fn blocker(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Blocker)))
 }
@@ -656,6 +663,32 @@ impl SelectorClass for Plain {
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        // 2B209F0: the global additions pass TargetOptions, not the physical range.
+        if let Filter::GlobalBuff(key) = &self.1 {
+            let selector = battle.selector(own);
+            let Some(owner) = battle.selector_owner(selector) else {
+                found.clear();
+                return;
+            };
+            if self.0.excludes_owner && self.0.options.side == ALLY {
+                found.retain(|&id| Some(id) != owner.id);
+            }
+            let most = selector.given.most;
+            let has =
+                |b: &BattleController, id| b.enabled_buffs(id, key, By::Anyone).next().is_some();
+            if let Some(options) = &selector.options {
+                for id in battle.aura_units() {
+                    if !found.contains(&id) && options.verify(battle, id) && has(battle, id) {
+                        found.push(id);
+                    }
+                }
+            }
+            // 2B021AC / 2B20E1C: stable buff-first pass after ordinary ranking.
+            battle.rank(found, self.0.sort, &owner, MOST as usize);
+            found.sort_by_key(|&id| !has(battle, id));
+            found.truncate(most);
+            return;
+        }
         // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
         if let Filter::Name(key) = &self.1 {
             found.retain(|&id| battle.unit_key(id).contains(key));
