@@ -25,7 +25,11 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
     of_units.insert("EntityLocateRange");
     let mut of_skills: BTreeSet<&str> = ENEMY_SKILLS.iter().map(|(name, _)| *name).collect();
     of_skills.extend(ENEMY_SKILL_BEHAVIOURS.iter().map(|(name, _)| *name));
-    let of_talents = BTreeSet::from(["FootBallHudPluginTalent", "HlslpSpHudPluginTalent"]);
+    let of_talents = BTreeSet::from([
+        "EnergyHudPluginTalent",
+        "FootBallHudPluginTalent",
+        "HlslpSpHudPluginTalent",
+    ]);
     let mut read: BTreeMap<&str, (Option<&str>, usize, usize)> = BTreeMap::new();
     let material = |key| {
         let enemy = prefabs.enemy(&Log::default(), key).unwrap();
@@ -46,6 +50,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
         "enemy_10059_cjgfod",
         "enemy_10092_hlslp",
         "enemy_1245_ltseal",
+        "enemy_1353_esabr",
         "enemy_1521_dslily",
         "enemy_1526_sfsui",
         "enemy_4015_musucr",

@@ -204,8 +204,6 @@ struct Borrowed {
 }
 pub(in crate::parts) fn borrowed(f: &mut dyn Fields) -> Class {
     let base = read_preference(f)?;
-    // Pairs are only read by secondary filter 4, rejected by read_preference.
-    f.ignore(Unused::Native, &["_buffKeyPairs"]);
     let own_tile = f.truth("_alwaysIncludeMyTile")?;
     if !own_tile {
         f.ignore(Unused::Native, &["_myTileRange"]);

@@ -97,6 +97,96 @@ fn b4_dsdevr_swallow_orders_marks_by_time_then_uid() {
 }
 
 #[test]
+fn b5_spbow_prefers_the_opposite_mark_only_when_the_owner_matches() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1124_spbow",
+        -3817395277780398533,
+    );
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    let first = pick(&mut b)[0];
+    let other = if first == a { c } else { a };
+    mark(&mut b, first, "buff_yang");
+    mark(&mut b, other, "buff_yin");
+    assert_eq!(pick(&mut b), [first]);
+    mark(&mut b, owner, "buff_yang");
+    assert_eq!(pick(&mut b), [other]);
+    b.unit_mut(first)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(pick(&mut b), [first]);
+}
+
+#[test]
+fn b5_sglink_filters_by_tag_without_the_base_limit_or_sort() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, owner, "token/trap_182_sglink", -3757633847324741273);
+    let a = b.enemies().next().unwrap().0;
+    let route = b.cursor(b.main_cursor(a)).route.clone();
+    let c = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![c, a];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    b.enemy_mut(a).tags = vec!["SANDBOX_RES".into()].into();
+    assert_eq!(pick(&mut b), [a]);
+    b.enemy_mut(c).tags = b.enemy(a).tags.clone();
+    assert_eq!(pick(&mut b), [c, a]);
+}
+
+#[test]
+fn b5_sandbox_transfer_does_not_read_sort_18_and_outset_only_keeps_nearest() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let enemy = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "token/trap_409_xbwood", 7586628147907362525);
+    let mut found = vec![enemy, other];
+    b.unit_mut(enemy)
+        .overwrite(Attribute::TauntLevel, Fp::from(5));
+    b.selector(&s)
+        .class
+        .clone()
+        .post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [other]);
+
+    let s = selector(&mut b, owner, "token/trap_126_outset", 5845805013433357468);
+    let route = b.cursor(b.main_cursor(enemy)).route.clone();
+    let rival = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    for id in [enemy, rival] {
+        b.enemy_mut(id).tags = vec!["SANDBOX_RES".into()].into();
+    }
+    let (x, y) = b.grid(owner).center();
+    b.set_position(enemy, (x + 1., y));
+    b.set_position(rival, (x + 2., y));
+    let mut found = vec![rival, enemy];
+    b.selector(&s)
+        .class
+        .clone()
+        .post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [enemy]);
+}
+
+#[test]
 fn a1_ctrail_prefers_only_its_own_blockee() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
